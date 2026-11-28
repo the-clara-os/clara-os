@@ -889,6 +889,10 @@ static const struct {
     { "(member \"b\" '(\"a\" \"b\") :test #'equal)", "(\"b\")" },
     { "(assoc 'b '((a . 1) (b . 2)))", "(B . 2)" },
     { "(append '(1) '(2 3) nil '(4))", "(1 2 3 4)" },
+    { "(let ((a (list 1 2)) (b (list 3)))"
+      " (list (nconc a nil b) a b (nconc) (nconc nil) (nconc nil 5) (nconc (list 1) 2) (nconc (list 1) nil)))",
+      "((1 2 3) (1 2 3) (3) NIL NIL 5 (1 . 2) (1))" },
+    { "(nconc 5 (list 1))", "error: NCONC joins lists, and 5 is none" },
     { "(list (reverse '(1 2 3)) (nth 1 '(a b c)) (last '(1 2 3)) (length '(1 2 3)) (third '(1 2 3)))",
       "((3 2 1) B (3) 3 3)" },
     { "(list (equal '(1 \"a\" (b)) (list 1 \"a\" '(b))) (eq \"a\" \"a\") (eql 1 1))", "(T NIL T)" },

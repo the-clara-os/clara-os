@@ -22,7 +22,7 @@
           defstruct in-package defpackage make-package
           identity cadr cddr caar cdar caddr cdddr cadddr
           first rest second third fourth endp nthcdr nth last
-          reverse nreverse copy-list mapcar mapc mapcan
+          reverse nreverse copy-list nconc mapcar mapc mapcan
           member assoc remove-if remove-if-not remove find-if find position-if position
           every some reduce sort getf get
           zerop plusp minusp evenp oddp abs max min expt
@@ -267,6 +267,21 @@
     (do () ((atom list) (rplacd tail list) (cdr head))
       (setq tail (cdr (rplacd tail (list (car list))))
             list (cdr list)))))
+
+;; NCONC joins its lists by changing them: the last cons of each is made to
+;; lead to the next one that is not empty. Its last argument can be anything.
+(defun nconc (&rest lists)
+  (let ((result nil) (end nil))
+    (do ((rest lists (cdr rest))) ((null rest) result)
+      (let ((list (car rest)))
+        (when (and list (atom list) (cdr rest))
+          (error "NCONC joins lists, and ~S is none" list))
+        (when list
+          (if end
+              (rplacd end list)
+              (setq result list))
+          (when (consp list)
+            (setq end (last list))))))))
 
 (defun %any-null (lists)
   (dolist (list lists nil)

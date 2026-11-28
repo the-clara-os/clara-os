@@ -543,6 +543,60 @@ error: SIZE has no method for the arguments (#\a)</pre>
     <p>The classes that the language begins with: <code>t</code>, which everything is; <code>number</code>, <code>real</code>, <code>rational</code>, <code>integer</code> and <code>fixnum</code>, which is the class of every integer; <code>character</code>; <code>symbol</code>; <code>sequence</code>, <code>list</code>, <code>cons</code> and <code>null</code>, which is the class of <code>nil</code>, a symbol and a list at once; <code>array</code>, <code>vector</code> and <code>string</code>; <code>function</code>, with <code>generic-function</code> and <code>standard-generic-function</code> below it; <code>package</code> and <code>stream</code>. A type that <code>defstruct</code> made is a class, below <code>structure-object</code>, and so is a type of condition.</p>
     <p>A function that <code>setf</code> writes with is a generic function of the name <code>(setf balance)</code>, which gets the new value before its other arguments: <code>:accessor</code> makes one, and <code>(defmethod (setf balance) :after (value (account account)) ...)</code> adds to it like to any other.</p>
 
+    <h3 id="combinations">How methods are put together</h3>
+<pre class="session">&gt; (defgeneric total (thing) (:method-combination +))
+#&lt;STANDARD-GENERIC-FUNCTION TOTAL (0)&gt;
+&gt; (defmethod total + ((n integer)) n)
+#&lt;STANDARD-METHOD TOTAL + (INTEGER)&gt;
+&gt; (defmethod total + ((n number)) 100)
+#&lt;STANDARD-METHOD TOTAL + (NUMBER)&gt;
+&gt; (total 5)
+105
+&gt; (defgeneric kinds (thing) (:method-combination list :most-specific-last)
+    (:method list ((n integer)) 'integer)
+    (:method list ((n number)) 'number)
+    (:method list (thing) 'anything))
+#&lt;STANDARD-GENERIC-FUNCTION KINDS (3)&gt;
+&gt; (list (kinds 5) (kinds "five"))
+((ANYTHING NUMBER INTEGER) (ANYTHING))
+&gt; (define-method-combination longest :operator max)
+LONGEST
+&gt; (defgeneric reach (thing) (:method-combination longest)
+    (:method longest ((n integer)) n)
+    (:method longest ((n number)) 100))
+#&lt;STANDARD-GENERIC-FUNCTION REACH (2)&gt;
+&gt; (list (reach 5) (reach 500))
+(100 500)</pre>
+    <p>What <code>:before</code>, <code>:after</code> and <code>:around</code> do above is the standard way of putting together the methods that fit a call, the method combination <code>standard</code>. <code>defgeneric</code> names another one with <code>(:method-combination name)</code>. Nine more come with the language, each named after what it does with the values of the methods: <code>+</code>, <code>and</code>, <code>append</code>, <code>list</code>, <code>max</code>, <code>min</code>, <code>nconc</code>, <code>or</code> and <code>progn</code>. With one of them every method that fits is called, the most specific first, and what the methods give goes to that function or form, so <code>(total 5)</code> is <code>(+ 5 100)</code>. A method of such a generic function has the name of the combination between its own name and its parameters. It can have <code>:around</code> there instead, which does what it always does, and a method with anything else there is refused. <code>:most-specific-last</code> after the name of the combination calls the methods the other way round. When only one method fits, its values come back as they are, except with <code>list</code>.</p>
+    <p><code>define-method-combination</code> makes a new one. Its short form names an operator, a function, a macro or a special form that is given the values of the methods; without <code>:operator</code> that is the name itself, and <code>:identity-with-one-argument t</code> says that one method by itself goes without it. The long form says everything itself: what <code>defgeneric</code> may write after the name, the groups that the methods are sorted into, and forms that make the form which a call comes to.</p>
+<pre class="session">&gt; (define-method-combination ranked (&amp;optional (order :most-specific-first))
+    ((around (:around))
+     (primary () :order order :required t))
+    (let ((form `(list ,@(mapcar (lambda (method) `(call-method ,method))
+                                 primary))))
+      (if around
+          `(call-method ,(first around)
+                        (,@(rest around) (make-method ,form)))
+          form)))
+RANKED
+&gt; (defgeneric steps (thing) (:method-combination ranked :most-specific-last)
+    (:method ((n integer)) 'integer)
+    (:method ((n number)) 'number)
+    (:method :around ((n integer)) (cons 'around (call-next-method))))
+#&lt;STANDARD-GENERIC-FUNCTION STEPS (3)&gt;
+&gt; (steps 5)
+(AROUND NUMBER INTEGER)
+&gt; (defgeneric meeting (one other) (:argument-precedence-order other one)
+    (:method ((one integer) (other number)) 'integer-first)
+    (:method ((one number) (other integer)) 'integer-second))
+#&lt;STANDARD-GENERIC-FUNCTION MEETING (2)&gt;
+&gt; (meeting 1 2)
+INTEGER-SECOND</pre>
+    <p>A group is a name and which methods are in it. That is said by patterns for what stands between a method's name and its parameters: <code>()</code> is a method with nothing there, <code>(:around)</code> one with that word, and <code>*</code> stands for any one word, or in place of a pattern's end for whatever follows, so <code>*</code> by itself is every method. Or it is said by the name of a function, which is given those words in a list. A method goes into the first group that takes it, and one that no group takes is refused. <code>:order</code> says whether the most specific method of a group comes first or last, and <code>:required t</code> that a call needs a method there.</p>
+    <p>The forms after the groups are run when the methods are first put together for arguments of some classes, with the name of each group standing for the methods in it, and what they give back is the form that such a call evaluates. In that form <code>(call-method method next-methods)</code> calls a method; the list after it is what <code>call-next-method</code> goes on to, and <code>(make-method form)</code> stands there for a method that does what the form says. Before the forms, <code>(:arguments . lambda-list)</code> names the arguments of the call for that form to use, and <code>(:generic-function name)</code> the generic function. The forms can ask a method for the words before its parameters with <code>method-qualifiers</code>, and say that the methods cannot be put together with <code>invalid-method-error</code>, which takes the method that is to blame and then what <code>error</code> takes, and with <code>method-combination-error</code>.</p>
+    <p><code>(:argument-precedence-order other one)</code> has a generic function look at its arguments in that order, and not from left to right, when two methods fit and one has to come first. It names each parameter that must get an argument once.</p>
+    <p><code>defgeneric</code> says both of these also by saying nothing: a generic function that is defined again without <code>:method-combination</code> is back at <code>standard</code>, and without <code>:argument-precedence-order</code> back at left to right. Its methods stay, apart from the ones that have no place under the combination that it has now, which go with the old one: after <code>(defgeneric total (thing))</code> the two methods above would be gone, since the standard way has no method with <code>+</code> before its parameters. A combination can be defined again too, and the generic functions that have it follow. A method that the new definition has no place for is named by the first call that it fits, and goes when its generic function is defined again.</p>
+
     <h3 id="made">When an instance is made</h3>
 <pre class="session">&gt; (defclass audited (account) ((entries :initform nil :accessor entries)))
 #&lt;STANDARD-CLASS AUDITED&gt;
@@ -590,9 +644,11 @@ COIN
 #&lt;STANDARD-CLASS ACCOUNT&gt;
 &gt; (list (currency *account*) (currency *savings*) (balance *savings*) *account*)
 (EUROS EUROS 900 #&lt;ACCOUNT Clara 300&gt;)</pre>
-    <p>A class can be defined again, as a function can, and what is there follows: the classes below it, and every instance, which has the slots of the new definition the next time it is used. A slot that it had keeps its value, a new one begins as the class says, and one that is gone is dropped. The methods stay, apart from the ones that the old definition made for its slots. A world that is <a href="#image">saved</a> keeps its classes, its methods and its instances, and what you type of them is <a href="#home">kept as text</a> like any definition:</p>
+    <p>A class can be defined again, as a function can, and what is there follows: the classes below it, and every instance, which has the slots of the new definition the next time it is used. A slot that it had keeps its value, a new one begins as the class says, and one that is gone is dropped. The methods stay, apart from the ones that the old definition made for its slots. A world that is <a href="#image">saved</a> keeps its classes, its generic functions with the way their methods are put together, its methods and its instances, and what you type of them is <a href="#home">kept as text</a> like any definition:</p>
 <pre class="session again">&gt; (list *account* (withdraw *savings* 100) (currency *savings*))
-(#&lt;ACCOUNT Clara 300&gt; 800 EUROS)</pre>
+(#&lt;ACCOUNT Clara 300&gt; 800 EUROS)
+&gt; (list (total 5) (steps 5) (meeting 1 2))
+(105 (AROUND NUMBER INTEGER) INTEGER-SECOND)</pre>
 
     <h3 id="types">Types</h3>
 <pre class="session">&gt; (list (typep 5 'integer) (typep "five" 'sequence) (typep nil 'list) (typep 5 '(or string symbol)))
@@ -618,7 +674,7 @@ KIND
 
     <h3 id="objects-short">Where it stops short</h3>
     <ul>
-      <li>Methods are put together in the one way that is described above, the standard one. There is no <code>define-method-combination</code>, and <code>defgeneric</code> takes <code>:method</code>, <code>:documentation</code> and nothing else.</li>
+      <li><code>defgeneric</code> takes <code>:method</code>, <code>:method-combination</code>, <code>:argument-precedence-order</code> and <code>:documentation</code>, and nothing else. What <code>:documentation</code> says, there and in <code>define-method-combination</code>, is read and forgotten, and so is the <code>:description</code> of a group of methods.</li>
       <li>There is no <code>change-class</code>, and no metaobject protocol: a class is of the class <code>standard-class</code>, and <code>:metaclass</code> is refused. Only a class that <code>defclass</code> made can have a class below it.</li>
       <li>A function <code>(setf name)</code> is made by <code>defgeneric</code>, <code>defmethod</code>, <code>:accessor</code> or <code>:writer</code>. <code>(defun (setf name) ...)</code> and <code>#'(setf name)</code> are not there.</li>
       <li>There is no <code>find-method</code>, <code>remove-method</code>, <code>add-method</code> or <code>ensure-generic-function</code>: a method that was defined by mistake stays, until one for the same classes takes its place.</li>
@@ -2216,6 +2272,7 @@ error: nothing is mapped at #x0</pre>
       <tr><td>Nothing is heard, and what plays gives <code>T</code>.</td><td>The card has what was asked for. Look at how loud it was to be: <code>clara.sound:*volume*</code>, the <code>:volume</code> of the call, and the volume of your own computer, which the machine's sound goes through.</td></tr>
       <tr><td><code>sound: the sound card ... has not played what it was given</code>, or a line like it</td><td>The card stopped answering while something was played, and is asked nothing more: <code>(clara.sound:card)</code> says so too. The machine goes on without sound until it is started again.</td></tr>
       <tr><td><code>error: ... has no method for the arguments ...</code></td><td>A <a href="#generic">generic function</a> was called with arguments that none of its methods is for. Write a method for their classes, or for a class above them: one whose parameters name no class is for anything.</td></tr>
+      <tr><td><code>error: ... has the method ..., with ... before its parameters: it can be ...</code></td><td>A <a href="#combinations">method combination</a> was defined again, and a generic function that has it still has a method that was written for it as it was before. Define the combination again as it was; or the generic function, which then lets go of such a method.</td></tr>
       <tr><td>An instance shows as <code>#&lt;STANDARD-OBJECT {400000141968}&gt;</code> in the text of an error.</td><td>The error is one of the system's own, which cannot ask a method of <code>print-object</code> how the instance is written: <code>error: CAR wants a list, and #&lt;STANDARD-OBJECT {400000141968}&gt; is not one</code>. It is an instance of some class, where a list, a number or a string was wanted, and the number is its <a href="#written">address</a>, the one that an instance of a class with no such method is written with.</td></tr>
       <tr><td><code>error: the world takes ... MiB, and the disk that it is saved on has room for ... MiB</code>, also behind <code>clara: the machine is not shut down:</code></td><td>The world has outgrown its disk and was not saved; the one that was saved before is still there. Delete what is not needed on that disk, or give the machine a larger one: <a href="#room">Room for a world</a>. After a shutdown or a start that was refused for it, the next line has the form that does it without saving.</td></tr>
       <tr><td><code>error: the volume is full: ... clusters are wanted, and ... are free</code></td><td>A file was to be written, and its disk has no room for it beside the file that it takes the place of. A cluster is 512 bytes on a disk of 35 MiB and 4096 on one of 1024. Delete what is not needed there; for the machine's own disk under QEMU, <a href="#larger">A larger disk</a>.</td></tr>
@@ -2265,7 +2322,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>1+</code> <code>1-</code> <code>=</code> <code>/=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> <code>floor</code> <code>truncate</code> <code>mod</code> <code>rem</code> <code>abs</code> <code>max</code> <code>min</code> <code>expt</code> <code>evenp</code> <code>oddp</code> <code>zerop</code> <code>plusp</code> <code>minusp</code> <code>integerp</code> <code>numberp</code> <code>ash</code> <code>logand</code> <code>logior</code> <code>logxor</code> <code>lognot</code></p>
 
     <h3>Lists</h3>
-    <p class="names"><code>cons</code> <code>car</code> <code>cdr</code> <code>caar</code> <code>cadr</code> <code>cdar</code> <code>cddr</code> <code>caddr</code> <code>cdddr</code> <code>cadddr</code> <code>first</code> <code>second</code> <code>third</code> <code>fourth</code> <code>rest</code> <code>last</code> <code>nth</code> <code>nthcdr</code> <code>list</code> <code>list*</code> <code>append</code> <code>reverse</code> <code>nreverse</code> <code>copy-list</code> <code>length</code> <code>endp</code> <code>null</code> <code>consp</code> <code>atom</code> <code>listp</code> <code>rplaca</code> <code>rplacd</code> <code>member</code> <code>assoc</code> <code>getf</code> <code>mapcar</code> <code>mapc</code> <code>mapcan</code> <code>reduce</code> <code>remove</code> <code>remove-if</code> <code>remove-if-not</code> <code>find</code> <code>find-if</code> <code>position</code> <code>position-if</code> <code>every</code> <code>some</code> <code>sort</code> <code>eq</code> <code>eql</code> <code>equal</code></p>
+    <p class="names"><code>cons</code> <code>car</code> <code>cdr</code> <code>caar</code> <code>cadr</code> <code>cdar</code> <code>cddr</code> <code>caddr</code> <code>cdddr</code> <code>cadddr</code> <code>first</code> <code>second</code> <code>third</code> <code>fourth</code> <code>rest</code> <code>last</code> <code>nth</code> <code>nthcdr</code> <code>list</code> <code>list*</code> <code>append</code> <code>nconc</code> <code>reverse</code> <code>nreverse</code> <code>copy-list</code> <code>length</code> <code>endp</code> <code>null</code> <code>consp</code> <code>atom</code> <code>listp</code> <code>rplaca</code> <code>rplacd</code> <code>member</code> <code>assoc</code> <code>getf</code> <code>mapcar</code> <code>mapc</code> <code>mapcan</code> <code>reduce</code> <code>remove</code> <code>remove-if</code> <code>remove-if-not</code> <code>find</code> <code>find-if</code> <code>position</code> <code>position-if</code> <code>every</code> <code>some</code> <code>sort</code> <code>eq</code> <code>eql</code> <code>equal</code></p>
 
     <h3>Characters, strings and vectors</h3>
     <p class="names"><code>char</code> <code>schar</code> <code>char-code</code> <code>code-char</code> <code>char=</code> <code>char&lt;</code> <code>char-upcase</code> <code>char-downcase</code> <code>char-code-limit</code> <code>characterp</code> <code>string</code> <code>string=</code> <code>string-equal</code> <code>string-lessp</code> <code>string-upcase</code> <code>string-downcase</code> <code>stringp</code> <code>make-string</code> <code>concatenate</code> <code>subseq</code> <code>vector</code> <code>make-array</code> <code>aref</code> <code>svref</code> <code>vectorp</code></p>
@@ -2277,8 +2334,8 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>error</code> <code>warn</code> <code>signal</code> <code>handler-case</code> <code>ignore-errors</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>stream-error</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code></p>
 
     <h3>Objects</h3>
-    <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>satisfies</code></p>
-    <p class="names"><code>standard-object</code> <code>structure-object</code> <code>class</code> <code>standard-class</code> <code>built-in-class</code> <code>structure-class</code> <code>generic-function</code> <code>standard-generic-function</code> <code>method</code> <code>standard-method</code> <code>number</code> <code>real</code> <code>rational</code> <code>integer</code> <code>fixnum</code> <code>character</code> <code>symbol</code> <code>keyword</code> <code>boolean</code> <code>sequence</code> <code>array</code> <code>package</code> <code>stream</code></p>
+    <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>satisfies</code></p>
+    <p class="names"><code>standard-object</code> <code>structure-object</code> <code>class</code> <code>standard-class</code> <code>built-in-class</code> <code>structure-class</code> <code>generic-function</code> <code>standard-generic-function</code> <code>method</code> <code>standard-method</code> <code>method-combination</code> <code>number</code> <code>real</code> <code>rational</code> <code>integer</code> <code>fixnum</code> <code>character</code> <code>symbol</code> <code>keyword</code> <code>boolean</code> <code>sequence</code> <code>array</code> <code>package</code> <code>stream</code></p>
     <p class="aside">The second list is names of classes and of types, which <code>defmethod</code>, <code>typep</code> and <code>find-class</code> take. <code>list</code>, <code>cons</code>, <code>null</code>, <code>vector</code>, <code>string</code>, <code>function</code>, <code>atom</code>, <code>t</code> and the types of conditions are such names too, and stand in the lists of what else they are.</p>
 
     <h3>Printing and reading</h3>

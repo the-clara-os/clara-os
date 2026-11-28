@@ -3467,6 +3467,212 @@ Infrastructure, done:
   error (#265); and `most-positive-fixnum` and `most-negative-fixnum`
   are not there, which the transcript had to write out as numbers
   (#266).
+- **Method combinations** (2026-11-28, version 0.0.71). The methods of a
+  generic function can be put together in other ways than the standard
+  one, which is Julio's issue #68. `(defgeneric total (thing)
+  (:method-combination +))` was answered with "which is not here yet",
+  a method with `+` before its parameters was refused, and there was
+  no `define-method-combination`. All three are taken now, and with a
+  second method for NUMBER that gives 100, `(total 5)` is 105, as in
+  SBCL. The nine combinations that Common Lisp has built in are there,
+  `+`, `and`, `append`, `list`, `max`, `min`, `nconc`, `or` and
+  `progn`, with `:most-specific-last`; `define-method-combination` in
+  its short form (`:operator`, `:identity-with-one-argument`) and in
+  its long form (groups of methods by patterns or by a function,
+  `:order`, `:required`, `(:arguments ...)`, `(:generic-function ...)`,
+  `call-method`, `make-method`); `method-qualifiers`,
+  `invalid-method-error` and `method-combination-error` for the body of
+  a long form; and `(:argument-precedence-order ...)` in `defgeneric`,
+  which the same issue named. `nconc` came with them, in
+  lisp/boot.lisp: it is one of the nine operators and was not there.
+  Every combination but STANDARD makes a form of the methods that fit,
+  `(+ (call-method one) (call-method other))`, which is evaluated once
+  for each list of methods that a call comes to and kept under that
+  list (`combined`, lisp/clos.lisp); STANDARD is put together of
+  closures as it was, and a call there does what it did. Three things
+  are not as in SBCL, on purpose. A method whose words before its
+  parameters have no place in the combination of its generic function
+  is refused when it is defined, as it was for STANDARD, where SBCL
+  waits for the call. A `defgeneric` without `:method-combination` is
+  STANDARD also for a generic function that had another, where SBCL
+  leaves it. And a `defgeneric` lets go of the methods that have no
+  place under the combination it names, where SBCL keeps them and
+  fails at every call that one of them fits: nothing here takes a
+  method away, and a world that is made again of what was typed
+  refuses them too. A combination that is defined again is followed by
+  the generic functions that have it. Nothing in C changed but two
+  rows of the self-test, for `nconc`. DESIGN.md ("Objects") has what
+  was decided, and the other ways.
+  The tests. tools/objects.txt has 73 forms more, 348 in all, which
+  lisp/clos.lisp under SBCL, SBCL's own object system and a kernel
+  answer alike: the issue's forms; `:around` methods around a
+  combination of the short form, `next-method-p` and `call-next-method`
+  in a method of one, one method by itself with two values, under `+`
+  and under `list`; each of the nine, by two methods for an integer;
+  the most specific method first and last; a method for one particular
+  object; a function that SETF writes with; a short form with an
+  operator of its own, with the name as the operator, and defined
+  again with another; what `defgeneric` and `define-method-combination`
+  refuse; a long form with `:around` methods and a `make-method`, in
+  which a method that calls on with another argument is followed; its
+  groups by a function, by patterns with `*`, in either order, with a
+  group that has to have a method and has none; `(:arguments ...)` with
+  every kind of parameter, and `(:generic-function ...)`; the two ways
+  for a body to refuse; a combination that is defined again in the
+  other form, twice, with a method of the old one left each time,
+  which the call names; `call-method` and `make-method` where they
+  mean nothing; and the order of three arguments of three classes,
+  named twice and then left out. What the two systems put differently
+  is asked of lisp/clos.lisp alone (lisp/host/tests.lisp), with SBCL's
+  side beside it where a line says what SBCL does: the method that is
+  refused when it is defined; the `defgeneric` that goes back to
+  STANDARD and lets go of the methods without a place, and leaves one
+  that it cannot ask about; the options that SBCL takes twice or
+  without knowing them; a variable of `(:arguments ...)` for an
+  argument that the generic function has no parameter for, which SBCL
+  makes NIL where the standard has what the variable says itself; and
+  what is kept under a list of methods, and when it is let go. Chance
+  writes methods for two generic functions with LIST, the most
+  specific first and last, and for one with a long form of four
+  groups, 40 definitions with the words before the parameters picked
+  from nine, and 80 calls, which the two systems answer alike. How a
+  `define-method-combination` and a method with a combination's name
+  before its parameters are kept as text is asked beside the other
+  definitions. tools/resumed.txt, on all three machines, defines a
+  generic function with `+` in a world that came back, for an instance
+  that came back with it, and asks for what only this system does: the
+  method that is refused, and the two that are gone after a
+  `defgeneric`. The manual has a section of its own ("How methods are
+  put together") whose sessions are typed at a kernel, and after a
+  start in the world that they saved its three generic functions
+  answer as before.
+  Eighty-one mistakes were planted in lisp/clos.lisp and the transcript,
+  one at a time, each with the host tests up to the end of the object
+  system's section after it, two seconds a case, and eighty were
+  noticed. In the patterns of a group: a `*` that takes nothing, none
+  for a single word, a pattern whose end takes more words. In the
+  groups: every method in the first, a function that is not asked, the
+  other order by default, a `*` taken for a function, `:order` and
+  `:required` not read, a `:description` refused, anything taken for a
+  group. Where a method is defined: `:around` refused and anything
+  taken, under each of the three kinds of combination, no check at
+  all, the words of another kind in the error, a function that is not
+  there yet taken for a no. In the short form: the order the other way
+  and never the other way, the `:around` methods the least specific
+  first, one method always and never through the operator, `:around`
+  methods called without a method that gives a value, a method without
+  a place passed over and called, the operator always LIST, `:operator`
+  and `:identity-with-one-argument` not read, any option taken. In the
+  long form: the two orders exchanged and any order taken, a group
+  that has to have a method not asked, a method without a place passed
+  over, a text before a declaration left in the body, the generic
+  function handed over as its structure, what `defgeneric` wrote not
+  handed on. In the form: a `make-method` that keeps the arguments it
+  was made with, a `call-method` that forgets what comes next. In
+  `(:arguments ...)`, ten: each kind of variable one place off, always
+  there, without what it says itself, or forgotten. In what is kept:
+  kept under nothing, kept across a new method, kept across a
+  combination that is defined again, and a combination that is defined
+  again and not followed. In `defgeneric`: the combination left as it
+  was, the methods without a place kept, every method let go, what was
+  kept not let go, the function made before the checks, an option
+  twice, STANDARD with options, any option and no option for a short
+  form, a name that is no combination taken for STANDARD. In the order
+  of the arguments: the places turned round, names that need not be
+  all of them, the precedence lists and the methods left in the old
+  order. Among the ten: LIST without its operator for one method, `+`
+  always through it, no NCONC. And a name of the system's defined as a
+  combination, the three functions for a body saying nothing and
+  taking anything, `call-method` and `make-method` taken anywhere, no
+  class for a combination, and an answer in the transcript that SBCL
+  does not give. The one that was not noticed is the declarations of a
+  long form's body left out of what it comes to, which changes nothing
+  that can be seen here: the kernel reads a declaration and does
+  nothing with it. Six of the eighty-one were planted again in a built
+  copy of the tree, and three more in `nconc`, which SBCL never loads,
+  with boots after each. The three in `nconc` stop the first boot at
+  the self-test, in five seconds. Of the six, the boot of the
+  transcript at an AArch64 kernel stopped at all, tools/resumed.txt at
+  the two that only this system does, a method that is taken where it
+  should be refused and a `defgeneric` that leaves the combination,
+  and the manual's sessions at two. Listing the mistakes before
+  planting them found five forms of the transcript that could not have
+  told a wrong answer from a right one, and they were changed until
+  they could: an `:around` method that should not be called has to do
+  without `call-next-method` to show that it was not; a method behind
+  a `make-method` has to give back its argument to show that another
+  argument reached it; `(:generic-function ...)` has to be asked
+  whether it is a function; the three arguments whose order is named
+  have to be of three classes, with the methods defined in another
+  order than the right one; and a text has to stand before a
+  declaration.
+  The host tests' time. On the last runs of CI on a slow runner the host
+  tests had taken 117.4 and 117.8 of their 120 seconds (issue #122), so
+  73 forms, the methods at random and some forty checks could not
+  simply be added. The forms that chance writes for both systems
+  (`both`), and the classes at random before them, are now interpreted
+  for SBCL's own object system too, as the forms for lisp/clos.lisp
+  have been since 0.0.70 (`*theirs-compiled*`, `answer-of`): what they
+  ask is which classes can be put in an order and which methods run,
+  and compiling each of those forms for SBCL was a third of what they
+  took. The forms of the transcript stay compiled for SBCL, for the one
+  that it answers differently when it is interpreted. The object
+  system's section takes 0.51 seconds on the Mac where it took 0.51 on
+  main, three runs of each in turn, and 0.55 for 0.54 under the SBCL of
+  CI's container, with 242 checks more, 10,081 for 9,839; with
+  everything compiled as before, the first 70 forms of the transcript
+  by themselves took it to 0.57 on the Mac. The whole of the host tests
+  has 30,133 checks for 29,890, and takes 89 seconds on the Mac.
+  Measured: the world has 55 functions more, 2,891 on AArch64, and the
+  self-test two texts more, 563. Where x86_64 is emulated on the Mac
+  the world is loaded in 10.63 seconds where main's is in 10.50, by the
+  kernel's own figure (10.65, 10.61 and 10.62 against 10.61, 10.54 and
+  10.36, the two builds booted in turn): that is lisp/clos.lisp, a
+  quarter longer than it was. CI's first x86_64 boot has a second or
+  two of its ninety left on a slow runner (issue #213), so six small
+  checks went from tools/session.txt to tools/resumed.txt, where a boot
+  takes seconds: a form of that kind takes 0.023 seconds there (forty
+  of them, typed at an emulated kernel, took 0.93), which is 0.14 for
+  the 0.12. The boot takes 60 to 62 seconds on the Mac before and
+  after. A call: at an AArch64 kernel that the Mac runs itself, 100,000
+  calls of a generic function with `+` and two methods take 20
+  milliseconds, as many as of one with one method the standard way,
+  where the standard way with two methods of which the first calls on
+  takes 40; with LIST and a method for one particular object, where
+  what the methods come to is looked up under their list at every
+  call, they take 120. At an emulated x86_64 kernel the first call of
+  `(total 5)`, which evaluates the form, takes 10 milliseconds and the
+  next ones none that the clock shows, and 100,000 of them take 360
+  where a generic function with one method takes 210. `make test` on
+  the Mac takes 647 seconds with a container running beside it, the
+  first x86_64 boot 62 and the boot of the transcript 23, as before,
+  with 348 forms for 275. In a container of Ubuntu 26.04, where both
+  machines are emulated as on CI, `make` and `make test` take 1,014
+  seconds, the first x86_64 boot 75 as on main, the boot of the
+  transcript 46 where it took 42, and the boot that collects at every
+  safe point 224, as it did. `make sanitize` passes in 20 seconds, and
+  `make test SANITIZE=undefined` in 651 on a copy of the tree, with the
+  C as it is now and before the last change to lisp/clos.lisp. A copy
+  of the disk of Julio's machine, which ran 0.0.69, with a copy of his
+  work disk took the build at once, with the 21 forms of his
+  `/home/defined.lisp`, his commands, his calendar and Galculator. The
+  issue's forms and the manual's long form were typed there and
+  written into that file; they answered after a start in the world
+  that it saved, where a `defgeneric` of TOTAL without the option then
+  left it with no method; and they were there again, 28 forms, in a
+  world that a further upgrade made of the text.
+  What it left: a `defgeneric` that is evaluated again keeps the methods
+  that the earlier one defined with `:method`, where SBCL takes them
+  away, which was so before and is why the transcript has no such form
+  (#268). A form that is typed again stands in the text that is kept
+  where the first one stood, before what it now needs: a `defgeneric`
+  that names a combination which was defined after it is passed over
+  when a world is made again of that text, as a class is that was made
+  a kind of a later one (#269). What `:documentation` says is
+  forgotten, in `define-method-combination` too, and there is no
+  `documentation` and no `describe` (#270). And what `defgeneric`
+  writes after the name of a combination of the long form is refused
+  at the first call, as in SBCL, but in the substrate's words (#271).
 
 Infrastructure, for sessions with budget left over:
 
@@ -5501,11 +5707,9 @@ M19a, M19b and M19c, sound, what they left:
 
 M20a, M20b and M20c, objects, what they left:
 
-- What is not there of the object system. Methods are put together in
-  the standard way and no other: no `define-method-combination`, no
-  `:method-combination` of another name, no `:argument-precedence-order`.
-  No `change-class`, no `update-instance-for-redefined-class` for a
-  program to say what becomes of an instance, no `make-instances-obsolete`.
+- What is not there of the object system. No `change-class`, no
+  `update-instance-for-redefined-class` for a program to say what
+  becomes of an instance, no `make-instances-obsolete`.
   No metaobject protocol: one kind of class that DEFCLASS makes,
   `:metaclass` refused, nothing to ask a class for its slots or the
   classes above it but the functions of CLARA.CLOS, which are internal
@@ -5513,9 +5717,10 @@ M20a, M20b and M20c, objects, what they left:
   of another has to find that one there: a class is not defined before
   the classes above it. `:type` and `:documentation` of a slot are read
   and forgotten; there is no `documentation` and no `describe`. Of
-  these, the ways of putting methods together and
-  `:argument-precedence-order` are #68, `change-class` and its kin #69,
-  and the metaobject protocol #72.
+  these, `change-class` and its kin are #69, the metaobject protocol
+  #72, and `documentation` and `describe` #270. The other ways of
+  putting methods together, and `:argument-precedence-order`, were #68,
+  and are there since 0.0.71 ("Method combinations", above).
 - A function `(setf name)` is a generic function or nothing. DEFUN and
   FUNCTION take no such name, which is the evaluator's and the
   compiler's to learn (`sf_defun`, `sf_function`, `c-defun`): the
