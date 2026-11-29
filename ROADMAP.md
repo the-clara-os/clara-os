@@ -3628,7 +3628,7 @@ Infrastructure, done:
   the world is loaded in 10.63 seconds where main's is in 10.50, by the
   kernel's own figure (10.65, 10.61 and 10.62 against 10.61, 10.54 and
   10.36, the two builds booted in turn): that is lisp/clos.lisp, a
-  quarter longer than it was. CI's first x86_64 boot has a second or
+  quarter longer than it was. CI's first x86_64 boot had a second or
   two of its ninety left on a slow runner (issue #213), so six small
   checks went from tools/session.txt to tools/resumed.txt, where a boot
   takes seconds: a form of that kind takes 0.023 seconds there (forty
@@ -3844,7 +3844,7 @@ Infrastructure, done:
   main's is in 10.84, 10.70 and 10.69, by the kernel's own figure, the
   two builds booted in turn: a difference that is within what one boot
   differs from the next, and some 0.05 seconds by the length of the
-  file. CI's first x86_64 boot has a second or two of its ninety left
+  file. CI's first x86_64 boot had a second or two of its ninety left
   on a slow runner (issue #213), so four small checks went from
   tools/session.txt to tools/resumed.txt, where a boot takes seconds,
   some 0.09 seconds of typing there. `make test` on the Mac takes
@@ -3942,7 +3942,7 @@ Infrastructure, done:
   and the processor runs the texts in 1.74 for 1.67. The texts were 24
   at first, then ten longer ones with HANDLER-CASE around each refusal,
   which cost more than the 24 had, and are 20 short ones now. CI's first
-  x86_64 boot has a second or two of its ninety left on a slow runner
+  x86_64 boot had a second or two of its ninety left on a slow runner
   (issue #213), so six checks that ask nothing of a first boot went from
   tools/session.txt to tools/resumed.txt, some 0.14 seconds of typing on
   the Mac and more where typing is dearer. The world has three
@@ -4295,7 +4295,7 @@ Infrastructure, done:
   object system is 0.55 and the 13 new texts of the self-test 0.1. The
   texts were heavier at first, 0.85 seconds in all, and were written
   again to define as little as shows the thing. CI's first x86_64 boot
-  has a second or two of its ninety left on a slow runner (issue #213),
+  had a second or two of its ninety left on a slow runner (issue #213),
   where a form that is typed costs a tenth of a second: so ten checks
   that ask nothing of a first boot went out of tools/session.txt, three
   that tools/resumed.txt had already and seven that it has now. The
@@ -4325,6 +4325,56 @@ Infrastructure, done:
   forms were typed there, and after a start in the world that it saved
   a type of condition with a report was still there and his six
   commands that push, pull and load ran.
+- **Three minutes for a first boot** (2026-11-29, issue #213; the system
+  is as it was, and so is its version). CI's run for the merge of 0.0.74
+  to 0.0.78 failed in its first boot, and failed there again when it was
+  started again: x86_64 had not said its last line when its ninety
+  seconds were over (46240142504, both attempts). Nothing was wrong with
+  either boot. When tools/boottest.sh gives a boot up it asks where the
+  processor is, twice, a second apart: both times it was running at the
+  first and halted at the second. Both logs end with the kernel's last
+  line, and held against tools/session.txt afterwards, the way the
+  script does it, both have each of its 228 forms answered as written.
+  The same tree had passed half an hour before, on the pull request's
+  run, where that boot took 66 seconds.
+  The two runners were of the slow kind, and no slower than that kind
+  has been: the compiler compiled itself in 3.40 and 3.38 seconds on
+  them, and in 3.41 and 3.39 on the two runs of the day before where the
+  boot took 89 and 88. Twelve of the 35 first x86_64 boots of CI since
+  2026-11-26 were on a runner of that kind, the two of this run among
+  them. What grew is the system. The world has 2,996 functions for the
+  2,837 of 0.0.69 and is made of the files in 24.9 and 25.5 seconds on
+  such a runner for 23.7, and the compiler is held to 593 texts for 561.
+  The 26 checks that the slices since took out of tools/session.txt,
+  for what each added by the Mac's clock, did not make up for that
+  there. So a run on such a runner fails from here on, whatever its
+  change: one run in three.
+  A first boot is given 180 seconds now, on each of the three machines
+  (`TIMEOUT=180` in the Makefile's three lines), which is the second of
+  the three ways of issue #213. Every other boot has what it had, 90
+  seconds unless its line says otherwise. The price: a first boot that
+  stands still is found a minute and a half later. A kernel that checks
+  itself is given three times that, as with every time of its boots
+  (`PATIENCE`). The first session is still no place for what another
+  boot can show: it is typed at three machines in every run, and the
+  job has thirty minutes (issue #93).
+  Checked: `make -n test` differs from main's in those three lines and
+  in nothing else, with `SANITIZE=undefined` and without. CI's failure
+  was made to happen in a container of Ubuntu 26.04 with CI's QEMU,
+  held to 0.55 of a processor (`docker run --cpus=0.55`), which is
+  slower than a slow runner: the first line of `make test` as main has
+  it ended there with `no 'clara: nothing more to do' after 90s of
+  90s`, and the line as it is now passed after 149 seconds, with the
+  session answered as written and the volume in order. (Held to 0.7 of
+  a processor that boot takes 87 seconds there, with either line.) The
+  same line, typed a session whose one form never comes back, `(loop)`,
+  ended after 180 seconds of 180, with the processor at one address at
+  both looks. `make test` on the Mac takes 670 seconds by itself, with
+  its 32,996 host checks and 21 boots, the first x86_64 boot 62; a run
+  of it beside that container had stopped at the host tests, in the
+  check of the sound card's last words that issue #195 is about. Not
+  run: the kernels that check themselves, since no C changed; the pull
+  request's own Sanitizers run boots them.
 
 Infrastructure, for sessions with budget left over:
 

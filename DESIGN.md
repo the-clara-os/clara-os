@@ -4014,8 +4014,9 @@ architectures (kernel/vm.c).
   waits for the bar's words to be that clock's, with nobody telling it,
   and then gives the system's own back and holds the pixels of the bar
   against the day and the time. The first session of a machine has two
-  lines for the clock that wait for nothing: its boot is the one that has
-  the fewest seconds to spare on a slow runner of CI.
+  lines for the clock that wait for nothing: its boot was the one that had
+  the fewest seconds to spare on a slow runner of CI (issue #213), and
+  every machine has one.
 
 ## Settings (decided for issue #58, 2026-11-27)
 
@@ -4113,8 +4114,8 @@ architectures (kernel/vm.c).
   Greenwich's time (issue #218).
 - The application is a file that the launcher loads when it is first
   picked, like Emma, Jaid and Ares, and not a part of the world: it
-  costs a machine nothing until then, and the first boot of CI has no
-  seconds for another file (issue #213). The six variables are named in
+  costs a machine nothing until then, and the first boot of CI had no
+  seconds for another file then (issue #213). The six variables are named in
   lisp/system.lisp as well, which is in the world, because the account
   is written whether the window was ever opened or not; a test holds the
   two lists against each other.

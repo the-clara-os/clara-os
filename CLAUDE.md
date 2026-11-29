@@ -2160,9 +2160,9 @@ Rules:
   before the cursor's cell, as everywhere. tools/resumed.txt opens a
   terminal in two fonts and counts the pixels of its window, numbers that
   the same forms give under SBCL: that was the first session's until
-  0.0.67, and cost the first x86_64 boot most of a second that it has not
-  got (issue #213). tools/session.txt launches the REPL, Emma and Jaid in a
-  font; it unloads Emma again, since the session of the world that came back
+  0.0.67, and cost the first x86_64 boot most of a second that it had not
+  got then (issue #213). tools/session.txt launches the REPL, Emma and Jaid in
+  a font; it unloads Emma again, since the session of the world that came back
   wants no package of hers there. The files of Serif say how far their
   letters reach below the baseline as a distance, 236, where a number below
   nought is meant, and `fit` takes either: `*font-facts*` has what FreeType
@@ -2240,8 +2240,10 @@ Rules:
   host test waits for a second to be over, since the host tests have no
   time to spare (issue #122): that the thread wakes by itself is
   tools/resumed.txt's to show, on all three machines, in the world that
-  came back, whose boots take seconds. It is not tools/session.txt's: on a
-  slow runner of CI the first x86_64 boot has taken 88 of its 90 seconds,
+  came back, whose boots take seconds. It is not tools/session.txt's:
+  that session is typed at three machines, and on a slow runner of CI the
+  first x86_64 boot takes a minute and a half of the three that a first
+  boot is given (issue #213, `TIMEOUT=180` in the Makefile's lines),
   so nothing that waits, and no function that has to be compiled for it,
   goes into that session for a thing that another boot can show. A
   session never shows the time. It holds the bar against
@@ -2503,9 +2505,9 @@ Rules:
   for: a sixth key means fewer words for the others. A boot presses the
   two keys in tools/volumes.txt, where Emma has a file of two lines open,
   and holds the row against `lit`, with a string that ends before the
-  cursor's cell. It is not tools/session.txt's to show, which has no
-  seconds for it on x86_64 (issue #213). That session pays for the file
-  all the same: it launches Emma, unloads it and launches it again, on
+  cursor's cell. It is not tools/session.txt's to show, which had no
+  seconds for it on x86_64 then (issue #213). That session pays for the
+  file all the same: it launches Emma, unloads it and launches it again, on
   all three machines, so what is added to lisp/emma.lisp is compiled
   six times a run of `make test`. The six functions of finding made a
   load 0.06 seconds longer where x86_64 is emulated, 0.62 for 0.56
@@ -2887,7 +2889,18 @@ Rules:
   QEMU are older than Homebrew's, and the runners have no hardware
   acceleration, so both machines are emulated there: the code has to build
   without warnings under both compilers, and a boot check must not depend
-  on how fast the machine is. The tools `make test` needs are installed in
+  on how fast the machine is. The time that a boot is given is the one
+  thing that does: one run in three is on a runner that takes a quarter
+  to a third longer than the others, where the first x86_64 boot, which
+  makes the world of the files and is typed all of tools/session.txt,
+  takes a minute and a half. So the first boot of each machine is given three
+  (`TIMEOUT=180` in the Makefile's lines, issue #213). A boot that ends
+  with `no 'clara: nothing more to do' after 90s of 90s` was late and not
+  wrong when its log has that line all the same, and when the second of
+  the two places of its processor, which are asked for a second apart,
+  is where the kernel halts (`HLT=1` in monitor-<name>.log of the run's
+  artifact): then its line in the Makefile is given more time. The
+  tools `make test` needs are installed in
   the workflow's first step and listed at the top of the Makefile; a new
   one goes into both in the same change. fsck.fat there is stricter than
   the Mac's fsck_msdos, so a change to tools/mkdisk.py or to how
