@@ -3366,9 +3366,10 @@ architectures (kernel/vm.c).
 - The hint is a block under the opening parenthesis, in a paler shade
   than a cursor would have, with the parenthesis in its colour on it. It
   is there while the character before the cursor is the closing one of
-  that pair: at a prompt, where the cursor is at the end of the line, the
-  character typed last. It is what a form's author looks for at that
-  moment, where the form began that the parenthesis has just ended. It is
+  that pair: at a prompt that is the character typed last, until an arrow
+  takes the cursor into the line (The cursor of a line, below). It is
+  what a form's author looks for at that moment, where the form began
+  that the parenthesis has just ended. It is
   drawn only where the window shows the opening one, and nothing says
   where that is when it has left the window.
 - Which parentheses count is asked in one place, lisp/syntax.lisp, the
@@ -3575,17 +3576,17 @@ architectures (kernel/vm.c).
   arrows mean nothing while it is typed.
 - The line editor learned one thing. `clara.console:read-edited-line`
   asks a function, when it is given one, about a key that types no
-  character, and when the function gives a line, it takes the line that
-  is there back a character at a time and types the other one after it.
-  So a window echoes a line that comes back as it echoes any line: the
-  colours of its parentheses, the hint, the rows that a long line goes on
-  in, and the rows that come down again when it goes. And such a line
-  holds what could have been typed and nothing else, whatever a program
-  has put among the lines. The price is that a line comes back at the
-  pace of typing, which goes through the line once for every character:
-  a line of 40 characters comes and goes in 0.7 ms under hvf, one of 200
-  in 8 ms, one of 1000 in 0.15 s, and one of 4096, the longest that a
-  prompt reads, in 2.3 s.
+  character, and when the function gives a line, that line stands in the
+  place of the one that is there. A window echoes a line that comes back
+  as it echoes any line: the colours of its parentheses, the hint, the
+  rows that a long line goes on in, and the rows that come down again
+  when it goes. And such a line holds what could have been typed and
+  nothing else, whatever a program has put among the lines. Until 0.0.78
+  the line that was there was taken back a character at a time and the
+  other one typed after it, which went through the line once for every
+  character: a line of 4096 characters, the longest that a prompt reads,
+  came and went in 2.3 s. Since the cursor moves (The cursor of a line,
+  below) the window is told the line once, and that one takes 18 ms.
 - A line that the arrows leave is left as it stands. The lines are two
   lists while a line is read, the ones before the line that the window
   shows and the ones after it, and an arrow moves that line from the one
@@ -3620,6 +3621,90 @@ architectures (kernel/vm.c).
   keyboard in a REPL's window, read a line a second time, leave a line
   that is begun and come back to it, and bring a line back in the world
   that was saved, after the machine has started again.
+
+## The cursor of a line (decided for issue #77, 2026-11-29)
+
+- The arrows left and right move the cursor in the line that is being
+  typed in a REPL window (Julio: "Left and right arrow should move the
+  cursor left and right in the REPL."), a character at a time and no
+  further than the line's two ends, which Home and End take it to. What
+  is typed goes in where the cursor stands, Backspace takes out the
+  character before it and Delete the one that it stands at, and Enter
+  reads the whole line wherever it is. Those are Emma's keys with Emma's
+  meanings, so a hand that knows the one window knows the other.
+- Delete took the last character back in a window until 0.0.78, as
+  Backspace does. That is the serial port's meaning of the code, which a
+  terminal's Backspace key sends there. What is typed in a window comes
+  from a keyboard, which has a key of its own for that, so in a window
+  Delete is the key that it is in Emma, and at the end of a line it takes
+  out nothing. The first prompt and the serial port are as they were.
+- The cursor moves in a window and nowhere else. The console of the first
+  prompt and the serial port write a line to a stream as it is typed, a
+  character and a rubout at a time, and on the serial port an arrow is
+  three bytes that nothing there reads as a key (issue #166). So the line
+  editor that every prompt shares, `clara.console:read-edited-line`, has
+  a cursor that moves only where somebody echoes for it, and without that
+  the cursor is the line's end, as it was.
+- On the console a key costs what it cost before. The line editor knows
+  how much of a line a key leaves as it was, and says so where a stream
+  is written; only a terminal, which may be told any line, looks for the
+  difference itself. The boot that collects at every safe point types a
+  thousand characters on the console, where every call and every turn of
+  a loop is a collection, and a look through the line at every key had
+  that boot take twice its time.
+- Any line that is read in a window has the cursor, a program's as well
+  as a listener's. The arrows up and down are a listener's alone, since a
+  program's line is not remembered; a line that is typed is changed in
+  the same way whoever asked for it.
+- The line editor keeps the line and the place of the cursor, and tells
+  the terminal both whenever either has changed: the line as it is now,
+  and how many of its characters stand before the cursor. It does not say
+  what changed. The terminal keeps the line as its rows show it, finds
+  the first character at which the two differ, takes back what it drew
+  from there on, from the line's end, and draws what the line has there
+  now. So there is one way for everything that happens to a line: a
+  character at its end, which is one cell drawn, as it always was; a
+  character that goes in or out anywhere before that; and a line that the
+  arrows up and down bring back, which stands in the other's place at
+  once and is no longer typed a character at a time.
+- What stands behind a change is drawn again, and not moved by a cell. A
+  character that goes into the middle of a line can give every
+  parenthesis behind it another colour, by lying deeper or less deep, or
+  none at all, when it is the quotation mark that makes a string of the
+  rest; and it can move where a row ends, for an emoji that the row has
+  one cell left for. Drawing the rest of the line is right in all of
+  those, and it is what the terminal already knew how to do.
+- A line that is longer than a row is taken back through its rows and
+  typed forward through them again. In a window that is full, the rows
+  above the line come down as it goes back and move up as it comes
+  again: the window is drawn once for that, when the line has gone back
+  as far as it goes, and not once for every row.
+- The hint goes by the character before the cursor, as it does in Emma,
+  and no longer by the line's last (Parentheses, above): the arrow left
+  from behind a form's last parenthesis goes through the hints of the
+  ones before it.
+- A character that takes no cell, one that only says how another is
+  shown, has no place for a cursor to stand at, so the arrows pass it:
+  each arrow moves the cursor by something that the row shows. Backspace
+  and Delete still take out one character, whether or not it shows.
+- A line that the arrows up and down bring back has the cursor at its
+  end, where what a hand most often wants of such a line is typed: the
+  rest of a form, or Enter.
+- What it costs, under hvf, in a window of 80 columns: a character at
+  the end of a line is what it was; a character at the start of a line
+  of 40 characters, which draws all of them again, 0.15 ms, of 200
+  characters 0.8 ms, of 1000 characters 4 ms, and of 4096, the longest
+  that a prompt reads, 17 ms. A line that comes back, and goes again:
+  0.2 ms for 40 characters, 0.8 ms for 200, 4 ms for 1000 and 18 ms for
+  4096, where typing them took 0.7 ms, 8 ms, 0.15 s and 2.3 s. The
+  comparison of the two lines is paid at every key: 4096 characters
+  typed one after another, which is what Ctrl-V does with a line of that
+  length, take 1.36 s where they took 1.20 s (issue #164).
+- What is not there: the pointer does not place the cursor, since a
+  click in a terminal begins what is highlighted; what is highlighted of
+  the line that is being typed is not cut, and is not typed over; the
+  cursor moves by a character and not by a word; and the first prompt and
+  the serial port have none of it. Each is an issue.
 
 ## The letters of a window (decided for issue #51, 2026-11-25)
 

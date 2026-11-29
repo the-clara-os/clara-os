@@ -238,6 +238,23 @@ T
 ^M sendkey up
 ^M sendkey ret
 T
+> (list (until (shows 3 "> (" '(2 0))) (cursor-at 3 3))                  ; the arrow left, twice: the cursor is in the line
+^M sendkey up
+^M sendkey left
+^M sendkey left
+(OK OK)
+> (list (clara:wait-event *seen* 60000) (cursor-at 2 5)                  ; what is typed goes in there, before the k; End
+        (until (and (shows 3 "> (list (k))" '(2 0) '(8 1) '(10 1) '(11 0)) (shows 4 "(K) ")))) ; takes it behind the line
+^M sendkey l
+^M sendkey i
+^M sendkey s
+^M sendkey t
+^M sendkey spc
+^M sendkey shift-9
+^M sendkey end
+^M sendkey shift-0
+^M sendkey ret
+(T OK OK)
 > (list 'stopped (clara:wait-event *seen* 60000))
 ^T (loop)
 ^M sendkey ctrl-c

@@ -2106,10 +2106,10 @@ Rules:
   nowhere else, and only a listener's, one that was read while
   `clara.listener:*begun*` was a string. `clara.console:read-edited-line`
   knows nothing of any of that: it asks RECALL about a key that types no
-  character, and a line that RECALL gives is typed through the two
-  functions that every key goes through, `lose` and `gain`. Whatever
-  changes a line there goes through those two, or a terminal's `cells`
-  no longer say where the line was drawn. In the tests a listener's line
+  character, and a line that RECALL gives stands in the place of the one
+  that is there, through the one function that every change to a line
+  goes through, `becomes` (below, under the cursor of a line). In the
+  tests a listener's line
   that an earlier test typed is among the lines, so a test that looks at
   them sets them first, and the section ends with none; that an arrow
   did nothing is seen by typing a character after it, since a row that
@@ -2122,6 +2122,63 @@ Rules:
   them once and tools/resumed.txt again, in the world that came back, so
   a line that is typed into such a window before either changes both
   lists.
+- The cursor of a line (Julio's issue #77; DESIGN.md has what was
+  decided). `clara.console:read-edited-line` keeps the line and how many
+  of its characters stand before the cursor (`point`), and whatever
+  changes either goes through `becomes`, which tells ECHO the two, the
+  line as it is and the place, and nothing of what changed. Without ECHO
+  the cursor is the line's end, the stream is written a rubout and a
+  character at a time as far as the two lines differ, and Delete does
+  what Backspace does, since the Backspace key of a terminal on the
+  serial port sends that code; with ECHO it takes out the character that
+  the cursor stands at. `becomes` is told how many of the line's first
+  characters are as they were, and a key at the end of a line calls
+  nothing there that it did not call before a line had a cursor:
+  `alike` is for a line that RECALL gives where nobody echoes. The boot
+  that collects at every safe point types tools/stress.txt on that
+  console, a thousand characters, and every call of a function in Lisp
+  and every turn of a loop is a collection there. A look through the
+  line at every key, which the first commit of 0.0.79 had, took that
+  boot from 410 seconds to 723 on CI, and the same boot of the kernel
+  that checks itself past its job's hour. After a change to what a key
+  at the first prompt goes through, hold the time of aarch64-stress
+  against main's on the Mac, 38 seconds, before CI does it. RECALL is asked with the key, the
+  line and the place, and gives a line and a place, two values; what it
+  gives is typed (`typeable`) unless it is the line itself. The codes of
+  the arrows are lisp/input.lisp's, which is loaded after
+  lisp/console.lisp, so what an arrow means is said by `read-text-line`
+  in lisp/terminal.lisp: left, right, Home and End for any line that is
+  read in a window, up and down for a listener's. In the terminal,
+  `echoed` is the line as the rows show it, `cells` where each of its
+  characters was drawn, the last one first, and `point` the cell of the
+  character that the cursor stands before, or NIL at the line's end.
+  `echo` takes back what stands behind the characters that the two lines
+  begin with alike (`take-back`, from the line's end, with the window
+  drawn once afterwards when rows came back into it: `later`) and draws
+  what the new line has there (`gain`), each parenthesis in the colour
+  that one `scan` of the whole line gives it. A new way of changing a
+  line is another line handed to `becomes`: nothing draws a character of
+  a line but `gain`, and nothing takes one back but `take-back`, or
+  `cells` no longer say where the line is. `show-cursor` draws the bar
+  at `point` when the window shows its row, the hint is for the
+  character before the cursor, and CLEAR and `begin` forget `point` with
+  `cells`. The arrows pass a character that takes no cell (`shows-p`,
+  `leftwards`, `rightwards`). In the tests `echoed` tells the terminal a
+  line and a place as the line editor would, after `begins`, with no
+  thread and nothing to wait for; `line-shows-p` holds the rows against
+  strings with the bar under the cursor's cell (`cell-barred-p`), which
+  `row-shows-p` cannot, an expectation of whose row ends before the
+  cursor; `work` counts what one call takes back, draws and draws again,
+  which is how the tests know that a character at the end of a line is
+  still one cell drawn; the walk of lines and places holds every step
+  against a string and a number; and the walk of keys has the arrows
+  left and right, Home, End and Delete among its keys. A key that the
+  line editor learns is taught to both walks. tools/resumed.txt presses
+  the arrows in the REPL's window of the world that came back, whose
+  prompt is in its fourth row by then, and types into the middle of a
+  line that the arrow up brought back: the line that it reads is one
+  more for tools/upgrade.txt to count, and the picture on the website
+  shows it, so its `alt` in site/index.html says so.
 - Text in cells, and the letters of a window (Julio's issue #51; DESIGN.md
   has what was decided). `clara.draw:draw-cells`, `cell-width` and
   `cell-height` are text a character to the cell: in the console's letters
@@ -2308,7 +2365,13 @@ Rules:
   running: one run in three of the host tests on CI, and every run in the
   container, whose SBCL is older and slower. A test that stops a thread
   waits for what says how far the thread has come, not for the thread to
-  be there. Under SBCL a thread can be stopped before it has run at all,
+  be there. `eventually`, which is how the host tests wait, looks every
+  millisecond for the first fifth of a second and every five from then
+  on, five seconds in all: a run waits some 1,300 times, mostly for a
+  millisecond or two, and slept through six of its ninety seconds when it
+  looked every five from the start (0.0.79; issue #122). A test that
+  passed only because a wait was that coarse has a race, and is given the
+  thing to wait for. Under SBCL a thread can be stopped before it has run at all,
   and on CI one is: lisp/host/clara.lisp lets go of a thread that SBCL no
   longer has when the list of threads is asked for, since such a thread
   never took itself off, and the last check of the tests wants that list
