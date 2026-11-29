@@ -1,3 +1,5 @@
+> (cl:in-package "COMMON-LISP-USER")
+#<PACKAGE "COMMON-LISP-USER">
 > (defclass shape () ((name :initarg :name :initform "a shape" :accessor name)))
 #<STANDARD-CLASS SHAPE>
 > (defclass circle (shape) ((radius :initarg :radius :initform 1 :accessor radius)))
@@ -835,3 +837,314 @@ NOTHING-MUCH
 NOTHING-MUCH
 > (idle 5)
 (NOW 1)
+> (defclass account ()
+    ((owner :initarg :owner :accessor holder) (balance :initarg :balance :initform 0 :accessor balance) (memo :accessor memo)))
+#<STANDARD-CLASS ACCOUNT>
+> (defclass savings (account) ((rate :initarg :rate :initform 2 :accessor rate) (term :initform (* 6 2) :accessor term)))
+#<STANDARD-CLASS SAVINGS>
+> (defvar *a* (make-instance 'account :owner "Clara" :balance 10))
+*A*
+> (list (eq (change-class *a* 'savings) *a*) (class-name (class-of *a*)) (typep *a* 'savings))
+(T SAVINGS T)
+> (list (holder *a*) (balance *a*) (rate *a*) (term *a*) (slot-boundp *a* 'memo))
+("Clara" 10 2 12 NIL)
+> *a*
+#<SAVINGS {...}>
+> (progn (change-class *a* (find-class 'account))
+         (list (class-name (class-of *a*)) (holder *a*) (slot-exists-p *a* 'rate) (handler-case (rate *a*) (error () 'no-rate))))
+(ACCOUNT "Clara" NIL NO-RATE)
+> (progn (change-class *a* 'savings :rate 5 :owner "Sam") (list (holder *a*) (balance *a*) (rate *a*) (term *a*)))
+("Sam" 10 5 12)
+> (defclass noted (account) ((memo :initform 'none) (extra :initform 'more)))
+#<STANDARD-CLASS NOTED>
+> (let ((a (make-instance 'account :owner "Nora")))
+    (change-class a 'noted)
+    (list (slot-boundp a 'memo) (slot-value a 'extra) (balance a)))
+(NIL MORE 0)
+> (defclass office () ((city :allocation :class :initform 'boston :accessor city) (staff :initform 3 :accessor staff)))
+#<STANDARD-CLASS OFFICE>
+> (defclass kiosk () ((city :initform 'nowhere :accessor city) (staff :allocation :class :initform 1 :accessor staff)))
+#<STANDARD-CLASS KIOSK>
+> (let ((office (make-instance 'office))) (setf (staff office) 9) (change-class office 'kiosk) (list (city office) (staff office)))
+(BOSTON 1)
+> (let ((kiosk (make-instance 'kiosk)))
+    (setf (city kiosk) 'salem)
+    (change-class kiosk 'office)
+    (list (city kiosk) (staff kiosk) (city (make-instance 'office))))
+(BOSTON 1 BOSTON)
+> (defclass lending () ((due :allocation :class)))
+#<STANDARD-CLASS LENDING>
+> (defclass owing () ((due :initform 'soon)))
+#<STANDARD-CLASS OWING>
+> (let ((x (make-instance 'lending))) (change-class x 'owing) (slot-boundp x 'due))
+NIL
+> (defvar *changes* nil)
+*CHANGES*
+> (defmethod update-instance-for-different-class :before ((old account) (new savings) &key bonus)
+    (push (list (class-name (class-of old)) (class-name (class-of new)) (eq old new) (holder old) (slot-exists-p old 'rate)
+                (slot-boundp new 'rate) bonus)
+          *changes*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT SAVINGS)>
+> (let ((a (make-instance 'account :owner "Flo"))) (change-class a 'savings :bonus 7) (list (rate a) *changes*))
+(2 ((ACCOUNT SAVINGS NIL "Flo" NIL NIL 7)))
+> (defclass valued () ((value :initform 1 :accessor value-of) (owner :initarg :owner :accessor holder)))
+#<STANDARD-CLASS VALUED>
+> (defmethod update-instance-for-different-class :before ((old account) (new valued) &key)
+    (setf (value-of new) (* 100 (balance old))))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT VALUED)>
+> (defmethod update-instance-for-different-class :after ((old account) (new valued) &key)
+    (push (list 'after (value-of new) (balance old)) *changes*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (ACCOUNT VALUED)>
+> (let ((x (make-instance 'account :owner "Xi" :balance 3)))
+    (change-class x 'valued)
+    (list (value-of x) (holder x) (slot-exists-p x 'balance) (car *changes*)))
+(300 "Xi" NIL (AFTER 300 3))
+> (defmethod update-instance-for-different-class :around ((old valued) (new account) &key) (call-next-method) 'ignored)
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AROUND (VALUED ACCOUNT)>
+> (let ((x (make-instance 'valued :owner "Yo"))) (list (eq x (change-class x 'account)) (holder x) (balance x)))
+(T "Yo" 0)
+> (change-class (make-instance 'account :owner "Zed") 'savings :bogus 1)
+error: an instance of ACCOUNT cannot be given the class SAVINGS with :BOGUS: no slot is filled by it, and no method takes it
+> (let ((a (make-instance 'account :owner "Abe")))
+    (list (handler-case (change-class a 'savings :bogus 1) (error () 'refused))
+          (class-name (class-of a)) (slot-exists-p a 'rate) (holder a)))
+(REFUSED ACCOUNT NIL "Abe")
+> (let ((a (make-instance 'account :owner "Abe"))) (change-class a 'savings :bogus 1 :allow-other-keys t) (rate a))
+2
+> (change-class (make-instance 'office) 'kiosk :staff)
+error: an instance of OFFICE is given the class KIOSK with keywords and values in turn, and :STAFF has no value
+> (let ((a (make-instance 'account :owner "Lo"))) (change-class a 'logged :note 'changed) (seen a))
+(((SEEN) CHANGED))
+> (defclass fussy (account) ((extra :initform 1)))
+#<STANDARD-CLASS FUSSY>
+> (defmethod update-instance-for-different-class :before ((old account) (new fussy) &key)
+    (setf (holder new) "changed")
+    (error "no change today"))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT FUSSY)>
+> (let ((a (make-instance 'account :owner "Ann" :balance 5)))
+    (list (handler-case (change-class a 'fussy) (error () 'failed))
+          (class-name (class-of a)) (holder a) (balance a) (slot-exists-p a 'extra)))
+(FAILED ACCOUNT "Ann" 5 NIL)
+> (defclass costly (account) ((fee :initform (error "no fee yet") :accessor fee)))
+#<STANDARD-CLASS COSTLY>
+> (defvar *e* (make-instance 'account :owner "Eve"))
+*E*
+> (change-class *e* 'costly)
+error: no fee yet
+> (list (class-name (class-of *e*)) (slot-exists-p *e* 'fee))
+(ACCOUNT NIL)
+> (progn (defclass costly (account) ((fee :initform 3 :accessor fee)))
+         (change-class *e* 'costly)
+         (list (class-name (class-of *e*)) (fee *e*) (holder *e*)))
+(COSTLY 3 "Eve")
+> (change-class 5 'savings)
+error: CHANGE-CLASS has no method for the arguments (5 #<STANDARD-CLASS SAVINGS>)
+> (change-class *a* 'integer)
+error: CHANGE-CLASS has no method for the arguments (#<SAVINGS {...}> #<BUILT-IN-CLASS INTEGER>)
+> (change-class *a* 'no-such-class)
+error: there is no class named NO-SUCH-CLASS
+> (handler-case (change-class *a*) (error () 'too-few))
+TOO-FEW
+> (handler-case (change-class (make-coin :value 1) 'account) (error () 'a-structure))
+A-STRUCTURE
+> (defclass sized () ((size :initarg :size :initform 'small :accessor size-of)) (:default-initargs :size 'large))
+#<STANDARD-CLASS SIZED>
+> (list (size-of (make-instance 'sized)) (size-of (change-class (make-instance 'account :owner "Di") 'sized)))
+(LARGE SMALL)
+> (defmethod change-class :before ((a account) (new standard-class) &rest initargs)
+    (push (list 'changing (class-name new) initargs) *changes*))
+#<STANDARD-METHOD CHANGE-CLASS :BEFORE (ACCOUNT STANDARD-CLASS)>
+> (progn (change-class (make-instance 'account :owner "Mo") 'savings :rate 9) (cadr *changes*))
+(CHANGING SAVINGS (:RATE 9))
+> (defgeneric kind-of-account (a) (:method ((a account)) 'plain) (:method ((a savings)) (list 'savings (call-next-method))))
+#<STANDARD-GENERIC-FUNCTION KIND-OF-ACCOUNT (2)>
+> (let ((a (make-instance 'account :owner "Kim")))
+    (list (kind-of-account a) (progn (change-class a 'savings) (kind-of-account a))
+          (progn (change-class a 'account) (kind-of-account a))))
+(PLAIN (SAVINGS PLAIN) PLAIN)
+> (let ((a (make-instance 'savings :owner "Sue" :rate 7)))
+    (slot-makunbound a 'term)
+    (change-class a 'savings)
+    (list (rate a) (slot-boundp a 'term)))
+(7 NIL)
+> (defvar *updates* nil)
+*UPDATES*
+> (defclass plan () ((a :initarg :a) (b :initarg :b)))
+#<STANDARD-CLASS PLAN>
+> (defmethod update-instance-for-redefined-class :before ((p plan) added discarded plist &rest initargs)
+    (push (list added discarded plist initargs) *updates*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (PLAN T T T)>
+> (defvar *p* (make-instance 'plan :a 1 :b 2))
+*P*
+> (progn (defclass plan () ((b :initarg :b) (d :initform 'new))) *updates*)
+NIL
+> (list (slot-value *p* 'b) (slot-value *p* 'd) (slot-exists-p *p* 'a) *updates*)
+(2 NEW NIL (((D) (A) (A 1) NIL)))
+> (progn (slot-value *p* 'b) (length *updates*))
+1
+> (progn (defclass plan () ((b :initarg :b) (d :initform 'new))) (slot-value *p* 'b) (length *updates*))
+1
+> (progn (defclass plan () ((d :initform 'new) (b :initarg :b))) (list (slot-value *p* 'b) (slot-value *p* 'd) (car *updates*)))
+(2 NEW (NIL NIL NIL NIL))
+> (defmethod update-instance-for-redefined-class :after ((p plan) added discarded plist &rest initargs)
+    (push (list 'after (slot-exists-p p 'b) (mapcar (lambda (name) (slot-value p name)) added)) *updates*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (PLAN T T T)>
+> (progn (defclass plan () ((d :initform 'new) (e :initform 'newer)))
+         (slot-value *p* 'd)
+         (list (car *updates*) (cadr *updates*)))
+((AFTER NIL (NEWER)) ((E) (B) (B 2) NIL))
+> (defclass spot () ((x :initarg :x) (y :initarg :y)))
+#<STANDARD-CLASS SPOT>
+> (defvar *spot* (make-instance 'spot :x 3 :y 4))
+*SPOT*
+> (defmethod update-instance-for-redefined-class :after ((s spot) added discarded plist &rest initargs)
+    (when (member 'sum added)
+      (setf (slot-value s 'sum) (+ (getf plist 'x) (getf plist 'y)))))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (SPOT T T T)>
+> (progn (defclass spot () ((sum :initform 0))) (slot-value *spot* 'sum))
+7
+> (defclass keeper () ((k :initarg :k) (v :initarg :v) (w :initform 'w0)))
+#<STANDARD-CLASS KEEPER>
+> (defmethod update-instance-for-redefined-class :before ((p keeper) added discarded plist &rest initargs)
+    (push (list 'keeper added discarded plist) *updates*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (KEEPER T T T)>
+> (defvar *k* (make-instance 'keeper :k 1 :v 2))
+*K*
+> (progn (defclass keeper () ((v :initarg :v) (x :initform 'x0)))
+         (defclass keeper () ((k :initarg :k :initform 'k-again) (v :initarg :v) (y :initform 'y0)))
+         (list (slot-value *k* 'k) (slot-value *k* 'v) (slot-value *k* 'y) (car *updates*)))
+(1 2 Y0 (KEEPER (Y) (W) (W W0)))
+> (progn (update-instance-for-redefined-class *k* nil nil nil :v 7) (list (slot-value *k* 'v) (car *updates*)))
+(7 (KEEPER NIL NIL NIL))
+> (defclass frail () ((a :initarg :a)))
+#<STANDARD-CLASS FRAIL>
+> (defvar *fr* (make-instance 'frail :a 5))
+*FR*
+> (defclass frail () ((a :initarg :a) (b :initform (error "no b yet")) (c :initform 3)))
+#<STANDARD-CLASS FRAIL>
+> (slot-value *fr* 'a)
+error: no b yet
+> (list (handler-case (slot-value *fr* 'a) (error () 'still-failing))
+        (handler-case (slot-exists-p *fr* 'c) (error () 'still-failing)))
+(STILL-FAILING STILL-FAILING)
+> (progn (defclass frail () ((a :initarg :a) (b :initform 2) (c :initform 3)))
+         (list (slot-value *fr* 'a) (slot-value *fr* 'b) (slot-value *fr* 'c)))
+(5 2 3)
+> (defclass ledger () ((entries :initarg :entries)))
+#<STANDARD-CLASS LEDGER>
+> (defvar *ledger* (make-instance 'ledger :entries '(1 2)))
+*LEDGER*
+> (defvar *tries* 0)
+*TRIES*
+> (defmethod update-instance-for-redefined-class :before ((l ledger) added discarded plist &rest initargs)
+    (setq *tries* (+ *tries* 1))
+    (error "the ledger is not brought up: ~S" plist))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (LEDGER T T T)>
+> (defclass ledger () ((lines :initform nil)))
+#<STANDARD-CLASS LEDGER>
+> (slot-value *ledger* 'lines)
+error: the ledger is not brought up: (ENTRIES (1 2))
+> (list (handler-case (slot-value *ledger* 'lines) (error () 'again)) *tries*)
+(AGAIN 2)
+> (progn (defmethod update-instance-for-redefined-class :before ((l ledger) added discarded plist &rest initargs)
+           (setq *tries* (list added discarded plist)))
+         (list (slot-value *ledger* 'lines) *tries*))
+(NIL ((LINES) (ENTRIES) (ENTRIES (1 2))))
+> (defclass trunk () ((rings :initform 1)))
+#<STANDARD-CLASS TRUNK>
+> (defclass twig (trunk) ((leaves :initform 2)))
+#<STANDARD-CLASS TWIG>
+> (defmethod update-instance-for-redefined-class :before ((tr trunk) added discarded plist &rest initargs)
+    (push (list (class-name (class-of tr)) added discarded plist) *updates*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (TRUNK T T T)>
+> (defvar *trunk* (make-instance 'trunk))
+*TRUNK*
+> (defvar *twig* (make-instance 'twig))
+*TWIG*
+> (progn (setq *updates* nil) (list (eq (make-instances-obsolete (find-class 'trunk)) (find-class 'trunk)) *updates*))
+(T NIL)
+> (list (slot-value *twig* 'leaves) (slot-value *trunk* 'rings) *updates*)
+(2 1 ((TRUNK NIL NIL NIL) (TWIG NIL NIL NIL)))
+> (progn (setq *updates* nil) (slot-value *twig* 'leaves) (slot-value *trunk* 'rings) *updates*)
+NIL
+> (progn (setq *updates* nil)
+         (list (make-instances-obsolete 'twig) (slot-value *trunk* 'rings) (slot-value *twig* 'leaves) *updates*))
+(TWIG 1 2 ((TWIG NIL NIL NIL)))
+> (progn (setf (slot-value *trunk* 'rings) 40) (make-instances-obsolete 'trunk) (slot-value *trunk* 'rings))
+40
+> (progn (make-instances-obsolete 'trunk)
+         (slot-value *twig* 'leaves)
+         (slot-value *trunk* 'rings)
+         (setq *updates* nil)
+         (defclass frail () ((a :initarg :a) (b :initform 2) (c :initform 3) (d :initform 4)))
+         (list (slot-value *twig* 'leaves) (slot-value *trunk* 'rings) (slot-value *fr* 'd) *updates*))
+(2 40 4 NIL)
+> (defgeneric poked (thing) (:method ((thing trunk)) 'poked))
+#<STANDARD-GENERIC-FUNCTION POKED (1)>
+> (progn (make-instances-obsolete 'trunk) (setq *updates* nil) (list (poked *twig*) *updates*))
+(POKED ((TWIG NIL NIL NIL)))
+> (progn (make-instances-obsolete 'trunk)
+         (setq *updates* nil)
+         (list (class-name (class-of *trunk*)) *updates* (slot-value *trunk* 'rings) (length *updates*)))
+(TRUNK NIL 40 1)
+> (defclass stump () ((rings :initform 0) (moss :initform 'green)))
+#<STANDARD-CLASS STUMP>
+> (progn (make-instances-obsolete 'trunk)
+         (setq *updates* nil)
+         (change-class *trunk* 'stump)
+         (list *updates* (slot-value *trunk* 'rings) (slot-value *trunk* 'moss)))
+(((TRUNK NIL NIL NIL)) 40 GREEN)
+> (defvar *old-trunk* (make-instance 'trunk))
+*OLD-TRUNK*
+> (progn (setq *updates* nil)
+         (defclass trunk () ((rings :initform 1) (bark :initform 'rough)))
+         (list (slot-value *twig* 'bark) (slot-value *twig* 'leaves) *updates*))
+(ROUGH 2 ((TWIG (BARK) NIL NIL)))
+> (defclass plank () ((bark :initform 'peeled) (width :initform 3)))
+#<STANDARD-CLASS PLANK>
+> (progn (setq *updates* nil)
+         (change-class *old-trunk* 'plank)
+         (list (slot-value *old-trunk* 'bark) (slot-value *old-trunk* 'width) (slot-exists-p *old-trunk* 'rings) *updates*))
+(ROUGH 3 NIL ((TRUNK (BARK) NIL NIL)))
+> (defclass sprout (trunk) ())
+#<STANDARD-CLASS SPROUT>
+> (defmethod update-instance-for-different-class :after ((old stump) (new sprout) &key)
+    (push (list 'sprouted (slot-value new 'sap) (slot-value old 'moss)) *updates*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (STUMP SPROUT)>
+> (progn (defclass trunk () ((rings :initform 1) (sap :initform 'rising)))
+         (setq *updates* nil)
+         (change-class *trunk* 'sprout)
+         (list (slot-value *trunk* 'rings) (slot-exists-p *trunk* 'moss) *updates*))
+(40 NIL ((SPROUTED RISING GREEN)))
+> (update-instance-for-redefined-class *twig* nil nil nil :bogus 1)
+error: an instance of TWIG cannot be brought up to its class with :BOGUS: no slot is filled by it, and no method takes it
+> (update-instance-for-redefined-class *twig* nil nil nil :bogus)
+error: an instance of TWIG is brought up to its class with keywords and values in turn, and :BOGUS has no value
+> (progn (setq *updates* nil) (update-instance-for-redefined-class *twig* nil nil nil :bogus 1 :allow-other-keys t) *updates*)
+((TWIG NIL NIL NIL))
+> (defmethod update-instance-for-redefined-class :after ((tw twig) added discarded plist &key extra)
+    (push (list 'extra extra) *updates*))
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (TWIG T T T)>
+> (progn (update-instance-for-redefined-class *twig* nil nil nil :extra 1) (car *updates*))
+(EXTRA 1)
+> (make-instances-obsolete 'integer)
+error: MAKE-INSTANCES-OBSOLETE has no method for the arguments (#<BUILT-IN-CLASS INTEGER>)
+> (make-instances-obsolete 'no-such-class)
+error: there is no class named NO-SUCH-CLASS
+> (make-instances-obsolete 5)
+error: MAKE-INSTANCES-OBSOLETE has no method for the arguments (5)
+> (update-instance-for-redefined-class 5 nil nil nil)
+error: UPDATE-INSTANCE-FOR-REDEFINED-CLASS has no method for the arguments (5 NIL NIL NIL)
+> (update-instance-for-different-class 1 2)
+error: UPDATE-INSTANCE-FOR-DIFFERENT-CLASS has no method for the arguments (1 2)
+> (defclass refit () ((part :initarg :part)))
+#<STANDARD-CLASS REFIT>
+> (defmethod initialize-instance :after ((r refit) &key only-new) only-new)
+#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (REFIT)>
+> (defmethod reinitialize-instance :after ((r refit) &key only-again) only-again)
+#<STANDARD-METHOD REINITIALIZE-INSTANCE :AFTER (REFIT)>
+> (let ((r (make-instance 'refit :only-new 1)))
+    (list (handler-case (progn (reinitialize-instance r :only-again 1) 'taken) (error () 'refused))
+          (handler-case (progn (reinitialize-instance r :only-new 1) 'taken) (error () 'refused))
+          (handler-case (progn (make-instance 'refit :only-again 1) 'taken) (error () 'refused))))
+(TAKEN REFUSED REFUSED)

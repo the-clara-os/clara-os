@@ -84,6 +84,15 @@ warning: 2 bottles left
 NIL
 > (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c)))
 3
+> (with-output-to-string (s) (format s "~D and ~S" 1 "two"))
+"1 and \"two\""
+> (read-from-string "(a . b) c")
+(A . B)
+7
+> (list #+clara 'here #-clara 'elsewhere)
+(HERE)
+> (list "café" #\λ (char-code #\λ))
+("café" #\λ 955)
 > (list *jobs* *from-a-file* (clara:thread-alive-p *spinner*))
 (6 "written by ClaraOS" NIL)
 > (list (clara.net:address) (clara.net:resolve "10.0.2.2"))

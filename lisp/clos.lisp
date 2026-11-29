@@ -13,8 +13,9 @@
 ;;;; Everything here is Lisp. An instance is a structure of three slots:
 ;;;; its class, the names of its slots in the order of their values, and
 ;;;; the values, in a vector of their own, so that an instance can be given
-;;;; other slots when its class is defined again. A class and a method are
-;;;; structures too. A generic function is a function, the one that is
+;;;; other slots when its class is defined again, and when it is given
+;;;; another class (CHANGE-CLASS). A class and a method are structures
+;;;; too. A generic function is a function, the one that is
 ;;;; called under its name: it hands the arguments on (DISPATCH), and it
 ;;;; carries a structure with what a generic function keeps, its methods
 ;;;; among it, which is what makes it a generic function to CLASS-OF and
@@ -40,6 +41,8 @@
 ;;; must not be in the list.
 (export '(defclass defgeneric defmethod
           make-instance initialize-instance reinitialize-instance shared-initialize
+          change-class update-instance-for-different-class
+          update-instance-for-redefined-class make-instances-obsolete
           slot-value slot-boundp slot-makunbound slot-exists-p with-slots with-accessors
           slot-unbound slot-missing unbound-slot unbound-slot-instance
           call-next-method next-method-p no-applicable-method no-next-method
@@ -129,9 +132,10 @@
 ;;; What a slot holds that has no value.
 (defvar *unbound* (make-symbol "UNBOUND"))
 
-;;; This goes up when a class is defined again. A class and a generic
-;;; function remember at which count they last worked out what they keep,
-;;; and work it out again when they find that the count has moved on.
+;;; This goes up when a class is defined again, and when the instances of
+;;; one are told that they are obsolete. A class and a generic function
+;;; remember at which count they last worked out what they keep, and work
+;;; it out again when they find that the count has moved on.
 (defvar *epoch* 0)
 
 ;;; The four kinds of object. The slots of an instance are in a vector of
@@ -154,6 +158,7 @@
   default-initargs
   initargs                   ; every keyword that fills a slot
   epoch
+  (obsolete 0)               ; the count at which its instances were last told that they are obsolete
   accessors)                 ; (generic-function . method) for each method that its definition made
 
 (defstruct slot
@@ -262,10 +267,16 @@
 ;; What an instance of a class holds, put together from the slots of the
 ;; class and of every class above it: a slot of one name is one slot,
 ;; which takes its kind and its first value from the most specific class
-;; that says them, and can be filled by the keywords of them all.
+;; that says them, and can be filled by the keywords of them all. The
+;; instances go by the vector of names itself, and one that has another
+;; vector is brought up (CURRENT): so the class gets a new one when the
+;; names are others or in another order, and when the instances of the
+;; class, or of a class above it, were told that they are obsolete since
+;; this one was made.
 (defun lay-out (class)
-  (let ((slots nil) (defaults nil) (names nil) (shared nil) (initargs nil))
+  (let ((slots nil) (defaults nil) (names nil) (shared nil) (initargs nil) (obsolete 0))
     (dolist (above (class-precedence-list class))
+      (setq obsolete (max obsolete (class-obsolete above)))
       (dolist (direct (class-direct-slots above))
         (let ((known (find-slot (slot-name direct) slots)))
           (cond ((null known)
@@ -290,7 +301,8 @@
           (class-default-initargs class) defaults
           (class-shared class) shared
           (class-initargs class) initargs)
-    (unless (same-names-p names (class-layout class))
+    (unless (and (same-names-p names (class-layout class))
+                 (<= obsolete (class-epoch class)))
       (let ((layout (make-array (length names) :initial-element nil)) (index 0))
         (dolist (name names)
           (setf (svref layout index) name)
@@ -435,24 +447,43 @@
       (setq index (1+ index)))))
 
 ;; An instance whose class was defined again since its slots were put in
-;; order gets the slots that the class has now: the ones that it had keep
-;; their values, the ones that are gone are dropped, and the new ones
-;; begin as the class says a slot begins.
+;; order, or was told that its instances are obsolete, gets the slots that
+;; the class has now: the ones that it had keep their values, the ones
+;; that are gone are dropped, and the new ones begin as the class says a
+;; slot begins. That last part is UPDATE-INSTANCE-FOR-REDEFINED-CLASS,
+;; which a program can write methods for: it is given the instance as it
+;; is now, the names of the new slots, the names of the ones that went,
+;; and what those held, a name and a value in turn. The instance is
+;; brought up when that call comes back. When it is left in another way,
+;; by an error for one, the instance is put back as it was, and the next
+;; look at it brings it up again: nothing that it held is lost to a
+;; method that fails.
 (defun bring-up (instance class)
   (let* ((old (standard-object-layout instance))
          (values (standard-object-slots instance))
          (new (class-layout class))
          (slots (make-array (length new) :initial-element *unbound*))
-         (added nil))
+         (added nil) (discarded nil) (held nil) (done nil))
     (dotimes (index (length new))
       (let* ((name (svref new index)) (was (index-of old name)))
         (if was
             (setf (svref slots index) (svref values was))
             (setq added (cons name added)))))
+    (dotimes (index (length old))
+      (let ((name (svref old index)))
+        (unless (index-of new name)
+          (setq discarded (cons name discarded))
+          (unless (eq (svref values index) *unbound*)
+            (setq held (cons (svref values index) (cons name held)))))))
     (setf (standard-object-slots instance) slots
           (standard-object-layout instance) new)
-    (when added
-      (shared-initialize instance added))
+    (unwind-protect
+        (progn
+          (update-instance-for-redefined-class instance (reverse added) (reverse discarded) (reverse held))
+          (setq done t))
+      (unless done
+        (setf (standard-object-slots instance) values
+              (standard-object-layout instance) old)))
     instance))
 
 ;; The class of an instance, once the instance has the slots of that class.
@@ -1560,30 +1591,38 @@
 (defmethod initialize-instance (instance &rest initargs)
   (apply #'shared-initialize instance t initargs))
 
-;; The keywords that the methods take which a new instance of a class goes
-;; through: T for any.
-(defun method-keys (instance)
+;; The keywords that the methods take which some calls come to, each of
+;; them the name of a generic function and its arguments: T for any.
+(defun method-keys (calls)
   (let ((keys nil))
-    (dolist (method (append (applicable (generic-named 'initialize-instance) (list instance))
-                            (applicable (generic-named 'shared-initialize) (list instance t))))
-      (cond ((eq (standard-method-keys method) t) (return-from method-keys t))
-            (t (setq keys (append (standard-method-keys method) keys)))))
-    keys))
+    (dolist (call calls keys)
+      (dolist (method (applicable (generic-named (car call)) (cdr call)))
+        (cond ((eq (standard-method-keys method) t) (return-from method-keys t))
+              (t (setq keys (append (standard-method-keys method) keys))))))))
+
+;; What is done with keywords, as an error says it: an instance of CLASS
+;; is made, or one of another class is given that class (FROM is the class
+;; that it had), or one is brought up to its class (FROM is T).
+(defun done-with-keywords (class from verb)
+  (cond ((null from) (format nil "an instance of ~S ~A made" (class-name class) verb))
+        ((eq from t) (format nil "an instance of ~S ~A brought up to its class" (class-name class) verb))
+        (t (format nil "an instance of ~S ~A given the class ~S" (class-name from) verb (class-name class)))))
 
 ;; An argument that fills no slot and that no method takes is a mistake,
-;; a keyword that was typed wrongly more often than not.
-(defun check-initargs (class instance initargs)
+;; a keyword that was typed wrongly more often than not. The methods are
+;; the ones that CALLS come to.
+(defun check-initargs (class initargs calls &optional from)
   (let ((more :unasked))
     (do ((rest initargs (cddr rest))) ((null rest))
       (when (null (cdr rest))
-        (error "an instance of ~S is made with keywords and values in turn, and ~S has no value"
-               (class-name class) (car rest)))
+        (error "~A with keywords and values in turn, and ~S has no value"
+               (done-with-keywords class from "is") (car rest)))
       (unless (or (member (car rest) (class-initargs class)) (eq (car rest) :allow-other-keys))
         (when (eq more :unasked)
-          (setq more (if (getf initargs :allow-other-keys) t (method-keys instance))))
+          (setq more (if (getf initargs :allow-other-keys) t (method-keys calls))))
         (unless (or (eq more t) (member (car rest) more))
-          (error "an instance of ~S cannot be made with ~S: no slot is filled by it, and no method takes it"
-                 (class-name class) (car rest)))))))
+          (error "~A with ~S: no slot is filled by it, and no method takes it"
+                 (done-with-keywords class from "cannot be") (car rest)))))))
 
 (defun with-defaults (class initargs)
   (let ((more nil))
@@ -1599,15 +1638,126 @@
              (class-name class)))
     (let ((initargs (with-defaults class initargs))
           (instance (allocate class)))
-      (check-initargs class instance initargs)
+      (check-initargs class initargs
+                      (list (list 'initialize-instance instance) (list 'shared-initialize instance t)))
       (apply #'initialize-instance instance initargs)
       instance)))
 
 (defgeneric reinitialize-instance (instance &rest initargs))
 
 (defmethod reinitialize-instance (instance &rest initargs)
-  (check-initargs (current instance) instance initargs)
+  (check-initargs (current instance) initargs
+                  (list (list 'reinitialize-instance instance) (list 'shared-initialize instance nil)))
   (apply #'shared-initialize instance nil initargs))
+
+;;; An instance that is given another class, and one whose class changed
+;;;
+;;; CHANGE-CLASS gives an instance another class while it stays the object
+;;; that it is. A class that is defined again does as much to its
+;;; instances, one at a time as each is next looked at (BRING-UP, above),
+;;; and MAKE-INSTANCES-OBSOLETE has the instances of a class brought up
+;;; that way without the class being defined again. Either way a generic
+;;; function is called with the instance once it has its new slots, for a
+;;; program's methods to have their say in what becomes of it.
+
+;; The instance was of another class, and PREVIOUS is what it was then: an
+;; instance of that class with the slots and the values that it had, a
+;; copy that is there for this call. The slots that are new to it are the
+;; ones of its class now for which the other class has no slot of that
+;; name, and they begin as the class says, unless a keyword fills them.
+(defgeneric update-instance-for-different-class (previous current &rest initargs))
+
+(defmethod update-instance-for-different-class ((previous standard-object) (instance standard-object) &rest initargs)
+  (let* ((class (current instance)) (from (current previous))
+         (layout (class-layout class)) (added nil))
+    (dotimes (index (length layout))
+      (unless (find-slot (svref layout index) (class-slots from))
+        (setq added (cons (svref layout index) added))))
+    (setq added (reverse added))
+    (check-initargs class initargs
+                    (list (list 'update-instance-for-different-class previous instance)
+                          (list 'shared-initialize instance added))
+                    from)
+    (apply #'shared-initialize instance added initargs)))
+
+;; CHANGE-CLASS for an instance of a class that DEFCLASS defined and such
+;; a class. The instance gets the slots that the class gives its
+;; instances for themselves: one that it had under that name keeps its
+;; value, or stays without one, also when its instances had that slot
+;; between them; and the others are new. Its own slots that the class has
+;; not are dropped. Then UPDATE-INSTANCE-FOR-DIFFERENT-CLASS is called
+;; with the instance as it was and as it is, and the instance has its
+;; class when that call comes back: when it is left in another way, by an
+;; error for one, a keyword that nothing takes among them, the instance
+;; is put back as it was.
+(defun change (instance class initargs)
+  (unless (standard-object-p instance)
+    (error "CHANGE-CLASS gives another class to an instance of a class that DEFCLASS defined, and ~S is not one"
+           instance))
+  (let* ((from (current instance))
+         (class (fresh class))
+         (was (standard-object-layout instance))
+         (values (standard-object-slots instance))
+         (layout (class-layout class))
+         (slots (make-array (length layout) :initial-element *unbound*))
+         (previous (make-standard-object :class from :layout was :slots values))
+         (done nil))
+    (dotimes (index (length layout))
+      (let* ((name (svref layout index))
+             (place (index-of was name))
+             (cell (if place nil (assoc name (class-shared from)))))
+        (cond (place (setf (svref slots index) (svref values place)))
+              (cell (setf (svref slots index) (car (cdr cell)))))))
+    (setf (standard-object-class instance) class
+          (standard-object-layout instance) layout
+          (standard-object-slots instance) slots)
+    (unwind-protect
+        (progn
+          (apply #'update-instance-for-different-class previous instance initargs)
+          (setq done t))
+      (unless done
+        (setf (standard-object-class instance) from
+              (standard-object-layout instance) was
+              (standard-object-slots instance) values)))
+    instance))
+
+(defgeneric change-class (instance class &rest initargs))
+
+(defmethod change-class ((instance standard-object) (class standard-class) &rest initargs)
+  (change instance class initargs))
+
+(defmethod change-class (instance (class symbol) &rest initargs)
+  (apply #'change-class instance (find-class class) initargs))
+
+;; An instance was brought up to its class, which was defined again or
+;; told that its instances are obsolete (BRING-UP). ADDED are the names of
+;; the slots that are new to it, which begin as the class says, DISCARDED
+;; the names of the ones that it had and has no more, and PROPERTY-LIST
+;; what those held, a name and a value in turn, for the ones that held
+;; something.
+(defgeneric update-instance-for-redefined-class (instance added discarded property-list &rest initargs))
+
+(defmethod update-instance-for-redefined-class ((instance standard-object) added discarded property-list &rest initargs)
+  (check-initargs (current instance) initargs
+                  (list (list 'update-instance-for-redefined-class instance added discarded property-list)
+                        (list 'shared-initialize instance added))
+                  t)
+  (apply #'shared-initialize instance added initargs))
+
+;; The instances of a class, and of every class below it, are brought up
+;; to it the next time each is looked at, as if the class had been
+;; defined again with the slots that it has: the count moves on, and
+;; LAY-OUT gives those classes a new vector of names.
+(defgeneric make-instances-obsolete (class))
+
+(defmethod make-instances-obsolete ((class standard-class))
+  (setq *epoch* (1+ *epoch*))
+  (setf (class-obsolete class) *epoch*)
+  class)
+
+(defmethod make-instances-obsolete ((class symbol))
+  (make-instances-obsolete (find-class class))
+  class)
 
 ;;; Printing
 ;;;

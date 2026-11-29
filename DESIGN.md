@@ -2329,6 +2329,81 @@ architectures (kernel/vm.c).
   it is next asked. A list of the classes below would have to be kept
   right for classes that go away, with the package of an application
   that is unloaded, and nothing here could say when they do.
+- An instance can be given another class (CHANGE-CLASS, Julio's issue
+  #69), and stays the object that it is: the same structure, with another
+  class, other names and another vector. What it keeps goes by name. A
+  slot that the new class gives each of its instances, and that the
+  instance had under that name, holds what it held, or nothing when it
+  held nothing, also when the instances of the old class had that slot
+  between them; the other slots of the new class are new to it, and what
+  it had besides is dropped. Then UPDATE-INSTANCE-FOR-DIFFERENT-CLASS is
+  called with the instance as it was and as it is, and the method that
+  comes with the system fills the new slots the way SHARED-INITIALIZE
+  fills any, from the keywords that CHANGE-CLASS was given or from what
+  the class says. Both are generic functions, for a program's methods.
+  The instance as it was is a second instance, of the old class, with
+  the old names and the old vector: three words, and nothing is copied.
+  SBCL makes that one where it is gone when the call returns, as the
+  standard allows; here it is in the heap like everything else, and a
+  method that keeps it has an instance of the old class. Only an
+  instance of a class that DEFCLASS made can be given another class, and
+  only such a class: a class is no such instance, although its own class
+  has STANDARD-OBJECT above it here and in SBCL, which goes through with
+  it and has lost the class.
+- A change that does not come back leaves the instance as it was. The
+  standard has the instance changed first and the keywords looked at
+  afterwards, by a method of that generic function. Left at that, a
+  keyword that was typed wrongly would leave an instance of the new
+  class whose new slots have no value, and the same form typed again,
+  rightly, would not fill them: they are not new the second time. So the
+  old class, the old names and the old vector are put back when
+  UPDATE-INSTANCE-FOR-DIFFERENT-CLASS is left in any other way than by
+  returning, by an error in a method of a program's or in the form for
+  a slot's first value as well. SBCL does the same.
+- The same goes for an instance that is brought up to a class which was
+  defined again. Bringing it up ends in a call of
+  UPDATE-INSTANCE-FOR-REDEFINED-CLASS with the instance as it is now,
+  the names of the slots that are new to it, the names of the ones that
+  went, and what those held, a name and a value in turn. The method that
+  comes with the system fills the new ones, which is all that happened
+  until 0.0.72, and a method of a program's can carry something over
+  from a slot that went. When that call does not come back, the instance
+  is put back as it was, and the next look at it brings it up again:
+  until 0.0.72 a form for a slot's first value that failed left the
+  instance with its new slots empty for good. The price is that every
+  look at such an instance fails until the method, or the class, is put
+  right, which is SBCL's way too. The other way, the instance brought
+  up whatever the method does, loses what the slots that went were
+  holding to a mistake in a method. What says the error has its text by
+  then (`make-condition`), so the instance is written in it as it was
+  inside the call, and writing it does not bring it up again.
+- The names in those lists come in the order in which the class has its
+  slots, where SBCL has each list the other way round. A slot that went
+  without a value is among the ones that went, as the standard says, and
+  SBCL leaves it out; and a slot that stays and had no value still has
+  none, as the standard says, where SBCL counts it among the new ones
+  and fills it. tools/objects.txt asks both systems for what they answer
+  alike, and the host tests ask lisp/clos.lisp alone for the rest, with
+  SBCL's answers beside them.
+- MAKE-INSTANCES-OBSOLETE has the instances of a class brought up once
+  more without the class being defined again, and the instances of every
+  class below it, as in SBCL. A class does not know the classes below
+  it, so this is done with the number as well: the number goes up, the
+  class keeps the number at which it was told, and a class that works
+  out what it keeps takes a new vector of names when it, or a class
+  above it, was told since it last did. An instance then finds that its
+  names are no longer the ones of its class, as after a new definition.
+  An instance that is made afterwards has the new vector and is not
+  brought up, where SBCL brings it up as it is made.
+- Which keywords such a call takes is asked of the methods that it comes
+  to, as when an instance is made: for CHANGE-CLASS the methods of
+  UPDATE-INSTANCE-FOR-DIFFERENT-CLASS and of SHARED-INITIALIZE that fit,
+  for an instance that is brought up those of
+  UPDATE-INSTANCE-FOR-REDEFINED-CLASS and of SHARED-INITIALIZE, and for
+  REINITIALIZE-INSTANCE its own and SHARED-INITIALIZE's. Until 0.0.72
+  REINITIALIZE-INSTANCE asked the methods of INITIALIZE-INSTANCE in
+  place of its own: a keyword that a method of REINITIALIZE-INSTANCE
+  takes was refused, and one that only a new instance takes was taken.
 - A generic function is a function: the one that is called under its
   name, which hands DISPATCH the arguments in a list. What the
   methods that fit come to is one function of that list, made when
