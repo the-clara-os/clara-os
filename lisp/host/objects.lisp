@@ -74,16 +74,29 @@
   (setf (fdefinition name) function))
 
 ;; SBCL's printer asks SBCL's PRINT-OBJECT, which for the structures of a
-;; type that is named here asks the one of lisp/clos.lisp. The kernel's
-;; printer does the same thing by a mark on the name (kernel/lisp/print.c).
+;; type that is named here, and for the conditions of one, asks the one of
+;; lisp/clos.lisp. The kernel's printer does the same thing by a mark on
+;; the name (kernel/lisp/print.c). The three names that stand for every
+;; structure, every function and all of them are left alone here: a method
+;; of SBCL's own PRINT-OBJECT for one of those would be asked for
+;; everything that SBCL itself writes, these tests among it. What a method
+;; for one of the three does is asked of a kernel.
 (defun printed-by-method (name)
-  (eval `(cl:defmethod cl:print-object ((object ,name) stream)
-           (print-object object stream))))
+  (unless (member name '(structure-object function t))
+    (eval `(cl:defmethod cl:print-object ((object ,name) stream)
+             (print-object object stream)))))
 
 (defun plain-text (object)
   (cond ((cl:typep object 'cl:structure-object)
          (with-output-to-string (stream)
            (sb-kernel:default-structure-print object stream 0)))
+        ;; a condition as the kernel's printer writes one that says nothing, its type and its slots
+        ((cl:typep object 'cl:condition)
+         (format nil "#<~S~{ :~A ~S~}>" (cl:type-of object)
+                 (loop for slot in (sb-mop:class-slots (cl:class-of object))
+                       for name = (sb-mop:slot-definition-name slot)
+                       when (cl:slot-boundp object name)
+                         append (list name (cl:slot-value object name)))))
         ((cl:typep object 'carrier)
          (prin1-to-string (carrier-plain object)))
         (t (prin1-to-string object))))

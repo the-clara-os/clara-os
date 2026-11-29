@@ -429,6 +429,20 @@ FOREVER
 &gt; (forever 1)
 error: the stack is full: the forms are nested too deep, or a function calls itself without end</pre>
     <p>An error is a condition, with a type. <code>handler-case</code> takes the conditions whose type one of its clauses names, and <code>unwind-protect</code> cleans up whichever way its form is left. The system's own errors have Common Lisp's types where a program would want to tell them apart: <code>type-error</code>, <code>division-by-zero</code>, <code>unbound-variable</code>, <code>undefined-function</code> and their kin. A stack or a heap that is full, and <kbd>Ctrl-C</kbd>, are no errors: <code>ignore-errors</code> and a clause for <code>error</code> let them pass, and a clause for <code>serious-condition</code> takes them.</p>
+<pre class="session">&gt; (define-condition empty-tank (error)
+    ((since :initarg :since :reader empty-since))
+    (:report (lambda (c stream) (format stream "empty since ~A" (empty-since c)))))
+EMPTY-TANK
+&gt; (error 'empty-tank :since "noon")
+error: empty since noon
+&gt; (handler-case (error 'empty-tank :since "noon")
+    (error (c) (list (princ-to-string c) c)))
+("empty since noon" #&lt;EMPTY-TANK "empty since noon"&gt;)
+&gt; (define-condition bone-dry (empty-tank) () (:report "not a drop left"))
+BONE-DRY
+&gt; (error 'bone-dry :since "noon")
+error: not a drop left</pre>
+    <p>A type of condition can say in its own words what its conditions say. <code>(:report ...)</code> in <code>define-condition</code> is a string, or a function of the condition and a stream that writes the words, as a <code>lambda</code> form or by its name. The types below say the same, until one has a report of its own. It is what an error shows at the prompt, what <code>~A</code> and <code>princ</code> write, and what stands in quotes after the type where the condition is written with <code>~S</code>. The words are made when the condition is.</p>
 
     <h3 id="differs">Where it stops short</h3>
     <p>What is refused is refused with an error that says so. Nothing is quietly taken for something else, so a program does not mean one thing here and another elsewhere.</p>
@@ -479,7 +493,7 @@ error: the stack is full: the forms are nested too deep, or a function calls its
 error: an instance of ACCOUNT cannot be made with :OWNR: no slot is filled by it, and no method takes it
 &gt; (owner (make-instance 'account))
 error: the slot OWNER of #&lt;ACCOUNT {4000004503C8}&gt; has no value</pre>
-    <p><code>defclass</code> takes a name, the classes that the new one is a kind of, and the slots. A slot is a name, or a name with what is said about it: <code>:initarg</code>, the keyword that fills it when an instance is made; <code>:initform</code>, a form for the value that it begins with otherwise, evaluated for each instance; <code>:reader</code>, <code>:writer</code> and <code>:accessor</code>, the names of functions that read it, write it, or both, an accessor being written with <code>setf</code>; and <code>:allocation :class</code> for a slot that the instances have between them. After the slots, <code>(:default-initargs :balance 10)</code> gives <code>make-instance</code> the arguments that a caller leaves out.</p>
+    <p><code>defclass</code> takes a name, the classes that the new one is a kind of, and the slots. A slot is a name, or a name with what is said about it: <code>:initarg</code>, the keyword that fills it when an instance is made; <code>:initform</code>, a form for the value that it begins with otherwise, evaluated for each instance; <code>:reader</code>, <code>:writer</code> and <code>:accessor</code>, the names of functions that read it, write it, or both, an accessor being written with <code>setf</code>; <code>:allocation :class</code> for a slot that the instances have between them; and <code>:type</code>, which says what the slot is meant to hold and is <a href="#asking">there to be asked</a>, though no value is held against it. After the slots, <code>(:default-initargs :balance 10)</code> gives <code>make-instance</code> the arguments that a caller leaves out.</p>
     <p><code>make-instance</code> takes the name of a class and keywords with their values. A keyword that fills no slot is refused, which is how a keyword that was typed wrongly is found. A slot that got no value has none: reading it is an error, <code>slot-boundp</code> asks, and <code>slot-makunbound</code> takes a value away again. <code>slot-value</code> reads a slot by its name and <code>setf</code> writes it, <code>slot-exists-p</code> says whether an instance has such a slot, and inside <code>with-slots</code> the names of slots stand for the slots themselves, as the names that <code>with-accessors</code> gives stand for calls of the functions that read them.</p>
 
     <h3 id="kinds">A class that is a kind of another</h3>
@@ -524,6 +538,25 @@ NOTHING-TO-DO
 (("Clara" 300) ("Julio" 900 :RATE 2))</pre>
     <p>A method says, for each parameter that must get an argument, which arguments it is for: <code>(account account)</code> is a parameter for an instance of that class or of a class below it, <code>(amount (eql 0))</code> one for that very object, and a bare name one for anything. A call runs the most specific method that fits. Inside it, <code>(call-next-method)</code> calls the next one that fits and gives its values, with the same arguments or with others, and <code>(next-method-p)</code> says whether there is one. When several parameters are for classes, the first one in which two methods differ decides which is the more specific.</p>
     <p>A word between the name and the parameters says when a method runs. The <code>:before</code> methods run first, the most specific first, and the <code>:after</code> methods last, the most specific last; neither has a say in the value. An <code>:around</code> method runs before all of them and in place of them, unless it calls <code>(call-next-method)</code>, which is the rest. <code>defgeneric</code> says what the parameters are and can hold methods of its own; a <code>defmethod</code> for a name that has no generic function makes one. A method that is defined again, for the same classes and with the same word, takes the place of the one before.</p>
+    <p>A method can take keywords, and each method its own. A call may have the keywords of all the methods that fit it, and the ones that <code>defgeneric</code> names after <code>&amp;key</code>. Any other is refused before a method runs, as an ordinary function refuses one, unless the call says <code>:allow-other-keys t</code>, or one of those methods or the generic function says <code>&amp;allow-other-keys</code>. A method with <code>&amp;rest</code> and no <code>&amp;key</code> gets whatever the call has, and has no say in what it may have.</p>
+<pre class="session">&gt; (defmethod statement ((account account) &amp;key heading)
+    (list heading (owner account) (balance account)))
+#&lt;STANDARD-METHOD STATEMENT (ACCOUNT)&gt;
+&gt; (statement *account* :heading "March")
+("March" "Clara" 300)
+&gt; (statement *account* :heding "March")
+error: STATEMENT does not take the keyword argument :HEDING for these arguments
+&gt; (defmethod statement :around ((account savings) &amp;key rate-too)
+    (if rate-too
+        (append (call-next-method) (list (rate account)))
+        (call-next-method)))
+#&lt;STANDARD-METHOD STATEMENT :AROUND (SAVINGS)&gt;
+&gt; (statement *savings* :heading "March" :rate-too t)
+("March" "Julio" 900 2)
+&gt; (statement *account* :rate-too t)
+error: STATEMENT does not take the keyword argument :RATE-TOO for these arguments
+&gt; (statement *account* :rate-too t :allow-other-keys t)
+(NIL "Clara" 300)</pre>
 <pre class="session">&gt; (defgeneric size (thing)
     (:method ((thing string)) (length thing))
     (:method ((thing list)) (length thing))
@@ -556,6 +589,19 @@ error: SIZE has no method for the arguments (#\a)</pre>
 (CODE METHODS CODE METHODS)</pre>
     <p>The classes that the language begins with: <code>t</code>, which everything is; <code>number</code>, <code>real</code>, <code>rational</code>, <code>integer</code> and <code>fixnum</code>, which is the class of every integer; <code>character</code>; <code>symbol</code>; <code>sequence</code>, <code>list</code>, <code>cons</code> and <code>null</code>, which is the class of <code>nil</code>, a symbol and a list at once; <code>array</code>, <code>vector</code> and <code>string</code>; <code>function</code>, with <code>generic-function</code> and <code>standard-generic-function</code> below it; <code>package</code> and <code>stream</code>. A type that <code>defstruct</code> made is a class, below <code>structure-object</code>, and so is a type of condition.</p>
     <p>A function that <code>setf</code> writes with can be a generic function, of the name <code>(setf balance)</code>, which gets the new value before its other arguments like <a href="#defining">any function of such a name</a>: <code>:accessor</code> makes one, <code>(defmethod (setf balance) :after (value (account account)) ...)</code> adds to it like to any other, and <code>#'(setf balance)</code> is that generic function.</p>
+    <p>A name has one function. A <code>defmethod</code> or a <code>defgeneric</code> for a name that has an ordinary function, one that <code>defun</code> defined, or a macro, is refused: the function would be gone without a word, and the first sign of it a call that no method fits. <code>(fmakunbound 'extent)</code> takes the function of a name away, or its macro, or its generic function with all its methods, and the name is free for either kind then; <code>(fmakunbound '(setf extent))</code> does the same for a function that <code>setf</code> writes with. The other way round nothing is refused: a <code>defun</code> for a name that has a generic function is taken, as it is for any name that has a function, and leaves an ordinary function. What the system itself is made of cannot be taken away.</p>
+<pre class="session">&gt; (defun extent (side) (* side side))
+EXTENT
+&gt; (defmethod extent ((thing string)) (length thing))
+error: EXTENT is an ordinary function or a macro: FMAKUNBOUND takes it away first
+&gt; (list (extent 3) (fmakunbound 'extent) (fboundp 'extent))
+(9 EXTENT NIL)
+&gt; (defmethod extent ((thing string)) (length thing))
+#&lt;STANDARD-METHOD EXTENT (STRING)&gt;
+&gt; (extent "four")
+4
+&gt; (fmakunbound 'car)
+error: CAR is a function of the system's, and cannot be taken away</pre>
 
     <h3 id="combinations">How methods are put together</h3>
 <pre class="session">&gt; (defgeneric total (thing) (:method-combination +))
@@ -649,6 +695,15 @@ COIN
 (#&lt;AUDITED Gray {4000003AD318}&gt; #&lt;AUDITED Gray {4000003AD728}&gt;)</pre>
     <p>An instance is written as its class and its address between <code>#&lt;</code> and <code>&gt;</code>, which says that there is no text to read it back from. The address is where the instance lies in memory, a number in hexadecimal between braces. No two objects have the same one, and an object keeps its own for as long as it is there, in a world that is <a href="#image">saved</a> and comes back as well: it tells one instance from another that looks the same, and it is another number on your machine than on this page.</p>
     <p>A method of <code>print-object</code> for its class writes an instance as you like, wherever it is written: at the prompt, by <code>format</code>, inside a list. It is given the object and a stream, and <code>print-unreadable-object</code> writes the <code>#&lt;</code> and the <code>&gt;</code> around what its body writes, with the name of the class first when <code>:type</code> says so and the address last when <code>:identity</code> does. It takes any object: an integer or a character lies nowhere in memory, and gets no address. The same goes for the structures of a type that you write such a method for.</p>
+<pre class="session">&gt; (defmethod print-object ((c low-fuel) stream)
+    (format stream "#&lt;LOW-FUEL with ~D left&gt;" (fuel-left c)))
+#&lt;STANDARD-METHOD PRINT-OBJECT (LOW-FUEL T)&gt;
+&gt; (list (make-condition 'low-fuel :left 3)
+        (princ-to-string (make-condition 'low-fuel :left 2)))
+(#&lt;LOW-FUEL with 3 left&gt; "#&lt;LOW-FUEL with 2 left&gt;")
+&gt; (error 'low-fuel :left 1)
+error: #&lt;LOW-FUEL with 1 left&gt;</pre>
+    <p>A condition is written by such a method too, when there is one for its type or for a type above it, and then in the same way for <code>~A</code> and for <code>~S</code>: the method comes before <a href="#conditions">what the type says for itself</a>. Three classes stand for more than a type. A method for <code>structure-object</code> is asked for every structure that has none of its own, one for <code>function</code> for every function that is no generic function, and one for <code>t</code> for all of those and for every condition. Whatever else there is, an integer, a list, a string, a symbol, the printer writes itself, whatever method is there; and so it does where it can ask nobody, in what an error of the system's own says of an object.</p>
 
     <h3 id="again">A class that is defined again</h3>
 <pre class="session">&gt; (defclass account ()
@@ -711,6 +766,51 @@ error: an instance of ACCOUNT cannot be given the class CLOSED with :RESON: no s
     <p><code>change-class</code> gives an instance another class, and the instance stays the object that it is: whatever held it holds the same thing afterwards. It takes the instance, a class or the name of one, and keywords with their values as <code>make-instance</code> does. A slot that both classes have keeps its value, or stays without one; the slots that the new class has not are dropped; and the ones that are new to the instance begin as the class says, or with what a keyword gives them. The methods that run for the instance from then on are the ones of its new class.</p>
     <p>The last part of that is <code>update-instance-for-different-class</code>, which is called with the instance as it was, a copy that is there for that call, and the instance as it is now. A method of yours for it does what else the change needs: above, it reads the balance of the account as it was and pays it out. A keyword that such a method takes is one that <code>change-class</code> takes for those two classes. A change that fails, over a keyword that nothing takes or in a method, leaves the instance what it was.</p>
 
+    <h3 id="asking">What a class is made of</h3>
+<pre class="session">&gt; (defclass kettle () ((brand :initarg :brand :initform "no name" :reader brand)))
+#&lt;STANDARD-CLASS KETTLE&gt;
+&gt; (defclass urn (kettle)
+    ((litres :initarg :litres :initform 5 :accessor litres :type integer)))
+#&lt;STANDARD-CLASS URN&gt;
+&gt; (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'urn)))
+(URN KETTLE STANDARD-OBJECT T)
+&gt; (clara.mop:class-slots (find-class 'urn))
+(#&lt;SLOT LITRES&gt; #&lt;SLOT BRAND&gt;)
+&gt; (mapcar (lambda (slot)
+            (list (clara.mop:slot-definition-name slot)
+                  (clara.mop:slot-definition-initargs slot)
+                  (clara.mop:slot-definition-initform slot)
+                  (clara.mop:slot-definition-type slot)))
+          (clara.mop:class-slots (find-class 'urn)))
+((LITRES (:LITRES) 5 INTEGER) (BRAND (:BRAND) "no name" T))
+&gt; (let ((slot (car (clara.mop:class-direct-slots (find-class 'urn)))))
+    (list (clara.mop:slot-definition-readers slot)
+          (clara.mop:slot-definition-writers slot)))
+((LITRES) ((SETF LITRES)))
+&gt; (list (clara.mop:generic-function-name #'describe-account)
+        (clara.mop:generic-function-lambda-list #'describe-account))
+(DESCRIBE-ACCOUNT (ACCOUNT))
+&gt; (mapcar (lambda (method)
+            (list (method-qualifiers method)
+                  (mapcar #'class-name (clara.mop:method-specializers method))
+                  (clara.mop:method-lambda-list method)))
+          (clara.mop:generic-function-methods #'describe-account))
+((NIL (ACCOUNT) (ACCOUNT)) (NIL (SAVINGS) (ACCOUNT)))
+&gt; (clara.mop:class-slots 'urn)
+error: URN is not a class</pre>
+    <p>A program can ask a class, a generic function, a method and a slot what they are made of. The functions that answer are the readers of the metaobject protocol, under the names that it gives them, in the package <code>CLARA.MOP</code>; SBCL has the same ones in <code>SB-MOP</code>. They take the thing itself and not its name: a class as <code>find-class</code> or <code>class-of</code> gives it, a generic function as <code>#'name</code> does.</p>
+    <table class="wrap">
+      <tr><td><code>clara.mop:class-direct-superclasses</code></td><td>the classes that a class was defined as a kind of, as <code>defclass</code> names them.</td></tr>
+      <tr><td><code>clara.mop:class-precedence-list</code></td><td>the class and every class above it, the most specific first: the order in which methods are looked for.</td></tr>
+      <tr><td><code>clara.mop:class-direct-slots</code>, <code>clara.mop:class-slots</code></td><td>the slots that the class's own definition names, and the slots that an instance has, with the ones from the classes above. Either is a list of slots, each written as <code>#&lt;SLOT LITRES&gt;</code>. A class that <code>defclass</code> did not define has none to ask for.</td></tr>
+      <tr><td><code>clara.mop:class-direct-default-initargs</code>, <code>clara.mop:class-default-initargs</code></td><td>what <code>:default-initargs</code> says, in the class's own definition and with the classes above: for each keyword a list of the keyword, the form as it was written, and a function of no arguments that evaluates it.</td></tr>
+      <tr><td><code>clara.mop:slot-definition-name</code>, <code>-initargs</code>, <code>-initform</code>, <code>-initfunction</code>, <code>-allocation</code>, <code>-type</code></td><td>of a slot: its name; the keywords that fill it; the form for the value that it begins with, and a function of no arguments that evaluates it, or <code>nil</code> for a slot that begins without a value; <code>:instance</code> or <code>:class</code>; and what <code>:type</code> said of it, <code>t</code> when nothing was said. Nothing holds a value against that type.</td></tr>
+      <tr><td><code>clara.mop:slot-definition-readers</code>, <code>-writers</code></td><td>the names of the functions that read and write a slot, of a slot as a class's own definition has it. The slots that an instance has say <code>nil</code>.</td></tr>
+      <tr><td><code>clara.mop:generic-function-name</code>, <code>-lambda-list</code>, <code>-methods</code>, <code>-method-combination</code>, <code>-argument-precedence-order</code></td><td>of a generic function: its name; its parameters; its methods, in the order in which they were defined; <a href="#combinations">how they are put together</a>, written as <code>#&lt;METHOD-COMBINATION STANDARD&gt;</code>; and the parameters that must get an argument, in the order in which their classes count.</td></tr>
+      <tr><td><code>method-qualifiers</code>, <code>clara.mop:method-specializers</code>, <code>-lambda-list</code>, <code>-generic-function</code></td><td>of a method: the words before its parameters; what it is for, a class for each parameter that must get an argument, or the list <code>(eql object)</code>; its parameters; and the generic function that it is a method of.</td></tr>
+    </table>
+    <p>Every list that one of them gives is yours, to sort or to take apart. They ask and change nothing: how the object system works is <a href="#objects-short">not a program's to change</a>.</p>
+
     <h3 id="types">Types</h3>
 <pre class="session">&gt; (list (typep 5 'integer) (typep "five" 'sequence) (typep nil 'list) (typep 5 '(or string symbol)))
 (T T T NIL)
@@ -731,19 +831,58 @@ KIND
 #&lt;STANDARD-METHOD HALF (FIXNUM)&gt;
 &gt; (list (half 10) (typep 10 'fixnum) (typep 10 'integer))
 (5 T T)</pre>
-    <p>A class is a type. <code>typep</code> asks whether an object is of one, by the name of a class or by the class itself, which <code>find-class</code> gives for a name and <code>class-of</code> for an object; <code>type-of</code> is the name of an object's class. The class of an integer is <code>fixnum</code>, a kind of <code>integer</code>, as it is in SBCL: every integer is one, since there are <a href="#differs">no larger integers</a> yet, and a method can be written for either name, the one for <code>fixnum</code> being the more specific. <code>typep</code> also knows the names <code>atom</code>, <code>keyword</code> and <code>boolean</code>, and the types that are put together of others: <code>(or integer string)</code>, <code>(and ...)</code>, <code>(not ...)</code>, <code>(member a b c)</code>, <code>(eql 5)</code> and <code>(satisfies evenp)</code>. <code>typecase</code> takes the first clause whose type its object is of, and <code>etypecase</code> is the same with an error when none is.</p>
+    <p>A class is a type. <code>typep</code> asks whether an object is of one, by the name of a class or by the class itself, which <code>find-class</code> gives for a name and <code>class-of</code> for an object; <code>type-of</code> is the name of an object's class. The class of an integer is <code>fixnum</code>, a kind of <code>integer</code>, as it is in SBCL: every integer is one, since there are <a href="#differs">no larger integers</a> yet, and a method can be written for either name, the one for <code>fixnum</code> being the more specific. <code>typecase</code> takes the first clause whose type its object is of, and <code>etypecase</code> is the same with an error when none is.</p>
+<pre class="session">&gt; (list (typep 5 '(integer 0 9)) (typep 255 '(unsigned-byte 8))
+        (typep "abc" '(vector character 3))
+        (typep '(1 . "one") '(cons integer string))
+        (typep 5 '(or string (satisfies oddp))))
+(T T T T T)
+&gt; (deftype digit () '(integer 0 9))
+DIGIT
+&gt; (list (typep 7 'digit) (subtypep 'digit 'integer) (subtypep 'integer 'digit))
+(T T NIL)
+&gt; (defun digit-name (n)
+    (check-type n digit "a digit")
+    (nth n '(zero one two three four five six seven eight nine)))
+DIGIT-NAME
+&gt; (list (digit-name 7)
+        (handler-case (digit-name 70) (type-error (c) (type-error-datum c))))
+(SEVEN 70)
+&gt; (digit-name 70)
+error: the value of N is 70, which is not a digit
+&gt; (list (coerce "abc" 'list) (coerce '(#\a #\b) 'string) (coerce '(1 2) 'vector)
+        (coerce "a" 'character))
+((#\a #\b #\c) "ab" #(1 2) #\a)
+&gt; (multiple-value-list (subtypep '(or (integer 0 9) string) '(or number vector)))
+(T T)
+&gt; (multiple-value-list (subtypep 'integer '(satisfies evenp)))
+(NIL NIL)</pre>
+    <p>There are types that are no classes. Some are names: <code>atom</code>, <code>keyword</code>, <code>boolean</code>, <code>bit</code>, <code>simple-vector</code>, <code>simple-string</code>, <code>simple-array</code>. Some say more in a list:</p>
+    <table>
+      <tr><td><code>(integer 0 9)</code></td><td>the integers from 0 to 9. An end that is <code>*</code>, or left out, is no end, and <code>(integer (0) 9)</code> begins after 0. <code>rational</code> and <code>real</code> take a range in the same way, <code>(mod 10)</code> is the integers from 0 below 10, and <code>(unsigned-byte 8)</code> and <code>(signed-byte 8)</code> are the ones that fit in so many bits.</td></tr>
+      <tr><td><code>(vector character 3)</code></td><td>a vector of that length whose elements are characters, which is a string. <code>(vector t)</code> is a vector that holds anything, of any length, <code>(vector * 3)</code> either kind, and <code>(simple-vector 3)</code>, <code>(string 3)</code> and <code>(simple-string 3)</code> say the length alone. <code>(array t (3))</code> names the elements and then the dimensions, a list with a length or <code>*</code> for each, or how many there are; every array here has one.</td></tr>
+      <tr><td><code>(cons integer string)</code></td><td>a cons whose <code>car</code> is of the first type and whose <code>cdr</code> of the second.</td></tr>
+      <tr><td><code>(or integer string)</code>, <code>(and ...)</code>, <code>(not ...)</code></td><td>what is of one of the types, of all of them, of none.</td></tr>
+      <tr><td><code>(member a b c)</code>, <code>(eql 5)</code></td><td>those objects and no others.</td></tr>
+      <tr><td><code>(satisfies evenp)</code></td><td>whatever the function of that name says yes to.</td></tr>
+    </table>
+    <p><code>(deftype digit () '(integer 0 9))</code> gives a type a name of your own. With parameters it is a type that takes arguments, <code>(below 10)</code>, and a parameter that can be left out is <code>*</code> when it is, as in the types above. The body gives the type that the name stands for.</p>
+    <p><code>(check-type place type)</code> is for the first lines of a function: it does nothing when the value is of the type, and stops with a <code>type-error</code> that names the place, the value and the type when it is not, or what a string after the type says in place of the type, "a digit". <code>(coerce object type)</code> gives the object itself when it is of the type, and otherwise makes one of it that is: a list, a string or a vector with the elements of another, the character that a string or a symbol of one letter stands for, the function of a name or of a <code>lambda</code> form.</p>
+    <p><code>(subtypep one other)</code> says whether every object of the first type is one of the second. It gives two values: the answer, and whether it is known. What a function of <code>satisfies</code> will say is not known until it is asked, and two classes of yours that neither is a kind of the other may get a class below both some day: there the two values are <code>nil</code> and <code>nil</code>. A type means what it means in Common Lisp, also where this system has less: <code>integer</code> is not inside <code>fixnum</code> and <code>vector</code> not inside <code>simple-vector</code>, although every integer here is a <code>fixnum</code> and every vector a simple one.</p>
 
     <h3 id="objects-short">Where it stops short</h3>
     <ul>
       <li><code>defgeneric</code> takes <code>:method</code>, <code>:method-combination</code>, <code>:argument-precedence-order</code> and <code>:documentation</code>, and nothing else. What <code>:documentation</code> says, there and in <code>define-method-combination</code>, is read and forgotten, and so is the <code>:description</code> of a group of methods.</li>
-      <li>There is no metaobject protocol: a class is of the class <code>standard-class</code>, and <code>:metaclass</code> is refused. Only a class that <code>defclass</code> made can have a class below it, and only an instance of such a class can be given another.</li>
-      <li>There is no <code>find-method</code>, <code>remove-method</code>, <code>add-method</code> or <code>ensure-generic-function</code>: a method that was defined by mistake stays, until one for the same classes takes its place.</li>
-      <li>The keywords that a generic function is called with are not held against the ones its methods take, as they are when an instance is made.</li>
-      <li>A condition is written as the system writes one, whatever method of <code>print-object</code> is written for its type.</li>
+      <li>Of the metaobject protocol there is <a href="#asking">the half that asks</a>, and not the half that changes how the object system works: a class is of the class <code>standard-class</code>, <code>:metaclass</code> is refused, and nothing here is a generic function for a program to write methods for. A class does not know the classes below it, so there is no <code>class-direct-subclasses</code>. Only a class that <code>defclass</code> made can have a class below it, and only an instance of such a class can be given another.</li>
+      <li>There is no <code>find-method</code>, <code>remove-method</code>, <code>add-method</code> or <code>ensure-generic-function</code>: a method that was defined by mistake stays, until one for the same classes takes its place or <code>fmakunbound</code> takes the generic function away, its methods with it.</li>
+      <li>The parameters of a method are held against the generic function's by how many must get an argument and how many can, and no further: a method with <code>&amp;key</code> is taken for a generic function that has neither <code>&amp;key</code> nor <code>&amp;rest</code>, and one that does not take a keyword which <code>defgeneric</code> names.</li>
+      <li>What a type of condition says for itself is made when the condition is made, and not when it is written: a function of <code>:report</code> is given a condition that says nothing yet. <code>define-condition</code> takes <code>:report</code> and <code>:documentation</code>, and no <code>:default-initargs</code>.</li>
+      <li>A method of <code>print-object</code> is not told whether it writes for a person or to be read back: there is no <code>*print-escape*</code>, and the method writes one text for <code>~A</code> and <code>~S</code>. One for a class of the language's own that is no structure, condition or function, <code>integer</code> or <code>cons</code>, is taken and never asked.</li>
       <li>Only an instance is written with its address by itself. A function, a thread, a lock and an event have no text to read back either, and are written without one: two functions that have no name look alike.</li>
       <li>There is no class <code>bignum</code> beside <code>fixnum</code>, since no integer is one: a method for it is refused, and <code>typep</code> does not know the name.</li>
-      <li><code>typep</code> knows the types above and no others: not <code>(integer 0 9)</code>, not <code>(unsigned-byte 8)</code>. There is no <code>subtypep</code>, <code>check-type</code>, <code>deftype</code> or <code>coerce</code>.</li>
-      <li>A function of the system's cannot be made a generic function: <code>(defmethod car ...)</code> is refused.</li>
+      <li>There are no types for what is not here: no <code>float</code>, <code>ratio</code>, <code>bignum</code> or <code>complex</code>, no <code>standard-char</code> or <code>base-char</code>, no <code>compiled-function</code>, and <code>(function ...)</code> and <code>(values ...)</code> are refused. <code>subtypep</code> does not know some things that it could: a range of <code>real</code> or <code>rational</code> is known for its integers only, and an array of more than one dimension only as no vector.</li>
+      <li><code>check-type</code> stops with an error and offers no way on: there are no restarts, so no new value can be stored. <code>deftype</code> takes the parameters of a function, and does not take a list apart as a macro does.</li>
+      <li>A function of the system's cannot be made a generic function: <code>(defmethod car ...)</code> is refused, and <code>fmakunbound</code> does not take it away. There is no <code>fdefinition</code> yet.</li>
     </ul>
   </section>
 
@@ -1079,6 +1218,7 @@ AREA
       <li>A form that defines a name again takes the place of the form that defined it before, so the file has every definition once, in the order in which each was first made. The <a href="#generic">methods</a> of a generic function are so many definitions: each <code>defmethod</code> is in the file, and one takes the place of another when it is the same method, for the same classes and with the same word before its parameters.</li>
       <li>Forms that were read in another package than the ones before them have a line <code>(cl:in-package "NAME")</code> before them.</li>
       <li>What is not a definition is not written down. A variable that was changed after its <code>defvar</code> is in the file with the value that the <code>defvar</code> gives it, and a world that is made of the text alone has that one; an upgrade <a href="#across">carries the value that it had come to</a> as well. What a <code>defvar</code> did to get its value, it does again. And what <kbd>Ctrl-E</kbd> evaluated in <a href="#editor">Emma</a> is in the file that Emma had open, and not here.</li>
+      <li><code>(fmakunbound 'area)</code>, typed at a prompt with the name written out, takes out of the file what gave that name a function: its <code>defun</code> or <code>defmacro</code>, its <code>defgeneric</code> and every <code>defmethod</code> of it. A world that is made of the text is then without the function too, as the world is in which it was typed. Two more forms take something out, <a href="#installed">for the launcher's list</a>.</li>
       <li>Nothing else that takes a definition back is written down: after <code>(delete-package "PLAY")</code> the forms that made the package, and what was defined in it, are still in the file. The file is text, and yours: read it, and take out of it what you no longer want, in Emma. What the system cannot read of it any more it leaves as it is, and goes on after it.</li>
     </ul>
 
@@ -2378,7 +2518,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>quote</code> <code>if</code> <code>when</code> <code>unless</code> <code>cond</code> <code>case</code> <code>ecase</code> <code>otherwise</code> <code>and</code> <code>or</code> <code>not</code> <code>progn</code> <code>prog1</code> <code>let</code> <code>let*</code> <code>setq</code> <code>psetq</code> <code>setf</code> <code>incf</code> <code>decf</code> <code>push</code> <code>pop</code> <code>block</code> <code>return</code> <code>return-from</code> <code>tagbody</code> <code>go</code> <code>catch</code> <code>throw</code> <code>unwind-protect</code> <code>do</code> <code>do*</code> <code>dolist</code> <code>dotimes</code> <code>loop</code> <code>flet</code> <code>labels</code> <code>macrolet</code> <code>symbol-macrolet</code> <code>locally</code> <code>the</code> <code>eval-when</code></p>
 
     <h3>Functions and values</h3>
-    <p class="names"><code>funcall</code> <code>apply</code> <code>identity</code> <code>functionp</code> <code>compiled-function-p</code> <code>compile</code> <code>disassemble</code> <code>function-lambda-expression</code> <code>fboundp</code> <code>symbol-function</code> <code>eval</code> <code>macroexpand</code> <code>macroexpand-1</code> <code>values</code> <code>values-list</code> <code>multiple-value-bind</code> <code>destructuring-bind</code> <code>multiple-value-call</code> <code>multiple-value-list</code> <code>multiple-value-prog1</code> <code>multiple-value-setq</code> <code>nth-value</code></p>
+    <p class="names"><code>funcall</code> <code>apply</code> <code>identity</code> <code>functionp</code> <code>compiled-function-p</code> <code>compile</code> <code>disassemble</code> <code>function-lambda-expression</code> <code>fboundp</code> <code>fmakunbound</code> <code>symbol-function</code> <code>eval</code> <code>macroexpand</code> <code>macroexpand-1</code> <code>values</code> <code>values-list</code> <code>multiple-value-bind</code> <code>destructuring-bind</code> <code>multiple-value-call</code> <code>multiple-value-list</code> <code>multiple-value-prog1</code> <code>multiple-value-setq</code> <code>nth-value</code></p>
 
     <h3>Numbers</h3>
     <p class="names"><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>1+</code> <code>1-</code> <code>=</code> <code>/=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> <code>floor</code> <code>truncate</code> <code>mod</code> <code>rem</code> <code>abs</code> <code>max</code> <code>min</code> <code>expt</code> <code>evenp</code> <code>oddp</code> <code>zerop</code> <code>plusp</code> <code>minusp</code> <code>integerp</code> <code>numberp</code> <code>ash</code> <code>logand</code> <code>logior</code> <code>logxor</code> <code>lognot</code></p>
@@ -2393,11 +2533,11 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>t</code> <code>nil</code> <code>symbol-name</code> <code>symbol-package</code> <code>symbol-value</code> <code>symbol-plist</code> <code>get</code> <code>set</code> <code>boundp</code> <code>symbolp</code> <code>keywordp</code> <code>make-symbol</code> <code>gensym</code> <code>*gensym-counter*</code> <code>intern</code> <code>find-symbol</code> <code>export</code> <code>find-package</code> <code>package-name</code> <code>packagep</code> <code>make-package</code> <code>delete-package</code> <code>list-all-packages</code> <code>do-symbols</code> <code>in-package</code> <code>*package*</code></p>
 
     <h3>Conditions</h3>
-    <p class="names"><code>error</code> <code>warn</code> <code>signal</code> <code>handler-case</code> <code>ignore-errors</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>stream-error</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code></p>
+    <p class="names"><code>error</code> <code>warn</code> <code>signal</code> <code>handler-case</code> <code>ignore-errors</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>simple-type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>stream-error</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code></p>
 
     <h3>Objects</h3>
-    <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>change-class</code> <code>update-instance-for-different-class</code> <code>update-instance-for-redefined-class</code> <code>make-instances-obsolete</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>satisfies</code></p>
-    <p class="names"><code>standard-object</code> <code>structure-object</code> <code>class</code> <code>standard-class</code> <code>built-in-class</code> <code>structure-class</code> <code>generic-function</code> <code>standard-generic-function</code> <code>method</code> <code>standard-method</code> <code>method-combination</code> <code>number</code> <code>real</code> <code>rational</code> <code>integer</code> <code>fixnum</code> <code>character</code> <code>symbol</code> <code>keyword</code> <code>boolean</code> <code>sequence</code> <code>array</code> <code>package</code> <code>stream</code></p>
+    <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>change-class</code> <code>update-instance-for-different-class</code> <code>update-instance-for-redefined-class</code> <code>make-instances-obsolete</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>subtypep</code> <code>deftype</code> <code>check-type</code> <code>coerce</code> <code>satisfies</code></p>
+    <p class="names"><code>standard-object</code> <code>structure-object</code> <code>class</code> <code>standard-class</code> <code>built-in-class</code> <code>structure-class</code> <code>generic-function</code> <code>standard-generic-function</code> <code>method</code> <code>standard-method</code> <code>method-combination</code> <code>number</code> <code>real</code> <code>rational</code> <code>integer</code> <code>fixnum</code> <code>character</code> <code>symbol</code> <code>keyword</code> <code>boolean</code> <code>bit</code> <code>unsigned-byte</code> <code>signed-byte</code> <code>sequence</code> <code>array</code> <code>simple-array</code> <code>simple-vector</code> <code>simple-string</code> <code>package</code> <code>stream</code></p>
     <p class="aside">The second list is names of classes and of types, which <code>defmethod</code>, <code>typep</code> and <code>find-class</code> take. <code>list</code>, <code>cons</code>, <code>null</code>, <code>vector</code>, <code>string</code>, <code>function</code>, <code>atom</code>, <code>t</code> and the types of conditions are such names too, and stand in the lists of what else they are.</p>
 
     <h3>Printing and reading</h3>
@@ -2440,6 +2580,10 @@ error: nothing is mapped at #x0</pre>
     <h3>The package CLARA.COMPILER</h3>
     <p><a href="#compiler">The compiler</a> is a file of Lisp as well. What it is used by are Common Lisp's own names, <code>eval</code>, <code>load</code>, <code>compile</code> and <code>disassemble</code>; the one name of its own is the function that <code>eval</code> calls.</p>
     <p class="names" data-package="CLARA.COMPILER"><code>clara.compiler:evaluate</code></p>
+
+    <h3>The package CLARA.MOP</h3>
+    <p><a href="#asking">What a class, a generic function, a method and a slot are made of</a>, under the names of the metaobject protocol.</p>
+    <p class="names" data-package="CLARA.MOP"><code>clara.mop:class-direct-superclasses</code> <code>clara.mop:class-precedence-list</code> <code>clara.mop:class-direct-slots</code> <code>clara.mop:class-slots</code> <code>clara.mop:class-direct-default-initargs</code> <code>clara.mop:class-default-initargs</code> <code>clara.mop:slot-definition-name</code> <code>clara.mop:slot-definition-initargs</code> <code>clara.mop:slot-definition-initform</code> <code>clara.mop:slot-definition-initfunction</code> <code>clara.mop:slot-definition-allocation</code> <code>clara.mop:slot-definition-type</code> <code>clara.mop:slot-definition-readers</code> <code>clara.mop:slot-definition-writers</code> <code>clara.mop:generic-function-name</code> <code>clara.mop:generic-function-lambda-list</code> <code>clara.mop:generic-function-methods</code> <code>clara.mop:generic-function-method-combination</code> <code>clara.mop:generic-function-argument-precedence-order</code> <code>clara.mop:method-generic-function</code> <code>clara.mop:method-specializers</code> <code>clara.mop:method-lambda-list</code></p>
 
     <h3>The package CLARA.NATIVE</h3>
     <p>What makes <a href="#processor">the processor's own instructions</a> of a compiled function. <code>start</code> is the system's: it asks the kernel, at every start, which processor this is and where the kernel keeps what such code reads.</p>

@@ -315,7 +315,9 @@ sanitize: $(HOST)/clara
 # own object system, and has to give the same answers a third time. (It
 # starts from that world and not from the files because the transcript
 # grows with the object system, and a start from the files is twenty-five
-# seconds of its ninety where CI emulates the machine.) Then the directives of FORMAT
+# seconds where CI emulates the machine. It is given three hundred seconds,
+# like the other long sessions: a form that is typed is a tenth of a
+# second there, and there are six hundred of them.) Then the directives of FORMAT
 # (lisp/format.lisp), the same way: a machine in the world that the first
 # AArch64 session saved is typed tools/format.txt, which the host tests
 # have answered by that file under SBCL and by SBCL's own FORMAT. Then
@@ -401,8 +403,8 @@ test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp 
 	NAME=aarch64-volumes DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/work.img SESSION=tools/volumes.txt \
 		EXPECT='^lisp: the heap is an image;;^files: names are looked up on the first of these volumes' \
 		tools/boottest.sh aarch64 -machine gic-version=3
-	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt EXPECT='^lisp: the heap is an image' \
-		tools/boottest.sh x86_64
+	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=300 \
+		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
 	NAME=aarch64-format DISK=$(BUILD)/boot-aarch64.img SESSION=tools/format.txt EXPECT='^lisp: the heap is an image' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=900 DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \

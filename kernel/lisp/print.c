@@ -29,6 +29,15 @@
  * of PRINT-OBJECT like an instance. Where nobody can be asked it is the
  * function that it also is, #<FUNCTION NAME>.
  *
+ * A method of PRINT-OBJECT can be written for more than one type at a
+ * time, and the mark is then on the name of the class that it was written
+ * for: on a type of condition, which a condition of that type and of every
+ * type below it goes by; on STRUCTURE-OBJECT, for every structure; on
+ * FUNCTION, for every function; and on T, for all three. Those matter only
+ * where somebody can be asked: with nobody to ask, a condition, a
+ * structure of a type without a mark and a function are written as they
+ * always were.
+ *
  * Lists nest by recursion in C here too: below LISP_DEPTH a list is
  * printed as #. Nothing looks out for a list that leads back into itself,
  * which RPLACD can make; the printer stops after LIMIT objects with three
@@ -44,7 +53,8 @@ struct printer {
     unsigned depth;
     unsigned left; /* objects it may still print */
     struct lisp_printing *ask; /* what to do about a structure that Lisp writes, or NULL */
-    lisp printed;  /* the symbol %PRINTED, once it has been looked for */
+    lisp printed;  /* the symbol %PRINTED, once it has been looked for, */
+    lisp condition; /* and %CONDITION */
 };
 
 static void print_object(struct printer *p, lisp x);
@@ -213,6 +223,16 @@ static void print_list(struct printer *p, lisp x)
     put_char(p, ')');
 }
 
+/* What a name has on its property list under an indicator, or NIL. */
+static lisp property_of(lisp name, lisp indicator)
+{
+    for (lisp l = lisp_as_symbol(name)->plist; lisp_is_cons(l) && lisp_is_cons(lisp_as_cons(l)->cdr);
+         l = lisp_as_cons(lisp_as_cons(l)->cdr)->cdr)
+        if (lisp_as_cons(l)->car == indicator)
+            return lisp_as_cons(lisp_as_cons(l)->cdr)->car;
+    return LISP_NIL;
+}
+
 /* Is this a structure that Lisp writes? Its type's name says so, with
  * %PRINTED on its property list. */
 static int written_by_lisp(struct printer *p, lisp name)
@@ -221,10 +241,38 @@ static int written_by_lisp(struct printer *p, lisp name)
         return 0;
     if (!p->printed)
         p->printed = lisp_symbol_in(lisp_roots.common_lisp, "%PRINTED", 0);
-    for (lisp l = lisp_as_symbol(name)->plist; lisp_is_cons(l) && lisp_is_cons(lisp_as_cons(l)->cdr);
-         l = lisp_as_cons(lisp_as_cons(l)->cdr)->cdr)
-        if (lisp_as_cons(l)->car == p->printed)
-            return lisp_as_cons(lisp_as_cons(l)->cdr)->car != LISP_NIL;
+    return property_of(name, p->printed) != LISP_NIL;
+}
+
+/* Does Lisp write everything of a kind? The name of the class that stands
+ * for the kind says so, STRUCTURE-OBJECT or FUNCTION, or T, which stands
+ * for whatever the printer can ask about. Only where somebody can be
+ * asked. */
+static int all_written_by_lisp(struct printer *p, const char *kind)
+{
+    return p->ask && (written_by_lisp(p, lisp_symbol_in(lisp_roots.common_lisp, kind, 0)) ||
+                      written_by_lisp(p, lisp_roots.t));
+}
+
+/* Does Lisp write a condition of this type? The type says so, or a type
+ * above it: DEFINE-CONDITION (lisp/boot.lisp) leaves the parents of a type
+ * under %CONDITION on the property list of its name, in the CAR of what it
+ * puts there. */
+static int condition_written_by_lisp(struct printer *p, lisp type, unsigned depth)
+{
+    lisp known;
+
+    if (written_by_lisp(p, type))
+        return 1;
+    if (!lisp_is_symbol(type) || depth == 16)
+        return 0;
+    if (!p->condition)
+        p->condition = lisp_symbol_in(lisp_roots.common_lisp, "%CONDITION", 0);
+    known = property_of(type, p->condition);
+    for (lisp parents = lisp_is_cons(known) ? lisp_as_cons(known)->car : LISP_NIL; lisp_is_cons(parents);
+         parents = lisp_as_cons(parents)->cdr)
+        if (condition_written_by_lisp(p, lisp_as_cons(parents)->car, depth + 1))
+            return 1;
     return 0;
 }
 
@@ -252,16 +300,19 @@ static int left_to_lisp(struct printer *p, lisp x)
 }
 
 /* A function that carries a structure which Lisp writes is Lisp's to
- * write as well: a generic function is one. Where nobody can be asked it
- * is written as the function that it also is. */
+ * write as well: a generic function is one. So is every function once a
+ * method of PRINT-OBJECT was written for them all. Where nobody can be
+ * asked it is written as the function that it also is. */
 static void print_function(struct printer *p, lisp x)
 {
     static const char *const kinds[] = { "FUNCTION", "SPECIAL-OPERATOR", "FUNCTION", "MACRO", "FUNCTION" };
     const struct lisp_function *f = lisp_as_function(x);
     lisp carried = lisp_carried(x);
 
-    if (carried && lisp_is_cons(lisp_as_structure(carried)->type) &&
-        written_by_lisp(p, lisp_as_cons(lisp_as_structure(carried)->type)->car) && left_to_lisp(p, x))
+    if (((carried && lisp_is_cons(lisp_as_structure(carried)->type) &&
+          written_by_lisp(p, lisp_as_cons(lisp_as_structure(carried)->type)->car)) ||
+         all_written_by_lisp(p, "FUNCTION")) &&
+        left_to_lisp(p, x))
         return;
     put_text(p, "#<");
     put_text(p, kinds[lisp_function_kind(x)]);
@@ -294,6 +345,8 @@ static void print_structure(struct printer *p, lisp x)
         }
         return;
     }
+    if (all_written_by_lisp(p, "STRUCTURE-OBJECT") && left_to_lisp(p, x))
+        return;
     put_text(p, "#S(");
     print_object(p, lisp_as_cons(names)->car);
     for (uint64_t i = 0; i < lisp_length(s->header) && p->left; i++) {
@@ -308,11 +361,15 @@ static void print_structure(struct printer *p, lisp x)
 }
 
 /* For a person a condition is what it says. Otherwise it is its type and
- * what it says, and one that says nothing shows its slots. */
+ * what it says, and one that says nothing shows its slots. One of a type
+ * that a method of PRINT-OBJECT was written for, or for a type above it,
+ * is Lisp's to write either way, where Lisp can be asked. */
 static void print_condition(struct printer *p, lisp x)
 {
     const struct lisp_condition *c = lisp_as_condition(x);
 
+    if (p->ask && (condition_written_by_lisp(p, c->type, 0) || written_by_lisp(p, lisp_roots.t)) && left_to_lisp(p, x))
+        return;
     if (!p->escape && c->message != LISP_NIL) {
         print_object(p, c->message);
         return;
@@ -427,7 +484,7 @@ static void print_object(struct printer *p, lisp x)
 
 void lisp_print_asking(lisp x, int escape, void (*put)(void *to, char c), void *to, struct lisp_printing *ask)
 {
-    struct printer p = { put, to, escape, 0, LIMIT, ask, 0 };
+    struct printer p = { put, to, escape, 0, LIMIT, ask, 0, 0 };
 
     print_nested(&p, x);
 }

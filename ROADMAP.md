@@ -3967,13 +3967,364 @@ Infrastructure, done:
   of applications; none of his files has a place that a function
   writes. The issue's forms were typed there, and after a start in the
   world that it saved the function `(setf third-of)` was still there.
-  What it left: FDEFINITION and FMAKUNBOUND are not there, and the two
-  functions of `clara.native` that take a function or a symbol take no
-  such name (#275); what a place says that no function writes, above
+  What it left: FDEFINITION is not there, and the two functions of
+  `clara.native` that take a function or a symbol take no such name
+  (#275; FMAKUNBOUND, which was left with them, came with 0.0.74,
+  below); what a place says that no function writes, above
   (#276); a function `(setf car)` is taken and never called, since a
   place that DEFSETF knows is written its way (#277); and SETF
   does not see a macro of MACROLET in a place, which is older and was
   met here (#278).
+- **A name has one function** (2026-11-29, version 0.0.74). A DEFMETHOD
+  or a DEFGENERIC for a name that has an ordinary function, or a macro,
+  is refused, which is Julio's issue #75: "AREA is an ordinary function
+  or a macro: FMAKUNBOUND takes it away first". Until now the function
+  that a DEFUN had defined went without a word, and the first sign of
+  it was a call that no method fitted; only a function of the system's
+  was refused. SBCL refuses the same two forms, "AREA already names an
+  ordinary function or a macro", which is what the standard asks for.
+  FMAKUNBOUND came with it, since the issue's own words are that
+  refusing wants a way to take a function away first:
+  `(fmakunbound 'area)` takes the function of a name away, or its macro,
+  or its generic function with all its methods, `(fmakunbound '(setf
+  area))` does that for a function that SETF writes with, and either
+  gives the name back. A name of the system's is refused, "CAR is a
+  function of the system's, and cannot be taken away", and so is what
+  is no name of a function. The other way round nothing changed: a
+  DEFUN for a name that has a generic function is taken, where SBCL
+  takes it with a warning. Of the three choices that the issue lays out,
+  to refuse, to warn and to leave it, this is the first.
+  Two things that follow from it. A class whose definition names an
+  ordinary function for one of its slots, by `:reader`, `:writer` or
+  `:accessor`, is refused before anything of it is changed: it failed
+  half way before, for a function of the system's, with the class
+  defined and some of its readers. And what is kept as text follows
+  the world: `(fmakunbound 'area)` typed at a prompt takes out of
+  /home/defined.lisp the DEFUN or the DEFMACRO of that name, its
+  DEFGENERIC and every DEFMETHOD of it, as the window manager's two
+  functions take out what defined an application, so a world that is
+  made of the text has no function there either and takes the method
+  that was refused before.
+  How it is made. `refuse-function` in lisp/clos.lisp, which
+  `ensure-generic` asks before it makes a generic function and
+  `ensure-class` for the names of the readers and writers; FMAKUNBOUND
+  in lisp/boot.lisp over a function of the substrate's, `%FMAKUNBOUND`,
+  which goes through `lisp_set_function` so that an instruction which
+  stands for a function in C knows; and a third clause in `taken-back`
+  (lisp/system.lisp), with a key that stands for every key that begins
+  with its text, for the methods of one name.
+  How it was checked. The transcript of the object system has the
+  issue's forms and the way on, a function of the name `(setf name)`
+  among them, answered alike by lisp/clos.lisp, by SBCL's own object
+  system and by a kernel; the host tests ask lisp/clos.lisp alone for
+  what SBCL puts differently, a macro, which SBCL has lost by the time
+  it has refused the method, and the class that is refused whole, where
+  SBCL leaves it defined; they type the forms into a `/home/defined.lisp`
+  that has a DEFUN, a DEFMACRO, a DEFGENERIC and methods of that name
+  and of names that begin alike; four texts of the evaluator's
+  self-test are about FMAKUNBOUND, with names in no package, since a
+  name of the self-test's own package is the system's; and the manual's
+  session has the issue's forms.
+  Eight mistakes were planted, one at a time: four in lisp/clos.lisp,
+  which the host tests noticed, and four in builtin.c and
+  lisp/boot.lisp, each in a copy of the tree that was built and booted,
+  which the self-test noticed.
+  The refusal found one thing by itself. The transcript of the object
+  system is typed in the world that the first x86_64 session saved, and
+  it defined two generic functions, `depth` and `lit`, under names that
+  tools/session.txt gives to ordinary functions: the first whole run
+  refused both there, where a boot from the files and both systems
+  under SBCL took them. They are `deepness` and `aglow` now.
+  What it left: what FMAKUNBOUND does not take out of the text, a
+  function that a DEFCLASS made for a slot among it (#308). FDEFINITION
+  and the two functions of `clara.native` that take no such name are
+  still #275.
+- **The keywords of a call** (2026-11-29, version 0.0.75). A call of a
+  generic function with a keyword that none of the methods takes is
+  refused, which is Julio's issue #71: `(deposit *a* 10 :nte "rent")`
+  says "DEPOSIT does not take the keyword argument :NTE for these
+  arguments", and the balance stays what it was, since the look comes
+  before any method runs. Until now the keyword went through in
+  silence, where an ordinary function refuses one and SBCL stops the
+  call with "Unknown &KEY argument: :NTE". A call may have the keywords
+  of all the methods that fit it and the ones that DEFGENERIC names
+  after &KEY; `:allow-other-keys t` in the call lets any through, the
+  first time that the call says it, and so does &ALLOW-OTHER-KEYS in
+  one of those methods or in the DEFGENERIC; a method with &REST and no
+  &KEY is given what the call has and has no say. An odd number of
+  arguments where keywords and values come in turn says "DEPOSIT got an
+  odd number of keyword arguments", which a method's function said of
+  itself before, `#<FUNCTION (LAMBDA (ACCOUNT AMOUNT &KEY NOTE
+  &ALLOW-OTHER-KEYS))>`.
+  The rule is the standard's (7.6.5), and it is asked wherever the
+  generic function or one of the methods that fit says &KEY. SBCL asks
+  only where the generic function's own parameters say it: a generic
+  function that DEFGENERIC gave `&rest` and nothing else takes any
+  keyword there, whatever its methods say, and is held to its methods
+  here. A generic function that a DEFMETHOD makes, there being none,
+  has the method's parameters without the method's keywords now,
+  `(thing &key)`, as in SBCL, so the keywords of the first method are
+  not everybody's. And the six generic functions of the language's own
+  that take keywords for an instance, INITIALIZE-INSTANCE,
+  SHARED-INITIALIZE, REINITIALIZE-INSTANCE, CHANGE-CLASS and the two
+  that begin with UPDATE-INSTANCE-FOR, say `&key &allow-other-keys` as
+  the standard writes them: what they may be given is asked of the
+  slots as well, where an instance is made or changed.
+  How it is made. `effective` in lisp/clos.lisp puts a function around
+  what the methods that fit come to, which looks at the arguments after
+  the ones that have parameters (`check-keys`); only where
+  `accepted-keys` gives a list, so a generic function without keywords
+  is called as before, and what a call comes to is kept for the classes
+  of its arguments as before.
+  How it was checked. The transcript of the object system has 30 forms
+  for it, answered alike by lisp/clos.lisp, by SBCL's own object system
+  and by a kernel: the issue's forms, the keywords of two methods that
+  both fit, a method for one object, a combination of the short form,
+  parameters that can be left out before the keywords, `:allow-other-keys`
+  with a true value, with NIL, and twice, a keyword that is no symbol,
+  and a CALL-NEXT-METHOD with other keywords, which nothing looks at
+  again in either. The one thing that SBCL puts differently is asked of
+  lisp/clos.lisp alone in the host tests, with SBCL's answer beside it.
+  The manual's session has the issue's forms.
+  25 mistakes were planted in lisp/clos.lisp, one at a time. The host
+  tests noticed 20, and the five that they did not notice each got a
+  form in the transcript: two keywords that are not known, of which the
+  first is the one to name; a keyword that is written `((:with stuff))`;
+  and a method of a program's with `&key` for SHARED-INITIALIZE,
+  REINITIALIZE-INSTANCE and UPDATE-INSTANCE-FOR-REDEFINED-CLASS, beside
+  a keyword that fills a slot.
+  What it left: whether the parameters of a method fit the generic
+  function's is asked by their number alone, so a method with `&key`
+  is taken for a generic function that has neither `&key` nor `&rest`
+  (#298); a function that is no generic function goes by any
+  `:allow-other-keys` of a call and not by the first (#309); and
+  REINITIALIZE-INSTANCE says of a keyword that it refuses that an
+  instance cannot be made (#311).
+- **What a class is made of** (2026-11-29, version 0.0.76). A program can
+  ask a class, a generic function, a method and a slot what they are
+  made of, which is the first of the two halves of Julio's issue #72,
+  the metaobject protocol: `(clara.mop:class-precedence-list (find-class
+  'savings))`, `(clara.mop:class-slots ...)`,
+  `(clara.mop:slot-definition-initargs slot)`,
+  `(clara.mop:generic-function-methods #'withdraw)`,
+  `(clara.mop:method-specializers method)`. There are 22 such functions,
+  the readers of the protocol under the names that it gives them, in a
+  package of their own, CLARA.MOP, as SBCL has them in SB-MOP. Until now
+  the answers were there as internal functions of CLARA.CLOS, which the
+  issue shows, and those give what a class last worked out and not what
+  it is once a class above it was defined again; the new ones ask the
+  class as it is now, say "5 is not a class" of what is none, and give
+  a list that is the caller's own. For a class: the classes that it was
+  defined as a kind of, its precedence list, the slots of its own
+  definition and the slots of an instance, and what `:default-initargs`
+  says, with the form as it was written. For a slot: its name, the
+  keywords that fill it, the form that it begins with and the function
+  that evaluates it, whether each instance has it or the class, what
+  `:type` said, and the names of the functions that read and write it.
+  For a generic function: its name, its parameters, its methods in the
+  order in which they were defined, how they are put together, and the
+  order in which the classes of its arguments count. For a method:
+  what it is for, its parameters and its generic function, beside
+  METHOD-QUALIFIERS, which was there. A slot is written `#<SLOT
+  OWNER>`, and a method combination `#<METHOD-COMBINATION STANDARD>`.
+  The half that was left is the larger by far, as the issue says:
+  classes of classes and the generic functions under them, which change
+  how the object system works (#299). Of the half that asks, what a
+  class does not know is not there, the classes below it and the methods
+  that are for it, and a few readers that have nothing to read here
+  (#300).
+  How it is made. A slot keeps four things more: the form beside the
+  function, the type, and the names of its readers and writers
+  (`slot-form`, `ensure-class`, lisp/clos.lisp); a default of
+  `:default-initargs` is the keyword, the form and the function, where
+  it was the keyword and the function. The 22 are functions over the
+  readers of the file's structures, and the package is made by a second
+  DEFPACKAGE in the file; site/build.py, which holds the manual's lists
+  of names against what the packages export, reads such a form now.
+  How it was checked. The transcript of the object system asks both
+  object systems and a kernel 19 forms: SBCL's own is given the same
+  form with `sb-mop:` in the place of `clara.mop:`, and has to answer
+  alike. What the two put differently is asked of lisp/clos.lisp alone
+  in the host tests, with SBCL's answer beside it: the order of the
+  slots, of the methods and of a slot's keywords, a method for one
+  object, the slots of a structure's type, and that every list is the
+  caller's own, which the tests write into. The manual has a section
+  with a session and a table of the 22.
+  30 mistakes were planted in lisp/clos.lisp. The host tests noticed 28
+  at once; the two that they did not got their checks, that the slots
+  of an instance do not say which functions read them, and that the
+  list of a slot's keywords is the caller's own like the others.
+  What it left: the second half of the protocol (#299), and the readers
+  that are not there (#300).
+- **What the printer asks about** (2026-11-29, version 0.0.77). A method
+  of PRINT-OBJECT for a type of condition is asked, and a type of
+  condition can say in its own words what its conditions say, which is
+  Julio's issue #73: `(defmethod print-object ((c low-fuel) stream) ...)`
+  writes `#<LOW-FUEL at 3>` at the prompt, in a list, for `~A` and `~S`
+  and in the line of an error, and `(:report (lambda (c stream) ...))`
+  in DEFINE-CONDITION, which was refused, gives "error: the tank is
+  empty at 0". The two things that the issue names as of the same
+  family are there as well. A method for STRUCTURE-OBJECT is asked for
+  every structure that has none of its own, one for T for those and for
+  every condition, and, from the comment on the issue, one for FUNCTION
+  for every function that is no generic function. An integer, a list, a
+  string and a symbol are still the printer's own, whatever method
+  there is.
+  A report is a string, or a function of the condition and a stream, as
+  a LAMBDA form or by its name; the types below say the same until one
+  has a report of its own; and a method of PRINT-OBJECT for the type
+  comes before it. Its words are made when the condition is made, as
+  the words of a SIMPLE-CONDITION always were, and are what the
+  condition says from then on: `~A` writes them, and `~S` writes
+  `#<EMPTY-TANK "the tank is empty at 0">`, the type and the words in
+  quotes, where SBCL writes the type and an address.
+  How it is made. In the printer (print.c) a condition goes to Lisp when
+  its type's name has the mark that a structure's type has, or the name
+  of a type above it, which the printer finds by the parents that
+  DEFINE-CONDITION leaves on the name; and the names STRUCTURE-OBJECT,
+  FUNCTION and T have the mark for every structure, every function and
+  all of them, looked at only where somebody can be asked.
+  lisp/clos.lisp puts the mark there when a method is defined
+  (`asked-for-p`). The method of that file for everything, which a
+  program's method hands on to, makes the printer's own words without
+  asking the printer for what it would hand back: a new function of the
+  substrate's, `%PLAIN`, is the printer with nobody to ask. The report
+  is lisp/boot.lisp's: `%report` on the name of the type, and
+  MAKE-CONDITION makes the text.
+  How it was checked. The transcript of the object system has 28 forms
+  for a method for a type of condition and for `:report`, a type below
+  either, a type that was there before the method, and a method that
+  comes before a report, answered alike by lisp/clos.lisp, by SBCL's own
+  object system and by a kernel. What a method for STRUCTURE-OBJECT,
+  for FUNCTION and for T does only a kernel's printer can show: under
+  SBCL such a method would be asked for everything that SBCL itself
+  writes. The session of a world that came back has one form that
+  defines the three, looks, and puts everything back as it was, and
+  one for a condition that is written to be read and for a method that
+  hands on. Eight texts of the evaluator's self-test are the report in
+  its three forms, a type below one, a type that is defined again
+  without it, and the printer's part with a function of the text's own
+  in the place of PRINT-OBJECT. The manual's sessions have the issue's
+  forms.
+  15 mistakes were planted, in print.c, builtin.c, lisp/boot.lisp and
+  lisp/clos.lisp, each in a copy of the tree that was built and booted:
+  the self-test noticed eleven, the session of a world that came back
+  two, the first session one, and the transcript at a kernel one.
+  One of them, the file's own method for everything putting the mark on
+  T, was a mistake of the first draft that no test under SBCL could
+  show: every condition was then written for a person as it is written
+  to be read back, and the evaluator on the Mac said so before a boot
+  did.
+  What it left: a method of PRINT-OBJECT is not told whether it writes
+  for a person or to be read back (#301); what a report says is made
+  when the condition is made and not when it is written (#302);
+  DEFINE-CONDITION takes no `:default-initargs` (#303); and a method
+  for FUNCTION is written `#<STANDARD-METHOD PRINT-OBJECT #'T>`, since
+  the list of its classes begins with FUNCTION (#310).
+- **Types** (2026-11-29, version 0.0.78). The rest of what Common Lisp
+  has for types, which is Julio's issue #74, all four of its pieces.
+  TYPEP knows the types of numbers and of arrays: `(integer 0 9)`, with
+  `*` and `(0)` for its ends, `(rational ...)` and `(real ...)`, `(mod
+  10)`, `(unsigned-byte 8)`, `(signed-byte 8)` and `bit`; `(vector
+  character 3)`, `(vector t)`, `(simple-vector 3)`, `(array t (*))`,
+  `(string 3)`, `simple-string`, `simple-array`; and `(cons integer
+  string)`. `(deftype digit () '(integer 0 9))` gives a type a name,
+  with parameters when it is to take arguments. `(check-type n digit "a
+  digit")` stops with "the value of N is 70, which is not a digit", an
+  error of the type SIMPLE-TYPE-ERROR, which is new with it and holds
+  the value and the type for a handler. `(coerce "abc" 'list)` makes a
+  list, a string or a vector of another sequence, a character of a
+  string or a symbol of one letter, and a function of a name or a
+  LAMBDA form. And `(subtypep 'digit 'integer)` says whether every
+  object of one type is of another, with a second value that says
+  whether it is known.
+  SUBTYPEP is the piece that has to reason about all the others, and
+  it does it with sets: a type is made into the set of its objects,
+  and one type is inside another when nothing is in the first and
+  outside the second. So it has an answer where types are put together,
+  `(subtypep '(and integer (not (integer 0 9))) '(or (integer * -1)
+  (integer 10)))` is T and T, and it says that it does not know where
+  it cannot: what a function of SATISFIES would say, and two classes
+  that a class of a program's may one day be below both of. A type
+  means what it means in Common Lisp, also where the system has less:
+  INTEGER is not inside FIXNUM, VECTOR not inside SIMPLE-VECTOR, REAL
+  not inside INTEGER, although every integer here is a FIXNUM and every
+  array a simple vector.
+  How it is made. Everything is in lisp/clos.lisp, where TYPEP was.
+  `canonical` makes one form of a type as it is written, a name, a
+  list, a class or a name of DEFTYPE's, and the four go by that form.
+  A set has seven parts: ranges of integers, the characters, the
+  keywords and the other symbols as the ones that are in or the ones
+  that are out, the conses as products, the arrays by what they hold
+  and how long they are, and everything else by classes.
+  How it was checked. SBCL's own SUBTYPEP and TYPEP are the second
+  opinion. The transcript of the object system has 25 forms, some 130
+  questions, answered alike by lisp/clos.lisp, by SBCL and by a kernel.
+  The host tests give both SUBTYPEPs 2000 pairs of types that chance
+  writes, four deep, and both TYPEPs 300 such types with 24 objects of
+  every kind: where both are certain they have to say the same, and
+  lisp/clos.lisp may not be the one that does not know. With 120,000
+  pairs, run once by hand, they were both certain 119,452 times and
+  said the same every time, lisp/clos.lisp alone was certain 548
+  times, and SBCL alone never. Three names are not among what chance
+  writes, which the two put differently: STRING, of which SBCL has
+  more kinds than a vector of characters; SEQUENCE, which a class of a
+  program's can be a kind of there; and GENERIC-FUNCTION, which is a
+  kind of STANDARD-OBJECT there. Those, and what is known here and not
+  there or the other way, are asked alone with SBCL's answer beside
+  them. Asking them found the one mistake that chance did not: two
+  types that cannot be said in full, `(array t 2)` and `(array t 3)`,
+  came to one form and were one type for it.
+  60 mistakes were planted in lisp/clos.lisp. The host tests noticed 54
+  at once. One of the six others was no mistake, a copy of a list that
+  no call could reach, which is gone; the five that were mistakes got
+  their forms in the transcript and in the checks beside it.
+  What it left: what SUBTYPEP does not know, a range of REAL or
+  RATIONAL beyond its integers and an array of more than one dimension
+  (#304); CHECK-TYPE stops and offers no new value to store, since there
+  are no restarts (#305); the names of types that are not there,
+  STANDARD-CHAR and COMPILED-FUNCTION among them (#306); and DEFTYPE's
+  parameters are a function's, which take no list apart (#307).
+  Measured, for the five pieces from 0.0.74 to 0.0.78 together, which
+  came in one pull request. lisp/clos.lisp has 2,612 lines for 1,837,
+  and the world 2,991 functions for 2,909 on x86_64. Where x86_64 is
+  emulated on the Mac, the world loads in 11.5 seconds for 10.95, and
+  the kernel's clock says 20.50 seconds at the first form that is typed
+  for main's 19.75, three boots of each in turn, which differ by 0.3
+  among themselves: three quarters of a second, of which the larger
+  object system is 0.55 and the 13 new texts of the self-test 0.1. The
+  texts were heavier at first, 0.85 seconds in all, and were written
+  again to define as little as shows the thing. CI's first x86_64 boot
+  has a second or two of its ninety left on a slow runner (issue #213),
+  where a form that is typed costs a tenth of a second: so ten checks
+  that ask nothing of a first boot went out of tools/session.txt, three
+  that tools/resumed.txt had already and seven that it has now. The
+  host tests have 32,996 checks for 30,521, and take the same 89
+  seconds on the Mac, the two side by side. The transcript of the
+  object system has 595 forms for 475; the boot that is typed it takes
+  9 seconds on the Mac, and 69 in a container of Ubuntu 26.04, where
+  main's takes 47 of its ninety. A form is a tenth of a second there
+  and more on a slow runner, so that boot is given three hundred
+  seconds now, like the other long sessions (`TIMEOUT=300` in the
+  Makefile's line).
+  `make test` on the Mac takes 660 seconds with the sanitizers' boots
+  and the container's run beside it, the first x86_64 boot 63, and 61
+  by itself, as on main. In a container of Ubuntu 26.04 `make test` took
+  1,067 seconds, with the Mac's own runs beside most of it: the first
+  x86_64 boot 76 for main's 75, and the boot that collects at every
+  safe point 240.
+  Both sanitizers were run, since C changed: `make sanitize` ended
+  without a report, and the twenty-one boots of `make test
+  SANITIZE=undefined` passed in 683 seconds on the Mac.
+  A copy of the disk of Julio's machine, which ran 0.0.69, with a copy
+  of his work disk took the build at once, with the 21 forms of his
+  `/home/defined.lisp`, his three records, his calendar with the 29th in
+  brackets, and Galculator and Calendar in the list of applications;
+  none of his seven files has a generic function, a class, a type in a
+  list or a keyword of a call that any of this looks at. The issues'
+  forms were typed there, and after a start in the world that it saved
+  a type of condition with a report was still there and his six
+  commands that push, pull and load ran.
 
 Infrastructure, for sessions with budget left over:
 
@@ -6009,15 +6360,16 @@ M19a, M19b and M19c, sound, what they left:
 M20a, M20b and M20c, objects, what they left:
 
 - What is not there of the object system.
-  No metaobject protocol: one kind of class that DEFCLASS makes,
-  `:metaclass` refused, nothing to ask a class for its slots or the
-  classes above it but the functions of CLARA.CLOS, which are internal
-  (`clara.clos::class-precedence-list`). A class that is named as a kind
+  Of the metaobject protocol, the half that changes how the object
+  system works: one kind of class that DEFCLASS makes, `:metaclass`
+  refused, nothing that is a generic function for a program to write
+  methods for (#299). The half that asks was #72, and is there since
+  0.0.76, in the package CLARA.MOP ("What a class is made of", above);
+  what that half still lacks is #300. A class that is named as a kind
   of another has to find that one there: a class is not defined before
-  the classes above it. `:type` and `:documentation` of a slot are read
-  and forgotten; there is no `documentation` and no `describe`. Of
-  these, the metaobject protocol is #72, and `documentation` and
-  `describe` #270. The other ways of putting methods together, and
+  the classes above it. `:documentation` of a slot is read and
+  forgotten, and `:type` is kept and held against nothing; there is no
+  `documentation` and no `describe`, which is #270. The other ways of putting methods together, and
   `:argument-precedence-order`, were #68, and are there since 0.0.71
   ("Method combinations", above). `change-class`,
   `update-instance-for-redefined-class` for a program to say what
@@ -6027,47 +6379,54 @@ M20a, M20b and M20c, objects, what they left:
   DEFUN, FLET or LABELS, and such a name for FUNCTION and FBOUNDP, were
   #70, and are there since 0.0.73 ("A function of the name (SETF
   name)", above).
-- The keywords of a call are not held against the methods. The standard
+- The keywords of a call were not held against the methods. The standard
   has a generic function refuse a keyword that none of the methods which
-  fit takes; here only MAKE-INSTANCE and REINITIALIZE-INSTANCE do that,
+  fit takes; here only MAKE-INSTANCE and REINITIALIZE-INSTANCE did that,
   for the keywords that fill slots and the ones that the methods of
   INITIALIZE-INSTANCE and SHARED-INITIALIZE take. Every method is made to
   take any keyword, as the standard has it, so a keyword that was typed
-  wrongly in a call of some other generic function is passed over in
-  silence where SBCL fails. The lists are there (`standard-method-keys`);
-  what is missing is the check where what the methods come to is put
-  together (`effective`). This is #71.
+  wrongly in a call of some other generic function was passed over in
+  silence where SBCL fails. That was #71, and since 0.0.75 such a call
+  is refused ("The keywords of a call", above). Whether the parameters
+  of a method fit the generic function's is still asked by their number
+  alone: #298.
 - DEFGENERIC gave back what the generic function is, an object that
   could not be called, beside the function `#'area`, an ordinary one to
   CLASS-OF. That was #66, and since 0.0.69 the two are one, as in Common
   Lisp ("A generic function is a function", above). What takes or gives
   a generic function is still missing: `find-method`, `remove-method`,
   `add-method` and `ensure-generic-function`, so a method that was
-  defined by mistake stays. This is #263.
-- A condition is written by the printer as before, whatever method of
-  PRINT-OBJECT is written for its type: the printer asks for structures
-  only. DEFINE-CONDITION still refuses `:report`, which could now be had
-  the same way, a function that writes to a stream when the condition is
-  made. And a method of PRINT-OBJECT for STRUCTURE-OBJECT or for T is not
-  asked for a structure: the mark is on the name of a type, and is put
-  there by a method for that type's own class. This is #73.
-- Types. TYPEP knows the classes, ATOM, KEYWORD and BOOLEAN, and
+  defined by mistake stays, unless FMAKUNBOUND takes the generic
+  function away with all its methods (0.0.74). This is #263.
+- A condition was written by the printer as before, whatever method of
+  PRINT-OBJECT was written for its type: the printer asked for structures
+  only. DEFINE-CONDITION refused `:report`. And a method of PRINT-OBJECT
+  for STRUCTURE-OBJECT or for T was not asked for a structure: the mark
+  is on the name of a type, and was put there only by a method for that
+  type's own class. That was #73, and all three are there since 0.0.77
+  ("What the printer asks about", above). A method is still not told
+  whether it writes for a person or to be read back: #301.
+- Types. TYPEP knew the classes, ATOM, KEYWORD and BOOLEAN, and
   OR, AND, NOT, MEMBER, EQL and SATISFIES. Not `(integer 0 9)`, not
-  `(unsigned-byte 8)`, not `(vector ...)`, and there is no SUBTYPEP,
-  CHECK-TYPE, DEFTYPE or COERCE. The class of a generic function's
+  `(unsigned-byte 8)`, not `(vector ...)`, and there was no SUBTYPEP,
+  CHECK-TYPE, DEFTYPE or COERCE. Those were #74, and are there since
+  0.0.78 ("Types", above); what SUBTYPEP does not know is #304, what
+  CHECK-TYPE and DEFTYPE do not do #305 and #307, and the names of
+  types that are not there #306. The class of a generic function's
   metaobject, of a method and of a class is one that is called built in
   here, as a type of condition is: CLASS-OF a class that DEFCLASS made is
   the class STANDARD-CLASS, which is itself of the class BUILT-IN-CLASS.
-  The types and the four that are missing are #74.
 - Two calls that DESIGN.md or the pull request (#64) has, and nothing
   above. The class of 5 was INTEGER, and there was no class FIXNUM to
   write a method for. That was #67, and since 0.0.70 the class of an
   integer is FIXNUM, below INTEGER, as in SBCL ("The class of an
   integer", above). The class BIGNUM beside it is not there, as nothing
-  is one yet: #265. And a DEFMETHOD makes a generic function of
+  is one yet: #265. And a DEFMETHOD made a generic function of
   an ordinary function of the user's own without a word, where the
-  standard has it refused, and only a function of the system's is
-  refused here: #75.
+  standard has it refused, and only a function of the system's was
+  refused here. That was #75, and since 0.0.74 the method is refused
+  until FMAKUNBOUND has taken the function away ("A name has one
+  function", above).
 - What a call costs, on the Mac, where the processor runs the machine
   itself, a million calls each: a generic function with one method 150
   ns, where an ordinary function is under 10; with a :BEFORE method and a
@@ -6866,9 +7225,10 @@ No milestone yet, to be picked up when they start to matter:
   `*error-output*` or `*terminal-io*`, and `write-string` takes no
   `:start` and `:end`. Everything that prints makes a string first, and
   a string stream keeps every string it was given until it is asked for
-  them. DEFINE-CONDITION still refuses `:report`, though there would be
-  a stream for it to write to now, and a condition of a type that has
-  nothing to say prints as its type and its slots.
+  them. DEFINE-CONDITION takes `:report` since 0.0.77 ("What the printer
+  asks about", above), and what it says is made when the condition is
+  made (#302); a condition of a type that has nothing to say prints as
+  its type and its slots.
 - HANDLER-CASE is the one way to handle a condition. There is no
   HANDLER-BIND, no restart and no debugger, and a clause names a type by
   its name and not as `(or ...)`. An error that nothing handles ends the
@@ -6878,18 +7238,19 @@ No milestone yet, to be picked up when they start to matter:
   CLARA:KEYBOARD-INTERRUPT; every other is a plain ERROR.
 - What the language does not have yet, and refuses where it could be
   misread: `(declare (special ...))`, `&environment`, the keywords of
-  LOOP, the options of DEFSTRUCT (`:include`, `:conc-name` and the
-  rest). What is simply not there: hash tables, which DESIGN.md counts in
-  the first subset; `(defun (setf f) ...)`, `macro-function`,
-  `symbol-macrolet`, `progv`; `typep`, `typecase`, `check-type`; `elt`,
-  `coerce`, and the functions on strings beyond `make-string`,
+  LOOP (issue #285), the options of DEFSTRUCT (`:include`, `:conc-name`
+  and the rest, #286). What is simply not there: hash tables, which
+  DESIGN.md counts in the first subset (#284); `macro-function`, `progv`
+  and `elt`; and the functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
-  and `string-downcase` (the other comparisons of strings are issue
-  #232); those two and `char-upcase` and
+  and `string-downcase` (STRING-TRIM and its two kin are issues #289 and
+  #197, the other comparisons of strings #232); those two and
+  `char-upcase` and
   `char-downcase` know the letters of ASCII (issue #205), and take no
   `:start` and `:end`. MAKE-STRING takes `:initial-element` and
   refuses `:element-type`, and MAKE-ARRAY a length and
-  `:initial-element`; what is wrong with an argument of either is said
+  `:initial-element` (a fill pointer and a vector that grows are #292);
+  what is wrong with an argument of either is said
   under the name of its function in C, `%MAKE-STRING` and `%MAKE-VECTOR`,
   and a length that is no length is called an index there.
   FORMAT has its directives since 0.0.62 (lisp/format.lisp, "The
@@ -6903,7 +7264,8 @@ No milestone yet, to be picked up when they start to matter:
   The functions on sequences take
   lists only, SUBSEQ strings as well, and of their keyword arguments
   `:test`, with `:key` for MEMBER and ASSOC and `:initial-value` for
-  REDUCE; FIND, FIND-IF, POSITION and POSITION-IF take strings and
+  REDUCE (its other four are issue #293); FIND, FIND-IF, POSITION and
+  POSITION-IF take strings and
   vectors too, with `:start`, `:end`, `:key` and `:from-end`, since
   0.0.45. The others on strings and vectors are issue #83, and COUNT,
   SEARCH, FIND-IF-NOT and POSITION-IF-NOT, which are not there, #84. SETF knows the places that boot.lisp lists with DEFSETF and the
@@ -6975,7 +7337,7 @@ No milestone yet, to be picked up when they start to matter:
 
 - Integers are fixnums, 63 bits. A result that does not fit is an error,
   and so is a division that does not come out even: there are no larger
-  integers, no ratios and no floats.
+  integers, no ratios (issue #282) and no floats (#280).
 - The evaluator's limits. A function can call itself about 2700 deep on
   x86_64 and 3460 on AArch64, on the Lisp thread's megabyte of stack,
   less 48 KiB that the evaluator leaves for the reader, the printer and
@@ -7097,8 +7459,8 @@ No milestone yet, to be picked up when they start to matter:
   AArch64 asynchronous aborts (SError) stay masked.
 - The handlers do not save the floating-point and vector registers,
   because nothing in the kernel uses them (`-mgeneral-regs-only`), and a
-  thread switch moves only what the handlers save. Floats in Lisp will
-  change that.
+  thread switch moves only what the handlers save. Floats in Lisp (issue
+  #280) will change that.
 - The ACPI tables are read where the firmware put them, and the kernel
   faults if that is not RAM it mapped. Only the XSDT is followed, and
   there is no interpreter for the bytecode in the DSDT, which is where a

@@ -31,7 +31,7 @@
           define-condition make-condition ignore-errors
           condition warning serious-condition storage-condition
           simple-condition simple-error simple-warning
-          type-error program-error control-error cell-error
+          type-error simple-type-error program-error control-error cell-error
           unbound-variable undefined-function arithmetic-error division-by-zero
           simple-condition-format-control simple-condition-format-arguments
           type-error-datum type-error-expected-type cell-error-name
@@ -43,7 +43,7 @@
           make-string-output-stream get-output-stream-string with-output-to-string
           make-string-input-stream read-line read-from-string
           open close with-open-file probe-file directory delete-file
-          compile disassemble time))
+          compile disassemble fmakunbound time))
 
 ;;; Control
 
@@ -736,8 +736,12 @@
 ;;;
 ;;; What a condition says is made when the condition is: for the types
 ;;; below SIMPLE-CONDITION, what FORMAT makes of the control string and its
-;;; arguments. DEFINE-CONDITION refuses a :REPORT function, and a condition
-;;; of a type that has nothing to say shows its type and its slots.
+;;; arguments; and for a type whose DEFINE-CONDITION has a :REPORT, or one
+;;; below such a type, what the report says, which is a string, or a
+;;; function of the condition and a stream that writes it, by itself or by
+;;; its name. The report of a type is under %REPORT on the property list of
+;;; its name. A condition of a type that has nothing to say shows its type
+;;; and its slots.
 
 (defun %slots (type)
   (let ((known (get type '%condition)))
@@ -749,6 +753,29 @@
 (defun %supplied (plist indicator)
   (do ((rest plist (cddr rest))) ((null rest) nil)
     (if (eq (car rest) indicator) (return rest))))
+
+;; What a type of condition says for itself: its own report, or that of
+;; the first type above it that has one, as DEFINE-CONDITION names them.
+;; SIMPLE-CONDITION's is %SAID, which stands for what FORMAT makes of the
+;; control string.
+(defun %report (type)
+  (or (get type '%report)
+      (some #'%report (car (get type '%condition)))))
+
+;; What a condition of a type with these slots says. A function is given
+;; a condition that says nothing yet, and what it writes is what the one
+;; that is made says.
+(defun %said (type values)
+  (let ((report (%report type)))
+    (cond ((null report) nil)
+          ((stringp report) report)
+          ((eq report '%said)
+           (let ((control (getf values 'format-control)))
+             (if (stringp control)
+                 (apply #'format nil control (getf values 'format-arguments)))))
+          (t (let ((condition (%make-condition type nil values)))
+               (with-output-to-string (stream)
+                 (funcall report condition stream)))))))
 
 (defun make-condition (type &rest arguments)
   (let ((slots (%slots type)) (values nil))
@@ -763,11 +790,7 @@
                  (setq values (append values (list (car slot) (cadr given)))))
                 ((caddr slot)
                  (setq values (append values (list (car slot) (funcall (caddr slot))))))))))
-    (%make-condition type
-                     (let ((control (getf values 'format-control)))
-                       (if (stringp control)
-                           (apply #'format nil control (getf values 'format-arguments))))
-                     values)))
+    (%make-condition type (%said type values) values)))
 
 (defun %slot (condition name)
   (let ((found (%supplied (%condition-slots condition) name)))
@@ -797,14 +820,20 @@
                               readers))))))
 
 (defmacro define-condition (name parents slots &rest options)
-  (dolist (option options)
-    (unless (eq (car option) :documentation)
-      (error "DEFINE-CONDITION with ~S, which is not here yet" (car option))))
-  `(progn
-     (%put ',name '%condition
-           (list ',(or parents '(condition)) ,@(mapcar #'%slot-form slots)))
-     ,@(mapcan #'%slot-readers slots)
-     ',name))
+  (let ((report nil))
+    (dolist (option options)
+      (cond ((eq (car option) :report)
+             (setq report (if (or (stringp (cadr option)) (symbolp (cadr option)))
+                              `',(cadr option)
+                              `(function ,(cadr option)))))
+            ((not (eq (car option) :documentation))
+             (error "DEFINE-CONDITION with ~S, which is not here yet" (car option)))))
+    `(progn
+       (%put ',name '%condition
+             (list ',(or parents '(condition)) ,@(mapcar #'%slot-form slots)))
+       (%put ',name '%report ,report)
+       ,@(mapcan #'%slot-readers slots)
+       ',name)))
 
 ;; The types that Common Lisp begins with, as far as the substrate signals
 ;; them. CONDITION is the one without a parent.
@@ -816,12 +845,14 @@
 (define-condition simple-condition (condition)
   ((format-control :initarg :format-control :reader simple-condition-format-control)
    (format-arguments :initarg :format-arguments :initform nil
-                     :reader simple-condition-format-arguments)))
+                     :reader simple-condition-format-arguments))
+  (:report %said))
 (define-condition simple-error (simple-condition error) ())
 (define-condition simple-warning (simple-condition warning) ())
 (define-condition type-error (error)
   ((datum :initarg :datum :reader type-error-datum)
    (expected-type :initarg :expected-type :reader type-error-expected-type)))
+(define-condition simple-type-error (simple-condition type-error) ())
 (define-condition program-error (error) ())
 (define-condition control-error (error) ())
 (define-condition cell-error (error)
@@ -1234,6 +1265,25 @@
 ;; says so in the words that a call has, with (SETF name) for the name.
 (defun %function-of (symbol)
   (if (fboundp symbol) (symbol-function symbol) (funcall symbol)))
+
+;; (fmakunbound 'name) takes the function of a name away, or its macro:
+;; the name is a symbol or (SETF symbol), and has neither from then on. It
+;; is what makes room for a generic function under a name that a DEFUN
+;; had (lisp/clos.lisp). What the system itself is made of stays: a name
+;; of COMMON-LISP's, a keyword, and a name of a package of the system's.
+(defun fmakunbound (name)
+  (let ((symbol (%function-symbol name)))
+    (cond ((null name))
+          ((null symbol)
+           (error "FMAKUNBOUND takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
+          ((fboundp symbol)
+           (let* ((package (symbol-package (if (consp name) (car (cdr name)) name)))
+                  (title (if package (package-name package) "")))
+             (when (or (string= title "COMMON-LISP") (string= title "KEYWORD")
+                       (and (>= (length title) 5) (string= (subseq title 0 5) "CLARA")))
+               (error "~S is a function of the system's, and cannot be taken away" name))
+             (%fmakunbound symbol))))
+    name))
 
 ;; (compile 'name) makes the function of that name a compiled one, and
 ;; (compile 'name definition) gives the name the definition, compiled;

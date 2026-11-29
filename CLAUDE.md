@@ -1183,8 +1183,8 @@ Rules:
   lisp/boot.lisp's or the substrate's (`cl::%type-of`,
   `cl::%function-structure`, `cl::%set-function-structure`,
   `cl::%structure`, `cl::%condition`, `cl::%setf-name`, `cl::%printed`,
-  `cl::%address`); under SBCL lisp/host/objects.lisp defines the ten,
-  from what SBCL knows.
+  `cl::%address`, `cl::%plain`); under SBCL lisp/host/objects.lisp
+  defines the ten, from what SBCL knows.
 - SBCL's own object system is the second opinion on that file, the piece
   of its tests that nobody here wrote. tools/objects.txt is a transcript
   that is answered three times: by lisp/clos.lisp under SBCL, to the
@@ -1196,11 +1196,19 @@ Rules:
   begins with `(cl:in-package "COMMON-LISP-USER")` for it, as
   tools/format.txt does: a start from the files was 25 of that boot's 90
   seconds where CI emulates the machine, the 470 forms took 58 of them
-  in CI's container, and a form is a tenth of a second there. So a name
+  in CI's container, and a form is a tenth of a second there. Since
+  0.0.78 the boot is given 300 seconds (`TIMEOUT=` in the Makefile's
+  line), like the other long sessions: its 595 forms took 69 of the 90
+  in that container, and a slow runner types slower. So a name
   that tools/session.txt has defined is there when the transcript is
-  typed (`tank`, `depth` and `lit` are, and the forms that define them
-  again answer as they did): a new form whose answer a kernel gives
-  otherwise than both systems under SBCL is looked at for that first.
+  typed (`tank` is, a class, and the form that defines it again answers
+  as it did): a new form whose answer a kernel gives otherwise than
+  both systems under SBCL is looked at for that first. And a name that
+  a session gave an ordinary function with DEFUN cannot be a generic
+  function's there, since 0.0.74: the transcript's `deepness` and
+  `aglow` were `depth` and `lit` until then, which tools/session.txt
+  defines, and the boot refused them where both systems under SBCL
+  took them.
   So a form
   there shows nothing that the two systems put differently (the type of
   5, the text of an error of the substrate's), and every error in it is
@@ -1511,6 +1519,139 @@ Rules:
   a reader with a writer of that kind never gets as far. Under SBCL the
   compiler knows such a function by its name, which SBCL's FDEFINITION
   takes and SBCL's SETF asks for.
+- A name that has an ordinary function, or a macro, cannot be made a
+  generic function (Julio's issue #75; DESIGN.md has what was decided).
+  `refuse-function` (lisp/clos.lisp) is asked by `ensure-generic` before
+  it makes one, and by `ensure-class` for the names of a class's readers
+  and writers before anything of the class is changed. FMAKUNBOUND
+  (lisp/boot.lisp, over `%FMAKUNBOUND` in builtin.c, which goes through
+  `lisp_set_function` like everything that writes a symbol's function)
+  is the way on, for a symbol and for `(setf symbol)`; it refuses a name
+  of the system's by the name of its package, COMMON-LISP, KEYWORD or
+  one that begins with CLARA, as `system-name-p` does in lisp/clos.lisp,
+  and the two say the same thing in two files because lisp/clos.lisp
+  names nothing of lisp/boot.lisp's that begins with a %. So a text of
+  the self-test that takes a function away makes its names with
+  MAKE-SYMBOL: a name read in CLARA.SELF-TEST is one of the system's.
+  Typed at a prompt, `(fmakunbound 'name)` is a form that takes
+  something back (`taken-back`, lisp/system.lisp): a key that is a list
+  there stands for every key that begins with its text, the methods of
+  one name. tools/objects.txt asks both systems for the refusal and the
+  way on. What SBCL puts differently is asked of lisp/clos.lisp alone in
+  the host tests: a macro, which SBCL has lost by the time it has
+  refused the method, and a class that is refused whole.
+- The keywords of a call of a generic function (Julio's issue #71;
+  DESIGN.md has what was decided). `effective` puts a function around
+  what the methods come to when `accepted-keys` gives a list: the
+  keywords that the generic function's own lambda list names and the
+  ones of the methods that fit, T standing for any, which is also what
+  it gives when none of them says &KEY. `parameter-keys` says `:none`
+  of a lambda list without &KEY, which is another thing than NIL, &KEY
+  with no names, and `standard-method-keys` is one of the three; what
+  reads it looks before it takes it for a list (`method-keys`). The
+  function of a method still takes any keyword (`open-keys`), so the
+  look in `check-keys` is the only one, before any method runs, and a
+  CALL-NEXT-METHOD with other arguments is not looked at again, as in
+  SBCL. A generic function of the language's own that takes keywords
+  for an instance says `&key &allow-other-keys` in its DEFGENERIC, or a
+  method of a program's with `&key` would have every keyword that
+  fills a slot refused. A generic function that a method makes gets
+  `implied-parameters`, the method's without its keywords.
+  tools/objects.txt asks both systems. The one thing that SBCL puts
+  differently is asked of lisp/clos.lisp alone in the host tests, with
+  SBCL's side beside it: a generic function whose DEFGENERIC says
+  `&rest` and no `&key`, where SBCL looks at no keyword whatever the
+  methods say.
+- Asking (Julio's issue #72, its first half; DESIGN.md has what was
+  decided). The 22 functions of CLARA.MOP are in lisp/clos.lisp before
+  the printing, each over a reader of one of the file's structures,
+  through `a-class`, which asks `fresh`, `kept-by`, `a-method` or
+  `a-slot`, and each gives a list of its own (COPY-LIST, or REVERSE for
+  the methods): the host tests write into every one. The package is
+  made by a second DEFPACKAGE in the file, after the four forms that the
+  tests take the file by, and the functions are defined by their full
+  names, `(defun clara.mop:class-slots ...)`; site/build.py reads a
+  DEFPACKAGE up to the next line at the margin for it. A new reader goes
+  into that `:export`, into the manual's list and its table (`#asking`),
+  and gets a form in tools/objects.txt. Both systems are asked there,
+  SBCL's own with `sb-mop:` in the place of `clara.mop:` (`for-theirs`,
+  lisp/host/tests.lisp), so a form asks nothing that the two put
+  differently: the order of the slots, of the methods and of a slot's
+  keywords, a method for one object, which is for the list `(eql
+  object)` here and for an object of SBCL's there, SBCL's own class
+  SLOT-OBJECT in every precedence list (a form takes the first three),
+  and the slots of a structure's type. Those are asked of lisp/clos.lisp
+  alone, with SBCL's side beside them. SBCL answers for a class only
+  once an instance of it was made, and for the class above it once that
+  had one of its own; and no form writes into a list that SBCL gave,
+  which is the list that SBCL's class keeps. A kernel has no STRING<: a
+  form that would sort names counts them. A slot of a class's own
+  definition has the names of its readers and writers, and LAY-OUT
+  takes them off the copy that an instance's slots are made of.
+- What the printer asks about (Julio's issue #73; DESIGN.md has what was
+  decided). The mark `cl::%printed` is on the name of a structure's
+  type, as before, and can now be on the name of a type of condition,
+  which stands for the types below it too (`condition_written_by_lisp`
+  in print.c goes up the parents that DEFINE-CONDITION leaves under
+  `%CONDITION`), and on STRUCTURE-OBJECT, FUNCTION and T, which stand
+  for every structure, every function, and those and every condition
+  (`all_written_by_lisp`, only where somebody can be asked). `define-method`
+  puts the mark there for a method of PRINT-OBJECT whose first
+  parameter is for one of those classes (`asked-for-p`,
+  lisp/clos.lisp); the three names count once the file is loaded
+  (`*loaded*`), since its own method for everything is no reason to
+  ask. That method must never ask the printer for something that the
+  printer would hand back: `plain-text` makes a structure's text in
+  Lisp, and has `cl::%plain` (builtin.c), the printer with nobody to
+  ask, for a condition and a function. Under SBCL
+  lisp/host/objects.lisp bridges SBCL's own PRINT-OBJECT to the file's
+  for a structure's type and a type of condition, and leaves the three
+  names alone: a method of SBCL's for T would be asked for everything
+  that SBCL itself writes. So what a method for one of the three does
+  is asked of a kernel only, in tools/resumed.txt, in one PROGN that
+  defines the three, looks, puts the file's own words back in their
+  place and takes the marks off again, since nothing takes a method
+  away (#263) and the world of that session goes on into other boots;
+  the substrate's part is in the self-test, with a `%object-text` of
+  the text's own. tools/objects.txt asks both systems for a method for
+  a type of condition and for `:report`. The report is
+  lisp/boot.lisp's, `%report` on the name, made into the condition's
+  text by MAKE-CONDITION (`%said`): SBCL never loads that file, so
+  under SBCL the transcript's `:report` is SBCL's own, and what holds
+  the kernel's to it is the boot that is typed the transcript, and the
+  texts of the self-test.
+- Types (Julio's issue #74; DESIGN.md has what was decided). TYPEP,
+  SUBTYPEP, CHECK-TYPE, COERCE and DEFTYPE are in lisp/clos.lisp and go
+  by one form of a type (`canonical`, with the list of forms in the
+  comment above it): a new type is a clause of `canonical-list`, one of
+  `holds-p` when it has a form of its own, and one of `form-set`. Two
+  forms that are EQUAL are one type to SUBTYPEP, so what a form cannot
+  say in full it keeps as it was written, `(:huge bits)`, `(:many
+  shape)`, the range of a `vague`: two types that were written
+  differently and came to one form were one type by mistake, and no
+  random test found it. A name of a type that is no class and no
+  function of the language's, BIT, UNSIGNED-BYTE, SIMPLE-VECTOR, goes
+  into the file's `export`, or a program's `'(unsigned-byte 8)` is
+  another symbol than the file's; under SBCL the tests hide it behind a
+  symbol of CLARA.CLOS like the others. A set (`nothing`, `set-not`,
+  `set-or`, `set-and`, `set-empty`) has seven parts, and `put` writes
+  one: SETF does not know a place that is deeper than CADDR, and a
+  kernel has no STRING<, no MAP and no SOME over two lists, which SBCL
+  has and the host tests therefore do not miss; type the new forms at a
+  kernel. A set that is too large or too small stands for a type
+  without one (`over`), the other way round under a NOT. The integers
+  are ranges inside the fixnums and two flags, since nothing here can
+  add 1 to the largest. tools/objects.txt asks both systems; the host
+  tests give both SUBTYPEPs 2000 pairs of types that chance writes
+  (`any-type`) and both TYPEPs 300 types with objects of every kind:
+  where both are certain they agree, and lisp/clos.lisp is never the
+  one that does not know. STRING, SEQUENCE and GENERIC-FUNCTION are not
+  among what chance writes, since SBCL has more kinds of string,
+  classes of a program's below SEQUENCE, and generic functions below
+  STANDARD-OBJECT; those and what is not known here are asked alone,
+  with SBCL's side beside them. CHECK-TYPE's error is a
+  SIMPLE-TYPE-ERROR of lisp/boot.lisp's, which SBCL has of its own, so
+  the words are the same under both.
 - SYMBOL-MACROLET is in the evaluator (`sf_symbol_macrolet`, a frame of
   the kind SYMBOL_MACROS) and in the compiler (`c-symbol-macrolet`, a
   variable that is `(:symbol-macro . form)`). `lookup_variable` says that

@@ -622,8 +622,11 @@
 
 ;; A form that takes back what another form put into the world for good:
 ;; the window manager's two, which take an application or a command out of
-;; the launcher's list. What such a form takes back, as what the forms
-;; that put it there define (KEY-OF), or NIL. The name is held against the
+;; the launcher's list, and FMAKUNBOUND, which takes the function of a
+;; name away, or its macro, or its generic function with all its methods.
+;; What such a form takes back, as what the forms that put it there define
+;; (KEY-OF), or NIL; a key that is (text) stands for every key that begins
+;; with the text, the methods of one name. The name is held against the
 ;; file as it is written in the form: one that is worked out there finds
 ;; nothing, unless it was worked out the same way where it was defined.
 (defun taken-back (form)
@@ -632,7 +635,21 @@
               (list (format nil "DEFINE-APPLICATION ~S" (car (cdr form)))
                     (format nil "INSTALL-APPLICATION ~S" (car (cdr form)))))
              ((eq (car form) 'clara.windows:remove-command)
-              (list (format nil "DEFINE-COMMAND ~S" (car (cdr form))))))))
+              (list (format nil "DEFINE-COMMAND ~S" (car (cdr form)))))
+             ((and (eq (car form) 'fmakunbound) (consp (cdr form))
+                   (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
+              (let ((name (car (cdr (car (cdr form))))))
+                (list (format nil "DEFUN ~S" name) (format nil "DEFMACRO ~S" name) (format nil "DEFGENERIC ~S" name)
+                      (list (format nil "DEFMETHOD ~S " name))))))))
+
+;; Whether a form that defines what KEY says is one that KEYS take back.
+(defun taken-p (key keys)
+  (and key
+       (some (lambda (one)
+               (if (consp one)
+                   (starts-with (car one) key)
+                   (equal one key)))
+             keys)))
 
 ;; The forms of defined.lisp that define one of KEYS go out of it, in
 ;; whichever package they were read, each with the line that it ends: a
@@ -643,7 +660,7 @@
     (let* ((name (home-file "defined.lisp")) (old (clara.fat:file-text name)) (new old))
       ;; From the last one back, so that the places of the ones before stay what they were.
       (dolist (record (reverse (records old)))
-        (when (member (fourth record) keys :test #'equal)
+        (when (taken-p (fourth record) keys)
           (let* ((start (form-start new (first record) (second record)))
                  (end (form-end new (first record) (second record)))
                  (after (if (and (< end (length new)) (char= (char new end) #\Newline)) (1+ end) end)))

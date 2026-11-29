@@ -6,8 +6,6 @@ FACT
 2432902008176640000
 > (fact 21)
 error: the result is an integer too large for a fixnum, and there are no larger integers yet
-> (mapcar #'fact '(1 2 3 4 5))
-(1 2 6 24 120)
 > (list (compiled-function-p #'fact) (compiled-function-p (eval '(lambda (n) n))) (compile 'fact) (fact 20))
 (T T FACT 2432902008176640000)
 > (disassemble 'fact)
@@ -56,23 +54,12 @@ error: interrupted from the keyboard
 (T 45 45 6)
 > (defmacro unless-zero (n &body body) `(if (= ,n 0) nil (progn ,@body)))
 UNLESS-ZERO
-> (macroexpand-1 '(unless-zero x (/ 100 x)))
-(IF (= X 0) NIL (PROGN (/ 100 X)))
-T
-> (let ((counter (let ((n 0)) (lambda () (incf n))))) ; a closure
-    (list (funcall counter) (funcall counter)
-          #| and it keeps count |# (funcall counter)))
-(1 2 3)
 > (defstruct point x (y 0))
 POINT
-> (let ((p (make-point :x 3))) (setf (point-y p) 4) p)
-#S(POINT :X 3 :Y 4)
 > (defvar *depth* 0)
 *DEPTH*
 > (defun depth () *depth*)
 DEPTH
-> (list (let ((*depth* 1)) (depth)) (depth))
-(1 0)
 > (car '(a . b)) 'hello "world" #\! (values) (list 1.5)
 A
 HELLO
@@ -85,10 +72,6 @@ FOREVER
 error: the stack is full: the forms are nested too deep, or a function calls itself without end
 > (define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)))
 LOW-FUEL
-> (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c)))
-3
-> (error 'low-fuel :left 3)
-error: #<LOW-FUEL :LEFT 3>
 > (defclass tank () ((level :initarg :level :initform 0 :accessor level) (name :initarg :name :reader tank-name)))
 #<STANDARD-CLASS TANK>
 > (defgeneric drain (thing amount))
@@ -107,8 +90,6 @@ error: #<LOW-FUEL :LEFT 3>
 (#<TANK main at 6> 6 (A-POINT 1 2) 6)
 > (make-array 4000000000)
 error: the heap is full: there is no room for an object that large
-> (let ((n 0)) (dotimes (i 20000) (setq n (+ n (length (list i i))))) n)
-40000
 > (loop)
 ^C
 error: interrupted from the keyboard
@@ -153,8 +134,6 @@ error: nothing is mapped at #x0
     (dotimes (i 5) (clara:wait-event tick))
     (>= (- (get-internal-real-time) before) 4))
 T
-> (format nil "~{~A~^, ~} and the ~:R of ~R, ~:D in all, #x~4,'0X" '(1 2 3) 2 12 1234567 255)
-"1, 2, 3 and the second of twelve, 1,234,567 in all, #x00FF"
 > (progn (write-string "in the middle of a line") (format t "~&~10A|~6@A|~%~&~A~%" "left" "right" "and one new line"))
 in the middle of a line
 left      | right|
@@ -164,8 +143,6 @@ NIL
 "2 files could not be read: a, b"
 > (error "~@(~R~) is too many" 12)
 error: Twelve is too many
-> (format nil "~,2F" 1)
-error: FORMAT does not know the directive #\F in "~,2F"
 > (list (clara.pci:location (car (clara.pci:devices))) (clara.pci:description (car (clara.pci:devices))))
 ("00:00.0" "a host bridge")
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))

@@ -49,6 +49,8 @@
           define-method-combination call-method make-method method-qualifiers
           invalid-method-error method-combination-error method-combination standard
           class-of find-class class-name typep type-of typecase etypecase
+          subtypep deftype check-type coerce
+          bit unsigned-byte signed-byte simple-vector simple-array simple-string
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
@@ -75,9 +77,13 @@
 ;;; types above a type of condition, or :NONE for a name that is no such
 ;;; type. FUNCTION-NAMED and INSTALL-FUNCTION are the function of a name,
 ;;; which is a symbol or (SETF symbol). PRINTED-BY-METHOD tells the printer
-;;; to ask PRINT-OBJECT for the structures of a type, and PLAIN-TEXT is a
-;;; structure as the printer writes it when it asks nobody, and a function
-;;; that carries one as the function that it is. ADDRESS-OF is where an
+;;; to ask PRINT-OBJECT for the structures of a type, for the conditions
+;;; of a type and of the types below it, and, by the names
+;;; STRUCTURE-OBJECT, FUNCTION and T, for every structure, every function
+;;; and all of them. PLAIN-TEXT is an object in the printer's own words,
+;;; made without asking the printer for anything that it would hand back:
+;;; a structure with its slots, and a condition and a function as the
+;;; printer writes them when it asks nobody. ADDRESS-OF is where an
 ;;; object lies in the heap, a number that it keeps for as long as it is
 ;;; there, and NIL for an integer or a character, which lie nowhere.
 #+clara
@@ -115,11 +121,11 @@
     (setf (get name 'cl::%printed) t))
 
   (defun plain-text (object)
-    (let ((slots (structure-slots (kind-of object))))
-      (cond ((not (and slots (get (car slots) 'cl::%printed)))
+    (let* ((kind (kind-of object)) (slots (structure-slots kind)))
+      (cond ((or (functionp object) (listp (condition-parents kind)))
+             (cl::%plain object))
+            ((null slots)
              (prin1-to-string object))
-            ((functionp object)
-             (format nil "#<FUNCTION ~S>" (nth-value 2 (function-lambda-expression object))))
             (t
              (let ((index -1))
                (format nil "#S(~S~A)" (car slots)
@@ -150,7 +156,7 @@
   kind                       ; STANDARD-CLASS, BUILT-IN-CLASS or STRUCTURE-CLASS: the name of the class of this class
   direct-superclasses        ; the classes that it was defined as a kind of, in that order
   direct-slots               ; the slots that its own definition names
-  direct-default-initargs    ; (keyword function) for each of its :DEFAULT-INITARGS
+  direct-default-initargs    ; (keyword form function) for each of its :DEFAULT-INITARGS
   precedence-list            ; the class, and every class above it, the most specific first
   slots                      ; every slot of an instance, its own and the ones from above
   layout                     ; the names of the slots that each instance has for itself, in a vector
@@ -166,7 +172,11 @@
   initargs
   initfunction               ; a function of no arguments for the value that it begins with, or NIL
   allocation                 ; :INSTANCE or :CLASS
-  cell)                      ; of a slot that the instances share: a cons whose CAR is the value
+  cell                       ; of a slot that the instances share: a cons whose CAR is the value
+  initform                   ; the form for the value that it begins with, as it was written
+  (type t)                   ; what :TYPE said of it, which no value is held against
+  readers                    ; of a slot as a class's own definition has it: the names of the functions that read it,
+  writers)                   ; and of the ones that write it
 
 (defstruct standard-generic-function
   name
@@ -280,13 +290,17 @@
       (dolist (direct (class-direct-slots above))
         (let ((known (find-slot (slot-name direct) slots)))
           (cond ((null known)
-                 (setq slots (append slots (list (copy-slot direct)))))
+                 (let ((own (copy-slot direct)))
+                   (setf (slot-readers own) nil
+                         (slot-writers own) nil)
+                   (setq slots (append slots (list own)))))
                 (t
                  (dolist (initarg (slot-initargs direct))
                    (unless (member initarg (slot-initargs known))
                      (setf (slot-initargs known) (append (slot-initargs known) (list initarg)))))
                  (unless (slot-initfunction known)
-                   (setf (slot-initfunction known) (slot-initfunction direct)))))))
+                   (setf (slot-initfunction known) (slot-initfunction direct)
+                         (slot-initform known) (slot-initform direct)))))))
       (dolist (default (class-direct-default-initargs above))
         (unless (assoc (car default) defaults)
           (setq defaults (append defaults (list default))))))
@@ -380,35 +394,567 @@
 (progn
   ;; A stream is a structure of lisp/boot.lisp's.
   (setf (get 'cl::%stream 'class) (find-class 'stream))
-  (dolist (name '(standard-object class standard-generic-function standard-method))
+  (dolist (name '(standard-object class standard-generic-function standard-method method-combination))
     (printed-by-method name)))
 
 ;;; Types
 ;;;
-;;; A class is a type, and so is the name of one. TYPEP knows those, a few
-;;; names that are types and no classes, and the types that are put
-;;; together of others.
+;;; A type is a set of objects. A class is one, and so is the name of a
+;;; class. There are names that are types and no classes: ATOM, KEYWORD,
+;;; BOOLEAN and BIT, the ranges of numbers, (INTEGER 0 9), (MOD 10),
+;;; (UNSIGNED-BYTE 8), the kinds of array, (VECTOR CHARACTER 3),
+;;; SIMPLE-VECTOR, (ARRAY T (*)), (STRING 3), and (CONS INTEGER STRING).
+;;; Types are put together of others with OR, AND and NOT, of objects
+;;; with MEMBER and EQL, and of a function that says yes or no with
+;;; SATISFIES. And a program gives a type a name of its own with DEFTYPE.
+;;;
+;;; TYPEP says whether an object is of a type, SUBTYPEP whether every
+;;; object of one type is of another, CHECK-TYPE stops a program whose
+;;; value is of the wrong one, and COERCE makes an object of a type out of
+;;; one that is not. They all go by one form of a type, which CANONICAL
+;;; makes of the type as it was written: T, NIL, or a list that begins
+;;; with
+;;;
+;;;   CLASS      and the class;
+;;;   OR, AND    and such forms, NOT and one;
+;;;   MEMBER     and the objects;
+;;;   SATISFIES  and the name of the function;
+;;;   INTEGER    and the lowest and the highest that is of it, NIL for
+;;;              none, and (:HUGE bits) for one that is past every integer
+;;;              here;
+;;;   KEYWORD    for the keywords;
+;;;   CONS       and a form for the CAR and one for the CDR;
+;;;   ARRAY      and what it holds, CHARACTER, T, or NIL for either,
+;;;              whether it is to be a simple one, and its shape: NIL for
+;;;              any, * for a vector, a length, and (:MANY shape) for what
+;;;              is no vector;
+;;;   VAGUE      and a class and a range as it was written, for the numbers
+;;;              of that class in the range that are no integers: there are
+;;;              none here.
+;;;
+;;; Two forms that are EQUAL are one type, so what cannot be said in full
+;;; stays in the form as it was written.
+
+;; The integers that there are, which are the type FIXNUM.
+(defvar *least* -4611686018427387904)
+(defvar *most* 4611686018427387903)
+
+;; An end of a range of numbers as it is written: * or nothing for none,
+;; an integer, or (integer) for one that is itself outside. What comes
+;; back is the last integer inside, or NIL.
+(defun bound (written low)
+  (cond ((or (null written) (eq written '*)) nil)
+        ((integerp written) written)
+        ((and (consp written) (integerp (car written)) (null (cdr written)))
+         (if low (1+ (car written)) (1- (car written))))
+        (t (error "~S is not where a range of numbers ends: an integer is, (integer), and *" written))))
+
+;; The integers that fit in so many bits, with a sign or without.
+(defun byte-range (written signed)
+  (let ((bits (if (and written (not (eq written '*))) written)))
+    (cond ((null bits) (list 'integer (if signed nil 0) nil))
+          ((not (and (integerp bits) (> bits 0)))
+           (error "~S is not a number of bits" written))
+          (signed (cond ((< bits 63) (list 'integer (- (expt 2 (1- bits))) (1- (expt 2 (1- bits)))))
+                        ((= bits 63) (list 'integer *least* *most*))
+                        (t (list 'integer (list :huge bits) (list :huge bits)))))
+          ((< bits 62) (list 'integer 0 (1- (expt 2 bits))))
+          ((= bits 62) (list 'integer 0 *most*))
+          (t (list 'integer 0 (list :huge bits))))))
+
+;; What is said of the elements of an array, as the kind of array that
+;; holds them: CHARACTER for a type of characters, which is a string, T
+;; for any other, and NIL for * or nothing, which is either.
+(defun element-kind (written)
+  (cond ((or (null written) (eq written '*)) nil)
+        ((subtypep written 'character) 'character)
+        (t t)))
+
+;; The shape of an array as it is written: * or nothing for any, a number
+;; of dimensions, or a list with a length or * for each.
+(defun shape (written)
+  (cond ((or (null written) (eq written '*)) nil)
+        ((integerp written) (if (= written 1) '* (list :many written)))
+        ((and (consp written) (null (cdr written))) (size (car written)))
+        ((consp written) (list :many written))
+        (t (error "~S is not the shape of an array: a number of dimensions is, a list of lengths, and *" written))))
+
+;; The length of a vector as it is written: * or nothing for any.
+(defun size (written)
+  (cond ((or (null written) (eq written '*)) '*)
+        ((and (integerp written) (>= written 0)) written)
+        (t (error "~S is not the length of a vector" written))))
+
+(defun canonical (type)
+  (cond ((class-p type) (list 'class type))
+        ((eq type t) t)
+        ((null type) nil)
+        ((symbolp type) (canonical-list type nil))
+        ((and (consp type) (symbolp (car type))) (canonical-list (car type) (cdr type)))
+        (t (error "~S is not a type" type))))
+
+(defun canonical-list (name arguments)
+  (case name
+    (or (cons 'or (mapcar #'canonical arguments)))
+    (and (cons 'and (mapcar #'canonical arguments)))
+    (not (list 'not (canonical (car arguments))))
+    (member (cons 'member arguments))
+    (eql (list 'member (car arguments)))
+    (satisfies (list 'satisfies (car arguments)))
+    (atom '(not (cons t t)))
+    (keyword '(keyword))
+    (boolean '(member t nil))
+    (bit '(integer 0 1))
+    (integer (list 'integer (bound (car arguments) t) (bound (cadr arguments) nil)))
+    ((rational real)
+     (let ((low (bound (car arguments) t)) (high (bound (cadr arguments) nil)))
+       (if (or low high)
+           (list 'or (list 'integer low high) (list 'vague (find-class name) (car arguments) (cadr arguments)))
+           (list 'class (find-class name)))))
+    (mod (if (and (integerp (car arguments)) (> (car arguments) 0))
+             (list 'integer 0 (1- (car arguments)))
+             (error "~S is not a type: MOD takes an integer above 0" (cons name arguments))))
+    (unsigned-byte (byte-range (car arguments) nil))
+    (signed-byte (byte-range (car arguments) t))
+    (cons (list 'cons
+                (if (or (null arguments) (eq (car arguments) '*)) t (canonical (car arguments)))
+                (if (or (null (cdr arguments)) (eq (cadr arguments) '*)) t (canonical (cadr arguments)))))
+    (vector (list 'array (element-kind (car arguments)) nil (size (cadr arguments))))
+    (simple-vector (list 'array t t (size (car arguments))))
+    (array (list 'array (element-kind (car arguments)) nil (shape (cadr arguments))))
+    (simple-array (list 'array (element-kind (car arguments)) t (shape (cadr arguments))))
+    (string (list 'array 'character nil (size (car arguments))))
+    (simple-string (list 'array 'character t (size (car arguments))))
+    (t (let ((expander (get name 'deftype)))
+         (cond (expander (canonical (apply expander arguments)))
+               (arguments (error "TYPEP does not know the type ~S yet" (cons name arguments)))
+               (t (list 'class (find-class name))))))))
+
+;; Whether an object is of a type in that form.
+(defun holds-p (object form)
+  (cond ((eq form t) t)
+        ((null form) nil)
+        (t (case (car form)
+             (class (subclass-p (class-of object) (cadr form)))
+             (or (if (some (lambda (one) (holds-p object one)) (cdr form)) t nil))
+             (and (every (lambda (one) (holds-p object one)) (cdr form)))
+             (not (not (holds-p object (cadr form))))
+             (member (if (member object (cdr form)) t nil))
+             (satisfies (if (funcall (cadr form) object) t nil))
+             (integer (and (integerp object)
+                           (or (not (integerp (cadr form))) (>= object (cadr form)))
+                           (or (not (integerp (caddr form))) (<= object (caddr form)))))
+             (keyword (keywordp object))
+             (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
+             (array (let ((kind (kind-of object)) (shape (cadddr form)))
+                      (and (or (eq kind 'string) (eq kind 'vector))
+                           (or (null (cadr form)) (eq (cadr form) (if (eq kind 'string) 'character t)))
+                           (if (integerp shape) (= (length object) shape) (not (consp shape))))))
+             (t nil)))))
 
 (defun typep (object type)
   (cond ((class-p type) (subclass-p (class-of object) type))
-        ((symbolp type)
-         (case type
-           ((t) t)
-           ((nil) nil)
-           (atom (atom object))
-           (keyword (keywordp object))
-           (boolean (if (or (eq object t) (null object)) t nil))
-           (t (subclass-p (class-of object) (find-class type)))))
-        ((consp type)
-         (case (car type)
-           (or (if (some (lambda (one) (typep object one)) (cdr type)) t nil))
-           (and (every (lambda (one) (typep object one)) (cdr type)))
-           (not (not (typep object (cadr type))))
-           (member (if (member object (cdr type)) t nil))
-           (eql (eql object (cadr type)))
-           (satisfies (if (funcall (cadr type) object) t nil))
-           (t (error "TYPEP does not know the type ~S yet" type))))
-        (t (error "~S is not the name of a type" type))))
+        ((and type (symbolp type) (get type 'class)) (subclass-p (class-of object) (get type 'class)))
+        (t (holds-p object (canonical type)))))
+
+;; (deftype name (parameter...) form...): the name is a type from then on,
+;; the one that the forms give, and with arguments, (name argument...),
+;; when it has parameters. One that can be left out is * when it is, as
+;; in the types of the language's own.
+(defun define-type (name function)
+  (cond ((not (and name (symbolp name)))
+         (error "~S cannot be the name of a type" name))
+        ((system-name-p name)
+         (error "~S is a name of the system's, and cannot be defined as a type" name))
+        ((find-class name nil)
+         (error "~S is a class, and cannot be defined as a type as well" name)))
+  (setf (get name 'deftype) function)
+  name)
+
+(defmacro deftype (name lambda-list &body body)
+  (let ((parameters nil) (stage 0))
+    (dolist (parameter lambda-list)
+      (cond ((member parameter '(&optional &key)) (setq stage 1))
+            ((member parameter '(&rest &body &aux &allow-other-keys)) (setq stage 2)))
+      (push (if (and (= stage 1) (symbolp parameter) (not (member parameter '(&optional &key))))
+                (list parameter ''*)
+                parameter)
+            parameters))
+    `(define-type ',name (lambda ,(reverse parameters) ,@body))))
+
+;; (check-type place type): nothing when the value of the place is of the
+;; type, and an error that says what it is and what it should be when it
+;; is not, in the words of the string when there is one, "a digit".
+(defun wrong-type (value place type string)
+  (error 'simple-type-error :datum value :expected-type type
+         :format-control (if string
+                             "the value of ~S is ~S, which is not ~A"
+                             "the value of ~S is ~S, which is not of the type ~S")
+         :format-arguments (list place value (or string type))))
+
+(defmacro check-type (place type &optional string)
+  (let ((value (gensym)))
+    `(let ((,value ,place))
+       (unless (typep ,value ',type)
+         (wrong-type ,value ',place ',type ,string)))))
+
+;;; SUBTYPEP
+;;;
+;;; Whether every object of one type is of another is worked out with
+;;; sets: a type is made into the set of its objects, and the one is
+;;; inside the other when nothing is in the first and outside the second.
+;;; A set has seven parts, since there are seven kinds of object that a
+;;; type can tell apart one by one or range by range:
+;;;
+;;;   the integers, as (below ranges above): the ranges of the integers
+;;;     that there are, (low . high) in order and apart, and whether the
+;;;     integers below and above them all are in it, which Common Lisp has
+;;;     and this system has not yet;
+;;;   the characters, the keywords and the other symbols, each as the ones
+;;;     that are in it, (NIL . in), or the ones that are not, (T . out);
+;;;   the conses, as products: (car . cdr), each a set, or T for all;
+;;;   the arrays, four kinds of them, strings and others, simple or not,
+;;;     each as (lengths . many): the lengths of its vectors, in or out
+;;;     as above, and whether its arrays that are no vectors are in it;
+;;;   and whatever else there is, by classes: a list of (in . out), each
+;;;     standing for the objects that are of every class of IN and of
+;;;     none of OUT.
+;;;
+;;; What is no vector, an array that is not simple, a number that is no
+;;; integer and an integer that is no fixnum are not to be had here, and
+;;; are in the sets all the same: a type means what it means in Common
+;;; Lisp, so INTEGER is not inside FIXNUM, and VECTOR not inside
+;;; SIMPLE-VECTOR.
+;;;
+;;; Some types have no set. What a function of SATISFIES says is not
+;;; known, a MEMBER of something that is no integer, character or symbol
+;;; is one object of endlessly many alike, and a range that ends past the
+;;; integers that are here cannot be written down. Such a type is given a
+;;; set that is too large, or one that is too small, as the question
+;;; needs it (OVER): the first is inside the second for certain when
+;;; even the too large first is inside the too small second, and not
+;;; inside it for certain when something of the too small first is
+;;; outside the too large second. Otherwise the answer is that it is not
+;;; known, NIL and NIL.
+
+(defun fc-not (set)
+  (cons (not (car set)) (cdr set)))
+
+(defun fc-or (some others)
+  (cond ((and (car some) (car others))
+         (cons t (remove-if-not (lambda (one) (member one (cdr others))) (cdr some))))
+        ((car some)
+         (cons t (remove-if (lambda (one) (member one (cdr others))) (cdr some))))
+        ((car others) (fc-or others some))
+        (t (cons nil (append (cdr some) (remove-if (lambda (one) (member one (cdr some))) (cdr others)))))))
+
+(defun fc-and (some others)
+  (fc-not (fc-or (fc-not some) (fc-not others))))
+
+(defun fc-empty-p (set)
+  (and (null (car set)) (null (cdr set))))
+
+;; Ranges of integers, two lists of them as one: in order, and apart.
+(defun merged (some others)
+  (let ((result nil))
+    (dolist (range (sort (append (copy-list some) (copy-list others)) (lambda (one other) (< (car one) (car other)))))
+      (let ((last (car result)))
+        (cond ((and last (or (= (cdr last) *most*) (<= (car range) (1+ (cdr last)))))
+               (when (> (cdr range) (cdr last))
+                 (setq result (cons (cons (car last) (cdr range)) (cdr result)))))
+              (t (push range result)))))
+    (reverse result)))
+
+;; The integers that there are and that are in none of the ranges.
+(defun gaps (ranges)
+  (let ((result nil) (from *least*) (done nil))
+    (dolist (range ranges)
+      (when (> (car range) from)
+        (push (cons from (1- (car range))) result))
+      (if (= (cdr range) *most*)
+          (setq done t)
+          (setq from (1+ (cdr range)))))
+    (unless done
+      (push (cons from *most*) result))
+    (reverse result)))
+
+;; A part of a set is given another value.
+(defun put (set place value)
+  (rplaca (nthcdr place set) value))
+
+(defun nothing ()
+  (list (list nil nil nil) (cons nil nil) (cons nil nil) (cons nil nil) nil
+        (list (cons (cons nil nil) nil) (cons (cons nil nil) nil) (cons (cons nil nil) nil) (cons (cons nil nil) nil))
+        nil))
+
+;; A part of a product: a set, or T for everything.
+(defun part-not (part)
+  (if (eq part t) (nothing) (set-not part)))
+
+(defun part-and (part other)
+  (cond ((eq part t) other)
+        ((eq other t) part)
+        (t (set-and part other))))
+
+(defun part-empty (part)
+  (if (eq part t) :not-empty (set-empty part)))
+
+(defun products-and (some others)
+  (let ((result nil))
+    (dolist (one some)
+      (dolist (other others)
+        (let ((car (part-and (car one) (car other))) (cdr (part-and (cdr one) (cdr other))))
+          (unless (or (eq (part-empty car) :empty) (eq (part-empty cdr) :empty))
+            (push (cons car cdr) result)))))
+    (reverse result)))
+
+;; The conses that are in none of the products: a cons is outside (A . B)
+;; when its CAR is outside A, or its CAR is in A and its CDR outside B.
+(defun products-not (products)
+  (let ((result (list (cons t t))))
+    (dolist (product products)
+      (setq result (products-and result (list (cons (part-not (car product)) t)
+                                              (cons (car product) (part-not (cdr product)))))))
+    result))
+
+;; The objects that are of every class of IN and of none of OUT, lists of
+;; the same, put together.
+(defun classes-and (some others)
+  (let ((result nil))
+    (dolist (one some)
+      (dolist (other others)
+        (push (cons (append (car one) (car other)) (append (cdr one) (cdr other))) result)))
+    (reverse result)))
+
+(defun classes-not (lists)
+  (let ((result (list (cons nil nil))))
+    (dolist (one lists)
+      (setq result (append (mapcan (lambda (class)
+                                     (mapcar (lambda (kept) (cons (car kept) (cons class (cdr kept)))) result))
+                                   (car one))
+                           (mapcan (lambda (class)
+                                     (mapcar (lambda (kept) (cons (cons class (car kept)) (cdr kept))) result))
+                                   (cdr one)))))
+    result))
+
+(defun integers-not (integers)
+  (list (not (car integers)) (gaps (cadr integers)) (not (caddr integers))))
+
+(defun integers-or (some others)
+  (list (or (car some) (car others)) (merged (cadr some) (cadr others)) (or (caddr some) (caddr others))))
+
+(defun arrays-not (arrays)
+  (mapcar (lambda (kind) (cons (fc-not (car kind)) (not (cdr kind)))) arrays))
+
+(defun arrays-or (some others)
+  (mapcar (lambda (kind other) (cons (fc-or (car kind) (car other)) (or (cdr kind) (cdr other)))) some others))
+
+(defun set-not (set)
+  (list (integers-not (car set)) (fc-not (cadr set)) (fc-not (caddr set)) (fc-not (cadddr set))
+        (products-not (nth 4 set)) (arrays-not (nth 5 set)) (classes-not (nth 6 set))))
+
+(defun set-or (set other)
+  (list (integers-or (car set) (car other))
+        (fc-or (cadr set) (cadr other)) (fc-or (caddr set) (caddr other)) (fc-or (cadddr set) (cadddr other))
+        (append (nth 4 set) (nth 4 other))
+        (arrays-or (nth 5 set) (nth 5 other))
+        (append (nth 6 set) (nth 6 other))))
+
+;; What is in both: the conses and the classes directly, and the other
+;; parts as what is not outside either.
+(defun set-and (set other)
+  (list (integers-not (integers-or (integers-not (car set)) (integers-not (car other))))
+        (fc-and (cadr set) (cadr other)) (fc-and (caddr set) (caddr other)) (fc-and (cadddr set) (cadddr other))
+        (products-and (nth 4 set) (nth 4 other))
+        (arrays-not (arrays-or (arrays-not (nth 5 set)) (arrays-not (nth 5 other))))
+        (classes-and (nth 6 set) (nth 6 other))))
+
+;; Whether a class can have a class of a program's below it beside
+;; another: a class that DEFCLASS made can, and a type of condition.
+(defun open-kind (class)
+  (cond ((eq (class-kind class) 'standard-class) 'standard-class)
+        ((listp (condition-parents (class-name class))) 'condition)))
+
+;; Whether there can be an object of every class of IN and of none of
+;; OUT: :EMPTY, :NOT-EMPTY, or :UNKNOWN for two classes that only a class
+;; below both of them would join, which may be defined one day.
+(defun classes-empty (in out)
+  (let ((unknown nil))
+    (dolist (class in)
+      (let ((above (class-precedence-list (fresh class))))
+        (when (some (lambda (other) (member other above)) out)
+          (return-from classes-empty :empty))
+        (dolist (other in)
+          (unless (or (member other above) (member class (class-precedence-list (fresh other))))
+            (if (and (open-kind class) (eq (open-kind class) (open-kind other)))
+                (setq unknown t)
+                (return-from classes-empty :empty))))))
+    (if unknown :unknown :not-empty)))
+
+(defun set-empty (set)
+  (let ((integers (car set)) (unknown nil))
+    (when (or (car integers) (cadr integers) (caddr integers)
+              (not (fc-empty-p (cadr set))) (not (fc-empty-p (caddr set))) (not (fc-empty-p (cadddr set)))
+              (some (lambda (kind) (or (cdr kind) (not (fc-empty-p (car kind))))) (nth 5 set)))
+      (return-from set-empty :not-empty))
+    (dolist (product (nth 4 set))
+      (let ((car (part-empty (car product))) (cdr (part-empty (cdr product))))
+        (cond ((or (eq car :empty) (eq cdr :empty)))
+              ((and (eq car :not-empty) (eq cdr :not-empty)) (return-from set-empty :not-empty))
+              (t (setq unknown t)))))
+    (dolist (classes (nth 6 set))
+      (let ((empty (classes-empty (car classes) (cdr classes))))
+        (cond ((eq empty :not-empty) (return-from set-empty :not-empty))
+              ((eq empty :unknown) (setq unknown t)))))
+    (if unknown :unknown :empty)))
+
+;; The set of a class. The classes that the language begins with are
+;; spread over the parts; any other is a class among the rest.
+(defun class-set (class)
+  (let ((set (nothing)) (name (class-name class)) (all (cons t nil)))
+    (flet ((integers () (put set 0 (list t (list (cons *least* *most*)) t)))
+           (symbols (keys rest) (put set 2 keys) (put set 3 rest))
+           (conses () (put set 4 (list (cons t t))))
+           (arrays (elements many)
+             (put set 5 (mapcar (lambda (kind)
+                                  (if (member kind elements) (cons (cons t nil) many) (cons (cons nil nil) nil)))
+                                '(character character t t))))
+           (others () (put set 6 (list (cons (list class) nil)))))
+      (if (eq (get name 'class) class)
+          (case name
+            ((t) (setq set (set-not set)))
+            ((number real rational) (integers) (others))
+            (integer (integers))
+            (fixnum (put set 0 (list nil (list (cons *least* *most*)) nil)))
+            (character (put set 1 all))
+            (symbol (symbols all all))
+            (null (symbols (cons nil nil) (cons nil (list nil))))
+            (cons (conses))
+            (list (symbols (cons nil nil) (cons nil (list nil))) (conses))
+            (sequence (symbols (cons nil nil) (cons nil (list nil))) (conses) (arrays '(character t) nil) (others))
+            (array (arrays '(character t) t))
+            (vector (arrays '(character t) nil))
+            (string (arrays '(character) nil))
+            (t (others)))
+          (others)))
+    set))
+
+;; The set of a type in its form: too large rather than too small when
+;; OVER is true, where it cannot be exact, and the other way otherwise.
+(defun form-set (form over)
+  (cond ((eq form t) (set-not (nothing)))
+        ((null form) (nothing))
+        (t (case (car form)
+             (class (class-set (cadr form)))
+             (or (let ((set (nothing)))
+                   (dolist (one (cdr form) set)
+                     (setq set (set-or set (form-set one over))))))
+             (and (let ((set (set-not (nothing))))
+                    (dolist (one (cdr form) set)
+                      (setq set (set-and set (form-set one over))))))
+             (not (set-not (form-set (cadr form) (not over))))
+             (member (let ((set (nothing)))
+                       (dolist (object (cdr form) set)
+                         (cond ((integerp object)
+                                (put set 0 (list nil (merged (cadr (car set)) (list (cons object object))) nil)))
+                               ((characterp object) (put set 1 (fc-or (cadr set) (cons nil (list object)))))
+                               ((keywordp object) (put set 2 (fc-or (caddr set) (cons nil (list object)))))
+                               ((symbolp object) (put set 3 (fc-or (cadddr set) (cons nil (list object)))))
+                               (over (setq set (set-or set (class-set (class-of object)))))))))
+             (integer (let ((set (nothing)) (low (cadr form)) (high (caddr form)))
+                        (put set 0 (list (or (null low) (and over (consp low)))
+                                         (let ((from (if (integerp low) low *least*))
+                                               (to (if (integerp high) high *most*)))
+                                           (if (<= from to) (list (cons from to))))
+                                         (or (null high) (and over (consp high)))))
+                        set))
+             (keyword (let ((set (nothing)))
+                        (put set 2 (cons t nil))
+                        set))
+             (cons (let ((set (nothing)))
+                     (put set 4 (list (cons (if (eq (cadr form) t) t (form-set (cadr form) over))
+                                            (if (eq (caddr form) t) t (form-set (caddr form) over)))))
+                     set))
+             (array (let ((set (nothing)) (shape (cadddr form)) (place -1))
+                      (put set 5 (mapcar (lambda (kind)
+                                           (setq place (1+ place))
+                                           (if (and (or (null (cadr form)) (eq (cadr form) kind))
+                                                    (or (not (caddr form)) (evenp place)))
+                                               (cond ((integerp shape) (cons (cons nil (list shape)) nil))
+                                                     ((eq shape '*) (cons (cons t nil) nil))
+                                                     ((consp shape) (cons (cons nil nil) over))
+                                                     (t (cons (cons t nil) t)))
+                                               (cons (cons nil nil) nil)))
+                                         '(character character t t)))
+                      set))
+             (vague (if over
+                        (let ((set (nothing)))
+                          (put set 6 (list (cons (list (cadr form)) nil)))
+                          set)
+                        (nothing)))
+             (t (if over (set-not (nothing)) (nothing)))))))
+
+(defun subtypep (type other &optional environment)
+  (declare (ignore environment))
+  (let ((one (canonical type)) (two (canonical other)))
+    (cond ((or (equal one two) (null one) (eq two t))
+           (values t t))
+          ((and (consp one) (eq (car one) 'member))
+           (values (every (lambda (object) (holds-p object two)) (cdr one)) t))
+          ((eq (set-empty (set-and (form-set one t) (set-not (form-set two nil)))) :empty)
+           (values t t))
+          ((eq (set-empty (set-and (form-set one nil) (set-not (form-set two t)))) :not-empty)
+           (values nil t))
+          (t (values nil nil)))))
+
+;;; COERCE
+;;;
+;;; (coerce object type) is the object when it is of the type, and
+;;; otherwise an object of the type that is made of it: a list, a string
+;;; or a vector with the elements of another sequence, the character that
+;;; a string or a symbol of one letter stands for, the function of a name
+;;; or of a LAMBDA form.
+
+(defun elements (sequence)
+  (if (listp sequence)
+      sequence
+      (let ((result nil))
+        (dotimes (index (length sequence) (reverse result))
+          (push (aref sequence index) result)))))
+
+(defun made-of (object type)
+  (let ((sequence (or (listp object) (vectorp object))))
+    (cond ((and sequence (subtypep type 'list))
+           (elements object))
+          ((and sequence (subtypep type 'string))
+           (let* ((elements (elements object)) (string (make-string (length elements))) (index 0))
+             (dolist (element elements string)
+               (unless (characterp element)
+                 (error "~S cannot be made into the type ~S: ~S is no character" object type element))
+               (setf (char string index) element
+                     index (1+ index)))))
+          ((and sequence (subtypep type 'array))
+           (let* ((elements (elements object)) (vector (make-array (length elements))) (index 0))
+             (dolist (element elements vector)
+               (setf (svref vector index) element
+                     index (1+ index)))))
+          ((and (subtypep type 'character) (stringp object) (= (length object) 1))
+           (char object 0))
+          ((and (subtypep type 'character) (symbolp object) (= (length (symbol-name object)) 1))
+           (char (symbol-name object) 0))
+          ((and (subtypep type 'function) object (symbolp object) (fboundp object))
+           (symbol-function object))
+          ((and (subtypep type 'function) (consp object) (eq (car object) 'lambda))
+           (eval (list 'function object)))
+          (t (error "~S cannot be made into the type ~S" object type)))))
+
+(defun coerce (object type)
+  (if (typep object type)
+      object
+      (let ((made (made-of object type)))
+        (unless (typep made type)
+          (error "~S cannot be made into the type ~S" object type))
+        made)))
 
 (defun type-of (object)
   (class-name (class-of object)))
@@ -613,11 +1159,15 @@
             ((= stage 1) (setq optional (1+ optional)))))
     (list required optional)))
 
-;; The keywords that a lambda list takes: T for any.
+;; The keywords that a lambda list takes: T for any, and :NONE for one
+;; that does not say &KEY, which is another thing than one that says it
+;; and names none.
 (defun parameter-keys (lambda-list)
-  (let ((keys nil) (stage 0))
+  (let ((keys :none) (stage 0))
     (dolist (parameter lambda-list)
-      (cond ((eq parameter '&key) (setq stage 1))
+      (cond ((eq parameter '&key)
+             (setq stage 1)
+             (if (eq keys :none) (setq keys nil)))
             ((eq parameter '&allow-other-keys) (setq keys t))
             ((eq parameter '&aux) (setq stage 2))
             ((and (= stage 1) (listp keys))
@@ -627,6 +1177,23 @@
                                     (intern (symbol-name spec) (find-package "KEYWORD")))
                                 keys))))))
     keys))
+
+;; The parameters of a generic function that a method makes because there
+;; is none, from the method's own: the ones that must get an argument, the
+;; names of the ones that can, a &REST with its name, and &KEY by itself
+;; where the method says it. The keywords are that method's, and not the
+;; generic function's: a call that the method does not fit is not to take
+;; them for its sake.
+(defun implied-parameters (lambda-list)
+  (let ((result nil) (stage 0))
+    (dolist (parameter lambda-list)
+      (cond ((eq parameter '&optional) (setq stage 1) (push parameter result))
+            ((member parameter '(&rest &body)) (setq stage 2) (push parameter result))
+            ((eq parameter '&key) (setq stage 3) (push parameter result))
+            ((member parameter '(&allow-other-keys &aux)) (setq stage 3))
+            ((= stage 1) (push (if (consp parameter) (car parameter) parameter) result))
+            ((< stage 3) (push parameter result))))
+    (reverse result)))
 
 ;; A name that the system has a function for cannot become a generic
 ;; function: CAR stays what it is.
@@ -660,13 +1227,24 @@
 (defun generic-named (name)
   (generic-of (function-named name)))
 
+;; A name that has a function which is no generic function, or a macro,
+;; cannot become one: the function would be gone without a word, and the
+;; first sign of it a call that no method fits. A function of the system's
+;; stays what it is; one of a program's own is taken away first, by
+;; FMAKUNBOUND, when a generic function is what the name is to have.
+(defun refuse-function (name)
+  (when (and (function-named name) (not (generic-named name)))
+    (if (system-name-p name)
+        (error "~S is a function of the system's, and cannot be made a generic function" name)
+        (error "~S is an ordinary function or a macro: FMAKUNBOUND takes it away first" name))))
+
 (defun ensure-generic (name lambda-list maker explicit)
   (let ((generic (generic-named name)) (counts (parameter-counts lambda-list)))
     (cond ((null generic)
-           (when (and (function-named name) (system-name-p name))
-             (error "~S is a function of the system's, and cannot be made a generic function" name))
-           (setq generic (make-standard-generic-function :name name :lambda-list lambda-list
-                                                         :required (car counts) :optional (cadr counts)))
+           (refuse-function name)
+           (setq generic (make-standard-generic-function
+                          :name name :lambda-list (if explicit lambda-list (implied-parameters lambda-list))
+                          :required (car counts) :optional (cadr counts)))
            (setf (standard-generic-function-function generic) (carry (funcall maker generic) generic))
            (install-function name (standard-generic-function-function generic)))
           (explicit
@@ -736,10 +1314,24 @@
                                     (same-specializers-p (standard-method-specializers other) specializers)))
                              (standard-generic-function-methods generic))))
       (tune generic)
-      (when (and (eq name 'print-object) (class-p (car specializers))
-                 (eq (class-kind (car specializers)) 'structure-class))
+      (when (and (eq name 'print-object) (class-p (car specializers)) (asked-for-p (car specializers)))
         (printed-by-method (class-name (car specializers))))
       method)))
+
+;; The classes whose objects the printer asks PRINT-OBJECT for, once a
+;; method is written for one: a structure's type, a type of condition,
+;; which stands for the types below it too, and STRUCTURE-OBJECT, FUNCTION
+;; and T, which stand for every structure, every function, and all that
+;; the printer can ask about. Anything else it writes itself, an integer
+;; or a list, whatever method is there. The three count once this file is
+;; loaded: its own method for everything, at its end, is what the
+;; printer's own words are made of, and is no reason to ask.
+(defvar *loaded* nil)
+
+(defun asked-for-p (class)
+  (or (eq (class-kind class) 'structure-class)
+      (listp (condition-parents (class-name class)))
+      (and *loaded* (member (class-name class) '(structure-object function t)))))
 
 ;; The methods of a generic function that fit some arguments, the most
 ;; specific first. A method fits when each argument that has to be there
@@ -1109,16 +1701,59 @@
                 (lambda (arguments) (call-chain chain arguments)))
               inner)))))
 
+;; The keywords that a call may have which comes to METHODS: the ones that
+;; the generic function's own parameters name, and the ones that each of
+;; those methods takes. T when one of them takes any (&ALLOW-OTHER-KEYS),
+;; and when none of them says &KEY: nothing is a keyword to such a call. A
+;; method with &REST and no &KEY has no say.
+(defun accepted-keys (generic methods)
+  (let ((keys (parameter-keys (standard-generic-function-lambda-list generic))) (asked t))
+    (cond ((eq keys t) (return-from accepted-keys t))
+          ((eq keys :none) (setq keys nil asked nil)))
+    (dolist (method methods)
+      (let ((own (standard-method-keys method)))
+        (cond ((eq own t) (return-from accepted-keys t))
+              ((listp own) (setq keys (append own keys) asked t)))))
+    (if asked keys t)))
+
+;; The arguments of a call after the ones that have parameters of their
+;; own, held against KEYS: keywords and values in turn, each keyword one of
+;; them, unless the call itself says :ALLOW-OTHER-KEYS with a true value,
+;; where the first one that it says counts. This is asked before any
+;; method runs: a call that is refused has done nothing.
+(defun check-keys (generic keys rest)
+  (let ((unknown nil) (said nil) (allowed nil))
+    (do ((rest rest (cddr rest))) ((null rest))
+      (when (null (cdr rest))
+        (error "~S got an odd number of keyword arguments" (standard-generic-function-name generic)))
+      (cond ((eq (car rest) :allow-other-keys)
+             (unless said
+               (setq said t allowed (cadr rest))))
+            ((member (car rest) keys))
+            ((null unknown) (setq unknown rest))))
+    (when (and unknown (not allowed))
+      (error "~S does not take the keyword argument ~S for these arguments"
+             (standard-generic-function-name generic) (car unknown)))))
+
 ;; What the methods that fit some arguments come to, as one function of the
-;; arguments in a list.
+;; arguments in a list. The keywords of the call are looked at first, where
+;; the generic function or one of those methods says &KEY.
 (defun effective (generic arguments)
   (let ((methods (applicable generic arguments)))
-    (cond ((null methods)
-           (lambda (arguments)
-             (apply #'no-applicable-method (standard-generic-function-function generic) arguments)))
-          ((eq (standard-generic-function-combination generic) 'standard)
-           (standard-effective generic methods))
-          (t (combined generic methods)))))
+    (if (null methods)
+        (lambda (arguments)
+          (apply #'no-applicable-method (standard-generic-function-function generic) arguments))
+        (let ((function (if (eq (standard-generic-function-combination generic) 'standard)
+                            (standard-effective generic methods)
+                            (combined generic methods)))
+              (keys (accepted-keys generic methods)))
+          (if (eq keys t)
+              function
+              (let ((before (+ (standard-generic-function-required generic)
+                               (standard-generic-function-optional generic))))
+                (lambda (arguments)
+                  (check-keys generic keys (nthcdr before arguments))
+                  (funcall function arguments))))))))
 
 (defun classes-of (generic arguments depth)
   (let ((classes nil) (rest arguments))
@@ -1458,18 +2093,25 @@
 ;; form that makes what is kept of it, and the forms for the functions
 ;; that read it and write it.
 (defun slot-form (slot)
-  (let ((name (if (consp slot) (car slot) slot)) (initargs nil) (initform nil) (allocation :instance))
+  (let ((name (if (consp slot) (car slot) slot)) (initargs nil) (initform nil) (function nil) (allocation :instance)
+        (type t) (readers nil) (writers nil))
     (do ((options (if (consp slot) (cdr slot)) (cddr options))) ((null options))
       (case (car options)
         (:initarg (setq initargs (append initargs (list (cadr options)))))
-        (:initform (setq initform `(lambda () ,(cadr options))))
+        (:initform (setq initform (cadr options)
+                         function `(lambda () ,(cadr options))))
         (:allocation
          (unless (member (cadr options) '(:instance :class))
            (error "DEFCLASS: a slot is kept by each :INSTANCE or by the :CLASS, and not by ~S" (cadr options)))
          (setq allocation (cadr options)))
-        ((:reader :writer :accessor :type :documentation))
+        (:type (setq type (cadr options)))
+        (:reader (setq readers (append readers (list (cadr options)))))
+        (:writer (setq writers (append writers (list (cadr options)))))
+        (:accessor (setq readers (append readers (list (cadr options)))
+                         writers (append writers (list (list 'setf (cadr options))))))
+        ((:documentation))
         (t (error "DEFCLASS with the slot option ~S, which is not here yet" (car options)))))
-    `(list ',name ',initargs ,initform ,allocation)))
+    `(list ',name ',initargs ,function ,allocation ',initform ',type ',readers ',writers)))
 
 (defun accessor-forms (slot)
   (let ((forms nil) (object (gensym)) (value (gensym)))
@@ -1492,7 +2134,7 @@
     (dolist (option options)
       (cond ((and (consp option) (eq (car option) :default-initargs))
              (do ((rest (cdr option) (cddr rest))) ((null rest))
-               (setq defaults (append defaults (list `(list ,(car rest) (lambda () ,(cadr rest))))))))
+               (setq defaults (append defaults (list `(list ,(car rest) ',(cadr rest) (lambda () ,(cadr rest))))))))
             ((and (consp option) (eq (car option) :documentation)))
             (t (error "DEFCLASS with ~S, which is not here yet" option))))
     `(ensure-class ',name ',superclasses
@@ -1522,8 +2164,11 @@
     (when (and class (not (eq (class-kind class) 'standard-class)))
       (error "~S is a class already, and not one that DEFCLASS defined: it cannot be defined again" name))
     (let ((new (or class (make-class :name name :kind 'standard-class))))
-      ;; before anything is changed: the order of the classes above, which may not be there to be had
+      ;; before anything is changed: the order of the classes above, which may not be there to be had,
+      ;; and the names of the functions for its slots, which may be an ordinary function's
       (precedence new above)
+      (dolist (accessor accessors)
+        (refuse-function (car accessor)))
       (when class
         (forget-accessors class)
         (setq *epoch* (1+ *epoch*)))
@@ -1536,7 +2181,8 @@
                         (when (and cell (caddr slot) (eq (car cell) *unbound*))
                           (setf (car cell) (funcall (caddr slot))))
                         (make-slot :name (car slot) :initargs (cadr slot) :initfunction (caddr slot)
-                                   :allocation (cadddr slot) :cell cell)))
+                                   :allocation (cadddr slot) :cell cell :initform (nth 4 slot) :type (nth 5 slot)
+                                   :readers (nth 6 slot) :writers (nth 7 slot))))
                     slots)
             (class-direct-default-initargs new) defaults)
       (finalize new)
@@ -1581,12 +2227,12 @@
   (declare (ignore method))
   (error "~S has no next method for the arguments ~S" (standard-generic-function-name (kept-by generic)) arguments))
 
-(defgeneric shared-initialize (instance names &rest initargs))
+(defgeneric shared-initialize (instance names &rest initargs &key &allow-other-keys))
 
 (defmethod shared-initialize (instance names &rest initargs)
   (fill-slots instance names initargs))
 
-(defgeneric initialize-instance (instance &rest initargs))
+(defgeneric initialize-instance (instance &rest initargs &key &allow-other-keys))
 
 (defmethod initialize-instance (instance &rest initargs)
   (apply #'shared-initialize instance t initargs))
@@ -1597,8 +2243,9 @@
   (let ((keys nil))
     (dolist (call calls keys)
       (dolist (method (applicable (generic-named (car call)) (cdr call)))
-        (cond ((eq (standard-method-keys method) t) (return-from method-keys t))
-              (t (setq keys (append (standard-method-keys method) keys))))))))
+        (let ((own (standard-method-keys method)))
+          (cond ((eq own t) (return-from method-keys t))
+                ((listp own) (setq keys (append own keys)))))))))
 
 ;; What is done with keywords, as an error says it: an instance of CLASS
 ;; is made, or one of another class is given that class (FROM is the class
@@ -1628,7 +2275,7 @@
   (let ((more nil))
     (dolist (default (class-default-initargs class))
       (unless (first-supplied (list (car default)) initargs)
-        (setq more (append more (list (car default) (funcall (cadr default)))))))
+        (setq more (append more (list (car default) (funcall (caddr default)))))))
     (append initargs more)))
 
 (defun make-instance (class &rest initargs)
@@ -1643,7 +2290,7 @@
       (apply #'initialize-instance instance initargs)
       instance)))
 
-(defgeneric reinitialize-instance (instance &rest initargs))
+(defgeneric reinitialize-instance (instance &rest initargs &key &allow-other-keys))
 
 (defmethod reinitialize-instance (instance &rest initargs)
   (check-initargs (current instance) initargs
@@ -1665,7 +2312,7 @@
 ;; copy that is there for this call. The slots that are new to it are the
 ;; ones of its class now for which the other class has no slot of that
 ;; name, and they begin as the class says, unless a keyword fills them.
-(defgeneric update-instance-for-different-class (previous current &rest initargs))
+(defgeneric update-instance-for-different-class (previous current &rest initargs &key &allow-other-keys))
 
 (defmethod update-instance-for-different-class ((previous standard-object) (instance standard-object) &rest initargs)
   (let* ((class (current instance)) (from (current previous))
@@ -1721,7 +2368,7 @@
               (standard-object-slots instance) values)))
     instance))
 
-(defgeneric change-class (instance class &rest initargs))
+(defgeneric change-class (instance class &rest initargs &key &allow-other-keys))
 
 (defmethod change-class ((instance standard-object) (class standard-class) &rest initargs)
   (change instance class initargs))
@@ -1735,7 +2382,8 @@
 ;; the names of the ones that it had and has no more, and PROPERTY-LIST
 ;; what those held, a name and a value in turn, for the ones that held
 ;; something.
-(defgeneric update-instance-for-redefined-class (instance added discarded property-list &rest initargs))
+(defgeneric update-instance-for-redefined-class (instance added discarded property-list &rest initargs
+                                                 &key &allow-other-keys))
 
 (defmethod update-instance-for-redefined-class ((instance standard-object) added discarded property-list &rest initargs)
   (check-initargs (current instance) initargs
@@ -1758,6 +2406,127 @@
 (defmethod make-instances-obsolete ((class symbol))
   (make-instances-obsolete (find-class class))
   class)
+
+;;; Asking
+;;;
+;;; What a class, a generic function, a method and a slot are made of, for
+;;; a program to ask: the readers of the metaobject protocol, under the
+;;; names that it has for them and in a package of their own, CLARA.MOP,
+;;; as SBCL has them in SB-MOP. They are functions over what this file
+;;; keeps, and a list that one of them gives is the caller's own, to sort
+;;; or to take apart. Nothing here changes how the object system works: a
+;;; class is of one kind, and these are no generic functions.
+;;;
+;;; A class is asked as it is now, whatever was defined again since it was
+;;; last looked at. What a method is for is a class, or the list (EQL
+;;; object) for a parameter that is for one particular object. A slot is
+;;; what a class keeps of one: the ones of a class's own definition
+;;; (CLASS-DIRECT-SLOTS) say which functions read and write them, and the
+;;; ones that an instance has (CLASS-SLOTS), put together from the class
+;;; and the classes above it, do not.
+
+(defpackage "CLARA.MOP"
+  (:use)
+  (:export "CLASS-DIRECT-SUPERCLASSES" "CLASS-PRECEDENCE-LIST" "CLASS-DIRECT-SLOTS" "CLASS-SLOTS"
+           "CLASS-DIRECT-DEFAULT-INITARGS" "CLASS-DEFAULT-INITARGS"
+           "SLOT-DEFINITION-NAME" "SLOT-DEFINITION-INITARGS" "SLOT-DEFINITION-INITFORM"
+           "SLOT-DEFINITION-INITFUNCTION" "SLOT-DEFINITION-ALLOCATION" "SLOT-DEFINITION-TYPE"
+           "SLOT-DEFINITION-READERS" "SLOT-DEFINITION-WRITERS"
+           "GENERIC-FUNCTION-NAME" "GENERIC-FUNCTION-LAMBDA-LIST" "GENERIC-FUNCTION-METHODS"
+           "GENERIC-FUNCTION-METHOD-COMBINATION" "GENERIC-FUNCTION-ARGUMENT-PRECEDENCE-ORDER"
+           "METHOD-GENERIC-FUNCTION" "METHOD-SPECIALIZERS" "METHOD-LAMBDA-LIST"))
+
+(defun a-class (object)
+  (if (class-p object)
+      (fresh object)
+      (error "~S is not a class" object)))
+
+(defun a-slot (object)
+  (if (slot-p object)
+      object
+      (error "~S is not a slot of a class" object)))
+
+(defun a-method (object)
+  (if (standard-method-p object)
+      object
+      (error "~S is not a method" object)))
+
+(defun clara.mop:class-direct-superclasses (class)
+  (copy-list (class-direct-superclasses (a-class class))))
+
+(defun clara.mop:class-precedence-list (class)
+  (copy-list (class-precedence-list (a-class class))))
+
+(defun clara.mop:class-direct-slots (class)
+  (copy-list (class-direct-slots (a-class class))))
+
+(defun clara.mop:class-slots (class)
+  (copy-list (class-slots (a-class class))))
+
+;; The default of a keyword is (keyword form function): the form as it was
+;; written, and a function of no arguments that evaluates it.
+(defun clara.mop:class-direct-default-initargs (class)
+  (mapcar #'copy-list (class-direct-default-initargs (a-class class))))
+
+(defun clara.mop:class-default-initargs (class)
+  (mapcar #'copy-list (class-default-initargs (a-class class))))
+
+(defun clara.mop:slot-definition-name (slot)
+  (slot-name (a-slot slot)))
+
+(defun clara.mop:slot-definition-initargs (slot)
+  (copy-list (slot-initargs (a-slot slot))))
+
+(defun clara.mop:slot-definition-initform (slot)
+  (slot-initform (a-slot slot)))
+
+(defun clara.mop:slot-definition-initfunction (slot)
+  (slot-initfunction (a-slot slot)))
+
+(defun clara.mop:slot-definition-allocation (slot)
+  (slot-allocation (a-slot slot)))
+
+(defun clara.mop:slot-definition-type (slot)
+  (slot-type (a-slot slot)))
+
+(defun clara.mop:slot-definition-readers (slot)
+  (copy-list (slot-readers (a-slot slot))))
+
+(defun clara.mop:slot-definition-writers (slot)
+  (copy-list (slot-writers (a-slot slot))))
+
+(defun clara.mop:generic-function-name (generic)
+  (standard-generic-function-name (kept-by generic)))
+
+(defun clara.mop:generic-function-lambda-list (generic)
+  (copy-list (standard-generic-function-lambda-list (kept-by generic))))
+
+;; The methods in the order in which they were defined, one that was
+;; defined again counting as new.
+(defun clara.mop:generic-function-methods (generic)
+  (reverse (standard-generic-function-methods (kept-by generic))))
+
+(defun clara.mop:generic-function-method-combination (generic)
+  (find-combination (standard-generic-function-combination (kept-by generic))))
+
+;; The parameters that must get an argument, in the order in which their
+;; classes count when two methods fit.
+(defun clara.mop:generic-function-argument-precedence-order (generic)
+  (let ((kept (kept-by generic)) (required nil))
+    (dolist (parameter (standard-generic-function-lambda-list kept))
+      (when (member parameter '(&optional &rest &body &key &aux &allow-other-keys))
+        (return))
+      (setq required (append required (list parameter))))
+    (arranged required (standard-generic-function-order kept))))
+
+(defun clara.mop:method-generic-function (method)
+  (standard-generic-function-function (standard-method-generic-function (a-method method))))
+
+(defun clara.mop:method-specializers (method)
+  (copy-list (standard-method-specializers (a-method method))))
+
+(defun clara.mop:method-lambda-list (method)
+  (copy-list (standard-method-lambda-list (a-method method))))
 
 ;;; Printing
 ;;;
@@ -1831,7 +2600,20 @@
     (format stream " ~S" (mapcar #'specializer-name (standard-method-specializers method))))
   method)
 
+(defmethod print-object ((slot slot) stream)
+  (print-unreadable-object (slot stream)
+    (format stream "SLOT ~S" (slot-name slot)))
+  slot)
+
+(defmethod print-object ((combination method-combination) stream)
+  (print-unreadable-object (combination stream)
+    (format stream "METHOD-COMBINATION ~S" (method-combination-name combination)))
+  combination)
+
 #+clara
 (defun cl::%object-text (object)
   (with-output-to-string (stream)
     (print-object object stream)))
+
+;; From here on a method of PRINT-OBJECT is a program's (ASKED-FOR-P).
+(setq *loaded* t)

@@ -267,15 +267,15 @@ error: PRICE has no next method for the arguments ("x")
 #<STANDARD-METHOD ONLY-BEFORE :BEFORE (INTEGER)>
 > (handler-case (only-before 1) (error () 'nothing-gives-a-value))
 NOTHING-GIVES-A-VALUE
-> (defgeneric depth (thing))
-#<STANDARD-GENERIC-FUNCTION DEPTH (0)>
-> (defmethod depth ((thing t)) (if (next-method-p) 'more 0))
-#<STANDARD-METHOD DEPTH (T)>
-> (defmethod depth ((thing a)) (if (next-method-p) (+ 1 (call-next-method)) 'none))
-#<STANDARD-METHOD DEPTH (A)>
-> (defmethod depth ((thing b)) (+ 1 (call-next-method)))
-#<STANDARD-METHOD DEPTH (B)>
-> (list (depth 5) (depth (make-instance 'a)) (depth (make-instance 'd)))
+> (defgeneric deepness (thing))
+#<STANDARD-GENERIC-FUNCTION DEEPNESS (0)>
+> (defmethod deepness ((thing t)) (if (next-method-p) 'more 0))
+#<STANDARD-METHOD DEEPNESS (T)>
+> (defmethod deepness ((thing a)) (if (next-method-p) (+ 1 (call-next-method)) 'none))
+#<STANDARD-METHOD DEEPNESS (A)>
+> (defmethod deepness ((thing b)) (+ 1 (call-next-method)))
+#<STANDARD-METHOD DEEPNESS (B)>
+> (list (deepness 5) (deepness (make-instance 'a)) (deepness (make-instance 'd)))
 (0 1 2)
 > (defgeneric twice (n))
 #<STANDARD-GENERIC-FUNCTION TWICE (0)>
@@ -315,6 +315,79 @@ NOTHING-GIVES-A-VALUE
 #<STANDARD-METHOD SUM-ALL (INTEGER)>
 > (sum-all 1 2 3)
 6
+> (defclass parcel () ((weight :initform 0 :accessor weight)))
+#<STANDARD-CLASS PARCEL>
+> (defclass registered (parcel) ())
+#<STANDARD-CLASS REGISTERED>
+> (defmethod send-off ((parcel parcel) to &key note) (setf (weight parcel) (list to note)))
+#<STANDARD-METHOD SEND-OFF (PARCEL T)>
+> (defvar *parcel* (make-instance 'parcel))
+*PARCEL*
+> (send-off *parcel* 'home :nte "fragile")
+error: SEND-OFF does not take the keyword argument :NTE for these arguments
+> (list (weight *parcel*) (send-off *parcel* 'home :note "fragile") (weight *parcel*))
+(0 (HOME "fragile") (HOME "fragile"))
+> (list (send-off *parcel* 'home :nte 1 :allow-other-keys t) (send-off *parcel* 'home :allow-other-keys nil)
+        (send-off *parcel* 'home :note 1 :note 2))
+((HOME NIL) (HOME NIL) (HOME 1))
+> (send-off *parcel* 'home :allow-other-keys nil :nte 1 :allow-other-keys t)
+error: SEND-OFF does not take the keyword argument :NTE for these arguments
+> (send-off *parcel* 'home :note)
+error: SEND-OFF got an odd number of keyword arguments
+> (send-off *parcel* 'home 5 6)
+error: SEND-OFF does not take the keyword argument 5 for these arguments
+> (send-off *parcel* 'home :first 1 :note 2 :second 3)
+error: SEND-OFF does not take the keyword argument :FIRST for these arguments
+> (defmethod send-off :before ((parcel registered) to &key receipt) (list to receipt))
+#<STANDARD-METHOD SEND-OFF :BEFORE (REGISTERED T)>
+> (send-off (make-instance 'registered) 'home :receipt t :note "signed")
+(HOME "signed")
+> (send-off *parcel* 'home :receipt t)
+error: SEND-OFF does not take the keyword argument :RECEIPT for these arguments
+> (defmethod send-off :around ((parcel registered) (to (eql 'nowhere)) &key) (call-next-method parcel to :nte 1))
+#<STANDARD-METHOD SEND-OFF :AROUND (REGISTERED (EQL NOWHERE))>
+> (send-off (make-instance 'registered) 'nowhere)
+(NOWHERE NIL)
+> (defgeneric wrap-up (thing &key cover))
+#<STANDARD-GENERIC-FUNCTION WRAP-UP (0)>
+> (defmethod wrap-up ((thing integer) &key cover ribbon) (list thing cover ribbon))
+#<STANDARD-METHOD WRAP-UP (INTEGER)>
+> (defmethod wrap-up ((thing string) &rest all) all)
+#<STANDARD-METHOD WRAP-UP (STRING)>
+> (defmethod wrap-up ((thing symbol) &key cover &allow-other-keys) (list thing cover))
+#<STANDARD-METHOD WRAP-UP (SYMBOL)>
+> (list (wrap-up 5 :cover 'brown :ribbon 'red) (wrap-up "s" :cover 'brown) (wrap-up 'it :string 1 :cover 'white))
+((5 BROWN RED) (:COVER BROWN) (IT WHITE))
+> (wrap-up 5 :string 1)
+error: WRAP-UP does not take the keyword argument :STRING for these arguments
+> (wrap-up "s" :ribbon 'red)
+error: WRAP-UP does not take the keyword argument :RIBBON for these arguments
+> (defgeneric tie (thing &optional knot &key)
+    (:method ((thing integer) &optional knot &key twice) (list thing knot twice)))
+#<STANDARD-GENERIC-FUNCTION TIE (1)>
+> (list (tie 1) (tie 1 :twice) (tie 1 'bow :twice t))
+((1 NIL NIL) (1 :TWICE NIL) (1 BOW T))
+> (tie 1 'bow :thrice t)
+error: TIE does not take the keyword argument :THRICE for these arguments
+> (progn (defmethod seal ((thing integer) &key wax) (list thing wax))
+         (defmethod seal ((thing string) &key tape) (list thing tape))
+         (list (seal 1 :wax 'red) (seal "s" :tape 'clear) (handler-case (seal "s" :wax 'red) (error () 'refused))))
+((1 RED) ("s" CLEAR) REFUSED)
+> (progn (defmethod seal ((thing symbol) &key ((:with stuff) 'glue)) (list thing stuff))
+         (list (seal 'box) (seal 'box :with 'string) (handler-case (seal 'box :stuff 'string) (error () 'refused))))
+((BOX GLUE) (BOX STRING) REFUSED)
+> (defgeneric postage (thing &key) (:method-combination +)
+    (:method + ((thing integer) &key extra) (+ thing (or extra 0))))
+#<STANDARD-GENERIC-FUNCTION POSTAGE (1)>
+> (list (postage 5 :extra 1) (handler-case (postage 5 :extar 1) (error () 'refused)))
+(6 REFUSED)
+> (defmethod postage + ((thing (eql 0)) &key free) (if free 0 1))
+#<STANDARD-METHOD POSTAGE + ((EQL 0))>
+> (list (postage 0 :free t :extra 2) (handler-case (postage 1 :free t) (error () 'refused)))
+(2 REFUSED)
+> (list (class-name (class-of (initialize-instance *parcel* :whatever 1)))
+        (class-name (class-of (shared-initialize *parcel* t :whatever 1))))
+(PARCEL PARCEL)
 > (handler-case (defmethod describe-it ((one integer) other) 'two) (error () 'other-parameters))
 OTHER-PARAMETERS
 > (handler-case (defgeneric describe-it (one other)) (error () 'has-methods))
@@ -345,6 +418,34 @@ NO-SUCH-WORD
 TOCK
 > (defgeneric car (thing))
 error: CAR is a function of the system's, and cannot be made a generic function
+> (defun acreage (side) (* side side))
+ACREAGE
+> (defmethod acreage ((side string)) (length side))
+error: ACREAGE is an ordinary function or a macro: FMAKUNBOUND takes it away first
+> (defgeneric acreage (side))
+error: ACREAGE is an ordinary function or a macro: FMAKUNBOUND takes it away first
+> (list (acreage 3) (fmakunbound 'acreage) (fboundp 'acreage))
+(9 ACREAGE NIL)
+> (defmethod acreage ((side string)) (length side))
+#<STANDARD-METHOD ACREAGE (STRING)>
+> (list (acreage "abc") (handler-case (acreage 3) (error () 'no-method)))
+(3 NO-METHOD)
+> (defun acreage (side) (* side side))
+ACREAGE
+> (list (acreage 3) (handler-case (defmethod acreage ((side string)) 0) (error () 'refused)))
+(9 REFUSED)
+> (defun (setf acreage) (value side) (list value side))
+(SETF ACREAGE)
+> (defmethod (setf acreage) (value (side string)) (list :method value side))
+error: (SETF ACREAGE) is an ordinary function or a macro: FMAKUNBOUND takes it away first
+> (list (fmakunbound '(setf acreage)) (fboundp '(setf acreage)) (fmakunbound 'never-an-acreage))
+((SETF ACREAGE) NIL NEVER-AN-ACREAGE)
+> (defmethod (setf acreage) (value (side string)) (list :method value side))
+#<STANDARD-METHOD (SETF ACREAGE) (T STRING)>
+> (setf (acreage "s") 1)
+(:METHOD 1 "s")
+> (defclass plot () ((size :accessor acreage)))
+error: ACREAGE is an ordinary function or a macro: FMAKUNBOUND takes it away first
 > (defclass tank () ((level :initform 0 :reader level)))
 #<STANDARD-CLASS TANK>
 > (defgeneric (setf level) (value tank))
@@ -793,9 +894,9 @@ error: #<STANDARD-METHOD HEED-MORE :BAD (REAL)> is one that CAREFUL will not cal
     (:arguments &whole all one two &optional (three 'no-three three-p) &key (colour 'none colour-p) &aux (more 'more))
     `(list ,(length methods) ,all ,one ,two ,three ,three-p ,colour ,colour-p ,more))
 KEYED
-> (progn (defgeneric lit (a &optional b &key colour) (:method-combination keyed)
+> (progn (defgeneric aglow (a &optional b &key colour) (:method-combination keyed)
            (:method (a &optional b &key colour) (list a b colour)))
-         (list (lit 1) (lit 1 2) (lit 1 2 :colour 'red)))
+         (list (aglow 1) (aglow 1 2) (aglow 1 2 :colour 'red)))
 ((1 (1) 1 NIL NO-THREE NIL NONE NIL MORE) (1 (1 2) 1 NIL 2 T NONE NIL MORE) (1 (1 2 :COLOUR RED) 1 NIL 2 T RED T MORE))
 > (define-method-combination shifting () ((methods ()))
     `(list ,@(mapcar (lambda (method) `(call-method ,method)) methods)))
@@ -956,6 +1057,10 @@ A-STRUCTURE
 #<STANDARD-METHOD CHANGE-CLASS :BEFORE (ACCOUNT STANDARD-CLASS)>
 > (progn (change-class (make-instance 'account :owner "Mo") 'savings :rate 9) (cadr *changes*))
 (CHANGING SAVINGS (:RATE 9))
+> (defmethod change-class :after ((a valued) (new standard-class) &key) nil)
+#<STANDARD-METHOD CHANGE-CLASS :AFTER (VALUED STANDARD-CLASS)>
+> (rate (change-class (make-instance 'valued :owner "Vi") 'savings :rate 4))
+4
 > (defgeneric kind-of-account (a) (:method ((a account)) 'plain) (:method ((a savings)) (list 'savings (call-next-method))))
 #<STANDARD-GENERIC-FUNCTION KIND-OF-ACCOUNT (2)>
 > (let ((a (make-instance 'account :owner "Kim")))
@@ -1148,6 +1253,17 @@ error: UPDATE-INSTANCE-FOR-DIFFERENT-CLASS has no method for the arguments (1 2)
           (handler-case (progn (reinitialize-instance r :only-new 1) 'taken) (error () 'refused))
           (handler-case (progn (make-instance 'refit :only-again 1) 'taken) (error () 'refused))))
 (TAKEN REFUSED REFUSED)
+> (progn (defmethod shared-initialize :after ((r refit) names &key only-shared) only-shared)
+         (let ((r (make-instance 'refit :part 1 :only-shared 0)))
+           (reinitialize-instance r :part 2 :only-again 3 :only-shared 4)
+           (slot-value r 'part)))
+2
+> (progn (defmethod update-instance-for-redefined-class :after ((r refit) added discarded plist &key only-brought)
+           only-brought)
+         (let ((r (make-instance 'refit :part 1)))
+           (update-instance-for-redefined-class r nil nil nil :part 5 :only-brought 6)
+           (slot-value r 'part)))
+5
 > (defclass jar () ((cork :initform 'in :accessor cork)))
 #<STANDARD-CLASS JAR>
 > (let ((j (make-instance 'jar)))
@@ -1160,3 +1276,213 @@ error: UPDATE-INSTANCE-FOR-DIFFERENT-CLASS has no method for the arguments (1 2)
     (list (setf (brim j) 1) (cork j)
           (flet (((setf cork) (value jar) (list 'local value (cork jar)))) (setf (cork j) 2)) (cork j)))
 ((BRIM 1) (BRIM 1) (LOCAL 2 (BRIM 1)) (BRIM 1))
+> (defclass drawer () ((socks :initarg :socks :initform nil :accessor socks :type list)
+                      (knob :initform "no knob" :reader knob :writer reknob))
+    (:default-initargs :socks (list 1)))
+#<STANDARD-CLASS DRAWER>
+> (defclass chest (drawer) ((drawers :initform 3 :allocation :class) (knob :initarg :knob)))
+#<STANDARD-CLASS CHEST>
+> (defvar *chest* (make-instance 'chest))
+*CHEST*
+> (list (mapcar #'class-name (clara.mop:class-direct-superclasses (find-class 'chest)))
+        (subseq (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'chest))) 0 3)
+        (mapcar #'clara.mop:slot-definition-name (clara.mop:class-direct-slots (find-class 'chest)))
+        (length (clara.mop:class-slots (find-class 'chest))))
+((DRAWER) (CHEST DRAWER STANDARD-OBJECT) (DRAWERS KNOB) 3)
+> (defun slot-of (class name)
+    (find name (clara.mop:class-slots (find-class class)) :key #'clara.mop:slot-definition-name))
+SLOT-OF
+> (let ((knob (slot-of 'chest 'knob)) (socks (slot-of 'chest 'socks)) (drawers (slot-of 'chest 'drawers)))
+    (list (clara.mop:slot-definition-initargs knob) (clara.mop:slot-definition-initform knob)
+          (funcall (clara.mop:slot-definition-initfunction knob)) (clara.mop:slot-definition-initargs socks)
+          (clara.mop:slot-definition-initfunction (cadr (clara.mop:class-direct-slots (find-class 'chest))))
+          (mapcar #'clara.mop:slot-definition-type (list knob socks drawers))
+          (mapcar #'clara.mop:slot-definition-allocation (list knob socks drawers))))
+((:KNOB) "no knob" "no knob" (:SOCKS) NIL (T LIST T) (:INSTANCE :INSTANCE :CLASS))
+> (mapcar (lambda (slot) (list (clara.mop:slot-definition-readers slot) (clara.mop:slot-definition-writers slot)))
+          (clara.mop:class-direct-slots (find-class 'drawer)))
+(((SOCKS) ((SETF SOCKS))) ((KNOB) (REKNOB)))
+> (list (mapcar (lambda (default) (list (car default) (cadr default) (funcall (caddr default))))
+                (clara.mop:class-default-initargs (find-class 'chest)))
+        (clara.mop:class-direct-default-initargs (find-class 'chest)) (socks *chest*))
+(((:SOCKS (LIST 1) (1))) NIL (1))
+> (list (car (clara.mop:class-direct-slots (find-class 'drawer))) (slot-of 'chest 'knob))
+(#<SLOT SOCKS> #<SLOT KNOB>)
+> (defgeneric stow (thing place &key rolled) (:argument-precedence-order place thing)
+    (:method ((thing integer) (place drawer) &key rolled) (list thing rolled))
+    (:method :before ((thing integer) (place chest) &key rolled) rolled))
+#<STANDARD-GENERIC-FUNCTION STOW (2)>
+> (list (clara.mop:generic-function-name #'stow) (clara.mop:generic-function-lambda-list #'stow)
+        (clara.mop:generic-function-argument-precedence-order #'stow)
+        (clara.mop:generic-function-argument-precedence-order #'seal)
+        (length (clara.mop:generic-function-methods #'stow)) (clara.mop:generic-function-lambda-list #'seal))
+(STOW (THING PLACE &KEY ROLLED) (PLACE THING) (THING) 2 (THING &KEY))
+> (let ((before (find-if #'method-qualifiers (clara.mop:generic-function-methods #'stow))))
+    (list (mapcar #'class-name (clara.mop:method-specializers before)) (clara.mop:method-lambda-list before)
+          (method-qualifiers before) (eq (clara.mop:method-generic-function before) #'stow)))
+((INTEGER CHEST) (THING PLACE &KEY ROLLED) (:BEFORE) T)
+> (list (clara.mop:generic-function-method-combination #'postage)
+        (clara.mop:generic-function-method-combination #'stow))
+(#<METHOD-COMBINATION +> #<METHOD-COMBINATION STANDARD>)
+> (list (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'integer)))
+        (clara.mop:class-slots (find-class 'integer)) (clara.mop:class-direct-slots (find-class 'integer))
+        (clara.mop:class-direct-superclasses (find-class 't))
+        (mapcar #'class-name (clara.mop:class-direct-superclasses (find-class 'null))))
+((INTEGER RATIONAL REAL NUMBER T) NIL NIL NIL (SYMBOL LIST))
+> (progn (defclass drawer () ((socks :initform nil) (depth :initform 40)))
+         (list (length (clara.mop:class-slots (find-class 'chest)))
+               (clara.mop:slot-definition-initform (slot-of 'chest 'depth))
+               (clara.mop:class-default-initargs (find-class 'chest))
+               (clara.mop:slot-definition-initargs (slot-of 'chest 'socks))))
+(4 40 NIL NIL)
+> (clara.mop:class-slots 'chest)
+error: CHEST is not a class
+> (clara.mop:class-precedence-list 5)
+error: 5 is not a class
+> (clara.mop:generic-function-methods #'car)
+error: #<FUNCTION CAR> is not a generic function
+> (clara.mop:method-specializers 5)
+error: 5 is not a method
+> (clara.mop:slot-definition-name (find-class 'chest))
+error: #<STANDARD-CLASS CHEST> is not a slot of a class
+> (define-condition leak (error) ((drops :initarg :drops :reader drops)))
+LEAK
+> (list (class-name (class-of (make-condition 'leak :drops 1))) (typep (make-condition 'leak :drops 1) 'error))
+(LEAK T)
+> (defmethod print-object ((c leak) stream) (format stream "#<LEAK of ~D>" (drops c)))
+#<STANDARD-METHOD PRINT-OBJECT (LEAK T)>
+> (list (prin1-to-string (make-condition 'leak :drops 3)) (princ-to-string (make-condition 'leak :drops 3))
+        (format nil "~A and ~S" (make-condition 'leak :drops 4) (list (make-condition 'leak :drops 5))))
+("#<LEAK of 3>" "#<LEAK of 3>" "#<LEAK of 4> and (#<LEAK of 5>)")
+> (handler-case (error 'leak :drops 2) (leak (c) (princ-to-string c)))
+"#<LEAK of 2>"
+> (error 'leak :drops 1)
+error: #<LEAK of 1>
+> (define-condition drip (leak) ())
+DRIP
+> (list (princ-to-string (make-condition 'drip :drops 0)) (typep (make-condition 'drip :drops 0) 'leak))
+("#<LEAK of 0>" T)
+> (define-condition flood (error) ((depth :initarg :depth :reader flood-depth))
+    (:report (lambda (c stream) (format stream "the water stands ~D deep" (flood-depth c)))))
+FLOOD
+> (list (princ-to-string (make-condition 'flood :depth 3))
+        (handler-case (error 'flood :depth 4) (error (c) (format nil "~A" c))))
+("the water stands 3 deep" "the water stands 4 deep")
+> (error 'flood :depth 5)
+error: the water stands 5 deep
+> (define-condition deluge (flood) ())
+DELUGE
+> (define-condition puddle (flood) () (:report "only a puddle"))
+PUDDLE
+> (defun say-damp (c stream) (write-string "damp" stream))
+SAY-DAMP
+> (define-condition damp (error) () (:report say-damp))
+DAMP
+> (mapcar #'princ-to-string
+          (list (make-condition 'deluge :depth 9) (make-condition 'puddle :depth 1) (make-condition 'damp)))
+("the water stands 9 deep" "only a puddle" "damp")
+> (define-condition soaked (simple-error) () (:report "soaked through"))
+SOAKED
+> (define-condition wet (simple-error) ())
+WET
+> (list (princ-to-string (make-condition 'soaked :format-control "x"))
+        (princ-to-string (make-condition 'wet :format-control "wet ~D times" :format-arguments '(2))))
+("soaked through" "wet 2 times")
+> (defmethod print-object ((c puddle) stream) (write-string "#<a puddle>" stream))
+#<STANDARD-METHOD PRINT-OBJECT (PUDDLE T)>
+> (list (princ-to-string (make-condition 'puddle :depth 1)) (prin1-to-string (make-condition 'puddle :depth 1)))
+("#<a puddle>" "#<a puddle>")
+> (defmethod print-object ((c flood) stream) (format stream "#<FLOOD ~D>" (flood-depth c)))
+#<STANDARD-METHOD PRINT-OBJECT (FLOOD T)>
+> (mapcar #'princ-to-string
+          (list (make-condition 'flood :depth 3) (make-condition 'deluge :depth 9) (make-condition 'puddle :depth 1)))
+("#<FLOOD 3>" "#<FLOOD 9>" "#<a puddle>")
+> (list (typep 5 '(integer 0 9)) (typep 10 '(integer 0 9)) (typep 5 '(integer (5) 9)) (typep 5 '(integer * 5))
+        (typep 255 '(unsigned-byte 8)) (typep 256 '(unsigned-byte 8)) (typep -128 '(signed-byte 8))
+        (typep 128 '(signed-byte 8)) (typep 9 '(mod 10)) (typep 10 '(mod 10)) (typep 1 'bit) (typep 2 'bit)
+        (typep 5 '(real 0 9)) (typep "five" '(integer 0 9)) (typep 5 '(integer 9 0)))
+(T NIL NIL T T NIL T NIL T NIL T NIL T NIL NIL)
+> (list (typep "abc" '(vector character)) (typep "abc" '(vector character 3)) (typep "abc" '(vector character 4))
+        (typep "abc" '(vector t)) (typep "abc" 'simple-string) (typep "abc" '(string 3)) (typep (vector 1 2) '(vector t))
+        (typep (vector 1 2) 'simple-vector) (typep (vector 1 2) '(simple-vector 3)) (typep (vector 1 2) '(vector character))
+        (typep (vector 1 2) '(vector * 2)) (typep (vector 1 2) '(array t (2))) (typep (vector 1 2) '(array t (* *)))
+        (typep "abc" '(array character 1)) (typep "abc" 'simple-array) (typep '(1 2) 'vector))
+(T T NIL NIL T T T T NIL NIL T T NIL T T NIL)
+> (list (typep '(1 . "one") '(cons integer string)) (typep '(1 . 2) '(cons integer string)) (typep '(1 2) '(cons integer))
+        (typep nil '(cons)) (typep '(1 2) '(cons integer (cons integer null))) (typep '(1 2) '(cons * null)))
+(T NIL T NIL T NIL)
+> (typep 5 '(integer five nine))
+error: FIVE is not where a range of numbers ends: an integer is, (integer), and *
+> (typep 5 '(no-such-type 1))
+error: TYPEP does not know the type (NO-SUCH-TYPE 1) yet
+> (deftype digit () '(integer 0 9))
+DIGIT
+> (deftype below (&optional limit) (if (eq limit '*) 'integer (list 'integer 0 (- limit 1))))
+BELOW
+> (list (typep 5 'digit) (typep 10 'digit) (typep 5 '(below 6)) (typep 5 '(below 5)) (typep -5 'below)
+        (typep 5 '(or digit string)) (typecase 7 (digit 'a-digit) (t 'something-else)))
+(T NIL T NIL T T A-DIGIT)
+> (deftype car () 'cons)
+error: CAR is a name of the system's, and cannot be defined as a type
+> (defun half-of (n) (check-type n (integer 0) "a number that is not negative") (floor n 2))
+HALF-OF
+> (list (half-of 9) (handler-case (half-of -1) (type-error (c) (list (type-error-datum c) (typep c 'simple-condition)))))
+(4 (-1 T))
+> (half-of 'nine)
+error: the value of N is NINE, which is not a number that is not negative
+> (let ((word 5)) (check-type word string))
+error: the value of WORD is 5, which is not of the type STRING
+> (let ((word "five")) (list (check-type word string) word))
+(NIL "five")
+> (list (coerce "abc" 'list) (coerce '(#\a #\b) 'string) (coerce '(1 2) 'vector) (coerce "ab" '(vector t))
+        (coerce (vector 1 2) 'list) (coerce "a" 'character) (coerce 'a 'character) (coerce 5 'integer)
+        (coerce '(1 2) 'sequence) (coerce nil 'vector) (funcall (coerce 'car 'function) '(1 2))
+        (funcall (coerce '(lambda (x) (* x 2)) 'function) 4))
+((#\a #\b #\c) "ab" #(1 2) #(#\a #\b) (1 2) #\a #\A 5 (1 2) #() 1 8)
+> (let ((list (list 1 2)) (text "abc"))
+    (list (eq (coerce list 'list) list) (eq (coerce list 'sequence) list) (eq (coerce text '(vector character 3)) text)
+          (eq (coerce list 'vector) list) (equal (coerce (coerce list 'vector) 'list) list)))
+(T T T NIL T)
+> (coerce 5 'string)
+error: 5 cannot be made into the type STRING
+> (coerce '(1 2) 'string)
+error: (1 2) cannot be made into the type STRING: 1 is no character
+> (coerce '(1 2) '(vector t 3))
+error: (1 2) cannot be made into the type (VECTOR T 3)
+> (defun sub (type other) (multiple-value-list (subtypep type other)))
+SUB
+> (list (sub 'integer 'number) (sub 'number 'integer) (sub 'fixnum 'integer) (sub 'integer 'fixnum) (sub 'bit 'fixnum)
+        (sub '(integer 0 9) '(integer 0 10)) (sub '(integer 0 10) '(integer 0 9)) (sub '(unsigned-byte 8) '(integer 0 255))
+        (sub '(mod 10) '(integer 0 9)) (sub '(integer (0) (10)) '(integer 1 9)) (sub '(integer 0) 'unsigned-byte)
+        (sub 'real 'integer) (sub '(integer 0 9) '(real 0 9)))
+((T T) (NIL T) (T T) (NIL T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (NIL T) (T T))
+> (list (sub 'list '(or cons null)) (sub '(or cons null) 'list) (sub 'null '(and symbol list)) (sub '(and symbol list) 'null)
+        (sub 'sequence '(or list vector)) (sub '(or list vector) 'sequence) (sub 'atom '(not cons)) (sub 'keyword 'symbol)
+        (sub 'symbol 'keyword) (sub 'boolean 'symbol) (sub '(member 1 2 3) '(integer 1 3))
+        (sub '(integer 1 3) '(member 1 2 3)) (sub '(integer 1 3) '(member 1 2)))
+((T T) (T T) (T T) (T T) (NIL T) (T T) (T T) (T T) (NIL T) (T T) (T T) (T T) (NIL T))
+> (list (sub 'vector 'array) (sub 'array 'vector) (sub 'vector 'sequence) (sub 'array 'sequence) (sub 'simple-vector 'vector)
+        (sub 'vector 'simple-vector) (sub '(vector character 3) '(vector character)) (sub '(simple-vector 3) '(vector t))
+        (sub '(vector t 3) '(vector t 4)) (sub '(array t 1) '(vector t)) (sub '(array * (3)) 'vector)
+        (sub '(vector t) 'simple-vector) (sub (find-class 'array) 'vector) (sub (find-class 'vector) (find-class 'string))
+        (sub '(vector character) (find-class 'string)) (sub (find-class 'string) (find-class 'vector)))
+((T T) (NIL T) (T T) (NIL T) (T T) (NIL T) (T T) (T T) (NIL T) (T T) (T T) (NIL T) (NIL T) (NIL T) (T T) (T T))
+> (list (sub 'registered 'parcel) (sub 'parcel 'registered) (sub 'parcel 'standard-object) (sub '(and parcel drawer) 'chest)
+        (sub 'parcel '(not drawer)) (sub 'coin 'structure-object) (sub 'structure-object 'coin) (sub 'drip 'leak)
+        (sub 'leak 'error) (sub 'parcel 'integer) (sub '(and parcel integer) nil) (sub 'function 'generic-function)
+        (sub 'generic-function 'function))
+((T T) (NIL T) (T T) (NIL NIL) (NIL NIL) (T T) (NIL T) (T T) (T T) (NIL T) (T T) (NIL T) (T T))
+> (list (sub nil 'integer) (sub 'integer nil) (sub 'integer t) (sub t 'integer) (sub '(or integer string) '(or string integer))
+        (sub '(or integer symbol) 'atom) (sub '(and integer (not (integer 0 9))) '(or (integer * -1) (integer 10)))
+        (sub '(or (integer * -1) (integer 10)) '(and integer (not (integer 0 9)))) (sub '(satisfies evenp) 'integer)
+        (sub '(and integer (satisfies evenp)) 'integer) (sub 'integer '(satisfies evenp))
+        (sub '(satisfies evenp) '(satisfies evenp)) (sub 'integer '(not (satisfies evenp)))
+        (sub '(or string (satisfies evenp)) 'string))
+((T T) (NIL T) (T T) (NIL T) (T T) (T T) (T T) (T T) (NIL NIL) (T T) (NIL NIL) (T T) (NIL NIL) (NIL NIL))
+> (list (sub '(cons integer) 'cons) (sub 'cons '(cons integer)) (sub '(cons integer symbol) '(cons number t))
+        (sub '(cons integer) 'list) (sub 'list '(cons t t)) (sub '(cons nil) nil) (sub '(cons integer (cons symbol null)) 'list)
+        (sub '(or (cons integer) (cons symbol)) '(cons (or integer symbol)))
+        (sub '(cons (or integer symbol)) '(or (cons integer) (cons symbol)))
+        (sub 'digit '(below 10)) (sub '(below 10) 'digit) (sub 'digit '(below 9))
+        (sub '(cons integer symbol) '(cons integer integer)) (sub '(cons integer integer) '(cons integer (or integer symbol))))
+((T T) (NIL T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (T T) (T T) (NIL T) (NIL T) (T T))
