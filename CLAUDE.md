@@ -530,8 +530,10 @@ Rules:
   a tag and a record.
 - compiler.lisp is in the world, so it is written in what the evaluator
   has, loads under SBCL as it stands, and names nothing of the substrate's
-  that begins with a %: what compiled code needs done is an instruction,
-  or a function of the compiler's own package (`key-tail`). What the
+  that begins with a %, but for `cl::%setf-name` in `known-as`, under
+  `#+clara` (below, under a function that SETF writes with): what
+  compiled code needs done is an instruction, or a function of the
+  compiler's own package (`key-tail`). What the
   compiler has to write into a form that it rewrites are three forms of
   its own, `%call`, `%fail` and `%raise`. Under SBCL a macro is expanded by
   SBCL, so the forms of the host tests keep to the special forms, to
@@ -1481,11 +1483,34 @@ Rules:
   method. The instances that chance gives another class (`held`) are the
   ones of the classes that are defined again, after those.
 - A function that SETF writes with, `(setf name)`, lives in a symbol that
-  the name keeps under `cl::%setf` (`%setf-name`, lisp/boot.lisp). `%setf`
-  calls that symbol when it has a function as the form is expanded, and
-  has `%setf-function` look for it when the form runs otherwise, with
-  the error that an unknown place always had. DEFSETF comes first: a
-  reader with a writer of that kind never gets as far.
+  the name keeps under `cl::%setf`, and that keeps the name under
+  `cl::%setf-of` (Julio's issue #70; DESIGN.md has what was decided).
+  `lisp_setf_symbol` in eval.c is the one place that makes that symbol,
+  and `cl::%setf-name` is the same in Lisp. Whatever takes the name of a
+  function takes `(setf name)` through it: `define`, `sf_function` and
+  `local_functions` in eval.c, `p_fboundp`, `c-defun`, `c-function`,
+  `c-flet` and `c-labels` (`known-as`, lisp/compiler.lisp), COMPILE and
+  DISASSEMBLE (`%function-symbol`, lisp/boot.lisp), and lisp/clos.lisp
+  (`function-symbol`). A new form or function that takes such a name
+  goes the same way, and gets a row in `evaluations` beside the others.
+  The function has the name as it was written, a list: `fn->name` and
+  the name of code are a symbol, `(setf symbol)` or NIL, so what reads
+  either looks before it takes it for a symbol (`translate-all`,
+  lisp/native.lisp, did not, and no boot from the files noticed: what
+  the texts of the self-test define is gone before anything is
+  translated, so tools/resumed.txt types such a function while nothing
+  is translated, and has everything translated after it). An error
+  names the function by that list
+  too, `undefined_function` in eval.c, which is given the symbol. `%setf`
+  calls the symbol when the name has one as the form is expanded, also
+  when it has no function yet, so that a function of FLET's is called;
+  and has `%setf-function` look for it when the form runs otherwise,
+  with the error that an unknown place always had. So a text of the
+  self-test whose answer is that error uses a name that no other text
+  writes as `(setf name)`. FBOUNDP makes no symbol. DEFSETF comes first:
+  a reader with a writer of that kind never gets as far. Under SBCL the
+  compiler knows such a function by its name, which SBCL's FDEFINITION
+  takes and SBCL's SETF asks for.
 - SYMBOL-MACROLET is in the evaluator (`sf_symbol_macrolet`, a frame of
   the kind SYMBOL_MACROS) and in the compiler (`c-symbol-macrolet`, a
   variable that is `(:symbol-macro . form)`). `lookup_variable` says that
@@ -2703,7 +2728,9 @@ Rules:
   fails the boot named manual. Such a transcript is in the order of the
   page, one world from top to bottom; `&lt;`, `&gt;` and `&amp;` are
   written as in any HTML; a form that goes on has two spaces before its
-  next line; a line that is `<kbd>Ctrl-C</kbd>` and nothing else is the
+  next line, and goes on there when its line would be longer than 84
+  characters, which is what a box shows of a line on the page; a line
+  that is `<kbd>Ctrl-C</kbd>` and nothing else is the
   key, after a form that is typed once in the whole manual; and what a
   machine answers differently from another, its devices, its memory, a
   time, belongs in a `<pre>` without the class, which nothing types. To

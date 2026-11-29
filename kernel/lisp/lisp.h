@@ -117,7 +117,7 @@ struct lisp_functions {
 
 struct lisp_function {
     lisp header;
-    lisp name; /* a symbol, or NIL for a LAMBDA */
+    lisp name; /* a symbol, (SETF symbol) for a function that SETF writes with, or NIL for a LAMBDA */
     lisp code; /* a fixnum for the two kinds in C, never an address: an image has to outlive the kernel that saved it */
     lisp env;  /* the environment a closure or a macro was made in (eval.c); of a compiled function, the values it
                   closes over, in a vector, or NIL */
@@ -136,7 +136,7 @@ struct lisp_function {
 enum lisp_code {
     LISP_CODE_INSTRUCTIONS, /* a vector of fixnums, an instruction each */
     LISP_CODE_CONSTANTS,    /* a vector of what the instructions name */
-    LISP_CODE_NAME,         /* a symbol, or NIL for a LAMBDA */
+    LISP_CODE_NAME,         /* a symbol, (SETF symbol), or NIL for a LAMBDA */
     LISP_CODE_LAMBDA_LIST,  /* as it was written: for the printer */
     LISP_CODE_REQUIRED,     /* how many parameters have to get an argument, */
     LISP_CODE_OPTIONAL,     /* and how many more can */
@@ -596,6 +596,10 @@ int  lisp_signal(lisp condition);           /* 1: a HANDLER-CASE takes it, and c
 lisp lisp_error(lisp condition);            /* the same, and with no handler to the top level. Returns NIL */
 void lisp_eval_roots(void);                 /* for the collector: lisp_reach for everything the evaluator holds */
 lisp lisp_macroexpand_1(lisp form, int *expanded);
+lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function (SETF name) lives, for a name
+                                               that is such a list: made if there is none yet and `make` says so,
+                                               NIL if not; 0 when the name is no such list */
+lisp lisp_setf_symbol_of(lisp reader, int make); /* the same for the symbol that follows SETF there */
 lisp lisp_load(lisp name);                  /* evaluate the forms of the boot file of that name */
 void lisp_load_text(const void *text, size_t size, lisp name); /* and of a text in UTF-8; the name is for what an
                                                error says, a string that the caller holds */

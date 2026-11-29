@@ -93,6 +93,48 @@ NIL
 (HERE)
 > (list "café" #\λ (char-code #\λ))
 ("café" #\λ 955)
+> (dotimes (i 3) (format t "~D squared is ~D~%" i (* i i)))
+0 squared is 0
+1 squared is 1
+2 squared is 4
+NIL
+> (format t "no new line")
+no new line
+NIL
+> (cdr 5)
+error: CDR wants a list, and 5 is not one
+> (no-such-function 1 2)
+error: the function NO-SUCH-FUNCTION is not defined
+> two) forms
+error: the variable TWO has no value
+error: a closing parenthesis that closes nothing, at line 1, column 4
+> (list (handler-case (fact 21) (error () 'too-large)) (handler-case (fact 'one) (type-error () 'not-a-number)))
+(TOO-LARGE NOT-A-NUMBER)
+> (setq clara.native:*translate* nil)
+NIL
+> (defun (setf third-of) (value list) (setf (car (cddr list)) value))
+(SETF THIRD-OF)
+> (setq clara.native:*translate* t)
+T
+> (list (clara.native:translated-p #'(setf third-of)) (clara.native:translate-all) (clara.native:translated-p #'(setf third-of)))
+(NIL 1 T)
+> (let ((trio (list 1 2 3)))
+    (list (setf (third-of trio) 30) trio #'(setf third-of) (fboundp '(setf third-of)) (fboundp '(setf fourth-of))))
+(30 (1 2 30) #<FUNCTION (SETF THIRD-OF)> T NIL)
+> (disassemble '(setf third-of))
+(SETF THIRD-OF): 2 local variables, 3 words of stack, translated for the processor
+0   CONST COMMON-LISP::%SET-CAR
+1   CONST CDDR
+2   LOCAL 1
+3   CALL 1
+4   LOCAL 0
+5   CALL 2
+6   RETURN
+NIL
+> (flet (((setf third-of) (value list) (list 'mine value list))) (setf (third-of '(1 2 3)) 4))
+(MINE 4 (1 2 3))
+> (setf (fourth-of (list 1 2 3 4)) 5)
+error: SETF does not know the place (FOURTH-OF (LIST 1 2 3 4))
 > (list *jobs* *from-a-file* (clara:thread-alive-p *spinner*))
 (6 "written by ClaraOS" NIL)
 > (list (clara.net:address) (clara.net:resolve "10.0.2.2"))

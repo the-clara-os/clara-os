@@ -1135,8 +1135,8 @@ static const char *check(lisp code, unsigned nesting)
         return "it is not a vector of the items that code has";
     if (!lisp_is(v->items[LISP_CODE_INSTRUCTIONS], LISP_VECTOR) || !lisp_is(v->items[LISP_CODE_CONSTANTS], LISP_VECTOR))
         return "its instructions or its constants are not a vector";
-    if (!lisp_is_symbol(v->items[LISP_CODE_NAME]))
-        return "its name is not a symbol";
+    if (!lisp_is_symbol(v->items[LISP_CODE_NAME]) && !lisp_setf_symbol(v->items[LISP_CODE_NAME], 0))
+        return "its name is not a symbol or (SETF symbol)";
     for (unsigned i = 0; i < sizeof words / sizeof words[0]; i++)
         if (!lisp_is_fixnum(v->items[words[i]]) || v->items[words[i]] > lisp_fixnum(SMALL))
             return "it has a count that is not a small number";

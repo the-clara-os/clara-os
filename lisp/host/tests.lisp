@@ -1615,7 +1615,36 @@
  (progn (defmacro cm-taken (&whole all (a b) &optional (c 3) &rest more) (list 'quote (list a b c more all)))
         (list (cm-taken (1 2)) (cm-taken (1 2) 4 5 6)))
  (progn (let ((n 5)) (defmacro cm-five-more (x) (list '+ x n))) (cm-five-more 1))
- (progn (defmacro cm-early (x) (if x (return-from cm-early ''left) ''stayed)) (list (cm-early t) (cm-early nil))))
+ (progn (defmacro cm-early (x) (if x (return-from cm-early ''left) ''stayed)) (list (cm-early t) (cm-early nil)))
+ ;; a function that SETF writes with, (SETF name): DEFUN gives the name as it is written, the place calls it
+ ;; with the new value first, FUNCTION gives it, and its block has the name of the place
+ (let ((l (list 1 2 3)))
+   (list (defun (setf cm-third) (value list) (setf (car (cddr list)) value)) (setf (cm-third l) 30) l
+         (funcall #'(setf cm-third) 31 l) (apply (function (setf cm-third)) (list 32 l))))
+ (progn (defun (setf cm-first) (value list) (when (null list) (return-from cm-first 'none)) (setf (car list) value))
+        (let ((l (list 1))) (list (setf (cm-first nil) 5) (setf (cm-first l) 6) l)))
+ ;; one of FLET before the one that everybody has, also for a function that was made inside the form
+ (let ((l (list 1 2)))
+   (defun (setf cm-top) (value list) (setf (car list) (list 'global value)))
+   (list (flet (((setf cm-top) (value list) (setf (car list) (list 'local value))))
+           (list (setf (cm-top l) 1) (funcall #'(setf cm-top) 2 l)))
+         (setf (cm-top l) 3)
+         (funcall (flet (((setf cm-top) (value list) (list value list))) (lambda (x) (setf (cm-top x) 'kept))) 'x)))
+ (let ((order nil))
+   (flet (((setf cm-note) (value a b) (setq order (cons (list value a b) order)) value))
+     (setf (cm-note (progn (setq order (cons 1 order)) 'a) (progn (setq order (cons 2 order)) 'b))
+           (progn (setq order (cons 3 order)) 'v)))
+   (reverse order))
+ ;; those of LABELS call themselves and one another
+ (let ((l (list (list (list 1)))))
+   (labels (((setf cm-deep) (value list)
+              (if (consp (car list)) (setf (cm-deep (car list)) value) (setf (car list) value)))
+            ((setf cm-twice) (value list) (list (setf (cm-deep list) value) (setf (cm-deep list) (* 2 value)))))
+     (list (setf (cm-twice l) 4) l)))
+ (let ((l (list 1)))
+   (list (flet (((setf cm-only-here) (value list) (setf (car list) value))) (setf (cm-only-here l) 2))
+         (handler-case (setf (cm-only-here l) 3) (undefined-function () 'no-such-function))
+         l)))
 
 ;; A form is taken a part at a time, and so is what a macro makes of it: a
 ;; DEFVAR counts for the part after it. (SBCL is not asked: it would have
@@ -1638,6 +1667,16 @@
 (check "RETURN-FROM NOWHERE, and no block of that name is in sight" (failing '(return-from nowhere 1)))
 (check "GO to NOWHERE, and no TAGBODY in sight has that tag" (failing '(go nowhere)))
 (check "1 is not the name of a function, so (1 2) is not a form" (failing '(1 2)))
+(check "5 cannot be the name of a function" (failing '(defun 5 () 1)))
+(check "(SETF 5) cannot be the name of a function" (failing '(defun (setf 5) (value) value)))
+(check "(SETF A B) cannot be the name of a function" (failing '(defun (setf a b) (value) value)))
+(check "(SETF NIL) cannot be the name of a function" (failing '(defun (setf nil) (value) value)))
+(check "(GETF A) cannot be the name of a function" (failing '(flet (((getf a) (value) value)) 1)))
+(check "(SETF) cannot be the name of a function" (failing '(labels (((setf) (value) value)) 1)))
+(check "(SETF A) cannot be the name of a function" (failing '(defmacro (setf a) (value) value)))
+(check "(SETF A) cannot be the name of a function" (failing '(macrolet (((setf a) (value) value)) 1)))
+(check "(SETF 5) is not the name of a function" (failing '(function (setf 5))))
+(check "(GETF A) is not the name of a function" (failing '(function (getf a))))
 (check "a DECLARE where a form has to be: it belongs at the start of a body" (failing '(list (declare))))
 (check "RETURN-FROM B, a block that has been left already"
        (failing '(funcall (block b (lambda () (return-from b 1))))))
@@ -13059,6 +13098,15 @@ second
                (equal (key "(defmethod area ((s square) (n (eql 1))) 1)") (key "(defmethod area ((s square) (n (eql 2))) 1)"))
                (equal (key "(defmethod area ((s square)) 1)") (key "(defmethod area ((s square) n) 1)"))
                (equal (key "(defmethod area (s) 1)") (key "(defmethod area ((s t)) 1)")))))
+;; A function (SETF name) that DEFUN makes is a definition of its own,
+;; beside the function of the name alone and a method of that name.
+(flet ((key (text)
+         (clara.system::key-of (read-from-string text) *package*)))
+  (check '(t nil nil)
+         (list (equal (key "(defun (setf area) (value shape) value)") (key "(defun (setf area) (new s) (list new s))"))
+               (equal (key "(defun (setf area) (value shape) value)") (key "(defun area (shape) shape)"))
+               (equal (key "(defun (setf area) (value shape) value)")
+                      (key "(defmethod (setf area) (value shape) value)")))))
 ;; A method of a generic function with another method combination than
 ;; the standard one has the name of the combination before its parameters,
 ;; and is another definition than one with :AROUND there, with another

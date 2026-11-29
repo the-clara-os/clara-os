@@ -552,15 +552,18 @@
 
 ;; A place that begins with a name which has no such writer, and is no
 ;; macro's, is written by the function (SETF name): it is given the new
-;; value before the other arguments, and is what a generic function of
-;; that name is (lisp/clos.lisp). The function lives in a symbol of its
-;; own, which the name keeps. When it is there as the SETF is expanded,
-;; the form calls it; when it is not, the form looks for it as it runs,
-;; so a function can be written before the class whose accessor it sets.
-(defun %setf-name (name)
-  (or (get name '%setf)
-      (%put name '%setf (make-symbol (%string-append "(SETF " (symbol-name name) ")")))))
-
+;; value before the other arguments, and is what DEFUN, FLET and LABELS
+;; make of such a name, and what a generic function of that name is
+;; (lisp/clos.lisp). The function lives in a symbol of its own, which the
+;; name keeps under %SETF from the first time that (SETF name) is written
+;; where a function is named (%SETF-NAME, kernel/lisp/eval.c). When the
+;; name has that symbol as the SETF is expanded, the form calls it, as it
+;; would call any function: so it calls the one that an FLET around the
+;; form made, and says that the function (SETF name) is not defined when
+;; there is none. When the name has no such symbol yet, the form looks
+;; for one as it runs, so a function can be written before the class
+;; whose accessor it sets, and says that it does not know the place when
+;; there is still none.
 (defun %setf-function (name place)
   (let ((symbol (get name '%setf)))
     (if (and symbol (fboundp symbol))
@@ -579,7 +582,7 @@
                  (multiple-value-bind (bindings read) (%place place)
                    (let ((symbol (get (car place) '%setf)))
                      `(let* ,bindings
-                        ,(if (and symbol (fboundp symbol))
+                        ,(if symbol
                              `(,symbol ,value ,@(cdr read))
                              `(funcall (%setf-function ',(car place) ',place) ,value ,@(cdr read)))))))))))
 
@@ -1218,21 +1221,38 @@
                  (error "~S was made where variables or local functions were in sight, and holds on to them: the compiler takes a function that stands by itself" definition)
                  (funcall (car %compiler) form (or own name)))))))
 
+;; The symbol whose function a name stands for: the name when it is a
+;; symbol, and for (SETF name) the symbol in which that function lives
+;; (Places, above). NIL for anything else.
+(defun %function-symbol (name)
+  (cond ((symbolp name) name)
+        ((and (consp name) (eq (car name) 'setf) (consp (cdr name)) (null (cddr name))
+              (car (cdr name)) (symbolp (car (cdr name))))
+         (%setf-name (car (cdr name))))))
+
+;; The function of such a symbol. When it has none, calling it is what
+;; says so in the words that a call has, with (SETF name) for the name.
+(defun %function-of (symbol)
+  (if (fboundp symbol) (symbol-function symbol) (funcall symbol)))
+
 ;; (compile 'name) makes the function of that name a compiled one, and
 ;; (compile 'name definition) gives the name the definition, compiled;
-;; either gives the name. (compile nil definition) gives the function.
+;; either gives the name, which is a symbol or (SETF symbol).
+;; (compile nil definition) gives the function.
 (defun compile (name &optional definition)
-  (cond ((null name) (%compiled definition nil))
-        ((not (symbolp name))
-         (error "COMPILE takes the name of a function, a symbol, and ~S is not one" name))
-        (t (%set-symbol-function name (%compiled (or definition (symbol-function name)) name))
-           name)))
+  (let ((symbol (%function-symbol name)))
+    (cond ((null name) (%compiled definition nil))
+          ((null symbol)
+           (error "COMPILE takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
+          (t (%set-symbol-function symbol (%compiled (or definition (%function-of symbol)) name))
+             name))))
 
 ;; The instructions of a function, written out: of a compiled function, or
 ;; of what a function, the function of a name or a LAMBDA form is when it
 ;; is compiled, which leaves the function itself as it was.
 (defun disassemble (function)
-  (let ((function (if (and function (symbolp function)) (symbol-function function) function)))
+  (let* ((symbol (and function (not (functionp function)) (%function-symbol function)))
+         (function (if symbol (%function-of symbol) function)))
     (funcall (cadr %compiler)
              (%compiled function (if (functionp function) (nth-value 2 (function-lambda-expression function)))))
     nil))

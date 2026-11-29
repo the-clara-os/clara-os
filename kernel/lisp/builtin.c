@@ -766,10 +766,22 @@ PRIMITIVE(p_boundp)
     return boolean(lisp_as_symbol(argv[0])->value != LISP_UNBOUND);
 }
 
+/* (fboundp name): a symbol, or (SETF reader) for the function that SETF writes with. Asking makes nothing: a
+ * reader that keeps no symbol for such a function gives NIL here, which has no function either. */
 PRIMITIVE(p_fboundp)
 {
+    lisp symbol = argv[0];
+
+    if (!lisp_is_symbol(symbol) && !(symbol = lisp_setf_symbol(symbol, 0)))
+        return lisp_wants("the name of a function", argv[0]);
+    return boolean(lisp_as_symbol(symbol)->function != LISP_UNBOUND);
+}
+
+/* (%setf-name reader): the symbol in which the function (SETF reader) lives, made when there is none yet. */
+PRIMITIVE(p_setf_name)
+{
     SYMBOL(argv[0]);
-    return boolean(lisp_as_symbol(argv[0])->function != LISP_UNBOUND);
+    return lisp_setf_symbol_of(argv[0], 1);
 }
 
 PRIMITIVE(p_set)
@@ -1878,6 +1890,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "SYMBOL-PLIST", p_symbol_plist, 1, 1 },
     { "BOUNDP", p_boundp, 1, 1 },
     { "FBOUNDP", p_fboundp, 1, 1 },
+    { "%SETF-NAME", p_setf_name, 1, 1 },
     { "SET", p_set, 2, 2 },
     { "%SET-SYMBOL-FUNCTION", p_set_symbol_function, 2, 2 },
     { "%SET-SYMBOL-PLIST", p_set_symbol_plist, 2, 2 },

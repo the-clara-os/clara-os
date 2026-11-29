@@ -144,7 +144,7 @@
             (:bind (bind frame (aref constants a) (pop-value)))
             (:unbind (unbind-to frame (- (bound) a)))
             (:function (let ((symbol (aref constants a)))
-                         (when (or (special-operator-p symbol) (macro-function symbol))
+                         (when (and (symbolp symbol) (or (special-operator-p symbol) (macro-function symbol)))
                            (fail 'compiled-error "~S is a macro or a special operator, not a function" symbol))
                          (push-value (fdefinition symbol))))
             (:closure (let ((values (coerce (pop-values b) 'vector)))
