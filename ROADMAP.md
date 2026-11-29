@@ -3673,6 +3673,201 @@ Infrastructure, done:
   `documentation` and no `describe` (#270). And what `defgeneric`
   writes after the name of a combination of the long form is refused
   at the first call, as in SBCL, but in the substrate's words (#271).
+- **An instance that is given another class** (2026-11-28, version
+  0.0.72). `change-class` is there, which is Julio's issue #69, and with
+  it the three of its family that the issue names:
+  `update-instance-for-different-class`,
+  `update-instance-for-redefined-class` and `make-instances-obsolete`.
+  `(change-class *a* 'savings)` was answered with "the function
+  CHANGE-CLASS is not defined". Now the account is a SAVINGS, the same
+  object as before, with its owner, its balance and a rate of 2, as in
+  SBCL. An instance that is given another class keeps the slots that
+  both classes have, by name, a slot that the instances of the old
+  class had between them among them; what the new class has besides is
+  new to it, and begins as the class says or as a keyword after the
+  class says; and what it had besides is dropped. Then
+  `update-instance-for-different-class` is called with the instance as
+  it was and as it is, which is where a program's methods have their
+  say: the instance as it was is a second instance, of the old class,
+  with the old slots. An instance whose class was defined again was
+  brought up to it before, and that now ends in a call of
+  `update-instance-for-redefined-class` with the names of the slots
+  that are new, the names of the ones that went and what those held, so
+  that a method can carry something over from a slot that went.
+  `make-instances-obsolete` has the instances of a class, and of the
+  classes below it, go through that once more. A change or an update
+  that does not go through, over a keyword that nothing takes, an error
+  in a method or in the form for a slot's first value, leaves the
+  instance as it was, and an update is tried again at the next look,
+  both as in SBCL: until now a form for a first value that failed left
+  an instance with its new slots empty. Three things are not as in
+  SBCL, on purpose, each as the standard has it: the names that the two
+  generic functions are told come in the order of the class's slots,
+  where SBCL has them the other way round; a slot that went without a
+  value is among the ones that went; and a slot that stays without a
+  value still has none, where SBCL fills it. One thing was found on the
+  way and put right: REINITIALIZE-INSTANCE held its keywords against
+  the methods of INITIALIZE-INSTANCE in place of its own, so a keyword
+  of a method of REINITIALIZE-INSTANCE was refused, and one that only a
+  new instance takes was taken. Nothing in C changed. DESIGN.md
+  ("Objects") has what was decided, and the other ways.
+  The tests. tools/objects.txt has 122 forms more, 470 in all, which
+  lisp/clos.lisp under SBCL, SBCL's own object system and a kernel
+  answer alike: the issue's forms; a change to a class below, back to
+  the one above, and with keywords for a new slot and for one that was
+  kept; a slot without a value that both classes have, with a first
+  value in the new class; a slot that the instances shared and each
+  then has, with a value and without one, and the other way round;
+  methods of `update-instance-for-different-class` before, after and
+  around, which see the classes of the two instances, the old slots of
+  the one and the new ones of the other, and a keyword of such a
+  method; a keyword that nothing takes, with `:allow-other-keys`, and
+  one without a value; a keyword of a method of SHARED-INITIALIZE; a
+  method that fails after it has written to the instance, and a form
+  for a first value that fails, after each of which the instance is
+  what it was; what cannot be given another class and what is no
+  class; `:default-initargs`, which are MAKE-INSTANCE's alone; a method
+  of `change-class` itself; the methods of a generic function before
+  and after; and a change to the class that the instance has. For a
+  class that is defined again: nothing until the instance is looked at;
+  the three lists that a method is told; no call when the slots are the
+  ones that were there, and one when their order is another; what an
+  `:after` method sees of the instance; a value carried over from two
+  slots that went; a class that is defined twice between two looks;
+  keywords for a call by hand; a form for a first value that fails,
+  and a method that fails, twice, with what the instance held handed
+  to it again the third time; `make-instances-obsolete` by a class and
+  by a name, for the instances of the class and of a class below it and
+  none of a class above, with a slot that was written kept; a class
+  that is defined again elsewhere, which tells nobody; a call of a
+  generic function, which brings an instance up, and CLASS-OF, which
+  does not; an instance that waits and is given another class; a class
+  that nothing has looked at since a class above it was defined again,
+  as the class that an instance is given; and what
+  REINITIALIZE-INSTANCE takes. What the two systems put differently is
+  asked of lisp/clos.lisp alone (lisp/host/tests.lisp), with SBCL's
+  side beside it where a line says what SBCL does: a class that is
+  given another class, which is refused here and which SBCL goes
+  through with; the instance as it was, kept by a method; the order of
+  the names, and a slot that went without a value; a slot that stays
+  without one, which SBCL fills; and an instance that is made after
+  its class was told that its instances are obsolete, which SBCL
+  brings up as it is made. Chance gives the instances of the classes
+  that are defined again another class of the thirty, fifty times,
+  with a class defined again before every fifth and
+  `make-instances-obsolete` before every seventh, and after each the
+  instance and one other say their class, the methods that run for
+  them and every slot with what it holds, which the two systems answer
+  alike. The manual has a section of its own ("An instance that is
+  given another class") and a second session under "A class that is
+  defined again", both typed at a kernel.
+  Forty-seven mistakes were planted in lisp/clos.lisp, one at a time,
+  each with the host tests up to the end of the object system's section
+  after it, two seconds a case, and all were noticed. In the change: a
+  slot that is kept not copied, one that was shared not copied, what is
+  new worked out from the old instance's own slots alone, a slot
+  without a value counted as new, the instance as it was made of the
+  new class or with the new values, the generic function not called or
+  called without the keywords, the class given back in place of the
+  instance, a name that drops the keywords, a class that is not worked
+  out anew, a class taken for an instance, any kind of class and any
+  kind of object taken. In putting back: nothing put back, the class
+  not, the values not, after a change; nothing, the names alone, the
+  values alone, after an update. In the keywords: not looked at, the
+  methods of one of the two generic functions alone, of none, of
+  INITIALIZE-INSTANCE for REINITIALIZE-INSTANCE and the other way
+  round, `:allow-other-keys` not heeded, not handed on to
+  SHARED-INITIALIZE, the words of an error. In bringing up: every slot
+  among the ones that went, a slot without a value in what they held,
+  the value before the name, a kept slot among the new ones, the lists
+  the other way round, the generic function not called. In
+  `make-instances-obsolete`: the number left as it is, the class's own
+  mark alone looked at, every class above marked as well, the mark not
+  set or not looked at, a new vector at every number, the class given
+  back for a name and the number for a class. One more was written
+  down and not planted, `change` without the look that brings the
+  instance up: the call of `change-class` has done that before
+  `change` is reached, as any call of a generic function does, and the
+  look is there for a method of `change-class` that makes the instance
+  wait again. Writing the list found that the form with the keyword
+  that has no value could not be answered in this file's words while a
+  method with `&key` runs first, which fails in SBCL's own, and it was
+  typed for two classes that have no such method. Six of the forty-seven
+  were planted again in a built copy of the tree, with boots after
+  each, and a seventh copy was left as it was. The boot of the
+  transcript at an AArch64 kernel stopped at all six; the manual's
+  sessions stopped at the four that they have a form for, a change that
+  is not put back, a slot that is not kept, the generic function not
+  called for an instance that is brought up, and the keywords not handed
+  on; and the copy that was left alone passed all three boots.
+  What SBCL does was asked of SBCL first, and three of its answers were
+  not expected. It keeps the instance as it was where the standard lets
+  it, on the stack: a method that keeps it has something that cannot
+  be looked at afterwards, and an error that names it, an unbound slot
+  read in a method, ends SBCL 2.6.10 with a memory fault when the error
+  is written. It goes through with `change-class` for a class, which is
+  an instance of a class with STANDARD-OBJECT above it, and has lost
+  the class. And right after `make-instances-obsolete` it brings a new
+  instance up as it is made, and one that is given a class of that
+  family twice. The transcript keeps away from all three.
+  The host tests' time. The object system's section takes 0.44 seconds
+  on the Mac where it took 0.48 on main, three runs of each in turn,
+  with 305 checks more; the whole of the host tests has 30,438 checks
+  for 30,133. The 122 forms, the checks beside them and the changes at
+  random had taken it to 0.58, of which SBCL's compiler was the larger
+  part: the forms of the transcript were compiled for SBCL's own object
+  system, 348 of them until now, for one that it answers otherwise when
+  it is interpreted. They are interpreted for it now, as the forms for
+  lisp/clos.lisp have been since 0.0.70 and the ones that chance writes
+  since 0.0.71, and that one form is compiled, by a piece of its text
+  (`*compiled-for-theirs*`): the transcript takes 0.09 seconds where it
+  took 0.21, and no other of the 470 forms is answered otherwise.
+  Under the SBCL of CI's container, 2.6.0, the section takes 0.52, 0.52
+  and 0.55 seconds where main's takes 0.55, 0.56 and 0.55, and every
+  check passes there, the ones of SBCL's side among them.
+  The transcript's boot. In CI's container, where x86_64 is emulated as
+  on CI, the boot that is typed the transcript took 58 seconds of its
+  90 with the 470 forms, where it had taken 46 with 348: 25 seconds from
+  the files to the prompt, 21 for the forms that were there and 13 for
+  the new ones, a tenth of a second a form, which is some 80 seconds on
+  a slow runner. So that boot starts from the world that the first
+  x86_64 session saved, since this version, as the boot for FORMAT's
+  transcript starts from the AArch64 one, and the transcript begins with
+  `(cl:in-package "COMMON-LISP-USER")` for it: 47 seconds in the
+  container, and 10 on the Mac where it took 25. Three names that
+  tools/session.txt has defined are there when the transcript is typed,
+  `tank`, `depth` and `lit`, and the forms that define them again
+  answer as they did.
+  Measured: the world has 14 functions more, 2,905 on AArch64, and
+  lisp/clos.lisp 1,836 lines for 1,687. Where x86_64 is emulated on the
+  Mac the world is loaded in 10.76, 11.13 and 10.79 seconds where
+  main's is in 10.84, 10.70 and 10.69, by the kernel's own figure, the
+  two builds booted in turn: a difference that is within what one boot
+  differs from the next, and some 0.05 seconds by the length of the
+  file. CI's first x86_64 boot has a second or two of its ninety left
+  on a slow runner (issue #213), so four small checks went from
+  tools/session.txt to tools/resumed.txt, where a boot takes seconds,
+  some 0.09 seconds of typing there. `make test` on the Mac takes
+  644 seconds, the first x86_64 boot 61 as before. In a container of
+  Ubuntu 26.04 `make` and `make test` took 1,025 seconds with the
+  transcript's boot still from the files, the first x86_64 boot 75 as
+  on main and the boot that collects at every safe point 226; the host
+  tests, the transcript's boot from the saved world and `make site`
+  were run there again after that change. A copy of
+  the disk of Julio's machine, which ran 0.0.69, with a copy of his
+  work disk took the build at once, with the 21 forms of his
+  `/home/defined.lisp`, his six commands that push, pull and load, his
+  three records, his calendar, and Galculator and Calendar in the list
+  of applications; none of his files has one of the four names. The
+  issue's forms were typed there, and after a start in the world that
+  it saved the account was still a SAVINGS, and was given another
+  class and brought up once more.
+  What it left: a slot that the instances of a class had between them,
+  and that each has for itself once the class is defined again, begins
+  as the new definition says where Common Lisp has it keep what the
+  slot held, which was so before and is why no form of the transcript
+  about a class that is defined again has such a slot (#273).
+  `change-class` keeps such a value.
 
 Infrastructure, for sessions with budget left over:
 
@@ -5707,9 +5902,7 @@ M19a, M19b and M19c, sound, what they left:
 
 M20a, M20b and M20c, objects, what they left:
 
-- What is not there of the object system. No `change-class`, no
-  `update-instance-for-redefined-class` for a program to say what
-  becomes of an instance, no `make-instances-obsolete`.
+- What is not there of the object system.
   No metaobject protocol: one kind of class that DEFCLASS makes,
   `:metaclass` refused, nothing to ask a class for its slots or the
   classes above it but the functions of CLARA.CLOS, which are internal
@@ -5717,10 +5910,14 @@ M20a, M20b and M20c, objects, what they left:
   of another has to find that one there: a class is not defined before
   the classes above it. `:type` and `:documentation` of a slot are read
   and forgotten; there is no `documentation` and no `describe`. Of
-  these, `change-class` and its kin are #69, the metaobject protocol
-  #72, and `documentation` and `describe` #270. The other ways of
-  putting methods together, and `:argument-precedence-order`, were #68,
-  and are there since 0.0.71 ("Method combinations", above).
+  these, the metaobject protocol is #72, and `documentation` and
+  `describe` #270. The other ways of putting methods together, and
+  `:argument-precedence-order`, were #68, and are there since 0.0.71
+  ("Method combinations", above). `change-class`,
+  `update-instance-for-redefined-class` for a program to say what
+  becomes of an instance, and `make-instances-obsolete` were #69, and
+  are there since 0.0.72 ("An instance that is given another class",
+  above).
 - A function `(setf name)` is a generic function or nothing. DEFUN and
   FUNCTION take no such name, which is the evaluator's and the
   compiler's to learn (`sf_defun`, `sf_function`, `c-defun`): the
@@ -5794,7 +5991,12 @@ M20a, M20b and M20c, objects, what they left:
 - Threads. One thread at a time has the runtime, and loses it at a call,
   so two threads can each find the same instance behind its class and
   each bring it up, the slots that are new getting their first values
-  twice; and what a generic function keeps is read, added to and written
+  twice, and a program's method of UPDATE-INSTANCE-FOR-REDEFINED-CLASS
+  its call twice; an instance that one thread gives another class has
+  its class, its names and its values written one after the other
+  (`change`, since 0.0.72), and a thread that looks at it in between
+  brings it up as if its class had been defined again, which the first
+  thread then writes over; and what a generic function keeps is read, added to and written
   back in three steps, of which another thread's addition can be lost,
   which costs a second working out and nothing else. A class that is
   defined again while another thread makes instances of it is not

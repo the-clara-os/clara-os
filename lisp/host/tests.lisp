@@ -468,14 +468,20 @@
 ;; A form for lisp/clos.lisp is not compiled: SBCL's interpreter evaluates
 ;; it. The file itself is compiled, a form asks the same of it either way,
 ;; and compiling every one of them was a quarter of what the object system
-;; takes here. SBCL's own object system gets the forms of the transcript
-;; compiled, as its users' are: it answers one of them differently when
-;; the form is interpreted, where the next MAKE-INSTANCE fills a slot again
-;; that the instances share and that was made unbound. The forms that
-;; chance writes (BOTH) have no such slot, and are interpreted for SBCL's
-;; object system too: what is asked there is which methods run and in which
-;; order, and compiling each of those forms was a third of their time.
+;; takes here. SBCL's own object system answers a form the same way
+;; whether SBCL compiles it or interprets it, with one exception that is
+;; known: where a slot that the instances share was made unbound, the next
+;; MAKE-INSTANCE fills it again when the form is interpreted, and leaves
+;; it when the form is compiled, as its users' forms are and as
+;; lisp/clos.lisp does. So the forms of the transcript are interpreted for
+;; SBCL's object system as well, which took more than half of what they
+;; cost there, except the ones that *COMPILED-FOR-THEIRS* has a piece of:
+;; a form that SBCL answers otherwise when it is interpreted fails here,
+;; and gets a line there if the compiler's answer is the one to hold to.
+;; The forms that chance writes (BOTH) are interpreted for both too.
+;; *THEIRS-COMPILED* is true for whatever else asks SBCL's object system.
 (defvar *theirs-compiled* t)
+(defvar *compiled-for-theirs* '("(slot-makunbound rack 'items) (make-instance 'rack)"))
 (defun answer-of (text package)
   (let ((*package* package) (*print-pretty* nil) (error nil) (*error-output* (make-broadcast-stream))
         (sb-ext:*evaluator-mode* (if (and (eq package *theirs*) *theirs-compiled*) :compile :interpret)))
@@ -517,7 +523,9 @@
       (let ((ours (answer-of text *ours*)))
         (unless (equal (mapcar #'without-addresses ours) (mapcar #'without-addresses expected))
           (failed "~A~%   lisp/clos.lisp answers ~S~%   and tools/objects.txt has ~S" text ours expected)))
-      (multiple-value-bind (theirs error) (answer-of text *theirs*)
+      (multiple-value-bind (theirs error)
+          (let ((*theirs-compiled* (some (lambda (piece) (search piece text)) *compiled-for-theirs*)))
+            (answer-of text *theirs*))
         (cond ((some (lambda (line) (starts-with "error: " line)) expected)
                (unless error
                  (failed "~A~%   SBCL answers ~S~%   where tools/objects.txt has an error" text theirs)))
@@ -695,6 +703,71 @@
                           (kept-after (defmethod kinds list ((s symbol)) 'symbol))
                           (kept-after (kinds 'a))
                           (kept-after (define-method-combination longest :operator min) (kinds 5)))))"))
+  ;; An instance that is given another class (CHANGE-CLASS), and one that is brought up to a class which was
+  ;; defined again (UPDATE-INSTANCE-FOR-REDEFINED-CLASS, MAKE-INSTANCES-OBSOLETE). The transcript asks both
+  ;; systems for everything that they answer alike: what is kept, what is new and what goes, the methods, the
+  ;; keywords, and that a change or an update which fails leaves the instance as it was. What is left for here
+  ;; is where SBCL does something else. A class is no instance to be given another class, although its own
+  ;; class has STANDARD-OBJECT above it and the method fits: SBCL goes through with it, and the class is gone.
+  (check '("error: CHANGE-CLASS gives another class to an instance of a class that DEFCLASS defined, and #<STANDARD-CLASS LENDING> is not one")
+         (ours "(change-class (find-class 'lending) 'owing)"))
+  (check '("(LENDING STANDARD-CLASS NIL)")
+         (ours "(list (class-name (find-class 'lending)) (class-name (class-of (find-class 'lending)))
+                      (slot-boundp (make-instance 'lending) 'due))"))
+  ;; What the instance was is an instance like any other here, of the class that it had, with the slots that it
+  ;; had and what they held, and a method can keep it. In SBCL it is gone when CHANGE-CLASS has come back, and
+  ;; a look at it then is an error, or the end of SBCL: so this is not asked there.
+  (ours "(defvar *was* nil) (defclass kept-from () ((one :initform 1) (two :initform 2)))
+         (defclass kept-to () ((two :initform 'b) (three :initform 'c)))
+         (defmethod update-instance-for-different-class :after ((old kept-from) (new kept-to) &key) (setq *was* old))")
+  (check '("(KEPT-TO KEPT-FROM (1 2) (2 C) NIL)")
+         (ours "(let ((it (make-instance 'kept-from)))
+                  (change-class it 'kept-to)
+                  (list (class-name (class-of it)) (class-name (class-of *was*))
+                        (list (slot-value *was* 'one) (slot-value *was* 'two))
+                        (list (slot-value it 'two) (slot-value it 'three)) (eq it *was*)))"))
+  ;; The names that the two generic functions are told come in the order in which the class has its slots: the
+  ;; ones that are new, the ones that went, and what those held. SBCL has each of the three the other way
+  ;; round. And a slot that went without a value is among the ones that went, as the standard has it, and
+  ;; SBCL leaves it out.
+  (let ((defined "(defvar *told* nil)
+                  (defclass told () ((a :initarg :a) (b :initarg :b) (c :initarg :c) (d :initarg :d)))
+                  (defmethod update-instance-for-redefined-class :before ((it told) added discarded plist &rest initargs)
+                    (setq *told* (list added discarded plist initargs)))
+                  (defvar *it* (make-instance 'told :a 1 :b 2 :d 4))
+                  (defclass told () ((d :initarg :d) (e :initform 'e) (f :initform 'f) (g)))
+                  (defclass wide () ((p :initform 1) (q :initform 2) (r :initform 3)))
+                  (defmethod shared-initialize :before ((w wide) names &key) (setq *told* names))
+                  (defclass narrow () ((p :initform 0)))")
+        (asked "(list (slot-value *it* 'd) (slot-boundp *it* 'g) *told*)
+                (progn (change-class (make-instance 'narrow) 'wide) *told*)"))
+    (ours defined)
+    (check '("(4 NIL ((E F G) (A B C) (A 1 B 2) NIL))" "(Q R)") (ours asked))
+    (let ((*theirs-compiled* nil))
+      (answer-of defined *theirs*)
+      (check '("(4 NIL ((G F E) (B A) (B 2 A 1) NIL))" "(R Q)") (answer-of asked *theirs*))))
+  ;; A slot that an instance keeps through a new definition of its class, and that had no value, has none
+  ;; afterwards either, whatever the class now says that such a slot begins with: it is not a new one. The
+  ;; same when the instances are told that they are obsolete. SBCL counts such a slot among the new ones
+  ;; both times, and fills it.
+  (let ((defined "(defclass unfilled () ((k :initarg :k) (v :initform 1)))
+                  (defvar *unfilled* (make-instance 'unfilled))
+                  (defmethod update-instance-for-redefined-class :before ((it unfilled) added discarded plist &rest initargs)
+                    (setq *told* added))
+                  (defclass unfilled () ((k :initarg :k :initform 'k0) (v :initform 1) (w :initform 'w0)))")
+        (asked "(list (slot-boundp *unfilled* 'k) (slot-value *unfilled* 'v) (slot-value *unfilled* 'w) *told*)"))
+    (ours defined)
+    (check '("(NIL 1 W0 (W))") (ours asked))
+    (check '("(NIL NIL)") (ours "(progn (make-instances-obsolete 'unfilled) (list (slot-boundp *unfilled* 'k) *told*))"))
+    (let ((*theirs-compiled* nil))
+      (answer-of defined *theirs*)
+      (check '("(T 1 W0 (W K))") (answer-of asked *theirs*))))
+  ;; An instance that is made after the instances of its class were told that they are obsolete is none of
+  ;; them, and is not brought up. SBCL brings such an instance up as it is made, with every slot for a new one.
+  (let ((asked "(progn (make-instances-obsolete 'trunk) (setq *updates* nil)
+                       (list (slot-value (make-instance 'twig) 'leaves) *updates*))"))
+    (check '("(2 NIL)") (ours asked))
+    (check nil (let ((*theirs-compiled* nil)) (equal '("(2 NIL)") (answer-of asked *theirs*)))))
   ;; The numbers that are handed out here are an object's own, as an address is on the machine.
   (check '(t nil nil 0)
          (let ((one (list 1)) (other (list 1)))
@@ -836,6 +909,36 @@
     (dotimes (j 30)
       (when (= (mod (+ j step) 3) 0)
         (both "(asked ~D ~D ~D)" j i (chance 30))))))
+
+;; Instances that are given another class, at random. Fifty times one of those thirty instances is given
+;; the class of any of the thirty, a class above its own, one below it or one that has nothing to do with it,
+;; and is then asked for its class, the methods that run for it, and every slot that it has with what the
+;; slot holds, and one more instance is asked the same. A slot that the two classes share has to hold what it
+;; held, a new one what its class says, and the rest has to be gone, in both systems alike. Every fifth
+;; time a class is defined again first, so that instances which wait to be brought up are among the ones
+;; that are changed, and every seventh the instances of a class are told that they are obsolete.
+(both "(defvar *slots-asked*
+         (let ((names nil))
+           (dotimes (n 30 (reverse names))
+             (dolist (control '(\"OWN~~D\" \"MORE~~D\" \"AGAIN~~D\"))
+               (push (intern (format nil control n)) names)))))")
+(both "(defun held (j)
+         (let ((it (symbol-value (intern (format nil \"*RD~~D*\" j)))) (found nil))
+           (dolist (name *slots-asked*)
+             (when (slot-exists-p it name)
+               (push (list name (if (slot-boundp it name) (slot-value it name) 'no-value)) found)))
+           (list (class-name (class-of it)) (rs it) (reverse found))))")
+(dotimes (step 50)
+  (let ((j (chance 30)) (i (chance 30)))
+    (when (= (mod step 5) 4)
+      (let ((again (chance 30)))
+        (both "(progn (defclass rd~D (~{rd~D~^ ~}) ((own~D :initarg :own :initform ~D :accessor own~D) (again~D :initform ~D))) ~D)"
+              again (older again) again again again again step step)))
+    (when (= (mod step 7) 6)
+      (both "(progn (make-instances-obsolete 'rd~D) ~D)" (chance 30) step))
+    (both "(progn (change-class *rd~D* 'rd~D) ~D)" j i step)
+    (both "(held ~D)" j)
+    (both "(held ~D)" (chance 30))))
 
 ;; The same with other ways of putting methods together than the standard
 ;; one: LIST, with the most specific method first and with it last, and a

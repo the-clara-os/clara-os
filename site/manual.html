@@ -644,11 +644,58 @@ COIN
 #&lt;STANDARD-CLASS ACCOUNT&gt;
 &gt; (list (currency *account*) (currency *savings*) (balance *savings*) *account*)
 (EUROS EUROS 900 #&lt;ACCOUNT Clara 300&gt;)</pre>
-    <p>A class can be defined again, as a function can, and what is there follows: the classes below it, and every instance, which has the slots of the new definition the next time it is used. A slot that it had keeps its value, a new one begins as the class says, and one that is gone is dropped. The methods stay, apart from the ones that the old definition made for its slots. A world that is <a href="#image">saved</a> keeps its classes, its generic functions with the way their methods are put together, its methods and its instances, and what you type of them is <a href="#home">kept as text</a> like any definition:</p>
+    <p>A class can be defined again, as a function can, and what is there follows: the classes below it, and every instance, which has the slots of the new definition the next time it is used. A slot that it had keeps its value, a new one begins as the class says, and one that is gone is dropped. The methods stay, apart from the ones that the old definition made for its slots.</p>
+<pre class="session">&gt; (defclass loan () ((amount :initarg :amount) (paid :initarg :paid)))
+#&lt;STANDARD-CLASS LOAN&gt;
+&gt; (defvar *loan* (make-instance 'loan :amount 500 :paid 120))
+*LOAN*
+&gt; (defmethod update-instance-for-redefined-class :after
+      ((loan loan) added discarded held &amp;key)
+    (when (member 'owed added)
+      (setf (slot-value loan 'owed)
+            (- (getf held 'amount) (getf held 'paid)))))
+#&lt;STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (LOAN T T T)&gt;
+&gt; (defclass loan () ((owed :initform 0 :accessor owed)))
+#&lt;STANDARD-CLASS LOAN&gt;
+&gt; (owed *loan*)
+380</pre>
+    <p>What becomes of an instance then is yours to say. When an instance is brought up to the new definition, <code>update-instance-for-redefined-class</code> is called with it, the names of its new slots, the names of the ones that went, and what those held, a name and a value in turn; the instance has its new slots by then, and the method that comes with the system fills the new ones as the class says. A method of yours, <code>:after</code> most often, does what else there is to do: above, it works out what is still owed from two slots that are gone. When such a method fails, the instance stays what it was, with all that it held, and is brought up again the next time it is used. <code>(make-instances-obsolete 'loan)</code> has every instance of a class, and of the classes below it, go through that once more without the class being defined again.</p>
+    <p>A world that is <a href="#image">saved</a> keeps its classes, its generic functions with the way their methods are put together, its methods and its instances, and what you type of them is <a href="#home">kept as text</a> like any definition:</p>
 <pre class="session again">&gt; (list *account* (withdraw *savings* 100) (currency *savings*))
 (#&lt;ACCOUNT Clara 300&gt; 800 EUROS)
 &gt; (list (total 5) (steps 5) (meeting 1 2))
 (105 (AROUND NUMBER INTEGER) INTEGER-SECOND)</pre>
+
+    <h3 id="change">An instance that is given another class</h3>
+<pre class="session">&gt; (defvar *gift* (make-instance 'account :owner "Gray" :balance 50))
+*GIFT*
+&gt; (change-class *gift* 'savings)
+#&lt;SAVINGS Gray 50&gt;
+&gt; (list (owner *gift*) (balance *gift*) (rate *gift*) (typep *gift* 'savings))
+("Gray" 50 2 T)
+&gt; (withdraw *gift* 600)
+error: no more than 500 at a time comes out of savings
+&gt; (change-class *gift* 'account :balance 75)
+#&lt;ACCOUNT Gray 75&gt;
+&gt; (defclass closed (account)
+    ((reason :initarg :reason :initform 'asked :reader reason)
+     (paid-out :reader paid-out)))
+#&lt;STANDARD-CLASS CLOSED&gt;
+&gt; (defmethod update-instance-for-different-class :after
+      ((old account) (new closed) &amp;key)
+    (setf (slot-value new 'paid-out) (balance old)
+          (balance new) 0))
+#&lt;STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (ACCOUNT CLOSED)&gt;
+&gt; (change-class *gift* 'closed :reson 'moved)
+error: an instance of ACCOUNT cannot be given the class CLOSED with :RESON: no slot is filled by it, and no method takes it
+&gt; *gift*
+#&lt;ACCOUNT Gray 75&gt;
+&gt; (change-class *gift* 'closed :reason 'moved)
+#&lt;CLOSED Gray 0&gt;
+&gt; (list (reason *gift*) (paid-out *gift*) (currency *gift*))
+(MOVED 75 EUROS)</pre>
+    <p><code>change-class</code> gives an instance another class, and the instance stays the object that it is: whatever held it holds the same thing afterwards. It takes the instance, a class or the name of one, and keywords with their values as <code>make-instance</code> does. A slot that both classes have keeps its value, or stays without one; the slots that the new class has not are dropped; and the ones that are new to the instance begin as the class says, or with what a keyword gives them. The methods that run for the instance from then on are the ones of its new class.</p>
+    <p>The last part of that is <code>update-instance-for-different-class</code>, which is called with the instance as it was, a copy that is there for that call, and the instance as it is now. A method of yours for it does what else the change needs: above, it reads the balance of the account as it was and pays it out. A keyword that such a method takes is one that <code>change-class</code> takes for those two classes. A change that fails, over a keyword that nothing takes or in a method, leaves the instance what it was.</p>
 
     <h3 id="types">Types</h3>
 <pre class="session">&gt; (list (typep 5 'integer) (typep "five" 'sequence) (typep nil 'list) (typep 5 '(or string symbol)))
@@ -675,7 +722,7 @@ KIND
     <h3 id="objects-short">Where it stops short</h3>
     <ul>
       <li><code>defgeneric</code> takes <code>:method</code>, <code>:method-combination</code>, <code>:argument-precedence-order</code> and <code>:documentation</code>, and nothing else. What <code>:documentation</code> says, there and in <code>define-method-combination</code>, is read and forgotten, and so is the <code>:description</code> of a group of methods.</li>
-      <li>There is no <code>change-class</code>, and no metaobject protocol: a class is of the class <code>standard-class</code>, and <code>:metaclass</code> is refused. Only a class that <code>defclass</code> made can have a class below it.</li>
+      <li>There is no metaobject protocol: a class is of the class <code>standard-class</code>, and <code>:metaclass</code> is refused. Only a class that <code>defclass</code> made can have a class below it, and only an instance of such a class can be given another.</li>
       <li>A function <code>(setf name)</code> is made by <code>defgeneric</code>, <code>defmethod</code>, <code>:accessor</code> or <code>:writer</code>. <code>(defun (setf name) ...)</code> and <code>#'(setf name)</code> are not there.</li>
       <li>There is no <code>find-method</code>, <code>remove-method</code>, <code>add-method</code> or <code>ensure-generic-function</code>: a method that was defined by mistake stays, until one for the same classes takes its place.</li>
       <li>The keywords that a generic function is called with are not held against the ones its methods take, as they are when an instance is made.</li>
@@ -2334,7 +2381,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>error</code> <code>warn</code> <code>signal</code> <code>handler-case</code> <code>ignore-errors</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>stream-error</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code></p>
 
     <h3>Objects</h3>
-    <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>satisfies</code></p>
+    <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>change-class</code> <code>update-instance-for-different-class</code> <code>update-instance-for-redefined-class</code> <code>make-instances-obsolete</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>satisfies</code></p>
     <p class="names"><code>standard-object</code> <code>structure-object</code> <code>class</code> <code>standard-class</code> <code>built-in-class</code> <code>structure-class</code> <code>generic-function</code> <code>standard-generic-function</code> <code>method</code> <code>standard-method</code> <code>method-combination</code> <code>number</code> <code>real</code> <code>rational</code> <code>integer</code> <code>fixnum</code> <code>character</code> <code>symbol</code> <code>keyword</code> <code>boolean</code> <code>sequence</code> <code>array</code> <code>package</code> <code>stream</code></p>
     <p class="aside">The second list is names of classes and of types, which <code>defmethod</code>, <code>typep</code> and <code>find-class</code> take. <code>list</code>, <code>cons</code>, <code>null</code>, <code>vector</code>, <code>string</code>, <code>function</code>, <code>atom</code>, <code>t</code> and the types of conditions are such names too, and stand in the lists of what else they are.</p>
 

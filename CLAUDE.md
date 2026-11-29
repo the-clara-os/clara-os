@@ -594,7 +594,8 @@ Rules:
   manual, named manual and manual-again: what the manual shows of the prompt
   is typed at them, one for a machine with two volumes, aarch64-volumes,
   which is typed tools/volumes.txt (below, under volumes), and one for the
-  object system, x86_64-objects, which
+  object system, x86_64-objects, in the world that the first x86_64
+  session saved, which
   is typed tools/objects.txt (below, under the object system), and one for
   the directives of FORMAT, aarch64-format, in the world that the first
   AArch64 session saved, which is typed tools/format.txt (below, under
@@ -1188,7 +1189,17 @@ Rules:
   letter, an address apart (below); by SBCL's own, which has to fail
   where the answer is an error and to go well where the answer shows a
   `#<`, and to give the same text otherwise; and by a kernel,
-  x86_64-objects of `make test`. So a form
+  x86_64-objects of `make test`. That boot starts from the world that
+  the first x86_64 session saved, since 0.0.72, and the transcript
+  begins with `(cl:in-package "COMMON-LISP-USER")` for it, as
+  tools/format.txt does: a start from the files was 25 of that boot's 90
+  seconds where CI emulates the machine, the 470 forms took 58 of them
+  in CI's container, and a form is a tenth of a second there. So a name
+  that tools/session.txt has defined is there when the transcript is
+  typed (`tank`, `depth` and `lit` are, and the forms that define them
+  again answer as they did): a new form whose answer a kernel gives
+  otherwise than both systems under SBCL is looked at for that first.
+  So a form
   there shows nothing that the two systems put differently (the type of
   5, the text of an error of the substrate's), and every error in it is
   one that lisp/clos.lisp words itself. What only a kernel can answer is
@@ -1205,17 +1216,22 @@ Rules:
   of, and fails when one of those is defined again, which is why the
   classes that are defined again there are a family that is never
   refused. Under SBCL a form for lisp/clos.lisp is evaluated by SBCL's
-  interpreter, and the same form for SBCL's own object system is
-  compiled (`answer-of`, lisp/host/tests.lisp): the file itself is
+  interpreter (`answer-of`, lisp/host/tests.lisp): the file itself is
   compiled, a form asks the same of it either way, and compiling every
   form was a quarter of what that section of the host tests takes.
-  SBCL's side of the transcript stays compiled, as its users' forms
-  are: interpreted, it answers one form of the transcript differently
-  (the next MAKE-INSTANCE fills a slot again that the instances share
-  and that was made unbound). The forms that chance writes (`both`) have
-  no such slot, and are interpreted for SBCL's object system as well
-  (`*theirs-compiled*`): what they ask is which methods run and in
-  which order, and compiling them was a third of what they took.
+  SBCL's own object system is given the forms of the transcript
+  interpreted too, since 0.0.72, which took more than half of what they
+  cost there. It answers a form the same way compiled or interpreted,
+  but for one that is known: where a slot that the instances share was
+  made unbound, the next MAKE-INSTANCE fills it again when the form is
+  interpreted. A form that has a piece of text which
+  `*compiled-for-theirs*` lists is compiled for SBCL, as its users'
+  forms are; a new form that fails for SBCL alone is tried compiled
+  before anything else, and gets a line there when the compiler's
+  answer is the one to hold to. The forms that chance writes (`both`)
+  are interpreted for both systems (`*theirs-compiled*`): what they ask
+  is which methods run and in which order, and compiling them was a
+  third of what they took.
 - The directives of FORMAT (lisp/format.lisp, the package CLARA.FORMAT,
   Julio's issues #56 and #81; DESIGN.md has what was decided). The
   substrate does five, `~A ~S ~D ~%` and `~~` with nothing between the
@@ -1266,8 +1282,9 @@ Rules:
   slot (`current`) and a call of a generic function with it
   (`class-in-call`, from `dispatch` and `applicable`). CLASS-OF changes
   nothing. A class works out what it keeps when `*epoch*` has moved on
-  (`fresh`), which a class that is defined again moves, and a method
-  combination that is (below), and nothing else; whatever reads the
+  (`fresh`), which a class that is defined again moves, a method
+  combination that is, and MAKE-INSTANCES-OBSOLETE (both below), and
+  nothing else; whatever reads the
   precedence list, the slots or the layout of a class has it from
   `fresh`. A generic function drops what it keeps when its methods
   change, or how they are put together (`tune`), and when the number
@@ -1422,6 +1439,47 @@ Rules:
   name of a generic function in the transcript is held against the whole
   file before it is used: one that is there already has methods, and the
   form answers something else in both systems alike.
+- An instance that is given another class, and one that is brought up
+  (Julio's issue #69; DESIGN.md has what was decided). `change`
+  (lisp/clos.lisp) is CHANGE-CLASS for an instance and a class of
+  DEFCLASS's, and `bring-up` is what a look at an instance does once its
+  class was defined again, or was told that its instances are obsolete.
+  Each ends in a call of a generic function for a program's methods,
+  UPDATE-INSTANCE-FOR-DIFFERENT-CLASS and
+  UPDATE-INSTANCE-FOR-REDEFINED-CLASS, inside an UNWIND-PROTECT that
+  puts the instance back as it was when the call does not return: an
+  instance has its new class, or its new slots, once those methods went
+  through, and whatever is changed there keeps the old class, the old
+  names and the old vector until then. A class takes a new vector of
+  names (`lay-out`) when the names are others, and when a class of its
+  precedence list was told that its instances are obsolete since it last
+  worked out what it keeps (`obsolete`, a number of `*epoch*`'s, which
+  MAKE-INSTANCES-OBSOLETE moves): an instance is held against that
+  vector by EQ, and nothing else says that it waits. `check-initargs` is
+  given the calls whose methods may take a keyword, and what is being
+  done with the instance, for its two errors (`done-with-keywords`).
+  tools/objects.txt asks both systems for everything that they answer
+  alike. What SBCL puts differently is asked of lisp/clos.lisp alone in
+  the host tests, with SBCL's side beside it: the order of the names
+  that the two generic functions are told, a slot that went without a
+  value, a slot that stays without one, which SBCL fills, an instance
+  that is made after its class was told, which SBCL brings up, a class
+  that is given another class, and the instance as it was, which is an
+  instance to keep here and is gone in SBCL when CHANGE-CLASS returns. So
+  a form that SBCL is given never holds on to that one, and never ends
+  in an error that names it: SBCL stops with a memory fault when it
+  writes such an error. A form of the transcript shows one new slot and
+  one that went at a time, each with a value, and no slot that stays
+  without a value across a new definition; it gives no instance a class
+  of its own family right after MAKE-INSTANCES-OBSOLETE, where SBCL
+  calls the method a second time; and after a new definition it looks
+  at a slot before it asks what a method was told, since TYPEP brings an
+  instance up in SBCL and not here. A method with `&key` that runs
+  before the one that looks at the keywords, a `:before` method for
+  one, fails in the substrate's words, or in SBCL's, when a keyword has
+  no value: such a form is typed for two classes that have no such
+  method. The instances that chance gives another class (`held`) are the
+  ones of the classes that are defined again, after those.
 - A function that SETF writes with, `(setf name)`, lives in a symbol that
   the name keeps under `cl::%setf` (`%setf-name`, lisp/boot.lisp). `%setf`
   calls that symbol when it has a function as the form is expanded, and

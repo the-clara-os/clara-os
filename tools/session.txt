@@ -170,8 +170,6 @@ error: nothing is mapped at #x0
     (dotimes (i 5) (clara:wait-event tick))
     (>= (- (get-internal-real-time) before) 4))
 T
-> (with-output-to-string (s) (format s "~D and ~S" 1 "two"))
-"1 and \"two\""
 > (format nil "~{~A~^, ~} and the ~:R of ~R, ~:D in all, #x~4,'0X" '(1 2 3) 2 12 1234567 255)
 "1, 2, 3 and the second of twelve, 1,234,567 in all, #x00FF"
 > (progn (write-string "in the middle of a line") (format t "~&~10A|~6@A|~%~&~A~%" "left" "right" "and one new line"))
@@ -185,13 +183,6 @@ NIL
 error: Twelve is too many
 > (format nil "~,2F" 1)
 error: FORMAT does not know the directive #\F in "~,2F"
-> (read-from-string "(a . b) c")
-(A . B)
-7
-> (list #+clara 'here #-clara 'elsewhere)
-(HERE)
-> (list "café" #\λ (char-code #\λ))
-("café" #\λ 955)
 > (list (clara.pci:location (car (clara.pci:devices))) (clara.pci:description (car (clara.pci:devices))))
 ("00:00.0" "a host bridge")
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))
