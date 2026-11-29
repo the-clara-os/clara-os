@@ -981,6 +981,18 @@ static const struct {
     { "#'(setf never-written)", "error: the function (SETF NEVER-WRITTEN) is not defined" },
     { "(fboundp '(setf 5))", "error: FBOUNDP wants the name of a function, and (SETF 5) is not one" },
     { "(list (fboundp 'car) (fboundp 'no-such-function) (fboundp nil) (fboundp '(setf car)))", "(T NIL NIL NIL)" },
+    /* a function that is taken away, a macro, and a function that SETF writes with: their names are in no
+     * package, since a name of this text's own package is one of the system's */
+    { "(let ((went (make-symbol \"WENT\")) (too (make-symbol \"WENT-TOO\")))"
+      " (eval (list 'defun went () 1)) (eval (list 'defmacro too () 2)) (eval (list 'defun (list 'setf went) '(v) 'v))"
+      " (list (eq (fmakunbound went) went) (eq (fmakunbound too) too) (fmakunbound (list 'setf went))"
+      " (fmakunbound 'never-there) (fmakunbound nil) (fboundp went) (fboundp too) (fboundp (list 'setf went))"
+      " (handler-case (funcall went) (undefined-function () 'gone))))",
+      "(T T (SETF #:WENT) NEVER-THERE NIL NIL NIL NIL GONE)" },
+    { "(fmakunbound 'car)", "error: CAR is a function of the system's, and cannot be taken away" },
+    { "(fmakunbound '(setf 5))",
+      "error: FMAKUNBOUND takes the name of a function, a symbol or (SETF symbol), and (SETF 5) is not one" },
+    { "(cl::%fmakunbound 'if)", "error: IF cannot be without its function" },
     { "(handler-case (setf ((lambda (x) x) 1) 2) (error () 'no-place))", "NO-PLACE" },
     /* names that stand for forms */
     { "(let ((pair (cons 1 2))) (symbol-macrolet ((head (car pair)) (tail (cdr pair)))"
@@ -1066,6 +1078,29 @@ static const struct {
       " (list (prin1-to-string (list f \"two\" f)) (format nil \"~A and ~S\" f (list f))))"
       " (cl::%set-symbol-function 'cl::%object-text old))))",
       "(\"(<6> \\\"two\\\" <6>)\" \"<6> and (<6>)\")" },
+    /* a condition is Lisp's to write when its type has the mark, or a type above it; and the names of three
+       classes stand for more than a type, STRUCTURE-OBJECT for every structure, FUNCTION for every function and
+       T for those and every condition: with nobody to ask, each is written as it always was. %PLAIN is what
+       Lisp has for the printer's own words of something that the printer would hand back to it */
+    { "(list (cl::%plain 'a) (cl::%plain \"s\") (cl::%plain #'car) (cl::%plain (make-condition"
+      " 'simple-error :format-control \"x\")))",
+      "(\"A\" \"\\\"s\\\"\" \"#<FUNCTION CAR>\" \"#<SIMPLE-ERROR \\\"x\\\">\")" },
+    { "(progn (define-condition shown (error) ()) (define-condition shown-below (shown) ())"
+      " (cl::%put 'shown 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
+      " (symbol-function 'cl::%object-text) #'not))) (unwind-protect (progn"
+      " (cl::%set-symbol-function 'cl::%object-text (lambda (object) \"<asked>\")) (list"
+      " (prin1-to-string (list (make-condition 'shown) (make-condition 'shown-below) (make-condition"
+      " 'simple-error :format-control \"x\"))) (handler-case (car (make-condition 'shown)) (error"
+      " (c) (princ-to-string c))))) (cl::%set-symbol-function 'cl::%object-text old))))",
+      "(\"(<asked> <asked> #<SIMPLE-ERROR \\\"x\\\">)\" \"CAR wants a list, and #<SHOWN> is not one\")" },
+    { "(let ((old (if (fboundp 'cl::%object-text) (symbol-function 'cl::%object-text) #'not))"
+      " (things (list (make-carried :a 1) #'car (make-condition 'simple-error :format-control \"x\")"
+      " 5 \"s\"))) (flet ((try (name) (cl::%put name 'cl::%printed t) (prog1 (prin1-to-string"
+      " things) (cl::%put name 'cl::%printed nil)))) (unwind-protect (progn"
+      " (cl::%set-symbol-function 'cl::%object-text (lambda (object) \"<asked>\")) (list (try"
+      " 'cl::structure-object) (try 'function) (try 't) (prin1-to-string things)))"
+      " (cl::%set-symbol-function 'cl::%object-text old))))",
+      "(\"(<asked> #<FUNCTION CAR> #<SIMPLE-ERROR \\\"x\\\"> 5 \\\"s\\\")\" \"(#S(CARRIED :A 1) <asked> #<SIMPLE-ERROR \\\"x\\\"> 5 \\\"s\\\")\" \"(<asked> <asked> <asked> 5 \\\"s\\\")\" \"(#S(CARRIED :A 1) #<FUNCTION CAR> #<SIMPLE-ERROR \\\"x\\\"> 5 \\\"s\\\")\")" },
     { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t)"
       " (flet ((named (x) x))"
       " (handler-case (car (cl::%set-function-structure #'named (make-marked :a 1)))"
@@ -1213,6 +1248,11 @@ static const struct {
     { "(handler-case (values 1 2) (error () 'never))", "1 2" },
     { "(handler-case (floor 7 2) (error () 'never) (:no-error (q r) (list r q)))", "(1 3)" },
     { "(handler-case (car 5) (type-error (c) (type-error-datum c)))", "5" },
+    /* an error of a type that says what it holds in a program's own words */
+    { "(handler-case (error 'simple-type-error :datum 5 :expected-type 'string :format-control \"~S is no ~S\""
+      " :format-arguments '(5 string)) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)"
+      " (princ-to-string c))))",
+      "(5 STRING \"5 is no STRING\")" },
     { "(handler-case no-such-variable (unbound-variable (c) (cell-error-name c)))", "NO-SUCH-VARIABLE" },
     { "(handler-case (no-such-function) (undefined-function (c) (cell-error-name c)))", "NO-SUCH-FUNCTION" },
     { "(handler-case (/ 1 0) (division-by-zero () 'zero) (error () 'other))", "ZERO" },
@@ -1249,7 +1289,24 @@ static const struct {
     { "(multiple-value-list (ignore-errors (car 5)))",
       "(NIL #<TYPE-ERROR \"CAR wants a list, and 5 is not one\">)" },
     { "(ignore-errors (values 1 2))", "1 2" },
-    { "(define-condition odd () () (:report \"odd\"))", "error: DEFINE-CONDITION with :REPORT, which is not here yet" },
+    /* what a type of condition says for itself (:REPORT): a function of the condition and a stream, by itself or
+       by its name, or a string; of the type and of the types below it, until one says something else or the
+       type is defined again without it; and it comes before the control string of a type below SIMPLE-CONDITION
+       when it is the nearer. (The texts define as little as shows it: a text costs by what it compiles.) */
+    { "(progn (define-condition spilt (error) () (:report (lambda (c s) (write-string \"spilt\""
+      " s)))) (define-condition spilt-milk (spilt) ()) (define-condition said-so (spilt) () (:report"
+      " \"said\")) (list (princ-to-string (make-condition 'spilt)) (prin1-to-string (make-condition"
+      " 'spilt-milk)) (handler-case (error 'said-so) (error (c) (princ-to-string c)))))",
+      "(\"spilt\" \"#<SPILT-MILK \\\"spilt\\\">\" \"said\")" },
+    { "(progn (defun say-so (c s) (write-string \"by a name\" s)) (define-condition named-so"
+      " (error) () (:report say-so)) (define-condition no-words (simple-error) ()) (define-condition"
+      " own-words (simple-error) () (:report \"its own\")) (define-condition spilt () ()) (list"
+      " (princ-to-string (make-condition 'named-so)) (princ-to-string (make-condition 'no-words"
+      " :format-control \"x ~D\" :format-arguments '(1))) (princ-to-string (make-condition"
+      " 'own-words :format-control \"x\")) (princ-to-string (make-condition 'spilt))))",
+      "(\"by a name\" \"x 1\" \"its own\" \"#<SPILT>\")" },
+    { "(define-condition odd () () (:default-initargs :n 1))",
+      "error: DEFINE-CONDITION with :DEFAULT-INITARGS, which is not here yet" },
     { "(handler-case (load \"self-test.lisp\") (type-error (c) (list (type-error-datum c) (package-name *package*))))",
       "(CLARA.LOADED::NOT-A-LIST \"CLARA.SELF-TEST\")" },
     { "(type-error-expected-type (make-condition 'type-error :datum 1))",

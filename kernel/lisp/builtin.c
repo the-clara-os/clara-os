@@ -806,6 +806,20 @@ PRIMITIVE(p_set_symbol_function) /* symbol function */
     return argv[1];
 }
 
+/* (%fmakunbound symbol): the symbol has no function from then on, and no macro. FMAKUNBOUND in boot.lisp is what
+ * asks, for a name that is not the system's; a special form stays what it is whoever asks. */
+PRIMITIVE(p_fmakunbound)
+{
+    lisp old;
+
+    SYMBOL(argv[0]);
+    old = lisp_as_symbol(argv[0])->function;
+    if (old != LISP_UNBOUND && lisp_function_kind(old) == LISP_SPECIAL_OPERATOR)
+        return lisp_fail("~S cannot be without its function", argv[0]);
+    lisp_set_function(argv[0], LISP_UNBOUND);
+    return argv[0];
+}
+
 PRIMITIVE(p_set_symbol_plist) /* symbol list */
 {
     SYMBOL(argv[0]);
@@ -1524,6 +1538,25 @@ PRIMITIVE(p_princ_to_string)
     return string ? string : NIL;
 }
 
+/* (%plain object): the object as the printer writes it when it asks nobody, in a new string. It is what the
+ * method of PRINT-OBJECT for everything says of a condition and of a function (lisp/clos.lisp), which the
+ * printer would hand straight back to it. */
+PRIMITIVE(p_plain)
+{
+    struct sink sink = { NULL, 0, 0, 0, 0 };
+    lisp string;
+
+    lisp_print(argv[0], sink_put, &sink);
+    if (!lisp_heap_room(1 + (sink.length + 1) / 2))
+        return no_room();
+    string = lisp_make_string(NULL, sink.length);
+    sink.chars = lisp_as_string(string)->chars;
+    sink.room = sink.length;
+    sink.length = 0;
+    lisp_print(argv[0], sink_put, &sink);
+    return string;
+}
+
 /* (%console-write string): to the substrate's own console, the serial
  * port and the screen as the boot report has them. That is where Lisp
  * writes until the console in Lisp has started. */
@@ -1893,6 +1926,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%SETF-NAME", p_setf_name, 1, 1 },
     { "SET", p_set, 2, 2 },
     { "%SET-SYMBOL-FUNCTION", p_set_symbol_function, 2, 2 },
+    { "%FMAKUNBOUND", p_fmakunbound, 1, 1 },
     { "%SET-SYMBOL-PLIST", p_set_symbol_plist, 2, 2 },
     { "MAKE-SYMBOL", p_make_symbol, 1, 1 },
     { "GENSYM", p_gensym, 0, 0 },
@@ -1925,6 +1959,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%LOAD-TEXT", p_load_text, 2, 2 },
     { "PRIN1-TO-STRING", p_prin1_to_string, 1, 1 },
     { "PRINC-TO-STRING", p_princ_to_string, 1, 1 },
+    { "%PLAIN", p_plain, 1, 1 },
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },

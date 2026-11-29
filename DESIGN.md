@@ -2567,10 +2567,35 @@ architectures (kernel/vm.c).
   and there is one kind of such class: no metaobject protocol.
 - MAKE-INSTANCE refuses a keyword that fills no slot and that no method
   of INITIALIZE-INSTANCE or SHARED-INITIALIZE takes, as the standard has
-  it: that is what finds a keyword that was typed wrongly. A call of any
-  other generic function is not held against the keywords of its
-  methods, which the standard asks for too; a program that is right
-  under SBCL is right here, and one that is wrong there may pass.
+  it: that is what finds a keyword that was typed wrongly.
+- A call of any other generic function is held against the keywords of
+  the methods that fit it (Julio's issue #71): it may have the ones that
+  those methods take and the ones that DEFGENERIC names, and any other
+  is refused before a method has run, unless the call says
+  `:allow-other-keys` with a true value, the first time that it says
+  it, or one of those methods or the generic function says
+  &ALLOW-OTHER-KEYS. That is the standard's rule (7.6.5), and until
+  0.0.75 nothing looked: every method is made to take any keyword, so
+  that it can be given the ones of the other methods, and a keyword
+  that was typed wrongly went through in silence. The look is where the
+  methods that fit are put together (`effective`), a function around
+  what they come to, and only where the generic function or one of
+  those methods says &KEY: a call of any other generic function pays
+  nothing for it, and a method with &REST and no &KEY has no say, as
+  the standard has it. SBCL looks in fewer places: only where the
+  generic function's own parameters say &KEY, so one that DEFGENERIC
+  gave `&rest` and nothing else takes any keyword there, whatever its
+  methods say. The standard's "an error should be signaled" is followed
+  here; what runs here runs there. The generic functions that the
+  language itself has for making and changing an instance say `&key
+  &allow-other-keys`, as the standard writes them, since their keywords
+  are held against the slots as well, by `check-initargs`. A generic
+  function that a DEFMETHOD makes, there being none, takes its
+  parameters from the method without the method's keywords, `(thing
+  &key)`, as SBCL does: the keywords are that method's, and a call that
+  it does not fit is not to take them for its sake. Whether the
+  parameters of a method fit the generic function's is still asked by
+  their number alone (#298).
 - The printer asks. It is in C, and goes through an object twice, once
   to count the characters and once to store them, so it cannot call
   Lisp in the middle: a method of PRINT-OBJECT would run twice, and
@@ -2584,9 +2609,56 @@ architectures (kernel/vm.c).
   wherever it stands, at the prompt, in a list, in the text of an error
   that a program signals. Where nobody can be asked, in what an error of
   the substrate's says, it is `#<STANDARD-OBJECT {40000012A458}>`, the
-  type of the structure and its address. The marked types are the four
+  type of the structure and its address. The marked types are the six
   of lisp/clos.lisp, and any structure's type for whose class a method
   of PRINT-OBJECT is written.
+- The same goes for a condition and for more than one type at a time
+  (Julio's issue #73). A method of PRINT-OBJECT for a type of condition
+  puts the mark on that type's name, and the printer leaves a condition
+  to Lisp when its type has the mark or a type above it has, which it
+  finds by the parents that DEFINE-CONDITION leaves on the name: a type
+  that is defined below it later needs nothing, and neither does one
+  that was there before the method. Three names stand for more than a
+  type: a method for STRUCTURE-OBJECT marks that name, and every
+  structure is Lisp's to write then; one for FUNCTION does it for every
+  function; and one for T for both, and for every condition. The
+  printer looks at those three only where it can ask somebody, so what
+  an error of the substrate's says of an object is what it always was.
+  An integer, a list, a string and a symbol are the printer's own
+  whatever method there is: a method for INTEGER is taken and never
+  asked, and to ask for every object would be a call of Lisp for every
+  number in a list. The method of lisp/clos.lisp for everything, which
+  a method of a program's hands on to with CALL-NEXT-METHOD, gives the
+  printer's own words without asking the printer for what the printer
+  would hand straight back: a structure with its slots, made in Lisp,
+  and a condition or a function as the substrate writes one when it
+  asks nobody (`%PLAIN`). A method of PRINT-OBJECT is not told whether
+  it writes for a person or to be read back: there is no
+  `*print-escape*`, and the printer does not say which round it is in
+  to what it asks. So a method writes one text for `~A` and `~S`, as an
+  instance's always did, and a condition's method that hands on gets
+  the words that are read back, its type and what it says (#301).
+- What a type of condition says for itself (`:report` of
+  DEFINE-CONDITION, the same issue) is made when the condition is made,
+  like what FORMAT makes of the control string of a SIMPLE-CONDITION,
+  and is the condition's text from then on: a condition is its type,
+  what it says and its slots, and the printer needed nothing new for
+  it. The report is a string, or a function of the condition and a
+  stream, as a LAMBDA form or by its name, kept on the property list of
+  the type's name; a type says what the nearest type above it says, in
+  the order in which DEFINE-CONDITION names them, and SIMPLE-CONDITION's
+  own report is the control string, so a type below it that has a
+  report says that and one that has none says what FORMAT makes. Common
+  Lisp has the function called when the condition is written, by the
+  method of PRINT-OBJECT that every condition has. Here that would be a
+  call of Lisp for every condition that is written, by a printer that
+  asks only for what a method was written for, and a condition's slots
+  do not change after it is made, so the words would be the same. What
+  differs: a report function is given a condition that says nothing
+  yet, and is not the one that is signalled; it runs for a condition
+  that is handled and never written; and an error in it is an error of
+  making the condition (#302). A method of PRINT-OBJECT for the type comes
+  before the report, as in Common Lisp.
 - An instance is written as `#<ACCOUNT {40000012A458}>`: the name of its
   class and the address at which it lies, in hexadecimal between braces,
   the way SBCL writes one (Julio's issue #65: two instances of a class
@@ -2650,6 +2722,60 @@ architectures (kernel/vm.c).
   a call for every unknown place, which is simpler and is what Common
   Lisp says, and changes what a mistyped place has said here since SETF
   was there.
+- What a class, a generic function, a method and a slot are made of can
+  be asked (Julio's issue #72, the first of its two halves): 22
+  functions, the readers of the metaobject protocol under the names that
+  the protocol gives them, in a package of their own, CLARA.MOP, as SBCL
+  has them in SB-MOP. A program that inspects, or that writes instances
+  to a file, is written with those. They are in a package of their own
+  and not external names of CLARA.CLOS because six of the names are what
+  the structure of a class calls its own readers there
+  (`class-precedence-list`), and those give what the class last worked
+  out, which is not what it is once a class above it was defined again:
+  the ones of CLARA.MOP ask the class as it is now. They are ordinary
+  functions over what lisp/clos.lisp keeps, and each gives a list that
+  is the caller's own, so that a program which sorts one does not take
+  the class apart. A method for one particular object says the list
+  `(eql object)` where the protocol has an object of a class of its
+  own; a slot is the structure that the class keeps of it, written
+  `#<SLOT OWNER>`, the same kind for a slot of a class's own definition
+  and for one of an instance, where the protocol has two classes; and
+  how the methods are put together is the structure of the combination,
+  written `#<METHOD-COMBINATION STANDARD>`. A slot keeps more for it
+  than it did: the form that it begins with beside the function, what
+  `:type` said, which is still held against nothing, and the names of
+  the functions that read and write it. The second half of the
+  protocol is not here: classes of classes (`:metaclass`) and the
+  generic functions that such a class has methods for, which would make
+  generic functions of what this file calls directly, the look at a
+  slot among it (#299). Nor is every reader: a class does not know
+  the classes below it or the methods that are for it, so there is no
+  `class-direct-subclasses` and no `specializer-direct-methods` (#300).
+- A name has one function, and a generic function does not take the
+  place of another kind without a word (Julio's issue #75). A DEFMETHOD
+  or a DEFGENERIC for a name that has an ordinary function, or a macro,
+  is refused, as the standard asks and as SBCL does; until 0.0.74 the
+  function went, and the first sign of it was a call that no method
+  fitted. The way to a generic function under such a name is
+  FMAKUNBOUND, which came with the refusal: to refuse with no way on
+  would have left the name to the DEFUN for good. It takes the function
+  of a name away, or its macro, or its generic function, for a symbol
+  and for (SETF symbol), and refuses a name of the system's, which is
+  what the machine runs on. The other two choices were to go on and say
+  so with a warning, and to leave it. A warning is a line that scrolls
+  past, and the function is gone all the same. SBCL warns the other way
+  round, where a DEFUN takes the place of a generic function, and that
+  way stays as it was here: taken, like any DEFUN for a name that has a
+  function. A class whose definition names an ordinary function for a
+  slot is refused before anything of it is changed, where SBCL fails
+  with the class defined. What is kept as text follows the world:
+  `(fmakunbound 'name)` typed at a prompt takes out of
+  /home/defined.lisp what gave the name its function, the DEFUN or the
+  DEFMACRO, the DEFGENERIC and every DEFMETHOD of it, so that a world
+  which is made of the text has no function there either, and takes the
+  method that was refused for the DEFUN's sake. What a DEFCLASS made for
+  a slot is not taken out: the class is in the text, and a world that
+  is made of it has the reader again (#308).
 - SYMBOL-MACROLET is a special form of the evaluator's and a converter of
   the compiler's, which WITH-SLOTS and WITH-ACCESSORS are written with:
   a name stands for a form, where it is evaluated and where it is set.
@@ -2663,6 +2789,65 @@ architectures (kernel/vm.c).
   a type and nothing here asked what type an object is of before. They
   are Lisp over CLASS-OF, and know the classes, a few names that are
   types and no classes, and the types that are put together of others.
+- The rest of what Common Lisp has for types (Julio's issue #74): the
+  types of numbers and of arrays in TYPEP, `(integer 0 9)`, `(mod 10)`,
+  `(unsigned-byte 8)`, `(vector character 3)`, `(simple-vector 3)`,
+  `(array t (*))`, `(string 3)`, and `(cons integer string)`; DEFTYPE;
+  CHECK-TYPE; COERCE; and SUBTYPEP. They are in lisp/clos.lisp with
+  TYPEP, since a class is a type and the file is where types were. All
+  of them go by one form of a type, which `canonical` makes of the type
+  as it is written, so that what a name or a list means is said in one
+  place.
+- A type means what it means in Common Lisp, also where this system has
+  less than the language. Every integer here is a FIXNUM, every array a
+  vector and a simple one, and no number is anything but an integer;
+  SUBTYPEP still says that INTEGER is not inside FIXNUM, VECTOR not
+  inside SIMPLE-VECTOR, and REAL not inside INTEGER, as SBCL does. A
+  program that asks is asking about the language, and the answers stay
+  true on the day there are larger integers, floats or arrays that
+  grow. What is the system's own shows in two places: a string is a
+  vector of characters and nothing else, where SBCL has more kinds of
+  string, and the elements of an array are characters or anything,
+  since no vector here is made for one kind of number.
+- SUBTYPEP works with sets. A type is made into the set of its objects,
+  in seven parts for the seven kinds that a type can tell apart one by
+  one: ranges of integers, with the integers below and above the ones
+  that there are as two parts of their own; the characters, the
+  keywords and the other symbols, each as the ones that are in or the
+  ones that are out; the conses, as products of a set for the CAR and
+  one for the CDR; the arrays, by what they hold, whether they are
+  simple, and their lengths; and everything else by classes, as the
+  objects that are of some classes and of none of some others. One
+  type is inside another when nothing is in the first and outside the
+  second. The other way would have been rules, a class against a class
+  by the precedence list, a range against a range, and NIL and NIL for
+  the rest: shorter, and wrong or unknowing as soon as OR, AND and NOT
+  come into it, where `(subtypep '(and integer (not (integer 0 9))) '(or
+  (integer * -1) (integer 10)))` has an answer.
+- What it does not know, it says: the second value is NIL. A type that
+  has no set, what a function of SATISFIES says, a MEMBER of an object
+  that is one of endlessly many alike, a range that ends past the
+  integers here, is given a set that is too large or one that is too
+  small as the question needs it, and the answer is certain only when
+  it holds even so. Two classes of a program's that neither is a kind
+  of the other may get a class below both one day, and so may two
+  types of condition: whether something is of both is not known, as in
+  SBCL. A MEMBER on the left is asked object by object, which SBCL does
+  not do for SATISFIES. A range of REAL or RATIONAL is known for its
+  integers and no further, and an array of more than one dimension as
+  no vector and no further: there some answers are NIL and NIL that
+  the standard wants known (#304).
+- CHECK-TYPE signals a SIMPLE-TYPE-ERROR, which is a type of the
+  language's that came with it: the error holds the value and the type
+  for a handler, and says the place, the value and the type, or what
+  the string says in the type's place. There are no restarts, so it
+  offers no new value to store (#305). COERCE makes sequences of
+  sequences, a character of a string or a symbol of one letter, and a
+  function of a name or a LAMBDA form; there is no number to make of
+  another. DEFTYPE keeps a function on the name that gives the type
+  that the name stands for, with the parameters of a function and `*`
+  for one that is left out; a name of the system's and the name of a
+  class cannot be defined as a type.
 - What is typed is kept as text (above), a form taking the place of an
   earlier one that defined the same name. The methods of a generic
   function all begin with the same two words, so each is told apart

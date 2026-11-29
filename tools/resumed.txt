@@ -24,6 +24,23 @@
 ^H 100 ms, 50 turns, 25600 left, 25600 right
 > (list (depth) *depth* (let ((*depth* 2)) (depth)))
 (0 0 2)
+> (macroexpand-1 '(unless-zero x (/ 100 x)))
+(IF (= X 0) NIL (PROGN (/ 100 X)))
+T
+> (let ((counter (let ((n 0)) (lambda () (incf n))))) ; a closure
+    (list (funcall counter) (funcall counter)
+          #| and it keeps count |# (funcall counter)))
+(1 2 3)
+> (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c)))
+3
+> (error 'low-fuel :left 3)
+error: #<LOW-FUEL :LEFT 3>
+> (let ((n 0)) (dotimes (i 20000) (setq n (+ n (length (list i i))))) n)
+40000
+> (format nil "~{~A~^, ~} and the ~:R of ~R, ~:D in all, #x~4,'0X" '(1 2 3) 2 12 1234567 255)
+"1, 2, 3 and the second of twelve, 1,234,567 in all, #x00FF"
+> (format nil "~,2F" 1)
+error: FORMAT does not know the directive #\F in "~,2F"
 > (let ((p (make-point :x 3))) (setf (point-y p) 4) p)
 #S(POINT :X 3 :Y 4)
 > (list *tank* (drain *tank* 1) (level *tank*) (typep *tank* 'tank) (drain (make-point :x 2) 3))
@@ -56,6 +73,24 @@ error: CAR wants a list, and #<FUNCTION DRAIN> is not one
     (list (cl::%address nil) (cl::%address 5) (cl::%address #\a) (= (cl::%address one) (cl::%address one))
           (= (cl::%address one) (cl::%address (list 1))) (mod (cl::%address "here") 8)))
 (70368744177664 NIL NIL T NIL 0)
+> (progn (defstruct shown-thing a)                                       ; a method of PRINT-OBJECT for every structure,
+         (defgeneric shown-generic (thing))                              ; for every function, and for everything that the
+         (defmethod print-object ((thing structure-object) stream) (write-string "#<a structure>" stream)) ; printer can
+         (defmethod print-object ((thing function) stream) (write-string "#<a function>" stream)) ; ask about: a generic
+         (prog1 (list (prin1-to-string (list (make-shown-thing :a 1) #'car #'shown-generic (make-condition 'low-fuel :left 1)))
+                      (progn (defmethod print-object ((thing t) stream) (write-string "#<a thing>" stream))
+                             (prin1-to-string (list (make-shown-thing) #'car (make-condition 'low-fuel :left 1) 5 "five"))))
+           (defmethod print-object ((thing structure-object) stream) (write-string (clara.clos::plain-text thing) stream))
+           (defmethod print-object ((thing function) stream) (write-string (clara.clos::plain-text thing) stream))
+           (defmethod print-object ((thing t) stream) (write-string (clara.clos::plain-text thing) stream)) ; function has
+           (dolist (name '(structure-object function t)) (setf (get name 'cl::%printed) nil)))) ; its own; then as it was
+("(#<a structure> #<a function> #<STANDARD-GENERIC-FUNCTION SHOWN-GENERIC (0)> #<LOW-FUEL :LEFT 1>)" "(#<a structure> #<a function> #<a thing> 5 \"five\")")
+> (progn (define-condition worded (error) ((n :initarg :n)) (:report "in its own words")) ; what a type of condition says
+         (define-condition spill (error) ((n :initarg :n)))                ; for itself, and a method that hands on to
+         (defmethod print-object ((c spill) stream) (write-string "a spill: " stream) (call-next-method)) ; the printer's
+         (list (make-shown-thing :a 2) #'car (make-condition 'low-fuel :left 2) (make-condition 'worded :n 1) ; own words
+               (princ-to-string (make-condition 'worded :n 1)) (make-condition 'spill :n 3)))
+(#S(SHOWN-THING :A 2) #<FUNCTION CAR> #<LOW-FUEL :LEFT 2> #<WORDED "in its own words"> "in its own words" a spill: #<SPILL :N 3>)
 > (progn (defgeneric charge (thing) (:method-combination +))
          (defmethod charge + ((n integer)) n)
          (defmethod charge + ((tank tank)) (level tank))

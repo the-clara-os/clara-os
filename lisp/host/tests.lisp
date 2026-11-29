@@ -394,7 +394,7 @@
               (eval form))))))))
 
 (load-objects)
-(dolist (name '("STANDARD-OBJECT" "CLASS" "STANDARD-GENERIC-FUNCTION" "STANDARD-METHOD"))
+(dolist (name '("STANDARD-OBJECT" "CLASS" "STANDARD-GENERIC-FUNCTION" "STANDARD-METHOD" "METHOD-COMBINATION"))
   (clara.clos::printed-by-method (find-symbol name "CLARA.CLOS")))
 
 ;; A name that the file exports has to be Common Lisp's, and one that the
@@ -506,6 +506,16 @@
                     :test #'string=)
             error)))
 
+;; What a class, a generic function, a method and a slot are made of is
+;; asked through CLARA.MOP of lisp/clos.lisp, and through SB-MOP of SBCL's
+;; own object system, which has the same readers under the same names: a
+;; form that names one is given to SBCL with its package in that place.
+(defun for-theirs (text)
+  (let ((found (search "clara.mop:" text)))
+    (if found
+        (concatenate 'string (subseq text 0 found) "sb-mop:" (for-theirs (subseq text (+ found (length "clara.mop:")))))
+        text)))
+
 ;; tools/objects.txt is typed at a kernel by `make test`, which holds the
 ;; kernel to its answers. Here the same forms are given to lisp/clos.lisp
 ;; under SBCL, which has to give those answers to the letter, and to SBCL's
@@ -525,7 +535,7 @@
           (failed "~A~%   lisp/clos.lisp answers ~S~%   and tools/objects.txt has ~S" text ours expected)))
       (multiple-value-bind (theirs error)
           (let ((*theirs-compiled* (some (lambda (piece) (search piece text)) *compiled-for-theirs*)))
-            (answer-of text *theirs*))
+            (answer-of (for-theirs text) *theirs*))
         (cond ((some (lambda (line) (starts-with "error: " line)) expected)
                (unless error
                  (failed "~A~%   SBCL answers ~S~%   where tools/objects.txt has an error" text theirs)))
@@ -558,12 +568,119 @@
   (check '("(BIT (INTEGER 0 4611686018427387903) FIXNUM BIGNUM)")
          (answer-of "(list (type-of 1) (type-of 5) (type-of -5) (class-name (find-class 'bignum)))" *theirs*))
   ;; A function that is defined under the name of a generic function is an ordinary function from then
-  ;; on, and a method for the name makes a new generic function, with none of the old one's methods.
-  ;; SBCL refuses the method.
+  ;; on, and a method for the name is refused, as SBCL refuses it, until FMAKUNBOUND has taken the
+  ;; function away: the generic function that comes then is a new one, with none of the old one's
+  ;; methods. The transcript asks both systems for that. For here alone: a macro is refused in the same
+  ;; words and stays what it was, where SBCL refuses the method and has lost the macro by then; and a
+  ;; class whose definition names an ordinary function for a slot is refused before anything is
+  ;; changed, where SBCL fails with the class defined.
   (ours "(defgeneric morph (thing) (:method ((thing integer)) 'generic) (:method ((thing symbol)) 'a-symbol))")
   (check '("MORPH" "PLAIN") (ours "(defun morph (thing) thing 'plain) (morph 1)"))
-  (check '("AGAIN" "error: MORPH has no method for the arguments (A)")
-         (ours "(progn (defmethod morph ((thing integer)) 'again) (morph 1)) (morph 'a)"))
+  (check '("error: MORPH is an ordinary function or a macro: FMAKUNBOUND takes it away first")
+         (ours "(defmethod morph ((thing integer)) 'again)"))
+  (check '("MORPH" "AGAIN" "error: MORPH has no method for the arguments (A)")
+         (ours "(fmakunbound 'morph) (progn (defmethod morph ((thing integer)) 'again) (morph 1)) (morph 'a)"))
+  (check '("TWOFOLD" "error: TWOFOLD is an ordinary function or a macro: FMAKUNBOUND takes it away first")
+         (ours "(defmacro twofold (n) `(* 2 ,n)) (defgeneric twofold (n))"))
+  (check '("8" "TWOFOLD-OF" "REFUSED" "(NIL NIL)")
+         (ours "(twofold 4) (defun twofold-of (thing) thing)
+                (handler-case (defclass folded () ((first :reader folded-first) (fold :accessor twofold-of))) (error () 'refused))
+                (list (find-class 'folded nil) (fboundp 'folded-first))"))
+  (check '(t t)
+         (multiple-value-bind (lines error)
+             (answer-of "(defun twofold-of (thing) thing) (defclass folded () ((fold :accessor twofold-of))) (find-class 'folded nil)"
+                        *theirs*)
+           (list (and (search "TWOFOLD-OF already names an ordinary function" (cadr lines)) t) error)))
+  ;; The keywords of a call are held against the methods that fit it wherever the generic function
+  ;; or one of those methods says &KEY, which is the standard's rule (7.6.5), and the transcript asks
+  ;; both systems for that. SBCL looks only where the generic function's own parameters say &KEY: one
+  ;; whose DEFGENERIC says &REST and nothing else takes any keyword there, whatever its methods say.
+  (ours "(defgeneric daub (thing &rest more) (:method ((thing integer) &rest more) more) (:method ((thing t) &key color) color))")
+  (check '("RED" "(:COLOR RED)") (ours "(daub \"s\" :color 'red) (daub 5 :color 'red)"))
+  (check '("error: DAUB does not take the keyword argument :COLOUR for these arguments") (ours "(daub \"s\" :colour 'red)"))
+  (check '("error: DAUB does not take the keyword argument :COLOUR for these arguments") (ours "(daub 5 :colour 'red)"))
+  (check '(("NIL" "(:COLOUR RED)") nil)
+         (multiple-value-bind (lines error)
+             (answer-of "(defgeneric daub (thing &rest more) (:method ((thing integer) &rest more) more) (:method ((thing t) &key color) color))
+                         (daub \"s\" :colour 'red) (daub 5 :colour 'red)"
+                        *theirs*)
+           (list (cdr lines) error)))
+  ;; and where nobody says &KEY nothing is a keyword: the arguments are whatever they are
+  (ours "(defgeneric smear (thing &rest more) (:method ((thing integer) &rest more) more))")
+  (check '("(:ANYTHING 1 :AT-ALL)") (ours "(smear 5 :anything 1 :at-all)"))
+  ;; What a class, a generic function, a method and a slot are made of (CLARA.MOP; the transcript asks
+  ;; both systems for what they answer alike). For here alone: the slots of an instance come with the
+  ;; most specific class's first, and the methods in the order in which they were defined, where the
+  ;; protocol leaves both open and SBCL has the slots of the classes above first; the keywords that
+  ;; fill a slot come as they were written, and in SBCL the other way round; a method for one object
+  ;; is for the list (EQL object), where SBCL has an object of a class of its own; a structure's type
+  ;; has no slots to ask for, where SBCL lists them; and every list is the caller's own, where SBCL
+  ;; hands out the list that the class keeps.
+  (ours "(defclass keyring () ((keys :initarg :keys :initarg :all :initform nil :accessor keys-of)) (:default-initargs :keys 1))")
+  (ours "(defclass fob (keyring) ((button :initform 1)))")
+  (ours "(defgeneric jingle (ring times) (:method ((ring keyring) (times (eql 0))) 'silent) (:method ((ring fob) times) times))")
+  (check '("((BUTTON KEYS) (:KEYS :ALL) ((KEYRING (EQL 0)) (FOB T)) NIL)")
+         (ours "(list (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'fob)))
+                      (clara.mop:slot-definition-initargs (car (clara.mop:class-slots (find-class 'keyring))))
+                      (mapcar (lambda (method)
+                                (mapcar (lambda (one) (if (consp one) one (class-name one))) (clara.mop:method-specializers method)))
+                              (clara.mop:generic-function-methods #'jingle))
+                      (clara.mop:class-slots (find-class 'coin)))"))
+  ;; the slots that an instance has do not say which functions read them: the class's own definition does
+  (check '("(((KEYS-OF) ((SETF KEYS-OF))) (NIL NIL) (NIL NIL))")
+         (ours "(mapcar (lambda (slot) (list (clara.mop:slot-definition-readers slot) (clara.mop:slot-definition-writers slot)))
+                        (list (car (clara.mop:class-direct-slots (find-class 'keyring))) (car (clara.mop:class-slots (find-class 'keyring)))
+                              (cadr (clara.mop:class-slots (find-class 'fob)))))"))
+  (check '("(FOB KEYRING STANDARD-OBJECT T)" "(BUTTON KEYS)" "2" "(RING TIMES)" "(KEYRING)")
+         (ours "(let ((list (clara.mop:class-precedence-list (find-class 'fob)))) (setf (car list) nil (cdr list) nil)
+                  (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'fob))))
+                (let ((list (clara.mop:class-slots (find-class 'fob)))) (setf (cdr list) nil)
+                  (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'fob))))
+                (let ((list (clara.mop:generic-function-methods #'jingle))) (setf (cdr list) nil)
+                  (length (clara.mop:generic-function-methods #'jingle)))
+                (let ((list (clara.mop:generic-function-lambda-list #'jingle))) (setf (cdr list) nil)
+                  (clara.mop:generic-function-lambda-list #'jingle))
+                (let ((list (clara.mop:class-direct-superclasses (find-class 'fob)))) (setf (car list) nil)
+                  (mapcar #'class-name (clara.mop:class-direct-superclasses (find-class 'fob))))"))
+  (check '("((:KEYS :ALL) (KEYS-OF) ((SETF KEYS-OF)) (RING TIMES) (:KEYS :KEYS) T)")
+         (ours "(let* ((own (car (clara.mop:class-direct-slots (find-class 'keyring))))
+                       (method (car (clara.mop:generic-function-methods #'jingle))))
+                  (flet ((spoil (list) (setf (car list) 'spoiled)))
+                    (spoil (clara.mop:slot-definition-initargs own)) (spoil (clara.mop:slot-definition-readers own))
+                    (spoil (clara.mop:slot-definition-writers own)) (spoil (clara.mop:method-lambda-list method))
+                    (spoil (clara.mop:method-specializers method))
+                    (spoil (car (clara.mop:class-default-initargs (find-class 'fob))))
+                    (spoil (car (clara.mop:class-direct-default-initargs (find-class 'keyring))))
+                    (spoil (clara.mop:class-direct-slots (find-class 'keyring)))
+                    (list (clara.mop:slot-definition-initargs own) (clara.mop:slot-definition-readers own)
+                          (clara.mop:slot-definition-writers own) (clara.mop:method-lambda-list method)
+                          (list (caar (clara.mop:class-default-initargs (find-class 'fob)))
+                                (caar (clara.mop:class-direct-default-initargs (find-class 'keyring))))
+                          (and (eq (car (clara.mop:class-direct-slots (find-class 'keyring))) own)
+                               (eq (car (clara.mop:method-specializers method)) (find-class 'keyring))))))"))
+  (check '(t t t)
+         (multiple-value-bind (lines error)
+             (answer-of "(defclass keyring () ((keys :initarg :keys :initarg :all :initform nil :accessor keys-of)) (:default-initargs :keys 1))
+                         (defclass fob (keyring) ((button :initform 1)))
+                         (defstruct penny value) (make-instance 'fob) (make-instance 'keyring)
+                         (list (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots (find-class 'fob)))
+                               (sb-mop:slot-definition-initargs (car (sb-mop:class-slots (find-class 'keyring))))
+                               (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots (find-class 'penny))))"
+                        *theirs*)
+           (list (equal (car (last lines)) "((KEYS BUTTON) (:ALL :KEYS) (VALUE))") (not error) (= (length lines) 6))))
+  ;; A condition is written by a method of PRINT-OBJECT for its type, or for a type above it, and a
+  ;; type of condition says in its own words what one of its conditions says (:REPORT): the transcript
+  ;; asks both systems. For here alone: which classes a method makes the printer ask for, the three
+  ;; among them that stand for every structure, every function and all of them, which only a kernel's
+  ;; printer goes by (tools/resumed.txt has those forms; lisp/host/objects.lisp leaves SBCL's own
+  ;; printer alone for the three); and what the method for everything says of a condition when one
+  ;; hands on to it, its type and its slots, where SBCL writes the type and an address.
+  (check '("(T T T NIL NIL T T T NIL)")
+         (ours "(mapcar (lambda (name) (and (clara.clos::asked-for-p (find-class name)) t))
+                        '(t function structure-object integer cons coin leak error standard-object))"))
+  (ours "(define-condition spill (error) ((n :initarg :n)))")
+  (ours "(defmethod print-object ((c spill) stream) (write-string \"a spill: \" stream) (call-next-method))")
+  (check '("\"a spill: #<SPILL :N 1>\"") (ours "(prin1-to-string (make-condition 'spill :n 1))"))
   ;; What a generic function keeps is a structure that the function carries, and that structure stays
   ;; inside lisp/clos.lisp: a program is given the function, and gives it. What takes a generic function
   ;; says so when it is handed something else. The structure is written like the function, should the
@@ -971,6 +1088,115 @@
   (dotimes (j 2)
     (let ((class (nth (chance (length *made-classes*)) *made-classes*)))
       (both "(list (rl (make-instance 'rc~D)) (rm (make-instance 'rc~D)) (rn (make-instance 'rc~D)))" class class class))))
+
+;; Types (TYPEP's ranges and arrays, DEFTYPE, CHECK-TYPE, COERCE and SUBTYPEP; the transcript asks
+;; both systems for what they answer alike). Types that chance writes are given to SUBTYPEP of both,
+;; and objects of every kind to TYPEP with them. Where both are certain they have to say the same, and
+;; lisp/clos.lisp may not be the one that does not know where SBCL does. Three names are left out of
+;; what chance writes, which the two put differently: STRING, which is more kinds of string in SBCL
+;; than (VECTOR CHARACTER); SEQUENCE, which a class of a program's can be a kind of there; and
+;; GENERIC-FUNCTION, which is a kind of STANDARD-OBJECT there.
+(defun one-of (&rest texts)
+  (nth (chance (length texts)) texts))
+
+(defun any-type (depth)
+  (case (chance (if (plusp depth) 31 24))
+    (0 "integer") (1 "fixnum") (2 (one-of "number" "real" "rational")) (3 "bit")
+    (4 (let ((low (- (chance 12) 4))) (format nil "(integer ~D ~D)" low (+ low (chance 8)))))
+    (5 (format nil "(integer ~D)" (- (chance 12) 4)))
+    (6 (format nil "(integer * ~D)" (- (chance 12) 4)))
+    (7 (format nil "(mod ~D)" (1+ (chance 9))))
+    (8 (format nil "(unsigned-byte ~D)" (1+ (chance 4))))
+    (9 (format nil "(signed-byte ~D)" (1+ (chance 4))))
+    (10 "character") (11 "symbol") (12 "keyword") (13 "null") (14 "list") (15 "cons") (16 (one-of "vector" "(or list vector)"))
+    (17 "atom")
+    (18 (one-of "vector" "array" "(vector t)" "(vector character)" "(vector t 2)" "(vector character 3)" "simple-vector"
+                "(simple-vector 2)" "(array t (*))" "(array character (3))" "(vector * 2)" "simple-array" "(simple-array t (*))"))
+    (19 (one-of "(member 1 2)" "(member a :b)" "(member #\\a 5 nil)" "(eql 3)" "(member :a :b)" "(member t nil)" "(eql nil)"))
+    (20 (one-of "parcel" "registered" "drawer" "chest" "coin" "leak" "drip" "standard-object" "structure-object" "function"
+                "error"))
+    (21 "t") (22 "nil") (23 "boolean")
+    ((24 25) (format nil "(or ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))
+    ((26 27) (format nil "(and ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))
+    ((28 29) (format nil "(not ~A)" (any-type (1- depth))))
+    (t (format nil "(cons ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))))
+
+(flet ((read-in (package text)
+         (let ((*package* package)) (read-from-string text))))
+  (let ((ours-subtypep (find-symbol "SUBTYPEP" "CLARA.CLOS")) (ours-typep (find-symbol "TYPEP" "CLARA.CLOS"))
+        (objects "(list 5 -3 0 1 300 #\\a 'a :b nil t \"abc\" \"\" (vector 1 2) (vector) '(1 . 2) '(1 2) '(a) #'car
+                        (make-instance 'parcel) (make-instance 'registered) (make-instance 'chest) (make-coin :value 1)
+                        (make-condition 'leak :drops 1) (make-condition 'drip :drops 1))")
+        (certain 0))
+    (dotimes (i 2000)
+      (let* ((one (any-type (1+ (chance 4)))) (other (any-type (1+ (chance 4))))
+             (ours (multiple-value-list (funcall ours-subtypep (read-in *ours* one) (read-in *ours* other))))
+             (theirs (multiple-value-list (subtypep (read-in *theirs* one) (read-in *theirs* other)))))
+        (incf *checks*)
+        (cond ((and (cadr ours) (cadr theirs))
+               (incf certain)
+               (unless (eq (car ours) (car theirs))
+                 (failed "(subtypep '~A '~A)~%   lisp/clos.lisp answers ~S~%   and SBCL ~S" one other ours theirs)))
+              ((cadr theirs)
+               (failed "(subtypep '~A '~A)~%   lisp/clos.lisp does not know, ~S~%   and SBCL does, ~S" one other ours theirs)))))
+    (check t (> certain 1900))
+    (let ((ours (eval (read-in *ours* objects))) (theirs (eval (read-in *theirs* objects))))
+      (dotimes (i 300)
+        (let* ((type (any-type (1+ (chance 4))))
+               (mine (mapcar (lambda (object) (and (funcall ours-typep object (read-in *ours* type)) t)) ours))
+               (others (mapcar (lambda (object) (and (typep object (read-in *theirs* type)) t)) theirs)))
+          (incf *checks*)
+          (unless (equal mine others)
+            (failed "(typep object '~A) for ~A~%   lisp/clos.lisp answers ~S~%   and SBCL ~S" type objects mine others)))))))
+
+;; Where the types of lisp/clos.lisp are not SBCL's, on purpose or for what is not there yet, they
+;; are asked alone: a string is a vector of characters and nothing else; a MEMBER is held against a
+;; function of SATISFIES and against KEYWORD object by object, where SBCL does not know; a range of
+;; REAL or RATIONAL is known for its integers only, and an array of more than one dimension, of
+;; which there are none here, as no vector and no more, so some questions about either are not known
+;; here that SBCL knows; a range that ends past the integers that there are is known as far as those
+;; go; and CHECK-TYPE says the type as it was written, which SBCL writes as it understands it.
+(flet ((ours (text)
+         (answer-of text *ours*))
+       (theirs (text)
+         (answer-of text *theirs*)))
+  (check '("((T T) (T T) (T T) (T T) (NIL T))")
+         (ours "(list (sub 'string '(vector character)) (sub '(string 3) '(vector character 3)) (sub 'string '(array character (*)))
+                      (sub '(member 2 4) '(satisfies evenp)) (sub '(member a :b) 'keyword))"))
+  (check '("((NIL T) (NIL T) (NIL T) (NIL NIL) (NIL NIL))")
+         (theirs "(list (sub 'string '(vector character)) (sub '(string 3) '(vector character 3)) (sub 'string '(array character (*)))
+                        (sub '(member 2 4) '(satisfies evenp)) (sub '(member a :b) 'keyword))"))
+  (check '("((NIL NIL) (T T) (NIL NIL) (T T) (NIL NIL) (NIL T) (NIL NIL))")
+         (ours "(list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) 'real) (sub '(array t 2) '(array t 3)) (sub '(array t 2) 'array)
+                      (sub '(array t (2 2)) 'vector) (sub 'vector '(array t (2 2))) (sub '(real 0 9) '(real 0 20)))"))
+  (check '("((NIL T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T))")
+         (theirs "(list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) 'real) (sub '(array t 2) '(array t 3)) (sub '(array t 2) 'array)
+                        (sub '(array t (2 2)) 'vector) (sub 'vector '(array t (2 2))) (sub '(real 0 9) '(real 0 20)))"))
+  (check '("(T T (T T) (NIL T) (NIL NIL) (T T) (NIL NIL) (T T))")
+         (ours "(list (typep 5 '(unsigned-byte 64)) (typep -5 '(signed-byte 64)) (sub '(unsigned-byte 64) 'integer)
+                      (sub '(unsigned-byte 64) '(unsigned-byte 8)) (sub '(integer 0) '(unsigned-byte 64)) (sub '(signed-byte 63) 'fixnum)
+                      (sub '(integer * 0) '(signed-byte 70)) (sub '(signed-byte 70) 'integer))"))
+  (check '("(-1 (INTEGER 0))")
+         (ours "(handler-case (half-of -1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"))
+  (check '("(-1 UNSIGNED-BYTE)")
+         (theirs "(handler-case (half-of -1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"))
+  ;; an object of MEMBER that is no integer, character or symbol is one of endlessly many alike, and
+  ;; on the left with something else it is not known whether it is in the type on the right
+  (check '("((NIL NIL) (T T) (NIL T))")
+         (ours "(list (sub '(or (member \"s\") integer) 'integer) (sub '(or (member \"s\") integer) 'atom) (sub '(member \"s\") 'integer))"))
+  ;; a name that is a class cannot be given another meaning as a type, nor can what is no name
+  (check '("error: PARCEL is a class, and cannot be defined as a type as well") (ours "(deftype parcel () 'cons)"))
+  (check '("error: 5 cannot be the name of a type") (ours "(deftype 5 () 'cons)"))
+  (check '("error: \"vector\" is not a type") (ours "(typep 5 \"vector\")"))
+  (check '("error: -1 is not a number of bits") (ours "(typep 5 '(unsigned-byte -1))"))
+  (check '("error: (MOD 0) is not a type: MOD takes an integer above 0") (ours "(typep 5 '(mod 0))"))
+  (check '("error: FIVE is not the shape of an array: a number of dimensions is, a list of lengths, and *"
+           "error: -1 is not the length of a vector")
+         (append (ours "(typep 5 '(array t five))") (ours "(typep 5 '(vector t -1))")))
+  ;; two types that cannot be said in full are not one type for being written alike in part
+  (check '("((NIL NIL) (NIL NIL) (NIL NIL) (T T) (T T) (T T))")
+         (ours "(list (sub '(unsigned-byte 65) '(unsigned-byte 64)) (sub '(real (0) (3)) '(real 1 2)) (sub '(array t (2 2)) '(array t (3 3)))
+                      (sub '(unsigned-byte 64) '(unsigned-byte 64)) (sub '(real 1 2) '(real 1 2)) (sub '(array t (2 2)) '(array t (2 2))))")))
 
 ;;; The directives of FORMAT (lisp/format.lisp). FORMAT is SBCL's own here,
 ;;; so what that file makes of a control string is asked of the function
@@ -13173,6 +13399,37 @@ second
                                                                     "(clara.windows:remove-command \"Tidy\")" "COMMON-LISP-USER"))))
               t))
 (setf (vdev-answer *disk*) 0)
+
+;; FMAKUNBOUND takes the function of a name away, or its macro, or its
+;; generic function with all its methods, and what defined them goes out of
+;; the file with it: a DEFUN, a DEFMACRO, a DEFGENERIC and every DEFMETHOD
+;; of that name, and of no other. A world that is made of the text then has
+;; no function under the name either, and a method that was refused for the
+;; DEFUN's sake is taken there too. A name that is worked out changes
+;; nothing, and neither does one that the file does not have.
+(one-disk (home-tree (list "defined.lisp" (format nil ";; mine~%~%(defun area (side) (* side side))~%~%(defun area2 (side) side)~%~%~
+                                                       (defmethod reach ((n integer)) n)~%~%~
+                                                       (defmethod reach :before ((n integer)) n)~%~%~
+                                                       (defmethod reach2 ((n integer)) n)~%~%(defgeneric reach (n))~%~%~
+                                                       (defun (setf area) (value side) (list value side))~%~%~
+                                                       (defmacro reach3 () 1)~%"))))
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(said-by-all #'clara.system:start)
+(let ((before (on-disk *machine-disk* "/home/defined.lisp")))
+  (clara.system::record '(fmakunbound (car '(area))) "(fmakunbound (car '(area)))" "COMMON-LISP-USER")
+  (clara.system::record '(fmakunbound 'are) "(fmakunbound 'are)" "COMMON-LISP-USER")
+  (clara.system::record '(fmakunbound "area") "(fmakunbound \"area\")" "COMMON-LISP-USER")
+  (check before (on-disk *machine-disk* "/home/defined.lisp")))
+(clara.system::record '(fmakunbound 'area) "(fmakunbound 'area)" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'reach) "(fmakunbound 'reach)" "COMMON-LISP-USER")
+(check (format nil ";; mine~%~%(defun area2 (side) side)~%~%(defmethod reach2 ((n integer)) n)~%~%~
+                    (defun (setf area) (value side) (list value side))~%~%(defmacro reach3 () 1)~%")
+       (on-disk *machine-disk* "/home/defined.lisp"))
+(clara.system::record '(fmakunbound '(setf area)) "(fmakunbound '(setf area))" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'reach3) "(fmakunbound 'reach3)" "COMMON-LISP-USER")
+(check (list (format nil ";; mine~%~%(defun area2 (side) side)~%~%(defmethod reach2 ((n integer)) n)~%~%") t)
+       (list (on-disk *machine-disk* "/home/defined.lisp") (in-order-p *machine-disk*)))
 
 ;; A file that the user has written into: what stands before a form stays
 ;; before it, and a form in a package that is not there, or a place that

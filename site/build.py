@@ -139,7 +139,9 @@ def defined():
     for path in sorted(glob.glob(os.path.join(ROOT, "lisp", "*.lisp"))):
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        for package, options in re.findall(r'^\(defpackage "([^"]+)"(.*?)^\(in-package', text, flags=re.M | re.S):
+        # A DEFPACKAGE goes on to the next line that begins at the margin: a file can make a second package,
+        # which it never goes into (lisp/clos.lisp, CLARA.MOP).
+        for package, options in re.findall(r'^\(defpackage "([^"]+)"(.*?)^(?=\S)', text, flags=re.M | re.S):
             exports = re.search(r"\(:export(.*?)\)\)", options, flags=re.S)
             names[package] = set(re.findall(r'"([^"]+)"', exports.group(1))) if exports else set()
     return names
