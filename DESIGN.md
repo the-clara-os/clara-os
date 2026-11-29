@@ -4245,8 +4245,9 @@ architectures (kernel/vm.c).
   ones from `a` to `z` (issue #205). Every other character is itself.
   Both strings are made small letters and then held against each other
   a character at a time, by a loop of the editor's own, because the
-  language has no `search`, no `char-equal` and no `string-equal` for a
-  part of a string (issues #84, #231 and #232).
+  language had no `search` then, and has no `char-equal` and no
+  `string-equal` for a part of a string (issues #231 and #232). SEARCH
+  came with 0.0.82, and the loop is still the editor's (issue #333).
 - What is looked for lies in one line, since the row reads one line and a
   line's end cannot be typed there. So the text is gone through a line at
   a time, each made small letters as it is come to, and nothing is put
@@ -4512,6 +4513,79 @@ program is, and it takes two ways, because this C is a kernel.
   are tried on files that the tests put together, right ones and wrong
   ones, with every pixel held against the layers; and a kernel and SBCL
   count the same pixels of one face.
+
+## Sequences (decided for issues #82, #83 and #84, 2026-11-29)
+
+- What takes a sequence takes a list, a string or a vector, and a program
+  that goes well under SBCL should go well here: that is what the three
+  issues have in common. Each function has the two ways written out, a
+  walk for a list and the places of a string or a vector read with AREF
+  (lisp/boot.lisp, "Sequences"). The other way was one loop for all
+  three kinds, over a function that hands out the next element: a call
+  for every element, which is what a long list costs, and where the
+  collector is tested every call is a collection.
+- A list is walked and never measured (issue #82). FIND and POSITION,
+  with their -IF and -IF-NOT, stop at what they look for, so a list that
+  ends before the `:end` that was named is an error only when the walk
+  comes to the list's end first; and a list that is shorter than its
+  `:start` is found out the same way. That is SBCL's rule, and Common
+  Lisp leaves it open. Until 0.0.79 the rule was the one of strings and
+  vectors, a part that is not there is an error, at the price of a walk
+  for the length: one rule for the three kinds, but a program that names
+  an end past a list's length went well under SBCL and stopped here.
+  What cannot name a part of anything, a start or an end that is no
+  number, a start below 0, an end before the start, is refused before the
+  walk. With `:from-end` the last one is asked for, and COUNT asks for
+  all of them: both go through the whole part, so for them it has to be
+  there, as in SBCL. A string and a vector know their length, and say at
+  once that a part is not there. SUBSEQ of a list is not held to any of
+  this yet: it gives what the list has (issue #330).
+- A sequence that is made is of the kind that was given: REMOVE and its
+  two kin, REVERSE and SUBSEQ give a new string of a string and a new
+  vector of a vector. SORT and NREVERSE change a string or a vector where
+  it is and give that same one. Common Lisp allows them to, and does not
+  ask it; but a program that sorts a vector and then looks at the vector
+  and not at what SORT gave is common, goes well under SBCL, and would go
+  wrong in silence here. A list they leave alone, as before, and give a
+  new one. SORT keeps the order of what its predicate does not tell
+  apart in a vector as in a list, since it sorts the elements as a list
+  and puts them back; SBCL's SORT of a vector does not keep it.
+- REDUCE of nothing, with no `:initial-value`, calls its function with no
+  arguments, which is Common Lisp's rule: 0 for `+`, 1 for `*`, and an
+  error for a function that takes no fewer than one. It gave NIL for an
+  empty list (issue #294), and the same loop written for a vector would
+  have had to give NIL on purpose.
+- The -IF-NOT functions and `:test-not` are there, though the standard
+  says that they are on their way out: programs have them, SBCL takes
+  them, and each is one more word to `%seek`, which FIND, POSITION and
+  COUNT are, with their -IF and -IF-NOT: an element passes when the test
+  says no. `:test` and `:test-not` in one call are refused, as SBCL
+  refuses them.
+- SEARCH reads both sequences by their places, so a list is copied into a
+  vector first: one copy for a call, where a list read by its places
+  would be walked from its start for each of them. Its parts have to be
+  there, in a list too, as in SBCL.
+- What stays as it was. REMOVE takes `:test` and no other keyword
+  argument, REMOVE-IF and REMOVE-IF-NOT none (issue #329), REDUCE
+  `:initial-value` (issue #293), and EVERY and SOME one sequence (issue
+  #328). MAPCAR and its kin, MEMBER and ASSOC take lists, as they do in
+  any Common Lisp. CONCATENATE makes a string of strings or a list of
+  lists (issue #331), and of the functions on sequences that are
+  not there the manual names MAP (issue #288), ELT and COPY-SEQ (issue
+  #332).
+- SBCL's own functions are the second opinion, at every run of the
+  tests. lisp/boot.lisp is the one file that SBCL never loads, so its
+  functions cannot be called there as they stand; but these are Lisp,
+  and the host tests read them out of the file into a package where
+  their names are other symbols, as they do with DECODE-UNIVERSAL-TIME,
+  and give them and SBCL's the same 20,000 calls that chance makes.
+  The evaluator's texts are then few: what a kernel has to show is
+  that its evaluator, its compiler and its processor run these
+  functions, a form or two for each, and what an error says. The
+  other way was to have the texts carry all of it, some hundred and
+  thirty forms: the boot that collects at every safe point has the
+  evaluator walk these functions, with some seven collections for
+  every element of a sequence in a text.
 
 ## Conventions
 

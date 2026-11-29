@@ -873,10 +873,18 @@ static const struct {
       " (position-if #'plusp '(-1 0 1) :start 3) (position-if #'plusp '(-1 0 1) :start 1 :end 3)"
       " (position-if #'plusp (vector -1 0 1) :start 3 :end 3))",
       "(1 3 4 NIL NIL 0 NIL 2 NIL)" },
-    /* A part that is not there is an error, whether or not what is looked
-     * for comes before its end: SBCL finds the 1 of the second of these. */
+    /* A part that is not there is an error. A string and a vector say so
+     * at once. A list is walked and never measured (issue #82): that it has
+     * not got the part shows when the walk comes to its end before the
+     * part's, and not at all when what is looked for came first, which is
+     * SBCL's way too. */
     { "(find 1 '(1 2 3) :start 4)", "error: (1 2 3) has no part from 4 to 3" },
-    { "(position 1 '(1 2 3) :end 4)", "error: (1 2 3) has no part from 0 to 4" },
+    { "(list (position 1 '(1 2 3) :end 4) (position 9 '(1 2) :end 2) (position 2 '(1 2) :start 2))", "(0 NIL NIL)" },
+    { "(position 9 '(1 2 3) :end 4)", "error: (1 2 3) has no part from 0 to 4" },
+    { "(list (handler-case (position 1 '(1 2) :end 3 :from-end t) (error (c) (princ-to-string c)))"
+      " (handler-case (find 1 '(1 2) :start 2 :end 1) (error (c) (princ-to-string c)))"
+      " (handler-case (find 1 '(1 2) :end 'a) (error (c) (princ-to-string c))))",
+      "(\"(1 2) has no part from 0 to 3\" \"(1 2) has no part from 2 to 1\" \"(1 2) has no part from 0 to A\")" },
     { "(position #\\a \"abc\" :start 2 :end 1)", "error: \"abc\" has no part from 2 to 1" },
     { "(list (handler-case (find-if #'evenp \"abc\" :start 9) (error (c) (princ-to-string c)))"
       " (handler-case (position 1 (vector 1 2) :end 3) (error (c) (princ-to-string c)))"
@@ -885,6 +893,50 @@ static const struct {
       "(\"\\\"abc\\\" has no part from 9 to 3\" \"#(1 2) has no part from 0 to 3\""
       " \"(1 2 3) has no part from -1 to 3\" \"(1 2 3) has no part from A to 3\")" },
     { "(position-if #'evenp 5)", "error: POSITION-IF looks into a list, a string or a vector, and 5 is none" },
+    /* Their kin (issue #84): FIND-IF-NOT and POSITION-IF-NOT, COUNT with
+     * its -IF and its -IF-NOT, :TEST-NOT, and SEARCH; and then what took a
+     * list alone and takes a string or a vector as well (issue #83), with
+     * REDUCE of nothing, which calls its function (issue #294). The answers
+     * are SBCL's. They are few and their sequences short: where every safe
+     * point collects, the evaluator walks these functions, and every
+     * element of a sequence is some seven collections. What says that they
+     * answer as SBCL's do whatever they are given is the host tests, which
+     * read them out of lisp/boot.lisp and try both with what chance picks. */
+    { "(list (find-if-not #'evenp '(2 5)) (position-if-not #'evenp (vector 5 2) :from-end t) (count 1 '(1 2 1))"
+      " (count #\\a \"aaa\" :start 1) (count-if #'evenp (vector 1 2 4) :key #'1+) (count-if-not #'evenp '(1 3 2))"
+      " (find 2 '(3 2) :test-not #'<) (position (list 1) '((1))))",
+      "(5 0 2 2 1 2 2 NIL)" },
+    { "(find 1 '(1 2 3) :test #'= :test-not #'=)", "error: FIND takes :TEST or :TEST-NOT, and not both" },
+    { "(count 1 '(1 2) :end 3)", "error: (1 2) has no part from 0 to 3" },
+    { "(count-if #'evenp 'a)", "error: COUNT-IF looks into a list, a string or a vector, and A is none" },
+    { "(list (search \"a\" \"aba\") (search \"a\" \"aba\" :from-end t) (search \"ab\" \"abc\" :start2 1 :from-end t)"
+      " (search \"xa\" \"ba\" :start1 1) (search \"a\" \"ba\" :end2 1) (search \"\" \"ab\" :from-end t)"
+      " (search '(2 3) (vector 1 2 3)) (search '((1)) '((0) (1)) :key #'car :test-not #'/=))",
+      "(0 2 NIL 1 NIL 2 1 1)" },
+    { "(list (handler-case (search '(1) '(1 2) :end2 5) (error (c) (princ-to-string c)))"
+      " (handler-case (search \"a\" 5) (error (c) (princ-to-string c))))",
+      "(\"(1 2) has no part from 0 to 5\" \"SEARCH looks into a list, a string or a vector, and 5 is none\")" },
+    { "(list (remove #\\a \"aba\") (remove 2 (vector 1 2 3) :test #'<) (remove-if-not #'evenp '(1 2 3 4))"
+      " (every #'evenp (vector 2 5)) (some (lambda (c) (if (eql c #\\b) 'found)) \"ab\") (reduce #'list (vector 1 2 3))"
+      " (reduce #'list \"ab\" :initial-value 0) (reduce #'+ nil))",
+      "(\"b\" #(1 2) (2 4) NIL FOUND ((1 2) 3) ((0 #\\a) #\\b) 0)" },
+    { "(reduce #'max (vector))", "error: #<FUNCTION MAX> got too few arguments" },
+    /* REVERSE and SUBSEQ make a new one; NREVERSE and SORT change a string
+     * or a vector where it is, and SORT keeps the order of what its
+     * predicate does not tell apart there as well, where SBCL's does not. */
+    { "(list (reverse \"abc\") (let ((v (vector 1 2 3))) (list (eq v (nreverse v)) v (reverse v) v))"
+      " (let ((v (vector '(2 . a) '(1 . b) '(2 . c)))) (list (eq v (sort v #'< :key #'car)) v))"
+      " (subseq (vector 1 2 3) 1 2) (let ((v (vector 1))) (eq v (subseq v 0))))",
+      "(\"cba\" (T #(3 2 1) #(1 2 3) #(3 2 1)) (T #((1 . B) (2 . A) (2 . C))) #(2) NIL)" },
+    { "(subseq (vector 1 2) 1 5)", "error: #(1 2) has no part from 1 to 5" },
+    { "(list (handler-case (remove 1 5) (error (c) (princ-to-string c)))"
+      " (handler-case (every #'evenp 5) (error (c) (princ-to-string c)))"
+      " (handler-case (reverse 'a) (error (c) (princ-to-string c)))"
+      " (handler-case (sort 5 #'<) (error (c) (princ-to-string c)))"
+      " (handler-case (subseq 5 0) (error (c) (princ-to-string c))))",
+      "(\"REMOVE takes a list, a string or a vector, and 5 is none\" \"EVERY takes a list, a string or a vector, and 5"
+      " is none\" \"REVERSE takes a list, a string or a vector, and A is none\" \"SORT takes a list, a string or a"
+      " vector, and 5 is none\" \"SUBSEQ takes a list, a string or a vector, and 5 is none\")" },
     { "(member 2 '(1 2 3))", "(2 3)" },
     { "(member \"b\" '(\"a\" \"b\") :test #'equal)", "(\"b\")" },
     { "(assoc 'b '((a . 1) (b . 2)))", "(B . 2)" },
@@ -1170,7 +1222,6 @@ static const struct {
     { "(sort (list \"pci\" \"Boot\" \"console\" \"FAT\") #'string-lessp)", "(\"Boot\" \"console\" \"FAT\" \"pci\")" },
     { "(sort '((2 . a) (1 . b) (2 . c) (1 . d)) #'< :key #'car)", "((1 . B) (1 . D) (2 . A) (2 . C))" },
     { "(list (sort nil #'<) (sort '(7) #'<))", "(NIL (7))" },
-    { "(sort (vector 2 1) #'<)", "error: SORT takes a list, and not #(2 1) yet" },
     /* files: names and patterns, and what can be refused before any file system is asked */
     { "(list (cl::%fits \"*.lisp\" \"boot.LISP\" 0 0) (cl::%fits \"b*t*\" \"boot.lisp\" 0 0) (cl::%fits \"*\" \"\" 0 0)"
       " (cl::%fits \"*.lisp\" \"lisp\" 0 0) (cl::%fits \"boot\" \"boot.lisp\" 0 0))",
@@ -2131,7 +2182,7 @@ static void heap_report(void)
  * self-tests' own objects have been collected. */
 static void eval_selftest(void)
 {
-    uint64_t collections, frames;
+    uint64_t collections, frames, lists = 0;
     struct lisp_heap heap;
     struct text printed;
     int64_t depth;
@@ -2139,14 +2190,18 @@ static void eval_selftest(void)
 
     /* Nobody asks for the next collection: the evaluator has to see for itself that it is time. When
      * that is depends on how much was in use after the last one, so there is one first, with
-     * nothing in hand. */
+     * nothing in hand, and then lists by the thousand until the evaluator has stopped for one. It
+     * is due when as many bytes have been made as were in use, and a thousand lists are 48000 of
+     * them: twice that many, and a megabyte more, are lists enough. */
     lisp_collect();
     lisp_heap_state(&heap);
     collections = heap.collections;
-    evaluate_text("(dotimes (i 5000) (list i i i))", &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: the evaluator made 5000 lists and did not once stop to collect");
+    for (uint64_t in_use = heap.size - heap.free; heap.collections == collections; lists += 1000) {
+        if (lists * 48 > 2 * in_use + (1 << 20))
+            panic("lisp self-test: the evaluator made %llu lists and did not once stop to collect", lists);
+        evaluate_text("(dotimes (i 1000) (list i i i))", &printed, 0);
+        lisp_heap_state(&heap);
+    }
 
     /* A text that is read or loaded is written out in page frames first, and those have to come
      * back. A hundred texts of either kind that kept theirs would be a hundred frames; what the
