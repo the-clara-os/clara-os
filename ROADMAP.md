@@ -3967,9 +3967,10 @@ Infrastructure, done:
   of applications; none of his files has a place that a function
   writes. The issue's forms were typed there, and after a start in the
   world that it saved the function `(setf third-of)` was still there.
-  What it left: FDEFINITION and FMAKUNBOUND are not there, and the two
-  functions of `clara.native` that take a function or a symbol take no
-  such name (#275); what a place says that no function writes, above
+  What it left: FDEFINITION is not there, and the two functions of
+  `clara.native` that take a function or a symbol take no such name
+  (#275; FMAKUNBOUND, which was left with them, came with 0.0.74,
+  below); what a place says that no function writes, above
   (#276); a function `(setf car)` is taken and never called, since a
   place that DEFSETF knows is written its way (#277); and SETF
   does not see a macro of MACROLET in a place, which is older and was
@@ -6395,7 +6396,8 @@ M20a, M20b and M20c, objects, what they left:
   Lisp ("A generic function is a function", above). What takes or gives
   a generic function is still missing: `find-method`, `remove-method`,
   `add-method` and `ensure-generic-function`, so a method that was
-  defined by mistake stays. This is #263.
+  defined by mistake stays, unless FMAKUNBOUND takes the generic
+  function away with all its methods (0.0.74). This is #263.
 - A condition was written by the printer as before, whatever method of
   PRINT-OBJECT was written for its type: the printer asked for structures
   only. DEFINE-CONDITION refused `:report`. And a method of PRINT-OBJECT
@@ -7223,9 +7225,10 @@ No milestone yet, to be picked up when they start to matter:
   `*error-output*` or `*terminal-io*`, and `write-string` takes no
   `:start` and `:end`. Everything that prints makes a string first, and
   a string stream keeps every string it was given until it is asked for
-  them. DEFINE-CONDITION still refuses `:report`, though there would be
-  a stream for it to write to now, and a condition of a type that has
-  nothing to say prints as its type and its slots.
+  them. DEFINE-CONDITION takes `:report` since 0.0.77 ("What the printer
+  asks about", above), and what it says is made when the condition is
+  made (#302); a condition of a type that has nothing to say prints as
+  its type and its slots.
 - HANDLER-CASE is the one way to handle a condition. There is no
   HANDLER-BIND, no restart and no debugger, and a clause names a type by
   its name and not as `(or ...)`. An error that nothing handles ends the
@@ -7235,18 +7238,19 @@ No milestone yet, to be picked up when they start to matter:
   CLARA:KEYBOARD-INTERRUPT; every other is a plain ERROR.
 - What the language does not have yet, and refuses where it could be
   misread: `(declare (special ...))`, `&environment`, the keywords of
-  LOOP, the options of DEFSTRUCT (`:include`, `:conc-name` and the
-  rest). What is simply not there: hash tables, which DESIGN.md counts in
-  the first subset; `(defun (setf f) ...)`, `macro-function`,
-  `symbol-macrolet`, `progv`; `typep`, `typecase`, `check-type`; `elt`,
-  `coerce`, and the functions on strings beyond `make-string`,
+  LOOP (issue #285), the options of DEFSTRUCT (`:include`, `:conc-name`
+  and the rest, #286). What is simply not there: hash tables, which
+  DESIGN.md counts in the first subset (#284); `macro-function`, `progv`
+  and `elt`; and the functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
-  and `string-downcase` (the other comparisons of strings are issue
-  #232); those two and `char-upcase` and
+  and `string-downcase` (STRING-TRIM and its two kin are issues #289 and
+  #197, the other comparisons of strings #232); those two and
+  `char-upcase` and
   `char-downcase` know the letters of ASCII (issue #205), and take no
   `:start` and `:end`. MAKE-STRING takes `:initial-element` and
   refuses `:element-type`, and MAKE-ARRAY a length and
-  `:initial-element`; what is wrong with an argument of either is said
+  `:initial-element` (a fill pointer and a vector that grows are #292);
+  what is wrong with an argument of either is said
   under the name of its function in C, `%MAKE-STRING` and `%MAKE-VECTOR`,
   and a length that is no length is called an index there.
   FORMAT has its directives since 0.0.62 (lisp/format.lisp, "The
@@ -7260,7 +7264,8 @@ No milestone yet, to be picked up when they start to matter:
   The functions on sequences take
   lists only, SUBSEQ strings as well, and of their keyword arguments
   `:test`, with `:key` for MEMBER and ASSOC and `:initial-value` for
-  REDUCE; FIND, FIND-IF, POSITION and POSITION-IF take strings and
+  REDUCE (its other four are issue #293); FIND, FIND-IF, POSITION and
+  POSITION-IF take strings and
   vectors too, with `:start`, `:end`, `:key` and `:from-end`, since
   0.0.45. The others on strings and vectors are issue #83, and COUNT,
   SEARCH, FIND-IF-NOT and POSITION-IF-NOT, which are not there, #84. SETF knows the places that boot.lisp lists with DEFSETF and the
@@ -7332,7 +7337,7 @@ No milestone yet, to be picked up when they start to matter:
 
 - Integers are fixnums, 63 bits. A result that does not fit is an error,
   and so is a division that does not come out even: there are no larger
-  integers, no ratios and no floats.
+  integers, no ratios (issue #282) and no floats (#280).
 - The evaluator's limits. A function can call itself about 2700 deep on
   x86_64 and 3460 on AArch64, on the Lisp thread's megabyte of stack,
   less 48 KiB that the evaluator leaves for the reader, the printer and
@@ -7454,8 +7459,8 @@ No milestone yet, to be picked up when they start to matter:
   AArch64 asynchronous aborts (SError) stay masked.
 - The handlers do not save the floating-point and vector registers,
   because nothing in the kernel uses them (`-mgeneral-regs-only`), and a
-  thread switch moves only what the handlers save. Floats in Lisp will
-  change that.
+  thread switch moves only what the handlers save. Floats in Lisp (issue
+  #280) will change that.
 - The ACPI tables are read where the firmware put them, and the kernel
   faults if that is not RAM it mapped. Only the XSDT is followed, and
   there is no interpreter for the bytecode in the DSDT, which is where a

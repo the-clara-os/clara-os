@@ -402,7 +402,9 @@ architectures (kernel/vm.c).
   and evaluates its cleanup whichever exit is passing.
 - What a condition says is a string, put together when the condition is
   made. A report function would write to a stream, which there was none
-  of when this was decided; DEFINE-CONDITION still refuses one.
+  of when this was decided, and DEFINE-CONDITION refused one until
+  0.0.77. It takes `:report` now, and what the report says is still made
+  when the condition is made ("Objects", below).
 - A stack or a heap that is full is not an error in Common Lisp's
   sense, and neither is Ctrl-C: `(handler-case ... (error ...))` and
   IGNORE-ERRORS let them pass, as they do under SBCL, and a clause for
@@ -2518,8 +2520,10 @@ architectures (kernel/vm.c).
   there when it goes back to STANDARD. The standard keeps them, and so
   does SBCL, where every call that such a method fits then fails. Here
   that would be for good: a method with those words is refused from
-  then on, so none can take its place, and nothing takes a method away
-  yet (issue #263). The first version of this piece kept them, and a
+  then on, so none can take its place, and nothing takes one method
+  away yet (issue #263; FMAKUNBOUND, since 0.0.74, takes the generic
+  function with all of them). The first version of this piece kept
+  them, and a
   generic function that had been given methods for two combinations in
   turn could not be called under either. What decides it is the text
   again: a world that is made again of what was typed refuses those
@@ -2560,11 +2564,14 @@ architectures (kernel/vm.c).
   be of. TYPEP takes FIXNUM as it takes any class. TYPE-OF is the name
   of the class, so the type of 5 is FIXNUM, where the four say four
   things, `(INTEGER 0 4611686018427387903)` in SBCL: a type in a list,
-  which TYPEP does not know here. A type that DEFSTRUCT made and a type
+  which TYPEP knows here since 0.0.78 (below) and TYPE-OF does not
+  give. A type that DEFSTRUCT made and a type
   of condition are classes, made when they are first asked for; what has
   no class of its own, a thread, is a T. A method can be written for any
   of them. Only a class that DEFCLASS made can have a class below it,
-  and there is one kind of such class: no metaobject protocol.
+  and there is one kind of such class: of the metaobject protocol there
+  are the readers (below, since 0.0.76), and not the half that makes
+  other kinds of class (#299).
 - MAKE-INSTANCE refuses a keyword that fills no slot and that no method
   of INITIALIZE-INSTANCE or SHARED-INITIALIZE takes, as the standard has
   it: that is what finds a keyword that was typed wrongly.
