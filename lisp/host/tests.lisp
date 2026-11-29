@@ -2448,6 +2448,7 @@
     (check 4096 (length (first (line-of (list 97 up 10) (lambda (code line point)
                                                          (declare (ignore code line point))
                                                          (make-string 5000 :initial-element #\b))))))
+    (check 4096 (length (first (line-of (append (make-list 4100 :initial-element 97) (list 10)) nil)))) ; nor is one that is typed
     ;; A line that nobody echoes for is written to a stream, where its
     ;; cursor is its end, wherever the cursor was said to be: what is
     ;; typed next goes behind the line, and Delete takes its last
@@ -2459,7 +2460,25 @@
                       (declare (ignore code))
                       (if (= point 3)
                           (values (concatenate 'string (subseq line 0 2) "X") 0)
-                          (values line 1)))))))
+                          (values line 1)))))
+    ;; A character that is typed there, or taken back, costs what it did
+    ;; before a line had a cursor: the line is not gone through for it.
+    ;; Two lines are held against each other only when somebody gives
+    ;; another one. The boot that collects at every safe point types a
+    ;; thousand characters on this console (tools/stress.txt), and every
+    ;; turn of a loop is a collection there.
+    (let ((asked 0) (alike #'clara.console::alike))
+      (setf (symbol-function 'clara.console::alike) (lambda (a b) (incf asked) (funcall alike a b)))
+      (unwind-protect
+           (check (list (list "ad" (format nil "abc~A~Ac~Ad~%" rubout rubout rubout)) 0 1)
+                  (list (line-of (list 97 98 99 127 8 99 8 100 10) nil)
+                        asked
+                        (progn (line-of (list 97 up 10)
+                                        (lambda (code line point)
+                                          (declare (ignore code point))
+                                          (concatenate 'string line "!")))
+                               asked)))
+        (setf (symbol-function 'clara.console::alike) alike)))))
 ;; With somebody who echoes for it, a line has a cursor that moves. That
 ;; one is told the line and how many of its characters stand before the
 ;; cursor, whenever either has changed, and nothing is written to the
@@ -2469,10 +2488,10 @@
 ;; cursor goes where the one who is asked about a key says, and to the
 ;; line's end when that is no place of the line.
 (let* ((left (+ char-code-limit 3)) (right (+ char-code-limit 4)) (far (+ char-code-limit 5)) (other (+ char-code-limit 6))
-       (codes (list 97 98 left 99 127 8 8 8 127 100 left left 127 101 right far 102 other 103 left 10))
+       (codes (list 97 98 left 99 8 99 127 8 8 8 127 100 left left 127 101 right far 102 other 103 left 10))
        (said nil) (out (make-string-output-stream)))
-  (check (list "efTAB g" '(("a" 1) ("ab" 2) ("ab" 1) ("acb" 2) ("ac" 2) ("a" 1) ("" 0) ("d" 1) ("d" 0) ("" 0) ("e" 1)
-                          ("e" 1) ("e" 1) ("ef" 2) ("efTAB " 6) ("efTAB g" 7) ("efTAB g" 6))
+  (check (list "efTAB g" '(("a" 1) ("ab" 2) ("ab" 1) ("acb" 2) ("ab" 1) ("acb" 2) ("ac" 2) ("a" 1) ("" 0) ("d" 1) ("d" 0)
+                          ("" 0) ("e" 1) ("e" 1) ("e" 1) ("ef" 2) ("efTAB " 6) ("efTAB g" 7) ("efTAB g" 6))
                (string #\Newline))
          (list (clara.console:read-edited-line
                 (lambda () (pop codes)) out

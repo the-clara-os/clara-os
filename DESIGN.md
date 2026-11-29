@@ -3645,6 +3645,13 @@ architectures (kernel/vm.c).
   editor that every prompt shares, `clara.console:read-edited-line`, has
   a cursor that moves only where somebody echoes for it, and without that
   the cursor is the line's end, as it was.
+- On the console a key costs what it cost before. The line editor knows
+  how much of a line a key leaves as it was, and says so where a stream
+  is written; only a terminal, which may be told any line, looks for the
+  difference itself. The boot that collects at every safe point types a
+  thousand characters on the console, where every call and every turn of
+  a loop is a collection, and a look through the line at every key had
+  that boot take twice its time.
 - Any line that is read in a window has the cursor, a program's as well
   as a listener's. The arrows up and down are a listener's alone, since a
   program's line is not remembered; a line that is typed is changed in

@@ -341,17 +341,12 @@
         (subseq typed 0 count))))
 
 ;; LINE with CHARACTER put in before its character AT, and LINE without
-;; that one. At the line's end, where nearly every character is typed and
-;; taken back, nothing is copied twice for it.
+;; that one: for a cursor that stands inside the line.
 (defun put-in (line at character)
-  (if (= at (length line))
-      (concatenate 'string line (string character))
-      (concatenate 'string (subseq line 0 at) (string character) (subseq line at))))
+  (concatenate 'string (subseq line 0 at) (string character) (subseq line at)))
 
 (defun taken-out (line at)
-  (if (= (1+ at) (length line))
-      (subseq line 0 at)
-      (concatenate 'string (subseq line 0 at) (subseq line (1+ at)))))
+  (concatenate 'string (subseq line 0 at) (subseq line (1+ at))))
 
 ;; How many characters A and B begin with that are the same in both.
 (defun alike (a b)
@@ -391,21 +386,34 @@
 ;; itself, the line that is there is taken back a character at a time, as
 ;; far as the two differ, and the rest of the other one typed after it, as
 ;; a hand would do it.
+;;
+;; A character that is typed at the end of a line, and one that is taken
+;; back from there, cost what they cost before a line had a cursor: one
+;; string made, and one written. Nothing goes through the line for them,
+;; and no function is called that was not called then. One boot of `make
+;; test` types a thousand characters on this console with the collector
+;; at work at every call and at every turn of a loop (tools/stress.txt),
+;; and a look through the line at every key made that boot take twice as
+;; long.
 (defun read-edited-line (next stream &optional echo recall)
   (let ((line "") (point 0))
-    (flet ((becomes (other at)
+    ;; The line is OTHER from now on, with AT of its characters before the
+    ;; cursor. SAME of its first characters are the ones that the line began
+    ;; with, which is what a stream needs to be told and no more.
+    (flet ((becomes (other at same)
              (cond (echo
                     (setq line other
                           point at)
                     (funcall echo line point))
                    (t
-                    (let ((same (alike line other)))
-                      (dotimes (i (- (length line) same))
-                        (write-string *rubout* stream))
-                      (when (< same (length other))
-                        (write-string (subseq other same) stream))
-                      (setq line other
-                            point (length other)))))))
+                    (dotimes (i (- (length line) same))
+                      (write-string *rubout* stream))
+                    (cond ((= (1+ same) (length other))
+                           (write-string (string (char other same)) stream))
+                          ((< same (length other))
+                           (write-string (subseq other same) stream)))
+                    (setq line other
+                          point (length other))))))
       (loop
         (let ((code (funcall next)))
           (cond ((or (= code 13) (= code 10))
@@ -420,20 +428,30 @@
                  (error 'clara:keyboard-interrupt))
                 ((or (= code 8) (and (= code 127) (not echo)))
                  (when (plusp point)
-                   (becomes (taken-out line (1- point)) (1- point))))
+                   (becomes (if (= point (length line))
+                                (subseq line 0 (1- point))
+                                (taken-out line (1- point)))
+                            (1- point) (1- point))))
                 ((= code 127)
                  (when (< point (length line))
-                   (becomes (taken-out line point) point)))
+                   (becomes (taken-out line point) point point)))
                 ((>= code char-code-limit)
                  (when recall
                    (multiple-value-bind (other at) (funcall recall code line point)
                      (when other
                        (let ((typed (if (eq other line) line (typeable other))))
-                         (becomes typed (if (and (integerp at) (<= 0 at (length typed))) at (length typed))))))))
+                         (becomes typed
+                                  (if (and (integerp at) (<= 0 at (length typed))) at (length typed))
+                                  (if echo 0 (alike line typed))))))))
                 (t
-                 (let ((character (typed-character code)))
+                 ;; What TYPED-CHARACTER says, said here: this is done for every key.
+                 (let ((character (cond ((= code 9) #\Space)
+                                        ((>= code 32) (code-char code)))))
                    (when (and character (< (length line) +line-limit+))
-                     (becomes (put-in line point character) (1+ point)))))))))))
+                     (becomes (if (= point (length line))
+                                  (concatenate 'string line (string character))
+                                  (put-in line point character))
+                              (1+ point) point))))))))))
 
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming. While a line is being read, Ctrl-C is a byte like the others,

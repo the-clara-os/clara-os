@@ -2128,10 +2128,21 @@ Rules:
   changes either goes through `becomes`, which tells ECHO the two, the
   line as it is and the place, and nothing of what changed. Without ECHO
   the cursor is the line's end, the stream is written a rubout and a
-  character at a time as far as the two lines differ (`alike`), and
-  Delete does what Backspace does, since the Backspace key of a terminal
-  on the serial port sends that code; with ECHO it takes out the
-  character that the cursor stands at. RECALL is asked with the key, the
+  character at a time as far as the two lines differ, and Delete does
+  what Backspace does, since the Backspace key of a terminal on the
+  serial port sends that code; with ECHO it takes out the character that
+  the cursor stands at. `becomes` is told how many of the line's first
+  characters are as they were, and a key at the end of a line calls
+  nothing there that it did not call before a line had a cursor:
+  `alike` is for a line that RECALL gives where nobody echoes. The boot
+  that collects at every safe point types tools/stress.txt on that
+  console, a thousand characters, and every call of a function in Lisp
+  and every turn of a loop is a collection there. A look through the
+  line at every key, which the first commit of 0.0.79 had, took that
+  boot from 410 seconds to 723 on CI, and the same boot of the kernel
+  that checks itself past its job's hour. After a change to what a key
+  at the first prompt goes through, hold the time of aarch64-stress
+  against main's on the Mac, 38 seconds, before CI does it. RECALL is asked with the key, the
   line and the place, and gives a line and a place, two values; what it
   gives is typed (`typeable`) unless it is the line itself. The codes of
   the arrows are lisp/input.lisp's, which is loaded after

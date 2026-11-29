@@ -4434,7 +4434,7 @@ Infrastructure, done:
   The walk of keys that 0.0.59 brought has the arrows left and right,
   Home, End and Delete among its keys now, and the line editor is
   checked by itself for what it tells whoever echoes. The host tests
-  have 33,075 checks for 32,996.
+  have 33,077 checks for 32,996.
   Sixty mistakes were planted in the two files, a copy of the tree
   each: the tests noticed 57, and the three that got through, a space
   that was not typed, a Delete that moved the cursor back, and a line
@@ -4473,16 +4473,33 @@ Infrastructure, done:
   millisecond for the first fifth of a second now, and every five from
   then on. With nothing else changed that took the Mac's run from 88.0
   seconds to 81.7. With the new checks, which cost 0.6 seconds, the run
-  takes 81.9 seconds on the Mac for main's 87.4, and 84.6 for 90.3 in a
+  takes 82.4 seconds on the Mac for main's 87.4, and 84.6 for 90.3 in a
   container of Ubuntu 26.04 under CI's SBCL, where the two runs that
   failed on main the night before had 116.3 and 117.0 seconds of their
   120 (issue #122). Sixteen whole runs at eight at once passed with it.
-  `make test` on the Mac takes 708 seconds by itself, with its 21 boots,
-  the first x86_64 boot 62; in the container it passed on the tree of
-  before the entry above, with that boot at 76 seconds, as on main. Eight machines at once, four of
-  x86_64 and four of AArch64 without hvf, were typed the first session,
-  and then three times the session of the world that came back, which
-  is the one with the arrows in it: 24 of 24.
+  The first commit of this piece looked through the line at every key
+  on the console as well, to find how much of it a stream had to be
+  told. The boot that collects at every safe point types 1,052
+  characters there (tools/stress.txt), and every turn of that look was
+  a collection: the boot took 723 seconds on CI for main's 410, of its
+  900, and the same boot of the kernel that checks itself was still
+  running when its job's hour was over. On the Mac it had taken 74
+  seconds for main's 38, which nobody had held against main's. The line
+  editor says how much of the line a key leaves as it was now; a key at
+  the end of a line on the console calls what it called in 0.0.78, and
+  that boot takes 38 seconds again. The host tests count that the line
+  is not looked through there. Thirty-one mistakes were planted in that
+  path as it is now: the tests noticed 29, and a line that has no limit
+  and a Backspace that takes the rest of the line with it each got a
+  check.
+  `make test` on the Mac takes 665 seconds by itself, with its 21 boots,
+  the first x86_64 boot 62, where it took 708 with the first commit.
+  With that commit, in a container of Ubuntu 26.04 on the tree of
+  before the entry above, it passed with the first x86_64 boot at 76
+  seconds, as on main; and eight machines at once, four of x86_64 and
+  four of AArch64 without hvf, were typed the first session, and then
+  three times the session of the world that came back, which is the one
+  with the arrows in it: 24 of 24.
   A copy of the disk of Julio's machine, which ran 0.0.78, with a copy
   of his work disk took the build at once, with the 21 forms of his
   `/home/defined.lisp`, his three records, his calendar with the 29th in
