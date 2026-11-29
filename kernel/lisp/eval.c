@@ -194,6 +194,46 @@ lisp property(lisp symbol, lisp indicator)
     return LISP_NIL;
 }
 
+/* A function that SETF writes with has a name of two words, (SETF reader), and no symbol's function is called
+ * that. It lives in a symbol of its own, in no package, whose name says (SETF READER): the reader keeps that
+ * symbol under %SETF on its property list, where SETF looks for it (lisp/boot.lisp, Places), and the symbol keeps
+ * the reader under %SETF-OF, for an error to say whose it is. This makes the symbol when the reader has none yet
+ * and `make` says so, and gives NIL otherwise. */
+lisp lisp_setf_symbol_of(lisp reader, int make)
+{
+    static const char setf[] = "(SETF ";
+    const struct lisp_string *of = lisp_as_string(lisp_as_symbol(reader)->name);
+    uint64_t length = lisp_length(of->header);
+    lisp symbol = property(reader, S.setf_symbol);
+    uint32_t *chars;
+
+    if (lisp_is_symbol(symbol) && symbol != LISP_NIL)
+        return symbol;
+    if (!make)
+        return LISP_NIL;
+    symbol = lisp_make_symbol(NULL, length + sizeof setf);
+    chars = lisp_as_string(lisp_as_symbol(symbol)->name)->chars;
+    for (unsigned i = 0; i < sizeof setf - 1; i++)
+        chars[i] = (uint8_t)setf[i];
+    memcpy(chars + sizeof setf - 1, of->chars, length * sizeof *chars);
+    chars[length + sizeof setf - 1] = ')';
+    lisp_as_symbol(symbol)->plist = lisp_cons(S.setf_of, lisp_cons(reader, LISP_NIL));
+    lisp_as_symbol(reader)->plist = lisp_cons(S.setf_symbol, lisp_cons(symbol, lisp_as_symbol(reader)->plist));
+    return symbol;
+}
+
+/* The same for what stands where a function is named: 0 unless that is (SETF reader), a list of those two and
+ * nothing more, with a symbol other than NIL for the reader. */
+lisp lisp_setf_symbol(lisp name, int make)
+{
+    lisp reader = car(cdr(name));
+
+    if (car(name) != S.setf || !lisp_is_cons(cdr(name)) || cdr(cdr(name)) != LISP_NIL || !lisp_is_symbol(reader) ||
+        reader == LISP_NIL)
+        return 0;
+    return lisp_setf_symbol_of(reader, make);
+}
+
 /* Is a condition of that type one of this type too? DEFINE-CONDITION
  * (lisp/boot.lisp) leaves the parents of a type under %CONDITION on the
  * property list of its name, in the CAR of what it puts there. Every
@@ -299,8 +339,13 @@ COLD lisp unbound_variable(lisp symbol)
     return lisp_fail_as("UNBOUND-VARIABLE", "NAME", symbol, "the variable ~S has no value", symbol);
 }
 
+/* The symbol of a function (SETF name) is said as that name, which is what was written. */
 COLD lisp undefined_function(lisp symbol)
 {
+    lisp reader = property(symbol, S.setf_of);
+
+    if (reader != LISP_NIL)
+        symbol = lisp_cons(S.setf, lisp_cons(reader, LISP_NIL));
     return lisp_fail_as("UNDEFINED-FUNCTION", "NAME", symbol, "the function ~S is not defined", symbol);
 }
 
@@ -858,7 +903,8 @@ static lisp block(lisp name, lisp body, lisp env)
 
 /* A function written in Lisp, or a macro's, called. The parameters go into
  * a frame on top of the environment the function was made in, and a
- * function with a name has a block of that name around its body. */
+ * function with a name has a block of that name around its body, which
+ * for (SETF reader) is the reader. */
 static lisp apply_closure(lisp f, unsigned argc, lisp *argv, lisp whole)
 {
     const struct lisp_function *fn = lisp_as_function(f);
@@ -872,7 +918,9 @@ static lisp apply_closure(lisp f, unsigned argc, lisp *argv, lisp whole)
     if (!g_unwind.to) {
         body = declarations(cdr(fn->code));
         if (!g_unwind.to)
-            value = fn->name == LISP_NIL ? progn(body, base[1]) : block(fn->name, body, base[1]);
+            value = fn->name == LISP_NIL ? progn(body, base[1])
+                                         : block(lisp_is_cons(fn->name) ? car(cdr(fn->name)) : fn->name, body,
+                                                 base[1]);
     }
     unbind(bound);
     g_sp = base;
@@ -947,8 +995,8 @@ static lisp sf_function(lisp args, lisp env)
 
     if (car(name) == S.lambda && lisp_is_cons(name))
         return make_function(LISP_CLOSURE, LISP_NIL, cdr(name), env);
-    if (!lisp_is_symbol(name))
-        return lisp_fail("~S is not the name of a function", name);
+    if (!lisp_is_symbol(name) && !(name = lisp_setf_symbol(name, 1))) /* (SETF reader) is its symbol from here on */
+        return lisp_fail("~S is not the name of a function", car(args));
     local = lookup(env, FUNCTIONS, name);
     f = local ? *local : lisp_as_symbol(name)->function;
     if (f == LISP_UNBOUND)
@@ -1189,7 +1237,9 @@ static lisp sf_throw(lisp args, lisp env)
 }
 
 /* FLET, LABELS and MACROLET: a frame of functions. Those of LABELS are
- * made inside the frame, and can call one another. */
+ * made inside the frame, and can call one another. A function (SETF
+ * reader) is in the frame under the symbol that such a function lives in,
+ * which is what SETF calls and what FUNCTION looks for. */
 static lisp local_functions(lisp args, lisp env, enum lisp_function_kind kind, int inside)
 {
     lisp frame, value = LISP_NIL, body;
@@ -1201,12 +1251,13 @@ static lisp local_functions(lisp args, lisp env, enum lisp_function_kind kind, i
     *g_sp++ = frame;
     for (lisp d = car(args); lisp_is_cons(d); d = lisp_as_cons(d)->cdr, i += 2) {
         lisp definition = lisp_as_cons(d)->car, name = car(definition);
+        lisp symbol = lisp_is_symbol(name) ? name : kind == LISP_MACRO ? 0 : lisp_setf_symbol(name, 1);
 
-        if (!lisp_is_symbol(name) || name == LISP_NIL) {
+        if (!symbol || symbol == LISP_NIL) {
             lisp_fail("~S cannot be the name of a function", name);
             goto out;
         }
-        lisp_as_vector(frame)->items[i] = name;
+        lisp_as_vector(frame)->items[i] = symbol;
         lisp_as_vector(frame)->items[i + 1] = make_function(kind, name, cdr(definition), inside ? frame : env);
     }
     body = declarations(cdr(args));
@@ -1389,16 +1440,19 @@ static lisp sf_declare(lisp args, lisp env)
     return lisp_fail("a DECLARE where a form has to be: it belongs at the start of a body");
 }
 
+/* DEFUN and DEFMACRO. A function can be (SETF reader), the one that SETF writes a place with: it is the
+ * function of the symbol that the reader keeps for it, and has the name as it was written. */
 static lisp define(lisp args, lisp env, enum lisp_function_kind kind)
 {
     lisp name = car(args), old;
+    lisp symbol = lisp_is_symbol(name) ? name : kind == LISP_MACRO ? 0 : lisp_setf_symbol(name, 1);
 
-    if (!lisp_is_symbol(name) || name == LISP_NIL)
+    if (!symbol || symbol == LISP_NIL)
         return lisp_fail("~S cannot be the name of a function", name);
-    old = lisp_as_symbol(name)->function;
+    old = lisp_as_symbol(symbol)->function;
     if (old != LISP_UNBOUND && lisp_function_kind(old) == LISP_SPECIAL_OPERATOR)
         return lisp_fail("~S is a special operator, and stays one", name);
-    lisp_set_function(name, make_function(kind, name, cdr(args), env));
+    lisp_set_function(symbol, make_function(kind, name, cdr(args), env));
     return name;
 }
 
@@ -2085,6 +2139,8 @@ void lisp_eval_init(const struct boot_file *files)
     S.condition = lisp_symbol_in(cl, "%CONDITION", 0);
     S.compiler = lisp_symbol_in(cl, "%COMPILER", 0);
     S.setf = lisp_symbol_in(cl, "SETF", 1);
+    S.setf_symbol = lisp_symbol_in(cl, "%SETF", 0);
+    S.setf_of = lisp_symbol_in(cl, "%SETF-OF", 0);
     for (unsigned i = 0; i < sizeof specials / sizeof specials[0]; i++) {
         symbol = lisp_symbol_in(cl, specials[i].name, specials[i].fn != sf_quasiquote);
         if (lisp_as_symbol(symbol)->function == LISP_UNBOUND)

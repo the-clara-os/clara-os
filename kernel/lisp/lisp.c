@@ -921,7 +921,9 @@ static const struct {
     { "(let ((l '(1 2))) (list (pop l) l))", "(1 (2))" },
     { "(let ((i 0) (v (vector 0 0))) (incf (aref v (incf i))) (list i v))", "(1 #(0 1))" },
     { "(progn (setf (get 'thing 'colour) 'red) (get 'thing 'colour))", "RED" },
-    { "(setf (no-such-place 1) 2)", "error: SETF does not know the place (NO-SUCH-PLACE 1)" },
+    /* asking FBOUNDP for (SETF name) makes nothing of the name: the place is still one that SETF does not know */
+    { "(progn (fboundp '(setf no-such-place)) (setf (no-such-place 1) 2))",
+      "error: SETF does not know the place (NO-SUCH-PLACE 1)" },
     /* a place that a function (SETF name) writes, which is given the new value first: the one that is there
        when the SETF is expanded, or the one that is found when the form runs */
     { "(let ((c (list 1))) (cl::%set-symbol-function (cl::%setf-name 'first-of)"
@@ -932,6 +934,53 @@ static const struct {
       " (setf (item-of (progn (push 'list order) c) (progn (push 'n order) 1)) (progn (push 'value order) 'b))"
       " (list c (reverse order)))",
       "((1 B) (LIST N VALUE))" },
+    /* such a function made by DEFUN, which has the name as it is written: SETF calls it, FUNCTION gives it and
+       FBOUNDP knows of it, and its block has the name that the place is written with */
+    { "(let ((l (list 1 2 3)))"
+      " (list (defun (setf third-of) (value list) (setf (car (cddr list)) value)) (setf (third-of l) 30) l"
+      " (funcall #'(setf third-of) 31 l) (apply (function (setf third-of)) (list 32 l))"
+      " (prin1-to-string #'(setf third-of)) (fboundp '(setf third-of)) (fboundp '(setf nobody-wrote-this))"
+      " (symbol-name (cl::%setf-name 'third-of)) (eq (cl::%setf-name 'third-of) (cl::%setf-name 'third-of))))",
+      "((SETF THIRD-OF) 30 (1 2 32) 31 32 \"#<FUNCTION (SETF THIRD-OF)>\" T NIL \"(SETF THIRD-OF)\" T)" },
+    { "(progn (defun (setf early) (value list) \"Sets the first.\" (declare (ignorable value))"
+      " (when (null list) (return-from early 'none)) (setf (car list) value))"
+      " (let ((l (list 1))) (list (setf (early nil) 5) (setf (early l) 6) l)))",
+      "(NONE 6 (6))" },
+    /* one of FLET is the one that a SETF inside the form calls and that FUNCTION gives there, before the one
+       that everybody has, and a function that was made there goes on calling it */
+    { "(let ((l (list 1 2)))"
+      " (defun (setf top-of) (value list) (setf (car list) (list 'global value)))"
+      " (list (flet (((setf top-of) (value list) (setf (car list) (list 'local value))))"
+      " (list (setf (top-of l) 1) (funcall #'(setf top-of) 2 l)))"
+      " (setf (top-of l) 3)"
+      " (funcall (flet (((setf top-of) (value list) (list value list))) (lambda (x) (setf (top-of x) 'kept))) 'x)))",
+      "(((LOCAL 1) (LOCAL 2)) (GLOBAL 3) (KEPT X))" },
+    /* those of LABELS call themselves and one another */
+    { "(let ((l (list (list (list 1)))))"
+      " (labels (((setf deep) (value list)"
+      " (if (consp (car list)) (setf (deep (car list)) value) (setf (car list) value)))"
+      " ((setf twice) (value list) (list (setf (deep list) value) (setf (deep list) (* 2 value)))))"
+      " (list (setf (twice l) 4) l)))",
+      "((4 8) (((8))))" },
+    /* outside the form there is no such function, and the place says so in the words of a call */
+    { "(let ((l (list 1)))"
+      " (list (flet (((setf only-here) (value list) (setf (car list) value))) (setf (only-here l) 2))"
+      " (handler-case (setf (only-here l) 3) (undefined-function (c) (list (cell-error-name c) (princ-to-string c))))"
+      " (fboundp '(setf only-here)) l))",
+      "(2 ((SETF ONLY-HERE) \"the function (SETF ONLY-HERE) is not defined\") NIL (2))" },
+    /* what is no name of a function, for the forms that take one, and a name that nothing has defined */
+    { "(defun (setf) (value) value)", "error: (SETF) cannot be the name of a function" },
+    { "(defun (setf a b) (value) value)", "error: (SETF A B) cannot be the name of a function" },
+    { "(defun (setf 5) (value) value)", "error: (SETF 5) cannot be the name of a function" },
+    { "(defun (setf nil) (value) value)", "error: (SETF NIL) cannot be the name of a function" },
+    { "(defun (getf a) (value) value)", "error: (GETF A) cannot be the name of a function" },
+    { "(defmacro (setf a) (value) value)", "error: (SETF A) cannot be the name of a function" },
+    { "(flet (((setf 5) (value) value)) 1)", "error: (SETF 5) cannot be the name of a function" },
+    { "(macrolet (((setf a) (value) value)) 1)", "error: (SETF A) cannot be the name of a function" },
+    { "(function (setf 5))", "error: (SETF 5) is not the name of a function" },
+    { "#'(setf never-written)", "error: the function (SETF NEVER-WRITTEN) is not defined" },
+    { "(fboundp '(setf 5))", "error: FBOUNDP wants the name of a function, and (SETF 5) is not one" },
+    { "(list (fboundp 'car) (fboundp 'no-such-function) (fboundp nil) (fboundp '(setf car)))", "(T NIL NIL NIL)" },
     { "(handler-case (setf ((lambda (x) x) 1) 2) (error () 'no-place))", "NO-PLACE" },
     /* names that stand for forms */
     { "(let ((pair (cons 1 2))) (symbol-macrolet ((head (car pair)) (tail (cdr pair)))"
@@ -1618,9 +1667,18 @@ static const struct {
     { "(compile nil 5)",
       "error: COMPILE takes a function or a LAMBDA form, and 5 is neither" },
     { "(compile 5)",
-      "error: COMPILE takes the name of a function, a symbol, and 5 is not one" },
+      "error: COMPILE takes the name of a function, a symbol or (SETF symbol), and 5 is not one" },
     { "(compile 'no-such-function)",
       "error: the function NO-SUCH-FUNCTION is not defined" },
+    /* the name of a function that SETF writes with */
+    { "(defun (setf tail-of) (value list) (setf (cdr list) value))"
+      " (list (compiled-function-p #'(setf tail-of)) (compile '(setf tail-of)) (compiled-function-p #'(setf tail-of))"
+      " (let ((l (list 1))) (setf (tail-of l) 2) l) (nth-value 2 (function-lambda-expression #'(setf tail-of))))",
+      "(NIL (SETF TAIL-OF) T (1 . 2) (SETF TAIL-OF))" },
+    { "(compile '(setf never-defined))",
+      "error: the function (SETF NEVER-DEFINED) is not defined" },
+    { "(compile '(setf 5))",
+      "error: COMPILE takes the name of a function, a symbol or (SETF symbol), and (SETF 5) is not one" },
     { "(compile 'when)",
       "error: COMPILE takes a function or a LAMBDA form, and #<MACRO WHEN> is neither" },
     { "(let ((n 1)) (compile nil (lambda () n)))",

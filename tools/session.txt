@@ -31,8 +31,6 @@ NIL
 error: the result is an integer too large for a fixnum, and there are no larger integers yet
 > (list (clara.native:translated-p 'fact) (clara.native:translated-p 'mapcar) clara.native:*translate* (fact 20))
 (T T T 2432902008176640000)
-> (list (handler-case (fact 21) (error () 'too-large)) (handler-case (fact 'one) (type-error () 'not-a-number)))
-(TOO-LARGE NOT-A-NUMBER)
 > (setq clara.native:*translate* nil)
 NIL
 > (defun slow (n &optional (step 1)) (let ((sum 0)) (dotimes (i n) (setq sum (+ sum (* i step)))) sum))
@@ -75,31 +73,16 @@ POINT
 DEPTH
 > (list (let ((*depth* 1)) (depth)) (depth))
 (1 0)
-> (dotimes (i 3) (format t "~D squared is ~D~%" i (* i i)))
-0 squared is 0
-1 squared is 1
-2 squared is 4
-NIL
-> (format t "no new line")
-no new line
-NIL
 > (car '(a . b)) 'hello "world" #\! (values) (list 1.5)
 A
 HELLO
 "world"
 #\!
 error: a ratio or a floating-point number, which this Lisp does not have yet, at line 1, column 50
-> (cdr 5)
-error: CDR wants a list, and 5 is not one
-> (no-such-function 1 2)
-error: the function NO-SUCH-FUNCTION is not defined
 > (defun forever (n) (+ 1 (forever n)))
 FOREVER
 > (forever 1)
 error: the stack is full: the forms are nested too deep, or a function calls itself without end
-> two) forms
-error: the variable TWO has no value
-error: a closing parenthesis that closes nothing, at line 1, column 4
 > (define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)))
 LOW-FUEL
 > (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c)))

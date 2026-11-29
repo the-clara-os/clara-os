@@ -878,7 +878,7 @@
   (let ((codes (clara.unsafe:untranslated-code)) (own (find-package "CLARA.NATIVE")) (first 0))
     (dotimes (i (length codes))
       (let ((name (aref (aref codes i) 2)))
-        (when (and name (eq (symbol-package name) own))
+        (when (and name (symbolp name) (eq (symbol-package name) own))
           (install (aref codes i)))))
     (setq first (clara.unsafe:native-functions))
     (dotimes (i (length codes))

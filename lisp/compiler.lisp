@@ -296,7 +296,8 @@
     (list (reverse required) (reverse optional) rest keyed (reverse keys) allow (reverse aux))))
 
 ;; A function: its parameters, then its body, with a block of its name
-;; around it when it has one. The arguments arrive in its first slots, in
+;; around it when it has one, which for (SETF name) is the name that a
+;; call of it is written with. The arguments arrive in its first slots, in
 ;; the order of the lambda list (kernel/lisp/vm.c), and STEPS says what is
 ;; left to do about each: bind it if it is special, put it in a cell if it
 ;; is shared and set, work its default out if it got no argument.
@@ -332,7 +333,7 @@
         (push (list :aux (bind-name (car parameter) inner) value) steps)))
     (setf (fn-steps fn) (reverse steps)
           (fn-body fn) (if name
-                           (convert-block name (body-forms body) inner)
+                           (convert-block (if (consp name) (cadr name) name) (body-forms body) inner)
                            (convert-progn (body-forms body) inner)))
     fn))
 
@@ -346,10 +347,13 @@
   (let ((name (cadr form)))
     (cond ((and (consp name) (eq (car name) 'lambda))
            (list :closure (convert-function nil (cadr name) (cddr name) env)))
-          ((not (symbolp name))
+          ((not (or (symbolp name) (setf-name-p name)))
            (problem :error "~S is not the name of a function" name))
-          (t (let ((local (assoc name (env-functions env))))
-               (cond ((null local) (list :function name))
+          (t (let* ((known (if (symbolp name) name (known-as name)))
+                    (local (if (symbolp known)
+                               (assoc known (env-functions env))
+                               (assoc known (env-functions env) :test #'equal))))
+               (cond ((null local) (list :function known))
                      ((consp (cdr local))
                       (problem :error "~S is a macro or a special operator, not a function" name))
                      (t (use (cdr local) env) (list :ref (cdr local)))))))))
@@ -473,9 +477,29 @@
 (defun c-throw (form env)
   (list :throw (convert (cadr form) env) (convert (caddr form) env)))
 
-(defun function-name (definition)
+;; A function's name is a symbol, or (SETF symbol) for the function that
+;; SETF writes a place with, which is given the new value first.
+(defun setf-name-p (name)
+  (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (null (cddr name))
+       (cadr name) (symbolp (cadr name))))
+
+;; What the machine and the functions in sight know a function by. The
+;; function (SETF name) lives in a symbol of its own, which the name keeps
+;; and which a SETF of such a place calls (lisp/boot.lisp, Places): that
+;; symbol is asked for here, the one place where this file names something
+;; of the substrate's that begins with a %. Under SBCL, whose FDEFINITION
+;; the machine of the tests asks and whose SETF calls #'(SETF name), such
+;; a function is known by its name.
+(defun known-as (name)
+  (if (consp name)
+      #+clara (cl::%setf-name (cadr name))
+      #-clara name
+      name))
+
+;; The name of a definition: a macro's is a symbol.
+(defun function-name (definition &optional macro)
   (let ((name (car definition)))
-    (unless (and name (symbolp name))
+    (unless (or (and name (symbolp name)) (and (not macro) (setf-name-p name)))
       (problem :error "~S cannot be the name of a function" name))
     name))
 
@@ -488,7 +512,7 @@
       (let* ((name (function-name definition))
              (function (convert-function name (cadr definition) (cddr definition) env))
              (variable (make-var :name name :fn (env-fn env) :slot (new-slot (env-fn env)))))
-        (setf (env-functions inner) (cons (cons name variable) (env-functions inner)))
+        (setf (env-functions inner) (cons (cons (known-as name) variable) (env-functions inner)))
         (push (cons variable (list :closure function)) bindings)))
     (list :let nil (reverse bindings) (convert-progn (body-forms (cddr form)) inner))))
 
@@ -497,7 +521,7 @@
     (dolist (definition (cadr form))
       (let ((variable (make-var :name (function-name definition) :fn (env-fn env)
                                 :slot (new-slot (env-fn env)) :assigned t)))
-        (setf (env-functions inner) (cons (cons (car definition) variable) (env-functions inner)))
+        (setf (env-functions inner) (cons (cons (known-as (car definition)) variable) (env-functions inner)))
         (push variable variables)))
     (setq variables (reverse variables))
     (dolist (definition (cadr form))
@@ -516,7 +540,7 @@
   (let ((inner (copy-env env))
         (outside (make-env :functions (remove-if-not (lambda (entry) (consp (cdr entry))) (env-functions env)))))
     (dolist (definition (cadr form))
-      (let ((name (function-name definition)))
+      (let ((name (function-name definition t)))
         (setf (env-functions inner)
               (cons (list* name :macro
                            (clara.unsafe:make-compiled-function
@@ -585,9 +609,15 @@
   (declare (ignore form env))
   (problem :error "a DECLARE where a form has to be: it belongs at the start of a body"))
 
+;; DEFUN gives the name as it was written: the machine leaves the symbol
+;; whose function it has set, which for (SETF name) is another.
 (defun c-defun (form env)
-  (list :fset (function-name (cdr form))
-        (list :closure (convert-function (cadr form) (caddr form) (cdddr form) env))))
+  (let* ((name (function-name (cdr form)))
+         (set (list :fset (known-as name)
+                    (list :closure (convert-function name (caddr form) (cdddr form) env)))))
+    (if (consp name)
+        (list :progn (list set (list :const name)))
+        set)))
 
 ;; A macro is a function of the form that calls it: the form whole, of
 ;; which the function takes the subforms apart as the lambda list says, and
@@ -604,7 +634,7 @@
 ;; DEFMACRO: the function is made where the form stands, so that it sees
 ;; the variables there, and becomes the macro of the name.
 (defun c-defmacro (form env)
-  (let ((name (function-name (cdr form))))
+  (let ((name (function-name (cdr form) t)))
     (list :defmacro name (list :closure (convert-expander name (caddr form) (cdddr form) env)))))
 
 (defun convert-defvar (form env always)

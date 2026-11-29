@@ -2620,15 +2620,36 @@ architectures (kernel/vm.c).
   (tools/objects.txt), and that the digits are the address, at a kernel
   (tools/resumed.txt).
 - A function that SETF writes with has the name (SETF name) in Common
-  Lisp. Here it lives in a symbol of its own that the name keeps on its
-  property list, and SETF calls it for a place that begins with a name
-  which is no macro's and has no writer of the older kind (DEFSETF): by
-  that symbol when the function is there as the SETF is expanded, and
-  found when the form runs otherwise, so a function can be compiled
-  before the class whose accessor it writes with. DEFGENERIC, DEFMETHOD
-  and the accessors of a class make such functions. DEFUN and FUNCTION do
-  not take such a name: that is the evaluator's and the compiler's to
-  learn, and nothing needed it.
+  Lisp. Here it lives in a symbol of its own, in no package, that the
+  name keeps on its property list, and every form that takes the name
+  of a function takes that symbol for such a name: DEFUN, FUNCTION, FLET
+  and LABELS in the evaluator and in the compiler, FBOUNDP, COMPILE and
+  DISASSEMBLE (Julio's issue #70), and DEFGENERIC, DEFMETHOD and the
+  accessors of a class, which were the first to make such functions.
+  Below those forms nothing knows of the name. The machine has no
+  instruction for it, a call of the function is the call of a symbol's
+  function like any other, and a function of FLET's is in the frame, or
+  among the functions that the compiler has in sight, under that
+  symbol. The function itself carries the name as it was written, which
+  is what the printer, an error and FUNCTION-LAMBDA-EXPRESSION say, and
+  the block around its body has the second word of it. SETF calls the
+  symbol for a place that begins with a name which is no macro's and has
+  no writer of the older kind (DEFSETF): as a call like any other when
+  the name has such a symbol as the SETF is expanded, which is how the
+  function of an FLET around the form is the one that is called, and by
+  looking for the symbol when the form runs otherwise, so a function can
+  be compiled before the class whose accessor it writes with. The two
+  say it differently when there is no function: "the function (SETF
+  NAME) is not defined", as a call does and as SBCL does, once (SETF
+  name) has been written where a function is named, and "SETF does not
+  know the place", as before, for a name that never was. Considered and
+  not done: the name as a constant of the code, for the machine to find
+  the symbol by, which is one look at a property list for every place
+  that is written, two instructions that take another kind of constant,
+  and code for the processor that has to learn of it; and the words of
+  a call for every unknown place, which is simpler and is what Common
+  Lisp says, and changes what a mistyped place has said here since SETF
+  was there.
 - SYMBOL-MACROLET is a special form of the evaluator's and a converter of
   the compiler's, which WITH-SLOTS and WITH-ACCESSORS are written with:
   a name stands for a form, where it is evaluated and where it is set.

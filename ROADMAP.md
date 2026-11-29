@@ -3868,6 +3868,112 @@ Infrastructure, done:
   slot held, which was so before and is why no form of the transcript
   about a class that is defined again has such a slot (#273).
   `change-class` keeps such a value.
+- **A function of the name (SETF name)** (2026-11-28, version 0.0.73).
+  `(defun (setf third-of) (value list) ...)` is there, which is Julio's
+  issue #70, and with it the three other forms that the issue shows:
+  `#'(setf third-of)`, `(fboundp '(setf third-of))`, and an FLET or a
+  LABELS that makes such a function for the forms inside it. The four
+  were answered with "(SETF THIRD-OF) cannot be the name of a function",
+  "is not the name of a function" and "FBOUNDP wants a symbol", and
+  answer as SBCL does now. COMPILE and DISASSEMBLE take such a name as
+  well, since they take the name of a function. Until now the function
+  that SETF writes a place with was a generic function or nothing, made
+  by DEFGENERIC, DEFMETHOD or the accessor of a class. It lived in a
+  symbol of its own that the name keeps, and that is where the new forms
+  put theirs and look for it: nothing changes for the machine, which has
+  no instruction that knows of such a name, and a place is written by
+  the call of a symbol's function like any other. The function has the
+  name as it was written, `#<FUNCTION (SETF THIRD-OF)>`, DEFUN gives
+  that name, and the block around its body is called `third-of`. A
+  function of FLET's or of LABELS' comes before the one that everybody
+  has, for a SETF inside the form and for FUNCTION there, and a function
+  that was made inside goes on calling it. A macro cannot have such a
+  name.
+  What a place says that no function writes. A place whose name has
+  been written as `(setf name)` where a function is named, in a DEFUN,
+  an FLET or a `#'`, says "the function (SETF NAME) is not defined",
+  which is what a call says and what SBCL says of every such place. A
+  place whose name never was says "SETF does not know the place", as
+  before (#276). FBOUNDP makes nothing of a name that it is asked
+  for. `(fboundp 5)` says "FBOUNDP wants the name of a function" where
+  it said "a symbol", and COMPILE "a symbol or (SETF symbol)".
+  How it is made. `lisp_setf_symbol` (eval.c) is the one place that
+  knows the symbol of such a name, and makes it; `cl::%setf-name`, which
+  lisp/boot.lisp had in Lisp, is that function now. The evaluator's
+  DEFUN, FUNCTION, FLET and LABELS and FBOUNDP go through it, and the
+  compiler's four through `known-as` (lisp/compiler.lisp), the one place
+  where that file names something of the substrate's that begins with a
+  %, under `#+clara`: under SBCL such a function is known by its name,
+  which is what SBCL's FDEFINITION takes and what SBCL's SETF asks for,
+  so the tests there hold the compiler to SBCL's own answers. The name
+  of a function, and of code, is a symbol, `(setf symbol)` or NIL from
+  here on. One place took it for a symbol without looking,
+  `clara.native:translate-all`, which a function of such a name that was
+  made while nothing was translated would have stopped.
+  How it was checked. 17 texts of the evaluator's self-test and 3 of the
+  ones for COMPILE, which every boot from the files evaluates, compiles
+  three ways and has the processor run: the issue's forms, the block,
+  one of FLET before the one that everybody has, two of LABELS that call
+  each other, the place outside the form, and what is refused, in the
+  words of each form. Under SBCL the compiler is given the same forms
+  and held to what SBCL makes of them, and the transcript of the object
+  system has an accessor's function by `#'(setf cork)`, a DEFUN beside
+  it and an FLET over it, answered alike by lisp/clos.lisp, by SBCL's
+  own object system and by a kernel. The session of a world that came
+  back types a function of that name while nothing is translated, has
+  everything translated, lists its instructions by its name and calls
+  one of FLET's in its place; the manual's own session has the issue's
+  forms, and asks for the function again after a start from the saved
+  world. The host tests have 30,521 checks for 30,439.
+  34 mistakes were planted, one at a time in a copy of the
+  tree, in eval.c, builtin.c, vm.c, lisp/boot.lisp, lisp/compiler.lisp,
+  lisp/native.lisp and the machine of the tests, and each was noticed,
+  by a boot or by the host tests, with a copy that was left alone
+  passing both. Writing them down first showed three that nothing would
+  have noticed: the name of the symbol itself, FBOUNDP making a symbol,
+  and DISASSEMBLE by such a name; and two were first noticed by nothing,
+  that one and the look in `translate-all`, since the texts of the
+  self-test are read in a package that is gone before anything is
+  translated. They have their forms in tools/resumed.txt.
+  Measured. Where x86_64 is emulated on the Mac, the kernel's clock says
+  19.62 seconds at the first form that is typed where main's says 19.43,
+  three boots of each in turn, which differ by 0.3 among themselves: the
+  compiler compiles itself and lisp/boot.lisp in 1.65 seconds for 1.60,
+  and the processor runs the texts in 1.74 for 1.67. The texts were 24
+  at first, then ten longer ones with HANDLER-CASE around each refusal,
+  which cost more than the 24 had, and are 20 short ones now. CI's first
+  x86_64 boot has a second or two of its ninety left on a slow runner
+  (issue #213), so six checks that ask nothing of a first boot went from
+  tools/session.txt to tools/resumed.txt, some 0.14 seconds of typing on
+  the Mac and more where typing is dearer. The world has three
+  functions more, 2,908 on AArch64; lisp/compiler.lisp has 1,440 lines
+  for 1,410, and the self-test 507 texts for the evaluator where it had
+  490.
+  `make test` on the Mac takes 640 seconds, the first x86_64 boot 61 as
+  before; after that run the session of a world that came back got its
+  forms about the translator and a line of the manual's session was
+  broken in two, and the five boots that type those were run again.
+  In a container of
+  Ubuntu 26.04 `make test` took 1,010 seconds, the first x86_64 boot 75 as
+  on main, the boot that is typed the transcript 47 and the boot that
+  collects at every safe point 227.
+  Both sanitizers were run, since C changed: `make sanitize` ended
+  without a report, and the twenty-one boots of `make test
+  SANITIZE=undefined` passed in 652 seconds on the Mac.
+  A copy of the disk of Julio's machine, which ran 0.0.69, with a copy
+  of his work disk took the build at once, with the 21 forms of his
+  `/home/defined.lisp`, his six commands that push, pull and load, his
+  three records, his calendar, and Galculator and Calendar in the list
+  of applications; none of his files has a place that a function
+  writes. The issue's forms were typed there, and after a start in the
+  world that it saved the function `(setf third-of)` was still there.
+  What it left: FDEFINITION and FMAKUNBOUND are not there, and the two
+  functions of `clara.native` that take a function or a symbol take no
+  such name (#275); what a place says that no function writes, above
+  (#276); a function `(setf car)` is taken and never called, since a
+  place that DEFSETF knows is written its way (#277); and SETF
+  does not see a macro of MACROLET in a place, which is older and was
+  met here (#278).
 
 Infrastructure, for sessions with budget left over:
 
@@ -5917,12 +6023,10 @@ M20a, M20b and M20c, objects, what they left:
   `update-instance-for-redefined-class` for a program to say what
   becomes of an instance, and `make-instances-obsolete` were #69, and
   are there since 0.0.72 ("An instance that is given another class",
-  above).
-- A function `(setf name)` is a generic function or nothing. DEFUN and
-  FUNCTION take no such name, which is the evaluator's and the
-  compiler's to learn (`sf_defun`, `sf_function`, `c-defun`): the
-  function lives in a symbol that the name keeps, so it is a matter of
-  which symbol those two write to and read from. This is #70.
+  above). A function `(setf name)` that is no generic function, by
+  DEFUN, FLET or LABELS, and such a name for FUNCTION and FBOUNDP, were
+  #70, and are there since 0.0.73 ("A function of the name (SETF
+  name)", above).
 - The keywords of a call are not held against the methods. The standard
   has a generic function refuse a keyword that none of the methods which
   fit takes; here only MAKE-INSTANCE and REINITIALIZE-INSTANCE do that,
@@ -6888,7 +6992,8 @@ No milestone yet, to be picked up when they start to matter:
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
   MULTIPLE-VALUE-BIND and HANDLER-CASE are special forms here and macros
   in Common Lisp, so MACROEXPAND-1 leaves them as they are.
-  MACROEXPAND-1 does not see the macros of a MACROLET.
+  MACROEXPAND-1 does not see the macros of a MACROLET, so SETF does not
+  see one in a place (#278).
 - The collector goes through the whole heap every time, and no Lisp
   thread runs meanwhile, so its time grows with what is in use; nothing
   has measured it.

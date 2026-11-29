@@ -304,6 +304,20 @@ DEPTH
 &gt; (list (let ((*depth* 1)) (depth)) (depth))
 (1 0)</pre>
     <p>A function takes its arguments in the ways Common Lisp has: required ones, <code>&amp;optional</code> ones with their defaults, the rest as a list, and by keyword. A macro can take a list apart in its own list of parameters. A variable that <code>defvar</code> or <code>defparameter</code> made is special: binding it with <code>let</code> changes what every function sees until the <code>let</code> is over, as <code>*depth*</code> shows above. <code>macrolet</code> makes macros for the forms inside it, and <code>symbol-macrolet</code> names that stand for forms there: inside <code>(symbol-macrolet ((head (car pair))) ...)</code>, <code>head</code> is read and set as <code>(car pair)</code> is.</p>
+<pre class="session">&gt; (defvar *trio* (list 1 2 3))
+*TRIO*
+&gt; (defun (setf third-of) (value list) (setf (car (cddr list)) value))
+(SETF THIRD-OF)
+&gt; (setf (third-of *trio*) 30)
+30
+&gt; (list *trio* #'(setf third-of) (fboundp '(setf third-of)))
+((1 2 30) #&lt;FUNCTION (SETF THIRD-OF)&gt; T)
+&gt; (flet (((setf top) (value list) (setf (car list) value)))
+    (setf (top *trio*) 10) *trio*)
+(10 2 30)
+&gt; (setf (top *trio*) 11)
+error: the function (SETF TOP) is not defined</pre>
+    <p>A function can have a name of two words, <code>(setf third-of)</code>. It is the function that <code>setf</code> writes the place <code>(third-of ...)</code> with, and it gets the new value before the other arguments. What the <code>setf</code> gives is what the function gives, so a function of this kind gives the value back. <code>defun</code> makes one for everybody, and <code>flet</code> and <code>labels</code> make one for the forms inside them, as <code>(setf top)</code> above, which is gone when the <code>flet</code> is over. <code>#'(setf third-of)</code> is the function itself, and <code>fboundp</code>, <code>compile</code> and <code>disassemble</code> take such a name where they take a symbol. A macro cannot have one. A place that <code>setf</code> has another way to write, <code>(car list)</code> or one whose writer <code>defsetf</code> named, is written that way, and a function <code>(setf car)</code> would never be called.</p>
 
     <h3 id="data">Numbers, text and lists</h3>
 <pre class="session">&gt; (fact 21)
@@ -541,7 +555,7 @@ error: SIZE has no method for the arguments (#\a)</pre>
 &gt; (mapcar #'made-of (list #'car #'double (lambda (x) x) #'made-of))
 (CODE METHODS CODE METHODS)</pre>
     <p>The classes that the language begins with: <code>t</code>, which everything is; <code>number</code>, <code>real</code>, <code>rational</code>, <code>integer</code> and <code>fixnum</code>, which is the class of every integer; <code>character</code>; <code>symbol</code>; <code>sequence</code>, <code>list</code>, <code>cons</code> and <code>null</code>, which is the class of <code>nil</code>, a symbol and a list at once; <code>array</code>, <code>vector</code> and <code>string</code>; <code>function</code>, with <code>generic-function</code> and <code>standard-generic-function</code> below it; <code>package</code> and <code>stream</code>. A type that <code>defstruct</code> made is a class, below <code>structure-object</code>, and so is a type of condition.</p>
-    <p>A function that <code>setf</code> writes with is a generic function of the name <code>(setf balance)</code>, which gets the new value before its other arguments: <code>:accessor</code> makes one, and <code>(defmethod (setf balance) :after (value (account account)) ...)</code> adds to it like to any other.</p>
+    <p>A function that <code>setf</code> writes with can be a generic function, of the name <code>(setf balance)</code>, which gets the new value before its other arguments like <a href="#defining">any function of such a name</a>: <code>:accessor</code> makes one, <code>(defmethod (setf balance) :after (value (account account)) ...)</code> adds to it like to any other, and <code>#'(setf balance)</code> is that generic function.</p>
 
     <h3 id="combinations">How methods are put together</h3>
 <pre class="session">&gt; (defgeneric total (thing) (:method-combination +))
@@ -723,7 +737,6 @@ KIND
     <ul>
       <li><code>defgeneric</code> takes <code>:method</code>, <code>:method-combination</code>, <code>:argument-precedence-order</code> and <code>:documentation</code>, and nothing else. What <code>:documentation</code> says, there and in <code>define-method-combination</code>, is read and forgotten, and so is the <code>:description</code> of a group of methods.</li>
       <li>There is no metaobject protocol: a class is of the class <code>standard-class</code>, and <code>:metaclass</code> is refused. Only a class that <code>defclass</code> made can have a class below it, and only an instance of such a class can be given another.</li>
-      <li>A function <code>(setf name)</code> is made by <code>defgeneric</code>, <code>defmethod</code>, <code>:accessor</code> or <code>:writer</code>. <code>(defun (setf name) ...)</code> and <code>#'(setf name)</code> are not there.</li>
       <li>There is no <code>find-method</code>, <code>remove-method</code>, <code>add-method</code> or <code>ensure-generic-function</code>: a method that was defined by mistake stays, until one for the same classes takes its place.</li>
       <li>The keywords that a generic function is called with are not held against the ones its methods take, as they are when an instance is made.</li>
       <li>A condition is written as the system writes one, whatever method of <code>print-object</code> is written for its type.</li>
@@ -962,6 +975,8 @@ lisp: and with it 781 KiB of code for the processor</code></pre>
     <p>The second line is what the world's functions are <a href="#processor">for the processor</a>, which is saved with them. And at the prompt, what was defined is defined:</p>
 <pre class="session again">&gt; (list (fact 10) (compiled-function-p #'fact) (clara.native:translated-p 'fact))
 (3628800 T T)
+&gt; (list (setf (third-of *trio*) 3) *trio*)
+(3 (10 2 3))
 &gt; (hello)
 hello from a file
 NIL
