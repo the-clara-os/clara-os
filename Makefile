@@ -223,8 +223,14 @@ sanitize: $(HOST)/clara
 # first boot writes files to the volume and ends by saving the world there
 # (tools/session.txt), and the second boot, from a copy of that disk, has
 # to find the image, start from it, and answer for what the first one
-# defined (tools/resumed.txt). After every boot the host's own checker of
-# FAT volumes looks at the disk. Three of the boots that follow start from
+# defined (tools/resumed.txt). A first boot is given three minutes, where
+# a boot has a minute and a half unless its line says otherwise (TIMEOUT=,
+# tools/boottest.sh): it makes the world of the files, and its session is
+# the longest that all three machines are typed. Where CI emulates x86_64
+# on one of its slow runners that boot came to its end less than a second
+# after the minute and a half was over, with every answer as the session
+# has it (issue #213). After every boot the host's own checker of FAT
+# volumes looks at the disk. Three of the boots that follow start from
 # a disk of 300 MiB that tools/mkdisk.py made of a first session's, with
 # every file of it (--grow), which is how tools/run.sh gives a machine
 # whose disk is too small for its world a larger one: the second boot on
@@ -350,12 +356,12 @@ POWER :=SESSION=tools/power.txt MARKER='^clara: turning the machine off' EXPECT=
 AS_UTM := UTM=1 SESSION=tools/utm.txt EXPECT='^lisp: the heap is an image;;^usb: .* is a USB controller: 8 ports, and at them 3 devices;;^input: .* is a tablet, QEMU USB Tablet;;^input: .* is a mouse, QEMU USB Mouse;;^input: .* is a keyboard, QEMU USB Keyboard;;^sound: .* is a sound card of Intel.s kind: 48000 frames a second'
 RESUME := SESSION=tools/resumed.txt EXPECT='^lisp: the heap is an image;;^type: 13 files of outlines came with the system;;^lisp: and with it [0-9]* KiB of code for the processor;;^lisp:   of the functions .* and 0 are walked;;^lisp:   the processor runs [1-9][0-9]* of the compiled ones itself, .* and the machine 3[^0-9]*$$'
 test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp
-	tools/boottest.sh x86_64
+	TIMEOUT=180 tools/boottest.sh x86_64
 	NAME=x86_64-resumed DISK=$(BUILD)/boot-x86_64.img $(RESUME) tools/boottest.sh x86_64
-	MKDISK="--fat 16 --table mbr" tools/boottest.sh aarch64 -machine gic-version=3
+	TIMEOUT=180 MKDISK="--fat 16 --table mbr" tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-aarch64.img $(BUILD)/grown-aarch64.img
 	NAME=aarch64-resumed DISK=$(BUILD)/grown-aarch64.img $(RESUME) tools/boottest.sh aarch64 -machine gic-version=3
-	NAME=aarch64-gic2 NO_HVF=1 MKDISK="--fat 12 --table none" tools/boottest.sh aarch64 -machine gic-version=2
+	NAME=aarch64-gic2 NO_HVF=1 TIMEOUT=180 MKDISK="--fat 12 --table none" tools/boottest.sh aarch64 -machine gic-version=2
 	NAME=aarch64-gic2-resumed NO_HVF=1 DISK=$(BUILD)/boot-aarch64-gic2.img $(RESUME) \
 		tools/boottest.sh aarch64 -machine gic-version=2
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-x86_64.img $(BUILD)/grown-x86_64.img
