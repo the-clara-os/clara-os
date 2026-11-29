@@ -2412,7 +2412,8 @@
 (check "ad" (typed 97 98 99 127 8 100 10))    ; Delete and Backspace take the last character back
 (check (list 97 98 99 8 32 8 8 32 8 100 13 10) (nthcdr 10 (sent)))
 (check "" (typed 8 127 10))                   ; and there is nothing to take back from an empty line
-(check "a b" (typed 97 9 98 10))              ; a tab counts as a space
+(check "a b" (typed 97 9 98 10))              ; a tab counts as a space,
+(check "a b" (typed 97 32 98 10))             ; and a space is one
 (check (format nil "caf~C" (code-char 233)) (typed 99 97 102 #xc3 #xa9 10))
 (check (string (code-char #x1f600)) (typed #xf0 #x9f #x98 #x80 10))
 (check "ab" (typed 1 97 27 4 98 10))          ; the other control characters are dropped, Ctrl-D in a line too
@@ -2424,28 +2425,64 @@
 (check "next" (typed 110 101 120 116 10))
 
 ;; A key that types no character means something to a line when whoever
-;; has it read says so: it is asked with the key and the line as it is,
-;; and the line that it gives stands in the place of that one, which is
-;; taken back a character at a time. What it gives is typed, so the line
-;; holds what could have been typed: a tab as a space, no other control
-;; character, and no more than a line may hold.
+;; has it read says so: it is asked with the key, the line as it is and
+;; how many of its characters stand before the cursor, and the line that
+;; it gives stands in the place of that one, which is taken back a
+;; character at a time as far as the two differ. What it gives is typed,
+;; so the line holds what could have been typed: a tab as a space, no
+;; other control character, and no more than a line may hold.
 (flet ((line-of (codes recall)
          (let ((out (make-string-output-stream)))
            (list (clara.console:read-edited-line (lambda () (pop codes)) out nil recall)
                  (get-output-stream-string out)))))
   (let* ((up (+ char-code-limit 1)) (down (+ char-code-limit 2)) (other (+ char-code-limit 7)) (asked nil)
          (rubout clara.console::*rubout*)
-         (recall (lambda (code line)
-                   (push (list (- code char-code-limit) line) asked)
+         (recall (lambda (code line point)
+                   (push (list (- code char-code-limit) line point) asked)
                    (cond ((= code up) (format nil "x~Cz~%~C" #\Tab (code-char 7)))
                          ((= code down) "")))))
     (check (list "d" (format nil "ab~A~Ax zc~A~A~A~Ad~%" rubout rubout rubout rubout rubout rubout))
            (line-of (list 97 98 up 99 down 8 other 100 10) recall))
-    (check '((1 "ab") (2 "x zc") (7 "")) (reverse asked))
+    (check '((1 "ab" 2) (2 "x zc" 4) (7 "" 0)) (reverse asked))
     (check (list "abc" (format nil "abc~%")) (line-of (list 97 up 98 down 99 10) nil)) ; and to nobody when nobody says so
-    (check 4096 (length (first (line-of (list 97 up 10) (lambda (code line)
-                                                         (declare (ignore code line))
-                                                         (make-string 5000 :initial-element #\b))))))))
+    (check 4096 (length (first (line-of (list 97 up 10) (lambda (code line point)
+                                                         (declare (ignore code line point))
+                                                         (make-string 5000 :initial-element #\b))))))
+    ;; A line that nobody echoes for is written to a stream, where its
+    ;; cursor is its end, wherever the cursor was said to be: what is
+    ;; typed next goes behind the line, and Delete takes its last
+    ;; character back. What the two lines begin with alike stays as it
+    ;; was written.
+    (check (list "abXd" (format nil "abc~AXde~A~%" rubout rubout))
+           (line-of (list 97 98 99 up 100 101 127 up 10)
+                    (lambda (code line point)
+                      (declare (ignore code))
+                      (if (= point 3)
+                          (values (concatenate 'string (subseq line 0 2) "X") 0)
+                          (values line 1)))))))
+;; With somebody who echoes for it, a line has a cursor that moves. That
+;; one is told the line and how many of its characters stand before the
+;; cursor, whenever either has changed, and nothing is written to the
+;; stream but the line's end. What is typed goes in where the cursor
+;; stands, Backspace takes out the character before it, Delete the one
+;; that it stands at, and neither anything where there is none. The
+;; cursor goes where the one who is asked about a key says, and to the
+;; line's end when that is no place of the line.
+(let* ((left (+ char-code-limit 3)) (right (+ char-code-limit 4)) (far (+ char-code-limit 5)) (other (+ char-code-limit 6))
+       (codes (list 97 98 left 99 127 8 8 8 127 100 left left 127 101 right far 102 other 103 left 10))
+       (said nil) (out (make-string-output-stream)))
+  (check (list "efTAB g" '(("a" 1) ("ab" 2) ("ab" 1) ("acb" 2) ("ac" 2) ("a" 1) ("" 0) ("d" 1) ("d" 0) ("" 0) ("e" 1)
+                          ("e" 1) ("e" 1) ("ef" 2) ("efTAB " 6) ("efTAB g" 7) ("efTAB g" 6))
+               (string #\Newline))
+         (list (clara.console:read-edited-line
+                (lambda () (pop codes)) out
+                (lambda (line point) (push (list line point) said))
+                (lambda (code line point)
+                  (cond ((= code left) (and (plusp point) (values line (1- point))))
+                        ((= code right) (values line (1+ point)))
+                        ((= code far) (values line 99))                  ; no place of the line: its end
+                        ((= code other) (format nil "~ATAB~C~C" line #\Tab (code-char 7))))))
+               (reverse said) (get-output-stream-string out))))
 
 ;; What a keyboard's driver hands in is read along with the serial port's
 ;; bytes, and ahead of them.
@@ -6033,11 +6070,16 @@
 (defvar *desk-height* 0)
 (defvar *bar-clock* nil)                       ; what the bar's clock should be saying: a test says so when it has told the time
 
+;; Does FUNCTION come to give a true value within five seconds? What a test
+;; waits for is some other thread's to do, and mostly done within a
+;; millisecond or two: so it is looked at every millisecond for the first
+;; fifth of a second, and every five from then on. Looked at every five
+;; from the start, the tests slept through six of their ninety seconds.
 (defun eventually (function)
-  (loop repeat 1000
+  (loop for look below 1160
         do (when (funcall function)
              (return t))
-           (sleep 0.005)))
+           (sleep (if (< look 200) 0.001 0.005))))
 
 ;; A machine with a screen, what draws started on it, and the window manager
 ;; as a world has it that never ran one.
@@ -9309,7 +9351,7 @@
            (setq line (if character
                           (concatenate 'string line (string character))
                           (subseq line 0 (1- (length line)))))
-           (clara.terminal::echo *terminal* line character)))
+           (clara.terminal::echo *terminal* line (length line))))
     (map nil #'typed "(234567)90ab")
     (page-up)
     (check '(t 1) (list (rows-show-p "one" "two") (back)))
@@ -9393,9 +9435,9 @@
 (clara.terminal:clear *terminal*)
 (dotimes (i 70)
   (clara.terminal::begin *terminal*)
-  (clara.terminal::echo *terminal* "(" #\()
+  (clara.terminal::echo *terminal* "(" 1)
   (when (oddp i)
-    (clara.terminal::echo *terminal* "()" #\)))
+    (clara.terminal::echo *terminal* "()" 2))
   (terpri *out*))
 (check '(70 128 128 0)
        (list (clara.terminal::terminal-held *terminal*) (length (clara.terminal::terminal-kept *terminal*))
@@ -9420,7 +9462,7 @@
          (dotimes (i count)
            (clara.terminal::begin *terminal*)
            (if (evenp i)
-               (clara.terminal::echo *terminal* "(" #\()
+               (clara.terminal::echo *terminal* "(" 1)
                (write-string "x" *out*))
            (terpri *out*))))
   (rows 31)
@@ -9657,9 +9699,9 @@
   (arrow-up)                                   ; the line before, with the hint that its last character has
   (check '(t t (0 . 2) 0)
          (list (typed-p 2 "(b c)" (list 0 (level 0) +hint+) (list 4 (level 0))) (bar-at-p *face* 2 5 +ink+) (hint) (wrong-pixels)))
-  (dolist (code (list clara.input:+left+ clara.input:+right+ clara.input:+home+ clara.input:+end+ clara.input:+insert+
-                      clara.input:+f1+ (+ clara.input:+alt+ clara.input:+up+)))
-    (clara.windows:key-typed code))            ; the other keys that type no character mean nothing to a line
+  (dolist (code (list clara.input:+insert+ clara.input:+f1+ (+ clara.input:+alt+ clara.input:+up+)
+                      (+ clara.input:+alt+ clara.input:+left+)))
+    (clara.windows:key-typed code))            ; the keys that type no character and move nothing mean nothing to a line
   (type-text "!")
   (check t (typed-p 2 "(b c)!" (list 0 (level 0)) (list 4 (level 0))))
   (clara.windows:key-typed 8)
@@ -9822,13 +9864,368 @@
     (check '("there!" ("there!" "more" "there" "xy" "(234567)90ab" "xy"))
            (list (clara:join-thread reader) (clara.terminal:history))))
   (clara.windows:close-window (clara.terminal:terminal-window other)))
+;; A line that is being read has a cursor, which stands before one of its
+;; characters or behind the last: the bar is under that cell. The terminal
+;; is told the line, and how many of its characters stand before the
+;; cursor, whenever either has changed (ECHO), and brings its rows to
+;; that. What stands behind a character that went in or out is drawn
+;; again, through as many rows as the line has, in the colours that its
+;; parentheses have now; and the hint is for the character before the
+;; cursor.
+
+;; The cell shows CHARACTER with the cursor's bar under it: the lowest two
+;; rows of its pixels are ink.
+(defun cell-barred-p (surface row column character &optional (ink +ink+) (paper +paper+))
+  (multiple-value-bind (wide high) (cell-size *cell-font*)
+    (dotimes (y high t)
+      (dotimes (x wide)
+        (unless (= (word-at surface (+ (* column wide) x) (+ (* row high) y))
+                   (if (< y (- high 2)) (cell-pixel *cell-font* character x y ink paper wide) +ink+))
+          (return-from cell-barred-p nil))))))
+;; The window shows ROWS, a string for each row from the first on, with the
+;; cursor's bar under the cell CURSOR, (column . row), or under none. TINTS
+;; are the cells in other colours: (row column ink), or (row column ink
+;; paper).
+(defun line-shows-p (cursor rows &rest tints)
+  (and (equal (clara.terminal::terminal-cursor *terminal*) cursor)
+       (loop for row from 0 for says in rows
+             always (loop with string = (format nil "~10A" says)
+                          for column below 10
+                          for tint = (find-if (lambda (tint) (and (= (first tint) row) (= (second tint) column))) tints)
+                          always (funcall (if (equal cursor (cons column row)) #'cell-barred-p #'cell-shows-p)
+                                          *face* row column (char string column)
+                                          (if tint (third tint) +ink+) (or (fourth tint) +paper+))))))
+(defun begins (&optional begun)                ; a line is about to be read, and the tests say what is typed
+  (setf (clara.terminal::terminal-reading *terminal*) t)
+  (let ((clara.listener:*begun* begun))
+    (clara.terminal::begin *terminal*)))
+(defun echoed (line point)                     ; as CLARA.CONSOLE:READ-EDITED-LINE says it
+  (clara.terminal::echo *terminal* line point))
+(defun point () (clara.terminal::terminal-point *terminal*))
+;; How often the terminal takes a character back, draws one, and draws its
+;; whole window again, when it is told that: three numbers.
+(defun work (line point)
+  (let* ((counts (list 0 0 0)) (names '(clara.terminal::take-back clara.terminal::gain clara.terminal::repaint))
+         (were (mapcar #'symbol-function names)))
+    (loop for name in names for was in were for place on counts
+          do (let ((was was) (place place))
+               (setf (symbol-function name) (lambda (&rest arguments) (incf (car place)) (apply was arguments)))))
+    (unwind-protect (echoed line point)
+      (loop for name in names for was in were
+            do (setf (symbol-function name) was)))
+    counts))
+
+(clara.terminal:clear *terminal*)
+(begins)
+(echoed "abd" 3)
+(echoed "abd" 2)                               ; the arrow left: the cursor stands before the d
+(check '(t (0 . 2) 0) (list (line-shows-p '(2 . 0) '("abd")) (point) (wrong-pixels)))
+(echoed "abcd" 3)                              ; a character goes in there, and the d moves on
+(check '(t 4) (list (line-shows-p '(3 . 0) '("abcd")) (length (clara.terminal::terminal-cells *terminal*))))
+(echoed "abcd" 0)                              ; Home,
+(echoed "bcd" 0)                               ; and Delete, which takes out the character that the cursor stands at
+(check t (line-shows-p '(0 . 0) '("bcd")))
+(echoed "bcd" 2)
+(echoed "bd" 1)                                ; Backspace takes out the one before it
+(check t (line-shows-p '(1 . 0) '("bd")))
+(echoed "bd" 2)                                ; End: behind the last character, where the next one goes
+(check '(t nil 2) (list (line-shows-p '(2 . 0) '("bd")) (point) (length (clara.terminal::terminal-cells *terminal*))))
+;; A character at the end of a line is one cell drawn, as it was before
+;; the cursor moved, and nothing is taken back for it; a move of the
+;; cursor draws nothing; and for a character that goes in or out, what
+;; stands behind it is taken back and drawn again, and no more than that.
+(check '((0 1 0) (0 0 0) (2 3 0) (1 0 0) (2 1 0) (0 0 0))
+       (list (work "bdx" 3) (work "bdx" 1) (work "bcdx" 2) (work "bcd" 3) (work "bd" 1) (work "bd" 2)))
+;; The next line that is read begins with its cursor behind it, wherever
+;; the cursor of the one before was left.
+(echoed "bd" 1)
+(begins)
+(check '(nil t) (list (point) (progn (echoed "" 0) (line-shows-p '(2 . 0) '("bd")))))
+(clara.terminal:clear *terminal*)
+(begins)
+;; The hint is for the character before the cursor, wherever that is, and
+;; a parenthesis has the colour that the line gives it as it stands: a
+;; character that goes in or out before it may give it another, or none.
+(echoed "(a (b))" 7)
+(echoed "(a (b))" 6)                           ; before the last one, behind the one that closes the second
+(check '(t (3 . 0))
+       (list (line-shows-p '(6 . 0) '("(a (b))") (list 0 0 (level 0)) (list 0 3 (level 1) +hint+) (list 0 5 (level 1))
+                           (list 0 6 (level 0)))
+             (hint)))
+(echoed "(a (b))" 5)                           ; behind the b: no hint
+(check '(t nil)
+       (list (line-shows-p '(5 . 0) '("(a (b))") (list 0 0 (level 0)) (list 0 3 (level 1)) (list 0 5 (level 1)) (list 0 6 (level 0)))
+             (hint)))
+(echoed "a (b))" 0)                            ; the first goes: the pair inside it is the outermost, and the last closes nothing
+(check t (line-shows-p '(0 . 0) '("a (b))") (list 0 2 (level 0)) (list 0 4 (level 0)) (list 0 5 +stray+)))
+(echoed "\"a (b))" 1)                          ; a quotation mark before all of it makes a string of it
+(check '(t nil) (list (line-shows-p '(1 . 0) '("\"a (b))")) (clara.terminal::terminal-tints *terminal*)))
+(echoed "a (b))" 0)
+(echoed "a (b)" 5)
+(check '(t (2 . 0)) (list (line-shows-p '(5 . 0) '("a (b)") (list 0 2 (level 0) +hint+) (list 0 4 (level 0))) (hint)))
+;; In a form of more lines than one, the hint is in the row of the line
+;; that the opening one was typed in.
+(clara.terminal:clear *terminal*)
+(typed-line "" "(a (b")
+(begins (format nil "(a (b~%"))
+(echoed "c))" 3)
+(echoed "c))" 2)
+(check '(t (3 . 0))
+       (list (line-shows-p '(2 . 1) '("(a (b" "c))") (list 0 0 (level 0)) (list 0 3 (level 1) +hint+) (list 1 1 (level 1))
+                           (list 1 2 (level 0)))
+             (hint)))
+(echoed "c))" 1)
+(check nil (hint))
+;; A line that is longer than a row: what goes in moves the rest on
+;; through its rows, into another when the last is full, and what goes out
+;; moves it back, out of a row that is left with nothing.
+(clara.terminal:clear *terminal*)
+(begins)
+(echoed "0123456789ab" 12)
+(echoed "0123456789ab" 0)
+(check '(t (0 . 0)) (list (line-shows-p '(0 . 0) '("0123456789" "ab")) (point)))
+(echoed "x0123456789ab" 1)
+(check '(t ("x012345678") 0) (list (line-shows-p '(1 . 0) '("x012345678" "9ab")) (kept-rows) (wrong-pixels)))
+(echoed "x0123456789ab" 10)                    ; the cursor before the 9, at the start of the second row,
+(check t (line-shows-p '(0 . 1) '("x012345678" "9ab")))
+(echoed "x0123456789ab" 9)                     ; and before the 8, in the last cell of the first
+(check t (line-shows-p '(9 . 0) '("x012345678" "9ab")))
+(echoed "x012345679ab" 9)
+(echoed "x01234567ab" 9)
+(check '(t ("x01234567a")) (list (line-shows-p '(9 . 0) '("x01234567a" "b")) (kept-rows)))
+(echoed "x01234567b" 9)                        ; ten characters are one row
+(check '(t nil 0) (list (line-shows-p '(9 . 0) '("x01234567b" "")) (kept-rows) (clara.terminal::terminal-row *terminal*)))
+(echoed "x01234567b" 10)                       ; which is full, so there is no cell for a cursor behind them
+(check '(t nil) (list (line-shows-p nil '("x01234567b" "")) (point)))
+;; In a window that is full, the rows above the line move up as it grows
+;; into another row, and down again as it leaves one, wherever in the
+;; line that is done.
+(clara.terminal:clear *terminal*)
+(format *out* "one~%two~%")
+(begins)
+(echoed "0123456789ab" 12)
+(echoed "01x23456789ab" 3)                     ; in the row above the last: that one is written again, and the last after it
+(check '(t ("one" "two" "01x2345678") 0) (list (line-shows-p '(3 . 1) '("two" "01x2345678" "9ab")) (kept-rows) (wrong-pixels)))
+(echoed "01x234567" 3)
+(check '(t ("one" "two") 0) (list (line-shows-p '(3 . 2) '("one" "two" "01x234567")) (kept-rows) (wrong-pixels)))
+(echoed "01xyz234567" 5)
+(check '(t ("one" "two" "01xyz23456")) (list (line-shows-p '(5 . 1) '("two" "01xyz23456" "7")) (kept-rows)))
+;; A line of more rows than the window: the cursor before a character of
+;; a row that has left the window is not seen, and what is typed there is
+;; typed all the same.
+(echoed "0123456789abcdefghijABCDEFGHIJxy" 32)
+(echoed "0123456789abcdefghijABCDEFGHIJxy" 3)
+(check '(t (2 . 3)) (list (line-shows-p nil '("abcdefghij" "ABCDEFGHIJ" "xy")) (point)))
+(check '(29 30 1) (work "012!3456789abcdefghijABCDEFGHIJxy" 4))   ; back through three rows, and the window drawn once
+(check '(t ("one" "two" "012!345678" "9abcdefghi" "jABCDEFGHI") 0)
+       (list (line-shows-p nil '("9abcdefghi" "jABCDEFGHI" "Jxy")) (kept-rows) (wrong-pixels)))
+(echoed "012!3456789abcdefghijABCDEFGHIJxy" 12)
+(check t (line-shows-p '(2 . 0) '("9abcdefghi" "jABCDEFGHI" "Jxy")))
+;; While the window shows rows from further back, nothing is drawn of a
+;; line that changes in its last row, and the window goes on showing what
+;; it showed. A line that leaves a row and comes into it again has the
+;; window show the last rows, as any key does before it is typed.
+(clara.terminal:clear *terminal*)
+(format *out* "one~%two~%")
+(begins)
+(echoed "(234567)90ab" 12)
+(page-up)
+(clara.draw:take-damage *face*)
+(echoed "(234567)90xab" 11)
+(check '(t t 1 nil 0)
+       (list (rows-show-p "one" "two") (row-tinted-p *face* 2 "(234567)90" (list 0 (level 0)) (list 7 (level 0))) (back)
+             (clara.draw:damage *face*) (wrong-pixels)))
+(echoed "(2!34567)90xab" 3)
+(check '(t 0 ("one" "two" "(2!34567)9") 0)
+       (list (line-shows-p '(3 . 1) '("two" "(2!34567)9" "0xab") (list 1 0 (level 0)) (list 1 8 (level 0))) (back) (kept-rows)
+             (wrong-pixels)))
+;; CLEAR while the cursor stands in the line: where the line was drawn is
+;; nowhere now, the cursor's character with it, so the bar is where the
+;; next character goes. What is typed then is drawn there, with what
+;; stands behind it.
+(clara.terminal:clear *terminal*)
+(begins)
+(echoed "abc" 1)
+(clara.terminal:clear *terminal*)
+(check '(nil t) (list (point) (line-shows-p '(0 . 0) '(""))))
+(echoed "aXbc" 2)
+(check '(t 3 0) (list (line-shows-p '(1 . 0) '("Xbc")) (length (clara.terminal::terminal-cells *terminal*)) (wrong-pixels)))
+;; What is highlighted is cells: a character that goes in before them
+;; moves the text through them.
+(clara.terminal:clear *terminal*)
+(begins)
+(echoed "abcdef" 6)
+(pointer-in 1 0 0)
+(pointer-in 1 0 1)
+(pointer-in 4 0 1)
+(echoed "aXbcdef" 7)
+(check '(((0 . 1) 0 . 4) t 0) (list (marked) (lit-p 0 "aXbcdef" 1 4) (wrong-pixels)))
+(pointer-in 4 0 0)
+(clara.windows:key-typed 3)
+(check '("Xbc" nil) (list (clara.windows:clipboard) (marked)))
+(setf (clara.terminal::terminal-reading *terminal*) nil)
+(clara.terminal:clear *terminal*)
+;; The same against a second way of keeping the line, a string and a
+;; number: lines that grow and shrink at any place, through the rows of a
+;; window that is full or not, with the cursor anywhere in them. After
+;; every step the rows have to say the line from the row that it began
+;; in, each of them going on in the next; every character has to be
+;; remembered where the rows have it; a parenthesis that counts has to
+;; have the colour that the line gives it as it stands, and no other cell
+;; any; the cursor and the hint have to be where the two say; and the
+;; window has to show all of that.
+(let ((state (sb-ext:seed-random-state 77)) (wrong nil) (hints 0) (hidden 0) (most 0))
+  (flet ((wrong-p (line point first)
+           (let* ((count (clara.terminal::terminal-count *terminal*)) (bottom (clara.terminal::terminal-row *terminal*))
+                  (place (lambda (index) (cons (+ first (floor index 10)) (mod index 10))))
+                  (in-window (lambda (cell)       ; (column . row) of the window for a cell of the rows, or NIL
+                               (let ((row (- bottom (- count (car cell)))))
+                                 (and (>= row 0) (cons (cdr cell) row)))))
+                  (inks nil) (open nil))
+             (clara.syntax:scan line nil :line
+                                (lambda (at depth opening)
+                                  (push (list (car (funcall place at)) (cdr (funcall place at)) (clara.syntax:color depth)) inks)
+                                  (when (and opening (= at (1- point)))
+                                    (setq open (cdr opening)))))
+             (let ((cursor (if (< point (length line))
+                               (funcall in-window (funcall place point))
+                               (and (< (clara.terminal::terminal-column *terminal*) 10)
+                                    (cons (clara.terminal::terminal-column *terminal*) bottom))))
+                   (hint (and open (funcall in-window (funcall place open)))))
+               (when hint (incf hints))
+               (when (and (< point (length line)) (null cursor)) (incf hidden))
+               (not (and (string= line
+                                  (with-output-to-string (out)
+                                    (loop for number from first to count
+                                          do (multiple-value-bind (says joined) (clara.terminal::row-says *terminal* number)
+                                               (write-string (if (and (< number count) (not joined)) "?" says) out)))))
+                         (equal (reverse (clara.terminal::terminal-cells *terminal*))
+                                (loop for index below (length line) collect (funcall place index)))
+                         (equal (sort inks #'< :key (lambda (ink) (+ (* 10 (first ink)) (second ink))))
+                                (sort (loop for number from first to count
+                                            append (loop for tint in (if (< number count)
+                                                                         (clara.terminal::kept-tints
+                                                                          *terminal* (- number (- count (clara.terminal::terminal-held *terminal*))))
+                                                                         (clara.terminal::terminal-tints *terminal*))
+                                                         collect (list number (car tint) (cdr tint))))
+                                      #'< :key (lambda (ink) (+ (* 10 (first ink)) (second ink)))))
+                         (equal cursor (clara.terminal::terminal-cursor *terminal*))
+                         (equal hint (hint))
+                         (loop for row below 3
+                               always (multiple-value-bind (says tints) (clara.terminal::shown-row *terminal* row)
+                                        (loop with string = (format nil "~10A" says)
+                                              for column below 10
+                                              for here = (cons column row)
+                                              always (funcall (if (equal here cursor) #'cell-barred-p #'cell-shows-p)
+                                                              *face* row column (char string column)
+                                                              (or (cdr (assoc column tints)) +ink+)
+                                                              (if (equal here hint) +hint+ +paper+)))))))))))
+    (dotimes (round 12)
+      (clara.terminal:clear *terminal*)
+      (dotimes (i (random 4 state))                ; no rows above the line, or some, or a window that is full
+        (format *out* "row ~D~%" i))
+      (begins)
+      ;; The line begins with nothing in it, or with one, two or three rows and more.
+      (let* ((line (subseq "((a)(b)\"(c)\"(d)((e)(f))(g)(h))(i)(j)" 0 (* 12 (mod round 4)))) (point (length line))
+             (first (clara.terminal::terminal-count *terminal*)))
+        (echoed line point)
+        (dotimes (step 16)
+          (let ((before (subseq line 0 point)) (behind (subseq line point)))
+            (case (random 16 state)
+              (0 (setq point (random (1+ (length line)) state)))
+              (1 (setq point (random (1+ (min 9 (length line))) state)))   ; in the line's first row, which a window may not show
+              ((2 3) (when (plusp point)
+                       (setq line (concatenate 'string (subseq before 0 (1- point)) behind)
+                             point (1- point))))
+              ((4 5) (when (< point (length line))
+                       (setq line (concatenate 'string before (subseq behind 1)))))
+              (6 (setq line before))               ; all that stands behind the cursor goes,
+              (7 (setq line (subseq "(a(b)\"c)(d))(e\"(f)" (random 9 state))   ; or another line stands in its place
+                       point (length line)))
+              ((8 9) (let ((more (subseq "(ab)(\"(b)a\"))(" (random 6 state) (+ 6 (random 9 state)))))
+                       (setq line (concatenate 'string before more behind)
+                             point (+ point (length more)))))
+              (t (setq line (concatenate 'string before (string (char "ab()\"" (random 5 state))) behind)
+                       point (1+ point)))))
+          (setq most (max most (length line)))
+          (echoed line point)
+          (when (wrong-p line point first)
+            (push (list round step line point) wrong))))
+      (unless (zerop (wrong-pixels))
+        (push (list round :pixels) wrong))))
+  (check '(nil t t t) (list wrong (> hints 20) (> hidden 8) (> most 30))))
+(setf (clara.terminal::terminal-reading *terminal*) nil)
+(clara.terminal:clear *terminal*)
+
+;; The keys. The arrows left and right move the cursor by a character, and
+;; no further than the line's two ends, which Home and End take it to;
+;; what is typed goes in where it stands; and Enter reads the whole line,
+;; wherever the cursor is.
+(defun arrow-left () (clara.windows:key-typed clara.input:+left+))
+(defun arrow-right () (clara.windows:key-typed clara.input:+right+))
+(let ((reader (reads-a-line)))
+  (type-text "ab")
+  (arrow-left)
+  (type-text "1")                              ; before the b
+  (clara.windows:key-typed clara.input:+home+)
+  (type-text "2")                              ; before all of it
+  (clara.windows:key-typed clara.input:+end+)
+  (type-text "3")                              ; behind all of it
+  (arrow-left)
+  (arrow-left)
+  (arrow-right)
+  (type-text "4")                              ; before the 3
+  (clara.windows:key-typed clara.input:+home+)
+  (check '(t t) (list (eventually (lambda () (line-shows-p '(0 . 0) '("2a1b43")))) (equal (point) '(0 . 0))))
+  (type-text (string #\Newline))
+  (check '("2a1b43" t nil) (list (clara:join-thread reader) (row-shows-p *face* 0 "2a1b43    ") (point))))
+;; Backspace takes out the character before the cursor and Delete the one
+;; that it stands at, and neither does anything where there is none.
+(let ((reader (reads-a-line)))
+  (type-text "abcdef")
+  (arrow-left)
+  (arrow-left)
+  (clara.windows:key-typed 8)                  ; the d,
+  (clara.windows:key-typed 127)                ; and the e
+  (dotimes (i 9)
+    (arrow-left))                              ; three to the start of the line, and six that move nothing
+  (clara.windows:key-typed 8)
+  (clara.windows:key-typed 127)                ; the a
+  (dotimes (i 9)
+    (arrow-right))
+  (clara.windows:key-typed 127)
+  (type-text (format nil "!~%"))
+  (check "bcf!" (clara:join-thread reader)))
+;; A line that the arrows up and down bring back has the cursor at its
+;; end, and is changed wherever the cursor is taken; what was typed into
+;; it stays in it when the arrows leave it, as before. Ctrl-V types where
+;; the cursor stands.
+(setf (clara.terminal:history) (list "(b c)" "(a)")
+      (clara.windows:clipboard) "XY")
+(let ((reader (reads-on "")))
+  (arrow-up)
+  (arrow-left)
+  (arrow-left)
+  (type-text "x")
+  (arrow-up)
+  (arrow-down)
+  (type-text "!")
+  (arrow-left)
+  (clara.windows:key-typed 22)
+  (type-text (string #\Newline))
+  (check '("(b xc)XY!" ("(b xc)XY!" "(b c)" "(a)")) (list (clara:join-thread reader) (clara.terminal:history))))
+(setf (clara.windows:clipboard) "")
+(clara.terminal:clear *terminal*)
+
 ;; The arrows among other keys, as they come, against a second way of
 ;; keeping the lines: a row of slots, the oldest line first and the one
-;; that is being typed last, and a place in that row. An arrow puts the
-;; line that is there into its slot and takes the line of the slot beside
-;; it. What is read has to be the line of that second way, the lines that
-;; are remembered its lines, what the rows say that line, and the window
-;; what the rows say.
+;; that is being typed last, and a place in that row. An arrow up or down
+;; puts the line that is there into its slot and takes the line of the
+;; slot beside it, with the cursor at its end; the arrows left and right,
+;; Home and End move the cursor in the line, and what is typed and taken
+;; out is typed and taken out where it stands. What is read has to be the
+;; line of that second way, the lines that are remembered its lines, what
+;; the rows say that line, and the window what the rows say.
 (defun last-line ()                            ; what the rows say of the line that was finished last
   (let* ((place (1- (clara.terminal::terminal-held *terminal*)))
          (text (clara.terminal::kept-row *terminal* place)))
@@ -9843,38 +10240,57 @@
                         (loop for tint in tints collect (list (car tint) (cdr tint)))))))
 
 (clara.terminal:clear *terminal*)
-(let ((state (sb-ext:seed-random-state 49)) (lines (list "(ab(ba)(a(b)a)b)(ab(a))" "b(a(b)a)b)(" "(a)")) (wrong nil) (arrows 0))
+(let ((state (sb-ext:seed-random-state 49)) (lines (list "(ab(ba)(a(b)a)b)(ab(a))" "b(a(b)a)b)(" "(a)")) (wrong nil) (arrows 0)
+      (moves 0))
   (setf (clara.terminal:history) lines)        ; some of them longer than a row, and than two
   (dotimes (round 60)
-    (let* ((slots (coerce (append (reverse lines) (list "")) 'vector)) (at (1- (length slots))) (line "")
+    (let* ((slots (coerce (append (reverse lines) (list "")) 'vector)) (at (1- (length slots))) (line "") (point 0)
            (reader (reads-on "")))
-      (dotimes (i (random 16 state))
-        (case (random 8 state)
+      (dotimes (i (random 28 state))
+        (case (random 12 state)
           ((0 1) (arrow-up)
            (when (plusp at)
              (setf (aref slots at) line)
              (setq at (1- at)
                    line (aref slots at)
+                   point (length line)
                    arrows (1+ arrows))))
           (2 (arrow-down)
            (when (< at (1- (length slots)))
              (setf (aref slots at) line)
              (setq at (1+ at)
                    line (aref slots at)
+                   point (length line)
                    arrows (1+ arrows))))
           (3 (clara.windows:key-typed 8)
-           (when (plusp (length line))
-             (setq line (subseq line 0 (1- (length line))))))
+           (when (plusp point)
+             (setq line (concatenate 'string (subseq line 0 (1- point)) (subseq line point))
+                   point (1- point))))
+          (4 (clara.windows:key-typed 127)
+           (when (< point (length line))
+             (setq line (concatenate 'string (subseq line 0 point) (subseq line (1+ point))))))
+          ((5 6) (arrow-left)
+           (when (plusp point)
+             (setq point (1- point)
+                   moves (1+ moves))))
+          (7 (arrow-right)
+           (when (< point (length line))
+             (setq point (1+ point)
+                   moves (1+ moves))))
+          (8 (let ((home (zerop (random 2 state))))
+               (clara.windows:key-typed (if home clara.input:+home+ clara.input:+end+))
+               (setq point (if home 0 (length line)))))
           (t (let ((character (char "ab(" (random 3 state))))
                (clara.windows:key-typed (char-code character))
-               (setq line (concatenate 'string line (string character)))))))
+               (setq line (concatenate 'string (subseq line 0 point) (string character) (subseq line point))
+                     point (1+ point))))))
       (type-text (string #\Newline))
       (let ((read (clara:join-thread reader)))
         (when (and (plusp (length line)) (not (equal line (first lines))))
           (push line lines))
         (unless (and (equal read line) (equal (clara.terminal:history) lines) (equal (last-line) line) (window-says-rows-p))
           (push (list round read line) wrong)))))
-  (check '(nil 0 t) (list wrong (wrong-pixels) (> arrows 100))))
+  (check '(nil 0 t t) (list wrong (wrong-pixels) (> arrows 100) (> moves 60))))
 (setf (clara.terminal:history) nil)
 (clara.terminal:clear *terminal*)
 
@@ -9908,7 +10324,10 @@
                         (clara:thread-name thread)))
            (check t (eventually (lambda () (and (row-shows-p face 3 "> ") (bar-at-p face 3 2 +ink+)))))
            (check t (and (row-shows-p face 0 "ClaraOS: a form is evaluated, C") (row-shows-p face 2 "es the window ")))
-           (type-text (format nil "(+ 1 2)~%"))
+           (type-text "(+ 2)")                      ; typed behind a prompt, and the 1 put in with the arrow left
+           (arrow-left)
+           (arrow-left)
+           (type-text (format nil "1 ~%"))
            (check t (eventually (lambda () (and (row-tinted-p face 3 "> (+ 1 2) " (list 2 (level 0)) (list 8 (level 0)))
                                                 (row-shows-p face 4 "3 ")
                                                 (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)))))
@@ -10033,7 +10452,11 @@
   (clara.terminal:clear *terminal*)
   (let ((reader (reads-on "")))
     (check t (eventually (lambda () (bar-at-p *face* 0 0 +ink+))))
-    (type-text "(ab (cd e))")                              ; ten characters to the row, and the last in the next
+    (type-text "(ab (c e))")                               ; ten characters to the row,
+    (dotimes (i 4)
+      (arrow-left))
+    (type-text "d")                                        ; and one that goes in among them moves the last into the next
+    (clara.windows:key-typed clara.input:+end+)
     (check '(t t t (0 . 0) 0)
            (list (typed-p 0 "(ab (cd e)" (list 0 (level 0) +hint+) (list 4 (level 1)) (list 9 (level 1)))
                  (typed-p 1 ")" (list 0 (level 0))) (bar-at-p *face* 1 1 +ink+) (hint) (wrong-pixels)))
@@ -10271,7 +10694,47 @@
     (clara.windows:key-typed 22)
     (type-text (string #\Newline))
     (check (list (concatenate 'string "q1234567" grin (text-of #xFE0F)) 0)
-           (list (clara:join-thread reader) (wrong-pixels)))))
+           (list (clara:join-thread reader) (wrong-pixels))))
+  ;; The cursor in a line with emoji. The bar is under the first cell of one that it stands before; a character
+  ;; that goes in before an emoji moves both of its cells on; and an emoji that the row then has one cell left
+  ;; for begins the next row, and comes back when there is room again.
+  (clara.terminal:clear *terminal*)
+  (begins)
+  (let ((line (concatenate 'string "q" grin (text-of #xFE0F) "b")) (more (concatenate 'string "qx" grin (text-of #xFE0F) "b")))
+    (echoed line 4)
+    (echoed line 1)
+    (check '((1 . 0) t (0 . 1)) (list (clara.terminal::terminal-cursor *terminal*) (bar-at-p *face* 0 1 +ink+) (point)))
+    (echoed more 2)
+    (check (list (concatenate 'string "qx" grin taken "b     ") '(2 . 0) 5)
+           (list (line-says) (clara.terminal::terminal-cursor *terminal*) (length (clara.terminal::terminal-cells *terminal*))))
+    (echoed more 5)
+    (check '(t 0) (list (cells-show-p 0 (concatenate 'string "qx" grin "b") 0 0 t) (wrong-pixels))))
+  (let ((line (concatenate 'string "12345678" grin)) (more (concatenate 'string "x12345678" grin)))
+    (echoed line 9)
+    (check (list (concatenate 'string "12345678" grin taken) nil nil)
+           (list (line-says) (kept-rows) (clara.terminal::terminal-cursor *terminal*)))
+    (echoed more 1)
+    (check (list (list (concatenate 'string "x12345678" taken)) t (concatenate 'string grin taken "        ") '(1 . 0) t)
+           (list (kept-rows) (clara.terminal::kept-joined *terminal* 0) (line-says) (clara.terminal::terminal-cursor *terminal*)
+                 (cells-show-p 1 grin)))
+    (echoed more 10)
+    (check '(t 0) (list (cells-show-p 0 "x12345678") (wrong-pixels)))
+    (echoed line 0)
+    (check (list (concatenate 'string "12345678" grin taken) nil 0 '(0 . 0))
+           (list (line-says) (kept-rows) (clara.terminal::terminal-row *terminal*) (clara.terminal::terminal-cursor *terminal*)))
+    (echoed line 9)
+    (check '(t t 0) (list (cells-show-p 0 line) (cells-show-p 1 "") (wrong-pixels))))
+  (setf (clara.terminal::terminal-reading *terminal*) nil)
+  ;; A character that shows nothing has no cell for the cursor to stand at: the arrows pass it, either way.
+  (clara.terminal:clear *terminal*)
+  (setf (clara.windows:clipboard) (concatenate 'string "q" grin (text-of #xFE0F)))
+  (let ((reader (reads-on "")))
+    (clara.windows:key-typed 22)
+    (arrow-left)                                 ; from behind it to before the emoji,
+    (type-text "x")
+    (arrow-right)                                ; and from before the emoji to behind it
+    (type-text (format nil "!~%"))
+    (check (concatenate 'string "qx" grin (text-of #xFE0F) "!") (clara:join-thread reader))))
 ;; And in a font of outlines, whose cells are other ones.
 (new-desk :width 300 :height 220 :fonts '("Go-Mono-Bold.ttf" "Twemoji.Mozilla.ttf"))
 (let ((*cell-font* (clara.type:font "Mono" 15 :bold t)) (grin (text-of #x1F600)) (sun (text-of #x2600)))

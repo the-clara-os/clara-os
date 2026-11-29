@@ -315,38 +315,97 @@
             (setq *after-return* (= code 13))
             (return code))))))
 
+;; The character that the key with this code types into a line, or NIL for
+;; one that types none there: a tab counts as a space, and a control
+;; character is no character of a line, nor is a key that has none.
+(defun typed-character (code)
+  (cond ((= code 9) #\Space)
+        ((and (>= code 32) (< code char-code-limit)) (code-char code))))
+
+;; STRING as it could have been typed: each of its characters as its key
+;; types it, without the ones that no key types, and no more of them than
+;; a line may hold. The string itself, when it is that already.
+(defun typeable (string)
+  (let ((typed (make-string (min (length string) +line-limit+) :initial-element #\Space)) (count 0) (same t))
+    (dotimes (i (length string))
+      (let ((character (typed-character (char-code (char string i)))))
+        (cond ((and character (< count +line-limit+))
+               (unless (char= character (char string i))
+                 (setq same nil))
+               (setf (char typed count) character)
+               (setq count (1+ count)))
+              (t
+               (setq same nil)))))
+    (if same
+        string
+        (subseq typed 0 count))))
+
+;; LINE with CHARACTER put in before its character AT, and LINE without
+;; that one. At the line's end, where nearly every character is typed and
+;; taken back, nothing is copied twice for it.
+(defun put-in (line at character)
+  (if (= at (length line))
+      (concatenate 'string line (string character))
+      (concatenate 'string (subseq line 0 at) (string character) (subseq line at))))
+
+(defun taken-out (line at)
+  (if (= (1+ at) (length line))
+      (subseq line 0 at)
+      (concatenate 'string (subseq line 0 at) (subseq line (1+ at)))))
+
+;; How many characters A and B begin with that are the same in both.
+(defun alike (a b)
+  (let ((count 0) (limit (min (length a) (length b))))
+    (loop
+      (when (or (= count limit) (not (char= (char a count) (char b count))))
+        (return count))
+      (setq count (1+ count)))))
+
 ;; A line, put together from the codes of the characters that were typed,
 ;; which NEXT gives one at a time, and echoed to STREAM as it grows: the
 ;; line without its end, or NIL when no more is coming. It is how a line
 ;; is typed on this console, and on a console in a window, which has other
-;; codes and another stream. Such a window shows more of a line than its
-;; characters, and echoes for itself: ECHO, when there is one, is called
-;; in place of writing to STREAM whenever the line has gained a character
-;; or lost its last, with the line as it is now and the character that it
-;; gained, or NIL.
+;; codes and another stream.
+;;
+;; Such a window shows more of a line than its characters, and echoes for
+;; itself: ECHO, when there is one, is called in place of writing to STREAM
+;; whenever the line has changed or its cursor has moved, with the line as
+;; it is now and with how many of its characters stand before the cursor.
+;; Only such a line has a cursor that moves. What is typed goes in where
+;; the cursor stands, Backspace takes out the character before it, and
+;; Delete the one that it stands at. Without ECHO the cursor is the end of
+;; the line, where there is nothing to take out but the last character:
+;; Delete does that there like Backspace, being what the Backspace key of a
+;; terminal on the serial port sends.
 ;;
 ;; A key that types no character means nothing to a line, unless RECALL
 ;; says otherwise: when there is one, it is called with the code of such a
-;; key and with the line as it is, and gives the line that is to stand in
-;; its place, or NIL. That is how a line that was typed before comes back
-;; in a window, at an arrow (lisp/terminal.lisp). The line that is there is
-;; taken back then, a character at a time, and the other one typed after
-;; it, as a hand would do it: whoever echoes is told nothing new, and the
-;; line holds what could have been typed and no more.
+;; key, with the line as it is and with how many of its characters stand
+;; before the cursor, and gives the line that is to stand in its place, and
+;; as a second value how many characters of that one the cursor is to stand
+;; behind; or NIL. With no second value, or one that is no place of the
+;; line, the cursor stands at the line's end. That is how the cursor moves
+;; in a window, at an arrow, and how a line that was typed before comes
+;; back there (lisp/terminal.lisp). The line holds what could have been
+;; typed and no more, whatever RECALL gives; and where nothing echoes for
+;; itself, the line that is there is taken back a character at a time, as
+;; far as the two differ, and the rest of the other one typed after it, as
+;; a hand would do it.
 (defun read-edited-line (next stream &optional echo recall)
-  (let ((line ""))
-    (flet ((lose ()
-             (setq line (subseq line 0 (1- (length line))))
-             (if echo
-                 (funcall echo line nil)
-                 (write-string *rubout* stream)))
-           (gain (code)
-             (let ((character (if (= code 9) #\Space (and (>= code 32) (< code char-code-limit) (code-char code)))))
-               (when (and character (< (length line) +line-limit+))
-                 (setq line (concatenate 'string line (string character)))
-                 (if echo
-                     (funcall echo line character)
-                     (write-string (string character) stream))))))
+  (let ((line "") (point 0))
+    (flet ((becomes (other at)
+             (cond (echo
+                    (setq line other
+                          point at)
+                    (funcall echo line point))
+                   (t
+                    (let ((same (alike line other)))
+                      (dotimes (i (- (length line) same))
+                        (write-string *rubout* stream))
+                      (when (< same (length other))
+                        (write-string (subseq other same) stream))
+                      (setq line other
+                            point (length other)))))))
       (loop
         (let ((code (funcall next)))
           (cond ((or (= code 13) (= code 10))
@@ -359,18 +418,22 @@
                  (write-string "^C" stream)
                  (write-string (string #\Newline) stream)
                  (error 'clara:keyboard-interrupt))
-                ((or (= code 8) (= code 127))
-                 (when (plusp (length line))
-                   (lose)))
+                ((or (= code 8) (and (= code 127) (not echo)))
+                 (when (plusp point)
+                   (becomes (taken-out line (1- point)) (1- point))))
+                ((= code 127)
+                 (when (< point (length line))
+                   (becomes (taken-out line point) point)))
                 ((>= code char-code-limit)
-                 (let ((other (and recall (funcall recall code line))))
-                   (when other
-                     (dotimes (i (length line))
-                       (lose))
-                     (dotimes (i (length other))
-                       (gain (char-code (char other i)))))))
+                 (when recall
+                   (multiple-value-bind (other at) (funcall recall code line point)
+                     (when other
+                       (let ((typed (if (eq other line) line (typeable other))))
+                         (becomes typed (if (and (integerp at) (<= 0 at (length typed))) at (length typed))))))))
                 (t
-                 (gain code))))))))
+                 (let ((character (typed-character code)))
+                   (when (and character (< (length line) +line-limit+))
+                     (becomes (put-in line point character) (1+ point)))))))))))
 
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming. While a line is being read, Ctrl-C is a byte like the others,

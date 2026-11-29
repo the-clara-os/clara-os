@@ -16,9 +16,16 @@
 ;;;; what its rows say, and Page Up and Page Down, which are keys of the
 ;;;; window's own, show the rows before and after the ones that it shows.
 ;;;;
+;;;; A line that is typed has a cursor, a bar under the cell where the next
+;;;; character goes in: at the line's end, until the arrows left and right
+;;;; move it, a character at a time, or Home and End to the line's two ends.
+;;;; What is typed goes in where it stands, Backspace takes out the
+;;;; character before it and Delete the one that it stands at, and what
+;;;; stands behind it moves on or back, through as many rows as the line has.
+;;;;
 ;;;; What is typed is Lisp more often than not, so a line shows which of
 ;;;; its parentheses belong together as it is typed (lisp/syntax.lisp):
-;;;; each pair in a colour of its own, and while the last character is a
+;;;; each pair in a colour of its own, and while the cursor stands behind a
 ;;;; closing one, a block under the one that opens it, wherever in the
 ;;;; lines of the form that is. The rows keep those colours with what they
 ;;;; say.
@@ -80,9 +87,11 @@
   stream
   start       ; what is known of the text where the line begins that is being read (CLARA.SYNTAX:SCAN),
   (before 0)  ; and how many characters that text has before the line
+  (echoed "") ; the line that is being read, as its rows show it,
   cells       ; where each character of the line was drawn, the last one first: (row . column), the row by its number
+  point       ; and of those the cell of the character that the cursor stands before, or NIL at the line's end
   lines       ; the lines of the text that were read before it, the last one first: (line . cells)
-  match       ; where the parenthesis was drawn that opens the one typed last, (row . column), or NIL
+  match       ; where the parenthesis was drawn that opens the one before the cursor, (row . column), or NIL
   hint        ; (column . row) of the hint that is drawn, or NIL when none is
   pressed     ; where the left button of the pointer went down last: (row . column), the row by its number,
   marked)     ; and what is highlighted: (from . to), two such places in the order of the text, or NIL when nothing is
@@ -429,11 +438,14 @@
 
 ;; While a line is being read, a bar under the cell where the next
 ;; character goes says where that is, as on the console: the lowest two
-;; rows of the cell's pixels. And while the last character of the line is a
-;; closing parenthesis, the one that opens it has a block under it, the
-;; hint, when the window shows the row that it is in. Both are taken away
-;; before anything is drawn and put back after, and a window that shows
-;; rows from further back has neither.
+;; rows of the cell's pixels. That is the cell behind the line's last
+;; character, or the cell of the character that the cursor stands before,
+;; once an arrow has moved it into the line, when the window shows the row
+;; of that one. And while the character before the cursor is a closing
+;; parenthesis, the one that opens it has a block under it, the hint, when
+;; the window shows the row that it is in. Both are taken away before
+;; anything is drawn and put back after, and a window that shows rows from
+;; further back has neither.
 (defun paint-cursor (terminal column row pixel)
   (clara.draw:fill-rectangle (terminal-surface terminal) (* column (terminal-wide terminal))
                              (- (* (1+ row) (terminal-high terminal)) 2) (terminal-wide terminal) 2 pixel))
@@ -450,9 +462,14 @@
 
 (defun show-cursor (terminal)
   (when (and (terminal-reading terminal) (zerop (terminal-back terminal)))
-    (when (< (terminal-column terminal) (terminal-columns terminal))
-      (setf (terminal-cursor terminal) (cons (terminal-column terminal) (terminal-row terminal)))
-      (paint-cursor terminal (terminal-column terminal) (terminal-row terminal) (terminal-ink terminal)))
+    (let* ((point (terminal-point terminal))
+           (column (if point (cdr point) (terminal-column terminal)))
+           (row (if point
+                    (- (terminal-row terminal) (- (terminal-count terminal) (car point)))
+                    (terminal-row terminal))))
+      (when (and (<= 0 row (terminal-row terminal)) (< column (terminal-columns terminal)))
+        (setf (terminal-cursor terminal) (cons column row))
+        (paint-cursor terminal column row (terminal-ink terminal))))
     (let ((match (terminal-match terminal)) (shade (clara.syntax:hint)))
       (when (and match shade)
         ;; The row of the window that the row of that number is in, when it is in one,
@@ -536,6 +553,7 @@
           (terminal-marked terminal) nil
           ;; Where what was typed was drawn is nowhere now.
           (terminal-cells terminal) nil
+          (terminal-point terminal) nil
           (terminal-lines terminal) nil
           (terminal-match terminal) nil)
     (show-cursor terminal)
@@ -760,6 +778,13 @@
 ;;; as long as the listener still has them to make something of. The row
 ;;; of a character is remembered by its number, counted from the first row
 ;;; that there was, since the rows of a window move up.
+;;;
+;;; The line has a cursor, which the arrows left and right move through it,
+;;; and Home and End to its two ends (READ-TEXT-LINE says so to
+;;; CLARA.CONSOLE:READ-EDITED-LINE, which keeps the line). The cells that
+;;; are remembered say where that is in the window, and they are how a line
+;;; that changes in its middle is drawn again from there: taken back from
+;;; its end as far as it has changed, and typed again.
 
 ;; A line is about to be read. The text that it goes on from is gone
 ;; through for what its parentheses leave open, and of the lines that were
@@ -779,7 +804,9 @@
         (setf (terminal-lines terminal) (nreverse lines)))
       (setf (terminal-before terminal) (if (stringp begun) (length begun) 0)
             (terminal-start terminal) (and (stringp begun) (clara.syntax:scan begun nil :before nil))
+            (terminal-echoed terminal) ""
             (terminal-cells terminal) nil
+            (terminal-point terminal) nil
             (terminal-match terminal) nil))))
 
 ;; Where the opening parenthesis was drawn that CLARA.SYNTAX:SCAN remembers
@@ -799,9 +826,11 @@
 
 ;; The reverse of NEW-ROW: the row that was finished last is the one that
 ;; is being written again, with what it said. In a window that was full,
-;; every row that it shows moves down by one. Where the next character
-;; goes is for whoever asks to say.
-(defun old-row (terminal)
+;; every row that it shows moves down by one: the window is drawn again, or
+;; with LATER that is left to whoever asks, who is told so by a true value
+;; and may have more rows to go back before anything is looked at. Where
+;; the next character goes is for whoever asks to say.
+(defun old-row (terminal &optional later)
   (let* ((held (1- (terminal-held terminal)))
          (kept (terminal-kept terminal))
          (place (mod (+ (terminal-oldest terminal) held) (length kept)))
@@ -819,57 +848,99 @@
            (clara.draw:fill-rectangle (terminal-surface terminal) 0 (* (terminal-row terminal) (terminal-high terminal))
                                       (* (terminal-columns terminal) (terminal-wide terminal)) (terminal-high terminal)
                                       (terminal-paper terminal))
-           (setf (terminal-row terminal) (1- (terminal-row terminal))))
+           (setf (terminal-row terminal) (1- (terminal-row terminal)))
+           nil)
           ((plusp (terminal-back terminal))
-           (setf (terminal-back terminal) (1- (terminal-back terminal))))
+           (setf (terminal-back terminal) (1- (terminal-back terminal)))
+           nil)
+          (later)
           (t
-           (repaint terminal)))))
+           (repaint terminal)
+           nil))))
 
 ;; The character that was drawn last of the line that is being read is
 ;; taken back: its cell is blank, and the next character goes there. From
 ;; the start of a row that is the last cell of the row above, which a line
-;; that is longer than a row has gone on from.
-(defun take-back (terminal)
-  (let ((cell (car (terminal-cells terminal))))
+;; that is longer than a row has gone on from; LATER and what comes back
+;; are OLD-ROW's.
+(defun take-back (terminal &optional later)
+  (let ((cell (car (terminal-cells terminal))) (again nil))
     (setf (terminal-cells terminal) (cdr (terminal-cells terminal)))
     (when cell
       (when (and (= (car cell) (1- (terminal-count terminal))) (zerop (terminal-column terminal))
                  (plusp (terminal-held terminal)))
-        (old-row terminal))
+        (setq again (old-row terminal later)))
       (when (and (= (car cell) (terminal-count terminal)) (< (cdr cell) (terminal-columns terminal)))
         (setf (terminal-column terminal) (cdr cell))
         (put terminal " " 0 1)
-        (setf (terminal-column terminal) (cdr cell))))))
+        (setf (terminal-column terminal) (cdr cell))))
+    again))
 
-;; The line that is being read is LINE now: it has gained CHARACTER, which
-;; is drawn where the next character goes, a parenthesis that counts in the
-;; colour of its pair; or it has lost its last character, when that is NIL.
-;; Either way the hint is for the character that is its last now. An emoji
-;; is drawn in two cells, and a character that shows nothing by itself in
-;; none: each is remembered by the cell where it began, or would have.
-(defun echo (terminal line character)
+;; A character of the line that is being read is drawn where the next
+;; character goes, in INK when that is a pixel, and its cell is remembered.
+;; An emoji is drawn in two cells, and a character that shows nothing by
+;; itself in none: each is remembered by the cell where it began, or would
+;; have.
+(defun gain (terminal character ink)
+  (let ((cells (clara.draw:in-cells (string character))))
+    (if (= (terminal-column terminal) (terminal-columns terminal))
+        (new-row terminal t)
+        (when (= (length cells) 2)
+          (make-room terminal)))
+    (setf (terminal-cells terminal)
+          (cons (cons (terminal-count terminal) (terminal-column terminal)) (terminal-cells terminal)))
+    (put terminal cells 0 (length cells) ink)))
+
+;; How many characters A and B begin with that are the same in both.
+(defun alike (a b)
+  (let ((count 0) (limit (min (length a) (length b))))
+    (loop
+      (when (or (= count limit) (not (char= (char a count) (char b count))))
+        (return count))
+      (setq count (1+ count)))))
+
+;; The line that is being read is LINE now, and POINT of its characters
+;; stand before the cursor. The rows are brought to that from what they
+;; show of the line as it was: what was drawn behind the characters that
+;; the two lines begin with alike is taken back, from the line's end, and
+;; what LINE has there is drawn in its place, each parenthesis that counts
+;; in the colour of its pair. So a character that is typed at the end of a
+;; line is one cell drawn, as it always was, and one that goes into the
+;; middle of a line, or out of it, moves everything behind it, into another
+;; row where that is how it falls: it may be the quotation mark that makes
+;; a string of the rest, and then the rest has other colours as well. Rows
+;; that the window had lost to a line that was longer come back into it,
+;; and are drawn once when the line has gone back as far as it goes. The
+;; hint is for the character before the cursor.
+(defun echo (terminal line point)
   (clara:with-lock-held ((terminal-lock terminal))
     (hide-cursor terminal)
-    (let ((index nil) (level nil) (open nil))
+    (let* ((was (terminal-echoed terminal))
+           (same (alike was line))
+           (inks nil) (open nil) (again nil))
       (clara.syntax:scan line (terminal-start terminal) :line
                          (lambda (at depth opening)
-                           (setq index at
-                                 level depth
-                                 open opening)))
-      ;; Is its last character a parenthesis that counts?
-      (let ((last (and index (= index (1- (length line))))))
-        (cond (character
-               (let ((cells (clara.draw:in-cells (string character))))
-                 (if (= (terminal-column terminal) (terminal-columns terminal))
-                     (new-row terminal t)
-                     (when (= (length cells) 2)
-                       (make-room terminal)))
-                 (setf (terminal-cells terminal)
-                       (cons (cons (terminal-count terminal) (terminal-column terminal)) (terminal-cells terminal)))
-                 (put terminal cells 0 (length cells) (and last (clara.syntax:color level)))))
-              (t
-               (take-back terminal)))
-        (setf (terminal-match terminal) (and last open (place terminal line open)))))
+                           (when (>= at same)
+                             (setq inks (cons (cons at (clara.syntax:color depth)) inks)))
+                           ;; Is the character before the cursor a parenthesis that counts?
+                           (when (= at (1- point))
+                             (setq open opening))))
+      (setq inks (nreverse inks))
+      (dotimes (i (- (length was) same))
+        (when (take-back terminal t)
+          (setq again t)))
+      (when again
+        (repaint terminal))
+      (do ((at same (1+ at)))
+          ((= at (length line)))
+        (let ((ink (and inks (= (car (car inks)) at) (cdr (car inks)))))
+          (when (and inks (= (car (car inks)) at))
+            (setq inks (cdr inks)))
+          (gain terminal (char line at) ink)))
+      (setf (terminal-echoed terminal) line
+            (terminal-point terminal) (and (< point (length line))
+                                           (nth (- (length line) 1 point) (terminal-cells terminal)))
+            (terminal-match terminal) (and open (place terminal line open))))
     (show-cursor terminal)
     (clara.windows:show (terminal-window terminal))))
 
@@ -884,7 +955,7 @@
 ;;; A line that the arrows have left is left as it stands, with what was
 ;;; typed into it, until the reading is over: only the line that is read in
 ;;; the end is remembered, as the newest. A line that some program reads is
-;;; not remembered, and the arrows mean nothing while it is typed.
+;;; not remembered, and those two arrows mean nothing while it is typed.
 
 ;; How many lines are remembered, the newest of them: a number, or NIL for
 ;; all of them, which is also what a value that is no number of lines comes
@@ -929,9 +1000,37 @@
       (unless (equal line (car *history*))
         (setq *history* (newest (cons line *history*)))))))
 
+;; Does CHARACTER take a cell of a row? The ones that only say how another
+;; is shown take none.
+(defun shows-p (character)
+  (plusp (length (clara.draw:in-cells (string character)))))
+
+;; Where the cursor goes from before the character POINT of LINE at the
+;; arrow left, and at the arrow right: a character on, and past every
+;; character there that takes no cell, so that each arrow moves it by
+;; something that the row shows. NIL at the end of the line that the arrow
+;; points to.
+(defun leftwards (line point)
+  (when (plusp point)
+    (let ((at (1- point)))
+      (loop
+        (when (or (zerop at) (shows-p (char line at)))
+          (return at))
+        (setq at (1- at))))))
+
+(defun rightwards (line point)
+  (when (< point (length line))
+    (let ((at (1+ point)))
+      (loop
+        (when (or (= at (length line)) (shows-p (char line at)))
+          (return at))
+        (setq at (1+ at))))))
+
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming, which is what Ctrl-D at the start of a line says. The cursor
 ;; shows for as long, and Ctrl-C is from now on for the thread that reads.
+;; The arrows left and right, Home and End move the cursor in any line that
+;; is read here; the arrows up and down are for a listener's.
 (defun read-text-line (terminal)
   (setf (terminal-thread terminal) (clara:current-thread)
         (terminal-reading terminal) t)
@@ -944,19 +1043,32 @@
               (newer nil)   ; and the ones after it, the nearest first: what the arrows have left, as it was left
               (line (clara.console:read-edited-line
                      (lambda () (next-code terminal)) (terminal-stream terminal)
-                     (lambda (line character) (echo terminal line character))
-                     (and listening
-                          (lambda (code typed)
-                            (cond ((= code clara.input:+up+)
-                                   (unless asked
-                                     (setq older *history*
-                                           asked t))
-                                   (when older
-                                     (push typed newer)
-                                     (pop older)))
-                                  ((and (= code clara.input:+down+) newer)
-                                   (push typed older)
-                                   (pop newer))))))))
+                     (lambda (line point) (echo terminal line point))
+                     (lambda (code typed point)
+                       (cond ((= code clara.input:+left+)
+                              (let ((at (leftwards typed point)))
+                                (when at
+                                  (values typed at))))
+                             ((= code clara.input:+right+)
+                              (let ((at (rightwards typed point)))
+                                (when at
+                                  (values typed at))))
+                             ((= code clara.input:+home+)
+                              (values typed 0))
+                             ((= code clara.input:+end+)
+                              (values typed (length typed)))
+                             ((not listening)
+                              nil)
+                             ((= code clara.input:+up+)
+                              (unless asked
+                                (setq older *history*
+                                      asked t))
+                              (when older
+                                (push typed newer)
+                                (pop older)))
+                             ((and (= code clara.input:+down+) newer)
+                              (push typed older)
+                              (pop newer)))))))
          ;; A line of the listener's is one that the next may go on from, and that the arrows bring back.
          (when (and line listening)
            (clara:with-lock-held ((terminal-lock terminal))
@@ -964,6 +1076,7 @@
            (remember line))
          line)
     (setf (terminal-reading terminal) nil
+          (terminal-point terminal) nil
           (terminal-match terminal) nil)
     (cursor-shows terminal)))
 

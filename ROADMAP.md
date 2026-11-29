@@ -4369,12 +4369,139 @@ Infrastructure, done:
   a processor that boot takes 87 seconds there, with either line.) The
   same line, typed a session whose one form never comes back, `(loop)`,
   ended after 180 seconds of 180, with the processor at one address at
-  both looks. `make test` on the Mac takes 670 seconds by itself, with
-  its 32,996 host checks and 21 boots, the first x86_64 boot 62; a run
+  both looks. `make test` on the Mac takes 670 seconds, with one boot of
+  another piece of work beside it for a minute, its 32,996 host checks
+  and 21 boots, the first x86_64 boot 62; a run
   of it beside that container had stopped at the host tests, in the
   check of the sound card's last words that issue #195 is about. Not
   run: the kernels that check themselves, since no C changed; the pull
   request's own Sanitizers run boots them.
+- **The cursor of a line** (2026-11-29, version 0.0.79). A line that was
+  typed at a REPL's prompt was changed at its end and nowhere else: to
+  change a word in the middle of it, what stood behind the word was taken
+  back with Backspace and typed again (issue #77: "Left and right arrow
+  should move the cursor left and right in the REPL."). The line has a
+  cursor that moves now. The arrows left and right take it through the
+  line a character at a time, and Home and End to the line's two ends;
+  what is typed goes in where it stands, Backspace takes out the
+  character before it and Delete the one that it stands at, and Enter
+  reads the whole line wherever it is. So a line that the arrow up
+  brought back is changed anywhere in it, and Ctrl-V types what was
+  copied where the cursor stands. The hint for a closing parenthesis goes
+  by the character before the cursor, as it does in Emma, and no longer
+  by the last one of the line. Any line that is read in a window has the
+  cursor, a program's as well as a listener's; the first prompt and the
+  serial port are as they were, and Delete there still takes the last
+  character back, which in a window it no longer does.
+  The line editor that every prompt shares,
+  `clara.console:read-edited-line`, keeps the place of the cursor with
+  the line, and tells whoever echoes for it both whenever either has
+  changed: the line as it is, and how many of its characters stand
+  before the cursor. The function that it asks about a key which types
+  no character gives a line and a place, which is how an arrow moves the
+  cursor (lisp/terminal.lisp says what the arrows mean, since their
+  codes are lisp/input.lisp's). The terminal keeps the line as its rows
+  show it and brings the rows to the new one from the first character at
+  which the two differ: what stands behind that is taken back, from the
+  line's end, and drawn again, since a character that goes into the
+  middle of a line can give every parenthesis behind it another colour,
+  and can move the place where a row ends. A character at the end of a
+  line is still one cell drawn. A line that is longer than a row goes
+  back through its rows and forward again, and a window that is full is
+  drawn once for that. A line that the arrows up and down bring back
+  stands in the other's place at once, where it was typed a character at
+  a time until 0.0.78.
+  In a window Delete takes out the character that the cursor stands at,
+  as in Emma, where it took the last one back like Backspace; that code
+  is what the Backspace key of a terminal on the serial port sends, so
+  where nobody echoes for a line it is Backspace still. The arrows pass
+  a character that takes no cell, the one that says "as a picture"
+  behind an emoji, so each arrow moves the cursor by something that the
+  row shows.
+  Checked under SBCL, where the terminal is told lines and places
+  without a thread to wait for: the bar under the cursor's cell and the
+  rows around it, pixel by pixel, for a character that goes in and out
+  in a row, across the end of a row, in a window that is full, in a line
+  of more rows than the window, while the window looks back, after CLEAR
+  and under a highlight; the hint and the colours as the cursor and the
+  parentheses move; emoji that move on by a cell and into the next row;
+  and a count of what one call takes back, draws and draws again, since
+  nothing that the window shows says whether a character at the end of a
+  line is still one cell drawn. A walk of 12 lines through 16 changes
+  each holds every step against a string and a number: what the rows
+  say, where each character is remembered, the colour of every
+  parenthesis, the cursor, the hint, and all thirty cells of the window.
+  The walk of keys that 0.0.59 brought has the arrows left and right,
+  Home, End and Delete among its keys now, and the line editor is
+  checked by itself for what it tells whoever echoes. The host tests
+  have 33,075 checks for 32,996.
+  Sixty mistakes were planted in the two files, a copy of the tree
+  each: the tests noticed 57, and the three that got through, a space
+  that was not typed, a Delete that moved the cursor back, and a line
+  that began with the cursor of the one before, each got a check and
+  were noticed then. Six more were planted at a kernel, built and typed
+  the first session and the resumed one. The session of the world that
+  came back noticed four, an arrow left that moves nothing, a character
+  that goes in at the line's end, an End that moves nothing and a bar
+  that stays at the line's end; the first session noticed the two others
+  where the arrow up brings lines back, parentheses that keep the
+  colours they had and a line of which only the last character is drawn
+  again.
+  tools/resumed.txt presses the arrows in the REPL's window of the world
+  that came back: the arrow up, the arrow left twice, `list (` typed
+  before the `k` of the line that came back, End, the parenthesis that
+  closes it, and Enter, with the row held against its letters and
+  colours and the cursor's bar looked for under the `k`. The picture on
+  the website shows that line, so its words say so.
+  Measured under hvf, in a window of 80 columns. A character at the
+  start of a line of 40 characters, which draws all of them again, takes
+  0.15 ms, of 200 characters 0.8 ms, of 1000 characters 4 ms, and of
+  4096, the longest that a prompt reads, 17 ms. A line that comes back
+  and goes again takes 0.2 ms at 40 characters, 0.8 ms at 200, 4 ms at
+  1000 and 18 ms at 4096, where it took 0.7 ms, 8 ms, 0.15 s and 2.3 s
+  typed a character at a time. The terminal holds the line against the
+  one before it at every key, to find where they differ: 4096 characters
+  typed one after another take 1.36 s where they took 1.20 s (issue
+  #164). The world has 3,010 functions for 2,996 on x86_64, and where
+  that machine is emulated on the Mac it is loaded in 11.66 seconds for
+  11.50, three boots of each in turn: nothing went out of the first
+  session for that, since a first boot has three minutes now (issue
+  #213).
+  The host tests wait in another way. `eventually`, which waits for
+  what another thread has to do, looked every five milliseconds, 1,301
+  times in a run with 3,562 sleeps between its looks: it looks every
+  millisecond for the first fifth of a second now, and every five from
+  then on. With nothing else changed that took the Mac's run from 88.0
+  seconds to 81.7. With the new checks, which cost 0.6 seconds, the run
+  takes 81.9 seconds on the Mac for main's 87.4, and 84.6 for 90.3 in a
+  container of Ubuntu 26.04 under CI's SBCL, where the two runs that
+  failed on main the night before had 116.3 and 117.0 seconds of their
+  120 (issue #122). Sixteen whole runs at eight at once passed with it.
+  `make test` on the Mac takes 708 seconds by itself, with its 21 boots,
+  the first x86_64 boot 62; in the container it passed on the tree of
+  before the entry above, with that boot at 76 seconds, as on main. Eight machines at once, four of
+  x86_64 and four of AArch64 without hvf, were typed the first session,
+  and then three times the session of the world that came back, which
+  is the one with the arrows in it: 24 of 24.
+  A copy of the disk of Julio's machine, which ran 0.0.78, with a copy
+  of his work disk took the build at once, with the 21 forms of his
+  `/home/defined.lisp`, his three records, his calendar with the 29th in
+  brackets, and Galculator and Calendar in the list of applications. In
+  its REPL window the arrow up, the arrows left and the keys above made
+  `(list (k))` of `(k)`, and it was read. After a start in the world
+  that it saved, his six commands that push, pull and load ran. His
+  `/home/init.lisp` ends inside a list there, as his own 0.0.78 says of
+  it too, so its `ls` is not defined in a world that is made anew. On
+  Julio's own keyboard nothing was typed.
+  What it left is in the issues: #316, a click does not put the cursor
+  where the pointer is; #317, what is highlighted of the line that is
+  being typed is not cut, nor typed over; #318, the cursor does not move
+  at the first prompt, nor on the serial port; #319, what Delete does in
+  a window; #320, the cursor moves by a character and not by a word, and
+  nothing cuts to the end of the line; #321, a cursor in a row that has
+  left the window is not seen; #322, no cursor is seen behind a line
+  that ends in the last cell of a row, which was always so; and a line
+  each on #164, #157, #166 and #252.
 
 Infrastructure, for sessions with budget left over:
 
@@ -6948,8 +7075,9 @@ No milestone yet, to be picked up when they start to matter:
   the console does, for a line, and so do the two applications. The
   function keys and Insert are handed on and nothing uses them. Ctrl and
   Shift change nothing about an arrow. The keypad's keys are their digits
-  whatever Num Lock says. At a prompt a line is still edited with Backspace
-  alone, on the console and in a window.
+  whatever Num Lock says. At the first prompt and on the serial port a line
+  is still edited with Backspace alone (#318); in a window the arrows move
+  its cursor since 0.0.79 ("The cursor of a line").
 - Windows that keep what happens to them (`:events`) hold up to 1024
   things, and what happens past that is dropped without a word. Such a
   window always has a close box. A program is told of a button that goes
@@ -7223,8 +7351,9 @@ No milestone yet, to be picked up when they start to matter:
   noticed. Registers behind I/O ports are told apart and not used.
 - Keyboards and pointers. The keys type what a keyboard of the United
   States has on them, and nothing else can be chosen. Alt, the arrows
-  and the function keys type nothing, so a line is still edited with
-  Backspace alone. Caps Lock has no light: the queue that would carry it
+  and the function keys type nothing. At the first prompt a line is still
+  edited with Backspace alone (#318); in a REPL window the arrows left and
+  right move its cursor since 0.0.79. Caps Lock has no light: the queue that would carry it
   to the device is not set up. A mouse's wheel is ignored. The pointer is
   drawn by the window manager, and by nothing while that does not run. Every device
   costs a Lisp thread, a megabyte of stack and 644 KiB. `clara.input:start`
