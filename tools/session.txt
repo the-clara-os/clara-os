@@ -61,8 +61,6 @@ UNLESS-ZERO
 > (macroexpand-1 '(unless-zero x (/ 100 x)))
 (IF (= X 0) NIL (PROGN (/ 100 X)))
 T
-> (destructuring-bind (first second &rest others) (list 1 2 3 4 5 6) (list first second others))
-(1 2 (3 4 5 6))
 > (let ((counter (let ((n 0)) (lambda () (incf n))))) ; a closure
     (list (funcall counter) (funcall counter)
           #| and it keeps count |# (funcall counter)))
@@ -77,9 +75,6 @@ POINT
 DEPTH
 > (list (let ((*depth* 1)) (depth)) (depth))
 (1 0)
-> (floor 17 5)
-3
-2
 > (dotimes (i 3) (format t "~D squared is ~D~%" i (* i i)))
 0 squared is 0
 1 squared is 1
@@ -105,8 +100,6 @@ error: the stack is full: the forms are nested too deep, or a function calls its
 > two) forms
 error: the variable TWO has no value
 error: a closing parenthesis that closes nothing, at line 1, column 4
-> (handler-case (/ 10 0) (division-by-zero () 'no-quotient))
-NO-QUOTIENT
 > (define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)))
 LOW-FUEL
 > (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c)))
@@ -129,15 +122,6 @@ error: #<LOW-FUEL :LEFT 3>
 *TANK*
 > (list *tank* (drain *tank* 4) (drain (make-point :x 1) 2) (handler-case (drain *tank* 0) (low-fuel (c) (fuel-left c))))
 (#<TANK main at 6> 6 (A-POINT 1 2) 6)
-> (unwind-protect (car 5) (format t "cleaning up~%"))
-cleaning up
-error: CAR wants a list, and 5 is not one
-> (ignore-errors (car 5))
-NIL
-#<TYPE-ERROR "CAR wants a list, and 5 is not one">
-> (warn "~D bottles left" 2)
-warning: 2 bottles left
-NIL
 > (make-array 4000000000)
 error: the heap is full: there is no room for an object that large
 > (let ((n 0)) (dotimes (i 20000) (setq n (+ n (length (list i i))))) n)

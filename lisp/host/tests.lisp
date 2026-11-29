@@ -468,13 +468,17 @@
 ;; A form for lisp/clos.lisp is not compiled: SBCL's interpreter evaluates
 ;; it. The file itself is compiled, a form asks the same of it either way,
 ;; and compiling every one of them was a quarter of what the object system
-;; takes here. SBCL's own object system gets its forms compiled, as its
-;; users' are: it answers one of the transcript's differently when the
-;; form is interpreted, where the next MAKE-INSTANCE fills a slot again
-;; that the instances share and that was made unbound.
+;; takes here. SBCL's own object system gets the forms of the transcript
+;; compiled, as its users' are: it answers one of them differently when
+;; the form is interpreted, where the next MAKE-INSTANCE fills a slot again
+;; that the instances share and that was made unbound. The forms that
+;; chance writes (BOTH) have no such slot, and are interpreted for SBCL's
+;; object system too: what is asked there is which methods run and in which
+;; order, and compiling each of those forms was a third of their time.
+(defvar *theirs-compiled* t)
 (defun answer-of (text package)
   (let ((*package* package) (*print-pretty* nil) (error nil) (*error-output* (make-broadcast-stream))
-        (sb-ext:*evaluator-mode* (if (eq package *ours*) :interpret :compile)))
+        (sb-ext:*evaluator-mode* (if (and (eq package *theirs*) *theirs-compiled*) :compile :interpret)))
     (values (remove "" (lines (with-output-to-string (*standard-output*)
                                 (handler-case
                                     (handler-bind ((warning #'muffle-warning))
@@ -588,6 +592,109 @@
                           (every (lambda (object) (equal (written object) (format nil \"#<{~X}>\" (clara.clos::address-of object))))
                                  (loop repeat 300 collect (list 1)))
                           (list (written nil) (written 5) (written #\\a)))))"))
+  ;; How methods are put together (DEFINE-METHOD-COMBINATION, and the ten combinations that the
+  ;; language begins with). A method whose words before its parameters have no place among the methods
+  ;; of its generic function is refused when it is defined, where SBCL takes it and fails at the first
+  ;; call that it fits: in the standard way, under a combination of the short form, and under one of
+  ;; the long form, whose groups are asked. The generic function is left as it was.
+  (check '("error: a method of DUES with nothing before its parameters: it can be + or :AROUND")
+         (ours "(defmethod dues ((s string)) 1)"))
+  (check '("error: a method of DUES with (+ :AROUND) before its parameters: it can be + or :AROUND")
+         (ours "(defmethod dues + :around ((s string)) 1)"))
+  (check '("error: a method of REACH with (MAX) before its parameters: it can be LONGEST or :AROUND")
+         (ours "(defmethod reach max ((n integer)) n)"))
+  (check '("error: a method of BY-NAME with (+) before its parameters: it can be :BEFORE, :AFTER or :AROUND")
+         (ours "(defmethod by-name + ((n integer)) n)"))
+  (check '("error: a method of TURNS with (:BEFORE) before its parameters: the method combination ROUNDS has no group for such a method")
+         (ours "(defmethod turns :before ((n integer)) n)"))
+  (check '("error: DUES has no method for the arguments (\"five\")") (ours "(dues \"five\")"))
+  (check '("(5 100)" "5" "(INTEGER NUMBER ANYTHING)") (ours "(list (reach 5) (reach 500)) (by-name 5) (turns 5)"))
+  ;; SBCL's side of that, so that the lines above stay true: it takes the method, and the call fails.
+  (check '(0 t)
+         (multiple-value-bind (lines error)
+             (answer-of "(defgeneric taken (n) (:method-combination +)) (defmethod taken ((n integer)) n) (taken 5)" *theirs*)
+           (list (search "#<STANDARD-METHOD" (cadr lines)) error)))
+  ;; A function that a group of the long form asks need not be there when a method is defined: the
+  ;; method is taken, and the function is asked when the methods are put together, by every call until
+  ;; it is there.
+  (ours "(define-method-combination asking () ((odd odd-words-p) (others *)) `(list ,(length odd) ,(length others)))")
+  (ours "(defgeneric asked-late (n) (:method-combination asking))")
+  (check '("#<STANDARD-METHOD ASKED-LATE :ONE (INTEGER)>" "#<STANDARD-METHOD ASKED-LATE (NUMBER)>")
+         (ours "(defmethod asked-late :one ((n integer)) n) (defmethod asked-late ((n number)) n)"))
+  (check '(t t) (list (nth-value 1 (ours "(asked-late 5)")) (nth-value 1 (ours "(asked-late 5)"))))
+  ;; and a DEFGENERIC leaves a method that it cannot ask about where it is
+  (check '("#<STANDARD-GENERIC-FUNCTION ASKED-LATE (2)>") (ours "(defgeneric asked-late (n) (:method-combination asking))"))
+  (check '("ODD-WORDS-P" "(1 1)") (ours "(defun odd-words-p (words) (oddp (length words))) (asked-late 5)"))
+  ;; DEFGENERIC says how the methods are put together also by saying nothing: defined again without
+  ;; the option, a generic function is back at STANDARD, where SBCL leaves it what it was. And the
+  ;; methods that have no place under the combination that a DEFGENERIC names go, where SBCL keeps
+  ;; them and fails at every call that one of them fits: no call could get past one, nothing here
+  ;; takes a method away, and a world that is made again of what was typed refuses them. The other
+  ;; methods stay.
+  (ours "(defgeneric back (n) (:method-combination list)) (defmethod back list ((n integer)) n)
+         (defmethod back :around ((n integer)) (list 'around (call-next-method)))")
+  (check '("(AROUND (5))") (ours "(back 5)"))
+  (check '("#<STANDARD-GENERIC-FUNCTION BACK (1)>"
+           "error: BACK has no method for the arguments (5) that gives a value: the ones that fit are :AROUND")
+         (ours "(defgeneric back (n)) (back 5)"))
+  (check '("#<STANDARD-METHOD BACK (INTEGER)>" "(AROUND 5)") (ours "(defmethod back ((n integer)) n) (back 5)"))
+  (check '("#<STANDARD-GENERIC-FUNCTION BACK (1)>" "#<STANDARD-METHOD BACK MAX (NUMBER)>" "(AROUND 3)")
+         (ours "(defgeneric back (n) (:method-combination max)) (defmethod back max ((n number)) 3) (back 5)"))
+  (check "(5)"
+         (car (last (answer-of "(defgeneric back (n) (:method-combination list)) (defmethod back list ((n integer)) n)
+                                (defgeneric back (n)) (back 5)"
+                               *theirs*))))
+  ;; What this file refuses and SBCL takes: an option of DEFGENERIC twice, and an option of the short
+  ;; form that is none. And what is no method combination, and no group of one, in this file's words.
+  (check '("error: DEFGENERIC of ORDERED-TWICE with :ARGUMENT-PRECEDENCE-ORDER twice")
+         (ours "(defgeneric ordered-twice (a b) (:argument-precedence-order a b) (:argument-precedence-order b a))"))
+  (check '("error: DEFINE-METHOD-COMBINATION of SHORTEST with :SIDEWAYS: its short form takes :OPERATOR, :IDENTITY-WITH-ONE-ARGUMENT and :DOCUMENTATION")
+         (ours "(define-method-combination shortest :sideways 1)"))
+  (check '("error: DEFINE-METHOD-COMBINATION of SHORTEST: 5 cannot be its operator, which is the name of a function, a macro or a special form")
+         (ours "(define-method-combination shortest :operator 5)"))
+  (check '("error: 5 cannot be the name of a method combination") (ours "(define-method-combination 5)"))
+  (check '("error: DEFGENERIC of NAMELESS: (:METHOD-COMBINATION) names nothing")
+         (ours "(defgeneric nameless (n) (:method-combination))"))
+  ;; A DEFGENERIC that is refused for what it says of the combination or of the order leaves no
+  ;; function behind, and a method combination is of a class of the language's own.
+  (check '("(NIL NIL NIL NIL NIL)")
+         (ours "(mapcar (lambda (name) (if (fboundp name) t nil)) '(unnamed aslant bare doubly skewed))"))
+  (check '("(#<BUILT-IN-CLASS METHOD-COMBINATION> T (METHOD-COMBINATION T))")
+         (ours "(let ((class (find-class 'method-combination)))
+                  (list class (eq class (class-of (clara.clos::find-combination 'list)))
+                        (mapcar #'class-name (clara.clos::class-precedence-list class))))"))
+  (dolist (group '(("(methods)" "(METHODS)") ("(methods * :sideways t)" "(METHODS * :SIDEWAYS T)")
+                   ("(\"methods\" *)" "(\"methods\" *)") ("(methods * numbered-p)" "(METHODS * NUMBERED-P)")
+                   ("(methods * :order :most-specific-last :sideways t)" "(METHODS * :ORDER :MOST-SPECIFIC-LAST :SIDEWAYS T)")
+                   ("methods" "METHODS") ("(nil *)" "(NIL *)")))
+    (check (list (format nil "error: DEFINE-METHOD-COMBINATION of GROUPED: ~A is no group of methods, which is written (name pattern... option value...)"
+                         (cadr group)))
+           (ours (format nil "(define-method-combination grouped () (~A) nil)" (car group)))))
+  ;; A variable of (:ARGUMENTS ...) for an argument that the generic function has no parameter for is
+  ;; NIL when it stands for one that has to be there, and what it says itself when it stands for one
+  ;; that can be left out, as the standard has it. SBCL says NIL of that one too when the generic
+  ;; function takes more arguments after it.
+  (check '("(T 1 NO-SECOND (2 3) (2 3))")
+         (last (ours "(defgeneric heed-rest (a &rest c) (:method-combination careful) (:method ((a integer) &rest c) c))
+                      (heed-rest 1 2 3)")))
+  (check '("(T 1 NIL (2 3) (2 3))")
+         (last (answer-of "(defgeneric heed-rest (a &rest c) (:method-combination careful) (:method ((a integer) &rest c) c))
+                           (heed-rest 1 2 3)"
+                          *theirs*)))
+  ;; What a list of methods comes to is kept under that list, so that the form is evaluated once.
+  ;; KINDS has a method for one particular object, and nothing else is kept for such a generic
+  ;; function. A method more, and a combination that is defined again, let go of what was kept.
+  (check '("(2 2 3 0 1 1)")
+         (ours "(let ((kept (clara.clos::generic-of #'kinds)))
+                  (flet ((kept-after (&rest values)
+                           values
+                           (length (clara.clos::standard-generic-function-combined kept))))
+                    (list (kept-after (kinds 5) (kinds 6))
+                          (kept-after (kinds 7) (kinds 5))
+                          (kept-after (kinds 'a))
+                          (kept-after (defmethod kinds list ((s symbol)) 'symbol))
+                          (kept-after (kinds 'a))
+                          (kept-after (define-method-combination longest :operator min) (kinds 5)))))"))
   ;; The numbers that are handed out here are an object's own, as an address is on the machine.
   (check '(t nil nil 0)
          (let ((one (list 1)) (other (list 1)))
@@ -600,7 +707,7 @@
 ;; error, or both with the same values, as far as a value has a text that
 ;; reads back.
 (defun both (control &rest arguments)
-  (let ((text (apply #'format nil control arguments)))
+  (let ((text (apply #'format nil control arguments)) (*theirs-compiled* nil))
     (incf *checks*)
     (multiple-value-bind (ours our-error) (answer-of text *ours*)
       (multiple-value-bind (theirs their-error) (answer-of text *theirs*)
@@ -627,7 +734,7 @@
 ;; which keeps such a class, is told that it is a kind of nothing.
 (defvar *made-classes* nil)
 (dotimes (i 300)
-  (let ((above nil))
+  (let ((above nil) (*theirs-compiled* nil))
     (dotimes (j (chance 4))
       (when *made-classes*
         (pushnew (nth (chance (min 12 (length *made-classes*))) *made-classes*) above)))
@@ -729,6 +836,38 @@
     (dotimes (j 30)
       (when (= (mod (+ j step) 3) 0)
         (both "(asked ~D ~D ~D)" j i (chance 30))))))
+
+;; The same with other ways of putting methods together than the standard
+;; one: LIST, with the most specific method first and with it last, and a
+;; combination of the long form with four groups, for which chance picks
+;; the words before a method's parameters. Which methods are called, in
+;; which order, and which group each is in has to be the same in both
+;; systems.
+(both "(defgeneric rl (thing) (:method-combination list))")
+(both "(defgeneric rm (thing) (:method-combination list :most-specific-last))")
+(both "(define-method-combination at-random (&optional (order :most-specific-first))
+         ((around (:around)) (early (:early . *)) (late (* :late)) (others * :order order))
+         (flet ((calls (methods) (mapcar (lambda (method) `(call-method ,method)) methods)))
+           (let ((form `(list ,@(calls early) '- ,@(calls others) '- ,@(calls late))))
+             (if around
+                 `(call-method ,(first around) (,@(rest around) (make-method ,form)))
+                 form))))")
+(both "(defgeneric rn (thing) (:method-combination at-random :most-specific-last))")
+(both "(progn (defmethod rl list (thing) 'last) (defmethod rm list (thing) 'last) (defmethod rn (thing) 'last) 0)")
+(dotimes (i 40)
+  (let ((class (nth (chance (length *made-classes*)) *made-classes*)))
+    (case (chance 6)
+      (0 (both "(progn (defmethod rl list ((thing rc~D)) ~D) (defmethod rm list ((thing rc~D)) ~D) ~D)" class i class i i))
+      (1 (both "(progn (defmethod rl :around ((thing rc~D)) (cons 'around (call-next-method)))
+                       (defmethod rm :around ((thing rc~D)) (cons ~D (call-next-method))) ~D)"
+               class class i i))
+      (2 (both "(progn (defmethod rn ((thing rc~D)) ~D) ~D)" class i i))
+      (3 (both "(progn (defmethod rn :early~[~; :on~; :late~] ((thing rc~D)) '(early ~D)) ~D)" (chance 3) class i i))
+      (4 (both "(progn (defmethod rn~[ :other~; :other :late~; 1 2 :late~] ((thing rc~D)) '(other ~D)) ~D)" (chance 3) class i i))
+      (5 (both "(progn (defmethod rn :around ((thing rc~D)) (list 'around ~D (call-next-method))) ~D)" class i i))))
+  (dotimes (j 2)
+    (let ((class (nth (chance (length *made-classes*)) *made-classes*)))
+      (both "(list (rl (make-instance 'rc~D)) (rm (make-instance 'rc~D)) (rn (make-instance 'rc~D)))" class class class))))
 
 ;;; The directives of FORMAT (lisp/format.lisp). FORMAT is SBCL's own here,
 ;;; so what that file makes of a control string is asked of the function
@@ -12817,6 +12956,21 @@ second
                (equal (key "(defmethod area ((s square) (n (eql 1))) 1)") (key "(defmethod area ((s square) (n (eql 2))) 1)"))
                (equal (key "(defmethod area ((s square)) 1)") (key "(defmethod area ((s square) n) 1)"))
                (equal (key "(defmethod area (s) 1)") (key "(defmethod area ((s t)) 1)")))))
+;; A method of a generic function with another method combination than
+;; the standard one has the name of the combination before its parameters,
+;; and is another definition than one with :AROUND there, with another
+;; name or with a second word. DEFINE-METHOD-COMBINATION is written down
+;; like anything that is called DEFINE-, under its name, in either form.
+(flet ((key (text)
+         (clara.system::key-of (read-from-string text) *package*)))
+  (check '(t nil nil nil t t)
+         (list (equal (key "(defmethod total + ((n integer)) n)") (key "(defmethod total + ((m integer)) (* 2 m))"))
+               (equal (key "(defmethod total + ((n integer)) n)") (key "(defmethod total :around ((n integer)) n)"))
+               (equal (key "(defmethod total + ((n integer)) n)") (key "(defmethod total max ((n integer)) n)"))
+               (equal (key "(defmethod total + ((n integer)) n)") (key "(defmethod total + :again ((n integer)) n)"))
+               (equal (key "(define-method-combination longest :operator max)")
+                      (key "(define-method-combination longest () ((methods *)) nil)"))
+               (and (clara.system::defining-p '(define-method-combination longest :operator max)) t))))
 ;; It goes to the disk that the machine was started from, wherever names
 ;; are looked up at the moment; and what cannot be written is said, and is
 ;; nobody's error.

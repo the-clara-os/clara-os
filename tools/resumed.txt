@@ -56,6 +56,32 @@ error: CAR wants a list, and #<FUNCTION DRAIN> is not one
     (list (cl::%address nil) (cl::%address 5) (cl::%address #\a) (= (cl::%address one) (cl::%address one))
           (= (cl::%address one) (cl::%address (list 1))) (mod (cl::%address "here") 8)))
 (70368744177664 NIL NIL T NIL 0)
+> (progn (defgeneric charge (thing) (:method-combination +))
+         (defmethod charge + ((n integer)) n)
+         (defmethod charge + ((tank tank)) (level tank))
+         (defmethod charge :around ((tank tank)) (list (unit tank) (call-next-method)))
+         (list (charge 5) (charge *tank*)))
+(5 (LITRES 5))
+> (defmethod charge ((s string)) 0)
+error: a method of CHARGE with nothing before its parameters: it can be + or :AROUND
+> (list (defgeneric charge (thing)) (handler-case (charge 5) (error () 'no-method)))
+(#<STANDARD-GENERIC-FUNCTION CHARGE (1)> NO-METHOD)
+> (destructuring-bind (first second &rest others) (list 1 2 3 4 5 6) (list first second others))
+(1 2 (3 4 5 6))
+> (floor 17 5)
+3
+2
+> (handler-case (/ 10 0) (division-by-zero () 'no-quotient))
+NO-QUOTIENT
+> (unwind-protect (car 5) (format t "cleaning up~%"))
+cleaning up
+error: CAR wants a list, and 5 is not one
+> (ignore-errors (car 5))
+NIL
+#<TYPE-ERROR "CAR wants a list, and 5 is not one">
+> (warn "~D bottles left" 2)
+warning: 2 bottles left
+NIL
 > (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c)))
 3
 > (list *jobs* *from-a-file* (clara:thread-alive-p *spinner*))

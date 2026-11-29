@@ -1209,10 +1209,13 @@ Rules:
   compiled (`answer-of`, lisp/host/tests.lisp): the file itself is
   compiled, a form asks the same of it either way, and compiling every
   form was a quarter of what that section of the host tests takes.
-  SBCL's side stays compiled, as its users' forms are: interpreted, it
-  answers one form of the transcript differently (the next MAKE-INSTANCE
-  fills a slot again that the instances share and that was made
-  unbound).
+  SBCL's side of the transcript stays compiled, as its users' forms
+  are: interpreted, it answers one form of the transcript differently
+  (the next MAKE-INSTANCE fills a slot again that the instances share
+  and that was made unbound). The forms that chance writes (`both`) have
+  no such slot, and are interpreted for SBCL's object system as well
+  (`*theirs-compiled*`): what they ask is which methods run and in
+  which order, and compiling them was a third of what they took.
 - The directives of FORMAT (lisp/format.lisp, the package CLARA.FORMAT,
   Julio's issues #56 and #81; DESIGN.md has what was decided). The
   substrate does five, `~A ~S ~D ~%` and `~~` with nothing between the
@@ -1263,10 +1266,12 @@ Rules:
   slot (`current`) and a call of a generic function with it
   (`class-in-call`, from `dispatch` and `applicable`). CLASS-OF changes
   nothing. A class works out what it keeps when `*epoch*` has moved on
-  (`fresh`), which only a class that is defined again moves; whatever
-  reads the precedence list, the slots or the layout of a class has it
-  from `fresh`. A generic function drops what it keeps when its methods
-  change (`tune`) and when the number has moved.
+  (`fresh`), which a class that is defined again moves, and a method
+  combination that is (below), and nothing else; whatever reads the
+  precedence list, the slots or the layout of a class has it from
+  `fresh`. A generic function drops what it keeps when its methods
+  change, or how they are put together (`tune`), and when the number
+  has moved.
 - A generic function is a function that carries a structure (Julio's
   issue #66; DESIGN.md has what was decided). `struct lisp_function` has
   a word for the structure (`structure`, kernel/lisp/lisp.h), which
@@ -1365,6 +1370,58 @@ Rules:
   which it has. Those are asked of lisp/clos.lisp alone in the host
   tests, with what SBCL says beside them, and of a kernel in the manual
   and in tools/resumed.txt.
+- Method combinations (Julio's issue #68; DESIGN.md has what was
+  decided). A generic function keeps the name of its combination and
+  what DEFGENERIC wrote after it (`combination`, `options`), and the
+  combination itself is on the name's property list (`find-combination`):
+  one that is defined again is found by the next call, since
+  `install-combination` moves `*epoch*`. STANDARD is put together of
+  closures (`standard-effective`). Every other one makes a form, the
+  short form's in `short-form` and the long form's by the function that
+  DEFINE-METHOD-COMBINATION made of its body (`long-combination`), and
+  `form-function` evaluates it: CALL-METHOD is a local macro there, over
+  `call-chain`, which a method that calls on goes through under STANDARD
+  too, and the arguments are in one variable, `*given*`, which a
+  MAKE-METHOD binds again. So a form is compiled by EVAL at the call
+  that first comes to those methods, and kept in `combined` under the
+  list of them; a call of a generic function with STANDARD evaluates
+  nothing, as before. What stands before a method's parameters is held
+  against the combination three times: when the method is defined
+  (`place-p`, from `define-method`), when a DEFGENERIC is evaluated,
+  which lets go of the methods that have no place under the combination
+  it names (`define-generic`), and when the methods are put together
+  (`misplaced`, from `short-form` and `sorted-into`), for a method whose
+  combination was defined again since, or whose group asks a function
+  that was not there. `standard-effective` asks nothing: no such method
+  gets into a generic function with STANDARD, and one that it had goes
+  when it is given STANDARD. A change to which words a combination
+  takes is a change to all three. `standard` is a
+  name that the file exports, like `call-method` and `make-method`:
+  under SBCL each is a symbol of CLARA.CLOS, and what the tests type for
+  lisp/clos.lisp reads them so. The nine operators are Common Lisp's own
+  symbols there too, which is why `define-combination` refuses a name of
+  the system's by its package, and why the ten are put in by
+  `install-combination`. tools/objects.txt asks both systems for
+  everything that they answer alike, the errors that both have among it.
+  What they put differently is asked of lisp/clos.lisp alone in the host
+  tests, with SBCL's side beside it where a comment says what SBCL does,
+  and of a kernel in tools/resumed.txt and the manual: a method that is
+  refused when it is defined, where SBCL takes it and fails at the call;
+  a DEFGENERIC without the option, which is STANDARD here and what it
+  was there, and which lets go of the methods without a place here and
+  keeps them there; an option of DEFGENERIC twice, and an option of the
+  short form that is none, which SBCL takes; and a variable of
+  `(:arguments ...)` that can be left out, for an argument that the
+  generic function has no parameter for, which is what it says itself
+  here and in the standard, and NIL in SBCL when the generic function
+  takes more arguments after it. A form of the transcript has no
+  ratio and no floating-point number, which the kernel does not read;
+  and a DEFGENERIC that is evaluated again there has no `:method` in the
+  earlier one, since SBCL takes the methods of an earlier DEFGENERIC
+  away and this file leaves them (issue #268). The
+  name of a generic function in the transcript is held against the whole
+  file before it is used: one that is there already has methods, and the
+  form answers something else in both systems alike.
 - A function that SETF writes with, `(setf name)`, lives in a symbol that
   the name keeps under `cl::%setf` (`%setf-name`, lisp/boot.lisp). `%setf`
   calls that symbol when it has a function as the form is expanded, and

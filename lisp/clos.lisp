@@ -5,7 +5,10 @@
 ;;;; of; a generic function is a function whose behaviour is put together
 ;;;; from methods, each written for arguments of some classes; and a call
 ;;;; runs the methods that fit the arguments it was given, the most
-;;;; specific first.
+;;;; specific first. How they are put together is the method combination
+;;;; of the generic function: the standard one, one of the nine others
+;;;; that the language begins with, or one that
+;;;; DEFINE-METHOD-COMBINATION defined.
 ;;;;
 ;;;; Everything here is Lisp. An instance is a structure of three slots:
 ;;;; its class, the names of its slots in the order of their values, and
@@ -40,6 +43,8 @@
           slot-value slot-boundp slot-makunbound slot-exists-p with-slots with-accessors
           slot-unbound slot-missing unbound-slot unbound-slot-instance
           call-next-method next-method-p no-applicable-method no-next-method
+          define-method-combination call-method make-method method-qualifiers
+          invalid-method-error method-combination-error method-combination standard
           class-of find-class class-name typep type-of typecase etypecase
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
@@ -168,7 +173,11 @@
   (depth 0)                  ; how many of the arguments some method cares about the class of
   particular                 ; true when some method is for one particular object
   (epoch 0)
-  function)                  ; the function that is called under its name, which carries this: the generic function
+  function                   ; the function that is called under its name, which carries this: the generic function
+  (combination 'standard)    ; the name of the method combination, the way in which its methods are put together,
+  options                    ; and what DEFGENERIC wrote after that name
+  order                      ; the places of the arguments in the order in which their classes count: NIL for left to right
+  combined)                  ; (methods . function): what a list of methods comes to under another combination than STANDARD
 
 (defstruct standard-method
   generic-function
@@ -178,6 +187,17 @@
   function
   next                       ; true when the function wants to be told which methods come after it
   keys)                      ; the keywords that it takes, T for any, NIL for none
+
+;; A method combination, which is a way of putting together the methods
+;; that fit a call. STANDARD has neither an operator nor a function.
+(defstruct method-combination
+  name
+  operator                   ; of one that the short form of DEFINE-METHOD-COMBINATION made: what the methods' values go to,
+  identity                   ; and whether one method by itself goes without it
+  groups                     ; of one that the long form made: for each of its groups which methods are in it, patterns
+                             ; for what stands before a method's parameters or the name of a function that is asked,
+  function)                  ; and a function of the generic function, the methods that fit and what DEFGENERIC wrote
+                             ; after the name, which gives the form that those methods come to
 
 ;;; Classes
 
@@ -341,7 +361,7 @@
                (function t) (package t) (stream t)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
                (generic-function function) (standard-generic-function generic-function)
-               (method t) (standard-method method)))
+               (method t) (standard-method method) (method-combination t)))
   (define-class (car row) 'built-in-class (mapcar #'find-class (cdr row))))
 
 #+clara
@@ -645,7 +665,8 @@
                  (if (> place depth) (setq depth place)))))))
     (setf (standard-generic-function-depth generic) depth
           (standard-generic-function-particular generic) particular
-          (standard-generic-function-cache generic) nil)
+          (standard-generic-function-cache generic) nil
+          (standard-generic-function-combined generic) nil)
     generic))
 
 (defun specializer-of (specializer)
@@ -669,10 +690,9 @@
                  (= (cadr counts) (standard-generic-function-optional generic)))
       (error "a method of ~S with the parameters ~S: the generic function has ~S"
              name lambda-list (standard-generic-function-lambda-list generic)))
-    (when (or (cdr qualifiers)
-              (and qualifiers (not (member (car qualifiers) '(:before :after :around)))))
-      (error "a method of ~S with ~S before its parameters: it can be :BEFORE, :AFTER or :AROUND"
-             name qualifiers))
+    (let ((combination (find-combination (standard-generic-function-combination generic))))
+      (unless (place-p combination qualifiers)
+        (error "a method of ~S with ~A before its parameters: ~A" name (written qualifiers) (places combination))))
     (let* ((specializers (mapcar #'specializer-of specializers))
            (method (make-standard-method :generic-function generic :qualifiers qualifiers
                                          :specializers specializers :lambda-list lambda-list
@@ -695,10 +715,13 @@
 ;; is of the class that the method names for it, or is the very object.
 ;; Of two that fit, the one comes first whose class for the first argument
 ;; in which they differ comes first in the precedence list of that
-;; argument's class; and a method for the object itself before any.
-(defun more-specific-p (one other lists)
-  (do ((some (standard-method-specializers one) (cdr some))
-       (others (standard-method-specializers other) (cdr others))
+;; argument's class; and a method for the object itself before any. The
+;; first argument is the leftmost, unless DEFGENERIC named the parameters
+;; in another order (:ARGUMENT-PRECEDENCE-ORDER): SOME and OTHERS are what
+;; the two methods are for, and LISTS the precedence lists, in that order.
+(defun more-specific-p (some others lists)
+  (do ((some some (cdr some))
+       (others others (cdr others))
        (lists lists (cdr lists)))
       ((null some) nil)
     (let ((mine (car some)) (theirs (car others)))
@@ -709,8 +732,15 @@
             ((not (eq mine theirs))
              (return (if (member theirs (cdr (member mine (car lists)))) t nil)))))))
 
+;; A list with one thing for each argument that has to be there, in the
+;; order in which a generic function looks at those arguments.
+(defun arranged (list order)
+  (if order
+      (mapcar (lambda (place) (nth place list)) order)
+      list))
+
 (defun applicable (generic arguments)
-  (let ((lists nil) (rest arguments))
+  (let ((lists nil) (rest arguments) (order (standard-generic-function-order generic)))
     (dotimes (index (standard-generic-function-required generic))
       (when (null rest)
         (error "~S was called with ~S arguments, and takes ~S at the least"
@@ -720,18 +750,23 @@
             rest (cdr rest)))
     (setq lists (reverse lists))
     ;; SORT may use up the list that it is given, and under SBCL it does: so it gets one of its own
-    (sort (copy-list
-           (remove-if-not (lambda (method)
-                            (do ((specializers (standard-method-specializers method) (cdr specializers))
-                                 (lists lists (cdr lists))
-                                 (rest arguments (cdr rest)))
-                                ((null specializers) t)
-                              (unless (if (consp (car specializers))
-                                          (eql (car rest) (cadr (car specializers)))
-                                          (member (car specializers) (car lists)))
-                                (return nil))))
-                          (standard-generic-function-methods generic)))
-          (lambda (one other) (more-specific-p one other lists)))))
+    (let ((fitting (copy-list
+                    (remove-if-not (lambda (method)
+                                     (do ((specializers (standard-method-specializers method) (cdr specializers))
+                                          (lists lists (cdr lists))
+                                          (rest arguments (cdr rest)))
+                                         ((null specializers) t)
+                                       (unless (if (consp (car specializers))
+                                                   (eql (car rest) (cadr (car specializers)))
+                                                   (member (car specializers) (car lists)))
+                                         (return nil))))
+                                   (standard-generic-function-methods generic))))
+          (lists (arranged lists order)))
+      (sort fitting
+            (lambda (one other)
+              (more-specific-p (arranged (standard-method-specializers one) order)
+                               (arranged (standard-method-specializers other) order)
+                               lists))))))
 
 ;; A method is called with the arguments, and one that asks for the next
 ;; method with two things before them: the arguments in a list, and the
@@ -750,44 +785,309 @@
       (apply #'no-next-method (standard-generic-function-function (standard-method-generic-function (car chain)))
              (car chain) arguments)))
 
-;; What the methods that fit come to, as one function of the arguments in
-;; a list: the :AROUND methods first, the most specific outermost; and when
-;; the last of them calls on, or when there is none, the :BEFORE methods,
-;; the most specific first, then the most specific method without a word
-;; before its parameters, which gives the values and can call on the next
-;; such method, and then the :AFTER methods, the most specific last.
-(defun effective (generic arguments)
+;;; Method combinations
+;;;
+;;; How the methods that fit a call are put together. The standard way is
+;;; the method combination STANDARD, below (STANDARD-EFFECTIVE). Every
+;;; other one makes a form of the methods, in which (CALL-METHOD method)
+;;; stands for a call of one of them. A combination that the short form of
+;;; DEFINE-METHOD-COMBINATION defined hands the values of the methods to an
+;;; operator, (+ (call-method one) (call-method other)), as the nine do that
+;;; the language begins with; one of the long form has a body of its own
+;;; that makes the form. The form is evaluated into a function of the
+;;; arguments, once for each list of methods that a call comes to.
+
+(defun find-combination (name)
+  (or (and (symbolp name) (get name 'method-combination))
+      (error "there is no method combination named ~S" name)))
+
+;; What stands before the parameters of a method, as an error says it.
+(defun written (qualifiers)
+  (if qualifiers (prin1-to-string qualifiers) "nothing"))
+
+;; A group of the long form says which methods are in it by patterns for
+;; what stands before a method's parameters: a list that says it word for
+;; word, with * for any one word, and with * in place of its end for
+;; whatever follows; () is a method with nothing there, and * any method.
+(defun fits-p (pattern qualifiers)
+  (cond ((eq pattern '*) t)
+        ((atom pattern) (and (null pattern) (null qualifiers)))
+        (t (and (consp qualifiers)
+                (or (eq (car pattern) '*) (equal (car pattern) (car qualifiers)))
+                (fits-p (cdr pattern) (cdr qualifiers))))))
+
+;; The place of the first group that a method so written is in, or NIL. A
+;; group is a list of patterns, or the name of a function that is asked.
+(defun group-of (qualifiers groups)
+  (let ((place 0))
+    (dolist (group groups nil)
+      (when (if (listp group)
+                (some (lambda (pattern) (fits-p pattern qualifiers)) group)
+                (funcall group qualifiers))
+        (return place))
+      (setq place (1+ place)))))
+
+;; Has a method with that before its parameters a place among the methods
+;; of a generic function with this combination? A function that the long
+;; form names may not be there yet when a method is defined: it is asked
+;; again when the methods are put together.
+(defun place-p (combination qualifiers)
+  (cond ((method-combination-function combination)
+         (handler-case (group-of qualifiers (method-combination-groups combination))
+           (error () t)))
+        ((method-combination-operator combination)
+         (or (equal qualifiers '(:around))
+             (equal qualifiers (list (method-combination-name combination)))))
+        (t (or (null qualifiers)
+               (and (null (cdr qualifiers)) (member (car qualifiers) '(:before :after :around)))))))
+
+;; What can stand there, as an error says it.
+(defun places (combination)
+  (cond ((method-combination-function combination)
+         (format nil "the method combination ~S has no group for such a method" (method-combination-name combination)))
+        ((method-combination-operator combination)
+         (format nil "it can be ~S or :AROUND" (method-combination-name combination)))
+        (t "it can be :BEFORE, :AFTER or :AROUND")))
+
+;; A method that fits a call and has no place among the others: the
+;; combination was defined again since the method was, or a function that
+;; it asks was not there then. A DEFGENERIC of the generic function lets
+;; go of such a method.
+(defun misplaced (generic method)
+  (error "~S has the method ~S, with ~A before its parameters: ~A"
+         (standard-generic-function-name generic) method
+         (written (standard-method-qualifiers method))
+         (places (find-combination (standard-generic-function-combination generic)))))
+
+(defun no-value (generic arguments fitting)
+  (error "~S has no method for the arguments ~S that gives a value: the ones that fit are ~S"
+         (standard-generic-function-name generic) arguments fitting))
+
+;; The variable that holds the arguments of the call, in a list, in the
+;; form that a combination makes.
+(defvar *given* (make-symbol "ARGUMENTS"))
+
+;; (CALL-METHOD method next-methods) in such a form, as the form that it
+;; stands for: a call of the chain that begins with the method, the rest
+;; being what CALL-NEXT-METHOD goes on to. In both places (MAKE-METHOD
+;; form) stands for a method that does what the form says.
+(defun link-form (link)
+  (if (and (consp link) (eq (car link) 'make-method))
+      `(lambda (,*given*) ,(cadr link))
+      `',link))
+
+(defun call-form (method next)
+  `(call-chain (list ,@(mapcar #'link-form (cons method next))) ,*given*))
+
+;; The function that such a form comes to.
+(defun form-function (form)
+  (eval `(lambda (,*given*)
+           (macrolet ((call-method (method &optional next) (call-form method next)))
+             ,form))))
+
+;; The form for a combination of the short form. The methods with the name
+;; of the combination before their parameters are called, the most specific
+;; first unless DEFGENERIC wrote :MOST-SPECIFIC-LAST, and their values go to
+;; the operator; :AROUND methods come before all of it, as in the standard
+;; way, and without a method that gives a value they are not called.
+(defun short-form (generic combination methods)
+  (let ((own (list (method-combination-name combination))) (around nil) (primary nil))
+    (dolist (method methods)
+      (let ((qualifiers (standard-method-qualifiers method)))
+        (cond ((equal qualifiers '(:around)) (setq around (cons method around)))
+              ((equal qualifiers own) (setq primary (cons method primary)))
+              (t (misplaced generic method)))))
+    (setq around (reverse around))
+    (unless (eq (car (standard-generic-function-options generic)) :most-specific-last)
+      (setq primary (reverse primary)))
+    (let ((form (cond ((null primary)
+                       `(no-value ',generic ,*given* :around))
+                      ((and (null (cdr primary)) (method-combination-identity combination))
+                       `(call-method ,(car primary)))
+                      (t
+                       `(,(method-combination-operator combination)
+                         ,@(mapcar (lambda (method) `(call-method ,method)) primary))))))
+      (if (and around primary)
+          `(call-method ,(car around) (,@(cdr around) (make-method ,form)))
+          form))))
+
+;; The methods that fit, sorted into the groups of a combination of the
+;; long form, a list of methods for each group. SPECS has for each group
+;; its name, which methods are in it (as GROUP-OF takes it), the order of
+;; its methods and whether it has to have one. A method goes into the
+;; first group that takes it.
+(defun sorted-into (generic name methods specs)
+  (let ((sorted (make-array (length specs) :initial-element nil))
+        (groups (mapcar #'cadr specs)) (place 0) (lists nil))
+    (dolist (method methods)
+      (let ((its (group-of (standard-method-qualifiers method) groups)))
+        (unless its
+          (misplaced generic method))
+        (setf (svref sorted its) (cons method (svref sorted its)))))
+    (dolist (spec specs)
+      (let ((found (svref sorted place)) (order (caddr spec)))
+        (cond ((eq order :most-specific-first)
+               (setq found (reverse found)))
+              ((not (eq order :most-specific-last))
+               (error "the method combination ~S: the methods of a group come :MOST-SPECIFIC-FIRST or :MOST-SPECIFIC-LAST, and not ~S"
+                      name order)))
+        (when (and (cadddr spec) (null found))
+          (error "~S has no method for these arguments in the group ~S, where the method combination ~S has to have one"
+                 (standard-generic-function-name generic) (car spec) name))
+        (setq lists (cons found lists)
+              place (1+ place))))
+    (reverse lists)))
+
+;; (:ARGUMENTS . lambda-list) of the long form names variables for the
+;; arguments of the call. In the body each of them is a symbol to write
+;; into the form, and around the form those symbols are bound to the
+;; arguments (WITH-ARGUMENTS). The lambda list, taken apart: for each
+;; variable (variable symbol kind . more), where MORE says which argument,
+;; by its place among its kind, by its keyword, or by a form for its value.
+(defun parse-arguments (lambda-list)
+  (let ((entries nil) (stage :required) (required 0) (optional 0))
+    (flet ((entry (variable kind &rest more)
+             (setq entries (cons (list* variable (make-symbol (symbol-name variable)) kind more) entries))))
+      (do ((rest lambda-list (cdr rest))) ((null rest))
+        (let* ((parameter (car rest))
+               (parts (if (consp parameter) parameter (list parameter))))
+          (cond ((eq parameter '&whole)
+                 (setq rest (cdr rest))
+                 (entry (car rest) :whole))
+                ((member parameter '(&rest &body))
+                 (setq rest (cdr rest))
+                 (entry (car rest) :rest))
+                ((eq parameter '&optional) (setq stage :optional))
+                ((eq parameter '&key) (setq stage :key))
+                ((eq parameter '&aux) (setq stage :aux))
+                ((eq parameter '&allow-other-keys))
+                ((eq stage :required)
+                 (entry parameter :required required)
+                 (setq required (1+ required)))
+                ((eq stage :optional)
+                 (entry (car parts) :optional optional (cadr parts))
+                 (when (caddr parts)
+                   (entry (caddr parts) :optional-p optional))
+                 (setq optional (1+ optional)))
+                ((eq stage :key)
+                 (let* ((variable (if (consp (car parts)) (cadr (car parts)) (car parts)))
+                        (keyword (if (consp (car parts))
+                                     (car (car parts))
+                                     (intern (symbol-name variable) (find-package "KEYWORD")))))
+                   (entry variable :key keyword (cadr parts))
+                   (when (caddr parts)
+                     (entry (caddr parts) :key-p keyword))))
+                (t (entry (car parts) :aux (cadr parts)))))))
+    (reverse entries)))
+
+;; The form for one of those variables, in a generic function whose calls
+;; have REQUIRED arguments that must be there and OPTIONAL more that can
+;; be. The lambda list need not have as many of either: a variable beyond
+;; the ones that the generic function has gets NIL, or what it says itself.
+(defun argument-form (kind more required optional)
+  (let ((place (car more)) (after (+ required optional)))
+    (case kind
+      (:whole *given*)
+      (:required (if (< place required) `(nth ,place ,*given*)))
+      (:optional (if (< place optional)
+                     `(if (nthcdr ,(+ required place) ,*given*) (nth ,(+ required place) ,*given*) ,(cadr more))
+                     (cadr more)))
+      (:optional-p (if (< place optional) `(if (nthcdr ,(+ required place) ,*given*) t nil)))
+      (:rest `(nthcdr ,after ,*given*))
+      (:key `(getf (nthcdr ,after ,*given*) ,place ,(cadr more)))
+      (:key-p `(if (first-supplied '(,place) (nthcdr ,after ,*given*)) t nil))
+      (t place))))
+
+(defun with-arguments (form entries generic)
+  (if entries
+      (let ((required (standard-generic-function-required generic))
+            (optional (standard-generic-function-optional generic)))
+        `(let* ,(mapcar (lambda (entry)
+                          (list (cadr entry) (argument-form (caddr entry) (cdddr entry) required optional)))
+                        entries)
+           ,form))
+      form))
+
+;; A combination is defined, or defined again: the generic functions that
+;; have it then put their methods together anew.
+(defun install-combination (name operator identity groups function)
+  (when (get name 'method-combination)
+    (setq *epoch* (1+ *epoch*)))
+  (setf (get name 'method-combination)
+        (make-method-combination :name name :operator operator :identity identity
+                                 :groups groups :function function))
+  name)
+
+;; The ten that the language begins with: STANDARD, and nine of the short
+;; form, each named after its operator. LIST alone goes through its
+;; operator for one method too, whose value comes back in a list.
+(install-combination 'standard nil nil nil nil)
+(dolist (name '(+ and append max min nconc or progn))
+  (install-combination name name t nil nil))
+(install-combination 'list 'list nil nil nil)
+
+;; What a list of methods comes to under the combination of its generic
+;; function, as one function of the arguments in a list. It is kept under
+;; the list: making it is evaluating a form.
+(defun combined (generic methods)
+  (let ((kept (assoc methods (standard-generic-function-combined generic) :test #'equal)))
+    (if kept
+        (cdr kept)
+        (let* ((combination (find-combination (standard-generic-function-combination generic)))
+               (function (form-function
+                          (if (method-combination-function combination)
+                              (funcall (method-combination-function combination)
+                                       generic methods (standard-generic-function-options generic))
+                              (short-form generic combination methods)))))
+          (setf (standard-generic-function-combined generic)
+                (cons (cons methods function) (standard-generic-function-combined generic)))
+          function))))
+
+;; The same in the standard way, which needs no form: the :AROUND methods
+;; first, the most specific outermost; and when the last of them calls on,
+;; or when there is none, the :BEFORE methods, the most specific first,
+;; then the most specific method without a word before its parameters,
+;; which gives the values and can call on the next such method, and then
+;; the :AFTER methods, the most specific last. A generic function with
+;; STANDARD has no method with another word there: none is taken when it
+;; is defined, and DEFGENERIC lets go of the ones that it finds.
+(defun standard-effective (generic methods)
   (let ((around nil) (before nil) (primary nil) (after nil))
-    (dolist (method (applicable generic arguments))
+    (dolist (method methods)
       (let ((qualifier (car (standard-method-qualifiers method))))
         (cond ((eq qualifier :around) (setq around (cons method around)))
               ((eq qualifier :before) (setq before (cons (list method) before)))
               ((eq qualifier :after) (setq after (cons (list method) after)))
               (t (setq primary (cons method primary))))))
     (setq around (reverse around) before (reverse before) primary (reverse primary))
-    (cond ((and (null primary) (null around) (null before) (null after))
+    (if (null primary)
+        (lambda (arguments)
+          (no-value generic arguments (if around :around (if before :before :after))))
+        (let ((inner (cond ((or before after)
+                            (lambda (arguments)
+                              (dolist (chain before) (call-chain chain arguments))
+                              (multiple-value-prog1 (call-chain primary arguments)
+                                (dolist (chain after) (call-chain chain arguments)))))
+                           ((or (cdr primary) (standard-method-next (car primary)))
+                            (lambda (arguments) (call-chain primary arguments)))
+                           (t
+                            (let ((function (standard-method-function (car primary))))
+                              (lambda (arguments) (apply function arguments)))))))
+          (if around
+              (let ((chain (append around (list inner))))
+                (lambda (arguments) (call-chain chain arguments)))
+              inner)))))
+
+;; What the methods that fit some arguments come to, as one function of the
+;; arguments in a list.
+(defun effective (generic arguments)
+  (let ((methods (applicable generic arguments)))
+    (cond ((null methods)
            (lambda (arguments)
              (apply #'no-applicable-method (standard-generic-function-function generic) arguments)))
-          ((null primary)
-           (lambda (arguments)
-             (error "~S has no method for the arguments ~S that gives a value: the ones that fit are ~S"
-                    (standard-generic-function-name generic) arguments
-                    (if around :around (if before :before :after)))))
-          (t
-           (let ((inner (cond ((or before after)
-                               (lambda (arguments)
-                                 (dolist (chain before) (call-chain chain arguments))
-                                 (multiple-value-prog1 (call-chain primary arguments)
-                                   (dolist (chain after) (call-chain chain arguments)))))
-                              ((or (cdr primary) (standard-method-next (car primary)))
-                               (lambda (arguments) (call-chain primary arguments)))
-                              (t
-                               (let ((function (standard-method-function (car primary))))
-                                 (lambda (arguments) (apply function arguments)))))))
-             (if around
-                 (let ((chain (append around (list inner))))
-                   (lambda (arguments) (call-chain chain arguments)))
-                 inner))))))
+          ((eq (standard-generic-function-combination generic) 'standard)
+           (standard-effective generic methods))
+          (t (combined generic methods)))))
 
 (defun classes-of (generic arguments depth)
   (let ((classes nil) (rest arguments))
@@ -813,6 +1113,7 @@
 (defun dispatch (generic arguments)
   (unless (eq (standard-generic-function-epoch generic) *epoch*)
     (setf (standard-generic-function-cache generic) nil
+          (standard-generic-function-combined generic) nil
           (standard-generic-function-epoch generic) *epoch*))
   (if (standard-generic-function-particular generic)
       (funcall (effective generic arguments) arguments)
@@ -926,19 +1227,201 @@
         `(define-method ',name ',(reverse qualifiers) ',lambda-list (list ,@specializers)
                         ,function ,next ,(maker-form name))))))
 
+;; The places of the arguments that have to be there, in the order in
+;; which DEFGENERIC names their parameters after :ARGUMENT-PRECEDENCE-ORDER:
+;; the order in which a generic function looks at the classes of its
+;; arguments when two methods fit. NIL is from left to right.
+(defun precedence-places (name lambda-list order)
+  (when order
+    (let ((required nil))
+      (dolist (parameter lambda-list)
+        (when (member parameter '(&optional &rest &body &key &aux &allow-other-keys))
+          (return))
+        (setq required (append required (list parameter))))
+      (unless (and (= (length order) (length required))
+                   (every (lambda (parameter) (member parameter order)) required))
+        (error "DEFGENERIC of ~S with (:ARGUMENT-PRECEDENCE-ORDER~{ ~S~}): it names each of ~S once, the parameters that must get an argument"
+               name order required))
+      (mapcar (lambda (parameter) (position parameter required)) order))))
+
+;; What DEFGENERIC writes after :METHOD-COMBINATION: the name of one that
+;; is there, and after it what that one takes. STANDARD takes nothing, one
+;; of the short form an order for its methods, and one of the long form
+;; whatever its own lambda list says, which is seen when it is first used.
+(defun check-combination (name said)
+  (let* ((combination (find-combination (car said)))
+         (takes (cond ((method-combination-function combination) nil)
+                      ((null (cdr said)) nil)
+                      ((null (method-combination-operator combination)) "nothing")
+                      ((and (null (cddr said)) (member (cadr said) '(:most-specific-first :most-specific-last)))
+                       nil)
+                      (t ":MOST-SPECIFIC-FIRST or :MOST-SPECIFIC-LAST"))))
+    (when takes
+      (error "DEFGENERIC of ~S: the method combination ~S takes ~A after its name, and not~{ ~S~}"
+             name (car said) takes (cdr said)))))
+
+;; What DEFGENERIC comes to. It says how the methods are put together and
+;; in which order the arguments count, also by saying nothing: a generic
+;; function that is defined again without either goes back to STANDARD
+;; and to left to right. The methods that it has stay, but for the ones
+;; that have no place under the combination that it has now, which go:
+;; no call could get past one, nothing else takes a method away, and a
+;; world that is made again of what was typed refuses them as well.
+(defun define-generic (name lambda-list maker combination order)
+  (let ((places (precedence-places name lambda-list order)))
+    (check-combination name combination)
+    (let ((generic (ensure-generic name lambda-list maker t))
+          (known (find-combination (car combination))))
+      (setf (standard-generic-function-combination generic) (car combination)
+            (standard-generic-function-options generic) (cdr combination)
+            (standard-generic-function-order generic) places
+            (standard-generic-function-methods generic)
+            (remove-if-not (lambda (method) (place-p known (standard-method-qualifiers method)))
+                           (standard-generic-function-methods generic)))
+      (tune generic))))
+
 (defmacro defgeneric (name lambda-list &rest options)
-  (let ((methods nil))
+  (let ((methods nil) (combination nil) (order nil))
     (dolist (option options)
       (cond ((and (consp option) (eq (car option) :method))
              (setq methods (append methods (list `(defmethod ,name ,@(cdr option))))))
             ((and (consp option) (member (car option) '(:documentation declare))))
-            ((and (consp option) (eq (car option) :method-combination) (symbolp (cadr option))
-                  (string= (symbol-name (cadr option)) "STANDARD") (null (cddr option))))
+            ((and (consp option) (member (car option) '(:method-combination :argument-precedence-order)))
+             (cond ((null (cdr option))
+                    (error "DEFGENERIC of ~S: ~S names nothing" name option))
+                   ((if (eq (car option) :method-combination) combination order)
+                    (error "DEFGENERIC of ~S with ~S twice" name (car option))))
+             (if (eq (car option) :method-combination)
+                 (setq combination (cdr option))
+                 (setq order (cdr option))))
             (t (error "DEFGENERIC with ~S, which is not here yet" option))))
     `(progn
-       (ensure-generic ',name ',lambda-list ,(maker-form name) t)
+       (define-generic ',name ',lambda-list ,(maker-form name) ',(or combination '(standard)) ',order)
        ,@methods
        (function-named ',name))))
+
+;; DEFINE-METHOD-COMBINATION in its short form, (name option value...): the
+;; methods' values go to an operator, a function, a macro or a special
+;; form, which is the name itself unless :OPERATOR names another.
+(defun short-combination (name options)
+  (let ((operator name) (identity nil))
+    (do ((rest options (cddr rest))) ((null rest))
+      (cond ((null (cdr rest))
+             (error "DEFINE-METHOD-COMBINATION of ~S: ~S has no value" name (car rest)))
+            ((eq (car rest) :operator) (setq operator (cadr rest)))
+            ((eq (car rest) :identity-with-one-argument) (setq identity (cadr rest)))
+            ((not (eq (car rest) :documentation))
+             (error "DEFINE-METHOD-COMBINATION of ~S with ~S: its short form takes :OPERATOR, :IDENTITY-WITH-ONE-ARGUMENT and :DOCUMENTATION"
+                    name (car rest)))))
+    (unless (and operator (symbolp operator))
+      (error "DEFINE-METHOD-COMBINATION of ~S: ~S cannot be its operator, which is the name of a function, a macro or a special form"
+             name operator))
+    `(define-combination ',name ',operator ',identity nil nil)))
+
+;; A group of the long form as it is written, (name pattern... option
+;; value...) or (name function option value...), taken apart: the name,
+;; which methods are in it, the patterns or the name of the function, and
+;; forms for the order of its methods and for whether it has to have one.
+(defun group-parts (combination specifier)
+  (let ((which nil) (rest (if (consp specifier) (cdr specifier))) (order :most-specific-first) (required nil) (good t))
+    (loop
+      (when (or (atom rest) (member (car rest) '(:description :order :required)))
+        (return))
+      (setq which (append which (list (car rest)))
+            rest (cdr rest)))
+    (when (and which (null (cdr which)) (car which) (symbolp (car which)) (not (eq (car which) '*)))
+      (setq which (car which)))
+    (do ((rest rest (cddr rest))) ((null rest))
+      (cond ((eq (car rest) :order) (setq order (cadr rest)))
+            ((eq (car rest) :required) (setq required (cadr rest)))
+            ((not (eq (car rest) :description)) (setq good nil))))
+    (unless (and good (consp specifier) (car specifier) (symbolp (car specifier)) which
+                 (or (symbolp which)
+                     (every (lambda (pattern) (or (listp pattern) (eq pattern '*))) which)))
+      (error "DEFINE-METHOD-COMBINATION of ~S: ~S is no group of methods, which is written (name pattern... option value...)"
+             combination specifier))
+    (list (car specifier) which order required)))
+
+;; DEFINE-METHOD-COMBINATION in its long form, (name lambda-list (group...)
+;; form...): the forms make the form that the methods come to, with the
+;; name of each group standing for the methods that are in it, and the
+;; variables of the lambda list for what DEFGENERIC wrote after the name.
+;; Before the forms, (:ARGUMENTS . lambda-list) names the arguments of the
+;; call for the form to use, and (:GENERIC-FUNCTION variable) the generic
+;; function.
+(defun long-combination (name lambda-list specifiers body)
+  (let ((specs (mapcar (lambda (specifier) (group-parts name specifier)) specifiers))
+        (entries nil) (variable nil) (declarations nil) (place -1)
+        (generic (gensym)) (methods (gensym)) (options (gensym)) (sorted (gensym)))
+    (loop
+      (let ((first (car body)))
+        (cond ((and (consp first) (eq (car first) :arguments))
+               (setq entries (parse-arguments (cdr first))
+                     body (cdr body)))
+              ((and (consp first) (eq (car first) :generic-function))
+               (setq variable (cadr first)
+                     body (cdr body)))
+              ((and (consp first) (eq (car first) 'declare))
+               (setq declarations (append declarations (list first))
+                     body (cdr body)))
+              ((and (stringp first) (cdr body))
+               (setq body (cdr body)))
+              (t (return)))))
+    `(define-combination ',name nil nil ',(mapcar #'cadr specs)
+       (lambda (,generic ,methods ,options)
+         (apply (lambda ,lambda-list
+                  (let* ((,sorted (sorted-into ,generic ',name ,methods
+                                               (list ,@(mapcar (lambda (spec)
+                                                                 `(list ',(car spec) ',(cadr spec) ,(caddr spec) ,(cadddr spec)))
+                                                               specs))))
+                         ,@(mapcar (lambda (spec)
+                                     (setq place (1+ place))
+                                     `(,(car spec) (nth ,place ,sorted)))
+                                   specs)
+                         ,@(if variable `((,variable (standard-generic-function-function ,generic))))
+                         ,@(mapcar (lambda (entry) `(,(car entry) ',(cadr entry))) entries))
+                    ,@declarations
+                    (with-arguments (progn ,@body) ',entries ,generic)))
+                ,options)))))
+
+(defmacro define-method-combination (name &rest rest)
+  (unless (and name (symbolp name))
+    (error "~S cannot be the name of a method combination" name))
+  (if (and rest (listp (car rest)))
+      (long-combination name (car rest) (cadr rest) (cddr rest))
+      (short-combination name rest)))
+
+;; What DEFINE-METHOD-COMBINATION comes to. The combinations that the
+;; language begins with keep their meaning, as its functions do.
+(defun define-combination (name operator identity groups function)
+  (when (and (system-name-p name) (not (keywordp name)))
+    (error "~S is a name of the system's, and cannot be defined as a method combination" name))
+  (install-combination name operator identity groups function))
+
+;; CALL-METHOD and MAKE-METHOD mean something in the form that a method
+;; combination makes, where FORM-FUNCTION says what, and nowhere else.
+(defmacro call-method (&rest rest)
+  (declare (ignore rest))
+  (error "CALL-METHOD has its meaning in the form that a method combination makes of its methods, and nowhere else"))
+
+(defmacro make-method (&rest rest)
+  (declare (ignore rest))
+  (error "MAKE-METHOD has its meaning where CALL-METHOD names a method, and nowhere else"))
+
+;; For the body of a long form: what stands before the parameters of a
+;; method, and the two ways for it to say that the methods cannot be put
+;; together, because of one of them or as they are.
+(defun method-qualifiers (method)
+  (unless (standard-method-p method)
+    (error "~S is not a method" method))
+  (standard-method-qualifiers method))
+
+(defun invalid-method-error (method control &rest arguments)
+  (declare (ignore method))
+  (apply #'error control arguments))
+
+(defun method-combination-error (control &rest arguments)
+  (apply #'error control arguments))
 
 ;; A slot as DEFCLASS writes it, a name or (name option value...): the
 ;; form that makes what is kept of it, and the forms for the functions

@@ -620,3 +620,218 @@ SURFACE
 (SMALL SMALL NEITHER NEITHER)
 > (list (type-of -5) (type-of -4611686018427387904))
 (FIXNUM FIXNUM)
+> (defgeneric dues (thing) (:method-combination +))
+#<STANDARD-GENERIC-FUNCTION DUES (0)>
+> (defmethod dues + ((n integer)) n)
+#<STANDARD-METHOD DUES + (INTEGER)>
+> (defmethod dues + ((n number)) 100)
+#<STANDARD-METHOD DUES + (NUMBER)>
+> (list (dues 5) (handler-case (dues 'five) (error () 'no-method)))
+(105 NO-METHOD)
+> (dues "five")
+error: DUES has no method for the arguments ("five")
+> (progn (defmethod dues :around ((n integer)) (list 'around (call-next-method) (next-method-p)))
+         (defmethod dues :around ((n number)) (list 'outside (call-next-method)))
+         (dues 5))
+(AROUND (OUTSIDE 105) T)
+> (progn (defmethod dues :around ((s symbol)) s) (dues 'five))
+error: DUES has no method for the arguments (FIVE) that gives a value: the ones that fit are :AROUND
+> (defgeneric solo (thing) (:method-combination +)
+    (:method + ((n integer)) (if (next-method-p) (call-next-method) n))
+    (:method + ((n number)) 100))
+#<STANDARD-GENERIC-FUNCTION SOLO (2)>
+> (solo 5)
+105
+> (progn (defmethod solo + ((s string)) (call-next-method)) (solo "s"))
+error: SOLO has no next method for the arguments ("s")
+> (progn (defgeneric halves (n) (:method-combination +) (:method + ((n integer)) (floor n 2)))
+         (defgeneric listed (n) (:method-combination list) (:method list ((n integer)) (floor n 2)))
+         (list (multiple-value-list (halves 7)) (multiple-value-list (listed 7))))
+((3 1) ((3)))
+> (defmacro two-methods (name combination for-integer for-number)
+    `(progn (defgeneric ,name (n) (:method-combination ,combination))
+            (defmethod ,name ,combination ((n integer)) ,for-integer)
+            (defmethod ,name ,combination ((n number)) ,for-number)
+            ',name))
+TWO-METHODS
+> (list (two-methods all-of and (evenp n) (plusp n)) (all-of 4) (all-of 3) (all-of -4))
+(ALL-OF T NIL NIL)
+> (list (two-methods any-of or (if (evenp n) 'even) (if (plusp n) 'positive)) (any-of 4) (any-of 3) (any-of -3))
+(ANY-OF EVEN POSITIVE NIL)
+> (list (two-methods in-turn progn (progn (push 'integer *trace*) 1) (progn (push 'number *trace*) 2))
+        (progn (setq *trace* nil) (in-turn 5)) (reverse *trace*))
+(IN-TURN 2 (INTEGER NUMBER))
+> (list (two-methods joined append (list 'integer n) (list 'number)) (joined 5)
+        (two-methods joined-too nconc (list 'integer n) (list 'number)) (joined-too 5))
+(JOINED (INTEGER 5 NUMBER) JOINED-TOO (INTEGER 5 NUMBER))
+> (list (two-methods most max n 3) (most 5) (most 1) (two-methods least min n 3) (least 5) (least 1))
+(MOST 5 3 LEAST 3 1)
+> (defgeneric kinds (thing) (:method-combination list)
+    (:method list ((n integer)) 'integer) (:method list ((n number)) 'number) (:method list (thing) 'anything))
+#<STANDARD-GENERIC-FUNCTION KINDS (3)>
+> (defgeneric kinds-up (thing) (:method-combination list :most-specific-last)
+    (:method list ((n integer)) 'integer) (:method list ((n number)) 'number) (:method list (thing) 'anything)
+    (:method :around ((n integer)) (cons 'around (call-next-method))))
+#<STANDARD-GENERIC-FUNCTION KINDS-UP (4)>
+> (list (kinds 5) (kinds 'a) (kinds-up 5) (kinds-up 'a))
+((INTEGER NUMBER ANYTHING) (ANYTHING) (AROUND ANYTHING NUMBER INTEGER) (ANYTHING))
+> (progn (defmethod kinds list ((n (eql 5))) 'five) (list (kinds 5) (kinds 6) (kinds 5)))
+((FIVE INTEGER NUMBER ANYTHING) (INTEGER NUMBER ANYTHING) (FIVE INTEGER NUMBER ANYTHING))
+> (progn (defgeneric (setf top) (value thing) (:method-combination progn))
+         (defmethod (setf top) progn (value (thing cons)) (setf (car thing) value))
+         (let ((c (list 1 2))) (setf (top c) 9) c))
+(9 2)
+> (progn (defgeneric by-name (n) (:method-combination standard) (:method ((n integer)) n)) (by-name 5))
+5
+> (define-method-combination longest :operator max)
+LONGEST
+> (progn (defgeneric reach (thing) (:method-combination longest))
+         (defmethod reach longest ((n integer)) n)
+         (defmethod reach longest ((n number)) 100)
+         (list (reach 5) (reach 500)))
+(100 500)
+> (define-method-combination longest :operator min :documentation "No longer the longest.")
+LONGEST
+> (list (reach 5) (reach 500))
+(5 100)
+> (defun paired (&rest values) (cons 'paired values))
+PAIRED
+> (define-method-combination paired :identity-with-one-argument t)
+PAIRED
+> (progn (defgeneric sides (thing) (:method-combination paired :most-specific-last))
+         (defmethod sides paired ((n integer)) 'integer)
+         (list (sides 5) (progn (defmethod sides paired ((n number)) 'number) (sides 5))))
+(INTEGER (PAIRED NUMBER INTEGER))
+> (defgeneric unnamed (thing) (:method-combination nowhere))
+error: there is no method combination named NOWHERE
+> (defgeneric aslant (thing) (:method-combination + :sideways))
+error: DEFGENERIC of ASLANT: the method combination + takes :MOST-SPECIFIC-FIRST or :MOST-SPECIFIC-LAST after its name, and not :SIDEWAYS
+> (defgeneric bare (thing) (:method-combination standard :most-specific-last))
+error: DEFGENERIC of BARE: the method combination STANDARD takes nothing after its name, and not :MOST-SPECIFIC-LAST
+> (defgeneric doubly (thing) (:method-combination +) (:method-combination list))
+error: DEFGENERIC of DOUBLY with :METHOD-COMBINATION twice
+> (define-method-combination + :operator -)
+error: + is a name of the system's, and cannot be defined as a method combination
+> (define-method-combination halfway :operator)
+error: DEFINE-METHOD-COMBINATION of HALFWAY: :OPERATOR has no value
+> (define-method-combination rounds (&optional (order :most-specific-first))
+    ((around (:around))
+     (primary () :order order :required t))
+    (let ((form `(list ,@(mapcar (lambda (method) `(call-method ,method)) primary))))
+      (if around
+          `(call-method ,(first around) (,@(rest around) (make-method ,form)))
+          form)))
+ROUNDS
+> (defgeneric turns (thing) (:method-combination rounds)
+    (:method ((n integer)) 'integer) (:method ((n number)) 'number) (:method (thing) 'anything))
+#<STANDARD-GENERIC-FUNCTION TURNS (3)>
+> (defgeneric turns-up (thing) (:method-combination rounds :most-specific-last)
+    (:method ((n integer)) n) (:method ((n number)) 'number) (:method (thing) 'anything)
+    (:method :around ((n integer)) (list 'around (call-next-method (* n 2)) (next-method-p)))
+    (:method :around ((n number)) (cons n (call-next-method))))
+#<STANDARD-GENERIC-FUNCTION TURNS-UP (5)>
+> (list (turns 5) (turns 'a) (turns-up 5) (turns-up 'a))
+((INTEGER NUMBER ANYTHING) (ANYTHING) (AROUND (10 ANYTHING NUMBER 10) T) (ANYTHING))
+> (progn (defgeneric lone (thing) (:method-combination rounds) (:method :around ((s string)) (call-next-method)))
+         (lone "s"))
+error: LONE has no method for these arguments in the group PRIMARY, where the method combination ROUNDS has to have one
+> (progn (defgeneric askew (thing) (:method-combination rounds :sideways) (:method (thing) thing)) (askew 1))
+error: the method combination ROUNDS: the methods of a group come :MOST-SPECIFIC-FIRST or :MOST-SPECIFIC-LAST, and not :SIDEWAYS
+> (defun numbered-p (words) (and words (integerp (first words))))
+NUMBERED-P
+> (define-method-combination graded ()
+    ((numbered numbered-p)
+     (starred (:star . *) (* :star))
+     (others * :description "the rest" :order :most-specific-last))
+    "Three groups of methods, each called in a list of its own."
+    (flet ((calls (methods) `(list ,@(mapcar (lambda (method) `(call-method ,method)) methods))))
+      `(list ,(calls numbered) ,(calls starred) ,(calls others))))
+GRADED
+> (defgeneric marks (thing) (:method-combination graded)
+    (:method 1 ((n integer)) 'one) (:method 2 :star ((n number)) 'two)
+    (:method :star ((n integer)) 'star) (:method :star :again ((n number)) 'star-again) (:method :late :star (n) 'late-star)
+    (:method ((n integer)) 'plain) (:method :other ((n number)) 'other) (:method a b c (n) 'three-words))
+#<STANDARD-GENERIC-FUNCTION MARKS (8)>
+> (list (marks 5) (marks 'a))
+(((ONE TWO) (STAR STAR-AGAIN LATE-STAR) (THREE-WORDS OTHER PLAIN)) (NIL (LATE-STAR) (THREE-WORDS)))
+> (list (method-qualifiers (defmethod marks :late :star ((s symbol)) 'late-symbol))
+        (method-qualifiers (defmethod marks ((s symbol)) 'plain-symbol))
+        (marks 'a) (class-name (find-class 'method-combination)))
+((:LATE :STAR) NIL (NIL (LATE-SYMBOL LATE-STAR) (THREE-WORDS PLAIN-SYMBOL)) METHOD-COMBINATION)
+> (method-qualifiers 5)
+error: 5 is not a method
+> (define-method-combination careful (&key (limit 2))
+    ((methods *))
+    (:arguments first &optional (second 'no-second) &rest more)
+    (:generic-function generic)
+    "Calls a few methods, after what the call was given."
+    (declare (ignorable generic))
+    (dolist (method methods)
+      (when (member :bad (method-qualifiers method))
+        (invalid-method-error method "~S is one that CAREFUL will not call" method)))
+    (when (> (length methods) limit)
+      (method-combination-error "CAREFUL calls ~D methods at the most, and ~D fit here" limit (length methods)))
+    `(list ,(functionp generic) ,first ,second ,more ,@(mapcar (lambda (method) `(call-method ,method)) methods)))
+CAREFUL
+> (defgeneric heed (a &optional b &rest c) (:method-combination careful)
+    (:method ((a integer) &optional b &rest c) (list a b c)) (:method :too ((a number) &optional b &rest c) 'number))
+#<STANDARD-GENERIC-FUNCTION HEED (2)>
+> (list (heed 1) (heed 1 2 3 4))
+((T 1 NO-SECOND NIL (1 NIL NIL) NUMBER) (T 1 2 (3 4) (1 2 (3 4)) NUMBER))
+> (progn (defmethod heed :third ((a rational) &optional b &rest c) 'rational) (heed 1))
+error: CAREFUL calls 2 methods at the most, and 3 fit here
+> (progn (defgeneric heed-more (a) (:method-combination careful :limit 3)
+           (:method ((a integer)) 1) (:method :too ((a number)) 2) (:method :third ((a rational)) 3))
+         (heed-more 1))
+(T 1 NO-SECOND NIL 1 3 2)
+> (progn (defmethod heed-more :bad ((a real)) 4) (heed-more 1))
+error: #<STANDARD-METHOD HEED-MORE :BAD (REAL)> is one that CAREFUL will not call
+> (define-method-combination keyed ()
+    ((methods *))
+    (:arguments &whole all one two &optional (three 'no-three three-p) &key (colour 'none colour-p) &aux (more 'more))
+    `(list ,(length methods) ,all ,one ,two ,three ,three-p ,colour ,colour-p ,more))
+KEYED
+> (progn (defgeneric lit (a &optional b &key colour) (:method-combination keyed)
+           (:method (a &optional b &key colour) (list a b colour)))
+         (list (lit 1) (lit 1 2) (lit 1 2 :colour 'red)))
+((1 (1) 1 NIL NO-THREE NIL NONE NIL MORE) (1 (1 2) 1 NIL 2 T NONE NIL MORE) (1 (1 2 :COLOUR RED) 1 NIL 2 T RED T MORE))
+> (define-method-combination shifting () ((methods ()))
+    `(list ,@(mapcar (lambda (method) `(call-method ,method)) methods)))
+SHIFTING
+> (progn (defgeneric drift (n) (:method-combination shifting)) (defmethod drift ((n integer)) n) (drift 5))
+(5)
+> (define-method-combination shifting :operator list)
+SHIFTING
+> (drift 5)
+error: DRIFT has the method #<STANDARD-METHOD DRIFT (INTEGER)>, with nothing before its parameters: it can be SHIFTING or :AROUND
+> (progn (defmethod drift shifting ((n number)) n) (define-method-combination shifting () ((methods ())) nil) (drift 5))
+error: DRIFT has the method #<STANDARD-METHOD DRIFT SHIFTING (NUMBER)>, with (SHIFTING) before its parameters: the method combination SHIFTING has no group for such a method
+> (call-method 1)
+error: CALL-METHOD has its meaning in the form that a method combination makes of its methods, and nowhere else
+> (make-method 1)
+error: MAKE-METHOD has its meaning where CALL-METHOD names a method, and nowhere else
+> (defgeneric facing (a b c) (:argument-precedence-order c a b))
+#<STANDARD-GENERIC-FUNCTION FACING (0)>
+> (progn (defmethod facing ((a integer) (b sequence) (c integer)) (list 3 (call-next-method)))
+         (defmethod facing ((a integer) (b string) (c number)) 1)
+         (defmethod facing ((a number) (b string) (c integer)) 2)
+         (defmethod facing :around (a b c) (list 'around (call-next-method)))
+         (list (facing 1 "two" 3) (handler-case (facing 1 "two" 'x) (error () 'no-value))))
+((AROUND (3 2)) NO-VALUE)
+> (progn (defgeneric facing (a b c) (:argument-precedence-order b c a)) (facing 1 "two" 3))
+(AROUND 2)
+> (progn (defgeneric facing (a b c)) (facing 1 "two" 3))
+(AROUND 1)
+> (defgeneric skewed (a b) (:argument-precedence-order a))
+error: DEFGENERIC of SKEWED with (:ARGUMENT-PRECEDENCE-ORDER A): it names each of (A B) once, the parameters that must get an argument
+> (defgeneric skewed (a b &optional c) (:argument-precedence-order a c b))
+error: DEFGENERIC of SKEWED with (:ARGUMENT-PRECEDENCE-ORDER A C B): it names each of (A B) once, the parameters that must get an argument
+> (define-method-combination nothing-much () ((methods *)) (declare (ignore methods)) nil)
+NOTHING-MUCH
+> (progn (defgeneric idle (thing) (:method-combination nothing-much)) (defmethod idle ((n integer)) n)
+         (list (multiple-value-list (idle 5)) (handler-case (idle 'a) (error () 'no-method))))
+((NIL) NO-METHOD)
+> (define-method-combination nothing-much () ((methods *)) `(list 'now ,(length methods)))
+NOTHING-MUCH
+> (idle 5)
+(NOW 1)

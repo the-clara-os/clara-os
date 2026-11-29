@@ -2377,13 +2377,95 @@ architectures (kernel/vm.c).
   image is laid out differently for it (`FORMAT`, kernel/lisp/image.c),
   which no machine notices: a world is started by the system that saved
   it and by no other.
-- Methods are put together in the standard's standard way, and in no
-  other: the :AROUND methods, then the :BEFORE methods, the most specific
-  method with its CALL-NEXT-METHOD, and the :AFTER methods. A method is a
+- Methods are put together in the standard's standard way, the method
+  combination STANDARD, unless DEFGENERIC names another (below): the
+  :AROUND methods, then the :BEFORE methods, the most specific method
+  with its CALL-NEXT-METHOD, and the :AFTER methods. A method is a
   function of the arguments; one whose body names CALL-NEXT-METHOD or
   NEXT-METHOD-P is given two things before them, the arguments as a list
   and the chain of methods that it is the first of, and is the only kind
   that makes a closure when it is called.
+- A method combination is a way of putting together the methods that fit
+  a call, and there are others than the standard one (Julio's issue
+  #68): the nine that Common Lisp has built in, `+`, `and`, `append`,
+  `list`, `max`, `min`, `nconc`, `or` and `progn`, each of which calls
+  every method that fits and hands their values to that operator; and
+  whatever DEFINE-METHOD-COMBINATION defines, in its short form with an
+  operator of one's own, and in its long form, where a program says
+  which groups the methods are sorted into and writes the form that a
+  call comes to. Until 0.0.71 DEFGENERIC refused `(:method-combination
+  +)`, and DEFMETHOD a method with `+` before its parameters. Every
+  combination but STANDARD works the way the standard describes it: the
+  methods that fit are made into a form, `(+ (call-method one)
+  (call-method other))`, in which CALL-METHOD stands for the call of a
+  method and MAKE-METHOD for a method that is made of a form, and that
+  form is evaluated, which here means compiled, into a function of the
+  arguments. The function is kept under the list of methods that it was
+  made of, beside what a generic function keeps under the classes of
+  its arguments: one with a method for a particular object keeps
+  nothing under classes, and would evaluate a form at every call.
+  STANDARD has no form. Its function is put together of closures as it
+  was, since it is what nearly every call goes through, and a call
+  there costs what it cost.
+- The other ways. The nine could have been closures as well, a loop
+  over the methods for each operator, with no form to evaluate. But
+  three of the operators are no functions (AND, OR and PROGN), the short
+  form can name any operator, and the long form is a form by its
+  definition: the form would have been there anyway, beside nine loops
+  that say the same thing. And the form could have been walked by
+  something that knows CALL-METHOD and a few words more, which is an
+  evaluator of its own for a language that the standard leaves open,
+  since the body of a long form may write any form at all. EVAL was
+  there, and what it makes is compiled like everything that is typed.
+- A method whose words before its parameters have no place among the
+  methods of its generic function is refused when it is defined: under
+  STANDARD anything but :BEFORE, :AFTER and :AROUND, under a combination
+  of the short form anything but its name and :AROUND, under one of the
+  long form what none of its groups takes. The standard leaves the
+  moment open, and SBCL waits for the first call that such a method
+  fits; here a mistake is said where it is made, as it was for STANDARD
+  before. It cannot always be seen then: a group of the long form can
+  ask a function that is not defined yet, and a combination can be
+  defined again while generic functions with methods have it. So the
+  call looks again, and names the method that is in the way.
+- DEFGENERIC says how the methods are put together, and in which order
+  the arguments count (`:argument-precedence-order`), also by saying
+  nothing: a generic function that is defined again without the option
+  is back at STANDARD, and at left to right. SBCL leaves the combination
+  what it was when the option is not there, and puts the order back. A
+  form that is typed takes the place of the one before it in the text
+  that is kept, and a world that is made again of that text has what
+  the last form says: with SBCL's reading, the world in which it was
+  typed would have had something else.
+- A DEFGENERIC lets go of the methods that have no place under the
+  combination that it names: the ones with nothing before their
+  parameters when a generic function is given `+`, the ones with `+`
+  there when it goes back to STANDARD. The standard keeps them, and so
+  does SBCL, where every call that such a method fits then fails. Here
+  that would be for good: a method with those words is refused from
+  then on, so none can take its place, and nothing takes a method away
+  yet (issue #263). The first version of this piece kept them, and a
+  generic function that had been given methods for two combinations in
+  turn could not be called under either. What decides it is the text
+  again: a world that is made again of what was typed refuses those
+  methods as their forms are loaded, so the world in which the
+  DEFGENERIC was typed is without them too. The methods that have a
+  place stay, an :AROUND method across any change between STANDARD and
+  a combination of the short form. What is left for a call to find is a
+  method whose place went when its combination was defined again, and
+  one that a function of the long form says no to which was not there
+  when the method was defined; the call names it, and a DEFGENERIC of
+  its generic function lets go of it. The methods that an earlier
+  DEFGENERIC defined with `:method` stay as well, which is another
+  matter and issue #268.
+- A combination that is defined again moves the number that a class
+  moves when it is defined again, so every generic function works out
+  anew what its methods come to, the ones with that combination among
+  them. The ten that the language begins with cannot be defined again,
+  and no other name of the system's can be defined as one: the standard
+  does not let a program make a method combination of a symbol of
+  COMMON-LISP. NCONC came with all this, in lisp/boot.lisp: it is one of
+  the nine operators, and the language did not have it.
 - The classes that the language begins with are the standard's, under
   the standard's names, and one more: FIXNUM, below INTEGER, which is
   the class of every integer (Julio's issue #67). The standard has
