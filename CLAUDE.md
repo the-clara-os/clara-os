@@ -1165,6 +1165,40 @@ Rules:
   code does without a call; what a macro of this file expands into is
   what every file of the world runs, so it is worth a look at the
   instructions (`disassemble`).
+- Sequences (lisp/boot.lisp, "Sequences"; Julio's issues #82, #83 and
+  #84; DESIGN.md has what was decided). What takes a sequence takes a
+  list, a string or a vector and has both ways written out: a list is
+  walked, a string or a vector is read by its places with AREF, and
+  anything else is refused in the function's own name (`%by-kind`).
+  FIND, POSITION and COUNT, each with its -IF and its -IF-NOT, are one
+  function, `%seek`, which is told what is asked for and whether an
+  element passes when the test says yes or when it says no; the test is
+  a macro in its loops (`%passes`), which calls nothing but what it was
+  given, not EQ and not NOT either. What makes a sequence makes one of
+  the kind it was given (`%like`), and SORT and NREVERSE change a string
+  or a vector where it is. A list is never asked for its length where a
+  walk will do: that it has not got a part shows when the walk comes to
+  its end first, so `%part-end`, which measures, is for strings and
+  vectors. SBCL never loads this file and is the second opinion on
+  these functions all the same: the host tests read the part of the
+  file from the line `;;; Sequences` to the line `;;; Integers`, and
+  SUBSEQ, into a package where the names are other symbols, and give
+  both the same 20,000 calls that chance makes (lisp/host/tests.lisp,
+  "Sequences"). So a function on sequences belongs in that part of the
+  file; a new one goes into the `:shadow` list there and into
+  `call-at-random`, and a function of the substrate that the part
+  calls gets a stand-in beside the four that are there. What the
+  functions refuse and SBCL takes is left out of what chance makes, and
+  what an error says is not compared: the evaluator's texts have the
+  words, and one form or two for each function on a list and on a
+  vector, with SBCL's answers. Those texts are few on purpose. The boot
+  that collects at every safe point has the evaluator walk boot.lisp,
+  where every call, of a function in C too, and every turn of a loop is
+  a collection, some seven for an element of a sequence, and every
+  collection there goes through the whole of boot.lisp, so that a
+  tenth more of the file is a tenth more for each of them. Time that
+  boot on main's build and on the branch's after a change to this file
+  (`NO_HVF=1`, where CI is: the Mac's own processor hides it).
 - The object system (lisp/clos.lisp; DESIGN.md has what was decided) is
   the second file that SBCL cannot load as it stands: it gives Common
   Lisp's own names their meaning, DEFCLASS and the rest. Its first four
@@ -2829,7 +2863,13 @@ Rules:
   or its screen, goes into `either`, with both answers. The texts are
   evaluated again with a collection at every safe point, and every call
   of a function in Lisp is one, so a text that goes round a thousand
-  times costs seconds where the machine is emulated. Threads in a text
+  times costs seconds where the machine is emulated. After the texts the
+  evaluator has to collect without being asked, which it does when as
+  much has been made as was in use: `eval_selftest` makes lists by the
+  thousand until it has, and no fixed number of them, since what is in
+  use grows with boot.lisp and with the texts (5000 lists were enough
+  until 0.0.79, and were not once boot.lisp was a tenth longer).
+  Threads in a text
   have to be made to overlap, with `clara:thread-yield` or an event:
   left alone, each finishes within its first turn. After a change to
   eval.c, look at how deep a function can call itself, in the boot

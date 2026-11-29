@@ -23,7 +23,9 @@
           identity cadr cddr caar cdar caddr cdddr cadddr
           first rest second third fourth endp nthcdr nth last
           reverse nreverse copy-list nconc mapcar mapc mapcan
-          member assoc remove-if remove-if-not remove find-if find position-if position
+          member assoc remove-if remove-if-not remove
+          find find-if find-if-not position position-if position-if-not
+          count count-if count-if-not search
           every some reduce sort getf get
           zerop plusp minusp evenp oddp abs max min expt
           decode-universal-time get-decoded-time
@@ -253,15 +255,6 @@
   (do () ((atom (cdr list)) list)
     (setq list (cdr list))))
 
-(defun reverse (list)
-  (let ((reversed nil))
-    (dolist (item list reversed)
-      (setq reversed (cons item reversed)))))
-
-;; NREVERSE may use the conses of its list again, and does not have to.
-(defun nreverse (list)
-  (reverse list))
-
 (defun copy-list (list)
   (let* ((head (list nil)) (tail head))
     (do () ((atom list) (rplacd tail list) (cdr head))
@@ -314,114 +307,6 @@
     (if (and pair (funcall test item (funcall key (car pair))))
         (return pair))))
 
-(defun remove-if (predicate list)
-  (let ((kept nil))
-    (dolist (item list)
-      (unless (funcall predicate item)
-        (setq kept (cons item kept))))
-    (reverse kept)))
-
-(defun remove-if-not (predicate list)
-  (remove-if (lambda (item) (not (funcall predicate item))) list))
-
-(defun remove (item list &key (test #'eql))
-  (remove-if (lambda (other) (funcall test item other)) list))
-
-;; FIND, FIND-IF, POSITION and POSITION-IF look into a list, a string or a
-;; vector: at the elements from START up to END, for the first that passes,
-;; or for the last when FROM-END is true. %SEEK is the four of them. An
-;; element passes when TEST is true of ITEM and the element, and when there
-;; is no TEST, when ITEM, a predicate then, is true of it; KEY says what of
-;; the element is looked at. It gives the element when ELEMENT is true and
-;; the element's place otherwise. The test is written into its three loops
-;; and is no function: a call for every element is what a long list costs.
-(defmacro %passes (item test key element)
-  `(if ,test
-       (funcall ,test ,item (if ,key (funcall ,key ,element) ,element))
-       (funcall ,item (if ,key (funcall ,key ,element) ,element))))
-
-;; Where the part ends that START and END name, which have to name one.
-(defun %part-end (sequence start end)
-  (let ((length (length sequence)))
-    (if (and (integerp start) (or (null end) (integerp end))
-             (<= 0 start (or end length) length))
-        (or end length)
-        (error "~S has no part from ~S to ~S" sequence start (or end length)))))
-
-(defun %seek (name item test sequence start end from-end key element)
-  (cond ((listp sequence)
-         ;; A whole list is walked once, and its length is nobody's business.
-         (let ((end (if (and (eq start 0) (null end)) nil (%part-end sequence start end)))
-               (index 0) (found nil) (found-at nil))
-           (do ((rest sequence (cdr rest)))
-               ((or (atom rest) (and end (>= index end))))
-             (when (and (>= index start) (%passes item test key (car rest)))
-               (setq found (car rest) found-at index)
-               (unless from-end (return)))
-             (setq index (1+ index)))
-           (if element found found-at)))
-        ((or (stringp sequence) (vectorp sequence))
-         (let ((end (%part-end sequence start end)))
-           (if from-end
-               (do ((index (1- end) (1- index))) ((< index start) nil)
-                 (when (%passes item test key (aref sequence index))
-                   (return (if element (aref sequence index) index))))
-               (do ((index start (1+ index))) ((>= index end) nil)
-                 (when (%passes item test key (aref sequence index))
-                   (return (if element (aref sequence index) index)))))))
-        (t (error "~A looks into a list, a string or a vector, and ~S is none" name sequence))))
-
-(defun find-if (predicate sequence &key (start 0) end key from-end)
-  (%seek 'find-if predicate nil sequence start end from-end key t))
-
-(defun find (item sequence &key (test #'eql) (start 0) end key from-end)
-  (%seek 'find item test sequence start end from-end key t))
-
-(defun position-if (predicate sequence &key (start 0) end key from-end)
-  (%seek 'position-if predicate nil sequence start end from-end key nil))
-
-(defun position (item sequence &key (test #'eql) (start 0) end key from-end)
-  (%seek 'position item test sequence start end from-end key nil))
-
-(defun every (predicate list)
-  (dolist (item list t)
-    (unless (funcall predicate item) (return nil))))
-
-(defun some (predicate list)
-  (dolist (item list nil)
-    (let ((value (funcall predicate item)))
-      (if value (return value)))))
-
-(defun reduce (function list &key (initial-value nil initial-value-p))
-  (let ((value (if initial-value-p initial-value (car list))))
-    (dolist (item (if initial-value-p list (cdr list)) value)
-      (setq value (funcall function value item)))))
-
-;; SORT may use up the list it is given, and does not: it makes a new one,
-;; by merging, and what the predicate does not tell apart stays in the
-;; order it was in.
-(defun %merge (a b predicate key)
-  (let* ((head (list nil)) (tail head))
-    (loop
-      (cond ((null a) (rplacd tail b) (return (cdr head)))
-            ((null b) (rplacd tail a) (return (cdr head)))
-            ((funcall predicate (funcall key (car b)) (funcall key (car a)))
-             (setq tail (cdr (rplacd tail (list (car b))))
-                   b (cdr b)))
-            (t
-             (setq tail (cdr (rplacd tail (list (car a))))
-                   a (cdr a)))))))
-
-(defun sort (list predicate &key (key #'identity))
-  (unless (listp list)
-    (error "SORT takes a list, and not ~S yet" list))
-  (if (null (cdr list))
-      list
-      (let ((half (floor (length list) 2)))
-        (%merge (sort (subseq list 0 half) predicate :key key)
-                (sort (nthcdr half list) predicate :key key)
-                predicate key))))
-
 (defun getf (plist indicator &optional default)
   (do ((rest plist (cddr rest))) ((null rest) default)
     (if (eq (car rest) indicator) (return (cadr rest)))))
@@ -436,6 +321,279 @@
     (if (eq (car rest) indicator)
         (return (rplaca (cdr rest) value))))
   value)
+
+;;; Sequences
+;;;
+;;; What follows takes a list, a string or a vector. A list is walked, and
+;;; a string or a vector is read by its places, with AREF: each function
+;;; has the two ways written out. The ones that make a sequence make one of
+;;; the kind that they were given.
+
+;; The two ways through a sequence, and the refusal of what is none.
+(defmacro %by-kind (name sequence walked read)
+  `(cond ((listp ,sequence) ,walked)
+         ((vectorp ,sequence) ,read)
+         (t (error "~A takes a list, a string or a vector, and ~S is none" ',name ,sequence))))
+
+;; A new string or vector of LENGTH places, of the kind that LIKE is.
+(defun %like (like length)
+  (if (stringp like)
+      (%make-string length (code-char 0))
+      (%make-vector length nil)))
+
+(defun reverse (sequence)
+  (%by-kind reverse sequence
+    (let ((reversed nil))
+      (dolist (item sequence reversed)
+        (setq reversed (cons item reversed))))
+    (let* ((length (length sequence)) (reversed (%like sequence length)))
+      (dotimes (index length reversed)
+        (%set-aref reversed index (aref sequence (- length index 1)))))))
+
+;; NREVERSE may use the conses of its list again, and does not have to. A
+;; string or a vector it turns round where it is: a program that does not
+;; look at what NREVERSE gives counts on that.
+(defun nreverse (sequence)
+  (%by-kind nreverse sequence
+    (reverse sequence)
+    (do ((low 0 (1+ low)) (high (1- (length sequence)) (1- high))) ((>= low high) sequence)
+      (let ((element (aref sequence low)))
+        (%set-aref sequence low (aref sequence high))
+        (%set-aref sequence high element)))))
+
+;; FIND, POSITION and COUNT, each with its -IF and its -IF-NOT, look into a
+;; list, a string or a vector: at the elements from START up to END, for the
+;; first that passes, or for the last when FROM-END is true, or for how
+;; many pass. %SEEK is the nine of them: it gives the number when COUNT is
+;; true, and otherwise the element when ELEMENT is true and the element's
+;; place when it is not. An element passes when TEST is true of ITEM and the
+;; element, and when there is no TEST, when ITEM, a predicate then, is true
+;; of it; with NEGATE it passes when that is false, which is what an
+;; -IF-NOT and a :TEST-NOT ask for. KEY says what of the element is looked
+;; at. The test is written into the loops and is no function, and it calls
+;; nothing but what it was given: a call for every element is what a long
+;; list costs, and where the evaluator walks this file every call is a
+;; safe point, of EQ and of NOT as well.
+(defmacro %passes (item test key element negate)
+  (let ((looked-at (if key `(if ,key (funcall ,key ,element) ,element) element)))
+    `(if (if ,test
+             (funcall ,test ,item ,looked-at)
+             (funcall ,item ,looked-at))
+         (if ,negate nil t)
+         ,negate)))
+
+;; The function that :TEST and :TEST-NOT name between them, which is EQL
+;; when neither is given.
+(defmacro %test (name test test-not)
+  `(if (and ,test ,test-not)
+       (error "~A takes :TEST or :TEST-NOT, and not both" ',name)
+       (or ,test-not ,test #'eql)))
+
+;; Where the part ends that START and END name, which have to name one.
+(defun %part-end (sequence start end)
+  (let ((length (length sequence)))
+    (if (and (integerp start) (or (null end) (integerp end))
+             (<= 0 start (or end length) length))
+        (or end length)
+        (error "~S has no part from ~S to ~S" sequence start (or end length)))))
+
+(defun %seek (name element count item test negate sequence start end from-end key)
+  (cond ((listp sequence)
+         ;; A list is walked once, and its length is nobody's business. That
+         ;; it has not got the whole part shows when the walk comes to its
+         ;; end before the part's, and never when what is looked for came
+         ;; first: a program may name an end that is past the list.
+         (unless (or (and (eq start 0) (null end))
+                     (and (integerp start) (>= start 0)
+                          (or (null end) (and (integerp end) (>= end start)))))
+           (error "~S has no part from ~S to ~S" sequence start (or end (length sequence))))
+         (let ((index 0) (found nil) (found-at nil) (passed 0))
+           (do ((rest sequence (cdr rest)))
+               ((or (atom rest) (and end (>= index end)))
+                (if (< index (or end start))
+                    (error "~S has no part from ~S to ~S" sequence start (or end index))))
+             (when (and (>= index start) (%passes item test key (car rest) negate))
+               (if count
+                   (setq passed (1+ passed))
+                   (progn
+                     (setq found (car rest) found-at index)
+                     (unless from-end (return)))))
+             (setq index (1+ index)))
+           (cond (count passed)
+                 (element found)
+                 (t found-at))))
+        ((vectorp sequence)
+         (let ((end (%part-end sequence start end)))
+           (cond (count
+                  (let ((passed 0))
+                    (do ((index start (1+ index))) ((>= index end) passed)
+                      (if (%passes item test key (aref sequence index) negate)
+                          (setq passed (1+ passed))))))
+                 (from-end
+                  (do ((index (1- end) (1- index))) ((< index start) nil)
+                    (when (%passes item test key (aref sequence index) negate)
+                      (return (if element (aref sequence index) index)))))
+                 (t
+                  (do ((index start (1+ index))) ((>= index end) nil)
+                    (when (%passes item test key (aref sequence index) negate)
+                      (return (if element (aref sequence index) index))))))))
+        (t (error "~A looks into a list, a string or a vector, and ~S is none" name sequence))))
+
+(defun find (item sequence &key test test-not (start 0) end key from-end)
+  (%seek 'find t nil item (%test find test test-not) (if test-not t) sequence start end from-end key))
+
+(defun find-if (predicate sequence &key (start 0) end key from-end)
+  (%seek 'find-if t nil predicate nil nil sequence start end from-end key))
+
+(defun find-if-not (predicate sequence &key (start 0) end key from-end)
+  (%seek 'find-if-not t nil predicate nil t sequence start end from-end key))
+
+(defun position (item sequence &key test test-not (start 0) end key from-end)
+  (%seek 'position nil nil item (%test position test test-not) (if test-not t)
+         sequence start end from-end key))
+
+(defun position-if (predicate sequence &key (start 0) end key from-end)
+  (%seek 'position-if nil nil predicate nil nil sequence start end from-end key))
+
+(defun position-if-not (predicate sequence &key (start 0) end key from-end)
+  (%seek 'position-if-not nil nil predicate nil t sequence start end from-end key))
+
+;; COUNT takes :FROM-END as the others do, and the number is the same either
+;; way.
+(defun count (item sequence &key test test-not (start 0) end key from-end)
+  (%seek 'count nil t item (%test count test test-not) (if test-not t) sequence start end from-end key))
+
+(defun count-if (predicate sequence &key (start 0) end key from-end)
+  (%seek 'count-if nil t predicate nil nil sequence start end from-end key))
+
+(defun count-if-not (predicate sequence &key (start 0) end key from-end)
+  (%seek 'count-if-not nil t predicate nil t sequence start end from-end key))
+
+;; SEARCH looks in a sequence for a part of it that is like another
+;; sequence, element for element, and gives the place where the first such
+;; part begins, or the last with FROM-END. It reads both by their places,
+;; so a list is made a vector first.
+(defun %vector-of (name sequence)
+  (cond ((listp sequence)
+         (let ((vector (%make-vector (length sequence) nil)) (index 0))
+           (dolist (element sequence vector)
+             (%set-aref vector index element)
+             (setq index (1+ index)))))
+        ((vectorp sequence) sequence)
+        (t (error "~A looks into a list, a string or a vector, and ~S is none" name sequence))))
+
+(defun search (part sequence &key test test-not key from-end (start1 0) end1 (start2 0) end2)
+  (let* ((test (%test search test test-not)) (negate (if test-not t))
+         (sought (%vector-of 'search part)) (text (%vector-of 'search sequence))
+         (end1 (%part-end part start1 end1)) (end2 (%part-end sequence start2 end2))
+         (last (- end2 (- end1 start1))))
+    (do ((at (if from-end last start2) (if from-end (1- at) (1+ at))))
+        ((or (< at start2) (> at last)) nil)
+      (when (do ((here start1 (1+ here)) (there at (1+ there))) ((>= here end1) t)
+              (let ((one (aref sought here)) (other (aref text there)))
+                (when key
+                  (setq one (funcall key one) other (funcall key other)))
+                (unless (if (funcall test one other) (if negate nil t) negate)
+                  (return nil))))
+        (return at)))))
+
+;; What REMOVE, REMOVE-IF and REMOVE-IF-NOT leave of a sequence: a new one
+;; of its kind, without the elements that pass.
+(defun %without (name item test negate sequence)
+  (cond ((listp sequence)
+         (let* ((head (list nil)) (tail head))
+           (dolist (element sequence (cdr head))
+             (unless (%passes item test nil element negate)
+               (setq tail (cdr (rplacd tail (list element))))))))
+        ((vectorp sequence)
+         (let ((kept nil) (count 0))
+           (dotimes (index (length sequence))
+             (let ((element (aref sequence index)))
+               (unless (%passes item test nil element negate)
+                 (setq kept (cons element kept) count (1+ count)))))
+           (let ((left (%like sequence count)))
+             (dolist (element kept left)
+               (setq count (1- count))
+               (%set-aref left count element)))))
+        (t (error "~A takes a list, a string or a vector, and ~S is none" name sequence))))
+
+(defun remove-if (predicate sequence)
+  (%without 'remove-if predicate nil nil sequence))
+
+(defun remove-if-not (predicate sequence)
+  (%without 'remove-if-not predicate nil t sequence))
+
+(defun remove (item sequence &key (test #'eql))
+  (%without 'remove item test nil sequence))
+
+(defun every (predicate sequence)
+  (%by-kind every sequence
+    (dolist (item sequence t)
+      (unless (funcall predicate item) (return nil)))
+    (dotimes (index (length sequence) t)
+      (unless (funcall predicate (aref sequence index)) (return nil)))))
+
+(defun some (predicate sequence)
+  (%by-kind some sequence
+    (dolist (item sequence nil)
+      (let ((value (funcall predicate item)))
+        (if value (return value))))
+    (dotimes (index (length sequence) nil)
+      (let ((value (funcall predicate (aref sequence index))))
+        (if value (return value))))))
+
+;; REDUCE of nothing, with no :INITIAL-VALUE, is what the function gives
+;; when it is called with no arguments: 0 for +, and an error for a function
+;; that takes no fewer than one.
+(defun reduce (function sequence &key (initial-value nil initial-value-p))
+  (%by-kind reduce sequence
+    (if (or initial-value-p sequence)
+        (let ((value (if initial-value-p initial-value (car sequence))))
+          (dolist (item (if initial-value-p sequence (cdr sequence)) value)
+            (setq value (funcall function value item))))
+        (funcall function))
+    (let ((length (length sequence)))
+      (if (or initial-value-p (> length 0))
+          (let ((value (if initial-value-p initial-value (aref sequence 0))))
+            (do ((index (if initial-value-p 0 1) (1+ index))) ((>= index length) value)
+              (setq value (funcall function value (aref sequence index)))))
+          (funcall function)))))
+
+;; SORT may use up the list it is given, and does not: it makes a new one,
+;; by merging, and what the predicate does not tell apart stays in the
+;; order it was in. A string or a vector is sorted where it is: its
+;; elements are sorted as a list and put back, since a program that does
+;; not look at what SORT gives counts on finding them there.
+(defun %merge (a b predicate key)
+  (let* ((head (list nil)) (tail head))
+    (loop
+      (cond ((null a) (rplacd tail b) (return (cdr head)))
+            ((null b) (rplacd tail a) (return (cdr head)))
+            ((funcall predicate (funcall key (car b)) (funcall key (car a)))
+             (setq tail (cdr (rplacd tail (list (car b))))
+                   b (cdr b)))
+            (t
+             (setq tail (cdr (rplacd tail (list (car a))))
+                   a (cdr a)))))))
+
+(defun %sort (list predicate key)
+  (if (null (cdr list))
+      list
+      (let ((half (floor (length list) 2)))
+        (%merge (%sort (subseq list 0 half) predicate key)
+                (%sort (nthcdr half list) predicate key)
+                predicate key))))
+
+(defun sort (sequence predicate &key (key #'identity))
+  (%by-kind sort sequence
+    (%sort sequence predicate key)
+    (let ((elements nil))
+      (do ((index (1- (length sequence)) (1- index))) ((< index 0))
+        (setq elements (cons (aref sequence index) elements)))
+      (setq elements (%sort elements predicate key))
+      (dotimes (index (length sequence) sequence)
+        (%set-aref sequence index (car elements))
+        (setq elements (cdr elements))))))
 
 ;;; Integers
 
@@ -529,7 +687,8 @@
 (defun make-array (length &key (initial-element 0))
   (%make-vector length initial-element))
 
-;; A part of a string or of a list: from start up to end, or to the end.
+;; A part of a string, of a list or of a vector: from start up to end, or
+;; to the end.
 (defun subseq (sequence start &optional end)
   (cond ((stringp sequence)
          (%substring sequence start (or end (length sequence))))
@@ -539,7 +698,11 @@
              (setq kept (cons (car rest) kept)
                    rest (cdr rest)
                    index (1+ index)))))
-        (t (error "SUBSEQ takes a string or a list, and not ~S yet" sequence))))
+        ((vectorp sequence)
+         (let* ((end (%part-end sequence start end)) (part (%make-vector (- end start) nil)))
+           (do ((index start (1+ index))) ((>= index end) part)
+             (%set-aref part (- index start) (aref sequence index)))))
+        (t (error "SUBSEQ takes a list, a string or a vector, and ~S is none" sequence))))
 
 ;;; Places
 ;;;

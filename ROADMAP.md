@@ -1089,7 +1089,8 @@ Infrastructure, done:
   a long list would cost. A part that is not there is an error in the
   words of SUBSEQ's, also where what is looked for comes before the end
   that was named: that one case SBCL lets pass for a list, and the manual
-  says that it is an error here (issue #82). The answers of the evaluator's
+  said that it is an error here, until 0.0.80 ("A part past the end of a
+  list", below, which settled issue #82 SBCL's way). The answers of the evaluator's
   self-test are SBCL's, taken from a list of 63 forms that was typed at
   both, which the kernel answered as SBCL did the first time it was
   booted, the errors apart: eleven texts, which every boot from the files
@@ -4520,6 +4521,201 @@ Infrastructure, done:
   that ends in the last cell of a row, which was always so; and a line
   each on #164, #157, #166 and #252.
 
+- **A part past the end of a list** (2026-11-29, version 0.0.80). FIND,
+  FIND-IF, POSITION and POSITION-IF refused a list whose `:end` lay past
+  its last element, also when what was looked for came before that:
+  `(position 1 '(1 2 3) :end 4)` was an error, where SBCL says 0 (issue
+  #82, which laid the two ways out; 0.0.45 had taken one rule for
+  lists, strings and vectors, at the price of a walk for a list's
+  length). A list is walked now and never measured. `%seek` in
+  lisp/boot.lisp goes from the list's first element and stops at what it
+  looks for, and when it comes to the list's end before the part's,
+  before the `:start` or before an `:end` that was named, that is the
+  error, in the words it had: `(1 2 3) has no part from 0 to 4`. What
+  cannot name a part of any list, a start or an end that is no number,
+  a start below 0, an end before the start, is refused before the walk,
+  in the same words. With `:from-end` the last element that passes is
+  asked for, so the walk goes through the whole part and the part has
+  to be there, which is SBCL's answer too. A string and a vector know
+  their length and are as they were: a part that they have not got is
+  an error at once, and `%part-end`, which measures, is theirs alone
+  now. A list with a part named is walked once where it was walked
+  twice.
+  The evaluator's self-test has the form of the issue, an end at the
+  list's end and a start at it, which pass, and four that are refused:
+  a walk that runs off the list before it finds anything, the same from
+  the end, an end before the start, and an end that is no number. The
+  manual says what a list's part is under "Numbers, text and lists".
+  SUBSEQ of a list was never held to its part, and still is not: it
+  gives what the list has, where SBCL refuses (issue #330). And a
+  list that ends in something else than NIL is walked to its last cons
+  without a word, as before, where SBCL refuses it (issue #335).
+
+- **Strings and vectors where a list went** (2026-11-29, version
+  0.0.81). REMOVE, REMOVE-IF, REMOVE-IF-NOT, EVERY, SOME, REDUCE,
+  REVERSE, NREVERSE and SORT took a list, and a string or a vector was
+  an error from CAR; SUBSEQ took a string or a list (issue #83). They
+  take any of the three now. Each has the two ways written out in
+  lisp/boot.lisp, under "Sequences": a list is walked, a string or a
+  vector is read by its places, and anything else is refused in the
+  function's name, `REVERSE takes a list, a string or a vector, and 5
+  is none`. What makes a sequence makes one of the kind it was given:
+  `(remove #\a "banana")` is `"bnn"`, `(reverse (vector 1 2 3))` a new
+  vector. SORT and NREVERSE change a string or a vector where it is and
+  give that same one, which Common Lisp allows and SBCL does: a program
+  that sorts a vector and then looks at the vector, and not at what
+  SORT gave, is common. A list they leave as it was, as before. SORT
+  keeps the order of what its predicate does not tell apart in a vector
+  too, which SBCL's SORT of a vector does not. SUBSEQ of a vector is
+  held to its part like SUBSEQ of a string.
+  REDUCE of nothing, with no `:initial-value`, calls its function with
+  no arguments, as Common Lisp says: `(reduce #'+ '())` is 0 where it
+  was NIL (issue #294, a bug that the same loop for a vector would have
+  had to be given on purpose), and `(reduce #'max '())` is an error.
+  REMOVE and REMOVE-IF-NOT no longer wrap their test in a function that
+  is called for every element, and REMOVE-IF no longer makes its list
+  twice.
+  The keyword arguments are what they were: `:test` for REMOVE (issue
+  #329), `:initial-value` for REDUCE (issue #293), `:key` for SORT,
+  and EVERY and SOME take one sequence (issue #328).
+
+- **COUNT, SEARCH and the -IF-NOT functions** (2026-11-29, version
+  0.0.82). FIND-IF-NOT, POSITION-IF-NOT, COUNT, COUNT-IF, COUNT-IF-NOT
+  and SEARCH are there, and FIND, POSITION and COUNT take `:test-not`
+  (issue #84). The first five and the four that were there are one
+  function, `%seek`, which is told what is asked for, the element, its
+  place or how many, and whether an element passes when the test says
+  yes or when it says no: so each of them looks into a list, a string or
+  a vector, at the part that `:start` and `:end` name, at what `:key`
+  makes of an element, and from the end with `:from-end`. COUNT goes
+  through its whole part, so a list has to have all of it, as in SBCL.
+  `:test` and `:test-not` in one call are refused, as SBCL refuses
+  them. SEARCH gives the place where one sequence begins in another, the
+  first or with `:from-end` the last, with `:start1`, `:end1`,
+  `:start2`, `:end2`, `:key`, `:test` and `:test-not`, each sequence a
+  list, a string or a vector: it reads both by their places, so a list
+  is copied into a vector first. The standard says of the -IF-NOT
+  functions and of `:test-not` that they are on their way out; programs
+  have them, and one of them is a calculator of Julio's, whose file on
+  his disk asks POSITION-IF-NOT for the last character of a line that
+  is no digit, with `:from-end`.
+  Checked, for the three pieces from 0.0.80 to 0.0.82 together, which
+  are one change to one part of lisp/boot.lisp. SBCL never loads that
+  file, and its functions are the second opinion on these all the same:
+  the host tests read the part of the file that is headed Sequences,
+  and SUBSEQ, into a package where the names are other symbols, as they
+  read DECODE-UNIVERSAL-TIME, with the four functions of the substrate
+  that the part calls made of SBCL's, and give both the same 20,000
+  calls that chance makes: sequences of the three kinds, short and of
+  few different elements, so that things are found, counted and taken
+  out often; numbers, letters, and lists that are EQUAL and never EQL;
+  the keyword arguments at random; parts that are not there, places
+  that are no places and now and then what is no sequence. Two answers
+  are the same when they are the same things of the same kinds or both
+  errors; a string or a vector that was given has to be the same on
+  both sides afterwards, and given back or not on both, which is what
+  says that SORT and NREVERSE work where SBCL's do. SBCL's SORT of a
+  vector is asked as STABLE-SORT. What the functions here refuse and
+  SBCL takes is left out: REMOVE's and REDUCE's other keyword arguments,
+  a second sequence for EVERY and SOME, and a part of a list that SUBSEQ
+  is asked for and the list has not got. That takes 0.07 seconds
+  of the host tests' run, which has 53,097 checks for 33,077.
+  Before that test was written, the same was done by hand with the
+  evaluator as a program on the Mac, built as `make sanitize` builds it
+  with a `world.c` that answers the forms of a file, and SBCL beside it:
+  a million forms at random gave no difference, and a first hundred and
+  forty written by hand gave nine, all of them known: a second sequence
+  for EVERY, SUBSEQ of a list past its end, a list that ends in
+  something else than NIL, and REMOVE of nothing, which SBCL answers
+  with the list it was given.
+  The evaluator's self-test has 14 texts for the three pieces, 48 forms
+  with SBCL's answers, a form or two for each function on a list and on
+  a string or a vector, and what each refusal says: 529 texts for 517.
+  They are few on purpose, and their sequences short. The boot that
+  collects at every safe point has the evaluator walk lisp/boot.lisp,
+  where every call, of a function in C too, and every turn of a loop is
+  a collection, some seven for an element of a sequence. A first set of
+  23 texts with some hundred and thirty forms, which carried what the
+  host tests carry now, and a test in the loops that called EQ and NOT
+  for every element, took that boot from 248 seconds to 264 where the
+  Mac emulates the machine as CI does (`NO_HVF=1`); under the Mac's own
+  processor it was 37 seconds for 36, which says nothing. The test calls
+  nothing but what it is given now, and `%seek` is told what is asked
+  for by two flags and not by a name that it compares: the 510 texts
+  that were there take 46,660 collections on the Mac's own build of the
+  evaluator where they took 46,353. With the 14 texts that boot takes
+  258 seconds where the Mac emulates the machine, for main's 248 and 253
+  in two runs, and the pass of the evaluator over its texts in it 51
+  seconds for 43. Little of that is the texts: under the Mac's own
+  processor the pass counts 43,088 collections for main's 42,200
+  (emulated, the count moves by thousands from one run to the next, with
+  the texts that have threads in them). It is the file. lisp/boot.lisp
+  is a tenth longer, 1,644 lines for 1,486, the evaluator has 307 KiB in
+  use once it has walked the file for 278, and every collection of that
+  pass goes through all of it. Under the Mac's own processor that boot
+  takes 39 seconds for both. The world has 3,021 functions for 3,009,
+  and is loaded in 11.72 seconds for 11.71 where the Mac emulates x86_64
+  and in 6.87 for 6.91 where it emulates AArch64, a boot of each.
+  The check that the evaluator stops to collect without being asked had
+  to change with it. It made 5000 lists and looked whether a collection
+  had come; one is due when as much has been made as was in use, and
+  with lisp/boot.lisp a tenth longer the evaluator had more than 5000
+  lists' worth in use, so that every boot from the files stopped there
+  with a panic. It makes lists by the thousand now until the collection
+  comes, and gives up at twice what was in use and a megabyte more.
+  Mistakes were planted in lisp/boot.lisp, one at a time, 97 of them:
+  a vector walked as a list; a string that comes out a vector; a start
+  or an end one late, in a list, in a string, in SEARCH; the first
+  taken for the last and the last for the first; a count that stops at
+  the first; `:test-not` not taken, and -IF-NOT that is -IF; the place
+  for the element; a part past a list's end let through, and one that
+  is there refused; the length asked for again; a list that comes out
+  the other way round; REDUCE of nothing that is NIL again; a vector
+  that is not sorted or turned where it is; what is not told apart
+  changing places; and the rest of that kind. The host tests' section
+  noticed 93, all but three that end in an error either way, with
+  other words, and the names left out of what the file exports, which
+  the test of the names notices; the evaluator's texts noticed 91, those
+  four among them. Each is noticed by one or the other.
+  The manual has the nine and SEARCH under "Numbers, text and lists",
+  with five lines at the prompt that `make test` types, and what a
+  list's part is; "Where it stops short" says what is left.
+  `make test` on the Mac takes 677 seconds by itself, with its 21
+  boots, and main's 667 an hour later: the boots are 398 seconds for
+  401, each within a second of main's, the first x86_64 boot 62 and
+  the boot that collects 39 in both, under the Mac's own processor.
+  `make screenshot` and `make site` after it. In a container of Ubuntu
+  26.04 with CI's compiler, QEMU and SBCL, `make`, `make test` and `make
+  site` pass in 1,077 seconds, the first x86_64 boot at 76 seconds and
+  the boot that collects at 255; a first run of it had stopped in the
+  host tests, at a check of a mouse that is plugged in, which read what
+  was said before the second line of it was written (issue #336):
+  nothing of this change is in that check.
+  `make sanitize` passes without a report, and the kernels that check
+  themselves were built and booted through the first AArch64 session
+  and the boot that collects, in 39 and 53 seconds, without one.
+  A copy of the disk of Julio's machine, which ran 0.0.78, with a copy
+  of his work disk took the build at once, with the 24 forms of his
+  `/home/defined.lisp`, his three records, his calendar with the 29th
+  in brackets, and Galculator and Calendar in the list of
+  applications; what his calculator asks POSITION-IF-NOT was answered
+  there, and four functions of it that look into a string answered as
+  before. After a start in the world that it saved, his six commands
+  that push, pull and load ran. The two functions of the calculator
+  that call POSITION-IF-NOT still stop one line earlier, at
+  STRING-RIGHT-TRIM (issue #197), and would stop at DIGIT-CHAR-P next
+  (issue #334). None of his files defines one of the six new names.
+  On Julio's own keyboard nothing was typed.
+  What it left is in the issues: #328, EVERY and SOME take one
+  sequence, and NOTANY and NOTEVERY are not there; #329, the keyword
+  arguments of REMOVE; #330, SUBSEQ of a list past its end; #331,
+  what CONCATENATE makes of a vector among lists; #332, ELT, COPY-SEQ and
+  the other functions on sequences that are not there; #333, Emma's own
+  loop where SEARCH would do; #334, DIGIT-CHAR-P and its kin, which
+  Julio's calculator asks for; #335, a list that ends in something
+  else than NIL; and #336, the check of the host tests that the
+  container met.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming
@@ -7299,7 +7495,7 @@ No milestone yet, to be picked up when they start to matter:
   pattern only. PROBE-FILE gives the last part of a name as the disk has
   it and the directories as they were asked for. LOAD looks on the disk
   first: a file in the root of the volume with the name of a boot file
-  takes its place. SORT takes lists, and STRING-EQUAL and STRING-LESSP two
+  takes its place. STRING-EQUAL and STRING-LESSP take two
   strings and no keywords (issue #232).
 - The disks of `make test`. A machine boots from build/boot-<name>.img,
   which tools/mkdisk.py makes of build/esp for every first boot: a volume of
@@ -7436,8 +7632,8 @@ No milestone yet, to be picked up when they start to matter:
   misread: `(declare (special ...))`, `&environment`, the keywords of
   LOOP (issue #285), the options of DEFSTRUCT (`:include`, `:conc-name`
   and the rest, #286). What is simply not there: hash tables, which
-  DESIGN.md counts in the first subset (#284); `macro-function`, `progv`
-  and `elt`; and the functions on strings beyond `make-string`,
+  DESIGN.md counts in the first subset (#284); `macro-function` and
+  `progv`; and the functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase` (STRING-TRIM and its two kin are issues #289 and
   #197, the other comparisons of strings #232); those two and
@@ -7457,14 +7653,19 @@ No milestone yet, to be picked up when they start to matter:
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
   PARSE-INTEGER is not there (issue #233), nor are Y-OR-N-P and
   YES-OR-NO-P (#234).
-  The functions on sequences take
-  lists only, SUBSEQ strings as well, and of their keyword arguments
-  `:test`, with `:key` for MEMBER and ASSOC and `:initial-value` for
-  REDUCE (its other four are issue #293); FIND, FIND-IF, POSITION and
-  POSITION-IF take strings and
-  vectors too, with `:start`, `:end`, `:key` and `:from-end`, since
-  0.0.45. The others on strings and vectors are issue #83, and COUNT,
-  SEARCH, FIND-IF-NOT and POSITION-IF-NOT, which are not there, #84. SETF knows the places that boot.lisp lists with DEFSETF and the
+  The functions on sequences take a list, a string or a vector since
+  0.0.81 ("Strings and vectors where a list went" above), but
+  CONCATENATE, which makes a string of strings or a list of lists (issue
+  #331). FIND, POSITION and COUNT, each with its -IF and its
+  -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82; of
+  the keyword arguments of the others there is `:test` for REMOVE,
+  MEMBER and ASSOC (REMOVE's others are issue #329), `:key` for
+  MEMBER, ASSOC and SORT, and `:initial-value` for REDUCE (its other four
+  are issue #293), and EVERY and SOME take one sequence (issue #328,
+  with NOTANY and NOTEVERY, which are not there). MAP and MAP-INTO are
+  issue #288; ELT, COPY-SEQ and the other functions on sequences that
+  are not there, issue #332. SUBSEQ of a list gives what the list has of
+  a part that it has not all of (issue #330). SETF knows the places that boot.lisp lists with DEFSETF and the
   ones DEFSTRUCT adds. `eq` and `eql` are one function, `char=` and
   `char<` take two characters, and the ten other comparisons of
   characters are not there (issue #231). A file in lisp/ that needs one
@@ -7580,7 +7781,7 @@ No milestone yet, to be picked up when they start to matter:
   see that nothing has written there since the collector freed it.
 - kernel/lisp/self-test.lisp, a file with a mistake in it, is on every
   boot volume, because the evaluator's self-test loads it at every boot.
-- NREVERSE makes a new list, MAPC makes one and drops it, and a function
+- NREVERSE of a list makes a new list, MAPC makes one and drops it, and a function
   with keyword parameters looks its keywords up by name at every call.
   How fast the interpreter is has not been measured.
 

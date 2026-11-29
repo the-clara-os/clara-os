@@ -295,6 +295,228 @@
                  (condition-text (lambda () (apply #'clara.time-tests::decode-universal-time arguments))))
                '((-1 0) ("now" 0) (0 25) (0 -25) (0 11/2) (0 nil))))
 
+;;; Sequences. The functions of boot.lisp that take a list, a string or a
+;;; vector are Lisp too, and SBCL's own are the second opinion on them, as
+;;; its DECODE-UNIVERSAL-TIME is above: the part of the file that is headed
+;;; Sequences, and SUBSEQ from further down, are read into a package where
+;;; those names are other symbols, with the four functions of the substrate
+;;; that they call made of SBCL's. Then both are given the same sequences
+;;; and the same keyword arguments, which chance picks: sequences of the
+;;; three kinds, short and of few different elements, so that things are
+;;; found, counted and taken out often, parts that are sometimes not
+;;; there, and now and then something that is no sequence or no place at
+;;; all. Two answers are the same when they are the same things of the same
+;;; kinds, or when both are errors. Each side has sequences of its own, and
+;;; where one of them was a string or a vector it has to be the same on
+;;; both sides afterwards, and given back or not given back on both, since
+;;; SORT and NREVERSE change those where they are. SBCL's SORT of a vector
+;;; does not keep the order of what its predicate does not tell apart, and
+;;; the one here does, so it is held against SBCL's STABLE-SORT. What is
+;;; left out is what the functions here refuse and SBCL takes: the keyword
+;;; arguments that REMOVE and REDUCE do not have, a second sequence for
+;;; EVERY and SOME, and a part of a list that SUBSEQ is asked for and the
+;;; list has not got, which SUBSEQ here lets pass.
+
+(defpackage "CLARA.SEQUENCE-TESTS"
+  (:use "COMMON-LISP")
+  (:shadow "REVERSE" "NREVERSE" "FIND" "FIND-IF" "FIND-IF-NOT" "POSITION" "POSITION-IF" "POSITION-IF-NOT"
+           "COUNT" "COUNT-IF" "COUNT-IF-NOT" "SEARCH" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
+           "EVERY" "SOME" "REDUCE" "SORT" "SUBSEQ"))
+
+(defun clara.sequence-tests::%make-string (length element) (make-string length :initial-element element))
+(defun clara.sequence-tests::%make-vector (length element) (make-array length :initial-element element))
+(defun clara.sequence-tests::%set-aref (vector index value) (setf (aref vector index) value))
+(defun clara.sequence-tests::%substring (string start end) (subseq string start end))
+
+(let* ((text (file-text "lisp/boot.lisp"))
+       (start (search (format nil "~%;;; Sequences~%") text))
+       (end (and start (search (format nil "~%;;; Integers~%") text :start2 start)))
+       (part (search (format nil "~%(defun subseq ") text))
+       (part-end (and part (search (format nil "~%~%") text :start2 (1+ part))))
+       (*package* (find-package "CLARA.SEQUENCE-TESTS")))
+  (check t (and end part-end t))
+  (with-input-from-string (in (concatenate 'string (subseq text start end) (subseq text part part-end)))
+    (handler-bind ((warning #'muffle-warning))
+      (loop for form = (read in nil in)
+            until (eq form in)
+            do (eval form)))))
+
+;; A sequence that chance makes: a kind, and up to six elements, small
+;; integers, one of three letters, or lists of one small integer, which
+;; are EQUAL to each other and never EQL. A string is of letters.
+(defun item-at-random (state elements)
+  (ecase elements
+    (numbers (random 4 state))
+    (letters (char "abc" (random 3 state)))
+    (lists (list (random 3 state)))))
+
+(defun sequence-at-random (state &key kind elements (longest 6))
+  (let* ((kind (or kind (aref #(list vector string list vector) (random 5 state))))
+         (elements (if (eq kind 'string) 'letters (or elements (aref #(numbers numbers letters) (random 3 state)))))
+         (items (loop repeat (random (1+ longest) state) collect (item-at-random state elements))))
+    (values (ecase kind
+              (list items)
+              (vector (coerce items 'vector))
+              (string (coerce items 'string)))
+            elements)))
+
+(defun pick (state &rest choices)
+  (nth (random (length choices) state) choices))
+
+;; A place for :START or :END in a sequence of LENGTH elements: mostly one
+;; that is there, now and then one or two past the end, for an end
+;; sometimes NIL, and once in a hundred times what is no place.
+(defun bound-at-random (state length &optional end)
+  (let ((chance (random (+ (* 3 (1+ length)) 2 (if end (+ length 2) 0)) state)))
+    (cond ((= (random 100 state) 0) (pick state -1 'a))
+          ((< chance (* 3 (1+ length))) (mod chance (1+ length)))
+          ((< chance (+ (* 3 (1+ length)) 2)) (+ length 1 (- chance (* 3 (1+ length)))))
+          (t nil))))
+
+(defun part-at-random (state length &optional (start :start) (end :end))
+  (append (and (< (random 100 state) 45) (list start (bound-at-random state length)))
+          (and (< (random 100 state) 45) (list end (bound-at-random state length t)))))
+
+(defun predicate-at-random (state elements)
+  (ecase elements
+    (numbers (pick state #'evenp #'oddp #'zerop #'plusp (lambda (n) (> n 1))))
+    (letters (pick state (lambda (c) (char= c #\a)) (lambda (c) (char< c #\c)) #'characterp))
+    (lists (pick state #'consp (lambda (l) (evenp (car l)))))))
+
+(defun test-at-random (state elements)
+  (ecase elements
+    (numbers (pick state #'= #'< #'eql #'/= #'>= #'equal))
+    (letters (pick state #'char= #'eql #'char< #'equal))
+    (lists (pick state #'equal #'eql #'eq))))
+
+;; The arguments of a call that chance makes, after the function's name: a
+;; list of them, in which a sequence is to be copied for each side.
+(defun call-at-random (state)
+  (ecase (pick state 'seek 'seek 'seek 'search 'remove 'ask 'reduce 'turn 'sort 'part)
+    (seek
+     (multiple-value-bind (sequence elements)
+         (if (< (random 100 state) 12)
+             (sequence-at-random state :kind (pick state 'list 'vector) :elements 'lists)
+             (sequence-at-random state))
+       (let* ((name (pick state 'find 'find-if 'find-if-not 'position 'position-if 'position-if-not
+                          'count 'count-if 'count-if-not))
+              (key (and (< (random 100 state) 30)
+                        (ecase elements
+                          (numbers (pick state #'1+ #'- #'identity nil))
+                          (letters (pick state #'identity #'char-code nil))
+                          (lists (pick state #'car #'identity nil)))))
+              (seen (cond ((eq key #'char-code) 'numbers) ((eq key #'car) 'numbers) (t elements)))
+              (words (append (part-at-random state (length sequence))
+                             (and key (list :key key))
+                             (and (< (random 100 state) 40) (list :from-end (pick state t t nil))))))
+         (when (= (random 200 state) 0)
+           (setq sequence (pick state 5 'a)))
+         (if (member name '(find position count))
+             (let ((chance (random 100 state)))
+               (list* name (item-at-random state seen) sequence
+                      (append (cond ((< chance 30) (list :test (test-at-random state seen)))
+                                    ((< chance 50) (list :test-not (test-at-random state seen)))
+                                    ((< chance 53) (list :test (test-at-random state seen) :test-not (test-at-random state seen))))
+                              words)))
+             (list* name (predicate-at-random state seen) sequence words)))))
+    (search
+     (let* ((elements (pick state 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (small (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements :longest 3))
+            (large (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements :longest 7))
+            (key (and (< (random 100 state) 20)
+                      (if (eq elements 'numbers) (pick state #'1+ #'identity) (pick state #'char-code #'identity))))
+            (seen (if (eq key #'char-code) 'numbers elements))
+            (chance (random 100 state)))
+       (list* 'search small large
+              (append (part-at-random state (length small) :start1 :end1)
+                      (part-at-random state (length large) :start2 :end2)
+                      (and (< (random 100 state) 35) (list :from-end (pick state t t nil)))
+                      (and key (list :key key))
+                      (cond ((< chance 25) (list :test (test-at-random state seen)))
+                            ((< chance 40) (list :test-not (test-at-random state seen))))))))
+    (remove
+     (multiple-value-bind (sequence elements)
+         (if (< (random 100 state) 12)
+             (sequence-at-random state :kind (pick state 'list 'vector) :elements 'lists)
+             (sequence-at-random state))
+       (when (= (random 200 state) 0)
+         (setq sequence (pick state 5 'a)))
+       (ecase (pick state 'remove 'remove-if 'remove-if-not)
+         (remove (list* 'remove (item-at-random state elements) sequence
+                        (and (< (random 100 state) 30) (list :test (test-at-random state elements)))))
+         (remove-if (list 'remove-if (predicate-at-random state elements) sequence))
+         (remove-if-not (list 'remove-if-not (predicate-at-random state elements) sequence)))))
+    (ask
+     (multiple-value-bind (sequence elements) (sequence-at-random state)
+       (list (pick state 'every 'some)
+             (if (< (random 100 state) 30)
+                 (let ((item (item-at-random state elements))) (lambda (x) (if (eql x item) x)))
+                 (predicate-at-random state elements))
+             sequence)))
+    (reduce
+     (list* 'reduce (pick state #'list #'list #'+ #'max #'cons (lambda (a b) (list b a)) #'*) (sequence-at-random state)
+            (and (< (random 100 state) 40) (list :initial-value (pick state 0 nil 'z 10)))))
+    (turn
+     (list (pick state 'reverse 'nreverse) (if (= (random 200 state) 0) (pick state 5 'a) (sequence-at-random state))))
+    (sort
+     (multiple-value-bind (sequence elements) (sequence-at-random state)
+       (list* 'sort sequence
+              (if (eq elements 'numbers)
+                  (list* (pick state #'< #'> #'<= (lambda (a b) (< (rem a 2) (rem b 2))))
+                         (and (< (random 100 state) 50) (list :key (pick state #'- #'identity))))
+                  (list* (pick state #'char< (lambda (a b) (char< b a)))
+                         (and (< (random 100 state) 30) (list :key #'identity)))))))
+    (part
+     (let* ((sequence (sequence-at-random state :kind (pick state 'vector 'vector 'string 'list)))
+            (length (length sequence))
+            (start (bound-at-random state length))
+            (end (bound-at-random state length t)))
+       (when (and (listp sequence)
+                  (not (and (integerp start) (<= 0 start length)
+                            (or (null end) (and (integerp end) (<= start end length))))))
+         (setq start (if (integerp start) (max 0 (min start length)) 0) end nil))
+       (list* 'subseq sequence start (and (or end (< (random 100 state) 50)) (list end)))))))
+
+;; What a call of FUNCTION gives, with a copy of every sequence among
+;; ARGUMENTS: its values, or that it was refused; whether a string or a
+;; vector among the values is one that the call was given; and the
+;; sequences that were strings or vectors, as the call left them.
+(defun answer-of (function arguments)
+  (let* ((own (mapcar (lambda (argument)
+                        (if (typep argument 'sequence) (copy-seq argument) argument))
+                      arguments))
+         (values (handler-case (multiple-value-list (apply function own))
+                   (error () 'refused))))
+    (list values
+          (and (listp values)
+               (mapcar (lambda (value) (and (vectorp value) (member value own :test #'eq) t)) values))
+          (remove-if-not #'vectorp own))))
+
+;; The same things of the same kinds: a string is no vector of characters
+;; here, which EQUALP would let pass.
+(defun alike (a b)
+  (cond ((consp a) (and (consp b) (alike (car a) (car b)) (alike (cdr a) (cdr b))))
+        ((stringp a) (and (stringp b) (string= a b)))
+        ((vectorp a) (and (vectorp b) (not (stringp b)) (= (length a) (length b)) (every #'alike a b)))
+        (t (eql a b))))
+
+(let ((state (sb-ext:seed-random-state 82)) (apart nil) (refused 0) (rounds 20000))
+  (dotimes (round rounds)
+    (destructuring-bind (name &rest arguments) (call-at-random state)
+      (let ((here (answer-of (find-symbol (symbol-name name) "CLARA.SEQUENCE-TESTS") arguments))
+            (there (answer-of (if (eq name 'sort) #'stable-sort name) arguments)))
+        (when (eq (first here) 'refused)
+          (incf refused))
+        (unless (alike here there)
+          (push (list name arguments here there) apart)))))
+  (incf *checks* rounds)
+  (when apart
+    (failed "~D of ~D calls of the functions on sequences gave another answer than SBCL's, the first of them ~S"
+            (length apart) rounds (first (last apart))))
+  ;; Chance has to come to what is refused as well, and not to that alone.
+  (check t (< (floor rounds 20) refused (floor rounds 4))))
+
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
 ;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define. A
