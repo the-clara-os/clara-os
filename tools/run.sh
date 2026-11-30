@@ -30,10 +30,12 @@
 #        machine gets; the default is a virtio keyboard, mouse and tablet, and
 #        INPUT= gives a machine with none of them)
 #        UTM=1 (the keyboard, the pointers and the sound card that UTM gives a
-#        machine which is not told otherwise, in place of virtio's: a USB
-#        controller with a tablet, a mouse and a keyboard at its ports, and
-#        Intel's sound card. INPUT= and SOUND= still say something else, each
-#        for its own part)
+#        machine which is not told otherwise, in place of virtio's: a tablet, a
+#        mouse and a keyboard at the ports of a USB controller, and Intel's
+#        sound card. The controller is of the newest kind on AArch64, and on
+#        x86_64 the older kinds that such a machine has, one of the kind EHCI
+#        and three of the kind UHCI beside it. INPUT= and SOUND= still say
+#        something else, each for its own part)
 #        NET="-netdev user,id=net -device virtio-net-pci,netdev=net" (the network
 #        card the machine gets, and what is at the other end of it; the default
 #        is a virtio card on a network that QEMU makes up, on which the machine
@@ -78,7 +80,12 @@ case "$size" in
     exit 1 ;;
 esac
 if [ -n "${UTM:-}" ]; then
-    input=${INPUT--device nec-usb-xhci,id=usb-bus -device usb-tablet,bus=usb-bus.0 -device usb-mouse,bus=usb-bus.0 -device usb-kbd,bus=usb-bus.0}
+    # QEMU's -usb is the controllers that the machine of its kind has, and their bus has the name usb-bus as well.
+    case "$arch" in
+    x86_64) controller="-usb" ;;
+    *) controller="-device nec-usb-xhci,id=usb-bus" ;;
+    esac
+    input=${INPUT-$controller -device usb-tablet,bus=usb-bus.0 -device usb-mouse,bus=usb-bus.0 -device usb-kbd,bus=usb-bus.0}
     card="-device intel-hda -device hda-duplex,audiodev=sound"
 else
     input=${INPUT--device virtio-keyboard-pci -device virtio-mouse-pci -device virtio-tablet-pci}

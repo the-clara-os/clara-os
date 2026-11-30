@@ -76,6 +76,8 @@
 (load-source "lisp/draw.lisp")
 (load-source "lisp/pci.lisp")
 (load-source "lisp/virtio.lisp")
+(load-source "lisp/uhci.lisp")
+(load-source "lisp/ehci.lisp")
 (load-source "lisp/usb.lisp")
 (load-source "lisp/input.lisp")
 (load-source "lisp/disk.lisp")
@@ -18017,23 +18019,54 @@ second
 ;;; something was typed or moved.
 
 (defvar *usb-lock* (sb-thread:make-mutex :name "USB controller")) ; a test and the threads of the driver both come here
+(defvar *xhcs* nil)                     ; the controllers of the newest kind that the machine has
 
 (defstruct udev
   name (speed 3) (packet 64) (vendor #x0627) (product 1)
-  interfaces        ; each (class subclass protocol description address most interval)
+  interfaces        ; each (class subclass protocol description address most interval), or (:raw byte ...) as it is written
   more              ; bytes that follow those in what it says of how it is set up
   set-up            ; which way it was set up, when it was
   refuses           ; the requests that it refuses, each (kind request), or T for all of them
   mute              ; it never answers
   waiting           ; the reports that nobody has fetched yet: (address . bytes), the oldest first
-  requests)         ; the requests that it was given, the last first: (kind request value index)
+  requests          ; the requests that it was given, the last first: (kind request value index)
+  hub               ; of a hub: its ports, a vector
+  stick             ; of a disk: what it holds, and how far it is with what it was told
+  (address 0)       ; the address that it was given, at a controller that leaves the addresses to the driver
+  pending           ; the request that it is in the middle of there: (kind request value index length bytes answer)
+  halted            ; the endpoints that stand still, by their addresses
+  marks)            ; the mark that the next packet of an endpoint is to have: (address . mark), 0 for one that is not here
+
+;; A port of a hub: what hangs from it, what it is like and what has
+;; changed there, as the hub says both when it is asked.
+(defstruct hport device (status 0) (change 0))
+
+;; A disk of USB: its sectors, and where it is between being told what to
+;; do and having said how it went.
+(defstruct ustick
+  bytes read-only
+  (fresh t)         ; it has not said yet that it is new, and fails a command to say so
+  (sense 0)         ; why its last command failed
+  giving            ; the bytes that it still has to give,
+  taking            ; where the bytes that it is still to be given go, and how many: (at . left)
+  answer            ; and its answer to what it was told, once those are through
+  history           ; what it was told to do, the last first: the bytes of each command
+  (synced 0)        ; how often it was told to put what it holds where it lasts
+  bad               ; the sectors that it cannot read
+  plain             ; it does not say what its ways are, nor knows how to put what it holds where it lasts
+  balky             ; it refuses once to give each of its answers, :DUE when the next one is to be refused
+  garbled           ; its answers do not begin as an answer does
+  lost              ; it says that it has lost its place
+  quiet)            ; it takes nothing and gives nothing         ; the requests that it was given, the last first: (kind request value index)
 
 (defstruct uport device (status #x2a0))
 
 (defstruct xend ring (cycle 1) most kind pace halted
-  rung)   ; the driver has rung for it since the controller last took an entry of its ring
+  rung      ; the driver has rung for it since the controller last took an entry of its ring
+  waiting)  ; an entry that was taken and that the device has had nothing for yet   ; the driver has rung for it since the controller last took an entry of its ring
 
-(defstruct xslot device ends)   ; the endpoints that the controller was told of, by their index
+(defstruct xslot device ends   ; the endpoints that the controller was told of, by their index
+  hub)                         ; how many ports it was told the device has, when it was told that it is a hub   ; the endpoints that the controller was told of, by their index
 
 (defstruct xhc
   config table
@@ -18106,13 +18139,16 @@ second
         0 1 1 (if (udev-name udev) 2 0) 0 1))
 
 (defun set-up-descriptor (udev)
-  (let ((rest (append (loop for (class subclass protocol description address most interval) in (udev-interfaces udev)
+  (let ((rest (append (loop for entry in (udev-interfaces udev)
                             for number from 0
-                            append (list 9 4 number 0 1 class subclass protocol 0)
-                            when description
-                              append (list 9 #x21 #x11 1 0 1 #x22 (ldb (byte 8 0) (length description))
-                                           (ldb (byte 8 8) (length description)))
-                            append (list 7 5 address 3 (ldb (byte 8 0) most) (ldb (byte 8 8) most) interval))
+                            append (if (eq (car entry) :raw)
+                                       (cdr entry)
+                                       (destructuring-bind (class subclass protocol description address most interval) entry
+                                         (append (list 9 4 number 0 1 class subclass protocol 0)
+                                                 (and description
+                                                      (list 9 #x21 #x11 1 0 1 #x22 (ldb (byte 8 0) (length description))
+                                                            (ldb (byte 8 8) (length description))))
+                                                 (list 7 5 address 3 (ldb (byte 8 0) most) (ldb (byte 8 8) most) interval)))))
                       (udev-more udev))))
     (append (list 9 2 (ldb (byte 8 0) (+ 9 (length rest))) (ldb (byte 8 8) (+ 9 (length rest)))
                   (length (udev-interfaces udev)) 1 0 #xa0 50)
@@ -18137,9 +18173,17 @@ second
          (let ((interface (nth index (udev-interfaces udev))))
            (if (and interface (fourth interface)) (coerce (fourth interface) 'list) :refused)))
         ((and (= kind 0) (= request 9))
-         (setf (udev-set-up udev) value)
+         (setf (udev-set-up udev) value
+               (udev-marks udev) nil)
+         t)
+        ((and (= kind 0) (= request 5)) t)     ; an address, which is the controller's to remember
+        ;; An endpoint may go on, and begins again with the first mark.
+        ((and (= kind 2) (= request 1) (= value 0))
+         (setf (udev-halted udev) (remove index (udev-halted udev))
+               (udev-marks udev) (remove index (udev-marks udev) :key #'car))
          t)
         ((and (= kind #x21) (member request '(9 10 11))) t)
+        ((udev-hub udev) (hub-answer udev kind request value index))
         (t :refused)))
 
 ;;; The controller's side of the rings
@@ -18199,31 +18243,47 @@ second
                          (transfer-event xhc number 1 body 13 (- length count)))))
                    (transfer-event xhc number 1 last 1 0)))))))))
 
-;; The next report that a device has waiting goes to the endpoint that
-;; asks for it, when the driver has asked: a controller looks at a ring
-;; when its doorbell was rung and not before, which is also what keeps
-;; this one from reading an entry that the driver is in the middle of
-;; writing. The driver asks for one report at a time.
-(defun xhc-reports (xhc number slot index end)
-  (let* ((udev (xslot-device slot))
-         (address (logior #x80 (floor index 2))))
+;; An endpoint other than the one for requests. The next entry of its ring
+;; goes to the device, or is filled by it, when the driver has rung for
+;; it: a controller looks at a ring when its doorbell was rung and not
+;; before, which is also what keeps this one from reading an entry that
+;; the driver is in the middle of writing. An entry that the device has
+;; nothing for yet waits until it has.
+(defun xhc-transfer (xhc number slot index end)
+  (let ((udev (xslot-device slot)) (endpoint (floor index 2)) (in (oddp index)))
     (loop
-      (let ((report (find address (udev-waiting udev) :key #'car)))
-        (unless (and report (xend-rung end) (not (xend-halted end)))
+      (when (xend-halted end)
+        (return))
+      (let ((entry (or (xend-waiting end)
+                       (and (xend-rung end)
+                            (progn (setf (xend-rung end) nil)
+                                   (next-of end))))))
+        (unless entry
           (return))
-        (setf (xend-rung end) nil)
-        (let ((entry (next-of end)))
-          (unless entry
-            (return))
-          (let ((room (logand (fourth entry) #x1ffff)) (memory (logior (second entry) (ash (third entry) 32)))
-                (bytes (cdr report)))
-            (unless (and (= (ldb (byte 6 10) (fifth entry)) 1) (logbitp 5 (fifth entry)) (logbitp 2 (fifth entry))
-                         (>= room (length bytes)) (own-memory-p memory room))
-              (failed "the driver asked a USB device for a report in a way that gets none: ~S, for ~D bytes" entry
-                      (length bytes)))
-            (setf (udev-waiting udev) (remove report (udev-waiting udev) :count 1))
-            (loop for byte in bytes for i from 0 do (poke (+ memory i) 1 byte))
-            (transfer-event xhc number index entry (if (= room (length bytes)) 1 13) (- room (length bytes)))))))))
+        (let ((room (logand (fourth entry) #x1ffff)) (memory (logior (second entry) (ash (third entry) 32))))
+          (unless (and (= (ldb (byte 6 10) (fifth entry)) 1) (logbitp 5 (fifth entry)) (or (not in) (logbitp 2 (fifth entry)))
+                       (own-memory-p memory (max room 1)) (<= (+ (logand memory 65535) room) 65536))
+            (failed "the driver asked a USB device for a report in a way that gets none: ~S" entry))
+          (let ((answer (if in
+                            (udev-in udev endpoint room)
+                            (udev-out udev endpoint (loop for i below room collect (peek (+ memory i) 1))))))
+            (cond ((eq answer :nak)
+                   (setf (xend-waiting end) entry)
+                   (return))
+                  ((member answer '(:stall :silence))
+                   (setf (xend-waiting end) nil
+                         (xend-halted end) t)
+                   (transfer-event xhc number index entry (if (eq answer :stall) 6 4) room))
+                  (in
+                   (unless (>= room (length answer))
+                     (failed "the driver asked a USB device for a report in a way that gets none: ~S, for ~D bytes" entry
+                             (length answer)))
+                   (setf (xend-waiting end) nil)
+                   (loop for byte in answer for i from 0 do (poke (+ memory i) 1 byte))
+                   (transfer-event xhc number index entry (if (= room (length answer)) 1 13) (- room (length answer))))
+                  (t
+                   (setf (xend-waiting end) nil)
+                   (transfer-event xhc number index entry 1 0)))))))))
 
 (defun slot-asked (xhc number)
   (or (and (< 0 number 256) (aref (xhc-slots xhc) number))
@@ -18238,7 +18298,49 @@ second
     (unless (xend-halted end)
       (if (= index 1)
           (xhc-request xhc number slot end)
-          (xhc-reports xhc number slot index end)))))
+          (xhc-transfer xhc number slot index end)))))
+
+;; The device that a command names by the way to it: the port of the
+;; controller's own, and after it the ports of the hubs on the way, four
+;; bits each. Every hub there has to be one that the controller was told
+;; is a hub, and the port switched through.
+(defun xhc-slot-of (xhc udev)
+  (loop for number from 1 below 256
+        when (let ((slot (aref (xhc-slots xhc) number))) (and slot (eq (xslot-device slot) udev)))
+          return number))
+
+(defun xhc-way (xhc port route)
+  (let* ((uport (and (<= 1 port (length (xhc-ports xhc))) (aref (xhc-ports xhc) (1- port))))
+         (udev (and uport (logbitp 1 (uport-status uport)) (uport-device uport))))
+    (loop for i below 5
+          for step = (ldb (byte 4 (* 4 i)) route)
+          until (zerop step)
+          do (let* ((hub (and udev (udev-hub udev)))
+                    (number (and hub (xhc-slot-of xhc udev))))
+               (unless (and hub (<= step (length hub)) number (eql (xslot-hub (aref (xhc-slots xhc) number)) (length hub)))
+                 (failed "the driver named a way to a USB device through what the controller was never told is a hub: ~
+                          port ~D, then ~X" port route))
+               (let ((hport (aref hub (1- step))))
+                 (setq udev (and (logbitp 1 (hport-status hport)) (hport-device hport))))))
+    udev))
+
+;; What a command has to say of the hub that turns the packets of a slower
+;; device round: the slot of the nearest hub of the fast kind on the way,
+;; and from bit 8 the port of it that leads on. 0 for a device that needs
+;; none.
+(defun xhc-through (xhc udev port route)
+  (let ((chain nil)
+        (above (uport-device (aref (xhc-ports xhc) (1- port)))))
+    (loop for i below 5
+          for step = (ldb (byte 4 (* 4 i)) route)
+          until (zerop step)
+          do (push (cons above step) chain)
+             (setq above (hport-device (aref (udev-hub above) (1- step)))))
+    (or (and (< (udev-speed udev) 3)
+             (loop for (hub . step) in chain
+                   when (= (udev-speed hub) 3)
+                     return (logior (xhc-slot-of xhc hub) (ash step 8))))
+        0)))
 
 ;; What a command is told about a device, read from the page that it
 ;; points at: the flags, and the endpoint with an index.
@@ -18259,7 +18361,9 @@ second
     (flet ((flags ()
              (unless (own-memory-p input 4096)
                (failed "the driver told the USB controller of a device in memory that is not its own"))
-             (list (peek input 4) (peek (+ input 4) 4))))
+             (list (peek input 4) (peek (+ input 4) 4)))
+           (words ()
+             (loop for i below 3 collect (peek (+ (context-of xhc input 1) (* 4 i)) 4))))
       (case kind
         (9 (setq number (or (loop for n from 1 to (xhc-count xhc) unless (aref (xhc-slots xhc) n) return n) 0))
            (cond ((zerop number)
@@ -18274,32 +18378,43 @@ second
         (10 (slot-asked xhc number)
             (setf (aref (xhc-slots xhc) number) nil))
         (11 (let* ((slot (slot-asked xhc number))
-                   (port (ldb (byte 8 16) (peek (+ (context-of xhc input 1) 4) 4)))
-                   (uport (and (<= 1 port (length (xhc-ports xhc))) (aref (xhc-ports xhc) (1- port))))
+                   (flags (flags)) (words (words))
+                   (port (ldb (byte 8 16) (second words)))
+                   (route (ldb (byte 20 0) (first words)))
+                   (udev (xhc-way xhc port route))
                    (context (logior (peek (+ (xhc-contexts xhc) (* 8 number)) 4)
                                     (ash (peek (+ (xhc-contexts xhc) (* 8 number) 4) 4) 32))))
-              (unless (and (equal (flags) '(0 3)) uport (uport-device uport) (logbitp 1 (uport-status uport))
+              (unless (and (equal flags '(0 3)) udev
                            (own-memory-p context 4096)
-                           (= (ldb (byte 5 27) (peek (context-of xhc input 1) 4)) 1)
+                           (= (ldb (byte 5 27) (first words)) 1)
+                           (= (ldb (byte 4 20) (first words)) (udev-speed udev))
+                           (= (ldb (byte 16 0) (third words)) (xhc-through xhc udev port route))
                            (= (xend-kind (told-end xhc input 1)) 4))
-                (failed "the driver had the USB controller give a device an address that it cannot have: port ~D, flags ~S"
-                        port (flags)))
-              (if (udev-mute (uport-device uport))
+                (failed "the driver had the USB controller give a device an address that it cannot have: port ~D, flags ~S, ~
+                         and of the device ~{~X~^ ~}" port flags words))
+              (if (udev-mute udev)
                   (setq code 4)
-                  (setf (xslot-device slot) (uport-device uport)
+                  (setf (xslot-device slot) udev
                         (xslot-ends slot) (list (cons 1 (told-end xhc input 1)))))))
         (13 (let ((slot (slot-asked xhc number)))
               (unless (and (equal (flags) '(0 2)) (xslot-device slot))
                 (failed "the driver told the USB controller the size of a device's packets with the flags ~S" (flags)))
               (setf (xend-most (cdr (assoc 1 (xslot-ends slot)))) (xend-most (told-end xhc input 1)))))
-        (12 (let* ((slot (slot-asked xhc number)) (flags (flags)))
-              (unless (and (xslot-device slot) (zerop (first flags)) (= (logand (second flags) 3) 1))
+        (12 (let* ((slot (slot-asked xhc number)) (flags (flags)) (words (words)) (udev (xslot-device slot)))
+              (unless (and udev (zerop (first flags)) (= (logand (second flags) 3) 1))
                 (failed "the driver told the USB controller of endpoints with the flags ~S" flags))
+              ;; This is when a controller learns that a device is a hub, and how many ports it has.
+              (when (udev-hub udev)
+                (unless (and (logbitp 26 (first words)) (= (ldb (byte 8 24) (second words)) (length (udev-hub udev))))
+                  (failed "the driver opened an endpoint of a hub with ~D ports and did not tell the USB controller so"
+                          (length (udev-hub udev))))
+                (setf (xslot-hub slot) (length (udev-hub udev))))
               (loop for index from 2 to 31
                     when (logbitp index (second flags))
                       do (let ((end (told-end xhc input index)))
-                           (unless (and (= (xend-kind end) 7) (oddp index) (plusp (xend-most end))
-                                        (>= (ldb (byte 5 27) (peek (context-of xhc input 1) 4))
+                           (unless (and (member (xend-kind end) '(2 6 7)) (eq (oddp index) (> (xend-kind end) 4))
+                                        (plusp (xend-most end))
+                                        (>= (ldb (byte 5 27) (first words))
                                             (reduce #'max (mapcar #'car (xslot-ends slot)) :initial-value index))
                                         (own-memory-p (xend-ring end) 4096))
                              (failed "the driver told the USB controller of an endpoint ~D that is none: kind ~D, ~D bytes"
@@ -18308,6 +18423,12 @@ second
         (14 (let ((end (cdr (assoc (ldb (byte 5 16) control) (xslot-ends (slot-asked xhc number))))))
               (if (and end (xend-halted end))
                   (setf (xend-halted end) nil)
+                  (setq code 19))))
+        ;; An endpoint that is stopped lets go of the entry that it was at.
+        (15 (let ((end (cdr (assoc (ldb (byte 5 16) control) (xslot-ends (slot-asked xhc number))))))
+              (if end
+                  (setf (xend-waiting end) nil
+                        (xend-rung end) nil)
                   (setq code 19))))
         (16 (let ((end (cdr (assoc (ldb (byte 5 16) control) (xslot-ends (slot-asked xhc number))))))
               (if end
@@ -18479,6 +18600,7 @@ second
             (le config #x34 1) #x90)
       (replace config (list #x11 0 15 0  0 #x30 0 0  0 #x38 0 0) :start1 #x90))
     (xhc-reset xhc)
+    (push xhc *xhcs*)
     ;; As a firmware leaves one that it has used: stopped, with what it was told still in its registers.
     (setf (xhc-in-use xhc) 64)
     (clara.host:map-device base #x4000
@@ -18548,27 +18670,812 @@ second
 (defun usb-tablet (&rest options)
   (apply #'make-udev :name "Made-up Tablet" :interfaces (list (list 3 0 0 *tablet-report* #x81 8 4)) options))
 
-;; A device has a report to give, from the endpoint with an address: it is
-;; fetched at once when the driver has asked for one.
-(defun usb-report (xhc udev bytes &optional (address #x81))
+;; A device has something to give: a controller of the newest kind that
+;; was asked for it fetches it at once. Those of the older kinds find it
+;; in their next frame.
+(defun usb-poke (udev)
+  (dolist (xhc *xhcs*)
+    (let ((number (xhc-slot-of xhc udev)))
+      (when number
+        (loop for (index . end) in (xslot-ends (aref (xhc-slots xhc) number))
+              when (and (/= index 1) (oddp index))
+                do (xhc-transfer xhc number (aref (xhc-slots xhc) number) index end))))))
+
+;; A device has a report to give, from the endpoint with an address.
+(defun usb-report (controller udev bytes &optional (address #x81))
+  (declare (ignore controller))
   (sb-thread:with-recursive-lock (*usb-lock*)
     (setf (udev-waiting udev) (append (udev-waiting udev) (list (cons address bytes))))
-    (loop for number from 1 below 256
-          for slot = (aref (xhc-slots xhc) number)
-          when (and slot (eq (xslot-device slot) udev))
-            do (let* ((index (1+ (* 2 (logand address 15)))) (end (cdr (assoc index (xslot-ends slot)))))
-                 (when end
-                   (xhc-reports xhc number slot index end))))))
+    (usb-poke udev)))
 
-;; A device is plugged into a port, or pulled out of it, and the
-;; controller says that something happened there.
-(defun usb-plug (xhc port udev)
+;; A device that is reset is nobody again: it answers at the address 0, is
+;; not set up, and the ports of a hub have no power.
+(defun udev-reset (udev)
+  (setf (udev-address udev) 0
+        (udev-set-up udev) nil
+        (udev-pending udev) nil
+        (udev-halted udev) nil
+        (udev-marks udev) nil)
+  (when (udev-hub udev)
+    (loop for hport across (udev-hub udev)
+          do (setf (hport-status hport) 0
+                   (hport-change hport) 0))))
+
+;;; A hub that is made up: a device with ports, which have power when they
+;;; are given it, say that something hangs from them from then on, and
+;;; bring it up when they are told to reset it.
+
+(defun usb-hub (count &rest options)
+  (apply #'make-udev (append options
+                             (list :name "Made-up Hub" :speed 1 :product 2 :interfaces (list (list 9 0 0 nil #x81 2 12))
+                                   :hub (coerce (loop repeat count collect (make-hport)) 'vector)))))
+
+(defun hub-answer (udev kind request value index)
+  (let* ((ports (udev-hub udev))
+         (hport (and (<= 1 index (length ports)) (aref ports (1- index)))))
+    (cond ((and (= kind #xa0) (= request 6) (= (ash value -8) #x29))
+           (list 9 #x29 (length ports) (if (= (udev-speed udev) 3) #x40 0) 0 1 0 0 #xff))
+          ((and (= kind #xa0) (= request 0)) (list 0 0 0 0))
+          ((and (= kind #x20) (= request 1)) t)
+          ((null hport) :refused)
+          ((and (= kind #xa3) (= request 0))
+           (list (ldb (byte 8 0) (hport-status hport)) (ldb (byte 8 8) (hport-status hport)) (hport-change hport) 0))
+          ((and (= kind #x23) (= request 3) (= value 8))
+           (unless (logbitp 8 (hport-status hport))
+             (setf (hport-status hport) #x100)
+             (when (hport-device hport)
+               (setf (hport-status hport) #x101
+                     (hport-change hport) 1)))
+           t)
+          ((and (= kind #x23) (= request 3) (= value 4))
+           (let ((device (hport-device hport)))
+             (when (and device (logbitp 8 (hport-status hport)))
+               (udev-reset device)
+               (setf (hport-status hport) (logior #x103 (case (udev-speed device) (2 #x200) (3 #x400) (t 0)))
+                     (hport-change hport) (logior (hport-change hport) #x10))))
+           t)
+          ((and (= kind #x23) (= request 1) (<= 16 value 20))
+           (setf (hport-change hport) (logandc2 (hport-change hport) (ash 1 (- value 16))))
+           t)
+          ((and (= kind #x23) (= request 1) (= value 1))
+           (setf (hport-status hport) (logandc2 (hport-status hport) 2))
+           t)
+          (t :refused))))
+
+;; What a hub has to say at its endpoint: a bit for every port at which
+;; something has changed and was not taken back, or nothing.
+(defun hub-news (udev)
+  (let* ((ports (udev-hub udev))
+         (bytes (make-list (1+ (floor (length ports) 8)) :initial-element 0)))
+    (loop for hport across ports
+          for n from 1
+          when (plusp (hport-change hport))
+            do (setf (nth (floor n 8) bytes) (logior (nth (floor n 8) bytes) (ash 1 (mod n 8)))))
+    (and (some #'plusp bytes) bytes)))
+
+;; A device is plugged into a port of a hub, or pulled out of it.
+(defun hub-plug (hub port udev)
   (sb-thread:with-recursive-lock (*usb-lock*)
-    (let* ((uport (aref (xhc-ports xhc) (1- port))) (said (logbitp 17 (uport-status uport))))
-      (setf (uport-device uport) udev
-            (uport-status uport) (if udev #x202e1 #x202a0))
-      (when (and (logbitp 0 (xhc-command xhc)) (not said))
-        (xhc-event xhc (ash port 24) (ash 1 24) (ash 34 10))))))
+    (let ((hport (aref (udev-hub hub) (1- port))))
+      (setf (hport-device hport) udev)
+      (when (logbitp 8 (hport-status hport))
+        (setf (hport-status hport) (if udev #x101 #x100)
+              (hport-change hport) (logior (hport-change hport) 1))))
+    (usb-poke hub)))
+
+;;; A disk of USB that is made up. It is told what to do in 31 bytes,
+;;; takes or gives the bytes that go with that, and answers in 13. It
+;;; fails the run when it is told something that does not begin as it
+;;; must, or something new before its answer to the last was fetched.
+
+;; A disk of the fast kind has packets of 512 bytes, and one of the kind
+;; before it packets of 64.
+(defun usb-stick (bytes &rest options &key (speed 3) &allow-other-keys)
+  (let ((most (if (= speed 3) (list 0 2) (list 64 0))))
+    (make-udev :name "Made-up Stick" :product 3 :speed speed
+               :interfaces (list (append (list :raw 9 4 0 0 2 8 6 #x50 0  7 5 #x81 2) most (list 0  7 5 #x02 2) most (list 0)))
+               :stick (apply #'make-ustick :bytes bytes
+                             (loop for (key value) on options by #'cddr unless (eq key :speed) append (list key value))))))
+
+(defun low-first (value count)
+  (loop for i below count collect (ldb (byte 8 (* 8 i)) value)))
+
+(defun high-first-at (bytes at count)
+  (loop with value = 0
+        for i below count
+        do (setq value (+ (* 256 value) (nth (+ at i) bytes)))
+        finally (return value)))
+
+(defun stick-told (udev bytes)
+  (let* ((stick (udev-stick udev))
+         (length (le (coerce bytes 'vector) 8 4))
+         (in (logbitp 7 (nth 12 bytes)))
+         (command (subseq bytes 15 (+ 15 (min 16 (nth 14 bytes)))))
+         (disk (ustick-bytes stick))
+         (sectors (floor (length disk) 512))
+         (status 0) (data nil))
+    (unless (and (= (le (coerce bytes 'vector) 0 4) #x43425355) (<= 6 (nth 14 bytes) 16) (zerop (nth 13 bytes)))
+      (failed "the driver told a USB disk something that does not begin as it must: ~S" bytes))
+    (push command (ustick-history stick))
+    (flet ((fail (why)
+             (setq status 1)
+             (setf (ustick-sense stick) why)))
+      (cond ((and (ustick-fresh stick) (not (member (car command) '(#x12 3))))
+             (fail 6))
+            (t
+             (case (car command)
+               (#x12 (setq data (append (list 0 #x80 2 2 31 0 0 0)
+                                        (map 'list #'char-code "Made-up Stick           1.0 "))))
+               (0 nil)
+               (3 (setq data (list #x70 0 (ustick-sense stick) 0 0 0 0 10 0 0 0 0 0 0 0 0 0 0))
+                  (setf (ustick-sense stick) 0
+                        (ustick-fresh stick) nil))
+               (#x25 (setq data (append (reverse (low-first (1- sectors) 4)) (reverse (low-first 512 4)))))
+               (#x1a (if (ustick-plain stick)
+                         (fail 5)
+                         (setq data (list 3 0 (if (ustick-read-only stick) #x80 0) 0))))
+               ((#x28 #x2a)
+                (let ((first (high-first-at command 2 4)) (many (high-first-at command 7 2)))
+                  (cond ((or (> (+ first many) sectors) (/= length (* 512 many))
+                             (not (eq in (= (car command) #x28))))
+                         (fail 5))
+                        ((loop for sector from first below (+ first many) thereis (member sector (ustick-bad stick)))
+                         (fail 3))
+                        ((= (car command) #x28)
+                         (setq data (coerce (subseq disk (* 512 first) (* 512 (+ first many))) 'list)))
+                        ((ustick-read-only stick)
+                         (fail 7))
+                        (t
+                         (setf (ustick-taking stick) (cons (* 512 first) (* 512 many)))))))
+               (#x35 (if (ustick-plain stick)
+                         (fail 5)
+                         (incf (ustick-synced stick))))
+               (t (fail 5))))))
+    (let ((given (min length (length data))))
+      (setf (ustick-giving stick) (subseq data 0 given)
+            (ustick-answer stick) (append (low-first (if (ustick-garbled stick) 0 #x53425355) 4) (subseq bytes 4 8)
+                                          (low-first (- length given (if (ustick-taking stick) length 0)) 4)
+                                          (list (if (ustick-lost stick) 2 status)))))
+    ;; A disk that has no bytes to give, or will take none, where some were to go: the endpoint
+    ;; stands still, which is its way of saying so.
+    (when (and (= status 1) (plusp length))
+      (push (if in #x81 2) (udev-halted udev)))))
+
+(defun stick-out (udev bytes)
+  (let ((stick (udev-stick udev)))
+    (cond ((ustick-quiet stick) :nak)
+          ((ustick-taking stick)
+           (destructuring-bind (at . left) (ustick-taking stick)
+             (let ((count (min left (length bytes))))
+               (replace (ustick-bytes stick) bytes :start1 at :end2 count)
+               (setf (ustick-taking stick) (and (> left count) (cons (+ at count) (- left count))))
+               t)))
+          ((or (ustick-answer stick) (ustick-giving stick))
+           (failed "the driver told a USB disk something new before it had fetched its answer to the last"))
+          ((/= (length bytes) 31)
+           (failed "the driver told a USB disk something in ~D bytes, where it is 31" (length bytes)))
+          (t
+           (stick-told udev bytes)
+           t))))
+
+(defun stick-in (udev room)
+  (let ((stick (udev-stick udev)))
+    (cond ((ustick-quiet stick) :nak)
+          ((ustick-giving stick)
+           (let ((count (min room (length (ustick-giving stick)))))
+             (prog1 (subseq (ustick-giving stick) 0 count)
+               (setf (ustick-giving stick) (nthcdr count (ustick-giving stick))))))
+          ((ustick-taking stick) :nak)
+          ((and (ustick-answer stick) (eq (ustick-balky stick) :due))
+           (setf (ustick-balky stick) t)
+           (push #x81 (udev-halted udev))
+           :stall)
+          ((ustick-answer stick)
+           (when (ustick-balky stick)
+             (setf (ustick-balky stick) :due))
+           (prog1 (ustick-answer stick)
+             (setf (ustick-answer stick) nil)))
+          (t :nak))))
+
+;;; What a device does with a packet, at a controller that sends them one
+;;; by one. A request arrives as its eight bytes, then the bytes that go
+;;; with it or come back, a packet at a time, then a packet of nothing the
+;;; other way: the device answers the request when it has all of it.
+
+(defun udev-setup (udev bytes)
+  (setf (udev-marks udev) (cons (cons 0 1) (remove 0 (udev-marks udev) :key #'car)))
+  (let* ((kind (nth 0 bytes)) (request (nth 1 bytes))
+         (value (+ (nth 2 bytes) (* 256 (nth 3 bytes)))) (index (+ (nth 4 bytes) (* 256 (nth 5 bytes))))
+         (length (+ (nth 6 bytes) (* 256 (nth 7 bytes))))
+         (answer (and (>= kind 128) (plusp length) (udev-answer udev kind request value index))))
+    (setf (udev-pending udev)
+          (list kind request value index length nil (if (listp answer) (subseq answer 0 (min length (length answer))) answer)))
+    (if (udev-mute udev) :silence t)))
+
+;; What a device gives at an endpoint that is asked for up to ROOM bytes:
+;; a list of them, :NAK when it has none now, :STALL when the endpoint
+;; stands still or the request is refused, :SILENCE when it never answers.
+(defun udev-in (udev endpoint room)
+  (cond ((udev-mute udev) :silence)
+        ((member (logior #x80 endpoint) (udev-halted udev)) :stall)
+        ((zerop endpoint)
+         (destructuring-bind (kind request value index length data answer)
+             (or (udev-pending udev) (failed "the driver asked a USB device for the bytes of a request that it never made"))
+           (cond ((and (>= kind 128) (plusp length))
+                  (cond ((eq answer :refused) :stall)
+                        ((eq answer :silence) :silence)
+                        (t
+                         (let ((count (min room (length answer))))
+                           (setf (seventh (udev-pending udev)) (nthcdr count answer))
+                           (subseq answer 0 count)))))
+                 (t
+                  ;; The packet of nothing that ends a request without bytes, or with bytes that went.
+                  (let ((answer (udev-answer udev kind request value index (and (plusp length) data))))
+                    (cond ((eq answer :refused) :stall)
+                          ((eq answer :silence) :silence)
+                          (t
+                           (when (and (= kind 0) (= request 5))
+                             (setf (udev-address udev) value))
+                           nil)))))))
+        ((udev-hub udev) (or (hub-news udev) :nak))
+        ((udev-stick udev) (stick-in udev room))
+        (t
+         (let ((report (find (logior #x80 endpoint) (udev-waiting udev) :key #'car)))
+           (cond (report
+                  (setf (udev-waiting udev) (remove report (udev-waiting udev) :count 1))
+                  (cdr report))
+                 (t :nak))))))
+
+(defun udev-out (udev endpoint bytes)
+  (cond ((udev-mute udev) :silence)
+        ((member endpoint (udev-halted udev)) :stall)
+        ((zerop endpoint)
+         (let ((pending (or (udev-pending udev)
+                            (failed "the driver sent a USB device the bytes of a request that it never made"))))
+           ;; Bytes go to a device with a request that has bytes to go, and a packet of nothing goes
+           ;; there to end one whose bytes came.
+           (when (zerop (fifth pending))
+             (failed "the driver sent a USB device a packet with a request that has no bytes and ends the other way"))
+           (when (< (first pending) 128)
+             (setf (sixth pending) (append (sixth pending) bytes)))
+           t))
+        ((udev-stick udev) (stick-out udev bytes))
+        (t :stall)))
+
+;; The mark of a packet of bytes, which tells it from the one before: the
+;; two take turns, and a packet with the mark of the last one is taken for
+;; the last one sent again, and dropped. Here it fails the run.
+(defun udev-marked (udev address mark)
+  (let ((entry (assoc address (udev-marks udev))))
+    (unless (= mark (if entry (cdr entry) 0))
+      (failed "the driver sent a USB device a packet at its endpoint ~X with the mark of the one before" address))
+    (if entry
+        (setf (cdr entry) (- 1 mark))
+        (push (cons address (- 1 mark)) (udev-marks udev)))))
+
+;; The packets of a request after its first eight bytes: the bytes take
+;; turns from the second mark on, and the last packet, the one that goes
+;; the other way than the bytes, has the second mark whatever came before.
+(defun request-marked (udev in mark)
+  (let* ((pending (udev-pending udev))
+         (coming (and pending (>= (first pending) 128) (plusp (fifth pending)))))
+    (if (if coming (not in) in)
+        (unless (= mark 1)
+          (failed "the driver ended a request to a USB device with a packet of the first mark"))
+        (udev-marked udev 0 mark))))
+
+;; The devices that a controller of an older kind can speak to: the ones
+;; at ports that are switched through, and behind the hubs among them.
+(defun reachable (udev)
+  (cons udev (and (udev-hub udev)
+                  (loop for hport across (udev-hub udev)
+                        when (and (hport-device hport) (logbitp 1 (hport-status hport)))
+                          append (reachable (hport-device hport))))))
+
+(defun addressed (devices address)
+  (let ((found (remove address devices :key #'udev-address :test #'/=)))
+    (when (cdr found)
+      (failed "two USB devices answer at the address ~D: the driver brought a second up before the first had its own"
+              address))
+    (car found)))
+
+;;; A controller of the kind UHCI that is made up: I/O ports, a list of
+;;; frames in the machine's memory, and in it queues and packets that it
+;;; goes through as the design guide has a controller go through them. It
+;;; begins a frame whenever the driver reads the register that counts
+;;; them, and at no other time: that read is in the driver's own thread,
+;;; so nothing is looked at while the driver is in the middle of writing
+;;; it. It fails the run when it is started without its list, when a
+;;; queue, a packet or the bytes of one are not in memory of the driver's
+;;; own, when a packet goes at the pace of another kind of device than the
+;;; one it is for, when a register is taken for more or fewer bytes than
+;;; it has, and when the driver switches on an interrupt that nothing here
+;;; takes.
+
+(defstruct uhc
+  config ports                      ; a port's STATUS is its register here
+  (command 0) (status #x20) (interrupts 0) (frame 0) (frames 0)
+  stuck                             ; it never comes out of its reset,
+  silent                            ; or never begins a frame
+  history)                          ; what the driver had it do, the last first
+
+(defun uhc-reset (uhc)
+  (setf (uhc-command uhc) 0 (uhc-status uhc) #x20 (uhc-interrupts uhc) 0 (uhc-frame uhc) 0 (uhc-frames uhc) 0)
+  (loop for uport across (uhc-ports uhc)
+        do (let ((udev (uport-device uport)))
+             (when udev
+               (udev-reset udev))
+             (setf (uport-status uport) (cond ((null udev) #x80)
+                                              ((= (udev-speed udev) 2) #x183)
+                                              (t #x83))))))
+
+(defun uhc-devices (uhc)
+  (loop for uport across (uhc-ports uhc)
+        when (and (uport-device uport) (logbitp 2 (uport-status uport)))
+          append (reachable (uport-device uport))))
+
+;; One packet: what the device does with it is written into it. :DONE when
+;; the queue is to go on to the next.
+(defun uhc-packet (uhc packet status)
+  (let* ((token (peek (+ packet 8) 4))
+         (way (ldb (byte 8 0) token)) (endpoint (ldb (byte 4 15) token)) (mark (ldb (byte 1 19) token))
+         (room (logand (1+ (ldb (byte 11 21) token)) #x7ff))
+         (memory (peek (+ packet 12) 4))
+         (udev (addressed (uhc-devices uhc) (ldb (byte 7 8) token))))
+    (flet ((end (bits count)
+             (poke (+ packet 4) 4 (logior (logand status #x3f000000) bits (logand (1- count) #x7ff)))))
+      (unless (or (zerop room) (own-memory-p memory room))
+        (failed "the driver gave a USB device ~D bytes of memory at #x~X that are not all its own" room memory))
+      (cond ((null udev)
+             (end (ash 1 18) 0)
+             :stay)
+            ((not (eq (logbitp 26 status) (= (udev-speed udev) 2)))
+             (failed "the driver sent a USB device a packet at the pace of another kind of device"))
+            (t
+             (let ((answer (ecase way
+                             (#x2d (unless (and (= room 8) (zerop mark) (zerop endpoint))
+                                     (failed "the driver began a request to a USB device with a packet that begins none"))
+                                   (udev-setup udev (loop for i below 8 collect (peek (+ memory i) 1))))
+                             (#x69 (udev-in udev endpoint room))
+                             (#xe1 (udev-out udev endpoint (loop for i below room collect (peek (+ memory i) 1)))))))
+               (cond ((eq answer :nak)
+                      (poke (+ packet 4) 4 (logior status (ash 1 19)))
+                      :stay)
+                     ((eq answer :stall)
+                      (end (ash 1 22) 0)
+                      :stay)
+                     ((eq answer :silence)
+                      (end (ash 1 18) 0)
+                      :stay)
+                     (t
+                      (cond ((= way #x2d))
+                            ((zerop endpoint) (request-marked udev (= way #x69) mark))
+                            (t (udev-marked udev (if (= way #x69) (logior #x80 endpoint) endpoint) mark)))
+                      (cond ((= way #x69)
+                             (loop for byte in answer for i from 0 do (poke (+ memory i) 1 byte))
+                             (end 0 (length answer))
+                             ;; A queue stands still at a packet that brought fewer bytes, when the packet says so.
+                             (if (and (< (length answer) room) (logbitp 29 status)) :stay :done))
+                            (t
+                             (end 0 room)
+                             :done))))))))))
+
+(defun uhc-run (uhc)
+  (unless (own-memory-p (uhc-frames uhc) 4096)
+    (failed "a USB controller was started without a list of frames in memory of the driver's own"))
+  (let ((link (peek (+ (uhc-frames uhc) (* 4 (logand (uhc-frame uhc) 1023))) 4)))
+    (loop repeat 200
+          until (logbitp 0 link)
+          do (let ((queue (logandc2 link 15)))
+               (unless (and (logbitp 1 link) (own-memory-p queue 16))
+                 (failed "the list of frames of a USB controller leads to #x~X, which is no queue of the driver's" link))
+               (loop repeat 200
+                     do (let* ((element (peek (+ queue 4) 4)) (packet (logandc2 element 15)))
+                          (when (logbitp 0 element)
+                            (return))
+                          (unless (and (not (logbitp 1 element)) (own-memory-p packet 32))
+                            (failed "a queue of a USB controller leads to #x~X, which is no packet of the driver's" element))
+                          (let ((status (peek (+ packet 4) 4)))
+                            (unless (and (logbitp 23 status) (eq (uhc-packet uhc packet status) :done))
+                              (return))
+                            (poke (+ queue 4) 4 (peek packet 4))
+                            (unless (logbitp 2 (peek packet 4))
+                              (return)))))
+               (setq link (peek queue 4))))))
+
+(defun uhc-read (uhc offset size)
+  (sb-thread:with-recursive-lock (*usb-lock*)
+    (unless (= size (case offset (8 4) (12 1) (t 2)))
+      (failed "the driver took the register ~D of a USB controller for ~D bytes" offset size))
+    (case offset
+      (0 (uhc-command uhc))
+      (2 (uhc-status uhc))
+      (4 (uhc-interrupts uhc))
+      (6 (when (and (logbitp 0 (uhc-command uhc)) (not (uhc-silent uhc)))
+           (setf (uhc-frame uhc) (logand (1+ (uhc-frame uhc)) 2047))
+           (uhc-run uhc))
+         (uhc-frame uhc))
+      (8 (uhc-frames uhc))
+      (12 64)
+      (t (let ((port (floor (- offset #x10) 2)))
+           (if (and (>= offset #x10) (evenp offset) (< port (length (uhc-ports uhc))))
+               (uport-status (aref (uhc-ports uhc) port))
+               #xff7f))))))
+
+(defun uhc-write (uhc offset size value)
+  (sb-thread:with-recursive-lock (*usb-lock*)
+    (unless (= size (case offset (8 4) (12 1) (t 2)))
+      (failed "the driver took the register ~D of a USB controller for ~D bytes" offset size))
+    (case offset
+      (0 (cond ((logbitp 2 value)
+                (push :bus-reset (uhc-history uhc))
+                (uhc-reset uhc)
+                (setf (uhc-command uhc) 4))
+               ((logbitp 1 value)
+                (push :reset (uhc-history uhc))
+                (uhc-reset uhc)
+                (when (uhc-stuck uhc)
+                  (setf (uhc-command uhc) 2)))
+               (t
+                (when (and (logbitp 0 value) (not (logbitp 0 (uhc-command uhc))))
+                  (push :run (uhc-history uhc))
+                  (unless (own-memory-p (uhc-frames uhc) 4096)
+                    (failed "the driver started a USB controller that it had not given its list of frames"))
+                  (unless (zerop (uhc-interrupts uhc))
+                    (failed "the driver switched on an interrupt of a USB controller that nothing here takes")))
+                (setf (uhc-command uhc) value
+                      (uhc-status uhc) (if (logbitp 0 value) (logandc2 (uhc-status uhc) #x20) (logior (uhc-status uhc) #x20))))))
+      (2 (setf (uhc-status uhc) (logandc2 (uhc-status uhc) (logand value #x1f))))
+      (4 (setf (uhc-interrupts uhc) value))
+      (6 (setf (uhc-frame uhc) (logand value 2047)))
+      (8 (setf (uhc-frames uhc) (logandc2 value 4095)))
+      (12 nil)
+      (t (let* ((number (floor (- offset #x10) 2))
+                (uport (and (>= offset #x10) (evenp offset) (< number (length (uhc-ports uhc)))
+                            (aref (uhc-ports uhc) number))))
+           (when uport
+             (let ((old (uport-status uport)) (udev (uport-device uport)))
+               (when (and (logbitp 9 value) (not (logbitp 9 old)) udev)
+                 (push (list :port-reset (1+ number)) (uhc-history uhc))
+                 (udev-reset udev))
+               ;; What hangs there and how fast it is are the port's to say; that something changed is taken
+               ;; back by writing it; and a port is switched through only when something hangs from it, and
+               ;; not while it is reset.
+               (setf (uport-status uport)
+                     (logior (logand old #x181) (logandc2 (logand old #x0a) value)
+                             (logand value #x200)
+                             (if (and (logbitp 2 value) (logbitp 0 old) (not (logbitp 9 value))) 4 0))))))))))
+
+;; A controller of the kind UHCI in a slot of bus 0, with these devices at
+;; its ports: its registers are I/O ports, behind base address register 4.
+(defun add-uhci (slot devices &key (ports 2) stuck silent)
+  (let* ((config (add-function 0 slot 0 #x8086 #x2934 #x0c0300))
+         (base (+ #xc000 (* 32 slot)))
+         (uhc (make-uhc :config config :stuck stuck :silent silent
+                        :ports (coerce (loop for i below ports collect (make-uport :device (nth i devices))) 'vector))))
+    (setf (le config #x20 4) (logior base 1))
+    (uhc-reset uhc)
+    (clara.host:map-ports base 32
+                          (lambda (offset size) (uhc-read uhc offset size))
+                          (lambda (offset size value) (uhc-write uhc offset size value)))
+    uhc))
+
+;;; A controller of the kind EHCI that is made up: registers in memory,
+;;; two lists in the machine's memory, and in them queues and packets that
+;;; it goes through as the specification has a controller go through them.
+;;; Like the one above it begins a frame when the driver reads the
+;;; register that counts them, or its status, and at no other time. It
+;;; fails the run when
+;;; a queue, a packet or the bytes of one are not in memory of the
+;;; driver's own, when its ring of queues does not come back to where it
+;;; began or has no first queue, when a queue is for a device of a slower
+;;; kind, when the pages of a packet do not follow one another, when the
+;;; driver resets a controller that the firmware has not let go of, and
+;;; when it switches on an interrupt that nothing here takes.
+
+(defstruct ehc
+  config ports                      ; a port's STATUS is its register here
+  (command #x80000) (status #x1000) (interrupts 0) (index 0) (frames 0) (ring 0) (configured 0)
+  beside                            ; the controller of the slower kind that shares its ports, port for port
+  firmware                          ; the firmware has it (:KEPT: and never lets go)
+  stuck                             ; it never comes out of its reset,
+  silent                            ; never begins a frame,
+  deaf                              ; or never says that it is out of a queue
+  history)
+
+;; Where a device is to be found: at the port of this controller, or, when
+;; the port is not this controller's, at the same port of the one beside
+;; it.
+(defun ehc-settle-port (ehc number)
+  (let* ((uport (aref (ehc-ports ehc) number)) (udev (uport-device uport))
+         (other (and (ehc-beside ehc) (aref (uhc-ports (ehc-beside ehc)) number)))
+         (handed (logbitp 13 (uport-status uport))))
+    (when other
+      (let ((there (and handed udev)))
+        (unless (eq (uport-device other) there)
+          (setf (uport-device other) there
+                (uport-status other) (cond ((null there) #x82)
+                                           ((= (udev-speed there) 2) #x183)
+                                           (t #x83))))))
+    (setf (uport-status uport)
+          (logior (logand (uport-status uport) #x3000)
+                  (cond (handed 0)
+                        (udev 3)
+                        (t 2))))))
+
+(defun ehc-reset (ehc)
+  (setf (ehc-command ehc) #x80000 (ehc-status ehc) #x1000 (ehc-interrupts ehc) 0 (ehc-index ehc) 0
+        (ehc-frames ehc) 0 (ehc-ring ehc) 0 (ehc-configured ehc) 0)
+  ;; Until it is told otherwise, every port is the controller's beside it, when there is one.
+  (loop for uport across (ehc-ports ehc)
+        for number from 0
+        do (when (uport-device uport)
+             (udev-reset (uport-device uport)))
+           (setf (uport-status uport) (if (ehc-beside ehc) #x3000 #x1000))
+           (ehc-settle-port ehc number)))
+
+(defun ehc-devices (ehc)
+  (loop for uport across (ehc-ports ehc)
+        when (and (uport-device uport) (logbitp 2 (uport-status uport)) (not (logbitp 13 (uport-status uport))))
+          append (reachable (uport-device uport))))
+
+;; The packet that a queue holds goes over the wire, in pieces of what the
+;; endpoint takes at once, and how far it got is written into the queue
+;; and into the packet.
+(defun ehc-execute (ehc queue what token)
+  (let* ((endpoint (ldb (byte 4 8) what)) (most (max 1 (ldb (byte 11 16) what)))
+         (way (ldb (byte 2 8) token)) (left (ldb (byte 15 16) token)) (mark (ldb (byte 1 31) token))
+         (packet (peek (+ queue 12) 4)) (memory (peek (+ queue 28) 4))
+         (udev (addressed (ehc-devices ehc) (ldb (byte 7 0) what)))
+         (went 0) (bits 0))
+    (unless (= (ldb (byte 2 12) what) 2)
+      (failed "the driver gave a USB controller of the kind EHCI a queue for a device of a slower kind"))
+    (unless (or (zerop left) (own-memory-p memory left))
+      (failed "the driver gave a USB device ~D bytes of memory at #x~X that are not all its own" left memory))
+    (loop for i from 1 to (floor (+ (logand memory 4095) (max 0 (1- left))) 4096)
+          do (unless (= (peek (+ queue 28 (* 4 i)) 4) (+ (logandc2 memory 4095) (* 4096 i)))
+               (failed "the driver gave a USB controller a packet whose pages do not follow one another")))
+    (cond ((null udev)
+           (setq bits #x48))
+          (t
+           (loop
+             (let* ((room (min most (- left went)))
+                    (answer (ecase way
+                              (2 (unless (and (= left 8) (zerop mark) (zerop endpoint))
+                                   (failed "the driver began a request to a USB device with a packet that begins none"))
+                                 (udev-setup udev (loop for i below 8 collect (peek (+ memory i) 1))))
+                              (1 (udev-in udev endpoint room))
+                              (0 (udev-out udev endpoint (loop for i below room collect (peek (+ memory went i) 1)))))))
+               (cond ((eq answer :nak)
+                      (when (plusp went)
+                        (failed "a device of the tests gave some of its bytes and then none"))
+                      (return-from ehc-execute nil))
+                     ((eq answer :stall)
+                      (setq bits #x40)
+                      (return))
+                     ((eq answer :silence)
+                      (setq bits #x48)
+                      (return)))
+               (cond ((= way 2))
+                     ((zerop endpoint) (request-marked udev (= way 1) mark))
+                     (t (udev-marked udev (if (= way 1) (logior #x80 endpoint) endpoint) mark)))
+               (setq mark (- 1 mark))
+               (cond ((= way 1)
+                      (loop for byte in answer for i from 0 do (poke (+ memory went i) 1 byte))
+                      (incf went (length answer))
+                      (when (or (< (length answer) room) (>= went left))
+                        (return)))
+                     (t
+                      (incf went room)
+                      (when (>= went left)
+                        (return))))))))
+    (let ((new (logior (logand token #x7f00) bits (ash (- left went) 16) (ash mark 31))))
+      (poke (+ queue 24) 4 new)
+      (poke (+ packet 8) 4 new))))
+
+;; A queue: one that holds a packet which is still to go has it go; any
+;; other takes in the packet that it is led on to, the second one when the
+;; last brought fewer bytes than it had room for. Its mark is the
+;; packet's when the queue says so, and its own otherwise.
+(defun ehc-queue (ehc queue)
+  (unless (own-memory-p queue 48)
+    (failed "a list of a USB controller leads to #x~X, which is no queue of the driver's" queue))
+  (let ((what (peek (+ queue 4) 4)) (token (peek (+ queue 24) 4)))
+    (unless (logbitp 6 token)
+      (unless (logbitp 7 token)
+        (let ((next (if (and (plusp (ldb (byte 15 16) token)) (not (logbitp 0 (peek (+ queue 20) 4))))
+                        (peek (+ queue 20) 4)
+                        (peek (+ queue 16) 4))))
+          (unless (logbitp 0 next)
+            (let ((packet (logandc2 next 31)))
+              (unless (own-memory-p packet 32)
+                (failed "a queue of a USB controller leads to #x~X, which is no packet of the driver's" next))
+              (setq token (logior (logand (peek (+ packet 8) 4) #x7fffffff)
+                                  (logand (if (logbitp 14 what) (peek (+ packet 8) 4) token) #x80000000)))
+              (poke (+ queue 12) 4 packet)
+              (poke (+ queue 16) 4 (peek packet 4))
+              (poke (+ queue 20) 4 (peek (+ packet 4) 4))
+              (poke (+ queue 24) 4 token)
+              (dotimes (i 5)
+                (poke (+ queue 28 (* 4 i)) 4 (peek (+ packet 12 (* 4 i)) 4)))))))
+      (when (logbitp 7 token)
+        (ehc-execute ehc queue what token)))))
+
+(defun ehc-run (ehc)
+  (when (and (logbitp 6 (ehc-command ehc)) (not (ehc-deaf ehc)))
+    (setf (ehc-command ehc) (logandc2 (ehc-command ehc) 64)
+          (ehc-status ehc) (logior (ehc-status ehc) 32)))
+  (when (logbitp 4 (ehc-command ehc))
+    (unless (own-memory-p (ehc-frames ehc) 4096)
+      (failed "a USB controller was started without a list of frames in memory of the driver's own"))
+    (let ((link (peek (+ (ehc-frames ehc) (* 4 (logand (ash (ehc-index ehc) -3) 1023))) 4)))
+      (loop repeat 100
+            until (logbitp 0 link)
+            do (unless (= (logand link 6) 2)
+                 (failed "the list of frames of a USB controller leads to #x~X, which is no queue" link))
+               (ehc-queue ehc (logandc2 link 31))
+               (setq link (peek (logandc2 link 31) 4)))))
+  (when (and (logbitp 5 (ehc-command ehc)) (plusp (ehc-ring ehc)))
+    (let ((queue (ehc-ring ehc)) (first nil))
+      (loop repeat 100
+            do (unless (own-memory-p queue 48)
+                 (failed "the ring of queues of a USB controller leads to #x~X, which is no queue of the driver's" queue))
+               (if (logbitp 15 (peek (+ queue 4) 4))
+                   (setq first t)
+                   (ehc-queue ehc queue))
+               (let ((link (peek queue 4)))
+                 (unless (= (logand link 7) 2)
+                   (failed "the ring of queues of a USB controller leads to #x~X, which is no queue" link))
+                 (setq queue (logandc2 link 31)))
+               (when (= queue (ehc-ring ehc))
+                 (return))
+            finally (failed "the ring of queues of a USB controller does not come back to where it began"))
+      (unless first
+        (failed "the ring of queues of a USB controller has no queue that says it is the first")))))
+
+(defun ehc-read (ehc offset size)
+  (sb-thread:with-recursive-lock (*usb-lock*)
+    (cond ((< offset #x20)
+           (case offset
+             (0 (if (= size 1) #x20 #x01000020))
+             (4 (logior (length (ehc-ports ehc)) (if (ehc-beside ehc) #x1000 0)))
+             (8 (if (ehc-firmware ehc) #x6800 0))
+             (t 0)))
+          ((>= offset #x64)
+           (let ((port (floor (- offset #x64) 4)))
+             (if (and (zerop (mod offset 4)) (< port (length (ehc-ports ehc))))
+                 (uport-status (aref (ehc-ports ehc) port))
+                 0)))
+          (t
+           (case (- offset #x20)
+             (0 (ehc-command ehc))
+             ((4 #xc)
+              (when (and (logbitp 0 (ehc-command ehc)) (not (ehc-silent ehc)))
+                (setf (ehc-index ehc) (logand (+ (ehc-index ehc) 8) #x3fff))
+                (ehc-run ehc))
+              (if (= offset #x24) (ehc-status ehc) (ehc-index ehc)))
+             (8 (ehc-interrupts ehc))
+             (#x14 (ehc-frames ehc))
+             (#x18 (ehc-ring ehc))
+             (#x40 (ehc-configured ehc))
+             (t 0))))))
+
+(defun ehc-write (ehc offset size value)
+  (declare (ignore size))
+  (sb-thread:with-recursive-lock (*usb-lock*)
+    (cond ((< offset #x20)
+           (failed "the driver wrote to what a USB controller says of itself, at ~D" offset))
+          ((>= offset #x64)
+           (let* ((number (floor (- offset #x64) 4)) (uport (aref (ehc-ports ehc) number))
+                  (old (uport-status uport)) (udev (uport-device uport)))
+             ;; A reset begins, and what hangs there is nobody again; when it ends, a port with a device
+             ;; of the fast kind is switched through, and no other.
+             (when (and (logbitp 8 value) (not (logbitp 8 old)) udev (not (logbitp 13 old)))
+               (push (list :port-reset (1+ number)) (ehc-history ehc))
+               (udev-reset udev))
+             (setf (uport-status uport)
+                   (logior (logand old 1) (logandc2 (logand old #x2a) value) (logand value #x3100)
+                           (cond ((logbitp 8 value) 0)
+                                 ((and (logbitp 8 old) udev (= (udev-speed udev) 3) (not (logbitp 13 old))) 4)
+                                 (t (logand old value 4)))))
+             (when (and (logbitp 13 value) (not (logbitp 13 old)))
+               (push (list :handed-on (1+ number)) (ehc-history ehc))
+               (ehc-settle-port ehc number))))
+          (t
+           (case (- offset #x20)
+             (0 (cond ((logbitp 1 value)
+                       (when (eq (ehc-firmware ehc) :has)
+                         (failed "the driver reset a USB controller that the firmware had not let go of"))
+                       (push :reset (ehc-history ehc))
+                       (ehc-reset ehc)
+                       (when (ehc-stuck ehc)
+                         (setf (ehc-command ehc) 2)))
+                      (t
+                       (when (and (logbitp 0 value) (not (logbitp 0 (ehc-command ehc))))
+                         (push :run (ehc-history ehc))
+                         (unless (and (own-memory-p (ehc-frames ehc) 4096) (own-memory-p (ehc-ring ehc) 48))
+                           (failed "the driver started a USB controller that it had not given its two lists"))
+                         (unless (zerop (ehc-interrupts ehc))
+                           (failed "the driver switched on an interrupt of a USB controller that nothing here takes")))
+                       (setf (ehc-command ehc) value
+                             (ehc-status ehc) (if (logbitp 0 value)
+                                                  (logandc2 (ehc-status ehc) #x1000)
+                                                  (logior (ehc-status ehc) #x1000))))))
+             (4 (setf (ehc-status ehc) (logandc2 (ehc-status ehc) (logand value #x3f))))
+             (8 (setf (ehc-interrupts ehc) value))
+             (#xc (setf (ehc-index ehc) (logand value #x3fff)))
+             (#x14 (setf (ehc-frames ehc) (logandc2 value 4095)))
+             (#x18 (setf (ehc-ring ehc) (logandc2 value 31)))
+             (#x40 (setf (ehc-configured ehc) (logand value 1))
+                   ;; The ports that it shares are its own from here on.
+                   (when (logbitp 0 value)
+                     (loop for uport across (ehc-ports ehc)
+                           for number from 0
+                           do (setf (uport-status uport) (logand (uport-status uport) #x1000))
+                              (ehc-settle-port ehc number)))))))))
+
+;; A controller of the kind EHCI in a slot of bus 0, with these devices at
+;; its ports: its registers are behind base address register 0. BESIDE is
+;; the controller of the slower kind that shares its ports. With FIRMWARE
+;; the firmware has the controller until it is asked for it, in the
+;; device's configuration space at #x68, and :KEPT is a firmware that
+;; never lets go.
+(defun add-ehci (slot devices &key (ports 4) beside firmware stuck silent deaf)
+  (let* ((config (add-function 0 slot 0 #x8086 #x293a #x0c0320))
+         (base (+ #x8200000000 (* slot #x100000)))
+         (ehc (make-ehc :config config :beside beside :stuck stuck :silent silent :deaf deaf
+                        :firmware (and firmware :has)
+                        :ports (coerce (loop for i below ports collect (make-uport :device (nth i devices))) 'vector))))
+    (setf (le config #x10 4) (logior (ldb (byte 32 0) base) 4)
+          (le config #x14 4) (ash base -32))
+    (when firmware
+      (setf (le config #x68 4) #x00010001))
+    (ehc-reset ehc)
+    (clara.host:map-device base #x1000
+                           (lambda (offset size) (ehc-read ehc offset size))
+                           (lambda (offset size value) (ehc-write ehc offset size value))
+                           :mapped nil)
+    ;; The firmware lets go when the system has said that the controller is its own, unless it never does.
+    (when firmware
+      (sb-thread:make-thread
+       (lambda ()
+         (loop repeat 2000
+               do (sleep 0.001)
+                  (when (logbitp 0 (aref config #x6b))
+                    (unless (eq firmware :kept)
+                      (setf (aref config #x6a) 0))
+                    (setf (ehc-firmware ehc) :asked)
+                    (return))))
+       :name "firmware"))
+    ehc))
+
+;; A device is plugged into a port of a controller, or pulled out of it,
+;; and the controller says that something happened there, in the way of
+;; its kind. A port that had been handed on is the controller's own again
+;; once it is empty.
+(defun usb-plug (controller port udev)
+  (sb-thread:with-recursive-lock (*usb-lock*)
+    (etypecase controller
+      (xhc
+       (let* ((uport (aref (xhc-ports controller) (1- port))) (said (logbitp 17 (uport-status uport))))
+         (setf (uport-device uport) udev
+               (uport-status uport) (if udev #x202e1 #x202a0))
+         (when (and (logbitp 0 (xhc-command controller)) (not said))
+           (xhc-event controller (ash port 24) (ash 1 24) (ash 34 10)))))
+      (uhc
+       (let ((uport (aref (uhc-ports controller) (1- port))))
+         (setf (uport-device uport) udev
+               (uport-status uport) (cond ((null udev) #x82)
+                                          ((= (udev-speed udev) 2) #x183)
+                                          (t #x83)))))
+      (ehc
+       (let ((uport (aref (ehc-ports controller) (1- port))))
+         (setf (uport-device uport) udev)
+         (when (null udev)
+           (setf (uport-status uport) (logand (uport-status uport) #x1000)))
+         (ehc-settle-port controller (1- port)))))))
+
+
 
 (defvar *xhc* nil)                      ; the controller of the machine
 (defvar *typed-codes* nil)              ; what was typed on its keyboards, the last first
@@ -18589,6 +19496,7 @@ second
 ;; What is typed from then on is kept for TYPED.
 (defun new-usb (devices &rest options)
   (stop-usb)
+  (setq *xhcs* nil)
   (new-machine)
   (attach-bus)
   (add-function 0 0 0 #x8086 #x29c0 #x060000)
@@ -18883,7 +19791,7 @@ second
                         (usb-plug *xhc* 2 (usb-mouse :mute t))
                         (eventually (lambda () (equal (car (xhc-history *xhc*)) '(10 2))))
                         (sleep 0.2))))
-  (check '(2) (clara.usb::controller-failed (car clara.usb::*controllers*)))
+  (check '((nil . 2)) (clara.usb::controller-failed (car clara.usb::*controllers*)))
   (usb-plug *xhc* 2 nil)
   (check t (eventually (lambda () (null (clara.usb::controller-failed (car clara.usb::*controllers*))))))
   (said-by-all (lambda ()
@@ -19001,9 +19909,12 @@ second
                     neither MSI-X nor MSI~@
                     input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
        (new-usb (list (usb-keyboard)) :messages nil))
-(check (format nil "usb: 00:05.0 is a USB controller of an older kind (EHCI), which has no driver here~@
-                    usb: 00:06.0 is a USB controller of an older kind (UHCI), which has no driver here~@
+(check (format nil "usb: 00:05.0 did not start: the PCI device 00:05.0 has no registers in memory behind its base address ~
+                    register 0~@
+                    usb: 00:06.0 did not start: the PCI device 00:06.0 has no registers at I/O ports behind its base address ~
+                    register 4~@
                     usb: 00:07.0 is a USB controller of an older kind, which has no driver here~@
+                    usb: 00:08.0 is a USB controller of an older kind (OHCI), which has no driver here~@
                     input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
        (progn (stop-usb)
               (new-machine)
@@ -19011,6 +19922,7 @@ second
               (add-function 0 5 0 #x8086 #x293a #x0c0320)
               (add-function 0 6 0 #x8086 #x2934 #x0c0300)
               (add-function 0 7 0 #x8086 #x1234 #x0c03fe)
+              (add-function 0 8 0 #x8086 #x1235 #x0c0310)
               (with-output-to-string (*standard-output*)
                 (clara.pci:start))
               (said-by #'clara.input:start)))
@@ -19037,6 +19949,435 @@ second
   (clara.input:send-keys-to (lambda (code) (clara:with-lock-held (*typed-lock*) (push code *typed-codes*))))
   (usb-report *xhc* keyboard '(0 0 4 0 0 0 0 0))
   (check t (typed-p 97)))
+
+;;; Hubs, the two older kinds of controller, and disks of USB. The waits
+;;; that the specifications ask for, a reset that is held and power that
+;;; has to come up, are a thousandth of a second each here, and the ports
+;;; of a controller that says nothing by itself are looked at fifty times
+;;; a second.
+
+(setq clara.usb::*power* 1
+      clara.usb::*watch* 20
+      clara.usb::*rest* 1
+      clara.uhci::*hold* 1
+      clara.uhci::*rest* 1
+      clara.ehci::*hold* 1
+      clara.ehci::*rest* 1
+      clara.ehci::*power* 1)
+
+(defvar *usbs* nil)                     ; the USB controllers of the machine, in the order they were asked for
+
+;; A machine with a screen and these USB controllers: each is (kind slot
+;; devices . options), the kind :XHCI, :EHCI or :UHCI, and :BESIDE with a
+;; number is the controller that was asked for at that place of the list.
+;; What the start of its keyboards and pointers says.
+(defun new-usbs (&rest controllers)
+  (stop-usb)
+  (setq *xhcs* nil
+        *usbs* nil)
+  (new-machine)
+  (attach-bus)
+  (add-function 0 0 0 #x8086 #x29c0 #x060000)
+  (clara.host:set-framebuffer (clara.unsafe:allocate-memory 1) 640 480 2560 #xff0000 #x00ff00 #x0000ff)
+  (loop for (kind slot devices . options) in controllers
+        do (let ((beside (getf options :beside)))
+             (when (integerp beside)
+               (setq options (list* :beside (nth beside *usbs*)
+                                    (loop for (key value) on options by #'cddr
+                                          unless (eq key :beside) append (list key value)))))
+             (setq *usbs* (append *usbs* (list (apply (ecase kind (:xhci #'add-xhci) (:ehci #'add-ehci) (:uhci #'add-uhci))
+                                                      slot devices options))))))
+  (setq *xhc* (find-if #'xhc-p *usbs*)
+        *typed-codes* nil)
+  (with-output-to-string (*standard-output*)
+    (clara.pci:start))
+  (prog1 (said-by #'clara.input:start)
+    (clara.input:send-keys-to (lambda (code) (clara:with-lock-held (*typed-lock*) (push code *typed-codes*))))))
+
+;; What the threads of the machine say while FUNCTION runs and until TEST
+;; is true, and for a moment after.
+(defun said-until (function test)
+  (said-by-all (lambda ()
+                 (funcall function)
+                 (eventually test)
+                 (sleep 0.02))))
+
+(defun usb-count-p (devices inputs)
+  (lambda () (and (= (length (clara.usb:devices)) devices) (= (length (clara.input:devices)) inputs))))
+
+;; A hub at a controller of the newest kind: what hangs from it is found
+;; as what hangs from the controller is, and behind a second hub as well.
+;; The controller of the tests fails the run when a device behind a hub
+;; is named to it by another way than the one that leads there, or behind
+;; a hub that it was not told is one.
+(let* ((keyboard (usb-keyboard)) (mouse (usb-mouse :speed 1 :packet 8)) (tablet (usb-tablet :speed 2 :packet 8))
+       (inner (usb-hub 2)) (outer (usb-hub 4)) (second (usb-keyboard :speed 2 :packet 8))
+       (pages 0))
+  (setf (hport-device (aref (udev-hub outer) 1)) mouse
+        (hport-device (aref (udev-hub outer) 3)) inner
+        (hport-device (aref (udev-hub inner) 0)) tablet)
+  (check (format nil "usb: 00:02.0 is a USB controller: 4 ports, and at them 5 devices~@
+                      usb:   port 1 0627:0001 Made-up Keyboard~@
+                      usb:   port 2 0627:0002 Made-up Hub~@
+                      usb:   port 2.2 0627:0001 Made-up Mouse~@
+                      usb:   port 2.4 0627:0002 Made-up Hub~@
+                      usb:   port 2.4.1 0627:0001 Made-up Tablet~@
+                      input: 00:02.0 port 1 is a keyboard, Made-up Keyboard~@
+                      input: 00:02.0 port 2.2 is a mouse, Made-up Mouse~@
+                      input: 00:02.0 port 2.4.1 is a tablet, Made-up Tablet~%")
+         (new-usbs (list :xhci 2 (list keyboard outer))))
+  ;; What a hub is asked after it has said what it is: how many ports it has, and then, once the controller
+  ;; knows that it is a hub, for power at each of them.
+  (check '((#xa0 6 #x2900 0) (#x23 3 8 1) (#x23 3 8 2) (#x23 3 8 3) (#x23 3 8 4))
+         (subseq (member '(#xa0 6 #x2900 0) (reverse (udev-requests outer)) :test #'equal) 0 5))
+  ;; What the controller is told: a hub is given its address, the size of its packets and its endpoint, and
+  ;; only then what hangs from it is given an address; the keyboards and pointers are listened to at the end.
+  (check '(:reset :run (:port-reset 1) (9 0) (11 1) (:port-reset 2) (9 0) (11 2) (13 2) (12 2) (9 0) (11 3)
+           (9 0) (11 4) (13 4) (12 4) (9 0) (11 5) (12 1) (12 3) (12 5))
+         (history-of *xhc*))
+  (check '("00:02.0 port 2.4.1" t nil)
+         (let ((devices (clara.usb:devices)))
+           (list (clara.usb:device-place (fifth devices)) (eq (clara.usb:device-hub (fifth devices)) (fourth devices))
+                 (clara.usb:device-hub (first devices)))))
+  ;; A keyboard that is plugged into the hub is found, what is typed on it arrives, and when it is pulled
+  ;; out again every page frame that it took is given back.
+  (setq pages (clara.host:allocated-pages))
+  (check (format nil "usb: a device at 00:02.0 port 2.3: 0627:0001 Made-up Keyboard~@
+                      input: 00:02.0 port 2.3 is a keyboard, Made-up Keyboard~%")
+         (said-until (lambda () (hub-plug outer 3 second)) (usb-count-p 6 4)))
+  (usb-report *xhc* second '(0 0 4 0 0 0 0 0))
+  (check t (typed-p 97))
+  (usb-report *xhc* second '(0 0 0 0 0 0 0 0))
+  (check (format nil "usb: the device at 00:02.0 port 2.3 is gone: 0627:0001 Made-up Keyboard~%")
+         (said-until (lambda () (hub-plug outer 3 nil)) (usb-count-p 5 3)))
+  (check pages (clara.host:allocated-pages))
+  ;; A hub that is pulled out takes what hangs from it along, and that goes first.
+  (check (format nil "usb: the device at 00:02.0 port 2.4.1 is gone: 0627:0001 Made-up Tablet~@
+                      usb: the device at 00:02.0 port 2.4 is gone: 0627:0002 Made-up Hub~%")
+         (said-until (lambda () (hub-plug outer 4 nil)) (usb-count-p 3 2)))
+  (check (format nil "usb: the device at 00:02.0 port 2.2 is gone: 0627:0001 Made-up Mouse~@
+                      usb: the device at 00:02.0 port 2 is gone: 0627:0002 Made-up Hub~%")
+         (said-until (lambda () (usb-plug *xhc* 2 nil)) (usb-count-p 1 1)))
+  (check t (eventually (lambda () (not (find-if (lambda (name) (search "port 2" name)) (thread-names))))))
+  (check (format nil "usb: a device at 00:02.0 port 2: 0627:0002 Made-up Hub~@
+                      usb: a device at 00:02.0 port 2.2: 0627:0001 Made-up Mouse~@
+                      input: 00:02.0 port 2.2 is a mouse, Made-up Mouse~%")
+         (said-until (lambda () (usb-plug *xhc* 2 outer)) (usb-count-p 3 2))))
+
+;; A slow keyboard behind a hub of the fast kind: the controller is told
+;; of the hub that turns its packets round, which the controller of the
+;; tests holds the driver to.
+(let ((hub (usb-hub 2 :speed 3)) (between (usb-hub 2 :speed 1)))
+  (setf (hport-device (aref (udev-hub hub) 1)) between
+        (hport-device (aref (udev-hub between) 0)) (usb-keyboard :speed 2 :packet 8))
+  (check t (and (search "input: 00:02.0 port 1.2.1 is a keyboard" (new-usbs (list :xhci 2 (list hub)))) t)))
+
+;; The ways for a hub to be no use, one at each port of a controller. One
+;; that does not say how many ports it has is a device and nothing more;
+;; so is one of the fastest kind; what does not start behind one is said
+;; with the way to it; and five hubs in a row are as many as there may be.
+(let ((silent (usb-hub 2 :refuses '((#xa0 6)))) (hub (usb-hub 2)) (hubs (loop repeat 6 collect (usb-hub 1))))
+  (setf (hport-device (aref (udev-hub silent) 0)) (usb-keyboard)
+        (hport-device (aref (udev-hub hub) 0)) (usb-keyboard)
+        (hport-device (aref (udev-hub hub) 1)) (usb-mouse :mute t))
+  (loop for (one next) on hubs
+        do (setf (hport-device (aref (udev-hub one) 0)) (or next (usb-keyboard))))
+  (check (format nil "usb: the hub at 00:02.0 port 1 is not in use: the USB device at 00:02.0 port 1 was asked for 6 of the ~
+                      kind 160, and the controller says that the device refused~@
+                      usb: the hub at 00:02.0 port 2 is not in use: a hub of the fastest kind has no driver here; its ports ~
+                      for slower devices are a hub of their own~@
+                      usb: what is at 00:02.0 port 3.2 did not start: the USB controller 00:02.0 was asked to give a device ~
+                      its address and says that the device did not answer as a device should~@
+                      usb: what is at 00:02.0 port 4.1.1.1.1.1.1 did not start: five hubs in a row are as many as there may ~
+                      be between a controller and a device~@
+                      usb: 00:02.0 is a USB controller: 4 ports, and at them 10 devices~@
+                      usb:   port 1 0627:0002 Made-up Hub~@
+                      usb:   port 2 0627:0002 Made-up Hub~@
+                      usb:   port 3 0627:0002 Made-up Hub~@
+                      usb:   port 3.1 0627:0001 Made-up Keyboard~@
+                      usb:   port 4 0627:0002 Made-up Hub~@
+                      usb:   port 4.1 0627:0002 Made-up Hub~@
+                      usb:   port 4.1.1 0627:0002 Made-up Hub~@
+                      usb:   port 4.1.1.1 0627:0002 Made-up Hub~@
+                      usb:   port 4.1.1.1.1 0627:0002 Made-up Hub~@
+                      usb:   port 4.1.1.1.1.1 0627:0002 Made-up Hub~@
+                      input: 00:02.0 port 3.1 is a keyboard, Made-up Keyboard~%")
+         (new-usbs (list :xhci 2 (list silent (usb-hub 2 :speed 4) hub (car hubs))))))
+
+;; A controller of the kind UHCI: the driver gives the addresses, hands
+;; over packets, and looks at the controller by itself, since such a
+;; controller has no way to say anything here.
+(let* ((keyboard (usb-keyboard :speed 2 :packet 8)) (mouse (usb-mouse :speed 1 :packet 8)) (hub (usb-hub 3))
+       (second (usb-keyboard :speed 1 :packet 16))
+       (pages 0) (said nil))
+  (setf (hport-device (aref (udev-hub hub) 1)) mouse)
+  (setq said (new-usbs (list :uhci 4 (list keyboard hub))))
+  (check (format nil "usb: 00:04.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices~@
+                      usb:   port 1 0627:0001 Made-up Keyboard~@
+                      usb:   port 2 0627:0002 Made-up Hub~@
+                      usb:   port 2.2 0627:0001 Made-up Mouse~@
+                      input: 00:04.0 port 1 is a keyboard, Made-up Keyboard~@
+                      input: 00:04.0 port 2.2 is a mouse, Made-up Mouse~%")
+         said)
+  (check '(:bus-reset :reset :run (:port-reset 1) (:port-reset 2)) (reverse (uhc-history (car *usbs*))))
+  (check '(1 2 3) (mapcar #'udev-address (list keyboard hub mouse)))
+  ;; What a keyboard is asked there: who it is, eight bytes of that first; to take its address; and then
+  ;; what one is asked at any controller.
+  (check '((#x80 6 #x100 0) (0 5 1 0) (#x80 6 #x100 0) (#x80 6 #x302 #x409) (#x80 6 #x200 0) (#x80 6 #x200 0) (0 9 1 0)
+           (#x21 11 1 0) (#x81 6 #x2200 0))
+         (reverse (udev-requests keyboard)))
+  (check nil (set-difference '("input 00:04.0 port 1" "input 00:04.0 port 2.2" "usb 00:04.0") (thread-names) :test #'equal))
+  ;; A request that is answered in fewer bytes than there was room for gives the bytes that came, and one
+  ;; that asks for none ends with a packet from the device.
+  (check '(34 0) (let ((device (car (clara.usb:devices))))
+                   (clara.usb:in-turn device (lambda ()
+                                               (list (length (clara.usb:control device #x80 6 #x302 #x409 255))
+                                                     (length (clara.usb:control device #x80 6 #x100 0 0)))))))
+  (usb-report nil keyboard '(0 0 4 0 0 0 0 0))
+  (check t (typed-p 97))
+  (usb-report nil keyboard '(0 0 0 0 0 0 0 0))
+  (setq pages (clara.host:allocated-pages))
+  (check (format nil "usb: a device at 00:04.0 port 2.1: 0627:0001 Made-up Keyboard~@
+                      input: 00:04.0 port 2.1 is a keyboard, Made-up Keyboard~%")
+         (said-until (lambda () (hub-plug hub 1 second)) (usb-count-p 4 3)))
+  (usb-report nil second '(0 0 5 0 0 0 0 0))
+  (check t (typed-p 97 98))
+  (usb-report nil second '(0 0 0 0 0 0 0 0))
+  (check (format nil "usb: the device at 00:04.0 port 2.1 is gone: 0627:0001 Made-up Keyboard~%")
+         (said-until (lambda () (hub-plug hub 1 nil)) (usb-count-p 3 2)))
+  (check pages (clara.host:allocated-pages))
+  ;; Nothing says that a device was plugged into a port of the controller itself: it is found when the
+  ;; ports are next looked at, within a quarter of a second. The hub goes with what hangs from it, and
+  ;; nothing is said of the mouse behind it but that it is gone.
+  (check (format nil "usb: the device at 00:04.0 port 2.2 is gone: 0627:0001 Made-up Mouse~@
+                      usb: the device at 00:04.0 port 2 is gone: 0627:0002 Made-up Hub~%")
+         (said-until (lambda () (usb-plug (car *usbs*) 2 nil)) (usb-count-p 1 1)))
+  (check (format nil "usb: a device at 00:04.0 port 2: 0627:0001 Made-up Keyboard~@
+                      input: 00:04.0 port 2 is a keyboard, Made-up Keyboard~%")
+         (said-until (lambda () (usb-plug (car *usbs*) 2 second)) (usb-count-p 2 2)))
+  (check 2 (udev-address second)))
+
+;; A controller of the kind EHCI, with one of the slower kind beside it
+;; that shares its ports, and a firmware that has it first. It is started
+;; before the other, whatever their places on the bus. The keyboard is of
+;; the fast kind and stays; the mouse is not, and is handed on with its
+;; port; and a slow keyboard behind a hub of the fast kind is one that
+;; this controller has no driver for.
+(let* ((keyboard (usb-keyboard)) (mouse (usb-mouse :speed 1 :packet 8)) (tablet (usb-tablet))
+       (slow (usb-keyboard :speed 2 :packet 8)) (hub (usb-hub 2 :speed 3))
+       (pages 0) (said nil))
+  (setf (hport-device (aref (udev-hub hub) 0)) tablet
+        (hport-device (aref (udev-hub hub) 1)) slow)
+  (setq said (new-usbs (list :uhci 3 nil :ports 4) (list :ehci 5 (list keyboard mouse hub) :beside 0 :firmware t)))
+  (check (format nil "usb: what is at 00:05.0 port 3.2 did not start: a device of the slower kinds behind a hub of the fast ~
+                      kind is spoken to through that hub, and for that a controller of this kind (EHCI) has no driver here~@
+                      usb: 00:05.0 is a USB controller of the kind EHCI: 4 ports, and at them 3 devices~@
+                      usb:   port 1 0627:0001 Made-up Keyboard~@
+                      usb:   port 3 0627:0002 Made-up Hub~@
+                      usb:   port 3.1 0627:0001 Made-up Tablet~@
+                      usb: 00:03.0 is a USB controller of the kind UHCI: 4 ports, and at them 1 devices~@
+                      usb:   port 2 0627:0001 Made-up Mouse~@
+                      input: 00:05.0 port 1 is a keyboard, Made-up Keyboard~@
+                      input: 00:05.0 port 3.1 is a tablet, Made-up Tablet~@
+                      input: 00:03.0 port 2 is a mouse, Made-up Mouse~%")
+         said)
+  (check '(:reset :run (:port-reset 1) (:port-reset 2) (:handed-on 2) (:port-reset 3)) (reverse (ehc-history (second *usbs*))))
+  (check '(:bus-reset :reset :run (:port-reset 2)) (reverse (uhc-history (first *usbs*))))
+  (check :asked (ehc-firmware (second *usbs*)))
+  (check '(34 0) (let ((device (car (clara.usb:devices))))
+                   (clara.usb:in-turn device (lambda ()
+                                               (list (length (clara.usb:control device #x80 6 #x302 #x409 255))
+                                                     (length (clara.usb:control device #x80 6 #x100 0 0)))))))
+  ;; What did not start behind the hub was switched off at its port.
+  (check '(#x23 1 1 2) (car (udev-requests hub)))
+  (usb-report nil keyboard '(0 0 4 0 0 0 0 0))
+  (check t (typed-p 97))
+  (usb-report nil keyboard '(0 0 0 0 0 0 0 0))
+  ;; A port that is empty again is the controller's own again, and what is plugged into it next is looked
+  ;; at anew: a keyboard of the fast kind stays, and one that is not is handed on.
+  (check (format nil "usb: the device at 00:03.0 port 2 is gone: 0627:0001 Made-up Mouse~%")
+         (said-until (lambda () (usb-plug (second *usbs*) 2 nil)) (usb-count-p 3 2)))
+  (setq pages (clara.host:allocated-pages))
+  (check (format nil "usb: a device at 00:05.0 port 2: 0627:0001 Made-up Keyboard~@
+                      input: 00:05.0 port 2 is a keyboard, Made-up Keyboard~%")
+         (said-until (lambda () (usb-plug (second *usbs*) 2 (usb-keyboard))) (usb-count-p 4 3)))
+  (check (format nil "usb: the device at 00:05.0 port 2 is gone: 0627:0001 Made-up Keyboard~%")
+         (said-until (lambda () (usb-plug (second *usbs*) 2 nil)) (usb-count-p 3 2)))
+  (check pages (clara.host:allocated-pages))
+  (check (format nil "usb: a device at 00:03.0 port 2: 0627:0001 Made-up Keyboard~@
+                      input: 00:03.0 port 2 is a keyboard, Made-up Keyboard~%")
+         (said-until (lambda () (usb-plug (second *usbs*) 2 slow)) (usb-count-p 4 3)))
+  (usb-report nil slow '(0 0 5 0 0 0 0 0))
+  (check t (typed-p 97 98)))
+
+;; The ways for the older kinds to be wrong. A slow device at a controller
+;; of the kind EHCI that has none beside it; a firmware that never lets
+;; go, which is waited for and no longer; controllers that never come out
+;; of their reset, or never begin a frame; a controller that never says
+;; that it is out of a queue, whose memory is kept; and devices that
+;; refuse, or never answer.
+(let ((clara.usb::*patience* 30) (clara.ehci::*patience* 30) (clara.uhci::*patience* 30))
+  (check (format nil "usb: what is at 00:05.0 port 1 did not start: a device of the slower kinds at a controller of the kind ~
+                      EHCI that has none beside it for those~@
+                      usb: 00:05.0 is a USB controller of the kind EHCI: 4 ports, and at them 0 devices~@
+                      input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
+         (new-usbs (list :ehci 5 (list (usb-mouse :speed 1 :packet 8)))))
+  (check t (and (search "input: 00:05.0 port 1 is a keyboard" (new-usbs (list :ehci 5 (list (usb-keyboard)) :firmware :kept))) t))
+  (check (format nil "usb: 00:05.0 did not start: the USB controller 00:05.0 did not come out of its reset in 30 milliseconds~@
+                      usb: 00:04.0 did not start: the USB controller 00:04.0 did not come out of its reset in 30 milliseconds~@
+                      input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
+         (new-usbs (list :uhci 4 (list (usb-keyboard :speed 1)) :stuck t) (list :ehci 5 (list (usb-keyboard)) :stuck t)))
+  (check (format nil "usb: what is at 00:05.0 port 1 did not start: the USB controller 00:05.0 was asked to pass a request ~
+                      on to a device and has not answered in 30 milliseconds~@
+                      usb: 00:05.0 is a USB controller of the kind EHCI: 4 ports, and at them 0 devices~@
+                      usb: what is at 00:04.0 port 1 did not start: the USB controller 00:04.0 was asked to pass a request ~
+                      on to a device and has not answered in 30 milliseconds~@
+                      usb: 00:04.0 is a USB controller of the kind UHCI: 2 ports, and at them 0 devices~@
+                      input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
+         (new-usbs (list :uhci 4 (list (usb-keyboard :speed 1)) :silent t) (list :ehci 5 (list (usb-keyboard)) :silent t)))
+  (check (format nil "usb: what is at 00:05.0 port 2 did not start: the USB controller 00:05.0 did not say that it is out ~
+                      of a queue in 30 milliseconds~@
+                      usb: 00:05.0 is a USB controller of the kind EHCI: 4 ports, and at them 0 devices~@
+                      input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
+         (new-usbs (list :ehci 5 (list nil (usb-keyboard)) :deaf t)))
+  (check (format nil "usb: what is at 00:04.0 port 1 did not start: the USB device at 00:04.0 port 1 was asked for 6 of the ~
+                      kind 128, and the controller says that the device did not answer as a device should~@
+                      usb: what is at 00:04.0 port 2 did not start: the USB device at 00:04.0 port 2 was asked for 6 of the ~
+                      kind 128, and the controller says that the device refused~@
+                      usb: 00:04.0 is a USB controller of the kind UHCI: 2 ports, and at them 0 devices~@
+                      input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
+         (new-usbs (list :uhci 4 (list (usb-keyboard :speed 1 :mute t) (usb-mouse :speed 1 :refuses t)))))
+  (check (format nil "usb: what is at 00:05.0 port 1 did not start: the USB device at 00:05.0 port 1 was asked for 6 of the ~
+                      kind 128, and the controller says that the device did not answer as a device should~@
+                      usb: what is at 00:05.0 port 2 did not start: the USB device at 00:05.0 port 2 was asked for 6 of the ~
+                      kind 128, and the controller says that the device refused~@
+                      usb: 00:05.0 is a USB controller of the kind EHCI: 4 ports, and at them 0 devices~@
+                      input: no keyboard and no mouse that has a driver here: the serial port is where to type~%")
+         (new-usbs (list :ehci 5 (list (usb-keyboard :mute t) (usb-mouse :refuses t))))))
+
+;; Disks of USB, at a controller of each kind. A disk is found by START,
+;; says that it is new by failing what it is first asked, and has its
+;; volume found like any other disk's; its sectors are written and read
+;; from another thread than the controller's; and it comes and goes with
+;; its volume while the machine runs.
+(defun stick-volume ()
+  (fat-bytes (make-fat-volume 16 '(("hello.txt" "A stick of USB.")))))
+
+(dolist (kind '(:xhci :ehci :uhci))
+  (let* ((bytes (stick-volume)) (sectors (floor (length bytes) 512))
+         (stick (usb-stick bytes :speed (if (eq kind :uhci) 1 3) :bad (list (- sectors 2))))
+         (keyboard (if (eq kind :uhci) (usb-keyboard :speed 2 :packet 8) (usb-keyboard)))
+         (disk nil) (memory nil) (base clara.host:+memory-base+))
+    (new-usbs (list kind 2 (list stick keyboard)))
+    (check (format nil "disk: 00:02.0 port 1 has ~D sectors of 512 bytes, ~D MiB~%" sectors (floor sectors 2048))
+           (said-by #'clara.disk:start))
+    (check (format nil "files: a FAT16 volume of 2 MiB on the disk 00:02.0 port 1, from its sector 0 on~%")
+           (said-by #'clara.fat:start))
+    (check "A stick of USB." (clara.fat::file-text "hello.txt"))
+    ;; What it was told to do first: to say what it is; whether it is ready, which fails for a disk that
+    ;; is new; why; the same again; how many sectors it has; and what its ways are.
+    (check '(#x12 0 3 0 #x25 #x1a) (mapcar #'car (subseq (reverse (ustick-history (udev-stick stick))) 0 6)))
+    (setq disk (car (clara.disk:disks))
+          memory (clara.unsafe:allocate-memory 38))
+    (replace clara.host::*memory* (pattern 300) :start1 (- memory base))
+    ;; Three hundred sectors near the end, where the volume has no file: more than goes in one command.
+    (check 300 (clara.disk:write-sectors disk (- sectors 310) 300 memory))
+    (check 3 (count #x2a (ustick-history (udev-stick stick)) :key #'car))
+    (check t (equalp (subseq bytes (* (- sectors 310) 512) (* (- sectors 10) 512)) (pattern 300)))
+    (fill clara.host::*memory* 0 :start (- memory base) :end (+ (- memory base) (* 300 512)))
+    (check 300 (clara.disk:read-sectors disk (- sectors 310) 300 memory))
+    (check t (equalp (memory-bytes memory (* 300 512)) (pattern 300)))
+    (check '(t 1) (list (clara.disk:flush disk) (ustick-synced (udev-stick stick))))
+    ;; A sector that the disk cannot read: it refuses the bytes, says why when it is asked, and goes on.
+    (check (format nil "the disk 00:02.0 port 1 could not read its sectors ~D to ~D" (- sectors 3) (- sectors 1))
+           (condition-text (lambda () (clara.disk:read-sectors disk (- sectors 3) 3 memory))))
+    (check (format nil "the disk 00:02.0 port 1 could not read its sectors ~D to ~D" (- sectors 2) (- sectors 2))
+           (condition-text (lambda () (clara.disk:read-sectors disk (- sectors 2) 1 memory))))
+    (check 1 (clara.disk:read-sectors disk (- sectors 1) 1 memory))
+    (usb-report nil keyboard '(0 0 4 0 0 0 0 0))
+    (check t (typed-p 97))
+    (usb-report nil keyboard '(0 0 0 0 0 0 0 0))
+    (check (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0003 Made-up Stick~@
+                        disk: 00:02.0 port 1 has been taken away~@
+                        files: the volume on the disk 00:02.0 port 1, from its sector 0 on, is gone~%")
+           (said-until (lambda () (usb-plug (car *usbs*) 1 nil))
+                       (lambda () (and (null (clara.disk:disks)) (null (clara.fat:volumes))))))
+    (check "the disk 00:02.0 port 1 has been taken away"
+           (condition-text (lambda () (clara.disk:read-sectors disk 0 1 memory))))
+    (check (format nil "usb: a device at 00:02.0 port 1: 0627:0003 Made-up Stick~@
+                        disk: 00:02.0 port 1 has ~D sectors of 512 bytes, ~D MiB~@
+                        files: a FAT16 volume of 2 MiB on the disk 00:02.0 port 1, from its sector 0 on~%"
+                   sectors (floor sectors 2048))
+           (said-until (lambda () (usb-plug (car *usbs*) 1 stick)) (lambda () (clara.fat:volumes))))
+    (check "A stick of USB." (let ((clara.fat:*volume* (car (clara.fat:volumes)))) (clara.fat::file-text "hello.txt")))
+    (clara.unsafe:free-memory memory 38)))
+
+;; A disk behind a hub; one that cannot be written, and says so; one with
+;; a sector that it cannot read, which is an error for that sector and no
+;; other; one that neither says what its ways are nor knows how to put
+;; what it holds where it lasts, which can be written and holds nothing
+;; back; and one that refuses to give each of its answers the first time
+;; that it is asked for one, which is asked again.
+(let* ((hub (usb-hub 2 :speed 3)) (bytes (stick-volume)) (sectors (floor (length bytes) 512))
+       (memory nil))
+  (setf (hport-device (aref (udev-hub hub) 1)) (usb-stick bytes :read-only t))
+  (new-usbs (list :xhci 2 (list hub (usb-stick (stick-volume) :bad '(5)) (usb-stick (stick-volume) :plain t)
+                                (usb-stick (stick-volume) :balky :due))))
+  (check (format nil "disk: 00:02.0 port 1.2 has ~D sectors of 512 bytes, ~D MiB, and cannot be written~@
+                      disk: 00:02.0 port 2 has ~D sectors of 512 bytes, ~D MiB~@
+                      disk: 00:02.0 port 3 has ~D sectors of 512 bytes, ~D MiB~@
+                      disk: 00:02.0 port 4 has ~D sectors of 512 bytes, ~D MiB~%"
+                 sectors (floor sectors 2048) sectors (floor sectors 2048) sectors (floor sectors 2048)
+                 sectors (floor sectors 2048))
+         (said-by #'clara.disk:start))
+  (setq memory (clara.unsafe:allocate-memory 1))
+  (destructuring-bind (locked bad plain balky) (clara.disk:disks)
+    (check 2 (clara.disk:read-sectors balky 6 2 memory))
+    (check "the disk 00:02.0 port 1.2 cannot be written" (condition-text (lambda () (clara.disk:write-sectors locked 3 1 memory))))
+    (check nil (clara.disk:flush locked))
+    (check "the disk 00:02.0 port 2 could not read its sectors 4 to 6"
+           (condition-text (lambda () (clara.disk:read-sectors bad 4 3 memory))))
+    (check 1 (clara.disk:read-sectors bad 6 1 memory))
+    (check '(1 nil nil) (list (clara.disk:write-sectors plain 3 1 memory) (clara.disk:flush plain) (clara.disk::disk-flushes plain))))
+  (clara.unsafe:free-memory memory 1))
+
+;; And the ways for such a disk to be none. One whose answers do not begin
+;; as an answer does, one that says it has lost its place, one of a kind
+;; that is spoken to in another way, and one that takes nothing and gives
+;; nothing, which is given up after a while, at a controller of each kind.
+;; A disk whose controller no longer runs is an error and no wait.
+(progn
+  (setq clara.disk:*patience* 100)
+  (new-usbs (list :xhci 2 (list (usb-stick (stick-volume) :garbled t) (usb-stick (stick-volume) :lost t)
+                                (make-udev :name "Made-up Floppy" :interfaces (list (list :raw 9 4 0 0 2 8 4 0 0
+                                                                                         7 5 #x81 2 0 2 0  7 5 #x02 2 0 2 0)))
+                                (usb-stick (stick-volume) :quiet t))))
+  (check (format nil "disk: 00:02.0 port 1 did not start: the disk 00:02.0 port 1 gave no answer that is one to what it was ~
+                      told to do~@
+                      disk: 00:02.0 port 2 did not start: the disk 00:02.0 port 2 gave no answer that is one to what it was ~
+                      told to do~@
+                      disk: 00:02.0 port 3 did not start: it is a disk of a kind that has no driver here: its subclass is 4 ~
+                      and its protocol 0~@
+                      disk: 00:02.0 port 4 did not start: the USB controller 00:02.0 was asked to carry bytes to or from a ~
+                      device and has not answered in 100 milliseconds~@
+                      disk: no disk that has a driver here: the files are the ones that were read as the machine started~%")
+         (said-by #'clara.disk:start))
+  (dolist (kind '(:ehci :uhci))
+    (new-usbs (list kind 2 (list (usb-stick (stick-volume) :quiet t :speed (if (eq kind :uhci) 1 3)))))
+    (check (format nil "disk: 00:02.0 port 1 did not start: the USB controller 00:02.0 was asked to carry bytes to or from a ~
+                        device and has not answered in 100 milliseconds~@
+                        disk: no disk that has a driver here: the files are the ones that were read as the machine started~%")
+           (said-by #'clara.disk:start)))
+  (setq clara.disk:*patience* 10000))
+(let ((memory nil))
+  (new-usbs (list :xhci 2 (list (usb-stick (stick-volume)))))
+  (said-by #'clara.disk:start)
+  (setq memory (clara.unsafe:allocate-memory 1))
+  (clara:destroy-thread (clara.usb::controller-thread (car clara.usb::*controllers*)))
+  (check "the USB controller 00:02.0 is no longer at work, and what was left for it is not done"
+         (condition-text (lambda () (clara.disk:read-sectors (car (clara.disk:disks)) 0 1 memory))))
+  (check "the disk 00:02.0 port 1 left a request unanswered, and is asked nothing more"
+         (condition-text (lambda () (clara.disk:read-sectors (car (clara.disk:disks)) 0 1 memory)))))
 
 (stop-usb)
 (new-machine)

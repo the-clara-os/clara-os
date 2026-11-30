@@ -2495,7 +2495,8 @@ static void new_world(void)
 {
     static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "format.lisp",
                                          "font.lisp",     "console.lisp",
-                                         "draw.lisp",     "pci.lisp",      "virtio.lisp",  "usb.lisp",      "input.lisp",
+                                         "draw.lisp",     "pci.lisp",      "virtio.lisp",  "uhci.lisp",     "ehci.lisp",
+                                         "usb.lisp",      "input.lisp",
                                          "disk.lisp",     "fat.lisp",      "type.lisp",     "random.lisp",   "net.lisp",
                                          "hda.lisp",      "sound.lisp",    "syntax.lisp",   "listener.lisp",
                                          "windows.lisp",  "terminal.lisp", "system.lisp",   "tls.lisp",

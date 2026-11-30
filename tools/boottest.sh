@@ -35,6 +35,15 @@
 #        WORK=build/work.img (give the machine a copy of that disk as well, the
 #                 way tools/run.sh gives a user's machine a disk of the user's
 #                 own; afterwards the host looks at the volume on it too)
+#        STICKS="build/stick.img build/stick.img" (disks for the machine to have
+#                 as disks of USB: QEMU is given a copy of each,
+#                 build/stick-<name>-1.img and so on, as the drives stick1,
+#                 stick2 and so on, for the devices that INPUT= names or that
+#                 the session plugs in to be made of, "-device
+#                 usb-storage,drive=stick1"; afterwards the host looks at
+#                 the volume on each of them too. {{hub}} in the session is
+#                 what HUB= says: where a hub is on this machine, as the
+#                 kernel says it, which is not the same on every machine)
 #        SERVE=directory (the machine has somewhere to fetch from: the
 #                 directory, by HTTP, and a name server that knows every name
 #                 which ends in .test, both on this computer and on one port
@@ -136,6 +145,7 @@ if [ -n "$session" ]; then
     system=$(ls "${ESP:-build/esp}/clara" 2> /dev/null | head -1)
     version=$(sed -n 's/^#define CLARA_VERSION "\(.*\)"/\1/p' kernel/kernel.h)
     sed -e "s/{{system}}/$system/g" -e "s/{{version}}/$version/g" -e "s/{{port}}/$port/g" -e "s/{{secure}}/$secure/g" \
+        -e "s/{{hub}}/${HUB:-}/g" \
         -e "s/{{key}}/${KEY:-}/g" -e "s/{{roots}}/$(grep -c 'BEGIN CERTIFICATE' lisp/roots.pem)/g" \
         -e "s/{{now}}/$(($(date +%s) + 2208988800))/g" \
         "$session" > "build/typed-$name.txt"
@@ -157,6 +167,15 @@ fi
 # A disk of the user's own, when the machine is to have one: a copy of it
 # as well, so that the disk that was named is never written to, and the
 # copy is what the next boot of the same machine can be given.
+# The disks that the machine is to have as disks of USB: a copy of each,
+# which QEMU knows by a name, for a device to be made of.
+sticks= drives= n=0
+for stick in ${STICKS:-}; do
+    n=$((n + 1))
+    cp "$stick" "build/stick-$name-$n.img"
+    sticks="$sticks build/stick-$name-$n.img"
+    drives="$drives -drive if=none,id=stick$n,format=raw,file=build/stick-$name-$n.img"
+done
 work=
 if [ -n "${WORK:-}" ]; then
     work=build/work-$name.img
@@ -267,7 +286,8 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
 # would take it for keys pressed at its own console.
 mkfifo "$keys"
 exec 3<> "$keys"
-DISK="$boot" WORK="$work" SERIAL=stdio tools/run.sh "$arch" -display none -monitor "unix:$sock,server=on,wait=off" "$@" \
+# shellcheck disable=SC2086 # the drives are several words
+DISK="$boot" WORK="$work" SERIAL=stdio tools/run.sh "$arch" -display none -monitor "unix:$sock,server=on,wait=off" $drives "$@" \
     -drive "if=none,id=scratch,format=raw,file=$scratch" -device virtio-blk-pci,drive=scratch \
     < "$keys" > "$log" 2> "build/qemu-$name.log" 3>&- &
 pid=$!
@@ -379,7 +399,7 @@ check_volume() {
         fsck=$(PATH="$PATH:/usr/sbin:/sbin" command -v fsck.fat || true)
     fi
     [ -n "$fsck" ] || { volume="its volume was not looked at: the host has no fsck for FAT"; return 0; }
-    for checked in "$boot" ${work:+"$work"}; do
+    for checked in "$boot" ${work:+"$work"} $sticks; do
         python3 -I tools/mkdisk.py --volume "$checked" "build/volume-$name.img"
         "$fsck" -n "build/volume-$name.img" > "build/fsck-$name.log" 2>&1 || return 1
         # macOS's checker ends well when all that it would change is the count
@@ -390,7 +410,7 @@ check_volume() {
         rm -f "build/volume-$name.img"
     done
     volume="its volume is in order"
-    [ -z "$work" ] || volume="its volumes are in order"
+    [ -z "$work$sticks" ] || volume="its volumes are in order"
 }
 
 # What the machine played, when the session says what that was to be: the

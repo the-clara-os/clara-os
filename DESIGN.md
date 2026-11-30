@@ -440,6 +440,20 @@ architectures (kernel/vm.c).
   second processor would be of no use to Lisp. The substrate goes on
   taking the processor away at every tick; what it gives it to meanwhile
   is a thread that does not evaluate.
+- A function in C that takes long because it has megabytes to go through
+  goes through them in pieces, and between two pieces it looks whether
+  anything waits, the way the evaluator does, and comes to a safe point
+  when something does (issue #89, 2026-11-29; kernel/lisp/unsafe.c). It
+  is the sum of memory, 64 KiB at a time, and the copy and the fill of
+  it, a megabyte at a time: the three whose length is the caller's to
+  say. What they work on is memory by its address, so there is no object
+  for a collection to take from under them. The sum of 64 MiB kept every
+  other thread waiting for a tenth of a second before, which a sound
+  card that plays by the clock made heard as a gap; now a thread that
+  wakes every hundredth of a second has every one of its turns
+  meanwhile. Writing the sound further ahead would have hidden the same
+  wait at the price of a sound that begins later, and for one thread
+  only. Issue #350 has the steps that still keep every thread waiting.
 - A special variable keeps its value in the symbol, and what the symbol
   holds is what the running thread sees. When a thread makes way, its
   bindings are undone, the newest first, and when it comes back they are
@@ -556,7 +570,8 @@ architectures (kernel/vm.c).
   in common, the opening moves and the queues, and a file for each kind
   of device has the rest. (It was the one family until M21, which added
   what UTM gives a machine in its place: a USB controller with a
-  keyboard and pointers, and Intel's sound card, each below.)
+  keyboard and pointers, and Intel's sound card, each below. Since then
+  a disk can be one of USB as well.)
 - A keyboard's driver turns keys into characters and hands them to the
   console, where they are read along with what the serial port brings. A
   key that types no character, an arrow or a function key, is handed on as
@@ -577,7 +592,8 @@ architectures (kernel/vm.c).
 ## Disks and files (decided in M9, 2026-11-17)
 
 - A disk, to its driver, is a row of sectors and nothing else
-  (lisp/disk.lisp, on virtio like the keyboard's). A request names the
+  (lisp/disk.lisp, on virtio like the keyboard's, and since 0.0.85 on
+  USB as well: "The Universal Serial Bus", below). A request names the
   sectors and the memory, and the thread that makes it waits for the
   device's interrupt with the disk's lock in its hands, so one request is
   under way at a time. Queues of requests, and anything held back in
@@ -2862,17 +2878,64 @@ architectures (kernel/vm.c).
   for: without that, a world made again after an upgrade would have had
   the last method that was typed and no other.
 
-## The Universal Serial Bus (decided in M21a and M21b, 2026-11-22)
+## The Universal Serial Bus (decided in M21a and M21b, 2026-11-22; hubs, the older controllers and disks on 2026-11-29)
 
-- The controller that is driven is xHCI and no other (lisp/usb.lisp).
-  It is what UTM gives a machine that it virtualizes on Apple silicon,
-  with a tablet, a mouse and a keyboard at its ports, and what QEMU has
-  for either processor. The kinds before it, UHCI, OHCI and EHCI, are a
-  driver each, and a keyboard under EHCI needs UHCI beside it; they are
-  what UTM gives a machine that it emulates as x86_64, which goes on
-  needing the two virtio devices by hand (issue #87). A controller of
-  such a kind is named in the report, so that a machine with a keyboard
-  that does nothing says why.
+- Three kinds of controller are driven. xHCI, the newest, is what UTM
+  gives a machine that it virtualizes on Apple silicon, with a tablet, a
+  mouse and a keyboard at its ports, and what QEMU has for either
+  processor: lisp/usb.lisp, which also has everything that is the same
+  for all three. EHCI and UHCI, the kinds before it, are what UTM gives a
+  machine that it emulates as x86_64 (issue #87): one controller of the
+  first kind, for devices of the fast kind, and three of the second
+  beside it that share its ports, for the slower ones. Each is a file of
+  its own, lisp/ehci.lisp and lisp/uhci.lisp, as Intel's sound card is
+  beside virtio's: a file that is the controller and nothing else, with
+  the same eleven functions under the same names, which lisp/usb.lisp
+  calls through one macro (`older`). The fourth kind, OHCI, which no
+  machine here has, is named in the report and left.
+- The two older kinds are looked at, and not heard from. They raise an
+  interrupt line and have no message to send, and messages are the
+  interrupts that this system takes (kernel/interrupt.c): a line would
+  need the tables that say which line a device has, which are a program
+  of the firmware's to be run. So their interrupts stay off, and the
+  controller's thread looks by itself: every hundredth of a second for
+  reports while a keyboard or a mouse is listened to, four times a
+  second otherwise, and four times a second at the ports, which is how
+  a device that is plugged in is found. A request, or bytes in bulk, are
+  waited for by the controller's own count of frames for the first four
+  thousandths of a second, since most are answered in the next frame,
+  and a hundredth at a time after that. A machine without such a
+  controller pays nothing for any of it; one with a keyboard at such a
+  controller has a thread that wakes a hundred times a second (issue
+  #341 is the interrupt line). A controller of the kind UHCI has its
+  registers at I/O ports, so it is a controller of x86_64 here (issue
+  #348).
+- A file of an older kind knows nothing of devices. It opens a way to an
+  endpoint, is handed what is to go there as a list of stages, the eight
+  bytes of a request, bytes that come, bytes that go, and says how it
+  went when it is asked: the code that a controller of the newest kind
+  would have said, and a count of bytes. What a request is, which address
+  a device has and what a report means is lisp/usb.lisp's, once for the
+  two. The address is the lowest that no device of the controller has,
+  given by the request that the specification has for it, where a
+  controller of the newest kind gives addresses itself.
+- A controller of the kind EHCI is started before the ones of the kind
+  UHCI, whatever their places on the bus. Until it is told otherwise the
+  ports that the two share are the slower controllers', so started the
+  other way round every device would be found by them, lost, and found
+  again. A port at which a reset shows a slower device is handed on to
+  the controller beside it, which finds the device at its next look.
+  What it takes back by itself when the device is pulled out is QEMU's
+  doing, and a real controller's is untried (issue #342).
+- What did not start is switched off at its port, behind a hub and at
+  the older kinds. It would otherwise go on answering, at the address 0
+  or at an address that is given out again, in the place of the next
+  device: the controller of the tests showed it, where two devices
+  answered one request.
+- The memory that the older kinds are given has addresses of 32 bits.
+  The allocator hands out the lowest page frames first, so on the
+  machines here it has: one that lies higher is refused in words, and
+  nothing is copied to a lower place (issue #347).
 - Nothing is taken over from the firmware, which has used the controller
   and the keyboard before the system started: the controller is stopped
   and reset, and everything is found again.
@@ -2890,24 +2953,68 @@ architectures (kernel/vm.c).
   starts the controller's thread last; so the lines of the boot report
   come in order and before the prompt, which a session counts on.
 - What a device is, it says: who made it, what it calls itself, and
-  which interfaces it has, each of a class. This file knows nothing of
-  any class. It tells whoever asked of every device that arrives
-  (`*arrival*`) and of every one that goes (`*departure*`), carries
-  requests (`control`) and brings reports (`listen-at`). The one that
-  asks so far is lisp/input.lisp, for the class of things that people
-  type and point with; a disk of USB is found, named, and left (issue
-  #88).
+  which interfaces it has, each of a class. lisp/usb.lisp knows one
+  class, hubs, which are its own. For the others it tells whoever has
+  said that it takes devices (`take-devices`, under a name, so that a
+  second start takes the place of the first) of every device that
+  arrives and of every one that goes, carries requests (`control`),
+  brings reports (`listen-at`) and carries bytes in bulk (`carry-at`,
+  `carry`). lisp/input.lisp takes the class of things that people type
+  and point with, and lisp/disk.lisp the class of disks. A taker is told
+  of the devices that a start found unless it says that it looks through
+  them itself: the disks do, since they are started after the keyboards,
+  and would otherwise open every disk twice at the second start of a
+  world. The price is a start that is typed at the prompt, which finds
+  the keyboards again and not the disks (issue #349).
+- What speaks to a device after the start is left for the controller's
+  thread (`in-turn`): a thread that wants the sectors of a disk leaves a
+  function there and waits for what it returns. That keeps the rule that
+  one thread speaks to a controller, where a lock would have had to be
+  taken around every wait for an answer. A thread that is stopped while
+  it waits goes on waiting until the function has returned or has been
+  taken off the list unstarted, since the memory that the function
+  writes to is the waiting thread's to give back.
 - A device can come and go while the machine runs. The controller says
   that something happened at a port, and its thread looks: a device that
   is new arrives as at the start, and one that is gone gives back its
   slot and its pages. What did not start is not tried again until its
   port says that it was plugged anew, since the port has more to say
   while a device is being started, and each time would be another try.
-- A hub is not looked behind (issue #86). It is a device with ports of
-  its own, which are asked and reset through it, and a device behind it
-  is named to the controller by the way that leads to it. UTM's three
-  devices hang from the controller's own ports; QEMU puts a hub in by
-  itself for the fourth device at one controller.
+- A hub is looked behind (issue #86). It is a device with ports of its
+  own, which are asked and reset by requests to the hub, and LOOK is one
+  function for a port of a controller and a port of a hub: only how a
+  port is looked at and how it is reset differ, three ways each. A
+  device says where it is by the ports that lead to it, `port 4.2` for
+  the second port of the hub at port 4, and a controller of the newest
+  kind is told the same way when it gives the device its address, with
+  the hub that turns a slower device's packets round where there is one.
+  Five hubs in a row are the most, which is the specification's number
+  and what that way has room for. A hub goes on saying that something
+  happened at a port until the change is taken back, so its endpoint is
+  not asked again before the ports that it named have been looked at:
+  asked at once, it would answer at once, for ever. A hub that is
+  pulled out takes what hangs from it along, the farthest first. What is
+  not there: a hub of the fastest kind (USB 3), whose ports for slower
+  devices are a hub of their own and are found (issue #343), and a
+  slower device behind a hub of the fast kind at a controller of the kind
+  EHCI, which is spoken to through the hub in a way of its own (issue
+  #344).
+- A disk of USB is a disk (issue #88; lisp/disk.lisp, "Disks of USB"):
+  an interface of the class 8 that takes the commands of SCSI in the 31
+  bytes of the plain way of speaking to such a disk, which is what every
+  stick is and what QEMU's is. It is a second kind of disk in the file
+  that has virtio's, behind the same four functions, so lisp/fat.lisp
+  reads its volume without knowing, and names are still looked up on the
+  first volume, which is the one the machine started from since the
+  disks of USB come after the others. A disk that is plugged in while
+  the machine runs is a disk from then on and its volumes are volumes;
+  one that is pulled out takes its volumes along, and whatever is asked
+  of it afterwards is an error that says so. Nothing is done for a file
+  that was open on it (issue #346). What is not there: the newer way of
+  speaking to a disk (UAS), sectors of another size than 512 bytes,
+  disks of more than 2 TiB, and a device with more than one disk in it
+  (issue #345). A machine that starts from such a disk was not tried
+  (issue #351).
 - A keyboard or a pointer is read by what it says of its own reports, and
   not by the fixed report that a firmware asks such devices for. The
   tablet decided that: it is the pointer that UTM moves, it has no fixed
@@ -2930,16 +3037,22 @@ architectures (kernel/vm.c).
 - What is not there: the lights of a keyboard, a wheel, and the keys
   that are no part of a keyboard's own page, the ones for sound and the
   like.
-- It is tested as every driver is, twice. Under SBCL against a
-  controller that the tests make up, which reads the rings as the
-  specification has a controller read them, looks at a ring when its
-  doorbell was rung and not before, and fails the run for what a real
-  one would silently get wrong: memory that is not the driver's, a
-  command out of its order, a port switched off. And by booting: three
-  machines of `make test` have the devices that UTM gives one. What a
+- It is tested as every driver is, twice. Under SBCL against
+  controllers that the tests make up, one of each kind, which read the
+  rings, the queues and the packets as the specifications have a
+  controller read them, and fail the run for what a real one would
+  silently get wrong: memory that is not the driver's, a command out of
+  its order, a port switched off, a device named by a way that does not
+  lead to it, a packet with the mark of the one before, two devices at
+  one address. The ones of the older kinds begin a frame when the driver
+  reads the register that counts them and at no other time, so nothing
+  is looked at while the driver is in the middle of writing it. A hub
+  and a disk are made up as well. And by booting: three machines of
+  `make test` have the devices that UTM gives one, of which the x86_64
+  one has the older controllers, and two more have a hub, a keyboard
+  behind it and disks, read, written, plugged in and pulled out. What a
   boot cannot do from QEMU's monitor was done by hand: a tablet's place
-  on the screen, which is how UTM moves the pointer, and plugging a
-  device in and pulling it out.
+  on the screen, which is how UTM moves the pointer.
 
 ## Intel's sound card (decided in M21c, 2026-11-22)
 
@@ -2974,8 +3087,11 @@ architectures (kernel/vm.c).
   again, and it goes on, two periods after where the card is by then,
   with the period that it had come to: time is frames here too, and a
   machine that was busy plays the same numbers with nothing between
-  some of them (issue #89 has what that sounds like and what could be
-  done about it).
+  some of them. What kept a machine busy that long was one long step of
+  the substrate, the sum of megabytes for one, during which no other
+  thread ran: such a step comes to a safe point in the middle now (issue
+  #89; "Lisp in the driver's seat" has it), and the card's thread has
+  its turn.
 - A period has two kilobytes of the ring to itself, of which it uses
   1920 bytes or 1764: each then begins where a controller wants a
   period to begin, at a multiple of 128.

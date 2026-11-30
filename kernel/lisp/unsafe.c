@@ -36,6 +36,24 @@ void lisp_unsafe_init(const struct framebuffer *fb)
     g_screen = fb;
 }
 
+/* A long step over memory, the sum or the copy of megabytes, is taken in
+ * pieces, and between two of them the thread comes to a safe point when
+ * something waits to be looked at: another thread whose turn it is, the
+ * collector, a Ctrl-C. Otherwise nothing else runs for as long as the step
+ * takes, and a sound card that plays by the clock is given nothing to play
+ * meanwhile (issue #89). 1 to go on, and 0 when the thread is on its way
+ * out, as lisp_safe_point says: the caller returns, with what it has done
+ * so far done. Nothing holds an object across it here: what such a step
+ * works on is memory by its address. A piece is short enough to be nothing
+ * to wait for where the machine is emulated, and long enough to cost a
+ * step nothing: a look at one word. */
+enum { SUM_PIECE = 1 << 16, COPY_PIECE = 1 << 20 };
+
+static int between(void)
+{
+    return !lisp_attention || lisp_safe_point();
+}
+
 /* An address, a count or a port from Lisp: an integer that is not
  * negative. Says 0 after failing. */
 static int number(lisp x, uint64_t *n)
@@ -172,29 +190,49 @@ LISP_PRIMITIVE(lisp_p_fill_memory_32)
         !mapped(addr, count * 4))
         return NIL;
     at = (volatile uint32_t *)(uintptr_t)addr;
-    while (count--)
-        *at++ = (uint32_t)value;
+    while (count) {
+        uint64_t piece = count < COPY_PIECE / 4 ? count : COPY_PIECE / 4;
+
+        count -= piece;
+        while (piece--)
+            *at++ = (uint32_t)value;
+        if (count && !between())
+            return NIL;
+    }
     return NIL;
 }
 
 /* (copy-memory to from bytes): the two may overlap. Eight bytes at a time
- * where the addresses allow it, which is what scrolling a screen wants. */
+ * where the addresses allow it, which is what scrolling a screen wants.
+ * Where the bytes go to what is still to be copied, the last piece is
+ * copied first. */
 LISP_PRIMITIVE(lisp_p_copy_memory)
 {
-    uint64_t to, from, bytes;
+    uint64_t to, from, bytes, piece;
+    int backwards, plain;
 
     (void)argc;
     if (!number(argv[0], &to) || !number(argv[1], &from) || !number(argv[2], &bytes) || !mapped(to, bytes) ||
         !mapped(from, bytes))
         return NIL;
-    if ((to | from | bytes) % 8 || (to > from && to < from + bytes))
-        memmove((void *)(uintptr_t)to, (const void *)(uintptr_t)from, bytes);
-    else {
-        uint64_t *d = (uint64_t *)(uintptr_t)to;
-        const uint64_t *s = (const uint64_t *)(uintptr_t)from;
+    backwards = to > from && to < from + bytes;
+    plain = (to | from | bytes) % 8 || backwards;
+    for (uint64_t done = 0; done < bytes; done += piece) {
+        uint64_t at;
 
-        for (bytes /= 8; bytes--;)
-            *d++ = *s++;
+        piece = bytes - done < COPY_PIECE ? bytes - done : COPY_PIECE;
+        at = backwards ? bytes - done - piece : done;
+        if (plain)
+            memmove((void *)(uintptr_t)(to + at), (const void *)(uintptr_t)(from + at), piece);
+        else {
+            uint64_t *d = (uint64_t *)(uintptr_t)(to + at);
+            const uint64_t *s = (const uint64_t *)(uintptr_t)(from + at);
+
+            for (uint64_t words = piece / 8; words--;)
+                *d++ = *s++;
+        }
+        if (done + piece < bytes && !between())
+            return NIL;
     }
     return NIL;
 }
@@ -642,14 +680,22 @@ LISP_PRIMITIVE(lisp_p_power_button)
  * such a sum is written down wherever it is kept. */
 LISP_PRIMITIVE(lisp_p_sha_512)
 {
-    uint64_t addr, bytes;
+    struct sha512_state state;
+    uint64_t addr, bytes, piece;
     uint8_t sum[64];
     char text[128];
 
     (void)argc;
     if (!number(argv[0], &addr) || !number(argv[1], &bytes) || !mapped(addr, bytes))
         return NIL;
-    sha512((const void *)(uintptr_t)addr, bytes, sum);
+    sha512_begin(&state);
+    for (uint64_t done = 0; done < bytes; done += piece) {
+        piece = bytes - done < SUM_PIECE ? bytes - done : SUM_PIECE;
+        sha512_add(&state, (const uint8_t *)(uintptr_t)addr + done, piece);
+        if (done + piece < bytes && !between())
+            return NIL;
+    }
+    sha512_end(&state, sum);
     for (unsigned i = 0; i < 64; i++) {
         text[2 * i] = "0123456789abcdef"[sum[i] >> 4];
         text[2 * i + 1] = "0123456789abcdef"[sum[i] & 15];

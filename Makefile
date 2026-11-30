@@ -244,7 +244,19 @@ sanitize: $(HOST)/clara
 # that keyboard has to reach the REPL's window, Ctrl-C has to stop a
 # form there, the mouse has to drag the window, and a tone has to be
 # played, which is held to what it is like, and not to every frame, since
-# that card plays by the clock. Then each kind of processor once more, from
+# that card plays by the clock. The USB controller of such a machine is of
+# the newest kind on AArch64 and of the older kinds on x86_64, as UTM has
+# them. While the tone plays, the machine adds up 16 MiB in one step, and
+# another thread has to have had its turns meanwhile. Then a machine of
+# each processor with more of USB (tools/usb.txt): a hub, behind it the
+# one keyboard, which has to reach the REPL's window, and a disk, and a
+# second disk at the controller, which on x86_64 puts the hub and what
+# hangs from it at a controller of the kind UHCI and the second disk at
+# the one of the kind EHCI, and on AArch64 the second disk at a port for
+# the fastest devices. A file is read from each disk and written to
+# each, a third disk is plugged in behind the hub and pulled out again
+# while the machine runs, and the host looks at the volumes afterwards.
+# Then each kind of processor once more, from
 # the disk that its first session left, for what is done to a machine and
 # not in it (tools/power.txt): it is asked to shut down while Emma has
 # a text that is not saved, and has to refuse; its volume is filled until
@@ -271,7 +283,9 @@ sanitize: $(HOST)/clara
 # (tools/at-once.txt): it has to take the system without being told, start
 # again by itself, and come to its first prompt as the other system. And
 # one machine is given a system that does not
-# come to its prompt (tools/trial.txt): it has to be the system from
+# come to its prompt (tools/trial.txt), on the larger disk, since a system
+# with kernels that check themselves no longer has room beside the first
+# on the disk of 25 MiB: it has to be the system from
 # before again when it is started the next time, and say so; and then it
 # saves a world that stands still before its prompt, which the start
 # after that one has to pass over, and the one after that, the second
@@ -346,6 +360,13 @@ sanitize: $(HOST)/clara
 # rest is the processor's. A disk of the user's own, which WORK= names for
 # `make run-*`, stays out of all of them: a machine here has the disks that
 # its line gives it.
+# A disk for a machine to have as a disk of USB: a volume with one file.
+STICK := $(BUILD)/stick.img
+$(STICK): tools/mkdisk.py
+	mkdir -p $(BUILD)/stick
+	printf 'A stick of USB.\n' > $(BUILD)/stick/hello.txt
+	python3 -I tools/mkdisk.py --fat 16 --table mbr $(BUILD)/stick $@
+
 test: export WORK :=
 test: export SOUND := capture
 test: export UTM :=
@@ -353,9 +374,14 @@ GROWN := 300
 SECOND = -drive if=none,id=second,format=raw,readonly=on,file=$(BUILD)/$(1).img -device virtio-blk-pci,drive=second
 UPGRADED := EXPECT='^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^world: made anew by ClaraOS .*-other;;^home: /home/init.lisp is loaded, 1 form of it, and 3 were passed over:;;^home:     the stack is full;;^home:     /home/init.lisp is loaded into a new world by itself;;^home: /home/defined.lisp is loaded, [0-9]* forms[^ ]*$$;;^world: the launcher.s list is in the order that its lines were moved into in the world before;;^world:   CLARA.WINDOWS::\*FONT\*, CLARA.SOUND::\*VOLUME\*;;^world:   .*\*JOBS\*;;^world:   .*\*WINDOW\*;;^world:   .*NOT-WRITTEN-DOWN;;^world: it is saved as it is now;;^home: /home/defined.lisp has 1 form that this world did not have, which is loaded now'
 POWER :=SESSION=tools/power.txt MARKER='^clara: turning the machine off' EXPECT='^lisp: the heap is an image'
-AS_UTM := UTM=1 SESSION=tools/utm.txt EXPECT='^lisp: the heap is an image;;^usb: .* is a USB controller: 8 ports, and at them 3 devices;;^input: .* is a tablet, QEMU USB Tablet;;^input: .* is a mouse, QEMU USB Mouse;;^input: .* is a keyboard, QEMU USB Keyboard;;^sound: .* is a sound card of Intel.s kind: 48000 frames a second'
+AS_UTM = UTM=1 SESSION=tools/utm.txt EXPECT='^lisp: the heap is an image;;^usb: .* is a USB controller$(1), and at them 3 devices;;^input: .* is a tablet, QEMU USB Tablet;;^input: .* is a mouse, QEMU USB Mouse;;^input: .* is a keyboard, QEMU USB Keyboard;;^sound: .* is a sound card of Intel.s kind: 48000 frames a second'
+NOTHING :=
+NEWEST := : 8 ports
+OLDER := $(NOTHING) of the kind EHCI: 6 ports
+WITH_STICKS := SESSION=tools/usb.txt STICKS='$(STICK) $(STICK) $(STICK)'
+BEHIND_A_HUB := -device usb-hub,bus=usb-bus.0,port=1 -device usb-kbd,bus=usb-bus.0,port=1.1 -device usb-storage,bus=usb-bus.0,port=1.2,drive=stick1 -device usb-storage,bus=usb-bus.0,port=2,drive=stick2
 RESUME := SESSION=tools/resumed.txt EXPECT='^lisp: the heap is an image;;^type: 13 files of outlines came with the system;;^lisp: and with it [0-9]* KiB of code for the processor;;^lisp:   of the functions .* and 0 are walked;;^lisp:   the processor runs [1-9][0-9]* of the compiled ones itself, .* and the machine 3[^0-9]*$$'
-test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp
+test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp $(STICK)
 	TIMEOUT=180 tools/boottest.sh x86_64
 	NAME=x86_64-resumed DISK=$(BUILD)/boot-x86_64.img $(RESUME) tools/boottest.sh x86_64
 	TIMEOUT=180 MKDISK="--fat 16 --table mbr" tools/boottest.sh aarch64 -machine gic-version=3
@@ -365,11 +391,17 @@ test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp 
 	NAME=aarch64-gic2-resumed NO_HVF=1 DISK=$(BUILD)/boot-aarch64-gic2.img $(RESUME) \
 		tools/boottest.sh aarch64 -machine gic-version=2
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-x86_64.img $(BUILD)/grown-x86_64.img
-	NAME=x86_64-utm DISK=$(BUILD)/grown-x86_64.img $(AS_UTM) tools/boottest.sh x86_64
-	NAME=aarch64-utm DISK=$(BUILD)/boot-aarch64.img $(AS_UTM) tools/boottest.sh aarch64 -machine gic-version=3
+	NAME=x86_64-utm DISK=$(BUILD)/grown-x86_64.img $(call AS_UTM,$(OLDER)) tools/boottest.sh x86_64
+	NAME=aarch64-utm DISK=$(BUILD)/boot-aarch64.img $(call AS_UTM,$(NEWEST)) tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-aarch64-gic2.img $(BUILD)/grown-aarch64-gic2.img
-	NAME=aarch64-gic2-utm NO_HVF=1 DISK=$(BUILD)/grown-aarch64-gic2.img $(AS_UTM) \
+	NAME=aarch64-gic2-utm NO_HVF=1 DISK=$(BUILD)/grown-aarch64-gic2.img $(call AS_UTM,$(NEWEST)) \
 		tools/boottest.sh aarch64 -machine gic-version=2
+	NAME=x86_64-usb DISK=$(BUILD)/boot-x86_64.img HUB='00:1d.0 port 1' INPUT='-usb $(BEHIND_A_HUB)' $(WITH_STICKS) \
+		EXPECT='^lisp: the heap is an image;;^usb: 00:1d.7 is a USB controller of the kind EHCI: 6 ports, and at them 1 devices;;^usb: 00:1d.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices;;^usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:1d.7 port 2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:1d.0 port 1.2 has 51200 sectors of 512 bytes, 25 MiB' \
+		tools/boottest.sh x86_64
+	NAME=aarch64-usb DISK=$(BUILD)/boot-aarch64.img HUB='00:02.0 port 5' INPUT='-device nec-usb-xhci,id=usb-bus $(BEHIND_A_HUB)' $(WITH_STICKS) \
+		EXPECT='^lisp: the heap is an image;;^usb: 00:02.0 is a USB controller: 8 ports, and at them 4 devices;;^usb:   port 5.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:02.0 port 5.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:02.0 port 5.2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:02.0 port 2 has 51200 sectors of 512 bytes, 25 MiB' \
+		tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=x86_64-power DISK=$(BUILD)/boot-x86_64.img $(POWER) tools/boottest.sh x86_64
 	NAME=aarch64-power DISK=$(BUILD)/boot-aarch64.img $(POWER) tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
@@ -383,7 +415,7 @@ test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp 
 	NAME=aarch64-at-once SESSION=tools/at-once.txt TIMEOUT=300 \
 		EXPECT='^system: .*-other is taken from another disk;;^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^world: every function and every variable that the world before had is defined in this one;;^world: it is saved as it is now' \
 		tools/boottest.sh aarch64 -machine gic-version=3 $(call SECOND,at-once)
-	NAME=aarch64-trial DISK=$(BUILD)/boot-aarch64.img SESSION=tools/trial.txt TIMEOUT=300 PANICS=1 \
+	NAME=aarch64-trial DISK=$(BUILD)/grown-aarch64.img SESSION=tools/trial.txt TIMEOUT=300 PANICS=1 \
 		EXPECT='^system: .*-broken was tried and did not come to its prompt;;^lisp: clara.image is passed over;;^world:   It is kept, and the next start tries it once more;;^world: the world that was saved did not come to its prompt a second time' \
 		tools/boottest.sh aarch64 -machine gic-version=3 $(call SECOND,broken)
 	rm -rf $(BUILD)/releases $(BUILD)/release-key $(BUILD)/certs $(BUILD)/trusted

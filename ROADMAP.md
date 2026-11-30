@@ -4715,6 +4715,208 @@ Infrastructure, done:
   Julio's calculator asks for; #335, a list that ends in something
   else than NIL; and #336, the check of the host tests that the
   container met.
+- **What hangs from a hub** (2026-11-29, version 0.0.83). A USB device
+  that hangs from a hub is found, as one that hangs from a port of the
+  controller is (issue #86: "What hangs from a hub is not found, only
+  the hub"). A hub is a device with an interface of the class 9 and
+  ports of its own (lisp/usb.lisp, "Hubs"): it says how many, the ports
+  are given power, and each is looked at by the function that looks at
+  a controller's port, which takes a place now, a port of a controller
+  or of a hub. What differs is how a port is asked and reset, in a
+  register there and by a request to the hub here. A device says where
+  it is by the ports that lead to it, `00:02.0 port 5.2` for the second
+  port of the hub at port 5: in the report, in
+  `clara.usb:device-place`, and in the name of a keyboard, and
+  `clara.usb:device-hub` is the hub that it hangs from. A controller of
+  the newest kind is told that way when it gives the device its
+  address, four bits for every hub, and is told of a hub that it is
+  one, with its number of ports, before anything behind it is spoken
+  to; of a slower device behind a hub of the fast kind it is told which
+  hub turns the packets round. A hub says at its one endpoint that
+  something happened at a port, and goes on saying so until the change
+  is taken back, so that endpoint is asked again only when the ports it
+  named have been looked at. A device that is plugged into a hub while
+  the machine runs arrives, one that is pulled out is let go of, and a
+  hub that is pulled out takes what hangs from it along, the farthest
+  first. Hubs behind hubs are followed, five in a row, which is as far
+  as the specification goes. A hub of the fastest kind is named and
+  left; its ports for slower devices are a hub of their own, which is
+  found. What does not start behind a hub has its port switched off, so
+  that it does not answer in the place of the next device.
+- **USB controllers of the older kinds** (2026-11-29, version 0.0.84). A
+  keyboard, a mouse or a tablet at a USB controller of the kind EHCI or
+  UHCI is the machine's (issue #87: "The older kinds are named in the
+  report and left alone"). Those are what a machine has that UTM
+  emulates as x86_64, and what QEMU's `-usb` gives one, so such a
+  machine needs no device added by hand any more. lisp/ehci.lisp drives
+  the controller for devices of the fast kind and lisp/uhci.lisp the
+  ones for the slower kinds. Each is the controller and nothing else: a
+  way to an endpoint, packets handed over, and how they went, under the
+  same names in both; lisp/usb.lisp has what a request, an address and a
+  report are, once for the two. A controller of the kind EHCI is
+  started first and takes the ports that it shares with the others; a
+  port whose device turns out to be slow is handed on, and the
+  controller beside it finds the device. Such controllers have an
+  interrupt line and no message to send, and this system takes
+  messages: their interrupts stay off, and the controller's thread
+  looks by itself, a hundred times a second while a keyboard or a mouse
+  is listened to, and four times a second at the ports, which is how a
+  device that is plugged in is found. A request is waited for by the
+  controller's own count of frames, so it takes a thousandth or two of
+  a second and not a tick. Hubs and disks are at them as at the newest
+  kind, but for a slower device behind a hub of the fast kind at a
+  controller of the kind EHCI, which is refused in words. UHCI has its
+  registers at I/O ports; on a machine without them it does not start,
+  and says so. `UTM=1` gives an x86_64 machine these controllers, as
+  UTM does, so the x86_64 boot of `make test` with UTM's devices is
+  typed at through them.
+- **Disks of USB** (2026-11-29, version 0.0.85). A disk that hangs from
+  a USB controller, a stick, is a disk (issue #88: "it is not among the
+  disks, and its files cannot be reached"). It is among
+  `(clara.disk:disks)` under the name of its place, its sectors are
+  read and written, and its FAT volume is a volume with a number, which
+  a name can say and Jaid shows. lisp/disk.lisp has a second kind of
+  disk for it: an interface of the class 8 that is told what to do in
+  the commands of SCSI, over two endpoints that carry bytes in bulk,
+  which lisp/usb.lisp opens at a controller of any of the three kinds
+  (`clara.usb:carry-at`, `clara.usb:carry`). Whatever speaks to the disk
+  runs in the thread of its controller (`clara.usb:in-turn`), and the
+  thread that asked waits. A disk that is there when the machine starts
+  comes after the machine's own disks, so names are looked up where
+  they were. One that is plugged in while the machine runs is found,
+  with its volumes, and says so; one that is pulled out is gone with
+  its volumes, and says that; what is asked of it afterwards is an
+  error. A disk that cannot be written says so and refuses a write; one
+  that does not know how to put what it holds where it lasts holds
+  nothing back; and one that has just been plugged in fails its first
+  command to say that it is new, and is asked again. What a shutdown
+  does for a disk, it does for these. `make test` has two more boots,
+  x86_64-usb and aarch64-usb (tools/usb.txt): a hub, behind it the
+  machine's one keyboard and a disk, and a second disk at the
+  controller, which on x86_64 is the three kinds of the older
+  controllers at work. A file is read from each disk and a thousand
+  lines are written to each and read back, a third disk is plugged in
+  behind the hub, read, and pulled out, and the host's own program
+  looks at every volume afterwards.
+- **A long step lets the other threads run** (2026-11-29, version
+  0.0.86). The sum of megabytes no longer keeps every other thread
+  waiting (issue #89: "Intel's Card Leaves a Gap While the Machine Is
+  Busy"). `clara.unsafe:sha-512`, `clara.unsafe:copy-memory` and
+  `clara.unsafe:fill-memory-32` go through their memory in pieces, 64
+  KiB of a sum and a megabyte of a copy or a fill, and between two
+  pieces they come to a safe point when something waits: another thread
+  whose turn it is, the collector, a Ctrl-C (kernel/lisp/unsafe.c,
+  `between`). The tone of two seconds with the sum of 64 MiB half a
+  second into it, which had 70 thousandths of a second of nothing in it
+  on Intel's card, is 2000 thousandths unbroken. A thread that wakes
+  every hundredth of a second had its turn eleven times in the eleven
+  hundredths that the sum took, where it had none. Of the three ways
+  that the issue named this is the third: the card's five hundredths
+  ahead are what they were, so a sound begins as soon as before. A step
+  that is stopped in the middle, by Ctrl-C or with its thread, has done
+  what it had done: a copy is half made then. The three boots with
+  UTM's devices play their tone with a sum of 16 MiB in the middle, and
+  count the turns of a second thread meanwhile.
+  Checked, for the four pieces from 0.0.83 to 0.0.86 together, of which
+  the first three are one change to lisp/usb.lisp. Each driver was at a
+  real kernel before the host tests had a controller for it, and came up
+  on its first boot: a hub with a keyboard and a disk behind it at the
+  controller of the newest kind, a disk at the one of the kind EHCI, and
+  the same hub with what hangs from it at the one of the kind UHCI,
+  where QEMU's EHCI had handed it on. The host tests then got what they
+  lacked: a controller of each of the two older kinds, a hub and a disk
+  of USB that are made up, and a controller of the newest kind that
+  holds the driver to the way that leads to a device. They are 53,645
+  checks (53,097 before) and take two seconds more, 83.6 for 81.8 on
+  the Mac. Three things that the first version had wrong were found by
+  them and by nothing else: a device that did not start went on
+  answering at its address, and the next one was given the same; the
+  start of the disks spoke to a disk of USB from its own thread while
+  the controller's thread ran, and lost its answers one run in two; and
+  at the second start of a world every disk of USB was opened twice. 71
+  mistakes were planted in the three drivers, lisp/disk.lisp and
+  lisp/fat.lisp, one at a time, against the USB section alone, in six
+  seconds each. 66 were noticed. Of the other five, three got a check
+  (a request that asks for no bytes, a second sector that cannot be
+  read, how many commands three hundred sectors take), one got a disk
+  that refuses once to give its answer, and one showed that
+  lisp/uhci.lisp took the change at a port back in two places, of which
+  one was an accident; all five are noticed now. The check of the long
+  step was held against a kernel without the change: the second thread
+  had none of its turns in eleven hundredths of a second there, and 35
+  of 35 where the machine is emulated with it.
+  `make test` on the Mac: 53,645 host checks and the 23 boots in 726
+  seconds (665 with 21 boots before), the first x86_64 boot 62 seconds,
+  as before, the two new boots 6 each, and the boot that collects 40;
+  `make screenshot`, `make site`, and `make sanitize` without a report.
+  The two new boots ten times over, after one of them had failed once:
+  its session counted the devices a moment after the volume of a disk
+  that was pulled out had gone, which is before the device is let go
+  of, and waits for both now. The checked boots of `make test
+  SANITIZE=undefined` and the build on Ubuntu 26.04 are the pull
+  request's own runs this time: no container was started beforehand.
+  Julio's machine was running, from his clone, on 0.0.82: copies of its
+  disk and of his own (`cp -c`) took 0.0.86 at once, with 31 forms of
+  `/home/defined.lisp`, three records, the calendar with the 29th in
+  brackets, and Galculator and Calendar among the applications; one
+  form of his was passed over, a MAKE-SEQUENCE, which is issue #340 and
+  was so before; and after a second start his six commands that push,
+  pull and load ran. None of his files asks anything of USB.
+  What the pull request's first runs found. The boots that check
+  themselves stopped at aarch64-trial: "the disk has 5962 KiB free, and
+  the system 0.0.86-broken takes 6093". A system with such kernels is
+  213 KiB larger than a plain one, the two new files and the longer ones
+  are in it twice by then, and the disk of 25 MiB that the first AArch64
+  session leaves had 131 KiB too little. That boot starts from the
+  larger disk now, as the resumed one does; the plain build had 500 KiB
+  to spare there, which the next file would have used up. The build
+  with its boots was cancelled at its thirty minutes, in the boot that
+  collects at every safe point, on a runner that took 116 of the host
+  tests' 120 seconds (80 on the runner of main's last run) and 92 for
+  the first x86_64 boot (67): issues #93 and #122 are about those two
+  limits, and no run was needed to see that main's own tree would have
+  come within a minute of both there. What this change adds to that
+  boot was then measured, late: emulated on the Mac it takes 274
+  seconds for main's 255, since every collection there goes through a
+  world that three drivers have made a sixteenth larger. The check of
+  the long step went from 64 MiB to 16 and from two sums to one, which
+  gives the three boots with UTM's devices their time back.
+  By hand, at kernels under QEMU: a keyboard plugged into a port of the
+  controller of the kind EHCI and pulled out, and one behind the hub at
+  the controller of the kind UHCI, typed on and pulled out; a hub
+  plugged into a port of the fast controller, which hands it on, pulled
+  out, and a keyboard into the same port, which is the fast
+  controller's again; a controller of the kind UHCI on an AArch64
+  machine, which says that the machine has no I/O ports; a disk pulled
+  out while a form held its volume; and `(clara.input:start)` typed at
+  a prompt with a disk of USB there. UTM itself was not started, as
+  before, and nothing was tried on a machine that is no QEMU: no hub of
+  the fast kind, no hub of USB 3 and no stick of another make than
+  QEMU's was there to try.
+  What QEMU does, found by trying. Its hub is of the slower kind, so at
+  the older controllers it is always handed on, and nothing of QEMU's
+  can stand behind a hub of the fast kind. Its keyboard, mouse, tablet
+  and disk are of the fast kind where the port takes that, and its disk
+  of the fastest at a port of `nec-usb-xhci` that is for those, where
+  it comes up without a reset. `-usb` on the machine `q35` is one
+  controller of the kind EHCI at 00:1d.7 and three of the kind UHCI at
+  00:1d.0 to 00:1d.2, each with two of its six ports; none of them has a
+  message to send. A port is named to QEMU by its own count (`port=1.3`
+  for the third port of the hub at the first), which at `nec-usb-xhci`
+  is not the controller's: the kernel's port 5 is QEMU's port 1. QEMU
+  takes a port back from the slower controller when its device is
+  pulled out. A disk of QEMU's says that it is new by failing its first
+  command but the one that asks what it is.
+  What it left is in the issues: #341, an interrupt line for the older
+  controllers; #342, a port that was handed on comes back by QEMU's
+  doing; #343, hubs of the fastest kind; #344, a slower device behind a
+  hub of the fast kind at a controller of the kind EHCI; #345, the kinds
+  of disk that are not read; #346, a stick that is pulled out while it
+  is in use; #347, memory above 4 GiB at the older controllers; #348, a
+  controller of the kind UHCI on a machine without I/O ports; #349, a
+  start at the prompt leaves the disks of the first; #350, other steps
+  that keep every thread waiting; and #351, starting the machine from a
+  stick.
 
 Infrastructure, for sessions with budget left over:
 
@@ -6914,10 +7116,11 @@ M20a, M20b and M20c, objects, what they left:
 
 M21a, M21b and M21c, the devices of UTM's machine, what they left:
 
-- What is still to be done is in the issues: what hangs from a hub
+- What was still to be done was in four issues, and is done (versions
+  0.0.83 to 0.0.86, under "Infrastructure, done"): what hangs from a hub
   (#86); the older kinds of USB controller, which are what UTM gives a
   machine that it emulates as x86_64 (#87); a disk of USB (#88); and the
-  gap that Intel's card leaves while the machine is busy in one long step
+  gap that Intel's card left while the machine was busy in one long step
   (#89).
 - UTM itself is untried. Everything was booted under QEMU, with the
   devices that UTM's source gives a machine of the kind `virt`
@@ -7420,9 +7623,11 @@ No milestone yet, to be picked up when they start to matter:
   device, is forgotten and not given back, which is right for another boot
   and means that a START called a second time in one boot still leaves the
   first one's behind.
-- Disks. The block device of virtio is the one disk with a driver: UTM's
-  drive has to be on its VirtIO interface, and with NVMe or USB the
-  machine boots and sees no disk. One request is under way on a disk at a
+- Disks. The block device of virtio was the one disk with a driver, and
+  a disk of USB is the second since 0.0.85: UTM's drive has to be on its
+  VirtIO interface, and with NVMe the machine boots and sees no disk; a
+  machine that starts from a drive of USB was not tried (issue #351).
+  One request is under way on a disk at a
   time, and whoever made it waits with the disk's lock: there is no queue
   of requests, and nothing is read ahead or kept. A disk that leaves a
   request unanswered for ten seconds (`clara.disk:*patience*`) is asked

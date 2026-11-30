@@ -1,0 +1,29 @@
+> (cl:in-package "COMMON-LISP-USER")
+#<PACKAGE "COMMON-LISP-USER">
+> (list 'usb (length (clara.usb:devices)) 'keyboards (length (clara.input:devices)) 'disks (length (clara.disk:disks)) 'volumes (length (clara.fat:volumes)))
+(USB 4 KEYBOARDS 1 DISKS 4 VOLUMES 3)
+> (clara:wait-event *seen* 60000)
+^T (k)
+T
+> (mapcar (lambda (volume) (let ((clara.fat:*volume* volume)) (with-open-file (in "hello.txt") (read-line in)))) (cdr (clara.fat:volumes)))
+("A stick of USB." "A stick of USB.")
+> (mapcar (lambda (volume) (let ((clara.fat:*volume* volume) (lines 0)) (with-open-file (out "written.txt" :direction :output) (dotimes (i 1000) (format out "line ~D of a file that the machine wrote~%" i))) (with-open-file (in "written.txt") (loop (unless (read-line in nil) (return lines)) (setq lines (1+ lines)))))) (cdr (clara.fat:volumes)))
+(1000 1000)
+> (mapcar #'clara.disk:flush (cddr (clara.disk:disks)))
+(T T)
+> (progn (dotimes (i 300) (when (= (length (clara.fat:volumes)) 4) (return)) (clara:wait-event (clara:make-event) 100)) (list 'in (length (clara.usb:devices)) (length (clara.disk:disks)) (length (clara.fat:volumes))))
+^M device_add usb-storage,bus=usb-bus.0,port=1.3,drive=stick3,id=third
+usb: a device at {{hub}}.3: 46f4:0001 QEMU USB HARDDRIVE
+disk: {{hub}}.3 has 51200 sectors of 512 bytes, 25 MiB
+files: a FAT16 volume of 23 MiB on the disk {{hub}}.3, from its sector 2048 on
+(IN 5 5 4)
+> (let ((clara.fat:*volume* (fourth (clara.fat:volumes)))) (with-open-file (in "hello.txt") (list (read-line in))))
+("A stick of USB.")
+> (progn (dotimes (i 300) (when (and (= (length (clara.fat:volumes)) 3) (= (length (clara.usb:devices)) 4)) (return)) (clara:wait-event (clara:make-event) 100)) (list 'out (length (clara.usb:devices)) (length (clara.disk:disks)) (length (clara.fat:volumes))))
+^M device_del third
+usb: the device at {{hub}}.3 is gone: 46f4:0001 QEMU USB HARDDRIVE
+disk: {{hub}}.3 has been taken away
+files: the volume on the disk {{hub}}.3, from its sector 2048 on, is gone
+(OUT 4 4 3)
+> (mapcar (lambda (volume) (let ((clara.fat:*volume* volume)) (probe-file "written.txt"))) (cdr (clara.fat:volumes)))
+("written.txt" "written.txt")

@@ -1258,25 +1258,43 @@
       (format nil "~D KiB" (floor sectors 2))
       (format nil "~D MiB" (floor sectors 2048))))
 
+;; The volumes of a disk are found and said, and come behind the ones that
+;; are there.
+(defun take-disk (disk)
+  (handler-case
+      (let ((volumes (disk-volumes disk)))
+        (dolist (volume volumes)
+          (format t "files: a FAT~D volume of ~A on the disk ~A, from its sector ~D on~%"
+                  (volume-kind volume) (size (* (volume-clusters volume) (volume-cluster-sectors volume)))
+                  (clara.disk:disk-name disk) (volume-first volume)))
+        (when (null volumes)
+          (format t "files: the disk ~A has no volume that is known here~%" (clara.disk:disk-name disk)))
+        (setq *volumes* (append *volumes* volumes)))
+    (error (condition)
+      (format t "files: the disk ~A could not be looked at: ~A~%" (clara.disk:disk-name disk) condition))))
+
+;; A disk was taken away while the machine ran, one of USB: its volumes are
+;; no more. No lock is taken for it: this is the thread that a request of
+;; the disk would wait for. A volume that names are looked up on stays
+;; what it was, and what is asked of it is an error that says so.
+(defun lose-disk (disk)
+  (dolist (volume *volumes*)
+    (when (eq (volume-disk volume) disk)
+      (format t "files: the volume on the disk ~A, from its sector ~D on, is gone~%"
+              (clara.disk:disk-name disk) (volume-first volume))))
+  (setq *volumes* (remove-if (lambda (volume) (eq (volume-disk volume) disk)) *volumes*)))
+
 ;; Find the volumes on the disks, and say what was found. Names are looked
 ;; up on the first of them, and from here on the language's files are that
-;; volume's.
+;; volume's. The volumes of a disk that arrives later come behind them.
 (defun start ()
   (setq *volumes* nil
         *volume* nil
         *image-volume* nil)
   (dolist (disk (clara.disk:disks))
-    (handler-case
-        (let ((volumes (disk-volumes disk)))
-          (dolist (volume volumes)
-            (format t "files: a FAT~D volume of ~A on the disk ~A, from its sector ~D on~%"
-                    (volume-kind volume) (size (* (volume-clusters volume) (volume-cluster-sectors volume)))
-                    (clara.disk:disk-name disk) (volume-first volume)))
-          (when (null volumes)
-            (format t "files: the disk ~A has no volume that is known here~%" (clara.disk:disk-name disk)))
-          (setq *volumes* (append *volumes* volumes)))
-      (error (condition)
-        (format t "files: the disk ~A could not be looked at: ~A~%" (clara.disk:disk-name disk) condition))))
+    (take-disk disk))
+  (setq clara.disk:*arrival* #'take-disk
+        clara.disk:*departure* #'lose-disk)
   (cond (*volumes*
          (setq *volume* (car *volumes*))
          (clara:provide-files :text #'file-text :names #'names :write #'write-file :delete #'remove-file
