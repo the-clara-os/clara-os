@@ -4505,7 +4505,7 @@ program is, and it takes two ways, because this C is a kernel.
   which have the first way only.
 - **A workflow of its own.** .github/workflows/sanitizers.yml runs both
   on every pull request and every push to main, as two jobs beside CI's
-  one, on runners of their own, so CI's thirty minutes are as they were.
+  one, on runners of their own, so the time of CI's own job is as it was.
   The boots there leave out what `make test` does before them, the tests
   of the Lisp files under SBCL and the laying out of a release: no C of
   the kernel's runs in either. Neither job is a check that the ruleset on

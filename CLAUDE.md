@@ -3156,7 +3156,16 @@ Rules:
   wrong when its log has that line all the same, and when the second of
   the two places of its processor, which are asked for a second apart,
   is where the kernel halts (`HLT=1` in monitor-<name>.log of the run's
-  artifact): then its line in the Makefile is given more time. The
+  artifact): then its line in the Makefile is given more time. The job
+  itself has forty-five minutes (`timeout-minutes`, issue #93; thirty
+  until 2026-11-30, which a slow runner came to need more than): the
+  last boot of `make test`, the one that collects at every safe point,
+  begins some nineteen minutes in there and has fifteen of its own. A
+  limit of CI's is Julio's to change, this one, the times of the boots
+  and the host tests' two minutes alike: when one stops a run and
+  nothing is wrong with the change, start the job again (`gh run rerun
+  <id> --failed`), put the figures on the issue of that limit, and ask
+  him with the ways that there are. The
   tools `make test` needs are installed in
   the workflow's first step and listed at the top of the Makefile; a new
   one goes into both in the same change. fsck.fat there is stricter than

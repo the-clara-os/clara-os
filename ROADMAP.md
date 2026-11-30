@@ -4358,7 +4358,7 @@ Infrastructure, done:
   itself is given three times that, as with every time of its boots
   (`PATIENCE`). The first session is still no place for what another
   boot can show: it is typed at three machines in every run, and the
-  job has thirty minutes (issue #93).
+  job had thirty minutes (issue #93; forty-five since 2026-11-30).
   Checked: `make -n test` differs from main's in those three lines and
   in nothing else, with `SANITIZE=undefined` and without. CI's failure
   was made to happen in a container of Ubuntu 26.04 with CI's QEMU,
@@ -4989,6 +4989,29 @@ Infrastructure, done:
   `name` and `about`, and names of more than three characters. What
   GitHub's own list makes of all six can be seen only once they are on
   main.
+
+- **Forty-five minutes for CI's job** (2026-11-30, issue #93; the system
+  is as it was, and so is its version). `timeout-minutes` of the job in
+  .github/workflows/ci.yml is 45, where it was 30: the first of the three
+  ways of issue #93, which Julio picked. On the slow kind of runner, one
+  run in three, the job did not fit any more. Both runs of 0.0.83 to
+  0.0.86 on such a runner were stopped at thirty minutes (46335885337,
+  and the first attempt of 46342191807): every boot before the last had
+  passed after 18m24s, and the last, the boot that collects at every safe
+  point, was not done 640 and 671 seconds into its 900. The same commit
+  passed in 24m1s when it was started again on another runner, with that
+  boot at 434 seconds. Main's own tree had not been through that boot on
+  such a runner either: until issue #213 its runs there ended at the
+  first boot's ninety seconds. That boot is the last of `make test` and
+  has fifteen minutes of its own, so a job in which every boot keeps to
+  its time is over after some thirty-five, and forty-five leave ten for
+  the steps around them. The price: a job that stands still is found a
+  quarter of an hour later. The other two ways of the issue, a cheaper
+  stress boot and two jobs side by side, are not built, and that boot's
+  own 900 seconds are the next limit that a larger world comes to on such
+  a runner. Checked: the workflow differs in that line and in the comment
+  above it, and the pull request's own run is under the new limit, since
+  a pull request runs the workflow as its branch has it.
 
 Infrastructure, for sessions with budget left over:
 

@@ -41,9 +41,9 @@ jobs:
   ubsan:
     name: UndefinedBehaviorSanitizer, in Both Kernels
     runs-on: ubuntu-latest
-    # CI's job has thirty minutes for the same boots on kernels without the
-    # checks, and has used twenty-six of them on a slow runner. These boots
-    # take half as long again where the machines are emulated.
+    # CI's job has forty-five minutes for the same boots on kernels without
+    # the checks, and has needed more than thirty of them on a slow runner.
+    # These boots take half as long again where the machines are emulated.
     timeout-minutes: 60
 
     steps:
