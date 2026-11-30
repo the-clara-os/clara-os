@@ -54,6 +54,24 @@ td:first-child { white-space: nowrap; }
 .names { max-width: 46rem; line-height: 1.95; }
 .names code { margin-right: .28em; white-space: nowrap; }
 .aside { color: var(--muted); }
+/* In a window as narrow as a phone's nothing reaches past the window but a
+   transcript, which scrolls in its box. A row of a table is two lines
+   there: what is explained, and under it, a little to the right, the
+   explanation. Side by side the longest piece of code in a first column,
+   which does not break, left the second a few letters to a line, or
+   pushed the page out of the window. And code that is longer than a line
+   breaks where it has to: a name in a list of names stays whole as long
+   as a line has room for all of it. */
+@media (max-width: 40rem) {
+  table, tbody, tr, th, td { display: block; }
+  tr { padding: .5rem 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 16%, transparent); }
+  th, td { padding: 0; border-bottom: 0; }
+  td:first-child { white-space: normal; }
+  th + th, td + td { margin-top: .15rem; padding-left: 1.1rem; }
+  code { overflow-wrap: anywhere; }
+  .names { line-height: 1.35; }
+  .names code { display: inline-block; max-width: 100%; margin-bottom: .45rem; white-space: normal; }
+}
 /* The way back to the top, at the lower right of the window: a sun, which
    is what is round and warm here. It comes up once the first screen of the
    manual has gone by, and no script moves it: its box reaches from two

@@ -39,8 +39,6 @@ everywhere, and this page says where things stand.
 - There is no magnifier, and Settings has nothing for colours or contrast
   ([#214][214]). The letters of the bar and of the titles are cut off
   above 16 pixels ([#177][177]).
-- Three tables of the manual are wider than the window of a phone
-  ([#97][97]).
 
 ## Reporting a barrier
 
@@ -49,7 +47,6 @@ and say what you were trying to do, on which machine, and with which
 assistive technology if one was involved. It is filed and worked like any
 other bug.
 
-[97]: https://github.com/the-clara-os/clara-os/issues/97
 [157]: https://github.com/the-clara-os/clara-os/issues/157
 [177]: https://github.com/the-clara-os/clara-os/issues/177
 [214]: https://github.com/the-clara-os/clara-os/issues/214

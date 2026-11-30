@@ -1026,11 +1026,17 @@
                      (deliver session memory kind (+ record 5) bytes)))
               t)))))))
 
-;; Wait for more to arrive on the connection than there is.
-(defun wait-more (session)
-  (let* ((connection (session-connection session)) (held (clara.net::connection-held connection)))
-    (unless (clara.net::wait-for connection (lambda () (> (clara.net::connection-held connection) held)))
-      (refuse nil "~A ended the connection in the middle of its greeting" (host-of session)))))
+;; The next record of a greeting is taken, once all of it has arrived.
+;; What is waited for is the record itself, which is looked for again
+;; whenever something has arrived, as NEXT-LINE of lisp/net.lisp looks for
+;; a line, and not more bytes than there were at some moment: between a
+;; look that found no record and that moment the thread that takes what
+;; arrives has its turn, and may have put there all that the other side
+;; has to say until it is answered. Whoever then waited for more waited
+;; for nothing, of a server that had answered at once (issue #96).
+(defun next-record (session)
+  (unless (clara.net::wait-for (session-connection session) (lambda () (take-record session)))
+    (refuse nil "~A ended the connection in the middle of its greeting" (host-of session))))
 
 ;; The next message of the greeting: its kind, where its bytes are, and how
 ;; many. A message is a byte for its kind and three for its length, and it
@@ -1047,8 +1053,7 @@
             (return (values (one (+ hand read)) (+ hand read 4) bytes))))))
     (when (session-ended session)
       (refuse nil "~A said that it was done in the middle of its greeting" (host-of session)))
-    (unless (take-record session)
-      (wait-more session))))
+    (next-record session)))
 
 ;; The same, for a message that has to be of one kind.
 (defun message-of (session kind what)

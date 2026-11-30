@@ -898,7 +898,13 @@ Rules:
   lisp/roots.pem has, which the system says when it first reads them, and
   `{{now}}` what time it is on this computer as the boot begins, counted
   as the machine counts it: a session holds the machine's clock against
-  that, to a quarter of an hour.
+  that, to a quarter of an hour. What goes over the wire of such a
+  machine is kept in build/packets-<name>.pcap, the first 128 bytes of
+  each packet (QEMU's `filter-dump`; `tcpdump -nn -ttt -r` reads it),
+  and is in the artifact of a run of CI. A fetch that fails with `has
+  sent nothing for 10 seconds`, or with `ended the connection before it
+  had answered`, at the test's own server is looked at there first: the
+  packets say which side went quiet (issues #96 and #248).
   tools/run.sh gives every machine a virtio network card on QEMU's
   own network (`NET=` for none), the device that makes numbers which
   nobody can guess (`RNG=` for none) and a sound card (`SOUND=` for
@@ -977,6 +983,15 @@ Rules:
   before it goes back. One record is taken at a time, and no more than
   the greeting needs: the keys change after some messages, and a record
   that was opened with the keys of before is a record that does not open.
+  What a greeting waits for is the next record itself (`next-record`),
+  which `wait-for` looks for again whenever something arrives, as it
+  looks for a line or for the end of a head, and never more bytes than a
+  count said there were: between a look that found nothing and the
+  count, the thread that takes what arrives has its turn, and what it
+  put there in between is then taken for old. That was one fetch in a
+  hundred thousand that waited ten seconds for an answer which had
+  arrived (issue #96). A new function that waits on a connection hands
+  `wait-for` a test that looks at the thing it wants.
 - The tests of TLS (lisp/host/tests.lisp). The made-up network's web
   server keeps connections closed at the ports that `:secure` names, 443
   when nothing is said, with its own half of TLS 1.3, written there from
@@ -993,7 +1008,14 @@ Rules:
   itself and has every certificate in it that signed itself in a way
   which is known here check its own signature. The device that makes
   numbers is `add-numbers`, which makes them by a rule so that a test
-  that fails fails again.
+  that fails fails again. A turn of the threads that chance brings once
+  in a hundred thousand fetches is brought about there: the test of
+  issue #96 defines `clara.tls::take-record` again around a fetch, so
+  that the first look of the greeting says that no record is there, and
+  says it only when the network has heard that the machine has all of
+  its greeting (`served-heard`). With a wait for more bytes than there
+  are at that moment, the fetch ends with `has sent nothing for 3
+  seconds`.
 - After a change to lisp/net.lisp or lisp/tls.lisp, run the host tests
   eight at once, three times over (`sbcl --script lisp/host/tests.lisp`,
   eight of them started together, and the last line of each). Under SBCL
@@ -3121,7 +3143,17 @@ Rules:
   `NAME=manual-again DISK=build/boot-manual.img SESSION=build/manual-again.txt tools/boottest.sh aarch64`.
   The prose is nobody's to check but the writer's: read the chapter that
   a change touches, and look at the page as it is built
-  (build/site/manual.html), not only at its source.
+  (build/site/manual.html), not only at its source. A table there has
+  two columns, what is explained and the explanation, and in a window
+  narrower than 40rem a row is two lines, the second cell under the
+  first, and code that is longer than a line breaks where it has to
+  (issue #97): a third column has no place in that. Nothing of the page
+  reaches past a window of 320 pixels but a transcript, which scrolls in
+  its box. After a change to a table, to a list of names or to the style
+  sheet, ask a browser how wide the page is in such a window
+  (`document.documentElement.scrollWidth`, in a frame of a wider page,
+  as for the milestones' page above): the widest thing was a name in a
+  list, not a table, by the time the tables were mended.
 - What GitHub asks of a community (Julio's issue #94) is six files, and
   each says of the project what is so, which makes it a thing to keep
   true: a change that makes a sentence of one untrue changes the sentence
@@ -3172,7 +3204,8 @@ Rules:
   the Mac's fsck_msdos, so a change to tools/mkdisk.py or to how
   lisp/fat.lisp writes is tried in the container below before it is
   pushed. The serial logs and screenshots of
-  a run are in its artifact, boot-reports.
+  a run are in its artifact, boot-reports, and so are the packets of the
+  boot that fetches (above).
 - The sanitizers (issue #60; .github/workflows/sanitizers.yml, two jobs
   on every pull request and every push to main, `ubsan` and `asan-ubsan`,
   neither of them a check that the ruleset asks for, issue #241: look
