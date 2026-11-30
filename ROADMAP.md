@@ -1125,7 +1125,8 @@ Infrastructure, done:
   twice, so the two links to the list of the system's files led into the
   compiler's chapter; `make site` now stops at an id that is there twice
   and at a link into a page that names none. And three of the manual's
-  tables are wider than a phone's window, which is issue #97.
+  tables were wider than a phone's window, which was issue #97 ("The
+  manual's tables in a phone's window", below).
 
 - **The Listener is the REPL** (2026-11-22, version 0.0.49). The first
   application, the prompt in a window, was named Listener and is named
@@ -5012,6 +5013,121 @@ Infrastructure, done:
   a runner. Checked: the workflow differs in that line and in the comment
   above it, and the pull request's own run is under the new limit, since
   a pull request runs the workflow as its branch has it.
+
+- **A greeting waits for its record** (2026-11-30, version 0.0.87). Now
+  and then a fetch by HTTPS ended with `... has sent nothing for 10
+  seconds`, of a server that had answered at once (issue #96): CI showed
+  it once, in the boot that fetches, and on the Mac one fetch in a
+  hundred thousand did. While the two sides greet each other the machine
+  looked for the next record, and when none was there whole it waited
+  for more to arrive than there was; how much there was it counted after
+  it had looked. When the thread that takes what arrives had its turn
+  between the look and the count, the server's answer was in the count,
+  and the machine waited for more, of a server that had said all it had
+  to say until it was answered. It waits for the record itself now
+  (`next-record` in lisp/tls.lisp, where `wait-more` was): `wait-for` is
+  handed the look, as it is for a line and for the end of a head, so
+  whatever has arrived by the time of a look is found by it, and nothing
+  is counted. That is the second of the issue's three ways. The first, a
+  count that is taken before the look, mends the same turn and leaves a
+  count that the next change has to keep in the right place.
+  The host tests bring the turn about, where chance took a hundred
+  thousand fetches: around one fetch they define `take-record` again, so
+  that the first look of the greeting says that no record is there, and
+  says it only when the made-up network has heard that the machine has
+  all of its greeting.
+  And a boot that fetches keeps its packets (tools/boottest.sh, `SERVE=`):
+  build/packets-<name>.pcap has the first 128 bytes of each packet that
+  went over the machine's wire, by QEMU's `filter-dump`, CI keeps the
+  file with the logs, and a boot that fails says where it is. Whether
+  CI's failure was this one could not be read from its logs, which do
+  not say which side went quiet, and the same holds for issue #248,
+  which is not mended here: a fetch without TLS that took an answer
+  which had arrived for missing.
+  Checked: the turn at a kernel, as the issue's transcript has it.
+  `take-record` is defined again at the prompt so that it sleeps a second
+  whenever it finds no whole record during a greeting, which gives the
+  other thread its turn there. The kernel of 0.0.86 then ends each of two
+  fetches with `10.0.2.2 has sent nothing for 10 seconds`, and the kernel
+  of 0.0.87 fetches both, with the sleep in each. Two thousand fetches of
+  one small file by HTTPS at the new kernel, one after the other, ended
+  with no error, and the packets of that boot have two thousand
+  connections. The new check of the host tests fails where the wait is
+  the old one, lisp/tls.lisp of 0.0.86 under these tests: the fetch gives
+  `10.0.2.2 has sent nothing for 3 seconds`, three seconds being what the
+  tests give the other side. Where it passes it takes 18 thousandths of a
+  second, on the network of the fetch before it. It was first written
+  with a network of its own, and in that form the host tests ran eight at
+  once, five rounds with nothing beside them: every check of the network
+  and of TLS passed in all forty runs, and two runs failed one check
+  each, the same one both times, of the hint of a parenthesis, which
+  looks before the hint is drawn (issue #360). As it is now, the check
+  was run two hundred times over in each of five runs of the tests, every
+  one of them beside three others on a Mac that its battery had made
+  slow: a thousand times, and it never failed.
+  What those runs met besides, in main's tests as they are, with twelve
+  of them at once to be sure that it is so without this change: a long
+  fetch in records of 100 bytes runs out of the tests' three seconds on a
+  computer that is busy enough, five runs in twelve (issue #362), and a
+  check of Emma's asks for a thread twice in one look, one run in twelve
+  (issue #363). And eight at once take 112 to 115 seconds of the tests'
+  own 120 on the Mac by now: a round with browsers at work beside it was
+  ended by that limit in six of its eight runs (issue #122).
+  `make test` on the Mac: 53,646 host checks and the 23 boots in 702
+  seconds, for 700 on main's tree the same hour, and no boot took longer
+  than main's: the first x86_64 boot 63 seconds for 64, the boot that
+  fetches 12 for 12, the boot that collects 41 for 42. The packets of the
+  boot that fetches are 1.2 MB, 11,066 packets, and `tcpdump` reads them.
+  `make screenshot` and `make site`. In a container of Ubuntu 26.04, with
+  CI's QEMU (10.2.1) and SBCL (2.6.0): `make`, `make test` and `make
+  site`, the first x86_64 boot 78 seconds of its 180, the boot that
+  fetches 56 of 300, with its packets kept there as well, and the boot
+  that collects 397 of 900; and the host tests once more there with the
+  check as it is now.
+  Copies of Julio's two disks (`cp -c`) took 0.0.87 at once, with 33
+  forms of `/home/defined.lisp`, four variables, the time zone and the
+  order of the launcher's list as they were, and after a second start his
+  six commands that push, pull and load ran.
+
+- **The manual's tables in a phone's window** (2026-11-30, issue #97; the
+  system is as it was, and so is its version). In a window 390 pixels
+  wide the user manual was 529 pixels wide, and could be pushed sideways.
+  Four of its 33 tables reached past the window, the first one under
+  "Under QEMU" and the one of the types among them, whose first columns
+  are kept on one line, and so did five names of the lists at its end,
+  the longest of them `clara.mop:generic-function-argument-precedence-order`,
+  which were not there when the issue was written; at 320 pixels ten
+  tables did, and 31 names and pieces of code. Below 40rem, which is 640
+  pixels, a row of a table is two lines now: what is explained, and under
+  it, a little to the right, the explanation, the third of the issue's
+  three ways. A table that scrolled in a box of its own, the first way,
+  would have had its sentences read through a slit, and columns that
+  break, the second, leave the second column a hundred pixels beside the
+  longest piece of code. In the same windows a piece of code that is
+  longer than a line breaks where it has to, and a name in a list of
+  names stays whole as long as a line has room for all of it. Above 40rem
+  nothing is changed: the tables stand side by side from 641 pixels on,
+  where the narrowest second column has 212 pixels.
+  ACCESSIBILITY.md loses the line that named this issue.
+  Checked: a browser was asked how wide the page is
+  (`document.documentElement.scrollWidth`), Chrome in a frame of each
+  width and Safari's engine in a window of it. On main the page is 529
+  pixels wide in Chrome and 542 in Safari's engine, at 390 pixels and at
+  320. With the change it is as wide as the window and no wider, in
+  Chrome at 320, 360, 375, 390, 414, 430, 480, 560, 600 and 640 pixels,
+  where every row is two lines, and at 641, 680, 768, 1024 and 1280,
+  where all 33 tables stand side by side; in Safari's engine at 320,
+  375, 390, 430 and 640, and at 641 and 1024. The front page and the
+  milestones' page are as wide as the window at 320 and at 390, as they
+  were. Looked at in Chrome, light and dark, in Firefox and in Safari's
+  engine, 390 pixels wide and 320: the first table, the one of what the
+  system needs of a machine, the one of what goes wrong, with its row of
+  headings, and the lists of names, where the names of CLARA.MOP that
+  are longer than a line break inside their own box. Pictures of the
+  first 20,000 pixels of the page, 1280 pixels wide and 641, are the
+  same as main's to the byte. Not tried: a screen reader, which a
+  browser may no longer tell that a table is one once its rows are laid
+  out as blocks (issue #361).
 
 Infrastructure, for sessions with budget left over:
 

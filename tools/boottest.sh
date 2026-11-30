@@ -54,7 +54,10 @@
 #                 connects to another port of this computer is handed on to
 #                 the port 7007 of the machine, and the web server does that
 #                 when it is asked for /knock/<text>, and answers with what
-#                 the machine said)
+#                 the machine said. What goes over the wire of such a
+#                 machine is kept in build/packets-<name>.pcap, the first
+#                 128 bytes of each packet, for `tcpdump -nn -ttt -r`: when
+#                 a fetch goes wrong, that says which side went quiet)
 #        CERTS=directory (and the same directory by HTTPS, on another port,
 #                 which is {{secure}} in the session: the certificates that
 #                 the server shows are the ones in that directory, which
@@ -95,8 +98,9 @@ asked=build/asked-$name.txt
 scratch=build/scratch-$name.img
 boot=build/boot-$name.img
 wav=build/sound-$name.wav
+packets=build/packets-$name.pcap
 mkdir -p build
-rm -f "$shot" "$sock" "$keys" "$orders" "$answers" "$heard" "$asked" "$typing".* "$scratch" "$wav"
+rm -f "$shot" "$sock" "$keys" "$orders" "$answers" "$heard" "$asked" "$typing".* "$scratch" "$wav" "$packets"
 
 # What the machine plays goes into a file, at the pace that its card plays
 # at, so that the file has the numbers that the machine sent and no others.
@@ -112,9 +116,15 @@ export SOUND
 : > "$log"
 
 # A machine that is to fetch something gets somewhere to fetch it from,
-# which lasts as long as this script does.
-port=0 secure=0 knock=0
+# which lasts as long as this script does. And what the two say to each
+# other is kept, as QEMU's network saw it: a fetch that fails now and then
+# says that the other side sent nothing, or ended the connection, and the
+# packets say whether it did (issues #96 and #248). The network is the one
+# that tools/run.sh makes, which it calls `net`; a machine that was given
+# another with NET= keeps none.
+port=0 secure=0 knock=0 dump=
 if [ -n "${SERVE:-}" ]; then
+    [ -n "${NET+given}" ] || dump="-object filter-dump,id=packets,netdev=net,file=$packets,maxlen=128"
     rm -f "build/serve-$name.port"
     python3 -I tools/serve.py "$SERVE" "build/serve-$name.port" ${CERTS:+"$CERTS"} > "build/serve-$name.log" 2>&1 &
     server=$!
@@ -286,8 +296,8 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
 # would take it for keys pressed at its own console.
 mkfifo "$keys"
 exec 3<> "$keys"
-# shellcheck disable=SC2086 # the drives are several words
-DISK="$boot" WORK="$work" SERIAL=stdio tools/run.sh "$arch" -display none -monitor "unix:$sock,server=on,wait=off" $drives "$@" \
+# shellcheck disable=SC2086 # the drives are several words, and so is what keeps the packets
+DISK="$boot" WORK="$work" SERIAL=stdio tools/run.sh "$arch" -display none -monitor "unix:$sock,server=on,wait=off" $drives $dump "$@" \
     -drive "if=none,id=scratch,format=raw,file=$scratch" -device virtio-blk-pci,drive=scratch \
     < "$keys" > "$log" 2> "build/qemu-$name.log" 3>&- &
 pid=$!
@@ -428,6 +438,11 @@ check_sound() {
     diff -u "build/hear-$name.txt" "build/heard-$name.txt"
 }
 
+# Where the packets of a machine that fetches are, said when its boot fails.
+wire() {
+    [ ! -s "$packets" ] || echo "boottest $name: what went over its wire is in $packets (tcpdump -nn -ttt -r $packets)"
+}
+
 # The lines that the boot report has to have, when some were asked for.
 expected() {
     [ -n "${EXPECT:-}" ] || return 0
@@ -456,6 +471,7 @@ while [ "$i" -lt $((timeout * 4)) ]; do
         stop_qemu
         if [ "$part" -gt 0 ] && ! check_session; then
             echo "boottest $name: FAILED, the kernel did not answer $session as written (above: -expected, +heard)"
+            wire
             exit 1
         fi
         expected || exit 1
@@ -511,6 +527,7 @@ stop_qemu
 [ -s "$shot" ] && echo "boottest $name: the screen as it was is in $shot"
 at=$(LC_ALL=C grep -a -o 'RIP=[0-9a-f]*\| PC=[0-9a-f]*' "$answers" 2> /dev/null | tr -d ' ' | tr '\n' ' ')
 [ -z "$at" ] || echo "boottest $name: its processor was at $at(every register is in $answers)"
+wire
 echo "boottest $name: FAILED, no '$marker' after $((i / 4))s of ${timeout}s"
 echo "--- qemu ---"; cat "build/qemu-$name.log"
 echo "--- serial ---"; tail -40 "$log"

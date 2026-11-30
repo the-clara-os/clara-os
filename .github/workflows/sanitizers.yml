@@ -89,6 +89,7 @@ jobs:
             build/monitor-*.log
             build/fsck-*.log
             build/serve-*.log
+            build/packets-*.pcap
             build/screen-*.png
             build/heard-*.txt
             build/sound-*.wav

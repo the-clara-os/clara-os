@@ -22128,6 +22128,29 @@ second
 ;; behind what they carry, and after a word of an older TLS that means nothing; when the machine is asked who it is, which
 ;; it answers with no certificate; and when tickets for another day come before the answer.
 (check (list *hello* '((:named "releases.test") (:word) (:goodbye 0))) (kept-closed "https://releases.test/hello.txt"))
+;; The other side's greeting arrives between the machine's look for a record and its wait (issue #96): the thread that
+;; takes what arrives has its turn there. On the network of the fetch above, the first look of a greeting is made to say
+;; that no record is there, which is so of a server that has not answered yet, and to say it only when the network has
+;; heard that the machine has all of its greeting. That is all that the other side has to say until it is answered: a
+;; machine that waits for more than there is then, and not for the record, waits until its patience is over, and says
+;; that nothing was sent.
+(check (list *hello* t)
+       (let ((take #'clara.tls::take-record) (looked nil) (arrived nil))
+         (unwind-protect
+              (progn
+                (setf (symbol-function 'clara.tls::take-record)
+                      (lambda (session)
+                        (if (or looked (clara.tls::session-open session))
+                            (funcall take session)
+                            (let ((port (clara.net::connection-port (clara.tls::session-connection session))))
+                              (setq looked t
+                                    arrived (eventually (lambda ()
+                                                          (let ((served (find port (network-connections *network*) :key #'served-port)))
+                                                            (and served (plusp (served-heard served))
+                                                                 (= (served-heard served) (length (served-answer served))))))))
+                              nil))))
+                (list (fetched "https://releases.test/hello.txt") arrived))
+           (setf (symbol-function 'clara.tls::take-record) take))))
 (dolist (accident '(:apart :pieces :padded :old-word :tickets :no-goodbye :with-more))
   (check (list accident *hello* (if (eq accident :no-goodbye) '((:named "releases.test") (:word) (:goodbye 0)) '((:named "releases.test") (:word) (:goodbye 0))))
          (cons accident (kept-closed "https://releases.test/hello.txt" :accident accident))))
