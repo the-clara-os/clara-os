@@ -4,14 +4,17 @@
 usage: python3 -I site/build.py [out-dir]      (default: build/site)
        python3 -I site/build.py --sessions <dir>
 
-The pages are site/index.html and site/manual.html, the user manual, with
-their {{...}} marks filled in from the repository, so that the site cannot
-fall behind it:
+The pages are site/index.html, site/manual.html, the user manual, and
+site/milestones.html, the list of every version, with their {{...}} marks
+filled in from the repository, so that the site cannot fall behind it:
 
   {{version}}
       CLARA_VERSION in kernel/kernel.h
   {{done}} {{total}} {{latest}} {{roadmap}}
       from the milestone list in ROADMAP.md
+  {{since}}
+      from the list under "Infrastructure, done" there, which is the work
+      beside the milestones and since the last of them
   {{screenshot}}
       the version that site/boot.png is a picture of, which is written in
       the picture itself (below)
@@ -19,8 +22,8 @@ fall behind it:
       the text drawn with the console's font, fonts/spleen-8x16.bdf, one
       inline SVG per word
   {{style}}
-      in the manual: the style sheet of site/index.html, which the two
-      pages share
+      in the other two pages: the style sheet of site/index.html, which
+      all three share
 
        python3 -I site/build.py --screenshot <png> <serial log>
 
@@ -42,7 +45,13 @@ class "session again"), and `make test` boots both.
 A page's links into itself are held as well: one that names an id which is
 not there stops the build, and so does an id that is there twice, since a
 browser goes to the first of the two and a link to the second lands in
-another chapter.
+another chapter. So does a link to a page that the site does not have.
+
+And the versions: the two lists of ROADMAP.md say which piece of work each
+version was, and the build stops when the kernel's version is in neither,
+when two entries record one version, or when a number between two that are
+recorded is missing. The page of the milestones shows what the lists say,
+so a version cannot go by without a line there.
 
 Nor can the picture on the front page, site/boot.png, which is what a
 screen showed at the end of `make test`. --screenshot makes it of such a
@@ -169,13 +178,17 @@ def check_names(manual):
         sys.exit("site/build.py: site/manual.html is behind the kernel:\n  " + "\n  ".join(problems))
 
 
-def check_anchors(name, page):
-    """A page's links into itself against its ids: stops the build when a
-    link names an id that is not there, or an id is there twice."""
+def check_anchors(name, page, pages):
+    """A page's links into itself against its ids, and its links to other
+    pages of the site against the pages there are: stops the build when a
+    link names an id that is not there, an id is there twice, or a link
+    names a page that is not built."""
     ids = re.findall(r'\sid="([^"]*)"', page)
     links = set(re.findall(r'\shref="#([^"]*)"', page))
+    others = set(re.findall(r'\shref="([\w.-]+\.html)(?:#[^"]*)?"', page))
     problems = [f"the id {anchor} is there {ids.count(anchor)} times" for anchor in sorted(set(ids)) if ids.count(anchor) > 1]
     problems += [f"a link goes to #{anchor}, and nothing has that id" for anchor in sorted(links - set(ids))]
+    problems += [f"a link goes to {other}, and the site has no such page" for other in sorted(others - set(pages))]
     if problems:
         sys.exit(f"site/build.py: site/{name} does not lead where it says:\n  " + "\n  ".join(problems))
 
@@ -254,15 +267,95 @@ def milestones(roadmap):
     return groups
 
 
+def pieces(roadmap):
+    """What ROADMAP.md lists under "Infrastructure, done", the work beside
+    the milestones and since the last of them, in the order of the file, as
+    [(title, (year, month, day), version or None, [issue, ...]), ...]. An
+    entry begins `- **Title** (2026-11-22, version 0.0.49).` or, when it
+    left the system as it was, `- **Title** (2026-11-22, issue #39; ...)`,
+    and either may go on to the next line."""
+    lines, out = roadmap.split("\n"), []
+    if "Infrastructure, done:" not in lines:
+        return out
+    n = lines.index("Infrastructure, done:") + 1
+    while n < len(lines) and (not lines[n] or lines[n].startswith(("- ", "  "))):
+        if lines[n].startswith("- "):
+            head = " ".join(line.strip() for line in lines[n:n + 3])
+            entry = re.match(r"- \*\*(.+?)\*\* \((\d{4})-(\d\d)-(\d\d), ([^)]*)\)", head)
+            version = re.match(r"version (\d+(?:\.\d+)*)", entry.group(5)) if entry else None
+            issues = re.findall(r"#(\d+)", entry.group(5).partition(";")[0]) if entry and not version else []
+            if not version and not issues:
+                sys.exit(f"site/build.py: ROADMAP.md, line {n + 1}: an entry under \"Infrastructure, done\" has to begin"
+                         " `- **Title** (2026-11-22, version 0.0.49)`, or have `issue #39; ...` where the version is")
+            out.append((entry.group(1), entry.group(2, 3, 4), version.group(1) if version else None, issues))
+        n += 1
+    return out
+
+
+def check_versions(recorded, kernel):
+    """The versions that ROADMAP.md records, as [(version, entry), ...],
+    against each other and against the kernel's: stops the build when the
+    kernel's version has no entry, when an entry is ahead of the kernel,
+    when two entries record one version, or when a number between two that
+    are recorded is recorded nowhere."""
+    def number(version):
+        return tuple(int(part) for part in version.split("."))
+
+    def name(numbers):
+        return ".".join(str(part) for part in numbers)
+
+    entries = {}
+    for version, entry in recorded:
+        entries.setdefault(number(version), []).append(entry)
+    problems = [f"version {name(version)} is recorded by {len(names)} entries: {', '.join(names)}"
+                for version, names in sorted(entries.items()) if len(names) > 1]
+    if number(kernel) not in entries:
+        problems.append(f"no entry records version {kernel}, which is the kernel's")
+    problems += [f"{names[0]} is recorded as version {name(version)}, and the kernel is at {kernel}"
+                 for version, names in sorted(entries.items()) if version > number(kernel)]
+    known = sorted(version for version in entries if version <= number(kernel))
+    for before, after in zip(known, known[1:]):
+        if before[:-1] == after[:-1]:
+            problems += [f"no entry records version {name(before[:-1] + (patch,))}" for patch in range(before[-1] + 1, after[-1])]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md does not say which piece of work each version was:\n  " + "\n  ".join(problems))
+
+
+MONTHS = ("January", "February", "March", "April", "May", "June",
+          "July", "August", "September", "October", "November", "December")
+
+
 def roadmap_html(groups):
+    """The milestones, a group of the roadmap at a time. The spaces between
+    the parts of a row are for what shows a page without its style sheet,
+    Ares for one: a row is words there, and they must not run together."""
     out = ['<div class="roadmap">']
     for group, items in groups:
         out.append(f"<div><h3>{html.escape(group)}</h3><ol>")
         for code, title, version in items:
             state = ' class="done"' if version else ""
-            stamp = f'<span class="version">{version}</span>' if version else ""
-            out.append(f"<li{state}><span>{code}</span><span>{html.escape(title)}</span>{stamp}</li>")
+            stamp = f' <span class="version">{version}</span>' if version else ""
+            out.append(f"<li{state}><span>{code}</span> <span>{html.escape(title)}</span>{stamp}</li>")
         out.append("</ol></div>")
+    out.append("</div>")
+    return "\n    ".join(out)
+
+
+def pieces_html(items):
+    """The work beside the milestones and since them, a day at a time. A
+    piece that left the system as it was has no version, and shows the
+    issue that it settled where the version would be."""
+    out, day = ['<div class="roadmap since">'], None
+    for title, date, version, issues in items:
+        if date != day:
+            if day:
+                out.append("</ol></div>")
+            day = date
+            out.append(f'<div><h3><time datetime="{"-".join(date)}">{int(date[2])} {MONTHS[int(date[1]) - 1]} {date[0]}</time></h3><ol>')
+        stamp = version or ", ".join(f'<a href="https://github.com/the-clara-os/clara-os/issues/{issue}">#{issue}</a>'
+                                     for issue in issues)
+        out.append(f'<li class="done"><span>{html.escape(title)}</span> <span class="version">{stamp}</span></li>')
+    out.append("</ol></div>")
     out.append("</div>")
     return "\n    ".join(out)
 
@@ -282,19 +375,25 @@ def main():
         return
     check_names(manual)
     index = read("site", "index.html")
-    for name, page in (("index.html", index), ("manual.html", manual)):
-        check_anchors(name, page)
+    pages = {"index.html": index, "manual.html": manual, "milestones.html": read("site", "milestones.html")}
+    for name, page in pages.items():
+        check_anchors(name, page, pages)
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "site")
-    groups = milestones(read("ROADMAP.md"))
+    roadmap = read("ROADMAP.md")
+    groups, since = milestones(roadmap), pieces(roadmap)
     items = [item for _, group in groups for item in group]
     done = [item for item in items if item[2]]
     if len(items) < 10 or not done:
         sys.exit("site/build.py: could not find the milestone list in ROADMAP.md")
+    if not since:
+        sys.exit("site/build.py: could not find the list under \"Infrastructure, done\" in ROADMAP.md")
     font = load_font(read("fonts", "spleen-8x16.bdf"))
 
     version = re.search(r'#define CLARA_VERSION "([\d.]+)"', read("kernel", "kernel.h"))
     if not version:
         sys.exit("site/build.py: could not find CLARA_VERSION in kernel/kernel.h")
+    check_versions([(item[2], f"{item[0]} {item[1]}") for item in done] + [(piece[2], piece[0]) for piece in since if piece[2]],
+                   version.group(1))
 
     with open(os.path.join(SITE, "boot.png"), "rb") as f:
         shown = pictured(f.read(), "site/boot.png")
@@ -309,10 +408,11 @@ def main():
         "total": str(len(items)),
         "latest": f"{done[-1][0]}, {done[-1][1]}",
         "roadmap": roadmap_html(groups),
+        "since": pieces_html(since),
     }
     values["style"] = re.search(r"<style>\n(.*?)</style>", index, flags=re.S).group(1)
     os.makedirs(out, exist_ok=True)
-    for name, page in (("index.html", index), ("manual.html", manual)):
+    for name, page in pages.items():
         page = re.sub(r"<!-- The source of the ClaraOS .*?-->\n", "", page, count=1, flags=re.S)
         page = re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
         page = re.sub(r"\{\{spleen:(.*?)\}\}", lambda m: spleen(m.group(1), font), page)

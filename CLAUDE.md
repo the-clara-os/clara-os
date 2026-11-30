@@ -61,7 +61,8 @@ Rules:
   `make font`; never edit it by hand.
 - The version is `CLARA_VERSION` in kernel/kernel.h. Every finished piece
   of work bumps the patch number in the same change, and its ROADMAP.md
-  entry records the version. Work that leaves the system as it was, a
+  entry records the version, which `make site` holds it to (the website,
+  below). Work that leaves the system as it was, a
   page of the website or a document, bumps nothing, and its entry names
   the issue: the number is the system's, a new one is published as a
   release at the merge (below), and every machine that is told to upgrade
@@ -3048,7 +3049,8 @@ Rules:
   entry says the number, and the pull request that closes an issue takes
   out what ROADMAP.md says of it. Before starting an issue, read the
   group of the milestone that it belongs to there.
-- The website, https://claraos.org, is site/index.html, filled in by
+- The website, https://claraos.org, is site/index.html, with the user
+  manual and site/milestones.html beside it, filled in by
   site/build.py from ROADMAP.md, kernel/kernel.h (the version)
   and the console font (`make site`, then open build/site/index.html), and
   published by .github/workflows/site.yml on every push to main that touches
@@ -3062,8 +3064,26 @@ Rules:
   again (issues #102 and #185). Look at that run after every merge that
   starts it, beside CI's: when it failed, the site and the release are
   still those of the merge before, and `gh run rerun <id> --failed` runs
-  it again. The page reads the milestone
-  entries of ROADMAP.md, so keep their form.
+  it again. The front page counts the milestone
+  entries of ROADMAP.md, and site/milestones.html (Julio's issues #91 and
+  #92: the list was too long for the front page, and no version after
+  the milestones showed anywhere) lists them and, under the day of each,
+  the entries under "Infrastructure, done": so keep the form of both. An
+  entry of the second list begins `- **Title** (2026-11-22, version
+  0.0.49).`, or, when it left the system as it was, `- **Title**
+  (2026-11-22, issue #39; the system is as it was, and so is its
+  version).`, and the page shows the issue where the version would be.
+  `make site` stops at an entry that begins another way, and holds the
+  versions: the kernel's has to be in an entry, none in two, no entry
+  ahead of the kernel, no number missing between two that are recorded.
+  So a bump without its entry stops CI, and nothing is added to that page
+  by hand. A row of the lists is a dot, the milestone's code where there
+  is one, what the piece is called and its version, and what a row is
+  called may go on to a second line, below itself: look at the page as
+  narrow as a phone after a change to its style (Chrome's window is never
+  narrower than 500 pixels, so a narrow page is looked at in a frame of a
+  wider one). A link from one page of the site to another has to name a
+  page that is built, or `make site` stops as it does for an id.
 - The user manual is site/manual.html, the second page of the website
   (Julio, 2026-11-17: it "should have everything a user needs to operate
   ClaraOS, from installation to command line operations", and "should be
@@ -3102,6 +3122,25 @@ Rules:
   The prose is nobody's to check but the writer's: read the chapter that
   a change touches, and look at the page as it is built
   (build/site/manual.html), not only at its source.
+- What GitHub asks of a community (Julio's issue #94) is six files, and
+  each says of the project what is so, which makes it a thing to keep
+  true: a change that makes a sentence of one untrue changes the sentence
+  in the same pull request. CODE_OF_CONDUCT.md is the Contributor
+  Covenant 2.0 as GitHub offers it, with the way to report filled in
+  (GitHub's "Report content", since no address is published): leave its
+  words alone. SECURITY.md says that the newest version alone is looked
+  after (Julio: "fix forward"), that a vulnerability is reported with
+  GitHub's form, and what counts as one: when the system comes to take
+  something new from outside the machine, it goes into that list.
+  ACCESSIBILITY.md has two lists, what works and what does not yet, the
+  second with an issue for each line: a key, a setting or a way to reach
+  a window that comes or goes changes them, and a line goes out with the
+  pull request that closes its issue. CONTRIBUTING.md is this file in a
+  page, for a person: what a pull request has to pass is said there too.
+  The templates, .github/ISSUE_TEMPLATE/bug.md and feature.md and
+  .github/pull_request_template.md, are for the website's forms:
+  `gh issue create --body-file` and `gh pr create --body-file` pass them
+  by, and an issue of a session's is written as before.
 - CI (.github/workflows/ci.yml) runs `make`, `make test` and `make site` on
   Ubuntu for every pull request and every push to main. Ubuntu's clang and
   QEMU are older than Homebrew's, and the runners have no hardware

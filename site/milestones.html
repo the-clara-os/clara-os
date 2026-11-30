@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- The source of the ClaraOS milestones page. site/build.py fills in the
+     {{...}} marks, as it does for index.html. Both lists come from
+     ROADMAP.md: {{roadmap}} is its milestone list, and {{since}} is the
+     list under "Infrastructure, done", which is the work beside the
+     milestones and since the last of them. So nothing is added here by
+     hand: a piece of work shows on this page once its entry is in
+     ROADMAP.md in the form of the ones before it, and the build stops when
+     the kernel has a version that no entry records. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClaraOS milestones</title>
+<meta name="description" content="Every version of ClaraOS and what it brought: the milestones of the roadmap, and the work that came beside them and after.">
+<meta property="og:title" content="ClaraOS milestones">
+<meta property="og:description" content="Every version of ClaraOS and what it brought.">
+<meta property="og:url" content="https://claraos.org/milestones.html">
+<meta property="og:image" content="https://claraos.org/sun.png">
+<link rel="canonical" href="https://claraos.org/milestones.html">
+<link rel="icon" href="sun.png">
+<style>
+{{style}}
+/* The milestones: the same page with a lower sky, as the manual is. */
+.screen .frame { padding-bottom: 2.6rem; }
+.screen a { text-decoration: none; }
+.ours { margin-top: 22px; }
+@media (min-width: 62rem) {
+  .screen .frame { padding-bottom: 2.6rem; }
+  .ours { max-width: none; margin-top: 26px; }
+}
+main { padding-top: 2.5rem; }
+section { margin-top: 4.2rem; }
+/* A list is groups, in one column on a narrow window and in two on a wide
+   one, read down the first and then down the second, with no group cut in
+   two. A group is a heading and its rows, and a row is a dot, the
+   milestone's code where there is one, what the piece is called, and its
+   version. A row has the room to stay one line on most windows; where it
+   has not, what it is called goes on below itself, and the dot, the code
+   and the version stay with its first line. */
+.roadmap { max-width: 30rem; margin: 2.2rem 0 0; }
+.roadmap > div { padding-bottom: 2rem; break-inside: avoid; }
+@media (min-width: 62rem) { .roadmap { max-width: none; columns: 2; column-gap: 3.5rem; } }
+.roadmap h3 { margin: 0 0 .5rem; font-size: 1em; }
+.roadmap ol { list-style: none; margin: 0; padding: 0; }
+.roadmap li { display: grid; grid-template-columns: .8rem 3.1em 1fr auto; column-gap: .55rem; align-items: baseline; padding: .18rem 0; color: var(--muted); }
+.roadmap li::before { content: ""; align-self: start; width: .7rem; height: .7rem; margin-top: .5em; margin-top: calc((1lh - .7rem) / 2); border: 2px solid currentColor; border-radius: 50%; }
+.roadmap li.done { color: var(--text); }
+.roadmap li.done::before { border: 0; background: var(--sun); }
+.roadmap .version { font-size: .9em; color: var(--muted); white-space: nowrap; }
+.since li { grid-template-columns: .8rem 1fr auto; }
+</style>
+</head>
+<body>
+
+<header class="screen" id="top">
+  <div class="frame">
+    <p class="boot"><a href="./">{{spleen:ClaraOS {{version}} on aarch64: the machine is ours}}</a></p>
+    <h1 class="ours">{{spleen:Milestones}}</h1>
+  </div>
+</header>
+
+<main class="frame">
+  <p class="lede">Every version of ClaraOS, and what it brought.</p>
+  <p>ClaraOS is at version {{version}}. {{done}} of the {{total}} milestones of its roadmap are finished, the latest being {{latest}}. Each was sized for one working session, and counts as finished when the machine boots and passes its own checks on both architectures.</p>
+  <p>Since the last of them the work comes from the <a href="https://github.com/the-clara-os/clara-os/issues">issues</a> of the repository, and every piece that changes the system gets the next version. The <a href="https://github.com/the-clara-os/clara-os/blob/main/ROADMAP.md">roadmap</a> says what each of these holds and what was left open along the way, and <a href="./">the front page</a> says what ClaraOS is.</p>
+
+  <section id="milestones">
+    <h2>{{spleen:The milestones}}</h2>
+    {{roadmap}}
+  </section>
+
+  <section id="since">
+    <h2>{{spleen:Beside them and since}}</h2>
+    <p>What was built between the milestones and after them, under the day it was finished. A piece that left the system as it was, a page of this website or a change to how it is tested, has no version, and names the issue that it settled.</p>
+    {{since}}
+  </section>
+</main>
+
+<footer class="frame">
+  <p>This page is for ClaraOS {{version}}, and is built from <a href="https://github.com/the-clara-os/clara-os">the repository</a> with the system: the lists are the ones that its ROADMAP.md keeps, and a version that had no line there would stop the build. <a href="./">ClaraOS</a></p>
+</footer>
+
+</body>
+</html>
