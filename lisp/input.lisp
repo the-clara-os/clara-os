@@ -686,8 +686,7 @@
             (format t "input: ~A is ~A, ~A~%" (clara.pci:location pci) (input-kind input) (input-name input)))
         (error (condition)
           (format t "input: ~A did not start: ~A~%" (clara.pci:location pci) condition)))))
-  (setq clara.usb:*arrival* #'usb-arrived
-        clara.usb:*departure* #'usb-departed)
+  (clara.usb:take-devices :input #'usb-arrived #'usb-departed)
   (clara.usb:start)
   (when (null *inputs*)
     (format t "input: no keyboard and no mouse that has a driver here: the serial port is where to type~%"))

@@ -37,7 +37,7 @@ Build with `make` (Homebrew's llvm and lld under /opt/homebrew/opt when they
 are there, otherwise clang and lld-link from the PATH; `LLVM=` and `LLD=`
 name other directories). `make test` runs the host tests of the Lisp
 files under SBCL (`make host-test`, a minute), then boots both
-architectures headless under QEMU, twenty-one boots in some six minutes,
+architectures headless under QEMU, twenty-three boots in some ten minutes,
 types a session at each kernel, and saves what each screen shows to
 build/screen-<name>.png; look at those images when a change touches the
 display. `make run-aarch64` and `make run-x86_64` open a QEMU window with
@@ -175,7 +175,8 @@ Rules:
   boot of `make test` comes that way: after a change there, try it by
   hand with a scratch disk in /tmp, opened with `hdiutil attach`, and
   never with a disk of Julio's that is mounted.
-- Disks and files. lisp/disk.lisp is the driver for virtio's disks:
+- Disks and files. lisp/disk.lisp is the driver for virtio's disks, and
+  for the disks of USB (below, under USB):
   sectors of 512 bytes, into and out of page frames, one request at a
   time. lisp/fat.lisp reads FAT volumes on them, and hands the language
   its two functions with `clara:provide-files`; OPEN, LOAD, PROBE-FILE
@@ -545,14 +546,16 @@ Rules:
 - What DISASSEMBLE writes is in a session and in the manual, and a line
   of a session that begins with two spaces is one that is typed: a line of
   a listing begins with its number.
-- `make test` boots twenty-one times. Three machines, x86_64, AArch64 with GIC
+- `make test` boots twenty-three times. Three machines, x86_64, AArch64 with GIC
   version 3, and AArch64 emulated with GIC version 2, whose files in build/
   are named aarch64-gic2, each from a disk of another kind, and each twice:
   the first boot is typed tools/session.txt, which ends by saving the world,
   and the second, named with `-resumed` at its end, starts from that image
   and is typed tools/resumed.txt. Then each of the three once more from
   that world with the devices that UTM gives a machine (`UTM=1`,
-  tools/utm.txt; below, under USB). Then AArch64 once more for
+  tools/utm.txt; below, under USB), and a machine of each processor with
+  a hub, a keyboard behind it and disks of USB (x86_64-usb, aarch64-usb,
+  tools/usb.txt; below, under USB). Then AArch64 once more for
   the collector at every safe point of the evaluator (aarch64-stress). Its
   disk is the one that the first AArch64 session left, with two things on it
   for that boot: the saved world with a byte changed, which the kernel has
@@ -1910,23 +1913,58 @@ Rules:
   length of the file.
 - USB (lisp/usb.lisp; DESIGN.md has what was decided). Everything that
   speaks to a controller runs in the controller's thread, or in START
-  before that thread exists: `control`, `listen-at`, a command, a look at
-  a port. Whoever takes devices is called from there (`*arrival*`,
-  `*departure*`) and may ask a device things; what it does with a report
-  it does in a thread of its own, since a report is handed over in the
-  controller's thread, which has other devices to hear. A ring is
-  written with the lap's bit last, by `ring-put`, and nothing else
+  before that thread exists: `control`, `listen-at`, `carry`, a command, a
+  look at a port. Whoever takes devices (`take-devices`, under a name)
+  is called from there and may ask a device things; what it does with a
+  report it does in a thread of its own, since a report is handed over in
+  the controller's thread, which has other devices to hear. Whatever
+  speaks to a device from another thread, at any time after the start,
+  goes through `in-turn`: lisp/disk.lisp's START is such a thread, since
+  the controllers' threads run by then, and a disk that it opened itself
+  lost the controller's answers to the other thread, one run in two. A
+  ring is written with the lap's bit last, by `ring-put`, and nothing else
   writes one. What a command is told goes through `fill-input` and
   `fill-endpoint`, which write every word of the contexts that the flags
   name: the page is one for all commands, and the controller reads no
   context that the flags do not name. A function there cannot be called
   LISTEN, nor a part of a
   card STREAM: both are Common Lisp's, and SBCL refuses the file.
-- The controller of the tests (`add-xhci`, `new-usb` in
-  lisp/host/tests.lisp) is the other side of the rings. It fails the run
+- A place is a port of a controller (the hub is NIL) or of a hub, and
+  `look`, `arrive`, `place-look`, `place-raise` and `place-off` take one:
+  whatever is added for a port is added for both, and for the three
+  kinds of controller. A hub's endpoint is asked again by `look-around`
+  and nowhere else, after the ports that it named have been looked at:
+  asked at once, a hub answers at once with the same news, and the
+  thread never gets to the ports. What did not start has its port
+  switched off (`place-off`), or it answers in the place of the next
+  device. The waits that the specifications ask for are variables
+  (`*power*`, `*rest*`, `*watch*`, and `*hold*`, `*rest*`, `*power*` in
+  the files of the older kinds), which the tests set to a thousandth of
+  a second: a new wait is one of them, and not a number.
+- The two older kinds of controller (lisp/ehci.lisp, lisp/uhci.lisp) are
+  the controller and nothing else, with the same functions under the
+  same names: `open-controller`, `ports`, `frame`, `port-look`,
+  `port-reset`, `port-off`, `open-pipe`, `close-pipe`, `submit`,
+  `outcome`, `cancel`, `reset-toggle`. lisp/usb.lisp calls them through
+  the macro `older`, and a function that one file gets the other gets.
+  Their interrupts stay off: this system takes interrupts that are
+  messages, and those controllers have a line. So `serve` looks at such
+  a controller by itself (`poll`, `*watch*`), which every boot with one
+  pays for, and `older-run` waits for packets by the controller's own
+  count of frames first. Whatever waits there for the controller has to
+  end when the controller does nothing at all, by a count of looks or by
+  `settle`: a loop that waited for the frames alone never ended at a
+  controller that counts none. Every address that they are given has 32
+  bits (`low-memory`, and the check in `submit`).
+- The controllers of the tests (`add-xhci`, `add-ehci`, `add-uhci`,
+  `new-usb`, `new-usbs` in lisp/host/tests.lisp) are the other side of
+  the rings, the queues and the packets. The one of the newest kind
+  fails the run
   when the driver gives a command to a controller that it did not start,
   names memory that is not its own, tells it of a device or an endpoint
-  that cannot be, switches a port off by writing its register back as it
+  that cannot be, names a device by a way that leads through no hub the
+  controller was told of or without the hub that turns a slower device's
+  packets round, switches a port off by writing its register back as it
   read it, or leaves the page of a device that is gone in the table. It
   speaks of a port when a change there is news, as a real one does: a
   change that the driver left standing is spoken of once, and the next
@@ -1934,16 +1972,47 @@ Rules:
   looks at an endpoint's ring when the doorbell was rung and not before,
   as a real one does: one that looked whenever a test had a report read
   an entry that the driver was in the middle of writing, one run in
-  three. Its devices (`usb-keyboard`, `usb-mouse`, `usb-tablet`,
-  `make-udev`) answer requests with what they were made with, and
-  `:refuses`, `:mute`, and a controller's `:stuck`, `:silent`, `:mute`,
-  `:wide`, `:scratch` are the ways for either to be wrong, or another
-  kind. `usb-report` is something typed or moved, `usb-plug` a device
-  put into a port or, with NIL, pulled out. `xhc-history` is what the
-  driver had the controller do, in order, and a test of what a start
-  comes to holds it to the whole list. A name of the tests may be taken
-  already: `utf-16` was, and a second definition failed fifteen checks
-  two thousand lines further down.
+  three. The ones of the older kinds begin a frame when the driver reads
+  the register that counts frames (the one of the kind EHCI also at a
+  read of its status) and at no other time, for the same reason, and
+  fail the run for memory that is not the driver's, a list that leads
+  nowhere it should, a packet at the pace of another kind of device, an
+  interrupt switched on, and a controller that the firmware still has.
+  Every device (`usb-keyboard`, `usb-mouse`, `usb-tablet`, `usb-hub`,
+  `usb-stick`, `make-udev`) answers requests with what it was made with,
+  and fails the run when two of them answer at one address or when a
+  packet has the mark of the one before it; `:refuses`, `:mute`, a
+  controller's `:stuck`, `:silent`, `:mute`, `:wide`, `:scratch`,
+  `:deaf`, `:firmware`, and a stick's `:read-only`, `:bad`, `:plain`,
+  `:garbled`, `:lost`, `:quiet` are the ways for each to be wrong, or
+  another kind. `usb-report` is something typed or moved, `usb-plug` a
+  device put into a port of a controller or, with NIL, pulled out, and
+  `hub-plug` the same at a port of a hub. A key that a test types is
+  let go of in the next line, or it repeats into every later check.
+  `xhc-history`, `ehc-history` and `uhc-history` are what the driver had
+  a controller do, in order, and a test of what a start comes to holds
+  it to the whole list. What the threads of a machine say is read with
+  `said-until`, which waits for a test and a moment longer; a variable
+  that a controller's thread is to see, `*patience*` for one, is set and
+  not bound. A name of the tests may be taken already: `utf-16` was, and
+  a second definition failed fifteen checks two thousand lines further
+  down, and `bytes-of` was, which ended the run in the certificates. The
+  new checks cost the host tests two seconds, of the two minutes that
+  they have on CI (issue #122): time a new machine of the tests before
+  adding it.
+- Disks of USB (lisp/disk.lisp, "Disks of USB"). A second kind of disk
+  behind the four functions that the first has: `ask` hands a request to
+  `usb-ask`, which runs in the controller's turn. A command that fails is
+  followed by the one that asks why, before anything else is told the
+  disk, and a disk that says it is new or not ready yet is asked again
+  (`usb-command`). lisp/disk.lisp says that it takes devices with the
+  fourth argument of `take-devices`, since it looks through the devices
+  itself in its START: without it, the second start of a world opened
+  every disk twice. A disk that comes or goes while the machine runs is
+  told to lisp/fat.lisp (`*arrival*`, `*departure*`), which adds its
+  volumes behind the others or takes them out, and takes no lock for the
+  second: it is called in the thread that a request of the disk waits
+  for.
 - Keyboards and pointers of USB (lisp/input.lisp). What a device's
   reports are made of is read from its description (`read-fields`), and
   a report is gone through by those fields (`usb-report`); nothing there
@@ -1955,10 +2024,11 @@ Rules:
   `key-character` is added to that table too. What QEMU's monitor cannot
   do is tried by hand after a change there: a tablet's place, by QEMU's
   other socket (`-qmp unix:...`, the command `input-send-event` with
-  events of the type `abs`), and a device that is plugged in while the
+  events of the type `abs`), and a keyboard that is plugged in while the
   machine runs (`^M device_add usb-kbd,bus=usb-bus.0,id=more`, `^M
-  device_del more`), on a machine with fewer than three devices at its
-  controller, since QEMU puts the fourth behind a hub of its own.
+  device_del more`; the fourth device at one controller is put behind a
+  hub of QEMU's own making, which is looked behind). A disk that is
+  plugged in and pulled out is in tools/usb.txt.
 - Intel's sound card (lisp/hda.lisp; DESIGN.md has what was decided). A
   register of the controller is read and written as what it is, one, two
   or four bytes: QEMU's knows a register by where it begins, and gives
@@ -2002,14 +2072,42 @@ Rules:
 - A machine as UTM gives one: `UTM=1` for tools/run.sh and
   tools/boottest.sh, which is three boots of `make test` (x86_64-utm,
   aarch64-utm, aarch64-gic2-utm, tools/utm.txt), each from the world that
-  its machine's first session saved, so in the window manager. What
+  its machine's first session saved, so in the window manager. The USB
+  controller of such a machine is of the newest kind on AArch64 and, on
+  x86_64, the older kinds that QEMU's `-usb` gives that machine: one of
+  the kind EHCI and three of the kind UHCI. What
   Intel's card played is held to what the one sound of that session is
   like, in a line `^H about ...`: frame for frame is more than QEMU
-  gives for that card, which drops what it cannot keep up with. To hear
-  what a change does to such a machine that is busy, play a tone and
-  keep the machine in one long step, `(clara.unsafe:sha-512 memory
-  bytes)` over tens of megabytes, and read tools/heard.py's lines for the
-  file: a gap, and all of the tone around it.
+  gives for that card, which drops what it cannot keep up with. That
+  sound is a tone with the machine in one long step in the middle of it,
+  `(clara.unsafe:sha-512 memory bytes)` over 64 MiB, and the session
+  counts the turns that another thread had meanwhile, which is the check
+  that such a step lets other threads run (issue #89): `^H about` would
+  pass a gap. To hear what a change does to a machine that is busy, read
+  tools/heard.py's lines for the file of such a boot: 2000 thousandths
+  of a second unbroken, or a gap and the tone around it.
+- Two machines with more of USB: x86_64-usb and aarch64-usb
+  (tools/usb.txt), each from the world that its machine's first session
+  saved, with a hub, behind it the machine's one keyboard and a disk, and
+  a second disk at the controller. On x86_64 that puts the hub and what
+  hangs from it at a controller of the kind UHCI, since QEMU's hub is of
+  the slower kind, and the second disk at the one of the kind EHCI; on
+  AArch64 the second disk is at a port for the fastest devices, where a
+  device comes up without a reset. The
+  disks are copies of build/stick.img, which tools/boottest.sh makes and
+  names to QEMU when it is given `STICKS=`, and looks at afterwards as it
+  looks at the boot volume. What the kernel says by itself when a disk is
+  plugged in or pulled out is part of the session, with `{{hub}}` for
+  the place of the hub, which `HUB=` says, since it is not the same on
+  the two machines. A form there that waits for a disk to come or to go
+  waits in a loop for the last thing that changes, the volumes, and
+  after a disk has gone for the devices as well: whoever takes devices
+  is told before the device is let go of, and a wait by the clock
+  counted the devices in between, one run in four. In QEMU a device is
+  named by the ports of QEMU's
+  own counting (`port=1.3`), which are not the kernel's: `nec-usb-xhci`
+  has its ports for the fastest devices first, so QEMU's port 1 is the
+  kernel's port 5.
 - Windows (lisp/windows.lisp, the package CLARA.WINDOWS). Nothing there
   draws on the screen: what changes what the screen should show calls
   `damaged` with the rectangle, and `settle` puts the dirty rectangles
@@ -2787,7 +2885,14 @@ Rules:
   it puts the thread in the queue of what it waits for, waits, takes
   itself out, and calls `lisp_safe_point()`, returning at once when that
   says 0: the thread was told to stop, or Ctrl-C was typed. All of it in
-  a loop, because a wake says only "look again". What an interrupt
+  a loop, because a wake says only "look again". A function in C that
+  goes through as much memory as its caller says, a sum, a copy, a fill,
+  does it in pieces and comes to a safe point between two of them when
+  `lisp_attention` is set (`between` in unsafe.c; issue #89): without
+  that, no other thread runs for as long as it takes, which a sound card
+  that plays by the clock makes heard. Such a function holds no object
+  across the pieces, and returns when the safe point says 0, with what
+  it had done so far done. What an interrupt
   handler touches, an event's count and queue, is changed with
   interrupts off; everything else needs nothing, the runtime being the
   thread's. An object that holds an address of the kernel's (a thread, a
