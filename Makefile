@@ -246,7 +246,7 @@ sanitize: $(HOST)/clara
 # played, which is held to what it is like, and not to every frame, since
 # that card plays by the clock. The USB controller of such a machine is of
 # the newest kind on AArch64 and of the older kinds on x86_64, as UTM has
-# them. While the tone plays, the machine adds up 64 MiB in one step, and
+# them. While the tone plays, the machine adds up 16 MiB in one step, and
 # another thread has to have had its turns meanwhile. Then a machine of
 # each processor with more of USB (tools/usb.txt): a hub, behind it the
 # one keyboard, which has to reach the REPL's window, and a disk, and a
@@ -283,7 +283,9 @@ sanitize: $(HOST)/clara
 # (tools/at-once.txt): it has to take the system without being told, start
 # again by itself, and come to its first prompt as the other system. And
 # one machine is given a system that does not
-# come to its prompt (tools/trial.txt): it has to be the system from
+# come to its prompt (tools/trial.txt), on the larger disk, since a system
+# with kernels that check themselves no longer has room beside the first
+# on the disk of 25 MiB: it has to be the system from
 # before again when it is started the next time, and say so; and then it
 # saves a world that stands still before its prompt, which the start
 # after that one has to pass over, and the one after that, the second
@@ -413,7 +415,7 @@ test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp 
 	NAME=aarch64-at-once SESSION=tools/at-once.txt TIMEOUT=300 \
 		EXPECT='^system: .*-other is taken from another disk;;^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^world: every function and every variable that the world before had is defined in this one;;^world: it is saved as it is now' \
 		tools/boottest.sh aarch64 -machine gic-version=3 $(call SECOND,at-once)
-	NAME=aarch64-trial DISK=$(BUILD)/boot-aarch64.img SESSION=tools/trial.txt TIMEOUT=300 PANICS=1 \
+	NAME=aarch64-trial DISK=$(BUILD)/grown-aarch64.img SESSION=tools/trial.txt TIMEOUT=300 PANICS=1 \
 		EXPECT='^system: .*-broken was tried and did not come to its prompt;;^lisp: clara.image is passed over;;^world:   It is kept, and the next start tries it once more;;^world: the world that was saved did not come to its prompt a second time' \
 		tools/boottest.sh aarch64 -machine gic-version=3 $(call SECOND,broken)
 	rm -rf $(BUILD)/releases $(BUILD)/release-key $(BUILD)/certs $(BUILD)/trusted

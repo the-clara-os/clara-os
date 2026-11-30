@@ -4815,8 +4815,8 @@ Infrastructure, done:
   ahead are what they were, so a sound begins as soon as before. A step
   that is stopped in the middle, by Ctrl-C or with its thread, has done
   what it had done: a copy is half made then. The three boots with
-  UTM's devices play their tone with that sum in the middle, and count
-  the turns of a second thread meanwhile.
+  UTM's devices play their tone with a sum of 16 MiB in the middle, and
+  count the turns of a second thread meanwhile.
   Checked, for the four pieces from 0.0.83 to 0.0.86 together, of which
   the first three are one change to lisp/usb.lisp. Each driver was at a
   real kernel before the host tests had a controller for it, and came up
@@ -4862,6 +4862,25 @@ Infrastructure, done:
   form of his was passed over, a MAKE-SEQUENCE, which is issue #340 and
   was so before; and after a second start his six commands that push,
   pull and load ran. None of his files asks anything of USB.
+  What the pull request's first runs found. The boots that check
+  themselves stopped at aarch64-trial: "the disk has 5962 KiB free, and
+  the system 0.0.86-broken takes 6093". A system with such kernels is
+  213 KiB larger than a plain one, the two new files and the longer ones
+  are in it twice by then, and the disk of 25 MiB that the first AArch64
+  session leaves had 131 KiB too little. That boot starts from the
+  larger disk now, as the resumed one does; the plain build had 500 KiB
+  to spare there, which the next file would have used up. The build
+  with its boots was cancelled at its thirty minutes, in the boot that
+  collects at every safe point, on a runner that took 116 of the host
+  tests' 120 seconds (80 on the runner of main's last run) and 92 for
+  the first x86_64 boot (67): issues #93 and #122 are about those two
+  limits, and no run was needed to see that main's own tree would have
+  come within a minute of both there. What this change adds to that
+  boot was then measured, late: emulated on the Mac it takes 274
+  seconds for main's 255, since every collection there goes through a
+  world that three drivers have made a sixteenth larger. The check of
+  the long step went from 64 MiB to 16 and from two sums to one, which
+  gives the three boots with UTM's devices their time back.
   By hand, at kernels under QEMU: a keyboard plugged into a port of the
   controller of the kind EHCI and pulled out, and one behind the hub at
   the controller of the kind UHCI, typed on and pulled out; a hub

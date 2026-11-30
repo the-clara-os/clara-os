@@ -592,7 +592,12 @@ Rules:
   from the disk that its machine's first session left (tools/power.txt,
   below, under shutting down), three for upgrades, x86_64-upgrade,
   aarch64-at-once and aarch64-trial (tools/upgrade.txt, tools/at-once.txt,
-  tools/trial.txt), each with the disk of another system beside its own,
+  tools/trial.txt), each with the disk of another system beside its own
+  (the trial from the larger disk, build/grown-aarch64.img: on the one of
+  25 MiB a second system with kernels that check themselves has no room,
+  which is how `make test SANITIZE=undefined` failed on CI when the
+  system grew by two files, and the plain build had half a megabyte
+  left there),
   one that fetches a signed release of another system by HTTPS from a web
   server on this computer and upgrades to it (aarch64-network,
   tools/network.txt), and two boots for the user
@@ -2080,12 +2085,17 @@ Rules:
   like, in a line `^H about ...`: frame for frame is more than QEMU
   gives for that card, which drops what it cannot keep up with. That
   sound is a tone with the machine in one long step in the middle of it,
-  `(clara.unsafe:sha-512 memory bytes)` over 64 MiB, and the session
+  `(clara.unsafe:sha-512 memory bytes)` over 16 MiB, and the session
   counts the turns that another thread had meanwhile, which is the check
   that such a step lets other threads run (issue #89): `^H about` would
-  pass a gap. To hear what a change does to a machine that is busy, read
-  tools/heard.py's lines for the file of such a boot: 2000 thousandths
-  of a second unbroken, or a gap and the tone around it.
+  pass a gap. The check means something where the step takes four
+  hundredths of a second or more, which is every emulated machine, CI's
+  among them, and not the one that the Mac's own processor runs: 64 MiB
+  were that long there too, and cost every emulated boot seconds. To
+  hear what a change does to a machine that is busy, play a tone of two
+  seconds with 64 MiB added up half a second into it, and read
+  tools/heard.py's lines for the file of that boot: 2000 thousandths of
+  a second unbroken, or a gap and the tone around it.
 - Two machines with more of USB: x86_64-usb and aarch64-usb
   (tools/usb.txt), each from the world that its machine's first session
   saved, with a hub, behind it the machine's one keyboard and a disk, and
