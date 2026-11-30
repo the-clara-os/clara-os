@@ -4358,7 +4358,7 @@ Infrastructure, done:
   itself is given three times that, as with every time of its boots
   (`PATIENCE`). The first session is still no place for what another
   boot can show: it is typed at three machines in every run, and the
-  job has thirty minutes (issue #93).
+  job had thirty minutes (issue #93; forty-five since 2026-11-30).
   Checked: `make -n test` differs from main's in those three lines and
   in nothing else, with `SANITIZE=undefined` and without. CI's failure
   was made to happen in a container of Ubuntu 26.04 with CI's QEMU,
@@ -4917,6 +4917,101 @@ Infrastructure, done:
   start at the prompt leaves the disks of the first; #350, other steps
   that keep every thread waiting; and #351, starting the machine from a
   stick.
+
+- **A page for the milestones** (2026-11-30, issues #91 and #92; the system
+  is as it was, and so is its version). The front page listed the forty
+  milestones in two narrow columns, and two of them had no room there:
+  `the window manager's letters` and `keyboards and pointers of USB` went
+  on to a second line, with the dot of each between its two lines, and a
+  code of four characters, `M18b`, touched the words after it. The list
+  also ended where the milestones do, at 0.0.48: the 46 versions beside
+  them and since were in this file and nowhere on the website. The list
+  has a page of its own now, site/milestones.html, which is
+  https://claraos.org/milestones.html, and the front page says how many
+  milestones are finished and leads there, from the row of links under
+  its first words and from "Where it is". The page has both lists of this
+  file: the milestones, group by group, and the entries under
+  "Infrastructure, done", under the day of each, every one with its
+  version, or with the issue that it settled when it left the system as
+  it was. A row stays one line where the window has the room, which it
+  has on a desk. Where it has not, what the piece is called goes on below
+  itself, and the dot, the code and the version stay with the first line.
+  The groups are in one column on a narrow window and in two on a wide
+  one, read down the first and then down the second.
+  site/build.py makes the second list as it makes the first, and stops at
+  an entry there that begins in another form than `- **Title**
+  (2026-11-22, version 0.0.49)` or `(2026-11-22, issue #39; ...)`. It
+  holds the versions as well: the kernel's has to be in an entry, none in
+  two, no entry ahead of the kernel, and no number missing between two
+  that are recorded, so a version cannot go by without a line on that
+  page. And a link from one page of the site to another has to name a
+  page that is built.
+  Checked: the 90 entries of the two lists give 0.0.1 to 0.0.86 once
+  each. The pages were looked at in Chrome as wide as a desk, a tablet
+  and a phone, light and dark, the rows that go on to a second line among
+  them, and the lists in Firefox. Ten mistakes were planted in copies of
+  the tree, one each, and `make site` stopped at every one with a line
+  that names it: a version in the kernel that no entry has, one version
+  in two entries and the number that is then missing, an entry ahead of
+  the kernel, a milestone that is not done any more, an entry without its
+  version, one that names neither a version nor an issue, the heading of
+  the second list under another name, a link to a page that there is not,
+  and a link into a page to an id that nothing has. Not looked at: the
+  page in Ares at a kernel, which reads no style sheet. The parts of a
+  row have a space between them for it, where the front page's list had
+  none, so a row is words there and not one word.
+
+- **What GitHub asks of a community** (2026-11-30, issue #94; the system
+  is as it was, and so is its version). The six things that GitHub's list
+  of community standards found missing. CODE_OF_CONDUCT.md is the
+  Contributor Covenant, version 2.0, as GitHub offers it, with one
+  sentence of this project's: what is reported goes through "Report
+  content", which GitHub has in the menu of every comment, issue and pull
+  request, since the project publishes no address. CONTRIBUTING.md is a
+  page on how something is reported and what a pull request has to pass,
+  and names CLAUDE.md as the long version. SECURITY.md says that ClaraOS
+  fixes forward, the newest version being the only one that is looked
+  after; that a vulnerability is reported in private, with GitHub's form,
+  which was switched on for the repository with this change (private
+  vulnerability reporting); and what counts as one: what comes from
+  outside the machine, and not what a form at the prompt can do.
+  ACCESSIBILITY.md says what the aim is, what works, what does not yet
+  and where a barrier is reported, and names an issue for each thing
+  that does not: #355, the list of applications is not reached with the
+  keys, and #356, nothing reads out what a window shows, are new, beside
+  #97, #157, #177 and #214. The templates are
+  .github/ISSUE_TEMPLATE/bug.md and feature.md, which set the label, the
+  type and the assignee and ask three questions and two, and
+  .github/pull_request_template.md. README.md leads to the four
+  documents. Checked: what the documents say of the system, sentence by
+  sentence, against the manual, lisp/windows.lisp, kernel/main.c and
+  DESIGN.md; the two templates have the keys that GitHub asks of one,
+  `name` and `about`, and names of more than three characters. What
+  GitHub's own list makes of all six can be seen only once they are on
+  main.
+
+- **Forty-five minutes for CI's job** (2026-11-30, issue #93; the system
+  is as it was, and so is its version). `timeout-minutes` of the job in
+  .github/workflows/ci.yml is 45, where it was 30: the first of the three
+  ways of issue #93, which Julio picked. On the slow kind of runner, one
+  run in three, the job did not fit any more. Both runs of 0.0.83 to
+  0.0.86 on such a runner were stopped at thirty minutes (46335885337,
+  and the first attempt of 46342191807): every boot before the last had
+  passed after 18m24s, and the last, the boot that collects at every safe
+  point, was not done 640 and 671 seconds into its 900. The same commit
+  passed in 24m1s when it was started again on another runner, with that
+  boot at 434 seconds. Main's own tree had not been through that boot on
+  such a runner either: until issue #213 its runs there ended at the
+  first boot's ninety seconds. That boot is the last of `make test` and
+  has fifteen minutes of its own, so a job in which every boot keeps to
+  its time is over after some thirty-five, and forty-five leave ten for
+  the steps around them. The price: a job that stands still is found a
+  quarter of an hour later. The other two ways of the issue, a cheaper
+  stress boot and two jobs side by side, are not built, and that boot's
+  own 900 seconds are the next limit that a larger world comes to on such
+  a runner. Checked: the workflow differs in that line and in the comment
+  above it, and the pull request's own run is under the new limit, since
+  a pull request runs the workflow as its branch has it.
 
 Infrastructure, for sessions with budget left over:
 

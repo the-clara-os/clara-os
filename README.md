@@ -2,7 +2,8 @@
 
 [![CI](https://github.com/the-clara-os/clara-os/actions/workflows/ci.yml/badge.svg)](https://github.com/the-clara-os/clara-os/actions/workflows/ci.yml)
 
-Website: <https://claraos.org>. User manual: <https://claraos.org/manual.html>
+Website: <https://claraos.org>. User manual: <https://claraos.org/manual.html>.
+Every version and what it brought: <https://claraos.org/milestones.html>
 
 A small operating system for x86_64 and AArch64, written in C to be read and
 understood from the first instruction up. It is not a Unix and does not try
@@ -237,7 +238,8 @@ Then, on either:
                       # the manual's "A disk of your own" says how to make one and how to reach it
     make image        # build/claraos.img, a GPT + FAT32 raw disk for UTM; needs macOS
     make site         # build/site: the website, which is not built when the manual lacks a name that
-                      # the system defines, or when its picture is of another version than the kernel's
+                      # the system defines, when its picture is of another version than the kernel's,
+                      # or when ROADMAP.md has no entry for the kernel's version
     make screenshot   # after make test: site/boot.png, the website's picture, of the screen as it was left
     make release KEY=my.key RELEASES=releases
                       # the build as a release in that directory, signed with the key in that file: what the
@@ -262,8 +264,9 @@ Layout:
                      onto the boot volume as they are
     packages/        the packages that https://claraos.org/packages/ has, a directory each: the package's
                      files, and a file "package" that says what it is (the manual, "A package of your own")
-    site/            the website: the front page and the user manual (manual.html), filled in from the
-                     repository and held against it by site/build.py (`make site`)
+    site/            the website: the front page, the user manual (manual.html) and the list of the
+                     milestones and of every version (milestones.html), filled in from the repository
+                     and held against it by site/build.py (`make site`)
     tools/           run.sh (QEMU), mkdisk.py (the disk a machine boots from), system.py (the name of a build
                      and the list of its files), boottest.sh (headless check, typed session and
                      screenshot), session.txt and resumed.txt (what the check types and what must come
@@ -319,6 +322,14 @@ disk from then on. To put a newer ClaraOS on it, add the newer
 `build/claraos.img` as a second VirtIO drive, start the machine and say
 `(clara.system:upgrade)`: the manual's chapter "A newer ClaraOS" has the
 steps. `utmctl start ClaraOS` starts the VM from the terminal.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how something is reported and how
+a change gets in, [SECURITY.md](SECURITY.md) where a vulnerability goes,
+and [ACCESSIBILITY.md](ACCESSIBILITY.md) what stands in the way of using
+ClaraOS and its website. The [code of conduct](CODE_OF_CONDUCT.md) holds
+for all of it.
 
 ## License
 

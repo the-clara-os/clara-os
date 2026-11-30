@@ -47,7 +47,13 @@ concurrency:
 jobs:
   build-and-boot:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # One run in three is on a runner that is a third slower than the
+    # others, and there the job did not fit in the thirty minutes that it
+    # had (issue #93). The last boot of `make test`, which collects at
+    # every safe point, begins some nineteen minutes in on such a runner
+    # and has fifteen of its own, so a job in which every boot keeps to
+    # its time is over after thirty-five.
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
