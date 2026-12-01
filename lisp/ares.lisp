@@ -1200,7 +1200,8 @@
   marks        ; the places in it that have names: (name . how far down) each
   width
   height
-  tallest)     ; how high its highest line is
+  tallest      ; how high its highest line is
+  tree)        ; what was read of it, which it is laid out of again when its window has another width
 
 (defstruct colors
   paper        ; the ground of a page
@@ -2124,7 +2125,7 @@
         (setf (svref links i) link))
       (make-page :address address :base base :title title :lines vector :boxes (nreverse (laying-boxes laying))
                  :links links :marks (laying-marks laying) :width width
-                 :height (+ (laying-y laying) (max 8 (laying-gap laying))) :tallest tallest))))
+                 :height (+ (laying-y laying) (max 8 (laying-gap laying))) :tallest tallest :tree tree))))
 
 ;; The lines of a page as text, a string to the line: what a window of that
 ;; width shows, without its looks.
@@ -2465,8 +2466,22 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
   (let ((found (assoc name (page-marks page) :test #'string=)))
     (and found (cdr found))))
 
-;; The window shows PAGE from now on, TOP pixels down it.
+;; PAGE as it is laid out for the width that the window has now, of what
+;; was read of it, and how far down that the window is when it was TOP
+;; pixels down the page as it was: the same part of the whole. Two values.
+(defun laid-again (view page top)
+  (let ((again (lay-page (page-tree page) (page-address page) (- (view-width view) +bar+) (view-colors view)
+                         (view-seen view))))
+    (values again (floor (* top (page-height again)) (max 1 (page-height page))))))
+
+;; The window shows PAGE from now on, TOP pixels down it. A page that was
+;; laid out for another width, one that the window goes back to after it
+;; was given another size, is laid out again first.
 (defun show-page (view page top)
+  (when (/= (page-width page) (- (view-width view) +bar+))
+    (multiple-value-bind (again down) (laid-again view page top)
+      (setq page again
+            top down)))
   (setf (view-page view) page
         (view-top view) top
         (view-shown view) nil
@@ -2666,10 +2681,33 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
                (setf (view-message view) nil)
                (follow view link)))))))
 
+;; The window is wished WIDTH by HEIGHT pixels, and is that large from now
+;; on, or as large as its two rows and a little of a page where that is
+;; smaller. A page is laid out for the width of its window, so the one that
+;; is shown is laid out again, of what was read of it, and the window is as
+;; far down it as it was, by the part of the whole; the link that was
+;; picked is still picked, a link being the same number in the page however
+;; it is laid out. Everything is to be drawn again.
+(defun resize (view width height)
+  (let* ((width (max width 120)) (height (max height (+ +row+ +row+ 40)))
+         (surface (clara.windows:new-surface (view-window view) width height))
+         (page (view-page view)))
+    (setf (view-surface view) surface
+          (view-width view) width
+          (view-height view) height
+          (view-shown view) nil
+          (view-row-above view) nil
+          (view-row-below view) nil)
+    (when (and page (/= (page-width page) (- width +bar+)))
+      (multiple-value-bind (again top) (laid-again view page (view-top view))
+        (setf (view-page view) again
+              (view-top view) top)))))
+
 (defun happened (view event)
   (case (car event)
     (:key (key view (cadr event)))
     (:pointer (point view (cadr event) (caddr event) (cadddr event)))
+    (:resize (resize view (cadr event) (caddr event)))
     (:close (setf (view-done view) t))))
 
 ;;; The application
@@ -2683,7 +2721,7 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
   (let* ((screen (clara.draw:screen))
          (width (or width (max 240 (min 760 (- (clara.draw:surface-width screen) 48)))))
          (height (or height (max 160 (min 640 (- (clara.draw:surface-height screen) 136)))))
-         (window (clara.windows:open-window "Ares" width height :x x :y y :events t))
+         (window (clara.windows:open-window "Ares" width height :x x :y y :events t :resize t))
          (colors (make-colors :paper (clara.draw:color 30 27 46) :ink (clara.draw:color 232 227 244)
                               :dim (clara.draw:color 165 159 186) :link (clara.draw:color 255 121 198)
                               :seen (clara.draw:color 189 147 249) :rule (clara.draw:color 74 68 102)

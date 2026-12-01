@@ -5129,6 +5129,81 @@ Infrastructure, done:
   browser may no longer tell that a table is one once its rows are laid
   out as blocks (issue #361).
 
+- **Minimizing, maximizing and other sizes** (2026-11-30, version 0.0.88).
+  Julio's issue #99: "In the Window Manager, allow windows to be
+  maximized, minimized, and resized." The band of a window has two boxes
+  more beside the one that closes it, in the letters of the title: `-`
+  minimizes the window, which leaves the screen while its program goes
+  on, and whose title stands in the bar from then on, after
+  `Applications`, where a click brings the window back; `+` maximizes it,
+  as large as the screen under the bar, and gives it the size and the
+  place again that it had. The right-hand edge of a frame, its lower edge
+  and the corner between them take hold of its size: the pointer is an
+  arrow that points both ways there, an outline goes with it while the
+  button is down, and the window has that size when the button comes up.
+  The functions do the same from a prompt: `minimize-window`,
+  `maximize-window`, `restore-window`, `resize-window`, with
+  `window-size` and `minimized-windows` to ask, and `raise-window` brings
+  back a window that was minimized.
+  The size of a window is its program's to give (DESIGN.md has why): the
+  window manager says which size is wished for, by the function that the
+  window was opened with (`:resize`), or as `(:resize width height)` for
+  a window that keeps what happens to it, and the program answers with
+  `new-surface`. A window whose program takes no other size is as it was,
+  with the one new box that minimizes it. The REPL and every terminal
+  take any size: they have the columns and rows that there is room for,
+  and at another width the lines are put together from the rows, which
+  say since 0.0.58 where a line went on, and laid out again, with what
+  the terminal remembers of places told where its text is now: the line
+  that is being typed, the hint, what is highlighted, the row that a
+  window which looks back begins with. Emma, Jaid and Parker have the
+  rows and columns that there is room for, and Ares lays its page out
+  again, of what was read of it, which a page keeps for that. Settings
+  keeps its size.
+  Calls that are Julio's, each with an issue: no key does any of it
+  (#365); the left edge and the top take hold of no size (#366); a window
+  is as it was while its edge is dragged, and an outline shows the size
+  (#367); the titles in the bar share its room, and a screen without room
+  has none (#368); in Ares the window is at the same part of a page that
+  is laid out anew, not at the same line (#369); Settings keeps its size
+  (#370); at another width a tab is the spaces that it was, and a row
+  that was written back over loses the place of the next character
+  (#371).
+  Checked: the host tests have the boxes, the bar's places, the outline
+  and the pointer's four pictures in their rule for every pixel of the
+  screen, each said there a second time, and a walk of 100 steps at
+  random that minimizes, brings back, wishes and answers, at once, later
+  and with other sizes. A terminal that was given sizes at random between
+  what was written and typed is held against one that had the last size
+  all along, its rows and every pixel, and the same for 2,000 pairs once,
+  outside the tests; a window of Ares that was given another size is
+  held, pixel for pixel, against one that was opened at that size and
+  went to the page. Of 72 mistakes that were planted one at a time, the
+  tests noticed 66 and, with six checks more, all of them. The three
+  first boots take a window by its boxes and by its edge with QEMU's
+  mouse, on a screen of 800 by 600 pixels and on one of 1280 by 800, and
+  the manual's new transcripts are typed at a kernel like the others.
+  `make test` on the Mac: 53,964 host checks and the 23 boots in 732
+  seconds, for 708 on main's tree the same hour. The first boots take 70,
+  44 and 58 seconds for main's 62, 39 and 53, which is the twelve new
+  steps of the session; every other boot is within a second of main's,
+  the one that collects at every safe point at 41 for 41. The host tests
+  take 89 seconds on the Mac for main's 86 (issue #122 has what CI says).
+  At a kernel, 20,000 rows are laid out again in two or three hundredths
+  of a second. In a container of Ubuntu 26.04 with CI's QEMU 10.2.1 and
+  SBCL 2.6.0: `make`, `make test` and `make site`, the 23 boots in 1,174
+  seconds, the first x86_64 boot 84 of its 180, the boot that collects
+  266 of its 900, and the host tests 92 seconds for main's 88. Copies of
+  Julio's two disks (`cp -c`) took 0.0.88 at once from 0.0.86, with 33
+  forms of `/home/defined.lisp`, four variables, the time zone and the
+  order of the launcher's list as they were; his Galculator and his
+  Calendar open with the one box that minimizes, say that they keep their
+  size when they are asked for another, and are minimized and brought
+  back. Looked at: the pointer's three pictures at an edge, the outline
+  while an edge is held, two titles in the bar, a REPL that is maximized,
+  and the picture for the website. Not tried: Julio's own trackpad on
+  QEMU's window, and UTM.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

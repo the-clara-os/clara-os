@@ -6395,25 +6395,44 @@
         (svref (clara.type::glyph-shades glyph) (+ (* dy (clara.type::glyph-step glyph)) dx))
         0)))
 
+;; What the boxes in the band of a window show, from the right: an x for
+;; the one that closes it, which a window has that was opened with a
+;; function for that, however narrow it is; and then a plus for the one
+;; that maximizes it, when its program gives it other sizes, and a minus for
+;; the one that minimizes it, each only where the band keeps 24 pixels
+;; beside the boxes, which are 16 wide.
+(defun box-signs (window)
+  (let ((signs (and (clara.windows::window-close window) (list "x"))))
+    (dolist (sign (if (clara.windows::window-resize window) '("+" "-") '("-")) signs)
+      (when (<= (+ 24 (* 16 (1+ (length signs)))) (clara.windows::window-width window))
+        (setq signs (append signs (list sign)))))))
+
 ;; What a window puts at a place on the screen, or NIL when it is not there.
 (defun window-rule (window x y lit)
   (let* ((wx (clara.windows::window-x window)) (wy (clara.windows::window-y window))
          (width (clara.windows::window-width window)) (height (clara.windows::window-height window))
-         (box (clara.windows::window-close window))
          (frame (if lit +lit+ +dim+)) (text (if lit +paper+ +ink+)))
     (cond ((and (<= wx x (+ wx width -1)) (<= wy y (+ wy height -1)))
            (word-at (clara.windows:window-surface window) (- x wx) (- y wy)))
           ((not (and (<= (1- wx) x (+ wx width)) (<= (- wy 21) y (+ wy height))))
            nil)
           ((>= y wy) frame)                   ; the line down each side and along the bottom
-          ((and (<= (+ wx 3) x) (< x (- (+ wx width) 3 (if box 16 0)))
-                (label-rule (clara.windows:window-title window) (- x wx 3) (- y (- wy 21)) 21 text frame)))
-          ((and box (label-rule "x" (- x (- (+ wx width) (floor (+ 16 (label-wide "x")) 2))) (- y (- wy 21)) 21 text frame)))
-          (t frame))))
+          (t
+           (let ((signs (box-signs window)))
+             (cond ((and (<= (+ wx 3) x) (< x (- (+ wx width) 3 (* 16 (length signs))))
+                         (label-rule (clara.windows:window-title window) (- x wx 3) (- y (- wy 21)) 21 text frame)))
+                   ((loop for sign in signs
+                          for right = (+ wx width) then (- right 16)
+                          thereis (label-rule sign (- x (- right (floor (+ 16 (label-wide sign)) 2))) (- y (- wy 21)) 21
+                                              text frame)))
+                   (t frame)))))))
 
-;; What the system is, as the bar says it.
+;; What the system is, as the bar says it: or what a test has had the bar
+;; say in its place, where the room that the name leaves in the bar has to
+;; be the same under every SBCL.
+(defvar *bar-name* nil)
 (defun system-name ()
-  (format nil "~A ~A" (lisp-implementation-type) (lisp-implementation-version)))
+  (or *bar-name* (format nil "~A ~A" (lisp-implementation-type) (lisp-implementation-version))))
 
 ;; What the right-hand end of the bar says, and where each of it begins:
 ;; from the right, what the clock said, when it has said something, and
@@ -6428,11 +6447,33 @@
             (push (cons words at) says)
             (setq end (- at 16))))))))
 
-(defun bar-rule (x y says)
+;; The windows that were minimized have their titles in the bar, between
+;; the button and what the right-hand end says, each in a place of its own:
+;; 144 pixels wide, or as many as there are for each when that is fewer.
+;; How wide such a place is, and after that each title with where its place
+;; begins; NIL when there is no such window, or no room.
+(defun bar-places (says)
+  (let* ((windows (clara.windows:minimized-windows))
+         (end (if says (- (reduce #'min (mapcar #'cdr says)) 16) (- *desk-width* 8)))
+         (wide (if windows (min 144 (floor (- end 112) (length windows))) 0)))
+    (and (plusp wide)
+         (cons wide (loop for window in windows
+                          for left from 112 by wide
+                          collect (cons (clara.windows:window-title window) left))))))
+
+;; What the bar puts at a place: its button's word, what its right-hand end
+;; says, and for each window that was minimized a line of twelve pixels
+;; where its place begins, and its title 8 pixels on, cut 4 short of the
+;; next place.
+(defun bar-rule (x y says &optional places)
   (cond ((>= y 20) nil)
         ((label-rule "Applications" (- x 8) y 20 +ink+ +paper+))
         ((loop for (words . at) in says
                thereis (label-rule words (- x at) y 20 +ink+ +paper+)))
+        ((loop for (title . left) in (cdr places)
+               thereis (cond ((= x left) (and (<= 4 y 15) +dim+))
+                             ((and (> (car places) 12) (<= (+ left 8) x) (< x (+ left (car places) -4)))
+                              (label-rule title (- x left 8) y 20 +ink+ +paper+)))))
         (t +paper+)))
 
 ;; The launcher's list, when it is open: its names, the applications and
@@ -6459,18 +6500,75 @@
                ((label-rule (nth (floor (- y 20) 20) names) (- x 8) (mod (- y 20) 20) 20 +ink+ +paper+))
                (t +paper+)))))
 
-(defun pointer-rule (x y)
-  (let ((dx (- x clara.windows::*pointer-x*)) (dy (- y clara.windows::*pointer-y*)))
-    (and (<= 0 dx 11) (<= 0 dy 18)
-         (cond ((logbitp (- 11 dx) (aref clara.windows::*arrow-edge* dy)) 0)
-               ((logbitp (- 11 dx) (aref clara.windows::*arrow-fill* dy)) +ink+)))))
+;; The edge of WINDOW that a place is on, when its program gives it other
+;; sizes: :RIGHT for the line down the right-hand side of its frame and the
+;; four pixels outside it, :BOTTOM for the line along the bottom and the
+;; four below it, and :CORNER where the two meet and for twelve pixels along
+;; each from there. T for any other place of the window, and of a window
+;; that keeps its size; NIL for a place that is not on it.
+(defun edge-rule (window x y)
+  (let* ((left (clara.windows::window-x window)) (top (clara.windows::window-y window))
+         (right (+ left (clara.windows::window-width window)))
+         (bottom (+ top (clara.windows::window-height window)))
+         (reach (if (clara.windows::window-resize window) 4 0)))
+    (cond ((< y top)
+           (and (<= (1- left) x right) (>= y (- top 21))))
+          ((and (<= (1- left) x (1- right)) (< y bottom)) t)
+          ((not (and (<= (1- left) x (+ right reach)) (<= y (+ bottom reach)))) nil)
+          ((zerop reach) t)
+          ((>= x right) (if (>= y (- bottom 12)) :corner :right))
+          (t (if (>= x (- right 12)) :corner :bottom)))))
 
-(defun should-show (x y windows menu bar)
-  (or (pointer-rule x y)
+;; Which picture the pointer should be: that of the edge that it has hold
+;; of; or of the edge that it is on, of the topmost window that it is on,
+;; while it has hold of nothing, the launcher's list is shut, and it is
+;; below the bar. NIL is the arrow.
+(defun pointer-shape (windows)
+  (let ((x clara.windows::*pointer-x*) (y clara.windows::*pointer-y*))
+    (cond (clara.windows::*sizing* (second clara.windows::*sizing*))
+          ((or clara.windows::*drag* clara.windows::*held* clara.windows::*menu* (< y 20)) nil)
+          (t (let ((part (loop for window in windows
+                               thereis (edge-rule window x y))))
+               (and (keywordp part) part))))))
+
+;; The pointer's pictures: the edge and what is within it, how wide they
+;; are, and where in them the place is that the picture points at.
+(defun pointer-picture (shape)
+  (ecase shape
+    ((nil) (list clara.windows::*arrow-edge* clara.windows::*arrow-fill* 12 0 0))
+    (:right (list clara.windows::*across-edge* clara.windows::*across-fill* 15 7 4))
+    (:bottom (list clara.windows::*down-edge* clara.windows::*down-fill* 9 4 7))
+    (:corner (list clara.windows::*corner-edge* clara.windows::*corner-fill* 13 6 6))))
+
+;; What the pointer puts at a place, by the picture that it is: one of
+;; POINTER-PICTURE's, which whoever looks at a whole screen asks for once.
+(defun pointer-rule (x y &optional (picture (pointer-picture nil)))
+  (let ((dx (- x (- clara.windows::*pointer-x* (fourth picture))))
+        (dy (- y (- clara.windows::*pointer-y* (fifth picture))))
+        (width (third picture)))
+    (and (< -1 dx width) (< -1 dy (length (first picture)))
+         (cond ((logbitp (- width 1 dx) (aref (first picture) dy)) 0)
+               ((logbitp (- width 1 dx) (aref (second picture) dy)) +ink+)))))
+
+;; The outline of the size that a window is being given by an edge of its
+;; frame: a line where the frame would lie at that size.
+(defun outline-rule (x y)
+  (let ((sizing clara.windows::*sizing*))
+    (and sizing
+         (let* ((window (first sizing))
+                (left (1- (clara.windows::window-x window))) (top (- (clara.windows::window-y window) 21))
+                (right (+ left 1 (third sizing))) (bottom (+ top 21 (fourth sizing))))
+           (and (<= left x right) (<= top y bottom)
+                (or (= x left) (= x right) (= y top) (= y bottom))
+                +ink+)))))
+
+(defun should-show (x y windows menu bar &optional places (picture (pointer-picture nil)))
+  (or (pointer-rule x y picture)
       (menu-rule x y menu)
+      (outline-rule x y)
       (loop for window in windows
             thereis (window-rule window x y (eq window (first windows))))
-      (bar-rule x y bar)
+      (bar-rule x y bar places)
       +desk+))
 
 ;; How many pixels of the screen are not what they should be, and the first
@@ -6481,10 +6579,11 @@
 ;; names of the launcher's list measured, for every pixel of every look,
 ;; which took more than a second of every run of these tests.
 (defun wrong-pixels ()
-  (let ((wrong 0) (first nil) (windows (clara.windows:windows)) (menu (menu-facts)) (bar (bar-says)))
+  (let* ((wrong 0) (first nil) (windows (clara.windows:windows)) (menu (menu-facts)) (bar (bar-says))
+         (places (bar-places bar)) (picture (pointer-picture (pointer-shape windows))))
     (dotimes (y *desk-height*)
       (dotimes (x *desk-width*)
-        (let ((shown (pixel-at x y)) (should (should-show x y windows menu bar)))
+        (let ((shown (pixel-at x y)) (should (should-show x y windows menu bar places picture)))
           (unless (= shown should)
             (incf wrong)
             (unless first
@@ -6631,12 +6730,46 @@
   (clara.windows:pointer-moved (+ x 60) (- y 10) 1)
   (clara.windows:pointer-moved (+ x 60) (- y 10) 0)
   (check '(1 3 nil) (list *closed* (length (clara.windows:windows)) clara.windows::*drag*))
-  (clara.windows:pointer-moved (+ x 50) (- y 10) 1)   ; a pixel short of the box: the band
+  (clara.windows:pointer-moved (+ x 37) (- y 10) 1)   ; a pixel short of the two boxes: the band
   (check t (eq (car clara.windows::*drag*) *b*))
-  (clara.windows:pointer-moved (+ x 50) (- y 10) 0))
-(clara.windows:pointer-moved 100 49 1)         ; where the box would be in a window that has none: its band
+  (clara.windows:pointer-moved (+ x 37) (- y 10) 0))
+(clara.windows:pointer-moved 83 49 1)          ; a pixel short of the one box of a window that has none for closing
 (check '(t 1) (list (eq (car clara.windows::*drag*) *a*) *closed*))
+(clara.windows:pointer-moved 83 49 0)
+
+;; The box that minimizes: the rightmost one of a window that has none for
+;; closing, and the one to the left of that one otherwise. The window
+;; leaves the screen, and the one below it has the focus; its program is
+;; told nothing, and what it draws meanwhile is there when the window is
+;; back, on top, which RAISE-WINDOW does. A window that is too narrow to
+;; keep 24 pixels of its band beside such a box has none.
+(clara.windows:pointer-moved 100 49 1)         ; the last column of the first one's box, which is the line of its frame
 (clara.windows:pointer-moved 100 49 0)
+(check (list (list *b* *c*) (list *a*) 0 nil)
+       (list (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels) clara.windows::*drag*))
+(check '(nil 0) (progn (clara.draw:fill-rectangle (clara.windows:window-surface *a*) 0 0 10 10 #x998877)
+                       (list (clara.windows:show *a*) (wrong-pixels))))
+(check-condition error (clara.windows:move-window *a* 0 0))                 ; it is not on the screen
+(check (list *a* (list *a* *b* *c*) nil 0 #x998877)
+       (list (clara.windows:raise-window *a*) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)
+             (multiple-value-bind (x y) (clara.windows:window-position *a*) (pixel-at x y))))
+(clara.windows:raise-window *b*)
+(multiple-value-bind (x y) (clara.windows:window-position *b*)
+  (clara.windows:pointer-moved (+ x 38) (- y 10) 1)   ; the first column of the second one's box, beside its close box
+  (clara.windows:pointer-moved (+ x 38) (- y 10) 0)
+  (check (list (list *a* *c*) (list *b*) 0 1)
+         (list (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels) *closed*)))
+(check (list *b* (list *b*) 0) (list (clara.windows:minimize-window *b*) (clara.windows:minimized-windows) (wrong-pixels)))
+(check (list *b* (list *b* *a* *c*) 0) (list (clara.windows:restore-window *b*) (clara.windows:windows) (wrong-pixels)))
+(check (list *b* (list *b* *a* *c*) 0) (list (clara.windows:restore-window *b*) (clara.windows:windows) (wrong-pixels)))
+(multiple-value-bind (x y) (clara.windows:window-position *c*)
+  (clara.windows:pointer-moved (+ x 20) (- y 10) 1)   ; the third is 24 pixels wide: its band is all band
+  (check t (eq (car clara.windows::*drag*) *c*))
+  (clara.windows:pointer-moved (+ x 20) (- y 10) 0))
+(clara.windows:raise-window *a*)
+(clara.windows:raise-window *b*)
+(clara.windows:raise-window *a*)
+(check t (equal (clara.windows:windows) (list *a* *b* *c*)))
 
 ;; Closing: the window is gone from the screen, the one below has the
 ;; focus, and its page frames are given back. It is closed by the thread
@@ -7262,9 +7395,493 @@
     (unless (eql (wrong-pixels) 0)
       (incf wrong)))
   (check '(160 0) (list steps wrong)))
-(dolist (window (clara.windows:windows))
+(dolist (window (append (clara.windows:windows) (clara.windows:minimized-windows)))
   (clara.windows:close-window window))
 (clara.windows:stop)
+
+;;; Away and back, and another size (Julio's issue #99: "allow windows to
+;;; be maximized, minimized, and resized"). A window that is minimized has
+;;; its title in the bar, where a click brings it back. The size of a
+;;; window is its program's to give: the box that maximizes and the edges
+;;; of a frame wish for one, the program is told, and the window is as it
+;;; was until the program answers. The screens of these tests are small:
+;;; every pixel of them is looked at after nearly everything that is done.
+
+;; The pointer's pictures for the edges: the edge of each is the pixels
+;; around what is within it, and no others.
+(defun around (fill width)
+  (flet ((bit-p (x y)
+           (and (< -1 x width) (< -1 y (length fill)) (logbitp (- width 1 x) (aref fill y)))))
+    (coerce (loop for y below (length fill)
+                  collect (loop for x below width
+                                sum (if (and (not (bit-p x y))
+                                             (loop for dy from -1 to 1
+                                                   thereis (loop for dx from -1 to 1
+                                                                 thereis (bit-p (+ x dx) (+ y dy)))))
+                                        (ash 1 (- width 1 x))
+                                        0)))
+            'vector)))
+(check '(t t t)
+       (mapcar (lambda (shape)
+                 (destructuring-bind (edge fill width at-x at-y) (pointer-picture shape)
+                   (declare (ignore at-x at-y))
+                   (equalp edge (around fill width))))
+               '(:right :bottom :corner)))
+
+;; The left button goes down at a place and comes up there.
+(defun click-at (x y)
+  (clara.windows:pointer-moved x y 0)
+  (clara.windows:pointer-moved x y 1)
+  (clara.windows:pointer-moved x y 0))
+
+;; What the bar calls the windows that were minimized, from the left.
+(defun bar-titles ()
+  (mapcar #'car (cdr (bar-places (bar-says)))))
+
+;; The bar has the titles of the windows that were minimized, in the order
+;; in which they left the screen, each in a place of its own, and a click
+;; on one brings its window back, on top. What is typed meanwhile is for
+;; the window that is on top, and nobody's when none is on the screen.
+(new-desk :width 480 :height 110)
+(let* ((typed nil) (long "The third, whose title is longer than its place")
+       (one (clara.windows:open-window "One" 100 30 :x 20 :y 50 :close #'list))
+       (two (clara.windows:open-window "Two" 100 30 :x 60 :y 60 :key (lambda (code) (push code typed))))
+       (three (clara.windows:open-window long 100 30 :x 100 :y 70)))
+  (check nil (bar-titles))
+  (clara.windows:minimize-window three)
+  (check (list (list long) 144 (list two one) (list three) 0)
+         (list (bar-titles) (car (bar-places (bar-says))) (clara.windows:windows) (clara.windows:minimized-windows)
+               (wrong-pixels)))
+  (clara.windows:key-typed 97)                   ; for the one that is on top now
+  (clara.windows:minimize-window one)            ; one that others lie over
+  (check (list (list long "One") (list two)) (list (bar-titles) (clara.windows:windows)))
+  (clara.windows:minimize-window two)
+  (check (list (list long "One" "Two") nil (list three one two) 0)
+         (list (bar-titles) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
+  (check t (< (car (bar-places (bar-says))) 144)) ; three places share what room the bar has
+  (clara.windows:key-typed 98)                   ; nobody has the focus
+  (clara.windows:key-typed (+ clara.input:+alt+ 9)) ; and Alt with Tab has no window to bring up
+  (check '((97) nil) (list typed (clara.windows:windows)))
+  (click-at (+ (cdr (second (cdr (bar-places (bar-says))))) 20) 10) ; the second title
+  (check (list (list long "Two") (list one) 0) (list (bar-titles) (clara.windows:windows) (wrong-pixels)))
+  (click-at 112 0)                               ; the first pixel of the first place
+  (check (list (list "Two") (list three one)) (list (bar-titles) (clara.windows:windows)))
+  (click-at (+ 112 144) 19)                      ; behind the one place that is left: the bar
+  (click-at 300 30)                              ; and under the bar: the desk
+  (check (list (list "Two") (list three one)) (list (bar-titles) (clara.windows:windows)))
+  (click-at (+ 112 143) 19)                      ; the last pixel of that place, in the last row of the bar
+  (check (list nil (list two three one) 0) (list (bar-titles) (clara.windows:windows) (wrong-pixels)))
+  (clara.windows:key-typed 99)
+  (check '(99 97) typed)
+  ;; A window that is renamed while it is away has the new title in the bar,
+  ;; one that is drawn on shows that when it is back, and one that is closed
+  ;; leaves the bar.
+  (clara.windows:minimize-window three)
+  (clara.windows:rename-window three "Third")
+  (check '(("Third") 0) (list (bar-titles) (wrong-pixels)))
+  (clara.draw:fill-rectangle (clara.windows:window-surface three) 0 0 100 30 #x335577)
+  (check nil (clara.windows:show three))
+  (click-at 120 10)
+  (check (list nil (list three two one) #x335577 0)
+         (list (bar-titles) (clara.windows:windows) (pixel-at 150 90) (wrong-pixels)))
+  (clara.windows:minimize-window three)
+  (clara.windows:minimize-window two)
+  (let ((pages (clara.host:allocated-pages)))
+    (check (list nil '("Two") (list one) 0 nil 3)
+           (list (clara.windows:close-window three) (bar-titles) (clara.windows:windows) (wrong-pixels)
+                 (clara.windows:window-surface three) (- pages (clara.host:allocated-pages)))))
+  (check-condition error (clara.windows:minimize-window three))
+  (check-condition error (clara.windows:raise-window three))
+  (check-condition error (clara.windows:restore-window three))
+  (check-condition error (clara.windows:minimize-window 5))
+  ;; Alt with Tab goes through the windows that are on the screen, and
+  ;; leaves the ones that are away where they are.
+  (let ((four (clara.windows:open-window "Four" 60 30 :x 300 :y 60)))
+    (clara.windows:key-typed (+ clara.input:+alt+ 9))
+    (check (list (list one four) (list two) 0)
+           (list (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
+    ;; The window manager stops: no window is on the screen or in the bar
+    ;; any more, and each is still its thread's to close.
+    (check '(t nil nil) (list (clara.windows:stop) (clara.windows:windows) (clara.windows:minimized-windows)))
+    (check-condition error (clara.windows:raise-window two))
+    (check-condition error (clara.windows:minimize-window one))
+    (mapc #'clara.windows:close-window (list one two four))
+    (check nil clara.windows::*made*)))
+
+;; What a program has not finished is asked of the windows that are away as
+;; of the ones on the screen, those after these.
+(new-desk :width 240 :height 100)
+(let* ((busy (clara.windows:open-window "busy" 60 30 :unfinished (lambda () "something")))
+       (other (clara.windows:open-window "other" 60 30 :unfinished (lambda () "something else"))))
+  (clara.windows:minimize-window other)
+  (check (list (list busy other) '("something" "something else"))
+         (list (mapcar #'car (clara.windows:unfinished)) (mapcar #'cdr (clara.windows:unfinished))))
+  (clara.windows:minimize-window busy)
+  (check (list other busy) (mapcar #'car (clara.windows:unfinished)))
+  (mapc #'clara.windows:close-window (list busy other))
+  (check '(nil nil 0) (list (clara.windows:unfinished) (clara.windows:minimized-windows) (wrong-pixels))))
+
+;; A desk whose bar has no room beside its button: a window that is
+;; minimized there has no title anywhere, and comes back when somebody
+;; says so.
+(new-desk :width 118 :height 90)
+(let ((window (clara.windows:open-window "nowhere" 60 30 :x 10 :y 50)))
+  (clara.windows:minimize-window window)
+  (check (list nil (list window) 0) (list (bar-places (bar-says)) (clara.windows:minimized-windows) (wrong-pixels)))
+  (click-at 115 10)
+  (check nil (clara.windows:windows))
+  (check (list window (list window) 0) (list (clara.windows:raise-window window) (clara.windows:windows) (wrong-pixels)))
+  (clara.windows:close-window window))
+
+;; Another size is the program's to give. NEW-SURFACE makes a new surface
+;; of the inside, with what the old one showed in the corner that both
+;; have, frees the old one, and leaves the window where it is. (The desk has
+;; a command, so that its launcher has a list to open.)
+(new-desk :width 300 :height 140 :commands (list (cons "Nothing" #'list)))
+(defvar *wishes* nil)
+(defun window-place (window)
+  (list (multiple-value-list (clara.windows:window-position window))
+        (multiple-value-list (clara.windows:window-size window))))
+(defun window-facts (window)
+  (append (window-place window) (list (wrong-pixels))))
+(let* ((fixed (clara.windows:open-window "Fixed" 100 60 :x 180 :y 60))
+       (window (clara.windows:open-window "Grows" 100 60 :x 30 :y 70 :close #'list
+                                          :resize (lambda (width height) (push (list width height) *wishes*))))
+       (pages (clara.host:allocated-pages)))
+  (check '(("x" "+" "-") ("-") ((30 70) (100 60) 0)) (list (box-signs window) (box-signs fixed) (window-facts window)))
+  (clara.draw:fill-rectangle (clara.windows:window-surface window) 0 0 100 60 #x123456)
+  (clara.windows:show window)
+  (let* ((old (clara.windows:window-surface window))
+         (surface (clara.windows:new-surface window 140 80)))
+    (check '(t nil 140 80 ((30 70) (140 80) 0) 5)
+           (list (eq surface (clara.windows:window-surface window)) (eq surface old)
+                 (clara.draw:surface-width surface) (clara.draw:surface-height surface)
+                 (window-facts window) (- (clara.host:allocated-pages) pages)))
+    (check (list #x123456 #x123456 +paper+ +paper+ +paper+)
+           (list (clara.draw:pixel surface 0 0) (clara.draw:pixel surface 99 59) (clara.draw:pixel surface 100 59)
+                 (clara.draw:pixel surface 99 60) (clara.draw:pixel surface 139 79)))
+    (check-condition error (clara.draw:pixel old 0 0))                       ; it was freed
+    (check nil (clara.windows:show window)))                                  ; and the new one has nothing to show yet
+  (check '(((30 70) (60 30) 0) -4)                                            ; smaller: the corner of what was there
+         (list (progn (clara.windows:new-surface window 60 30) (window-facts window))
+               (- (clara.host:allocated-pages) pages)))
+  ;; The band keeps 24 pixels beside its boxes: the box that minimizes is the first to go, then the one that maximizes.
+  (check (list '("x" "+") #x123456) (list (box-signs window) (clara.draw:pixel (clara.windows:window-surface window) 59 29)))
+  (check '(("x") 0) (progn (clara.windows:new-surface window 55 30) (list (box-signs window) (wrong-pixels))))
+  ;; A size that no window can have leaves the window as it is, and so does
+  ;; one that there is no memory for.
+  (check-condition error (clara.windows:new-surface window 23 30))
+  (check-condition error (clara.windows:new-surface window 100 0))
+  (check-condition error (clara.windows:new-surface window 100 20000))
+  (check-condition error (clara.windows:new-surface 5 100 60))
+  (check '(((30 70) (55 30)) -4) (list (window-place window) (- (clara.host:allocated-pages) pages)))
+  ;; A window that is narrower than before comes back to where its band can
+  ;; be got hold of, like one that is moved.
+  (clara.windows:new-surface window 300 60)
+  (clara.windows:move-window window -270 70)
+  (check '((-270 70) ((-76 70) (100 60) 0))
+         (list (multiple-value-list (clara.windows:window-position window))
+               (progn (clara.windows:new-surface window 100 60) (window-facts window))))
+  (clara.windows:move-window window 30 70)
+  (check 0 (- (clara.host:allocated-pages) pages))
+
+  ;; The box that maximizes, between the other two: the program is told the
+  ;; size of the screen under the bar, less the frame, and nothing happens
+  ;; until it answers. Then the window lies in the corner under the bar, as
+  ;; large as the program made it; and the same box wishes it back, as large
+  ;; as it was and where it was.
+  (click-at 105 60)
+  (check '(((298 98)) ((30 70) (100 60))) (list *wishes* (window-place window)))
+  (clara.windows:new-surface window 298 98)
+  (check '((1 41) (298 98) 0) (window-facts window))
+  (check (list window fixed) (clara.windows:windows))                         ; the other is under it, all of it
+  (click-at 275 31)
+  (check '((100 60) ((1 41) (298 98))) (list (car *wishes*) (window-place window)))
+  (clara.windows:new-surface window 100 60)
+  (check '((30 70) (100 60) 0) (window-facts window))
+  ;; By its name: twice before the program answers is the same wish twice,
+  ;; and once more when the window is as large as that is nothing.
+  (setq *wishes* nil)
+  (check (list window window '((298 98) (298 98)))
+         (list (clara.windows:maximize-window window) (clara.windows:maximize-window window) *wishes*))
+  (clara.windows:new-surface window 298 98)
+  (check '(((298 98) (298 98)) ((1 41) (298 98))) (list (progn (clara.windows:maximize-window window) *wishes*)
+                                                        (window-place window)))
+  ;; A window that is as large as the screen is moved like any other, and
+  ;; is wished back to where it was before it was that large.
+  (clara.windows:move-window window 50 90)
+  (check (list window '(100 60)) (list (clara.windows:restore-window window) (car *wishes*)))
+  ;; A program that takes another size than the one that was wished for:
+  ;; the window has that size, where it was to lie.
+  (clara.windows:new-surface window 120 70)
+  (check '((30 70) (120 70)) (window-place window))
+  (setq *wishes* nil)
+  (check nil (progn (clara.windows:restore-window window) *wishes*))          ; it is not as large as the screen
+  (clara.windows:maximize-window window)
+  (clara.windows:new-surface window 250 90)
+  (check '((1 41) (250 90)) (window-place window))
+  (clara.windows:restore-window window)
+  (check '(120 70) (car *wishes*))
+  ;; A size that the program gives the window by itself, while it is as
+  ;; large as the screen, is the window's own from then on: there is nothing
+  ;; to wish it back to, and the box wishes it as large as the screen again.
+  (setq *wishes* nil)
+  (clara.windows:new-surface window 100 60)
+  (check '((30 70) (100 60)) (window-place window))
+  (clara.windows:maximize-window window)
+  (clara.windows:new-surface window 298 98)
+  (clara.windows:new-surface window 200 90)
+  (check '(((1 41) (200 90)) ((298 98)) ((298 98) (298 98)))
+         (list (window-place window) (progn (clara.windows:restore-window window) *wishes*)
+               (progn (clara.windows:maximize-window window) *wishes*)))
+  (clara.windows:new-surface window 298 98)
+  (clara.windows:restore-window window)
+  (check '(200 90) (car *wishes*))
+  (clara.windows:new-surface window 100 60)
+  (check '((1 41) (100 60)) (window-place window))
+  (clara.windows:move-window window 30 70)
+  ;; By its name, any size: the program is told, as it is by an edge.
+  (setq *wishes* nil)
+  (check (list window '((250 90)) '((30 70) (100 60)))
+         (list (clara.windows:resize-window window 250 90) *wishes* (window-place window)))
+  (clara.windows:new-surface window 250 90)
+  (check '((30 70) (250 90)) (window-place window))
+  (check-condition error (clara.windows:resize-window window 23 90))
+  (check-condition error (clara.windows:resize-window window 100 0))
+  (check-condition error (clara.windows:resize-window window 100.5 90))
+  (check '((250 90)) *wishes*)
+  (clara.windows:new-surface window 100 60)
+  ;; A window whose program takes no other size has no such box, and says
+  ;; so to whoever asks; its edges take hold of it, as they did.
+  (check-condition error (clara.windows:resize-window fixed 120 80))
+  (check (list "the window \"Fixed\" keeps the size that it was opened with: its program takes no other" fixed)
+         (list (condition-text (lambda () (clara.windows:maximize-window fixed)))
+               (clara.windows:restore-window fixed)))
+  (clara.windows:pointer-moved 280 100 0)        ; the line down its right-hand side
+  (check 0 (wrong-pixels))
+  (clara.windows:pointer-moved 280 100 1)
+  (check (list fixed nil 0) (list (car clara.windows::*drag*) clara.windows::*sizing* (wrong-pixels)))
+  (clara.windows:pointer-moved 280 100 0)
+  ;; Beside the band of a window there is nothing of it: a click there, in
+  ;; the pixels that are an edge's further down, is the desk's.
+  (click-at 132 60)
+  (check (list (list fixed window) nil) (list (clara.windows:windows) (clara.windows::window-closing window)))
+
+  ;; The edges of a frame whose window takes other sizes: the pointer shows
+  ;; which it is over, the line itself and four pixels outside it, and
+  ;; twelve along each from the corner are the corner's.
+  (clara.windows:raise-window window)
+  (setq *wishes* nil)
+  (dolist (place '((130 100 :right t) (134 100 :right) (135 100 nil t) (129 100 nil) (130 70 :right) (130 69 nil)
+                   (130 117 :right) (130 118 :corner) (134 134 :corner t) (135 134 nil) (134 135 nil) (130 130 :corner)
+                   (118 130 :corner) (117 130 :bottom) (118 134 :corner) (60 130 :bottom) (60 134 :bottom t) (60 135 nil)
+                   (60 129 nil) (29 130 :bottom) (28 130 nil) (29 100 nil) (132 60 nil) (130 60 nil t)))
+    (clara.windows:pointer-moved (first place) (second place) 0)
+    (check (list place 0) (list (list* (first place) (second place) clara.windows::*shape* (cdddr place))
+                                (if (fourth place) (wrong-pixels) 0))))
+  ;; While the launcher's list is open a click anywhere shuts it and does
+  ;; nothing else, so the pointer is an arrow over an edge too.
+  (click-at 20 10)
+  (clara.windows:pointer-moved 132 100 0)
+  (check '(t nil 0) (list clara.windows::*menu* clara.windows::*shape* (wrong-pixels)))
+  (click-at 200 30)
+  (clara.windows:pointer-moved 132 100 0)
+  (check '(nil :right) (list clara.windows::*menu* clara.windows::*shape*))
+  ;; Taken by its right-hand edge: an outline goes with the pointer, as wide
+  ;; as the window would be and as high as it is, and the window is as it
+  ;; was. When the button comes up the program is told that size.
+  (clara.windows:pointer-moved 132 100 0)
+  (clara.windows:pointer-moved 132 100 1)
+  (check '((:right 100 60 -2 30) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (clara.windows:pointer-moved 182 130 1)
+  (check '((:right 150 60 -2 30) :right ((30 70) (100 60) 0)) (list (cdr clara.windows::*sizing*) clara.windows::*shape*
+                                                                     (window-facts window)))
+  (clara.windows:pointer-moved 60 130 1)         ; no narrower than leaves the band its boxes and 24 pixels
+  (check '(:right 72 60 -2 30) (cdr clara.windows::*sizing*))
+  (clara.windows:pointer-moved 290 10 1)         ; over the bar, and across the other window
+  (check '((:right 258 60 -2 30) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (clara.windows:pointer-moved 290 10 0)
+  (check '(nil ((258 60)) ((30 70) (100 60) 0)) (list clara.windows::*sizing* *wishes* (window-facts window)))
+  (clara.windows:new-surface window 258 60)
+  (check '((30 70) (258 60)) (window-place window))
+  ;; By the corner, both ways, and no lower than 24 pixels; by the lower
+  ;; edge, down alone.
+  (clara.windows:pointer-moved 289 131 0)
+  (clara.windows:pointer-moved 289 131 1)
+  (clara.windows:pointer-moved 131 101 1)
+  (check '((:corner 100 30 -1 -1) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (clara.windows:pointer-moved 20 20 1)
+  (check '(:corner 72 24 -1 -1) (cdr clara.windows::*sizing*))
+  (clara.windows:pointer-moved 131 101 1)
+  (clara.windows:pointer-moved 131 101 0)
+  (check '((100 30) (258 60)) *wishes*)
+  (clara.windows:new-surface window 100 30)
+  (clara.windows:pointer-moved 60 102 0)
+  (clara.windows:pointer-moved 60 102 1)
+  (clara.windows:pointer-moved 290 132 1)
+  (check '((:bottom 100 60 70 -2) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (clara.windows:pointer-moved 290 132 0)
+  (check '(100 60) (car *wishes*))
+  (clara.windows:new-surface window 100 60)
+  (check '((30 70) (100 60)) (window-place window))
+  ;; An edge that is let go where it was taken wishes for nothing, and
+  ;; neither does one that came back to where it was.
+  (setq *wishes* nil)
+  (click-at 131 100)
+  (clara.windows:pointer-moved 131 100 1)
+  (clara.windows:pointer-moved 170 100 1)
+  (clara.windows:pointer-moved 131 100 1)
+  (clara.windows:pointer-moved 131 100 0)
+  (check '(nil nil 0) (list *wishes* clara.windows::*sizing* (wrong-pixels)))
+  ;; A window that is taken by an edge has the focus; one that goes while
+  ;; it is held, or gets another size from its program, or is minimized,
+  ;; takes the outline with it.
+  (clara.windows:raise-window fixed)
+  (clara.windows:pointer-moved 131 100 1)
+  (clara.windows:pointer-moved 160 100 1)
+  (check (list window fixed) (clara.windows:windows))
+  (clara.windows:new-surface window 110 60)
+  (check '(nil 0) (list clara.windows::*sizing* (wrong-pixels)))
+  (clara.windows:pointer-moved 160 100 0)
+  (clara.windows:pointer-moved 141 100 1)
+  (clara.windows:pointer-moved 170 100 1)
+  (clara.windows:minimize-window window)
+  (check '(nil nil 0) (list clara.windows::*sizing* clara.windows::*shape* (wrong-pixels)))
+  (clara.windows:pointer-moved 170 100 0)
+  ;; A window that is away gets another size like any other, and has it
+  ;; when it is back; one that is wished as large as the screen while it is
+  ;; away lies there when it is back.
+  (clara.windows:new-surface window 100 60)
+  (clara.windows:maximize-window window)
+  (clara.windows:new-surface window 298 98)
+  (check (list (list fixed) 0) (list (clara.windows:windows) (wrong-pixels)))
+  (clara.windows:raise-window window)
+  (check '((1 41) (298 98)) (window-place window))
+  (clara.windows:restore-window window)
+  (clara.windows:new-surface window 100 60)
+  (clara.windows:pointer-moved 131 100 1)
+  (clara.windows:pointer-moved 170 100 1)
+  (check '(nil nil 0) (list (clara.windows:close-window window) clara.windows::*sizing* (wrong-pixels)))
+  (clara.windows:pointer-moved 170 100 0)
+  (check-condition error (clara.windows:new-surface window 100 60))           ; it was closed
+  (check-condition error (clara.windows:maximize-window window))
+  (clara.windows:close-window fixed)
+  (check -12 (- (clara.host:allocated-pages) pages)))
+
+;; A window that keeps what happens to it keeps the wish: the last one,
+;; when its program has not taken the one before.
+(let ((window (clara.windows:open-window "Events" 100 60 :x 30 :y 70 :events t :resize t))
+      (plain (clara.windows:open-window "Plain" 100 60 :x 180 :y 70 :events t)))
+  (check '(("x" "+" "-") ("x" "-")) (list (box-signs window) (box-signs plain)))
+  (clara.windows:maximize-window window)
+  (check '(:resize 298 98) (clara.windows:next-event window 0))
+  (clara.windows:new-surface window 298 98)
+  (clara.windows:restore-window window)
+  (clara.windows:raise-window window)
+  (clara.windows:pointer-moved 299 100 0)
+  (clara.windows:pointer-moved 299 100 1)        ; the edge of the screen is the edge of the window
+  (clara.windows:pointer-moved 200 100 1)
+  (clara.windows:pointer-moved 200 100 0)        ; let go over its inside, which is not told of that button
+  (check '((:resize 199 98) nil) (list (clara.windows:next-event window 0) (clara.windows:next-event window 0)))
+  (clara.windows:new-surface window 199 98)
+  (check '((1 41) (199 98) 0) (window-facts window))
+  (clara.windows:key-typed 97)
+  (clara.windows:maximize-window window)
+  (clara.windows:restore-window window)          ; nothing to go back to
+  (clara.windows:maximize-window window)
+  (check '((:key 97) (:resize 298 98) nil)
+         (list (clara.windows:next-event window 0) (clara.windows:next-event window 0) (clara.windows:next-event window 0)))
+  (check-condition error (clara.windows:maximize-window plain))
+  (mapc #'clara.windows:close-window (list window plain))
+  (check 0 (wrong-pixels)))
+(clara.windows:stop)
+
+;; Whatever is done, and in whatever order, the screen is what the rule
+;; says: windows of both kinds opened, moved, minimized and brought back,
+;; wished as large as the screen and back, given sizes by programs that
+;; answer at once, later, or with a size of their own, and the pointer
+;; taken across them and across the bar with its button down and up. The
+;; bar says a name of the tests' own, since the places of the titles take
+;; the room that the name leaves, and a click has to come to the same
+;; under any SBCL, whatever its version is called. The screen is looked at
+;; after every second step.
+(new-desk :width 280 :height 100)
+(setq *bar-name* "Sys 1"
+      clara.windows::*name* *bar-name*)
+(clara.windows:redraw)
+(let ((state (sb-ext:seed-random-state 42)) (wrong 0) (steps 0) (owed nil) (wishes 0) (sizes 0) (away 0) (back 0))
+  (flet ((any (windows) (nth (random (length windows) state) windows)))
+    (dotimes (step 100)
+      (let* ((windows (clara.windows:windows)) (minimized (clara.windows:minimized-windows))
+             (all (append windows minimized)))
+        (case (if (null all) 0 (random 17 state))
+          (0 (when (< (length all) 6)
+               (let ((kind (random 3 state)) (made nil))
+                 (setq made (clara.windows:open-window
+                             (format nil "Window ~D" step) (+ 24 (random 90 state)) (+ 1 (random 40 state))
+                             :x (- (random 300 state) 20) :y (random 110 state)
+                             :close (and (zerop (random 2 state)) #'list)
+                             :resize (case kind
+                                       (0 nil)
+                                       ;; a program that answers there and then,
+                                       (1 (lambda (width height)
+                                            (incf wishes)
+                                            (clara.windows:new-surface made width height)))
+                                       ;; and one that answers when it gets round to it, with a size of its own
+                                       (t (lambda (width height)
+                                            (incf wishes)
+                                            (push (list made (max 24 (- width (random 9 state))) (+ height (random 5 state)))
+                                                  owed)))))))))
+          (1 (when windows
+               (clara.windows:move-window (any windows) (- (random 320 state) 30) (random 120 state))))
+          (2 (clara.windows:raise-window (any all)))
+          (3 (when (zerop (random 4 state))
+               (let ((window (any all)))
+                 (setq owed (remove window owed :key #'first))
+                 (clara.windows:close-window window))))
+          (4 (let ((window (any all)))
+               (clara.draw:fill-rectangle (clara.windows:window-surface window) (- (random 60 state) 10)
+                                          (- (random 40 state) 10) (random 40 state) (random 30 state)
+                                          (1+ (random #xffffff state)))
+               (clara.windows:show window)))
+          (5 (clara.windows:minimize-window (any all))
+             (incf away))
+          (6 (clara.windows:restore-window (any all)))
+          (7 (let ((window (any all)))
+               (when (clara.windows::window-resize window)
+                 (clara.windows:maximize-window window))))
+          ((8 12 16) (when owed                         ; a program answers the wish that it has had longest
+                    (destructuring-bind (window width height) (car (last owed))
+                      (setq owed (butlast owed))
+                      (clara.windows:new-surface window width height)
+                      (incf sizes))))
+          (9 (clara.windows:new-surface (any all) (+ 24 (random 120 state)) (+ 1 (random 60 state))))
+          (15 (let ((window (any all)))
+                (when (clara.windows::window-resize window)
+                  (clara.windows:resize-window window (+ 24 (random 200 state)) (+ 1 (random 80 state))))))
+          (10 (click-at (+ 112 (random 110 state)) (random 20 state))                     ; the bar
+              (when (< (length (clara.windows:minimized-windows)) (length minimized))
+                (incf back)))
+          ((11 13 14) (when windows                     ; the edges of a window, and the boxes of its band
+                        (let ((window (any windows)))
+                          (multiple-value-bind (x y) (clara.windows:window-position window)
+                            (multiple-value-bind (width height) (clara.windows:window-size window)
+                              (if (zerop (random 2 state))
+                                  (clara.windows:pointer-moved (+ x width -50 (random 56 state)) (- y 1 (random 21 state))
+                                                               (random 2 state))
+                                  (clara.windows:pointer-moved (+ x width -14 (random 20 state))
+                                                               (+ y height -14 (random 20 state)) (random 2 state))))))))
+          (t (clara.windows:pointer-moved (random 280 state) (random 100 state) (random 2 state)))))
+      (incf steps)
+      (unless (or (evenp step) (eql (wrong-pixels) 0))
+        (incf wrong))))
+  (check '(100 0) (list steps wrong))
+  ;; The walk did come to all of it.
+  (check '(t t t t) (list (> wishes 8) (> sizes 7) (> away 3) (> back 2))))
+(dolist (window (append (clara.windows:windows) (clara.windows:minimized-windows)))
+  (clara.windows:close-window window))
+(clara.windows:stop)
+(setq *bar-name* nil)
 
 ;;; Fonts of outlines (lisp/type.lisp). Three things are held against
 ;;; something that the file under test did not make. The pictures of
@@ -10664,6 +11281,402 @@
              #'clara.parker:parker)
        (mapcar #'clara.windows::application-function clara.windows::*applications*))
 
+;;; A terminal at another size (Julio's issue #99). Its window takes any
+;;; size, and has the columns and rows that there is room for. At another
+;;; width the rows are laid out again, of the lines that they say they are
+;;; of: so a terminal that has had other widths has to be, row for row and
+;;; pixel for pixel, what one is that had the last width all along and was
+;;; written the same text.
+
+;; What every row of a terminal says, the oldest first and the one that is
+;; being written last: (says joined tints), a row that is finished without
+;; the spaces at its end, the one that is being written as far as it was
+;; written, and the cells in other colours in the order of their columns.
+(defun rows-of (terminal)
+  (loop for place to (clara.terminal::terminal-held terminal)
+        collect (multiple-value-bind (says tints joined) (clara.terminal::any-row terminal place)
+                  (list says joined (sort (copy-list tints) #'< :key #'car)))))
+
+;; The lines that those rows are of: a row whose line goes on in the next
+;; was written to its last cell, with spaces where it says nothing, but for
+;; a last cell that was left to nobody because an emoji came next.
+(defun lines-of (terminal)
+  (let ((columns (clara.terminal::terminal-columns terminal)) (lines nil) (line ""))
+    (loop for (says joined) in (rows-of terminal)
+          do (if joined
+                 (let ((cells (format nil "~vA" columns says)))
+                   (when (and (> columns 1) (char= (char cells (1- columns)) clara.draw:+taken+)
+                              (not (clara.draw:emoji-p (char cells (- columns 2)))))
+                     (setq cells (subseq cells 0 (1- columns))))
+                   (setq line (concatenate 'string line cells)))
+                 (setq lines (cons (concatenate 'string line says) lines)
+                       line "")))
+    (nreverse lines)))
+
+(defun face-of (terminal)
+  (clara.windows:window-surface (clara.terminal:terminal-window terminal)))
+
+;; Every cell of a terminal's window shows what its row says there, in the
+;; row's colours, with the hint under the cell that the terminal says and
+;; the cursor's bar under the one that it says, and what is left of the
+;; window beside its cells and below them is paper. In the console's
+;; letters, with nothing highlighted.
+(defun face-says-rows-p (terminal)
+  (let* ((face (face-of terminal))
+         (columns (clara.terminal::terminal-columns terminal)) (rows (clara.terminal::terminal-rows terminal))
+         (cursor (clara.terminal::terminal-cursor terminal)) (hint (clara.terminal::terminal-hint terminal)))
+    (and (eq face (clara.terminal::terminal-surface terminal))
+         (loop for row below rows
+               always (multiple-value-bind (says tints) (clara.terminal::shown-row terminal row)
+                        (loop for column below columns
+                              always (funcall (if (equal cursor (cons column row)) #'cell-barred-p #'cell-shows-p)
+                                              face row column (if (< column (length says)) (char says column) #\Space)
+                                              (or (cdr (assoc column tints)) +ink+)
+                                              (if (equal hint (cons column row)) +hint+ +paper+)))))
+         (loop for y below (clara.draw:surface-height face)
+               always (loop for x from (* 8 columns) below (clara.draw:surface-width face)
+                            always (= (word-at face x y) +paper+)))
+         (loop for y from (* 16 rows) below (clara.draw:surface-height face)
+               always (loop for x below (* 8 columns)
+                            always (= (word-at face x y) +paper+))))))
+
+;; The rows of a terminal's window from the first on show these strings,
+;; each to the last column.
+(defun window-shows-p (terminal &rest rows)
+  (loop for row from 0 for says in rows
+        always (row-shows-p (face-of terminal) row (format nil "~vA" (clara.terminal::terminal-columns terminal) says))))
+
+(defun size-of (terminal)
+  (list (clara.terminal::terminal-columns terminal) (clara.terminal::terminal-rows terminal)
+        (clara.draw:surface-width (face-of terminal)) (clara.draw:surface-height (face-of terminal))
+        (clara.terminal::terminal-column terminal) (clara.terminal::terminal-row terminal)))
+
+(new-desk :width 300 :height 150)
+(let* ((terminal (clara.terminal:open-terminal "Sizes" :columns 10 :rows 3 :x 20 :y 60))
+       (window (clara.terminal:terminal-window terminal))
+       (out (clara.terminal:terminal-stream terminal))
+       (pages (clara.host:allocated-pages)))
+  (flet ((wish (width height) (clara.windows:resize-window window width height)))
+    (check '(("+" "-") nil) (list (box-signs window) (clara.windows::window-close window)))
+    (write-string (format nil "0123456789abcdefghijKLM~%second") out)
+    (check '(t (10 3 80 48 6 2) ("0123456789abcdefghijKLM" "second"))
+           (list (window-shows-p terminal "abcdefghij" "KLM" "second") (size-of terminal) (lines-of terminal)))
+    ;; Wider: the line that was three rows is two, and the window has room for all of them.
+    (wish 160 48)
+    (check '(t t (20 3 160 48 6 2) (("0123456789abcdefghij" t nil) ("KLM" nil nil) ("second" nil nil)) 0)
+           (list (window-shows-p terminal "0123456789abcdefghij" "KLM" "second") (face-says-rows-p terminal)
+                 (size-of terminal) (rows-of terminal) (wrong-pixels)))
+    ;; Narrower: seven rows, of which the window shows the last three.
+    (wish 40 48)
+    (check '(t t (5 3 40 48 1 2) ("0123456789abcdefghijKLM" "second"))
+           (list (window-shows-p terminal "KLM" "secon" "d") (face-says-rows-p terminal) (size-of terminal)
+                 (lines-of terminal)))
+    (check '("01234" "56789" "abcde" "fghij" "KLM" "secon" "d") (mapcar #'first (rows-of terminal)))
+    ;; A size that is no number of cells: the cells that it has room for, and paper beside and below them.
+    (wish 85 55)
+    (check '(t t (10 3 85 55 6 2) 0)
+           (list (window-shows-p terminal "abcdefghij" "KLM" "second") (face-says-rows-p terminal) (size-of terminal)
+                 (wrong-pixels)))
+    ;; More rows show more of what there is, from the first row on, and fewer show the last.
+    (wish 80 80)
+    (check '(t t (10 5 80 80 6 3))
+           (list (window-shows-p terminal "0123456789" "abcdefghij" "KLM" "second" "") (face-says-rows-p terminal)
+                 (size-of terminal)))
+    (wish 80 32)
+    (check '(t t (10 2 80 32 6 1))
+           (list (window-shows-p terminal "KLM" "second") (face-says-rows-p terminal) (size-of terminal)))
+    ;; What is written next goes on where it was going, and a window that is
+    ;; smaller than a cell is as large as one.
+    (write-string "!" out)
+    (wish 24 1)
+    (check '(t (3 1 24 16 1 0) ("0123456789abcdefghijKLM" "second!") (24 16))
+           (list (window-shows-p terminal "!") (size-of terminal) (lines-of terminal)
+                 (multiple-value-list (clara.windows:window-size window))))
+    (wish 80 48)
+    (check '(t t (10 3 80 48 7 2) 0)
+           (list (window-shows-p terminal "abcdefghij" "KLM" "second!") (face-says-rows-p terminal) (size-of terminal)
+                 (- (clara.host:allocated-pages) pages)))
+    ;; A window that looks back begins with what it began with: the row, at
+    ;; the same width, and at another the row that has the start of it.
+    (clara.terminal:clear terminal)
+    (dotimes (i 9)
+      (format out "~D is a line that takes two rows~%" i))
+    (clara.terminal::scroll terminal 14)         ; each of them is four rows
+    (check '(t 14) (list (window-shows-p terminal "5 is a lin" "e that tak" "es two row") (clara.terminal::terminal-back terminal)))
+    (wish 80 80)
+    (check '(t 12 t) (list (window-shows-p terminal "5 is a lin" "e that tak" "es two row" "s" "6 is a lin")
+                           (clara.terminal::terminal-back terminal) (face-says-rows-p terminal)))
+    (wish 240 48)
+    (check '(t 6 t) (list (window-shows-p terminal "5 is a line that takes two row" "s" "6 is a line that takes two row")
+                          (clara.terminal::terminal-back terminal) (face-says-rows-p terminal)))
+    (write-string "more" out)                    ; what is written meanwhile leaves the window where it looks
+    (check t (window-shows-p terminal "5 is a line that takes two row" "s" "6 is a line that takes two row"))
+    (wish 80 48)
+    (check '(t t) (list (window-shows-p terminal "5 is a lin" "e that tak" "es two row") (face-says-rows-p terminal)))
+    (clara.terminal::scroll terminal nil)
+    (check t (window-shows-p terminal "es two row" "s" "more"))
+    ;; A window that looks back as far as there are rows, and is then as
+    ;; high as all of them: it shows the last rows, which are all of them.
+    (clara.terminal:clear terminal)
+    (format out "one~%two~%three~%four")
+    (clara.terminal::scroll terminal 1)
+    (wish 80 96)
+    (check '(t 0) (list (window-shows-p terminal "one" "two" "three" "four" "" "") (clara.terminal::terminal-back terminal)))
+    (wish 80 48)
+
+    ;; A terminal that keeps few rows beyond its window keeps as few at
+    ;; another width, the newest of them, and a line whose first rows are
+    ;; gone is what is left of it.
+    (let ((clara.terminal:*rows-kept* 2))
+      (clara.terminal:clear terminal)
+      (dotimes (i 6)
+        (format out "line ~D is long~%" i))
+      (check '(4 ("line 4 is" "long" "line 5 is" "long" "")) (list (clara.terminal::terminal-held terminal)
+                                                                  (mapcar #'first (rows-of terminal))))
+      (wish 40 48)
+      (check '(4 ("long" "line" "5 is" "long" "") t t)
+             (list (clara.terminal::terminal-held terminal) (mapcar #'first (rows-of terminal))
+                   (window-shows-p terminal "5 is" "long" "") (face-says-rows-p terminal)))
+      (wish 80 48)
+      (check '(3 ("long" "line 5 is" "long" "") t t)
+             (list (clara.terminal::terminal-held terminal) (mapcar #'first (rows-of terminal))
+                   (window-shows-p terminal "line 5 is" "long" "") (face-says-rows-p terminal))))
+    ;; What is highlighted is the same text at any width, and stands on the
+    ;; highlight's ground where it is then.
+    (clara.terminal:clear terminal)
+    (write-string "abcdefghijklmnopqrstuvwxyz" out)
+    (multiple-value-bind (x y) (clara.windows:window-position window)
+      (clara.windows:pointer-moved (+ x 24) (+ y 8) 1)                       ; from the fourth character
+      (clara.windows:pointer-moved (+ x 16) (+ y 40) 1)                      ; to before the third of the third row
+      (clara.windows:pointer-moved (+ x 16) (+ y 40) 0))
+    (check '("defghijklmnopqrstuv" ((0 . 3) 2 . 2))
+           (list (clara.terminal::marked-text terminal) (clara.terminal::terminal-marked terminal)))
+    (dolist (size '((7 ((0 . 3) 3 . 1)) (26 ((0 . 3) 0 . 22)) (3 ((1 . 0) 7 . 1)) (40 ((0 . 3) 0 . 22))
+                    (10 ((0 . 3) 2 . 2))))
+      (wish (* 8 (first size)) 48)
+      (check (list size "defghijklmnopqrstuv")
+             (list (list (first size) (clara.terminal::terminal-marked terminal)) (clara.terminal::marked-text terminal))))
+    (check (list +paper+ +highlight+ +highlight+ +paper+)
+           (list (word-at (face-of terminal) 23 0) (word-at (face-of terminal) 24 0) (word-at (face-of terminal) 15 47)
+                 (word-at (face-of terminal) 16 47)))
+    (clara.windows:key-typed 3)                  ; Ctrl-C copies it
+    (check '("defghijklmnopqrstuv" nil) (list (clara.windows:clipboard) (clara.terminal::terminal-marked terminal)))
+    (setf (clara.windows:clipboard) "")
+    ;; In a line of one row behind a longer line, whose rows are other ones
+    ;; at another width; and up to the end of a row whose last cell an emoji
+    ;; left to nobody, which is no cell of the line.
+    (clara.terminal:clear terminal)
+    (write-string (format nil "0123456789abcdefghij~%short") out)
+    (setf (clara.terminal::terminal-marked terminal) '((2 . 1) 2 . 4))
+    (check "hor" (clara.terminal::marked-text terminal))
+    (wish 40 48)
+    (check '("hor" ((4 . 1) 4 . 4) t)
+           (list (clara.terminal::marked-text terminal) (clara.terminal::terminal-marked terminal)
+                 (= +highlight+ (word-at (face-of terminal) 8 47))))
+    (setf (clara.terminal::terminal-marked terminal) nil)
+    (clara.terminal:clear terminal)
+    (write-string (format nil "abcd~Cef" (code-char #x1F600)) out)
+    (setf (clara.terminal::terminal-marked terminal) '((0 . 2) 0 . 5))
+    (check '("cd" 2) (list (clara.terminal::marked-text terminal) (length (rows-of terminal))))
+    (wish 80 48)
+    (check '("cd" ((0 . 2) 0 . 4) 1)
+           (list (clara.terminal::marked-text terminal) (clara.terminal::terminal-marked terminal) (length (rows-of terminal))))
+    (setf (clara.terminal::terminal-marked terminal) nil)
+    ;; The hint points into a line that was read before this one, where that
+    ;; line is at the new width, and what is typed goes on from there.
+    (clara.terminal:clear terminal)
+    (write-string (format nil "0123456789abcdefghij~%") out)
+    (flet ((begins (begun)
+             (setf (clara.terminal::terminal-reading terminal) t)
+             (let ((clara.listener:*begun* begun))
+               (clara.terminal::begin terminal)))
+           (seen ()
+             (list (clara.terminal::terminal-hint terminal) (clara.terminal::terminal-cursor terminal)
+                   (face-says-rows-p terminal))))
+      (begins "")
+      (clara.terminal::echo terminal "(ab" 3)
+      (setf (clara.terminal::terminal-lines terminal)
+            (cons (cons "(ab" (clara.terminal::terminal-cells terminal)) (clara.terminal::terminal-lines terminal)))
+      (write-string (string #\Newline) out)
+      (begins (format nil "(ab~%"))
+      (clara.terminal::echo terminal ")" 1)
+      (check '((0 . 1) (1 . 2) t) (seen))
+      (wish 32 48)                               ; four cells to the row: the line before is in another row by its number
+      (check '((0 . 1) (1 . 2) t) (seen))
+      (clara.terminal::echo terminal "" 0)       ; taken back: nothing points at the line before now,
+      (check '(nil (0 . 2) t) (seen))
+      (wish 80 48)                               ; which is in another row once more,
+      (clara.terminal::echo terminal ")" 1)      ; and is found there when the parenthesis is typed again
+      (check '((0 . 1) (1 . 2) t) (seen))
+      (setf (clara.terminal::terminal-reading terminal) nil)
+      (clara.terminal::cursor-shows terminal))
+
+    ;; A line that is being read, with a thread that reads it: what was
+    ;; typed is where it belongs at the other width, the cursor with it, and
+    ;; what is typed and taken back afterwards goes on from there.
+    (clara.terminal:clear terminal)
+    (let* ((clara.listener:*begun* "")
+           (reader (clara:make-thread (lambda ()
+                                        (let ((clara.listener:*begun* ""))
+                                          (read-line out))))))
+      (map nil (lambda (character) (clara.terminal::key-typed terminal (char-code character))) "(list (quote a) b")
+      (check t (eventually (lambda () (and (equal (clara.terminal::terminal-echoed terminal) "(list (quote a) b")
+                                           (equal (clara.terminal::terminal-cursor terminal) '(7 . 1))))))
+      (wish 48 48)                               ; six to the row
+      (check '(("(list" "(quote" " a) b") t (5 . 2))
+             (list (mapcar #'first (rows-of terminal)) (face-says-rows-p terminal) (clara.terminal::terminal-cursor terminal)))
+      (clara.terminal::key-typed terminal clara.input:+left+)
+      (clara.terminal::key-typed terminal clara.input:+left+)
+      (check t (eventually (lambda () (equal (clara.terminal::terminal-cursor terminal) '(3 . 2)))))
+      (wish 160 48)                              ; twenty: the cursor is in the first row now, behind the parenthesis,
+      (check '(("(list (quote a) b") t (15 . 0) (6 . 0)) ;   and the hint under the one that opens it
+             (list (mapcar #'first (rows-of terminal)) (face-says-rows-p terminal)
+                   (clara.terminal::terminal-cursor terminal) (clara.terminal::terminal-hint terminal)))
+      (clara.terminal::key-typed terminal clara.input:+left+)
+      (clara.terminal::key-typed terminal 8)     ; Backspace takes the a out, from the middle of the line
+      (clara.terminal::key-typed terminal (char-code #\c))
+      (clara.terminal::key-typed terminal (char-code #\d))
+      (check t (eventually (lambda () (equal (clara.terminal::terminal-echoed terminal) "(list (quote cd) b"))))
+      (wish 32 48)                               ; four
+      (check '(("(lis" "t (q" "uote" " cd)" " b") t)
+             (list (mapcar #'first (rows-of terminal)) (face-says-rows-p terminal)))
+      (clara.terminal::key-typed terminal clara.input:+end+)
+      (clara.terminal::key-typed terminal (char-code #\)))
+      (check t (eventually (lambda () (equal (clara.terminal::terminal-cursor terminal) '(3 . 2)))))
+      (wish 80 48)
+      (check '(("(list (quo" "te cd) b)") t (9 . 1) (0 . 0))
+             (list (mapcar #'first (rows-of terminal)) (face-says-rows-p terminal)
+                   (clara.terminal::terminal-cursor terminal) (clara.terminal::terminal-hint terminal)))
+      (clara.terminal::key-typed terminal 10)
+      (check "(list (quote cd) b)" (clara:join-thread reader)))
+
+    ;; An emoji has two cells, and begins the next row when the row has one
+    ;; left: which rows that is, is another matter at another width.
+    (clara.terminal:clear terminal)
+    (let ((text (format nil "abc~Cdefgh~Ci~C~Cjkl~%end" (code-char #x1F600) (code-char #x1F680) (code-char #x1F600)
+                        (code-char #x1F680)))
+          (other nil))
+      (write-string text out)
+      (dolist (columns '(4 9 3 5 30 6 10))
+        (wish (* 8 columns) 48)
+        (setq other (clara.terminal:open-terminal "Other" :columns columns :rows 3 :x 20 :y 120))
+        (write-string text (clara.terminal:terminal-stream other))
+        (check (list columns t t)
+               (list columns (equal (rows-of terminal) (rows-of other))
+                     (equal (size-of terminal) (size-of other))))
+        (clara.windows:close-window (clara.terminal:terminal-window other))))
+
+    ;; By the box of its frame: as large as the screen under the bar, which
+    ;; is 37 columns and 6 rows of this one, and back.
+    (clara.terminal:clear terminal)
+    (write-string "a line that is longer than ten cells" out)
+    (multiple-value-bind (x y) (clara.windows:window-position window)
+      (click-at (+ x 80 -8) (- y 10))
+      (check '((37 6 298 108 36 0) t t ((1 41) (298 108) 0))
+             (list (size-of terminal) (window-shows-p terminal "a line that is longer than ten cells")
+                   (face-says-rows-p terminal) (window-facts window)))
+      (click-at (- 299 8) 31)
+      (check (list '(10 3 80 48 6 2) t t (list (list x y) '(80 48) 0))
+             (list (size-of terminal) (window-shows-p terminal "t is longe" "r than ten" " cells")
+                   (face-says-rows-p terminal) (window-facts window))))
+    (clara.windows:close-window window)
+    (check '(-4 0) (list (- (clara.host:allocated-pages) pages) (wrong-pixels)))))
+
+;; Two terminals are written the same text, and read the same lines: one
+;; has a size of its own all the while, and the other is given a size at
+;; random now and then, and the first one's in the end. They have to say
+;; the same rows then and show the same pixels: the cursor, the colours of
+;; the parentheses and the hint that points into a line before. The second
+;; has to show what its rows say after a size, which is looked at for every
+;; third, and its lines have to be the lines that it had.
+(new-desk :width 300 :height 300)
+(let ((state (sb-ext:seed-random-state 99)) (wrong nil) (sizes 0))
+  (dotimes (round 6)
+    (let* ((columns (+ 3 (random 21 state))) (rows (+ 1 (random 5 state)))
+           (steady (clara.terminal:open-terminal "steady" :columns columns :rows rows :x 10 :y 50))
+           (other (clara.terminal:open-terminal "other" :columns (+ 3 (random 21 state)) :rows (+ 1 (random 5 state))
+                                                :x 10 :y 180))
+           (both (list steady other)) (line "") (point 0) (before ""))
+      (labels ((resize ()
+                 (let ((lines (lines-of other)))
+                   (clara.windows:resize-window (clara.terminal:terminal-window other)
+                                                (+ 24 (random 200 state)) (+ 16 (random 90 state)))
+                   (incf sizes)
+                   (unless (and (equal lines (lines-of other)) (or (plusp (random 3 state)) (face-says-rows-p other)))
+                     (pushnew (list round :size) wrong :test #'equal))))
+               (maybe ()
+                 (when (zerop (random 3 state))
+                   (resize)))
+               (text ()                          ; without spaces at its end: a row is kept without the ones at
+                 (string-right-trim " "          ;   its end, so a line's last spaces are not there to be laid out
+                                    (coerce (loop repeat (random 30 state)
+                                                  collect (char "abc (()) " (random 9 state)))
+                                            'string)))
+               (begins (begun)
+                 (dolist (terminal both)
+                   (setf (clara.terminal::terminal-reading terminal) t)
+                   (let ((clara.listener:*begun* begun))
+                     (clara.terminal::begin terminal)))
+                 (setq line ""
+                       point 0))
+               (echoes ()
+                 (dolist (terminal both)
+                   (clara.terminal::echo terminal line point)))
+               (edits ()
+                 (dotimes (i (random 14 state))
+                   (case (random 6 state)
+                     ((0 1 2) (setq line (concatenate 'string (subseq line 0 point) (string (char "ab( )" (random 5 state)))
+                                                      (subseq line point))
+                                    point (1+ point)))
+                     (3 (when (plusp point)
+                          (setq line (concatenate 'string (subseq line 0 (1- point)) (subseq line point))
+                                point (1- point))))
+                     (4 (setq point (max 0 (1- point))))
+                     (t (setq point (min (length line) (1+ point)))))
+                   (echoes)
+                   (maybe))))
+        ;; Something written, of several lines.
+        (dotimes (i (random 5 state))
+          (let ((text (format nil "~A~:[~;~%~]" (text) (zerop (random 2 state)))))
+            (dolist (terminal both)
+              (write-string text (clara.terminal:terminal-stream terminal))))
+          (maybe))
+        ;; A line that is read, as the listener's first of a form, and the next, which goes on from it.
+        (begins "")
+        (edits)
+        ;; The line ends in a letter that is typed last: a terminal that took a character back across the start of a
+        ;; row has an empty row begun, which one that was laid out again has not, and a row is kept without the
+        ;; spaces at its end. A character more at the line's end, and the two are in one state.
+        (setq line (concatenate 'string line "a")
+              point (length line))
+        (echoes)
+        (dolist (terminal both)
+          (setf (clara.terminal::terminal-lines terminal)
+                (cons (cons line (clara.terminal::terminal-cells terminal)) (clara.terminal::terminal-lines terminal)))
+          (write-string (string #\Newline) (clara.terminal:terminal-stream terminal)))
+        (setq before (format nil "~A~%" line))
+        (maybe)
+        (begins before)
+        (edits)
+        ;; The size of the other one, and a parenthesis more at the end of the line of both.
+        (clara.windows:resize-window (clara.terminal:terminal-window other) (* 8 columns) (* 16 rows))
+        (setq line (concatenate 'string line ")")
+              point (length line))
+        (echoes)
+        (unless (and (equal (rows-of steady) (rows-of other))
+                     (equal (size-of steady) (size-of other))
+                     (equal (clara.terminal::terminal-cursor steady) (clara.terminal::terminal-cursor other))
+                     (equal (clara.terminal::terminal-hint steady) (clara.terminal::terminal-hint other))
+                     (face-says-rows-p other)
+                     (loop for y below (* 16 rows)
+                           always (loop for x below (* 8 columns)
+                                        always (= (word-at (face-of steady) x y) (word-at (face-of other) x y)))))
+          (push (list round columns rows) wrong))
+        (dolist (terminal both)
+          (clara.windows:close-window (clara.terminal:terminal-window terminal))))))
+  (check '(nil t) (list (reverse wrong) (> sizes 10))))
+(clara.windows:stop)
+
 ;;; A terminal in a font of outlines. Its cells are as large as the font's,
 ;;; and what is drawn in them goes the ways that it goes in the console's
 ;;; letters: what is written and what moves up, what Page Up brings back,
@@ -12997,6 +14010,88 @@ second
   (clara.windows:close-window (clara.jaid::browser-window a))
   (clara.windows:close-window (clara.jaid::browser-window b)))
 (clara.host:set-volumes nil)
+;; Another size (Julio's issue #99). The editor's window takes the size that
+;; it is wished to have: the text's part has the cells that there is room
+;; for, the status row lies under them, across the window and down to its
+;; lower edge, and the text is where it was, with the cursor in sight.
+;; How many pixels of a window of cells that lie outside its cells are not
+;; what they should be: paper beside the rows over the status, of which
+;; there are OVER, and ink beside the status row and below it.
+(defun margins-wrong (surface columns over)
+  (multiple-value-bind (wide high) (cell-size *cell-font*)
+    (let ((wrong 0))
+      (dotimes (y (clara.draw:surface-height surface) wrong)
+        (dotimes (x (clara.draw:surface-width surface))
+          (when (or (>= x (* columns wide)) (>= y (* (1+ over) high)))
+            (unless (= (word-at surface x y) (if (>= y (* over high)) +ink+ +paper+))
+              (incf wrong))))))))
+(new-desk :width 300 :height 220)
+(let* ((editor (clara.emma::open-editor nil :columns 30 :rows 4 :x 10 :y 50))
+       (window (clara.emma::editor-window editor)))
+  (flet ((wished (width height)
+           ;; as its program takes it: the wish is the next thing that happened to the window
+           (clara.windows:resize-window window width height)
+           (clara.emma::happened editor (clara.windows:next-event window 0))
+           (let ((face (clara.emma::editor-surface editor)) (wrong (editor-wrong editor)))
+             (list (clara.emma::editor-columns editor) (clara.emma::editor-rows editor)
+                   (clara.draw:surface-width face) (clara.draw:surface-height face)
+                   (eq face (clara.windows:window-surface window)) (clara.emma::editor-top editor)
+                   wrong (margins-wrong face (clara.emma::editor-columns editor) (clara.emma::editor-rows editor))))))
+    (keys editor (format nil "(one)~%(two (2))~%(three)~%(four)~%(five)~%(six)"))
+    (check '(("x" "+" "-") 2) (list (box-signs window) (progn (editor-wrong editor) (clara.emma::editor-top editor))))
+    (check '((25 8 200 150 t 0 0 0) 0) (list (wished 200 150) (wrong-pixels)))    ; room for all six lines, from the first
+    (check '(12 1 100 40 t 5 0 0) (wished 100 40))                              ; one row of text: the cursor's
+    (check '(3 1 24 32 t 5 0 0) (wished 24 1))                                  ; no smaller than a row and the status
+    (check '(30 4 240 80 t 2 0 0) (wished 240 80))
+    (keys editor clara.input:+up+ clara.input:+up+ clara.input:+up+ clara.input:+up+)
+    (check '(30 3 247 71 t 1 0 0) (wished 247 71))                              ; a size that is no number of cells
+    (keys editor 6 "(t")                                                         ; with a question open in the status row
+    (check '(20 5 160 96 t 1 0 0) (wished 160 96))                              ; six lines in five rows: from the second
+    (keys editor 27)                                                             ; Escape gives the question up
+    ;; A click finds its line in the window as it is now.
+    (clara.emma::happened editor '(:pointer 20 70 1))
+    (check '(5 2 0) (list (clara.emma::editor-row editor) (clara.emma::editor-column editor) (editor-wrong editor)))
+    ;; By the box: as large as the screen under the bar, and back.
+    (clara.windows:maximize-window window)
+    (clara.emma::happened editor (clara.windows:next-event window 0))
+    (check '(37 10 (298 178) (1 41) 0 0 0)
+           (list (clara.emma::editor-columns editor) (clara.emma::editor-rows editor)
+                 (multiple-value-list (clara.windows:window-size window))
+                 (multiple-value-list (clara.windows:window-position window))
+                 (editor-wrong editor) (margins-wrong (clara.emma::editor-surface editor) 37 10) (wrong-pixels)))
+    (clara.windows:restore-window window)
+    (clara.emma::happened editor (clara.windows:next-event window 0))
+    (check '((160 96) (10 50) 0)
+           (list (multiple-value-list (clara.windows:window-size window))
+                 (multiple-value-list (clara.windows:window-position window)) (editor-wrong editor))))
+  (clara.windows:close-window window))
+
+;; And the file browser's: the list's part has the cells that there is room
+;; for, and begins no further down than leaves the window full.
+(let* ((browser (clara.jaid::open-browser *shelf* :columns 30 :rows 4 :x 10 :y 50))
+       (window (clara.jaid::browser-window browser))
+       (names (length (clara.jaid::browser-names browser))))
+  (flet ((wished (width height)
+           (clara.windows:resize-window window width height)
+           (clara.jaid::happened browser (clara.windows:next-event window 0))
+           (let ((face (clara.jaid::browser-surface browser)))
+             (list (clara.jaid::browser-columns browser) (clara.jaid::browser-rows browser)
+                   (clara.draw:surface-width face) (clara.draw:surface-height face)
+                   (eq face (clara.windows:window-surface window))
+                   (browser-wrong browser) (margins-wrong face (clara.jaid::browser-columns browser)
+                                                          (clara.jaid::browser-rows browser))))))
+    (check '(("x" "+" "-") t 0) (list (box-signs window) (> names 2) (browser-wrong browser)))
+    (browser-keys browser clara.input:+end+)
+    (check '(12 1 100 40 t 0 0) (wished 100 40))
+    (check (1- names) (clara.jaid::browser-top browser))                         ; the one row has the last name
+    (check '((27 10 221 180 t 0 0) 0 0) (list (wished 221 180) (clara.jaid::browser-top browser) (wrong-pixels)))
+    (check '(3 1 24 32 t 0 0) (wished 24 1))
+    (check '(30 4 240 80 t 0 0) (wished 240 80))
+    ;; A click finds its name in the window as it is now.
+    (clara.jaid::happened browser (list :pointer 20 (+ 8 (* 16 (- 1 (clara.jaid::browser-top browser)))) 1))
+    (check '(1 0) (list (clara.jaid::browser-picked browser) (browser-wrong browser))))
+  (clara.windows:close-window window))
+
 (setq clara.jaid::*found* #'probe-file
       clara.jaid::*cut* nil)
 (clara.windows:stop)
@@ -23441,6 +24536,21 @@ needs now
   (check '(1 t) (list (progn (clara.parker::happened view '(:pointer 5 40 1)) (clara.parker::view-picked view))
                       (progn (clara.parker::happened view '(:close)) (clara.parker::view-done view))))
   (check '(0 0) (list (view-wrong view) (wrong-pixels)))
+  ;; Another size (Julio's issue #99): the list's part has the cells that the window has room for, under the row of
+  ;; the headings and over the status, which lies across the window and down to its lower edge.
+  (flet ((wished (width height)
+           (clara.windows:resize-window (clara.parker::view-window view) width height)
+           (clara.parker::happened view (clara.windows:next-event (clara.parker::view-window view) 0))
+           (let ((face (clara.parker::view-surface view)) (wrong (view-wrong view)))
+             (list (clara.parker::view-columns view) (clara.parker::view-rows view)
+                   (clara.draw:surface-width face) (clara.draw:surface-height face)
+                   (eq face (clara.windows:window-surface (clara.parker::view-window view))) (clara.parker::view-top view)
+                   wrong (margins-wrong face (clara.parker::view-columns view)
+                                        (1+ (clara.parker::view-rows view)))))))
+    (check '("x" "+" "-") (box-signs (clara.parker::view-window view)))
+    (check '(62 10 500 200 t 0 0 0) (wished 500 200))
+    (check '(3 1 24 48 t 1 0 0) (wished 24 1))                                  ; the headings, the package that is picked, the status
+    (check '(80 4 640 96 t 0 0 0) (wished 640 96)))
   ;; The window in a font of outlines, with what the first one was told: the row over the list, the list and the
   ;; status row are in cells of the font's size, and a click picks by them.
   (clara.host:put-system-file "Go-Mono-Bold.ttf" (file-octets "fonts/Go-Mono-Bold.ttf"))
@@ -24392,6 +25502,72 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                       (progn (clara.ares::happened view '(:close)) (clara.ares::view-done view))))
   (check '(0 0) (list (third (ares-keys view 27)) (screen-wrong view)))
   (clara.windows:close-window window))
+;; Another size (Julio's issue #99): the page is laid out again for the
+;; width that the window has then, of what was read of it, and the window
+;; is, pixel for pixel, what one is that was opened at that size, went to
+;; the page and as far down it. It is as far down the page as it was, by
+;; the part of the whole; the link that was picked is still picked; and a
+;; page that the window goes back to is laid out for the window as it is
+;; by then.
+(ares-desk :width 400 :height 300)
+(let* ((pages (clara.host:allocated-pages))
+       (view (clara.ares::open-view :width 300 :height 204 :x 40 :y 60))
+       (window (clara.ares::view-window view)))
+  (labels ((as-new-p ()
+             ;; a second window of that size, which has seen the pages that the first has seen
+             (let ((fresh (clara.ares::open-view :width (clara.ares::view-width view) :height (clara.ares::view-height view)
+                                                 :x 60 :y 100)))
+               (setf (clara.ares::view-seen fresh) (clara.ares::view-seen view))
+               (clara.ares::go-to fresh (clara.ares::page-address (clara.ares::view-page view)))
+               (setf (clara.ares::view-top fresh) (clara.ares::view-top view)
+                     (clara.ares::view-picked fresh) (clara.ares::view-picked view)
+                     (clara.ares::view-message fresh) nil
+                     (clara.ares::view-message view) nil)
+               (clara.ares::draw fresh)
+               (clara.ares::draw view)
+               (prog1 (equalp (surface-bytes (clara.ares::view-surface view)) (surface-bytes (clara.ares::view-surface fresh)))
+                 (clara.windows:close-window (clara.ares::view-window fresh)))))
+           (wished (width height &optional (new t))
+             (clara.windows:resize-window window width height)
+             (clara.ares::happened view (clara.windows:next-event window 0))
+             (clara.ares::draw view)
+             (list (clara.ares::view-width view) (clara.ares::view-height view)
+                   (clara.ares::page-width (clara.ares::view-page view))
+                   (eq (clara.ares::view-surface view) (clara.windows:window-surface window))
+                   (ares-wrong view) (or (not new) (as-new-p)))))
+    (check '("x" "+" "-") (box-signs window))
+    (ares-typed view "pages.test/dir/long.html")
+    (check '(240 160 234 t 0 t) (wished 240 160))
+    ;; From further down the page: as far down the page that is laid out anew, by the part of the whole, which is
+    ;; another number of pixels.
+    (let* ((top (first (ares-keys view clara.input:+page-down+))) (height (clara.ares::page-height (clara.ares::view-page view))))
+      (check '(360 220 354 t 0 t) (wished 360 220 nil))
+      (let ((now (clara.ares::page-height (clara.ares::view-page view))))
+        (check (list t t (floor (* top now) height))
+               (list (< now height) (< 0 (floor (* top now) height) top) (clara.ares::view-top view)))))
+    ;; The link that Tab picked is the picked one in the page as it is laid out now.
+    (ares-keys view clara.input:+home+)
+    (clara.ares::key view 9)
+    (clara.ares::key view 9)
+    (check '(1 (300 204 294 t 0 t) 1) (list (clara.ares::view-picked view) (wished 300 204 nil) (clara.ares::view-picked view)))
+    ;; A page that the window goes back to was laid out for the size that the window had then.
+    (ares-typed view "pages.test/dir/other.html")
+    (check '(200 180 194 t 0 t) (wished 200 180 nil))
+    (clara.ares::go-back view nil)
+    (clara.ares::draw view)
+    (check '("https://pages.test/dir/long.html" 194 0 t)
+           (list (clara.ares::page-address (clara.ares::view-page view)) (clara.ares::page-width (clara.ares::view-page view))
+                 (ares-wrong view) (as-new-p)))
+    ;; No smaller than its two rows and a little of a page; and by the box, as large as the screen under the bar.
+    (check '(120 84 114 t 0 t) (wished 24 1 nil))
+    (clara.windows:maximize-window window)
+    (clara.ares::happened view (clara.windows:next-event window 0))
+    (check '(0 (398 258) (1 41) 392 0)
+           (list (screen-wrong view) (multiple-value-list (clara.windows:window-size window))
+                 (multiple-value-list (clara.windows:window-position window))
+                 (clara.ares::page-width (clara.ares::view-page view)) (ares-wrong view))))
+  (clara.windows:close-window window)
+  (check 0 (- (clara.host:allocated-pages) pages)))
 ;; A window is as large as a page reads well, or as the screen has room
 ;; for, and stands where all of it is on the screen.
 (ares-desk :width 400 :height 300)

@@ -35,7 +35,9 @@ everywhere, and this page says where things stand.
 - The window manager is made for a pointer. Its list of applications opens
   with a click and is not walked with the keys ([#355][355]), a window is
   taken hold of by its title with the pointer, and text is highlighted
-  with the pointer alone ([#157][157]).
+  with the pointer alone ([#157][157]). A window is minimized, maximized
+  and given another size with the pointer, or by a function at a prompt,
+  and no key does it or brings a minimized window back ([#365][365]).
 - There is no magnifier, and Settings has nothing for colours or contrast
   ([#214][214]). The letters of the bar and of the titles are cut off
   above 16 pixels ([#177][177]).
@@ -52,3 +54,4 @@ other bug.
 [214]: https://github.com/the-clara-os/clara-os/issues/214
 [355]: https://github.com/the-clara-os/clara-os/issues/355
 [356]: https://github.com/the-clara-os/clara-os/issues/356
+[365]: https://github.com/the-clara-os/clara-os/issues/365

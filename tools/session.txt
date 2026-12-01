@@ -662,6 +662,68 @@ OK
 ^M sendkey alt-tab
 ^M sendkey ctrl-q
 (JAID-CLOSED OK)
+> (defvar *digits* (with-output-to-string (out) (dotimes (i 9) (princ "0123456789abcdefghij" out)))) ; a line of 180
+*DIGITS*
+> (defvar *wide* (clara.terminal:open-terminal "Wide" :columns 40 :rows 4 :x 60 :y 300)) ; in a window of 40 by 4 cells
+*WIDE*
+> (defun size () (multiple-value-list (clara.windows:window-size (clara.terminal:terminal-window *wide*))))
+SIZE
+> (defun wide (less)                                                     ; the size of a window whose frame begins at
+    (let ((screen (clara.draw:screen)))                                  ; the left-hand edge of the screen, ends LESS
+      (list (- (clara.draw:surface-width screen) less) (- (clara.draw:surface-height screen) 42)))) ; pixels short of its
+WIDE
+> (defun laid ()                                                         ; width, and reaches down to its lower edge
+    (let ((columns (floor (car (size)) 8)))                              ; the line, in rows of as many cells as the
+      (until (and (shows 0 (subseq *digits* 0 columns))                  ; window has room for: its first two rows
+                  (shows 1 (subseq *digits* columns (min 180 (* 2 columns))))))))
+LAID
+> (progn (princ *digits* (clara.terminal:terminal-stream *wide*))        ; it is five rows there, of which the window
+    (until (and (shows 0 (subseq *digits* 40 80)) (shows 3 (subseq *digits* 160))))) ; shows the last four
+OK
+> (pointer-at 372 289 0)                                                 ; a move and a button are two devices' to
+^M mouse_move 204 161
+OK
+> (list 'maximized (until (equal (size) (wide 2)))                      ; say, so each is waited for. The box at the
+        (multiple-value-list (clara.windows:window-position (clara.terminal:terminal-window *wide*))) ; end of its band:
+        (laid))                                                          ; as large as the screen under the bar
+^M mouse_button 1
+(MAXIMIZED OK (1 41) OK)
+> (pointer-at (1- (clara.draw:surface-width (clara.draw:screen))) 300 0) ; the right-hand edge of the screen is the window's
+^M mouse_button 0
+^M mouse_move 2000 11
+OK
+> (pointer-at (1- (clara.draw:surface-width (clara.draw:screen))) 300 1)
+^M mouse_button 1
+OK
+> (pointer-at (- (clara.draw:surface-width (clara.draw:screen)) 401) 300 1)
+^M mouse_move -400 0
+OK
+> (list 'narrower (until (equal (size) (wide 402))) (laid))             ; taken by that edge and let go 400 pixels further left
+^M mouse_button 0
+(NARROWER OK OK)
+> (pointer-at (- (clara.draw:surface-width (clara.draw:screen)) 425) 30 0)
+^M mouse_move -24 -270
+OK
+> (list 'minimized (until (equal (mapcar #'clara.windows:window-title (clara.windows:minimized-windows)) '("Wide")))
+        (mapcar #'clara.windows:window-title (clara.windows:windows))   ; the box before that one: it is off the screen,
+        (= (clara.draw:pixel (clara.draw:screen) 112 10) (clara.draw:color 74 68 102))) ; and the bar has a place for it
+^M mouse_button 1
+(MINIMIZED OK ("REPL") T)
+> (pointer-at 130 10 0)
+^M mouse_button 0
+^M mouse_move -2000 -20
+^M mouse_move 130 0
+OK
+> (list 'back (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("Wide" "REPL")))
+        (equal (size) (wide 402)))                                       ; its title in the bar: back, as it was
+^M mouse_button 1
+(BACK OK T)
+> (let ((window (clara.terminal:terminal-window *wide*)))                ; and by its name: the size that it had
+    (list (pointer-at 130 10 0) (clara.windows:window-p (clara.windows:resize-window window 320 64)) (size)
+          (until (and (shows 0 (subseq *digits* 40 80)) (shows 3 (subseq *digits* 160))))
+          (clara.windows:close-window window) (mapcar #'clara.windows:window-title (clara.windows:windows))))
+^M mouse_button 0
+(OK T (320 64) OK NIL ("REPL"))
 > (with-open-file (out "/clara/hello.lisp" :direction :output)
     (write-line ";;;; hello.lisp: an application" out)
     (write-line "(defpackage \"HELLO\" (:use \"COMMON-LISP\"))" out)

@@ -875,6 +875,32 @@
           (editor-mark editor) (editor-pressed editor))
     (go-near editor x y)))
 
+;; The window is wished WIDTH by HEIGHT pixels, and is that large from now
+;; on, or as large as one row of the text and the status row where that is
+;; smaller: the text's part has the columns and the rows that there is room
+;; for, the status row is under them, across the whole window and down to
+;; its lower edge, and everything is to be drawn again. The text is where
+;; it was, as far as the cursor is still in the window then, no further up
+;; than leaves the window full when there are lines enough, and no further
+;; to the left than the cursor needs to be in sight.
+(defun resize (editor width height)
+  (let* ((wide (editor-wide editor)) (high (editor-high editor))
+         (width (max width wide 24)) (height (max height (* 2 high)))
+         (surface (clara.windows:new-surface (editor-window editor) width height))
+         (columns (floor width wide))
+         (rows (1- (floor height high))))
+    (setf (editor-surface editor) surface
+          (editor-columns editor) columns
+          (editor-left editor) (min (editor-left editor) (max 0 (- (editor-column editor) columns -1)))
+          (editor-rows editor) rows
+          (editor-shown editor) (make-array (1+ rows) :initial-element nil)
+          (editor-paints editor) (make-array rows :initial-element nil)
+          (editor-cursor editor) nil
+          (editor-top editor) (max 0 (min (editor-top editor)
+                                          (- (+ (editor-row editor) 1 (length (editor-below editor))) rows))))
+    (clara.draw:fill-rectangle surface 0 0 width (* rows high) (editor-paper editor))
+    (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (editor-ink editor))))
+
 (defun happened (editor event)
   (case (car event)
     (:key (key editor (cadr event)))
@@ -882,6 +908,7 @@
                 (point editor x y buttons)))
     (:drag (destructuring-bind (x y buttons) (cdr event)
              (drag editor x y buttons)))
+    (:resize (resize editor (cadr event) (caddr event)))
     (:close (key editor 17))))
 
 ;;; The application
@@ -892,7 +919,8 @@
 ;; the window goes; and FONT is what the text is written in, one of
 ;; CLARA.TYPE:FONT's or NIL for the console's letters, which is the one that
 ;; CLARA.WINDOWS:*TEXT-FONT* says when the editor is told nothing. The
-;; window is the thread's that calls. Whoever shuts the machine down asks
+;; window takes other sizes, and the text's part has the cells then that
+;; there is room for (RESIZE). The window is the thread's that calls. Whoever shuts the machine down asks
 ;; the window first, and a text that is not saved is what it has to say
 ;; then.
 (defun open-editor (name &key columns rows x y (font (clara.windows:text-font)))
@@ -903,7 +931,7 @@
          (rows (or rows (max 3 (min 24 (floor (- (clara.draw:surface-height screen) 136) high)))))
          (holds (list nil))
          (window (clara.windows:open-window (title name) (* columns wide)
-                                            (* (1+ rows) high) :x x :y y :events t :drag t
+                                            (* (1+ rows) high) :x x :y y :events t :drag t :resize t
                                             :unfinished (lambda ()
                                                           (and (car holds) (editor-changed (car holds))
                                                                "text that is not saved"))))

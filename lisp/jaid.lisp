@@ -498,12 +498,32 @@
     (clara.windows:raise-window (browser-window browser))
     (attempt browser (lambda () (put browser from into (same-volume-p from into))))))
 
+;; The window is wished WIDTH by HEIGHT pixels, and is that large from now
+;; on, or as large as one row of the list and the status row where that is
+;; smaller: the list's part has the columns and the rows that there is room
+;; for, the status row is under them, across the whole window and down to
+;; its lower edge, and everything is to be drawn again. The list begins no
+;; further down than leaves the window full when there are names enough.
+(defun resize (browser width height)
+  (let* ((wide (browser-wide browser)) (high (browser-high browser))
+         (width (max width wide 24)) (height (max height (* 2 high)))
+         (surface (clara.windows:new-surface (browser-window browser) width height))
+         (rows (1- (floor height high))))
+    (setf (browser-surface browser) surface
+          (browser-columns browser) (floor width wide)
+          (browser-rows browser) rows
+          (browser-shown browser) (make-array (1+ rows) :initial-element nil)
+          (browser-top browser) (max 0 (min (browser-top browser) (- (length (browser-names browser)) rows))))
+    (clara.draw:fill-rectangle surface 0 0 width (* rows high) (browser-paper browser))
+    (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (browser-ink browser))))
+
 (defun happened (browser event)
   (case (car event)
     (:key (key browser (cadr event)))
     (:pointer (point browser (caddr event) (cadddr event)))
     (:drag (drag browser (cadddr event)))
     (:drop (drop browser (caddr event) (cadddr event)))
+    (:resize (resize browser (cadr event) (caddr event)))
     (:close (setf (browser-done browser) t))))
 
 ;;; The application
@@ -519,7 +539,7 @@
          (wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
          (window (clara.windows:open-window (title place) (* columns wide) (* (1+ rows) high) :x x :y y
-                                            :events t :drag t :drop t))
+                                            :events t :drag t :drop t :resize t))
          (browser (make-browser :window window :surface (clara.windows:window-surface window)
                                 :font font :wide wide :high high :columns columns :rows rows :directory place
                                 :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)

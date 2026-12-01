@@ -898,10 +898,31 @@
           (act view)
           (pick view number)))))
 
+;; The window is wished WIDTH by HEIGHT pixels, and is that large from now
+;; on, or as large as the row of the headings, one row of the list and the
+;; status row where that is smaller: the list's part has the columns and the
+;; rows that there is room for, the status row is under them, across the
+;; whole window and down to its lower edge, and everything is to be drawn
+;; again. The list begins no further down than leaves the window full when
+;; there are packages enough.
+(defun resize (view width height)
+  (let* ((wide (view-wide view)) (high (view-high view))
+         (width (max width wide 24)) (height (max height (* 3 high)))
+         (surface (clara.windows:new-surface (view-window view) width height))
+         (rows (- (floor height high) 2)))
+    (setf (view-surface view) surface
+          (view-columns view) (floor width wide)
+          (view-rows view) rows
+          (view-shown view) (make-array (+ rows 2) :initial-element nil)
+          (view-top view) (max 0 (min (view-top view) (- (length (view-lines view)) rows))))
+    (clara.draw:fill-rectangle surface 0 0 width (* (1+ rows) high) (view-paper view))
+    (clara.draw:fill-rectangle surface 0 (* (1+ rows) high) width (- height (* (1+ rows) high)) (view-ink view))))
+
 (defun happened (view event)
   (case (car event)
     (:key (key view (cadr event)))
     (:pointer (point view (caddr event) (cadddr event)))
+    (:resize (resize view (cadr event) (caddr event)))
     (:close (setf (view-done view) t))))
 
 ;; Parker in a window of its own, which lists what is installed. COLUMNS
@@ -913,7 +934,8 @@
 (defun open-view (&key (columns 80) (rows 12) x y (font (clara.windows:text-font)))
   (let* ((wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
-         (window (clara.windows:open-window "Parker" (* columns wide) (* (+ rows 2) high) :x x :y y :events t))
+         (window (clara.windows:open-window "Parker" (* columns wide) (* (+ rows 2) high) :x x :y y :events t
+                                            :resize t))
          (view (make-view :window window :surface (clara.windows:window-surface window)
                           :font font :wide wide :high high :columns columns :rows rows
                           :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)
