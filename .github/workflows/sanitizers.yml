@@ -8,7 +8,10 @@
 # them, with the same sessions: whatever any of them brings the C of a
 # kernel to do that C leaves undefined ends its boot. This is all of the
 # C, the code for each processor included, on the machines that it is
-# written for.
+# written for. The boots run in the four parts that the Makefile has them
+# in, each in a job of its own and all at once, as CI's do (ci.yml, issue
+# #373): in one job they had come to take fifty minutes of its hour on a
+# slow runner (issue #327).
 #
 # And the C that needs no machine, as a program on the runner, with the
 # address sanitizer and the one for undefined behaviour (`make sanitize`):
@@ -20,7 +23,7 @@
 # with a status that fails the job. The address sanitizer has no place in
 # a kernel of ClaraOS's yet, which is why this C is taken out of one.
 #
-# Neither job is a check that the ruleset on main asks for.
+# None of these jobs is a check that the ruleset on main asks for.
 
 name: Sanitizers
 
@@ -39,11 +42,16 @@ concurrency:
 
 jobs:
   ubsan:
-    name: UndefinedBehaviorSanitizer, in Both Kernels
+    name: UndefinedBehaviorSanitizer in the Kernels, ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [x86_64, aarch64, aarch64-gic2, aarch64-stress]
     runs-on: ubuntu-latest
-    # CI's job has forty-five minutes for the same boots on kernels without
-    # the checks, and has needed more than thirty of them on a slow runner.
-    # These boots take half as long again where the machines are emulated.
+    # A part of CI's has forty-five minutes for the same boots on kernels
+    # without the checks. These boots take half as long again where the
+    # machines are emulated, so each part has the hour that the one job
+    # had for all of them.
     timeout-minutes: 60
 
     steps:
@@ -64,8 +72,8 @@ jobs:
       - name: Build Both Kernels to Check Themselves
         run: make SANITIZE=undefined
 
-      - name: Boot Both Architectures
-        run: make test SANITIZE=undefined
+      - name: Boot
+        run: make test-${{ matrix.part }} SANITIZE=undefined
 
       - name: Show the Boot Reports
         if: always()
@@ -81,7 +89,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: sanitized-boot-reports
+          name: sanitized-boot-reports-${{ matrix.part }}
           path: |
             build/boot-*.log
             build/session-*.txt

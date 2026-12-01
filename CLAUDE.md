@@ -18,9 +18,10 @@ with a title in his style, `feat(m3): Virtual Memory`, and a body that says
 what changed, how it was checked, every decision that departs from the
 roadmap, and `Closes #N` for each issue that it settles, so that the merge
 closes it. Never merge, and never push to main. The pull request is built and
-booted once more on Ubuntu (.github/workflows/ci.yml): watch that run with
-`gh pr checks --watch`, and the slice is not finished until it passes. The
-ruleset on main requires that check, `build-and-boot`, before a merge.
+booted once more on Ubuntu (.github/workflows/ci.yml), in several jobs at
+once: watch that run with `gh pr checks --watch`, and the slice is not
+finished until it passes. The ruleset on main requires one check of it,
+`build-and-boot`, before a merge: the job that waits for all the others.
 
 Budget: assistant work on this project is capped at 50 dollars per day, at
 list prices. `tools/session-cost.py` adds up what the day's Claude Code
@@ -616,6 +617,30 @@ Rules:
   session types. QEMU's hvf has no version 2, and UTM uses version 3.
   tools/boottest.sh passes any further arguments on to QEMU, which is how to
   try another machine: `tools/boottest.sh aarch64 -smp 4 -cpu max`.
+- The boots of `make test` are in four parts, each a target of its own
+  (issue #373): `make test-x86_64`, `make test-aarch64` and `make
+  test-aarch64-gic2` are the three machines, each with its first session
+  and every boot after it, and `make test-aarch64-stress` is the boot that
+  collects at every safe point, with the first AArch64 session before it
+  for the disk that it starts from. CI runs each part in a job of its own,
+  all four at once, in a tree where nothing but the build has run (below).
+  So a part takes nothing that another part made: a boot that starts from
+  what another boot left goes into that boot's part, and what a part needs
+  of the build is among its prerequisites (the other systems, the stick).
+  In the Makefile a boot's line stands once, in a piece (`define`):
+  FIRST_X86_64, FIRST_AARCH64 and FIRST_GIC2 are the first sessions,
+  AFTER_X86_64, AFTER_AARCH64 and AFTER_GIC2 the boots after them, and
+  STRESS the one that collects. `make test` and the parts are made of the
+  pieces, so a new boot goes into the piece of its machine and is in both;
+  a new piece is put into `make test` and into a part. `make test` runs the
+  three first sessions, then the rest of each machine in turn, then the
+  boot that collects: a session that a change broke says so in the first
+  minutes, and the first AArch64 session boots once. To see that the two
+  still run the same lines after a change there: `make -n test` and `make
+  -n test-x86_64 test-aarch64 test-aarch64-gic2 test-aarch64-stress`
+  differ in what `make test` does before the boots and in one more first
+  AArch64 session, and in nothing else. make prints a line that comes out
+  of a piece on one line, where the recipe has it on several.
 - A system and its directory (the Makefile, tools/system.py,
   kernel/system.c, kernel/boot.c). A build has a name, `$(SYSTEM)` in the
   Makefile: the version and eight digits worked out from `SYSTEM_SRCS`,
@@ -901,7 +926,8 @@ Rules:
   that, to a quarter of an hour. What goes over the wire of such a
   machine is kept in build/packets-<name>.pcap, the first 128 bytes of
   each packet (QEMU's `filter-dump`; `tcpdump -nn -ttt -r` reads it),
-  and is in the artifact of a run of CI. A fetch that fails with `has
+  and is in an artifact of a run of CI, boot-reports-aarch64. A fetch that
+  fails with `has
   sent nothing for 10 seconds`, or with `ended the connection before it
   had answered`, at the test's own server is looked at there first: the
   packets say which side went quiet (issues #96 and #248).
@@ -3261,7 +3287,19 @@ Rules:
   `gh issue create --body-file` and `gh pr create --body-file` pass them
   by, and an issue of a session's is written as before.
 - CI (.github/workflows/ci.yml) runs `make`, `make test` and `make site` on
-  Ubuntu for every pull request and every push to main. Ubuntu's clang and
+  Ubuntu for every pull request and every push to main, `make test` in
+  parts, each in a job of its own and all of them at once (issue #373):
+  `host` has what needs no machine, `make host-test`, `make release-test`
+  and `make site`, and four jobs have the boots, `x86_64`, `aarch64`,
+  `aarch64-gic2` and `aarch64-stress`, each with the part of that name
+  (`make test-x86_64` and so on, above). Every job builds for itself, on a
+  runner of its own. `build-and-boot`, the check that the ruleset asks
+  for, is one more job, the last: it waits for the others, and fails
+  unless every one of them succeeded. It has `if: always()` because a job
+  that is passed over when one that it needs has failed counts as a check
+  that passed. A part that fails leaves the others to run to their ends,
+  and `gh run rerun <id> --failed` starts that part alone again, and
+  `build-and-boot` after it. Ubuntu's clang and
   QEMU are older than Homebrew's, and the runners have no hardware
   acceleration, so both machines are emulated there: the code has to build
   without warnings under both compilers, and a boot check must not depend
@@ -3275,11 +3313,12 @@ Rules:
   wrong when its log has that line all the same, and when the second of
   the two places of its processor, which are asked for a second apart,
   is where the kernel halts (`HLT=1` in monitor-<name>.log of the run's
-  artifact): then its line in the Makefile is given more time. The job
-  itself has forty-five minutes (`timeout-minutes`, issue #93; thirty
-  until 2026-11-30, which a slow runner came to need more than): the
-  last boot of `make test`, the one that collects at every safe point,
-  begins some nineteen minutes in there and has fifteen of its own.
+  artifact): then its line in the Makefile is given more time. Each job
+  has forty-five minutes (`timeout-minutes`, issue #93: what the one job
+  had that ran everything until issue #373, thirty until 2026-11-30,
+  which a slow runner came to need more than): the times that the boots
+  of a part are given add up to half an hour at most, for the twelve of
+  AArch64.
   The host tests end themselves after three minutes (the watchdog at the
   top of lisp/host/tests.lisp; two until 0.0.88, issue #122): they take a
   minute and a half on the Mac, a hundred seconds on a quick runner and
@@ -3288,24 +3327,32 @@ Rules:
   `get-internal-real-time` at the sections say where the seconds go),
   and put what CI's log says into the pull request: from the line `sbcl
   --script lisp/host/tests.lisp` to the line with the count. A
-  limit of CI's is Julio's to change, this one, the times of the boots
-  and the host tests' three minutes alike: when one stops a run and
+  limit of CI's is Julio's to change, the minutes of a job, the times of
+  the boots and the host tests' three minutes alike: when one stops a
+  run and
   nothing is wrong with the change, start the job again (`gh run rerun
   <id> --failed`), put the figures on the issue of that limit, and ask
   him with the ways that there are. The
-  tools `make test` needs are installed in
-  the workflow's first step and listed at the top of the Makefile; a new
-  one goes into both in the same change. fsck.fat there is stricter than
+  tools `make test` needs are listed at the top of the Makefile, and a
+  job installs the ones that it needs in its first step, `host` without
+  QEMU and the boots without SBCL; a new one goes into both in the same
+  change, and into sanitizers.yml when a boot needs it. fsck.fat there
+  is stricter than
   the Mac's fsck_msdos, so a change to tools/mkdisk.py or to how
   lisp/fat.lisp writes is tried in the container below before it is
   pushed. The serial logs and screenshots of
-  a run are in its artifact, boot-reports, and so are the packets of the
-  boot that fetches (above).
-- The sanitizers (issue #60; .github/workflows/sanitizers.yml, two jobs
-  on every pull request and every push to main, `ubsan` and `asan-ubsan`,
-  neither of them a check that the ruleset asks for, issue #241: look
+  a run are in its artifacts, one for each part of the boots,
+  boot-reports-x86_64 and so on (`gh run download <id> -n
+  boot-reports-aarch64`), and so are the packets of the boot that fetches
+  (above), in the one of `aarch64`.
+- The sanitizers (issue #60; .github/workflows/sanitizers.yml, on every
+  pull request and every push to main, `ubsan` and `asan-ubsan`, none of
+  their jobs a check that the ruleset asks for, issue #241: look
   at them all the same, `gh pr checks` lists them beside CI's). The first
-  is `make test SANITIZE=undefined`: both kernels built with clang's
+  is `make test SANITIZE=undefined`, in four jobs at once, one for each
+  part of the boots as in CI (`make test-x86_64 SANITIZE=undefined` and so
+  on, issue #373; in one job they had come to take fifty minutes of its
+  hour on a slow runner, issue #327): both kernels built with clang's
   checks for undefined behaviour and with the functions that a failed
   check calls (kernel/sanitize/undefined.c), and the boots of `make test`
   on them, without the tests under SBCL and without `make release`. A

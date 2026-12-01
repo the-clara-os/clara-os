@@ -4507,12 +4507,13 @@ program is, and it takes two ways, because this C is a kernel.
   registers, the substrate proper (pmm.c, vm.c, thread.c, the handoff),
   which have the first way only.
 - **A workflow of its own.** .github/workflows/sanitizers.yml runs both
-  on every pull request and every push to main, as two jobs beside CI's
-  one, on runners of their own, so the time of CI's own job is as it was.
-  The boots there leave out what `make test` does before them, the tests
-  of the Lisp files under SBCL and the laying out of a release: no C of
-  the kernel's runs in either. Neither job is a check that the ruleset on
-  main asks for; that is Julio's to say (issue #241).
+  on every pull request and every push to main, as jobs beside CI's, on
+  runners of their own, so the time of CI's own jobs is as it was. The
+  boots there are in the four parts that CI has them in, each in a job of
+  its own (issue #373), and leave out what `make test` does before them,
+  the tests of the Lisp files under SBCL and the laying out of a release:
+  no C of the kernel's runs in either. None of these jobs is a check that
+  the ruleset on main asks for; that is Julio's to say (issue #241).
 
 ## Emoji (decided for issue #62, 2026-11-27)
 
