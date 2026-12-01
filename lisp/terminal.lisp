@@ -15,6 +15,9 @@
 ;;;; A row that has moved out at the top is not gone. The terminal keeps
 ;;;; what its rows say, and Page Up and Page Down, which are keys of the
 ;;;; window's own, show the rows before and after the ones that it shows.
+;;;; The window can be given another size: there are more rows or fewer
+;;;; then, and at another width the lines are laid out again, each in as
+;;;; many rows as it takes.
 ;;;;
 ;;;; A line that is typed has a cursor, a bar under the cell where the next
 ;;;; character goes in: at the line's end, until the arrows left and right
@@ -1080,6 +1083,236 @@
           (terminal-match terminal) nil)
     (cursor-shows terminal)))
 
+;;; Another size
+;;;
+;;; The window of a terminal takes any size that it is wished to have
+;;; (CLARA.WINDOWS:NEW-SURFACE). Its cells are as many as that has room
+;;; for, counted from its upper left corner, and what is left over at the
+;;; right and at the bottom is blank. With more rows or fewer, the window
+;;; shows more or fewer of the rows that there are. At another width the
+;;; rows are laid out again. A line that was longer than a row went on in
+;;; the next, and the rows say so (JOINED): so they say what the lines
+;;; were, and each line is as many rows as it takes at the new width. What
+;;; the terminal remembers of places, where each character of the line that
+;;; is being read was drawn, the parenthesis that the hint is for, what is
+;;; highlighted, the row that the window begins with when it looks back,
+;;; goes with the text to where that is then.
+
+;; What the row at PLACE says, of the rows that there are, the one that is
+;; being written being the last of them: what it says, its cells in other
+;; colours, and whether its line goes on in the next row. The row that is
+;; being written says as much as was written of it, spaces and all.
+(defun any-row (terminal place)
+  (if (< place (terminal-held terminal))
+      (values (kept-row terminal place) (kept-tints terminal place) (kept-joined terminal place))
+      (let ((line (terminal-line terminal)))
+        (values (subseq line 0 (max (text-end line) (min (terminal-column terminal) (length line))))
+                (terminal-tints terminal)
+                nil))))
+
+;; Was the last cell of a row that says SAYS, of COLUMNS cells, left to
+;; nobody? An emoji came next, which begins the row after it (MAKE-ROOM).
+(defun spare-p (says columns)
+  (and (> columns 1) (= (length says) columns)
+       (char= (char says (1- columns)) clara.draw:+taken+)
+       (not (clara.draw:emoji-p (char says (- columns 2))))))
+
+;; TEXT, the cells of a line, as rows of COLUMNS cells: a list of the rows
+;; in order, each (says tints start), what it says, its cells in other
+;; colours, of which INKS are the line's, each (place . pixel), and where in
+;; TEXT it begins. Every row but the last is written to its last cell, but
+;; for a cell before an emoji that had no room for its two.
+(defun wrapped (text inks columns)
+  (let ((at 0) (end (length text)) (rows nil))
+    (loop
+      (let* ((full (min end (+ at columns)))
+             (spare (and (< full end) (> columns 1) (char= (char text full) clara.draw:+taken+)
+                         (clara.draw:emoji-p (char text (1- full)))))
+             (stop (if spare (1- full) full))
+             (says (subseq text at stop))
+             (tints nil))
+        (dolist (ink inks)
+          (when (and (<= at (car ink)) (< (car ink) stop))
+            (setq tints (cons (cons (- (car ink) at) (cdr ink)) tints))))
+        (setq rows (cons (list (if spare (concatenate 'string says (string clara.draw:+taken+)) says) tints at) rows))
+        (when (= stop end)
+          (return (nreverse rows)))
+        (setq at stop)))))
+
+;; The numbers of the rows that the terminal remembers a place in, and
+;; NUMBER with them: each once.
+(defun remembered-rows (terminal number)
+  (let ((rows (list number)))
+    (dolist (cell (terminal-cells terminal))
+      (unless (member (car cell) rows)
+        (setq rows (cons (car cell) rows))))
+    (dolist (entry (terminal-lines terminal))
+      (dolist (cell (cdr entry))
+        (unless (member (car cell) rows)
+          (setq rows (cons (car cell) rows)))))
+    (dolist (place (list (terminal-point terminal) (terminal-match terminal) (terminal-pressed terminal)
+                         (car (terminal-marked terminal)) (cdr (terminal-marked terminal))))
+      (when (and place (not (member (car place) rows)))
+        (setq rows (cons (car place) rows))))
+    rows))
+
+;; Where a place of the rows is once they have been laid out again: PLACE
+;; is (row . column), the row by its number, and SPOTS has, for each row
+;; that a place was remembered in, (number first place length . starts):
+;; the number that the first row of its line has now, where in the line the
+;; row began and how much of the line it held, and where in the line each
+;; of the line's rows begins now. A place in a row that SPOTS does not
+;; have, one that is kept no longer, is left as it is.
+(defun moved (place spots)
+  (let ((spot (and place (assoc (car place) spots))))
+    (if spot
+        (let* ((at (+ (caddr spot) (min (cdr place) (cadddr spot))))
+               (row (cadr spot))
+               (starts (cdr (cdddr spot))))
+          (loop
+            (when (or (null (cdr starts)) (< at (cadr starts)))
+              (return (cons row (- at (car starts)))))
+            (setq row (1+ row)
+                  starts (cdr starts))))
+        place)))
+
+;; The rows are laid out again, COLUMNS cells to the row: the lines that
+;; they are of are put together, and each is as many rows as it takes
+;; then. The oldest row that is kept keeps its number, and what the
+;; terminal remembers of places is told where they are now. The row that is
+;; being written is the last row of the last line; the next character goes
+;; where it went in that line, or to the start of that row when the line
+;; has been written back over (a carriage return) and that place is in a
+;; row before it now. What comes back is the number that the row of the
+;; number TOP has now, or the one that begins with what it began with.
+(defun lay-out (terminal columns top)
+  (let* ((was (terminal-columns terminal)) (held (terminal-held terminal))
+         (first (- (terminal-count terminal) held))
+         (wanted (remembered-rows terminal top))
+         (rows nil) (made 0)            ; the rows as they are now, the newest first, each (says tints joined)
+         (parts nil) (inks nil) (length 0) (inside nil) ; the line that is being put together: what its rows said,
+         (seen nil)                     ;   and the rows of it that a place is remembered in: (number place length)
+         (spots nil)
+         (column 0))                    ; where the next character goes, in the last row
+    (dotimes (place (1+ held))
+      (multiple-value-bind (says tints joined) (any-row terminal place)
+        (let ((number (+ first place)))
+          (if (and (not inside) (not joined) (< place held) (<= (length says) columns) (not (member number wanted)))
+              ;; A line of one row that has room as it is.
+              (setq rows (cons (list says tints nil) rows)
+                    made (1+ made))
+              (let ((text (cond ((not joined) says)
+                                ((spare-p says was) (subseq says 0 (1- was)))
+                                (t (padded says was)))))
+                (when (member number wanted)
+                  (setq seen (cons (list number length (length text)) seen)))
+                (dolist (tint tints)
+                  (when (< (car tint) (length text))
+                    (setq inks (cons (cons (+ length (car tint)) (cdr tint)) inks))))
+                (when (= place held)
+                  (setq column (+ length (terminal-column terminal))))
+                (setq parts (cons text parts)
+                      length (+ length (length text))
+                      inside joined)
+                (unless joined
+                  ;; The line is whole.
+                  (let* ((whole (if (cdr parts)
+                                    (with-output-to-string (out)
+                                      (dolist (part (reverse parts))
+                                        (write-string part out)))
+                                    (car parts)))
+                         (laid (wrapped whole inks columns))
+                         (starts (mapcar #'caddr laid)))
+                    (dolist (entry seen)
+                      (setq spots (cons (list* (car entry) (+ first made) (cadr entry) (caddr entry) starts) spots)))
+                    (when (= place held)
+                      (setq column (max 0 (min columns (- column (car (last starts)))))))
+                    (loop
+                      (when (null laid)
+                        (return))
+                      (let ((says (car (car laid))) (more (cdr laid)))
+                        (setq rows (cons (list (if more (subseq says 0 (text-end says)) says) (cadr (car laid)) (and more t))
+                                         rows)
+                              made (1+ made)
+                              laid more)))
+                    (setq parts nil
+                          inks nil
+                          length 0
+                          seen nil))))))))
+    ;; The last of the rows is the one that is being written; the others are
+    ;; kept, the newest of them, as many as may be.
+    (let* ((last (car rows)) (limit (limit terminal))
+           (kept (if limit (min (1- made) limit) (1- made)))
+           (size (max +ring+ kept))
+           (says (make-array size :initial-element ""))
+           (tinted (make-array size :initial-element nil))
+           (joined (make-array size :initial-element nil))
+           (line (make-string columns :initial-element #\Space))
+           (rest (cdr rows)))
+      (dotimes (i kept)
+        (let ((row (car rest)) (at (- kept i 1)))
+          (setf (aref says at) (car row)
+                (aref tinted at) (cadr row)
+                (aref joined at) (caddr row))
+          (setq rest (cdr rest))))
+      (dotimes (i (min columns (length (car last))))
+        (setf (char line i) (char (car last) i)))
+      (setf (terminal-columns terminal) columns
+            (terminal-line terminal) line
+            (terminal-tints terminal) (cadr last)
+            (terminal-column terminal) column
+            (terminal-kept terminal) says
+            (terminal-tinted terminal) tinted
+            (terminal-joined terminal) joined
+            (terminal-oldest terminal) 0
+            (terminal-held terminal) kept
+            (terminal-count terminal) (+ first (1- made))
+            (terminal-cells terminal) (mapcar (lambda (cell) (moved cell spots)) (terminal-cells terminal))
+            (terminal-lines terminal) (mapcar (lambda (entry)
+                                                (cons (car entry) (mapcar (lambda (cell) (moved cell spots)) (cdr entry))))
+                                              (terminal-lines terminal))
+            (terminal-point terminal) (moved (terminal-point terminal) spots)
+            (terminal-match terminal) (moved (terminal-match terminal) spots)
+            (terminal-pressed terminal) (moved (terminal-pressed terminal) spots)
+            (terminal-marked terminal) (and (terminal-marked terminal)
+                                            (cons (moved (car (terminal-marked terminal)) spots)
+                                                  (moved (cdr (terminal-marked terminal)) spots))))
+      (car (moved (cons top 0) spots)))))
+
+;; The window is wished WIDTH by HEIGHT pixels, and is that large from now
+;; on, or as large as one cell where that is smaller: the terminal has the
+;; columns and the rows that there is room for, and its rows are laid out
+;; again when the columns are other ones. A window that showed the last
+;; rows shows the last rows, and one that looked back still begins with
+;; what it began with, as far as there are rows enough after that. This is
+;; called by whoever wished for the size, in that thread, and has the lock
+;; that everything has that draws here.
+(defun resize (terminal width height)
+  (clara:with-lock-held ((terminal-lock terminal))
+    (let* ((width (max width (terminal-wide terminal) 24))
+           (height (max height (terminal-high terminal)))
+           (columns (floor width (terminal-wide terminal)))
+           (rows (floor height (terminal-high terminal)))
+           (back (terminal-back terminal))
+           (top (row-number terminal 0))
+           (surface (clara.windows:new-surface (terminal-window terminal) width height)))
+      (setf (terminal-surface terminal) surface
+            (terminal-cursor terminal) nil
+            (terminal-hint terminal) nil
+            (terminal-rows terminal) rows)
+      (unless (= columns (terminal-columns terminal))
+        (setq top (lay-out terminal columns top)))
+      (setf (terminal-row terminal) (min (terminal-held terminal) (1- rows))
+            (terminal-back terminal) 0)
+      (when (plusp back)
+        (setf (terminal-back terminal)
+              (max 0 (min (top terminal) (- (row-number terminal 0) top)))))
+      (clara.draw:fill-rectangle surface 0 0 width height (terminal-paper terminal))
+      (repaint terminal)
+      (show-cursor terminal)
+      (clara.windows:show (terminal-window terminal))))
+  nil)
+
 ;;; A terminal
 
 ;; A window of COLUMNS by ROWS cells with that title, and the terminal in
@@ -1087,7 +1320,9 @@
 ;; opens it, like any other (CLARA.WINDOWS:OPEN-WINDOW, which X, Y and
 ;; CLOSE are for). What is typed in it is the stream's to give back, but for
 ;; Page Up and Page Down, and for the keys that copy; and the pointer
-;; highlights what its rows say. Its text is written in FONT, one of
+;; highlights what its rows say. The window takes other sizes, and the
+;; terminal has the columns and the rows then that there is room for
+;; (RESIZE). Its text is written in FONT, one of
 ;; CLARA.TYPE:FONT's, or in the console's letters with NIL: the one that
 ;; CLARA.WINDOWS:*TEXT-FONT* says, when the terminal is told nothing.
 (defun open-terminal (title &key (columns 80) (rows 24) x y close (font (clara.windows:text-font)))
@@ -1107,7 +1342,8 @@
                                             :x x :y y :close close
                                             :key (lambda (code) (key-typed terminal code))
                                             :pointer (lambda (x y buttons) (pointed terminal x y buttons))
-                                            :drag (lambda (x y buttons) (dragged terminal x y buttons)))))
+                                            :drag (lambda (x y buttons) (dragged terminal x y buttons))
+                                            :resize (lambda (width height) (resize terminal width height)))))
     (setf (terminal-window terminal) window
           (terminal-surface terminal) (clara.windows:window-surface window)
           (terminal-stream terminal) (clara:make-stream :write-string (lambda (string) (write-text terminal string))

@@ -941,12 +941,14 @@ architectures (kernel/vm.c).
   top was gone. The row that is being written is a string now, a row
   that is finished joins a ring of strings, and the window can show any
   of them: Page Up and Page Down. What is kept is rows as they were
-  drawn, and not lines as they were written. A window has one width for
-  as long as it is open, so nothing is ever laid out again, a long line
-  is as many rows as it took, and going back is drawing strings that are
-  there. The rows say where a line went on since 0.0.58, for what is
-  copied of them (below, under highlighting), which is also what the day
-  needs on which a window can be made wider.
+  drawn, and not lines as they were written: a long line is as many rows
+  as it took, and going back is drawing strings that are there. Until
+  0.0.88 a window had one width for as long as it was open, and nothing
+  was ever laid out again. The rows say where a line went on since 0.0.58,
+  for what is copied of them (below, under highlighting), and that is
+  what lets a window have another width since: the lines are put together
+  again from the rows, and laid out anew (below, under minimizing,
+  maximizing and other sizes).
 - The rows are in the heap. The collector frees them with the terminal,
   whichever way the window went, where page frames would have to be
   given back by hand, as a surface's are, by everything that can close a
@@ -979,8 +981,9 @@ architectures (kernel/vm.c).
   those rows is no longer kept. Any other key shows the last rows first,
   since that is where what it types is echoed.
 - The window manager has one key of its own, Tab with Alt held, which
-  brings the lowest window to the top and so each in turn. Every other key
-  is the focused window's, as it comes.
+  brings the lowest window to the top and so each in turn, of the windows
+  that are on the screen. Every other key is the focused window's, as it
+  comes.
 - It is tested where it can be seen. Under SBCL the tests have a rule of
   their own for what every pixel of the screen should be, from the windows
   there are and where they lie, and hold the whole screen against it after
@@ -4702,6 +4705,147 @@ program is, and it takes two ways, because this C is a kernel.
   thirty forms: the boot that collects at every safe point has the
   evaluator walk these functions, with some seven collections for
   every element of a sequence in a text.
+
+## Minimizing, maximizing and other sizes (decided for issue #99, 2026-11-30)
+
+Julio's issue: "In the Window Manager, allow windows to be maximized,
+minimized, and resized."
+
+- A window that is minimized is off the screen, and that is all. A
+  program draws on a surface and never learns how much of it can be seen
+  (above, under windows), so not being seen at all is nothing that it has
+  to be told: it goes on, draws, and what it shows when the window is back
+  is what it drew by then. The focus goes to the window below, since the
+  focus is the top.
+- The bar has the titles of the windows that were minimized. It had room
+  between its button and what its right-hand end says, and a title there
+  is one click from being back; a line in the launcher's list would have
+  been two, and a strip of its own along the bottom would have taken
+  twenty rows from every window. The titles stand in the order in which
+  the windows left, so a title stays where it was seen until one before
+  it goes. They share the room in places of one width, 144 pixels at the
+  most: with more windows than the bar has room for at that, the places
+  are narrower and the titles cut short, and every window still has one.
+  A screen so narrow that the system's name leaves no room has no titles,
+  and `raise-window` brings a window back there; nothing else was done
+  for it, since the name is twenty letters and such a screen is the
+  tests' (issue #368).
+- Alt with Tab goes through the windows on the screen and leaves the
+  minimized ones where they are. A key that brought them back in their
+  turn would bring back with the second press what the first had put
+  away. No key minimizes or maximizes yet, and none brings back: which
+  keys is a question of its own (issue #365), and the functions do from a
+  prompt what the pointer does.
+- The size of a window is its program's to give. The inside is a surface,
+  page frames that the program's thread writes to without asking, and
+  another size is another surface: only the program knows when it is not
+  drawing on the old one. So `new-surface` is the program's call, like
+  `close-window`, and the window manager has no way of its own to change
+  a size. What it has is a wish: whoever lets go of an edge, clicks the
+  box or calls `resize-window` says which size is wanted, the program is
+  told by the function that the window was opened with (`:resize`), and
+  until it answers the window is as it was. A program that computes
+  answers when it gets round to it, and its window stays whole meanwhile.
+- The place goes with the size. A window that is maximized lies in the
+  corner under the bar, and one that is wished back lies where it was;
+  were it moved at once and given the size later, it would be seen in
+  between, at the new place in the old size. So the wish keeps the place,
+  and `new-surface` moves the window as it gives it the surface, with the
+  lock that the screen is put together under. What a window was before it
+  was maximized is kept with it from the moment at which its program
+  answers that wish, and forgotten when the program gives it any size
+  that is not the answer to one: a size of the program's own is the
+  window's size, and there is nothing to go back to.
+- A window whose program takes no other size is as it always was: no box
+  that maximizes, and edges that take hold of the window. Nothing changes
+  for a program that was written before this, Julio's own among them,
+  but that its window can be minimized, which asks nothing of it.
+- An edge is the line of the frame and four pixels outside it, and
+  nothing is drawn for it: the pointer's picture says that the edge is
+  there, an arrow that points both ways. A grip that is drawn would have
+  taken pixels from the inside, which is the program's to the last one,
+  or made every frame wider. The pixels outside the line are the desk's
+  or another window's, which lose them to the window on top, as they lose
+  a click on anything that lies over them.
+- The right-hand edge, the lower one and the corner between them. The
+  left edge and the top would move the corner of the inside, which is the
+  window's place, and the band along the top is where a window is taken
+  to be moved. They can be added (issue #366); what is there reaches
+  every size.
+- An outline goes with the pointer, and the window is as it was until the
+  button comes up. Giving the window every size on the way would be a
+  surface made and freed, and a terminal's rows laid out again, at every
+  move of the pointer, by every program, also by one that is busy. One
+  wish at the end is one answer (issue #367 has the other ways). The
+  outline is a layer of the screen like the launcher's list, over the
+  windows and under the pointer.
+- The boxes are letters, `-`, `+` and `x`, in the letters of the titles:
+  the close box was one already, and one way of drawing them is one rule
+  in the tests. They stand at the right-hand end of the band in that
+  order. A band keeps 24 pixels beside them to take the window by, which
+  is as narrow as a window can be opened, so a window that is narrower
+  than the boxes need has fewer: the one that minimizes goes first. The
+  close box is there however narrow the window is, as it was.
+- A window is as large as it is wished to be, to the pixel. A program
+  whose text stands in cells has as many of them as there is room for,
+  from the upper left corner, and leaves blank what is over: so a window
+  that is maximized fills the screen, and an edge stays where it was let
+  go. The other way, a window that takes the largest number of whole
+  cells, leaves a strip of the desk beside every maximized terminal.
+- A terminal lays its rows out again at another width. The rows say
+  where a line went on in the next (`joined`), so the lines are there to
+  be put together: a row that went on was written to its last cell, with
+  spaces where it says nothing, but for a last cell that was left to
+  nobody before an emoji, which is taken out again. Each line is then as
+  many rows as it takes at the new width. A line is what was written up
+  to its end: a tab is the spaces that it was, and a row that was written
+  back over after a carriage return says what it said last. A row is kept
+  without the spaces at its end, so the spaces that a line ended with are
+  not there either: where they had begun a row of their own, that row was
+  blank, and at another width it is gone (issue #371 has the three). Most lines
+  are one row that has room at the new width as it is, and those rows are
+  not touched; all the rows that are kept are gone through all the same,
+  which is the price of keeping rows and not lines.
+- What the terminal remembers of places goes with the text. The cells of
+  the line that is being read, of the lines before it that the form is
+  made of, the parenthesis that the hint is for, where the button went
+  down and what is highlighted are each a row by its number and a column,
+  and each is told where its text is now, so that a line that is being
+  typed goes on being typed, and what is highlighted is the same text. A
+  window that looks back still begins with the row that has what its
+  first row began with. The oldest row that is kept keeps its number.
+- A line that fills its last row to the last cell is that row, written
+  full, with the next character to go into a row that is not begun: what
+  writing it leaves. A terminal that took a character back across the
+  start of a row has an empty row begun instead, and the two cannot be
+  told apart afterwards from what the rows say; the first is what most
+  lines are.
+- Emma, Jaid and Parker have the columns and rows that there is room for,
+  and the row of the status lies under them, across the whole window and
+  down to its lower edge, where a status belongs. Each begins no further
+  down its text or its list than leaves the window full.
+- Ares lays its page out again. A page is laid out for the width of its
+  window, from what was read of it, and kept what was laid out alone; it
+  keeps what was read as well since, the page that is shown and the twenty
+  that the window can go back to, each of which is laid out again when
+  the window goes back to it and has another width by then. The price is
+  the memory of those trees, for as long as the window is open. Where the
+  window is in a page is a number of pixels down it, which is another
+  line in a page that is laid out anew: the window is at the same part of
+  the whole, which is near what it showed and not exactly it (issue
+  #369). The link that Tab picked is picked still, a link being a number
+  in the page however it is laid out.
+- Settings keeps its size: its window is as large as what it lists (issue
+  #370).
+- It is tested where it can be seen. The tests' rule for every pixel of
+  the screen has the boxes, the bar's places, the outline and the
+  pointer's four pictures, each said there a second time; a walk of 100
+  steps at random minimizes, brings back, wishes, answers at once, later
+  and with other sizes, and takes the pointer over the boxes, the edges
+  and the bar. A terminal that has had sizes at random is held against one
+  that had the last of them all along and was written and typed the
+  same: the rows, and every pixel. The boots take a window by its box and
+  by its edge with QEMU's mouse.
 
 ## Conventions
 

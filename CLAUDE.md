@@ -36,7 +36,7 @@ starting one, say what it will take, and let Julio choose.
 Build with `make` (Homebrew's llvm and lld under /opt/homebrew/opt when they
 are there, otherwise clang and lld-link from the PATH; `LLVM=` and `LLD=`
 name other directories). `make test` runs the host tests of the Lisp
-files under SBCL (`make host-test`, a minute), then boots both
+files under SBCL (`make host-test`, a minute and a half), then boots both
 architectures headless under QEMU, twenty-three boots in some ten minutes,
 types a session at each kernel, and saves what each screen shows to
 build/screen-<name>.png; look at those images when a change touches the
@@ -1343,7 +1343,7 @@ Rules:
   lisp/host/tests.lisp) are given to both sides with arguments that fit:
   a new directive gets a piece there, with exactly the arguments that it
   takes, since a loop that takes nothing goes round for good on both
-  sides and the run then ends at its two minutes. No piece is a `~W`:
+  sides and the run then ends at its three minutes. No piece is a `~W`:
   SBCL refuses one in a control string that has a `~:;` anywhere between
   a `~<` and its `~>`. Where the file is not SBCL on purpose it is asked
   alone, in the checks under that heading. What only a kernel has is in
@@ -2026,7 +2026,7 @@ Rules:
   a second definition failed fifteen checks two thousand lines further
   down, and `bytes-of` was, which ended the run in the certificates. The
   new checks cost the host tests two seconds, of the two minutes that
-  they have on CI (issue #122): time a new machine of the tests before
+  they had then (issue #122): time a new machine of the tests before
   adding it.
 - Disks of USB (lisp/disk.lisp, "Disks of USB"). A second kind of disk
   behind the four functions that the first has: `ask` hands a request to
@@ -2152,12 +2152,14 @@ Rules:
   `key-typed` and `pointer-moved` run (`clara.input:send-keys-to`,
   `send-pointer-to`). A new layer goes into `compose` and into
   `should-show` of the host tests, and a new part of a frame into
-  `paint-window`, `window-at` and the tests' `window-rule`: the tests hold
+  `paint-window`, `part-at` (which `window-at` asks) and the tests' `window-rule`: the tests hold
   every pixel of the screen against that rule after each thing they do
   (`new-desk`, `wrong-pixels`), and a walk of random steps does it 160
   times. What is the same for every pixel of one look, the windows that
   there are, what the launcher's list has (`menu-facts`) and what the
-  bar says (`bar-says`), `wrong-pixels` asks for once and hands to the
+  bar says (`bar-says`), where the titles of the minimized windows stand
+  (`bar-places`) and which picture the pointer is (`pointer-picture`),
+  `wrong-pixels` asks for once and hands to the
   rules: asked for each pixel, it was more than a second of every run. START is for a user and RESUME for the boot: `lisp_main` calls
   RESUME, having looked for the package, and RESUME starts the window
   manager when `*running*` was true in the world that was saved. A
@@ -2184,6 +2186,90 @@ Rules:
   console's when that is NIL or the font cannot be had. The strips keep
   their heights, so a rule of the tests for a new piece of text takes its
   place from `label-rule`.
+- Minimizing, maximizing and other sizes (Julio's issue #99; DESIGN.md has
+  what was decided). A window that is minimized is in `*minimized*` and
+  not in `*windows*`, and its `open` is NIL: whatever goes through the
+  windows there are and means all of them goes through both (`unfinished`
+  does, `close-window`, `rename-window`, `stop`), and `present` is the
+  check for a function that takes either, where `on-screen` is for one
+  that needs the window on the screen. The bar has their titles
+  (`bar-words`, `slot-width`, `slot-at`, in `paint-desk` and in `press`),
+  and what changes a title or the list says `bar-damaged`. The boxes of a
+  band are `window-boxes`, worked out by `boxes` when the window is opened
+  and whenever it has another width, and `paint-window` and `part-at` go
+  by that list alone, so a new box is a line of `boxes`, of `sign` and of
+  `press`. The size of a window is its program's to give: nothing in
+  lisp/windows.lisp makes a surface for a window that is open but
+  `new-surface`, which the program calls; what the pointer, the box and
+  `resize-window` do is `wish`, which keeps where the window is to lie
+  (`window-wish`) and gives back a function that tells the program, to be
+  called once the lock is free, like everything that a window is told.
+  `new-surface` moves the window to the wish's place, notes what it was
+  before it was maximized (`window-kept`) or forgets it, and lets go of an
+  edge that the pointer has (`*sizing*`). The outline of an edge that is
+  held is a layer in `compose`, and whatever ends `*sizing*` says
+  `outline-damaged` while it still holds. The pointer's picture is
+  `*shape*`, which `settle` sets from what is under the pointer (`shape`)
+  before it puts anything together: nothing else sets it, and a new
+  picture is a pair of bitmaps, a line of `picture` and a line of the
+  tests' `pointer-picture`, whose `around` holds every edge against what
+  lies around its fill. The tests' rule has each of these a second time:
+  `box-signs`, `bar-places`, `edge-rule` and `pointer-shape`,
+  `outline-rule`. `wrong-pixels` asks for the bar's places and the
+  pointer's picture once for a look, as for the windows; `box-signs` is
+  asked only for a pixel of a band, since it makes a list. A test that
+  clicks in the bar where the titles are says what the bar's name is
+  (`*bar-name*`), or the places are as wide as SBCL's version is long.
+  A terminal takes any size (`resize` in lisp/terminal.lisp, which the
+  window is opened with): it has the cells that there is room for, the
+  rest is paper, and at another width `lay-out` puts the lines together
+  from the rows (`any-row`, `joined`, `spare-p` for the cell that an emoji
+  left to nobody) and lays each out again (`wrapped`). Whatever the
+  terminal remembers as a row by its number and a column has to be in
+  `remembered-rows` and be handed to `moved` at the end of `lay-out`: the
+  cells of the line that is read, of the lines before it, `point`,
+  `match`, `pressed`, `marked`; a new such place that is left out points
+  into other text after the first resize. The terminal's surface, columns
+  and rows are other ones afterwards, so nothing there keeps one of them
+  outside the structure, and everything that draws has the lock. In the
+  tests, a terminal that was given sizes at random is held against one
+  that had the last size all along (`rows-of`, `size-of`, the pixels of
+  both), `face-says-rows-p` holds every cell and the margins of a window
+  against its rows, and `lines-of` says what the lines are, which no size
+  changes. Emma, Jaid, Parker and Ares each have a `resize` that their
+  `happened` calls for `(:resize width height)`: a new surface, columns
+  and rows, `shown` made anew, the status row's ground down to the lower
+  edge and across (`margins-wrong` in the tests), and the list or the
+  text begun no further down than leaves the window full. Ares's `resize`
+  lays the page out again for the new width (`laid-again`), of what was
+  read of it, which a page keeps for that (`page-tree`, set by `lay-page`:
+  a page that is made in another way has to have one), and `show-page`
+  does the same for a page that the window goes back to; the tests hold
+  such a window against one that was opened at that size (`surface-bytes`).
+  An application that is given the ability opens its window with `:resize
+  t` and answers every wish with `new-surface`, with the size that it
+  takes.
+  tools/session.txt opens a terminal of its own for it (`*wide*`), writes
+  a line of 180 characters, and takes the window by its box, by its edge
+  and by the box that minimizes with QEMU's mouse, and by its title in
+  the bar; it leaves the REPL's window alone, whose lines the later
+  sessions count. What a step expects there goes by the screen that the
+  machine has (`wide`, `laid`): 800 by 600 pixels on AArch64 and 1280 by
+  800 on x86_64, which the first x86_64 boot of this piece found out. And
+  a move of QEMU's mouse and a button are each waited for (`pointer-at`)
+  before the next is sent: the machines have a mouse and a tablet, each
+  with a thread, and a move and a press that were sent in one step came
+  in the other order on x86_64, where the press then landed before the
+  move. A button that comes up may share a step with the move after it,
+  where nothing is held that the move would take along. Each step of a
+  session costs the first boots about a third of a second, whatever it
+  does: the twelve of this piece are seven seconds of the first x86_64
+  boot. These tests look at whole screens, which is what costs
+  there: their screens are small and their walks short, three seconds
+  of the run on the Mac, where they took eight as they were first
+  written. With them the host tests took 121.9 seconds on a slow runner
+  of CI, of the two minutes that they had, and Julio gave them three
+  (issue #122, below, under CI).
 - Parentheses (lisp/syntax.lisp, the package CLARA.SYNTAX, Julio's issue
   #47; DESIGN.md has what was decided). `scan` goes through a text the way
   kernel/lisp/read.c reads one, so what the reader takes for a string, a
@@ -2224,7 +2310,7 @@ Rules:
   its inside (`*held*`, and `+slack+` for a hand that is not still), in
   the thread of the mouse, and a window with `:events t :drag t` keeps
   `(:drag x y buttons)`, one for all the moves that nobody took
-  (`post-drag`). A window that did not ask is told nothing new. A program
+  (`post-last`). A window that did not ask is told nothing new. A program
   highlights for itself. In a terminal a place is `(row . column)`, the
   row by its number like the cells of a line that is read (`row-number`),
   `marked` is two places in the order of the text, and whatever draws a
@@ -2362,7 +2448,8 @@ Rules:
   of drawing there asks the structure how large a cell is. A cursor that is
   taken away in a terminal draws its cell again from what the row says
   (`hide-cursor`), because the bar lies over the foot of a letter that has
-  one. Which font is `clara.windows:*text-font*`, which
+  one. How many columns and rows a window has is in the structure as well,
+  and is another number after the window was given another size (above). Which font is `clara.windows:*text-font*`, which
   `clara.windows:text-font` reads as a window opens, in the thread that
   opens it, and `:font` for one window, where NIL is the console's letters;
   `font-said` is what makes a font of that variable and of `*font*`. As the
@@ -2429,7 +2516,7 @@ Rules:
   machine with a made-up font of pictures under the family's file name,
   and `picture-font` that file, right or wrong in the ways its options
   say. Making a picture under SBCL takes milliseconds, and the host
-  tests have none to spare (issue #122): a test that wants to know
+  tests' seconds are counted (issue #122): a test that wants to know
   whether the font has a picture asks `clara.type::layers-of`, and makes
   the few that it looks at. tools/resumed.txt counts the pixels of a
   face, `(856 492)`, and the host tests ask the same form: a change to
@@ -2459,8 +2546,8 @@ Rules:
   that woke by SBCL's clock would draw on a test's screen in the middle of
   a check, so there the tests tell the time themselves, a time of their
   choosing, and say what the bar should be saying in `*bar-clock*`. No
-  host test waits for a second to be over, since the host tests have no
-  time to spare (issue #122): that the thread wakes by itself is
+  host test waits for a second to be over, since the host tests' seconds
+  are counted (issue #122): that the thread wakes by itself is
   tools/resumed.txt's to show, on all three machines, in the world that
   came back, whose boots take seconds. It is not tools/session.txt's:
   that session is typed at three machines, and on a slow runner of CI the
@@ -2702,7 +2789,7 @@ Rules:
   and at the status, and at every row only where a test asks for that
   (`panel-all-wrong`): as they were first written they looked at every
   cell, on a desk of 520 pixels, after every key, and took 2.6 seconds
-  of the two that CI has to spare there (issue #122); they take half a
+  of the two that CI had to spare there then (issue #122); they take half a
   second. tools/upgrade.txt is where a kernel runs the file: it launches
   the window, presses its keys and its `>`, and finds what was set in
   the world that the newer system makes.
@@ -2853,8 +2940,8 @@ Rules:
   everything anew gives (`ares-wrong`) and, where they say so, against
   the page (`ares-unruly`), and `render` only where they look at the
   screen (`screen-wrong`): showing a window on the tests' desk takes
-  twenty milliseconds under SBCL, and the host tests have little time
-  left (issue #122). A window fetches through `clara.ares::*take*`, where
+  twenty milliseconds under SBCL, and the host tests' seconds are
+  counted (issue #122). A window fetches through `clara.ares::*take*`, where
   the tests put a function that hands out a list of pages (`*ares-web*`);
   one test calls the real one, on the made-up network. Whatever the
   window keeps of what it drew (`view-shown`, the two rows) is set to NIL
@@ -3192,9 +3279,17 @@ Rules:
   itself has forty-five minutes (`timeout-minutes`, issue #93; thirty
   until 2026-11-30, which a slow runner came to need more than): the
   last boot of `make test`, the one that collects at every safe point,
-  begins some nineteen minutes in there and has fifteen of its own. A
+  begins some nineteen minutes in there and has fifteen of its own.
+  The host tests end themselves after three minutes (the watchdog at the
+  top of lisp/host/tests.lisp; two until 0.0.88, issue #122): they take a
+  minute and a half on the Mac, a hundred seconds on a quick runner and
+  two minutes on a slow one, where they have grown by a second or two a
+  day. Time a new section of them before it is added (marks of
+  `get-internal-real-time` at the sections say where the seconds go),
+  and put what CI's log says into the pull request: from the line `sbcl
+  --script lisp/host/tests.lisp` to the line with the count. A
   limit of CI's is Julio's to change, this one, the times of the boots
-  and the host tests' two minutes alike: when one stops a run and
+  and the host tests' three minutes alike: when one stops a run and
   nothing is wrong with the change, start the job again (`gh run rerun
   <id> --failed`), put the figures on the issue of that limit, and ask
   him with the ways that there are. The

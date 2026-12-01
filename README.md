@@ -74,7 +74,9 @@ in the console's letters or in any such font
 on it, each a surface that its program draws on, with the focus, the keys
 and the pointer going to the one that is picked, a launcher along the top,
 which says the day and the time at its end, and the REPL, a listener in a window (lisp/terminal.lisp), which is the
-same world as the prompt on the serial port. A world that is saved while it runs
+same world as the prompt on the serial port. A window is minimized into the bar
+and brought back from it, maximized, and given another size by its edges,
+at which a REPL lays its lines out again. A world that is saved while it runs
 boots straight into it. Four applications come with it, Emma, a text editor
 (lisp/emma.lisp), Jaid, a file browser (lisp/jaid.lisp), Ares, a web
 browser (lisp/ares.lisp), and Settings (lisp/settings.lisp): each is a file

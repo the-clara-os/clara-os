@@ -17,6 +17,19 @@
 ;;;; the pointer takes hold of in one window can be let go in another: a
 ;;;; text again, which the program of the first says (CARRY) and the program
 ;;;; of the second is told.
+;;;; A window can be put away and brought back, and be given another size.
+;;;; Its band has a box for each beside the one that closes it: one that
+;;;; minimizes the window, which leaves the screen while its program goes
+;;;; on, and whose title stands in the bar from then on, where a click
+;;;; brings it back; and one that maximizes it, as large as the screen
+;;;; under the bar, and gives it the size that it had when it is clicked
+;;;; again. The right and the lower edge of a frame, and the corner
+;;;; between them, are taken hold of like the band, and what moves with the
+;;;; pointer then is the outline of the size that the window is to have.
+;;;; The size of a window is its program's to give, since the program draws
+;;;; on it: the window manager says which size is wished for, and the
+;;;; program answers (NEW-SURFACE). A window whose program takes no other
+;;;; size keeps the one that it was opened with.
 ;;;; What the bar, the list and the titles say is written in a font of
 ;;;; outlines (lisp/type.lisp), and in the console's letters on a machine
 ;;;; that has no such font. The applications whose windows are cells of text
@@ -55,6 +68,7 @@
   (:export "START" "STOP" "RESUME" "RUNNING-P"
            "OPEN-WINDOW" "CLOSE-WINDOW" "SHOW" "WINDOW-P" "WINDOW-TITLE" "WINDOW-SURFACE" "WINDOW-POSITION"
            "MOVE-WINDOW" "RAISE-WINDOW" "RENAME-WINDOW" "NEXT-EVENT" "WINDOWS" "FOCUSED-WINDOW"
+           "WINDOW-SIZE" "RESIZE-WINDOW" "NEW-SURFACE" "MINIMIZE-WINDOW" "MAXIMIZE-WINDOW" "RESTORE-WINDOW" "MINIMIZED-WINDOWS"
            "DEFINE-APPLICATION" "INSTALL-APPLICATION" "UNLOAD-APPLICATION" "REMOVE-APPLICATION"
            "APPLICATIONS" "LAUNCH" "*APPLICATION-DIRECTORY*" "DEFINE-COMMAND" "REMOVE-COMMAND" "COMMANDS"
            "MOVE-UP" "MOVE-DOWN" "UNFINISHED" "*FONT*" "*TEXT-FONT*" "TEXT-FONT" "CLIPBOARD" "HIGHLIGHT" "*HIGHLIGHT*"
@@ -74,23 +88,37 @@
   drop     ; a function of a place and a text, called when the left button comes up on the inside while the pointer
            ;   carries that text, from this window or from another (CARRY); or NIL
   close    ; a function of no arguments, called when the close box is clicked; without one there is no box
+  resize   ; a function of a width and a height, called when the inside is wished to be that large, by an edge of the
+           ;   frame or by the box that maximizes: the program answers with NEW-SURFACE. Without one the window keeps
+           ;   the size that it was opened with, and has no such box
   unfinished ; a function of no arguments that says what its program has not finished, in words, or NIL: see UNFINISHED
   thread   ; the thread that opened it, whose it is to draw on and to close
   open     ; it is on the screen
   closing  ; its close box was clicked, and CLOSE called
+  boxes    ; the boxes that its band has, from the right: of :CLOSE, :MAXIMIZE and :MINIMIZE (BOXES)
+  wish     ; what was wished for and the program has not answered yet: (x y width height kept), where the window goes
+           ;   when its program gives it a size, and what KEPT is from then on
+  kept     ; of a window that was maximized: (x y width height), where it was before that, and how large
   events   ; of a window that keeps what happens to it for NEXT-EVENT: what did and was not taken yet, the oldest first,
   events-lock
   happened) ;   and the event that says there is some
 
 ;;; The layout, in pixels. A frame is a line around the inside and a band
 ;;; above it: 21 rows from the top of the frame to the inside, with the
-;;; title in them, and at their right-hand end the close box.
+;;; title in them, and at their right-hand end the boxes: the one that
+;;; closes the window, and to the left of it the one that maximizes it and
+;;; the one that minimizes it.
 (defconstant +bar+ 20)      ; the launcher's bar, along the top of the screen, is this high,
 (defconstant +item+ 20)     ; and so is a line of its list
 (defconstant +button+ 112)  ; the bar's button, at its left-hand end, is this wide
 (defconstant +gap+ 16)      ; between two things that the bar's right-hand end says
+(defconstant +slot+ 144)    ; the title of a window that was minimized has a place in the bar that is this wide at the most
 (defconstant +band+ 21)     ; from the top of a window's frame to its inside
-(defconstant +box+ 16)      ; the close box is this wide, and as high as the band
+(defconstant +box+ 16)      ; a box of the band is this wide, and as high as the band
+(defconstant +hold+ 24)     ; so much of a band is left beside the boxes, to take the window by
+(defconstant +edge+ 4)      ; so far outside the line of a frame the pointer still has hold of that edge,
+(defconstant +corner+ 12)   ; and so far from the corner along either edge it has hold of both
+(defconstant +least+ 24)    ; an inside that the pointer gives another size stays this high at the least
 (defconstant +events-limit+ 1024) ; what happens to a window and waits to be taken; what happens past that is dropped
 (defconstant +slack+ 3)     ; a pointer that is nearer than this to where its button went down has not been dragged yet
 
@@ -98,6 +126,7 @@
 (defvar *running* nil)      ; the window manager has the screen; in a world that was saved: it had
 (defvar *back* nil)         ; the surface that the screen is put together on
 (defvar *windows* nil)      ; the windows on the screen, the topmost first: that one has the focus
+(defvar *minimized* nil)    ; the windows that were minimized, the one that has been away longest first: the bar has their titles
 (defvar *made* nil)         ; every window that was opened and not closed, on the screen or not
 (defvar *dirty* nil)        ; rectangles of the screen that are to be put together again, none over another
 (defvar *applications* nil) ; the applications there are, in the order of the launcher's list
@@ -114,9 +143,14 @@
 (defvar *held* nil)         ; (window x y dragged carried): the window on whose inside the left button went down and is down
                             ;   still, where on the screen that was, whether the pointer has been further from there since,
                             ;   and the text that the pointer carries from that window, or NIL: CARRY
+(defvar *sizing* nil)       ; (window part width height dx dy): the window that the pointer has by an edge of its frame, which
+                            ;   edge, how large its inside would be if the button came up now, and how far from the edge the
+                            ;   pointer took hold
 (defvar *pointer-x* 0)      ; where the pointer was last said to be,
 (defvar *pointer-y* 0)
 (defvar *buttons* 0)        ; and its buttons
+(defvar *shape* nil)        ; which picture the pointer is drawn as: NIL is the arrow, and :RIGHT, :BOTTOM and :CORNER are the
+                            ;   ones for an edge of a frame that the pointer has hold of, or would have if its button went down
 (defvar *name* "")          ; the system and its version, for the right-hand end of the bar
 (defvar *clock* 'day-and-time) ; what makes the words of the bar's clock: a function of a time, the seconds since 1900 began
                             ;   in Greenwich, that gives a string, or the name of one; NIL for a bar without a clock
@@ -157,6 +191,43 @@
           #b011101100000 #b011001100000 #b010000110000 #b000000110000 #b000000011000 #b000000011000
           #b000000000000))
 
+;; And its three other pictures, for the edges of a frame that give a
+;; window another size: arrows that point the two ways in which the edge
+;; goes, across for the right-hand one, down for the lower one, and both
+;; for the corner between them. The place that such a picture points at is
+;; its middle. The edge of each is the pixels around what is within it.
+(defvar *across-edge*
+  (vector #b000111000111000 #b001101000101100 #b011001000100110 #b110001111100011 #b100000000000001
+          #b110001111100011 #b011001000100110 #b001101000101100 #b000111000111000))
+(defvar *across-fill*
+  (vector #b000000000000000 #b000010000010000 #b000110000011000 #b001110000011100 #b011111111111110
+          #b001110000011100 #b000110000011000 #b000010000010000 #b000000000000000))
+(defvar *down-edge*
+  (vector #b000111000 #b001101100 #b011000110 #b110000011 #b100000001 #b111101111 #b000101000 #b000101000
+          #b000101000 #b111101111 #b100000001 #b110000011 #b011000110 #b001101100 #b000111000))
+(defvar *down-fill*
+  (vector #b000000000 #b000010000 #b000111000 #b001111100 #b011111110 #b000010000 #b000010000 #b000010000
+          #b000010000 #b000010000 #b011111110 #b001111100 #b000111000 #b000010000 #b000000000))
+(defvar *corner-edge*
+  (vector #b1111111000000 #b1000001000000 #b1000011000000 #b1000110000000 #b1001011000000 #b1011101100000
+          #b1110110110111 #b0000011011101 #b0000001101001 #b0000000110001 #b0000001100001 #b0000001000001
+          #b0000001111111))
+(defvar *corner-fill*
+  (vector #b0000000000000 #b0111110000000 #b0111100000000 #b0111000000000 #b0110100000000 #b0100010000000
+          #b0000001000000 #b0000000100010 #b0000000010110 #b0000000001110 #b0000000011110 #b0000000111110
+          #b0000000000000))
+
+;; The picture that the pointer is drawn as, by what *SHAPE* says: its edge,
+;; what is within the edge, how wide the two are, and how far to the right
+;; of the picture's corner and how far below it the place is that it points
+;; at. Five values.
+(defun picture ()
+  (case *shape*
+    (:right (values *across-edge* *across-fill* 15 7 4))
+    (:bottom (values *down-edge* *down-fill* 9 4 7))
+    (:corner (values *corner-edge* *corner-fill* 13 6 6))
+    (t (values *arrow-edge* *arrow-fill* 12 0 0))))
+
 ;;; What is dirty
 ;;;
 ;;; Whatever changes what the screen should show says which rectangle of
@@ -192,7 +263,22 @@
            (+ (window-x window) (window-width window) 1) (+ (window-y window) (window-height window) 1)))
 
 (defun pointer-damaged ()
-  (damaged *pointer-x* *pointer-y* (+ *pointer-x* 12) (+ *pointer-y* (length *arrow-edge*))))
+  (multiple-value-bind (edge fill width dx dy) (picture)
+    (declare (ignore fill))
+    (damaged (- *pointer-x* dx) (- *pointer-y* dy) (+ (- *pointer-x* dx) width) (+ (- *pointer-y* dy) (length edge)))))
+
+;; The bar, from its button on: what the windows that were minimized are
+;; called, and what its right-hand end says.
+(defun bar-damaged ()
+  (damaged +button+ 0 (clara.draw:surface-width *back*) +bar+))
+
+;; The outline of the size that a window is being given, when there is one:
+;; where the frame of the window would lie.
+(defun outline-damaged ()
+  (when *sizing*
+    (let ((window (car *sizing*)))
+      (damaged (1- (window-x window)) (- (window-y window) +band+)
+               (+ (window-x window) (caddr *sizing*) 1) (+ (window-y window) (cadddr *sizing*) 1)))))
 
 ;;; Putting the screen together
 
@@ -242,36 +328,100 @@
 (defun label (x top height string color)
   (clara.draw:draw-text *back* x (+ top (floor (- height (label-height)) 2)) string color nil *letters*))
 
+;; What the right-hand end of the bar says, and where each of it begins:
+;; from the right, what time it is, when a clock has said so, and before
+;; that what this system is, each where there is room left to say it. A
+;; list of (x . words), the leftmost first.
+(defun bar-words ()
+  (let ((end (- (clara.draw:surface-width *back*) 8)) (found nil))
+    (dolist (words (list *time* *name*) found)
+      (when words
+        (let ((x (- end (label-width words))))
+          (when (>= x +button+)
+            (setq found (cons (cons x words) found)
+                  end (- x +gap+))))))))
+
+;; The windows that were minimized have their titles in the bar, between
+;; its button and what its right-hand end says, in the order in which they
+;; left the screen: each in a place of its own, which a click brings the
+;; window back from. The places are as wide as one another, +SLOT+ pixels,
+;; or less when there are more windows than the bar has room for at that.
+;; This is how wide: 0 when there is no such window, or no room at all.
+(defun slot-width ()
+  (if *minimized*
+      (let* ((words (bar-words))
+             (end (if words (- (car (car words)) +gap+) (- (clara.draw:surface-width *back*) 8))))
+        (max 0 (min +slot+ (floor (- end +button+) (length *minimized*)))))
+      0))
+
+;; The window whose title the bar has at X, or NIL.
+(defun slot-at (x)
+  (let ((wide (slot-width)))
+    (and (plusp wide) (>= x +button+)
+         (nth (floor (- x +button+) wide) *minimized*))))
+
 (defun paint-desk ()
   (let ((width (clara.draw:surface-width *back*)))
     (clara.draw:fill-rectangle *back* 0 +bar+ width (- (clara.draw:surface-height *back*) +bar+) *desk*)
     (clara.draw:fill-rectangle *back* 0 0 width +bar+ *paper*)
     (label 8 0 +bar+ "Applications" *ink*)
-    ;; From the right: what time it is, when a clock has said so, and before
-    ;; that what this system is, each where there is room left to say it.
-    (let ((end (- width 8)))
-      (dolist (words (list *time* *name*))
-        (when words
-          (let ((x (- end (label-width words))))
-            (when (>= x +button+)
-              (label x 0 +bar+ words *ink*)
-              (setq end (- x +gap+)))))))))
+    (dolist (words (bar-words))
+      (label (car words) 0 +bar+ (cdr words) *ink*))
+    ;; A line before the title of each window that was minimized, and the
+    ;; title, cut short where the next place begins.
+    (let ((wide (slot-width)) (x +button+))
+      (when (plusp wide)
+        (dolist (window *minimized*)
+          (clara.draw:fill-rectangle *back* x 4 1 (- +bar+ 8) *dim*)
+          (when (> wide 12)
+            (clara.draw:with-clip (*back* (+ x 8) 0 (- wide 12) +bar+)
+              (label (+ x 8) 0 +bar+ (window-title window) *ink*)))
+          (setq x (+ x wide)))))))
+
+;; The boxes that the band of WINDOW has, from the right: the one that
+;; closes it, when it has a function for that; the one that maximizes it,
+;; when its program gives it other sizes; and the one that minimizes it.
+;; The close box is there however narrow the window is, as it always was,
+;; and each of the others when the band keeps +HOLD+ pixels beside the
+;; boxes, to take the window by.
+(defun boxes (window)
+  (let ((boxes (and (window-close window) (list :close))))
+    (dolist (box (if (window-resize window) '(:maximize :minimize) '(:minimize)) boxes)
+      (when (<= (+ +hold+ (* +box+ (1+ (length boxes)))) (window-width window))
+        (setq boxes (append boxes (list box)))))))
+
+;; What a box of the band shows.
+(defun sign (box)
+  (case box
+    (:close "x")
+    (:maximize "+")
+    (t "-")))
 
 ;; A window: its frame, lit when it has the focus, its title, cut short
-;; where the close box begins, the box, and its inside, as its program
-;; last drew it.
+;; where the boxes begin, the boxes, and its inside, as its program last
+;; drew it.
 (defun paint-window (window lit)
   (let ((x (window-x window)) (y (window-y window)) (width (window-width window)) (height (window-height window))
-        (frame (if lit *lit* *dim*)) (text (if lit *paper* *ink*)))
+        (frame (if lit *lit* *dim*)) (text (if lit *paper* *ink*)) (boxes (window-boxes window)))
     (clara.draw:fill-rectangle *back* (1- x) (- y +band+) (+ width 2) +band+ frame)
     (clara.draw:fill-rectangle *back* (1- x) y 1 height frame)
     (clara.draw:fill-rectangle *back* (+ x width) y 1 height frame)
     (clara.draw:fill-rectangle *back* (1- x) (+ y height) (+ width 2) 1 frame)
-    (clara.draw:with-clip (*back* (+ x 3) (- y +band+) (- width 6 (if (window-close window) +box+ 0)) +band+)
+    (clara.draw:with-clip (*back* (+ x 3) (- y +band+) (- width 6 (* +box+ (length boxes))) +band+)
       (label (+ x 3) (- y +band+) +band+ (window-title window) text))
-    (when (window-close window)
-      (label (- (+ x width) (floor (+ +box+ (label-width "x")) 2)) (- y +band+) +band+ "x" text))
+    (let ((right (+ x width)))
+      (dolist (box boxes)
+        (let ((sign (sign box)))
+          (label (- right (floor (+ +box+ (label-width sign)) 2)) (- y +band+) +band+ sign text))
+        (setq right (- right +box+))))
     (clara.draw:copy-rectangle (window-surface window) 0 0 width height *back* x y)))
+
+;; The outline of the size that a window is being given by an edge of its
+;; frame: a line where the frame would lie.
+(defun paint-outline ()
+  (let ((window (car *sizing*)))
+    (clara.draw:draw-rectangle *back* (1- (window-x window)) (- (window-y window) +band+)
+                               (+ (caddr *sizing*) 2) (+ (cadddr *sizing*) +band+ 1) *ink*)))
 
 ;; The launcher's list: the applications, one to a line, under the bar,
 ;; and under them the commands, with a line between the two.
@@ -297,8 +447,9 @@
       (clara.draw:fill-rectangle *back* 0 (+ +bar+ (* +item+ (length *applications*))) width 1 *ink*))))
 
 (defun paint-pointer ()
-  (clara.draw:draw-bitmap *back* *pointer-x* *pointer-y* *arrow-edge* 12 *dark*)
-  (clara.draw:draw-bitmap *back* *pointer-x* *pointer-y* *arrow-fill* 12 *ink*))
+  (multiple-value-bind (edge fill width dx dy) (picture)
+    (clara.draw:draw-bitmap *back* (- *pointer-x* dx) (- *pointer-y* dy) edge width *dark*)
+    (clara.draw:draw-bitmap *back* (- *pointer-x* dx) (- *pointer-y* dy) fill width *ink*)))
 
 ;; Is all of the rectangle on the inside of WINDOW?
 (defun covers-p (window left top right bottom)
@@ -328,6 +479,8 @@
       (dolist (window layers) ; the lowest first
         (when (touches-p window left top right bottom)
           (paint-window window (eq window (car *windows*))))))
+    (when *sizing*
+      (paint-outline))
     (when *menu*
       (paint-menu))
     (paint-pointer))
@@ -335,8 +488,15 @@
 
 ;; Everything that is dirty is put together again. A rectangle is forgotten
 ;; when it has been, and not before: a thread that is stopped in the middle
-;; of one leaves it for whoever settles next.
+;; of one leaves it for whoever settles next. The pointer's picture is
+;; looked at first: it goes by what is under the pointer, which may be
+;; something else by now though the pointer has not moved.
 (defun settle ()
+  (let ((shape (shape)))
+    (unless (eq shape *shape*)
+      (pointer-damaged)
+      (setq *shape* shape)
+      (pointer-damaged)))
   (loop
     (let ((rectangle (car *dirty*)))
       (unless rectangle
@@ -376,6 +536,10 @@
       (setq *drag* nil))
     (when (eq (car *held*) window)
       (setq *held* nil))
+    (when (eq (car *sizing*) window)
+      (when *running*
+        (outline-damaged))
+      (setq *sizing* nil))
     (when *running*
       (window-damaged window)
       (when (and top *windows*)
@@ -405,25 +569,33 @@
 ;; function that says, when it is asked, what the window's program still
 ;; holds that would be lost if the window went now, in a few words, or NIL
 ;; for nothing: a text that is not saved. It is asked before the machine is
-;; shut down, in whatever thread does that.
-(defun open-window (title width height &key x y key pointer drag drop close events unfinished)
+;; shut down, in whatever thread does that. RESIZE is a function of a width
+;; and a height, which is called when the inside of the window is wished to
+;; be that large: by whoever takes an edge of its frame, or clicks the box
+;; that maximizes it. The window is as it was until its program answers,
+;; with NEW-SURFACE, in the thread that draws on it; with EVENTS and a
+;; RESIZE that is not NIL the window keeps the wish for its program. A
+;; window without RESIZE keeps the size that it is opened with.
+(defun open-window (title width height &key x y key pointer drag drop close resize events unfinished)
   (unless (stringp title)
     (error "the title of a window is a string, and ~S is not one" title))
   (unless (and (integerp width) (>= width 24))
     (error "a window is 24 pixels wide or more, for its band to be got hold of, and ~S is not" width))
   (let* ((surface (clara.draw:allocate-surface width height))
          (window (make-window :title title :surface surface :width width :height height
-                              :key key :pointer pointer :drag drag :drop drop :close close :unfinished unfinished
-                              :thread (clara:current-thread)))
+                              :key key :pointer pointer :drag drag :drop drop :close close :resize resize
+                              :unfinished unfinished :thread (clara:current-thread)))
          (opened nil))
     (when events
       (setf (window-events-lock window) (clara:make-lock "events")
             (window-happened window) (clara:make-event "events")
             (window-key window) (lambda (code) (post window (list :key code)))
             (window-pointer window) (lambda (x y buttons) (post window (list :pointer x y buttons)))
-            (window-drag window) (and drag (lambda (x y buttons) (post-drag window x y buttons)))
+            (window-drag window) (and drag (lambda (x y buttons) (post-last window :drag (list x y buttons))))
             (window-drop window) (and drop (lambda (x y text) (post window (list :drop x y text))))
+            (window-resize window) (and resize (lambda (width height) (post-last window :resize (list width height))))
             (window-close window) (lambda () (post window (list :close)))))
+    (setf (window-boxes window) (boxes window))
     (unwind-protect
          (clara:with-lock-held (*lock*)
            (unless *running*
@@ -463,6 +635,11 @@
     (clara:with-lock-held (*lock*)
       (when (window-open window)
         (unlink window))
+      (when (member window *minimized*)
+        (setq *minimized* (remove window *minimized*))
+        (when *running*
+          (bar-damaged)
+          (settle)))
       (setq surface (window-surface window)
             *made* (remove window *made*))
       (setf (window-surface window) nil))
@@ -500,7 +677,9 @@
 ;;; held down, and one that was opened with a DROP keeps (:DROP x y text)
 ;;; for a text that the pointer carried and let go on its inside. Its
 ;;; program takes them one at a time, in a thread of its own, where it can
-;;; draw.
+;;; draw. And one that was opened with a RESIZE keeps (:RESIZE width height)
+;;; for the size that its inside is wished to have, which its program
+;;; answers with NEW-SURFACE.
 
 (defun post (window event)
   (clara:with-lock-held ((window-events-lock window))
@@ -508,19 +687,22 @@
       (setf (window-events window) (append (window-events window) (list event)))))
   (clara:signal-event (window-happened window)))
 
-;; The pointer was dragged. Where it is now is all that such an event says,
-;; so one that nobody has taken yet, and that nothing has happened since, is
-;; told the new place: a program that is busy finds one move, the last.
-(defun post-drag (window x y buttons)
+;; The pointer was dragged, or another size is wished for: an event of that
+;; KIND, with what it SAYS. Where the pointer is now is all that a drag
+;; says, and the size that is wished for last is the one that counts, so an
+;; event of the kind that nobody has taken yet, and that nothing has
+;; happened since, is told the new place or size: a program that is busy
+;; finds one move, the last, and one wish.
+(defun post-last (window kind says)
   (let ((kept nil))
     (clara:with-lock-held ((window-events-lock window))
       (let ((last (car (last (window-events window)))))
-        (when (and last (eq (car last) :drag))
-          (rplacd last (list x y buttons))
+        (when (and last (eq (car last) kind))
+          (rplacd last says)
           (setq kept t))))
     (if kept
         (clara:signal-event (window-happened window))
-        (post window (list :drag x y buttons)))))
+        (post window (cons kind says)))))
 
 ;; The next thing that happened to WINDOW, waited for when nothing has: for
 ;; so many milliseconds, after which it is NIL, or for as long as it takes.
@@ -552,12 +734,20 @@
     (when (and *running* (window-open window))
       (damaged (1- (window-x window)) (- (window-y window) +band+)
                (+ (window-x window) (window-width window) 1) (window-y window))
+      (settle))
+    ;; The bar has the title of a window that was minimized.
+    (when (and *running* (member window *minimized*))
+      (bar-damaged)
       (settle)))
   title)
 
 ;; Where the inside's upper left corner is on the screen: two values.
 (defun window-position (window)
   (values (window-x window) (window-y window)))
+
+;; How wide the inside is and how high, in pixels: two values.
+(defun window-size (window)
+  (values (window-width window) (window-height window)))
 
 ;; The window goes there, as far as a window can go, and where it is then
 ;; is what comes back.
@@ -570,9 +760,13 @@
     (settle))
   (window-position window))
 
+;; The window comes to the top and has the focus. One that was minimized is
+;; on the screen again for that.
 (defun raise-window (window)
   (clara:with-lock-held (*lock*)
-    (raise (on-screen window))
+    (if (and *running* (window-p window) (member window *minimized*))
+        (come-back window)
+        (raise (on-screen window)))
     (settle))
   window)
 
@@ -581,15 +775,197 @@
   (clara:with-lock-held (*lock*)
     (copy-list *windows*)))
 
+;; The windows that were minimized, the one that has been away longest
+;; first: the order of their titles in the bar.
+(defun minimized-windows ()
+  (clara:with-lock-held (*lock*)
+    (copy-list *minimized*)))
+
 ;; What the programs of the windows have not finished: for every window
-;; that says so, the window and what it says, the topmost first. A function
-;; that fails has nothing to say.
+;; that says so, the window and what it says, the topmost first, and after
+;; the ones on the screen the ones that were minimized. A function that
+;; fails has nothing to say.
 (defun unfinished ()
   (let ((found nil))
-    (dolist (window (windows) (reverse found))
+    (dolist (window (append (windows) (minimized-windows)) (reverse found))
       (let ((says (and (window-unfinished window) (ignore-errors (funcall (window-unfinished window))))))
         (when (stringp says)
           (setq found (cons (cons window says) found)))))))
+
+;;; Away, and back
+;;;
+;;; A window that is minimized leaves the screen and nothing else: its
+;;; program goes on, draws on its surface as before, and is told nothing.
+;;; What is typed is for the window that is on top then. Its title stands
+;;; in the bar, behind the titles of the ones that left before it, and a
+;;; click there brings the window back, on top of the others and as its
+;;; program has drawn it by then; so does RAISE-WINDOW.
+
+;; The window leaves the screen and its title joins the bar. The lock is held.
+(defun minimize (window)
+  (setq *minimized* (append *minimized* (list window)))
+  (bar-damaged)
+  (unlink window))
+
+;; And it is on the screen again, on top, with the focus. The lock is held.
+(defun come-back (window)
+  (setq *minimized* (remove window *minimized*))
+  (bar-damaged)
+  (when *windows*
+    (window-damaged (car *windows*)))
+  (setf (window-open window) t)
+  (setq *windows* (cons window *windows*))
+  (window-damaged window))
+
+;; WINDOW, when it is one that the window manager has, on the screen or
+;; minimized. The lock is held.
+(defun present (window)
+  (unless (window-p window)
+    (error "~S is not a window" window))
+  (unless (and *running* (or (window-open window) (member window *minimized*)))
+    (error "the window ~S is not on the screen" (window-title window)))
+  window)
+
+;; The window leaves the screen, and its title stands in the bar from now
+;; on, where a click brings the window back, as RAISE-WINDOW and
+;; RESTORE-WINDOW do. Its program goes on.
+(defun minimize-window (window)
+  (clara:with-lock-held (*lock*)
+    (when (window-open (present window))
+      (minimize window)))
+  window)
+
+;;; Another size
+;;;
+;;; The inside of a window is a surface, which its program draws on, so the
+;;; program is the one that can give the window another: nobody else knows
+;;; when it is not drawing. NEW-SURFACE is how it does. What the window
+;;; manager has is a wish, the size that somebody would have the window be:
+;;; whoever takes hold of an edge of its frame and lets go elsewhere, or
+;;; clicks the box that maximizes it. The wish is told to the program, by
+;;; the function that the window was opened with (RESIZE), and the window is
+;;; as it was until the program answers. Where the window is to lie at that
+;;; size is kept with the wish, so that the place and the size change at the
+;;; same moment. A program answers a wish with the size that it takes, which
+;;; is the one that was wished for or the nearest that it can make something
+;;; of.
+
+;; The inside of WINDOW is WIDTH by HEIGHT pixels from now on: a new
+;; surface, which WINDOW-SURFACE gives from now on and which comes back. It
+;; is the colour of paper but for what the old one showed, in as much of
+;; its upper left corner as the two have in common, and the old one is
+;; freed: so this is for the thread that draws on the window, or for one
+;; that has seen to it that nobody is drawing, by a lock that every drawing
+;; there has. When a size was wished for, the window goes where it was to
+;; lie at that size; otherwise it stays where it is, as far as a window of
+;; the new width can.
+(defun new-surface (window width height)
+  (unless (window-p window)
+    (error "~S is not a window" window))
+  (unless (and (integerp width) (>= width 24))
+    (error "a window is 24 pixels wide or more, for its band to be got hold of, and ~S is not" width))
+  (let ((surface (clara.draw:allocate-surface width height)) (old nil))
+    (unwind-protect
+         (clara:with-lock-held (*lock*)
+           (unless (window-surface window)
+             (error "the window ~S was closed" (window-title window)))
+           (let ((former (window-surface window)) (wish (window-wish window))
+                 (shown (and *running* (window-open window))))
+             (clara.draw:fill-rectangle surface 0 0 width height *paper*)
+             (clara.draw:copy-rectangle former 0 0 (min width (window-width window)) (min height (window-height window))
+                                        surface 0 0)
+             (clara.draw:take-damage surface)
+             (when shown
+               (window-damaged window)
+               (outline-damaged))
+             (setf (window-surface window) surface
+                   (window-width window) width
+                   (window-height window) height)
+             (setq old former)
+             (setf (window-wish window) nil
+                   (window-kept window) (and wish (car (nthcdr 4 wish)))
+                   (window-boxes window) (boxes window))
+             (when *running*
+               (if wish
+                   (place window (car wish) (cadr wish))
+                   (place window (window-x window) (window-y window))))
+             ;; An edge that the pointer has hold of is the edge of another size now.
+             (when (eq (car *sizing*) window)
+               (setq *sizing* nil))
+             (when shown
+               (window-damaged window)
+               (settle))))
+      (clara.draw:free-surface (or old surface)))
+    surface))
+
+;; A size is wished for WINDOW, and a place to lie at when it has that
+;; size; KEPT is what it then keeps of where it was. The lock is held, and
+;; what comes back is a function that tells the window's program, to be
+;; called when the lock is free.
+(defun wish (window x y width height kept)
+  (setf (window-wish window) (list x y width height kept))
+  (let ((resize (window-resize window)))
+    (lambda () (funcall resize width height))))
+
+;; WINDOW, when its program gives it other sizes.
+(defun sizable (window)
+  (unless (window-resize window)
+    (error "the window ~S keeps the size that it was opened with: its program takes no other" (window-title window)))
+  window)
+
+;; The box that maximizes: the window is wished as large as the screen
+;; under the bar, frame and all; or, when that is how large it was made
+;; already, as large as it was before, and where it was. What WISH gives
+;; comes back.
+(defun zoom (window)
+  (let ((kept (window-kept window)))
+    (if kept
+        (wish window (car kept) (cadr kept) (caddr kept) (cadddr kept) nil)
+        (wish window 1 (+ +bar+ +band+)
+              (- (clara.draw:surface-width *back*) 2) (- (clara.draw:surface-height *back*) +bar+ +band+ 1)
+              (list (window-x window) (window-y window) (window-width window) (window-height window))))))
+
+;; The window is wished as large as the screen: its frame fills the screen
+;; under the bar. Its program is told, and gives it that size, or the one
+;; nearest to it that it can make something of; from then on RESTORE-WINDOW,
+;; and the box in its band, give it the size and the place again that it
+;; had. A window that was maximized already stays so.
+(defun maximize-window (window)
+  (let ((tell (clara:with-lock-held (*lock*)
+                (sizable (present window))
+                (and (not (window-kept window)) (zoom window)))))
+    (when tell
+      (funcall tell)))
+  window)
+
+;; A window that was minimized is on the screen again, on top. One that is
+;; on the screen and was maximized is wished the size that it had before,
+;; where it was then: its program is told. Any other window is left as it
+;; is.
+(defun restore-window (window)
+  (let ((tell (clara:with-lock-held (*lock*)
+                (cond ((not (window-open (present window)))
+                       (come-back window)
+                       (settle)
+                       nil)
+                      ((window-kept window)
+                       (zoom window))))))
+    (when tell
+      (funcall tell)))
+  window)
+
+;; The inside of the window is wished WIDTH by HEIGHT pixels, where the
+;; window lies: what the pointer wishes when it lets go of an edge of the
+;; frame. The window's program is told, and gives it that size, or the one
+;; nearest to it that it can make something of.
+(defun resize-window (window width height)
+  (unless (and (integerp width) (integerp height) (>= width 24) (>= height 1))
+    (error "a window is 24 pixels wide or more and one high or more, and ~S by ~S is not that" width height))
+  (let ((tell (clara:with-lock-held (*lock*)
+                (sizable (present window))
+                (wish window (window-x window) (window-y window) width height nil))))
+    (funcall tell))
+  window)
 
 (defun focused-window ()
   (car (windows)))
@@ -611,17 +987,49 @@
           (funcall (window-key window) code))))
   code)
 
-;; The topmost window that the place is on, and which part of it: :INSIDE,
-;; :CLOSE for its close box, and :FRAME for the rest of its frame.
+;; Which part of WINDOW the place is on, or NIL when it is on none: :INSIDE;
+;; in the band, :CLOSE, :MAXIMIZE and :MINIMIZE for the boxes that it has
+;; there; and :FRAME for the rest of its frame, which takes hold of the
+;; window. Of a window whose program gives it other sizes, the line down
+;; the right-hand side of the frame and the line along its bottom are
+;; :RIGHT and :BOTTOM, each with the +EDGE+ pixels outside it, and :CORNER
+;; where the two meet and for +CORNER+ pixels along each from there: they
+;; take hold of the size.
+(defun part-at (window x y)
+  (let* ((left (window-x window)) (top (window-y window))
+         (right (+ left (window-width window))) (bottom (+ top (window-height window)))
+         (edge (if (window-resize window) +edge+ 0)))
+    (cond ((not (and (<= (1- left) x (+ right edge)) (<= (- top +band+) y (+ bottom edge))))
+           nil)
+          ((and (<= left x) (< x right) (<= top y) (< y bottom)) :inside)
+          ((< y top)
+           (cond ((> x right) nil)                     ; beside the band there is nothing to take
+                 ((>= x (- right (* +box+ (length (window-boxes window)))))
+                  ;; The line down the side of the frame is the last column of the first box.
+                  (nth (floor (max 0 (- right 1 x)) +box+) (window-boxes window)))
+                 (t :frame)))
+          ((zerop edge) :frame)
+          ((>= x right)
+           (if (>= y (- bottom +corner+)) :corner :right))
+          ((>= y bottom)
+           (if (>= x (- right +corner+)) :corner :bottom))
+          (t :frame))))
+
+;; The topmost window that the place is on, and which part of it (PART-AT).
 (defun window-at (x y)
   (dolist (window *windows*)
-    (let* ((left (window-x window)) (top (window-y window))
-           (right (+ left (window-width window))) (bottom (+ top (window-height window))))
-      (when (and (<= (1- left) x right) (<= (- top +band+) y bottom))
-        (return (values window
-                        (cond ((and (<= left x) (< x right) (<= top y) (< y bottom)) :inside)
-                              ((and (window-close window) (< y top) (>= x (- right +box+))) :close)
-                              (t :frame))))))))
+    (let ((part (part-at window x y)))
+      (when part
+        (return (values window part))))))
+
+;; Which picture the pointer is to be drawn as: that of the edge that it
+;; has hold of, or of the one that it would take if its left button went
+;; down now; NIL is the arrow. The lock is held.
+(defun shape ()
+  (cond (*sizing* (cadr *sizing*))
+        ((or *drag* *held* *menu* (< *pointer-y* +bar+)) nil)
+        (t (multiple-value-bind (window part) (window-at *pointer-x* *pointer-y*)
+             (and window (or (eq part :right) (eq part :bottom) (eq part :corner)) part)))))
 
 ;; What a window's program is to be told of the pointer, by FUNCTION, the
 ;; one that it has for that: a function that tells it, to be called once
@@ -632,10 +1040,13 @@
          (lambda () (funcall function x y buttons)))))
 
 ;; The left button went down at that place. With the launcher's list open
-;; it picks an application, or none; on the bar's button it opens the list;
-;; on a window it brings the window to the top, and then closes it, takes
-;; hold of it, or is its program's to know about. What is to be done about
-;; it when the lock is free is returned, as a function.
+;; it picks an application, or none; on the bar's button it opens the list,
+;; and on the title of a window that was minimized it brings that window
+;; back; on a window it brings the window to the top, and then closes it,
+;; minimizes it, wishes it as large as the screen or as it was, takes hold
+;; of it or of the size that it has, or is its program's to know about.
+;; What is to be done about it when the lock is free is returned, as a
+;; function.
 (defun press (x y buttons)
   (cond (*menu*
          (let* ((line (and (< x (menu-width)) (>= y +bar+) (floor (- y +bar+) +item+)))
@@ -650,9 +1061,13 @@
                  (command
                   (lambda () (run-command command))))))
         ((< y +bar+)
-         (when (and (< x +button+) (or *applications* *commands*))
-           (setq *menu* t)
-           (menu-damaged))
+         (if (< x +button+)
+             (when (or *applications* *commands*)
+               (setq *menu* t)
+               (menu-damaged))
+             (let ((window (slot-at x)))
+               (when window
+                 (come-back window))))
          nil)
         (t
          (multiple-value-bind (window part) (window-at x y)
@@ -663,6 +1078,18 @@
                 (setq *held* (list window x y nil nil))
                 (tell window (window-pointer window) x y buttons))
                (:frame (setq *drag* (list* window (- x (window-x window)) (- y (window-y window))))
+                nil)
+               (:minimize
+                (minimize window)
+                nil)
+               (:maximize
+                (zoom window))
+               ((:right :bottom :corner)
+                ;; The outline begins as the frame, and goes with the pointer from there.
+                (setq *sizing* (list window part (window-width window) (window-height window)
+                                     (- (+ (window-x window) (window-width window)) x)
+                                     (- (+ (window-y window) (window-height window)) y)))
+                (outline-damaged)
                 nil)
                (:close
                 (cond ((not (clara:thread-alive-p (window-thread window)))
@@ -684,8 +1111,13 @@
 ;; the inside of is told what that is, if it takes such things, and the
 ;; window that it was carried from is told where it was let go, as the last
 ;; of the moves, with the button up: both before the button itself is told.
+;; And while the pointer has a window by an edge of its frame, the outline
+;; of the size that the window would have goes with it, no smaller than
+;; leaves the band its boxes and something to be taken by; when the button
+;; comes up, that size is wished for (WISH), unless it is the one that the
+;; window has.
 (defun pointer-moved (x y buttons)
-  (let ((call nil) (let-go nil))
+  (let ((call nil) (let-go nil) (sized nil))
     (clara:with-lock-held (*lock*)
       (when *running*
         (let ((down (/= 0 (logand buttons 1)))
@@ -708,8 +1140,27 @@
                               (setq let-go (list (and window (eq part :inside)
                                                       (tell window (window-drop window) x y text))
                                                  (tell (car *held*) (window-drag (car *held*)) x y buttons))))))
+                        ;; An edge that was taken somewhere else is a wish for that size, where the window lies.
+                        (when *sizing*
+                          (let ((window (car *sizing*)) (width (caddr *sizing*)) (height (cadddr *sizing*)))
+                            (setq sized t)
+                            (outline-damaged)
+                            (unless (and (= width (window-width window)) (= height (window-height window)))
+                              (setq let-go (list (wish window (window-x window) (window-y window) width height nil))))))
                         (setq *drag* nil
-                              *held* nil))
+                              *held* nil
+                              *sizing* nil))
+                       (*sizing*
+                        (when moved
+                          (let ((window (car *sizing*)) (part (cadr *sizing*)))
+                            (outline-damaged)
+                            (unless (eq part :bottom)
+                              (rplaca (cddr *sizing*)
+                                      (max (+ +hold+ (* 3 +box+)) (- (+ x (car (nthcdr 4 *sizing*))) (window-x window)))))
+                            (unless (eq part :right)
+                              (rplaca (cdddr *sizing*)
+                                      (max +least+ (- (+ y (car (nthcdr 5 *sizing*))) (window-y window)))))
+                            (outline-damaged))))
                        (*drag*
                         (let ((window (car *drag*)))
                           (window-damaged window)
@@ -720,7 +1171,8 @@
                           (rplaca (cdddr *held*) t))
                         (when (and moved (cadddr *held*))
                           (setq call (tell (car *held*) (window-drag (car *held*)) x y buttons)))))
-                 (when changed
+                 ;; The button that let go of an edge is nobody's to hear of: no window saw it go down.
+                 (when (and changed (not sized))
                    (multiple-value-bind (window part) (window-at x y)
                      (when (and window (eq part :inside))
                        (setq call (tell window (window-pointer window) x y buttons)))))))
@@ -1265,10 +1717,13 @@
                 *windows* nil
                 *dirty* nil
                 *launched* nil
+                *minimized* nil
                 *opened* 0
                 *menu* nil
                 *drag* nil
-                *held* nil)
+                *held* nil
+                *sizing* nil
+                *shape* nil)
           (multiple-value-bind (x y buttons) (clara.input:pointer)
             (setq *pointer-x* x
                   *pointer-y* y
@@ -1306,10 +1761,13 @@
               *dirty* nil
               *menu* nil
               *drag* nil
-              *held* nil)
+              *held* nil
+              *sizing* nil
+              *shape* nil)
         (dolist (window *windows*)
           (setf (window-open window) nil))
-        (setq *windows* nil)
+        (setq *windows* nil
+              *minimized* nil)
         (clara.input:send-keys-to nil)
         (clara.input:send-pointer-to nil)
         (clara.draw:free-surface *back*)
@@ -1337,6 +1795,7 @@
     (setq *running* nil
           *back* nil
           *windows* nil
+          *minimized* nil
           *made* nil
           *dirty* nil
           *launched* nil
@@ -1344,7 +1803,9 @@
           *time* nil
           *menu* nil
           *drag* nil
-          *held* nil)
+          *held* nil
+          *sizing* nil
+          *shape* nil)
     (when wanted
       (if (start)
           (format t "windows: the window manager has the screen again, as it had when the world was saved~%")
