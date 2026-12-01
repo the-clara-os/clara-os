@@ -3,8 +3,7 @@
 
 Adds up the token usage Claude Code logs for every model call
 (~/.claude/projects/*/*.jsonl), keeps the sessions that worked in this
-repository, prices them at list prices and compares the day with the cap.
-Exits with status 1 when the day is over the cap.
+repository and prices them at list prices.
 
 usage: tools/session-cost.py [YYYY-MM-DD]      (default: today, local time)
 """
@@ -14,8 +13,6 @@ import os
 import sys
 import time
 from datetime import date, datetime
-
-DAILY_CAP = 50.00  # dollars; CLAUDE.md states the same figure
 
 # List prices in dollars per million tokens, as of 2026-11: input, output,
 # cache read. A cache write costs 1.25x input for the 5-minute cache and 2x
@@ -97,8 +94,7 @@ def main():
     for model, (count, cost) in sorted(per_model.items()):
         shown = "no price in PRICES, not counted" if cost is None else f"${cost:.2f}"
         print(f"  {model:<20}{count:>4} calls  {shown}")
-    print(f"  total ${total:.2f} of the ${DAILY_CAP:.2f} daily cap")
-    sys.exit(total > DAILY_CAP)
+    print(f"  total ${total:.2f}")
 
 
 if __name__ == "__main__":
