@@ -17,11 +17,13 @@
 (defvar *root* (merge-pathnames "../../" (make-pathname :name nil :type nil :defaults *load-truename*)))
 
 ;; A driver that waits for a device which never answers would wait for
-;; good, and the tests with it. They take seconds, so after two minutes
-;; something has gone wrong, and the run ends with that.
+;; good, and the tests with it. They take a minute and a half, and two on
+;; a slow computer, so after three minutes something has gone wrong, and
+;; the run ends with that. (It was two minutes until 0.0.88: a slow runner
+;; of CI had come to need those for the tests alone, issue #122.)
 (sb-thread:make-thread (lambda ()
-                         (sleep 120)
-                         (format t "host tests: FAILED: still running after two minutes: something waits for what never comes~%")
+                         (sleep 180)
+                         (format t "host tests: FAILED: still running after three minutes: something waits for what never comes~%")
                          (finish-output)
                          (sb-ext:exit :code 1 :abort t))
                        :name "watchdog")

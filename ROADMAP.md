@@ -5204,6 +5204,31 @@ Infrastructure, done:
   and the picture for the website. Not tried: Julio's own trackpad on
   QEMU's window, and UTM.
 
+- **Three minutes for the host tests** (2026-11-30, issue #122; the system
+  is as it was, and so is its version). lisp/host/tests.lisp ends its own
+  run when it has taken too long, for a driver that waits for a device
+  which never answers. It did so after two minutes, and on CI the tests
+  had come to take most of those with nothing wrong: 78 to 90 seconds on
+  2026-11-23, 117.4 on a slow runner a week later with the tests as main
+  had them, and 121.9 on the slowest runner so far with the tests of
+  0.0.88 (46559307010), from the line `sbcl --script lisp/host/tests.lisp`
+  to the line with the count. That run passed with about a second to
+  spare, the watchdog counting from its own start; the next on such a
+  runner would have failed or passed by the second, whatever its change.
+  The watchdog waits three minutes now, the second of the issue's four
+  ways, which Julio picked. A run that waits for what never comes is
+  still ended, a minute later than it was, and says `still running after
+  three minutes`. The tests are no quicker for it: they take 89 seconds
+  on the Mac and 92 in a container of Ubuntu 26.04, and have grown by a
+  second or two a day on CI, so the third minute is room for a month or
+  two at that pace. The issue's other two ways are still open, the
+  arithmetic of the stand-in and several SBCLs at once, and are in issue
+  #373 with the rest of what makes CI long.
+  Checked: a copy of the file's first forms and a form that never ends
+  after them is ended after 180 seconds with that line and status 1; the
+  host tests pass on the Mac and in the container as before, 53,964
+  checks.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

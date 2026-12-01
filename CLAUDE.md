@@ -36,7 +36,7 @@ starting one, say what it will take, and let Julio choose.
 Build with `make` (Homebrew's llvm and lld under /opt/homebrew/opt when they
 are there, otherwise clang and lld-link from the PATH; `LLVM=` and `LLD=`
 name other directories). `make test` runs the host tests of the Lisp
-files under SBCL (`make host-test`, a minute), then boots both
+files under SBCL (`make host-test`, a minute and a half), then boots both
 architectures headless under QEMU, twenty-three boots in some ten minutes,
 types a session at each kernel, and saves what each screen shows to
 build/screen-<name>.png; look at those images when a change touches the
@@ -1343,7 +1343,7 @@ Rules:
   lisp/host/tests.lisp) are given to both sides with arguments that fit:
   a new directive gets a piece there, with exactly the arguments that it
   takes, since a loop that takes nothing goes round for good on both
-  sides and the run then ends at its two minutes. No piece is a `~W`:
+  sides and the run then ends at its three minutes. No piece is a `~W`:
   SBCL refuses one in a control string that has a `~:;` anywhere between
   a `~<` and its `~>`. Where the file is not SBCL on purpose it is asked
   alone, in the checks under that heading. What only a kernel has is in
@@ -2026,7 +2026,7 @@ Rules:
   a second definition failed fifteen checks two thousand lines further
   down, and `bytes-of` was, which ended the run in the certificates. The
   new checks cost the host tests two seconds, of the two minutes that
-  they have on CI (issue #122): time a new machine of the tests before
+  they had then (issue #122): time a new machine of the tests before
   adding it.
 - Disks of USB (lisp/disk.lisp, "Disks of USB"). A second kind of disk
   behind the four functions that the first has: `ask` hands a request to
@@ -2264,10 +2264,12 @@ Rules:
   where nothing is held that the move would take along. Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
-  boot. These tests look at whole screens, and the host tests
-  have two minutes: the screens there are small, and the walks short
-  (under four seconds of the run on the Mac, which CI's figures on #122
-  are held against).
+  boot. These tests look at whole screens, which is what costs
+  there: their screens are small and their walks short, three seconds
+  of the run on the Mac, where they took eight as they were first
+  written. With them the host tests took 121.9 seconds on a slow runner
+  of CI, of the two minutes that they had, and Julio gave them three
+  (issue #122, below, under CI).
 - Parentheses (lisp/syntax.lisp, the package CLARA.SYNTAX, Julio's issue
   #47; DESIGN.md has what was decided). `scan` goes through a text the way
   kernel/lisp/read.c reads one, so what the reader takes for a string, a
@@ -2514,7 +2516,7 @@ Rules:
   machine with a made-up font of pictures under the family's file name,
   and `picture-font` that file, right or wrong in the ways its options
   say. Making a picture under SBCL takes milliseconds, and the host
-  tests have none to spare (issue #122): a test that wants to know
+  tests' seconds are counted (issue #122): a test that wants to know
   whether the font has a picture asks `clara.type::layers-of`, and makes
   the few that it looks at. tools/resumed.txt counts the pixels of a
   face, `(856 492)`, and the host tests ask the same form: a change to
@@ -2544,8 +2546,8 @@ Rules:
   that woke by SBCL's clock would draw on a test's screen in the middle of
   a check, so there the tests tell the time themselves, a time of their
   choosing, and say what the bar should be saying in `*bar-clock*`. No
-  host test waits for a second to be over, since the host tests have no
-  time to spare (issue #122): that the thread wakes by itself is
+  host test waits for a second to be over, since the host tests' seconds
+  are counted (issue #122): that the thread wakes by itself is
   tools/resumed.txt's to show, on all three machines, in the world that
   came back, whose boots take seconds. It is not tools/session.txt's:
   that session is typed at three machines, and on a slow runner of CI the
@@ -2787,7 +2789,7 @@ Rules:
   and at the status, and at every row only where a test asks for that
   (`panel-all-wrong`): as they were first written they looked at every
   cell, on a desk of 520 pixels, after every key, and took 2.6 seconds
-  of the two that CI has to spare there (issue #122); they take half a
+  of the two that CI had to spare there then (issue #122); they take half a
   second. tools/upgrade.txt is where a kernel runs the file: it launches
   the window, presses its keys and its `>`, and finds what was set in
   the world that the newer system makes.
@@ -2938,8 +2940,8 @@ Rules:
   everything anew gives (`ares-wrong`) and, where they say so, against
   the page (`ares-unruly`), and `render` only where they look at the
   screen (`screen-wrong`): showing a window on the tests' desk takes
-  twenty milliseconds under SBCL, and the host tests have little time
-  left (issue #122). A window fetches through `clara.ares::*take*`, where
+  twenty milliseconds under SBCL, and the host tests' seconds are
+  counted (issue #122). A window fetches through `clara.ares::*take*`, where
   the tests put a function that hands out a list of pages (`*ares-web*`);
   one test calls the real one, on the made-up network. Whatever the
   window keeps of what it drew (`view-shown`, the two rows) is set to NIL
@@ -3277,9 +3279,17 @@ Rules:
   itself has forty-five minutes (`timeout-minutes`, issue #93; thirty
   until 2026-11-30, which a slow runner came to need more than): the
   last boot of `make test`, the one that collects at every safe point,
-  begins some nineteen minutes in there and has fifteen of its own. A
+  begins some nineteen minutes in there and has fifteen of its own.
+  The host tests end themselves after three minutes (the watchdog at the
+  top of lisp/host/tests.lisp; two until 0.0.88, issue #122): they take a
+  minute and a half on the Mac, a hundred seconds on a quick runner and
+  two minutes on a slow one, where they have grown by a second or two a
+  day. Time a new section of them before it is added (marks of
+  `get-internal-real-time` at the sections say where the seconds go),
+  and put what CI's log says into the pull request: from the line `sbcl
+  --script lisp/host/tests.lisp` to the line with the count. A
   limit of CI's is Julio's to change, this one, the times of the boots
-  and the host tests' two minutes alike: when one stops a run and
+  and the host tests' three minutes alike: when one stops a run and
   nothing is wrong with the change, start the job again (`gh run rerun
   <id> --failed`), put the figures on the issue of that limit, and ask
   him with the ways that there are. The
