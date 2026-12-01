@@ -28,6 +28,21 @@
 # is built as well: it reads ROADMAP.md, and stops building when a
 # milestone entry loses its form, or when the kernel defines a name that
 # the user manual says nothing about.
+#
+# `make test` is not run as one thing here: its parts run at once, each in a
+# job of its own, on a runner of its own (issue #373). `host` has what needs
+# no machine: the tests of the Lisp files, the build laid out as a release,
+# and the website. The boots are the four parts that the Makefile has them
+# in, `make test-x86_64`, `make test-aarch64`, `make test-aarch64-gic2` and
+# `make test-aarch64-stress`, each in a job that builds the kernels for
+# itself and starts from nothing that another job left. So what a pull
+# request waits for is the longest part and not all of them one after the
+# other: the twelve boots of AArch64, or the boot that collects at every
+# safe point with the session before it. When one part fails, the others
+# still run to their ends, and that part alone is started again (`gh run
+# rerun <id> --failed`). `build-and-boot`, the check that the ruleset on
+# main asks for, is the last job: it waits for the others, and passes when
+# every one of them has.
 
 name: CI
 
@@ -45,44 +60,86 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-boot:
+  # What needs no machine.
+  host:
     runs-on: ubuntu-latest
-    # One run in three is on a runner that is a third slower than the
-    # others, and there the job did not fit in the thirty minutes that it
-    # had (issue #93). The last boot of `make test`, which collects at
-    # every safe point, begins some nineteen minutes in on such a runner
-    # and has fifteen of its own, so a job in which every boot keeps to
-    # its time is over after thirty-five.
+    # The forty-five minutes that the one job had while everything ran in
+    # it (issue #93). Every job here has them: this one is over in five.
     timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # The list is the one at the top of the Makefile. netcat is how
-      # tools/boottest.sh asks the QEMU monitor for a screenshot, SBCL runs
-      # the tests of the Lisp files (lisp/host/tests.lisp), Python makes the
-      # disks that the machines boot from (tools/mkdisk.py), is the web
-      # server that one of them fetches from (tools/serve.py), by HTTPS as
-      # well, for which it needs no more than its own ssl, makes the
-      # certificates for that (tools/certs.py) and signs what is fetched
-      # (tools/release.py), and fsck.fat, of the dosfstools,
-      # looks at what a kernel wrote to one.
-      - name: Install the Toolchain, QEMU and the Firmware
+      # The part of the list at the top of the Makefile that needs no
+      # machine: clang and lld build the kernels, which are what is laid
+      # out as a release; SBCL runs the tests of the Lisp files
+      # (lisp/host/tests.lisp); Python works out the name of the build,
+      # signs the release (tools/release.py) and builds the website
+      # (site/build.py).
+      - name: Install the Toolchain and SBCL
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld make \
-            qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 netcat-openbsd sbcl \
-            python3 dosfstools
+          sudo apt-get install -y --no-install-recommends clang lld make sbcl python3
           clang --version
-          qemu-system-x86_64 --version
           sbcl --version
 
       - name: Build
         run: make
 
-      - name: Test the Lisp Files and Boot Both Architectures
-        run: make test
+      - name: Test the Lisp Files
+        run: make host-test
+
+      - name: Lay the Build Out as a Release
+        run: make release-test
+
+      - name: Build the Website
+        run: make site
+
+  # The boots, in the four parts of the Makefile. A part that fails leaves
+  # the others to run to their ends (fail-fast).
+  boots:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [x86_64, aarch64, aarch64-gic2, aarch64-stress]
+    runs-on: ubuntu-latest
+    # One run in three is on a runner that is a third slower than the
+    # others, and there the one job that had all of this did not fit in
+    # the thirty minutes that it had (issue #93). Each part has the
+    # forty-five that the job was given then. The times that the boots of
+    # a part are given add up to half an hour at most, for the twelve of
+    # AArch64, so a part in which every boot keeps to its time is over
+    # before that.
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The list is the one at the top of the Makefile, without SBCL, which
+      # no boot needs. netcat is how tools/boottest.sh asks the QEMU monitor
+      # for a screenshot, Python makes the disks that the machines boot from
+      # (tools/mkdisk.py), is the web server that one of them fetches from
+      # (tools/serve.py), by HTTPS as well, for which it needs no more than
+      # its own ssl, makes the certificates for that (tools/certs.py) and
+      # signs what is fetched (tools/release.py), and fsck.fat, of the
+      # dosfstools, looks at what a kernel wrote to one.
+      - name: Install the Toolchain, QEMU and the Firmware
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld make \
+            qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 netcat-openbsd \
+            python3 dosfstools
+          clang --version
+          qemu-system-x86_64 --version
+
+      - name: Build
+        run: make
+
+      - name: Boot
+        run: make test-${{ matrix.part }}
 
       # What each kernel said on its serial port, without the escape
       # sequences the firmware clears its screen with.
@@ -96,14 +153,13 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Build the Website
-        run: make site
-
+      # An artifact for each part, with the part in its name: two jobs of
+      # a run cannot upload under one name.
       - name: Upload the Boot Logs and Screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: boot-reports
+          name: boot-reports-${{ matrix.part }}
           path: |
             build/boot-*.log
             build/session-*.txt
@@ -116,3 +172,24 @@ jobs:
             build/heard-*.txt
             build/sound-*.wav
           if-no-files-found: ignore
+
+  # The check that the ruleset on main asks for, by this name. It runs
+  # whatever became of the jobs before it (always), since a job that is
+  # passed over because one that it needs has failed counts as a check
+  # that passed; and it fails unless every one of them succeeded, a job
+  # that was cancelled or never ran included.
+  build-and-boot:
+    if: always()
+    needs: [host, boots]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Every Part Has Passed
+        env:
+          HOST: ${{ needs.host.result }}
+          BOOTS: ${{ needs.boots.result }}
+        run: |
+          echo "host: $HOST"
+          echo "the boots: $BOOTS"
+          [ "$HOST" = success ] && [ "$BOOTS" = success ]

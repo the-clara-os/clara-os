@@ -5008,7 +5008,8 @@ Infrastructure, done:
   its time is over after some thirty-five, and forty-five leave ten for
   the steps around them. The price: a job that stands still is found a
   quarter of an hour later. The other two ways of the issue, a cheaper
-  stress boot and two jobs side by side, are not built, and that boot's
+  stress boot and two jobs side by side, are not built (the jobs came
+  with issue #373, below), and that boot's
   own 900 seconds are the next limit that a larger world comes to on such
   a runner. Checked: the workflow differs in that line and in the comment
   above it, and the pull request's own run is under the new limit, since
@@ -5222,12 +5223,72 @@ Infrastructure, done:
   on the Mac and 92 in a container of Ubuntu 26.04, and have grown by a
   second or two a day on CI, so the third minute is room for a month or
   two at that pace. The issue's other two ways are still open, the
-  arithmetic of the stand-in and several SBCLs at once, and are in issue
-  #373 with the rest of what makes CI long.
+  arithmetic of the stand-in and several SBCLs at once: issue #375.
   Checked: a copy of the file's first forms and a form that never ends
   after them is ended after 180 seconds with that line and status 1; the
   host tests pass on the Mac and in the container as before, 53,964
   checks.
+
+- **CI in several jobs at once** (2026-11-30, issue #373; the system is as
+  it was, and so is its version). CI ran `make test` in one job: the host
+  tests, then the twenty-three boots one after the other, every machine
+  emulated. Each piece of work added to it, and the runs of the job that
+  passed at once took 14 to 20 minutes on 2026-11-21 and 17 to 31.5 on
+  the 30th, of its forty-five (issue #93): that is how long a pull request
+  waited for its check. Now the parts of `make test` run at once, each in
+  a job of its own, on a runner of its own, the second of the issue's four
+  ways, which Julio picked. The job `host` has what needs no machine: the
+  tests of the Lisp files, the build laid out as a release, and the
+  website. Four jobs have the boots, in four parts, each of which the
+  Makefile has as a target: `make test-x86_64`, `make test-aarch64` and
+  `make test-aarch64-gic2` are the three machines, each with its first
+  session and every boot after it, seven, twelve and three boots, and
+  `make test-aarch64-stress` is the boot that collects at every safe
+  point, the longest thing that CI does, with the first AArch64 session
+  before it for the disk that it starts from. A part runs in a tree where
+  nothing but the build has run, and takes nothing that another part
+  made. In the Makefile a boot's line stands once, in a piece, and `make
+  test` and the parts are both made of the pieces, so the two cannot come
+  to boot different things. `make test` boots what it booted, twenty-three
+  times, in another order: the first sessions of the three machines, so
+  that a session which a change broke says so within minutes, then the
+  rest of each machine in turn, and the boot that collects last, as
+  before. The check that the ruleset on main asks for is still
+  `build-and-boot`: a job of that name waits for the others, and fails
+  unless every one of them succeeded. It runs whatever became of them,
+  since a job that is passed over when one that it needs has failed
+  counts as a check that passed. A part that fails leaves the others to
+  run to their ends, and is started again by itself. The kernels that
+  check themselves have the same four jobs
+  (.github/workflows/sanitizers.yml), where their one job had taken fifty
+  minutes of its hour on a slow runner (issue #327): the boot that
+  collects has an hour to itself there.
+  Every job keeps the limit that the one job had, forty-five minutes and
+  the hour, which no job comes near now (issue #376), and installs the
+  tools that it needs, `host` without QEMU and the boots without SBCL.
+  What it costs: every job installs and builds for itself, some forty
+  seconds, the first AArch64 session boots in two jobs, and make prints a
+  boot's line on one line where the recipe had it on several. The other
+  ways of the issue have issues of their own: hardware acceleration on
+  the runners, which is untried (#374), and less to do, in the boot that
+  collects (#359) and in the host tests (#375).
+  Checked: `make -n test` runs the lines that it ran, each once, and the
+  four parts together run those without what `make test` does before the
+  boots and with one more first AArch64 session, under make 3.81 and
+  4.4.1, with `SANITIZE=undefined` as well. Each part passed in a copy of
+  the tree of its own in which nothing had been built, the four at once
+  on the Mac, in 239, 250, 115 and 120 seconds. `make test` on the Mac:
+  741 seconds with the build, 53,964 host checks and the 23 boots. And a
+  run of the workflow on GitHub, on a branch in which one boot of the
+  machine with the older interrupt controller was made to fail
+  (46573615917): that job failed after two minutes, the other four ran to
+  their ends and passed, and `build-and-boot` failed. The run was over
+  after 9m49s: `host` 2m30s, with the host tests at 95 seconds, `x86_64`
+  6m5s on a runner of the slow kind (its first boot 100 seconds),
+  `aarch64` 9m5s, and `aarch64-stress` 9m41s, with the session at 74
+  seconds and the boot that collects at 442. On the slowest runner so far
+  that boot took 685 seconds (46559307010, where the one job took 31m33s),
+  which makes its job some fourteen minutes.
 
 Infrastructure, for sessions with budget left over:
 

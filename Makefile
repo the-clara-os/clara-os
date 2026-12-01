@@ -367,9 +367,28 @@ $(STICK): tools/mkdisk.py
 	printf 'A stick of USB.\n' > $(BUILD)/stick/hello.txt
 	python3 -I tools/mkdisk.py --fat 16 --table mbr $(BUILD)/stick $@
 
-test: export WORK :=
-test: export SOUND := capture
-test: export UTM :=
+# The boots are in four parts, and each part is a target by itself as well,
+# for CI, which gives each a job of its own and runs them all at once, in a
+# tree where no other part has run (.github/workflows/ci.yml and
+# sanitizers.yml, issue #373): test-x86_64, test-aarch64, test-aarch64-gic2
+# and test-aarch64-stress. The first three are the three machines, each with
+# all of its boots: its first session, and the boots after it, most of which
+# start from the disk that the session left. The fourth is the boot that
+# collects at every safe point, which by itself takes as long as the twelve
+# boots of AArch64 together where the machines are emulated: it starts from
+# the disk of the first AArch64 session, so its part boots that session
+# once more, for the disk.
+# `make test` is all four, one boot after the other: the first sessions of
+# the three machines, so that a session which a change has broken says so
+# within minutes, then the rest of each part in turn, with the first AArch64
+# session booted once. A boot's line stands in one place, in one of the
+# pieces below, which `make test` and the parts are both made of: a new boot
+# goes into the piece of its machine, and is then a part of both.
+PARTS := test-x86_64 test-aarch64 test-aarch64-gic2 test-aarch64-stress
+.PHONY: $(PARTS)
+test $(PARTS): export WORK :=
+test $(PARTS): export SOUND := capture
+test $(PARTS): export UTM :=
 GROWN := 300
 SECOND = -drive if=none,id=second,format=raw,readonly=on,file=$(BUILD)/$(1).img -device virtio-blk-pci,drive=second
 UPGRADED := EXPECT='^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^world: made anew by ClaraOS .*-other;;^home: /home/init.lisp is loaded, 1 form of it, and 3 were passed over:;;^home:     the stack is full;;^home:     /home/init.lisp is loaded into a new world by itself;;^home: /home/defined.lisp is loaded, [0-9]* forms[^ ]*$$;;^world: the launcher.s list is in the order that its lines were moved into in the world before;;^world:   CLARA.WINDOWS::\*FONT\*, CLARA.SOUND::\*VOLUME\*;;^world:   .*\*JOBS\*;;^world:   .*\*WINDOW\*;;^world:   .*NOT-WRITTEN-DOWN;;^world: it is saved as it is now;;^home: /home/defined.lisp has 1 form that this world did not have, which is loaded now'
@@ -381,33 +400,38 @@ OLDER := $(NOTHING) of the kind EHCI: 6 ports
 WITH_STICKS := SESSION=tools/usb.txt STICKS='$(STICK) $(STICK) $(STICK)'
 BEHIND_A_HUB := -device usb-hub,bus=usb-bus.0,port=1 -device usb-kbd,bus=usb-bus.0,port=1.1 -device usb-storage,bus=usb-bus.0,port=1.2,drive=stick1 -device usb-storage,bus=usb-bus.0,port=2,drive=stick2
 RESUME := SESSION=tools/resumed.txt EXPECT='^lisp: the heap is an image;;^type: 13 files of outlines came with the system;;^lisp: and with it [0-9]* KiB of code for the processor;;^lisp:   of the functions .* and 0 are walked;;^lisp:   the processor runs [1-9][0-9]* of the compiled ones itself, .* and the machine 3[^0-9]*$$'
-test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp $(STICK)
+define FIRST_X86_64
 	TIMEOUT=180 tools/boottest.sh x86_64
-	NAME=x86_64-resumed DISK=$(BUILD)/boot-x86_64.img $(RESUME) tools/boottest.sh x86_64
+endef
+define FIRST_AARCH64
 	TIMEOUT=180 MKDISK="--fat 16 --table mbr" tools/boottest.sh aarch64 -machine gic-version=3
-	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-aarch64.img $(BUILD)/grown-aarch64.img
-	NAME=aarch64-resumed DISK=$(BUILD)/grown-aarch64.img $(RESUME) tools/boottest.sh aarch64 -machine gic-version=3
+endef
+define FIRST_GIC2
 	NAME=aarch64-gic2 NO_HVF=1 TIMEOUT=180 MKDISK="--fat 12 --table none" tools/boottest.sh aarch64 -machine gic-version=2
-	NAME=aarch64-gic2-resumed NO_HVF=1 DISK=$(BUILD)/boot-aarch64-gic2.img $(RESUME) \
-		tools/boottest.sh aarch64 -machine gic-version=2
+endef
+define AFTER_X86_64
+	NAME=x86_64-resumed DISK=$(BUILD)/boot-x86_64.img $(RESUME) tools/boottest.sh x86_64
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-x86_64.img $(BUILD)/grown-x86_64.img
 	NAME=x86_64-utm DISK=$(BUILD)/grown-x86_64.img $(call AS_UTM,$(OLDER)) tools/boottest.sh x86_64
-	NAME=aarch64-utm DISK=$(BUILD)/boot-aarch64.img $(call AS_UTM,$(NEWEST)) tools/boottest.sh aarch64 -machine gic-version=3
-	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-aarch64-gic2.img $(BUILD)/grown-aarch64-gic2.img
-	NAME=aarch64-gic2-utm NO_HVF=1 DISK=$(BUILD)/grown-aarch64-gic2.img $(call AS_UTM,$(NEWEST)) \
-		tools/boottest.sh aarch64 -machine gic-version=2
 	NAME=x86_64-usb DISK=$(BUILD)/boot-x86_64.img HUB='00:1d.0 port 1' INPUT='-usb $(BEHIND_A_HUB)' $(WITH_STICKS) \
 		EXPECT='^lisp: the heap is an image;;^usb: 00:1d.7 is a USB controller of the kind EHCI: 6 ports, and at them 1 devices;;^usb: 00:1d.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices;;^usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:1d.7 port 2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:1d.0 port 1.2 has 51200 sectors of 512 bytes, 25 MiB' \
 		tools/boottest.sh x86_64
+	NAME=x86_64-power DISK=$(BUILD)/boot-x86_64.img $(POWER) tools/boottest.sh x86_64
+	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
+	NAME=x86_64-upgrade DISK=$(BUILD)/boot-x86_64.img SESSION=tools/upgrade.txt TIMEOUT=300 $(UPGRADED) \
+		tools/boottest.sh x86_64 $(call SECOND,other)
+	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=300 \
+		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
+endef
+define AFTER_AARCH64
+	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-aarch64.img $(BUILD)/grown-aarch64.img
+	NAME=aarch64-resumed DISK=$(BUILD)/grown-aarch64.img $(RESUME) tools/boottest.sh aarch64 -machine gic-version=3
+	NAME=aarch64-utm DISK=$(BUILD)/boot-aarch64.img $(call AS_UTM,$(NEWEST)) tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-usb DISK=$(BUILD)/boot-aarch64.img HUB='00:02.0 port 5' INPUT='-device nec-usb-xhci,id=usb-bus $(BEHIND_A_HUB)' $(WITH_STICKS) \
 		EXPECT='^lisp: the heap is an image;;^usb: 00:02.0 is a USB controller: 8 ports, and at them 4 devices;;^usb:   port 5.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:02.0 port 5.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:02.0 port 5.2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:02.0 port 2 has 51200 sectors of 512 bytes, 25 MiB' \
 		tools/boottest.sh aarch64 -machine gic-version=3
-	NAME=x86_64-power DISK=$(BUILD)/boot-x86_64.img $(POWER) tools/boottest.sh x86_64
 	NAME=aarch64-power DISK=$(BUILD)/boot-aarch64.img $(POWER) tools/boottest.sh aarch64 -machine gic-version=3
-	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
 	python3 -I tools/mkdisk.py $(BUILD)/system-broken/esp $(BUILD)/broken.img
-	NAME=x86_64-upgrade DISK=$(BUILD)/boot-x86_64.img SESSION=tools/upgrade.txt TIMEOUT=300 $(UPGRADED) \
-		tools/boottest.sh x86_64 $(call SECOND,other)
 	rm -rf $(BUILD)/at-once
 	cp -R $(BUILD)/system-other/esp $(BUILD)/at-once
 	touch $(BUILD)/at-once/clara/at-once
@@ -441,13 +465,41 @@ test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp 
 	NAME=aarch64-volumes DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/work.img SESSION=tools/volumes.txt \
 		EXPECT='^lisp: the heap is an image;;^files: names are looked up on the first of these volumes' \
 		tools/boottest.sh aarch64 -machine gic-version=3
-	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=300 \
-		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
 	NAME=aarch64-format DISK=$(BUILD)/boot-aarch64.img SESSION=tools/format.txt EXPECT='^lisp: the heap is an image' \
 		tools/boottest.sh aarch64 -machine gic-version=3
+endef
+define AFTER_GIC2
+	NAME=aarch64-gic2-resumed NO_HVF=1 DISK=$(BUILD)/boot-aarch64-gic2.img $(RESUME) \
+		tools/boottest.sh aarch64 -machine gic-version=2
+	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-aarch64-gic2.img $(BUILD)/grown-aarch64-gic2.img
+	NAME=aarch64-gic2-utm NO_HVF=1 DISK=$(BUILD)/grown-aarch64-gic2.img $(call AS_UTM,$(NEWEST)) \
+		tools/boottest.sh aarch64 -machine gic-version=2
+endef
+define STRESS
 	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=900 DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \
 		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at every safe point: boot.lisp once more in [0-9]\{4,\}, [0-9]* texts once more in [0-9]\{5,\};;^lisp: a collection at the safe points of compiled code, [0-9]* to a text: [0-9]* texts once more in [0-9]\{4,\};;^lisp: a collection at the safe points of code for the processor, [0-9]* to a text: [0-9]* texts in [0-9]\{3,\}' \
 		tools/boottest.sh aarch64 -machine gic-version=3
+endef
+test-x86_64: all $(BUILD)/system-other/stamp $(STICK)
+	$(FIRST_X86_64)
+	$(AFTER_X86_64)
+test-aarch64: all $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp $(STICK)
+	$(FIRST_AARCH64)
+	$(AFTER_AARCH64)
+test-aarch64-gic2: all
+	$(FIRST_GIC2)
+	$(AFTER_GIC2)
+test-aarch64-stress: all
+	$(FIRST_AARCH64)
+	$(STRESS)
+test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp $(STICK)
+	$(FIRST_X86_64)
+	$(FIRST_AARCH64)
+	$(FIRST_GIC2)
+	$(AFTER_X86_64)
+	$(AFTER_AARCH64)
+	$(AFTER_GIC2)
+	$(STRESS)
 
 image: all
 	tools/mkimage.sh

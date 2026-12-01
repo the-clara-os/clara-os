@@ -212,6 +212,10 @@ Then, on either:
                       # tools/serve.py);
                       # and what the user manual shows of the prompt is typed at one more machine,
                       # which has a second disk, as WORK= below gives one
+    make test-x86_64  # the boots of one machine by themselves, in a tree where nothing else has run;
+                      # the other parts are test-aarch64, test-aarch64-gic2 (the older interrupt
+                      # controller) and test-aarch64-stress (the boot with the collector at every
+                      # chance it has): CI runs the four at once, each in a job of its own
     make test SANITIZE=undefined
                       # the same boots on kernels that are built to check themselves: both with clang's
                       # checks for undefined behaviour in them, and a check that fails stops the machine

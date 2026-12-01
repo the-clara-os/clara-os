@@ -33,8 +33,9 @@ Then:
 
 A pull request is ready when:
 
-- `make test` passes. CI runs it once more on Ubuntu, as the check
-  `build-and-boot`, and nothing is merged without it.
+- `make test` passes. CI runs it once more on Ubuntu, in several jobs at
+  once, and nothing is merged without the check `build-and-boot`, which
+  passes when all of them have.
 - A change to the C has also been through `make sanitize` and
   `make test SANITIZE=undefined`.
 - What it gives a user to type or to see is in the user manual,
