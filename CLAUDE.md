@@ -23,16 +23,12 @@ once: watch that run with `gh pr checks --watch`, and the slice is not
 finished until it passes. The ruleset on main requires one check of it,
 `build-and-boot`, before a merge: the job that waits for all the others.
 
-Budget: assistant work on this project is capped at 50 dollars per day, at
-list prices. `tools/session-cost.py` adds up what the day's Claude Code
-sessions in this repository have cost; run it when a slice is finished and
-report the figure. Never say a session stayed within the cap without having
-measured it. The money goes on context, not on tool calls: every message
-sent after five idle minutes re-sends the whole conversation at full price,
-so start each slice in a fresh session instead of continuing a long one.
-A large slice does not fit in what is left of a day that has had another:
-M6b, the evaluator, took about half a day's cap by itself. Measure before
-starting one, say what it will take, and let Julio choose.
+Cost: `tools/session-cost.py` adds up what the day's Claude Code sessions in
+this repository have cost, at list prices; run it when a slice is finished
+and report the figure. The money goes on context, not on tool calls: every
+message sent after five idle minutes re-sends the whole conversation at full
+price, so start each slice in a fresh session instead of continuing a long
+one. Before a large slice, say what it is likely to cost.
 
 Build with `make` (Homebrew's llvm and lld under /opt/homebrew/opt when they
 are there, otherwise clang and lld-link from the PATH; `LLVM=` and `LLD=`
