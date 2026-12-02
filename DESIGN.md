@@ -4848,6 +4848,70 @@ minimized, and resized."
   same: the rows, and every pixel. The boots take a window by its box and
   by its edge with QEMU's mouse.
 
+## The ends of a string, and what kind of character a character is (decided for issues #197 and #334, 2026-12-01)
+
+Both came of one file, the calculator on Julio's disk, which takes the
+blanks off the end of a line and then looks for its last character that
+is no digit.
+
+- STRING-TRIM, STRING-LEFT-TRIM and STRING-RIGHT-TRIM are one function
+  that is told which ends to look at (`%trim` in lisp/boot.lisp), so the
+  three came together, the two of issue #289 with the one of #197. They
+  are Lisp: the characters to take off come as a list, a string or a
+  vector, and FIND knows all three.
+- What is in the bag is held against a character with CHAR=, as in SBCL,
+  so something there that is no character is refused when the look comes
+  to it. `(string-trim '(" ") line)`, a list of a string where a
+  character was meant, is the mistake that this is for: with EQL it would
+  be a string that is quietly left as it was. A bag that is no sequence
+  is refused before anything is looked at, in the name of the function
+  that was called.
+- With nothing to take off, what comes back is the string that was given
+  and no copy of it. Common Lisp allows either and SBCL gives the string,
+  so a program that goes on to change what it got changes the same thing
+  here and there.
+- The functions that say what kind of character a character is are in C,
+  beside the ones that change a letter's case (kernel/lisp/builtin.c).
+  They call nothing that they were given, and a function in C adds
+  nothing to lisp/boot.lisp, which the boot that collects at every safe
+  point walks. Beside the six of the issue there are BOTH-CASE-P,
+  GRAPHIC-CHAR-P and STANDARD-CHAR-P, which are a line each there and
+  are what Common Lisp has of the kind.
+- A capital is a character that CHAR-DOWNCASE changes, and a small letter
+  one that CHAR-UPCASE changes: UPPER-CASE-P, LOWER-CASE-P, BOTH-CASE-P,
+  ALPHA-CHAR-P and ALPHANUMERICP ask the two functions that change the
+  case (`capital` and `small`) and have no table of their own. Common
+  Lisp wants the five and the two to agree, and this way they cannot do
+  otherwise; and the letters beyond ASCII come to all of them at once
+  when they come to the two (issue #205).
+- Until then a letter is a letter of ASCII, and `(alpha-char-p #\é)` is
+  NIL where SBCL says T. The other way was to refuse a character from
+  beyond ASCII, so that no program gets another answer here than there:
+  but a program that goes through a text with one such character in it
+  would stop, where its answer for every other character is right, and
+  Common Lisp leaves it to each system which characters beyond the
+  standard ones are letters. The manual says it where it says the same
+  of STRING-UPCASE. A letter that has no other case, which no table of
+  cases will ever tell, is issue #382.
+- A digit is one of ASCII's ten, and in a radix above ten one of its
+  letters, in either case, whatever the letters come to be: those are the
+  digits that the reader takes in a number. SBCL takes the digits of
+  other scripts as well (issue #382).
+- GRAPHIC-CHAR-P is SBCL's own rule, which needs no table: the codes from
+  32 to 126 and every code from 160 on. STANDARD-CHAR-P is true of the 95
+  of those that ASCII has and of the end of a line.
+- SBCL's functions are the second opinion on the three that are Lisp, at
+  every run of the tests, as they are on the sequences: the host tests
+  read them out of lisp/boot.lisp and give them and SBCL's the same 5,000
+  calls that chance makes. On the functions in C, which SBCL cannot run,
+  it is the second opinion once, by hand: every answer in the evaluator's
+  texts is one that SBCL gives as well, but for the text that says what a
+  letter beyond ASCII is here.
+- What stays as it was: CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are
+  not there (issue #383), nor the comparisons of characters beyond CHAR=
+  and CHAR< (issue #231). The files of the world still have loops of
+  their own for what these functions do (issue #384).
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

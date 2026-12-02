@@ -623,6 +623,100 @@ PRIMITIVE(p_char_downcase)
     return lisp_character(lower(lisp_character_code(argv[0])));
 }
 
+/* What kind of character a character is. A capital is a character that
+ * lower changes and a small letter one that upper changes, so these know
+ * the letters that those two know and no others: the letters of ASCII,
+ * until the two learn more (issue #205). A digit is one of ASCII's ten.
+ * What is written with ink or is a blank is every code from 32 to 126 and
+ * from 160 on, which is SBCL's rule, and the standard characters are the
+ * 95 of those that ASCII has and the end of a line. */
+static int capital(uint32_t c)
+{
+    return lower(c) != c;
+}
+
+static int small(uint32_t c)
+{
+    return upper(c) != c;
+}
+
+static int digit(uint32_t c)
+{
+    return c >= '0' && c <= '9';
+}
+
+#define CHARACTER_PREDICATE(name, test) \
+    PRIMITIVE(name) \
+    { \
+        uint32_t c = lisp_character_code(argv[0]); \
+        if (!lisp_is_character(argv[0])) \
+            return lisp_wants("a character", argv[0]); \
+        return boolean(test); \
+    }
+CHARACTER_PREDICATE(p_alpha_char_p, capital(c) || small(c))
+CHARACTER_PREDICATE(p_alphanumericp, capital(c) || small(c) || digit(c))
+CHARACTER_PREDICATE(p_upper_case_p, capital(c))
+CHARACTER_PREDICATE(p_lower_case_p, small(c))
+CHARACTER_PREDICATE(p_both_case_p, capital(c) || small(c))
+CHARACTER_PREDICATE(p_graphic_char_p, (c >= 32 && c < 127) || c >= 160)
+CHARACTER_PREDICATE(p_standard_char_p, (c >= 32 && c < 127) || c == '\n')
+
+/* The radix that a function was given as its second argument, 10 when it
+ * was given none. Says 0 after failing. */
+static int radix_of(unsigned argc, lisp *argv)
+{
+    if (argc < 2)
+        return 10;
+    if (lisp_is_fixnum(argv[1]) && lisp_fixnum_value(argv[1]) >= 2 && lisp_fixnum_value(argv[1]) <= 36)
+        return (int)lisp_fixnum_value(argv[1]);
+    lisp_wants("a radix, an integer from 2 to 36", argv[1]);
+    return 0;
+}
+
+/* (digit-char-p character radix) is what a character is worth as a digit
+ * of a number that is written in that radix, or NIL when it is none there:
+ * 0 to 9 for the ten digits, and from 10 on for the letters, in either
+ * case, as the reader takes them after #x. */
+PRIMITIVE(p_digit_char_p)
+{
+    uint32_t c = lisp_character_code(argv[0]);
+    int radix, weight;
+
+    if (!lisp_is_character(argv[0]))
+        return lisp_wants("a character", argv[0]);
+    radix = radix_of(argc, argv);
+    if (!radix)
+        return NIL;
+    if (digit(c))
+        weight = (int)(c - '0');
+    else if (c >= 'A' && c <= 'Z')
+        weight = (int)(c - 'A') + 10;
+    else if (c >= 'a' && c <= 'z')
+        weight = (int)(c - 'a') + 10;
+    else
+        return NIL;
+    return weight < radix ? lisp_fixnum(weight) : NIL;
+}
+
+/* (digit-char weight radix) is the other way round: the character that is
+ * the digit of that worth, a capital when it is a letter, or NIL when the
+ * radix has no such digit. */
+PRIMITIVE(p_digit_char)
+{
+    int64_t weight;
+    int radix;
+
+    if (!lisp_is_fixnum(argv[0]) || lisp_fixnum_value(argv[0]) < 0)
+        return lisp_wants("an integer that is not negative", argv[0]);
+    radix = radix_of(argc, argv);
+    if (!radix)
+        return NIL;
+    weight = lisp_fixnum_value(argv[0]);
+    if (weight >= radix)
+        return NIL;
+    return lisp_character((uint32_t)(weight < 10 ? '0' + weight : 'A' + weight - 10));
+}
+
 /* Is index a place in something that long? Says 0 after failing. */
 static int index_in(lisp index, uint64_t length, uint64_t *i)
 {
@@ -1905,6 +1999,15 @@ const struct lisp_primitive lisp_primitives[] = {
     { "STRING-DOWNCASE", p_string_downcase, 1, 1 },
     { "CHAR-UPCASE", p_char_upcase, 1, 1 },
     { "CHAR-DOWNCASE", p_char_downcase, 1, 1 },
+    { "ALPHA-CHAR-P", p_alpha_char_p, 1, 1 },
+    { "ALPHANUMERICP", p_alphanumericp, 1, 1 },
+    { "UPPER-CASE-P", p_upper_case_p, 1, 1 },
+    { "LOWER-CASE-P", p_lower_case_p, 1, 1 },
+    { "BOTH-CASE-P", p_both_case_p, 1, 1 },
+    { "GRAPHIC-CHAR-P", p_graphic_char_p, 1, 1 },
+    { "STANDARD-CHAR-P", p_standard_char_p, 1, 1 },
+    { "DIGIT-CHAR-P", p_digit_char_p, 1, 2 },
+    { "DIGIT-CHAR", p_digit_char, 1, 2 },
     { "%STRING-APPEND", p_string_append, 0, LISP_MANY },
     { "%JOIN", p_join, 1, 1 },
     { "CHAR", p_char, 2, 2 },

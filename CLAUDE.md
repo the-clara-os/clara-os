@@ -1252,6 +1252,32 @@ Rules:
   tenth more of the file is a tenth more for each of them. Time that
   boot on main's build and on the branch's after a change to this file
   (`NO_HVF=1`, where CI is: the Mac's own processor hides it).
+- The ends of a string, and what kind of character a character is
+  (Julio's issues #197 and #334; DESIGN.md has what was decided).
+  STRING-TRIM and its two relations are one function, `%trim`, in
+  lisp/boot.lisp under "Characters, strings and vectors", and SBCL's own
+  are the second opinion on them as on the sequences: the host tests
+  read the file from the line `(defun %trim ` to the empty line after
+  `(defun string-right-trim ` into a package of their own and give both
+  sides the same 5,000 calls that chance makes (lisp/host/tests.lisp,
+  "The ends of a string"). So the four definitions stay together, with
+  no empty line among the last three, and a function of the substrate
+  that `%trim` comes to call gets a stand-in there, as `%substring` has.
+  A call of FIND is some forty collections in the boot that collects,
+  which is why the evaluator's texts trim short strings. The functions
+  that say what kind of character a character is are in C
+  (kernel/lisp/builtin.c, `CHARACTER_PREDICATE` and the two for digits),
+  where SBCL cannot be asked at every run: after a change there, build
+  the evaluator as a program (`make sanitize` builds one) and hold it
+  against SBCL for every character of ASCII and every radix, as
+  ROADMAP.md says it was done. The evaluator's texts have the edges, the
+  characters that stand beside the letters and beside the digits.
+  `capital` and `small` ask `lower` and `upper`, the two functions that
+  change a letter's case, and have no table of their own: whoever
+  teaches those two more letters (issue #205) has taught the five
+  predicates that ask about letters as well, and the text that says that
+  a letter beyond ASCII is none changes with it. DIGIT-CHAR-P does not
+  go by them: a digit is one of ASCII's, whatever the letters are.
 - The object system (lisp/clos.lisp; DESIGN.md has what was decided) is
   the second file that SBCL cannot load as it stands: it gives Common
   Lisp's own names their meaning, DEFCLASS and the rest. Its first four
@@ -1758,7 +1784,19 @@ Rules:
   page (`llvm-nm build/esp/EFI/BOOT/BOOTAA64.EFI` has the addresses).
   Those calls are written into the loops since (`words_of`, `reach`,
   heap.c). When that boot is slower and the heap is not that much
-  larger, look there before anywhere else.
+  larger, look there before anywhere else. It came again with 0.0.90
+  (issue #334): 884 bytes more of kernel/lisp/builtin.c put the end of
+  a page into the middle of the collector's walk of the heap, and a
+  collection was a tenth slower, emulated, since a loop whose code lies
+  in two pages is slower there as a call across a page is. So
+  `look_into_the_waiting` and `lisp_collect` have an alignment that
+  keeps each of them within one page, for as long as they are no longer
+  than it (heap.c): `llvm-nm -n` on the two kernels says where they
+  begin and how long they are, and they are looked at after a change to
+  that file. The 500 collections are the steady figure. That boot
+  itself differs by 15 seconds of 300 from one run to the next on the
+  Mac, so two builds are held against each other with several boots at
+  once, each in a tree of its own, where they see the same weather.
 - The other files in lisp/ are the world, and each has to load under
   SBCL as it stands: the subset of Common Lisp that the evaluator has,
   no name of Common Lisp's given a new meaning (LISTEN is one), and the

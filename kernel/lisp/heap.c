@@ -453,8 +453,19 @@ void lisp_reach(lisp x)
  * Every word after the header of an object is a value, except in a
  * string, which holds none. The last value of an object is followed at
  * once, without waiting: that is the CDR of a cons, so a list of any
- * length takes one place in g_marks, and the collector never calls itself. */
-static void look_into_the_waiting(void)
+ * length takes one place in g_marks, and the collector never calls itself.
+ *
+ * This loop and the walk of the heap in lisp_collect are where a
+ * collection spends its time, and where the machine is emulated a loop is
+ * slower when its code lies in two pages of the kernel, as a call across a
+ * page is (words_of, above). Which page a function's code comes to lie in
+ * changes whenever any code before it grows: 884 bytes more of
+ * kernel/lisp/builtin.c put the end of a page into the middle of that
+ * walk, and a collection was a tenth slower, emulated, with nothing in
+ * this file changed. So this function and lisp_collect each begin at an
+ * address that keeps the whole of them in one page, for as long as they
+ * are no longer than their alignment. */
+__attribute__((aligned(1024))) static void look_into_the_waiting(void)
 {
     while (g_waiting) {
         lisp *object = g_marks[--g_waiting];
@@ -548,8 +559,9 @@ static uint64_t sweep(void)
 /* Free every object that nothing can reach. Returns how many bytes that
  * gave back. The caller has the runtime and is at a safe point: all it
  * holds is where lisp_eval_roots finds it, and what the other threads
- * hold is where lisp_thread_roots does. */
-uint64_t lisp_collect(void)
+ * hold is where lisp_thread_roots does. It begins on a page of its own,
+ * with the walk of the heap in it (look_into_the_waiting says why). */
+__attribute__((aligned(4096))) uint64_t lisp_collect(void)
 {
     const lisp *roots = (const lisp *)&lisp_roots;
     uint64_t before = g_next - VM_HEAP_BASE - g_free_words * sizeof(lisp), in_use;

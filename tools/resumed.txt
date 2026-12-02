@@ -265,6 +265,8 @@ T
 error: interrupted from the keyboard
 > (list (symbolp (gensym)) (string-upcase "it is all here"))
 (T "IT IS ALL HERE")
+> (let ((line (string-right-trim " " "12 + 345  "))) (list line (position-if-not #'digit-char-p line :from-end t)))
+("12 + 345" 4)
 > (plusp (cl::%self-test))
 T
 > (with-open-file (out "/clara/second.txt" :direction :output) (write-line "from the world that came back" out))

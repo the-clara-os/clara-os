@@ -29,7 +29,8 @@
           every some reduce sort getf get
           zerop plusp minusp evenp oddp abs max min expt
           decode-universal-time get-decoded-time
-          char= char< char-code-limit concatenate make-string make-array macroexpand
+          char= char< char-code-limit string-trim string-left-trim string-right-trim
+          concatenate make-string make-array macroexpand
           define-condition make-condition ignore-errors
           condition warning serious-condition storage-condition
           simple-condition simple-error simple-warning
@@ -672,6 +673,31 @@
 
 (defun char= (a b) (= (char-code a) (char-code b)))
 (defun char< (a b) (< (char-code a) (char-code b)))
+
+;; A string without the characters of BAG at its ends: STRING-TRIM takes
+;; them off both, STRING-LEFT-TRIM off the start and STRING-RIGHT-TRIM off
+;; the end, and none of them looks further than the first character that
+;; is not in BAG. BAG is a list, a string or a vector of characters, and
+;; STRING may be a symbol or a character, which stand for a string as they
+;; do for STRING. With nothing to take off, what comes back is the string
+;; itself and no copy of it, as in SBCL.
+(defun %trim (name bag string left right)
+  (unless (or (listp bag) (vectorp bag))
+    (error "~A takes the characters to take off as a list, a string or a vector, and ~S is none" name bag))
+  (let* ((string (string string)) (start 0) (end (length string)))
+    (if left
+        (do () ((or (= start end) (not (find (char string start) bag :test #'char=))))
+          (setq start (1+ start))))
+    (if right
+        (do () ((or (= start end) (not (find (char string (1- end)) bag :test #'char=))))
+          (setq end (1- end))))
+    (if (and (= start 0) (= end (length string)))
+        string
+        (%substring string start end))))
+
+(defun string-trim (bag string) (%trim 'string-trim bag string t t))
+(defun string-left-trim (bag string) (%trim 'string-left-trim bag string t nil))
+(defun string-right-trim (bag string) (%trim 'string-right-trim bag string nil t))
 
 (defun concatenate (type &rest sequences)
   (cond ((eq type 'string) (apply #'%string-append sequences))
