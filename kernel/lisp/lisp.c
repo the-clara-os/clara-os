@@ -1251,6 +1251,55 @@ static const struct {
       "(\"HELLO, WORLD!\" \"hello\" #\\A #\\a \"ABC\" \"q\" \"CAF\xc3\xa9\")" },
     { "(mapcar #'string-upcase (list \"Hello\" \"world!\"))", "(\"HELLO\" \"WORLD!\")" },
     { "(string-upcase 5)", "error: STRING-UPCASE wants a string, a symbol or a character, and 5 is not one" },
+    /* a string without the characters of a bag at its ends: at both, at its start, at its end */
+    { "(list (string-trim \" \" \" emma \") (string-left-trim \" \" \" emma \") (string-right-trim \" \" \" emma \"))",
+      "(\"emma\" \"emma \" \" emma\")" },
+    /* the bag is a list, a vector or a string, and a symbol or a character stands for a string */
+    { "(list (string-trim '(#\\Space #\\-) \"- emma\") (string-trim (vector #\\a) \"aha\")"
+      " (string-right-trim \"XY\" 'taxy) (string-left-trim \"*\" #\\*)"
+      " (string-trim \"\" \" a \") (string-trim \" \" \"  \"))",
+      "(\"emma\" \"h\" \"TA\" \"\" \" a \" \"\")" },
+    /* with nothing to take off, what comes back is the string itself */
+    { "(let ((s \"emma\")) (list (eq s (string-trim \" \" s)) (eq s (string-right-trim \"a\" s)) s))",
+      "(T NIL \"emma\")" },
+    { "(string-trim #\\Space \" a \")",
+      "error: STRING-TRIM takes the characters to take off as a list, a string or a vector, and #\\Space is none" },
+    { "(string-left-trim '(\" \") \" a \")", "error: CHAR-CODE wants a character, and \" \" is not one" },
+    { "(string-right-trim \" \" 5)", "error: STRING wants a string, a symbol or a character, and 5 is not one" },
+    /* what a character is worth as a digit in a radix, and the digit that is worth so much */
+    { "(list (digit-char-p #\\7) (digit-char-p #\\a) (digit-char-p #\\a 16) (digit-char-p #\\F 16) (digit-char-p #\\g 16)"
+      " (digit-char-p #\\8 8) (digit-char-p #\\1 2) (digit-char-p #\\2 2)"
+      " (digit-char-p #\\/) (digit-char-p #\\:) (digit-char-p #\\Space))",
+      "(7 NIL 10 15 NIL NIL 1 NIL NIL NIL NIL)" },
+    { "(list (digit-char-p #\\0 36) (digit-char-p #\\9 36) (digit-char-p #\\A 36) (digit-char-p #\\Z 36)"
+      " (digit-char-p #\\a 36) (digit-char-p #\\z 36) (digit-char-p #\\@ 36) (digit-char-p #\\[ 36)"
+      " (digit-char-p #\\` 36) (digit-char-p #\\{ 36))",
+      "(0 9 10 35 10 35 NIL NIL NIL NIL)" },
+    { "(list (digit-char 7) (digit-char 0) (digit-char 9) (digit-char 10) (digit-char 10 16)"
+      " (digit-char 35 36) (digit-char 36 36) (digit-char 1 2) (digit-char 2 2))",
+      "(#\\7 #\\0 #\\9 NIL #\\A #\\Z NIL #\\1 NIL)" },
+    /* what kind of character a character is: the letters and the digits of ASCII, and what stands beside them */
+    { "(list (remove-if-not #'alpha-char-p \"@AZ[`az{09\") (remove-if-not #'alphanumericp \"@AZ[`az{/09:\")"
+      " (remove-if-not #'upper-case-p \"@AZ[az\") (remove-if-not #'lower-case-p \"AZ`az{\")"
+      " (remove-if-not #'both-case-p \"@AZ[`az{09\"))",
+      "(\"AZaz\" \"AZaz09\" \"AZ\" \"az\" \"AZaz\")" },
+    /* ink or a blank, which nothing below 32 and nothing from 127 to 159 is; and the 96 standard characters */
+    { "(list (graphic-char-p #\\Space) (graphic-char-p #\\~) (graphic-char-p #\\Newline)"
+      " (graphic-char-p (code-char 31)) (graphic-char-p (code-char 127)) (graphic-char-p (code-char 159))"
+      " (graphic-char-p (code-char 160)) (graphic-char-p #\\\xce\xbb))",
+      "(T T NIL NIL NIL NIL T T)" },
+    { "(list (standard-char-p #\\Space) (standard-char-p #\\~) (standard-char-p #\\Newline)"
+      " (standard-char-p #\\Tab) (standard-char-p (code-char 127)) (standard-char-p #\\\xce\xbb))",
+      "(T T T NIL NIL NIL)" },
+    /* a letter beyond ASCII is none here, as it has no other case here, and a digit beyond it is none */
+    { "(list (alpha-char-p #\\\xc3\xa9) (alphanumericp #\\\xc3\xa9) (upper-case-p #\\\xc3\x89)"
+      " (lower-case-p #\\\xc3\xa9) (both-case-p #\\\xc3\xa9) (digit-char-p (code-char 1637)))",
+      "(NIL NIL NIL NIL NIL NIL)" },
+    { "(alpha-char-p \"a\")", "error: ALPHA-CHAR-P wants a character, and \"a\" is not one" },
+    { "(digit-char-p #\\7 37)", "error: DIGIT-CHAR-P wants a radix, an integer from 2 to 36, and 37 is not one" },
+    { "(digit-char-p 7)", "error: DIGIT-CHAR-P wants a character, and 7 is not one" },
+    { "(digit-char -1)", "error: DIGIT-CHAR wants an integer that is not negative, and -1 is not one" },
+    { "(digit-char 7 1)", "error: DIGIT-CHAR wants a radix, an integer from 2 to 36, and 1 is not one" },
     /* a string of so many characters, all the same: the character of code 0 when none is named */
     { "(list (make-string 5 :initial-element #\\a) (make-string 0) (length (make-string 3))"
       " (char-code (char (make-string 2) 1)) (make-string 2 :initial-element #\\\xce\xbb))",

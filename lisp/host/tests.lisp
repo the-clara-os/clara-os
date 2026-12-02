@@ -521,6 +521,86 @@
   ;; Chance has to come to what is refused as well, and not to that alone.
   (check t (< (floor rounds 20) refused (floor rounds 4))))
 
+;;; The ends of a string. STRING-TRIM and its two relations are Lisp too,
+;;; in boot.lisp, and SBCL's own are the second opinion on them in the same
+;;; way: the lines of the file from %TRIM to the empty line after
+;;; STRING-RIGHT-TRIM are read into a package where the three names are
+;;; other symbols and the substrate's %SUBSTRING is made of SBCL's SUBSEQ.
+;;; Both are given the same bags and the same strings, which chance picks:
+;;; a bag of up to three characters as a string, a list or a vector, and a
+;;; string of up to six of those characters and one more, so that often
+;;; something is taken off, sometimes all of it and sometimes nothing. Now
+;;; and then the bag is empty, or no sequence, or has something in it that
+;;; is no character, and what is trimmed is a symbol or a character, which
+;;; stand for a string, or something that stands for none. Two answers are the
+;;; same when they are the same string, or both refusals, and when the
+;;; string that comes back is the one that was given on both sides or on
+;;; neither: with nothing to take off SBCL gives the string itself.
+
+(defpackage "CLARA.TRIM-TESTS"
+  (:use "COMMON-LISP")
+  (:shadow "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"))
+
+(defun clara.trim-tests::%substring (string start end) (subseq string start end))
+
+(let* ((text (file-text "lisp/boot.lisp"))
+       (start (search (format nil "~%(defun %trim ") text))
+       (last (and start (search (format nil "~%(defun string-right-trim ") text :start2 start)))
+       (end (and last (search (format nil "~%~%") text :start2 (1+ last))))
+       (*package* (find-package "CLARA.TRIM-TESTS")))
+  (check t (and end t))
+  (with-input-from-string (in (subseq text start end))
+    (handler-bind ((warning #'muffle-warning))
+      (loop for form = (read in nil in)
+            until (eq form in)
+            do (eval form)))))
+
+(defun trim-at-random (state)
+  (let* ((items (loop repeat (1+ (random 3 state)) collect (char " ab" (random 3 state))))
+         (bag (ecase (pick state 'string 'string 'list 'vector)
+                (string (coerce items 'string))
+                (list items)
+                (vector (coerce items 'vector))))
+         (string (coerce (loop repeat (random 7 state) collect (char " ab ab c" (random 8 state))) 'string))
+         (chance (random 100 state)))
+    (cond ((< chance 2) (setq bag (pick state 5 #\a 'a)))
+          ((< chance 6) (setq bag (pick state (list #\a 1) (list " ") (vector #\Space "b"))))
+          ((< chance 9) (setq bag (pick state "" nil (vector))))
+          ((< chance 15) (setq string (pick state 'ab '|a b | #\a #\Space nil)))
+          ((< chance 17) (setq string (pick state 5 (list #\a)))))
+    (list (pick state 'string-trim 'string-left-trim 'string-right-trim) bag string)))
+
+(let ((state (sb-ext:seed-random-state 197)) (apart nil) (refused 0) (itself 0) (nothing 0) (rounds 5000))
+  (dotimes (round rounds)
+    (destructuring-bind (name &rest arguments) (trim-at-random state)
+      (let ((here (answer-of (find-symbol (symbol-name name) "CLARA.TRIM-TESTS") arguments))
+            (there (answer-of name arguments)))
+        (cond ((eq (first here) 'refused) (incf refused))
+              ((equal (second here) '(t)) (incf itself))
+              ((equal (first here) '("")) (incf nothing)))
+        (unless (alike here there)
+          (push (list name arguments here there) apart)))))
+  (incf *checks* rounds)
+  (when apart
+    (failed "~D of ~D calls of STRING-TRIM and its relations gave another answer than SBCL's, the first of them ~S"
+            (length apart) rounds (first (last apart))))
+  ;; Chance has to come to what is refused, to a string with nothing to take
+  ;; off and to one that is all taken off, and to none of them alone.
+  (check t (and (< (floor rounds 50) refused (floor rounds 5))
+                (< (floor rounds 20) itself (floor (* 3 rounds) 5))
+                (< (floor rounds 20) nothing (floor rounds 2)))))
+;; What a refusal says, in each one's own name, and that the string is
+;; looked at from its ends and no further.
+(check '("STRING-TRIM takes the characters to take off as a list, a string or a vector, and 5 is none"
+         "STRING-LEFT-TRIM takes the characters to take off as a list, a string or a vector, and #\\a is none"
+         "STRING-RIGHT-TRIM takes the characters to take off as a list, a string or a vector, and A is none")
+       (mapcar (lambda (call) (condition-text (lambda () (funcall (first call) (second call) "a"))))
+               '((clara.trim-tests::string-trim 5) (clara.trim-tests::string-left-trim #\a)
+                 (clara.trim-tests::string-right-trim a))))
+(check '("b a b" "b a ba" "a b a b")
+       (list (clara.trim-tests::string-trim "a" "ab a ba") (clara.trim-tests::string-left-trim "a" "ab a ba")
+             (clara.trim-tests::string-right-trim "a" "a b a ba")))
+
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
 ;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define. A

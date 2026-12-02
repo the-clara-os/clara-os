@@ -4705,7 +4705,9 @@ Infrastructure, done:
   that push, pull and load ran. The two functions of the calculator
   that call POSITION-IF-NOT still stop one line earlier, at
   STRING-RIGHT-TRIM (issue #197), and would stop at DIGIT-CHAR-P next
-  (issue #334). None of his files defines one of the six new names.
+  (issue #334): both are there since 0.0.90 ("The ends of a string" and
+  "What kind of character a character is", below). None of his files
+  defines one of the six new names.
   On Julio's own keyboard nothing was typed.
   What it left is in the issues: #328, EVERY and SOME take one
   sequence, and NOTANY and NOTEVERY are not there; #329, the keyword
@@ -4713,7 +4715,7 @@ Infrastructure, done:
   what CONCATENATE makes of a vector among lists; #332, ELT, COPY-SEQ and
   the other functions on sequences that are not there; #333, Emma's own
   loop where SEARCH would do; #334, DIGIT-CHAR-P and its kin, which
-  Julio's calculator asks for; #335, a list that ends in something
+  Julio's calculator asks for (settled with 0.0.90, below); #335, a list that ends in something
   else than NIL; and #336, the check of the host tests that the
   container met.
 - **What hangs from a hub** (2026-11-29, version 0.0.83). A USB device
@@ -5289,6 +5291,151 @@ Infrastructure, done:
   seconds and the boot that collects at 442. On the slowest runner so far
   that boot took 685 seconds (46559307010, where the one job took 31m33s),
   which makes its job some fourteen minutes.
+
+- **The ends of a string** (2026-12-01, version 0.0.89). STRING-TRIM,
+  STRING-LEFT-TRIM and STRING-RIGHT-TRIM are there (issue #197, which
+  is Julio's and names the third, and issue #289, which has the other
+  two). Each gives a string without the characters at its ends that are
+  in a bag: at both ends, at the start, at the end. They are one
+  function in lisp/boot.lisp, `%trim`, which is told which ends to look
+  at, goes inwards from each until it comes to a character that is not
+  in the bag, and looks no further. The bag is a list, a string or a
+  vector of characters, and what is trimmed may be a symbol or a
+  character, which stand for a string as they do for STRING. A character
+  is held against the bag with CHAR=, as in SBCL, so what is in the bag
+  and is no character is refused when the look comes to it, in the words
+  that CHAR= has for it: `(string-trim '(" ") line)`, a list of a string
+  where a character was meant, says `CHAR-CODE wants a character, and
+  " " is not one` (the name is CHAR-CODE's because CHAR= is a line of
+  Lisp over it, issue #231). A bag that is no sequence is refused before
+  anything is looked at, in the name of the function that was called:
+  `STRING-RIGHT-TRIM takes the characters to take off as a list, a
+  string or a vector, and 5 is none`. With nothing to take off, what
+  comes back is the string that was given and no copy, which Common Lisp
+  allows and SBCL does.
+  SBCL's own three are the second opinion, at every run of the tests:
+  the host tests read `%trim` and the three out of the file, as they
+  read the functions on sequences, and give both sides the same 5,000
+  calls that chance makes, a bag of the three kinds and a string of its
+  characters and one more, now and then an empty bag, something in it
+  that is no character, a symbol, a character, or what is no bag or no
+  string at all. Of those calls 363 are refused on both sides, 2,450
+  give the string itself and 739 leave nothing of it. The evaluator's
+  self-test has six texts, three with answers and three refusals; they
+  are few because a call of FIND is some forty collections in the boot
+  that collects at every safe point. The manual has the three under
+  "Numbers, text and lists", and in its list of names.
+
+- **What kind of character a character is** (2026-12-01, version 0.0.90).
+  ALPHA-CHAR-P, ALPHANUMERICP, UPPER-CASE-P, LOWER-CASE-P, DIGIT-CHAR-P
+  and DIGIT-CHAR are there (issue #334), and with them BOTH-CASE-P,
+  GRAPHIC-CHAR-P and STANDARD-CHAR-P, which the issue did not name and
+  which are the rest of what Common Lisp has of the kind. They are
+  functions in C, beside CHAR-UPCASE and CHAR-DOWNCASE
+  (kernel/lisp/builtin.c), which adds nothing to lisp/boot.lisp, the
+  file that the boot that collects at every safe point walks.
+  A capital is a character that CHAR-DOWNCASE changes and a small letter
+  one that CHAR-UPCASE changes: the five that ask about letters go by
+  the two functions that change the case and have no table of their
+  own, so they know the letters of ASCII, as those do, and will know
+  whatever letters those come to know (issue #205). A letter beyond
+  ASCII is none until then: `(alpha-char-p #\é)` is NIL where SBCL says
+  T, and the manual says so under "Where it stops short", beside
+  `(string-upcase "é")`. DIGIT-CHAR-P gives what a character is worth as
+  a digit, or NIL: the ten digits of ASCII, and in a radix above ten its
+  letters, in either case, `(digit-char-p #\a 16)` being 10. The radix
+  is the second argument, from 2 to 36, and 10 when there is none;
+  DIGIT-CHAR goes the other way and gives a capital for a letter, and
+  NIL for what the radix has no digit for. GRAPHIC-CHAR-P is true of the
+  codes from 32 to 126 and of every code from 160 on, which is SBCL's
+  rule, and STANDARD-CHAR-P of the 95 that ASCII has of those and of the
+  end of a line. What is no character is refused, `ALPHA-CHAR-P wants a
+  character, and "a" is not one`, and so are a radix that is none,
+  `DIGIT-CHAR-P wants a radix, an integer from 2 to 36, and 37 is not
+  one`, and a digit's worth below 0.
+  The evaluator's self-test has twelve texts: what the digits and the
+  letters are worth in the radixes 2, 8, 10, 16 and 36, with the
+  characters that stand beside them, the digit of a worth at the edges
+  of a radix, the letters with the characters before `A`, after `Z`,
+  before `a` and after `z`, the edges of what is written with ink and of
+  the standard characters, a letter and a digit from beyond ASCII, and
+  five refusals: 547 texts for 529, with the six of the trims. The
+  session of a world that came back does what the calculator does, in
+  one form: the blanks off the end of a line, and then the last
+  character that is no digit. The manual has five forms under "Numbers,
+  text and lists" and the nine names in its list.
+  SBCL cannot run C, so it is the second opinion on these by hand, and
+  was on 2026-12-01, with the evaluator built as a program on the Mac
+  (as `make sanitize` builds it) and a file of forms given to both: each
+  of the seven predicates for each of the 128 characters of ASCII,
+  DIGIT-CHAR-P for each of those in every radix from 2 to 36, DIGIT-CHAR
+  for every worth from 0 to 39 in every radix, the two case predicates
+  against CHAR-UPCASE and CHAR-DOWNCASE, GRAPHIC-CHAR-P and
+  STANDARD-CHAR-P up to the code 1500, and some ninety single forms,
+  refusals among them. The answers were SBCL's but for the letters and
+  digits beyond ASCII.
+  Checked. 79 mistakes were planted one at a time, 56 in the C and 23
+  in `%trim` and its three: the evaluator's texts noticed each of the 56
+  and 20 of the 23, and the host tests all 23. `make test` on the Mac:
+  723 seconds with the build, 58,984 host checks and the 23 boots, where
+  main took 736 half an hour before, every boot within three seconds of
+  main's. A run before that one stopped in the first session of the
+  machine with the older interrupt controller, at a check of the window
+  manager's that nothing of this touches and that the same session
+  passed 24 times of 24 afterwards (issue #386); and the manual's two
+  boots ran once more after two lines of its new transcript were made to
+  fit their box.
+  `make sanitize` without a report. The kernels that check themselves
+  (`make test SANITIZE=undefined`) went through every boot, but not in
+  one run: the power boot of AArch64 stopped it twice, 5 pages and 21
+  short of the room that its session takes for granted, and passed at a
+  third try; the boots after it were run by themselves. That is the
+  edge of issue #380, on which main stands as well: asked in a start of
+  the first session's world, main had 62 and 19 KiB more than half a
+  world free on that disk and this build 46 and 2, the world being some
+  tens of KiB larger or smaller from run to run and the four copies of
+  the two kernels on the disk some 40 KiB longer than main's. The
+  figures are on the issue, and which of its ways to take is Julio's to
+  say. A copy
+  of the disk of Julio's machine, which ran 0.0.88, with a copy of his
+  work disk took the build at once, with the 33 forms of his
+  `/home/defined.lisp`, his three records and the eight applications.
+  The two functions of his calculator that take the blanks off a line
+  and look for its last term answered there, and after a start in the
+  world that it saved, where his six commands that push, pull and load
+  ran; the third, behind the key for the sign, goes on to stop at
+  STRING= with `:end1` once its term has four characters or more (issue
+  #232). On Julio's own keyboard nothing was typed.
+  What it costs the tests. The texts are 547 for 529, and the boot that
+  collects at every safe point goes through some 1,300 collections more
+  of 49,500 for them, of which a thousand are the trims' calls of FIND.
+  And it met the kernel's layout: emulated, that boot took 8% to 9%
+  longer than main's, in each of four boots beside it, and neither the
+  texts nor the functions were the reason. A kernel with the
+  same nine functions under names that nothing calls, and no text for
+  them, was as slow; one with as many bytes more of data and no code was
+  not; and one with a whole page of code more was as quick as main. The
+  884 bytes of the nine functions had moved the collector, and the end
+  of a page had come to lie in the middle of its walk of the heap, where
+  the emulator goes from one piece of translated code straight to the
+  next only within a page (CLAUDE.md, "What a change costs the boot that
+  collects at every safe point": M20 had met the same thing in a call).
+  500 collections took 2,700 ms where main's took 2,440 to 2,540,
+  emulated; where the Mac runs the machine itself that boot took 41 to
+  45 seconds with each kernel. `look_into_the_waiting` and
+  `lisp_collect` (kernel/lisp/heap.c) now begin at addresses that keep
+  each of them within one page, whatever comes to lie before them: 2,450
+  to 2,490 ms for the 500 collections, and that boot in 460 seconds
+  beside main's 464, four at once on the Mac. What that leaves is issue
+  #385.
+  What it left is in the issues: #382, a letter that has no other case
+  and the digits of other scripts, which no table of cases will tell;
+  #383, CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR; #384, the loops
+  of their own that the files of the world have for what these functions
+  and STRING-TRIM do; #385, the loops of the kernel that an emulator
+  runs slower across the end of a page, of which the collector's two
+  are seen to; #386, the check of the window manager's that a run met;
+  and a line each on #205, #231, #232, #306 and #380.
 
 Infrastructure, for sessions with budget left over:
 
@@ -8212,11 +8359,16 @@ No milestone yet, to be picked up when they start to matter:
   DESIGN.md counts in the first subset (#284); `macro-function` and
   `progv`; and the functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
-  and `string-downcase` (STRING-TRIM and its two kin are issues #289 and
-  #197, the other comparisons of strings #232); those two and
-  `char-upcase` and
-  `char-downcase` know the letters of ASCII (issue #205), and take no
-  `:start` and `:end`. MAKE-STRING takes `:initial-element` and
+  and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
+  relations ("The ends of a string" above; the other comparisons of
+  strings are issue #232). `string-upcase` and `string-downcase` take no
+  `:start` and `:end`, and they, `char-upcase` and `char-downcase` know
+  the letters of ASCII (issue #205). What kind of character a character
+  is can be asked since 0.0.90, with the nine functions from
+  ALPHA-CHAR-P to DIGIT-CHAR ("What kind of character a character is"
+  above), of the letters and the digits of ASCII (issue #382);
+  CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are not there (issue
+  #383). MAKE-STRING takes `:initial-element` and
   refuses `:element-type`, and MAKE-ARRAY a length and
   `:initial-element` (a fill pointer and a vector that grows are #292);
   what is wrong with an argument of either is said
