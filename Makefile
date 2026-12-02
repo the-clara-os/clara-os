@@ -260,7 +260,8 @@ sanitize: $(HOST)/clara
 # the disk that its first session left, for what is done to a machine and
 # not in it (tools/power.txt): it is asked to shut down while Emma has
 # a text that is not saved, and has to refuse; its volume is filled until
-# the world has no room there beside the one that was saved before, and
+# the world has no room there beside the one that was saved before, when it
+# is not that full already, and
 # the world is made larger than even the two rooms together, which it has
 # to refuse to save, with the older world still there; it is told to start again,
 # and has to come up in the world that it saved on the way, where the older

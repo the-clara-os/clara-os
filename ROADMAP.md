@@ -5395,8 +5395,8 @@ Infrastructure, done:
   world free on that disk and this build 46 and 2, the world being some
   tens of KiB larger or smaller from run to run and the four copies of
   the two kernels on the disk some 40 KiB longer than main's. The
-  figures are on the issue, and which of its ways to take is Julio's to
-  say. A copy
+  figures are on the issue, and the session takes room only when there
+  is more than it needs since ("Room for the power boot", below). A copy
   of the disk of Julio's machine, which ran 0.0.88, with a copy of his
   work disk took the build at once, with the 33 forms of his
   `/home/defined.lisp`, his three records and the eight applications.
@@ -5436,6 +5436,35 @@ Infrastructure, done:
   runs slower across the end of a page, of which the collector's two
   are seen to; #386, the check of the window manager's that a run met;
   and a line each on #205, #231, #232, #306 and #380.
+
+- **Room for the power boot** (2026-12-02, issue #380; the system is as
+  it was, and so is its version). The session of the two boots that stop
+  a machine (tools/power.txt) fills its volume until half a world's room
+  is left, so that a world has no room there beside the one that was
+  saved before, and it took for granted that more than that was free. On
+  the disk of the kernels that check themselves it often is not: the two
+  kernels lie there twice and are 170 KiB longer each, the room over
+  half a world was 62 and 19 KiB in two runs of main and less with
+  0.0.90, and
+  the world that the first session saves is some tens of KiB larger or
+  smaller from run to run. A run in which less was free asked for a
+  negative number of pages and failed there: on CI once for main, in the
+  run of #377's merge, and on the Mac twice of two for 0.0.90. The
+  session now takes what is free over half a world, which may be
+  nothing: `take-room` then writes a file of no bytes, through one page,
+  since no pages cannot be had, and every answer after it is what it
+  was, the file being there either way. That is the second of the
+  issue's three ways, which Julio picked.
+  Checked: the two boots as `make test` runs them, where the volume has
+  room, 696 KiB and 9.9 MiB over half a world, which is then the size of
+  the file; the same two from a disk that a session before them had
+  filled until 100 KiB less than half a world was free, where the file
+  has no bytes and the boot goes on to save its world where the older
+  one was; with the kernels that check themselves, four first sessions
+  and the power boot after each, with 14,808, -208, 2,468 and 54,304
+  bytes over half a world, of which all four passed; a session that
+  takes no room where there is room fails on x86_64, at four answers;
+  and `make test` on the Mac, 730 seconds with the 23 boots.
 
 Infrastructure, for sessions with budget left over:
 
