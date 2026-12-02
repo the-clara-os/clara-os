@@ -266,7 +266,9 @@ Rules:
   lisp/system.lisp adds how the machine is stopped without saving, which
   is said nowhere else at that moment. To fill a volume at a prompt,
   `clara.unsafe:allocate-memory` and `clara.fat:write-file` (tools/power.txt
-  does it, and leaves half a world's room); to make a world larger than
+  does it, and leaves half a world's room, or takes nothing when the
+  volume has less than that free already, as the disk of the kernels that
+  check themselves often has: issue #380); to make a world larger than
   what is left, a string in a variable, and NIL there again makes it
   small, since an image is made after a collection. The numbers of such a
   message differ from machine to machine, so a session asks for its end

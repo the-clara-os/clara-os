@@ -13,13 +13,13 @@ error: the machine is not shut down: the window "Emma" has text that is not save
 ("Emma" T)
 > (defvar *wanted* 'to-start-again)
 *WANTED*
-> (defun take-room (name bytes) (let* ((pages (floor (+ bytes 4095) 4096)) (memory (clara.unsafe:allocate-memory pages))) (unwind-protect (clara.fat:write-file name memory bytes) (clara.unsafe:free-memory memory pages))))
+> (defun take-room (name bytes) (let* ((pages (max 1 (floor (+ bytes 4095) 4096))) (memory (clara.unsafe:allocate-memory pages))) (unwind-protect (clara.fat:write-file name memory bytes) (clara.unsafe:free-memory memory pages))))
 TAKE-ROOM
 > (defun world-bytes () (clara.fat:entry-size (find-if (lambda (entry) (string-equal (clara.fat:entry-name entry) "clara.image")) (clara.fat:entries "/clara/"))))
 WORLD-BYTES
 > (defvar *before* (world-bytes))
 *BEFORE*
-> (take-room "/room taken" (- (clara.fat:free-bytes) (floor *before* 2)))
+> (take-room "/room taken" (max 0 (- (clara.fat:free-bytes) (floor *before* 2)))) ; nothing, when less than that is free
 "/room taken"
 > (< (clara.fat:free-bytes) *before*)
 T
