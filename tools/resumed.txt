@@ -269,7 +269,7 @@ ASK
 ^T (ask)
 ^T y
 (T T T NIL OK)
-> (list (y-or-n-p "And here?") (eq *query-io* *standard-output*))        ; asks in a window is asked and answered there,
+> (list (y-or-n-p "And here?") (eq *query-io* *standard-output*))        ; asks in a window is asked there; this one, here
 ^A n
 And here? (y or n) n
 (NIL T)
