@@ -1,0 +1,119 @@
+# The ANSI test suite of Common Lisp, run against the Lisp that ClaraOS has
+# (issue #381).
+#
+# The suite is the one that the Common Lisp implementations hold
+# themselves to, https://gitlab.common-lisp.net/ansi-test/ansi-test: some
+# twenty-two thousand tests, in a chapter for each chapter of the
+# standard. `make ansi` fetches it at the commit that the Makefile names
+# and runs it against the Lisp world as a program on the runner
+# (tools/host/ansi.c): the language, the compiler, the object system and
+# FORMAT, as a kernel has them at its first prompt, without a machine.
+# tools/ansi/run.py says how that is done, and what is counted. The job's
+# summary has what came of it: how many tests pass, chapter by chapter, and
+# what stands in the way of the most of those that do not.
+#
+# How many pass is no reason for the job to fail: the count is where the
+# language stands, and it is read, not passed. What fails the job is a
+# test that passed on main and no longer passes. Every run leaves what it
+# found of each test as an artifact, and a run that is not on main fetches
+# that of main's last run that went well and is held against it; the
+# summary then names the tests that pass now and did not, and those that
+# no longer do. So there is no list in the repository to keep: main's last
+# run is the list. A run on main is held against nothing, and goes well
+# whenever the suite ran to its end.
+#
+# This job is not a check that the ruleset on main asks for.
+
+name: ANSI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      against:
+        description: The branch whose last run that went well this one is held against
+        default: main
+
+# `actions: read` is for the other run's artifact.
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ansi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ansi:
+    name: The ANSI Test Suite, on the Runner
+    runs-on: ubuntu-latest
+    # The job takes two minutes. A form of the suite that ClaraOS never
+    # comes back from costs a minute more, and one that ends the program
+    # another process: the limit is for a change that brings many of
+    # those (issue #401).
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # clang and make for the program, Python for the runner, SBCL to say
+      # what the suite's forms and tests are, and git to fetch the suite.
+      - name: Install the Toolchain and SBCL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang make python3 sbcl git
+          clang --version
+          sbcl --version
+
+      # The last run of this workflow on that branch that went well, and
+      # what it found. When there is none, or its artifact is gone, this
+      # run is held against nothing, and that is no failure.
+      - name: Fetch What the Suite Found on Main
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGAINST: ${{ inputs.against || github.base_ref || 'main' }}
+        run: |
+          workflow=${GITHUB_WORKFLOW_REF%@*}
+          workflow=${workflow##*/}
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --branch "$AGAINST" \
+                  --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty') || run=
+          if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --name ansi-results \
+                                --dir "build/ansi/against/$AGAINST"; then
+            echo "ANSI_AGAINST=build/ansi/against/$AGAINST/results.txt" >> "$GITHUB_ENV"
+            echo "Held against [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run) of \`$AGAINST\`." \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::$AGAINST has no run of $workflow that went well and still has its results: held against nothing"
+          fi
+
+      - name: Run the Suite
+        run: make ansi
+
+      - name: Show What Came of It
+        if: always()
+        run: |
+          if [ -f build/ansi/summary.md ]; then cat build/ansi/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload What Was Found of Each Test
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ansi-results
+          path: |
+            build/ansi/summary.md
+            build/ansi/results.txt
+            build/ansi/records.txt
+            build/ansi/suite.txt
+          if-no-files-found: ignore
+
+      - name: Upload What Each Process Was Handed and Printed
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ansi-output
+          path: build/ansi/chapters/
+          if-no-files-found: ignore

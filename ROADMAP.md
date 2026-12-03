@@ -5646,6 +5646,58 @@ Infrastructure, done:
   the console; #392, no bell before YES-OR-NO-P; #393,
   END-OF-FILE says its name and nothing more; and a line on #382, the
   digits of other scripts in PARSE-INTEGER.
+- **The ANSI test suite** (2026-12-03, issue #381; the system is as it
+  was, and so is its version). `make ansi` runs the test suite that the
+  implementations of Common Lisp hold themselves to against the Lisp
+  that ClaraOS has, and says where the language stands: with 0.0.93,
+  3,055 of the suite's 21,953 tests pass, 13.9%. The suite is fetched at
+  the commit that the Makefile names, SBCL says which forms and which
+  tests it has, and the Lisp world answers its forms as a program on the
+  computer (tools/host/ansi.c), a chapter to a process, with a harness
+  that stands in for the suite's own (tools/ansi/rt.lisp) and nothing
+  else that stands in for anything; DESIGN.md has why ("The ANSI test
+  suite"). A workflow, ANSI Tests, runs it on every pull request and on
+  main in two minutes and shows the counts in its summary. How many
+  tests pass fails nothing; a test that passed on main and no longer
+  does fails the job. A run is held against what main's last run left
+  as an artifact, so nothing in the repository lists the tests.
+  Of the other tests, 668 give other values than they name, 586 of them
+  the tests that ask whether a symbol of Common Lisp is there; 15,569
+  end with a condition or are not read; one runs out of its ten seconds;
+  and 2,660 are never defined, where a macro of the suite's that makes
+  several did not go well. The chapter with the most is
+  data-and-control-flow, 582 of 1,428, then sequences with 539 of 3,287,
+  misc with 376 of 740 and objects with 340 of 862; hash-tables has
+  none of its 167, and printer 2 of 2,446. What stands in the way of the
+  most, by what ClaraOS says: HANDLER-BIND, with which the suite asks
+  whether a call signals its error, 2,387 tests (issue #397); LOOP's
+  keywords, 2,213 for FOR alone (#285); what the reader does not know
+  after a `#`, 1,514 (#398); ratios and floats, 907 (#282, #280);
+  ASSERT, 632 (#399); COPY-SEQ, 554 (#332); and two keywords of
+  MAKE-ARRAY, 808. The summary of every run has that list as it then is.
+  Checked: the same 3,055 on the Mac, in a container of Ubuntu 26.04 and
+  on a runner, which has the other processor, and every test with the
+  same end in all three, run after run. Three runs on GitHub from a
+  branch that had the workflow in the place of sanitizers.yml, since a
+  new one is started by hand only once it is on main: the first with
+  nothing to be held against, the second held against the first, with
+  no test more and none fewer, and the third with a MAPCAN that gives
+  nothing planted in format.lisp, which named 95 tests that no longer
+  passed and one that now did, and failed. Planted forms through the
+  runner: a test and a form that run out of time; a test that the
+  program never comes back from, after which the chapter went on in a
+  second process that was handed the DEFVAR before it again; a program
+  that ended in the middle of a record, twice in one chapter; a test
+  whose name is written with a backslash; a form that is not read.
+  `make sanitize` and `make site` as before, and `make -n test` prints
+  what it printed: nothing that `make test` builds or boots has changed.
+  What it left is in the issues: #396, NCONC never gives back a list
+  that is joined to itself, which is how the suite makes its circles,
+  and costs every chapter ten seconds; #397, #398 and #399, the three
+  lines above that had no issue; #400, the suite is answered by a
+  program and not by a kernel; #401, what fails the job, its limits and
+  which suite, which are Julio's to say; and #402, the 82 tests that
+  are answered with other values.
 
 Infrastructure, for sessions with budget left over:
 

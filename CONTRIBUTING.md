@@ -38,6 +38,10 @@ A pull request is ready when:
   passes when all of them have.
 - A change to the C has also been through `make sanitize` and
   `make test SANITIZE=undefined`.
+- A change to the language has been through `make ansi`, and no test of
+  the ANSI test suite that passes on main fails with it. The workflow
+  `ANSI Tests` holds a pull request against main's last run, and its
+  summary names the tests that the change gained.
 - What it gives a user to type or to see is in the user manual,
   site/manual.html, in the same pull request. `make site` stops when the
   system defines a name that the manual does not list.

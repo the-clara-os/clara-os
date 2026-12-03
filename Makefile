@@ -11,6 +11,8 @@
 # `make sanitize`, which is no part of `make test`, needs the libraries of
 # clang's sanitizers besides: Homebrew's llvm has them, and on Ubuntu they
 # are libclang-rt-dev.
+# `make ansi`, which is no part of it either, needs git besides, for the
+# ANSI test suite, which it fetches.
 # Homebrew keeps llvm and lld out of the PATH, so they are looked for where it
 # puts them; anywhere else clang and lld-link come from the PATH. LLVM= and
 # LLD= name other directories.
@@ -85,7 +87,7 @@ SYSTEM_SRCS := $(sort kernel/system.c $(COMMON_SRCS) $(HEADERS) kernel/lisp/self
 SYSTEM      := $(VERSION)-$(shell python3 -I tools/system.py id $(SYSTEM_SRCS))
 BOOTDIR     := $(BUILD)/esp/clara/$(SYSTEM)
 
-.PHONY: all test host-test sanitize image font site screenshot release release-test clean FORCE
+.PHONY: all test host-test sanitize ansi image font site screenshot release release-test clean FORCE
 all:
 
 # The name of this build, in a file that is written when the name is not
@@ -213,6 +215,57 @@ $(HOST)/clara: $(patsubst %.c,$(HOST)/%.o,$(HOST_SRCS)) $(HOST)/tools/host/machi
 sanitize: $(HOST)/clara
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 $(HOST)/clara lisp/boot.lisp lisp/compiler.lisp \
 		kernel/lisp/self-test.lisp
+
+# The ANSI test suite of Common Lisp, run against the Lisp that ClaraOS has
+# (issue #381): some twenty-two thousand tests of the language, which Paul
+# Dietz began in 1998 and which the implementations of Common Lisp hold
+# themselves to. It says how many of them pass, which is the measure of how
+# far the language here is from the standard's, and of what a piece of
+# work brought it closer by.
+#
+# The suite is not in this repository. It is fetched from where it is kept
+# into build/ansi/suite, at the commit that is named here and at no other,
+# so that what is counted changes only when that line does. The Lisp is the
+# same program on this computer that `make sanitize` runs, built once more
+# without the sanitizers and as a kernel is built, with a world that
+# answers forms where that one runs the self-tests (tools/host/ansi.c): the
+# language, the compiler, the object system and FORMAT, and nothing that
+# needs a machine. tools/ansi/run.py hands it the suite, a chapter to a
+# process and several at once, and writes what it found into build/ansi:
+# summary.md, a line for every test in results.txt, and a line in
+# records.txt for every other form of the suite that did not go well. Its
+# first lines say how it does that, and what SBCL has to do with it.
+#
+#   make ansi                        the whole suite, in a minute or two
+#   make ansi ANSI_CHAPTERS="cons"   the chapters that are named
+#   make ansi ANSI_AGAINST=file      held against the results.txt of another
+#                                    run: which tests pass now, and which no
+#                                    longer do, which fails it
+#
+# It is no part of `make test`: a test of the suite that fails says what
+# the language has not got yet, and nothing is wrong with the build for it.
+ANSI        := $(BUILD)/ansi
+ANSI_FROM   := https://gitlab.common-lisp.net/ansi-test/ansi-test.git
+ANSI_COMMIT := 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
+ANSI_SRCS   := $(filter-out tools/host/world.c,$(HOST_SRCS)) tools/host/ansi.c
+ANSI_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -Ikernel
+ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp
+export ANSI_CHAPTERS ANSI_AGAINST ANSI_JOBS
+$(ANSI)/tools/host/machine.o: tools/host/machine.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(ANSI_CFLAGS) -c $< -o $@
+$(ANSI)/tools/host/ansi.o: kernel/lisp/lisp.c
+$(ANSI)/%.o: %.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(ANSI_CFLAGS) -Wno-format -ffreestanding -fno-builtin $(HOST_BYTES) -c $< -o $@
+$(ANSI)/clara: $(patsubst %.c,$(ANSI)/%.o,$(ANSI_SRCS)) $(ANSI)/tools/host/machine.o
+	$(CC) $^ -o $@ -lpthread
+ansi: $(ANSI)/clara
+	@if [ ! -d $(ANSI)/suite/.git ]; then git clone --quiet $(ANSI_FROM) $(ANSI)/suite; fi
+	@if [ "$$(git -C $(ANSI)/suite rev-parse HEAD)" != $(ANSI_COMMIT) ]; then \
+		git -C $(ANSI)/suite fetch --quiet origin && \
+		git -C $(ANSI)/suite checkout --quiet --detach $(ANSI_COMMIT); fi
+	SBCL=$(SBCL) python3 -I tools/ansi/run.py $(ANSI)/suite $(ANSI)/clara $(ANSI) $(ANSI_LISP)
 
 # Then the boots. AArch64 boots twice, once for each version of its interrupt controller:
 # version 3 as UTM runs it, accelerated where the host can, and version 2

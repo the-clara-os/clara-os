@@ -5008,6 +5008,94 @@ line from it, `prompt-for-cd` makes a rating of that line with
   manual shows a question and `make test` asks it. A question in a
   window is answered on the keyboard, with `^T`.
 
+## The ANSI test suite (decided for issue #381, 2026-12-03)
+
+How far the Lisp of ClaraOS is from Common Lisp is counted with what
+the implementations of Common Lisp count it with: the ANSI test suite
+that Paul Dietz began in 1998
+(https://gitlab.common-lisp.net/ansi-test/ansi-test), 21,953 tests in 24
+chapters. `make ansi` runs it, a workflow runs that on every pull
+request and on main, and with 0.0.93 3,055 of the tests pass.
+
+- **The Lisp is the world as a program, and not a kernel.** It is the
+  program that `make sanitize` builds of the C that needs no machine
+  (tools/host/machine.c), without the sanitizers and with another last
+  file: tools/host/ansi.c loads what `new_world` loads up to FORMAT, in
+  its order and without the code for a processor, and then answers a
+  file of records, each a form that is
+  read and evaluated as one typed at a prompt is, by the same reader,
+  evaluator and compiler that a kernel has. That is what lets the whole
+  suite run in a minute and a half in a job without QEMU, and in forty
+  seconds on the Mac, so that it is run for every change to the
+  language. What the program is not: it has no files, no stream but the
+  console and no code for a processor, which is issue #400.
+- **The suite's harness and its loader are stood in for, and nothing
+  else is.** The suite brings a harness of its own (RT), a package for
+  its tests and a loader, written in a good deal more of Common Lisp
+  than ClaraOS has. Handed over as they are, they would define no test,
+  and the count would be nothing until the language was nearly whole.
+  tools/ansi/rt.lisp stands in for them in the Lisp that there is: the
+  two packages, and a DEFTEST that runs its test at once by RT's own
+  rule, the values of the form under EVAL against the values that the
+  test names, compared as RT compares them. The loader's work is the
+  runner's (tools/ansi/run.py): the files in the loader's order, and
+  the forms of a file in the place of the form that loads it. Everything
+  else is the suite's own text, its auxiliary files too, and where one
+  of them asks for something that is not there, the tests that needed
+  it fail. Nothing of Common Lisp is defined for the suite's sake
+  outside lisp/: a count that a stand-in helped to would say more than
+  is so. One thing is left out because it cannot be said here: the
+  suite's own HANDLER-CASE and HANDLER-BIND, two macros in a package
+  that shadows Common Lisp's names, each Common Lisp's own with a LET
+  around it. Nothing shadows a name in ClaraOS, so the names are Common
+  Lisp's and the two macros are not handed over.
+- **SBCL says what the suite is.** Where each form of a file begins and
+  ends: ClaraOS's reader stops at the first thing that it does not know,
+  and a file handed over whole would end at its first such form. And
+  which tests there are, chapter by chapter, from the suite's own list
+  after SBCL has loaded it: the count is of the suite's tests, and a
+  test that ClaraOS never came to define is one that it does not pass.
+  SBCL is already what `make test` tests the Lisp files under.
+- **A process for each chapter, several at once.** The chapters need
+  nothing of each other after the files that the suite loads before the
+  first. A form has ten seconds, after which a thread interrupts it as
+  Ctrl-C would. A form that ends the program, or that the program does
+  not come back from, costs its chapter that process and not the run:
+  the next one is handed again the forms that ran no test, for what they
+  define, and goes on behind it.
+- **What a test comes to** is one of seven things, and the summary
+  counts each: it passes; it gives other values; it ends with a
+  condition, or its form cannot be read or evaluated, and then what
+  ClaraOS said is kept, since the commonest of those lines are the list
+  of what to build next; it runs out of time; it ends the program; the
+  program never comes back from it; or nothing defined it, where a macro
+  of the suite's that makes several tests did not go well.
+- **How many tests pass fails nothing; a test that is lost does.** The
+  count is where the language stands, and is read. What fails the job
+  is a test that passed in main's last run that went well and does not
+  pass now: every run leaves what it found of each test as an artifact,
+  and a run that is not on main fetches main's and is held against it.
+  So nothing is kept by hand. A list of the tests that pass, in the
+  repository, would be exact, and would have to be changed with every
+  gain; a count below which the job fails would have to be raised. A
+  run on main is held against nothing, so that what a change took away
+  on purpose is the state after its merge. The job is not a check that
+  the ruleset on main asks for. These are Julio's to say (issue #401).
+- **The suite is fetched, not kept.** 867 files of other people's stay
+  out of the repository; the Makefile names the commit, so that what is
+  counted changes only when that line does. It is moved by hand
+  (issue #401).
+- **It is no part of `make test`**, which says whether the build is
+  right; a test of the suite that fails says what the language has not
+  got yet. And nothing of the system changed for it.
+
+What the first run found is in the issues: a form of the suite's that
+ClaraOS never comes back from, which costs every chapter its ten
+seconds (#396); the three lines that stand in the way of the most tests
+and had no issue, HANDLER-BIND and the restarts (#397), what the reader
+does not know after a `#` (#398) and ASSERT (#399); and the 82 tests
+that are answered with other values than they name (#402).
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry
