@@ -1,0 +1,142 @@
+;;;; rt.lisp: what the ANSI test suite's files need before the first of them
+;;;;
+;;;; The suite brings its own harness, RT (rt-package.lsp, rt.lsp), a
+;;;; package for its tests (cl-test-package.lsp) and a loader
+;;;; (compile-and-load.lsp). They are written in a good deal more of Common
+;;;; Lisp than ClaraOS has, and without them not one test would be
+;;;; defined. This file stands in for those four, in the Lisp that ClaraOS
+;;;; has: the two packages, and a DEFTEST that runs its test at once and
+;;;; says on a line of the console how it went. Everything else of the
+;;;; suite is handed to ClaraOS as it is (tools/ansi/run.py).
+;;;;
+;;;; A test passes as it does in RT: its form is evaluated with EVAL, and
+;;;; the list of its values has to be what the test says, by RT's own
+;;;; comparison, which is EQUALP without the folding of case (SAME below).
+;;;; A condition that the form does not handle fails it.
+
+(defpackage "REGRESSION-TEST"
+  (:use "COMMON-LISP")
+  (:nicknames "RTEST" "RT")
+  (:export "*COMPILE-TESTS*" "*DO-TESTS-WHEN-DEFINED*" "*TEST*" "CONTINUE-TESTING" "DEFTEST" "DO-TEST"
+           "DO-TESTS" "DO-EXTENDED-TESTS" "GET-TEST" "PENDING-TESTS" "REM-ALL-TESTS" "REM-TEST" "DEFNOTE"
+           "MY-AREF" "LOAD-EXPECTED-FAILURES" "*CATCH-ERRORS*" "*PASSED-TESTS*" "*FAILED-TESTS*"
+           "DISABLE-NOTE" "*EXPECTED-FAILURES*" "*UNEXPECTED-FAILURES*" "*UNEXPECTED-SUCCESSES*"))
+
+(in-package "REGRESSION-TEST")
+
+(defvar *test* nil)                 ; the name of the test that is running, as in RT
+(defvar *compile-tests* nil)
+(defvar *do-tests-when-defined* t)
+(defvar *catch-errors* t)
+(defvar *passed-tests* nil)
+(defvar *failed-tests* nil)
+(defvar *expected-failures* nil)
+
+;;; The console as it was when this file was loaded: a test may give
+;;; *STANDARD-OUTPUT* another stream, and what is said of it goes here.
+(defvar *console* *standard-output*)
+
+;;; How long a form may take, in the units of GET-INTERNAL-REAL-TIME, and
+;;; the moment by which the one that is running has to be done. A thread
+;;; looks at that once a second, and interrupts this one when it has
+;;; passed: the form ends with CLARA:KEYBOARD-INTERRUPT, as it does when
+;;; Ctrl-C is typed. The runner puts (ARM) before every form of the suite.
+(defvar *limit* 1000)
+(defvar *deadline* nil)
+(defvar *tested* (clara:current-thread))
+
+(defun arm ()
+  (setq *deadline* (+ (get-internal-real-time) *limit*))
+  nil)
+
+(clara:make-thread (lambda ()
+                     (loop
+                       (sleep 1)
+                       (let ((deadline *deadline*))
+                         (when (and deadline (> (get-internal-real-time) deadline))
+                           (setq *deadline* nil)
+                           (clara:interrupt-thread *tested*)))))
+                   :name "the suite's clock")
+
+;;; RT's EQUALP-WITH-CASE: conses by their parts, vectors by their
+;;; elements, and anything else with EQL. A list is followed along its
+;;; CDRs without a call, so that a long one is no deeper than a short one.
+(defun same (x y)
+  (cond ((eq x y) t)
+        ((consp x)
+         (loop
+           (cond ((not (consp y)) (return nil))
+                 ((not (same (car x) (car y))) (return nil)))
+           (setq x (cdr x) y (cdr y))
+           (unless (consp x)
+             (return (same x y)))))
+        ((vectorp x)
+         (and (vectorp y)
+              (= (length x) (length y))
+              (dotimes (i (length x) t)
+                (unless (same (aref x i) (aref y i))
+                  (return nil)))))
+        (t (eql x y))))
+
+;;; A line of the console that the runner reads: it begins with the
+;;; character of code 1, which nothing else prints at the start of a line,
+;;; and has a tab between its parts.
+(defun one-line (text)
+  (let* ((length (min (length text) 300))
+         (line (make-string length)))
+    (dotimes (i length line)
+      (setf (char line i) (if (< (char-code (char text i)) 32) #\Space (char text i))))))
+
+(defun say (how name ticks &optional (detail ""))
+  (write-char #\Newline *console*)
+  (write-char (code-char 1) *console*)
+  (write-string "T" *console*)
+  (dolist (part (list how
+                      (one-line (if (symbolp name) (symbol-name name) (prin1-to-string name)))
+                      (prin1-to-string ticks)
+                      (one-line detail)))
+    (write-char (code-char 9) *console*)
+    (write-string part *console*))
+  (write-char #\Newline *console*))
+
+(defun run (name form values)
+  (setq *test* name)
+  (arm)
+  (let* ((began (get-internal-real-time))
+         (detail "")
+         (how (handler-case (if (same (multiple-value-list (eval form)) values) "pass" "fail")
+                (clara:keyboard-interrupt () "timeout")
+                (serious-condition (c)
+                  (setq detail (or (ignore-errors (princ-to-string c)) "a condition that cannot be printed"))
+                  "error"))))
+    (setq *deadline* nil)
+    (say how name (- (get-internal-real-time) began) detail)
+    name))
+
+;;; (deftest name [property value]... form value...), RT's own form.
+(defmacro deftest (name &rest body)
+  (loop
+    (unless (keywordp (car body))
+      (return))
+    (setq body (cddr body)))
+  `(run ',name ',(car body) ',(cdr body)))
+
+;;; A note says something of a group of tests, and no test here is left
+;;; out for one.
+(defmacro defnote (name contents &optional disabled)
+  (declare (ignore contents disabled))
+  `',name)
+
+(defun disable-note (name)
+  name)
+
+(defun my-aref (a &rest args)
+  (apply #'aref a args))
+
+;;; The package of the tests. The suite's own shadows HANDLER-CASE and
+;;; HANDLER-BIND there, for two macros of its own that are Common Lisp's
+;;; with a LET around them. Nothing shadows a name in ClaraOS yet, so the
+;;; two names are Common Lisp's here, and the runner leaves the two macros
+;;; out (tools/ansi/run.py).
+(defpackage "CL-TEST"
+  (:use "COMMON-LISP" "REGRESSION-TEST"))

@@ -3453,7 +3453,10 @@ Rules:
   comes to call has to be in tools/host/machine.c as well, or `make
   sanitize` does not link, and what `new_world` does before it loads
   native.lisp is done once more in tools/host/world.c, in the same
-  order: a change to one is a change to the other. A report is a mistake
+  order, and in tools/host/ansi.c, which leaves native.lisp out and
+  goes on to clos.lisp and format.lisp as `new_world` does (the ANSI
+  test suite, below): a change to one is a change to the others. A
+  report is a mistake
   in the C and is put right there. No check is switched off, and no
   function is marked for a sanitizer to pass over, without Julio's word.
   A run of `make sanitize` that ends without a report and still not
@@ -3483,13 +3486,85 @@ Rules:
   libclang-rt-dev` first. A Mac has what it needs with Homebrew's llvm,
   and takes its pages of 16 KiB in its stride: the host's machine maps
   nothing, it copies a frame to the heap's address.
+- The ANSI test suite (issue #381; .github/workflows/ansi.yml, on every
+  pull request and every push to main, one job, `ansi`, not a check that
+  the ruleset asks for, issue #401: look at it all the same, and read its
+  summary). `make ansi` runs the suite that the implementations of Common
+  Lisp hold themselves to, https://gitlab.common-lisp.net/ansi-test/ansi-test,
+  against the Lisp that ClaraOS has, and says how many of its tests pass:
+  3,055 of 21,953 with 0.0.93. The suite is not in the repository. The
+  target fetches it into build/ansi/suite, at the commit that the
+  Makefile names (`ANSI_COMMIT`), so the first run needs the network, and
+  git; that line is moved by hand. SBCL reads and loads the suite and
+  says where every form of every file begins and ends and which tests
+  each chapter defines (tools/ansi/suite.lisp): that list is what ClaraOS
+  is held to, whatever it comes to define itself. The Lisp is the world
+  as a program on this computer, the one of `make sanitize` without the
+  sanitizers and with tools/host/ansi.c in the place of world.c:
+  boot.lisp, the compiler, both once more, compiled, clos.lisp and
+  format.lisp, and then the records of a file, each read and evaluated
+  as a form at a prompt is. tools/ansi/run.py gives every chapter a
+  process, as many at once as the computer has processors, and hands it
+  tools/ansi/rt.lisp, the files that the suite loads before its first
+  chapter, and the chapter's own, a form to a record. The program
+  answers any such file, which is also the quickest way to ask the
+  language something without a boot: `ANSI_RECORDS=<file> build/ansi/clara
+  lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp`,
+  where a record is a line with a number and a count of bytes, so many
+  bytes of text, and a newline (tools/host/ansi.c has what it answers).
+  rt.lisp stands in for the suite's harness (RT), its package of tests
+  and its loader, which ask for more of Common Lisp than there is: the
+  two packages, and a DEFTEST that runs its test at once by RT's own
+  rule, the values of the form under EVAL against the values that the
+  test names. Nothing else stands in for anything, and nothing is to. A
+  function that the suite's own files ask for and that ClaraOS lacks is
+  put into the language, in lisp/, where a user has it too, and never
+  into rt.lisp or run.py, where it would make the count say more than is
+  so. The two exceptions are named at the top of run.py: a form that
+  only loads a file is that file's forms, and the suite's own
+  HANDLER-CASE and HANDLER-BIND are left out, which need a package that
+  shadows; with SHADOW in the language that one goes.
+  A form has ten seconds, after which a thread of rt.lisp's interrupts
+  it as Ctrl-C would. A form that ends the program, or that the program
+  does not come back from within a minute, costs its chapter a process,
+  and the next one goes on behind it.
+  What a run found is in build/ansi: summary.md, which is the job's
+  summary, with the counts chapter by chapter and what ClaraOS said of
+  the most tests that did not pass; results.txt, a line for every test;
+  records.txt, the forms that are no tests and did not go well, which
+  are the first to read, since what they define is missing for every
+  test after them; chapters/, what each process was handed and printed.
+  `make ansi ANSI_CHAPTERS="cons strings"` runs those chapters alone.
+  The job fails for one thing besides a run that does not come to its
+  end: a test that passed in main's last run that went well and does not
+  pass now. Every run leaves results.txt in an artifact, `ansi-results`;
+  a run that is not on main fetches main's and is held against it, and
+  its summary names the tests that pass now and did not, and those that
+  no longer do. `make ansi ANSI_AGAINST=<such a file>` is the same by
+  hand. So there is no list of tests in the repository, and none is to
+  be made: main's last run is the list. A pull request that takes a test
+  away on purpose says so, and main's run after the merge is what the
+  next one is held against. A change to the language says in its pull
+  request what the suite gained by it, and its entry in ROADMAP.md the
+  new count.
+  The run takes forty seconds on the Mac and a minute and a half on a
+  runner, and the Mac, the container below and the runner count the same
+  3,055. Nearly all of that time is ten seconds in every chapter for one
+  form of the suite's that ClaraOS never comes back from (issue #396).
+  In the container `make ansi` needs git as well, which the list of
+  CI's packages does not have.
+  The workflow can only be started by hand once it is on main; a change
+  to it is tried before the pull request on a branch that has it in the
+  place of sanitizers.yml, with `-f against=<that branch>` for a run that
+  is held against the one before.
 - Dependabot (.github/dependabot.yml, issue #53) looks at the actions of
-  the three workflows every Friday and opens a pull request, labelled
+  the four workflows every Friday and opens a pull request, labelled
   `chore`, when one has a newer version than the workflow names. The
   workflows name an action by its major version, so that is the next
   major one, and the releases in between run without a pull request
-  (issue #198). CI and the sanitizers try a newer action of ci.yml and of
-  sanitizers.yml on Dependabot's pull request. One of site.yml is first
+  (issue #198). CI, the sanitizers and the ANSI tests try a newer action
+  of ci.yml, of sanitizers.yml and of ansi.yml on Dependabot's pull
+  request. One of site.yml is first
   run by the Website run that the
   merge starts, since nothing of that workflow can be tried before: read
   what the action's release says has changed before the merge, and look

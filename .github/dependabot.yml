@@ -1,14 +1,15 @@
 # Dependabot, for what the repository takes from elsewhere under a version
-# that is written down: the actions of the three workflows
-# (.github/workflows/ci.yml, sanitizers.yml and site.yml). Every Friday it looks whether
+# that is written down: the actions of the four workflows
+# (.github/workflows/ci.yml, sanitizers.yml, ansi.yml and site.yml). Every Friday it looks whether
 # one of them has a newer version than the workflow names, and opens a
 # pull request that names it. The workflows name an action by its major
 # version, `actions/checkout@v7`, so the releases in between arrive by
 # themselves, and a pull request comes when there is a new major version.
 #
-# CI and the sanitizers run such a pull request like any other, with the
-# workflows as the pull request has them, so a newer action in ci.yml or
-# in sanitizers.yml is tried before the merge. One in site.yml is not:
+# CI, the sanitizers and the ANSI tests run such a pull request like any
+# other, with the workflows as the pull request has them, so a newer
+# action in ci.yml, in sanitizers.yml or in ansi.yml is tried before the
+# merge. One in site.yml is not:
 # that workflow runs on main and nowhere
 # else, and the run that the merge starts is the first to use it. Look at
 # that run, as after every merge that starts one.
@@ -16,9 +17,11 @@
 # Nothing else here has a list that Dependabot reads. The tools in Python
 # use what Python comes with, and there is no Dockerfile and no submodule.
 # What the system carries of other people's, the fonts (fonts/) and the
-# list of roots (lisp/roots.pem), are files that are replaced by hand. A
-# requirements file, a Dockerfile or a submodule that is added gets its
-# entry here in the same change.
+# list of roots (lisp/roots.pem), are files that are replaced by hand.
+# The ANSI test suite is not in the repository: `make ansi` fetches it at
+# the commit that the Makefile names, and that line is moved by hand as
+# well (issue #401). A requirements file, a Dockerfile or a submodule
+# that is added gets its entry here in the same change.
 #
 # The pull requests carry `chore`, the label that such work has here.
 # Without those two lines Dependabot makes two labels of its own in the

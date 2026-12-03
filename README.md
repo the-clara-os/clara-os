@@ -184,8 +184,10 @@ toolchain is involved. On macOS the tools come from Homebrew:
 
 On Ubuntu they come from the distribution. That is also where every pull
 request is built and booted, by [.github/workflows/ci.yml](.github/workflows/ci.yml),
-and where its C is run with the compiler's sanitizers in it, by
-[.github/workflows/sanitizers.yml](.github/workflows/sanitizers.yml):
+where its C is run with the compiler's sanitizers in it, by
+[.github/workflows/sanitizers.yml](.github/workflows/sanitizers.yml),
+and where its Lisp is held to the ANSI test suite of Common Lisp, by
+[.github/workflows/ansi.yml](.github/workflows/ansi.yml):
 
     sudo apt install clang lld make qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 netcat-openbsd sbcl \
         python3 dosfstools
@@ -224,6 +226,11 @@ Then, on either:
                       # sanitizer and the one for undefined behaviour in it: the self-tests of the sums,
                       # the ciphers, the signatures and the runtime of Lisp, on a machine that
                       # tools/host/machine.c makes up; on Ubuntu this needs libclang-rt-dev as well
+    make ansi         # the ANSI test suite of Common Lisp against ClaraOS's Lisp: the suite is fetched
+                      # (this needs git, and the network the first time), SBCL says what its tests are,
+                      # the Lisp world answers its forms as a program on this computer, and
+                      # build/ansi/summary.md says how many tests pass, chapter by chapter, and what
+                      # stands in the way of the most of the others (tools/ansi/run.py)
     make run-aarch64  # QEMU window, serial on the terminal: type a form in either; Ctrl-C stops a form
                       # that does not end, (clara.system:shut-down) saves the world and turns the
                       # machine off, which ends QEMU, and Ctrl-A X in the terminal leaves QEMU as it is;
@@ -285,7 +292,10 @@ Layout:
                      emoji.py (the table of the characters that are emoji, of lisp/draw.lisp, made of Unicode's list),
                      pagecheck.py (what Chrome makes of a page, for the tests of lisp/ares.lisp: the trees of
                      lisp/host/pages.lisp; run by hand, and no part of `make test` either), host/ (the machine
-                     that `make sanitize` runs the kernel's C on, and the Lisp world as far as it comes there)
+                     that `make sanitize` runs the kernel's C on, and the Lisp world as far as it comes there,
+                     once to run its self-tests and once to answer forms, for `make ansi`), ansi/ (what runs the
+                     ANSI test suite: run.py, the harness that stands in for the suite's own, rt.lisp, and what
+                     SBCL is asked about the suite, suite.lisp)
 
 ## Running in UTM
 
