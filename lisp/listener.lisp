@@ -10,6 +10,9 @@
 ;;;; on ClaraOS are the console (lisp/console.lisp): what is typed on the
 ;;;; serial port, or on a keyboard. A listener in a window binds the two to
 ;;;; the window's stream, and is this one all the same (lisp/terminal.lisp).
+;;;; A question that a form asks (Y-OR-N-P) is asked on *QUERY-IO*, which is
+;;;; the console's stream here and the window's there, wherever the form
+;;;; has made the other two lead.
 ;;;; Under SBCL the tests in lisp/host/ run it on strings.
 ;;;;
 ;;;; What was typed is gone once it has been evaluated, and what it defined

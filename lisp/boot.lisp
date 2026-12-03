@@ -29,7 +29,7 @@
           every some reduce sort getf get
           zerop plusp minusp evenp oddp abs max min expt
           decode-universal-time get-decoded-time
-          char= char< char-code-limit string-trim string-left-trim string-right-trim
+          char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
           concatenate make-string make-array macroexpand
           define-condition make-condition ignore-errors
           condition warning serious-condition storage-condition
@@ -40,11 +40,11 @@
           type-error-datum type-error-expected-type cell-error-name
           stream-error end-of-file parse-error reader-error
           subseq warn room
-          *standard-output* *standard-input* streamp
+          *standard-output* *standard-input* *query-io* streamp
           write-string write-char write-line terpri fresh-line
           prin1 princ print format finish-output force-output
           make-string-output-stream get-output-stream-string with-output-to-string
-          make-string-input-stream read-line read-from-string
+          make-string-input-stream read-line read-from-string y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
           compile disassemble fmakunbound time))
 
@@ -699,6 +699,51 @@
 (defun string-left-trim (bag string) (%trim 'string-left-trim bag string t nil))
 (defun string-right-trim (bag string) (%trim 'string-right-trim bag string nil t))
 
+;; Where the blanks end that begin at INDEX of a string, or END when they
+;; go on that far. A blank is a space, a tab, or one of the three
+;; characters that end a line or a page.
+(defun %past-blanks (string index end)
+  (do () ((or (= index end)
+              (let ((code (char-code (char string index))))
+                (not (or (= code 32) (<= 9 code 10) (<= 12 code 13)))))
+          index)
+    (setq index (1+ index))))
+
+;; The integer that is written out in a string, or in its part from START
+;; up to END: blanks, a sign when there is one, and digits of the RADIX,
+;; which is ten when nothing is said. The second value is where the look
+;; stopped. The string has to hold that and blanks after it, and nothing
+;; else, or it is a PARSE-ERROR; with JUNK-ALLOWED it may go on with
+;; anything, the look stops behind the last digit, and a string that does
+;; not begin with an integer gives NIL. The digits are taken with the sign,
+;; so the least integer that there is can be read.
+(defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
+  (unless (stringp string)
+    (error "PARSE-INTEGER takes a string, and ~S is not one" string))
+  (unless (and (integerp radix) (<= 2 radix 36))
+    (error "PARSE-INTEGER takes a radix, an integer from 2 to 36, and ~S is not one" radix))
+  (let* ((end (%part-end string start end))
+         (index (%past-blanks string start end))
+         (minus (and (< index end) (char= (char string index) #\-)))
+         (integer nil))
+    (when (and (< index end) (or minus (char= (char string index) #\+)))
+      (setq index (1+ index)))
+    (loop
+      (let ((weight (and (< index end) (digit-char-p (char string index) radix))))
+        (unless weight (return))
+        (setq integer (+ (* (or integer 0) radix) (if minus (- weight) weight))
+              index (1+ index))))
+    (unless junk-allowed
+      (setq index (%past-blanks string index end))
+      (unless (and integer (= index end))
+        (error (%make-condition 'parse-error
+                                (format nil (if integer
+                                                "PARSE-INTEGER found more than an integer in ~S"
+                                                "PARSE-INTEGER found no integer in ~S")
+                                        string)
+                                nil))))
+    (values integer index)))
+
 (defun concatenate (type &rest sequences)
   (cond ((eq type 'string) (apply #'%string-append sequences))
         ((eq type 'list) (apply #'append sequences))
@@ -1069,6 +1114,12 @@
 ;;; a stream. *STANDARD-OUTPUT* begins as the substrate's own console; the
 ;;; console that is written in Lisp (lisp/console.lisp) puts its stream
 ;;; there when it starts.
+;;;
+;;; *QUERY-IO* is the terminal that a thread is at: the console, or the
+;;; window of a listener that is in one (lisp/terminal.lisp). A question is
+;;; written there and its answer read there, wherever *STANDARD-OUTPUT* and
+;;; *STANDARD-INPUT* have been made to lead meanwhile. It begins as
+;;; *STANDARD-OUTPUT* does, and the console puts its stream there as well.
 
 (defstruct %stream
   write       ; a function of a string, or NIL for a stream that cannot be written to
@@ -1079,6 +1130,7 @@
 
 (defvar *standard-output* (make-%stream :write #'%console-write))
 (defvar *standard-input* (make-%stream))
+(defvar *query-io* *standard-output*)
 
 (defun streamp (object)
   (%stream-p object))
@@ -1203,6 +1255,37 @@
     (cond (position (values form position))
           (eof-error-p (error 'end-of-file))
           (t (values eof-value (length string))))))
+
+;; A question, asked on *QUERY-IO* until it is answered: T for YES and NIL
+;; for NO, in either case. It is asked at the start of a line: what FORMAT
+;; makes of CONTROL and ARGUMENTS, when there is a CONTROL, then a space,
+;; and then what an answer looks like. The answer is the line that is typed:
+;; all of it, with spaces around it or without, when the WHOLE word is
+;; wanted, and otherwise its first character. Any other line is told what
+;; to type, and the question is asked again.
+(defun %ask (yes no whole control arguments)
+  (let ((question (if control (apply #'format nil control arguments))))
+    (loop
+      (fresh-line *query-io*)
+      (when question
+        (write-string question *query-io*)
+        (write-string " " *query-io*))
+      (format *query-io* "(~A or ~A) " yes no)
+      (let* ((line (read-line *query-io*))
+             (answer (if whole (string-trim " " line) (subseq line 0 (min 1 (length line))))))
+        (cond ((string-equal answer yes) (return t))
+              ((string-equal answer no) (return nil))))
+      (fresh-line *query-io*)
+      (format *query-io* "Please type \"~A\" for yes or \"~A\" for no.~%" yes no))))
+
+;; (y-or-n-p "Save ~A?" name) asks, and a line that begins with a y or with
+;; an n answers. YES-OR-NO-P is for a question that one key should not
+;; answer, and wants the word.
+(defun y-or-n-p (&optional control &rest arguments)
+  (%ask "y" "n" nil control arguments))
+
+(defun yes-or-no-p (&optional control &rest arguments)
+  (%ask "yes" "no" t control arguments))
 
 ;;; Files
 ;;;

@@ -240,13 +240,19 @@ def sessions(manual):
     """What the manual shows of the prompt, as two sessions for
     tools/boottest.sh: of a machine that has just started, and of the same
     machine started again. A line that is the key Ctrl-C is the boot
-    test's own line for it."""
+    test's own line for it, and so is what a line of the machine's ends
+    with as an answer, which is typed where a form reads a line: the boot
+    test's line for it stands before the line that the answer ends."""
     out = {"first": [], "again": []}
     for which, block in re.findall(r'<pre class="session( again)?">(.*?)</pre>', manual, flags=re.S):
         for line in block.strip("\n").split("\n"):
             if line.strip() == "<kbd>Ctrl-C</kbd>":
                 out["again" if which else "first"].append("^C")
             else:
+                answer = re.search(r'<kbd class="answer">(.*)</kbd>$', line)
+                if answer:
+                    out["again" if which else "first"].append(
+                        ("^A " + html.unescape(re.sub(r"<[^>]+>", "", answer.group(1)))).rstrip())
                 out["again" if which else "first"].append(html.unescape(re.sub(r"<[^>]+>", "", line)))
     return out
 

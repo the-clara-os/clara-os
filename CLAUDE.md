@@ -1280,6 +1280,44 @@ Rules:
   predicates that ask about letters as well, and the text that says that
   a letter beyond ASCII is none changes with it. DIGIT-CHAR-P does not
   go by them: a digit is one of ASCII's, whatever the letters are.
+- Questions, and the integer in a string (Julio's issues #222, #233 and
+  #234; DESIGN.md has what was decided). `*QUERY-IO*` holds the stream of
+  the terminal that a thread is at, and is where a question is written
+  and its answer read: lisp/console.lisp puts its stream there in
+  `start`, beside `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`, and the
+  REPL of lisp/terminal.lisp binds it to its window's stream beside
+  those two. Whatever comes to run a listener somewhere of its own does
+  the same, or what a form asks there is asked on the console; and under
+  SBCL a file of the world that reads from it reads SBCL's own terminal
+  unless it is bound, so a test binds it wherever it binds the other
+  two. Y-OR-N-P and YES-OR-NO-P are one function, `%ask`, in
+  lisp/boot.lisp under "Streams", and PARSE-INTEGER stands under
+  "Characters, strings and vectors" with `%past-blanks`. SBCL's own are
+  the second opinion on all three at every run: the host tests read the
+  file from the line `(defun %past-blanks ` to the empty line after
+  `(defun parse-integer `, and `%part-end` with it, and from
+  `(defun %ask ` to the empty line after `(defun yes-or-no-p `, each
+  into a package of its own, and give both sides the same calls that
+  chance makes (lisp/host/tests.lisp, "The integer in a string" and
+  "Questions"). So the definitions of a group stay together in that
+  order, and a function of the substrate that one of them comes to call
+  gets a stand-in there, as `%make-condition` has. The integers of that
+  package are the kernel's, of 63 bits: `+`, `*` and `-` are other
+  functions there, which refuse a result that has more, so a sum that
+  leaves the kernel's integers on its way to one is noticed. What the
+  two questions write is SBCL's to the character, the bell before
+  YES-OR-NO-P apart, so a word that is changed there is changed against
+  SBCL; the terminal of SBCL's side gives a character at a time and lets
+  go of the rest of a line (`typed-lines`), as the one it asks at does.
+  The evaluator's texts ask through a stream that keeps what is asked
+  and gives the lines of a string (`asking`). They are few on purpose:
+  where every safe point is a collection, a first call of PARSE-INTEGER
+  is some two hundred of them and a question that is asked twice nearly
+  six hundred, most of them the calls that a WRITE-STRING is made of; a
+  question that comes to the end of its input is 450 more for its
+  END-OF-FILE alone, which is why no text has one.
+  A session answers a question with `^A`, and the manual with
+  `<kbd class="answer">` (below).
 - The object system (lisp/clos.lisp; DESIGN.md has what was decided) is
   the second file that SBCL cannot load as it stands: it gives Common
   Lisp's own names their meaning, DEFCLASS and the rest. Its first four
@@ -3181,7 +3219,11 @@ Rules:
   `^C` and nothing else is Ctrl-C, for the form in the line before it,
   which has to be one that never ends and that the session types once:
   the boot test waits for the kernel to echo that line before it types
-  the Ctrl-C and the rest. A line `^M command` is a command for QEMU's
+  the Ctrl-C and the rest. A line `^A text` is the text and Enter typed
+  on the serial port like the lines after a prompt, for a form that reads
+  a line, the answer to a question (issue #234): it stands before the
+  line on which the kernel asked, which ends with the echo of the answer,
+  and `^A` alone is Enter and nothing else. A line `^M command` is a command for QEMU's
   monitor, sent at the same moment, and a line `^T text` is that text and
   Enter typed on the keyboard then, with no echo waited for (`sendkey ctrl-c`, `mouse_move 30
   20`), and after a line `^K` the next line is typed on the keyboard, by
@@ -3283,7 +3325,10 @@ Rules:
   next line, and goes on there when its line would be longer than 84
   characters, which is what a box shows of a line on the page; a line
   that is `<kbd>Ctrl-C</kbd>` and nothing else is the
-  key, after a form that is typed once in the whole manual; and what a
+  key, after a form that is typed once in the whole manual; what a line
+  of the machine's ends with in `<kbd class="answer">` is typed in answer
+  to it, where a form reads a line (site/build.py makes the boot test's
+  `^A` of it), so a question that the manual shows is asked; and what a
   machine answers differently from another, its devices, its memory, a
   time, belongs in a `<pre>` without the class, which nothing types. To
   try it: `python3 -I site/build.py --sessions build`, then

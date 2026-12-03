@@ -206,6 +206,11 @@ dd if=/dev/zero of="$scratch" bs=1024 count=1024 2> /dev/null
 # lines that begin with ^ are not part of what the kernel says:
 #   ^C          Ctrl-C on the serial port, for the form in the line before
 #               it, which never ends by itself.
+#   ^A text     the text is typed on the serial port like the lines after a
+#               prompt, and Enter after it: the answer to a form that reads
+#               a line, a question for one (Y-OR-N-P). It stands before the
+#               line that the kernel wrote the question on, which ends with
+#               the echo of the answer. ^A alone is Enter and nothing else.
 #   ^M command  a command for the QEMU monitor, sent while the kernel
 #               evaluates the form in the line before it: "sendkey ctrl-c",
 #               "mouse_move 30 20".
@@ -261,6 +266,8 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
                   split("minus equal bracket_left bracket_right semicolon apostrophe grave_accent backslash comma dot slash",
                         names, " ") }
     /^\^C$/     { begin_part(last); printf "\003" > (out "." part); next }
+    /^\^A( |$)/ { if (commands) begin_part(last)
+                  print substr($0, 4) > (out "." part); next }
     /^\^M /     { if (!commands) begin_part(last)
                   print substr($0, 4) > (out "." part ".monitor"); commands = 1; next }
     /^\^T /     { if (!commands) begin_part(last)

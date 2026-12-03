@@ -2820,7 +2820,9 @@ Infrastructure, done:
   are issue #231, and those of strings #232. And the functions that
   Julio has typed since the last slice, from Practical Common Lisp, call
   `parse-integer` and `y-or-n-p`, which are not there either (issues
-  #233 and #234), behind `*query-io*`, which is his own #222.
+  #233 and #234), behind `*query-io*`, which is his own #222: all three
+  are there since 0.0.93 ("Where a question is asked", "The integer in a
+  string" and "Questions", below).
   What it costs. Nothing until a key asks for it. A look through all of
   lisp/net.lisp, 2783 lines and 130 KiB, takes 3.6 thousandths of a
   second at a kernel that the Mac runs itself, and each line is copied
@@ -5465,6 +5467,185 @@ Infrastructure, done:
   bytes over half a world, of which all four passed; a session that
   takes no room where there is room fails on x86_64, at four answers;
   and `make test` on the Mac, 730 seconds with the 23 boots.
+
+- **Where a question is asked** (2026-12-02, version 0.0.91). `*QUERY-IO*`
+  is there (issue #222, which is Julio's): the stream of the terminal
+  that a thread is at, where a program writes what it has to ask of
+  whoever sits there and reads the answer, wherever `*STANDARD-OUTPUT*`
+  and `*STANDARD-INPUT*` have been made to lead meanwhile. At the first
+  prompt it is the console's stream, which the console puts there when
+  it starts (`start` in lisp/console.lisp), as it puts it into the other
+  two; a REPL in a window binds it to the window's stream beside those
+  two (lisp/terminal.lisp). Until the console has started it is the
+  substrate's console, which takes text and gives no line
+  (lisp/boot.lisp). A thread that is no listener's has the console for
+  its terminal, as it has it for its output (issue #391).
+  It holds the terminal's stream and is no stream of a kind of its own:
+  Common Lisp has it lead to `*TERMINAL-IO*` through a stream that
+  stands for a variable, and neither is here (issue #389;
+  DESIGN.md, "Questions, and the integer in a string", has the other way
+  that was looked at, one stream that follows the other two, and why a
+  question would be lost in a string with it). So it and
+  `*STANDARD-OUTPUT*` are one stream at a prompt.
+  The host tests hold the console to it on the machine that is made up:
+  after `start` the three variables are one stream, and a line that is
+  typed while the other two lead into strings is read from
+  `*QUERY-IO*`, echoed, and what is written there is sent. In a REPL's
+  window a form that reads a line from `*QUERY-IO*` gets the line that
+  is typed in the window next, which is the form's and not the prompt's
+  and is not remembered. The session of a world that came back asks a
+  question in the REPL's window, with the answer typed on the keyboard,
+  and looks at the row of the window that shows both, and then asks one
+  at the serial port's prompt while the window manager has the keyboard:
+  the listener there has the console's stream, the window its own, and
+  the two are not the same. Since it types something else into that
+  window, the words beside the picture of the website say so.
+
+- **The integer in a string** (2026-12-02, version 0.0.92). PARSE-INTEGER
+  is there (issue #233). It gives the integer that is written out in a
+  string and, as a second value, where it stopped looking: blanks, a
+  sign when there is one, digits, and blanks. `:radix` says what the
+  digits are, from 2 to 36, with the letters for the digits from ten on
+  in either case; `:start` and `:end` name the part of the string to
+  look at. A string that holds anything else is a PARSE-ERROR, which
+  says which of two things it is, `PARSE-INTEGER found no integer in
+  "seven"` or `PARSE-INTEGER found more than an integer in "7x"`; with
+  `:junk-allowed` the string may go on with anything, the look stops
+  behind the last digit, and a string that does not begin with an
+  integer gives NIL. What is wrong with the call is a plain error and no
+  PARSE-ERROR: `PARSE-INTEGER takes a string, and 42 is not one`,
+  `PARSE-INTEGER takes a radix, an integer from 2 to 36, and 37 is not
+  one`, `"42" has no part from 3 to 2`.
+  It is Lisp, in lisp/boot.lisp under "Characters, strings and vectors",
+  with `%past-blanks`, which says where the blanks end: a blank is the
+  space, the tab, and the three characters that end a line or a page,
+  the five that SBCL's passes over and no others. The digits are added
+  up with the sign, below zero for a number that begins with a minus, so
+  `-4611686018427387904` is read, the least integer that there is, which
+  a sum that changed its sign at the end would stop one short of; an
+  integer that the 63 bits have no room for is the error of the
+  arithmetic, never a wrong number. The digits are ASCII's (issue #382).
+  SBCL's own is the second opinion at every run of the tests: the host
+  tests read the two definitions out of the file, and `%part-end` with
+  them, into a package where `+`, `*` and `-` refuse a result of more
+  than 63 bits, as the kernel's do, and give them and SBCL's the same
+  20,000 calls that chance makes: blanks, a sign, digits of the radix
+  and blanks, any of them there or not, now and then something after
+  them, a string of anything, a part of the string, junk allowed or
+  not, and what is no string, no radix or no place in a string. Of
+  those calls 8,277 are refused on both sides, 1,894 of them because the
+  integer has more than 63 bits, 2,015 give NIL, 3,400 stop before the
+  end of the string and 1,608 give an integer below zero. The
+  evaluator's self-test has ten texts for it, the manual three forms
+  under "Numbers, text and lists", and the name is in its list of
+  numbers.
+
+- **Questions** (2026-12-02, version 0.0.93). Y-OR-N-P and YES-OR-NO-P
+  are there (issue #234). Each writes its question to `*QUERY-IO*`, a
+  control string of FORMAT with its arguments, reads a line there in
+  answer, and gives T or NIL: Y-OR-N-P for a line that begins with a `y`
+  or an `n`, YES-OR-NO-P for the word, `yes` or `no`, with spaces around
+  it or without, both in either case. Any other line is told what to
+  type, and the question is asked again. They are one function in
+  lisp/boot.lisp, `%ask`, under "Streams".
+  They ask as SBCL's do, to the character: at the start of a line the
+  question, a space, and `(y or n) ` or `(yes or no) `; and for a line
+  that is no answer `Please type "y" for yes or "n" for no.` So
+  `(y-or-n-p "Ripped [y/n]: ")`, as Practical Common Lisp writes it,
+  shows `Ripped [y/n]:  (y or n) ` here as it does there. An answer is a
+  line, where SBCL's Y-OR-N-P reads a character and lets go of the rest
+  of its line (issue #390): the first character of the line
+  decides. There is no bell before YES-OR-NO-P (issue #392). At the
+  end of what there is to read a question is END-OF-FILE, which says no
+  more than its name (issue #393), and Ctrl-C gives it up.
+  SBCL's own two are the second opinion at every run of the tests. The
+  host tests read the three definitions out of the file and ask both
+  sides the same 3,000 questions with the same lines typed, which chance
+  picks, each on a terminal that is made up: here a stream of two
+  functions, there one that gives a character at a time and lets go of
+  the rest of a line. What is written has to be the same to the
+  character, but for SBCL's bell. Of those questions 898 are answered
+  with yes, 588 with no, 1,143 come to the end of what was typed, 371
+  cannot be asked, and 1,168 are asked more than once.
+  The evaluator's self-test has four texts, which ask through a stream
+  that keeps what is asked and gives the lines of a list: 561 texts for
+  547, with the ten of PARSE-INTEGER. A question at a kernel
+  wants somebody to answer it, so a session of the boot test has a line
+  for that: `^A text` is typed on the serial port where a form reads a
+  line (tools/boottest.sh), and in the manual a line of the machine's
+  ends with the answer in `<kbd class="answer">`, of which site/build.py
+  makes that line. The manual has a section, "Asking a question", whose
+  transcript `make test` asks and answers: Y-OR-N-P with a line that is
+  no answer first, YES-OR-NO-P, and the `prompt-read` of Practical
+  Common Lisp with PARSE-INTEGER behind it.
+  Checked. 66 mistakes were planted one at a time, 37 in PARSE-INTEGER
+  and `%past-blanks`, 27 in `%ask` and the two questions, and one each
+  where the console and the REPL put their stream into `*QUERY-IO*`:
+  the host tests noticed all of them but one, which is none, the end of
+  the line after `for no.`, since the question begins a line of its own
+  either way; the evaluator's texts noticed 54 of the 64 that are in
+  lisp/boot.lisp. A first round found two that the host tests let pass,
+  a character too many among the blanks and a radix of 1, and chance
+  was given the characters that stand beside the blanks, and two checks
+  were written. `make test` on the Mac: 720 seconds with the build,
+  82,013 host checks and the 23 boots, where main took 718 just before,
+  with 58,984, and every boot is within two seconds of main's; and 740
+  an hour later, on the tree as it is committed, when the same Mac took
+  a quarter longer for everything, with every boot within two seconds of
+  main's again but one (x86_64-power, 14 for 8).
+  The host tests passed under Ubuntu's SBCL as well, 2.6.0, in a
+  container of the release that CI runs, where the Mac has 2.6.10: the
+  words of the two questions are held against whichever SBCL runs the
+  tests. `make sanitize` without a report. The kernels that check
+  themselves were not booted on the Mac this time: the Sanitizers'
+  workflow boots them on the pull request.
+  A copy of the disk of Julio's machine, which ran 0.0.90, with a copy
+  of his work disk took the build at once, with the 88 lines of his
+  `/home/defined.lisp`, and every function and every variable of the
+  world before was defined in the new one. His `add-cds` and
+  `prompt-for-cd`, which are Practical Common Lisp's and are what the
+  three issues came of, ran there after a second start, with the answers
+  typed on the serial port: two records asked for and added to the three
+  that his list had, `8 or so` a rating of 8, a line with nothing in it
+  one of 0, and `maybe` asked again. On Julio's own keyboard nothing was
+  typed.
+  What it costs the tests. The host tests take what main's take, 86
+  seconds on the Mac, and the two new sections a few hundredths of a
+  second of that. The texts are 561 for 547. The program of `make
+  sanitize` counts the collections of the pass that has one at every
+  safe point, and counted 62,550 for main's 61,500, three times each:
+  some 1,100 more for the fourteen texts. A first call of PARSE-INTEGER
+  is 190 collections in a world where nothing was called before, the
+  least integer 180, and a question that is asked twice 570, most of
+  them the calls that a WRITE-STRING is made of. The first set of texts
+  was seventeen and cost more than twice that: a question through a
+  string stream and one that came to the end of its input were among
+  them, whose END-OF-FILE alone is 450 collections in the making. The
+  lines now come from a list, and that question went. lisp/boot.lisp is
+  83 lines longer, 54 of them definitions, and the heap that the
+  evaluator walks 11 KiB larger of 317. Nothing of the kernel's code
+  moved: `lisp_collect` and
+  `look_into_the_waiting` begin where they began, and 500 collections
+  took 2,470 ms for main's 2,490, emulated.
+  The boot that collects at every safe point, emulated, four at once on
+  the Mac, two of main's and two of this build's, three times. With the
+  seventeen texts: 386 and 391 seconds for main, 402 and 404 for this
+  build. With the fourteen, while other things ran on the Mac: 416 and
+  434, and 432 and 439. And with nothing beside them: 481 and 482, and
+  488 and 488. So it costs that boot six or seven seconds, 1.3%, all of
+  them before its prompt: the session after it took the same 450
+  seconds with either build. What that boot counts in its pass of texts
+  goes from 44,000 collections to 52,000 from one boot to the next of
+  one build, since some texts wait for a thread and turn round
+  meanwhile, so the count of a boot says nothing of fourteen texts, and
+  the seconds do.
+  What it left is in the issues: #389, `*TERMINAL-IO*`,
+  `*ERROR-OUTPUT*` and the other streams that Common Lisp names;
+  #390, the characters that a stream does not give, READ-CHAR and
+  its relations; #391, a thread that is no listener's asks on
+  the console; #392, no bell before YES-OR-NO-P; #393,
+  END-OF-FILE says its name and nothing more; and a line on #382, the
+  digits of other scripts in PARSE-INTEGER.
 
 Infrastructure, for sessions with budget left over:
 
@@ -8366,9 +8547,12 @@ No milestone yet, to be picked up when they start to matter:
   does not evaluate.
 - A stream takes strings and gives lines, a file's as well, and a file
   that is written is strings until it is closed. There is no
-  `read-char`, no `read` from a stream, no `with-input-from-string`, no
-  `*error-output*` or `*terminal-io*`, and `write-string` takes no
-  `:start` and `:end`. Everything that prints makes a string first, and
+  `read-char`, no `read` from a stream and no `with-input-from-string`
+  (issue #390), no `*error-output*` or `*terminal-io*` (issue
+  #389), and `write-string` takes no `:start` and `:end`.
+  `*query-io*` is there since 0.0.91 ("Where a question is asked"
+  above), as the stream of the terminal itself. Everything that prints
+  makes a string first, and
   a string stream keeps every string it was given until it is asked for
   them. DEFINE-CONDITION takes `:report` since 0.0.77 ("What the printer
   asks about", above), and what it says is made when the condition is
@@ -8409,8 +8593,9 @@ No milestone yet, to be picked up when they start to matter:
   0.0.63 (DECODE-UNIVERSAL-TIME and GET-DECODED-TIME, "The clock" above),
   in whole hours of a time zone (issue #209) and without daylight saving
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
-  PARSE-INTEGER is not there (issue #233), nor are Y-OR-N-P and
-  YES-OR-NO-P (#234).
+  PARSE-INTEGER is there since 0.0.92 ("The integer in a string"
+  above), of the digits of ASCII (issue #382), and Y-OR-N-P and
+  YES-OR-NO-P since 0.0.93 ("Questions" above).
   The functions on sequences take a list, a string or a vector since
   0.0.81 ("Strings and vectors where a list went" above), but
   CONCATENATE, which makes a string of strings or a list of lists (issue

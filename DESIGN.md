@@ -4912,6 +4912,102 @@ is no digit.
   and CHAR< (issue #231). The files of the world still have loops of
   their own for what these functions do (issue #384).
 
+## Questions, and the integer in a string (decided for issues #222, #233 and #234, 2026-12-02)
+
+All three came of one file, the functions that Julio typed from Practical
+Common Lisp: `prompt-read` writes what it asks to `*query-io*` and reads a
+line from it, `prompt-for-cd` makes a rating of that line with
+`(parse-integer ... :junk-allowed t)`, and it and `add-cds` ask with
+`y-or-n-p`.
+
+- `*QUERY-IO*` holds the stream of the terminal that a thread is at, and
+  is no stream of a kind of its own. At the first prompt that is the
+  console's stream, which the console puts there when it starts, where it
+  puts it into `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`; a REPL in a
+  window binds it to the window's stream beside the other two. Common
+  Lisp has it lead to `*TERMINAL-IO*` through a stream that stands for a
+  variable, and there is neither such a stream nor that variable here
+  (issue #389). What a program sees of it is the same: what is
+  written there is asked at the terminal and what is read there was typed
+  at it, whatever `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*` are bound to
+  meanwhile.
+- The other way was one stream for everybody, which writes to whatever
+  `*STANDARD-OUTPUT*` is at the moment and reads from `*STANDARD-INPUT*`:
+  nothing but lisp/boot.lisp would have changed. But a form that leads its
+  output into a string would have its questions in the string, and whoever
+  sits at the terminal would wait for a question that never shows: that
+  is the one thing the variable is there to prevent.
+- So `*QUERY-IO*` and `*STANDARD-OUTPUT*` are one stream at a prompt, where
+  SBCL has two. Nothing should lean on that.
+- A thread that is neither the console's listener nor a window's has the
+  console for its terminal, as it has it for its output: a thread that a
+  form made, an application, a command of the launcher. What such a
+  thread asks is asked on the serial port (issue #391).
+- Y-OR-N-P and YES-OR-NO-P are one function in lisp/boot.lisp, `%ask`,
+  which is told the two words and whether the whole word is wanted. They
+  are Lisp because they write with FORMAT and read with READ-LINE.
+- They ask as SBCL's do, to the character: at the start of a line, the
+  question, a space, and `(y or n) ` or `(yes or no) `; and for a line
+  that is no answer, `Please type "y" for yes or "n" for no.` and the
+  question once more. Common Lisp leaves it to each system whether it
+  says what an answer looks like. Practical Common Lisp writes
+  `(y-or-n-p "Ripped [y/n]: ")`, with a hint of its own, and shows here
+  what it shows under SBCL, both hints side by side: a program is read
+  with the book beside it, and SBCL is the second opinion on the two at
+  every run of the tests, which it can only be when the words are its
+  own.
+- An answer is a line, since a stream gives lines here and no characters
+  (issue #390). SBCL's Y-OR-N-P reads one character and lets go
+  of the rest of its line, so the first character of the line decides
+  here: `yes` is a yes, and a line with nothing in it, or one that begins
+  with a blank, is asked again, as there. YES-OR-NO-P takes the line
+  without the spaces around it, and it is spaces alone that SBCL takes
+  off as well.
+- The question is made before anything is written, so a control string
+  that FORMAT refuses writes nothing, not half a question.
+- At the end of what there is to read, Ctrl-D at a terminal, a question
+  is the END-OF-FILE that READ-LINE signals, as it is under SBCL; Ctrl-C
+  gives it up like any line that is being typed.
+- No bell. SBCL rings the terminal's before YES-OR-NO-P asks. The machine
+  has a sound card and `clara.sound:beep`, but lisp/boot.lisp is the
+  language and is there before any driver, and a question that makes a
+  noise nobody asked for is Julio's to want (issue #392).
+- PARSE-INTEGER is Lisp as well, in lisp/boot.lisp, though it calls
+  nothing that it was given, which is why the functions that say what
+  kind of character a character is went into C (above). What it does with
+  blanks, a sign, a part of the string, junk and the place where it
+  stopped is a dozen cases that lean on each other, and SBCL can be asked
+  about them at every run of the tests only when the function is one that
+  SBCL can read. What that costs the boot that collects at every safe
+  point was measured, and ROADMAP.md has the figures.
+- A blank is one of the five characters that SBCL's passes over: the
+  space, the tab, and the three that end a line or a page. The backspace,
+  the rubout and the spaces beyond ASCII are none, there as here.
+- The digits are added up with the sign, below zero for a number that
+  begins with a minus, so the least integer that there is can be read:
+  it lies one further from zero than the greatest, and a sum that went up
+  first and changed its sign at the end would stop one short of it. A
+  number that is too large for an integer of 63 bits is the error of the
+  arithmetic that came to it, as everywhere: never the wrong number.
+- With `:junk-allowed` the look stops behind the last digit and gives
+  that place, also when blanks follow; without it the blanks after the
+  number are passed over and the place is the end. Both are SBCL's.
+- A string that is not an integer and nothing else is a PARSE-ERROR, the
+  type that Common Lisp names for it, and says which of the two it is:
+  `PARSE-INTEGER found no integer in "seven"`, or `found more than an
+  integer in "7x"`. The type has nothing to say for itself, so the
+  condition is made with its words (`%make-condition`). What is wrong
+  with the call, something that is no string, a radix that is none, a
+  part that the string has not, is a plain error and no PARSE-ERROR: a
+  program that handles what a person typed should not swallow its own
+  mistake.
+- What a form asks can be answered in a session of the boot test: a line
+  `^A text` is typed on the serial port where a form reads a line
+  (tools/boottest.sh), and in the manual a line of the machine's ends
+  with the answer in `<kbd class="answer">` (site/build.py), so that the
+  manual shows a question and `make test` asks it. A question in a
+  window is answered on the keyboard, with `^T`.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

@@ -601,6 +601,293 @@
        (list (clara.trim-tests::string-trim "a" "ab a ba") (clara.trim-tests::string-left-trim "a" "ab a ba")
              (clara.trim-tests::string-right-trim "a" "a b a ba")))
 
+;;; The integer in a string. PARSE-INTEGER is Lisp as well, in boot.lisp,
+;;; and SBCL's own is the second opinion on it: the lines of the file from
+;;; %PAST-BLANKS to the empty line after PARSE-INTEGER are read into a
+;;; package where the name is another symbol, with %PART-END from further
+;;; up in the file, and the condition that the substrate makes for it is
+;;; made here of a type below PARSE-ERROR that says what it was told. Both
+;;; are given the same calls, which chance picks: blanks, a sign, digits of
+;;; the radix and blanks, any of them there or not, now and then with
+;;; something after them or in a string of anything; a radix from 2 to 36,
+;;; ten more often than not; a part of the string, which the string may not
+;;; have; junk allowed or not; and sometimes what is no string, no radix or
+;;; no place in a string. Two answers are the same when both give the same
+;;; integer, or NIL, and the same place where the look stopped, or when
+;;; both refuse. The digits are ASCII's: SBCL takes those of other scripts
+;;; too (issue #382). And the integers are the kernel's, of 63 bits: the
+;;; three functions that the definition reckons with are others in that
+;;; package, which refuse a result that has more, as the substrate's do, and
+;;; an integer of SBCL's that has more counts as refused. So the sum is
+;;; held to stay an integer of the kernel's on its way to one.
+
+(defpackage "CLARA.PARSE-TESTS"
+  (:use "COMMON-LISP")
+  (:shadow "PARSE-INTEGER" "+" "*" "-"))
+
+(macrolet ((of-the-kernel (name)
+             `(defun ,(intern (string name) "CLARA.PARSE-TESTS") (&rest numbers)
+                (let ((result (apply #',name numbers)))
+                  (if (typep result '(signed-byte 63))
+                      result
+                      (error "the result is an integer too large for a fixnum, and there are no larger integers yet"))))))
+  (of-the-kernel +)
+  (of-the-kernel *)
+  (of-the-kernel -))
+
+;; What SBCL answered, as the kernel can answer it.
+(defun of-63-bits (answer)
+  (if (and (consp (first answer)) (integerp (first (first answer))) (not (typep (first (first answer)) '(signed-byte 63))))
+      (list 'refused nil (third answer))
+      answer))
+
+(define-condition clara.parse-tests::said (parse-error)
+  ((said :initarg :said))
+  (:report (lambda (condition stream) (write-string (slot-value condition 'said) stream))))
+
+(defun clara.parse-tests::%make-condition (type said slots)
+  (declare (ignore slots))
+  (assert (eq type 'parse-error))
+  (make-condition 'clara.parse-tests::said :said said))
+
+;; The forms of boot.lisp from the line that begins with FROM to the empty
+;; line after the one that begins with LAST, evaluated in a package.
+(defun read-from-boot (package from last)
+  (let* ((text (file-text "lisp/boot.lisp"))
+         (start (search (format nil "~%~A" from) text))
+         (last (and start (search (format nil "~%~A" last) text :start2 start)))
+         (end (and last (search (format nil "~%~%") text :start2 (1+ last))))
+         (*package* (find-package package)))
+    (check t (and end t))
+    (with-input-from-string (in (subseq text start end))
+      (handler-bind ((warning #'muffle-warning))
+        (loop for form = (read in nil in)
+              until (eq form in)
+              do (eval form))))))
+
+(read-from-boot "CLARA.PARSE-TESTS" "(defun %part-end " "(defun %part-end ")
+(read-from-boot "CLARA.PARSE-TESTS" "(defun %past-blanks " "(defun parse-integer ")
+
+(defun parse-at-random (state)
+  (flet ((some-of (characters most &optional (count (random (1+ most) state)))
+           (coerce (loop repeat count collect (char characters (random (length characters) state))) 'string)))
+    (let* ((radix (if (< (random 10 state) 6) 10 (+ 2 (random 35 state))))
+           (blanks (coerce (list #\Space #\Space #\Space #\Tab #\Newline #\Page #\Return) 'string))
+           (digits (subseq "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" 0 (if (> radix 10) 62 radix)))
+           (string (concatenate 'string
+                                (some-of blanks 2)
+                                (pick state "" "" "" "-" "+")
+                                (some-of digits nil (pick state 0 1 1 2 3 5 19 40))
+                                (some-of blanks 2)
+                                (if (< (random 10 state) 2) (some-of "x.9 -+_z" 2) "")))
+           (chance (random 100 state))
+           (arguments nil))
+      (when (< chance 10)
+        (setq string (some-of (concatenate 'string "0123456789azAZ +-.x!"
+                                           (list #\Tab #\Newline #\Page #\Return #\Backspace #\Rubout (code-char 11)
+                                                 (code-char 14) (code-char 31) (code-char 160)))
+                              8)))
+      (let ((start (random (1+ (length string)) state)))
+        (when (< (random 10 state) 2)
+          (setq arguments (list* :end (pick state nil (+ start (random (1+ (- (length string) start)) state))) arguments)))
+        (when (< (random 10 state) 2)
+          (setq arguments (list* :start start arguments))))
+      (when (or (/= radix 10) (< (random 10 state) 2))
+        (setq arguments (list* :radix radix arguments)))
+      (when (< (random 2 state) 1)
+        (setq arguments (list* :junk-allowed (pick state t t nil 5) arguments)))
+      (cond ((< chance 2) (setq string (pick state 42 'abc nil #\7 (list #\1 #\2) (vector #\1 #\2))))
+            ((< chance 4) (setq arguments (list* :radix (pick state 1 37 0 nil "10" -10) arguments)))
+            ((< chance 6) (setq arguments (list* (pick state :start :end) (pick state -1 'a "1" 99 (1+ (length string)))
+                                                 arguments))))
+      (cons string arguments))))
+
+(let ((state (sb-ext:seed-random-state 233)) (apart nil) (refused 0) (large 0) (none 0) (stopped 0) (minus 0)
+      (rounds 20000))
+  (dotimes (round rounds)
+    (let* ((arguments (parse-at-random state))
+           (here (answer-of 'clara.parse-tests::parse-integer arguments))
+           (theirs (answer-of 'parse-integer arguments))
+           (there (of-63-bits theirs))
+           (values (first here)))
+      (unless (eq there theirs)
+        (incf large))
+      (cond ((eq values 'refused) (incf refused))
+            ((null (first values)) (incf none))
+            (t (when (minusp (first values)) (incf minus))
+               (when (and (stringp (first arguments)) (< (second values) (length (first arguments)))) (incf stopped))))
+      (unless (alike here there)
+        (push (list arguments here there) apart))))
+  (incf *checks* rounds)
+  (when apart
+    (failed "~D of ~D calls of PARSE-INTEGER gave another answer than SBCL's, the first of them ~S"
+            (length apart) rounds (first (last apart))))
+  ;; Chance has to come to what is refused, to an integer that the kernel has not, to a string that has
+  ;; no integer at its start when junk is allowed, to a look that stops before the end of the string,
+  ;; and to an integer below zero, and to none of them alone.
+  (check t (and (< (floor rounds 10) refused (floor rounds 2))
+                (< (floor rounds 100) large (floor rounds 5))
+                (< (floor rounds 50) none (floor rounds 3))
+                (< (floor rounds 50) stopped (floor rounds 2))
+                (< (floor rounds 20) minus (floor rounds 2)))))
+;; What a refusal says, and of what type it is: a string that is no integer
+;; and nothing else is a PARSE-ERROR, and what is wrong with the call is not.
+(check '("PARSE-INTEGER found no integer in \"seven\""
+         "PARSE-INTEGER found no integer in \" - \""
+         "PARSE-INTEGER found more than an integer in \"7x\""
+         "PARSE-INTEGER found more than an integer in \"12 34\""
+         "PARSE-INTEGER takes a string, and 42 is not one"
+         "PARSE-INTEGER takes a radix, an integer from 2 to 36, and 37 is not one"
+         "\"42\" has no part from 3 to 2")
+       (mapcar (lambda (call) (condition-text (lambda () (apply 'clara.parse-tests::parse-integer call))))
+               '(("seven") (" - ") ("7x") ("12 34") (42) ("42" :radix 37) ("42" :start 3))))
+(check '(parse-error parse-error other other)
+       (mapcar (lambda (call)
+                 (handler-case (apply 'clara.parse-tests::parse-integer call)
+                   (parse-error () 'parse-error)
+                   (error () 'other)))
+               '(("seven") ("7x") (42) ("42" :start 3))))
+;; A radix that is none is refused whatever the string holds, also when
+;; nothing of the string is looked at; and one sign is taken, not two.
+(check '(refused refused refused)
+       (mapcar (lambda (radix)
+                 (first (answer-of 'clara.parse-tests::parse-integer (list "" :radix radix :junk-allowed t))))
+               '(1 37 nil)))
+(check '((nil 1) (nil 1) (nil 2) (5 2) (-5 2))
+       (mapcar (lambda (string) (first (answer-of 'clara.parse-tests::parse-integer (list string :junk-allowed t))))
+               '("--5" "+-5" " -" "+5" "-5")))
+;; The digits are taken with the sign: the least integer that there is can
+;; be read, which is one further from zero than the greatest, and neither
+;; has a neighbour beyond it.
+(check '((-4611686018427387904 20) (4611686018427387903 19) refused refused)
+       (mapcar (lambda (string) (first (answer-of 'clara.parse-tests::parse-integer (list string))))
+               '("-4611686018427387904" "4611686018427387903" "-4611686018427387905" "4611686018427387904")))
+
+;;; Questions. Y-OR-N-P and YES-OR-NO-P are Lisp too, one function in
+;;; boot.lisp that asks on *QUERY-IO* until it is answered, and SBCL's own
+;;; two are the second opinion on them: the lines of the file from %ASK to
+;;; the empty line after YES-OR-NO-P are read into a package where the two
+;;; names are other symbols. Both sides are asked the same questions and
+;;; typed the same lines, which chance picks, on a terminal that is made
+;;; up: here a stream of two functions, which keeps what is written and
+;;; gives the lines, as a stream of ClaraOS does; there what SBCL's two
+;;; read from, which take a character and let go of the rest of its line,
+;;; as they do at a terminal. Two answers are the same when both say yes or
+;;; both no, or both come to the end of what was typed, and when what was
+;;; written is the same to the character, but for the bell that SBCL rings
+;;; before YES-OR-NO-P asks, which leaves it a line further down.
+
+(defpackage "CLARA.QUESTION-TESTS"
+  (:use "COMMON-LISP")
+  (:shadow "Y-OR-N-P" "YES-OR-NO-P"))
+
+(read-from-boot "CLARA.QUESTION-TESTS" "(defun %ask " "(defun yes-or-no-p ")
+
+;; What is typed at a terminal, for SBCL: the lines, a character at a
+;; time, each with its end; and what is left of the line that is being
+;; read is let go of when the input is cleared.
+(defclass typed-lines (sb-gray:fundamental-character-input-stream)
+  ((lines :initarg :lines)
+   (line :initform nil)
+   (at :initform 0)))
+
+(defmethod sb-gray:stream-read-char ((stream typed-lines))
+  (with-slots (lines line at) stream
+    (cond ((and (null line) (null lines)) :eof)
+          (t (when (null line)
+               (setf line (concatenate 'string (pop lines) (string #\Newline))
+                     at 0))
+             (prog1 (char line at)
+               (incf at)
+               (when (= at (length line))
+                 (setf line nil)))))))
+
+(defmethod sb-gray:stream-unread-char ((stream typed-lines) character)
+  (declare (ignore character))
+  (decf (slot-value stream 'at))
+  nil)
+
+(defmethod sb-gray:stream-clear-input ((stream typed-lines))
+  (setf (slot-value stream 'line) nil))
+
+;; What a question gives and what it writes, here and there: (answer text).
+(defun asked-here (function lines arguments)
+  (let* ((written (make-string-output-stream))
+         (*query-io* (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                        :read-line (lambda () (pop lines))))
+         (answer (handler-case (if (apply function arguments) 'yes 'no)
+                   (end-of-file () 'the-end)
+                   (error () 'refused))))
+    (list answer (get-output-stream-string written))))
+
+(defun asked-there (function lines arguments)
+  (let* ((written (make-string-output-stream))
+         (*query-io* (make-two-way-stream (make-instance 'typed-lines :lines lines) written))
+         (answer (handler-case (if (apply function arguments) 'yes 'no)
+                   (end-of-file () 'the-end)
+                   (error () 'refused)))
+         (text (get-output-stream-string written)))
+    (list answer
+          (if (and (> (length text) 1) (char= (char text 0) (code-char 7)) (char= (char text 1) #\Newline))
+              (subseq text 2)
+              text))))
+
+(defun question-at-random (state)
+  (let ((lines (loop repeat (random 5 state)
+                     collect (pick state "y" "n" "Y" "N" "yes" "no" "YES" "No" " yes " "  no" "yes " "" " " " y" "maybe"
+                                   "nope" "yes please" "x" "y n" "0" (format nil "yes~C" #\Tab) (format nil "~Cn" #\Tab))))
+        (arguments (pick state nil nil (list nil) (list "Keep?") (list "Keep? ") (list "Keep ~A? " 'it) (list "")
+                         (list "two~%lines") (list "ends a line~%") (list "~D file~:P?" 2) (list "~A")))
+        (chance (random 100 state)))
+    (when (< chance 3)
+      (setq arguments (list (pick state 5 'keep))))
+    (list (pick state 'y-or-n-p 'yes-or-no-p) lines arguments)))
+
+(let ((state (sb-ext:seed-random-state 234)) (apart nil) (yes 0) (no 0) (ended 0) (refused 0) (again 0) (rounds 3000))
+  (dotimes (round rounds)
+    (destructuring-bind (name lines arguments) (question-at-random state)
+      (let ((here (asked-here (find-symbol (symbol-name name) "CLARA.QUESTION-TESTS") (copy-list lines) arguments))
+            (there (asked-there name (copy-list lines) arguments)))
+        (ecase (first here)
+          (yes (incf yes))
+          (no (incf no))
+          (the-end (incf ended))
+          (refused (incf refused)))
+        (when (search "Please type" (second here))
+          (incf again))
+        (unless (equal here there)
+          (push (list name lines arguments here there) apart)))))
+  (incf *checks* rounds)
+  (when apart
+    (failed "~D of ~D questions of Y-OR-N-P and YES-OR-NO-P were asked or answered another way than SBCL's, the first of them ~S"
+            (length apart) rounds (first (last apart))))
+  ;; Chance has to come to a yes, to a no, to the end of what was typed, to a question that cannot be
+  ;; asked, and to one that is asked again, and to none of them alone.
+  (check t (and (< (floor rounds 10) yes (floor rounds 2))
+                (< (floor rounds 10) no (floor rounds 2))
+                (< (floor rounds 10) ended (floor (* 2 rounds) 3))
+                (< (floor rounds 20) refused (floor rounds 5))
+                (< (floor rounds 4) again))))
+;; To the character: the question, a space, what an answer looks like; and
+;; for a line that is no answer what to type, and the question once more.
+(check (list 'yes (format nil "Keep IT? (y or n) ~%Please type \"y\" for yes or \"n\" for no.~%Keep IT? (y or n) "))
+       (asked-here 'clara.question-tests::y-or-n-p (list "maybe" "Yes") (list "Keep ~A?" 'it)))
+(check (list 'no (format nil "(yes or no) ~%Please type \"yes\" for yes or \"no\" for no.~%(yes or no) "))
+       (asked-here 'clara.question-tests::yes-or-no-p (list "n" " NO ") nil))
+;; The question begins a line, and nothing of it goes to *STANDARD-OUTPUT*
+;; or comes from *STANDARD-INPUT*, wherever those lead.
+(check (list "" 'yes (format nil "so far~%Go on? (y or n) "))
+       (let* ((written (make-string-output-stream)) (lines (list "y"))
+              (*query-io* (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                             :read-line (lambda () (pop lines))))
+              (answer nil))
+         (write-string "so far" *query-io*)
+         (list (with-output-to-string (*standard-output*)
+                 (with-input-from-string (*standard-input* "n")
+                   (setq answer (if (clara.question-tests::y-or-n-p "Go on?") 'yes 'no))))
+               answer
+               (get-output-stream-string written))))
+
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
 ;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define. A
@@ -2890,7 +3177,7 @@
 ;; Start and stop: the console takes the serial port and the screen from
 ;; where the substrate says they are, and hands the screen back.
 (new-machine)
-(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*))
+(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*query-io* *query-io*))
   (setq *pixels* (clara.unsafe:allocate-memory 8))
   (clara.host:set-serial-device :pl011 #x9000000)
   (attach-pl011 #x9000000)
@@ -2904,6 +3191,17 @@
   (check nil (fresh-line))
   (clara.host:type-bytes '(111 107 10))
   (check "ok" (read-line))
+  ;; A question is asked on the console and answered there (*QUERY-IO*), wherever the other two
+  ;; have been made to lead: what is written there is sent, and what is typed is read and echoed.
+  (check '(t t) (list (eq *query-io* *standard-output*) (eq *query-io* *standard-input*)))
+  (sent)
+  (clara.host:type-bytes '(121 101 115 10))
+  (check '("yes" "Sure? yes")
+         (list (with-output-to-string (*standard-output*)
+                 (with-input-from-string (*standard-input* "no")
+                   (write-string "Sure? " *query-io*)
+                   (write-string (read-line *query-io*))))
+               (string-right-trim '(#\Return #\Newline) (text-of (sent)))))
   (clara.console:stop)
   (check '(2 0) (clara.host:given-screen)))
 
@@ -2911,7 +3209,7 @@
 ;; screen, the cursor and the keys that it had when the world was saved:
 ;; that was another machine, and this one has no screen.
 (clara.host:reset-machine)
-(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*))
+(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*query-io* *query-io*))
   (setq *sent* nil
         clara.console::*screen* #x7fff0000
         clara.console::*lent* t
@@ -11332,6 +11630,22 @@
                                                 (cell-shows-p face 5 3 #\Space)))))
            (check '(("'(2))" "(list 1" "(setq *in-a-window* 8)" "(loop)" "(defvar *in-a-window* 7)" "(+ 1 2)") 0)
                   (list (clara.terminal:history) (wrong-pixels)))
+           ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: the stream is the
+           ;; window's for the listener that is in it, as the other two are. (Without that it is SBCL's
+           ;; own terminal here, which nothing is to be read from: so the line is read only when it is so.)
+           ;; The line that answers is the form's and not the prompt's, and is not remembered.
+           (type-text (format nil "(eq *query-io* *standard-output*)~%"))
+           (let ((own (eventually (lambda () (and (row-shows-p face 4 "T ") (row-shows-p face 5 "> ")
+                                                  (bar-at-p face 5 2 +ink+))))))
+             (check t own)
+             (when own
+               (type-text (format nil "(setq *in-a-window* (read-line *query-io*))~%seven~%"))
+               (check t (eventually (lambda ()
+                                      (and (equal "seven" (symbol-value (find-symbol "*IN-A-WINDOW*" "COMMON-LISP-USER")))
+                                           (row-shows-p face 3 "seven ") (row-shows-p face 4 "\"seven\" ")
+                                           (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)))))
+               (check '(("(setq *in-a-window* (read-line *query-io*))" "(eq *query-io* *standard-output*)") 0)
+                      (list (subseq (clara.terminal:history) 0 2) (wrong-pixels)))))
            (clara.windows:key-typed 4)             ; Ctrl-D at its prompt: it ends, and its window goes with it
            (check t (eventually (lambda () (and (null (clara.windows:windows)) (not (clara:thread-alive-p thread))))))
            (check '(0 nil) (list (wrong-pixels) clara.windows::*made*)))
