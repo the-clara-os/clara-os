@@ -1369,6 +1369,7 @@
                     :close (lambda () (clara:destroy-thread thread))))
          (*standard-output* (terminal-stream terminal))
          (*standard-input* (terminal-stream terminal))
+         (*query-io* (terminal-stream terminal))
          (*package* (find-package "COMMON-LISP-USER")))
     (write-line "ClaraOS: a form is evaluated, Ctrl-C stops it, and Ctrl-D closes the window")
     ;; A condition that comes all the way out of the listener is said, and

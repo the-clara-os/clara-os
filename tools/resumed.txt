@@ -260,6 +260,19 @@ T
 ^M sendkey ctrl-c
 ^T (k)
 (STOPPED T)
+> (defvar *asked* nil)
+*ASKED*
+> (defun ask () (setq *asked* (list (y-or-n-p "Keep it?") *query-io*)) (k))
+ASK
+> (list (clara:wait-event *seen* 60000) (car *asked*) (streamp (cadr *asked*)) (eq (cadr *asked*) *query-io*) ; a question
+        (until (and (shows 9 "> (ask)" '(2 0) '(6 0)) (shows 10 "Keep it? (y or n) y") (shows 11 "K "))))     ; that a form
+^T (ask)
+^T y
+(T T T NIL OK)
+> (list (y-or-n-p "And here?") (eq *query-io* *standard-output*))        ; asks in a window is asked and answered there,
+^A n
+And here? (y or n) n
+(NIL T)
 > (loop)
 ^C
 error: interrupted from the keyboard

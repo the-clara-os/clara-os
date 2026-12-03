@@ -1300,6 +1300,27 @@ static const struct {
     { "(digit-char-p 7)", "error: DIGIT-CHAR-P wants a character, and 7 is not one" },
     { "(digit-char -1)", "error: DIGIT-CHAR wants an integer that is not negative, and -1 is not one" },
     { "(digit-char 7 1)", "error: DIGIT-CHAR wants a radix, an integer from 2 to 36, and 1 is not one" },
+    /* the integer that a string has written out in it, and where the look stopped: blanks, a sign, digits, blanks */
+    { "(list (parse-integer \"42\") (multiple-value-list (parse-integer \" -7f \" :radix 16))"
+      " (multiple-value-list (parse-integer \"a 12 b\" :start 1 :end 5)))",
+      "(42 (-127 5) (12 5))" },
+    /* with junk allowed the look stops behind the last digit, and what does not begin with an integer gives NIL */
+    { "(mapcar (lambda (s) (multiple-value-list (parse-integer s :junk-allowed t))) '(\"7x\" \" 12 34\" \"x1\""
+      " \"-\"))",
+      "((7 1) (12 3) (NIL 0) (NIL 1))" },
+    /* a blank is a space, a tab or what ends a line or a page, and no other character that leaves no ink */
+    { "(list (parse-integer (format nil \"~A~A7~A~A\" (code-char 9) (code-char 10) (code-char 12) (code-char 13)))"
+      " (parse-integer (format nil \"~A7\" (code-char 11)) :junk-allowed t))",
+      "(7 NIL)" },
+    /* the digits are taken with the sign, so the least integer that there is can be read */
+    { "(parse-integer \"-4611686018427387904\")", "-4611686018427387904 20" },
+    { "(parse-integer \"7x\")", "error: PARSE-INTEGER found more than an integer in \"7x\"" },
+    { "(parse-integer \"seven\")", "error: PARSE-INTEGER found no integer in \"seven\"" },
+    { "(handler-case (parse-integer \"\") (parse-error () 'a-parse-error))", "A-PARSE-ERROR" },
+    { "(parse-integer 42)", "error: PARSE-INTEGER takes a string, and 42 is not one" },
+    { "(parse-integer \"42\" :radix 37)",
+      "error: PARSE-INTEGER takes a radix, an integer from 2 to 36, and 37 is not one" },
+    { "(parse-integer \"42\" :start 3)", "error: \"42\" has no part from 3 to 2" },
     /* a string of so many characters, all the same: the character of code 0 when none is named */
     { "(list (make-string 5 :initial-element #\\a) (make-string 0) (length (make-string 3))"
       " (char-code (char (make-string 2) 1)) (make-string 2 :initial-element #\\\xce\xbb))",
@@ -1474,6 +1495,21 @@ static const struct {
       " (list (read-line s) (read-line s) (read-line s) (read-line s) (read-line s nil 'end)))",
       "(\"one\" \"two\" \"\" \"four\" END)" },
     { "(read-line (make-string-input-stream \"\"))", "error: #<END-OF-FILE>" },
+    /* a question is asked on *QUERY-IO* and answered there: here that is a stream which keeps what is asked
+     * and gives the lines of a list. A line that begins with a y or an n answers, in either case, and any
+     * other is told what to type */
+    { "(defun asking (lines function &rest arguments)"
+      " (let* ((heard nil)"
+      " (*query-io* (clara:make-stream :write-string (lambda (text) (setq heard (cons text heard)))"
+      " :read-line (lambda () (pop lines)))))"
+      " (list (apply function arguments) (cl::%join (reverse heard)))))",
+      "ASKING" },
+    { "(asking '(\"maybe\" \"Yes\") #'y-or-n-p \"Keep ~A?\" 'it)",
+      "(T \"Keep IT? (y or n) \nPlease type \\\"y\\\" for yes or \\\"n\\\" for no.\nKeep IT? (y or n) \")" },
+    /* YES-OR-NO-P wants the word, with spaces around it or without, and there need be no question */
+    { "(asking '(\" NO \") #'yes-or-no-p)", "(NIL \"(yes or no) \")" },
+    { "(list (streamp *query-io*) (handler-case (let ((*query-io* 5)) (y-or-n-p)) (error (c) (princ-to-string c))))",
+      "(T \"5 is not a stream that can be written to\")" },
     /* the reader, from Lisp */
     { "(read-from-string \"(a b) c\")", "(A B) 5" },
     { "(read-from-string \"(a b) c\" t nil :start 5)", "C 7" },

@@ -475,7 +475,8 @@
   (setq *stream* (clara:make-stream :write-string #'write-text :read-line #'read-text-line)))
 
 ;; Take the machine's console over from the substrate: from here on,
-;; *STANDARD-OUTPUT* and *STANDARD-INPUT* are this file's. What this file
+;; *STANDARD-OUTPUT* and *STANDARD-INPUT* are this file's, and so is
+;; *QUERY-IO*, where a question is asked and answered. What this file
 ;; knew of a screen, of a cursor on it and of keys that were typed is
 ;; forgotten first: in a world that was saved and has started again, that
 ;; was another machine's.
@@ -496,7 +497,8 @@
           (use-screen address width height pitch red green blue row column)))))
   (make-console-stream)
   (setq *standard-output* *stream*
-        *standard-input* *stream*)
+        *standard-input* *stream*
+        *query-io* *stream*)
   *stream*)
 
 ;; The screen goes to whoever asks, to draw on all of it, and this console
