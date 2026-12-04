@@ -334,7 +334,7 @@
 
 (let* ((text (file-text "lisp/boot.lisp"))
        (start (search (format nil "~%;;; Sequences~%") text))
-       (end (and start (search (format nil "~%;;; Integers~%") text :start2 start)))
+       (end (and start (search (format nil "~%;;; Numbers~%") text :start2 start)))
        (part (search (format nil "~%(defun subseq ") text))
        (part-end (and part (search (format nil "~%~%") text :start2 (1+ part))))
        (*package* (find-package "CLARA.SEQUENCE-TESTS")))
@@ -1694,7 +1694,8 @@
 
 (defun any-type (depth)
   (case (chance (if (plusp depth) 31 24))
-    (0 "integer") (1 "fixnum") (2 (one-of "number" "real" "rational")) (3 "bit")
+    (0 "integer") (1 "fixnum")
+    (2 (one-of "number" "real" "rational" "float" "single-float" "double-float" "short-float" "long-float")) (3 "bit")
     (4 (let ((low (- (chance 12) 4))) (format nil "(integer ~D ~D)" low (+ low (chance 8)))))
     (5 (format nil "(integer ~D)" (- (chance 12) 4)))
     (6 (format nil "(integer * ~D)" (- (chance 12) 4)))
@@ -1717,7 +1718,7 @@
 (flet ((read-in (package text)
          (let ((*package* package)) (read-from-string text))))
   (let ((ours-subtypep (find-symbol "SUBTYPEP" "CLARA.CLOS")) (ours-typep (find-symbol "TYPEP" "CLARA.CLOS"))
-        (objects "(list 5 -3 0 1 300 #\\a 'a :b nil t \"abc\" \"\" (vector 1 2) (vector) '(1 . 2) '(1 2) '(a) #'car
+        (objects "(list 5 -3 0 1 300 1.5 -0.0 2.5d0 #\\a 'a :b nil t \"abc\" \"\" (vector 1 2) (vector) '(1 . 2) '(1 2) '(a) #'car
                         (make-instance 'parcel) (make-instance 'registered) (make-instance 'chest) (make-coin :value 1)
                         (make-condition 'leak :drops 1) (make-condition 'drip :drops 1))")
         (certain 0))

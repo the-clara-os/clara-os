@@ -55,6 +55,7 @@
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
           number real rational integer fixnum character symbol keyword boolean
+          single-float double-float short-float long-float
           sequence array package stream satisfies))
 
 (defpackage "CLARA.CLOS"
@@ -381,6 +382,7 @@
 (define-class 'standard-object 'standard-class (list (find-class 't)))
 (dolist (row '((structure-object t)
                (number t) (real number) (rational real) (integer rational) (fixnum integer)
+               (float real) (single-float float) (double-float float)
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
                (array t) (vector array sequence) (string vector)
@@ -429,8 +431,8 @@
 ;;;              any, * for a vector, a length, and (:MANY shape) for what
 ;;;              is no vector;
 ;;;   VAGUE      and a class and a range as it was written, for the numbers
-;;;              of that class in the range that are no integers: there are
-;;;              none here.
+;;;              of that class in the range that are no integers: the
+;;;              floats of it. There are no other such numbers here.
 ;;;
 ;;; Two forms that are EQUAL are one type, so what cannot be said in full
 ;;; stays in the form as it was written.
@@ -441,13 +443,64 @@
 
 ;; An end of a range of numbers as it is written: * or nothing for none,
 ;; an integer, or (integer) for one that is itself outside. What comes
-;; back is the last integer inside, or NIL.
-(defun bound (written low)
+;; back is the last integer inside, or NIL. A range of numbers that are
+;; not all integers can end at a float as well: FLOATS says so.
+(defun bound (written low &optional floats)
   (cond ((or (null written) (eq written '*)) nil)
         ((integerp written) written)
         ((and (consp written) (integerp (car written)) (null (cdr written)))
          (if low (1+ (car written)) (1- (car written))))
+        ((and floats (floatp written)) (whole-bound written low nil))
+        ((and floats (consp written) (floatp (car written)) (null (cdr written)))
+         (whole-bound (car written) low t))
+        (floats (error "~S is not where a range of numbers ends: a number is, (number), and *" written))
         (t (error "~S is not where a range of numbers ends: an integer is, (integer), and *" written))))
+
+;; The last integer inside a range that ends at a float: the float itself
+;; when it is a whole number and counts, and the next integer inward when
+;; it does not. A float that is past every integer here is refused: the
+;; integers of such a range are ones that are not here, and no form of a
+;; type says so.
+(defun whole-bound (float low outside)
+  (if (or (> float *most*) (< float *least*))
+      (error "TYPEP does not know a range of numbers that ends at ~S yet: it is past every integer here" float))
+  (let* ((whole (floor float)) (rest (- float whole)))
+    (cond (low (if (and (= rest 0) (not outside)) whole (1+ whole)))
+          ((and (= rest 0) outside) (1- whole))
+          (t whole))))
+
+;; Whether a number is in a range as it is written: nothing is rounded,
+;; a float and an integer are compared as the numbers that they are.
+(defun within-p (number low high)
+  (and (cond ((or (null low) (eq low '*)) t)
+             ((consp low) (> number (car low)))
+             (t (>= number low)))
+       (cond ((or (null high) (eq high '*)) t)
+             ((consp high) (< number (car high)))
+             (t (<= number high)))))
+
+;; Where a range of numbers can end, as it is written.
+(defun end-p (written)
+  (or (null written) (eq written '*) (numberp written)
+      (and (consp written) (numberp (car written)) (null (cdr written)))))
+
+;; A type of numbers that are not all integers, with a range or without:
+;; the integers of the range, for a type that has any, and its floats.
+;; SHORT-FLOAT is SINGLE-FLOAT and LONG-FLOAT is DOUBLE-FLOAT, as SBCL
+;; has them.
+(defun number-type (name arguments)
+  (let ((class (find-class (case name (short-float 'single-float) (long-float 'double-float) (t name))))
+        (low (car arguments)) (high (cadr arguments)))
+    (cond ((and (member low '(nil *)) (member high '(nil *)))
+           (list 'class class))
+          ((eq name 'rational)
+           (list 'or (list 'integer (bound low t) (bound high nil)) (list 'vague class low high)))
+          ((eq name 'real)
+           (list 'or (list 'integer (bound low t t) (bound high nil t)) (list 'vague class low high)))
+          ((and (end-p low) (end-p high))
+           (list 'vague class low high))
+          (t (error "~S is not where a range of numbers ends: a number is, (number), and *"
+                    (if (end-p low) high low))))))
 
 ;; The integers that fit in so many bits, with a sign or without.
 (defun byte-range (written signed)
@@ -506,11 +559,7 @@
     (boolean '(member t nil))
     (bit '(integer 0 1))
     (integer (list 'integer (bound (car arguments) t) (bound (cadr arguments) nil)))
-    ((rational real)
-     (let ((low (bound (car arguments) t)) (high (bound (cadr arguments) nil)))
-       (if (or low high)
-           (list 'or (list 'integer low high) (list 'vague (find-class name) (car arguments) (cadr arguments)))
-           (list 'class (find-class name)))))
+    ((rational real float single-float double-float short-float long-float) (number-type name arguments))
     (mod (if (and (integerp (car arguments)) (> (car arguments) 0))
              (list 'integer 0 (1- (car arguments)))
              (error "~S is not a type: MOD takes an integer above 0" (cons name arguments))))
@@ -545,6 +594,9 @@
                            (or (not (integerp (cadr form))) (>= object (cadr form)))
                            (or (not (integerp (caddr form))) (<= object (caddr form)))))
              (keyword (keywordp object))
+             (vague (and (floatp object)
+                         (subclass-p (class-of object) (cadr form))
+                         (within-p object (caddr form) (cadddr form))))
              (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
              (array (let ((kind (kind-of object)) (shape (cadddr form)))
                       (and (or (eq kind 'string) (eq kind 'vector))
@@ -620,22 +672,23 @@
 ;;;     standing for the objects that are of every class of IN and of
 ;;;     none of OUT.
 ;;;
-;;; What is no vector, an array that is not simple, a number that is no
-;;; integer and an integer that is no fixnum are not to be had here, and
-;;; are in the sets all the same: a type means what it means in Common
-;;; Lisp, so INTEGER is not inside FIXNUM, and VECTOR not inside
-;;; SIMPLE-VECTOR.
+;;; What is no vector, an array that is not simple, a number that is
+;;; neither an integer nor a float and an integer that is no fixnum are
+;;; not to be had here, and are in the sets all the same: a type means
+;;; what it means in Common Lisp, so INTEGER is not inside FIXNUM, and
+;;; VECTOR not inside SIMPLE-VECTOR.
 ;;;
 ;;; Some types have no set. What a function of SATISFIES says is not
 ;;; known, a MEMBER of something that is no integer, character or symbol
-;;; is one object of endlessly many alike, and a range that ends past the
-;;; integers that are here cannot be written down. Such a type is given a
-;;; set that is too large, or one that is too small, as the question
-;;; needs it (OVER): the first is inside the second for certain when
-;;; even the too large first is inside the too small second, and not
-;;; inside it for certain when something of the too small first is
-;;; outside the too large second. Otherwise the answer is that it is not
-;;; known, NIL and NIL.
+;;; is one object of endlessly many alike, a range that ends past the
+;;; integers that are here cannot be written down, and the floats of a
+;;; range are not counted out: a set has the floats of a class or none.
+;;; Such a type is given a set that is too large, or one that is too
+;;; small, as the question needs it (OVER): the first is inside the second
+;;; for certain when even the too large first is inside the too small
+;;; second, and not inside it for certain when something of the too small
+;;; first is outside the too large second. Otherwise the answer is that it
+;;; is not known, NIL and NIL.
 
 (defun fc-not (set)
   (cons (not (car set)) (cdr set)))
@@ -819,11 +872,19 @@
              (put set 5 (mapcar (lambda (kind)
                                   (if (member kind elements) (cons (cons t nil) many) (cons (cons nil nil) nil)))
                                 '(character character t t))))
-           (others () (put set 6 (list (cons (list class) nil)))))
+           (others () (put set 6 (list (cons (list class) nil))))
+           ;; The floats are the single ones and the double ones and no others, and the numbers that are
+           ;; REAL are those and the rational ones: said here, since no list of classes says that two
+           ;; classes are all there is of a third.
+           (floats () (put set 6 (append (nth 6 set)
+                                         (list (cons (list (find-class 'single-float)) nil)
+                                               (cons (list (find-class 'double-float)) nil))))))
       (if (eq (get name 'class) class)
           (case name
             ((t) (setq set (set-not set)))
-            ((number real rational) (integers) (others))
+            ((number rational) (integers) (others))
+            (real (integers) (put set 6 (list (cons (list (find-class 'rational)) nil))) (floats))
+            (float (floats))
             (integer (integers))
             (fixnum (put set 0 (list nil (list (cons *least* *most*)) nil)))
             (character (put set 1 all))
@@ -888,8 +949,8 @@
                                          '(character character t t)))
                       set))
              (vague (if over
-                        (let ((set (nothing)))
-                          (put set 6 (list (cons (list (cadr form)) nil)))
+                        (let ((set (class-set (cadr form))))
+                          (put set 0 (list nil nil nil))
                           set)
                         (nothing)))
              (t (if over (set-not (nothing)) (nothing)))))))
@@ -913,7 +974,7 @@
 ;;; otherwise an object of the type that is made of it: a list, a string
 ;;; or a vector with the elements of another sequence, the character that
 ;;; a string or a symbol of one letter stands for, the function of a name
-;;; or of a LAMBDA form.
+;;; or of a LAMBDA form, the float that is nearest to a number.
 
 (defun elements (sequence)
   (if (listp sequence)
@@ -946,6 +1007,12 @@
            (symbol-function object))
           ((and (subtypep type 'function) (consp object) (eq (car object) 'lambda))
            (eval (list 'function object)))
+          ((and (numberp object) (subtypep type 'double-float))
+           (float object 1.0d0))
+          ((and (numberp object) (subtypep type 'single-float))
+           (float object 1.0))
+          ((and (integerp object) (subtypep type 'float))
+           (float object))
           (t (error "~S cannot be made into the type ~S" object type)))))
 
 (defun coerce (object type)

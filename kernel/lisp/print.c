@@ -3,10 +3,11 @@
  * its package when the name alone would not find it from the package that
  * names are being read in, and bars when its name would not read back as
  * it is; a string gets its quotes; (QUOTE X) comes out as 'X, and what the
- * reader made of a backquote comes out as the backquote. A package, a
- * function, a structure and a condition have no text that reads back, and
- * print as #<PACKAGE "NAME">, #<FUNCTION NAME>, #S(NAME :SLOT value) and
- * #<TYPE "what it says">. lisp_princ writes for a person: no quotes, no
+ * reader made of a backquote comes out as the backquote. A float is
+ * written with the fewest digits that read back as the same float. A
+ * package, a function, a structure and a condition have no text that
+ * reads back, and print as #<PACKAGE "NAME">, #<FUNCTION NAME>, #S(NAME
+ * :SLOT value) and #<TYPE "what it says">. lisp_princ writes for a person: no quotes, no
  * bars, no package, and of a condition what it says and no more.
  *
  * A structure of a type whose name has %PRINTED on its property list is
@@ -183,6 +184,17 @@ static void print_character(struct printer *p, uint32_t code)
         put_number(p, code, 16);
     } else
         put_char(p, code);
+}
+
+/* A float, with the fewest digits that read back as the same one (float.c).
+ * It is written the same for a person as for the reader. */
+static void print_float(struct printer *p, int wide, uint64_t bits)
+{
+    char text[LISP_FLOAT_TEXT];
+    unsigned length = lisp_float_text(wide, bits, text);
+
+    for (unsigned i = 0; i < length; i++)
+        put_char(p, (uint8_t)text[i]);
 }
 
 /* What the reader's shorthand for (operator form) is, if it has one. */
@@ -424,7 +436,9 @@ static void print_object(struct printer *p, lisp x)
             print_character(p, lisp_character_code(x));
         else
             put_char(p, lisp_character_code(x));
-    } else if (lisp_is_symbol(x))
+    } else if (lisp_is_single(x))
+        print_float(p, 0, lisp_single_bits(x));
+    else if (lisp_is_symbol(x))
         print_symbol(p, x);
     else if (lisp_is_cons(x))
         print_list(p, x);
@@ -468,6 +482,8 @@ static void print_object(struct printer *p, lisp x)
         print_named(p, "LOCK", lisp_as_lock(x)->name);
     else if (lisp_is(x, LISP_EVENT))
         print_named(p, "EVENT", lisp_as_event(x)->name);
+    else if (lisp_is(x, LISP_DOUBLE))
+        print_float(p, 1, lisp_as_double(x)->bits);
     else if (lisp_is(x, LISP_NATIVE)) {
         put_text(p, "#<CODE of ");
         put_number(p, (uint64_t)lisp_fixnum_value(lisp_as_native(x)->bytes), 10);

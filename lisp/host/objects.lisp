@@ -43,6 +43,8 @@
 (defun kind-of (object)
   (cl:typecase object
     (cl:integer 'integer)
+    (cl:single-float 'single-float)
+    (cl:double-float 'double-float)
     (cl:character 'character)
     (cl:null 'null)
     (cl:symbol 'symbol)
@@ -107,13 +109,13 @@
 ;; is given a number the first time that it is asked for, one that looks
 ;; like an address of the machine's heap, a multiple of eight above where
 ;; that heap begins, and it has the same one whenever it is asked for
-;; again. NIL lies where the heap begins, and an integer or a character
-;; lies nowhere, as on the machine.
+;; again. NIL lies where the heap begins, and an integer, a character or
+;; a single float lies nowhere, as on the machine.
 (defvar *addresses* (make-hash-table :test 'eq :weakness :key))
 (defvar *last-address* #x400000000000)
 
 (defun address-of (object)
-  (cond ((cl:typep object '(or cl:integer cl:character)) nil)
+  (cond ((cl:typep object '(or cl:integer cl:character cl:single-float)) nil)
         ((null object) #x400000000000)
         ((gethash object *addresses*))
         (t (setf (gethash object *addresses*) (incf *last-address* 24)))))

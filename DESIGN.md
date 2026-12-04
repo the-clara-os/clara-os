@@ -40,8 +40,9 @@ manager, and the applications are Lisp programs loaded into that world.
   Since M20, classes, generic functions and methods ("Objects", below),
   and since 0.0.62 the directives of FORMAT ("The directives of FORMAT",
   below). Since 0.0.63 a time is taken apart, into the hour, the day and
-  the rest ("The clock", below). Later: floats, and the directives of
-  FORMAT for them.
+  the rest ("The clock", below). Since 0.0.94, floats, single ones and
+  double ones ("Floats", below). Later: the directives of FORMAT for
+  them.
 - **Interpreter first, compiler later.** The substrate evaluates Lisp with an
   interpreter written in C. A compiler is written in Lisp once the world
   can host it, which it is since M14a ("The compiler", below): it makes
@@ -219,9 +220,10 @@ architectures (kernel/vm.c).
 - A Lisp value is one 64-bit word, and its lowest bits say what it is
   (kernel/lisp/lisp.h). A clear lowest bit is a fixnum, the integer in the
   other 63. The lowest three bits tell a cons, a symbol, any other object
-  in the heap, and an immediate apart; an immediate is a character or a
-  marker, such as the one for a symbol without a value. Type tests for
-  the commonest things read no memory.
+  in the heap, and an immediate apart; an immediate is a character, a
+  marker, such as the one for a symbol without a value, or since 0.0.94
+  a single float ("Floats", below). Type tests for the commonest things
+  read no memory.
 - Every object in the heap begins with a header word: its type, a byte
   for the collector, and a length. Conses have one too, which makes them
   three words where two would do. In return the heap can be walked from
@@ -244,9 +246,9 @@ architectures (kernel/vm.c).
   expects. Text on its way in or out, the serial port and files, is
   UTF-8. The reader refuses text that is not well-formed UTF-8.
 - Integers are fixnums until there are larger ones. What the reader has no
-  object for, a float, a ratio, an integer too large, it refuses with an
-  error; it does not read it as a symbol, because the same text must not
-  mean one thing here and another under SBCL.
+  object for, a ratio, an integer too large, and until 0.0.94 a float, it
+  refuses with an error; it does not read it as a symbol, because the
+  same text must not mean one thing here and another under SBCL.
 - Packages work as in Common Lisp: a symbol is internal or external in the
   package that holds it, and a package that uses another finds the other's
   external symbols by name. The tables are vectors in the heap, so a saved
@@ -335,8 +337,9 @@ architectures (kernel/vm.c).
   program, not a fault of the machine.
 - Arithmetic gives the right integer or an error. A sum that leaves 63
   bits is refused, and so is a division that does not come out even,
-  for the reason the reader refuses a float: the same text must not mean
-  one thing here and another under SBCL.
+  for the reason the reader refuses a ratio: the same text must not mean
+  one thing here and another under SBCL. A sum with a float in it gives
+  the float that SBCL's gives ("Floats", below).
 - The same goes for the language: what the evaluator does not know it
   refuses, with an error that says so, where taking it for something
   else would change what a program means. `(declare (special ...))` is
@@ -2105,11 +2108,12 @@ architectures (kernel/vm.c).
   the piece whatever the rounding, a closed shape leaves nothing behind
   it, and no row has a streak to the right of a letter, which is what a
   sum that is off by one gives.
-- All of it is in whole numbers, the language having no others. A place
-  is a count of 256ths of a pixel, and a pixel that is covered is 131072,
-  twice 256 times 256, so the arithmetic of a letter of 400 pixels stays
-  far inside a fixnum. A place is rounded once, to the nearest 256th, the
-  upper of two that are as near.
+- All of it is in whole numbers, the language having had no others then
+  (floats came with 0.0.94). A place is a count of 256ths of a pixel,
+  and a pixel that is covered is 131072, twice 256 times 256, so the
+  arithmetic of a letter of 400 pixels stays far inside a fixnum. A place
+  is rounded once, to the nearest 256th, the upper of two that are as
+  near.
 - A curve is cut into as many pieces as it takes for none to lie further
   than a sixty-fourth of a pixel from it, across or down. FreeType allows
   a sixteenth. The pieces lie inside the curve, so what they cut off
@@ -2253,10 +2257,10 @@ architectures (kernel/vm.c).
   to the card in one piece.
 - A melody is a list, since this is Lisp: notes by their names, each for
   a step, a list for the notes that sound together, a number at its end
-  for how many steps. The language has no fractions, so there are none in
-  a melody: the tempo is how many steps there are to the minute, and a
-  melody with shorter notes has a quicker tempo and its longer notes
-  written as several steps.
+  for how many steps. The language had no fractions then, so there are
+  none in a melody: the tempo is how many steps there are to the minute,
+  and a melody with shorter notes has a quicker tempo and its longer
+  notes written as several steps.
 - Stopping lets go of a note as its end would: the step is cut to where
   it is and ten thousandths of a second more, which is its way down. So
   nothing clicks, and nothing has to know how to fade.
@@ -2698,7 +2702,8 @@ architectures (kernel/vm.c).
   was started again too. The substrate's part is one function,
   `%ADDRESS`, and the printer in C writes the same number where it can
   ask nobody, so that an error of the substrate's says which instance it
-  met. An integer or a character is a word by itself and lies nowhere:
+  met. An integer, a character or a single float is a word by itself and
+  lies nowhere:
   `:identity` writes nothing for one.
 - The other way would have been a number counted for each class,
   `#<ACCOUNT 2>` for the second account that was made. It comes out the
@@ -2826,12 +2831,12 @@ architectures (kernel/vm.c).
   place.
 - A type means what it means in Common Lisp, also where this system has
   less than the language. Every integer here is a FIXNUM, every array a
-  vector and a simple one, and no number is anything but an integer;
-  SUBTYPEP still says that INTEGER is not inside FIXNUM, VECTOR not
-  inside SIMPLE-VECTOR, and REAL not inside INTEGER, as SBCL does. A
-  program that asks is asking about the language, and the answers stay
-  true on the day there are larger integers, floats or arrays that
-  grow. What is the system's own shows in two places: a string is a
+  vector and a simple one, and a number is an integer or, since 0.0.94,
+  a float; SUBTYPEP still says that INTEGER is not inside FIXNUM, VECTOR
+  not inside SIMPLE-VECTOR, and REAL not inside the integers and the
+  floats, as SBCL does. A program that asks is asking about the
+  language, and the answers stay true on the day there are larger
+  integers, ratios or arrays that grow. What is the system's own shows in two places: a string is a
   vector of characters and nothing else, where SBCL has more kinds of
   string, and the elements of an array are characters or anything,
   since no vector here is made for one kind of number.
@@ -5095,6 +5100,125 @@ seconds (#396); the three lines that stand in the way of the most tests
 and had no issue, HANDLER-BIND and the restarts (#397), what the reader
 does not know after a `#` (#398) and ASSERT (#399); and the 82 tests
 that are answered with other values than they name (#402).
+
+## Floats (decided for issue #280, 2026-12-03)
+
+The issue came of the microGPT of *Loving Common Lisp* (issue #313), in
+which every number but a size or a count is a float, and it named three
+things to choose: which floats, who does the sums, and what is written.
+
+- **Both kinds.** SINGLE-FLOAT is the binary32 of IEEE 754 and
+  DOUBLE-FLOAT its binary64, which is what SBCL has; SHORT-FLOAT is
+  another name for the first and LONG-FLOAT for the second, as there. A
+  number with a point or an `e` is read as a single one, and one with a
+  `d` or an `l` as a double one. One kind alone would have been less to
+  build, and would have read `1.0d0` as something that it is not, or
+  written a sum of single floats with the digits of a double one: the
+  program that the issue came of asks for single floats by name and gets
+  a double one from `pi`.
+- **A single float is a word, and a double float an object.** The 32 bits
+  of a single float lie in the upper half of an immediate word, as the
+  code of a character lies in one (kernel/lisp/lisp.h): making one costs
+  nothing, the collector never sees one, and two of them are EQ exactly
+  when they are EQL. A double float has no room in a word beside a tag.
+  It is an object in the heap of two words, its header and its 64 bits,
+  which are no Lisp value: the collector passes them by as it passes the
+  characters of a string. The other way was a third word, the bits in two
+  halves that the collector takes for fixnums, with nothing for the
+  collector to learn; it would have made every double float half as large
+  again for a comparison that the collector's loop does not feel (500
+  collections took no longer). Two double floats of the same bits are two
+  objects and one number: EQL compares the bits, and so does whatever goes
+  by EQL, EQUAL, a key of CASE, MEMBER and its kin; EQ does not, which
+  Common Lisp allows of any number.
+- **The sums are done in integers** (kernel/lisp/float.c), and not by the
+  floating-point instructions of the processor. The kernels are built to
+  leave the floating-point registers alone (`-mgeneral-regs-only`): no
+  handler of an interrupt saves them, and no switch from one thread to
+  another moves them. To use them is to change that on both processors,
+  in the code that every interrupt and every switch goes through, and to
+  have two processors and the computer that builds the kernel each do a
+  sum its own way, with nothing but the standard to say that the three
+  agree. Done in integers, a sum is one piece of C: it is the same code
+  on both processors and in the program that the tests run on the
+  computer, where it was held against SBCL, and what was found there
+  holds on a machine. The price is speed. A product is four products of
+  32 bits and a division a loop of 64 steps, some tens of nanoseconds
+  where the processor takes one; a call of `+` through the evaluator is
+  many times that already. When a program waits for its sums, the
+  registers can be saved and the functions of float.c given other
+  insides: nothing outside that file knows how a sum is done
+  (issue #404).
+- **A sum gives what SBCL's gives, to the bit**: the nearest float to the
+  result, and the even one of two that are as near, which is what IEEE
+  754 asks and what the processor does for SBCL. SBCL has the processor
+  stop at a result that is too large, at a division by zero and at zero
+  divided by zero, and makes an error of each; so do the functions here,
+  with the same three conditions, FLOATING-POINT-OVERFLOW,
+  DIVISION-BY-ZERO and FLOATING-POINT-INVALID-OPERATION. So there is no
+  infinity and nothing that is "not a number": nothing has to write one,
+  compare one or look out for one. A result too small for its kind is no
+  error there and none here: it is the nearest float, one of the small
+  ones that have fewer bits, or zero.
+- **An integer that meets a float** in a sum is made a float of its kind
+  first, the nearest one, and a single float that meets a double one is
+  made a double one, which changes nothing of it. A comparison is of the
+  numbers as they are: `(= 16777217 16777216.0)` is false, although the
+  nearest single float to the integer is that float, because the integer
+  is not rounded to be compared. Both are Common Lisp's rules.
+- **A float is read to the nearest one**, however many digits it has. The
+  digits are a whole number, of any length that a token can have, and it
+  is multiplied by a power of ten or divided by one in integers of up to
+  2,240 bits; nothing is rounded before the one rounding at the end. That
+  is what SBCL's reader comes to, which goes by a ratio. A float too
+  large for its kind fails the read, as it does there; one too small is
+  read as the nearest, zero in the end, as there.
+- **A float is written with the fewest digits that read back as the same
+  float**, and of those the nearest: the free-format algorithm of Burger
+  and Dybvig, which is SBCL's. From a thousandth to
+  below ten million a float is written out, and otherwise with one digit
+  before the point and a power of ten; a double float has a `d` there, and
+  `d0` where a single one has nothing. So `(+ 0.1 0.2)` is `0.3`, and
+  `(+ 0.1d0 0.2d0)` is `0.30000000000000004d0`.
+- **FLOOR, TRUNCATE, MOD and REM go SBCL's way**: the quotient is what the
+  division of the two floats gives, rounded as any division is, without
+  what follows its point; and what is left over is the number less the
+  divisor times that, in two steps that are each rounded. So `(floor 0.3
+  0.1)` is 3 and 0.0, where the two floats as they are divide to a little
+  under 3, and the two results need not add up to the number. The exact
+  quotient would be the better arithmetic and another answer than SBCL's,
+  and a program that runs here is to get what it gets there. The quotient
+  has to be a fixnum; MOD and REM, which do not give it, take one of any
+  size.
+- **The types.** FLOAT is a class below REAL, with SINGLE-FLOAT and
+  DOUBLE-FLOAT below it, and `(float 0.0 1.0)`, `(single-float * 0.0)`
+  and `(real 0.5 2)` are ranges that can end at a float. SUBTYPEP knows
+  that a REAL is a RATIONAL or a FLOAT and nothing else, and a FLOAT a
+  single one or a double one: that is said where a class is made a set
+  (`class-set`, lisp/clos.lisp), since no list of classes says that two
+  classes are all there is of a third. The floats of a range are not
+  counted out, so a set has the floats of a class or none, and some
+  questions about ranges are answered "not known" (issue #304). COERCE
+  makes the nearest float of a number.
+- **What is not there** has an issue each. SQRT, EXP, LOG and their kin
+  (#281), and with them a power with a float in it: EXPT refuses one,
+  since a float multiplied by itself so many times comes to another last
+  digit than the `pow` of SBCL's. CEILING, ROUND and the four that give
+  a float (#405). What takes a float apart, DECODE-FLOAT and its
+  relations (#406), and the constants, MOST-POSITIVE-SINGLE-FLOAT and
+  the others (#407). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
+  without a letter is always a single float (#408). The directives
+  of FORMAT for a number with a fraction (#200). SLEEP takes whole
+  seconds (#409). And what counts with `<` takes a float where SBCL
+  refuses one, DOTIMES and NTH among them (#410).
+- **An image** of before has another format: a new type of object and a
+  new kind of immediate word (FORMAT 8, kernel/lisp/image.c).
+- **SBCL was asked by hand**, with forms that chance wrote, of the C as a
+  program on the computer (ROADMAP.md has the counts). The texts of the
+  self-test hold the edges at every boot, on both processors, and the
+  host tests the types at every run; a change to float.c is held against
+  SBCL again by whoever makes it, until something does that at every run
+  (issue #413).
 
 ## Conventions
 

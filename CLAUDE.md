@@ -1236,7 +1236,7 @@ Rules:
   its end first, so `%part-end`, which measures, is for strings and
   vectors. SBCL never loads this file and is the second opinion on
   these functions all the same: the host tests read the part of the
-  file from the line `;;; Sequences` to the line `;;; Integers`, and
+  file from the line `;;; Sequences` to the line `;;; Numbers`, and
   SUBSEQ, into a package where the names are other symbols, and give
   both the same 20,000 calls that chance makes (lisp/host/tests.lisp,
   "Sequences"). So a function on sequences belongs in that part of the
@@ -1318,6 +1318,50 @@ Rules:
   END-OF-FILE alone, which is why no text has one.
   A session answers a question with `^A`, and the manual with
   `<kbd class="answer">` (below).
+- Floats (Julio's issue #280; DESIGN.md has what was decided). A float
+  is a single one, 32 bits in the upper half of an immediate word
+  (`LISP_SINGLE`, lisp.h), or a double one, an object of the type
+  `LISP_DOUBLE` whose one word after the header is 64 bits and no Lisp
+  value. kernel/lisp/float.c is the one place that does anything with
+  the bits, and it does it in integers: the kernels are built with
+  `-mgeneral-regs-only`, no handler saves a floating-point register and
+  no thread switch moves one, so nothing in the kernel says `float` or
+  `double`, in a declaration or in a constant. A number is taken apart
+  there (`unpack`), worked on, and put together (`pack`), which is the
+  one place that rounds; whatever lost bits on the way says so in the
+  lowest bit of its fraction. A new function on floats is written from
+  those, and gives what SBCL gives to the bit: where SBCL's answer is
+  several rounded steps, as FLOOR's is, the steps are SBCL's
+  (src/compiler/float-tran.lisp of its sources says which), and not the
+  better arithmetic. What SBCL makes an error of is one here, by what
+  the function returns (`enum lisp_float_error`), so no function makes
+  an infinity or a "not a number", and nothing else has to know of them.
+  EQL is not EQ: two double floats of the same bits are two objects, and
+  what compares numbers or keys compares them with `eql` (builtin.c), as
+  EQUAL does. The functions in C that take a number take a float as well
+  and say `NUMBER(x)`; the ones that count or index go on saying
+  `INTEGER(x)`. After a change to float.c, or to how builtin.c uses it,
+  build the evaluator as a program and hold it against SBCL with forms
+  that chance writes, numbers at the edges of both formats among them,
+  tokens of many digits, and every kind of error by its type, with and
+  without a collection at every safe point and with the sanitizers:
+  ROADMAP.md says how it was done and what counts as agreeing, since
+  SBCL has integers and ratios that are not here (issue #413 is
+  about having that done at every run). The evaluator's texts hold the
+  edges on both processors at every boot, and are few on purpose; the
+  reader's and the printer's texts have the forms of a float;
+  tools/session.txt types a few at every first prompt, through code for
+  the processor too, which leaves a float to the functions in C; and
+  tools/resumed.txt asks for a double float that the first session left
+  in the world. In lisp/boot.lisp the line `;;; Numbers` is where the
+  host tests stop reading the sequences; ABS is in C, and EXPT refuses a
+  float until there are EXP and LOG (issue #281). In lisp/clos.lisp the
+  floats of a type are the form `vague`, a class and a range as it was
+  written, and `class-set` says that REAL is RATIONAL and the two kinds
+  of float and that FLOAT is those two, which no list of classes says;
+  the names of the float types are among what chance writes for
+  SUBTYPEP and TYPEP in the host tests, and a MEMBER of a float is not,
+  being one object of endlessly many alike to a set.
 - The object system (lisp/clos.lisp; DESIGN.md has what was decided) is
   the second file that SBCL cannot load as it stands: it gives Common
   Lisp's own names their meaning, DEFCLASS and the rest. Its first four
@@ -1595,7 +1639,7 @@ Rules:
   generic function has no parameter for, which is what it says itself
   here and in the standard, and NIL in SBCL when the generic function
   takes more arguments after it. A form of the transcript has no
-  ratio and no floating-point number, which the kernel does not read;
+  ratio, which the kernel does not read;
   and a DEFGENERIC that is evaluated again there has no `:method` in the
   earlier one, since SBCL takes the methods of an earlier DEFGENERIC
   away and this file leaves them (issue #268). The
@@ -3065,8 +3109,9 @@ Rules:
   a new type gets a name in `enum lisp_type` before LISP_FREE, a case
   there, its tag in `object_of` (heap.c), and a count in the census line
   of lisp.c. Every word after its header has to be a Lisp value, as it
-  is for every type but strings, or the collector has to be told
-  otherwise where it looks into an object.
+  is for every type but strings and double floats, or the collector has
+  to be told otherwise where it looks into an object
+  (`look_into_the_waiting`).
 - A safe point is `safe_point()` in eval.h, a look at `lisp_attention`,
   and `attend()` in eval.c is the call behind it. Whatever brings about
   something for a thread to see at a safe point sets that word: the

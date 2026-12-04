@@ -176,6 +176,8 @@ static inline __attribute__((always_inline)) uint64_t words_of(lisp header)
         return sizeof(struct lisp_event) / sizeof(lisp);
     case LISP_NATIVE:
         return sizeof(struct lisp_native) / sizeof(lisp);
+    case LISP_DOUBLE:
+        return sizeof(struct lisp_double) / sizeof(lisp);
     case LISP_FREE:
         return length;
     }
@@ -401,9 +403,10 @@ void lisp_heap_state(struct lisp_heap *state)
 }
 
 /* The object that a value points at, or NULL when it is a value that
- * points at nothing, a fixnum or a character. Anything else that is not
- * an object in the heap means that somebody held on to one across a safe
- * point without the collector knowing, or wrote where it should not have. */
+ * points at nothing, a fixnum, a character or a single float. Anything
+ * else that is not an object in the heap means that somebody held on to
+ * one across a safe point without the collector knowing, or wrote where
+ * it should not have. */
 static lisp *object_of(lisp x)
 {
     static const uint8_t tag_of[LISP_TYPES] = {
@@ -411,6 +414,7 @@ static lisp *object_of(lisp x)
         [LISP_VECTOR] = LISP_TAG_OBJECT,    [LISP_PACKAGE] = LISP_TAG_OBJECT,  [LISP_FUNCTION] = LISP_TAG_OBJECT,
         [LISP_STRUCTURE] = LISP_TAG_OBJECT, [LISP_CONDITION] = LISP_TAG_OBJECT, [LISP_THREAD] = LISP_TAG_OBJECT,
         [LISP_LOCK] = LISP_TAG_OBJECT,      [LISP_EVENT] = LISP_TAG_OBJECT,    [LISP_NATIVE] = LISP_TAG_OBJECT,
+        [LISP_DOUBLE] = LISP_TAG_OBJECT,
     };
     lisp *object = lisp_object(x);
     uint64_t type;
@@ -451,9 +455,10 @@ void lisp_reach(lisp x)
 
 /* Look into every object that waits: whatever it holds is in use too.
  * Every word after the header of an object is a value, except in a
- * string, which holds none. The last value of an object is followed at
- * once, without waiting: that is the CDR of a cons, so a list of any
- * length takes one place in g_marks, and the collector never calls itself.
+ * string and in a double float, which hold none. The last value of an
+ * object is followed at once, without waiting: that is the CDR of a cons,
+ * so a list of any length takes one place in g_marks, and the collector
+ * never calls itself.
  *
  * This loop and the walk of the heap in lisp_collect are where a
  * collection spends its time, and where the machine is emulated a loop is
@@ -472,7 +477,7 @@ __attribute__((aligned(1024))) static void look_into_the_waiting(void)
 
         while (object) {
             lisp header = *object;
-            uint64_t words = (header & 0xff) == LISP_STRING ? 1 : words_of(header);
+            uint64_t type = header & 0xff, words = type == LISP_STRING || type == LISP_DOUBLE ? 1 : words_of(header);
 
             *object = (header & ~MARK_MASK) | SCANNED;
             for (uint64_t i = 1; i + 1 < words; i++)
@@ -662,6 +667,14 @@ lisp lisp_make_string(const uint32_t *chars, uint64_t length)
 lisp lisp_make_vector(uint64_t length)
 {
     return (lisp)(uintptr_t)lisp_alloc(LISP_VECTOR, length) | LISP_TAG_OBJECT;
+}
+
+lisp lisp_double(uint64_t bits)
+{
+    struct lisp_double *d = lisp_alloc(LISP_DOUBLE, 0);
+
+    d->bits = bits;
+    return (lisp)(uintptr_t)d | LISP_TAG_OBJECT;
 }
 
 lisp lisp_make_condition(lisp type, lisp message, lisp slots)

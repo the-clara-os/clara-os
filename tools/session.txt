@@ -43,6 +43,15 @@ T
 QUICK
 > (list (clara.native:translated-p 'slow) (clara.native:translated-p 'quick) (slow 1000) (quick 1000) (quick 1000 2))
 (NIL T 499500 499500 999000)
+> (list (quick 4 0.5) (slow 4 0.5d0) (+ 0.1 0.2) (+ 0.1d0 0.2d0) (/ 1 3.0) 1e7)
+(3.0 3.0d0 0.3 0.30000000000000004d0 0.33333334 1.0e7)
+> (floor -5.5 2)
+-3
+0.5
+> (/ 1.0 0)
+error: division by zero
+> (defvar *third* (/ 1 3.0d0))
+*THIRD*
 > (list (handler-case (quick 'a) (error () 'not-a-number)) (handler-case (slow 'a) (error () 'not-a-number)))
 (NOT-A-NUMBER NOT-A-NUMBER)
 > (defun spin (n) (loop (setq n (+ n 1))))
@@ -60,12 +69,12 @@ POINT
 *DEPTH*
 > (defun depth () *depth*)
 DEPTH
-> (car '(a . b)) 'hello "world" #\! (values) (list 1.5)
+> (car '(a . b)) 'hello "world" #\! (values) (list 1/2)
 A
 HELLO
 "world"
 #\!
-error: a ratio or a floating-point number, which this Lisp does not have yet, at line 1, column 50
+error: a ratio, which this Lisp does not have yet, at line 1, column 50
 > (defun forever (n) (+ 1 (forever n)))
 FOREVER
 > (forever 1)

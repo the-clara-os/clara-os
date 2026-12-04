@@ -25,7 +25,7 @@
 ;;;; of the pitch; it begins and ends over a few thousandths of a second,
 ;;;; since a wave that is there at once, or gone at once, is heard as a
 ;;;; click. All of it is worked out in whole numbers, the language having
-;;;; no others.
+;;;; had no others when it was written.
 ;;;;
 ;;;; A machine without a sound card plays nothing, and that is no error:
 ;;;; every function here then gives NIL and does nothing else, so that a
