@@ -7,10 +7,13 @@
  *   .001   a cons
  *   .011   a symbol
  *   .101   any other object in the heap, whose first word says which
- *   .111   an immediate: a character, or a marker
+ *   .111   an immediate: a character, a single float, or a marker
  *
  * The three in the middle are addresses in the heap (heap.c), which are
- * multiples of 8, with the tag added. Every object in the heap begins with
+ * multiples of 8, with the tag added. A number is a fixnum or a float. A
+ * single float is the 32 bits that IEEE 754 gives it, in the upper half of
+ * its word, and lies nowhere, like a character; a double float has 64 and
+ * is an object in the heap (float.c does the sums of both). Every object in the heap begins with
  * a header word, conses included: its type in the lowest byte, a byte that
  * the collector marks in, and a length in the other 48 bits, the characters
  * of a string or the items of a vector. With a header on everything the
@@ -32,6 +35,7 @@ typedef uint64_t lisp;
 #define LISP_TAG_IMMEDIATE 7ULL
 
 #define LISP_CHARACTER 0x07ULL /* the lowest byte of a character; its code point is in the bits above */
+#define LISP_SINGLE    0x87ULL /* the lowest byte of a single float; its bits are the upper half of the word */
 #define LISP_UNBOUND   0x0fULL /* in a symbol's value or function: there is none */
 #define LISP_FREED     0x00007deaddeaddedULL /* what the collector fills freed memory with: as a value, the
                                                 address of an object where nothing is mapped */
@@ -55,6 +59,7 @@ enum lisp_type {
     LISP_LOCK,
     LISP_EVENT,
     LISP_NATIVE, /* code for the processor, which lies outside the heap: this is what holds on to it (native.c) */
+    LISP_DOUBLE, /* a double float */
     LISP_FREE, /* no object: memory that the collector found unused, as long as its length says */
     LISP_TYPES
 };
@@ -211,6 +216,15 @@ struct lisp_event {
     lisp waiting; /* an address: the threads in WAIT-EVENT, in order of arrival */
 };
 
+/* A double float: a header and the 64 bits of the number as IEEE 754 lays
+ * them out. Like the characters of a string they are no Lisp value, and
+ * the collector does not look at them. Two of these with the same bits are
+ * the same number and are two objects: EQL says so, and EQ does not. */
+struct lisp_double {
+    lisp header;
+    uint64_t bits;
+};
+
 static inline lisp lisp_header(enum lisp_type type, uint64_t length)
 {
     return length << 16 | type;
@@ -249,6 +263,21 @@ static inline lisp lisp_character(uint32_t code)
 static inline uint32_t lisp_character_code(lisp x)
 {
     return (uint32_t)(x >> 8);
+}
+
+static inline int lisp_is_single(lisp x)
+{
+    return (x & 0xff) == LISP_SINGLE;
+}
+
+static inline lisp lisp_single(uint32_t bits)
+{
+    return (lisp)bits << 32 | LISP_SINGLE;
+}
+
+static inline uint32_t lisp_single_bits(lisp x)
+{
+    return (uint32_t)(x >> 32);
 }
 
 static inline int lisp_is_cons(lisp x)
@@ -334,6 +363,16 @@ static inline struct lisp_native *lisp_as_native(lisp x)
     return lisp_object(x);
 }
 
+static inline struct lisp_double *lisp_as_double(lisp x)
+{
+    return lisp_object(x);
+}
+
+static inline int lisp_is_float(lisp x)
+{
+    return lisp_is_single(x) || lisp_is(x, LISP_DOUBLE);
+}
+
 static inline unsigned lisp_symbol_flags(lisp symbol)
 {
     return (unsigned)lisp_length(lisp_as_symbol(symbol)->header);
@@ -414,6 +453,7 @@ lisp     lisp_cons(lisp car, lisp cdr);
 lisp     lisp_make_string(const uint32_t *chars, uint64_t length); /* chars may be NULL, to fill it in later */
 lisp     lisp_make_vector(uint64_t length);                /* of fixnum zeroes */
 lisp     lisp_make_condition(lisp type, lisp message, lisp slots);
+lisp     lisp_double(uint64_t bits);                       /* a double float of those bits */
 
 /* symbol.c: symbols, and the packages that find them by name. A name here
  * is characters and how many, as the reader has them. */
@@ -464,6 +504,33 @@ size_t lisp_utf8_length(const void *text, size_t size);   /* which is this many 
  * number has to be printed between bars. */
 enum lisp_number { LISP_NOT_A_NUMBER, LISP_INTEGER, LISP_RATIO, LISP_FLOAT };
 enum lisp_number lisp_number_syntax(const uint32_t *s, uint64_t length);
+
+/* float.c: floating-point numbers. A float is its bits there, 32 or 64 of
+ * them in a word, and `wide` says which: nothing is made in the heap. What
+ * can go wrong with a sum is said in what it returns, and the result is
+ * written only when nothing did. */
+enum lisp_float_error {
+    LISP_FLOAT_FINE,
+    LISP_FLOAT_OVERFLOW,         /* the result is further from zero than any float of the format */
+    LISP_FLOAT_DIVISION_BY_ZERO,
+    LISP_FLOAT_INVALID,          /* zero divided by zero */
+};
+enum lisp_rounding { LISP_ROUND_DOWN, LISP_ROUND_TO_ZERO }; /* FLOOR, and TRUNCATE */
+#define LISP_FLOAT_TEXT 32 /* characters that are room enough for any float as text */
+uint64_t lisp_float_of_integer(int wide, int64_t n);    /* the nearest float to an integer */
+uint64_t lisp_float_widen(uint32_t single);             /* a single float as the double float that it also is */
+enum lisp_float_error lisp_float_narrow(uint64_t wide, uint32_t *single); /* and the nearest single one to a double */
+enum lisp_float_error lisp_float_add(int wide, uint64_t a, uint64_t b, uint64_t *sum);
+enum lisp_float_error lisp_float_subtract(int wide, uint64_t a, uint64_t b, uint64_t *difference);
+enum lisp_float_error lisp_float_multiply(int wide, uint64_t a, uint64_t b, uint64_t *product);
+enum lisp_float_error lisp_float_divide(int wide, uint64_t a, uint64_t b, uint64_t *quotient);
+int      lisp_float_compare(int wide, uint64_t a, uint64_t b); /* below zero, zero or above it, as a is to b */
+int      lisp_float_compare_integer(int wide, uint64_t a, int64_t n); /* the same against an integer, exactly */
+uint64_t lisp_float_whole(int wide, uint64_t a, enum lisp_rounding how); /* without what follows its point */
+int      lisp_float_integer(int wide, uint64_t a, int64_t *n); /* such a float as an integer; 0 when it is no fixnum */
+unsigned lisp_float_text(int wide, uint64_t bits, char *text); /* as the printer writes it; how many characters */
+enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int *wide, uint64_t *bits); /* a token
+                                                           that lisp_number_syntax called a float */
 
 /* The characters that have names, for #\Space and the like. The printer
  * uses the first name a code has, the reader takes any, in either case.

@@ -27,7 +27,7 @@
           find find-if find-if-not position position-if position-if-not
           count count-if count-if-not search
           every some reduce sort getf get
-          zerop plusp minusp evenp oddp abs max min expt
+          zerop plusp minusp evenp oddp max min expt
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
           concatenate make-string make-array macroexpand
@@ -36,6 +36,7 @@
           simple-condition simple-error simple-warning
           type-error simple-type-error program-error control-error cell-error
           unbound-variable undefined-function arithmetic-error division-by-zero
+          floating-point-overflow floating-point-invalid-operation
           simple-condition-format-control simple-condition-format-arguments
           type-error-datum type-error-expected-type cell-error-name
           stream-error end-of-file parse-error reader-error
@@ -596,14 +597,17 @@
         (%set-aref sequence index (car elements))
         (setq elements (cdr elements))))))
 
-;;; Integers
+;;; Numbers
+;;;
+;;; The sums are in C (kernel/lisp/builtin.c), for an integer and for a
+;;; float, and ABS with them, which has a zero to put right. What is even
+;;; is an integer: LOGAND refuses a float, where REM would take one.
 
 (defun zerop (n) (= n 0))
 (defun plusp (n) (> n 0))
 (defun minusp (n) (< n 0))
-(defun evenp (n) (= (rem n 2) 0))
+(defun evenp (n) (= (logand n 1) 0))
 (defun oddp (n) (not (evenp n)))
-(defun abs (n) (if (< n 0) (- n) n))
 
 (defun max (n &rest more)
   (dolist (other more n)
@@ -613,7 +617,12 @@
   (dolist (other more n)
     (if (< other n) (setq n other))))
 
+;; A power of a float, or to one, is the business of EXP and LOG, which are
+;; not there yet: multiplying a float by itself so many times comes to
+;; another last digit than theirs.
 (defun expt (base power)
+  (if (or (floatp base) (floatp power))
+      (error "~S to the power ~S is a power with a float in it, which this Lisp does not have yet" base power))
   (if (< power 0)
       (error "~S to the power ~S is not an integer, and there are no ratios yet" base power))
   (let ((result 1))
@@ -1095,6 +1104,8 @@
 (define-condition undefined-function (cell-error) ())
 (define-condition arithmetic-error (error) ())
 (define-condition division-by-zero (arithmetic-error) ())
+(define-condition floating-point-overflow (arithmetic-error) ())
+(define-condition floating-point-invalid-operation (arithmetic-error) ())
 
 (define-condition stream-error (error) ())
 (define-condition end-of-file (stream-error) ())

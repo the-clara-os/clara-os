@@ -169,6 +169,43 @@ static const struct {
     { "#b101", "5" },
     { "#o17", "15" },
     { "#X3fffffffffffffff", "4611686018427387903" },
+    /* floats: single ones, and double ones with a D or an L before the exponent; what comes back is the fewest
+       digits that read as the same float, as SBCL writes them */
+    { "1.5", "1.5" },
+    { ".5", "0.5" },
+    { "-0.0", "-0.0" },
+    { "1e3", "1000.0" },
+    { "1.e3", "1000.0" },
+    { "6.02e+23", "6.02e23" },
+    { "9999999.0", "9999999.0" },
+    { "1.0E7", "1.0e7" },
+    { "0.001", "0.001" },
+    { "1s-4", "1.0e-4" },
+    { "0.1f0", "0.1" },
+    { "123456789.123456789", "1.2345679e8" },
+    { "3.4028235e38", "3.4028235e38" },
+    { "1e-45", "1.0e-45" },
+    { "7e-46", "0.0" },
+    { "1.5d0", "1.5d0" },
+    { "-1L0", "-1.0d0" },
+    { "0.1d0", "0.1d0" },
+    { "1d7", "1.0d7" },
+    { "123456789.123456789d0", "1.2345678912345679d8" },
+    { "1.7976931348623157d308", "1.7976931348623157d308" },
+    { "4.9d-324", "5.0d-324" },
+    { "1d-800", "0.0d0" },
+    /* the nearest float, whatever the count of digits: half way between two floats it is the even one, and a
+       digit forty places on tips it */
+    { "1.000000059604644775390625", "1.0" },
+    { "1.0000000596046447753906250000000000000000000000001", "1.0000001" },
+    /* the fewest digits that read back: where the end of what reads as the float counts and where it does not,
+       a last digit that lies half way, and a power of two, whose neighbour below is half as far away */
+    { "4.7515798e8", "4.7515798e8" },
+    { "3.525035e7", "3.525035e7" },
+    { "1.1047722e8", "1.1047722e8" },
+    { "2.4414063e-4", "2.4414063e-4" },
+    { "9.8607613e-32", "9.8607613e-32" },
+    { "(1.5 . 2.5d0)", "(1.5 . 2.5d0)" },
     /* symbols */
     { "foo", "FOO" },
     { "Foo-Bar", "FOO-BAR" },
@@ -292,11 +329,11 @@ static const struct {
     { "(a . b . c)", LISP_READ_ERROR },
     { "')", LISP_READ_ERROR },
     { "(a ' . b)", LISP_READ_ERROR },
-    { "1.5", LISP_READ_ERROR },
-    { ".5", LISP_READ_ERROR },
-    { "1e3", LISP_READ_ERROR },
     { "-1/2", LISP_READ_ERROR },
-    { "6.02e+23", LISP_READ_ERROR },
+    { "3.4028236e38", LISP_READ_ERROR }, /* a float further from zero than its kind goes */
+    { "1d309", LISP_READ_ERROR },
+    { "1e99999999999999999999", LISP_READ_ERROR },
+    { "1e800", LISP_READ_ERROR },
     { "4611686018427387904", LISP_READ_ERROR },
     { "-4611686018427387905", LISP_READ_ERROR },
     { "123456789012345678901234567890", LISP_READ_ERROR },
@@ -459,6 +496,12 @@ void lisp_selftest(void)
     if (lisp_character_code(lisp_character(0x10ffff)) != 0x10ffff || !lisp_is_character(lisp_character('a')) ||
         lisp_is_fixnum(lisp_character('a')) || lisp_is_character(LISP_UNBOUND))
         panic("lisp self-test: a character is not told apart from the other words");
+    if (lisp_single_bits(lisp_single(0xbfc00000u)) != 0xbfc00000u || !lisp_is_single(lisp_single(0)) ||
+        lisp_is_fixnum(lisp_single(0)) || lisp_is_character(lisp_single(0x00000700u)) ||
+        lisp_is_single(lisp_character(0x87)) || lisp_is_single(LISP_UNBOUND) || lisp_is(lisp_single(0), LISP_DOUBLE) ||
+        !lisp_is(lisp_double(1), LISP_DOUBLE) || lisp_as_double(lisp_double(~0ULL))->bits != ~0ULL ||
+        lisp_is_single(lisp_double(0)) || !lisp_is_float(lisp_double(0)) || lisp_is_float(lisp_fixnum(0)))
+        panic("lisp self-test: a float is not told apart from the other words, or does not keep its bits");
     if (!lisp_is_symbol(LISP_NIL) || lisp_is_cons(LISP_NIL) || lisp_is_fixnum(LISP_NIL) ||
         !lisp_is_cons(lisp_cons(LISP_NIL, LISP_NIL)) || !lisp_is(lisp_make_vector(0), LISP_VECTOR) ||
         lisp_is(lisp_make_vector(0), LISP_STRING) || lisp_is(lisp_fixnum(5), LISP_VECTOR))
@@ -633,7 +676,72 @@ static const struct {
     { "(ash -1024 -3)", "-128" },
     { "(ash 1 62)", TOO_LARGE },
     { "(list (logand 12 10) (logior 12 10) (logxor 12 10) (lognot 0))", "(8 14 6 -1)" },
-    { "(+ 1 \"2\")", "error: + wants an integer, and \"2\" is not one" },
+    { "(+ 1 \"2\")", "error: + wants a number, and \"2\" is not one" },
+    /* floats: what SBCL answers, to the digit. The sums are done in integers (float.c), so both processors and
+       the computer that builds the kernel come to the same bits */
+    { "(list 0.1 -0.0 1.0e-45 3.4028235e38 0.1d0 5.0d-324 1.7976931348623157d308)",
+      "(0.1 -0.0 1.0e-45 3.4028235e38 0.1d0 5.0d-324 1.7976931348623157d308)" },
+    { "(list (+ 0.1 0.2) (+ 0.1d0 0.2d0) (- 1.5 0.25) (* 1.1 1.1) (/ 1.0 3) (/ 1 3.0d0) (/ 2.0))",
+      "(0.3 0.30000000000000004d0 1.25 1.21 0.33333334 0.3333333333333333d0 0.5)" },
+    /* sums whose last bit hangs on a bit far down: one that is lost where two numbers are lined up, the carry
+       and the lower half of a product, what is left of a division */
+    { "(list (+ 1.0d0 1.1102230246251568d-16) (+ 1.0d0 1.1102230246251565d-16)"
+      " (* 0.0885566059920931d0 5.842492945260572d-9) (* 413823124.4414314d0 5536222.850812717d0)"
+      " (/ 3612.4009219348427d0 0.5204399959274242d0))",
+      "(1.0000000000000002d0 1.0d0 5.173913457650241d-10 2.2910170377273675d15 6941.051706638234d0)" },
+    /* an integer that meets a float is made a float of its kind, and a single float that meets a double one a
+       double one */
+    { "(list (+ 1 1.5) (+ 1.5 1.5d0) (* 2 0.5d0) (+ 0.1 0.1d0) (+ 16777217 0.0) (- 5 0.5 0.25d0) (1+ 0.5) (1- 0.5d0))",
+      "(2.5 3.0d0 1.0d0 0.20000000149011612d0 1.6777216e7 4.25d0 1.5 -0.5d0)" },
+    /* the two zeroes */
+    { "(list (- 0.0) (- 0.0 0.0) (+ -0.0 0) (+ -0.0) (* -1 0.0) (abs -0.0) (abs -1.5d0) (abs -5))",
+      "(-0.0 0.0 0.0 -0.0 -0.0 0.0 1.5d0 5)" },
+    /* a comparison is of the numbers themselves: no integer is rounded for it */
+    { "(list (= 0.0 -0.0) (= 1 1.0 1.0d0) (= 16777217 1.6777216e7) (< 16777216 1.6777217e7)"
+      " (< 9007199254740993 9007199254740992.0d0) (> 0.1 0.1d0) (/= 1 2.0 1.0) (< 1 1.5 2 2.5d0) (max 1 2.0) (min 1.0 1)"
+      " (< -1.5 -0.5) (> -0.5d0 -1.5) (< 1e30 5) (< 1.0e-30 1) (= 0.0 0) (> -0.0 -1))",
+      "(T T NIL NIL NIL T NIL T 2.0 1.0 T T NIL T T T)" },
+    /* two double floats of the same bits are EQL, and no two floats of different kinds are */
+    { "(list (eql 1.5 1.5) (eq 1.5 1.5) (eql 1.5d0 1.5d0) (eql 0.0 -0.0) (eql 1.0 1.0d0) (eql 1 1.0)"
+      " (equal '(1.5d0) (list 1.5d0)) (equal 1.0 1) (member 1.5d0 '(1 1.5d0)) (case 1.5d0 (1.5 'single) (1.5d0 'double)))",
+      "(T T T NIL NIL NIL T NIL (1.5d0) DOUBLE)" },
+    /* the quotient is what the division of the two floats gives, rounded, without what follows its point, and
+       what is left over is two rounded steps more: a third of 0.3 is 3 and nothing */
+    { "(list (multiple-value-list (floor 2.5)) (multiple-value-list (floor -5.5 2)) (multiple-value-list (truncate -2.5))"
+      " (multiple-value-list (floor 0.3 0.1)) (multiple-value-list (floor 1.0d0 0.1)) (multiple-value-list (floor -0.0))"
+      " (mod -1 3.0) (rem -5.5 2) (mod 7.378698e19 9))",
+      "((2 0.5) (-3 0.5) (-2 -0.5) (3 0.0) (9 0.09999998658895493d0) (0 -0.0) 2.0 -1.5 0.0)" },
+    { "(list (float 1) (float 1 1d0) (float 1.5d0) (float 1.5d0 1.0) (float 0.1 1d0) (float 16777217)"
+      " (float 4611686018427387903) (floatp 1.0) (floatp 1.5d0) (floatp 1) (numberp 1.5d0) (integerp 1.0) (zerop -0.0)"
+      " (minusp -1.0e-45) (plusp 0.5d0))",
+      "(1.0 1.0d0 1.5d0 1.5 0.10000000149011612d0 1.6777216e7 4.611686e18 T T NIL T NIL T T T)" },
+    /* a result too small for its kind is the nearest float all the same, and one too large is an error */
+    { "(list (* 1e-30 1e-30) (* 1e-30 1e-10) (/ 1e-30 1e30) (/ 5.0d-324 2) (/ 0.0 5) (* 3.4028235e38 1.0000001d0))",
+      "(0.0 1.0e-40 0.0 0.0d0 0.0 3.402823806667635d38)" },
+    { "(list (handler-case (/ 1 0.0) (division-by-zero () 'zero))"
+      " (handler-case (* 1e38 10) (floating-point-overflow () 'over))"
+      " (handler-case (/ 0 0.0) (division-by-zero () 'zero) (floating-point-invalid-operation () 'invalid))"
+      " (handler-case (* 1d308 10) (arithmetic-error () 'arithmetic)))",
+      "(ZERO OVER INVALID ARITHMETIC)" },
+    { "(/ 1.5 0)", "error: division by zero" },
+    { "(/ 0.0 0.0)", "error: zero divided by zero is no number" },
+    { "(* 1e30 1e30)", "error: the result is too large for a float of its kind" },
+    { "(float 1d300 1.0)", "error: the result is too large for a float of its kind" },
+    { "(floor 5e18)", TOO_LARGE },
+    { "(+ 1.5 'a)", "error: + wants a number, and A is not one" },
+    { "(float 1 2)", "error: FLOAT wants a float, and 2 is not one" },
+    { "(evenp 2.0)", "error: LOGAND wants an integer, and 2.0 is not one" },
+    { "(expt 2.0 3)", "error: 2.0 to the power 3 is a power with a float in it, which this Lisp does not have yet" },
+    /* a double float is an object in the heap, and what it holds is no Lisp value: the collector passes it by */
+    { "(let ((x (* 1.5d0 2)) (v (vector 0.25d0 (/ 1 3.0d0)))) (cl::%collect) (list x v (+ x (aref v 0))))",
+      "(3.0d0 #(0.25d0 0.3333333333333333d0) 3.25d0)" },
+    { "(list (read-from-string \"1.5e2\") (prin1-to-string 2.5d0) (princ-to-string 1.0e10)"
+      " (format nil \"~A ~S\" 0.5 -1.5d-7))",
+      "(150.0 \"2.5d0\" \"1.0e10\" \"0.5 -1.5d-7\")" },
+    { "(read-from-string \"1e39\")",
+      "error: a floating-point number too large for a float of its kind, at line 1, column 1" },
+    { "(list (cl::%type-of 1.5) (cl::%type-of 1.5d0) (cl::%address 1.5) (integerp (cl::%address 1.5d0)))",
+      "(SINGLE-FLOAT DOUBLE-FLOAT NIL T)" },
     /* special forms */
     { "(if nil 1 2)", "2" },
     { "(if 0 1 2)", "1" },
@@ -1793,11 +1901,11 @@ static const struct {
     { "(mapcar (lambda (f) (handler-case (funcall f) (error (c) (princ-to-string c))))"
       " (list (lambda () (cdr 5)) (lambda () (+ 1 'a)) (lambda () (- 'a 1)) (lambda () (* nil 1)) (lambda () (< 'a 1))"
       " (lambda () (>= 1 \"2\")) (lambda () (= 1 'a)) (lambda () (1+ nil)) (lambda () (1- 'a))))",
-      "(\"CDR wants a list, and 5 is not one\" \"+ wants an integer, and A is not one\""
-      " \"- wants an integer, and A is not one\" \"* wants an integer, and NIL is not one\""
-      " \"< wants an integer, and A is not one\" \">= wants an integer, and \\\"2\\\" is not one\""
-      " \"= wants an integer, and A is not one\" \"1+ wants an integer, and NIL is not one\""
-      " \"1- wants an integer, and A is not one\")" },
+      "(\"CDR wants a list, and 5 is not one\" \"+ wants a number, and A is not one\""
+      " \"- wants a number, and A is not one\" \"* wants a number, and NIL is not one\""
+      " \"< wants a number, and A is not one\" \">= wants a number, and \\\"2\\\" is not one\""
+      " \"= wants a number, and A is not one\" \"1+ wants a number, and NIL is not one\""
+      " \"1- wants a number, and A is not one\")" },
     { "(mapcar (lambda (f) (handler-case (funcall f) (error (c) (princ-to-string c))))"
       " (list (lambda () (aref 5 0)) (lambda () (svref (vector 1) 3)) (lambda () (aref (vector 1) -1))"
       " (lambda () (aref \"abc\" 1)) (lambda () (svref (vector 1 2) 'a)) (lambda () (aref (vector 1 2) 2))"
@@ -2253,8 +2361,8 @@ static void heap_report(void)
     kprintf("lisp:   %llu vectors, %llu packages, %llu functions, %llu structures, %llu conditions,\n",
             count[LISP_VECTOR], count[LISP_PACKAGE], count[LISP_FUNCTION], count[LISP_STRUCTURE],
             count[LISP_CONDITION]);
-    kprintf("lisp:   %llu threads, %llu locks and %llu events\n", count[LISP_THREAD], count[LISP_LOCK],
-            count[LISP_EVENT]);
+    kprintf("lisp:   %llu threads, %llu locks, %llu events and %llu double floats\n", count[LISP_THREAD],
+            count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE]);
     lisp_heap_functions(&functions);
     kprintf("lisp:   of the functions %llu are in C, %llu are compiled, %llu of them macros, and %llu are walked\n",
             functions.in_c, functions.compiled + functions.macros, functions.macros, functions.walked);

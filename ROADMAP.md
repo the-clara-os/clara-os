@@ -5698,6 +5698,102 @@ Infrastructure, done:
   program and not by a kernel; #401, what fails the job, its limits and
   which suite, which are Julio's to say; and #402, the 82 tests that
   are answered with other values.
+- **Floats** (2026-12-03, version 0.0.94). A number can be a float
+  (issue #280): a single one, `1.5`, `1e7`, or a double one, `1.5d0`,
+  the binary32 and the binary64 of IEEE 754, which are SBCL's
+  SINGLE-FLOAT and DOUBLE-FLOAT. The reader reads them, to the nearest
+  float of however many digits; the printer writes them with the fewest
+  digits that read back as the same float; `+`, `-`, `*`, `/`, `1+`,
+  `1-` and the six comparisons take them, with an integer or with each
+  other; FLOOR, TRUNCATE, MOD and REM take them; ABS does, and is in C
+  now; FLOAT and FLOATP are new, and NUMBERP is true of one. EQL and
+  EQUAL know two double floats of the same bits for the same number.
+  FLOAT is a class below REAL, with SINGLE-FLOAT and DOUBLE-FLOAT below
+  it; TYPEP, SUBTYPEP, TYPECASE and COERCE know them, with their ranges,
+  and SHORT-FLOAT and LONG-FLOAT as other names of the two. A result too
+  large for its kind is a FLOATING-POINT-OVERFLOW, a division by zero a
+  DIVISION-BY-ZERO, and zero by zero a
+  FLOATING-POINT-INVALID-OPERATION, so there are no infinities; one too
+  small is the nearest float. DESIGN.md has what was decided ("Floats"):
+  both kinds; a single float in a word and a double one in the heap;
+  the sums in integers, in one file (kernel/lisp/float.c), and not by
+  the processor; and SBCL's answer to the bit, also where it is not the
+  best arithmetic, as in FLOOR.
+  SBCL was asked, of the evaluator as a program on the computer: 120,000
+  forms that chance wrote, a sum, a difference, a product or a quotient
+  of two numbers or of three, the six comparisons, FLOOR, TRUNCATE, MOD
+  and REM with one argument and with two, FLOAT, ABS, `1+`, `1-`, EQL,
+  EQUAL, MAX and MIN, and floats to read and to write, with numbers out
+  of every corner: SBCL's own text of bits at the ends of both formats,
+  the small floats that have fewer bits, powers of two and their
+  neighbours, the two zeroes, integers around 2^24, 2^53 and 2^62, and
+  tokens of up to forty digits. Each form says the kind of its error.
+  4,392 answers were other than SBCL's, none of them for the floats'
+  sake: in 4,346 SBCL's answer has an integer larger than a fixnum, or
+  a ratio, where this Lisp refuses; in 36 a sum begins with two integers
+  whose result is one of those there; and in 10 the quotient of a FLOOR
+  or a TRUNCATE is no fixnum here, where what is left over is too large
+  there. Then 12,000 more with a collection at every safe point, 36,000
+  of the first once more under the address sanitizer and the one for
+  undefined behaviour, and 12,000 compiled, with the same counts each
+  time. Every power of two of both formats with the float before it and
+  the one after it, as SBCL writes them, 6,910 tokens, is read and
+  written back as it stands, and so are 1,200 tokens of up to 255
+  characters, with exponents of up to twenty digits. SBCL's own reader
+  was held against exact arithmetic before any of it, with 8,000 tokens
+  and 3,000 that lie next to half way between two floats, the small
+  floats among them: it reads to the nearest float, so that is what was
+  built.
+  Mistakes were planted one at a time, 81 in the C (float.c, builtin.c,
+  print.c, read.c, heap.c) and 22 in lisp/boot.lisp and lisp/clos.lisp.
+  The texts and the host tests notice all but two, the two limits that
+  keep the reader's whole numbers within their room, without which the
+  same tokens are still refused or read as zero. Of the first round 25
+  went unnoticed, and the 23 of them that change an answer each got a
+  text or a line of tools/objects.txt: a bit that is lost where two numbers are
+  lined up, the carry and the lower half of a product, what is left of a
+  division, a float against an integer far from it, the ends of what
+  reads as a float, a last digit that lies half way, and the ends of a
+  range in a type.
+  The types are asked of both systems: the names of the float types are
+  among what chance writes for the 2,000 pairs of both SUBTYPEPs, floats
+  are among the objects of the 300 TYPEPs, and tools/objects.txt asks
+  for the classes, methods for them, ranges, COERCE and SUBTYPEP.
+  What it costs. The kernels are 24 and 30 KiB longer, the float code
+  with its long whole numbers for reading and writing. 500 collections
+  at a first prompt, emulated, took 2,590 and 2,580 ms with main's
+  kernel and 1,990 and 2,140 with this one: `lisp_collect` and
+  `look_into_the_waiting` begin where they began in their pages, the
+  second 632 bytes long for 560 on AArch64 and 640 for 624 on x86_64,
+  and what else a collection goes through lies otherwise in the longer
+  kernel, and better. The boot that collects at every safe point,
+  emulated, four at once on the Mac: 519 and 522 seconds for main, 461
+  and 463 for this build. The evaluator has 24 texts more and the reader
+  31: the pass that collects at every safe point came to 62,677
+  collections for main's 62,554, and loading lisp/boot.lisp to 2,262 for
+  2,198 (`make sanitize` counts them, and is steady to fifty).
+  `make test` on the Mac took 730 seconds, and 729 the run before;
+  main's took 821, with other work on the Mac beside it. Every boot is
+  within two seconds of main's but three that main's run was slow at.
+  The ANSI test suite: 3,197 of its 21,953 tests pass with 0.0.94, where
+  3,055 did; 144 pass that did not, MAX, MIN, INCF and DECF with a
+  float, FLOAT and FLOATP, and tests that stopped at a float in their
+  form. 56 more are answered now, with "not known" where the suite
+  wants an answer: the subtypes of a range of floats (issue #304). And
+  two no longer pass, RATIO-AND-FLOAT-ARE-DISJOINT and
+  COMPLEX-AND-FLOAT-ARE-DISJOINT: each asks nothing unless one of its
+  two types is a class that the language begins with, which FLOAT now
+  is, and RATIO and COMPLEX are no types here (#306).
+  What it left is in the issues: #404, the sums are done in integers
+  and not by the processor; #405, ROUND, CEILING and the four that give
+  a float; #406, DECODE-FLOAT and what else takes a float apart; #407,
+  the constants; #408, `*READ-DEFAULT-FLOAT-FORMAT*`; #409, SLEEP with a
+  fraction of a second; #410, DOTIMES and NTH take a float for a count;
+  #411, a name that could be a number is written without bars, which
+  was so before; #412, REALP, SIGNUM, GCD and other functions for
+  numbers that are not there; #413, SBCL is asked of the C by hand and
+  not at every run; and lines on #281, where a power with a float in it
+  waits, on #304 and on #306.
 
 Infrastructure, for sessions with budget left over:
 
@@ -8728,8 +8824,16 @@ No milestone yet, to be picked up when they start to matter:
   console, from the one generator.
 
 - Integers are fixnums, 63 bits. A result that does not fit is an error,
-  and so is a division that does not come out even: there are no larger
-  integers, no ratios (issue #282) and no floats (#280).
+  and so is a division of two integers that does not come out even:
+  there are no larger integers and no ratios (issue #282). Floats are
+  there since 0.0.94 ("Floats" above), with the four sums, the
+  comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
+  else a float is given to has an issue each: SQRT, EXP, LOG and a power
+  with a float in it (#281), ROUND and CEILING (#405), what takes a
+  float apart (#406), the constants (#407),
+  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), the directives of FORMAT for a
+  number with a fraction (#200), SLEEP (#409), and the other functions
+  for numbers that are not there (#412).
 - The evaluator's limits. A function can call itself about 2700 deep on
   x86_64 and 3460 on AArch64, on the Lisp thread's megabyte of stack,
   less 48 KiB that the evaluator leaves for the reader, the printer and
@@ -8851,8 +8955,9 @@ No milestone yet, to be picked up when they start to matter:
   AArch64 asynchronous aborts (SError) stay masked.
 - The handlers do not save the floating-point and vector registers,
   because nothing in the kernel uses them (`-mgeneral-regs-only`), and a
-  thread switch moves only what the handlers save. Floats in Lisp (issue
-  #280) will change that.
+  thread switch moves only what the handlers save. Floats in Lisp did
+  not change that: their sums are done in integers (0.0.94, "Floats"
+  above; issue #404 is about the processor's own).
 - The ACPI tables are read where the firmware put them, and the kernel
   faults if that is not RAM it mapped. Only the XSDT is followed, and
   there is no interpreter for the bytecode in the DSDT, which is where a

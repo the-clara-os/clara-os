@@ -318,6 +318,19 @@ static lisp read_symbol(struct lisp_reader *r, const struct token *t, const uint
     return symbol;
 }
 
+/* The float that a token spells (float.c): a single one, or a double one
+ * when the letter before its exponent is a D or an L. One that is further
+ * from zero than its kind goes fails the read. */
+static lisp read_float(struct lisp_reader *r, const uint8_t *where, const uint32_t *s, uint64_t length)
+{
+    uint64_t bits;
+    int wide;
+
+    if (lisp_float_read(s, length, &wide, &bits) != LISP_FLOAT_FINE)
+        return fail(r, where, "a floating-point number too large for a float of its kind");
+    return wide ? lisp_double(bits) : lisp_single((uint32_t)bits);
+}
+
 /* A token is a number if it spells one and a symbol if it does not. A dot
  * all by itself is neither: it belongs to the list around it. */
 static enum item read_atom(struct lisp_reader *r, lisp *form)
@@ -337,9 +350,11 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
         fail(r, start, "a name of nothing but dots");
     } else if (r->suppress)
         *form = LISP_NIL; /* part of a form that #+ or #- leaves out: it need not make sense here */
+    else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) == LISP_FLOAT)
+        *form = read_float(r, start, r->token, t.length);
     else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) != LISP_NOT_A_NUMBER) {
         if (!read_integer(r, start, r->token, t.length - (r->token[t.length - 1] == '.'), 10, form))
-            fail(r, start, "a ratio or a floating-point number, which this Lisp does not have yet");
+            fail(r, start, "a ratio, which this Lisp does not have yet");
     } else
         *form = read_symbol(r, &t, start);
     return FORM;

@@ -24,6 +24,8 @@
 ^H 100 ms, 50 turns, 25600 left, 25600 right
 > (list (depth) *depth* (let ((*depth* 2)) (depth)))
 (0 0 2)
+> (list *third* (* 3 *third*) (float *third* 1.0) (quick 4 0.5))
+(0.3333333333333333d0 1.0d0 0.33333334 3.0)
 > (macroexpand-1 '(unless-zero x (/ 100 x)))
 (IF (= X 0) NIL (PROGN (/ 100 X)))
 T
