@@ -1504,7 +1504,7 @@ static lisp sf_defconstant(lisp args, lisp env)
     if (g_unwind.to)
         return LISP_NIL;
     if (constant(name)) {
-        if (lisp_as_symbol(name)->value != value)
+        if (!lisp_eql(lisp_as_symbol(name)->value, value)) /* a constant that is a double float is another object when its form is evaluated again */
             return lisp_fail("~S is a constant already, and its value is ~S", name, lisp_as_symbol(name)->value);
         return name;
     }

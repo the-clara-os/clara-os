@@ -373,6 +373,12 @@ static inline int lisp_is_float(lisp x)
     return lisp_is_single(x) || lisp_is(x, LISP_DOUBLE);
 }
 
+/* EQL: the same object, or two double floats of the same bits, which are two objects. */
+static inline int lisp_eql(lisp a, lisp b)
+{
+    return a == b || (lisp_is(a, LISP_DOUBLE) && lisp_is(b, LISP_DOUBLE) && lisp_as_double(a)->bits == lisp_as_double(b)->bits);
+}
+
 static inline unsigned lisp_symbol_flags(lisp symbol)
 {
     return (unsigned)lisp_length(lisp_as_symbol(symbol)->header);
@@ -531,6 +537,18 @@ int      lisp_float_integer(int wide, uint64_t a, int64_t *n); /* such a float a
 unsigned lisp_float_text(int wide, uint64_t bits, char *text); /* as the printer writes it; how many characters */
 enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int *wide, uint64_t *bits); /* a token
                                                            that lisp_number_syntax called a float */
+/* The functions whose answer is no fraction, each of a double float and as the nearest double float. */
+enum lisp_float_function {
+    LISP_FLOAT_ROOT, /* the square root, of a float that is not below zero */
+    LISP_FLOAT_EXP,  /* e to that power */
+    LISP_FLOAT_LOG,  /* the natural logarithm, and the one to the base 2: of a float that is not below zero */
+    LISP_FLOAT_LOG2,
+    LISP_FLOAT_SINE,
+    LISP_FLOAT_COSINE,
+    LISP_FLOAT_TANGENT
+};
+enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result);
+enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result); /* x to the power y, two double floats */
 
 /* The characters that have names, for #\Space and the like. The printer
  * uses the first name a code has, the reader takes any, in either case.

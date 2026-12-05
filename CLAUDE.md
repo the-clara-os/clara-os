@@ -1354,14 +1354,60 @@ Rules:
   the processor too, which leaves a float to the functions in C; and
   tools/resumed.txt asks for a double float that the first session left
   in the world. In lisp/boot.lisp the line `;;; Numbers` is where the
-  host tests stop reading the sequences; ABS is in C, and EXPT refuses a
-  float until there are EXP and LOG (issue #281). In lisp/clos.lisp the
+  host tests stop reading the sequences; ABS is in C, and EXPT hands a
+  power with a float in it to the substrate (below). In lisp/clos.lisp the
   floats of a type are the form `vague`, a class and a range as it was
   written, and `class-set` says that REAL is RATIONAL and the two kinds
   of float and that FLOAT is those two, which no list of classes says;
   the names of the float types are among what chance writes for
   SUBTYPEP and TYPEP in the host tests, and a MEMBER of a float is not,
   being one object of endlessly many alike to a set.
+- Roots, powers and angles (Julio's issue #281; DESIGN.md has what was
+  decided). SQRT, EXP, LOG, SIN, COS, TAN and a power with a float in it
+  are worked out in the second half of kernel/lisp/float.c, for a double
+  float and as the nearest double float: `lisp_float_function` and
+  `lisp_float_power`. A number in the making there is a `struct great`,
+  192 bits and a power of two, whose products and quotients cut off and
+  never round; `great_pack` is the one way out, to pack. The names that
+  begin with `big_` are the kernel's own (kernel/bignum.c). The steps
+  around a function are in builtin.c and are SBCL's, from
+  src/code/irrat.lisp of its sources, read before anything there is
+  changed: what an integer is made first (a single float for EXP, SIN,
+  COS and TAN, a double one for SQRT and LOG), which logarithm is
+  divided by which, and that an answer is made a single float at the
+  end unless a double float was given. A function that is added, ATAN
+  for one, gets its steps from that file in the same way. Never read a
+  result in the argument list of the call that fills it,
+  `made(f(x, &bits), bits)`: the kernels' targets evaluate arguments
+  from the right and the Mac's from the left, so the program of `make
+  sanitize` passed and both kernels answered 0.0 (it happened). After a
+  change to these functions, hold the evaluator as a program against
+  SBCL with calls that chance writes, as ROADMAP.md says it was done: a
+  single float that differs is a mistake; a double float differs where
+  SBCL's C library gave the float beside the nearest, and which of two
+  is the nearest is asked of exact arithmetic, never of SBCL. Two of the
+  evaluator's texts are such answers on purpose, `(sin 4.0d0)` and
+  `(expt 3.0d0 34)`: they are right as they stand. DEFCONSTANT compares
+  with EQL (`lisp_eql`, lisp.h), in the evaluator and in vm.c, because
+  `pi` is a double float and boot.lisp is loaded twice.
+- Numbers by chance (Julio's issue #283; DESIGN.md has what was
+  decided). RANDOM, MAKE-RANDOM-STATE, RANDOM-STATE-P and
+  `*RANDOM-STATE*` are in lisp/boot.lisp under "Numbers by chance", which
+  stands after the conditions because its DEFVAR makes a state while the
+  file loads. A state is a structure of the type RANDOM-STATE with eight
+  slots, the halves of four words of 64 bits, and the rule that draws is
+  in C: `%RANDOM` and `%RANDOM-SEED` (builtin.c, xoshiro256** and
+  SplitMix64). `(cl::%begun-random-state 1 nil)` is a state that draws
+  the same numbers on every machine, for a test: the evaluator's text
+  has its first numbers, which a xoshiro256** written anywhere else
+  gives as well. Nothing else that a session, the manual or a text
+  shows may be a number that was drawn: ask whether it is below its
+  limit. `(make-random-state t)` asks lisp/random.lisp for 256 bits
+  through what CLARA:PROVIDE-ENTROPY was given, and goes by the clock
+  where that is nothing or fails; lisp/host/clara.lisp has the stand-in,
+  and RANDOM under SBCL is SBCL's own. A key is never made with RANDOM:
+  a state comes back with a saved world (`clara.random:below` is for
+  keys).
 - The object system (lisp/clos.lisp; DESIGN.md has what was decided) is
   the second file that SBCL cannot load as it stands: it gives Common
   Lisp's own names their meaning, DEFCLASS and the rest. Its first four

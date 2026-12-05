@@ -5201,9 +5201,10 @@ things to choose: which floats, who does the sums, and what is written.
   questions about ranges are answered "not known" (issue #304). COERCE
   makes the nearest float of a number.
 - **What is not there** has an issue each. SQRT, EXP, LOG and their kin
-  (#281), and with them a power with a float in it: EXPT refuses one,
-  since a float multiplied by itself so many times comes to another last
-  digit than the `pow` of SBCL's. CEILING, ROUND and the four that give
+  were not, and with them a power with a float in it, until 0.0.95
+  ("Roots, powers and angles" below): a float multiplied by itself so
+  many times comes to another last digit than the `pow` of SBCL's.
+  CEILING, ROUND and the four that give
   a float (#405). What takes a float apart, DECODE-FLOAT and its
   relations (#406), and the constants, MOST-POSITIVE-SINGLE-FLOAT and
   the others (#407). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
@@ -5219,6 +5220,106 @@ things to choose: which floats, who does the sums, and what is written.
   host tests the types at every run; a change to float.c is held against
   SBCL again by whoever makes it, until something does that at every run
   (issue #413).
+
+## Roots, powers and angles (decided for issue #281, 2026-12-04)
+
+The microGPT of issue #313 draws its first numbers with SQRT, LOG, COS
+and `pi`, its softmax is EXP, its loss is LOG, and it divides with
+`(expt x -1.0)`. The issue named one thing to choose, how the answers
+are held against SBCL's, to the digit or within a distance, and Julio
+chose the digit, with a list of the exceptions.
+
+- **What there is.** SQRT, EXP, LOG with one number or with a base,
+  EXPT with a float as the number or as the power, SIN, COS, TAN, the
+  constant PI, and ISQRT. Not ASIN, ACOS, ATAN and the six hyperbolic
+  ones, which have an issue: nothing that asked for these asks for them.
+- **SBCL's steps, and the nearest float.** SBCL does not work these out.
+  It makes its number a double float, asks the C library of the computer
+  that it runs on, and makes the answer a single float again unless it
+  was given a double one (src/code/irrat.lisp of its sources). ClaraOS
+  takes the same steps, each of them rounded as SBCL's is, down to the
+  odd ones: an integer is made a single float before EXP, SIN, COS and
+  TAN, so `(sin 16777217)` is the sine of 16777216.0, and a double float
+  before SQRT and LOG; the logarithm of an integer is its logarithm to
+  the base 2 divided by that of e, and one to a base is two logarithms
+  divided. In the place of the C library is kernel/lisp/float.c, which
+  gives the double float nearest to the true answer. So an answer that
+  is a single float is SBCL's: a library would have to be off by half of
+  the last place of a double float, less a few hundred millionths, for
+  the single float to come out another, and none is. An answer that is a
+  double float is SBCL's wherever SBCL's library gave the nearest one,
+  which is not always: of the forms that chance wrote, Apple's gave the
+  float beside the nearest for three tangents in ten, and for a sine, a
+  cosine or a power in fifty or so (ROADMAP.md has the counts). Those
+  are the exceptions, and there is no list of them to keep, since
+  another library has others: `(sin 4.0d0)` ends in 82 here, 0.44 of a
+  last place from the truth, and in 83 with SBCL on a Mac, 0.56 from it;
+  3.0d0 to the power 34 lies exactly between two floats, and is the even
+  one here and the odd one there. Within a distance, the other way, the
+  tests would have passed for either, and a wrong last digit of ours
+  with them.
+- **In integers, to 192 bits.** The kernels leave the processor's
+  floating point alone ("Floats" above), so these are done as the sums
+  are. A number in the making has 192 bits and a power of two. EXP takes
+  off the whole multiples of ln 2 and adds up its series; LOG takes the
+  number as m * 2^e with m near 1 and adds up the series of (m - 1) /
+  (m + 1); a power is e to the power times the logarithm; SIN, COS and
+  TAN take off the quarter turns, with 2 / pi to 1,408 bits, enough for
+  the largest double float, and add up the two series. A double float
+  keeps 53 of the 192 bits, and the rest say on which side of a float
+  the answer lies; an answer that comes out as a float and then sixty
+  bits of nothing, or of ones, is taken for that float, which is how 2.0
+  to the power 3 is 8.0 and a tie goes to the even float. That is no
+  proof for every number, and no number is known where it fails. SQRT is
+  exact: the root of a whole number, and whether anything was left over.
+  The price is time, some microseconds a call where the processor would
+  take a hundredth of one (issue #404 is about the processor's own
+  floating point).
+- **No complex numbers.** The root or the logarithm of a number below
+  zero, and a power of one that is no whole number, are complex numbers
+  in SBCL and an ARITHMETIC-ERROR here that says so.
+- **DEFCONSTANT compares with EQL.** `pi` is a double float, an object,
+  and lisp/boot.lisp is loaded twice: the second DEFCONSTANT met another
+  object of the same bits and refused it. The standard says EQL, and the
+  evaluator and the compiled code now say it too.
+
+## Numbers by chance (decided for issue #283, 2026-12-04)
+
+The issue named two ways: RANDOM asks the entropy device every time, as
+`clara.random:below` does for keys, or a generator that goes by a rule
+from a state. Julio chose the generator.
+
+- **A state is an object, and the numbers come of it by a rule.**
+  `*RANDOM-STATE*` holds the one that RANDOM goes by, MAKE-RANDOM-STATE
+  makes a new one or a copy, RANDOM-STATE-P asks. A copy draws the same
+  numbers as what it was copied from, which is what the language says
+  and what a program wants that is to run once more as it ran. A state
+  is in the world like any object: a world that was saved comes back
+  with its states where they were, and two machines started from one
+  image draw the same numbers until one begins a state anew. That is
+  why lisp/random.lisp keeps nothing and makes nothing by a rule, and
+  why a key is still made there and never with RANDOM.
+- **Where a state begins.** `(make-random-state t)` takes 256 bits from
+  the machine's entropy device when lisp/random.lisp has found one, which
+  it tells the language with CLARA:PROVIDE-ENTROPY as a file system or a
+  compiler says that it is there. A machine without the device, and the
+  first state of all, which is made before any driver is loaded, begin
+  from the time of day, the ticks of the timer and a count of the states
+  begun so: different from one start to the next, and to be worked out
+  by anyone who knows the hour.
+- **The generator is xoshiro256\*\*** (Blackman and Vigna, 2018), four
+  words of 64 bits, with SplitMix64 to make four words of one number.
+  SBCL has the Mersenne Twister, 624 words; its numbers could not be
+  ours in any case, since its state begins elsewhere. An integer here
+  has 63 bits, so a state is a structure of eight slots, each half a
+  word, and the rule is in C (kernel/lisp/builtin.c). It is printed as a
+  structure and can be read by eye, and no type of object was added, so
+  an image is what it was.
+- **Every number as likely as any other.** Below an integer, a draw from
+  the uneven stretch at the low end of the 64 bits is thrown away and
+  another taken. Below a float, the limit is multiplied by one of 2^24
+  fractions, or 2^53 for a double float, and a product that was rounded
+  up to the limit itself is thrown away, so the limit is never an answer.
 
 ## Conventions
 

@@ -19450,6 +19450,12 @@ second
   (check '(0 1 2 3 4 5) (sort (remove-duplicates (loop repeat 300 collect (clara.random:below 6))) #'<))
   (check '(0) (remove-duplicates (loop repeat 20 collect (clara.random:below 1))))
   (check t (every (lambda (number) (< -1 number 1000000000000)) (loop repeat 50 collect (clara.random:below 1000000000000))))
+  ;; what a state of RANDOM begins from, (make-random-state t): eight numbers of 32 bits, and the language was
+  ;; told who has them
+  (check '(8 t t) (let ((words (clara.random::words)) (more (clara.random::words)))
+                    (list (length words) (every (lambda (word) (and (integerp word) (< -1 word 4294967296))) words)
+                          (not (equal words more)))))
+  (check 'clara.random::words clara::*entropy*)
   (check '("0 is not a number above 0 and up to 281474976710656, below which a number could be taken"
            "281474976710657 is not a number above 0 and up to 281474976710656, below which a number could be taken"
            "SIX is not a number above 0 and up to 281474976710656, below which a number could be taken")
@@ -19491,6 +19497,8 @@ second
          "this machine has no device that makes numbers which nobody can guess: a virtio RNG device is one")
        (list (condition-text (lambda () (clara.random:bytes clara.host:+memory-base+ 1)))
              (condition-text (lambda () (clara.random:below 6)))))
+;; and nothing for a state to begin from, which then begins from the clock
+(check nil (clara.random::words))
 ;; And a device that a world has kept from an earlier start is forgotten by the next one.
 (new-numbers)
 (new-machine)

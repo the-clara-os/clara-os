@@ -5794,6 +5794,110 @@ Infrastructure, done:
   numbers that are not there; #413, SBCL is asked of the C by hand and
   not at every run; and lines on #281, where a power with a float in it
   waits, on #304 and on #306.
+- **Roots, powers and angles** (2026-12-04, version 0.0.95). The
+  functions whose answer is no fraction (issue #281): SQRT, EXP, LOG
+  with one number or with a base, SIN, COS and TAN, the constant PI,
+  ISQRT, and EXPT with a float as the number or as the power, which it
+  refused since 0.0.94. Each gives a single float for an integer or a
+  single float and a double float for a double one. The root or the
+  logarithm of a number below zero, and a power of one that is no whole
+  number, are errors that say that there are no complex numbers; a
+  result too large is a FLOATING-POINT-OVERFLOW and the logarithm of
+  zero a DIVISION-BY-ZERO, as in SBCL.
+  The steps are SBCL's and the arithmetic is ours (DESIGN.md, "Roots,
+  powers and angles"): SBCL makes a double float of its number, asks the
+  C library, and makes a single float of the answer; kernel/lisp/float.c
+  stands where the library does and gives the nearest double float,
+  worked out in integers to 192 bits, with 2 / pi to 1,408 bits for an
+  angle of any size. `lisp_float_function` and `lisp_float_power` are
+  what kernel/lisp/builtin.c calls. DEFCONSTANT compares the value that
+  a constant has with EQL and no longer with EQ, in the evaluator and in
+  compiled code: `pi` is a double float, and lisp/boot.lisp is loaded
+  twice.
+  How it was checked. The evaluator as a program on the Mac was given
+  75,000 calls that chance wrote, one function to a call, integers,
+  single and double floats from the edges of both formats, angles next
+  to a whole number of quarter turns and up to the largest float, powers
+  that come out even, and SBCL was given the same. Every answer that is
+  a single float was SBCL's. Of the double floats 958 differed, each by
+  one in its last place, and each time a
+  second opinion in exact arithmetic (whole numbers of Python's, to 640
+  bits, written apart from the C) said that ours was the nearest float
+  and no further than half a last place from the truth: 816 of 2,734
+  tangents, 56 of 2,843 sines, 45 of 2,726 cosines, 28 of some 10,400
+  powers, 13 of 7,082 of EXP, and no root and no logarithm. That is
+  Apple's C library, which SBCL asks on the Mac.
+  With the SBCL of CI's image, whose C library is glibc, 60,000 of the
+  calls: 35 of 2,181 tangents, 30 powers, 9 sines, 5 cosines, 4 of EXP
+  and a logarithm, ours the nearest each time; and where SBCL on the Mac
+  and ClaraOS make an error of a result that is too large, SBCL there
+  answers with an infinity. The
+  same calls with a collection at every safe point and with the
+  sanitizers gave the same answers. 59 mistakes were
+  planted one at a time, 33 in float.c, 21 in builtin.c and 5 in
+  lisp/boot.lisp, and the forms of the evaluator's texts noticed 55.
+  The other four change no answer that was found: a remainder that is
+  carried wrongly below the 85th bit, a whole number of ln 2 that is cut
+  off and not rounded, a quarter turn more that is passed over, and the
+  natural logarithm in the place of the one to the base 2 for an
+  integer, which SBCL's own answers do not tell apart in 300,000 tries.
+  Both kernels found what the program on the Mac had not, on their
+  first boot: a result read in the argument list of the call that fills
+  it, which the Mac evaluates from the left and they from the right.
+  The evaluator has 11 texts more, the edges on both processors at every
+  boot, and one for DEFCONSTANT; tools/session.txt types seven of the
+  functions at every first prompt, and the manual's session a dozen.
+  What it costs. The kernels are 18.5 KiB on AArch64 and 24.5 on x86_64 longer. 500 collections at a
+  first prompt, emulated, took 1,990 ms
+  for main's 1,980, with `lisp_collect` and `look_into_the_waiting`
+  where they were in their pages. The boot that collects at
+  every safe point, emulated, four at once on the Mac: 528 and 529
+  seconds for main, 532 and 533 for this build. The
+  pass that collects at every safe point came to 63,578 collections for
+  main's 62,704, with this entry's texts and the next one's, and loading
+  lisp/boot.lisp to 2,269 for 2,262. Where the
+  Mac runs the code itself, EXP and SIN take some 1.2 millionths of a
+  second, LOG 1.5 and a power 3.3, a dozen times and more what a sum of
+  two double floats takes; SQRT and RANDOM are as quick as a sum.
+  The ANSI test suite: 3,230 of its 21,953 tests pass with 0.0.96, where
+  3,197 did, and none that passed no longer does. 26 of the 33 are this
+  entry's: SIN, COS and TAN 6 to 10 each, EXP.1 to EXP.3, EXPT.22 to
+  EXPT.27, LOG.1 and LOG.2. The others of those functions stop at LOOP
+  with FOR or at COMPLEX.
+  `make test` on the Mac took 728 seconds, 82,064 checks of the host
+  tests and 23 boots.
+  What it left is in the issues: #415, ASIN, ACOS, ATAN and the
+  hyperbolic functions; and lines on #404, what a call costs in
+  integers, on #413, the calls that chance writes and the second
+  opinion, which are not in the repository, and on #306, the three
+  errors that stand where a complex number would.
+- **Numbers by chance** (2026-12-04, version 0.0.96). RANDOM,
+  MAKE-RANDOM-STATE, RANDOM-STATE-P and `*RANDOM-STATE*` (issue #283).
+  `(random 6)` is an integer from 0 to 5 and `(random 1.0)` a float from
+  0 up to 1, each as likely as any other, from the state in
+  `*RANDOM-STATE*` or the one that is given. A state is an object, a
+  structure of the type RANDOM-STATE, and the numbers are made of it by
+  a rule, xoshiro256** (DESIGN.md, "Numbers by chance"): a copy of a
+  state, `(make-random-state)` or `(make-random-state state)`, draws the
+  same numbers again, and a world that was saved comes back with its
+  states. `(make-random-state t)` begins a new one from 256 bits of the
+  machine's entropy device, which lisp/random.lisp hands over
+  (CLARA:PROVIDE-ENTROPY, the one new name outside COMMON-LISP), and
+  from the clock on a machine without the device. `clara.random:below`
+  is what it was, and is still what a key is made with.
+  How it was checked. A state begun from the number 1 draws 7, 540522,
+  0.5741057 and 0.39132860204190445d0, and a xoshiro256** written in
+  Python gives the same: that is one of the evaluator's five texts.
+  The 13 planted
+  mistakes that are in the rule and in the functions around it were all
+  noticed. The host tests ask lisp/random.lisp for the eight
+  numbers with a device and without one, tools/session.txt draws from a
+  state that the device began at every first prompt, on all three
+  machines, and the manual's session does.
+  The ANSI test suite: 7 of the 33 are this entry's, RANDOM-STATE-P.2
+  and .3, MAKE-RANDOM-STATE.1 to .4, and MISC.466.
+  What it left is in the issues: #416, the first state of a world
+  begins from the clock, also where there is a device.
 
 Infrastructure, for sessions with budget left over:
 
@@ -8828,8 +8932,10 @@ No milestone yet, to be picked up when they start to matter:
   there are no larger integers and no ratios (issue #282). Floats are
   there since 0.0.94 ("Floats" above), with the four sums, the
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
-  else a float is given to has an issue each: SQRT, EXP, LOG and a power
-  with a float in it (#281), ROUND and CEILING (#405), what takes a
+  else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,
+  TAN and a power with a float in it are there since 0.0.95, and RANDOM
+  since 0.0.96; the arcs and the hyperbolic functions (#415), ROUND and
+  CEILING (#405), what takes a
   float apart (#406), the constants (#407),
   `*READ-DEFAULT-FLOAT-FORMAT*` (#408), the directives of FORMAT for a
   number with a fraction (#200), SLEEP (#409), and the other functions

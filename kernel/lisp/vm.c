@@ -838,7 +838,7 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
             symbol = constants[a];
             value = g_sp[-1];
             if (constant(symbol)) {
-                if (lisp_as_symbol(symbol)->value != value) {
+                if (!lisp_eql(lisp_as_symbol(symbol)->value, value)) {
                     lisp_fail("~S is a constant already, and its value is ~S", symbol, lisp_as_symbol(symbol)->value);
                     goto unwind;
                 }

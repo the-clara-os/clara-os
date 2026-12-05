@@ -668,3 +668,593 @@ unsigned lisp_float_text(int wide, uint64_t bits, char *text)
     }
     return length;
 }
+
+/* The functions whose answer is no fraction (Julio's issue #281): the
+ * square root, e to a power, the logarithm, a power, and the sine, the
+ * cosine and the tangent.
+ *
+ * SBCL takes all of them but the root from the C library of the computer
+ * that it runs on, for a double float, and makes a single float a double
+ * one first and the answer a single one after (its src/code/irrat.lisp).
+ * Such a library gives the double float nearest to the true answer nearly
+ * always, and now and then the one beside it; which libraries do so, and
+ * for which numbers, differs. What is here gives the nearest one: the
+ * answer is worked out to 192 bits, of which a double float keeps 53, so
+ * the 139 that go say on which side of a float the answer lies, but for a
+ * number in very many more than anyone will ever type. An answer for a
+ * single float is then SBCL's wherever its library was within a few
+ * hundred millionths of the last place of its double float, which they
+ * are. The root is exact: a whole number's root, and whether anything was
+ * left over.
+ *
+ * A number of 192 bits is a `struct great`: limbs * 2^exponent, the limbs a
+ * whole number with its lowest sixty-four bits first and, unless it is
+ * zero, the highest bit of the last limb set. A product and a quotient cut
+ * off what lies below; nothing here rounds but pack. */
+enum { LIMBS = 3, WIDTH = 64 * LIMBS };
+struct great {
+    int negative, exponent;
+    uint64_t limb[LIMBS];
+};
+
+static const struct great LN2 = { 0, -192, { 0x40f343267298b62dULL, 0xc9e3b39803f2f6afULL, 0xb17217f7d1cf79abULL } };
+static const struct great LOG2_E = { 0, -191, { 0xeb577aa8dd695a58ULL, 0xbe87fed0691d3e88ULL, 0xb8aa3b295c17f0bbULL } }; /* 1 / ln 2 */
+static const struct great HALF_PI = { 0, -191, { 0x29024e088a67cc74ULL, 0xc4c6628b80dc1cd1ULL, 0xc90fdaa22168c234ULL } };
+/* 2 / pi: the bits after its point, the first of them at the top of the
+ * first word. A double float can be as large as 2^1024, and what is left
+ * of it after the whole quarter turns is in the bits of 2 / pi that far
+ * down and 384 further. */
+static const uint64_t two_over_pi[22] = {
+    0xa2f9836e4e441529ULL, 0xfc2757d1f534ddc0ULL, 0xdb6295993c439041ULL, 0xfe5163abdebbc561ULL,
+    0xb7246e3a424dd2e0ULL, 0x06492eea09d1921cULL, 0xfe1deb1cb129a73eULL, 0xe88235f52ebb4484ULL,
+    0xe99c7026b45f7e41ULL, 0x3991d639835339f4ULL, 0x9c845f8bbdf9283bULL, 0x1ff897ffde05980fULL,
+    0xef2f118b5a0a6d1fULL, 0x6d367ecf27cb09b7ULL, 0x4f463f669e5fea2dULL, 0x7527bac7ebe5f17bULL,
+    0x3d0739f78a5292eaULL, 0x6bfb5fb11f8d5d08ULL, 0x56033046fc7b6babULL, 0xf0cfbc209af4361dULL,
+    0xa9e391615ee61b08ULL, 0x6599855f14a06840ULL,
+};
+
+static int great_zero(const struct great *b)
+{
+    return !b->limb[LIMBS - 1];
+}
+
+/* The limbs moved up until the highest bit is set. */
+static void great_normalize(struct great *b)
+{
+    unsigned empty = 0, shift;
+
+    while (empty < LIMBS && !b->limb[LIMBS - 1 - empty])
+        empty++;
+    if (empty == LIMBS) {
+        b->negative = 0;
+        b->exponent = 0;
+        return;
+    }
+    if (empty) {
+        for (unsigned i = LIMBS; i-- > 0;)
+            b->limb[i] = i >= empty ? b->limb[i - empty] : 0;
+        b->exponent -= 64 * (int)empty;
+    }
+    shift = (unsigned)__builtin_clzll(b->limb[LIMBS - 1]);
+    if (shift) {
+        for (unsigned i = LIMBS - 1; i > 0; i--)
+            b->limb[i] = b->limb[i] << shift | b->limb[i - 1] >> (64 - shift);
+        b->limb[0] <<= shift;
+        b->exponent -= (int)shift;
+    }
+}
+
+static struct great great_of_integer(uint64_t n, int negative)
+{
+    struct great b = { negative, 0, { n } };
+
+    great_normalize(&b);
+    return b;
+}
+
+static struct great great_of_parts(struct parts p)
+{
+    struct great b = { p.negative, p.exponent - 64 * (LIMBS - 1), { 0 } };
+
+    b.limb[LIMBS - 1] = p.fraction;
+    great_normalize(&b);
+    return b;
+}
+
+static int limbs_compare(const uint64_t *a, const uint64_t *b)
+{
+    for (unsigned i = LIMBS; i-- > 0;)
+        if (a[i] != b[i])
+            return a[i] < b[i] ? -1 : 1;
+    return 0;
+}
+
+static void limbs_down(uint64_t *limb, unsigned bits)
+{
+    unsigned whole = bits / 64;
+
+    bits %= 64;
+    for (unsigned i = 0; i < LIMBS; i++) {
+        uint64_t low = i + whole < LIMBS ? limb[i + whole] >> bits : 0;
+        uint64_t high = bits && i + whole + 1 < LIMBS ? limb[i + whole + 1] << (64 - bits) : 0;
+
+        limb[i] = low | high;
+    }
+}
+
+/* Doubled: says the bit that went off the top. */
+static unsigned limbs_double(uint64_t *limb)
+{
+    unsigned carry = 0;
+
+    for (unsigned i = 0; i < LIMBS; i++) {
+        unsigned next = (unsigned)(limb[i] >> 63);
+
+        limb[i] = limb[i] << 1 | carry;
+        carry = next;
+    }
+    return carry;
+}
+
+static void limbs_subtract(uint64_t *a, const uint64_t *b)
+{
+    uint64_t borrow = 0;
+
+    for (unsigned i = 0; i < LIMBS; i++) {
+        uint64_t piece = a[i] - b[i] - borrow;
+
+        borrow = a[i] < b[i] || (a[i] == b[i] && borrow);
+        a[i] = piece;
+    }
+}
+
+static struct great great_add(const struct great *a, const struct great *b)
+{
+    struct great x = *a, y = *b, z;
+    uint64_t carry = 0;
+    int apart;
+
+    if (great_zero(a))
+        return *b;
+    if (great_zero(b))
+        return *a;
+    if (x.exponent < y.exponent || (x.exponent == y.exponent && limbs_compare(x.limb, y.limb) < 0)) {
+        z = x;
+        x = y;
+        y = z;
+    }
+    /* x is the one further from zero. Both make room at the top for a bit that the sum may carry into. */
+    apart = x.exponent - y.exponent;
+    limbs_down(x.limb, 1);
+    limbs_down(y.limb, apart < WIDTH ? (unsigned)apart + 1 : WIDTH);
+    z.negative = x.negative;
+    z.exponent = x.exponent + 1;
+    if (x.negative == y.negative)
+        for (unsigned i = 0; i < LIMBS; i++) {
+            uint64_t piece = x.limb[i] + y.limb[i] + carry;
+
+            carry = piece < x.limb[i] || (piece == x.limb[i] && carry);
+            z.limb[i] = piece;
+        }
+    else {
+        limbs_subtract(x.limb, y.limb);
+        memcpy(z.limb, x.limb, sizeof z.limb);
+    }
+    great_normalize(&z);
+    return z;
+}
+
+static struct great great_multiply(const struct great *a, const struct great *b)
+{
+    uint64_t product[2 * LIMBS] = { 0 };
+    struct great z = { a->negative != b->negative, a->exponent + b->exponent + WIDTH, { 0 } };
+
+    if (great_zero(a) || great_zero(b)) {
+        great_normalize(&z);
+        return z;
+    }
+    for (unsigned i = 0; i < LIMBS; i++) {
+        uint64_t carry = 0;
+
+        for (unsigned j = 0; j < LIMBS; j++) {
+            uint64_t low, high = times(a->limb[i], b->limb[j], &low);
+
+            low += carry;
+            high += low < carry;
+            product[i + j] += low;
+            high += product[i + j] < low;
+            carry = high;
+        }
+        product[i + LIMBS] = carry;
+    }
+    memcpy(z.limb, product + LIMBS, sizeof z.limb);
+    great_normalize(&z);
+    return z;
+}
+
+/* a / b, for a b that is not zero: long division, a bit at a time. */
+static struct great great_divide(const struct great *a, const struct great *b)
+{
+    struct great z = { a->negative != b->negative, a->exponent - b->exponent - (WIDTH - 1), { 0 } };
+    uint64_t rest[LIMBS];
+    unsigned over = 0;
+
+    if (great_zero(a)) {
+        great_normalize(&z);
+        return z;
+    }
+    memcpy(rest, a->limb, sizeof rest);
+    if (limbs_compare(rest, b->limb) < 0) {
+        over = limbs_double(rest);
+        z.exponent--;
+    }
+    for (unsigned i = 0; i < WIDTH; i++) {
+        limbs_double(z.limb);
+        if (over || limbs_compare(rest, b->limb) >= 0) {
+            limbs_subtract(rest, b->limb);
+            z.limb[0] |= 1;
+        }
+        over = limbs_double(rest);
+    }
+    return z;
+}
+
+/* a / n, for an n of thirty-two bits that is not zero. */
+static struct great great_divide_by(const struct great *a, uint32_t n)
+{
+    struct great z = *a;
+    uint64_t rest = 0;
+
+    for (unsigned i = LIMBS; i-- > 0;) {
+        uint64_t high = rest << 32 | z.limb[i] >> 32, low;
+
+        rest = high % n;
+        low = rest << 32 | (uint32_t)z.limb[i];
+        rest = low % n;
+        z.limb[i] = high / n << 32 | low / n;
+    }
+    great_normalize(&z);
+    return z;
+}
+
+/* Does a term still count in a sum? Not when it is nothing, or lies below the last bit of the sum. */
+static int counts(const struct great *term, const struct great *sum)
+{
+    return !great_zero(term) && term->exponent > sum->exponent - WIDTH - 8;
+}
+
+/* The whole number nearest to a number that is below 2^62 either way. */
+static int64_t great_nearest(const struct great *a)
+{
+    struct great half = great_of_integer(1, a->negative), sum;
+    int whole;
+    uint64_t n;
+
+    half.exponent--;
+    sum = great_add(a, &half);
+    whole = sum.exponent + WIDTH; /* how many bits lie before the point */
+    if (great_zero(&sum) || whole <= 0)
+        return 0;
+    n = sum.limb[LIMBS - 1] >> (64 - whole);
+    return sum.negative ? -(int64_t)n : (int64_t)n;
+}
+
+/* The double float nearest to a number. A number that is all but one of 64
+ * bits, for sixty bits below them, is taken for that one: 8 for a power
+ * that came to 7.99999..., and the same for a tie, which only a number that
+ * is exact can be. Says 0 when it is too large for the format. */
+static int great_pack(const struct great *b, uint64_t *bits)
+{
+    struct parts p = { b->negative, b->exponent + 64 * (LIMBS - 1), b->limb[LIMBS - 1] };
+    uint64_t below = b->limb[LIMBS - 2] >> 4;
+
+    if (below == (1ULL << 60) - 1) {
+        if (!++p.fraction) {
+            p.fraction = 1ULL << 63;
+            p.exponent++;
+        }
+    } else if (below)
+        p.fraction |= 1;
+    return pack(1, p, bits);
+}
+
+/* e to the power of x. Says 0 when the answer is too large for any float.
+ * x is k * ln 2 and a rest of 0.35 at the most either way: the answer is
+ * 2^k times the series 1 + rest + rest^2 / 2 + rest^3 / 6 ... */
+static int great_exp(const struct great *to, struct great *result)
+{
+    struct great x = *to, one = great_of_integer(1, 0), turns, rest, term = one, sum = one;
+    int64_t k;
+
+    *result = one;
+    if (great_zero(&x))
+        return 1;
+    if (x.exponent + WIDTH > 11) { /* 2048 or more either way: e to that is beyond every float, or below them all */
+        if (!x.negative)
+            return 0;
+        result->exponent = -100000;
+        return 1;
+    }
+    turns = great_multiply(&x, &LOG2_E);
+    k = great_nearest(&turns);
+    turns = great_of_integer(k < 0 ? (uint64_t)-k : (uint64_t)k, k >= 0); /* -k */
+    turns = great_multiply(&turns, &LN2);
+    rest = great_add(&x, &turns);
+    for (uint32_t n = 1; n < 100; n++) {
+        term = great_multiply(&term, &rest);
+        term = great_divide_by(&term, n);
+        if (!counts(&term, &sum))
+            break;
+        sum = great_add(&sum, &term);
+    }
+    sum.exponent += (int)k;
+    *result = sum;
+    return 1;
+}
+
+/* The natural logarithm of a double float above zero, in two parts: so
+ * many times ln 2, and a rest. The float is m * 2^e with m from the root
+ * of a half to the root of 2, and ln m is twice the series z + z^3 / 3 +
+ * z^5 / 5 ... of z = (m - 1) / (m + 1), which is 0.172 at the most. */
+static void logarithm(uint64_t bits, int *e, struct great *rest)
+{
+    struct parts p = unpack(1, bits);
+    struct great m = great_of_parts(p), one = great_of_integer(1, 0), less = great_of_integer(1, 1), z, square, term, sum;
+
+    *e = p.exponent + 64;
+    m.exponent -= *e; /* m is from a half to 1 */
+    if (p.fraction < 0xb504f333f9de6484ULL) { /* below the root of a half */
+        m.exponent++;
+        --*e;
+    }
+    less = great_add(&m, &less);
+    one = great_add(&m, &one);
+    z = great_divide(&less, &one);
+    square = great_multiply(&z, &z);
+    term = sum = z;
+    for (uint32_t n = 3; n < 400; n += 2) {
+        struct great part;
+
+        term = great_multiply(&term, &square);
+        part = great_divide_by(&term, n);
+        if (!counts(&part, &sum))
+            break;
+        sum = great_add(&sum, &part);
+    }
+    if (!great_zero(&sum))
+        sum.exponent++;
+    *rest = sum;
+}
+
+/* The 64 bits of a whole number of `count` words, lowest first, whose
+ * highest is the bit `top`; below the number's last bit they are zeroes. */
+static uint64_t bits_from(const uint64_t *word, unsigned count, int top)
+{
+    int low = top - 63;
+    unsigned at, shift;
+    uint64_t bits;
+
+    if (low < 0)
+        return low > -64 ? word[0] << -low : 0;
+    at = (unsigned)low / 64;
+    shift = (unsigned)low % 64;
+    bits = word[at] >> shift;
+    if (shift && at + 1 < count)
+        bits |= word[at + 1] << (64 - shift);
+    return bits;
+}
+
+/* A double float that is not negative as so many quarter turns, of which
+ * the last two bits are returned, and what is left over, a quarter of pi
+ * at the most either way. The float is M * 2^E, and it is so many quarter
+ * turns as M * 2^E * 2 / pi says: of the bits of 2 / pi, those that are
+ * worth four turns or more of a whole M count for nothing, and 384 after
+ * them are multiplied with M. The whole turns are above the point of that
+ * product; what is after it is the rest, as a part of a quarter turn. A
+ * float can lie so near to a whole number of quarter turns that the first
+ * sixty bits and more after the point are all zeroes, or all ones, which
+ * is why so many are taken. This is Payne and Hanek's way (Radian
+ * reduction for trigonometric functions, 1983). */
+static unsigned quarter_turns(uint64_t bits, struct great *rest)
+{
+    enum { WINDOW = 6 };
+    struct parts p = unpack(1, bits);
+    uint64_t window[WINDOW], product[WINDOW + 1] = { 0 }, carry = 0;
+    struct great part = { 0, 0, { 0 } };
+    unsigned turns, first, point;
+    int top, negative;
+
+    if (bits < 0x3fe921fb54442d18ULL) { /* below a quarter of pi: no turn at all */
+        *rest = great_of_parts(p);
+        return 0;
+    }
+    first = p.exponent > 2 ? (unsigned)p.exponent - 2 : 0; /* how many bits of 2 / pi are passed over */
+    for (unsigned i = 0; i < WINDOW; i++) {
+        unsigned at = (first + 64 * i) / 64, shift = (first + 64 * i) % 64;
+
+        window[WINDOW - 1 - i] = two_over_pi[at] << shift | (shift ? two_over_pi[at + 1] >> (64 - shift) : 0);
+    }
+    for (unsigned i = 0; i < WINDOW; i++) {
+        uint64_t low, high = times(p.fraction, window[i], &low);
+
+        low += carry;
+        high += low < carry;
+        product[i] = low;
+        carry = high;
+    }
+    product[WINDOW] = carry;
+    point = first + 64 * WINDOW - (unsigned)p.exponent; /* how many bits of the product lie after its point: 382 to 448 */
+    turns = (unsigned)(bits_from(product, WINDOW + 1, (int)point + 1) >> 62);
+    negative = (int)(bits_from(product, WINDOW + 1, (int)point - 1) >> 63); /* half a quarter turn or more: the next one, less the rest */
+    for (unsigned i = 0; i <= WINDOW; i++) { /* what is after the point, */
+        unsigned low = 64 * i;
+
+        if (low >= point)
+            product[i] = 0;
+        else if (point - low < 64)
+            product[i] &= (1ULL << (point - low)) - 1;
+    }
+    if (negative) { /* or what is missing to a whole one */
+        unsigned borrow = 0;
+
+        turns++;
+        for (unsigned i = 0; i <= WINDOW; i++) {
+            unsigned low = 64 * i;
+            uint64_t one = low <= point && point - low < 64 ? 1ULL << (point - low) : 0, piece = one - product[i] - borrow;
+
+            borrow = one < product[i] || (one == product[i] && borrow);
+            product[i] = low <= point ? piece : 0;
+        }
+    }
+    for (top = 64 * (WINDOW + 1) - 1; top >= 0 && !(product[top / 64] >> (top % 64) & 1); top--)
+        ;
+    if (top >= 0) {
+        for (unsigned i = 0; i < LIMBS; i++)
+            part.limb[LIMBS - 1 - i] = bits_from(product, WINDOW + 1, top - 64 * (int)i);
+        part.exponent = top - (WIDTH - 1) - (int)point;
+        part.negative = negative;
+    }
+    *rest = great_multiply(&part, &HALF_PI);
+    return turns & 3;
+}
+
+/* The sine and the cosine of a number that is a quarter of pi at the most
+ * either way: x - x^3 / 6 + x^5 / 120 ..., and 1 - x^2 / 2 + x^4 / 24 ... */
+static void sine_and_cosine(const struct great *x, struct great *sine, struct great *cosine)
+{
+    struct great square = great_multiply(x, x), term = *x;
+
+    *sine = *x;
+    for (uint32_t n = 2; n < 200 && !great_zero(&term); n += 2) {
+        term = great_multiply(&term, &square);
+        term = great_divide_by(&term, n * (n + 1));
+        term.negative = !term.negative;
+        if (!counts(&term, sine))
+            break;
+        *sine = great_add(sine, &term);
+    }
+    term = *cosine = great_of_integer(1, 0);
+    for (uint32_t n = 1; n < 200; n += 2) {
+        term = great_multiply(&term, &square);
+        term = great_divide_by(&term, n * (n + 1));
+        term.negative = !term.negative;
+        if (!counts(&term, cosine))
+            break;
+        *cosine = great_add(cosine, &term);
+    }
+}
+
+/* The root of a double float that is not below zero, which is exact: the
+ * float is a whole number of 128 bits times an even power of two, the
+ * root of that number is found a bit at a time, the largest whose square
+ * is no more, and pack rounds it. */
+static uint64_t root(uint64_t bits)
+{
+    struct parts p = unpack(1, bits), q = { 0, 0, 0 };
+
+    if (!p.fraction)
+        return bits; /* either zero is its own root */
+    if (p.exponent & 1) {
+        p.fraction >>= 1;
+        p.exponent++;
+    }
+    for (unsigned bit = 64; bit-- > 0;) {
+        uint64_t low, with = q.fraction | 1ULL << bit, high = times(with, with, &low);
+
+        if (high < p.fraction || (high == p.fraction && !low))
+            q.fraction = with;
+    }
+    q.fraction |= 1; /* more may lie below: a root that is exact has no bit so far down, and no root lies halfway between two floats */
+    q.exponent = (p.exponent - 64) / 2;
+    pack(1, q, &bits);
+    return bits;
+}
+
+/* One of those functions of a double float, as the nearest double float.
+ * The root and the two logarithms are of a float that is not below zero:
+ * whoever calls has seen to that. */
+enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result)
+{
+    uint64_t sign = a & 1ULL << 63, size = a ^ sign;
+    struct great x = great_of_parts(unpack(1, a)), rest, sine, cosine, value;
+    unsigned turns;
+    int e;
+
+    switch (which) {
+    case LISP_FLOAT_ROOT:
+        *result = root(a);
+        return LISP_FLOAT_FINE;
+    case LISP_FLOAT_EXP:
+        if (!great_exp(&x, &value))
+            return LISP_FLOAT_OVERFLOW;
+        break;
+    case LISP_FLOAT_LOG:
+    case LISP_FLOAT_LOG2:
+        if (!size)
+            return LISP_FLOAT_DIVISION_BY_ZERO; /* as the processor says it for SBCL: the answer would be endlessly far below zero */
+        logarithm(size, &e, &rest);
+        value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
+        if (which == LISP_FLOAT_LOG)
+            value = great_multiply(&value, &LN2);
+        else
+            rest = great_multiply(&rest, &LOG2_E);
+        value = great_add(&value, &rest);
+        break;
+    default:
+        if (!size) { /* the sine and the tangent of a zero are that zero */
+            *result = which == LISP_FLOAT_COSINE ? 0x3ff0000000000000ULL : a;
+            return LISP_FLOAT_FINE;
+        }
+        turns = quarter_turns(size, &rest);
+        sine_and_cosine(&rest, &sine, &cosine);
+        if (which == LISP_FLOAT_COSINE) {
+            value = turns & 1 ? sine : cosine;
+            value.negative ^= turns == 1 || turns == 2;
+        } else {
+            struct great over = turns & 1 ? cosine : sine, under = turns & 1 ? sine : cosine;
+
+            over.negative ^= (turns >> 1 & 1) ^ (sign != 0);
+            under.negative ^= turns == 1 || turns == 2;
+            value = which == LISP_FLOAT_SINE ? over : great_divide(&over, &under);
+        }
+    }
+    return great_pack(&value, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
+}
+
+/* Is a number that was taken apart a whole number, and an odd one? */
+static int odd(struct parts p)
+{
+    return p.fraction && p.exponent <= 0 && p.exponent >= -63 && (p.fraction >> -p.exponent & 1);
+}
+
+/* x to the power y, two double floats, as the nearest double float: e to
+ * the power y * ln x, and what the C library's `pow` says where there is
+ * no logarithm. Anything to the power zero is 1. Zero to a power above
+ * zero is zero, and to one below it a division by zero. A number below
+ * zero has a power only when y is a whole number, which whoever calls has
+ * seen to: the power of the number without its sign, and below zero when y
+ * is odd. */
+enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result)
+{
+    struct parts px = unpack(1, x), py = unpack(1, y);
+    struct great rest, value, power = great_of_parts(py);
+    int e, negative = px.negative && odd(py);
+
+    if (!py.fraction) {
+        *result = 0x3ff0000000000000ULL;
+        return LISP_FLOAT_FINE;
+    }
+    if (!px.fraction) {
+        *result = (uint64_t)negative << 63;
+        return py.negative ? LISP_FLOAT_DIVISION_BY_ZERO : LISP_FLOAT_FINE;
+    }
+    logarithm(x & ~(1ULL << 63), &e, &rest);
+    value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
+    value = great_multiply(&value, &LN2);
+    value = great_add(&value, &rest);
+    value = great_multiply(&value, &power);
+    if (!great_exp(&value, &value))
+        return LISP_FLOAT_OVERFLOW;
+    value.negative = negative;
+    return great_pack(&value, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
+}
