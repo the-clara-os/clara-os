@@ -1349,6 +1349,12 @@ static const struct {
       "error: CAR wants a list, and NOT-A-LIST is not one, in the form at line 15 of self-test.lisp" },
     { "(list (package-name *package*) clara.loaded::*reached*)",
       "(\"CLARA.SELF-TEST\" CLARA.LOADED::THE-FORM-BEFORE)" },
+    /* while it loads, the file's name is in two variables, as it was given and as it was found, for a file to
+       name what lies beside it; and they are NIL again afterwards. (Which directory the name has depends on who
+       loaded the file first, and a session says it to the letter.) */
+    { "(list (mapcar (lambda (name) (and (search \"self-test.lisp\" name) t)) clara.loaded::*named*) *load-pathname*"
+      " *load-truename*)",
+      "((T T) NIL NIL)" },
     /* the same file as the bytes that the handoff read: it begins with a comment */
     { "(multiple-value-bind (at bytes) (clara.unsafe:system-file \"SELF-TEST.lisp\")"
       " (list (code-char (clara.unsafe:memory-8 at)) (< 100 bytes 10000)))",
@@ -2036,6 +2042,124 @@ static const struct {
     { "(list (flet ((car (x) (list 'mine x))) (car 5)) (macrolet ((cdr (x) (list 'quote x))) (cdr (a b)))"
       " (funcall #'car '(1)) (apply '+ '(1 2)))",
       "((MINE 5) (A B) 1 3)" },
+    /* What came with a program that trains a small language model (Julio's issue #280): the pieces of the
+       language that it uses and that were not here. */
+    /* PUSHNEW and ADJOIN put a thing into a list that has not got it, by a test and by what a key makes of
+       each */
+    { "(let ((l (list 1)) (v (vector nil))) (pushnew 2 l) (pushnew 1 l) (pushnew \"a\" l :test #'equal)"
+      " (pushnew \"a\" l :test #'equal) (pushnew 3 (aref v 0)) (list l v (adjoin 1 l) (adjoin '(9) '((9)) :key"
+      " #'car) (adjoin 0 nil)))",
+      "((\"a\" 2 1) #((3)) (\"a\" 2 1) ((9)) (0))" },
+    /* ROTATEF, SHIFTF and PSETF: every place is read before any is written, and what leads to a place is
+       worked out once */
+    { "(let ((a 1) (b 2) (i 0) (v (vector 1 2 3))) (rotatef a b) (rotatef (aref v (incf i)) (aref v (incf i)))"
+      " (list a b i v (shiftf a b 9) (psetf a b b a) a b (rotatef)))",
+      "(2 1 2 #(1 3 2) 2 NIL 9 1 NIL)" },
+    /* REDUCE of a part, of what a key makes of each element, and from the end */
+    { "(list (reduce #'max '((1) (5) (3)) :key #'car) (reduce #'- '(1 2 3) :from-end t) (reduce #'+ #(1 2 3 4)"
+      " :start 1 :end 3) (reduce #'list \"abcd\" :start 1 :from-end t :initial-value 0) (reduce #'+ '(1 2)"
+      " :start 2) (handler-case (reduce #'+ '(1 2) :end 3) (error (c) (princ-to-string c))))",
+      "(5 2 5 (#\\b (#\\c (#\\d 0))) 0 \"(1 2) has no part from 0 to 3\")" },
+    /* MAP makes a sequence of the kind it is told, as far as the shortest goes, and MAP-INTO fills one that is
+       there */
+    { "(list (map 'list #'+ '(1 2) #(10 20 30)) (map 'vector #'1+ '(1 2)) (map 'string #'char-upcase \"ab\")"
+      " (map nil #'list '(1)) (map-into (list 0 0 0) #'1+ #(1 2)) (map-into (vector 0 0) #'list \"abc\")"
+      " (handler-case (map 'fixnum #'1+ '(1)) (error (c) (princ-to-string c))))",
+      "((11 22) #(2 3) \"AB\" NIL (2 3 0) #((#\\a) (#\\b)) \"MAP makes a LIST, a VECTOR or a STRING, or"
+      " nothing for NIL, and not a FIXNUM\")" },
+    /* DECLAIM and PROCLAIM: SPECIAL makes a variable special, with no value, and the other declarations are
+       passed over */
+    { "(progn (declaim (optimize (speed 3)) (special *declaimed*) (ftype function f)) (proclaim '(inline f))"
+      " (list (boundp '*declaimed*) (clara:variable-kind '*declaimed*) (let ((*declaimed* 1)) (symbol-value"
+      " '*declaimed*))))",
+      "(NIL :SPECIAL 1)" },
+    /* a name is filled in from another: the directory, and what follows the last point, when it has none of
+       its own */
+    { "(list (merge-pathnames \"names.txt\" \"/home/microgpt.lisp\") (merge-pathnames \"names\""
+      " \"/home/microgpt.lisp\") (merge-pathnames \"/etc/\" \"/home/m.lisp\") (merge-pathnames \"sub/a.b\""
+      " \"/x/y.lisp\") (merge-pathnames \"a\") (namestring \"b\") *load-pathname* *load-truename*)",
+      "(\"/home/names.txt\" \"/home/names.lisp\" \"/etc/m.lisp\" \"/x/sub/a.b\" \"a\" \"b\" NIL NIL)" },
+    /* hash tables: a key is found again by the table's test, and with it whether it was there */
+    { "(let ((h (make-hash-table :test 'equal))) (setf (gethash \"wte\" h) 1 (gethash '(1 2) h) 2) (list"
+      " (multiple-value-list (gethash \"wte\" h)) (gethash (list 1 2) h) (multiple-value-list (gethash \"WTE\""
+      " h)) (gethash 5 h :no) (hash-table-count h) (hash-table-test h) (hash-table-p h) (hash-table-p 5)))",
+      "((1 T) 2 (NIL NIL) :NO 2 EQUAL T NIL)" },
+    /* a table grows, loses keys and keeps the rest, with the collector at work between */
+    { "(let ((h (make-hash-table)) (sum 0)) (dotimes (i 80) (setf (gethash i h) (list i))) (dotimes (i 40)"
+      " (remhash (* 2 i) h)) (cl::%collect) (maphash (lambda (k v) (setq sum (+ sum k (car v)))) h) (list"
+      " (hash-table-count h) sum (gethash 2 h) (gethash 3 h) (remhash 3 h) (remhash 3 h) (eq h (clrhash h))"
+      " (hash-table-count h)))",
+      "(40 3200 NIL (3) T NIL T 0)" },
+    /* the four tests: EQ and EQL know an object, EQUAL what it is made of, EQUALP that without the case of
+       letters and the kinds of numbers */
+    { "(let ((p (make-hash-table :test 'equalp)) (e (make-hash-table :test 'eq)) (l (make-hash-table)) (k"
+      " (list 1))) (setf (gethash \"Abc\" p) 1 (gethash 1 p) 2 (gethash #(1 2) p) 3 (gethash k e) 4 (gethash"
+      " 1.5d0 l) 5 (gethash \"a\" l) 6) (list (gethash \"aBC\" p) (gethash 1.0 p) (gethash (vector 1.0 2) p)"
+      " (gethash k e) (gethash (list 1) e) (gethash 1.5d0 l) (gethash \"a\" l)))",
+      "(1 2 3 4 NIL 5 NIL)" },
+    /* a place in a table is a place like another, and a table is gone through pair by pair */
+    { "(let ((h (make-hash-table)) (seen nil)) (incf (gethash 'a h 0)) (incf (gethash 'a h 0)) (push 1"
+      " (gethash 'b h)) (with-hash-table-iterator (next h) (loop (multiple-value-bind (more k v) (next)"
+      " (unless more (return)) (push (list k v) seen)))) (sort seen (lambda (x y) (string< (car x) (car y)))))",
+      "((A 2) (B (1)))" },
+    /* how a table is written, and what is no test and no table */
+    { "(list (subseq (prin1-to-string (make-hash-table :test 'equal)) 0 35) (handler-case (make-hash-table"
+      " :test 'string=) (error (c) (princ-to-string c))) (handler-case (gethash 1 5) (error (c)"
+      " (princ-to-string c))))",
+      "(\"#<HASH-TABLE :TEST EQUAL :COUNT 0 {\" \"the keys of a hash table are told apart by EQ, EQL, EQUAL or"
+      " EQUALP, and not by STRING=\" \"GETHASH wants a hash table, and 5 is not one\")" },
+    /* EQUALP, and SXHASH, which gives two things that are EQUAL the same number */
+    { "(list (equalp '(1 \"a\" #(2 #\\b)) (list 1.0 \"A\" (vector 2 #\\B))) (equalp \"ab\" \"abc\") (equalp 1"
+      " 'a) (equalp #(1) '(1)) (= (sxhash \"wte\") (sxhash (concatenate 'string \"w\" \"te\"))) (= (sxhash '(1"
+      " \"a\" 2.5d0)) (sxhash (list 1 \"a\" 2.5d0))) (integerp (sxhash 'a)))",
+      "(T NIL NIL NIL T T T)" },
+    /* a vector with a fill pointer is as long as that says, and grows when it is full and may */
+    { "(let ((v (make-array 2 :fill-pointer 0 :adjustable t))) (dotimes (i 40) (vector-push-extend (list i)"
+      " v)) (cl::%collect) (list (length v) (aref v 39) (fill-pointer v) (vector-pop v) (length v)"
+      " (array-has-fill-pointer-p v) (adjustable-array-p v) (vectorp v) (adjustable-array-p (vector))))",
+      "(40 (39) 40 (39) 39 T T T NIL)" },
+    /* what is past the fill pointer is there and is not counted; the functions on sequences go as far as it */
+    { "(let ((v (make-array 3 :fill-pointer 1))) (list (vector-push 'a v) (vector-push 'b v) (vector-push 'c"
+      " v) v (setf (fill-pointer v) 2) v (aref v 2) (reverse v) (reduce #'list v) (position 'a v) (equalp v"
+      " #(0 a))))",
+      "(1 2 NIL #(0 A) 2 #(0 A) B #(A 0) (0 A) 1 T)" },
+    /* ADJUST-ARRAY gives the vector itself with another count of places; and what the vectors refuse */
+    { "(let ((v (make-array 2 :initial-element 1 :adjustable t))) (list (eq v (adjust-array v 4"
+      " :initial-element 9)) v (handler-case (vector-pop (make-array 2 :fill-pointer 0)) (error (c)"
+      " (princ-to-string c))) (handler-case (fill-pointer (vector 1)) (error (c) (princ-to-string c)))"
+      " (handler-case (make-array 3 :fill-pointer 4) (error (c) (princ-to-string c))) (handler-case"
+      " (vector-push 1 (vector 1)) (error (c) (princ-to-string c)))))",
+      "(T #(1 1 9 9) \"there is nothing left in #() to pop\" \"#(1) is not a vector with a fill pointer\" \"4"
+      " is no fill pointer for a vector of 3 places\" \"#(1) is not a vector with a fill pointer\")" },
+    /* DEFSTRUCT with options: other names for what it defines, a constructor that takes its arguments by their
+       order, a slot that is only read */
+    { "(progn (defstruct (dot (:conc-name d-) (:constructor new-dot (x &optional (y 2))) (:copier nil)"
+      " (:predicate is-dot)) x (y 0 :read-only t)) (let ((d (new-dot 1))) (setf (d-x d) 5) (list d (is-dot d)"
+      " (is-dot 5) (fboundp 'make-dot) (fboundp 'copy-dot) (fboundp 'dot-x) (handler-case (eval '(setf (d-y"
+      " (new-dot 1)) 1)) (error () 'refused)))))",
+      "(#S(DOT :X 5 :Y 2) T NIL NIL NIL NIL REFUSED)" },
+    /* a structure that includes another has its slots first, is one of its kind too, and may begin a slot with
+       another value */
+    { "(progn (defstruct base (a 1) b) (defstruct (kid (:include base (a 7))) c) (let ((k (make-kid :b 2 :c"
+      " 3))) (setf (base-b k) 9) (list k (base-p k) (kid-p (make-base)) (kid-a k) (base-a k) (copy-kid k)"
+      " (equalp k (copy-kid k)) (handler-case (kid-c (make-base)) (error (c) (princ-to-string c))))))",
+      "(#S(KID :A 7 :B 9 :C 3) T NIL 7 7 #S(KID :A 7 :B 9 :C 3) T \"#S(BASE :A 1 :B NIL) is not a structure of"
+      " type KID\")" },
+    /* several constructors, one of them by keywords under another name; and the options that are not here */
+    { "(progn (defstruct (two (:constructor new-two) (:constructor other-two (a &aux (b (* a 2))))) a (b 1))"
+      " (list (new-two :a 0) (other-two 5) (fboundp 'make-two) (handler-case (eval '(defstruct (odd (:type"
+      " list)) a)) (error (c) (princ-to-string c))) (handler-case (eval '(defstruct (odd (:include"
+      " nothing-there)) a)) (error (c) (princ-to-string c)))))",
+      "(#S(TWO :A 0 :B 1) #S(TWO :A 5 :B 10) NIL \"DEFSTRUCT with the option (:TYPE LIST), which is not here"
+      " yet\" \"DEFSTRUCT cannot include NOTHING-THERE, which is not the name of a structure\")" },
+    /* the digits of a float as far as a place, rounded there, which FORMAT writes numbers with a fraction from */
+    { "(list (multiple-value-list (clara:float-to-digits 1.5)) (multiple-value-list (clara:float-to-digits"
+      " 2.675d0 -2)) (multiple-value-list (clara:float-to-digits 99.96 3 t)) (multiple-value-list"
+      " (clara:float-to-digits 0.0 -2)) (multiple-value-list (clara:float-to-digits 1d23 -400)) (length"
+      " (nth-value 1 (clara:float-to-digits 5d-324 -400))) (handler-case (clara:float-to-digits -1.0) (error"
+      " () 'refused)) (handler-case (clara:float-to-digits 1.0 401) (error () 'refused)) (handler-case"
+      " (clara:float-to-digits 1 2) (error () 'refused)))",
+      "((1 \"15\") (1 \"267\") (2 \"9996\") (0 \"0\") (24 \"1\") 1 REFUSED REFUSED REFUSED)" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -2788,7 +2912,7 @@ static void load(const char *file)
 static void new_world(void)
 {
     static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "format.lisp",
-                                         "font.lisp",     "console.lisp",
+                                         "loop.lisp",     "font.lisp",     "console.lisp",
                                          "draw.lisp",     "pci.lisp",      "virtio.lisp",  "uhci.lisp",     "ehci.lisp",
                                          "usb.lisp",      "input.lisp",
                                          "disk.lisp",     "fat.lisp",      "type.lisp",     "random.lisp",   "net.lisp",

@@ -62,6 +62,15 @@
   (let ((class (and (symbolp name) (cl:find-class name nil))))
     (and class (cl:typep class 'cl:structure-class) (list name))))
 
+;; The type that a structure's type includes, or NIL.
+(defun structure-parent (name)
+  (let* ((class (cl:find-class name nil))
+         (parent (and class (car (sb-mop:class-direct-superclasses class)))))
+    (and parent
+         (cl:typep parent 'cl:structure-class)
+         (not (eq (cl:class-name parent) 'cl:structure-object))
+         (cl:class-name parent))))
+
 (defun condition-parents (name)
   (let ((class (and (symbolp name) (cl:find-class name nil))))
     (if (and class (cl:subtypep class 'cl:condition))

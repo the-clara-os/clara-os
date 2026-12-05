@@ -73,6 +73,7 @@
 (load-source "lisp/arm64.lisp")                ; of which a kernel loads its own
 (load-source "lisp/x86-64.lisp")
 (load-source "lisp/format.lisp")               ; the directives of FORMAT, which is SBCL's own here
+(load-source "lisp/loop.lisp")                 ; LOOP with its keywords, which is SBCL's own here too
 (load-source "lisp/font.lisp")
 (load-source "lisp/console.lisp")
 (load-source "lisp/draw.lisp")
@@ -317,15 +318,16 @@
 ;;; does not keep the order of what its predicate does not tell apart, and
 ;;; the one here does, so it is held against SBCL's STABLE-SORT. What is
 ;;; left out is what the functions here refuse and SBCL takes: the keyword
-;;; arguments that REMOVE and REDUCE do not have, a second sequence for
-;;; EVERY and SOME, and a part of a list that SUBSEQ is asked for and the
-;;; list has not got, which SUBSEQ here lets pass.
+;;; arguments that REMOVE does not have, a second sequence for EVERY and
+;;; SOME, a kind of sequence for MAP to make other than a list, a vector
+;;; or a string, and a part of a list that the list has not got, which
+;;; SUBSEQ here lets pass and SBCL's REDUCE does.
 
 (defpackage "CLARA.SEQUENCE-TESTS"
   (:use "COMMON-LISP")
   (:shadow "REVERSE" "NREVERSE" "FIND" "FIND-IF" "FIND-IF-NOT" "POSITION" "POSITION-IF" "POSITION-IF-NOT"
            "COUNT" "COUNT-IF" "COUNT-IF-NOT" "SEARCH" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
-           "EVERY" "SOME" "REDUCE" "SORT" "SUBSEQ"))
+           "EVERY" "SOME" "REDUCE" "MAP" "MAP-INTO" "SORT" "SUBSEQ"))
 
 (defun clara.sequence-tests::%make-string (length element) (make-string length :initial-element element))
 (defun clara.sequence-tests::%make-vector (length element) (make-array length :initial-element element))
@@ -396,7 +398,7 @@
 ;; The arguments of a call that chance makes, after the function's name: a
 ;; list of them, in which a sequence is to be copied for each side.
 (defun call-at-random (state)
-  (ecase (pick state 'seek 'seek 'seek 'search 'remove 'ask 'reduce 'turn 'sort 'part)
+  (ecase (pick state 'seek 'seek 'seek 'search 'remove 'ask 'reduce 'reduce 'map 'map 'turn 'sort 'part)
     (seek
      (multiple-value-bind (sequence elements)
          (if (< (random 100 state) 12)
@@ -459,8 +461,44 @@
                  (predicate-at-random state elements))
              sequence)))
     (reduce
-     (list* 'reduce (pick state #'list #'list #'+ #'max #'cons (lambda (a b) (list b a)) #'*) (sequence-at-random state)
-            (and (< (random 100 state) 40) (list :initial-value (pick state 0 nil 'z 10)))))
+     (multiple-value-bind (sequence elements) (sequence-at-random state)
+       (list* 'reduce (pick state #'list #'list #'+ #'max #'cons (lambda (a b) (list b a)) #'*) sequence
+              (append (and (< (random 100 state) 40) (list :initial-value (pick state 0 nil 'z 10)))
+                      ;; A part that a list has not got is no error to SBCL, which walks the list as far
+                      ;; as it goes: a list is asked for parts that it has.
+                      (and (< (random 100 state) 50)
+                           (let* ((part (part-at-random state (length sequence)))
+                                  (start (getf part :start 0)) (end (getf part :end)))
+                             (and (or (not (listp sequence))
+                                      (and (integerp start) (or (null end) (integerp end))
+                                           (<= 0 start (or end (length sequence)) (length sequence))))
+                                  part)))
+                      (and (< (random 100 state) 25)
+                           (list :key (if (eq elements 'numbers)
+                                          (pick state #'1+ #'- #'list nil)
+                                          (pick state #'char-code #'identity nil))))
+                      (and (< (random 100 state) 35) (list :from-end (pick state t t nil)))))))
+    (map
+     ;; One to three sequences of one kind of element, of any of the kinds and lengths, for a function that
+     ;; takes as many as there are; MAP makes a sequence of what it gives, of a kind that sometimes cannot
+     ;; hold it, and MAP-INTO puts it into a sequence that is longer or shorter than the others, or into
+     ;; one with no others at all.
+     (let* ((elements (pick state 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (sequences (loop repeat (pick state 1 1 2 3)
+                             collect (sequence-at-random state :kind (nth (random (length kinds) state) kinds)
+                                                               :elements elements)))
+            (function (pick state #'list (lambda (&rest all) (car all)) (lambda (&rest all) (car (last all)))
+                            (if (eq elements 'numbers) #'+ #'char-upcase))))
+       (when (= (random 100 state) 0)
+         (setf (car sequences) (pick state 5 'a)))
+       (if (< (random 100 state) 60)
+           (list* 'map (pick state 'list 'list 'vector 'vector 'string 'simple-vector 'simple-string nil 'fixnum)
+                  function sequences)
+           (let ((into (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements)))
+             (when (= (random 5 state) 0)
+               (setq sequences nil function (pick state (lambda () 7) (lambda () #\z))))
+             (list* 'map-into into function sequences)))))
     (turn
      (list (pick state 'reverse 'nreverse) (if (= (random 200 state) 0) (pick state 5 'a) (sequence-at-random state))))
     (sort
@@ -1840,13 +1878,7 @@
 (flet ((ours (control &rest arguments)
          (handler-case (apply #'our-format control arguments)
            (error (condition) (princ-to-string condition)))))
-  ;; There are no numbers with a fraction, so the four directives for them are not there, where SBCL
-  ;; writes an integer with a point: 1.0.
-  (check "FORMAT does not know the directive #\\F in \"~8,2f\"" (ours "~8,2f" 1))
-  (check "FORMAT does not know the directive #\\E in \"~e\"" (ours "~e" 1))
-  (check "FORMAT does not know the directive #\\G in \"~g\"" (ours "~g" 1))
-  (check "FORMAT does not know the directive #\\$ in \"~$\"" (ours "~$" 1))
-  ;; Nor is there a pretty printer. SBCL's does nothing for the first two when nothing is printed
+  ;; There is no pretty printer. SBCL's does nothing for the first two when nothing is printed
   ;; prettily, calls a function for the third, and writes a list for the last two.
   (check "FORMAT does not know the directive #\\_ in \"a~_b\"" (ours "a~_b"))
   (check "FORMAT does not know the directive #\\I in \"a~2ib\"" (ours "a~2ib"))
@@ -1862,7 +1894,18 @@
   (check "" (format nil "~0{~a~}" 5))
   ;; A number where a number is wanted is looked at whether it is used or not.
   (check "FORMAT wants a number for a parameter of the ~D in \"~,,,'xd\", and #\\x is not one" (ours "~,,,'xd" 5))
-  (check "5" (format nil "~,,,'xd" 5)))
+  (check "5" (format nil "~,,,'xd" 5))
+  ;; And a character where one is wanted, as the one that fills a field too narrow for a ~F, which
+  ;; SBCL never looks at when the field is wide enough.
+  (check "FORMAT wants a character for a parameter of the ~F in \"~,,,5f|\", and 5 is not one" (ours "~,,,5f|" 1.0))
+  (check "1.0|" (format nil "~,,,5f|" 1.0)))
+
+;; A field or a count of digits that is larger than any float has digits: the digits are asked for as
+;; far as four hundred places from the point and no further (CLARA:FLOAT-TO-DIGITS), and the rest is
+;; blanks and zeros, as SBCL writes them.
+(dolist (case '(("~500f|" 1.0) ("~,500f" 1.0) ("~,500f" 1d-300) ("~450,440f" 1.5) ("~,450e" 2.5d-300) ("~460g|" 1d300)
+                ("~,420$" 1d-5) ("~500,2f" 1.7976931348623157d308)))
+  (check (apply #'format nil case) (apply #'our-format case)))
 
 ;; The third argument of the function says whether the text begins a line, which a ~& at its beginning
 ;; asks about; and a column is counted from where the text begins, whether a line begins there or not.
@@ -1912,6 +1955,31 @@
 
 (defun any-modifiers ()
   (one-of "" "" ":" "@" ":@"))
+
+;; A number for ~F ~E ~G or ~$: a float of either kind, now and then below
+;; zero, zero, very large or very small, or an integer, which those
+;; directives write as the single float it makes.
+(defun any-float ()
+  (let ((number (case (chance 9)
+                  (0 0.0)
+                  (1 (/ (chance 1000) 8.0))
+                  (2 (/ (chance 100000) 1000.0))
+                  (3 (* (chance 1000) 1d-7))
+                  (4 (* (1+ (chance 999)) (expt 10d0 (- (chance 40) 20))))
+                  (5 (chance 1000))
+                  (6 (/ (1+ (chance 99)) 100.0))
+                  (7 (/ (chance 100000) 1000d0))
+                  (t (* 1.5 (chance 100000))))))
+    (if (zerop (chance 4)) (- number) number)))
+
+;; The parameters of such a directive: each is there or left out, and the
+;; ones after the last that is there are not written.
+(defun float-parameters (&rest parameters)
+  (let ((texts (mapcar (lambda (parameter) (if (and parameter (zerop (chance 2))) (princ-to-string parameter) ""))
+                       parameters)))
+    (loop while (and texts (string= (car (last texts)) ""))
+          do (setq texts (butlast texts)))
+    (format nil "~{~A~^,~}" texts)))
 
 (defun any-pad ()
   (one-of "'*" "'0" "' " "'." "'x"))
@@ -2004,7 +2072,18 @@
            (control-piece text (lambda () (list (any-object)))))
          (with-integer (text)
            (control-piece text (lambda () (list (any-integer))))))
-    (case (chance (if (plusp depth) 30 20))
+    (case (chance (if (plusp depth) 32 22))
+      (20 (control-piece (if (zerop (chance 2))
+                             (format nil "~~~A~Af" (float-parameters (chance 14) (chance 8) (- (chance 6) 3) (any-pad) (any-pad))
+                                     (one-of "" "" "@"))
+                             (format nil "~~~A~A$" (float-parameters (chance 5) (chance 4) (chance 14) (any-pad))
+                                     (one-of "" "" ":" "@" ":@")))
+                         (lambda () (list (any-float)))))
+      (21 (control-piece (format nil "~~~A~A~A"
+                                 (float-parameters (chance 16) (chance 8) (1+ (chance 3)) (- (chance 7) 3) (any-pad) (any-pad)
+                                                   (one-of "'e" "'x"))
+                                 (one-of "" "" "@") (one-of "e" "g"))
+                         (lambda () (list (any-float)))))
       ((0 1 2) (control-piece (one-of "" " " ", " "ab" "x-y" "Tab" "  " "one two" "A" (string #\Newline) ": " "!")))
       (3 (with-object (format nil "~~~A~A" (any-modifiers) (one-of "a" "s" "A" "S"))))
       (4 (with-object (format nil "~~~D~A~A" (chance 12) (any-modifiers) (one-of "a" "s"))))
@@ -2028,11 +2107,11 @@
               (control-piece (one-of "~*~a" "~a~*" "~a~a~2:*~s~s") (lambda () (list (any-object) (any-object))))))
       (18 (with-object (one-of "~s" "~:s" "~@a")))
       (19 (control-piece (format nil "~~~A" (one-of (format nil "~%   ") (format nil ":~%  ") (format nil "@~%    ")))))
-      ((20 21) (let ((inside (some-directives (1- depth) 3)))
+      ((22 23) (let ((inside (some-directives (1- depth) 3)))
                  (control-piece (format nil "~~~A(~A~~)" (any-modifiers) (car inside)) (cdr inside))))
-      ((22 23) (any-choice depth))
-      ((24 25 26) (any-loop depth))
-      (27 (let ((inside (some-directives (1- depth) 3)))
+      ((24 25) (any-choice depth))
+      ((26 27 28) (any-loop depth))
+      (29 (let ((inside (some-directives (1- depth) 3)))
             (if (zerop (chance 2))
                 (control-piece "~?" (lambda () (list (car inside) (piece-arguments inside))))
                 (control-piece "~@?" (lambda () (cons (car inside) (piece-arguments inside)))))))
@@ -2075,6 +2154,63 @@
           (failed "~S with the arguments ~S:~%   lisp/format.lisp makes ~S~%   and SBCL ~S" control arguments ours theirs)))))
   ;; Most of them are gone through to their ends, and the long ones are long.
   (check '(t t) (list (< 50 refused 1000) (> longest 250))))
+
+;;; The language, where SBCL is the second opinion (tools/language.txt):
+;;; hash tables, vectors that grow, DEFSTRUCT with its options, LOOP with
+;;; its keywords, and the functions and macros of lisp/boot.lisp that came
+;;; with them. That file is a transcript like the two above, typed at a
+;;; kernel by `make test`, which holds the kernel to its answers. Here the
+;;; same forms are given to SBCL, which has to give those answers too: to
+;;; fail, in whatever words, where the answer is an error, to go well where
+;;; the answer shows an object with no text to read back, and to give the
+;;; same text otherwise. So no form there shows what the two put
+;;; differently. And they are given to SBCL once more in a package where
+;;; LOOP is what lisp/loop.lisp makes of it, which loads here as well: the
+;;; loops of that file run as that file wrote them out, on SBCL's own
+;;; TAGBODY and LET, and have to come to the same answers, and where it
+;;; refuses a loop it has to do so in the words that the kernel has.
+
+(check t (functionp clara::*loop*))
+
+(defvar *their-language* (make-package "LANGUAGE.SBCL" :use '("COMMON-LISP")))
+(defvar *our-language* (make-package "LANGUAGE.CLARA" :use '("COMMON-LISP")))
+(shadow '("LOOP" "LOOP-FINISH") *our-language*)
+(setf (macro-function (find-symbol "LOOP" *our-language*))
+      (lambda (form environment)
+        (declare (ignore environment))
+        (if (some #'atom (cdr form))
+            (funcall clara::*loop* (cdr form))
+            `(cl:loop ,@(cdr form)))))
+(setf (macro-function (find-symbol "LOOP-FINISH" *our-language*))
+      (lambda (form environment)
+        (declare (ignore form environment))
+        '(go clara.loop::end)))
+
+;; A DECLAIM among the forms is SBCL's own here, and what it says of speed would hold for everything
+;; that SBCL compiles afterwards: the policy is put back when the forms are done.
+(let ((entries (transcript "tools/language.txt")) (loops 0) (sb-c::*policy* sb-c::*policy*))
+  (check t (> (length entries) 190))
+  (dolist (entry entries)
+    (destructuring-bind (text expected) entry
+      (incf *checks*)
+      (when (search "(loop " text)
+        (incf loops))
+      (dolist (package (list *our-language* *their-language*))
+        (multiple-value-bind (answer error) (answer-of text package)
+          (let ((who (if (eq package *our-language*) "SBCL with lisp/loop.lisp" "SBCL")))
+            (cond ((some (lambda (line) (starts-with "error: " line)) expected)
+                   (cond ((not error)
+                          (failed "~A~%   ~A answers ~S~%   where tools/language.txt has an error" text who answer))
+                         ((and (eq package *our-language*) (starts-with "error: LOOP " (car (last expected)))
+                               (not (equal answer expected)))
+                          (failed "~A~%   lisp/loop.lisp answers ~S~%   and tools/language.txt has ~S" text answer expected))))
+                  ((some (lambda (line) (search "#<" line)) expected)
+                   (when error
+                     (failed "~A~%   ~A answers ~S" text who answer)))
+                  ((not (equal answer expected))
+                   (failed "~A~%   ~A answers ~S~%   and tools/language.txt has ~S" text who answer expected))))))))
+  ;; A good part of them are loops.
+  (check t (> loops 70)))
 
 ;;; Whatever the compiler makes from here on is translated for the two
 ;;; processors as well (lisp/native.lisp), each function for both, and the

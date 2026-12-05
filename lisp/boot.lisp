@@ -16,14 +16,14 @@
 ;;; COMMON-LISP until it is exported, and only an external one is the
 ;;; symbol that the other packages mean by it.
 (export '(when unless and or cond case ecase otherwise return prog1 psetq
-          dolist dotimes do do* loop do-symbols
+          dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
-          setf defsetf incf decf push pop
+          setf defsetf incf decf push pop pushnew psetf rotatef shiftf
           defstruct in-package defpackage make-package
           identity cadr cddr caar cdar caddr cdddr cadddr
           first rest second third fourth endp nthcdr nth last
           reverse nreverse copy-list nconc mapcar mapc mapcan
-          member assoc remove-if remove-if-not remove
+          member assoc adjoin remove-if remove-if-not remove map map-into
           find find-if find-if-not position position-if position-if-not
           count count-if count-if-not search
           every some reduce sort getf get
@@ -32,6 +32,9 @@
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
           concatenate make-string make-array macroexpand
+          fill-pointer vector-push vector-push-extend vector-pop adjust-array
+          array-has-fill-pointer-p adjustable-array-p
+          make-hash-table hash-table hash-table-p maphash with-hash-table-iterator
           define-condition make-condition ignore-errors
           condition warning serious-condition storage-condition
           simple-condition simple-error simple-warning
@@ -48,6 +51,8 @@
           make-string-output-stream get-output-stream-string with-output-to-string
           make-string-input-stream read-line read-from-string y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
+          load *load-pathname* *load-truename* *default-pathname-defaults*
+          merge-pathnames namestring truename declaim proclaim
           compile disassemble fmakunbound time))
 
 ;;; Control
@@ -205,12 +210,24 @@
   (%do bindings end body 'let* 'setq))
 
 ;; The LOOP with no keywords: its forms, again and again, until a RETURN.
+;; One with a word among its forms, FOR or WHILE or COLLECT, is another
+;; language, and lisp/loop.lisp's to make a form of, which hands the
+;; function for it over when it is loaded (CLARA:PROVIDE-LOOP). Before
+;; that there is the plain one alone.
+(defvar %looper nil)
+
 (defmacro loop (&body body)
   (let ((next (gensym)))
-    (dolist (form body)
+    (dolist (form body `(block nil (tagbody ,next ,@body (go ,next))))
       (if (atom form)
-          (error "LOOP with keywords, which is not here yet: ~S" form)))
-    `(block nil (tagbody ,next ,@body (go ,next)))))
+          (return (if %looper
+                      (funcall %looper body)
+                      (error "LOOP with keywords, which lisp/loop.lisp does, and it is not loaded yet: ~S" form)))))))
+
+;; LOOP-FINISH, inside a LOOP with keywords: the loop ends here, as it does
+;; when a FOR runs out, with what FINALLY says and the value it gathered.
+(defmacro loop-finish ()
+  (list 'go (intern "END" (%package "CLARA.LOOP"))))
 
 ;;; Several values
 
@@ -304,6 +321,14 @@
   (do ((rest list (cdr rest))) ((null rest) nil)
     (if (funcall test item (funcall key (car rest)))
         (return rest))))
+
+;; ADJOIN: the list with the item before it, unless the list has it already.
+;; What KEY makes of the item is looked for among what it makes of the
+;; elements.
+(defun adjoin (item list &key (test #'eql) (key #'identity))
+  (if (member (funcall key item) list :test test :key key)
+      list
+      (cons item list)))
 
 (defun assoc (item alist &key (test #'eql) (key #'identity))
   (dolist (pair alist)
@@ -548,19 +573,104 @@
 ;; REDUCE of nothing, with no :INITIAL-VALUE, is what the function gives
 ;; when it is called with no arguments: 0 for +, and an error for a function
 ;; that takes no fewer than one.
-(defun reduce (function sequence &key (initial-value nil initial-value-p))
-  (%by-kind reduce sequence
-    (if (or initial-value-p sequence)
-        (let ((value (if initial-value-p initial-value (car sequence))))
-          (dolist (item (if initial-value-p sequence (cdr sequence)) value)
-            (setq value (funcall function value item))))
-        (funcall function))
-    (let ((length (length sequence)))
-      (if (or initial-value-p (> length 0))
-          (let ((value (if initial-value-p initial-value (aref sequence 0))))
-            (do ((index (if initial-value-p 0 1) (1+ index))) ((>= index length) value)
-              (setq value (funcall function value (aref sequence index)))))
-          (funcall function)))))
+(defun reduce (function sequence &key key from-end (start 0) end (initial-value nil initial-value-p))
+  (if (or key from-end end (not (eq start 0)))
+      (%reduce-part function sequence key from-end start end initial-value initial-value-p)
+      (%by-kind reduce sequence
+        (if (or initial-value-p sequence)
+            (let ((value (if initial-value-p initial-value (car sequence))))
+              (dolist (item (if initial-value-p sequence (cdr sequence)) value)
+                (setq value (funcall function value item))))
+            (funcall function))
+        (let ((length (length sequence)))
+          (if (or initial-value-p (> length 0))
+              (let ((value (if initial-value-p initial-value (aref sequence 0))))
+                (do ((index (if initial-value-p 0 1) (1+ index))) ((>= index length) value)
+                  (setq value (funcall function value (aref sequence index)))))
+              (funcall function))))))
+
+;; REDUCE of a part of a sequence, from START up to END; of what KEY makes
+;; of each element; or from the last element to the first with FROM-END,
+;; when the function is given the element first and what it has so far
+;; second. The part is read by its places, so a list is made a vector.
+(defun %reduce-part (function sequence key from-end start end value valued)
+  (let* ((end (%by-kind reduce sequence
+                (%part-end sequence start end)
+                (%part-end sequence start end)))
+         (items (%vector-of 'reduce sequence))
+         (index (if from-end (1- end) start))
+         (step (if from-end -1 1)))
+    (if (and (not valued) (= start end))
+        (funcall function)
+        (progn
+          (unless valued
+            (setq value (if key (funcall key (aref items index)) (aref items index))
+                  index (+ index step)))
+          (do () ((if from-end (< index start) (>= index end)) value)
+            (let ((item (aref items index)))
+              (if key (setq item (funcall key item)))
+              (setq value (if from-end (funcall function item value) (funcall function value item))
+                    index (+ index step))))))))
+
+;; MAP calls a function with an element of each sequence, the first of
+;; each, then the second, as far as the shortest goes, and makes a sequence
+;; of what the function gave: a LIST, a VECTOR or a STRING, as its first
+;; argument says, or nothing when that is NIL. MAP-INTO puts what the
+;; function gave into a sequence that is there, as far as that one goes.
+;; %MAP is the walk of both: it hands each value to STORE, when there is
+;; one, and stops after LIMIT calls when there is a limit.
+(defun %map (name function sequences limit store)
+  (let ((rests (copy-list sequences)) (index 0))
+    (dolist (sequence sequences)
+      (cond ((listp sequence))
+            ((vectorp sequence)
+             (if (or (null limit) (< (length sequence) limit))
+                 (setq limit (length sequence))))
+            (t (error "~A takes a list, a string or a vector, and ~S is none" name sequence))))
+    (loop
+      (if (and limit (>= index limit)) (return index))
+      (let ((arguments nil))
+        (do ((rest rests (cdr rest))) ((null rest))
+          (let ((sequence (car rest)))
+            (cond ((consp sequence)
+                   (setq arguments (cons (car sequence) arguments))
+                   (rplaca rest (cdr sequence)))
+                  ((null sequence) (return-from %map index))
+                  (t (setq arguments (cons (aref sequence index) arguments))))))
+        (let ((value (apply function (reverse arguments))))
+          (if store (funcall store index value))))
+      (setq index (1+ index)))))
+
+(defun map (type function sequence &rest more)
+  (let* ((kind (cond ((null type) nil)
+                     ((eq type 'list) 'list)
+                     ((member type '(string simple-string)) 'string)
+                     ((member (if (consp type) (car type) type) '(vector simple-vector)) 'vector)
+                     (t (error "MAP makes a LIST, a VECTOR or a STRING, or nothing for NIL, and not a ~S" type))))
+         (head (list nil)) (tail head)
+         (count (%map 'map function (cons sequence more) nil
+                      (if kind
+                          (lambda (index value)
+                            (declare (ignore index))
+                            (setq tail (cdr (rplacd tail (list value)))))))))
+    (cond ((null kind) nil)
+          ((eq kind 'list) (cdr head))
+          (t (let ((made (%like (if (eq kind 'string) "" #()) count)) (index 0))
+               (dolist (value (cdr head) made)
+                 (%set-aref made index value)
+                 (setq index (1+ index))))))))
+
+(defun map-into (result function &rest sequences)
+  (%by-kind map-into result
+    (let ((rest result))
+      (%map 'map-into function sequences (length result)
+            (lambda (index value)
+              (declare (ignore index))
+              (rplaca rest value)
+              (setq rest (cdr rest)))))
+    (%map 'map-into function sequences (length result)
+          (lambda (index value) (%set-aref result index value))))
+  result)
 
 ;; SORT may use up the list it is given, and does not: it makes a new one,
 ;; by merging, and what the predicate does not tell apart stays in the
@@ -772,8 +882,101 @@
 (defun make-string (length &key (initial-element (code-char 0)))
   (%make-string length initial-element))
 
-(defun make-array (length &key (initial-element 0))
-  (%make-vector length initial-element))
+;; A vector of LENGTH places. One that is made with :FILL-POINTER or
+;; :ADJUSTABLE can grow (kernel/lisp/builtin.c has what it is): its length
+;; is its fill pointer, how many of its places are in use, which
+;; VECTOR-PUSH moves on by one and VECTOR-POP back; VECTOR-PUSH-EXTEND gives
+;; a vector that is full twice the room first, and ADJUST-ARRAY as much as
+;; it is told. The vector stays the object that it was through all of it.
+(defun make-array (length &key (initial-element 0) fill-pointer adjustable)
+  (when (consp length)
+    (if (cdr length)
+        (error "MAKE-ARRAY makes a vector, of one dimension, and not an array of ~S yet" length))
+    (setq length (car length)))
+  (let ((vector (%make-vector length initial-element)))
+    (cond ((or fill-pointer adjustable)
+           (unless (or (member fill-pointer '(nil t))
+                       (and (integerp fill-pointer) (<= 0 fill-pointer length)))
+             (error "~S is no fill pointer for a vector of ~S places" fill-pointer length))
+           (%make-structure '(%adjustable fill-pointer elements)
+                            (cond ((eq fill-pointer t) length)
+                                  (fill-pointer)
+                                  (t nil))
+                            vector))
+          (t vector))))
+
+(defun adjustable-array-p (array)
+  (cond ((%structure-p array '%adjustable) t)
+        ((vectorp array) nil)
+        (t (error "~S is not an array" array))))
+
+(defun array-has-fill-pointer-p (array)
+  (if (adjustable-array-p array)
+      (integerp (%structure-ref array '%adjustable 0))))
+
+(defun fill-pointer (vector)
+  (if (and (vectorp vector) (array-has-fill-pointer-p vector))
+      (%structure-ref vector '%adjustable 0)
+      (error "~S is not a vector with a fill pointer" vector)))
+
+(defun %set-fill-pointer (vector fill-pointer)
+  (let ((room (length (%structure-ref vector '%adjustable 1))))
+    (fill-pointer vector)
+    (unless (and (integerp fill-pointer) (<= 0 fill-pointer room))
+      (error "~S is no fill pointer for a vector of ~S places" fill-pointer room))
+    (%structure-set vector '%adjustable 0 fill-pointer)))
+
+;; The vector with room for LENGTH elements, which keeps the ones that it
+;; has as far as they fit, and has INITIAL-ELEMENT in the places that are
+;; new. A vector that cannot grow is left as it is, and what comes back is
+;; a new one.
+(defun adjust-array (vector length &key (initial-element 0) (fill-pointer nil fill-pointer-p))
+  (when (consp length)
+    (setq length (car length)))
+  (unless (and (vectorp vector) (not (stringp vector)))
+    (error "ADJUST-ARRAY takes a vector, and ~S is none" vector))
+  (let* ((growing (adjustable-array-p vector))
+         (old (if growing (%structure-ref vector '%adjustable 1) vector))
+         (new (%make-vector length initial-element))
+         (filled (if growing (%structure-ref vector '%adjustable 0))))
+    (dotimes (index (min length (length old)))
+      (%set-aref new index (aref old index)))
+    (cond ((not growing)
+           (if fill-pointer
+               (error "~S has no fill pointer to set" vector))
+           new)
+          (t
+           (cond ((and fill-pointer-p fill-pointer (null filled))
+                  (error "~S has no fill pointer to set" vector))
+                 ((eq fill-pointer t) (setq filled length))
+                 (fill-pointer (setq filled fill-pointer)))
+           (if (and filled (not (and (integerp filled) (<= 0 filled length))))
+               (error "~S is no fill pointer for a vector of ~S places" filled length))
+           (%structure-set vector '%adjustable 1 new)
+           (%structure-set vector '%adjustable 0 filled)
+           vector))))
+
+;; VECTOR-PUSH gives the place that the element went to, or NIL when the
+;; vector was full and nothing was put there; VECTOR-PUSH-EXTEND makes room.
+(defun vector-push (element vector)
+  (let ((filled (fill-pointer vector)))
+    (when (< filled (length (%structure-ref vector '%adjustable 1)))
+      (%set-aref vector filled element)
+      (%structure-set vector '%adjustable 0 (1+ filled))
+      filled)))
+
+(defun vector-push-extend (element vector &optional extension)
+  (let ((filled (fill-pointer vector)))
+    (when (= filled (length (%structure-ref vector '%adjustable 1)))
+      (adjust-array vector (+ filled (or extension (max 1 filled)))))
+    (vector-push element vector)))
+
+(defun vector-pop (vector)
+  (let ((filled (fill-pointer vector)))
+    (if (= filled 0)
+        (error "there is nothing left in ~S to pop" vector))
+    (%structure-set vector '%adjustable 0 (1- filled))
+    (aref vector (1- filled))))
 
 ;; A part of a string, of a list or of a vector: from start up to end, or
 ;; to the end.
@@ -868,12 +1071,72 @@
       `(let* ((,value ,item) ,@bindings)
          (setf ,read (cons ,value ,read))))))
 
+;; PUSHNEW is PUSH for an item that the list has not got yet, as ADJOIN
+;; sees it, which takes the keywords.
+(defmacro pushnew (item place &rest keys)
+  (multiple-value-bind (bindings read) (%place place)
+    (let ((value (gensym)))
+      `(let* ((,value ,item) ,@bindings)
+         (setf ,read (adjoin ,value ,read ,@keys))))))
+
 (defmacro pop (place)
   (multiple-value-bind (bindings read) (%place place)
     (let ((list (gensym)))
       `(let* (,@bindings (,list ,read))
          (setf ,read (cdr ,list))
          (car ,list)))))
+
+;; Several places at once. The forms inside every place are evaluated
+;; first, once and in order, then every place is read, and only then is
+;; any of them written: these are the bindings for the first, and the
+;; places written with their variables.
+(defun %places (places)
+  (let ((bindings nil) (reads nil))
+    (dolist (place places)
+      (multiple-value-bind (more read) (%place place)
+        (setq bindings (append bindings more)
+              reads (append reads (list read)))))
+    (values bindings reads)))
+
+(defun %gensyms (list)
+  (mapcar (lambda (item) (declare (ignore item)) (gensym)) list))
+
+;; PSETF is SETF with every value made before any place is written.
+(defmacro psetf (&rest pairs)
+  (let ((places nil) (forms nil))
+    (do ((rest pairs (cddr rest))) ((null rest))
+      (if (null (cdr rest))
+          (error "PSETF takes a place and a value for it, and ~S has no value" (car rest)))
+      (setq places (append places (list (car rest)))
+            forms (append forms (list (cadr rest)))))
+    (multiple-value-bind (bindings reads) (%places places)
+      (let ((values (%gensyms forms)))
+        `(let* (,@bindings ,@(mapcar #'list values forms))
+           ,@(mapcar (lambda (read value) `(setf ,read ,value)) reads values)
+           nil)))))
+
+;; ROTATEF gives every place the value of the one after it, and the last
+;; the value of the first.
+(defmacro rotatef (&rest places)
+  (multiple-value-bind (bindings reads) (%places places)
+    (let ((values (%gensyms reads)))
+      `(let* (,@bindings ,@(mapcar #'list values reads))
+         ,@(mapcar (lambda (read value) `(setf ,read ,value))
+                   reads (append (cdr values) (list (car values))))
+         nil))))
+
+;; SHIFTF does the same but for the last place, which gets a new value,
+;; the last of the forms, and gives what the first place held.
+(defmacro shiftf (place &rest more)
+  (let ((places (cons place (reverse (cdr (reverse more))))) (new (gensym)))
+    (if (null more)
+        (error "SHIFTF takes a place and a new value, and ~S has none" place))
+    (multiple-value-bind (bindings reads) (%places places)
+      (let ((values (%gensyms reads)))
+        `(let* (,@bindings ,@(mapcar #'list values reads) (,new ,(car (last more))))
+           ,@(mapcar (lambda (read value) `(setf ,read ,value))
+                     reads (append (cdr values) (list new)))
+           ,(car values))))))
 
 (defun %set-car (cons value) (rplaca cons value) value)
 (defun %set-cdr (cons value) (rplacd cons value) value)
@@ -898,12 +1161,75 @@
 (defsetf symbol-function %set-symbol-function)
 (defsetf symbol-plist %set-symbol-plist)
 (defsetf get %put)
+(defsetf fill-pointer %set-fill-pointer)
+(defsetf gethash %puthash)
 
 (defun macroexpand (form)
   (loop
     (multiple-value-bind (expansion expanded) (macroexpand-1 form)
       (unless expanded (return form))
       (setq form expansion))))
+
+;;; Hash tables
+;;;
+;;; A table of keys, each with a value, that finds a key without going
+;;; through the others (kernel/lisp/builtin.c has how). Its keys are told
+;;; apart by EQ, EQL, EQUAL or EQUALP, as :TEST says, by its name or as the
+;;; function. GETHASH, REMHASH, CLRHASH, HASH-TABLE-COUNT and SXHASH are in
+;;; C, and (SETF GETHASH) is among the places above. What goes through a
+;;; table goes through a list of its pairs that is made at that moment, so
+;;; a table may be changed while it is gone through.
+
+(%put 'hash-table '%structure '(hash-table test count places))
+
+(defun make-hash-table (&key (test 'eql) size rehash-size rehash-threshold)
+  (declare (ignore size rehash-size rehash-threshold))
+  (let ((name (dolist (name '(eq eql equal equalp))
+                (if (or (eq test name) (eq test (symbol-function name)))
+                    (return name)))))
+    (unless name
+      (error "the keys of a hash table are told apart by EQ, EQL, EQUAL or EQUALP, and not by ~S" test))
+    (%make-structure (get 'hash-table '%structure) name 0 (%make-vector 8 nil))))
+
+(defun hash-table-p (object)
+  (%structure-p object 'hash-table))
+
+(defun maphash (function table)
+  (dolist (pair (%hash-pairs table) nil)
+    (funcall function (car pair) (cdr pair))))
+
+;; Inside the body, (NAME) gives three values for the next key of the
+;; table, T, the key and its value, and NIL when there is none left.
+(defmacro with-hash-table-iterator ((name table) &body body)
+  (let ((pairs (gensym)) (pair (gensym)))
+    `(let ((,pairs (%hash-pairs ,table)))
+       (macrolet ((,name ()
+                    '(if ,pairs
+                         (let ((,pair (car ,pairs)))
+                           (setq ,pairs (cdr ,pairs))
+                           (values t (car ,pair) (cdr ,pair))))))
+         ,@body))))
+
+;;; Declarations
+;;;
+;;; A declaration says something about a program that changes nothing of
+;;; what it means, how quick it should be or what a variable holds, and one
+;;; thing that does: SPECIAL, that every binding of a variable is dynamic.
+;;; PROCLAIM takes a declaration for the whole world and DECLAIM is the
+;;; macro for it, which does not evaluate what it is given. Both make a
+;;; variable special, as DEFVAR does, and pass over the rest.
+(defun proclaim (declaration)
+  (unless (and (consp declaration) (symbolp (car declaration)))
+    (error "PROCLAIM takes a declaration, a list that begins with its name, and ~S is none" declaration))
+  (when (eq (car declaration) 'special)
+    (dolist (name (cdr declaration))
+      (unless (symbolp name)
+        (error "a variable is a symbol, and ~S is none" name))
+      (eval `(defvar ,name))))
+  nil)
+
+(defmacro declaim (&rest declarations)
+  `(progn ,@(mapcar (lambda (declaration) `(proclaim ',declaration)) declarations)))
 
 ;;; Packages
 
@@ -939,40 +1265,130 @@
 ;;; (defstruct name slot...) with a slot written as a name or as
 ;;; (name default): MAKE-name with a keyword for each slot, name-P,
 ;;; COPY-name, and name-slot to read a slot, which SETF can write.
+;;;
+;;; The name can be a list, the name and then options: (:CONC-NAME prefix)
+;;; for what the readers' names begin with; (:CONSTRUCTOR name), as often as
+;;; there are to be functions that make one, and with a list of arguments
+;;; after the name for a function that takes those and no keywords;
+;;; (:COPIER name) and (:PREDICATE name); NIL for a name is no such function.
+;;; (:INCLUDE name) begins the structure with the slots of another type, and
+;;; a structure of the new type is one of the other as well; a slot can be
+;;; given another default after that name. (:PRINT-FUNCTION function) and
+;;; (:PRINT-OBJECT function) name what writes one, with the structure, a
+;;; stream and, for the first, how deep it lies: each is a method of
+;;; PRINT-OBJECT, so it wants the object system (lisp/clos.lisp). After a
+;;; slot's default, :READ-ONLY T leaves out what writes the slot, and :TYPE
+;;; is read and not held. What a type is made of stays on the property list
+;;; of its name: (name slot...) under %STRUCTURE, which every structure of
+;;; the type has too, each slot as (name default read-only) under %SLOTS,
+;;; and the type that it includes under %INCLUDES.
 
 (defun %symbol (&rest strings)
   (values (intern (apply #'%string-append strings))))
 
+;; A slot as (name default read-only), from what DEFSTRUCT was given.
+(defun %structure-slot (slot)
+  (if (consp slot)
+      (list (car slot) (cadr slot) (getf (cddr slot) :read-only))
+      (list slot nil nil)))
+
+;; The variables that a list of arguments binds.
+(defun %bound-names (lambda-list)
+  (let ((names nil))
+    (dolist (item lambda-list (reverse names))
+      (cond ((member item '(&optional &rest &key &aux &allow-other-keys)))
+            ((symbolp item) (setq names (cons item names)))
+            (t (setq names (cons (if (consp (car item)) (cadr (car item)) (car item)) names))
+               (if (caddr item) (setq names (cons (caddr item) names))))))))
+
+;; A constructor with a list of arguments of its own: an argument that may
+;; be left out, and has no default there, has its slot's.
+(defun %constructor-arguments (lambda-list slots)
+  (let ((defaulted nil))
+    (mapcar (lambda (item)
+              (cond ((member item '(&optional &key)) (setq defaulted t) item)
+                    ((member item '(&rest &aux &allow-other-keys)) (setq defaulted nil) item)
+                    ((and defaulted (symbolp item) (assoc item slots))
+                     (list item (cadr (assoc item slots))))
+                    (t item)))
+            lambda-list)))
+
+(defun %defstruct (name options slots)
+  (let* ((text (symbol-name name))
+         (conc-name (%string-append text "-"))
+         (constructors nil) (constructor-named nil)
+         (copier (%symbol "COPY-" text))
+         (predicate (%symbol text "-P"))
+         (include nil) (printer nil) (inherited nil))
+    (dolist (option options)
+      (let* ((key (if (consp option) (car option) option))
+             (given (and (consp option) (cdr option)))
+             (argument (car given)))
+        (case key
+          (:conc-name (setq conc-name (if argument (string argument) "")))
+          (:constructor (setq constructor-named t)
+                        (cond ((null given) (setq constructors (cons (list (%symbol "MAKE-" text)) constructors)))
+                              (argument (setq constructors (cons given constructors)))))
+          (:copier (if given (setq copier argument)))
+          (:predicate (if given (setq predicate argument)))
+          (:include
+           (unless (get argument '%structure)
+             (error "DEFSTRUCT cannot include ~S, which is not the name of a structure" argument))
+           (setq include argument
+                 inherited (mapcar (lambda (slot)
+                                     (let ((again (assoc (car slot) (mapcar #'%structure-slot (cdr given)))))
+                                       (or again slot)))
+                                   (get argument '%slots))))
+          (:print-function (if given (setq printer `(lambda (object stream) (funcall (function ,argument) object stream 0)))))
+          (:print-object (if given (setq printer `(function ,argument))))
+          (t (error "DEFSTRUCT with the option ~S, which is not here yet" option)))))
+    (unless constructor-named
+      (setq constructors (list (list (%symbol "MAKE-" text)))))
+    (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
+           (names (mapcar #'car slots))
+           (type (cons name names))
+           (index -1))
+      `(progn
+         (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
+         (%put ',name '%slots ',slots)
+         (%put ',name '%includes ',include)
+         ,@(mapcar (lambda (constructor)
+                     (if (cdr constructor)
+                         (let ((bound (%bound-names (cadr constructor))))
+                           `(defun ,(car constructor) ,(%constructor-arguments (cadr constructor) slots)
+                              (%make-structure ',type
+                                               ,@(mapcar (lambda (slot)
+                                                           (if (member (car slot) bound) (car slot) (cadr slot)))
+                                                         slots))))
+                         `(defun ,(car constructor) (&key ,@(mapcar (lambda (slot) (list (car slot) (cadr slot))) slots))
+                            (%make-structure ',type ,@names))))
+                   (append (remove-if #'cdr constructors) (remove-if-not #'cdr constructors)))
+         ,@(if predicate
+               `((defun ,predicate (object)
+                   (%structure-p object ',name))))
+         ,@(if copier
+               `((defun ,copier (object)
+                   (copy-structure object))))
+         ,@(mapcan (lambda (slot)
+                     (let ((reader (%symbol conc-name (symbol-name (car slot))))
+                           (writer (%symbol "%SET-" conc-name (symbol-name (car slot)))))
+                       (setq index (1+ index))
+                       `((defun ,reader (object)
+                           (%structure-ref object ',name ,index))
+                         ,@(unless (caddr slot)
+                             `((defun ,writer (object value)
+                                 (%structure-set object ',name ,index value))
+                               (defsetf ,reader ,writer))))))
+                   slots)
+         ,@(if printer
+               `((defmethod print-object ((object ,name) stream)
+                   (funcall ,printer object stream))))
+         ',name))))
+
 (defmacro defstruct (name &rest slots)
-  (if (consp name)
-      (error "DEFSTRUCT with options, which are not here yet: ~S" name))
-  (let* ((slots (if (stringp (car slots)) (cdr slots) slots))
-         (names (mapcar (lambda (slot) (if (consp slot) (car slot) slot)) slots))
-         (text (symbol-name name))
-         (type (cons name names))
-         (index -1))
-    `(progn
-       (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
-       (defun ,(%symbol "MAKE-" text)
-           (&key ,@(mapcar (lambda (slot)
-                             (if (consp slot) (list (car slot) (cadr slot)) slot))
-                           slots))
-         (%make-structure ',type ,@names))
-       (defun ,(%symbol text "-P") (object)
-         (%structure-p object ',name))
-       (defun ,(%symbol "COPY-" text) (object)
-         (copy-structure object))
-       ,@(mapcan (lambda (slot)
-                   (let ((reader (%symbol text "-" (symbol-name slot)))
-                         (writer (%symbol "%SET-" text "-" (symbol-name slot))))
-                     (setq index (1+ index))
-                     `((defun ,reader (object)
-                         (%structure-ref object ',name ,index))
-                       (defun ,writer (object value)
-                         (%structure-set object ',name ,index value))
-                       (defsetf ,reader ,writer))))
-                 names)
-       ',name)))
+  (%defstruct (if (consp name) (car name) name)
+              (if (consp name) (cdr name))
+              (if (stringp (car slots)) (cdr slots) slots)))
 
 ;;; Conditions
 ;;;
@@ -1561,10 +1977,70 @@
 ;; one of that name among the files that the kernel read as it started.
 ;; From here on this is LOAD, in place of the function in C that is
 ;; loading this file.
+;; While a file is loaded *LOAD-PATHNAME* is the name that LOAD was given,
+;; and *LOAD-TRUENAME* the name that the file system has for the file, with
+;; its volume when the name said one: a program finds what lies beside it
+;; that way. Both are NIL while nothing is loaded.
+(defvar *load-pathname* nil)
+(defvar *load-truename* nil)
+
 (defun load (name)
-  (if (and (stringp name) (probe-file name))
-      (%load-text (%file-text name) name)
-      (%load name)))
+  (let* ((found (and (stringp name) (probe-file name)))
+         (*load-pathname* name)
+         (*load-truename* (or found name)))
+    (if found
+        (%load-text (%file-text name) name)
+        (%load name))))
+
+;; A name taken apart: what stands before its directories for the volume,
+;; as far as a colon ("2:"), the directories with their slashes, the name
+;; of the file as far as its last dot, and what follows that dot, or NIL
+;; when there is no dot; a name that begins with its only dot has no such
+;; part. Each is "" when the name has not got it.
+(defun %name-parts (name)
+  (let ((colon nil) (slash nil) (dot nil) (length (length (%file-name name))))
+    (dotimes (i length)
+      (let ((c (char name i)))
+        (cond ((char= c #\/) (setq slash i dot nil))
+              ((and (char= c #\:) (null colon) (null slash)) (setq colon i))
+              ((char= c #\.) (setq dot i)))))
+    (let* ((volume (if colon (1+ colon) 0))
+           (file (if slash (1+ slash) volume)))
+      (if (and dot (= dot file)) (setq dot nil))
+      (values (subseq name 0 volume)
+              (subseq name volume file)
+              (subseq name file (or dot length))
+              (if dot (subseq name (1+ dot)))))))
+
+;; The name to merge with when MERGE-PATHNAMES is given one name alone.
+(defvar *default-pathname-defaults* "")
+
+;; MERGE-PATHNAMES: a name, with what it has not got taken from another
+;; one: the volume, the directories, the file's name and what follows its
+;; dot. Directories that do not begin at the first one are looked for in
+;; the other name's directories. There are no pathnames here, so what it
+;; takes and gives are names, strings.
+(defun merge-pathnames (name &optional (defaults *default-pathname-defaults*))
+  (multiple-value-bind (volume directory file type) (%name-parts name)
+    (multiple-value-bind (default-volume default-directory default-file default-type) (%name-parts defaults)
+      (let ((type (or type default-type)))
+        (%string-append
+         (if (= (length volume) 0) default-volume volume)
+         (cond ((= (length directory) 0) default-directory)
+               ((char= (char directory 0) #\/) directory)
+               (t (%string-append default-directory directory)))
+         (if (= (length file) 0) default-file file)
+         (if type "." "")
+         (or type ""))))))
+
+;; A name is its own NAMESTRING, and its TRUENAME is the name that the
+;; file system has for the file, which has to be there.
+(defun namestring (name)
+  (%file-name name))
+
+(defun truename (name)
+  (or (probe-file (%file-name name))
+      (error "there is no file ~A" name)))
 
 ;;; The compiler
 ;;;
@@ -1691,7 +2167,7 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file provide-format provide-entropy *time-zone*))
+          volumes copy-file provide-format provide-loop provide-entropy *time-zone*))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -1779,6 +2255,13 @@
 ;; function those five are all that there is again.
 (defun provide-format (&optional function)
   (setq cl::%formatter function)
+  nil)
+
+;; LOOP with its keywords says that it is there the same way
+;; (lisp/loop.lisp): the function that makes the form which such a LOOP
+;; stands for, of the forms that it was written with.
+(defun provide-loop (&optional function)
+  (setq cl::%looper function)
   nil)
 
 ;; The world is saved: all that is in the heap goes into a file, and a

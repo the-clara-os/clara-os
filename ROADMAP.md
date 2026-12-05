@@ -2433,7 +2433,8 @@ Infrastructure, done:
   has not. DESIGN.md has what was decided ("The directives of FORMAT"),
   the manual a chapter with a table of them ("Text by a pattern").
   What it does not do: `~F ~E ~G` and `~$`, since there are no numbers
-  with a fraction (issue #200), and the pretty printer's `~_ ~I ~/ ~:T`
+  with a fraction (issue #200; they are there since 0.0.108, "Numbers
+  with a fraction, written by a pattern" below), and the pretty printer's `~_ ~I ~/ ~:T`
   and `~<` to `~:>`, since there is none (issue #201); they are refused
   as an unknown directive is. `~T` counts from where a call began to
   write when the call did not begin the line, because a stream does not
@@ -4580,7 +4581,8 @@ Infrastructure, done:
   is called for every element, and REMOVE-IF no longer makes its list
   twice.
   The keyword arguments are what they were: `:test` for REMOVE (issue
-  #329), `:initial-value` for REDUCE (issue #293), `:key` for SORT,
+  #329), `:initial-value` for REDUCE (issue #293, whose other keywords
+  are there since 0.0.106), `:key` for SORT,
   and EVERY and SOME take one sequence (issue #328).
 
 - **COUNT, SEARCH and the -IF-NOT functions** (2026-11-29, version
@@ -5949,6 +5951,220 @@ Infrastructure, done:
   now, and #205 one about the letters beyond ASCII, where STRING-EQUAL
   takes a capital and its small letter for two characters and SBCL for
   one.
+
+- **Hash tables** (2026-12-05, version 0.0.98). A table of keys, each
+  with a value, that finds a key without going through the others
+  (issue #284, the first of eleven that came of Julio's microGPT, #313,
+  and are one pull request: this entry and the ten after it).
+  MAKE-HASH-TABLE with `:test`, EQ, EQL, EQUAL or EQUALP by its name or
+  as the function; GETHASH, which gives a second value that says
+  whether the key was there, and its SETF, so `(incf (gethash k h 0))`
+  and `(push x (gethash k h))` are places like others; REMHASH, CLRHASH,
+  MAPHASH, HASH-TABLE-COUNT, HASH-TABLE-TEST, HASH-TABLE-P,
+  WITH-HASH-TABLE-ITERATOR and SXHASH. EQUALP came with them, since a
+  table can be asked to go by it. A table is written as
+  `#<HASH-TABLE :TEST EQUAL :COUNT 2 {...}>`, is of the type and the
+  class HASH-TABLE, and is in a world that was saved as it was.
+  It is a structure that C knows (kernel/lisp/builtin.c), and no new
+  type of object, so an image of before is read as it was; DESIGN.md
+  has why, and what a key's number is made of ("What a small language
+  model asked for"). What goes through a table goes through a list of
+  its pairs that is made at that moment, so a table may be changed
+  while it is gone through. `:size` and the two rehash arguments are
+  read and do nothing.
+  What was left: what says how large a table is, weak keys, a test of
+  a program's own, and the order that a table is gone through in, which
+  is not SBCL's (#425).
+
+- **LOOP with its keywords** (2026-12-05, version 0.0.99). `(loop for x
+  in list collect (* x x))` (issue #285). A LOOP with a word among its
+  forms was refused; it is done by a new file of the world,
+  lisp/loop.lisp, which the LOOP of lisp/boot.lisp hands such a loop to
+  (CLARA:PROVIDE-LOOP), as FORMAT hands a control string to
+  lisp/format.lisp. What is there: NAMED; WITH, with AND; FOR and AS
+  over numbers (FROM, UPFROM, DOWNFROM, TO, UPTO, DOWNTO, BELOW, ABOVE,
+  BY), IN and ON a list with BY, ACROSS a vector or a string, `=` with
+  THEN, BEING THE HASH-KEYS or HASH-VALUES OF a table with USING, and
+  several of them stepped at once with AND; REPEAT; DO; COLLECT,
+  APPEND, NCONC, SUM, COUNT, MAXIMIZE and MINIMIZE, each with INTO or
+  without, and under their names that end in -ING; WHEN, IF and UNLESS
+  with AND, ELSE, END and IT; WHILE, UNTIL, ALWAYS, NEVER, THEREIS and
+  RETURN; INITIALLY and FINALLY; LOOP-FINISH; a list of variables that
+  takes a list apart; and a type after a variable, which is read and
+  not held.
+  A loop becomes a BLOCK, LETs, a TAGBODY and SETQs. The file loads
+  under SBCL too, so the tests run what it makes of a loop on SBCL and
+  hold the answer against SBCL's own LOOP. The files that are loaded
+  before it, lisp/boot.lisp, the compiler, lisp/native.lisp, the two
+  processors' files, lisp/clos.lisp and lisp/format.lisp, keep to the
+  plain LOOP: a loop with keywords in one of them is an error that
+  names lisp/loop.lisp. A world that was saved by an older system has
+  no such file loaded and is made again by an upgrade, as always.
+  What was left: `for s being the symbols of` a package (#422).
+
+- **The options of DEFSTRUCT** (2026-12-05, version 0.0.100). The name
+  of a structure can be a list, the name and options (issue #286):
+  `(:conc-name prefix)`; `(:constructor name)`, as often as it comes,
+  and with a list of arguments for a function that takes them by their
+  order, `&optional`, `&key` and `&aux` among them; `(:copier name)`
+  and `(:predicate name)`, with NIL for none; `(:include name)`, with
+  another default for a slot of the type that is included;
+  `(:print-function f)` and `(:print-object f)`; a string of
+  documentation before the slots; and `:read-only t` after a slot's
+  default, which leaves out what writes the slot. A structure that
+  includes another has that one's slots first and is one of its type
+  as well: the other's predicate says yes to it, the other's readers
+  read it, TYPEP knows, and a method for the other is called with it.
+  The two print options are a method of PRINT-OBJECT, so they want the
+  object system, and a structure that includes one with such a method
+  is written by it.
+  What was left: the `:type` of a slot is read and not held (#420),
+  and `:type`, `:named` and `:initial-offset`, for a structure that is
+  a list or a vector, are refused by name (#421).
+
+- **DECLAIM and PROCLAIM** (2026-12-05, version 0.0.101). A file that
+  begins with `(declaim (optimize (speed 3)))` loads (issue #287).
+  PROCLAIM takes a declaration and DECLAIM is the macro for several:
+  SPECIAL makes its variables special, as a DEFVAR without a value
+  does, and every other declaration, OPTIMIZE, INLINE, NOTINLINE, TYPE,
+  FTYPE and whatever else begins with a name, is read and passed over,
+  since nothing here would do anything with it. What is no declaration,
+  a 5, is refused.
+
+- **MAP and MAP-INTO** (2026-12-05, version 0.0.102). MAP calls a
+  function with an element of each of its sequences, as far as the
+  shortest goes, and makes a LIST, a VECTOR or a STRING of what it
+  gave, or nothing for NIL; MAP-INTO puts it into a sequence that is
+  there (issue #288). The sequences are lists, strings and vectors, in
+  any mixture. They are Lisp, in lisp/boot.lisp under "Sequences",
+  and the host tests give them and SBCL's the same calls that chance
+  writes, with the other functions on sequences.
+
+- **ROTATEF, SHIFTF and PSETF** (2026-12-05, version 0.0.103). Three
+  macros on places (issue #290): PSETF sets several places at once,
+  each to a value that was worked out before any of them was written;
+  ROTATEF gives each place the value of the next and the last the
+  first's; SHIFTF does the same with a new value for the last, and
+  gives back the one that fell out. A place is whatever SETF knows,
+  and what leads to it, the vector and the index of an AREF, is worked
+  out once and in the order that it is written in.
+
+- **PUSHNEW and ADJOIN** (2026-12-05, version 0.0.104). ADJOIN puts a
+  thing into a list that has not got it, and PUSHNEW does so with the
+  list in a place (issue #291). Both take `:test` and `:key`; the key
+  is asked of the new thing too, as the standard says.
+
+- **A vector that grows** (2026-12-05, version 0.0.105). MAKE-ARRAY
+  takes `:fill-pointer` and `:adjustable` (issue #292). A vector with a
+  fill pointer is as long as that says, for LENGTH, the printer and
+  every function on sequences, and has the places behind it for AREF.
+  VECTOR-PUSH puts an element at the fill pointer and moves it on, or
+  gives NIL when the vector is full; VECTOR-PUSH-EXTEND gives the
+  vector twice the places first; VECTOR-POP takes the last element
+  off; FILL-POINTER reads it and its SETF sets it; ADJUST-ARRAY gives a
+  vector another count of places; ARRAY-HAS-FILL-POINTER-P and
+  ADJUSTABLE-ARRAY-P say which kind a vector is. MAKE-ARRAY also takes
+  a list of one dimension, `(make-array '(3))`, which Julio's #338
+  stopped at.
+  Such a vector is a structure of its fill pointer and a simple vector
+  behind it, which C knows where it reads a vector (DESIGN.md). It is
+  a VECTOR and no SIMPLE-VECTOR to TYPEP; SVREF reads one all the same,
+  where SBCL refuses.
+  What was left: `:initial-contents`, `:element-type`, a string with a
+  fill pointer, and arrays of more than one dimension (#424).
+
+- **The keywords of REDUCE** (2026-12-05, version 0.0.106). `:key`,
+  `:from-end`, `:start` and `:end`, beside `:initial-value` (issue
+  #293). With none of the four REDUCE runs the loop that it ran; with
+  one it reads the part by its places. From the end the function gets
+  the element first and what it has so far second, as the standard
+  says. A part that a sequence has not got is an error, in a list too,
+  where SBCL walks the list as far as it goes.
+
+- **The file that is being loaded** (2026-12-05, version 0.0.107).
+  `*LOAD-PATHNAME*` and `*LOAD-TRUENAME*` hold the name that LOAD was
+  given and the name under which the file was found, while the file
+  loads, and NIL otherwise; MERGE-PATHNAMES fills in what a name has
+  not got from another, the volume, the directory and what follows the
+  last point; NAMESTRING and TRUENAME are there, and
+  `*DEFAULT-PATHNAME-DEFAULTS*`, which is empty (issue #295). So
+  `(merge-pathnames "names.txt" *load-truename*)` in a file names the
+  file that lies beside it. Every one of them is a string where Common
+  Lisp has a pathname: a file's name on ClaraOS is a string, and
+  stays one (DESIGN.md).
+  What was left: pathnames, and the functions that take a name apart
+  (#423).
+
+- **Numbers with a fraction, written by a pattern** (2026-12-05,
+  version 0.0.108). FORMAT has `~F`, `~E`, `~G` and `~$` (issue #200,
+  which waited for floats): a float with so many digits after the
+  point, with a power of ten, as whichever of the two fits, and as
+  money, each with its parameters, the width of a field, the digits,
+  the scale, what fills a field that is too narrow and what pads one,
+  and `@` for a sign. An integer is written as the single float it
+  makes, `(format nil "~,2F" 1)` is `1.00`, and what is no number as
+  `~A` writes it.
+  They write what SBCL writes, to the character: the digits come from
+  the printer's routine in kernel/lisp/float.c, which stops at a place
+  and rounds there as SBCL's does (CLARA:FLOAT-TO-DIGITS, a new name of
+  the package CLARA), and lisp/format.lisp makes the text of them as
+  SBCL's FORMAT does (DESIGN.md has why it is SBCL's reading and no
+  other).
+  How the eleven were checked.
+  SBCL was the second opinion throughout. The program that answers
+  forms (`make build/ansi/clara`) and SBCL were given the same forms,
+  and where the two differed the form went into an issue or the
+  difference into DESIGN.md. 199 of those forms are a file now,
+  tools/language.txt, with what ClaraOS answers beside each: the host
+  tests read every form of it under SBCL, once as SBCL has the
+  language and once with the LOOP of lisp/loop.lisp in SBCL's place,
+  and hold both answers against the file; a machine is asked the same
+  forms after tools/format.txt, in the boot `aarch64-format`, which has
+  five minutes for them. MAP, MAP-INTO and REDUCE with its keywords
+  joined the calls that chance writes for the functions on sequences.
+  The digits of a float at a place were held against SBCL's for 2,100
+  floats, the smallest and the largest among them, and 2,500 FORMATs
+  with `~F`, `~E`, `~G` and `~$` that chance wrote against SBCL's
+  FORMAT, and the host tests go on writing them. The evaluator's texts
+  are 20 more, 652 for 632, and tools/session.txt makes a table and a
+  vector that grows, saves the world, and reads them in the world that
+  came back; a file there is loaded under a name in capitals and says
+  both of its names.
+  61 mistakes were planted, one at a time, in the routine of the
+  digits, the tables in C, lisp/format.lisp, lisp/loop.lisp and the new
+  functions of lisp/boot.lisp. The forms let 8 pass at first, and nine
+  forms were written for those: the files' forms notice 60 now, and
+  the last, `*LOAD-TRUENAME*` as the name that was given, is noticed by
+  the session's file in capitals.
+  Two tests that were there changed. tools/network.txt held the length
+  of this version's name, "after 13 b", and 0.0.108 is a character
+  longer than every version before it: the text is held as far as the
+  number now. tools/resumed.txt asked for the error of `~,2F`, which
+  is no error any more.
+  What it costs.
+  The world before a file of it is loaded is a quarter larger, 506 KiB
+  of heap for 404, since lisp/boot.lisp is 106 KB for 81, and that is
+  paid where a machine is emulated: 500 collections take 2,100 to 2,120
+  ms for 1,920 to 1,930, and the boot that collects at every safe
+  point, emulated, four at once, 354 and 359 s for 313 and 313, with
+  twenty texts more to go through (66,774 collections under the
+  sanitizers for 63,698). The collector's two loops lie where their
+  alignment puts them, each within a page, so it is the heap and not
+  the layout. The kernel is 23 KB larger on AArch64 and 27 KB on
+  x86_64, and lisp/loop.lisp is 18 KB that a world loads. The host
+  tests take 88 s as they did, with 82,587 checks for 82,073.
+  `make test` on the Mac took 736 s where main's took
+  727 the same hour, every boot within a second of main's but the
+  boot that collects, 44 s for 40. A copy of Julio's machine's disk
+  and of his work disk took the build as its system and answered a
+  LOOP, a table, a vector that grows and `~,2F`.
+  The ANSI test suite: the run of it on the pull request counts what it gained.
+  What it left is in the issues: #420, the type of a slot of a
+  structure; #421, structures that are lists or vectors; #422, the
+  symbols of a package in a LOOP; #423, pathnames; #424, what
+  MAKE-ARRAY does not take; #425, what a hash table does not say. The
+  two forms of Julio's #338 that were refused are answered now, and
+  the issue is his to close.
 
 Infrastructure, for sessions with budget left over:
 
@@ -8868,11 +9084,15 @@ No milestone yet, to be picked up when they start to matter:
   likely to tell apart have Common Lisp's types; Ctrl-C is
   CLARA:KEYBOARD-INTERRUPT; every other is a plain ERROR.
 - What the language does not have yet, and refuses where it could be
-  misread: `(declare (special ...))`, `&environment`, the keywords of
-  LOOP (issue #285), the options of DEFSTRUCT (`:include`, `:conc-name`
-  and the rest, #286). What is simply not there: hash tables, which
-  DESIGN.md counts in the first subset (#284); `macro-function` and
-  `progv`; and the functions on strings beyond `make-string`,
+  misread: `(declare (special ...))`, `&environment`, a LOOP through
+  the symbols of a package (issue #422; LOOP has its other keywords
+  since 0.0.99), and the options of DEFSTRUCT that make a structure a
+  list or a vector (#421; the others are there since 0.0.100, and the
+  type of a slot is read and not held, #420). Hash tables are there
+  since 0.0.98, but for what says how large one is (#425). What is
+  simply not there: `macro-function` and
+  `progv`; pathnames, where a file's name is a string (#423); and the
+  functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
   relations ("The ends of a string" above), and since 0.0.97 the
@@ -8885,14 +9105,17 @@ No milestone yet, to be picked up when they start to matter:
   above), of the letters and the digits of ASCII (issue #382);
   CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are not there (issue
   #383). MAKE-STRING takes `:initial-element` and
-  refuses `:element-type`, and MAKE-ARRAY a length and
-  `:initial-element` (a fill pointer and a vector that grows are #292);
+  refuses `:element-type`, and MAKE-ARRAY a length or a list of one,
+  `:initial-element`, and since 0.0.105 `:fill-pointer` and
+  `:adjustable` ("A vector that grows" above; `:initial-contents`,
+  `:element-type`, more than one dimension and a string that grows are
+  #424);
   what is wrong with an argument of either is said
   under the name of its function in C, `%MAKE-STRING` and `%MAKE-VECTOR`,
   and a length that is no length is called an index there.
   FORMAT has its directives since 0.0.62 (lisp/format.lisp, "The
-  directives of FORMAT" above) but the ones for numbers with a fraction,
-  issue #200, and the pretty printer's, #201. A time is taken apart since
+  directives of FORMAT" above), the ones for numbers with a fraction
+  since 0.0.108, and not the pretty printer's, #201. A time is taken apart since
   0.0.63 (DECODE-UNIVERSAL-TIME and GET-DECODED-TIME, "The clock" above),
   in whole hours of a time zone (issue #209) and without daylight saving
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
@@ -8906,11 +9129,11 @@ No milestone yet, to be picked up when they start to matter:
   -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82; of
   the keyword arguments of the others there is `:test` for REMOVE,
   MEMBER and ASSOC (REMOVE's others are issue #329), `:key` for
-  MEMBER, ASSOC and SORT, and `:initial-value` for REDUCE (its other four
-  are issue #293), and EVERY and SOME take one sequence (issue #328,
+  MEMBER, ASSOC and SORT, and all five for REDUCE since 0.0.106, and
+  EVERY and SOME take one sequence (issue #328,
   with NOTANY and NOTEVERY, which are not there). MAP and MAP-INTO are
-  issue #288; ELT, COPY-SEQ and the other functions on sequences that
-  are not there, issue #332. SUBSEQ of a list gives what the list has of
+  there since 0.0.102; ELT, COPY-SEQ and the other functions on
+  sequences that are not there, issue #332. SUBSEQ of a list gives what the list has of
   a part that it has not all of (issue #330). SETF knows the places that boot.lisp lists with DEFSETF and the
   ones DEFSTRUCT adds. `eq` and `eql` are one function, `char=` and
   `char<` take two characters, and the ten other comparisons of
@@ -8988,9 +9211,9 @@ No milestone yet, to be picked up when they start to matter:
   since 0.0.96; the arcs and the hyperbolic functions (#415), ROUND and
   CEILING (#405), what takes a
   float apart (#406), the constants (#407),
-  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), the directives of FORMAT for a
-  number with a fraction (#200), SLEEP (#409), and the other functions
-  for numbers that are not there (#412).
+  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), SLEEP (#409), and the other
+  functions for numbers that are not there (#412). FORMAT writes a
+  number with a fraction since 0.0.108.
 - The evaluator's limits. A function can call itself about 2700 deep on
   x86_64 and 3460 on AArch64, on the Lisp thread's megabyte of stack,
   less 48 KiB that the evaluator leaves for the reader, the printer and

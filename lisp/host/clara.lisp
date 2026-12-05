@@ -19,12 +19,12 @@
 
 (defpackage "CLARA"
   (:use "COMMON-LISP")
-  (:export "MAKE-THREAD" "CURRENT-THREAD" "THREADP" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS"
+  (:export "FLOAT-TO-DIGITS" "MAKE-THREAD" "CURRENT-THREAD" "THREADP" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS"
            "JOIN-THREAD" "DESTROY-THREAD" "INTERRUPT-THREAD" "THREAD-YIELD"
            "MAKE-LOCK" "ACQUIRE-LOCK" "RELEASE-LOCK" "WITH-LOCK-HELD"
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
-           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-ENTROPY" "*TIME-ZONE*"))
+           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "*TIME-ZONE*"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -318,6 +318,20 @@
 (defun provide-format (&optional function)
   (setq *format* function)
   nil)
+
+;; LOOP with its keywords is handed over the same way (lisp/loop.lisp,
+;; PROVIDE-LOOP). LOOP is SBCL's own here, which is what the tests hold
+;; that file against, so the function is kept for them to call.
+(defvar *loop* nil)
+
+(defun provide-loop (&optional function)
+  (setq *loop* function)
+  nil)
+
+;; The digits of a float, as kernel/lisp/builtin.c gives them: SBCL's own
+;; function, which that one was written after.
+(defun float-to-digits (float &optional position relative)
+  (sb-impl::flonum-to-digits float position relative))
 
 ;; What a state of RANDOM begins from is handed over the same way
 ;; (lisp/random.lisp, PROVIDE-ENTROPY). RANDOM is SBCL's own here, with

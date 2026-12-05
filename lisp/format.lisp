@@ -8,13 +8,12 @@
 ;;;; strings are made of. A control string with anything else in it comes
 ;;;; here whole (FORMAT in lisp/boot.lisp, CLARA:PROVIDE-FORMAT): the five
 ;;;; again, with their parameters and modifiers, columns, numbers in any
-;;;; radix, in words and in Roman numerals, and the directives that say
-;;;; what the others are given, ~* ~? ~[ ~{ ~^ ~( and ~<.
+;;;; radix, in words and in Roman numerals, numbers with a fraction, ~F ~E
+;;;; ~G and ~$, and the directives that say what the others are given, ~*
+;;;; ~? ~[ ~{ ~^ ~( and ~<.
 ;;;;
-;;;; What is not here: the directives for numbers with a fraction, ~F ~E
-;;;; ~G and ~$, since there are no such numbers, and the pretty printer's,
-;;;; ~_ ~I ~/ ~:T and a ~< that ends in ~:>, since there is no pretty
-;;;; printer.
+;;;; What is not here: the pretty printer's, ~_ ~I ~/ ~:T and a ~< that
+;;;; ends in ~:>, since there is no pretty printer.
 ;;;;
 ;;;; A control string is taken apart first, into strings and directives,
 ;;;; with what stands between a ~[, ~{, ~( or ~< and its end inside that
@@ -795,6 +794,229 @@
   (no-at job directive)
   (emit-many job (car (settle job directive '(1))) c))
 
+;;; Numbers with a fraction
+;;;
+;;; ~F ~E ~G and ~$ write a float's digits as far as a place, rounded
+;;; there, which CLARA:FLOAT-TO-DIGITS gives (kernel/lisp/builtin.c). What
+;;; is made of the digits, where the point goes, which zeros are written
+;;; and what a field too narrow does, is SBCL's way of reading the
+;;; standard, step for step (its FLONUM-TO-STRING and the four functions
+;;; of its FORMAT), so that the tests can hold every answer against
+;;; SBCL's. An integer is written as the single float it makes.
+
+;; Whether a float has its sign set, which -0.0 has and MINUSP does not say.
+(defun signed-p (number)
+  (char= (char (princ-to-string number) 0) #\-))
+
+(defun zeros (out times)
+  (dotimes (i times)
+    (write-char #\0 out)))
+
+;; The digits of a float as far as a place, or after so many of them. No
+;; float has a digit further than four hundred places from the point, on
+;; either side of it, and CLARA:FLOAT-TO-DIGITS takes no place beyond: a
+;; field that is wider than that is filled all the same, by whoever asked.
+(defun digits-to (x position relative)
+  (clara:float-to-digits x (if relative (min position 400) (max -400 (min position 400))) relative))
+
+;; The digits of X, a float that is not below zero, with the point in
+;; them, where a zero before or after the point is left out: the text,
+;; whether it begins with the point, whether it ends with it, and where
+;; the point is. FDIGITS is how many digits follow the point, and without
+;; it they are the fewest that say the float, or as many as a field of
+;; WIDTH has room for. SCALE moves the point to the right, FMIN is the
+;; fewest digits after it, and EXPONENT-ZERO is the power of ten that ~E
+;; writes beside the digits.
+(defun fraction-text (x width fdigits scale fmin exponent-zero)
+  (multiple-value-bind (e string)
+      (cond (fdigits
+             (digits-to x (+ (min (- (+ fdigits (or scale 0))) (- (or fmin 0))) (or exponent-zero 0)) nil))
+            ((and width (> width 1))
+             (multiple-value-bind (e1 s1)
+                 (digits-to x (max 1 (+ (1- width) (if (and scale (minusp scale)) scale 0))) t)
+               (multiple-value-bind (e2 s2) (digits-to x (- (+ (or fmin 0) (or scale 0))) nil)
+                 (if (>= (length s1) (length s2)) (values e1 s1) (values e2 s2)))))
+            (t (clara:float-to-digits x)))
+    (let ((out (make-string-output-stream)) (length (length string)))
+      (when exponent-zero
+        (setq e (if (zerop x) 0 (- e exponent-zero))))
+      (unless (zerop x)
+        (setq e (+ e (or scale 0))))
+      (cond ((or (plusp e) (and (zerop e) exponent-zero))
+             (let ((whole (min length e)))
+               (write-string (subseq string 0 whole) out)
+               (zeros out (- e length))
+               (write-char #\. out)
+               (write-string (subseq string whole) out)
+               (when fdigits
+                 (zeros out (- fdigits (- length whole))))))
+            (t
+             (write-char #\. out)
+             (zeros out (- e))
+             (write-string (if fdigits (subseq string 0 (min length (max (or fmin 0) (+ fdigits e)))) string) out)
+             (when fdigits
+               (zeros out (+ fdigits e (- length))))))
+      (let ((text (get-output-stream-string out)))
+        (values text (char= (char text 0) #\.) (char= (char text (1- (length text))) #\.) (position #\. text))))))
+
+;; The power of ten that a float's first digit stands before: 1 for 1.5.
+(defun power-of (x)
+  (if (zerop x) 1 (values (clara:float-to-digits x))))
+
+;; ~w,d,k,overflowchar,padcharF: a float with D digits after the point in
+;; a field of W characters. True when the field was too narrow and was
+;; filled with the overflow character, which ~G asks about.
+(defun fixed (job number w d k ovf pad at)
+  (let ((spaceleft w) (negative (signed-p number)))
+    (when (and w (or at negative))
+      (decf spaceleft))
+    (multiple-value-bind (text lpoint tpoint) (fraction-text (abs number) spaceleft d k nil nil)
+      (when (and d (zerop d))                 ; no digits after the point were asked for: no zero there
+        (setq tpoint nil))
+      (when w
+        (setq spaceleft (- spaceleft (length text)))
+        (when lpoint                          ; the zero before the point, when there is room or need
+          (if (or (> spaceleft 0) tpoint)
+              (decf spaceleft)
+              (setq lpoint nil)))
+        (when tpoint                          ; and the one after it
+          (if (> spaceleft 0)
+              (decf spaceleft)
+              (setq tpoint nil))))
+      (cond ((and w (< spaceleft 0) ovf)
+             (emit-many job w ovf)
+             t)
+            (t
+             (when w
+               (emit-many job spaceleft pad))
+             (cond (negative (emit job "-"))
+                   (at (emit job "+")))
+             (when lpoint
+               (emit job "0"))
+             (emit job text)
+             (when tpoint
+               (emit job "0"))
+             nil)))))
+
+;; ~w,d,e,k,overflowchar,padchar,exptcharE: a float as digits and a power
+;; of ten, K digits before the point, the power in E digits at the least.
+;; The letter before the power is e for a single float and d for a double.
+(defun exponential (job number w d e k ovf pad marker at)
+  (let* ((negative (signed-p number)) (x (abs number)) (power (power-of x)) (expt (- power k))
+         (estr (princ-to-string (abs expt))) (elen (if e (max (length estr) e) (length estr))) (spaceleft nil))
+    (when w
+      (setq spaceleft (- w 2 elen))
+      (when (or at negative)
+        (decf spaceleft)))
+    (if (and w ovf e (> elen e))              ; the power does not fit its digits
+        (emit-many job w ovf)
+        (let* ((fdig (if d (if (plusp k) (1+ (- d k)) d) nil)) (fmin (if (minusp k) 1 fdig)))
+          (multiple-value-bind (text lpoint tpoint) (fraction-text x spaceleft fdig k fmin power)
+            (when (eql fdig 0)
+              (setq tpoint nil))
+            (when w
+              (setq spaceleft (- spaceleft (length text)))
+              (when lpoint
+                (if (or (> spaceleft 0) tpoint)
+                    (decf spaceleft)
+                    (setq lpoint nil)))
+              (when tpoint
+                (if (<= spaceleft 0)
+                    (setq tpoint nil)
+                    (decf spaceleft))))
+            (cond ((and w (< spaceleft 0) ovf)
+                   (emit-many job w ovf))
+                  (t
+                   (when w
+                     (emit-many job spaceleft pad))
+                   (cond (negative (emit job "-"))
+                         (at (emit job "+")))
+                   (when lpoint
+                     (emit job "0"))
+                   (emit job text)
+                   (when tpoint
+                     (emit job "0"))
+                   (emit job (string (or marker (if (typep number 'double-float) #\d #\e))))
+                   (emit job (if (minusp expt) "-" "+"))
+                   (when e
+                     (emit-many job (- e (length estr)) #\0))
+                   (emit job estr))))))))
+
+;; ~w,d,e,k,overflowchar,padchar,exptcharG: as ~F writes it when the
+;; digits asked for reach the float's last, with blanks where the power
+;; would be, and as ~E writes it otherwise.
+(defun general (job number w d e k ovf pad marker at)
+  (let* ((x (abs number)) (n (power-of x)))
+    (unless d
+      (let* ((length (length (fraction-text x nil nil nil nil nil))) (q (if (= length 1) 1 (1- length))))
+        (setq d (max q (min n 7)))))
+    (let* ((ee (if e (+ e 2) 4)) (ww (if w (- w ee) nil)) (dd (- d n)))
+      (if (<= 0 dd d)
+          (emit-many job ee (if (fixed job number ww dd nil ovf pad at) ovf #\Space))
+          (exponential job number w d e (or k 1) ovf pad marker at)))))
+
+;; ~d,n,w,padchar$: a float as money, D digits after the point and N
+;; before it at the least, in a field of W characters. A colon puts the
+;; sign before the padding, and an at-sign writes it for a float above
+;; zero as well.
+(defun dollars (job number d n w pad colon at)
+  (let ((sign (cond ((signed-p number) "-") (at "+") (t ""))))
+    (multiple-value-bind (text lpoint tpoint point) (fraction-text (abs number) nil d nil nil nil)
+      (declare (ignore lpoint tpoint))
+      (when colon
+        (emit job sign))
+      (emit-many job (- w (length sign) (max n point) 1 d) pad)
+      (unless colon
+        (emit job sign))
+      (emit-many job (- n point) #\0)
+      (emit job text))))
+
+;; The four of them: what is not a number is written as ~A writes it, in
+;; the field, and a number that is not a float is made one.
+(defun with-fraction (job directive)
+  (let* ((letter (directive-letter directive)) (at (directive-at directive))
+         (settled (settle job directive (case letter
+                                          (#\F '(nil nil nil nil #\Space))
+                                          (#\E '(nil nil nil 1 nil #\Space nil))
+                                          (#\G '(nil nil nil nil nil #\Space nil))
+                                          (t '(2 1 0 #\Space)))))
+         (number (next job)))
+    (unless (char= letter #\$)
+      (no-colon job directive))
+    (do ((rest settled (cdr rest))
+         (kinds (case letter
+                  (#\F '(n n n c c))
+                  (#\$ '(n n n c))
+                  (t '(n n n n c c c)))
+                (cdr kinds)))
+        ((null rest))
+      (let ((parameter (car rest)))
+        (cond ((null parameter))
+              ((eq (car kinds) 'n)
+               (unless (integerp parameter)
+                 (error "FORMAT wants a number for a parameter of the ~~~A in ~S, and ~S is not one"
+                        letter (job-control job) parameter)))
+              ((not (characterp parameter))
+               (error "FORMAT wants a character for a parameter of the ~~~A in ~S, and ~S is not one"
+                      letter (job-control job) parameter)))))
+    (cond ((not (numberp number))
+           (if (char= letter #\$)
+               (field job (princ-to-string number) (third settled) 1 0 #\Space t)
+               (field job (princ-to-string number) (or (first settled) 0) 1 0
+                      (if (char= letter #\F) (nth 4 settled) (nth 5 settled)) nil)))
+          (t
+           (unless (floatp number)
+             (setq number (float number)))
+           (case letter
+             (#\F (fixed job number (first settled) (second settled) (third settled) (fourth settled) (nth 4 settled)
+                         at))
+             (#\E (exponential job number (first settled) (second settled) (third settled) (fourth settled)
+                               (nth 4 settled) (nth 5 settled) (nth 6 settled) at))
+             (#\G (general job number (first settled) (second settled) (third settled) (fourth settled)
+                           (nth 4 settled) (nth 5 settled) (nth 6 settled) at))
+             (t (dollars job number (first settled) (second settled) (third settled) (fourth settled)
+                         (directive-colon directive) at)))))))
+
 (defun obey (job directive)
   (let ((letter (directive-letter directive)))
     (case letter
@@ -838,6 +1060,7 @@
                                    ((directive-at directive) (roman number nil))
                                    ((directive-colon directive) (ordinal number))
                                    (t (cardinal number))))))))
+      ((#\F #\E #\G #\$) (with-fraction job directive))
       (#\? (indirect job directive))
       (#\< (justify job directive))
       (#\W (settle job directive '())

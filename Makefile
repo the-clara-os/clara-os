@@ -249,7 +249,7 @@ ANSI_FROM   := https://gitlab.common-lisp.net/ansi-test/ansi-test.git
 ANSI_COMMIT := 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
 ANSI_SRCS   := $(filter-out tools/host/world.c,$(HOST_SRCS)) tools/host/ansi.c
 ANSI_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -Ikernel
-ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp
+ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp lisp/loop.lisp
 export ANSI_CHAPTERS ANSI_AGAINST ANSI_JOBS
 $(ANSI)/tools/host/machine.o: tools/host/machine.c $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -394,8 +394,13 @@ ansi: $(ANSI)/clara
 # second there, and there are six hundred of them.) Then the directives of FORMAT
 # (lisp/format.lisp), the same way: a machine in the world that the first
 # AArch64 session saved is typed tools/format.txt, which the host tests
-# have answered by that file under SBCL and by SBCL's own FORMAT. Then
-# AArch64 once more,
+# have answered by that file under SBCL and by SBCL's own FORMAT, and
+# after it tools/language.txt, hash tables, vectors that grow, DEFSTRUCT's
+# options, LOOP with its keywords and what else SBCL is the second opinion
+# on, which the host tests have answered by SBCL, and by SBCL with
+# lisp/loop.lisp for its LOOP. (The two are one session, so that the
+# second costs no boot, and it is given three hundred seconds as well.)
+# Then AArch64 once more,
 # with the collector at every safe point of the evaluator: whatever the
 # evaluator fails to hold on to is gone at its next call. Its disk is the
 # one that the first session of that machine left, which has two things on
@@ -519,8 +524,9 @@ define AFTER_AARCH64
 	NAME=aarch64-volumes DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/work.img SESSION=tools/volumes.txt \
 		EXPECT='^lisp: the heap is an image;;^files: names are looked up on the first of these volumes' \
 		tools/boottest.sh aarch64 -machine gic-version=3
-	NAME=aarch64-format DISK=$(BUILD)/boot-aarch64.img SESSION=tools/format.txt EXPECT='^lisp: the heap is an image' \
-		tools/boottest.sh aarch64 -machine gic-version=3
+	cat tools/format.txt tools/language.txt > $(BUILD)/format-language.txt
+	NAME=aarch64-format DISK=$(BUILD)/boot-aarch64.img SESSION=$(BUILD)/format-language.txt TIMEOUT=300 \
+		EXPECT='^lisp: the heap is an image' tools/boottest.sh aarch64 -machine gic-version=3
 endef
 define AFTER_GIC2
 	NAME=aarch64-gic2-resumed NO_HVF=1 DISK=$(BUILD)/boot-aarch64-gic2.img $(RESUME) \

@@ -122,11 +122,14 @@ PRIMITIVE(p_append)
 
 PRIMITIVE(p_length)
 {
-    lisp x = argv[0];
+    lisp x = argv[0], items;
+    uint64_t filled;
     int64_t n = 0;
 
     if (lisp_is(x, LISP_STRING) || lisp_is(x, LISP_VECTOR))
         return lisp_fixnum((int64_t)lisp_length(*(lisp *)lisp_object(x)));
+    if (lisp_adjustable(x, &filled, &items))
+        return lisp_fixnum((int64_t)filled);
     for (; lisp_is_cons(x); x = lisp_as_cons(x)->cdr)
         n++;
     return x == NIL ? lisp_fixnum(n) : lisp_wants("a list, a string or a vector", argv[0]);
@@ -193,7 +196,7 @@ PREDICATE(p_floatp, lisp_is_float(x))
 PREDICATE(p_numberp, lisp_is_fixnum(x) || lisp_is_float(x))
 PREDICATE(p_characterp, lisp_is_character(x))
 PREDICATE(p_stringp, lisp_is(x, LISP_STRING))
-PREDICATE(p_vectorp, lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRING))
+PREDICATE(p_vectorp, lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRING) || lisp_adjustable(x, NULL, NULL))
 PREDICATE(p_functionp, lisp_is(x, LISP_FUNCTION) && (lisp_function_kind(x) == LISP_PRIMITIVE ||
                                                      lisp_function_kind(x) == LISP_CLOSURE ||
                                                      lisp_function_kind(x) == LISP_COMPILED))
@@ -520,6 +523,46 @@ PRIMITIVE(p_float)
         return float_of(wide, float_bits(x, wide));
     error = lisp_float_narrow(lisp_as_double(x)->bits, &single);
     return error ? float_failed(error) : lisp_single(single);
+}
+
+/* (clara:float-to-digits float [position [relative]]): the digits of a
+ * float that is not below zero, in a string, and before it the power of
+ * ten that 0.digits is to be multiplied by. With no position they are the
+ * fewest that read back as the float, the ones the printer writes. With
+ * one they stop at the place of ten to that power, -2 for hundredths, and
+ * are rounded there; with RELATIVE true the position is a count of digits
+ * to stop after. FORMAT's directives for numbers with a fraction are made
+ * of this (lisp/format.lisp). Zero is the digit 0 and the power 0. */
+PRIMITIVE(p_float_to_digits)
+{
+    static char digits[LISP_FLOAT_DIGITS];
+    static uint32_t wide_digits[LISP_FLOAT_DIGITS];
+    lisp x = argv[0];
+    int wide = lisp_is(x, LISP_DOUBLE), cut = argc > 1 && argv[1] != NIL, relative = argc > 2 && argv[2] != NIL;
+    int power = 0, position = 0;
+    unsigned count = 1;
+    uint64_t bits;
+
+    if (!lisp_is_float(x))
+        return lisp_wants("a float", x);
+    bits = float_bits(x, wide);
+    if (bits >> (wide ? 63 : 31))
+        return lisp_wants("a float that is not below zero", x);
+    if (cut) {
+        if (!lisp_is_fixnum(argv[1]) || lisp_fixnum_value(argv[1]) > LISP_FLOAT_PLACES ||
+            lisp_fixnum_value(argv[1]) < (relative ? 1 : -LISP_FLOAT_PLACES))
+            return lisp_wants(relative ? "a count of digits from 1 to 400" : "a power of ten from -400 to 400", argv[1]);
+        position = (int)lisp_fixnum_value(argv[1]);
+    }
+    digits[0] = '0';
+    if (bits)
+        count = lisp_float_digits(wide, bits, cut, position, relative, digits, LISP_FLOAT_DIGITS, &power);
+    for (unsigned i = 0; i < count; i++)
+        wide_digits[i] = (uint32_t)digits[i];
+    lisp_values.count = 2;
+    lisp_values.value[0] = lisp_fixnum(power);
+    lisp_values.value[1] = lisp_make_string(wide_digits, count);
+    return lisp_values.value[0];
 }
 
 /* How a is to b, two numbers: below zero when it is the smaller, zero when
@@ -1221,30 +1264,67 @@ PRIMITIVE(p_make_string) /* length, and the character that every place is to hol
     return string;
 }
 
+/* A vector that can grow (Julio's issue #292). A vector is a header with
+ * its length and its elements after it, and an object neither moves nor
+ * grows, so one whose length can change is another object: a structure of
+ * the type %ADJUSTABLE, which lisp/boot.lisp makes, with two slots, the
+ * fill pointer, or NIL for a vector that has none, and a vector of the
+ * elements, which is let go for a longer one when it is full. Its length
+ * is the fill pointer, and AREF reaches every place that there is room
+ * for, as Common Lisp has it. Here it says how much of one is in use and
+ * where its elements are, for whoever reads a vector: LENGTH, AREF and
+ * the printer. */
+int lisp_adjustable(lisp x, uint64_t *filled, lisp *items)
+{
+    static lisp name; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+    const struct lisp_structure *s;
+    uint64_t room;
+
+    if (!lisp_is(x, LISP_STRUCTURE))
+        return 0;
+    if (!name)
+        name = lisp_symbol_in(lisp_roots.common_lisp, "%ADJUSTABLE", 0);
+    s = lisp_as_structure(x);
+    if (lisp_as_cons(s->type)->car != name || lisp_length(s->header) != 2 || !lisp_is(s->slots[1], LISP_VECTOR))
+        return 0;
+    room = lisp_length(lisp_as_vector(s->slots[1])->header);
+    if (filled)
+        *filled = lisp_is_fixnum(s->slots[0]) && (uint64_t)lisp_fixnum_value(s->slots[0]) < room
+                      ? (uint64_t)lisp_fixnum_value(s->slots[0])
+                      : room;
+    if (items)
+        *items = s->slots[1];
+    return 1;
+}
+
 PRIMITIVE(p_aref)
 {
+    lisp vector = argv[0];
     uint64_t i;
 
-    if (lisp_is(argv[0], LISP_STRING))
+    if (lisp_is(vector, LISP_STRING))
         return p_char(argc, argv);
-    if (!lisp_is(argv[0], LISP_VECTOR))
+    lisp_adjustable(vector, NULL, &vector);
+    if (!lisp_is(vector, LISP_VECTOR))
         return lisp_wants("a vector", argv[0]);
-    if (!index_in(argv[1], lisp_length(lisp_as_vector(argv[0])->header), &i))
+    if (!index_in(argv[1], lisp_length(lisp_as_vector(vector)->header), &i))
         return NIL;
-    return lisp_as_vector(argv[0])->items[i];
+    return lisp_as_vector(vector)->items[i];
 }
 
 PRIMITIVE(p_set_aref) /* vector index value */
 {
+    lisp vector = argv[0];
     uint64_t i;
 
-    if (lisp_is(argv[0], LISP_STRING))
+    if (lisp_is(vector, LISP_STRING))
         return p_set_char(argc, argv);
-    if (!lisp_is(argv[0], LISP_VECTOR))
+    lisp_adjustable(vector, NULL, &vector);
+    if (!lisp_is(vector, LISP_VECTOR))
         return lisp_wants("a vector", argv[0]);
-    if (!index_in(argv[1], lisp_length(lisp_as_vector(argv[0])->header), &i))
+    if (!index_in(argv[1], lisp_length(lisp_as_vector(vector)->header), &i))
         return NIL;
-    return lisp_as_vector(argv[0])->items[i] = argv[2];
+    return lisp_as_vector(vector)->items[i] = argv[2];
 }
 
 PRIMITIVE(p_vector)
@@ -1587,9 +1667,37 @@ PRIMITIVE(p_make_structure) /* (name slot...) and a value for each slot */
     return (lisp)(uintptr_t)s | LISP_TAG_OBJECT;
 }
 
+/* A structure of a type that includes another is one of the other type as
+ * well (DEFSTRUCT's :INCLUDE): its slots begin with the other's, so what
+ * reads a slot of the one reads it of the other. DEFSTRUCT leaves the name
+ * of the type that a type includes under %INCLUDES on the property list of
+ * its name. */
+static lisp included(lisp name)
+{
+    static lisp includes; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+
+    if (!lisp_is_symbol(name) || name == NIL)
+        return NIL;
+    if (!includes)
+        includes = lisp_symbol_in(lisp_roots.common_lisp, "%INCLUDES", 0);
+    for (lisp p = lisp_as_symbol(name)->plist; lisp_is_cons(p) && lisp_is_cons(lisp_as_cons(p)->cdr);
+         p = lisp_as_cons(lisp_as_cons(p)->cdr)->cdr)
+        if (lisp_as_cons(p)->car == includes)
+            return lisp_as_cons(lisp_as_cons(p)->cdr)->car;
+    return NIL;
+}
+
 static int is_structure(lisp x, lisp name)
 {
-    return lisp_is(x, LISP_STRUCTURE) && lisp_as_cons(lisp_as_structure(x)->type)->car == name;
+    lisp type;
+
+    if (!lisp_is(x, LISP_STRUCTURE))
+        return 0;
+    type = lisp_as_cons(lisp_as_structure(x)->type)->car;
+    for (unsigned depth = 0; type != name; depth++)
+        if (depth == 64 || (type = included(type)) == NIL)
+            return 0;
+    return 1;
 }
 
 PRIMITIVE(p_structure_p) /* object name */
@@ -1617,6 +1725,351 @@ PRIMITIVE(p_structure_set) /* object name index value */
     if (!index_in(argv[2], lisp_length(lisp_as_structure(argv[0])->header), &i))
         return NIL;
     return lisp_as_structure(argv[0])->slots[i] = argv[3];
+}
+
+/* EQUALP: what EQUAL takes for the same, and more: two numbers that are
+ * the same number, whatever their kinds; two characters and two strings
+ * that differ in the case of their letters only; two vectors, or a vector
+ * and a string, with elements that are EQUALP in turn; two structures of
+ * one type whose slots are. A hash table is EQUALP to itself. */
+static int elements(lisp x, uint64_t *length, lisp *items)
+{
+    if (lisp_is(x, LISP_STRING) || lisp_is(x, LISP_VECTOR)) {
+        *length = lisp_length(*(lisp *)lisp_object(x));
+        *items = x;
+        return 1;
+    }
+    return lisp_adjustable(x, length, items);
+}
+
+static lisp element(lisp items, uint64_t i)
+{
+    return lisp_is(items, LISP_STRING) ? lisp_character(lisp_as_string(items)->chars[i]) : lisp_as_vector(items)->items[i];
+}
+
+static int is_number(lisp x)
+{
+    return lisp_is_fixnum(x) || lisp_is_float(x);
+}
+
+static int equalp(lisp a, lisp b)
+{
+    uint64_t n, m;
+    lisp v, w;
+
+    for (;;) {
+        if (a == b)
+            return 1;
+        if (is_number(a) || is_number(b))
+            return is_number(a) && is_number(b) && !order(a, b);
+        if (lisp_is_character(a) || lisp_is_character(b))
+            return lisp_is_character(a) && lisp_is_character(b) &&
+                   lower(lisp_character_code(a)) == lower(lisp_character_code(b));
+        if (lisp_is_cons(a) && lisp_is_cons(b)) {
+            if (lisp_out_of_stack() || !equalp(lisp_as_cons(a)->car, lisp_as_cons(b)->car))
+                return 0;
+            a = lisp_as_cons(a)->cdr;
+            b = lisp_as_cons(b)->cdr;
+            continue;
+        }
+        if (elements(a, &n, &v)) {
+            if (!elements(b, &m, &w) || n != m || lisp_out_of_stack())
+                return 0;
+            for (uint64_t i = 0; i < n; i++)
+                if (!equalp(element(v, i), element(w, i)))
+                    return 0;
+            return 1;
+        }
+        if (lisp_is(a, LISP_STRUCTURE) && lisp_is(b, LISP_STRUCTURE)) {
+            const struct lisp_structure *s = lisp_as_structure(a), *t = lisp_as_structure(b);
+            static lisp table; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+
+            if (!table)
+                table = lisp_symbol_in(lisp_roots.common_lisp, "HASH-TABLE", 1);
+            if (lisp_as_cons(s->type)->car != lisp_as_cons(t->type)->car || s->header != t->header ||
+                lisp_as_cons(s->type)->car == table || lisp_out_of_stack())
+                return 0;
+            for (uint64_t i = 0; i < lisp_length(s->header); i++)
+                if (!equalp(s->slots[i], t->slots[i]))
+                    return 0;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+PRIMITIVE(p_equalp)
+{
+    return boolean(equalp(argv[0], argv[1]));
+}
+
+/* Hash tables (Julio's issue #284). A table is a structure of the type
+ * HASH-TABLE, which lisp/boot.lisp makes: the name of the function that
+ * its keys are compared with, EQ, EQL, EQUAL or EQUALP, how many keys it
+ * has, and a vector of lists, each of the pairs (key . value) whose keys
+ * come to one number, a hash, that leads to that place. The vector is as
+ * long as a power of two, and is let go for one twice as long when the
+ * table has two keys for each of its places.
+ *
+ * The number of a key is made of what the table's test looks at, so that
+ * two keys which are the same to the test have one number. For EQ and EQL
+ * that is the key's own word: an integer, a character and a single float
+ * are their words, and anything else is where it lies in the heap, which
+ * it keeps for as long as it is there, since nothing in the heap moves
+ * and a world that was saved comes back with every object where it was
+ * (%ADDRESS, below). A double float is its bits, of which two objects can
+ * hold the same. For EQUAL it is made of the characters of a string and of
+ * the first elements of a list, and for EQUALP of those without the case
+ * of their letters, of the elements of a vector, and of a number's worth,
+ * since 1 and 1.0 are one key there. */
+enum { HASH_TEST, HASH_COUNT, HASH_PLACES, HASH_SLOTS };
+enum hash_test { HASH_EQ, HASH_EQL, HASH_EQUAL, HASH_EQUALP, HASH_TESTS };
+
+static uint64_t mixed(uint64_t x)
+{
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+/* The number of a number for EQUALP: of the integer that a float is the
+ * worth of, when it is the worth of one, and otherwise of its bits as a
+ * double float, which every single float has exactly. */
+static uint64_t number_hash(lisp x)
+{
+    uint64_t bits, whole;
+    int exponent;
+
+    if (lisp_is_fixnum(x))
+        return mixed((uint64_t)lisp_fixnum_value(x));
+    bits = float_bits(x, 1);
+    if (!(bits << 1))
+        return mixed(0);
+    exponent = (int)((bits >> 52) & 0x7ff) - 1075;
+    whole = (bits & ((1ULL << 52) - 1)) | (1ULL << 52);
+    if (exponent >= 0 && exponent <= 9)
+        whole <<= exponent;
+    else if (exponent < 0 && exponent >= -52 && !(whole & ((1ULL << -exponent) - 1)))
+        whole >>= -exponent;
+    else
+        return mixed(bits);
+    return mixed(bits >> 63 ? (uint64_t) - (int64_t)whole : whole);
+}
+
+static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
+{
+    uint64_t h = 0xcbf29ce484222325ULL, n;
+    lisp items;
+
+    if (test == HASH_EQUALP && is_number(x))
+        return number_hash(x);
+    if (test == HASH_EQUALP && lisp_is_character(x))
+        return mixed(lower(lisp_character_code(x)) + 0x100000000ULL);
+    if (test >= HASH_EQUAL && lisp_is_cons(x)) {
+        for (n = 0; lisp_is_cons(x) && n < 8; n++, x = lisp_as_cons(x)->cdr)
+            h = mixed(h ^ (depth < 3 ? hash(lisp_as_cons(x)->car, test, depth + 1) : 0));
+        return lisp_is_cons(x) || depth >= 3 ? h : mixed(h ^ hash(x, test, depth + 1));
+    }
+    if (test == HASH_EQUAL && lisp_is(x, LISP_STRING)) {
+        const struct lisp_string *s = lisp_as_string(x);
+
+        for (uint64_t i = 0; i < lisp_length(s->header); i++)
+            h = (h ^ s->chars[i]) * 0x100000001b3ULL;
+        return mixed(h);
+    }
+    if (test == HASH_EQUALP && elements(x, &n, &items)) {
+        h ^= n;
+        for (uint64_t i = 0; i < n && i < 8 && depth < 3; i++)
+            h = mixed(h ^ hash(element(items, i), test, depth + 1));
+        return mixed(h);
+    }
+    if (test == HASH_EQUALP && lisp_is(x, LISP_STRUCTURE))
+        return mixed(lisp_as_cons(lisp_as_structure(x)->type)->car);
+    if (lisp_is(x, LISP_DOUBLE))
+        return mixed(lisp_as_double(x)->bits);
+    return mixed(x);
+}
+
+static lisp hash_names[HASH_TESTS]; /* found once in a boot: symbols of COMMON-LISP, which stay */
+
+static struct lisp_structure *hash_table(lisp x, enum hash_test *test)
+{
+    static const char *const names[HASH_TESTS] = { "EQ", "EQL", "EQUAL", "EQUALP" };
+    static lisp name;
+    struct lisp_structure *s;
+
+    if (!name) {
+        name = lisp_symbol_in(lisp_roots.common_lisp, "HASH-TABLE", 1);
+        for (unsigned i = 0; i < HASH_TESTS; i++)
+            hash_names[i] = lisp_symbol_in(lisp_roots.common_lisp, names[i], 1);
+    }
+    s = lisp_is(x, LISP_STRUCTURE) ? lisp_as_structure(x) : NULL;
+    if (s && lisp_as_cons(s->type)->car == name && lisp_length(s->header) == HASH_SLOTS &&
+        lisp_is_fixnum(s->slots[HASH_COUNT]) && lisp_is(s->slots[HASH_PLACES], LISP_VECTOR) &&
+        lisp_length(lisp_as_vector(s->slots[HASH_PLACES])->header))
+        for (unsigned i = 0; i < HASH_TESTS; i++)
+            if (s->slots[HASH_TEST] == hash_names[i]) {
+                if (test)
+                    *test = (enum hash_test)i;
+                return s;
+            }
+    lisp_wants("a hash table", x);
+    return NULL;
+}
+
+/* Where the list of a key's number begins in a table, and, in *link, the
+ * cons of that list whose CAR is the key's pair, or NIL when the table has
+ * not got the key; *before is the cons before that one, or NIL. */
+static lisp *hash_place(const struct lisp_structure *table, enum hash_test test, lisp key, lisp *link, lisp *before)
+{
+    struct lisp_vector *places = lisp_as_vector(table->slots[HASH_PLACES]);
+    lisp *place = &places->items[hash(key, test, 0) & (lisp_length(places->header) - 1)];
+
+    if (before)
+        *before = NIL;
+    for (*link = *place; lisp_is_cons(*link); *link = lisp_as_cons(*link)->cdr) {
+        lisp held = lisp_as_cons(lisp_as_cons(*link)->car)->car;
+
+        if (test == HASH_EQ      ? held == key
+            : test == HASH_EQL   ? eql(held, key)
+            : test == HASH_EQUAL ? equal(held, key)
+                                 : equalp(held, key))
+            return place;
+        if (before)
+            *before = *link;
+    }
+    *link = NIL;
+    return place;
+}
+
+PRIMITIVE(p_gethash) /* key table, and what to give when the table has not got the key */
+{
+    enum hash_test test;
+    const struct lisp_structure *table = hash_table(argv[1], &test);
+    lisp link;
+
+    if (!table)
+        return NIL;
+    hash_place(table, test, argv[0], &link, NULL);
+    lisp_values.count = 2;
+    lisp_values.value[0] = link != NIL ? lisp_as_cons(lisp_as_cons(link)->car)->cdr : argc > 2 ? argv[2] : NIL;
+    lisp_values.value[1] = boolean(link != NIL);
+    return lisp_values.value[0];
+}
+
+/* (%puthash key table value), or with what GETHASH would give for a key
+ * that is not there before the value, which is how SETF writes a place
+ * that was read with one. */
+PRIMITIVE(p_puthash)
+{
+    enum hash_test test;
+    struct lisp_structure *table = hash_table(argv[1], &test);
+    lisp value = argv[argc - 1], link, *place;
+    uint64_t length, count;
+
+    if (!table)
+        return NIL;
+    place = hash_place(table, test, argv[0], &link, NULL);
+    if (link != NIL)
+        return lisp_as_cons(lisp_as_cons(link)->car)->cdr = value;
+    *place = lisp_cons(lisp_cons(argv[0], value), lisp_is_cons(*place) ? *place : NIL);
+    count = (uint64_t)lisp_fixnum_value(table->slots[HASH_COUNT]) + 1;
+    table->slots[HASH_COUNT] = lisp_fixnum((int64_t)count);
+    length = lisp_length(lisp_as_vector(table->slots[HASH_PLACES])->header);
+    if (count > 2 * length && length < (1ULL << 30) && lisp_heap_room(1 + 2 * length)) {
+        const struct lisp_vector *old = lisp_as_vector(table->slots[HASH_PLACES]);
+        lisp longer = lisp_make_vector(2 * length);
+        struct lisp_vector *places = lisp_as_vector(longer);
+
+        for (uint64_t i = 0; i < 2 * length; i++)
+            places->items[i] = NIL;
+        for (uint64_t i = 0; i < length; i++)
+            for (lisp next, rest = old->items[i]; lisp_is_cons(rest); rest = next) {
+                lisp *to = &places->items[hash(lisp_as_cons(lisp_as_cons(rest)->car)->car, test, 0) & (2 * length - 1)];
+
+                next = lisp_as_cons(rest)->cdr;
+                lisp_as_cons(rest)->cdr = *to;
+                *to = rest;
+            }
+        table->slots[HASH_PLACES] = longer;
+    }
+    return value;
+}
+
+PRIMITIVE(p_remhash)
+{
+    enum hash_test test;
+    struct lisp_structure *table = hash_table(argv[1], &test);
+    lisp link, before, *place;
+
+    if (!table)
+        return NIL;
+    place = hash_place(table, test, argv[0], &link, &before);
+    if (link == NIL)
+        return NIL;
+    if (before != NIL)
+        lisp_as_cons(before)->cdr = lisp_as_cons(link)->cdr;
+    else
+        *place = lisp_as_cons(link)->cdr;
+    table->slots[HASH_COUNT] = lisp_fixnum(lisp_fixnum_value(table->slots[HASH_COUNT]) - 1);
+    return T;
+}
+
+PRIMITIVE(p_clrhash)
+{
+    struct lisp_structure *table = hash_table(argv[0], NULL);
+    struct lisp_vector *places;
+
+    if (!table)
+        return NIL;
+    places = lisp_as_vector(table->slots[HASH_PLACES]);
+    for (uint64_t i = 0; i < lisp_length(places->header); i++)
+        places->items[i] = NIL;
+    table->slots[HASH_COUNT] = lisp_fixnum(0);
+    return argv[0];
+}
+
+/* (%hash-pairs table): the pairs of a table, (key . value), in a new
+ * list. MAPHASH and what else goes through a table go through that list
+ * (lisp/boot.lisp), so a table may be changed meanwhile; a pair is the
+ * table's own, and a value that is written while the list is walked is
+ * seen. */
+PRIMITIVE(p_hash_pairs)
+{
+    const struct lisp_structure *table = hash_table(argv[0], NULL);
+    const struct lisp_vector *places;
+    lisp pairs = NIL;
+
+    if (!table)
+        return NIL;
+    places = lisp_as_vector(table->slots[HASH_PLACES]);
+    for (uint64_t i = lisp_length(places->header); i--;)
+        for (lisp rest = places->items[i]; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
+            pairs = lisp_cons(lisp_as_cons(rest)->car, pairs);
+    return pairs;
+}
+
+PRIMITIVE(p_hash_table_count)
+{
+    const struct lisp_structure *table = hash_table(argv[0], NULL);
+
+    return table ? table->slots[HASH_COUNT] : NIL;
+}
+
+PRIMITIVE(p_hash_table_test)
+{
+    const struct lisp_structure *table = hash_table(argv[0], NULL);
+
+    return table ? table->slots[HASH_TEST] : NIL;
+}
+
+/* SXHASH: a number for an object that two objects have alike when they are
+ * EQUAL, and that is no less than zero. */
+PRIMITIVE(p_sxhash)
+{
+    return lisp_fixnum((int64_t)(hash(argv[0], HASH_EQUAL, 0) & (uint64_t)LISP_FIXNUM_MAX));
 }
 
 /* Numbers by chance (Julio's issue #283). A state is a structure of the
@@ -1754,7 +2207,7 @@ PRIMITIVE(p_type_of)
     lisp x = lisp_carried(argv[0]) ? lisp_carried(argv[0]) : argv[0];
     unsigned i;
 
-    if (lisp_is(x, LISP_STRUCTURE))
+    if (lisp_is(x, LISP_STRUCTURE) && !lisp_adjustable(x, NULL, NULL))
         return lisp_as_cons(lisp_as_structure(x)->type)->car;
     if (lisp_is(x, LISP_CONDITION))
         return lisp_as_condition(x)->type;
@@ -1765,6 +2218,7 @@ PRIMITIVE(p_type_of)
         : lisp_is_cons(x)             ? 4
         : lisp_is(x, LISP_STRING)     ? 5
         : lisp_is(x, LISP_VECTOR)     ? 6
+        : lisp_is(x, LISP_STRUCTURE)  ? 6 /* a vector that can grow */
         : lisp_is(x, LISP_FUNCTION)   ? 7
         : lisp_is(x, LISP_PACKAGE)    ? 8
         : lisp_is_single(x)           ? 9
@@ -2524,6 +2978,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "EQ", p_eq, 2, 2 },
     { "EQL", p_eql, 2, 2 },
     { "EQUAL", p_equal, 2, 2 },
+    { "EQUALP", p_equalp, 2, 2 },
     { "NULL", p_null, 1, 1 },
     { "NOT", p_null, 1, 1 },
     { "CONSP", p_consp, 1, 1 },
@@ -2641,7 +3096,16 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%STRUCTURE-REF", p_structure_ref, 3, 3 },
     { "%STRUCTURE-SET", p_structure_set, 4, 4 },
     { "COPY-STRUCTURE", p_copy_structure, 1, 1 },
+    { "GETHASH", p_gethash, 2, 3 },
+    { "%PUTHASH", p_puthash, 3, 4 },
+    { "REMHASH", p_remhash, 2, 2 },
+    { "CLRHASH", p_clrhash, 1, 1 },
+    { "%HASH-PAIRS", p_hash_pairs, 1, 1 },
+    { "HASH-TABLE-COUNT", p_hash_table_count, 1, 1 },
+    { "HASH-TABLE-TEST", p_hash_table_test, 1, 1 },
+    { "SXHASH", p_sxhash, 1, 1 },
     { "%TYPE-OF", p_type_of, 1, 1 },
+    { "CLARA:FLOAT-TO-DIGITS", p_float_to_digits, 1, 3 },
     { "%ADDRESS", p_address, 1, 1 },
     { "%FUNCTION-STRUCTURE", p_function_structure, 1, 1 },
     { "%SET-FUNCTION-STRUCTURE", p_set_function_structure, 2, 2 },

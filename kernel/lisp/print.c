@@ -246,14 +246,23 @@ static lisp property_of(lisp name, lisp indicator)
 }
 
 /* Is this a structure that Lisp writes? Its type's name says so, with
- * %PRINTED on its property list. */
+ * %PRINTED on its property list, or the name of a type that it includes,
+ * which DEFSTRUCT (lisp/boot.lisp) leaves under %INCLUDES there: a method
+ * for a type is one for the types that begin with it. */
 static int written_by_lisp(struct printer *p, lisp name)
 {
-    if (!lisp_is_symbol(name))
-        return 0;
+    static lisp includes; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+
     if (!p->printed)
         p->printed = lisp_symbol_in(lisp_roots.common_lisp, "%PRINTED", 0);
-    return property_of(name, p->printed) != LISP_NIL;
+    if (!includes)
+        includes = lisp_symbol_in(lisp_roots.common_lisp, "%INCLUDES", 0);
+    for (unsigned depth = 0; lisp_is_symbol(name) && name != LISP_NIL && depth < 64; depth++) {
+        if (property_of(name, p->printed) != LISP_NIL)
+            return 1;
+        name = property_of(name, includes);
+    }
+    return 0;
 }
 
 /* Does Lisp write everything of a kind? The name of the class that stands
@@ -359,6 +368,17 @@ static void print_structure(struct printer *p, lisp x)
     }
     if (all_written_by_lisp(p, "STRUCTURE-OBJECT") && left_to_lisp(p, x))
         return;
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "HASH-TABLE", 1) &&
+        lisp_length(s->header) == 3) { /* a hash table: its test, how many keys it has, and its address */
+        put_text(p, "#<HASH-TABLE :TEST ");
+        print_nested(p, s->slots[0]);
+        put_text(p, " :COUNT ");
+        print_nested(p, s->slots[1]);
+        put_text(p, " {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
     put_text(p, "#S(");
     print_object(p, lisp_as_cons(names)->car);
     for (uint64_t i = 0; i < lisp_length(s->header) && p->left; i++) {
@@ -419,6 +439,9 @@ static void print_named(struct printer *p, const char *type, lisp name)
 
 static void print_object(struct printer *p, lisp x)
 {
+    uint64_t filled;
+    lisp items;
+
     if (!p->left)
         return;
     if (!--p->left) {
@@ -462,6 +485,14 @@ static void print_object(struct printer *p, lisp x)
             if (i)
                 put_char(p, ' ');
             print_nested(p, v->items[i]);
+        }
+        put_char(p, ')');
+    } else if (lisp_adjustable(x, &filled, &items)) { /* a vector that can grow: what is in use of it */
+        put_text(p, "#(");
+        for (uint64_t i = 0; i < filled && p->left; i++) {
+            if (i)
+                put_char(p, ' ');
+            print_nested(p, lisp_as_vector(items)->items[i]);
         }
         put_char(p, ')');
     } else if (lisp_is(x, LISP_PACKAGE)) {

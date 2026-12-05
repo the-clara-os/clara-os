@@ -11,6 +11,6 @@
 
 (defpackage "CLARA.LOADED" (:use "COMMON-LISP"))
 (in-package "CLARA.LOADED")
-(defvar *reached* 'the-form-before)
+(defvar *reached* 'the-form-before) (defvar *named* (list *load-pathname* *load-truename*)) ; as LOAD names it
 (car 'not-a-list)
 (setq *reached* 'the-form-after)

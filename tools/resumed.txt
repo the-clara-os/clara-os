@@ -41,8 +41,12 @@ error: #<LOW-FUEL :LEFT 3>
 40000
 > (format nil "~{~A~^, ~} and the ~:R of ~R, ~:D in all, #x~4,'0X" '(1 2 3) 2 12 1234567 255)
 "1, 2, 3 and the second of twelve, 1,234,567 in all, #x00FF"
-> (format nil "~,2F" 1)
-error: FORMAT does not know the directive #\F in "~,2F"
+> (format nil "~,2F ~E ~G| ~$" 1 1.5d-7 0.5 2.5)
+"1.00 1.5d-7 0.5    | 2.50"
+> (progn (incf (gethash "boots" *tally*)) (vector-push-extend 'top *pile*)  ; two tables and a vector of before: a
+    (list (gethash "boots" *tally*) (gethash '*marks* *marks*) (gethash *pile* *marks*) *pile*  ; key that is known by
+          (loop for k being the hash-keys of *tally* using (hash-value v) collect (list k v)))) ; where it lies is found
+(2 A-SYMBOL THE-PILE #(BOTTOM TOP) (("boots" 2)))
 > (let ((p (make-point :x 3))) (setf (point-y p) 4) p)
 #S(POINT :X 3 :Y 4)
 > (list *tank* (drain *tank* 1) (level *tank*) (typep *tank* 'tank) (drain (make-point :x 2) 3))

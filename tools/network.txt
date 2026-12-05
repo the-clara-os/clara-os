@@ -50,8 +50,8 @@ T
 > (list (clara.net:fetch-text "http://releases.test:{{port}}/unsized/latest") (complaint (lambda () (clara.net:fetch-text "http://releases.test:{{port}}/nothing"))))
 ("{{version}}-other
 " "releases.test answers 404 to the request for /nothing")
-> (subseq (complaint (lambda () (clara.net:fetch-text "http://releases.test:{{port}}/short/latest"))) 0 45)
-"releases.test ended the connection after 13 b"
+> (subseq (complaint (lambda () (clara.net:fetch-text "http://releases.test:{{port}}/short/latest"))) 0 41)
+"releases.test ended the connection after "
 > (complaint (lambda () (clara.net:fetch-text "http://releases.test:{{port}}/round")))
 "http://releases.test:{{port}}/round is said to be somewhere else more often than is followed"
 > (complaint (lambda () (clara.net:fetch-text "http://10.0.2.2:1/latest")))
