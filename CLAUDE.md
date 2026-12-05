@@ -609,7 +609,9 @@ Rules:
   is typed tools/objects.txt (below, under the object system), and one for
   the directives of FORMAT, aarch64-format, in the world that the first
   AArch64 session saved, which is typed tools/format.txt (below, under
-  the directives of FORMAT). The serial
+  the directives of FORMAT) and after it, in the same session,
+  tools/language.txt (below, under what a small language model asked
+  for): the Makefile puts the two together in build/. The serial
   port of each is QEMU's standard input and
   output: the log is what the kernel printed, and a FIFO feeds it what the
   session types. QEMU's hvf has no version 2, and UTM uses version 3.
@@ -1302,6 +1304,90 @@ Rules:
   string and not of the part. The six with a word for a name fold with
   `lower`: whoever teaches `lower` and `upper` more letters (issue #205)
   has taught these as well.
+- What a small language model asked for (Julio's issues #200, #284 to
+  #288, #290 to #293 and #295; DESIGN.md has what was decided). Eleven
+  pieces of the language, and what holds for whoever changes one:
+  - A hash table and a vector that grows are structures that C knows by
+    the name of their type, HASH-TABLE and %ADJUSTABLE
+    (kernel/lisp/builtin.c, `hash_table` and `lisp_adjustable`), and
+    lisp/boot.lisp makes them: the order of their slots is said in both
+    files, and whoever changes it changes both. Nothing in the collector
+    or the image knows either. A function in C that takes a vector
+    asks `lisp_adjustable` before it asks for a vector, or it refuses
+    the kind that grows: LENGTH, AREF, its SETF, VECTORP, the printer
+    and EQUALP do, and what else is written in C for vectors has to
+    when it comes. The number of a key for EQ and EQL is where the
+    object lies, which holds because nothing in the heap moves and an
+    image is read back to its addresses: a collector that moves
+    objects, or an image that is read to another place, has to make
+    every table's places again.
+  - The number of a key for EQUAL and EQUALP (`hash`) has to be the same
+    for two keys that the test takes for one, so whatever `equalp` in
+    that file is taught, `hash` is taught too: it looks at a number's
+    worth, at letters without their case, and at no more of a list
+    than its first elements, which is allowed.
+  - LOOP with a word among its forms is lisp/loop.lisp's, loaded after
+    lisp/format.lisp. The files before it in `world` (kernel/lisp/lisp.c),
+    and lisp/boot.lisp itself, keep to the plain LOOP, DO, DOLIST and
+    DOTIMES, as they keep to the five directives of FORMAT; a loop with
+    keywords there is an error at the boot, which is how it is
+    noticed. The file loads under SBCL and uses only what loads there;
+    its own loops are plain. A new clause goes into `expand` and what
+    it calls, into the comment at the top of the file, into the
+    manual's table, and gets forms in tools/language.txt, where SBCL's
+    LOOP answers them and so does what the file makes of them, run by
+    SBCL. The tags of the TAGBODY are symbols of CLARA.LOOP, and
+    LOOP-FINISH in lisp/boot.lisp is a GO to one of them, `end`.
+  - tools/language.txt is a transcript like tools/format.txt, typed at a
+    kernel after it and answered by SBCL in the host tests
+    (lisp/host/tests.lisp, "The language, where SBCL is the second
+    opinion"). A form there is one whose answer SBCL prints the same
+    way, to the character, or refuses where the kernel refuses; what
+    the two put differently is not for that file (the order of a
+    table's keys, a pathname, the value of PROCLAIM), and goes into a
+    text of the evaluator or a session. Its forms run one after the
+    other in one world, on both sides, so a structure that one form
+    defines is there for the next. A form with DECLAIM changes SBCL
+    itself for the rest of the run unless it is undone: the tests bind
+    SBCL's policy around the file, and a new kind of declaration there
+    wants the same care. A new form: type it and what should come
+    back, and the host tests and the boot say what each side answers.
+  - The evaluator's texts (kernel/lisp/lisp.c) run first in a world that
+    has lisp/boot.lisp and nothing else: no TYPEP, no object system, no
+    FORMAT beyond the five and no LOOP with keywords. A text for one of
+    these pieces keeps to that, which is why the print options of
+    DEFSTRUCT and every loop are in tools/language.txt.
+  - DEFSTRUCT keeps what a type is made of on the property list of its
+    name (`%STRUCTURE`, `%SLOTS`, `%INCLUDES`), and four places walk
+    `%INCLUDES`: `%structure-p` in C (`included`), the printer's look
+    for what writes a structure (kernel/lisp/print.c), `implied-class`
+    in lisp/clos.lisp, and DEFSTRUCT itself. An option that is not
+    done is refused by its name, not passed over.
+  - MAP, MAP-INTO and REDUCE stand in the part of lisp/boot.lisp that is
+    headed Sequences, which the host tests read into a package of
+    their own and hold against SBCL's with calls that chance writes: a
+    function of the substrate that one of them comes to call gets a
+    stand-in there (lisp/host/tests.lisp, "Sequences"), and a new
+    keyword gets its chances in `call-at-random`.
+  - `~F`, `~E`, `~G` and `~$` are SBCL's functions, step for step
+    (lisp/format.lisp, "Numbers with a fraction", after SBCL's
+    `src/code/target-format.lisp` and the FLONUM-TO-STRING of its
+    `print.lisp`), on the digits that CLARA:FLOAT-TO-DIGITS gives,
+    which is SBCL's FLONUM-TO-DIGITS in C (`lisp_float_digits` in
+    kernel/lisp/float.c, the printer's own routine with a place to stop
+    at). Under SBCL the stand-in for that function is SBCL's
+    (lisp/host/clara.lisp), so the host tests hold the Lisp against
+    SBCL at every run, with the forms of tools/format.txt and with
+    control strings that chance writes (`any-float` and
+    `float-parameters`), and they do not hold the C: after a change to
+    `lisp_float_digits`, build the program that answers forms and give
+    it and SBCL's function the same floats and places, the denormals
+    and four hundred places among them, as ROADMAP.md says it was
+    done. The printer's digits come from the same routine with no
+    place, so a mistake there shows in every float that is printed.
+  - A file's name is a string, and MERGE-PATHNAMES, NAMESTRING and
+    TRUENAME give strings. Nothing in the world's files may count on a
+    pathname as an object (#423).
 - Questions, and the integer in a string (Julio's issues #222, #233 and
   #234; DESIGN.md has what was decided). `*QUERY-IO*` holds the stream of
   the terminal that a thread is at, and is where a question is written

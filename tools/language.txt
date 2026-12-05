@@ -1,0 +1,443 @@
+> (cl:in-package "COMMON-LISP-USER")
+#<PACKAGE "COMMON-LISP-USER">
+> (let ((chars nil)) (pushnew #\a chars) (pushnew #\b chars) (pushnew #\a chars) chars)
+(#\b #\a)
+> (let ((names (list "emma"))) (pushnew "emma" names :test #'string=) names)
+("emma")
+> (adjoin 1 '(1 2))
+(1 2)
+> (adjoin 3 '(1 2))
+(3 1 2)
+> (adjoin '(1) '((1) (2)) :key #'car)
+((1) (2))
+> (adjoin '(3) '((1) (2)) :key #'car)
+((3) (1) (2))
+> (let ((v (vector nil))) (pushnew 1 (aref v 0)) (pushnew 1 (aref v 0)) v)
+#((1))
+> (let ((a 1) (b 2)) (rotatef a b) (list a b))
+(2 1)
+> (let ((v (vector 1 2 3))) (rotatef (aref v 0) (aref v 2)) v)
+#(3 2 1)
+> (let ((a 1) (b 2) (c 3)) (rotatef a b c) (list a b c))
+(2 3 1)
+> (let ((a 1)) (list (rotatef a) a (rotatef)))
+(NIL 1 NIL)
+> (let ((a 1) (b 2)) (list (shiftf a b 3) a b))
+(1 2 3)
+> (let ((l (list 1 2 3))) (list (shiftf (car l) (cadr l) (caddr l) 9) l))
+(1 (2 3 9))
+> (let ((a 1) (b 2)) (list (psetf a b b a) a b))
+(NIL 2 1)
+> (let ((l (list 1 2))) (psetf (car l) (cadr l) (cadr l) (car l)) l)
+(2 1)
+> (let ((i 0) (v (vector 1 2 3))) (rotatef (aref v (incf i)) (aref v (incf i))) (list i v))
+(2 #(1 3 2))
+> (reduce #'max '((1) (5) (3)) :key #'car)
+5
+> (reduce #'- '(1 2 3) :from-end t)
+2
+> (reduce #'+ '(1 2 3 4) :start 1 :end 3)
+5
+> (reduce #'+ '(1 2 3) :initial-value 10)
+16
+> (reduce #'list '(1 2 3 4) :from-end t :initial-value 0)
+(1 (2 (3 (4 0))))
+> (reduce #'list #(1 2 3 4) :from-end t)
+(1 (2 (3 4)))
+> (reduce #'list "abcd" :start 1)
+((#\b #\c) #\d)
+> (reduce #'list '(1 2 3 4) :start 2 :end 2)
+NIL
+> (reduce #'+ '(1 2 3 4) :start 2 :end 2)
+0
+> (reduce #'+ '() :key #'car)
+0
+> (reduce #'list '((1) (2)) :key #'car :initial-value '(0))
+(((0) 1) 2)
+> (reduce #'+ '(1 2 3) :start 2 :end 5)
+error: (1 2 3) has no part from 2 to 5
+> (reduce #'+ #(1 2 3) :end 2)
+3
+> (map 'list #'1+ (vector 1 2 3))
+(2 3 4)
+> (map 'vector #'+ '(1 2) '(10 20))
+#(11 22)
+> (map 'string #'char-upcase "abc")
+"ABC"
+> (let ((seen nil)) (list (map nil (lambda (x) (push x seen)) '(1 2)) seen))
+(NIL (2 1))
+> (map-into (list 0 0) #'1+ '(1 2))
+(2 3)
+> (map-into (list 0 0 0) #'1+ '(1 2))
+(2 3 0)
+> (map-into (vector 0 0) #'+ '(1 2 3) #(10 20 30))
+#(11 22)
+> (let ((n 0)) (map-into (list 0 0 0) (lambda () (incf n))))
+(1 2 3)
+> (map-into "abc" #'char-upcase "xy")
+"XYc"
+> (map 'list #'list '(1 2 3) "ab" #(x y z))
+((1 #\a X) (2 #\b Y))
+> (map 'simple-vector #'identity "ab")
+#(#\a #\b)
+> (map '(vector t) #'identity '(1 2))
+#(1 2)
+> (map 'list #'1+ 5)
+error: MAP takes a list, a string or a vector, and 5 is none
+> (map 'fixnum #'1+ '(1))
+error: MAP makes a LIST, a VECTOR or a STRING, or nothing for NIL, and not a FIXNUM
+> (map 'list #'+ '() '(1))
+NIL
+> (progn (declaim (ftype (function (t t t) t) print-value)) 1)
+1
+> (progn (declaim (optimize (speed 3))) 2)
+2
+> (progn (declaim (inline v+) (notinline v-)) 3)
+3
+> (progn (declaim (special *x-declaimed*)) (boundp '*x-declaimed*))
+NIL
+> (namestring "/home/names.txt")
+"/home/names.txt"
+> (namestring (merge-pathnames "names" "/home/microgpt.lisp"))
+"/home/names.lisp"
+> (namestring (merge-pathnames "sub/names.txt" "/home/microgpt.lisp"))
+"/home/sub/names.txt"
+> (namestring (merge-pathnames "/etc/names.txt" "/home/microgpt.lisp"))
+"/etc/names.txt"
+> (namestring (merge-pathnames "/etc/" "/home/microgpt.lisp"))
+"/etc/microgpt.lisp"
+> (namestring (merge-pathnames ".emacs" "/home/microgpt.lisp"))
+"/home/.emacs.lisp"
+> (namestring (merge-pathnames "a.b.c" "/home/"))
+"/home/a.b.c"
+> (namestring (merge-pathnames "names.txt" "/home/x/"))
+"/home/x/names.txt"
+> (let ((table (make-hash-table :test 'equal))) (setf (gethash "wte" table) 1) (multiple-value-list
+  (gethash "wte" table)))
+(1 T)
+> (let ((seen (make-hash-table :test 'eq)) (node (list 1))) (setf (gethash node seen) t) (hash-table-count seen))
+1
+> (maphash #'list (make-hash-table))
+NIL
+> (remhash 1 (make-hash-table))
+NIL
+> (integerp (sxhash "wte"))
+T
+> (= (sxhash "wte") (sxhash (concatenate 'string "w" "te")))
+T
+> (= (sxhash (list 1 "a" 2.5d0)) (sxhash (list 1 "a" 2.5d0)))
+T
+> (let ((h (make-hash-table))) (dotimes (i 1000) (setf (gethash i h) (* i i))) (list (hash-table-count h)
+  (gethash 31 h) (gethash 999 h) (gethash 1000 h) (gethash 1000 h :no)))
+(1000 961 998001 NIL :NO)
+> (let ((h (make-hash-table))) (dotimes (i 100) (setf (gethash i h) i)) (dotimes (i 50) (remhash (* 2 i) h))
+  (list (hash-table-count h) (gethash 2 h) (gethash 3 h) (remhash 2 h) (remhash 3 h) (hash-table-count h)))
+(50 NIL 3 NIL T 49)
+> (let ((h (make-hash-table)) (sum 0)) (dotimes (i 100) (setf (gethash i h) i)) (maphash (lambda (k v) (setq sum
+  (+ sum k v))) h) sum)
+9900
+> (let ((h (make-hash-table :test #'equal))) (setf (gethash '(1 2) h) 'a (gethash "x" h) 'b
+  (gethash 1.5d0 h) 'c) (list (gethash (list 1 2) h) (gethash "x" h) (gethash "X" h) (gethash 1.5d0 h)
+  (hash-table-test h)))
+(A B NIL C EQUAL)
+> (let ((h (make-hash-table :test 'equalp))) (setf (gethash "Abc" h) 1 (gethash 1 h) 2 (gethash #(1 2) h) 3
+  (gethash #\a h) 4) (list (gethash "aBC" h) (gethash 1.0 h) (gethash 1.0d0 h) (gethash (vector 1.0 2) h)
+  (gethash #\A h) (hash-table-count h)))
+(1 2 2 3 4 4)
+> (let ((h (make-hash-table :test 'eql))) (setf (gethash 1.5d0 h) 1 (gethash "a" h) 2) (list (gethash 1.5d0 h)
+  (gethash "a" h) (gethash 1 h)))
+(1 NIL NIL)
+> (let ((h (make-hash-table :test 'eq))) (setf (gethash 'a h) 1) (setf (gethash 'a h) 2) (list (gethash 'a h)
+  (hash-table-count h) (hash-table-p h) (hash-table-p 5)))
+(2 1 T NIL)
+> (let ((h (make-hash-table))) (setf (gethash 1 h) 2) (clrhash h) (list (hash-table-count h) (gethash 1 h) (eq h
+  (clrhash h))))
+(0 NIL T)
+> (let ((h (make-hash-table)) (seen nil)) (setf (gethash 1 h) 2) (with-hash-table-iterator (next h) (loop
+  (multiple-value-bind (more k v) (next) (unless more (return)) (push (list k v) seen)))) seen)
+((1 2))
+> (let ((h (make-hash-table))) (incf (gethash 'a h 0)) (incf (gethash 'a h 0)) (push 1 (gethash 'b h)) (list
+  (gethash 'a h) (gethash 'b h)))
+(2 (1))
+> (let ((h (make-hash-table))) (maphash (lambda (k v) (remhash k h)) (progn (dotimes (i 10) (setf
+  (gethash i h) i)) h)) (hash-table-count h))
+0
+> (make-hash-table :test 'string=)
+error: the keys of a hash table are told apart by EQ, EQL, EQUAL or EQUALP, and not by STRING=
+> (gethash 1 5)
+error: GETHASH wants a hash table, and 5 is not one
+> (hash-table-count nil)
+error: HASH-TABLE-COUNT wants a hash table, and NIL is not one
+> (typep (make-hash-table) 'hash-table)
+T
+> (type-of (make-hash-table))
+HASH-TABLE
+> (subseq (prin1-to-string (make-hash-table :test 'equal)) 0 35)
+"#<HASH-TABLE :TEST EQUAL :COUNT 0 {"
+> (list (equalp 1 1.0) (equalp "a" "A") (equalp #\a #\A) (equalp '(1 "a") '(1.0 "A")) (equalp #(1 2) #(1 2))
+  (equalp "ab" #(#\a #\b)) (equalp 1 2) (equalp 'a 'b) (equalp "a" "ab") (equalp nil nil) (equalp #(1) '(1)))
+(T T T T T T NIL NIL NIL T NIL)
+> (make-array 4 :fill-pointer 0)
+#()
+> (make-array 2 :adjustable t)
+#(0 0)
+> (let ((v (make-array 0 :fill-pointer 0 :adjustable t))) (vector-push-extend 'k v) (vector-push-extend 'q v)
+  (list v (length v)))
+(#(K Q) 2)
+> (every #'fboundp '(vector-push vector-push-extend vector-pop fill-pointer adjust-array))
+T
+> (let ((v (make-array 3 :fill-pointer 1))) (list (vector-push 'a v) (vector-push 'b v) (vector-push 'c v) v
+  (fill-pointer v) (aref v 2) (length v)))
+(1 2 NIL #(0 A B) 3 B 3)
+> (let ((v (make-array 3 :fill-pointer 3 :initial-element 7))) (list (vector-pop v) (vector-pop v) v (setf
+  (fill-pointer v) 3) v (setf (fill-pointer v) 0) v))
+(7 7 #() 3 #() 0 #())
+> (let ((v (make-array 3 :fill-pointer 0))) (vector-pop v))
+error: there is nothing left in #() to pop
+> (let ((v (make-array 3 :fill-pointer 0))) (setf (fill-pointer v) 4))
+error: 4 is no fill pointer for a vector of 3 places
+> (let ((v (make-array 2 :fill-pointer t :initial-element 1))) (list (vector-push-extend 5 v)
+  (vector-push-extend 6 v 10) v (length v)))
+(2 3 #(1 1 5 6) 4)
+> (let ((v (make-array 2 :adjustable t :initial-element 1))) (list (eq v
+  (adjust-array v 4 :initial-element 9)) v (length v) (array-has-fill-pointer-p v) (adjustable-array-p v)))
+(T #(1 1 9 9) 4 NIL T)
+> (let ((v (make-array 4 :fill-pointer 2 :initial-element 1))) (list (eq v (adjust-array v 6))
+  (fill-pointer v) v))
+(T 2 #(1 1))
+> (let ((v (make-array 4 :fill-pointer 3 :initial-element 1))) (adjust-array v 2))
+error: 3 is no fill pointer for a vector of 2 places
+> (let ((v (vector 1 2 3))) (list (adjust-array v 5 :initial-element 0) (adjust-array v 2) v))
+(#(1 2 3 0 0) #(1 2) #(1 2 3))
+> (let ((v (make-array 3 :fill-pointer 2))) (setf (aref v 2) 'x) (list (aref v 2) (svref (vector 1) 0)))
+(X 1)
+> (fill-pointer (vector 1 2))
+error: #(1 2) is not a vector with a fill pointer
+> (vector-push 1 (vector 1 2))
+error: #(1 2) is not a vector with a fill pointer
+> (make-array '(3) :initial-element 1)
+#(1 1 1)
+> (make-array 3 :fill-pointer 4)
+error: 4 is no fill pointer for a vector of 3 places
+> (equalp (make-array 3 :fill-pointer 2 :initial-element 1) #(1 1))
+T
+> (let ((v (make-array 1 :fill-pointer 0 :adjustable t))) (dotimes (i 100) (vector-push-extend i v)) (list
+  (length v) (aref v 99) (reduce #'+ v)))
+(100 99 4950)
+> (let ((v (make-array 5 :fill-pointer 0))) (dotimes (i 4) (vector-push (- 4 i) v)) (list (reverse v)
+  (sort v #'<) (position 3 v) (reduce #'+ v) (map 'list #'1+ v) (find 9 v) (coerce v 'list) (subseq v 1 3)
+  (vectorp v) (remove 2 v) (length v)))
+(#(1 2 3 4) #(1 2 3 4) 2 10 (2 3 4 5) NIL (1 2 3 4) #(2 3) T #(1 3 4) 4)
+> (let ((v (make-array 2 :fill-pointer 0))) (list (typep v 'vector) (typep v 'sequence) (typep v 'simple-vector)
+  (typep v 'array) (typep v 'structure-object) (typep v '(vector t)) (typep (vector) 'simple-vector)))
+(T T NIL T NIL T T)
+> (progn (defstruct value (data 0 :type fixnum) (grad 0 :read-only t)) (list (make-value :data 3) (value-data
+  (make-value)) (value-p (make-value)) (fboundp '(setf value-grad))))
+(#S(VALUE :DATA 3 :GRAD 0) 0 T NIL)
+> (let ((v (make-value))) (setf (value-data v) 5) v)
+#S(VALUE :DATA 5 :GRAD 0)
+> (progn (defstruct (node (:constructor %make-node)) data) (list (%make-node :data 1) (fboundp 'make-node)))
+(#S(NODE :DATA 1) NIL)
+> (progn (defstruct (dot (:conc-name d-)) x y) (let ((d (make-dot :x 1 :y 2))) (setf (d-x d) 5) (list (d-x d)
+  (d-y d) (fboundp 'dot-x))))
+(5 2 NIL)
+> (progn (defstruct (twig (:include value)) name) (let ((tw (make-twig :data 7 :name "n"))) (list tw
+  (value-p tw) (twig-p tw) (value-data tw) (twig-data tw) (twig-name tw) (twig-p (make-value)) (typep tw 'value)
+  (typep tw 'twig))))
+(#S(TWIG :DATA 7 :GRAD 0 :NAME "n") T T 7 7 "n" NIL T T)
+> (progn (defstruct (leaf (:include twig (data 9)) (:conc-name nil)) more) (let ((l (make-leaf))) (list l
+  (value-p l) (twig-p l) (data l) (more l) (twig-name l))))
+(#S(LEAF :DATA 9 :GRAD 0 :NAME NIL :MORE NIL) T T 9 NIL NIL)
+> (progn (defstruct (boa (:constructor make-boa (x &optional (y 2) z)) (:constructor)) x y (z 7)) (list
+  (make-boa 1) (make-boa 1 5 6) (make-boa :x 3)))
+(#S(BOA :X 1 :Y 2 :Z 7) #S(BOA :X 1 :Y 5 :Z 6) #S(BOA :X :X :Y 3 :Z 7))
+> (progn (defstruct (two (:constructor new-two) (:constructor other-two (a))) a (b 1)) (list (new-two :a 0)
+  (other-two 5) (fboundp 'make-two)))
+(#S(TWO :A 0 :B 1) #S(TWO :A 5 :B 1) NIL)
+> (progn (defstruct (nocopy (:copier nil) (:predicate nil)) a) (list (fboundp 'copy-nocopy) (fboundp 'nocopy-p)
+  (make-nocopy)))
+(NIL NIL #S(NOCOPY :A NIL))
+> (progn (defstruct (named (:copier clone) (:predicate is-named)) a) (list (clone (make-named :a 1))
+  (is-named 5) (is-named (make-named))))
+(#S(NAMED :A 1) NIL T)
+> (progn (defstruct (pv (:print-function (lambda (v s d) (format s "<PV ~A ~A>" (pv-a v) d)))) a)
+  (prin1-to-string (make-pv :a 1)))
+"<PV 1 0>"
+> (progn (defun print-po (v s) (format s "<PO ~A>" (po-a v))) (defstruct (po (:print-object print-po)) a) (list
+  (prin1-to-string (make-po :a 1)) (format nil "~A ~S" (make-po :a 2) (make-po :a 3))))
+("<PO 1>" "<PO 2> <PO 3>")
+> (progn (defstruct (kid (:include pv)) b) (prin1-to-string (make-kid :a 1 :b 2)))
+"<PV 1 0>"
+> (progn (defstruct (aux (:constructor make-aux (a &aux (b (* a 2))))) a b) (make-aux 4))
+#S(AUX :A 4 :B 8)
+> (progn (defstruct (key (:constructor make-key (&key a ((:bee b) 3)))) (a 1) b) (list (make-key)
+  (make-key :a 5 :bee 6)))
+(#S(KEY :A 1 :B 3) #S(KEY :A 5 :B 6))
+> (progn (defstruct doc "A documented one." a) (make-doc :a 1))
+#S(DOC :A 1)
+> (defstruct (bad (:include nothing-there)) a)
+error: DEFSTRUCT cannot include NOTHING-THERE, which is not the name of a structure
+> (progn (defstruct (c3 :conc-name) a) (a (make-c3 :a 1)))
+1
+> (copy-twig (make-twig :data 1 :name 2))
+#S(TWIG :DATA 1 :GRAD 0 :NAME 2)
+> (list (equalp (make-twig :data 1 :name "A") (make-twig :data 1 :name "a")) (equalp (make-twig :data 1)
+  (make-twig :data 2)) (equalp (make-twig) (make-value)))
+(T NIL NIL)
+> (let ((v (make-value))) (setf (twig-data v) 1))
+error: #S(VALUE :DATA 0 :GRAD 0) is not a structure of type TWIG
+> (let ((v (make-twig))) (setf (value-data v) 1) (setf (twig-data v) (+ (twig-data v) 1)) v)
+#S(TWIG :DATA 2 :GRAD 0 :NAME NIL)
+> (loop for i below 3 collect i)
+(0 1 2)
+> (loop for ch across "abc" collect ch)
+(#\a #\b #\c)
+> (loop for x in '(1 2 3) when (oddp x) collect x)
+(1 3)
+> (let ((seen nil)) (list (loop for i from 3 downto 1 for j = (* i 2) do (push j seen)) seen))
+(NIL (2 4 6))
+> (loop while nil)
+NIL
+> (let ((n 0)) (loop (when (> n 2) (return n)) (setq n (+ n 1))))
+3
+> (loop for i from 1 to 10 by 3 collect i)
+(1 4 7 10)
+> (loop for i from 10 above 7 collect i)
+(10 9 8)
+> (loop for i downfrom 5 to 3 collect i)
+(5 4 3)
+> (loop for i upfrom 2 below 5 sum i)
+9
+> (loop for i to 3 collect i)
+(0 1 2 3)
+> (loop for x on '(1 2 3) collect x)
+((1 2 3) (2 3) (3))
+> (loop for (a b) in '((1 2) (3 4)) collect (+ a b))
+(3 7)
+> (loop for (a . b) in '((1 . 2) (3 . 4)) collect a collect b)
+(1 2 3 4)
+> (loop for x in '(1 2 3 4 5) by #'cddr collect x)
+(1 3 5)
+> (loop for x in '(1 2 3) and y = 0 then x collect (list x y))
+((1 0) (2 1) (3 2))
+> (loop for a = 0 then b and b = 1 then (+ a b) repeat 8 collect a)
+(0 1 1 2 3 5 8 13)
+> (loop repeat 3 collect 'x)
+(X X X)
+> (loop for x in '(1 2 3) for y = (* x 10) collect y)
+(10 20 30)
+> (loop for x in '(1 2 3) for y = 0 then (+ y x) collect y)
+(0 2 5)
+> (loop for i from 1 to 3 append (list i i))
+(1 1 2 2 3 3)
+> (loop for i from 1 to 3 nconc (list i (* i i)))
+(1 1 2 4 3 9)
+> (loop for x in '(3 1 4 1 5) maximize x)
+5
+> (loop for x in '(3 1 4 1 5) minimize x)
+1
+> (loop for x in '() maximize x)
+0
+> (loop for x in '(1 2 3 4) count (evenp x))
+2
+> (loop for x in '(1 2 3 4) sum x into total finally (return (* 2 total)))
+20
+> (loop for x in '(1 2 3 4) collect x into evens when (evenp x) collect x into odds finally (return
+  (list evens odds)))
+((1 2 3 4) (2 4))
+> (loop for x in '(1 2 3 4) if (evenp x) collect x into e else collect x into o end finally (return (list e o)))
+((2 4) (1 3))
+> (loop for x in '(1 2 3 4) when (evenp x) collect x and count t into n finally (return n))
+2
+> (loop for x in '(1 nil 3) when x collect it)
+(1 3)
+> (loop for x in '(nil 2 3) thereis x)
+2
+> (loop for x in '(1 2 3) always (numberp x))
+T
+> (loop for x in '(1 a 3) always (numberp x))
+NIL
+> (loop for x in '(1 2 3) never (symbolp x))
+T
+> (loop for x in '(1 2 3) until (= x 3) collect x)
+(1 2)
+> (loop for x in '(1 2 3) while (< x 3) collect x)
+(1 2)
+> (loop with a = 1 with b = (+ a 1) for i below 2 collect (+ a b i))
+(3 4)
+> (loop with a = 1 and b = 2 repeat 1 collect (list a b))
+((1 2))
+> (loop with (a b) = '(1 2) repeat 1 collect (list a b))
+((1 2))
+> (loop named outer for i below 3 do (loop for j below 3 when (= j 1) do (return-from outer (list i j))))
+(0 1)
+> (loop for i below 5 when (= i 3) return i)
+3
+> (loop for i below 5 do (when (= i 3) (loop-finish)) collect i)
+(0 1 2)
+> (loop for i from 1 to 3 finally (return i))
+4
+> (loop for x in '(1 2) finally (return x))
+2
+> (loop for x on '(1 2) finally (return x))
+NIL
+> (let ((r nil)) (loop initially (push 'start r) for i below 2 do (push i r) finally (push 'end r)) r)
+(END 1 0 START)
+> (loop for i fixnum from 0 below 2 collect i)
+(0 1)
+> (loop for i of-type fixnum from 0 below 2 collect i)
+(0 1)
+> (loop as i from 0 below 2 collecting i)
+(0 1)
+> (let ((h (make-hash-table))) (setf (gethash 'k h) 'v) (loop for k being the hash-keys of h using
+  (hash-value v) collect (list k v)))
+((K V))
+> (let ((h (make-hash-table))) (setf (gethash 'k h) 'v) (loop for v being each hash-value in h collect v))
+(V)
+> (loop for i below 3 for v across #(a b c d) collect (list i v))
+((0 A) (1 B) (2 C))
+> (loop for x in '(a b) for i from 0 collect (cons x i))
+((A . 0) (B . 1))
+> (loop for i from 0 for x in '(a b) collect (cons x i))
+((A . 0) (B . 1))
+> (loop for x in '(1 2 3) unless (= x 2) collect x)
+(1 3)
+> (let ((seen nil)) (list (loop for x in '(1 2 3) do (push x seen) (push x seen) collect x) seen))
+((1 2 3) (3 3 2 2 1 1))
+> (loop for i below 3 summing i into s minimizing i into m finally (return (list s m)))
+(3 0)
+> (loop for i from 0.5 to 2 collect i)
+(0.5 1.5)
+> (loop for c across "ab" for i from 0 collect (list i c))
+((0 #\a) (1 #\b))
+> (loop for x in '(1 2 3) collect x into l finally (return (reverse l)))
+(3 2 1)
+> (loop for x in '(1 2) collect x collect (* x 2))
+(1 2 2 4)
+> (loop for x in '(1 2) nconc (list x) append (list x x) collect 0)
+(1 1 1 0 2 2 2 0)
+> (let ((seen nil)) (list (loop for x in '(1 2 3) when (> x 1) do (push x seen) and collect x) seen))
+((2 3) (3 2))
+> (loop for i below 3 if (= i 0) collect 'zero else if (= i 1) collect 'one else collect 'many)
+(ZERO ONE MANY)
+> (loop for x in nil finally (return 'done))
+DONE
+> (loop repeat 0 collect 1)
+NIL
+> (loop for x = 1 then (* x 2) while (< x 20) collect x)
+(1 2 4 8 16)
+> (loop for i below 2 for j below 3 collect (list i j))
+((0 0) (1 1))
+> (loop for i below 3 collect i frob)
+error: LOOP does not know FROB
+> (loop for x in '(1 2 3) for y in '(a b) collect (list x y))
+((1 A) (2 B))
+> (let ((a (list 1 2)) (b (list 3))) (list (loop for x in (list a b) append x) a b))
+((1 2 3) (1 2) (3))
+> (list (loop for x in '(1 2 3) never (> x 2)) (loop for x in '(1 2 3) never (> x 5)) (loop for x in '(1 2 3)
+  always (< x 3)) (loop for x in '(1 2 3) always (< x 5)))
+(NIL T NIL T)
+> (progn (defstruct (fixed-point (:conc-name fp-)) (x 0 :read-only t) (y 0)) (defvar *fp* (make-fixed-point
+  :x 1)) (list (handler-case (progn (eval '(setf (fp-x *fp*) 2)) :written) (error () :refused)) (setf (fp-y
+  *fp*) 5) (fp-x *fp*)))
+(:REFUSED 5 1)

@@ -526,8 +526,18 @@ enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, in
  * are half the distance to the float before it and to the one after it,
  * in the same units, so every number between rest - below and rest +
  * above is read as this float, and the ends themselves are when the
- * fraction is even, which is where a tie goes. */
-static unsigned shortest(int wide, uint64_t bits, char *digits, int *power)
+ * fraction is even, which is where a tie goes.
+ *
+ * With `cut` the digits stop at a place, and the last of them is rounded
+ * there: the place of ten to the power `position`, or, with `relative`,
+ * after so many digits. That is the same algorithm with the two distances
+ * no shorter than half a unit of that place, as SBCL has it in the same
+ * function (its SCALE-P), which is what its FORMAT asks for ~F, ~E, ~G
+ * and ~$; so that those write the same digits here, every step of it is
+ * kept, where the place is worked out of a count of digits too. The
+ * digits go to `digits`, which has room for `room` of them. */
+unsigned lisp_float_digits(int wide, uint64_t bits, int cut, int position, int relative, char *digits, unsigned room,
+                           int *power)
 {
     const struct format *f = &formats[wide];
     uint64_t fraction = bits & ((1ULL << (f->digits - 1)) - 1), first = 1ULL << (f->digits - 1);
@@ -559,6 +569,53 @@ static unsigned shortest(int wide, uint64_t bits, char *digits, int *power)
         integer_shift_up(&above, (unsigned)exponent);
     } else
         integer_shift_up(&scale, (unsigned)-exponent);
+    if (cut) {
+        struct integer unit;
+
+        if (relative) { /* so many digits: the place that they end at, which is worked out as SBCL does it,
+                           one further down when the float rounded there would begin a place higher */
+            struct integer left = rest, right = scale;
+            int places = 0, apart;
+
+            sum = rest;
+            integer_add(&sum, &above);
+            for (; integer_compare(&right, &sum) < 0; places++)
+                integer_times(&right, 10, 0);
+            apart = position - places;
+            integer_shift_up(&left, 1);
+            integer_shift_up(&right, 1);
+            if (apart > 0) {
+                integer_times_ten_to(&left, (unsigned)apart);
+                integer_add(&left, &scale);
+                integer_times_ten_to(&right, (unsigned)apart);
+            } else {
+                unit = scale;
+                integer_times_ten_to(&unit, (unsigned)-apart);
+                integer_add(&left, &unit);
+            }
+            position = integer_compare(&left, &right) < 0 ? places - position : places - position - 1;
+        }
+        /* Half a unit of the place, in the units of the rest: everything is doubled, and moved up by the
+           powers of ten that the place lies below the point, so that it is a whole number. */
+        unit = scale;
+        if (position > 0)
+            integer_times_ten_to(&unit, (unsigned)position);
+        integer_shift_up(&rest, 1);
+        integer_shift_up(&scale, 1);
+        integer_shift_up(&below, 1);
+        integer_shift_up(&above, 1);
+        if (position < 0) {
+            integer_times_ten_to(&rest, (unsigned)-position);
+            integer_times_ten_to(&scale, (unsigned)-position);
+            integer_times_ten_to(&below, (unsigned)-position);
+            integer_times_ten_to(&above, (unsigned)-position);
+        }
+        if (integer_compare(&below, &unit) < 0)
+            below = unit;
+        if (integer_compare(&above, &unit) < 0)
+            above = unit;
+        even = 1;
+    }
     /* The power of ten: the least for which the upper end is below 1, or is 1 and does not count. */
     for (;; k++) {
         int upper;
@@ -609,7 +666,14 @@ static unsigned shortest(int wide, uint64_t bits, char *digits, int *power)
             return count;
         }
         digits[count++] = (char)('0' + digit);
+        if (count + 1 >= room) /* more than any float has, which never comes about */
+            return count;
     }
+}
+
+static unsigned shortest(int wide, uint64_t bits, char *digits, int *power)
+{
+    return lisp_float_digits(wide, bits, 0, 0, 0, digits, 20, power);
 }
 
 /* A float as SBCL writes it, which reads back as the same float: 0.001,

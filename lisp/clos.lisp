@@ -104,6 +104,9 @@
   (defun structure-slots (name)
     (get name 'cl::%structure))
 
+  (defun structure-parent (name)
+    (get name 'cl::%includes))
+
   (defun condition-parents (name)
     (let ((known (get name 'cl::%condition)))
       (if known (car known) :none)))
@@ -348,7 +351,7 @@
 (defun implied-class (name)
   (let ((parents (condition-parents name)))
     (cond ((structure-slots name)
-           (define-class name 'structure-class (list (find-class 'structure-object))))
+           (define-class name 'structure-class (list (find-class (or (structure-parent name) 'structure-object)))))
           ((listp parents)
            (define-class name 'built-in-class (if parents (mapcar #'find-class parents) (list (find-class 't)))))
           (t nil))))
@@ -601,6 +604,7 @@
              (array (let ((kind (kind-of object)) (shape (cadddr form)))
                       (and (or (eq kind 'string) (eq kind 'vector))
                            (or (null (cadr form)) (eq (cadr form) (if (eq kind 'string) 'character t)))
+                           (or (null (caddr form)) (not (adjustable-array-p object)))
                            (if (integerp shape) (= (length object) shape) (not (consp shape))))))
              (t nil)))))
 

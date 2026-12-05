@@ -41,8 +41,10 @@ manager, and the applications are Lisp programs loaded into that world.
   and since 0.0.62 the directives of FORMAT ("The directives of FORMAT",
   below). Since 0.0.63 a time is taken apart, into the hour, the day and
   the rest ("The clock", below). Since 0.0.94, floats, single ones and
-  double ones ("Floats", below). Later: the directives of FORMAT for
-  them.
+  double ones ("Floats", below), and since 0.0.108 the directives of
+  FORMAT for them. Hash tables are there since 0.0.98, and LOOP with its
+  keywords since 0.0.99 ("What a small language model asked for",
+  below).
 - **Interpreter first, compiler later.** The substrate evaluates Lisp with an
   interpreter written in C. A compiler is written in Lisp once the world
   can host it, which it is since M14a ("The compiler", below): it makes
@@ -4060,10 +4062,12 @@ architectures (kernel/vm.c).
   line, `~T`, `~*`, `~?`, `~(`, `~[`, `~{`, `~^`, `~P` and `~<`, each
   with its parameters, `V` and `#` among them, and its modifiers.
 - What is left out is what there is nothing to write with. `~F ~E ~G`
-  and `~$` are for numbers with a fraction, and there are none: an
-  integer could be written with a point and noughts behind it, and that
-  would be a directive that does one of the things it is for. They come
-  with the numbers. `~_`, `~I`, `~/`, `~:T` and a `~<` that ends in `~:>`
+  and `~$` are for numbers with a fraction, and were left out until
+  there were such numbers: an integer could have been written with a
+  point and noughts behind it, and that would have been a directive that
+  does one of the things it is for. They came with the numbers, in
+  0.0.108 ("What a small language model asked for", below). `~_`, `~I`,
+  `~/`, `~:T` and a `~<` that ends in `~:>`
   are the pretty printer's, and there is none. Each of them is refused,
   in the words that an unknown directive always was, or, for the last
   two, with the reason, since their letters are known. So are a function
@@ -4692,13 +4696,14 @@ program is, and it takes two ways, because this C is a kernel.
   would be walked from its start for each of them. Its parts have to be
   there, in a list too, as in SBCL.
 - What stays as it was. REMOVE takes `:test` and no other keyword
-  argument, REMOVE-IF and REMOVE-IF-NOT none (issue #329), REDUCE
-  `:initial-value` (issue #293), and EVERY and SOME one sequence (issue
-  #328). MAPCAR and its kin, MEMBER and ASSOC take lists, as they do in
+  argument, REMOVE-IF and REMOVE-IF-NOT none (issue #329), and EVERY and
+  SOME one sequence (issue #328). REDUCE has its other keywords since
+  0.0.106, and MAP and MAP-INTO are there since 0.0.102 ("What a small
+  language model asked for", below). MAPCAR and its kin, MEMBER and
+  ASSOC take lists, as they do in
   any Common Lisp. CONCATENATE makes a string of strings or a list of
   lists (issue #331), and of the functions on sequences that are
-  not there the manual names MAP (issue #288), ELT and COPY-SEQ (issue
-  #332).
+  not there the manual names ELT and COPY-SEQ (issue #332).
 - SBCL's own functions are the second opinion, at every run of the
   tests. lisp/boot.lisp is the one file that SBCL never loads, so its
   functions cannot be called there as they stand; but these are Lisp,
@@ -5210,7 +5215,8 @@ things to choose: which floats, who does the sums, and what is written.
   relations (#406), and the constants, MOST-POSITIVE-SINGLE-FLOAT and
   the others (#407). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
   without a letter is always a single float (#408). The directives
-  of FORMAT for a number with a fraction (#200). SLEEP takes whole
+  of FORMAT for a number with a fraction came with 0.0.108 (#200,
+  "What a small language model asked for" below). SLEEP takes whole
   seconds (#409). And what counts with `<` takes a float where SBCL
   refuses one, DOTIMES and NTH among them (#410).
 - **An image** of before has another format: a new type of object and a
@@ -5365,6 +5371,146 @@ STRING-NOT-GREATERP and STRING-NOT-LESSP.
   the second opinion on everything else here.
 - **A string may be a symbol or a character**, as for STRING: the name of
   the one, the other as a string of itself.
+
+## What a small language model asked for (decided for issues #200, #284 to #288, #290 to #293 and #295, 2026-12-05)
+
+Julio's microGPT is a program of two hundred lines that trains a small
+language model, written in the Common Lisp that any book teaches. Floats
+were the first thing it stopped at (#280); these eleven are the rest of
+what it uses: hash tables, LOOP with its keywords, the options of
+DEFSTRUCT, DECLAIM, MAP and MAP-INTO, ROTATEF and its relations, PUSHNEW,
+a vector that grows, the keywords of REDUCE, the name of the file that
+is being loaded, and FORMAT for a number with a fraction.
+
+- **A hash table is a structure, and C knows it.** No new type of
+  object: a table is a structure of the type HASH-TABLE with three
+  slots, the name of its test, the count of its keys, and a vector of
+  lists of pairs. So the collector, the image and the printer's walk
+  have nothing new to know, and an image of before is still read.
+  GETHASH, its SETF, REMHASH and CLRHASH are in C
+  (kernel/lisp/builtin.c): a look into a table is what a table is for,
+  and in Lisp it would be a dozen calls for the evaluator. The other way
+  was a type of its own in the heap, which is what a table of weak keys
+  would need one day; nothing asks for one, and the functions' names
+  would stay.
+- **What a key's number is made of.** Two keys that the table's test
+  takes for one have to come to one number. For EQ and EQL the number is
+  the key's own word, which is where the object lies: nothing in this
+  heap moves, and a world that was saved comes back with every object at
+  its address, so a table of symbols is as good after a start as before.
+  A double float is its bits there, since two objects can hold the same
+  ones. For EQUAL it is made of a string's characters and of the first
+  elements of a list, and for EQUALP of those without the case of
+  letters, of a vector's elements, and of what a number is worth.
+  EQUALP itself was not there and came with the tables. The vector is as
+  long as a power of two and is let go for one twice as long when there
+  are two keys to a place. A test is named by EQ, EQL, EQUAL or EQUALP,
+  the symbol or the function; anything else is refused, since no table
+  can tell what number goes with another test.
+- **Going through a table goes through a list of its pairs**, made at
+  that moment (MAPHASH, WITH-HASH-TABLE-ITERATOR, and LOOP's HASH-KEYS).
+  The standard lets a program change only the pair that it is at;
+  here it may change anything, and sees the table as it was.
+  `:size` and the two rehash arguments are read and do nothing. The
+  order that a table is gone through in is not SBCL's, which keeps the
+  order in which the keys came.
+- **A vector that grows is a structure too**, of the type %ADJUSTABLE:
+  its fill pointer and the simple vector that holds its places. LENGTH,
+  AREF and its SETF, VECTORP and the printer know it in C, and the
+  functions on sequences are written with those, so they take one as
+  they take any vector, as far as the fill pointer. VECTOR-PUSH-EXTEND
+  puts a vector of twice the places behind it when it is full.
+  It is a VECTOR and no SIMPLE-VECTOR to TYPEP; SVREF, which is AREF
+  here, reads one all the same, where SBCL refuses.
+  MAKE-ARRAY takes one dimension, `:initial-element`, `:fill-pointer`
+  and `:adjustable`; a vector with either of the last two is of this
+  kind, and so ADJUST-ARRAY gives that vector itself and a new one for a
+  plain vector, which is what the standard allows.
+- **DEFSTRUCT does the options that give things other names, and
+  `:include`.** `:conc-name`, `:constructor` as often as it comes, with
+  a list of arguments for one that takes them by their order,
+  `:copier`, `:predicate`, and `:read-only` for a slot. A structure
+  that includes another has that one's slots first, the type's name
+  says so on its property list, and the predicate, the readers, TYPEP
+  and the methods of a generic function all walk that way up, as does
+  the printer when it looks for what writes a structure.
+  `:print-function` and `:print-object` are a method of PRINT-OBJECT,
+  so they want the object system, which every world has once it is
+  made; a structure with one that is defined in a file loaded before
+  lisp/clos.lisp cannot be. A slot's `:type` is read and not held
+  (#420), and `:type`, `:named` and `:initial-offset`, which make a
+  structure a list or a vector, are refused by name (#421).
+- **LOOP with its keywords is a file of its own**, lisp/loop.lisp,
+  handed over as the directives of FORMAT are (CLARA:PROVIDE-LOOP). The
+  macro in lisp/boot.lisp does the LOOP whose forms are all lists, as it
+  did, and hands one with a word in it to that file; before the file is
+  loaded such a loop is an error that says so. It is some five hundred
+  lines, and in lisp/boot.lisp every collection of the boot that
+  collects at every safe point would walk them; boot.lisp, the
+  compiler, the two processors' files, the object system and
+  lisp/format.lisp are loaded before it and keep to the plain LOOP,
+  DO and DOLIST. The file loads under SBCL, so SBCL's LOOP is the
+  second opinion on what it makes of a loop.
+  A loop becomes one BLOCK, LETs, a TAGBODY and SETQs, with no function
+  called for it at run time but for a table's pairs. Variables are
+  stepped one FOR after the other, and with AND at once, and the tests
+  that end a loop stand where the standard has them, so the value of a
+  variable in FINALLY is SBCL's. Not there: FOR ... BEING THE SYMBOLS OF
+  a package (#422).
+- **DECLAIM and PROCLAIM take SPECIAL and pass over the rest.** A
+  declaration that says how fast or of what type changes nothing of
+  what a program means, and nothing here would use it. SPECIAL does:
+  it makes the variable special, as a DEFVAR without a value does.
+  What is no declaration at all is passed over too, where SBCL refuses
+  it.
+- **MAP, MAP-INTO, PUSHNEW, ADJOIN, ROTATEF, SHIFTF, PSETF and the
+  keywords of REDUCE are Lisp**, in lisp/boot.lisp. The three macros
+  work out what leads to each place once and read every place before
+  they write one. MAP makes a list, a vector or a string, as its first
+  argument names one, and no other kind of sequence. REDUCE with none
+  of its new keywords runs the loop that it ran; with one it reads the
+  part by its places, a list copied into a vector first, as SEARCH does.
+- **A file's name is a string, and stays one.** `*LOAD-PATHNAME*` and
+  `*LOAD-TRUENAME*` hold the name that LOAD was given and the one that
+  it found the file under; MERGE-PATHNAMES fills in what a name has not
+  got from another name, the directory and what follows the last point,
+  and gives a string; NAMESTRING gives a string back and TRUENAME the
+  name of a file that is there. That is what a program needs to find
+  the file that lies beside it. A pathname as an object with six parts
+  is not here (#423): a name on ClaraOS is a volume and a path, and
+  nothing takes one apart that could not do it with the string.
+- **FORMAT's `~F`, `~E`, `~G` and `~$` are SBCL's reading of the
+  standard, step for step.** The standard leaves open what is written
+  when a field is too narrow for the zero before the point, how many
+  digits a float has when none are asked for, and which way a 5 at the
+  end goes; a program that prints a table of numbers shows all three.
+  So the digits come from the routine that the printer has in
+  kernel/lisp/float.c, the fewest digits that read back as the float,
+  taught to stop at a place and round there the way SBCL's does (its
+  FLONUM-TO-DIGITS; CLARA:FLOAT-TO-DIGITS here), and lisp/format.lisp
+  makes the text of them the way SBCL's FORMAT does. The tests hold
+  every answer against SBCL's, which they could not if each had its own
+  reading. Which SBCL: 2.6.10, since SBCL has not always written the
+  same, and 2.6.0, which the runners have, writes
+  "529.9999999999999d-16" where the later one writes "530.0d-16". The
+  host tests ask the SBCL that runs them how it writes five floats, and
+  hold the four directives against its FORMAT where it writes them as
+  2.6.10 does, and against the answers of tools/format.txt where it
+  does not. An integer is written as the single float it makes, and what
+  is no number as `~A` writes it. Digits are asked for no further than
+  four hundred places from the point.
+- **A third transcript, tools/language.txt**, is typed at a kernel after
+  tools/format.txt, in the same boot, and answered by SBCL in the host
+  tests: some two hundred forms of all of this, each with the answer
+  that both give. For its loops SBCL answers twice, once with its own
+  LOOP and once with what lisp/loop.lisp makes of the loop. The
+  evaluator's texts are twenty: what C does, and one form for each of
+  the rest.
+- **What it left** is in the issues: a slot's type (#420), structures
+  that are lists or vectors (#421), the symbols of a package in a LOOP
+  (#422), pathnames (#423), `:initial-contents` and `:element-type` for
+  MAKE-ARRAY and a string with a fill pointer (#424), and the functions
+  of a hash table that say how large it is (#425).
 
 ## Conventions
 

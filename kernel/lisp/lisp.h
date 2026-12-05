@@ -458,6 +458,8 @@ void     lisp_heap_empty(void);                            /* and empty again */
 lisp     lisp_cons(lisp car, lisp cdr);
 lisp     lisp_make_string(const uint32_t *chars, uint64_t length); /* chars may be NULL, to fill it in later */
 lisp     lisp_make_vector(uint64_t length);                /* of fixnum zeroes */
+int      lisp_adjustable(lisp x, uint64_t *filled, lisp *items); /* builtin.c: is it a vector that can grow? and if
+                                                              so, how many places are in use, and the vector of them */
 lisp     lisp_make_condition(lisp type, lisp message, lisp slots);
 lisp     lisp_double(uint64_t bits);                       /* a double float of those bits */
 
@@ -535,6 +537,11 @@ int      lisp_float_compare_integer(int wide, uint64_t a, int64_t n); /* the sam
 uint64_t lisp_float_whole(int wide, uint64_t a, enum lisp_rounding how); /* without what follows its point */
 int      lisp_float_integer(int wide, uint64_t a, int64_t *n); /* such a float as an integer; 0 when it is no fixnum */
 unsigned lisp_float_text(int wide, uint64_t bits, char *text); /* as the printer writes it; how many characters */
+enum { LISP_FLOAT_PLACES = 400, /* how far from the point the digits of a float can be asked to stop, */
+       LISP_FLOAT_DIGITS = 40 }; /* and room for its digits, which are no more than the 17 that say a double float */
+unsigned lisp_float_digits(int wide, uint64_t bits, int cut, int position, int relative, char *digits, unsigned room,
+                           int *power); /* the digits of a float above zero, the fewest that read back as it, or with
+                                           `cut` as far as a place: 0.digits times ten to *power; how many there are */
 enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int *wide, uint64_t *bits); /* a token
                                                            that lisp_number_syntax called a float */
 /* The functions whose answer is no fraction, each of a double float and as the nearest double float. */
