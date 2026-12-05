@@ -5490,7 +5490,13 @@ is being loaded, and FORMAT for a number with a fraction.
   FLONUM-TO-DIGITS; CLARA:FLOAT-TO-DIGITS here), and lisp/format.lisp
   makes the text of them the way SBCL's FORMAT does. The tests hold
   every answer against SBCL's, which they could not if each had its own
-  reading. An integer is written as the single float it makes, and what
+  reading. Which SBCL: 2.6.10, since SBCL has not always written the
+  same, and 2.6.0, which the runners have, writes
+  "529.9999999999999d-16" where the later one writes "530.0d-16". The
+  host tests ask the SBCL that runs them how it writes five floats, and
+  hold the four directives against its FORMAT where it writes them as
+  2.6.10 does, and against the answers of tools/format.txt where it
+  does not. An integer is written as the single float it makes, and what
   is no number as `~A` writes it. Digits are asked for no further than
   four hundred places from the point.
 - **A third transcript, tools/language.txt**, is typed at a kernel after

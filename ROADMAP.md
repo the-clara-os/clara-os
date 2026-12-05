@@ -6158,7 +6158,21 @@ Infrastructure, done:
   boot that collects, 44 s for 40. A copy of Julio's machine's disk
   and of his work disk took the build as its system and answered a
   LOOP, a table, a vector that grows and `~,2F`.
-  The ANSI test suite: the run of it on the pull request counts what it gained.
+  The ANSI test suite: 4,960 of its 21,953 tests pass, where 3,266
+  did, and none that passed has stopped. The 1,694 are most of all
+  the suite's own tests of LOOP (iteration, 593 for 63) and what it
+  wrote with a LOOP and could not be read before (symbols, 463 for 49;
+  sequences, 774 for 539), then hash tables (82 of 167, for none),
+  structures (84 for 22), numbers (309 for 236), pathnames (49 for 1)
+  and the printer (33 for 2).
+  One thing came of the runners: their SBCL, 2.6.0, writes `~E` and
+  `~G` otherwise than 2.6.10, which lisp/format.lisp follows
+  ("529.9999999999999d-16" for "530.0d-16"), and 141 of the FORMATs
+  that chance wrote failed there. The host tests ask the SBCL that
+  runs them how it writes five floats: where it writes them as 2.6.10
+  does, the four directives are held against its FORMAT, and where it
+  does not, against the answers of tools/format.txt alone, with a line
+  that says so.
   What it left is in the issues: #420, the type of a slot of a
   structure; #421, structures that are lists or vectors; #422, the
   symbols of a package in a LOOP; #423, pathnames; #424, what

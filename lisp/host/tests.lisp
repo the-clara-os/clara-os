@@ -1900,12 +1900,28 @@
   (check "FORMAT wants a character for a parameter of the ~F in \"~,,,5f|\", and 5 is not one" (ours "~,,,5f|" 1.0))
   (check "1.0|" (format nil "~,,,5f|" 1.0)))
 
+;; ~F, ~E, ~G and ~$ write what SBCL writes, and SBCL has not always written the same: 2.6.0, which
+;; the runners have, writes "529.9999999999999d-16" where 2.6.10 writes "530.0d-16", rounds 85000 to
+;; "8.d+04" for "9.d+04", and leaves a digit out where a field is too narrow. lisp/format.lisp follows
+;; the later one. So the four directives are held against the FORMAT of the SBCL that runs these tests
+;; only where that one writes four floats as the later one does; where it does not, they are held
+;; against the answers of tools/format.txt, here and on a machine, and a line says so.
+(defvar *sbcl-writes-floats-as-followed*
+  (equal (list (format nil "~,,,3e" 5.3d-14) (format nil "~7,,2e" -5.687) (format nil "~,0g" 0.0)
+               (format nil "~,0,2e" 85000d0) (format nil "~,,,-3e" 7.78d-5))
+         '("530.0d-16" "-5.7e+00" "0.0e+0" "9.d+04" "0.000778d-1")))
+(unless *sbcl-writes-floats-as-followed*
+  (format t "host tests: SBCL ~A writes ~~E and ~~G otherwise than the SBCL that lisp/format.lisp follows:~%~
+             host tests:   ~~F ~~E ~~G ~~$ are held against tools/format.txt, and not against this FORMAT~%"
+          (lisp-implementation-version)))
+
 ;; A field or a count of digits that is larger than any float has digits: the digits are asked for as
 ;; far as four hundred places from the point and no further (CLARA:FLOAT-TO-DIGITS), and the rest is
 ;; blanks and zeros, as SBCL writes them.
 (dolist (case '(("~500f|" 1.0) ("~,500f" 1.0) ("~,500f" 1d-300) ("~450,440f" 1.5) ("~,450e" 2.5d-300) ("~460g|" 1d300)
                 ("~,420$" 1d-5) ("~500,2f" 1.7976931348623157d308)))
-  (check (apply #'format nil case) (apply #'our-format case)))
+  (when *sbcl-writes-floats-as-followed*
+    (check (apply #'format nil case) (apply #'our-format case))))
 
 ;; The third argument of the function says whether the text begins a line, which a ~& at its beginning
 ;; asks about; and a column is counted from where the text begins, whether a line begins there or not.
@@ -2072,7 +2088,8 @@
            (control-piece text (lambda () (list (any-object)))))
          (with-integer (text)
            (control-piece text (lambda () (list (any-integer))))))
-    (case (chance (if (plusp depth) 32 22))
+    (case (let ((which (chance (if (plusp depth) 32 22))))
+            (if (and (member which '(20 21)) (not *sbcl-writes-floats-as-followed*)) 0 which))
       (20 (control-piece (if (zerop (chance 2))
                              (format nil "~~~A~Af" (float-parameters (chance 14) (chance 8) (- (chance 6) 3) (any-pad) (any-pad))
                                      (one-of "" "" "@"))
