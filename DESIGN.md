@@ -5101,9 +5101,10 @@ request and on main, and with 0.0.93 3,055 of the tests pass.
   got yet. And nothing of the system changed for it.
 
 What the first run found is in the issues: a form of the suite's that
-ClaraOS never comes back from, which costs every chapter its ten
-seconds (#396); the three lines that stand in the way of the most tests
-and had no issue, HANDLER-BIND and the restarts (#397), what the reader
+ClaraOS never came back from, which cost every chapter its ten seconds
+until 0.0.109 (#396, NCONC of a list with itself); the three lines that
+stand in the way of the most tests and had no issue, HANDLER-BIND and
+the restarts (#397), what the reader
 does not know after a `#` (#398) and ASSERT (#399); and the 82 tests
 that are answered with other values than they name (#402).
 
@@ -5217,8 +5218,9 @@ things to choose: which floats, who does the sums, and what is written.
   without a letter is always a single float (#408). The directives
   of FORMAT for a number with a fraction came with 0.0.108 (#200,
   "What a small language model asked for" below). SLEEP takes whole
-  seconds (#409). And what counts with `<` takes a float where SBCL
-  refuses one, DOTIMES and NTH among them (#410).
+  seconds (#409). And what counts with `<` took a float where SBCL
+  refuses one, DOTIMES and NTH among them, until 0.0.110 (#410, "A list
+  joined to itself, counts, and names that could be numbers" below).
 - **An image** of before has another format: a new type of object and a
   new kind of immediate word (FORMAT 8, kernel/lisp/image.c).
 - **SBCL was asked by hand**, with forms that chance wrote, of the C as a
@@ -5511,6 +5513,85 @@ is being loaded, and FORMAT for a number with a fraction.
   (#422), pathnames (#423), `:initial-contents` and `:element-type` for
   MAKE-ARRAY and a string with a fill pointer (#424), and the functions
   of a hash table that say how large it is (#425).
+
+## A list joined to itself, counts, and names that could be numbers (decided for issues #396, #410 and #411, 2026-12-05)
+
+Three places where a form meant another thing here than in SBCL. The
+first was found by the ANSI tests, the second came with the floats, and
+the third was seen beside them.
+
+- **NCONC does not walk its last argument.** It joined its lists by the
+  last cons of each, and looked for the last cons of the last list too,
+  which nothing is joined to. `(nconc x x)` makes of x a list that leads
+  back into itself, and the look for its end never came back. The suite
+  makes its circular lists that way, in a file that every chapter loads,
+  so each of the 24 processes of `make ansi` waited its ten seconds
+  there. The last argument is now handed on as it is, whatever it is,
+  which is the standard's own account of NCONC. By the same account an
+  empty list after a list that ends in something else takes that end
+  off: `(nconc (list* 1 2 3) nil)` is `(1 2)`, as in SBCL, where it was
+  `(1 2 . 3)`.
+- **A count is an integer, and is looked at once.** DOTIMES went round
+  while its variable was below the count, and NTHCDR counted with
+  DOTIMES, so since floats are numbers (#280) a float was counted up to.
+  The issue named two ways, a check in each or leaving it, and this is
+  the check. Every loop of the world pays for the one in DOTIMES, so
+  it is the least that a check can be: the count goes through %TIMES
+  when the loop begins, a function in C that gives an integer back and
+  refuses anything else, and a count that is written out as an integer
+  does not go through it at all. A round of the loop costs what it did,
+  and so does the whole of `(dotimes (i 8) ...)`. Two shapes in Lisp
+  were measured first, on the boot that collects at every safe point,
+  four boots side by side: a function in Lisp in that place is a safe
+  point at the start of every loop that the world runs, and the look
+  written out into the loop, `(if (integerp count) nil (error ...))`,
+  is four forms more to compile and to translate for every loop. That
+  boot took 2% longer with either (522 and 523 seconds for main beside
+  532 and 534, and 596 and 606 beside 612 and 617). With %TIMES it is
+  under 1%, 551 and 554 seconds beside 556 and 558 (and that with a
+  text more than was kept, what NTH says to a float), and what is left
+  is in the two forms of that boot's session that compile and translate a
+  loop: a call more for each to compile. What a loop that runs pays at
+  its start that boot does not show: the other forms of its session
+  took what they took on main, to a few tenths of a second.
+  NTH, NTHCDR, the place that SETF writes with NTH, and NTH-VALUE take
+  an integer that is not negative, and refuse anything else under their
+  own names. The standard says that of the count and SBCL holds it; a
+  number below zero was no step at all here, so `(nth -1 list)` was the
+  list's first element. The calls of the world with a count that is not
+  written out were read, 69 of them in sixteen files, and none can come
+  to a count below zero. What they refuse is a TYPE-ERROR with the
+  count for its datum, as SBCL's is, so a program that handles one
+  there handles it here. SUBSEQ of a list refuses a start or an end
+  that is no integer, and a start below zero, in the words of the
+  sequences; the other functions on sequences did already. A part that
+  reaches past the end of a list is still what the list has of it
+  (lisp/host/tests.lisp says why).
+- **A name that could be a number is written between bars, by the
+  standard's rule.** The printer put bars around a name that the reader
+  here takes for a number. `1E`, `1/` and `+.E2` are no numbers here.
+  They are what the standard calls potential numbers (2.3.1.1 of the
+  HyperSpec): tokens that it keeps for the numbers that a Lisp may have
+  beyond its own, which another Lisp may read as a number or refuse,
+  and which this one would read as a ratio the day it has ratios. SBCL
+  writes each between bars, and so does the printer now. The rule is the
+  standard's, in base ten: nothing but digits, signs, points, slashes,
+  `^`, `_` and letters of which no two stand side by side; a digit
+  somewhere; a digit, a sign, a point, `^` or `_` at the start; and no
+  sign at the end. It is `lisp_potential_number` in kernel/lisp/read.c,
+  beside the routine that says what a number is, and whatever that one
+  calls a number is one of these. The other way was to do as SBCL's
+  printer does, which goes by a routine of its own and puts bars
+  around a few names more than the rule: one with a `#` after its first
+  character, `E#`, and one that begins with a sign, a point, `^` or `_`
+  and has two letters side by side before its first digit, `.+SA2`
+  (issue #427 has the counts). The standard is what a printer is held
+  to, and a name that is written without bars here is read as the same
+  symbol there.
+- **What it left** is in the issues: #427, the names that SBCL writes
+  between bars and the rule does not; #428, LIST-LENGTH, with which a
+  program asks whether a list leads back into itself, is not there; and
+  a line on #205, since the letters of the rule are ASCII's.
 
 ## Conventions
 

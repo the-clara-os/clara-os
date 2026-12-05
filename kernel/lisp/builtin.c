@@ -749,6 +749,21 @@ PRIMITIVE(p_isqrt)
     return lisp_fixnum((int64_t)root);
 }
 
+/* (%times count): the count, when it is an integer. DOTIMES hands its
+ * count through here when a loop begins (lisp/boot.lisp): a float is a
+ * number that < takes as well, and the loop would go round until its
+ * variable was past it. It is here and not in Lisp because every loop of
+ * the world pays for it: one call of a function in C is what the loop has
+ * more to compile and to run, where a function in Lisp is a safe point at
+ * every start, and the same look written out into the loop four forms. */
+PRIMITIVE(p_times)
+{
+    if (!lisp_is_fixnum(argv[0]))
+        return lisp_fail_as("TYPE-ERROR", "DATUM", argv[0], "DOTIMES counts up to an integer, and ~S is not one",
+                            argv[0]);
+    return argv[0];
+}
+
 /* Is every argument to the one after it as the three flags allow? */
 static lisp compare(unsigned argc, lisp *argv, int less, int same, int greater)
 {
@@ -3010,6 +3025,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "FLOAT", p_float, 1, 2 },
     { "SQRT", p_sqrt, 1, 1 },
     { "ISQRT", p_isqrt, 1, 1 },
+    { "%TIMES", p_times, 1, 1 },
     { "EXP", p_exp, 1, 1 },
     { "LOG", p_log, 1, 2 },
     { "%POWER", p_power, 2, 2 },

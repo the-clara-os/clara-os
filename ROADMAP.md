@@ -6180,6 +6180,93 @@ Infrastructure, done:
   two forms of Julio's #338 that were refused are answered now, and
   the issue is his to close.
 
+- **A list joined to itself** (2026-12-05, version 0.0.109). `(nconc x
+  x)` never came back (issue #396): NCONC looked for the last cons of
+  its last argument too, and by then that list led round to its own
+  start. Its last argument is not walked now, and may be anything. An
+  empty list after a list that ends in something else takes that end
+  off, `(nconc (list* 1 2 3) nil)` is `(1 2)`, which is the standard's
+  account of NCONC and SBCL's answer; it was `(1 2 . 3)`. The ANSI
+  suite makes its circular lists that way, in a file that every chapter
+  loads, so each of the 24 processes of `make ansi` waited ten seconds
+  there.
+
+- **A count is an integer** (2026-12-05, version 0.0.110). `(dotimes
+  (i 2.5) ...)` went round three times, `(nth 1.0 list)` was the second
+  element and `(nthcdr 1.5 list)` two steps along, since a float is a
+  number that `<` takes (issue #410, from 0.0.94). The issue named a
+  check or leaving it, and this is the check. DOTIMES hands a count
+  that is not written out as an integer through %TIMES when the loop
+  begins, a function in C, and says "DOTIMES counts up to an integer,
+  and 2.5 is not one". NTH, NTHCDR, `(setf (nth ...))` and NTH-VALUE
+  take an integer that is not negative and say so under their own
+  names; a number below zero was no step at all, so `(nth -1 list)`
+  was the first element, where SBCL refuses. Each refusal is a
+  TYPE-ERROR with the count for its datum, as SBCL's is. SUBSEQ of a
+  list refuses a start or an end that is no integer, and a start below
+  zero. Nothing else of lisp/boot.lisp counts up to a number that it
+  was handed, and the other functions on sequences refused a float for
+  a place already. DESIGN.md has what was decided, and why the look of
+  DOTIMES is in C.
+
+- **A name that could be a number** (2026-12-05, version 0.0.111).
+  `'|1E|` was written `1E`, which another Common Lisp may read as a
+  number or refuse (issue #411). The printer asks the standard's rule
+  for a potential number now (2.3.1.1 of the HyperSpec;
+  `lisp_potential_number`, kernel/lisp/read.c), so `|1E|`, `|1/|`,
+  `|+.E2|`, `|1/2/3|`, `|1_000|` and `|^2|` have their bars, as in
+  SBCL, and `1+`, `1-`, `E1`, `/5` and `1EX` have none.
+  How the three were checked.
+  SBCL was asked the same forms as the program that answers forms
+  (`make build/ansi/clara`): 110 of NCONC and of a float, a number
+  below zero and other things where a count is wanted, of which seven
+  differ: three ask for what is not there, MAKE-LIST, ELT and a count
+  for LAST; two are parts of a list that #330 has; `(nthcdr 0 'a)` is
+  A here, where no step looks at nothing, and an error there; and a
+  float for a parameter of FORMAT is refused here and taken there.
+  Then 45 of a float or a number below zero for a place in a
+  sequence, of which one differs, the third argument of
+  VECTOR-PUSH-EXTEND, which is not looked at here; and names. Every
+  name of up to four characters out of `0 1 + - . / ^ _ E X *`, 16,104
+  of them, is written by both alike. With `#` for a twelfth character
+  4,631 of 22,620 differ, each with a `#` after its first character,
+  where SBCL writes bars; and of 48,000 longer names that chance wrote
+  45 differ, where SBCL writes bars around a name with two letters
+  side by side before its first digit, which is no potential number
+  (#427).
+  tools/language.txt has 26 forms more, 225 for 199, which the host
+  tests read under SBCL and a machine answers in the boot
+  `aarch64-format`; the evaluator's texts are three more, 655 for 652,
+  and the printer's eleven, with two that held `1E` and `1/` without
+  bars; the manual says the three in its sessions, which a machine is
+  asked. 28 mistakes were planted, one at a time, in the new C and
+  Lisp: the printer's texts stop the kernel at twelve, the forms of
+  tools/language.txt answer otherwise at eleven, three never come back,
+  and with two no world starts, since the compiler does not load.
+  What it costs.
+  A loop whose count is not written out as an integer has two
+  instructions more where it begins, 21 for 19 in `(dotimes (i n)
+  (list i))`, and none more in a round; `(dotimes (i 8) ...)` is the
+  same 19. The boot that collects at every safe point, emulated, four
+  at once: 556 and 558 s for main's 551 and 554, and that with a text
+  more than was kept, what NTH says to a float. The three texts that
+  were kept come to 67,132 collections under the sanitizers for
+  66,727. A function in Lisp in the place of %TIMES, and the look
+  written out into the loop, were measured the same way first and took
+  2% each. 500 collections
+  take 2,150 to 2,160 ms for 2,130, with a heap of 509 KiB for 506
+  before a file is loaded, and the collector's two loops lie where
+  they lay. The kernel is 2.5 KB larger on AArch64 and 3.5 KB on
+  x86_64. The host tests take 90 s as they did, with 82,614 checks for
+  82,587, and 82,606 under the runners' SBCL in CI's container.
+  `make test` on the Mac took 751 s where main's took 748 the same
+  hour, every boot within a second of main's.
+  What it left is in the issues: #427, the names that SBCL writes
+  between bars and the standard's rule does not; #428, LIST-LENGTH,
+  with which a program asks whether a list leads back into itself, is
+  not there; and a line on #205, since the letters of the rule are
+  ASCII's.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

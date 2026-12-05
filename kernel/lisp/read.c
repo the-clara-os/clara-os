@@ -261,6 +261,35 @@ enum lisp_number lisp_number_syntax(const uint32_t *s, uint64_t length)
     return exponent && i == length ? LISP_FLOAT : LISP_NOT_A_NUMBER;
 }
 
+static int is_letter(uint32_t c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+/* Whether a name could be a number to another Lisp, or to this one some
+ * day: what Common Lisp calls a potential number (CLHS 2.3.1.1), in base
+ * ten. It is made of digits, signs, points, slashes, ^ and _, and of
+ * letters that stand alone, as the one before an exponent does; it has a
+ * digit; it begins with a digit, a sign, a point, ^ or _; and it does not
+ * end with a sign. Whatever lisp_number_syntax calls a number is one of
+ * them. The letters are the ones that have two cases here, which are
+ * those of ASCII (issue #205). */
+int lisp_potential_number(const uint32_t *s, uint64_t length)
+{
+    int digits = 0;
+
+    if (!length || is_letter(s[0]) || s[0] == '/' || s[length - 1] == '+' || s[length - 1] == '-')
+        return 0;
+    for (uint64_t i = 0; i < length; i++) {
+        if (is_digit(s[i]))
+            digits = 1;
+        else if (is_letter(s[i]) ? i + 1 < length && is_letter(s[i + 1])
+                                 : s[i] != '+' && s[i] != '-' && s[i] != '.' && s[i] != '/' && s[i] != '^' && s[i] != '_')
+            return 0;
+    }
+    return digits;
+}
+
 /* The integer that s spells in a base up to 36: digits, with a sign before
  * them or without. Says whether it is one. An integer that is too large
  * for a fixnum is one, and fails the read: there are no larger ones yet. */

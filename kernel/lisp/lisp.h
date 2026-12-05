@@ -508,10 +508,12 @@ lisp lisp_string_from_utf8(const void *text, size_t size); /* as far as it is UT
 size_t lisp_utf8_length(const void *text, size_t size);   /* which is this many of its bytes */
 
 /* What the characters of a token spell when none of them was escaped
- * (CLHS 2.3.1). The printer asks too: a symbol whose name looks like a
- * number has to be printed between bars. */
+ * (CLHS 2.3.1), and whether they could spell a number to another Lisp
+ * (CLHS 2.3.1.1), which is what the printer asks: a symbol whose name
+ * looks like a number, or nearly, has to be printed between bars. */
 enum lisp_number { LISP_NOT_A_NUMBER, LISP_INTEGER, LISP_RATIO, LISP_FLOAT };
 enum lisp_number lisp_number_syntax(const uint32_t *s, uint64_t length);
+int lisp_potential_number(const uint32_t *s, uint64_t length);
 
 /* float.c: floating-point numbers. A float is its bits there, 32 or 64 of
  * them in a word, and `wide` says which: nothing is made in the heap. What
