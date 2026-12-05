@@ -27,7 +27,8 @@
           find find-if find-if-not position position-if position-if-not
           count count-if count-if-not search
           every some reduce sort getf get
-          zerop plusp minusp evenp oddp max min expt
+          zerop plusp minusp evenp oddp max min expt pi
+          random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
           concatenate make-string make-array macroexpand
@@ -617,17 +618,24 @@
   (dolist (other more n)
     (if (< other n) (setq n other))))
 
-;; A power of a float, or to one, is the business of EXP and LOG, which are
-;; not there yet: multiplying a float by itself so many times comes to
-;; another last digit than theirs.
+;; The functions whose answer is no fraction are in C as well: SQRT, EXP,
+;; LOG, SIN, COS and TAN, and ISQRT beside them, whose answer is an integer
+;; (kernel/lisp/float.c, builtin.c). PI is the double float nearest to it.
+(defconstant pi 3.141592653589793d0)
+
+;; A power of integers is so many products. A power of a float, or to one,
+;; is e to the power times the logarithm, which the substrate works out as
+;; SBCL has the C library do it: multiplying a float by itself so many
+;; times comes to another last digit.
 (defun expt (base power)
   (if (or (floatp base) (floatp power))
-      (error "~S to the power ~S is a power with a float in it, which this Lisp does not have yet" base power))
-  (if (< power 0)
-      (error "~S to the power ~S is not an integer, and there are no ratios yet" base power))
-  (let ((result 1))
-    (dotimes (i power result)
-      (setq result (* result base)))))
+      (%power base power)
+      (progn
+        (if (< power 0)
+            (error "~S to the power ~S is not an integer, and there are no ratios yet" base power))
+        (let ((result 1))
+          (dotimes (i power result)
+            (setq result (* result base)))))))
 
 ;;; The time of day
 ;;;
@@ -1115,6 +1123,58 @@
 (defmacro ignore-errors (&body body)
   `(handler-case (progn ,@body)
      (error (condition) (values nil condition))))
+
+;;; Numbers by chance
+;;;
+;;; RANDOM gives a number below a limit, an integer below an integer and a
+;;; float below a float, and every one of them as likely as any other. The
+;;; numbers are made by a rule from a state, which is an object
+;;; (kernel/lisp/builtin.c has the rule): *RANDOM-STATE* is the one that
+;;; RANDOM goes by when it is given no other, (make-random-state t) begins
+;;; one that nobody has seen, and (make-random-state) is a copy of the
+;;; current one, which will draw the same numbers. A state is in the world
+;;; like anything else: a world that was saved comes back with its states
+;;; where they were. So these are numbers for a game or a model, and a
+;;; program can have its run once more; a key is made of the numbers that
+;;; nobody can guess (lisp/random.lisp).
+;;;
+;;; A new state begins from 256 bits that the machine's entropy device
+;;; hands over, when lisp/random.lisp has found one and said so
+;;; (CLARA:PROVIDE-ENTROPY), and otherwise from the time of day, the ticks
+;;; of the timer, and how many states were begun before it.
+
+(%put 'random-state '%structure '(random-state a b c d e f g h))
+
+(defvar %entropy nil) ; the function that lisp/random.lisp handed over: eight numbers of 32 bits that nobody can guess, or NIL
+(defvar %states 0)    ; how many states were begun from the clock
+
+(defun random-state-p (object)
+  (%structure-p object 'random-state))
+
+(defun %random-state (words)
+  (apply #'%make-structure '(random-state a b c d e f g h) words))
+
+;; A state begun from a number, and from the clock as well when CLOCK says so.
+(defun %begun-random-state (number clock)
+  (%random-seed (%random-state '(0 0 0 0 0 0 0 0)) 'random-state number clock))
+
+(defun make-random-state (&optional state)
+  (cond ((null state) (copy-structure *random-state*))
+        ((random-state-p state) (copy-structure state))
+        ((eq state t)
+         (setq %states (1+ %states))
+         (let ((words (and %entropy (ignore-errors (funcall %entropy)))))
+           (if words
+               (%random-state words)
+               (%begun-random-state %states t))))
+        (t (error 'simple-type-error :datum state :expected-type '(or random-state (member nil t))
+                  :format-control "~S is not a random state, T or NIL, which is what a new random state is made of"
+                  :format-arguments (list state)))))
+
+(defvar *random-state* (make-random-state t))
+
+(defun random (limit &optional (state *random-state*))
+  (%random limit state 'random-state))
 
 ;;; Streams
 ;;;
@@ -1631,7 +1691,7 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file provide-format *time-zone*))
+          volumes copy-file provide-format provide-entropy *time-zone*))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -1701,6 +1761,14 @@
 ;; compiled before it runs.
 (defun provide-compiler (&key compile list evaluate)
   (setq cl::%compiler (if compile (list compile list evaluate)))
+  nil)
+
+;; The machine's entropy device says that it is there (lisp/random.lisp):
+;; FUNCTION gives eight numbers of 32 bits that nobody can guess, or NIL on
+;; a machine that has no such device. From then on a state that
+;; (make-random-state t) begins is made of them.
+(defun provide-entropy (&optional function)
+  (setq cl::%entropy function)
   nil)
 
 ;; The directives of FORMAT say that they are there (lisp/format.lisp):

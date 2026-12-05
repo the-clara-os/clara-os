@@ -24,7 +24,7 @@
            "MAKE-LOCK" "ACQUIRE-LOCK" "RELEASE-LOCK" "WITH-LOCK-HELD"
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
-           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "*TIME-ZONE*"))
+           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-ENTROPY" "*TIME-ZONE*"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -317,6 +317,15 @@
 
 (defun provide-format (&optional function)
   (setq *format* function)
+  nil)
+
+;; What a state of RANDOM begins from is handed over the same way
+;; (lisp/random.lisp, PROVIDE-ENTROPY). RANDOM is SBCL's own here, with
+;; its own beginning, so the function is kept for the tests to call.
+(defvar *entropy* nil)
+
+(defun provide-entropy (&optional function)
+  (setq *entropy* function)
   nil)
 
 ;; Where the machine is, for the time of day: the hours that its place is

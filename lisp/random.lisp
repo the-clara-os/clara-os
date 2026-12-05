@@ -13,6 +13,9 @@
 ;;;; The bytes are used as they come. Nothing is kept of them, and nothing
 ;;;; is made of them by a rule: a world that was saved and comes back
 ;;;; twice would otherwise make the same numbers twice.
+;;;; RANDOM is the other thing (lisp/boot.lisp): its numbers are made by a
+;;;; rule from a state that the world keeps, for a game or a model. A new
+;;;; state begins from bytes of this device, which WORDS hands over.
 ;;;;
 ;;;; A machine without such a device has no numbers of this kind, and what
 ;;;; needs them says so: lisp/tls.lisp does, and fetches nothing by HTTPS.
@@ -98,6 +101,17 @@
       (dotimes (i 8)
         (setf (clara.unsafe:memory-8 (+ page i)) 0))
       (clara.unsafe:free-memory page 1))))
+
+;; Eight numbers of 32 bits, for a state of RANDOM to begin from: what
+;; (make-random-state t) asks for (lisp/boot.lisp). A machine without the
+;; device has none, and the state begins from the clock.
+(defun words ()
+  (when *source*
+    (let ((words nil))
+      (dotimes (i 8 words)
+        (push (below #x100000000) words)))))
+
+(clara:provide-entropy 'words)
 
 ;; Open a virtio entropy device: nothing of what such a device can do has
 ;; to be asked for, it has no registers of its own, and its one queue is

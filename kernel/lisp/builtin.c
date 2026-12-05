@@ -142,8 +142,7 @@ PRIMITIVE(p_eq)
 
 static int eql(lisp a, lisp b)
 {
-    return a == b ||
-           (lisp_is(a, LISP_DOUBLE) && lisp_is(b, LISP_DOUBLE) && lisp_as_double(a)->bits == lisp_as_double(b)->bits);
+    return lisp_eql(a, b);
 }
 
 PRIMITIVE(p_eql)
@@ -536,6 +535,175 @@ static int order(lisp a, lisp b)
     if (lisp_is_fixnum(a))
         return -lisp_float_compare_integer(wide, float_bits(b, wide), lisp_fixnum_value(a));
     return lisp_float_compare(wide, float_bits(a, wide), float_bits(b, wide));
+}
+
+/* The functions whose answer is no fraction (Julio's issue #281), which
+ * float.c works out for a double float. The steps around that are SBCL's
+ * (its src/code/irrat.lisp), so that the answers are: an integer and a
+ * single float are made double floats, the function is asked, and the
+ * answer is made a single float again, the nearest one, unless a double
+ * float was given. Where SBCL would answer with a complex number, the root
+ * or the logarithm of a number below zero, there is an error, since there
+ * are no such numbers here yet. */
+static int below_zero(lisp x)
+{
+    return lisp_is_fixnum(x) ? lisp_fixnum_value(x) < 0 : order(x, lisp_fixnum(0)) < 0;
+}
+
+static lisp complex_number(const char *what, lisp x)
+{
+    return lisp_fail_as("ARITHMETIC-ERROR", NULL, 0, "the ~Z of ~S is a complex number, and there are no complex numbers yet",
+                        what, x);
+}
+
+/* A double float that was worked out, as a float of the kind that is asked for. */
+static lisp float_made(int wide, enum lisp_float_error error, uint64_t bits)
+{
+    uint32_t single;
+
+    if (!error && !wide) {
+        error = lisp_float_narrow(bits, &single);
+        bits = single;
+    }
+    return error ? float_failed(error) : float_of(wide, bits);
+}
+
+/* One of those functions of a number. An integer is made a double float
+ * for the root, and for the others a single float first, the nearest one,
+ * which is SBCL's way: (sin 16777217) is the sine of 16777216.0. */
+static lisp float_function(enum lisp_float_function which, lisp x)
+{
+    uint64_t bits = 0;
+    enum lisp_float_error error;
+
+    NUMBER(x);
+    if (lisp_is_fixnum(x) && which != LISP_FLOAT_ROOT)
+        x = lisp_single((uint32_t)lisp_float_of_integer(0, lisp_fixnum_value(x)));
+    error = lisp_float_function(which, float_bits(x, 1), &bits);
+    return float_made(lisp_is(x, LISP_DOUBLE), error, bits);
+}
+
+PRIMITIVE(p_sqrt)
+{
+    NUMBER(argv[0]);
+    return below_zero(argv[0]) ? complex_number("square root", argv[0]) : float_function(LISP_FLOAT_ROOT, argv[0]);
+}
+
+PRIMITIVE(p_exp)
+{
+    return float_function(LISP_FLOAT_EXP, argv[0]);
+}
+
+PRIMITIVE(p_sin)
+{
+    return float_function(LISP_FLOAT_SINE, argv[0]);
+}
+
+PRIMITIVE(p_cos)
+{
+    return float_function(LISP_FLOAT_COSINE, argv[0]);
+}
+
+PRIMITIVE(p_tan)
+{
+    return float_function(LISP_FLOAT_TANGENT, argv[0]);
+}
+
+/* A logarithm of a number, as a double float. Says 0 after failing. */
+static int logarithm_of(enum lisp_float_function which, lisp x, uint64_t *bits)
+{
+    enum lisp_float_error error;
+
+    if (below_zero(x)) {
+        complex_number("logarithm", x);
+        return 0;
+    }
+    error = lisp_float_function(which, float_bits(x, 1), bits);
+    if (error)
+        float_failed(error);
+    return !error;
+}
+
+/* (log number [base]). SBCL's steps, each of them rounded: of an integer
+ * it is the logarithm to the base 2 divided by that of e, as double floats,
+ * and then a single float; of a float, the natural logarithm. With a base
+ * it is one logarithm divided by the other: those to the base 2 when
+ * either number is an integer, the natural ones otherwise, as double
+ * floats, and as single ones when both numbers are single floats. To the
+ * base zero it is zero. */
+PRIMITIVE(p_log)
+{
+    lisp x = argv[0], base = argc > 1 ? argv[1] : NIL;
+    int wide = lisp_is(x, LISP_DOUBLE) || lisp_is(base, LISP_DOUBLE);
+    enum lisp_float_function which = LISP_FLOAT_LOG;
+    enum lisp_float_error error;
+    uint64_t a = 0, b = 0, bits = 0;
+    uint32_t s, t;
+
+    NUMBER(x);
+    if (argc == 1) {
+        if (!lisp_is_fixnum(x))
+            return logarithm_of(LISP_FLOAT_LOG, x, &a) ? float_made(wide, LISP_FLOAT_FINE, a) : NIL;
+        if (!logarithm_of(LISP_FLOAT_LOG2, x, &a))
+            return NIL;
+        error = lisp_float_divide(1, a, 0x3ff71547652b82feULL, &bits); /* 1.4426950408889634d0 */
+        return float_made(0, error, bits);
+    }
+    NUMBER(base);
+    if (!order(base, lisp_fixnum(0)))
+        return float_of(wide, 0);
+    if (lisp_is_fixnum(x) || lisp_is_fixnum(base))
+        which = LISP_FLOAT_LOG2;
+    if (!logarithm_of(which, x, &a) || !logarithm_of(which, base, &b))
+        return NIL;
+    if (which == LISP_FLOAT_LOG && !wide) {
+        lisp_float_narrow(a, &s); /* no logarithm is too large for a single float */
+        lisp_float_narrow(b, &t);
+        error = lisp_float_divide(0, s, t, &bits);
+        return error ? float_failed(error) : lisp_single((uint32_t)bits);
+    }
+    error = lisp_float_divide(1, a, b, &bits);
+    return float_made(wide, error, bits);
+}
+
+/* (%power base power), of which one is a float at the least: EXPT has seen
+ * to that (lisp/boot.lisp). Both are made double floats, as SBCL makes
+ * them for the C library's `pow`, and the answer is a single float unless
+ * one of them was a double one. A number below zero has such a power only
+ * when the power is a whole number. */
+PRIMITIVE(p_power)
+{
+    lisp base = argv[0], power = argv[1];
+    int wide = lisp_is(base, LISP_DOUBLE) || lisp_is(power, LISP_DOUBLE);
+    enum lisp_float_error error;
+    uint64_t x, y, bits = 0;
+
+    NUMBER(base);
+    NUMBER(power);
+    x = float_bits(base, 1);
+    y = float_bits(power, 1);
+    if (below_zero(base) && y << 1 && lisp_float_whole(1, y, LISP_ROUND_TO_ZERO) != y)
+        return lisp_fail_as("ARITHMETIC-ERROR", NULL, 0,
+                            "~S to the power ~S is a complex number, and there are no complex numbers yet", base, power);
+    error = lisp_float_power(x, y, &bits);
+    return float_made(wide, error, bits);
+}
+
+/* (isqrt integer): the largest whole number whose square is no more. */
+PRIMITIVE(p_isqrt)
+{
+    uint64_t n, root = 0;
+
+    if (!lisp_is_fixnum(argv[0]) || lisp_fixnum_value(argv[0]) < 0)
+        return lisp_wants("an integer that is not below zero", argv[0]);
+    n = (uint64_t)lisp_fixnum_value(argv[0]);
+    for (unsigned bit = 32; bit-- > 0;) {
+        uint64_t with = root | 1ULL << bit;
+
+        if (with * with <= n)
+            root = with;
+    }
+    return lisp_fixnum((int64_t)root);
 }
 
 /* Is every argument to the one after it as the three flags allow? */
@@ -1381,6 +1549,124 @@ PRIMITIVE(p_structure_set) /* object name index value */
     return lisp_as_structure(argv[0])->slots[i] = argv[3];
 }
 
+/* Numbers by chance (Julio's issue #283). A state is a structure of the
+ * type RANDOM-STATE, which lisp/boot.lisp makes: eight slots, each half of
+ * one of the four words of 64 bits that the generator goes by, the lower
+ * half first, since an integer here has 63. The generator is xoshiro256**
+ * (Blackman and Vigna, Scrambled Linear Pseudorandom Number Generators,
+ * 2018): each number is made of the state by a rule, and the state moves
+ * on by one, so a copy of a state draws the same numbers again. That is
+ * what a program wants that is to run once more as it ran, and what a key
+ * must not come of: lisp/random.lisp is for those. */
+static uint64_t turned_left(uint64_t x, unsigned by)
+{
+    return x << by | x >> (64 - by);
+}
+
+static uint64_t random_next(uint64_t *s)
+{
+    uint64_t result = turned_left(s[1] * 5, 7) * 9, t = s[1] << 17;
+
+    s[2] ^= s[0];
+    s[3] ^= s[1];
+    s[1] ^= s[2];
+    s[0] ^= s[3];
+    s[2] ^= t;
+    s[3] = turned_left(s[3], 45);
+    return result;
+}
+
+/* The four words of a state; 0 when it is none. A state of nothing but
+ * zeroes would stay one, and stands for another. */
+static int random_state(lisp state, lisp name, uint64_t *s)
+{
+    struct lisp_structure *structure;
+
+    if (!is_structure(state, name) || lisp_length(lisp_as_structure(state)->header) != 8)
+        return 0;
+    structure = lisp_as_structure(state);
+    for (unsigned i = 0; i < 8; i++) {
+        lisp half = structure->slots[i];
+
+        if (!lisp_is_fixnum(half) || lisp_fixnum_value(half) < 0 || lisp_fixnum_value(half) > 0xffffffffLL)
+            return 0;
+        s[i / 2] = i & 1 ? s[i / 2] | (uint64_t)lisp_fixnum_value(half) << 32 : (uint64_t)lisp_fixnum_value(half);
+    }
+    if (!(s[0] | s[1] | s[2] | s[3]))
+        s[0] = 0x9e3779b97f4a7c15ULL;
+    return 1;
+}
+
+static void random_keep(lisp state, const uint64_t *s)
+{
+    for (unsigned i = 0; i < 8; i++)
+        lisp_as_structure(state)->slots[i] = lisp_fixnum((int64_t)(s[i / 2] >> (i & 1 ? 32 : 0) & 0xffffffffULL));
+}
+
+/* (%random limit state name): a number from zero up to the limit, the
+ * limit itself not among them, each as likely as any other. Below an
+ * integer it is what is left of a number of 64 bits after dividing by the
+ * limit, and a number from the uneven stretch at the low end is thrown
+ * away for another. Below a float it is the limit times one of the 2^24
+ * fractions from 0 to 1 that are as far from one another, 2^53 of them for
+ * a double float, and a product that was rounded up to the limit itself
+ * is thrown away. */
+PRIMITIVE(p_random)
+{
+    lisp limit = argv[0];
+    uint64_t s[4], n, bits = 0;
+    int wide = lisp_is(limit, LISP_DOUBLE);
+
+    if ((!lisp_is_fixnum(limit) && !lisp_is_float(limit)) || order(limit, lisp_fixnum(0)) <= 0)
+        return lisp_fail_as("TYPE-ERROR", "DATUM", limit, "RANDOM wants an integer or a float above zero, and ~S is not one", limit);
+    if (!random_state(argv[1], argv[2], s))
+        return lisp_fail_as("TYPE-ERROR", "DATUM", argv[1], "RANDOM wants a random state, and ~S is not one", argv[1]);
+    if (lisp_is_fixnum(limit)) {
+        n = (uint64_t)lisp_fixnum_value(limit);
+        do
+            bits = random_next(s);
+        while (bits < -n % n);
+        random_keep(argv[1], s);
+        return lisp_fixnum((int64_t)(bits % n));
+    }
+    do {
+        n = random_next(s) >> (wide ? 11 : 40);
+        if (n) /* the fraction: the integer as a float, moved down by 24 places or by 53 */
+            n = lisp_float_of_integer(wide, (int64_t)n) - (wide ? 53ULL << 52 : 24ULL << 23);
+        lisp_float_multiply(wide, float_bits(limit, wide), n, &bits);
+    } while (lisp_float_compare(wide, bits, float_bits(limit, wide)) >= 0);
+    random_keep(argv[1], s);
+    return float_of(wide, bits);
+}
+
+/* (%random-seed state name integer clock): the state begun anew from a
+ * number, which SplitMix64 makes the four words of (Steele, Lea and Flood,
+ * Fast Splittable Pseudorandom Number Generators, 2014), as the authors of
+ * the generator say to do it. With a clock that is not NIL the number is
+ * joined by the time of day, where the machine knows it, and the ticks of
+ * the timer: a beginning that differs from one start to the next, and that
+ * anyone who knows the hour can work out. */
+PRIMITIVE(p_random_seed)
+{
+    uint64_t s[4], z;
+
+    INTEGER(argv[2]);
+    if (!random_state(argv[0], argv[1], s))
+        return lisp_wants("a random state", argv[0]);
+    z = (uint64_t)lisp_fixnum_value(argv[2]);
+    if (argv[3] != NIL)
+        z += timer_clock() * 1000003 + timer_ticks() * 4099;
+    for (unsigned i = 0; i < 4; i++) {
+        uint64_t x = z += 0x9e3779b97f4a7c15ULL;
+
+        x = (x ^ x >> 30) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ x >> 27) * 0x94d049bb133111ebULL;
+        s[i] = x ^ x >> 31;
+    }
+    random_keep(argv[0], s);
+    return argv[0];
+}
+
 /* (%type-of object): what an object is, as the name of the class that it
  * is an instance of when nothing more is known of it (lisp/clos.lisp,
  * which makes CLASS-OF and TYPE-OF of this). A structure is of its type,
@@ -2197,6 +2483,16 @@ const struct lisp_primitive lisp_primitives[] = {
     { "1-", p_subtract_one, 1, 1 },
     { "ABS", p_abs, 1, 1 },
     { "FLOAT", p_float, 1, 2 },
+    { "SQRT", p_sqrt, 1, 1 },
+    { "ISQRT", p_isqrt, 1, 1 },
+    { "EXP", p_exp, 1, 1 },
+    { "LOG", p_log, 1, 2 },
+    { "%POWER", p_power, 2, 2 },
+    { "SIN", p_sin, 1, 1 },
+    { "COS", p_cos, 1, 1 },
+    { "TAN", p_tan, 1, 1 },
+    { "%RANDOM", p_random, 3, 3 },
+    { "%RANDOM-SEED", p_random_seed, 4, 4 },
     { "=", p_same, 1, LISP_MANY },
     { "/=", p_different, 1, LISP_MANY },
     { "<", p_less, 1, LISP_MANY },

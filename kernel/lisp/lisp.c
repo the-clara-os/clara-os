@@ -731,7 +731,57 @@ static const struct {
     { "(+ 1.5 'a)", "error: + wants a number, and A is not one" },
     { "(float 1 2)", "error: FLOAT wants a float, and 2 is not one" },
     { "(evenp 2.0)", "error: LOGAND wants an integer, and 2.0 is not one" },
-    { "(expt 2.0 3)", "error: 2.0 to the power 3 is a power with a float in it, which this Lisp does not have yet" },
+    /* the functions whose answer is no fraction (float.c): SBCL's answers, by SBCL's steps. An integer is made a
+       double float for the root and the logarithm and a single one for the others, and a single float's answer
+       is the double float's, rounded once more */
+    { "(list (sqrt 16) (sqrt 2) (sqrt 2.0d0) (sqrt 0) (sqrt -0.0) (sqrt 444316858745846871) (sqrt 1.0e-45) (isqrt 17)"
+      " (isqrt 16) (isqrt 4611686018427387903))",
+      "(4.0 1.4142135 1.4142135623730951d0 0.0 -0.0 6.6657094e8 3.743392e-23 4 4 2147483647)" },
+    { "(list (exp 1) (exp 1.0d0) (exp 0) (exp -1.5) (exp 88.7) (exp -104) (exp -745.0d0) (exp 1.0d-10) (exp 16))",
+      "(2.7182817 2.718281828459045d0 1.0 0.22313017 3.3259769e38 0.0 5.0d-324 1.0000000001d0 8886111.0)" },
+    { "(list (log 8 2) (log 2) (log 2.0d0) (log 1) (log 100 10) (log 8 2.0d0) (log 3 3.0) (log 0.5 2) (log 2.0 10.0)"
+      " (log 2 0) (log 1.0000000001d0) (log 5.0d-324))",
+      "(3.0 0.6931472 0.6931471805599453d0 0.0 2.0 3.0d0 1.0 -1.0 0.30102998 0.0 1.000000082690371d-10"
+      " -744.4400719213812d0)" },
+    { "(list (expt 2.0 3) (expt 2 0.5) (expt 2.0d0 0.5) (expt 2.0 0) (expt 0 0.0d0) (expt -2.0 3) (expt -2.0 2) (expt 2 -1.0)"
+      " (expt 0.0 2) (expt 1.1 100) (expt 10.0 38) (expt 2.0d0 -1074) (expt 2 10))",
+      "(8.0 1.4142135 1.4142135623730951d0 1.0 1.0d0 -8.0 4.0 0.5 0.0 13780.643 1.0e38 5.0d-324 1024)" },
+    /* a float of any size has its whole turns taken off: 2 / pi to 1,408 bits */
+    { "(list (sin 0) (cos 0) (tan 0) (sin 1) (cos 1) (tan 1) (sin -1) (tan -1.0) (sin 1.0d0) (cos pi) (sin pi) (sin 16777217)"
+      " (sin 16777216.0) (sin 1d22) (cos 1.7976931348623157d308) (tan 1.5707963267948966d0) (sin -0.0))",
+      "(0.0 1.0 0.0 0.84147096 0.5403023 1.5574077 -0.84147096 -1.5574077 0.8414709848078965d0 -1.0d0 1.2246467991473532d-16 -0.77956367"
+      " -0.77956367 -0.8522008497671888d0 -0.9999876894265599d0 1.633123935319537d16 -0.0)" },
+    /* the nearest double float, where a C library may give the one beside it: 3 to the power 34 and 7 to the
+       power 19 lie halfway between two, and the even one is taken, the lower and the upper; the sine of 4 is 0.44
+       of a last place from this one; and e to this power lies next to halfway for 58 bits after the float's own */
+    { "(list (expt 3.0d0 34) (expt 7.0d0 19) (sin 4.0d0) (exp 7.541752774995959d-10) pi (float pi 1.0))",
+      "(1.6677181699666568d16 1.1398895185373144d16 -0.7568024953079282d0 1.0000000007541754d0 3.141592653589793d0"
+      " 3.1415927)" },
+    { "(list (handler-case (log 0) (division-by-zero () 'zero)) (handler-case (exp 89) (floating-point-overflow () 'over))"
+      " (handler-case (expt 0 -1.5) (division-by-zero () 'zero))"
+      " (handler-case (log 1 1) (floating-point-invalid-operation () 'invalid))"
+      " (handler-case (sqrt -1) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
+      "(ZERO OVER ZERO INVALID COMPLEX TYPE)" },
+    { "(sqrt -1)", "error: the square root of -1 is a complex number, and there are no complex numbers yet" },
+    { "(log 8 -2)", "error: the logarithm of -2 is a complex number, and there are no complex numbers yet" },
+    { "(expt -8.0 0.5)", "error: -8.0 to the power 0.5 is a complex number, and there are no complex numbers yet" },
+    { "(sqrt 'a)", "error: SQRT wants a number, and A is not one" },
+    /* numbers by chance: xoshiro256** from the state that SplitMix64 makes of 1, and a copy of a state draws
+       the same numbers */
+    { "(let ((a (cl::%begun-random-state 1 nil)) (b nil))"
+      "  (setq b (make-random-state a))"
+      "  (list (random 10 a) (random 1000000 a) (random 1.0 a) (random 1.0d0 a) (random 10 b) (random 4611686018427387903 b)"
+      "        (random-state-p a) (random-state-p 5) a))",
+      "(7 540522 0.5741057 0.39132860204190445d0 7 376989097743764716 T NIL #S(RANDOM-STATE :A 3119248245 :B 4174339047"
+      " :C 2364172279 :D 3618433277 :E 2501521187 :F 686581768 :G 898421795 :H 1613300357))" },
+    { "(let ((*random-state* (make-random-state t)) (again nil))"
+      "  (setq again (make-random-state))"
+      "  (list (= (random 1000000) (random 1000000 again)) (< -1 (random 10) 10) (< -1 (random 2.5) 2.5)"
+      "        (floatp (random 0.5d0)) (random 1) (random-state-p (make-random-state again))))",
+      "(T T T T 0 T)" },
+    { "(random 0)", "error: RANDOM wants an integer or a float above zero, and 0 is not one" },
+    { "(random 10 5)", "error: RANDOM wants a random state, and 5 is not one" },
+    { "(make-random-state 5)", "error: 5 is not a random state, T or NIL, which is what a new random state is made of" },
     /* a double float is an object in the heap, and what it holds is no Lisp value: the collector passes it by */
     { "(let ((x (* 1.5d0 2)) (v (vector 0.25d0 (/ 1 3.0d0)))) (cl::%collect) (list x v (+ x (aref v 0))))",
       "(3.0d0 #(0.25d0 0.3333333333333333d0) 3.25d0)" },
@@ -809,6 +859,8 @@ static const struct {
     { "(let ((+two+ 3)) +two+)", "error: +TWO+ cannot be the name of a variable" },
     { "(list (defconstant +two+ 2) +two+)", "(+TWO+ 2)" },
     { "(defconstant +two+ 3)", "error: +TWO+ is a constant already, and its value is 2" },
+    /* a constant is compared with EQL: a double float that is read again is another object of the same bits */
+    { "(list (defconstant +half+ 0.5d0) (defconstant +half+ 0.5d0) +half+)", "(+HALF+ +HALF+ 0.5d0)" },
     { "(defun if (x) x)", "error: IF is a special operator, and stays one" },
     { "(defmacro if (x) x)", "error: IF is a special operator, and stays one" },
     /* a package that is deleted is found no more, and is a package still; the ones that are needed stay */
