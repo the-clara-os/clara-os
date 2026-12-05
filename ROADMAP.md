@@ -2817,7 +2817,8 @@ Infrastructure, done:
   `string-equal` for a part of a string, which is why the editor makes
   small letters of both strings and has a loop of its own for where one
   begins in the other: the comparisons of characters that are not there
-  are issue #231, and those of strings #232. And the functions that
+  are issue #231, and those of strings #232, which are there since
+  0.0.97 ("The comparisons of strings" below). And the functions that
   Julio has typed since the last slice, from Practical Common Lisp, call
   `parse-integer` and `y-or-n-p`, which are not there either (issues
   #233 and #234), behind `*query-io*`, which is his own #222: all three
@@ -5898,6 +5899,56 @@ Infrastructure, done:
   and .3, MAKE-RANDOM-STATE.1 to .4, and MISC.466.
   What it left is in the issues: #416, the first state of a world
   begins from the clock, also where there is a device.
+- **The comparisons of strings** (2026-12-04, version 0.0.97). STRING<
+  and its relations, and a part of either string for all of them (issue
+  #232). The language had STRING=, STRING-EQUAL and STRING-LESSP for two
+  whole strings; STRING/=, STRING<, STRING>, STRING<=, STRING>=,
+  STRING-NOT-EQUAL, STRING-GREATERP, STRING-NOT-GREATERP and
+  STRING-NOT-LESSP are new, and all twelve take `:start1`, `:end1`,
+  `:start2` and `:end2`. `(string= "(-5)" "(-" :end1 2)`, which the key
+  for the sign in Julio's calculator stopped at as the file was on
+  2026-12-01, is T. The twelve are one routine in C
+  (kernel/lisp/builtin.c, `compare_strings`), which reads the keywords
+  itself, so that a call with two strings and nothing else costs what it
+  did (DESIGN.md, "The comparisons of strings"). The ten that say which
+  string comes first answer with the place where the two differ, in the
+  first string's own count.
+  One answer of before is another now: STRING-LESSP goes by the small
+  letter and no longer by the capital, as SBCL does, so `[`, `\`, `]`,
+  `^`, `_` and the backquote come before every letter where they came
+  after. SORT with STRING-LESSP puts a name that begins with `_` first.
+  How it was checked. SBCL cannot run this C, so the program that
+  answers forms (`make build/ansi/clara`) and SBCL were given the same
+  203,000 calls that chance wrote, of all twelve, with strings, symbols
+  and characters, parts that are there and parts that are not, keywords
+  twice, strangers among them and an odd number of them: the answers
+  were SBCL's but for 17, each a keyword that came twice with a second
+  value that is no index, which SBCL refuses and nobody here looks at.
+  71 mistakes were planted in the routine, in the twelve lines that say
+  which function is which and in their rows of the table, one at a
+  time, and the evaluator's texts notice every one; the first set of
+  texts let 13 pass, which is what the second half of them is for.
+  The evaluator's texts are 31 more, 632 for 601, and the manual's
+  session has four forms more. What it costs: nothing that was
+  measured. `make test` on the Mac took 729 s where main's took 733
+  the same hour, every boot within two seconds of main's; 500
+  collections on an emulated machine take 1,970 to 1,980 ms with either
+  kernel, and the collector's two loops lie where their alignment puts
+  them; the routine is 336 bytes of code on AArch64 and 448 on x86_64,
+  and the texts with a collection at every safe point are 63,698
+  collections where main's are 63,642.
+  The ANSI test suite: 3,266 of its 21,953 tests pass, where 3,230 did,
+  and none that passed has stopped: the 36 are the three tests of the
+  order of evaluation for each of the twelve functions. Of the suite's
+  other 96 tests of these functions none ends with a wrong answer: they
+  stop at HANDLER-BIND for a warning (#397), at MAKE-ARRAY's
+  `:element-type`, at LOOP (#285) and at COPY-SEQ.
+  What it left is in the issues, and none of them is new: #333 has a
+  line about the loop of lisp/emma.lisp that says where one string
+  begins in another (`found-in`), which STRING-EQUAL with a part does
+  now, and #205 one about the letters beyond ASCII, where STRING-EQUAL
+  takes a capital and its small letter for two characters and SBCL for
+  one.
 
 Infrastructure, for sessions with budget left over:
 
@@ -8681,8 +8732,7 @@ No milestone yet, to be picked up when they start to matter:
   pattern only. PROBE-FILE gives the last part of a name as the disk has
   it and the directories as they were asked for. LOAD looks on the disk
   first: a file in the root of the volume with the name of a boot file
-  takes its place. STRING-EQUAL and STRING-LESSP take two
-  strings and no keywords (issue #232).
+  takes its place.
 - The disks of `make test`. A machine boots from build/boot-<name>.img,
   which tools/mkdisk.py makes of build/esp for every first boot: a volume of
   the kind 32 behind a GUID partition table for x86_64, one of the kind 16
@@ -8825,8 +8875,9 @@ No milestone yet, to be picked up when they start to matter:
   `progv`; and the functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
-  relations ("The ends of a string" above; the other comparisons of
-  strings are issue #232). `string-upcase` and `string-downcase` take no
+  relations ("The ends of a string" above), and since 0.0.97 the
+  twelve comparisons of strings, each with a part of either string
+  ("The comparisons of strings" above). `string-upcase` and `string-downcase` take no
   `:start` and `:end`, and they, `char-upcase` and `char-downcase` know
   the letters of ASCII (issue #205). What kind of character a character
   is can be asked since 0.0.90, with the nine functions from

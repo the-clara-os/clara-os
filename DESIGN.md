@@ -4369,9 +4369,10 @@ architectures (kernel/vm.c).
   ones from `a` to `z` (issue #205). Every other character is itself.
   Both strings are made small letters and then held against each other
   a character at a time, by a loop of the editor's own, because the
-  language had no `search` then, and has no `char-equal` and no
-  `string-equal` for a part of a string (issues #231 and #232). SEARCH
-  came with 0.0.82, and the loop is still the editor's (issue #333).
+  language had no `search` then, no `string-equal` for a part of a
+  string, and has no `char-equal` (issue #231). SEARCH came with 0.0.82
+  and the part of a string with 0.0.97 (issue #232), and the loop is
+  still the editor's (issue #333).
 - What is looked for lies in one line, since the row reads one line and a
   line's end cannot be typed there. So the text is gone through a line at
   a time, each made small letters as it is come to, and nothing is put
@@ -5320,6 +5321,50 @@ from a state. Julio chose the generator.
   another taken. Below a float, the limit is multiplied by one of 2^24
   fractions, or 2^53 for a double float, and a product that was rounded
   up to the limit itself is thrown away, so the limit is never an answer.
+
+## The comparisons of strings (decided for issue #232, 2026-12-04)
+
+The language had STRING=, STRING-EQUAL and STRING-LESSP, each for two
+whole strings. It has all twelve now, and each takes a part of either
+string: STRING=, STRING/=, STRING<, STRING>, STRING<= and STRING>=, and
+the six that take a capital and its small letter for one character,
+STRING-EQUAL, STRING-NOT-EQUAL, STRING-LESSP, STRING-GREATERP,
+STRING-NOT-GREATERP and STRING-NOT-LESSP.
+
+- **They are in C, all twelve, and the keywords are read there.** The
+  three that were there are called in every file of the world, some
+  hundred and twenty times, with two strings and nothing else. A function
+  in Lisp with `&key` would have had the evaluator look for keywords at
+  each of those calls, and a dozen more definitions in lisp/boot.lisp are
+  walked by every collection of the boot that collects at every safe
+  point. So one routine in kernel/lisp/builtin.c does the work for all
+  twelve, each of which says only which outcomes are a yes, and it reads
+  `:start1`, `:end1`, `:start2` and `:end2` from its arguments itself. A
+  call with two strings costs what it did.
+- **The keywords behave as a function's in Lisp do.** The first of a
+  keyword that comes twice counts, an odd number of them and a keyword
+  that is none of the four are a PROGRAM-ERROR, in the words that the
+  evaluator has for a function in Lisp, and `:allow-other-keys t` lets
+  any other keyword pass. SBCL also refuses the second value of a keyword
+  that comes twice when it is no index; here nobody looks at it.
+- **What comes back.** STRING= and STRING-EQUAL say T or NIL. The ten
+  others say where the two strings first differ, or NIL when the answer is
+  no: an index of the first string, counted from its own start whatever
+  `:start1` is, and where the first part ends when the two parts are the
+  same. That is what the language says and what SBCL gives.
+- **A part that a string has not got is an error**, in the words of the
+  sequences: `"abc" has no part from 0 to 4`. So is a start that is no
+  integer, and a NIL for an end is the end of the string.
+- **Which letter the six go by.** A capital and its small letter are one
+  character for them, of the letters of ASCII as everywhere here (issue
+  #205). To say which of two strings comes first they go by the small
+  letter, which SBCL does: the six characters that ASCII has between its
+  two alphabets, `[`, `\`, `]`, `^`, `_` and the backquote, come before
+  every letter. STRING-LESSP went by the capital until now, where those
+  six came after every letter; the language leaves it open, and SBCL is
+  the second opinion on everything else here.
+- **A string may be a symbol or a character**, as for STRING: the name of
+  the one, the other as a string of itself.
 
 ## Conventions
 
