@@ -3782,7 +3782,11 @@ Rules:
   runner, and the Mac, the container below and the runner counted the
   same 3,055, until 0.0.109: nearly all of that time was ten seconds in
   every chapter for one form of the suite's that ClaraOS never came
-  back from, NCONC of a list with itself (issue #396).
+  back from, NCONC of a list with itself (issue #396). A run takes 45
+  seconds on a runner since. One test, SUBTRACT.4, takes all of its ten
+  seconds there, and fails the job every other run whatever the pull
+  request changed (issue #430): read the summary's "No longer passing"
+  before taking a failed job for the change's doing.
   In the container `make ansi` needs git as well, which the list of
   CI's packages does not have.
   The workflow can only be started by hand once it is on main; a change

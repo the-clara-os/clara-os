@@ -6248,12 +6248,10 @@ Infrastructure, done:
   instructions more where it begins, 21 for 19 in `(dotimes (i n)
   (list i))`, and none more in a round; `(dotimes (i 8) ...)` is the
   same 19. The boot that collects at every safe point, emulated, four
-  at once: 556 and 558 s for main's 551 and 554, and that with a text
-  more than was kept, what NTH says to a float. The three texts that
-  were kept come to 67,132 collections under the sanitizers for
-  66,727. A function in Lisp in the place of %TIMES, and the look
-  written out into the loop, were measured the same way first and took
-  2% each. 500 collections
+  at once: 513 and 515 s for main's 511 and 511, with three texts more
+  (67,132 collections under the sanitizers for 66,727). A function in
+  Lisp in the place of %TIMES, and the look written out into the loop,
+  were measured the same way first and took 2% each. 500 collections
   take 2,150 to 2,160 ms for 2,130, with a heap of 509 KiB for 506
   before a file is loaded, and the collector's two loops lie where
   they lay. The kernel is 2.5 KB larger on AArch64 and 3.5 KB on
@@ -6261,10 +6259,20 @@ Infrastructure, done:
   82,587, and 82,606 under the runners' SBCL in CI's container.
   `make test` on the Mac took 751 s where main's took 748 the same
   hour, every boot within a second of main's.
+  The ANSI test suite: a run takes 45 seconds on a runner where it
+  took 98, and the form that makes the suite's circular lists is no
+  longer among those that did not go well. No test passes that did
+  not: NCONC.5, the suite's own test of #396, ends with a condition
+  where it ran out of time, since it asks with LIST-LENGTH (#428). The
+  count is 4,960 of 21,953, as it was, when SUBTRACT.4 gets through
+  its ten seconds, which it has done in two runs of four on a runner,
+  with this change and without: it did not in the first run here, and
+  the job failed by it (#430).
   What it left is in the issues: #427, the names that SBCL writes
   between bars and the standard's rule does not; #428, LIST-LENGTH,
   with which a program asks whether a list leads back into itself, is
-  not there; and a line on #205, since the letters of the rule are
+  not there; #430, the test of the suite that takes all of its ten
+  seconds; and a line on #205, since the letters of the rule are
   ASCII's.
 
 Infrastructure, for sessions with budget left over:

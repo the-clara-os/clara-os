@@ -5548,12 +5548,12 @@ the third was seen beside them.
   is four forms more to compile and to translate for every loop. That
   boot took 2% longer with either (522 and 523 seconds for main beside
   532 and 534, and 596 and 606 beside 612 and 617). With %TIMES it is
-  under 1%, 551 and 554 seconds beside 556 and 558 (and that with a
-  text more than was kept, what NTH says to a float), and what is left
-  is in the two forms of that boot's session that compile and translate a
-  loop: a call more for each to compile. What a loop that runs pays at
-  its start that boot does not show: the other forms of its session
-  took what they took on main, to a few tenths of a second.
+  half of one percent, 511 and 511 seconds beside 513 and 515, and
+  what is left is in the two forms of that boot's session that compile
+  and translate a loop: a call more for each to compile. What a loop
+  that runs pays at its start that boot does not show: the other forms
+  of its session took what they took on main, to a few tenths of a
+  second.
   NTH, NTHCDR, the place that SETF writes with NTH, and NTH-VALUE take
   an integer that is not negative, and refuse anything else under their
   own names. The standard says that of the count and SBCL holds it; a
@@ -5590,8 +5590,10 @@ the third was seen beside them.
   symbol there.
 - **What it left** is in the issues: #427, the names that SBCL writes
   between bars and the rule does not; #428, LIST-LENGTH, with which a
-  program asks whether a list leads back into itself, is not there; and
-  a line on #205, since the letters of the rule are ASCII's.
+  program asks whether a list leads back into itself, is not there;
+  #430, a test of the ANSI suite that takes all of its ten seconds on a
+  runner, and failed the job of this change; and a line on #205, since
+  the letters of the rule are ASCII's.
 
 ## Conventions
 
