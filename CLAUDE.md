@@ -1280,6 +1280,28 @@ Rules:
   predicates that ask about letters as well, and the text that says that
   a letter beyond ASCII is none changes with it. DIGIT-CHAR-P does not
   go by them: a digit is one of ASCII's, whatever the letters are.
+- The comparisons of strings (Julio's issue #232; DESIGN.md has what was
+  decided). STRING= and its eleven relations are one routine in C,
+  `compare_strings` in kernel/lisp/builtin.c, and each of the twelve is a
+  line of `COMPARISON` that says which outcomes are a yes (`LESS`, `SAME`,
+  `MORE`), whether a capital and its small letter are one character
+  (`FOLD`), and whether the answer is T or the place where the strings
+  differ (`TRUTH`). The routine reads the keywords itself, from the
+  arguments after the two strings, so a row of `lisp_primitives` for one
+  of them takes two arguments or more (`LISP_MANY`), and a call with two
+  strings looks at no keyword. What it refuses it refuses in the words
+  that the evaluator has for a function in Lisp and that `%part-end` has
+  for a part: keep the three in step. SBCL cannot be asked at every run:
+  after a change there, build the program that answers forms
+  (`make build/ansi/clara`) and hold it against SBCL with forms that
+  chance writes, as ROADMAP.md says it was done, and plant mistakes for
+  the evaluator's texts to notice. Those texts have one form for each
+  outcome of each function, the six characters between ASCII's two
+  alphabets, which is where going by the small letter and going by the
+  capital differ, and an index that is counted from the start of the
+  string and not of the part. The six with a word for a name fold with
+  `lower`: whoever teaches `lower` and `upper` more letters (issue #205)
+  has taught these as well.
 - Questions, and the integer in a string (Julio's issues #222, #233 and
   #234; DESIGN.md has what was decided). `*QUERY-IO*` holds the stream of
   the terminal that a thread is at, and is where a question is written

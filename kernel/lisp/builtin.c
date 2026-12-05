@@ -859,52 +859,127 @@ PRIMITIVE(p_string)
     return string ? string : NIL;
 }
 
-PRIMITIVE(p_string_same)
-{
-    lisp a = string_of(argv[0]), b = a ? string_of(argv[1]) : 0;
-
-    return boolean(b && equal(a, b));
-}
-
-/* The same without regard to the case of a letter, of the letters of
- * ASCII: that is all the folding this Lisp does. (string-lessp a b) is
- * where the two first differ, when a is the one that comes first in the
- * alphabet there, or ends there; NIL when it does not come first. */
+/* The comparisons of strings, (string< a b :start1 :end1 :start2 :end2)
+ * and its eleven relations. Each holds a part of one string against a
+ * part of another, a character at a time. The two differ at the first
+ * place where their characters do, or where one part ends and the other
+ * goes on, and the lesser one is the part that ends there, or the one
+ * whose character has the lesser code. STRING= and STRING-EQUAL say T or
+ * NIL. The others say where that place is in the first string, counted
+ * from the start of the string and not of the part, or NIL when the
+ * answer is no; for two parts that are the same it is where the first
+ * one ends.
+ *
+ * The six with a word for a name take a capital and its small letter for
+ * one character, of the letters of ASCII: that is all the folding this
+ * Lisp does. They go by the small letter, as SBCL does, which shows in
+ * the six characters that ASCII has between its two alphabets.
+ *
+ * The keywords are read here and not by the evaluator, so a call with two
+ * strings and nothing else costs what it did when that was all there
+ * was. The first of a keyword that comes twice is the one that counts,
+ * and :ALLOW-OTHER-KEYS does what it does for a function in Lisp. */
 static uint32_t upper(uint32_t c)
 {
     return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
 }
 
-PRIMITIVE(p_string_equal)
+static uint32_t lower(uint32_t c)
 {
-    lisp a = string_of(argv[0]), b = a ? string_of(argv[1]) : 0;
-    uint64_t length = b ? lisp_length(lisp_as_string(a)->header) : 0;
-
-    if (!b || length != lisp_length(lisp_as_string(b)->header))
-        return NIL;
-    for (uint64_t i = 0; i < length; i++)
-        if (upper(lisp_as_string(a)->chars[i]) != upper(lisp_as_string(b)->chars[i]))
-            return NIL;
-    return T;
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
 
-PRIMITIVE(p_string_lessp)
+enum { LESS = 1, SAME = 2, MORE = 4, FOLD = 8, TRUTH = 16 }; /* the outcomes that are a yes, and how to look and to answer */
+
+static int keyword_named(lisp x, const char *name)
 {
-    lisp a = string_of(argv[0]), b = a ? string_of(argv[1]) : 0;
-    uint64_t la, lb, i;
+    const struct lisp_string *s;
+    uint64_t i = 0, length;
 
-    if (!b)
+    if (!lisp_is_symbol(x) || lisp_as_symbol(x)->package != lisp_roots.keyword)
+        return 0;
+    s = lisp_as_string(lisp_as_symbol(x)->name);
+    for (length = lisp_length(s->header); i < length && name[i]; i++)
+        if (s->chars[i] != (uint32_t)name[i])
+            return 0;
+    return i == length && !name[i];
+}
+
+static lisp compare_strings(const char *name, unsigned how, unsigned argc, lisp *argv)
+{
+    static const char *const keys[] = { "START1", "END1", "START2", "END2", "ALLOW-OTHER-KEYS" };
+    enum { KEYS = sizeof keys / sizeof keys[0] };
+    lisp string[2], given[KEYS] = { lisp_fixnum(0), NIL, lisp_fixnum(0), NIL, NIL };
+    const uint32_t *chars[2];
+    uint64_t bound[4], i, j;
+    uint32_t x = 0, y = 0;
+    unsigned k, key, seen = 0, stranger = 0, outcome;
+
+    string[0] = string_of(argv[0]);
+    string[1] = string[0] ? string_of(argv[1]) : 0;
+    if (!string[1])
         return NIL;
-    la = lisp_length(lisp_as_string(a)->header);
-    lb = lisp_length(lisp_as_string(b)->header);
-    for (i = 0; i < la && i < lb; i++) {
-        uint32_t x = upper(lisp_as_string(a)->chars[i]), y = upper(lisp_as_string(b)->chars[i]);
-
-        if (x != y)
-            return x < y ? lisp_fixnum((int64_t)i) : NIL;
+    if (argc & 1)
+        return lisp_fail_as("PROGRAM-ERROR", NULL, 0, "~Z got an odd number of keyword arguments", name);
+    for (k = 2; k < argc; k += 2) {
+        for (key = 0; key < KEYS && !keyword_named(argv[k], keys[key]); key++)
+            ;
+        if (key == KEYS) {
+            if (!stranger)
+                stranger = k;
+        } else if (!(seen >> key & 1)) {
+            seen |= 1u << key;
+            given[key] = argv[k + 1];
+        }
     }
-    return la < lb ? lisp_fixnum((int64_t)la) : NIL;
+    if (stranger && given[KEYS - 1] == NIL)
+        return lisp_fail_as("PROGRAM-ERROR", NULL, 0, "~Z does not take the keyword argument ~S", name, argv[stranger]);
+    for (k = 0; k < 2; k++) {
+        const struct lisp_string *s = lisp_as_string(string[k]);
+        lisp start = given[2 * k], end = given[2 * k + 1];
+
+        if (end == NIL)
+            end = lisp_fixnum((int64_t)lisp_length(s->header));
+        if (!lisp_is_fixnum(start) || !lisp_is_fixnum(end) || lisp_fixnum_value(start) < 0 ||
+            lisp_fixnum_value(start) > lisp_fixnum_value(end) || (uint64_t)lisp_fixnum_value(end) > lisp_length(s->header))
+            return lisp_fail("~S has no part from ~S to ~S", string[k], start, end);
+        chars[k] = s->chars;
+        bound[2 * k] = (uint64_t)lisp_fixnum_value(start);
+        bound[2 * k + 1] = (uint64_t)lisp_fixnum_value(end);
+    }
+    for (i = bound[0], j = bound[2]; i < bound[1] && j < bound[3]; i++, j++) {
+        x = how & FOLD ? lower(chars[0][i]) : chars[0][i];
+        y = how & FOLD ? lower(chars[1][j]) : chars[1][j];
+        if (x != y)
+            break;
+    }
+    if (i < bound[1] && j < bound[3])
+        outcome = x < y ? LESS : MORE;
+    else
+        outcome = i < bound[1] ? MORE : j < bound[3] ? LESS : SAME;
+    if (!(how & outcome))
+        return NIL;
+    return how & TRUTH ? T : lisp_fixnum((int64_t)i);
 }
+
+#define COMPARISON(function, name, how) \
+    PRIMITIVE(function) \
+    { \
+        return compare_strings(name, how, argc, argv); \
+    }
+
+COMPARISON(p_string_same, "STRING=", SAME | TRUTH)
+COMPARISON(p_string_differs, "STRING/=", LESS | MORE)
+COMPARISON(p_string_less, "STRING<", LESS)
+COMPARISON(p_string_more, "STRING>", MORE)
+COMPARISON(p_string_not_more, "STRING<=", LESS | SAME)
+COMPARISON(p_string_not_less, "STRING>=", MORE | SAME)
+COMPARISON(p_string_equal, "STRING-EQUAL", SAME | TRUTH | FOLD)
+COMPARISON(p_string_not_equal, "STRING-NOT-EQUAL", LESS | MORE | FOLD)
+COMPARISON(p_string_lessp, "STRING-LESSP", LESS | FOLD)
+COMPARISON(p_string_greaterp, "STRING-GREATERP", MORE | FOLD)
+COMPARISON(p_string_not_greaterp, "STRING-NOT-GREATERP", LESS | SAME | FOLD)
+COMPARISON(p_string_not_lessp, "STRING-NOT-LESSP", MORE | SAME | FOLD)
 
 PRIMITIVE(p_string_append)
 {
@@ -959,11 +1034,6 @@ PRIMITIVE(p_join)
 /* Letters in capitals, or in small letters: the letters of ASCII, like
  * everything here that looks at the case of one. A character alone, and a
  * new string of what a string, a symbol or a character stands for. */
-static uint32_t lower(uint32_t c)
-{
-    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
-}
-
 static lisp recased(lisp x, uint32_t (*recase)(uint32_t))
 {
     lisp from = string_of(x), string;
@@ -2507,9 +2577,18 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CHAR-CODE", p_char_code, 1, 1 },
     { "CODE-CHAR", p_code_char, 1, 1 },
     { "STRING", p_string, 1, 1 },
-    { "STRING=", p_string_same, 2, 2 },
-    { "STRING-EQUAL", p_string_equal, 2, 2 },
-    { "STRING-LESSP", p_string_lessp, 2, 2 },
+    { "STRING=", p_string_same, 2, LISP_MANY },
+    { "STRING/=", p_string_differs, 2, LISP_MANY },
+    { "STRING<", p_string_less, 2, LISP_MANY },
+    { "STRING>", p_string_more, 2, LISP_MANY },
+    { "STRING<=", p_string_not_more, 2, LISP_MANY },
+    { "STRING>=", p_string_not_less, 2, LISP_MANY },
+    { "STRING-EQUAL", p_string_equal, 2, LISP_MANY },
+    { "STRING-NOT-EQUAL", p_string_not_equal, 2, LISP_MANY },
+    { "STRING-LESSP", p_string_lessp, 2, LISP_MANY },
+    { "STRING-GREATERP", p_string_greaterp, 2, LISP_MANY },
+    { "STRING-NOT-GREATERP", p_string_not_greaterp, 2, LISP_MANY },
+    { "STRING-NOT-LESSP", p_string_not_lessp, 2, LISP_MANY },
     { "STRING-UPCASE", p_string_upcase, 1, 1 },
     { "STRING-DOWNCASE", p_string_downcase, 1, 1 },
     { "CHAR-UPCASE", p_char_upcase, 1, 1 },
