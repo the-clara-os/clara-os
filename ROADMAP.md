@@ -6259,20 +6259,36 @@ Infrastructure, done:
   82,587, and 82,606 under the runners' SBCL in CI's container.
   `make test` on the Mac took 751 s where main's took 748 the same
   hour, every boot within a second of main's.
-  The ANSI test suite: a run takes 45 seconds on a runner where it
-  took 98, and the form that makes the suite's circular lists is no
-  longer among those that did not go well. No test passes that did
+  The ANSI test suite: a run takes 45 and 35 seconds on a runner
+  where it took 98, and the form that makes the suite's circular lists
+  is no longer among those that did not go well. No test passes that did
   not: NCONC.5, the suite's own test of #396, ends with a condition
   where it ran out of time, since it asks with LIST-LENGTH (#428). The
   count is 4,960 of 21,953, as it was, when SUBTRACT.4 gets through
-  its ten seconds, which it has done in two runs of four on a runner,
-  with this change and without: it did not in the first run here, and
-  the job failed by it (#430).
+  its ten seconds, which it has done in three runs of five on a
+  runner, with this change and without: it did not in the first run
+  here, and the job failed by it (#430), and it did in the second.
+  The sanitizers: the first session of the aarch64 machine, with the
+  kernel that checks itself, failed in the first two runs here, each
+  time at another line of the window manager's part, and passed when
+  the job was run again. The one is #386, the size of a window read
+  before its place, which no runner had met. The other is new, #431:
+  a button that comes up on QEMU's tablet while its mouse moves can
+  reach the window manager as a press that nobody made, and that
+  press opened the launcher's list, which the click on a window's
+  title in the bar then closed. Neither is in what this changes. With
+  a wait planted where each gives way, the session fails with the
+  runs' own lines three times of three, and without the waits 73
+  boots of it passed on the Mac, emulated, half with main's kernel and
+  half with this one, in the Mac's build and in the runners'. Whether
+  a runner meets the two more often with this kernel than with main's
+  was not found out: some fifty runs before this had met neither.
   What it left is in the issues: #427, the names that SBCL writes
   between bars and the standard's rule does not; #428, LIST-LENGTH,
   with which a program asks whether a list leads back into itself, is
   not there; #430, the test of the suite that takes all of its ten
-  seconds; and a line on #205, since the letters of the rule are
+  seconds; #431, the press that nobody made; a line on #386, which a
+  runner met; and a line on #205, since the letters of the rule are
   ASCII's.
 
 Infrastructure, for sessions with budget left over:

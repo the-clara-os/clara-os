@@ -2591,7 +2591,14 @@ Rules:
   with a thread, and a move and a press that were sent in one step came
   in the other order on x86_64, where the press then landed before the
   move. A button that comes up may share a step with the move after it,
-  where nothing is held that the move would take along. Each step of a
+  where nothing is held that the move would take along. Such a step can
+  end in a press that nobody made, when the mouse's thread gives way to
+  the tablet's between reading the buttons and telling the window
+  manager (issue #431), and the size of a window can be read a moment
+  before its place (issue #386): a first session that fails at `(BACK
+  NEVER T)` or at `(MAXIMIZED OK (60 300) OK)` has met one of the two,
+  as the sanitizers' aarch64 boot did twice on 2026-12-05, and its job
+  is run again (`gh run rerun <run> --failed`). Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
   boot. These tests look at whole screens, which is what costs

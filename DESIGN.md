@@ -5592,8 +5592,11 @@ the third was seen beside them.
   between bars and the rule does not; #428, LIST-LENGTH, with which a
   program asks whether a list leads back into itself, is not there;
   #430, a test of the ANSI suite that takes all of its ten seconds on a
-  runner, and failed the job of this change; and a line on #205, since
-  the letters of the rule are ASCII's.
+  runner, and failed the job of this change; #431, a button that comes
+  up on one device while another moves the pointer, which the window
+  manager can hear as a press that nobody made, and which failed the
+  sanitizers' aarch64 boot of this change once, as #386 did once; and
+  a line on #205, since the letters of the rule are ASCII's.
 
 ## Conventions
 
