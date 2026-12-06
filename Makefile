@@ -412,7 +412,9 @@ ansi: $(ANSI)/clara
 # for every collection to go through. tools/stress.txt
 # then has the collector do the same for a few forms at the prompt, one of
 # them typed on the keyboard. Where AArch64 is emulated, on CI, that boot
-# takes minutes, so it is given twenty-five. A world that was saved is compiled
+# takes minutes, so it is given twenty-five; the kernel that checks itself
+# keeps the fifteen that the boot had, three times over (PATIENCE), which
+# is less than its job's hour. A world that was saved is compiled
 # through and through, and the second boot of each machine has to say so:
 # none of its functions is left for the evaluator to walk, and the machine
 # runs the three that the first session compiled for it, and no other: the
@@ -536,7 +538,7 @@ define AFTER_GIC2
 		tools/boottest.sh aarch64 -machine gic-version=2
 endef
 define STRESS
-	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=1500 DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \
+	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=$(if $(SANITIZE),900,1500) DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \
 		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at every safe point: boot.lisp once more in [0-9]\{4,\}, [0-9]* texts once more in [0-9]\{5,\};;^lisp: a collection at the safe points of compiled code, [0-9]* to a text: [0-9]* texts once more in [0-9]\{4,\};;^lisp: a collection at the safe points of code for the processor, [0-9]* to a text: [0-9]* texts in [0-9]\{3,\}' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 endef

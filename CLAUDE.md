@@ -3764,9 +3764,13 @@ Rules:
   safe point was the nearest to its limit: 887 of its 900 s on a slow
   runner on 2026-12-05, and the day after twice stopped there, with
   two forms of its session to go and with one, and once through in 889.
-  It has 1,500 s since (issue #359, `TIMEOUT=1500` in its line of the
+  It has 1,500 s since (issue #359, `TIMEOUT=` in its line of the
   Makefile), and grows with every piece of the language that is
-  written in Lisp. What
+  written in Lisp. With the kernel that checks itself the line keeps
+  900, three times over, 2,700 s, of which the boot took 1,763 to 1,778
+  on the slowest runners of 2026-12-06: a `TIMEOUT` there times
+  `PATIENCE` has to stay under the hour of the sanitizers' job, or a
+  boot that stands still ends as `cancel`. What
   kind a runner was is in that
   boot's own log, in the line `the compiler compiled itself and
   boot.lisp in`: 1,830 to 3,110 ms on nine of fourteen runs, where the
@@ -3909,7 +3913,7 @@ Rules:
   same 3,055, until 0.0.109: nearly all of that time was ten seconds in
   every chapter for one form of the suite's that ClaraOS never came
   back from, NCONC of a list with itself (issue #396). A run takes 45
-  seconds on a runner since. One test, SUBTRACT.4, takes seven to eleven
+  seconds on a runner since. One test, SUBTRACT.4, takes seven to twelve
   seconds there, and failed the job every other run whatever the pull
   request changed while a form had ten (issue #430): read the summary's
   "No longer passing" before taking a failed job for the change's

@@ -5876,10 +5876,15 @@ it ran for. Two were bugs of the system and two were limits.
   over a cheaper boot: leaving the function that fills the stack out of
   that pass gives back 3% and one test less. The boot's job has
   forty-five minutes and takes eighteen when the boot runs for fifteen.
+  The kernel that checks itself keeps 900 in that line, which is 2,700 s
+  with the three times that its boots are given (`PATIENCE`): 1,500
+  would have been 4,500 s there, more than the hour of its job, so that
+  a boot which stands still would end as `cancel` and not with its own
+  report. It takes 1,763 to 1,778 s of them on the slowest runners.
 
 - **Twenty seconds for a form of the ANSI suite** (#430). A form had
   ten (`*limit*` in tools/ansi/rt.lisp), and one test, SUBTRACT.4, takes
-  seven to eleven on a runner, where twenty-four processes share four
+  seven to twelve on a runner, where twenty-four processes share four
   processors. Julio chose the longer limit over asking such a test
   again alone and over forgiving a test that was near its limit on
   main. A form that never ends costs its chapter ten seconds more.

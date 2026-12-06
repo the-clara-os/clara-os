@@ -6610,9 +6610,22 @@ Infrastructure, done:
   of the Makefile, for 900: it took 886 to 889 s on a slow runner, was
   stopped twice on 2026-12-06, and the piece above takes away the luck
   of the boots that were spared collections. Its job has forty-five
-  minutes. A form of the ANSI suite has twenty seconds, for ten
-  (`*limit*` in tools/ansi/rt.lisp): SUBTRACT.4 takes seven to eleven
-  on a runner and failed the job every other run.
+  minutes. The kernel that checks itself keeps what it had, 900 three
+  times over (`PATIENCE`), 2,700 s: with 1,500 that boot would have had
+  more than its job's hour, and one that stands still would have ended
+  as `cancel` with nothing said. A form of the ANSI suite has twenty
+  seconds, for ten (`*limit*` in tools/ansi/rt.lisp): SUBTRACT.4 takes
+  seven to twelve on a runner and failed the job every other run.
+  What CI said of the first commit, where the boot's line still had
+  1,500 for both kernels: all twelve checks passed at once. The boot
+  that collects met a slow runner, 4,110 ms for the compiler to
+  compile itself, and took 891 s, with 73,063 collections for the
+  texts; on such runners it took 886 to 894 s before and was stopped
+  twice. With the kernel that checks itself it took 1,778 s on a runner
+  of 6,350 ms, for 1,763 to 1,770 s on such runners before. The ANSI
+  suite counts 6,062 of 21,953 as on main, none gained and none lost,
+  SUBTRACT.4 took 12.3 s, and the run 61 s for main's 36: the one form
+  that runs out of time, FORMAT.F.38, has ten seconds more.
   Not built: a cheaper boot (the function that fills the stack left
   out of that pass, 3%), and a test that ran out of time asked again
   alone.
