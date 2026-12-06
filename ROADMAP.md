@@ -6447,10 +6447,22 @@ Infrastructure, done:
   runner of the slow kind: the compiler compiled itself there in 4,130
   ms, where it takes 2,110 on the kind that main's last run met. On
   such a runner that boot had taken 887 s the day before with the
-  system as it was (run 47567012562 of #429), and the 6% that this
-  adds to it are more than the 13 s that were left. The limit is
+  system as it was (run 47567012562 of #429), and this adds 6% to it.
+  In the runs after, on a commit that changed these documents alone,
+  a runner of that kind (4,050 ms) let it through in 889 s. The limit is
   Julio's, and issue #359 has these figures, where that pass spends
   its collections, and the ways.
+  Those runs had a failure of their own, in the sanitizers' aarch64 job:
+  the second boot answered `(T T T NIL NEVER)` where tools/resumed.txt
+  looks at the rows of the window after a question. The step before
+  types `(loop)` there and sends Ctrl-C at the same moment, and the
+  Ctrl-C reached the window while its thread was between the Enter and
+  the form. The line is given up without a word then, where a loop
+  that is stopped leaves "error: interrupted from the keyboard", so
+  every row after it stood one higher than the step looks for. The
+  step is M12's and the look at the rows #394's, and main's kernel
+  answers the same once half a second of waiting is put after the
+  Enter (#444).
   Counting them text by text showed one thing more, which is older
   than this: after the text that breaks a loop from the keyboard that
   pass no longer collects at every safe point, for seven texts in most
@@ -6466,7 +6478,9 @@ Infrastructure, done:
   form after `#.` is evaluated more than once; #441, the second value of
   READ-FROM-STRING, which is older than this; #443, the boot that
   collects at every safe point and no longer does after a break from
-  the keyboard, which is older too; and lines on #424 (`#nA`), #423
+  the keyboard, which is older too; #444, the Ctrl-C that a session
+  sends at once with the line before it, which a window can take for
+  one at its prompt, older as well; and lines on #424 (`#nA`), #423
   (`#P`), #354 (where a debugger goes), #339 (CAADR, and CDDR as a
   place), #359 (the stress boot's 900 s) and #431 (the pointer's race).
 
