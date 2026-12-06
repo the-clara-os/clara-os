@@ -451,6 +451,7 @@ void     lisp_heap_state(struct lisp_heap *state);
 uint64_t lisp_collect(void);                               /* free what is not in use; how many bytes that was */
 void     lisp_reach(lisp x);                               /* from the collector's helpers: x is in use */
 int      lisp_heap_safe_point(void);                       /* collect if it is time; 0 when the heap is full even so */
+int      lisp_collecting_every(void);                      /* is every nth safe point to collect? */
 void     lisp_collect_if_full(void);                       /* collect, if the last time left the heap full */
 uint64_t lisp_collect_every(uint64_t n);                   /* at every nth safe point; 0: when it is time. What it was */
 int      lisp_heap_restore(const void *from, uint64_t bytes); /* for an image: an empty heap becomes a copy of those bytes */

@@ -4968,6 +4968,39 @@
     (mapc #'clara:join-thread (list (moves mouse 0) (moves tablet 1))))
   (check '(7000 7000 0) (multiple-value-list (clara.input:pointer))))
 
+;; A button that goes down and comes up on the tablet while the mouse
+;; moves (#431). The buttons are read where they are written, and the
+;; function hears the changes in the order in which they happened: as
+;; many presses as the tablet made, the pointer never further left than
+;; it was, and the last thing heard is where the pointer is. A mouse that
+;; read the buttons before it took the lock told of presses that nobody
+;; made, and left a button down at the end that nobody held.
+(let ((mouse (clara.input::make-input)) (tablet (clara.input::make-input)) (told nil))
+  (setq clara.input::*inputs* (list mouse tablet))
+  (clara.input:set-pointer-limits 100000 100)
+  (clara.input:send-pointer-to (lambda (x y buttons) (push (list x y buttons) told)))
+  (mapc #'clara:join-thread
+        (list (clara:make-thread (lambda ()
+                                   (dotimes (i 4000)
+                                     (clara.input::handle-event mouse 2 0 1)
+                                     (clara.input::handle-event mouse 0 0 0))))
+              (clara:make-thread (lambda ()
+                                   (dotimes (i 1000)
+                                     (clara.input::handle-event tablet 1 #x110 1)
+                                     (clara.input::handle-event tablet 0 0 0)
+                                     (clara.input::handle-event tablet 1 #x110 0)
+                                     (clara.input::handle-event tablet 0 0 0))))))
+  (clara.input:send-pointer-to nil)
+  (setq clara.input::*inputs* nil)
+  (let ((heard (reverse told)))
+    (check '(1000 t (54000 50 0) (54000 50 0))
+           (list (loop for (before after) on (cons '(50000 50 0) heard)
+                       count (and after (= (third before) 0) (= (third after) 1)))
+                 (loop for (before after) on heard
+                       always (or (null after) (<= (first before) (first after))))
+                 (first told)
+                 (multiple-value-list (clara.input:pointer))))))
+
 ;;; Disks that are made up: virtio block devices on the same bus, each
 ;;; with its sectors in a vector, which do what such a device does with a
 ;;; request, and look at how the driver put it to them.

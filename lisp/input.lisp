@@ -114,11 +114,15 @@
 (defvar *buttons* 0)
 (defvar *keys-to* nil)     ; a function of a character's code, for what is typed; NIL means the console
 (defvar *pointer-to* nil)  ; a function of the pointer's place and its buttons, called when any has changed, or NIL
+(defvar *told* nil)        ; the changes that the function has not heard yet, the oldest first: (x y buttons)
+(defvar *telling* nil)     ; a thread is telling them
+(defvar *inputs* nil)      ; the devices that START found and opened, each with the buttons that are down on it
 
 ;; What is typed goes to FUNCTION from now on, a character's code to the
 ;; call, and with NIL to the console again. The function is called in the
-;; thread of the keyboard, and so is the one that is told of the pointer:
-;; what either does wrong is said, and the device goes on.
+;; thread of the keyboard, and the one that is told of the pointer in the
+;; thread of a mouse or a tablet, one of them at a time (MOVE-POINTER
+;; below): what either does wrong is said, and the device goes on.
 (defun send-keys-to (function)
   (setq *keys-to* function))
 
@@ -147,7 +151,8 @@
           *height* height
           *x* (floor width 2)
           *y* (floor height 2)
-          *buttons* 0)))
+          *buttons* 0
+          *told* nil)))
 
 ;; The pointer goes to a place, where one is given, and from there by so
 ;; much. Where it is now is read and written with the lock held all the
@@ -155,21 +160,58 @@
 ;; that move the pointer at the same moment would otherwise undo each
 ;; other, the one writing back the place that it read before the other
 ;; moved.
-(defun move-pointer (to-x to-y by-x by-y buttons)
-  (let ((x nil) (y nil) (changed nil))
+;;
+;; The buttons are read in the same step, for the same reason: a button is
+;; down when it is down on any of the devices, and a mouse that had read
+;; them before a tablet let its button go, and wrote them after the tablet
+;; had said so, made a press that nobody made (#431).
+;;
+;; What the function is to be told waits in a list, in the order in which
+;; it was written here, and one thread at a time tells it: the one that
+;; finds nobody telling, which goes on until the list is empty. So the
+;; function hears the changes in the order in which they happened, and no
+;; lock is held while it is called.
+(defun move-pointer (input to-x to-y by-x by-y)
+  (let ((mine nil))
     (clara:with-lock-held (*lock*)
-      (setq x (max 0 (min (+ (or to-x *x*) by-x) (1- *width*)))
-            y (max 0 (min (+ (or to-y *y*) by-y) (1- *height*))))
-      (unless (and (= x *x*) (= y *y*) (= buttons *buttons*))
-        (setq *x* x
-              *y* y
-              *buttons* buttons
-              changed t)))
-    ;; Whoever waits for the event finds that the function has been told.
-    (when changed
-      (when *pointer-to*
-        (deliver *pointer-to* x y buttons))
-      (clara:signal-event *changed*))))
+      (let ((x (max 0 (min (+ (or to-x *x*) by-x) (1- *width*))))
+            (y (max 0 (min (+ (or to-y *y*) by-y) (1- *height*))))
+            (buttons (input-buttons input)))
+        (dolist (other *inputs*)
+          (setq buttons (logior buttons (input-buttons other))))
+        (unless (and (= x *x*) (= y *y*) (= buttons *buttons*))
+          (setq *x* x
+                *y* y
+                *buttons* buttons
+                *told* (append *told* (list (list x y buttons))))
+          (unless *telling*
+            (setq *telling* t
+                  mine t)))))
+    (when mine
+      (tell-pointer))))
+
+;; Whoever waits for the event finds that the function has been told. A
+;; thread that is stopped while it tells leaves what is still in the list
+;; to the thread of the next change, which tells it first.
+(defun tell-pointer ()
+  (let ((done nil))
+    (unwind-protect
+         (loop
+           (let ((next nil))
+             (clara:with-lock-held (*lock*)
+               (if *told*
+                   (setq next (car *told*)
+                         *told* (cdr *told*))
+                   (setq *telling* nil
+                         done t)))
+             (when done
+               (return))
+             (when *pointer-to*
+               (deliver *pointer-to* (first next) (second next) (third next)))
+             (clara:signal-event *changed*)))
+      (unless done
+        (clara:with-lock-held (*lock*)
+          (setq *telling* nil))))))
 
 ;;; A device
 ;;;
@@ -198,8 +240,6 @@
   reports           ; the reports that have come and are not taken in yet, the oldest first,
   lock event        ; what keeps that list whole, and what says that it has grown,
   thread)           ; and the thread that takes them in
-
-(defvar *inputs* nil) ; the devices that START found and opened
 
 ;; A key went down (1) or up (0), or says that it is still down (2).
 (defun key-event (input key value)
@@ -262,17 +302,14 @@
              ((= code 1) (setf (input-dy input) (+ (input-dy input) value)))))
     (3 (cond ((= code 0) (setf (input-ax input) value))
              ((= code 1) (setf (input-ay input) value))))
-    (0 (let ((buttons (input-buttons input)))
-         ;; A button is down when it is down on any of the devices.
-         (dolist (other *inputs*)
-           (setq buttons (logior buttons (input-buttons other))))
-         (move-pointer (and (input-ax input) (scale (input-ax input) (input-x-limits input) *width*))
-                       (and (input-ay input) (scale (input-ay input) (input-y-limits input) *height*))
-                       (input-dx input) (input-dy input) buttons)
-         (setf (input-dx input) 0
-               (input-dy input) 0
-               (input-ax input) nil
-               (input-ay input) nil)))))
+    (0 (move-pointer input
+                     (and (input-ax input) (scale (input-ax input) (input-x-limits input) *width*))
+                     (and (input-ay input) (scale (input-ay input) (input-y-limits input) *height*))
+                     (input-dx input) (input-dy input))
+       (setf (input-dx input) 0
+             (input-dy input) 0
+             (input-ax input) nil
+             (input-ay input) nil))))
 
 ;;; The device's side
 ;;;

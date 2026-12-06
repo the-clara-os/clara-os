@@ -5072,7 +5072,7 @@ request and on main, and with 0.0.93 3,055 of the tests pass.
   SBCL is already what `make test` tests the Lisp files under.
 - **A process for each chapter, several at once.** The chapters need
   nothing of each other after the files that the suite loads before the
-  first. A form has ten seconds, after which a thread interrupts it as
+  first. A form has twenty seconds, after which a thread interrupts it as
   Ctrl-C would. A form that ends the program, or that the program does
   not come back from, costs its chapter that process and not the run:
   the next one is handed again the forms that ran no test, for what they
@@ -5812,6 +5812,77 @@ the code it is in.
   a number of 64 bits has twenty at the most, and the sign and what
   fills the field are written one character at a time: zeroes after the
   sign, spaces before it, as they were.
+
+## A press that nobody made, a pass that stopped collecting, and two limits of CI (decided for issues #431, #443, #359 and #430, 2026-12-06)
+
+Four things that made a run of CI fail with nothing wrong in the change
+it ran for. Two were bugs of the system and two were limits.
+
+- **The pointer's changes are heard in the order in which they
+  happened** (#431). A button is down when it is down on any device, and
+  each device has a thread. `handle-event` in lisp/input.lisp read the
+  buttons of all the devices with no lock held, and `move-pointer` wrote
+  them with the pointer's lock held and told the window manager once the
+  lock was free. So a mouse that moved could read the buttons while the
+  tablet still had one down, and write and tell after the tablet's
+  thread had said that it came up: the window manager heard "up" and
+  then "down", a press that nobody made, and the pointer kept a button
+  down that nobody held until its next move.
+  Of the five ways that the issue names, Julio took the second. The
+  buttons are read where the place is, in `move-pointer` with the
+  pointer's lock held, so what is written is what was true at that
+  moment. What the function of `send-pointer-to` is to hear goes into a
+  list in the same step, and one thread at a time tells it: the thread
+  that finds nobody telling, which goes on until the list is empty
+  (`tell-pointer`). No thread was added for it, and no lock is held
+  while the function is called, so an application that starts at a
+  click keeps no device waiting for a lock. A device whose change is
+  put behind another's does not wait for it to be told. The event of
+  `pointer-changed` is still signalled after the function has heard a
+  change, once for each.
+  What it costs: the function is in one thread at a time now, so while
+  it is busy with one change, the start of an application for one, the
+  changes of another device wait in the list, where they used to be
+  told at once from their own thread, in the middle of the first. One
+  device alone is told as it was, each change before its thread takes
+  the next. And a thread that is stopped while it tells, a device of
+  USB that is taken away for one, leaves what is still in the list to
+  the thread of the next change, which tells it first.
+  Not taken: one lock around the three, which the start of an
+  application would have held; telling the window manager only that
+  something changed, which loses a button that goes down and comes up
+  between two looks; and changing the session alone, which leaves the
+  press to a person with two devices.
+
+- **A thread that is interrupted goes on collecting** (#443). A safe
+  point is a look at a word, and `attend` (kernel/lisp/eval.c) clears
+  the word before it looks at anything; what is still to be looked at
+  sets it again. While every safe point is to collect, the function
+  that collects does that, and `attend` returned before it came to that
+  function when the thread was interrupted from the keyboard or told to
+  stop. From then on a safe point found nothing to look at until
+  something else set the word, so the boot that collects at every safe
+  point no longer did after the text of its self-test that breaks a
+  loop from the keyboard, for seven texts in most boots and for all
+  that followed in some. `attend` sets the word again in those two
+  returns now, while every safe point is to collect or the compiler's
+  self-test watches its safe points (`lisp_collecting_every`,
+  kernel/lisp/heap.c).
+
+- **Twenty-five minutes for the boot that collects at every safe
+  point** (#359). It had fifteen, `TIMEOUT=900` in its line of the
+  Makefile, took 886 to 889 seconds on a slow runner and was stopped
+  there twice on 2026-12-06. Julio chose more time, `TIMEOUT=1500`,
+  over a cheaper boot: leaving the function that fills the stack out of
+  that pass gives back 3% and one test less. The boot's job has
+  forty-five minutes and takes eighteen when the boot runs for fifteen.
+
+- **Twenty seconds for a form of the ANSI suite** (#430). A form had
+  ten (`*limit*` in tools/ansi/rt.lisp), and one test, SUBTRACT.4, takes
+  seven to eleven on a runner, where twenty-four processes share four
+  processors. Julio chose the longer limit over asking such a test
+  again alone and over forgiving a test that was near its limit on
+  main. A form that never ends costs its chapter ten seconds more.
 
 ## Conventions
 

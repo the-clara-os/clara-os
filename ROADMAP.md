@@ -6556,6 +6556,67 @@ Infrastructure, done:
   page of their own in both kernels. The AArch64 kernel is 4,096 bytes
   smaller, 704,512 for 708,608, and the x86_64 one as long as it was.
 
+- **A press that nobody made** (2026-12-06, version 0.0.116). The
+  buttons of the pointer are read where they are written, with the
+  pointer's lock held, and the window manager hears the pointer's
+  changes in the order in which they happened (issue #431, the second
+  of its five ways, Julio's choice): `move-pointer` in lisp/input.lisp
+  puts each change into a list in that step, and `tell-pointer`, in the
+  thread that finds nobody telling, tells them until the list is
+  empty. Before, a mouse that moved while the tablet let a button go
+  could read the button down, and write and tell it after the tablet
+  had said that it came up. A first session of CI failed by that four
+  times in two days, in each of the three steps that let a button go
+  and move at once, the last time on main after the merge of #445.
+  How it was checked. A host test has the tablet press and let go a
+  thousand times while the mouse moves four thousand, and holds what
+  the function heard against it: a thousand presses, the place never
+  further left than before, and the last thing heard is where the
+  pointer is. With main's lisp/input.lisp it hears 998 presses. And the
+  issue's two waits, planted in the two threads, 20 ms before the
+  tablet takes a button's release in and 60 ms before the mouse moves
+  the pointer: this piece's first AArch64 session passes, three times
+  of three. Main's, with the 60 ms between its reading of the buttons
+  and its move, does not get past the session's first step of the
+  pointer, twice of two: the mouse writes back "no button" after the
+  tablet's press, and the step waits for a button without end.
+  DESIGN.md has the ways that were not taken.
+
+- **A thread that is interrupted goes on collecting** (2026-12-06,
+  version 0.0.117). The boot that collects at every safe point does so
+  to the end of its self-test (issue #443): `attend` in
+  kernel/lisp/eval.c sets the word that a safe point looks at again
+  when it returns for a break from the keyboard or for a thread that
+  is told to stop, while every safe point is to collect or the
+  compiler's self-test watches. Before, the pass no longer collected
+  after its text that breaks a loop from the keyboard, for seven texts
+  in most boots and for all that followed in some, and such a boot was
+  shorter by what it was spared.
+  How it was checked. The kernel's own line of that boot: the texts of
+  the self-test took 73,073 and 73,074 collections where main's kernel
+  took 72,682 and 72,689 in the same four boots, emulated on the Mac
+  and four at once, and the issue has the seven texts one by one. The
+  boot took 492 and 494 s for main's 494 and 496: what it does more is
+  under 1%, and less than what one boot differs from the next. 500
+  collections, emulated, take 2,180 ms for main's 2,160, and `attend`,
+  `lisp_collect` and `look_into_the_waiting` begin where they began in
+  main's kernel.
+
+- **Twenty-five minutes for the boot that collects, twenty seconds for
+  a form of the ANSI suite** (2026-12-06, issues #359 and #430; the
+  system is as it was). Two limits that a slow runner met with nothing
+  wrong in the change, both Julio's choices of the issues' ways. The
+  boot that collects at every safe point has `TIMEOUT=1500` in its line
+  of the Makefile, for 900: it took 886 to 889 s on a slow runner, was
+  stopped twice on 2026-12-06, and the piece above takes away the luck
+  of the boots that were spared collections. Its job has forty-five
+  minutes. A form of the ANSI suite has twenty seconds, for ten
+  (`*limit*` in tools/ansi/rt.lisp): SUBTRACT.4 takes seven to eleven
+  on a runner and failed the job every other run.
+  Not built: a cheaper boot (the function that fills the stack left
+  out of that pass, 3%), and a test that ran out of time asked again
+  alone.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming
