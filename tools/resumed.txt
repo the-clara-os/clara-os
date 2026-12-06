@@ -239,7 +239,7 @@ T
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))
 (KEYBOARDS AND POINTERS 3)
 > (clara.terminal:history)
-("(k)" "(p)" "(k)" "(p)" "(k)" "(loop)" "(k)")
+("(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
 > (clara:wait-event *seen* 60000)
 ^M sendkey up
 ^M sendkey ret
@@ -261,8 +261,10 @@ T
 ^M sendkey shift-0
 ^M sendkey ret
 (T OK OK)
-> (list 'stopped (clara:wait-event *seen* 60000))
-^T (loop)
+> (list 'running (clara:wait-event *seen* 60000))                       ; what never ends says in the window that it runs,
+^T (busy)
+(RUNNING T)
+> (list 'stopped (clara:wait-event *seen* 60000))                       ; and Ctrl-C stops it then: sooner, it gives the line up
 ^M sendkey ctrl-c
 ^T (k)
 (STOPPED T)

@@ -5,8 +5,10 @@
 > (clara:wait-event *seen* 60000)
 ^T (k)
 T
-> (list 'stopped (clara:wait-event *seen* 60000))
-^T (loop)
+> (list 'running (clara:wait-event *seen* 60000))                       ; what never ends says in the window that it runs,
+^T (busy)
+(RUNNING T)
+> (list 'stopped (clara:wait-event *seen* 60000))                       ; and Ctrl-C stops it then: sooner, it gives the line up
 ^M sendkey ctrl-c
 ^T (k)
 (STOPPED T)

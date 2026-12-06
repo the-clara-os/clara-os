@@ -1288,6 +1288,73 @@ Rules:
   puts bars around a few names more (issue #427): a change is held
   against SBCL with names that chance writes, and those few are what
   differs.
+- Handlers that are called, restarts, and what follows a `#` (issues
+  #397 and #398; DESIGN.md has what was decided). What holds for whoever
+  changes one:
+  - An error that C signals may have a function to call, one that
+    HANDLER-BIND bound, or INVOKE-DEBUGGER, and C cannot call it where
+    it stands. `lisp_fail` and its relations then leave with the exit
+    SIGNALLING, and the first that would undo something calls
+    `lisp_handle()` before it does (`lisp_error` in kernel/lisp/eval.c
+    has the whole account). The machine does that for compiled code, at
+    `unwind:` in vm.c, and the evaluator for a form, on its way out of
+    `eval_car`. A function in C that only returns when an exit is under
+    way needs nothing. One that binds a variable, or puts something
+    back, around a call that can fail does it for itself, after the
+    call and before the undoing, with what it holds on the value stack
+    as at a safe point: `if (g_unwind.to == SIGNALLING) lisp_handle();`,
+    as `lisp_load_text` has it. What comes of that is an exit like any
+    other. A condition that says that something is full never takes
+    this way: there is nothing to call a function with.
+  - `eval_car` has a frame for every form inside a form. What it does
+    after something went wrong is a tail call of a function that is
+    marked `COLD` (`left`, `no_value`, `no_function`, `no_form`,
+    `wrong_parts`), and never code of its own: with the test for
+    SIGNALLING written into it, its frame was 0x70 bytes for 0x60 on
+    AArch64, and a function called itself 3108 deep where it had 3455.
+    The boot report's line says so, and `objdump -d` of eval.o shows
+    the frame.
+  - `%*HANDLERS*`, `%*RESTARTS*` and the structure RESTART are Lisp's
+    (lisp/boot.lisp), and C reads them: `offer` in eval.c goes through
+    the clusters of the first, `debugger_wanted` asks whether the second
+    is empty, and the printer knows the first two slots of a restart by
+    their places (print.c). Whoever changes the shape of one changes
+    both sides. `offer` looks at the list before it follows it, like a
+    form, since anybody can bind the variable.
+  - INVOKE-DEBUGGER ends in the restart ABORT that a listener offers
+    around every form (lisp/listener.lisp, `answer`), for as long as
+    there is no debugger (#354). Whatever else comes to evaluate what a
+    person gave it offers the same, or a BREAK there goes to the top
+    level of its thread.
+  - No form of tools/language.txt or tools/objects.txt may come to
+    INVOKE-DEBUGGER under SBCL: a BREAK, an ABORT with no restart of the
+    form's own around it, an ASSERT with places that is continued, which
+    asks on the terminal. The host tests give SBCL those forms as a
+    script, and SBCL ends there. Such a form goes into
+    tools/session.txt, which only a kernel answers, or into the
+    evaluator's texts, which have `asking` for what is asked on the
+    terminal.
+  - Lisp runs for the reader, for a form after `#.` and for the
+    constructor of a `#S` (kernel/lisp/read.c). Before it does, the
+    text of the form has to be all there (`whole`), and what the reader
+    has in hand goes on the value stack (`hold`: its lists, its labels,
+    and the package that the text is read in while a feature is read in
+    KEYWORD); what comes back goes through `made`. A new place where
+    the reader calls Lisp does all three. The value stack is not there
+    yet when the reader's self-test runs, and a `lisp_push` there is a
+    fault: a text of `forms` or `refused` evaluates nothing. A text
+    with a form to evaluate goes into `evaluations`, in a string for
+    READ-FROM-STRING: a `#S` that is written into the text of a row is
+    read before the row's DEFSTRUCT is evaluated, and a label holds for
+    the whole row.
+  - `collector_selftest` says that a second lot of objects fits where
+    the first was, which holds only when no two objects of the first
+    lot are freed as one block. The reader's self-test leaves free
+    blocks behind, and two objects of that lot can come to lie side by
+    side inside one, so the test fills those blocks first, with a list
+    that it holds. When
+    it says that the heap grew by a few words after a change to the
+    reader's texts, look at the free lists before the collector.
 - The ends of a string, and what kind of character a character is
   (Julio's issues #197 and #334; DESIGN.md has what was decided).
   STRING-TRIM and its two relations are one function, `%trim`, in
@@ -2067,6 +2134,10 @@ Rules:
   itself differs by 15 seconds of 300 from one run to the next on the
   Mac, so two builds are held against each other with several boots at
   once, each in a tree of its own, where they see the same weather.
+  And when their lines agree on the collections that the texts took,
+  `texts once more in`: a boot with fewer than the others of its
+  sources stopped collecting after the text that breaks a loop from
+  the keyboard, and is shorter by them (issue #443).
 - The other files in lisp/ are the world, and each has to load under
   SBCL as it stands: the subset of Common Lisp that the evaluator has,
   no name of Common Lisp's given a new meaning (LISTEN is one), and the
@@ -2598,7 +2669,13 @@ Rules:
   before its place (issue #386): a first session that fails at `(BACK
   NEVER T)` or at `(MAXIMIZED OK (60 300) OK)` has met one of the two,
   as the sanitizers' aarch64 boot did twice on 2026-12-05, and its job
-  is run again (`gh run rerun <run> --failed`). Each step of a
+  is run again (`gh run rerun <run> --failed`). The first of the two
+  can also leave the pointer itself with a button down that nobody
+  holds, until the next move: then the step's own `pointer-at` answers
+  NEVER after its twenty seconds. `(pointer-at 0 0 0)` did on
+  2026-12-06 in the first session of the job `aarch64-stress`, the
+  first step that lets a button go and moves at once: that fits, and
+  its log showed nothing more. Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
   boot. These tests look at whole screens, which is what costs
@@ -3468,7 +3545,21 @@ Rules:
   `sendkey`, once the kernel has printed the line before the `^K`, which
   therefore has to be one that comes nowhere else. A line for the
   keyboard is short, 64 events at most, a key being four and eight with
-  Shift, and a session does not end with a `^M`. What a machine answered is in
+  Shift, and a session does not end with a `^M`. What a step sends so
+  goes at once, whatever the machine has made of the line before. So a
+  Ctrl-C for a form that was typed in a window goes in a step of its
+  own, after a step in which that form has said that it runs: `(busy)`
+  of tools/session.txt signals the event that its step waits for and
+  loops then. A Ctrl-C that reaches a window after the Enter of a line
+  and before its form gives the line up without a word, where a form
+  that is stopped leaves "error: interrupted from the keyboard", and
+  the rows after it are one higher than the later steps look for. The
+  boot `<arch>-resumed` answered `(T T T NIL NEVER)` so in two
+  sanitizer jobs on 2026-12-06, when `(loop)` and its Ctrl-C went in
+  one step and a change had moved a collection to that Enter (issue
+  #444). Where a collection falls is an accident of the build, so a
+  step does not count on what a machine gets done in the 10 ms
+  between two keys. What a machine answered is in
   build/session-<name>.txt, and `SESSION=file tools/boottest.sh <arch>`
   types another session. A boot that panics or faults fails at once,
   without waiting for the timeout. tools/resumed.txt is the session for
@@ -3651,7 +3742,15 @@ Rules:
   run and
   nothing is wrong with the change, start the job again (`gh run rerun
   <id> --failed`), put the figures on the issue of that limit, and ask
-  him with the ways that there are. The
+  him with the ways that there are. The boot that collects at every
+  safe point is the nearest to its limit: 887 of its 900 s on a slow
+  runner on 2026-12-05, and the day after twice stopped there, with
+  two forms of its session to go and with one, and once through in 889
+  (issue #359). What
+  kind a runner was is in that
+  boot's own log, in the line `the compiler compiled itself and
+  boot.lisp in`: 1,830 to 3,110 ms on nine of fourteen runs, where the
+  boot took 300 to 470 s, and 3,640 to 4,140 on five. The
   tools `make test` needs are listed at the top of the Makefile, and a
   job installs the ones that it needs in its first step, `host` without
   QEMU and the boots without SBCL; a new one goes into both in the same

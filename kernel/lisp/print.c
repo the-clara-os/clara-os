@@ -8,7 +8,9 @@
  * package, a function, a structure and a condition have no text that
  * reads back, and print as #<PACKAGE "NAME">, #<FUNCTION NAME>, #S(NAME
  * :SLOT value) and #<TYPE "what it says">. lisp_princ writes for a person: no quotes, no
- * bars, no package, and of a condition what it says and no more.
+ * bars, no package, and of a condition what it says and no more. A restart
+ * is #<RESTART NAME {40000012A458}>, and for a person what it says for
+ * itself, which a debugger lists.
  *
  * A structure of a type whose name has %PRINTED on its property list is
  * not the printer's to write: it is an instance of a class, or of a type
@@ -376,6 +378,26 @@ static void print_structure(struct printer *p, lisp x)
         print_nested(p, s->slots[0]);
         put_text(p, " :COUNT ");
         print_nested(p, s->slots[1]);
+        put_text(p, " {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "RESTART", 1) &&
+        lisp_length(s->header) == 5) { /* a restart (lisp/boot.lisp): its name, what it says for itself, and three more */
+        lisp report = s->slots[1];
+
+        if (!p->escape && (lisp_is(report, LISP_STRING) || (report == LISP_NIL && s->slots[0] != LISP_NIL))) {
+            print_object(p, report == LISP_NIL ? s->slots[0] : report); /* for a person: what it says, or its name */
+            return;
+        }
+        /* What a function of a stream writes is for Lisp to find out (%RESTART-TEXT), like the text of an instance.
+         * The restart is noted in a cons of its own, and so the one who asks knows which of the two it is to ask for
+         * (builtin.c): nothing else is noted in one. */
+        if (!p->escape && report != LISP_NIL && p->ask && left_to_lisp(p, p->ask->found ? lisp_cons(x, LISP_NIL) : x))
+            return;
+        put_text(p, "#<RESTART ");
+        print_nested(p, s->slots[0]);
         put_text(p, " {");
         put_number(p, x & ~LISP_TAG_MASK, 16);
         put_text(p, "}>");

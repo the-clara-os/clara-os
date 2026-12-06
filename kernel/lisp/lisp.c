@@ -322,6 +322,16 @@ static const struct {
     { "#()", "#()" },
     { "#(1 #(2 3) \"x\" y #\\z)", "#(1 #(2 3) \"x\" Y #\\z)" },
     { "(a #(b (c)) . #(d))", "(A #(B (C)) . #(D))" },
+    /* a vector of a length that is said, and the vector that #1A makes of a list, a vector or a string */
+    { "(#3(a) #3(a b) #0() #1A(a (b)) #1a\"ab\" #1A#(1 2))", "(#(A A A) #(A B B) #() #(A (B)) #(#\\a #\\b) #(1 2))" },
+    /* an integer in a base that is said */
+    { "(#3r102 #36rZZ #2R-101 #16r+ff)", "(11 1295 -5 255)" },
+    /* an object under a number, and the same object where the number comes back */
+    { "(#1=(a b) #1# #2=c . #1#)", "((A B) (A B) C A B)" },
+    /* what #+ and #- leave out is read past, whatever of the # syntax it is: nothing of it is made or evaluated,
+       and a label there is the label of nothing */
+    { "(#+nope #.(a) #+nope #p\"x\" #+nope #c(1 2) #+nope #*101 #+nope #36r?! #+nope #S(a) #+nope #2A(()) #+nope #1=b #+nope #1# #1=(c) #1#)",
+      "((C) (C))" },
     /* and a piece of a program */
     { "(defun fact (n) \"n!\" (if (> n 1) (* n (fact (1- n))) 1))",
       "(DEFUN FACT (N) \"n!\" (IF (> N 1) (* N (FACT (1- N))) 1))" },
@@ -367,13 +377,43 @@ static const struct {
     { "#:a:b", LISP_READ_ERROR },
     { "#<PACKAGE \"KEYWORD\">", LISP_READ_ERROR },
     { "#q", LISP_READ_ERROR },
-    { "#3(a)", LISP_READ_ERROR },
+    { "#2(a b c)", LISP_READ_ERROR }, /* more items than the vector is to have, */
+    { "#3()", LISP_READ_ERROR },      /* none to fill it with, */
+    { "#4000000000(a)", LISP_READ_ERROR }, /* and more than there is room for */
+    { "#99999999999(a)", LISP_READ_ERROR },
+    { "#*101", LISP_READ_ERROR }, /* what there are no objects for yet */
+    { "#2A((1 2) (3 4))", LISP_READ_ERROR },
+    { "#A(1)", LISP_READ_ERROR },
+    { "#p\"file\"", LISP_READ_ERROR },
+    { "#C(1 2)", LISP_READ_ERROR },
+    { "#1A5", LISP_READ_ERROR },
+    { "#r10", LISP_READ_ERROR }, /* a base that is not said, or is none, and a digit that the base has not got */
+    { "#1r0", LISP_READ_ERROR },
+    { "#37r10", LISP_READ_ERROR },
+    { "#3r3", LISP_READ_ERROR },
+    { "#3r", LISP_READ_ERROR },
+    { "#3x10", LISP_READ_ERROR },
+    { "#1'a", LISP_READ_ERROR },
+    { "#1=#1#", LISP_READ_ERROR }, /* a label for nothing but itself, one that is used twice, and one that nothing has */
+    { "(#1=a #1=b)", LISP_READ_ERROR },
+    { "(#1=a #2#)", LISP_READ_ERROR },
+    { "#1=(a #.(b #1#))", LISP_READ_ERROR }, /* and one inside a #. or a #S whose object is not all read yet */
+    { "#1=(a #S(b :c #1#))", LISP_READ_ERROR },
+    { "#=a", LISP_READ_ERROR },
+    { "##", LISP_READ_ERROR },
+    { "#S(nothing-of-the-kind :a 1)", LISP_READ_ERROR },
+    { "#S 5", LISP_READ_ERROR },
+    { "`#1A(a ,b)", LISP_READ_ERROR },
+    { "#1=", LISP_READ_SHORT },
+    { "#1A", LISP_READ_SHORT },
+    { "#12", LISP_READ_SHORT },
+    { "#S(a", LISP_READ_SHORT },
     { "#+", LISP_READ_SHORT },
     { "#+clara", LISP_READ_SHORT },
     { "#-nope (a", LISP_READ_SHORT },
     { "(a #+clara)", LISP_READ_ERROR },
     { "#+ ) a", LISP_READ_ERROR },
-    { "#+nope #.(a) b", LISP_READ_ERROR }, /* what is left out still has to be syntax that the reader knows */
+    { "#+nope #q b", LISP_READ_ERROR }, /* what is left out still has to be syntax that the reader knows */
     { ",a", LISP_READ_ERROR },
     { ",@a", LISP_READ_ERROR },
     { "`(a ,,b)", LISP_READ_ERROR }, /* two commas to one backquote */
@@ -1627,7 +1667,9 @@ static const struct {
     { "(handler-case (go nowhere) (control-error () 'control))", "CONTROL" },
     { "(defun deeper (n) (+ 1 (deeper n))) (handler-case (deeper 1) (error () 'an-error) (storage-condition () 'full))",
       "FULL" },
-    { "(handler-case (make-array 4000000000) (storage-condition (c) (format nil \"~A\" c)))",
+    /* and a function of HANDLER-BIND's is not called for it: there is nothing to call one with */
+    { "(handler-case (handler-bind ((storage-condition (lambda (c) (throw 'full 'called)))) (catch 'full (make-array 4000000000)))"
+      " (storage-condition (c) (format nil \"~A\" c)))",
       "\"the heap is full: there is no room for an object that large\"" },
     { "(handler-case 1 (no-such-type () 2))",
       "error: HANDLER-CASE has a clause for NO-SUCH-TYPE, which is not the name of a type of condition" },
@@ -1674,6 +1716,82 @@ static const struct {
       "(CLARA.LOADED::NOT-A-LIST \"CLARA.SELF-TEST\")" },
     { "(type-error-expected-type (make-condition 'type-error :datum 1))",
       "error: the slot EXPECTED-TYPE of #<TYPE-ERROR :DATUM 1> has no value" },
+    /* HANDLER-BIND: the function is called where the condition was signalled, before anything is left, for an
+       error of the substrate's as for one of ERROR's; one that returns has declined; one that is called sees the
+       handlers outside its own and no others; and a HANDLER-CASE that is nearer comes first */
+    { "(let ((seen nil)) (list (handler-case (handler-bind ((error (lambda (c) (push 'asked seen))))"
+      " (unwind-protect (car 5) (push 'left seen))) (type-error () (reverse seen)))"
+      " (block b (handler-bind ((error (lambda (c) (return-from b (princ-to-string c))))) (error \"~A is wrong\" 'this)))"
+      " (handler-bind ((error (lambda (c) (push 'outer seen)))) (handler-case (car 5) (error () 'nearer)))"
+      " (handler-case (handler-bind ((error (lambda (c) (push 1 seen)))) (handler-bind ((error (lambda (c)"
+      " (push 2 seen) (error \"its own\")))) (error \"the first\"))) (error (c) (list (princ-to-string c) seen)))))",
+      "((ASKED LEFT) \"THIS is wrong\" NEARER (\"its own\" (1 2 LEFT ASKED)))" },
+    /* restarts: a clause of RESTART-CASE with the arguments it was invoked with, WITH-SIMPLE-RESTART's two
+       values, what a restart says for itself, which ones are in force, and none once the form is left */
+    { "(list (restart-case (+ 1 (invoke-restart 'twice 4)) (twice (n) (* 2 n)))"
+      " (multiple-value-list (with-simple-restart (skip \"Skip it\") (invoke-restart 'skip)))"
+      " (restart-case (list (princ-to-string (find-restart 'again)) (mapcar #'restart-name (compute-restarts)))"
+      " (again () :report \"Try it again\" nil) (other () nil))"
+      " (find-restart 'again) (handler-case (invoke-restart 'again) (control-error () 'none)))",
+      "(8 (NIL T) (\"Try it again\" (AGAIN OTHER)) NIL NONE)" },
+    /* a function of HANDLER-BIND picks the restart: MUFFLE-WARNING of WARN, CONTINUE of CERROR and of ASSERT, and
+       one of a program's own for an error of the substrate's */
+    { "(let ((n 0)) (handler-bind ((warning #'muffle-warning) (error (lambda (c) (incf n) (use-value 7 c) (continue c))))"
+      " (list (warn \"not said\") (cerror \"Go on\" \"~A is in the way\" 'this) (restart-case (car 5) (use-value (v) v))"
+      " (assert (> n 3)) n)))",
+      "(NIL NIL 7 NIL 4)" },
+    /* an error that nothing handles goes to the function in *DEBUGGER-HOOK*, with the function itself for its
+       second argument and the variable NIL meanwhile; and BREAK, with no debugger to stop in, says so on the
+       terminal and takes the restart ABORT, whose function may take the CONTINUE that BREAK offers */
+    { "(progn (defun hooked (c hook) (throw 'out (list (princ-to-string c) *debugger-hook* (eq hook #'hooked))))"
+      " (let ((*debugger-hook* #'hooked)) (list (catch 'out (error \"nobody took ~A\" 'this)) (catch 'out (car 'x))"
+      " (with-output-to-string (*query-io*) (restart-case (break \"now at ~A\" 1) (abort () nil)))"
+      " (with-output-to-string (*query-io*)"
+      " (restart-bind ((abort (lambda () (continue)))) (princ (list (break) 'went-on) *query-io*))))))",
+      "((\"nobody took THIS\" NIL T) (\"CAR wants a list, and X is not one\" NIL T) \"break: now at 1\""
+      " \"break: BREAK was called(NIL WENT-ON)\")" },
+    /* with no function there, INVOKE-DEBUGGER says the condition on the terminal and takes the innermost ABORT
+       that is for it, for an error of the substrate's as well; and CONTINUE, USE-VALUE and STORE-VALUE do nothing
+       when no restart has their name */
+    { "(let ((one (make-condition 'simple-error :format-control \"one\"))"
+      " (two (make-condition 'simple-error :format-control \"two\")))"
+      " (list (continue) (use-value 1) (store-value 2)"
+      " (with-output-to-string (*query-io*) (princ (restart-case (car 5) (abort () 'gave-up)) *query-io*))"
+      " (with-output-to-string (*query-io*) (princ (restart-case (restart-case (with-condition-restarts one"
+      " (list (find-restart 'abort)) (invoke-debugger two)) (abort () 'inner)) (abort () 'outer)) *query-io*))))",
+      "(NIL NIL NIL \"error: CAR wants a list, and 5 is not oneGAVE-UP\" \"error: twoOUTER\")" },
+    /* and with no ABORT in force the condition goes to the top level, as one that nothing handled */
+    { "(progn (invoke-debugger (make-condition 'simple-error :format-control \"to the top\")) 'came-back)",
+      "error: to the top" },
+    /* #.: the value of a form, evaluated while the text is read, once the text of the form around it is all
+       there and not before; refused while *READ-EVAL* is NIL; and what the form ends with instead of a value is
+       what comes out of the read: a condition of its own, or a THROW with its values */
+    { "(let ((n 0)) (defun counted () (setq n (+ n 1))) (list '#.(+ 1 2) (read-from-string \"(a #.(counted) #.(list (counted) 'b))\")"
+      " (handler-case (read-from-string \"(a #.(counted)\") (end-of-file () n))"
+      " (let ((*read-eval* nil)) (handler-case (read-from-string \"#.(counted)\") (reader-error () n)))"
+      " (handler-case (read-from-string \"(a #.(car 'b))\") (type-error (c) (type-error-datum c)))"
+      " (multiple-value-list (catch 'out (read-from-string \"(a #.(throw 'out (values (counted) 'thrown)))\")))))",
+      "(3 (A 1 (2 B)) 2 2 B (3 THROWN))" },
+    /* #n= and #n#: the same object again, inside itself too, which makes a list that leads back into itself; and
+       the lists that the reader is in the middle of are still there after a collection that a #. brought on */
+    { "(let ((x '(#1=(a b) #1# . #2=(c . #2#))) (y '#3=(a #4=#(b #3# #4#) #.(progn (cl::%collect) 'c) . #3#)))"
+      " (list (eq (car x) (cadr x)) (caddr x) (eq (cddr x) (cdddr x)) (car y) (eq y (aref (cadr y) 1))"
+      " (eq (cadr y) (aref (cadr y) 2)) (caddr y) (eq y (cdddr y))))",
+      "(T C T A T T C T)" },
+    /* a form after #. in the feature of a #+ or a #-: it is evaluated with KEYWORD for the package, the
+     * collector may come by, and the package is what it was afterwards, whether the form went well or not, and
+     * although the form did away with it */
+    { "(let ((p *package*)) (list (read-from-string"
+      " \"(#+#.(cl:progn (cl::%collect) '(:and)) a #-#.(cl:progn (cl::%collect) '(:and)) b)\")"
+      " (handler-case (read-from-string \"(#+#.(cl:car 5) a b)\") (type-error () 'failed)) (eq p *package*)"
+      " (let ((*package* (make-package \"ASIDE\")))"
+      " (read-from-string \"#+#.(cl:progn (cl:delete-package \\\"ASIDE\\\") (cl::%collect) '(:and)) a\")"
+      " (packagep *package*))))",
+      "((A) FAILED T T)" },
+    /* #S: a structure as the printer writes one, made by the constructor that DEFSTRUCT gave its type */
+    { "(progn (defstruct spot x (y 2)) (let ((s (read-from-string (prin1-to-string (list (make-spot :x '(1)) (read-from-string \"#s(spot y 3)\"))))))"
+      " (list s (spot-p (car s)) (spot-x (cadr s)) (handler-case (read-from-string \"#S(spot :z 1)\") (program-error () 'no-z)))))",
+      "((#S(SPOT :X (1) :Y 2) #S(SPOT :X NIL :Y 3)) T NIL NO-Z)" },
     /* unwind-protect */
     { "(let ((log nil)) (list (unwind-protect 1 (push 'cleaned log)) log))", "(1 (CLEANED))" },
     { "(multiple-value-list (unwind-protect (values 1 2) (values 3 4)))", "(1 2)" },
@@ -1750,6 +1868,10 @@ static const struct {
       "(T \"Keep IT? (y or n) \nPlease type \\\"y\\\" for yes or \\\"n\\\" for no.\nKeep IT? (y or n) \")" },
     /* YES-OR-NO-P wants the word, with spaces around it or without, and there need be no question */
     { "(asking '(\" NO \") #'yes-or-no-p)", "(NIL \"(yes or no) \")" },
+    /* ASSERT with places: once CONTINUE has been chosen, each of them is asked about, and the test is made again */
+    { "(asking '(\"y\" \"(+ 3 4)\") (lambda () (let ((x 1))"
+      " (handler-bind ((error (lambda (c) (continue c)))) (assert (> x 5) (x) \"~A is too small\" x)) x)))",
+      "(7 \"The value of X is 1.\nDo you want to give it another? (y or n) \nType a form to be evaluated: \")" },
     { "(list (streamp *query-io*) (handler-case (let ((*query-io* 5)) (y-or-n-p)) (error (c) (princ-to-string c))))",
       "(T \"5 is not a stream that can be written to\")" },
     /* the reader, from Lisp */
@@ -2663,6 +2785,16 @@ static void eval_selftest(void)
     heap_report();
 }
 
+/* Was that object made where the heap ended, at *END? Then the heap ends
+ * after it now. */
+static int at_the_end(const lisp *object, uint64_t *end)
+{
+    if ((uint64_t)(uintptr_t)object != *end)
+        return 0;
+    *end += lisp_object_words(*object) * sizeof(lisp);
+    return 1;
+}
+
 /* The collector. Objects that are held, on the evaluator's stack, with as
  * many again that nothing holds made in between them: after a collection
  * the first are what they were and the second are gone, and what is made
@@ -2670,7 +2802,15 @@ static void eval_selftest(void)
  * collector work: more of them wait to be looked into at one time than it
  * has room for, a list is longer than any C stack is deep, and a cons
  * leads back to itself. Once nothing is held any more, the heap is what
- * it was before. */
+ * it was before.
+ *
+ * The blocks that the reader's self-test left free are filled before any
+ * of that, with a list that is held. Made in one of those, two objects
+ * that nothing holds can come to lie side by side, where each of the rest
+ * lies between two that are held: the collector makes one free block of
+ * the two, of a length that nothing asks for afterwards, and as much again
+ * does not fit any more where the first lot was. Which objects come to
+ * lie so depends on every text of the reader's self-test. */
 static void collector_selftest(void)
 {
     enum { ITEMS = 10000, LINKS = 50000 };
@@ -2683,6 +2823,17 @@ static void collector_selftest(void)
     lisp_collect(); /* what the reader's self-test left behind */
     lisp_heap_state(&before);
     frames = pmm_free_frames();
+
+    /* A vector of two words and a cons of three, until both go to the end of the heap: any block that is
+     * left free is long enough for the one or for the other. */
+    lisp_push(LISP_NIL);
+    for (uint64_t end = VM_HEAP_BASE + before.size, full = 0; !full;) {
+        lisp filler = lisp_make_vector(1);
+
+        full = (uint64_t)at_the_end((const lisp *)lisp_as_vector(filler), &end);
+        base[0] = lisp_cons(filler, base[0]);
+        full &= (uint64_t)at_the_end((const lisp *)lisp_as_cons(base[0]), &end);
+    }
 
     wide = lisp_make_vector(ITEMS);
     lisp_push(wide);
@@ -2699,7 +2850,7 @@ static void collector_selftest(void)
     for (uint64_t i = 0; i < LINKS; i++) {
         made += 2 + i % 5;
         lisp_make_vector(1 + i % 5);
-        base[1] = list = lisp_cons(lisp_fixnum((int64_t)i), list);
+        base[2] = list = lisp_cons(lisp_fixnum((int64_t)i), list);
     }
     ring = lisp_cons(wide, LISP_NIL);
     lisp_as_cons(ring)->cdr = ring;

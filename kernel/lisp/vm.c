@@ -917,8 +917,14 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
         continue;
 
     unwind:
-        /* An exit is under way, and g_unwind says where to. It passes the records of this call, the
-         * innermost first, until one takes it. */
+        /* An exit is under way, and g_unwind says where to. A condition that waits for the functions of
+         * HANDLER-BIND has them called first, here, with everything of this call still in force
+         * (lisp_error, eval.c): what the call holds is on the stack, and what comes of it is an exit
+         * like any other. It passes the records of this call, the innermost first, until one takes it. */
+        if (g_unwind.to == SIGNALLING) {
+            watched();
+            lisp_handle();
+        }
         while (records) {
             unsigned kind, pad;
 
