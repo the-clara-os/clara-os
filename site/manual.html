@@ -1796,6 +1796,7 @@ error: the thread #&lt;THREAD "spinner"&gt; was stopped</pre>
     <ul>
       <li><code>clara:make-thread</code> starts a function of no arguments in a thread of its own, and <code>clara:join-thread</code> waits for it and gives what the function gave.</li>
       <li>A thread that ends with an error says so on the console, and the error is what <code>join-thread</code> then reports. The other threads go on.</li>
+      <li>A thread that is stopped while it reads or writes a disk is stopped when the disk has answered, and so is a form that <kbd>Ctrl-C</kbd> stops.</li>
       <li>A lock is held by one thread at a time. <code>clara:with-lock-held</code> takes it for the forms inside and gives it back whichever way they end.</li>
       <li>An event counts how often it was signalled. <code>clara:wait-event</code> waits until it has been, and takes one off the count. With a number of milliseconds as its second argument it waits no longer than that, and gives <code>NIL</code> when the time ran out.</li>
       <li><code>(sleep 2)</code> waits two seconds. The other threads run meanwhile.</li>

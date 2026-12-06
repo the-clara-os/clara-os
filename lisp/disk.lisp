@@ -63,6 +63,16 @@
 ;; no more. A disk that a variable has kept from an earlier start, in a
 ;; world that was saved, is not asked: its queue and its page frame are
 ;; somebody else's memory by now.
+;;
+;; A request that the device has is not given up (issue #174). A thread
+;; that is stopped, by DESTROY-THREAD or by Ctrl-C, stops when the answer
+;; is there, or when the disk has run out of the time it may take: the
+;; device writes its answer, and the sectors of a read, into memory that
+;; the thread gives back as it leaves, and an answer that nobody took was
+;; taken by the next request for its own. So the request is made and
+;; waited for in the cleanup of an UNWIND-PROTECT, where a thread is
+;; neither stopped nor interrupted, as a request of a disk of USB is
+;; waited for (CLARA.USB:IN-TURN).
 (defun ask (disk type sector data)
   (clara:with-lock-held ((disk-lock disk))
     (when (disk-gone disk)
@@ -73,27 +83,33 @@
       (error "the disk ~A left a request unanswered, and is asked nothing more" (disk-name disk)))
     (when (disk-usb disk)
       (return-from ask (usb-ask disk type sector data)))
-    (let ((frame (disk-request disk))
-          (queue (disk-queue disk))
-          (event (clara.virtio:device-event (disk-device disk)))
-          (waited 0))
-      (setf (clara.unsafe:memory-32 frame) type
-            (clara.unsafe:memory-32 (+ frame 4)) 0
-            (clara.unsafe:memory-64 (+ frame 8)) sector
-            (clara.unsafe:memory-8 (+ frame 16)) 255) ; which no device answers
-      (clara.virtio:queue-add queue
-                              (append (list (list frame 16 nil)) data (list (list (+ frame 16) 1 t)))
-                              disk)
-      (clara.virtio:queue-notify queue)
-      (loop
-        (when (clara.virtio:queue-take queue)
-          (return))
-        (unless (clara:wait-event event 100)
-          (setq waited (+ waited 100))
-          (when (>= waited *patience*)
-            (setf (disk-failed disk) t)
-            (error "the disk ~A has not answered a request in ~D milliseconds" (disk-name disk) waited))))
-      (clara.unsafe:memory-8 (+ frame 16)))))
+    (let ((answer nil))
+      (unwind-protect nil
+        (setq answer (virtio-ask disk type sector data)))
+      answer)))
+
+(defun virtio-ask (disk type sector data)
+  (let ((frame (disk-request disk))
+        (queue (disk-queue disk))
+        (event (clara.virtio:device-event (disk-device disk)))
+        (waited 0))
+    (setf (clara.unsafe:memory-32 frame) type
+          (clara.unsafe:memory-32 (+ frame 4)) 0
+          (clara.unsafe:memory-64 (+ frame 8)) sector
+          (clara.unsafe:memory-8 (+ frame 16)) 255) ; which no device answers
+    (clara.virtio:queue-add queue
+                            (append (list (list frame 16 nil)) data (list (list (+ frame 16) 1 t)))
+                            disk)
+    (clara.virtio:queue-notify queue)
+    (loop
+      (when (clara.virtio:queue-take queue)
+        (return))
+      (unless (clara:wait-event event 100)
+        (setq waited (+ waited 100))
+        (when (>= waited *patience*)
+          (setf (disk-failed disk) t)
+          (error "the disk ~A has not answered a request in ~D milliseconds" (disk-name disk) waited))))
+    (clara.unsafe:memory-8 (+ frame 16))))
 
 ;; COUNT sectors from SECTOR on, read into the memory at ADDRESS or written
 ;; from it.
