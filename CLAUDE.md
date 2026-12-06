@@ -1256,6 +1256,38 @@ Rules:
   tenth more of the file is a tenth more for each of them. Time that
   boot on main's build and on the branch's after a change to this file
   (`NO_HVF=1`, where CI is: the Mac's own processor hides it).
+- Counts (lisp/boot.lisp; Julio's issue #410; DESIGN.md has what was
+  decided). DOTIMES hands a count that is not written out as an integer
+  through %TIMES when the loop begins, a function in C (builtin.c) that
+  gives an integer back and refuses anything else. What stands in that
+  macro is what every loop of the world compiles and runs. A function
+  in Lisp in that place, and the same look written out into the loop,
+  each cost the boot that collects at every safe point 2%: the first is
+  a safe point at the start of every loop that runs, and the second is
+  four forms more that the session of that boot compiles and translates
+  for each of its two loops. Measure that boot, four at once, before
+  anything is added to the macro. NTH, NTHCDR and the place that SETF
+  writes walk with %NTHCDR, which refuses a count that is no integer,
+  or is below zero, under the name that it was called by, and is
+  written without a macro, which the evaluator would work out again at
+  every call. What they and %TIMES refuse is a TYPE-ERROR with the
+  count for its datum, as it is in SBCL. The evaluator's texts hold what
+  DOTIMES says, and tools/language.txt what NTH and NTHCDR say: a text
+  that ends in an error is the dearest kind for that boot, and one more
+  of them is not put there for words that the transcript holds.
+- A name between bars (kernel/lisp/print.c, `needs_bars`; Julio's issue
+  #411; DESIGN.md has what was decided). The printer puts bars around a
+  name that the reader would not read back as that symbol, and around
+  one that could be a number to another Lisp. `lisp_potential_number`
+  (read.c) is the standard's rule for that (2.3.1.1 of the HyperSpec),
+  in base ten, and stands beside `lisp_number_syntax`, which says what a
+  number is here. Whatever the one calls a number the other has to call
+  a potential number: a new kind of number, a ratio or another radix,
+  changes both, and the reader's texts in lisp.c hold the edges of
+  both. The rule is the standard's and not SBCL's own routine, which
+  puts bars around a few names more (issue #427): a change is held
+  against SBCL with names that chance writes, and those few are what
+  differs.
 - The ends of a string, and what kind of character a character is
   (Julio's issues #197 and #334; DESIGN.md has what was decided).
   STRING-TRIM and its two relations are one function, `%trim`, in
@@ -2559,7 +2591,14 @@ Rules:
   with a thread, and a move and a press that were sent in one step came
   in the other order on x86_64, where the press then landed before the
   move. A button that comes up may share a step with the move after it,
-  where nothing is held that the move would take along. Each step of a
+  where nothing is held that the move would take along. Such a step can
+  end in a press that nobody made, when the mouse's thread gives way to
+  the tablet's between reading the buttons and telling the window
+  manager (issue #431), and the size of a window can be read a moment
+  before its place (issue #386): a first session that fails at `(BACK
+  NEVER T)` or at `(MAXIMIZED OK (60 300) OK)` has met one of the two,
+  as the sanitizers' aarch64 boot did twice on 2026-12-05, and its job
+  is run again (`gh run rerun <run> --failed`). Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
   boot. These tests look at whole screens, which is what costs
@@ -3746,10 +3785,15 @@ Rules:
   next one is held against. A change to the language says in its pull
   request what the suite gained by it, and its entry in ROADMAP.md the
   new count.
-  The run takes forty seconds on the Mac and a minute and a half on a
-  runner, and the Mac, the container below and the runner count the same
-  3,055. Nearly all of that time is ten seconds in every chapter for one
-  form of the suite's that ClaraOS never comes back from (issue #396).
+  The run took forty seconds on the Mac and a minute and a half on a
+  runner, and the Mac, the container below and the runner counted the
+  same 3,055, until 0.0.109: nearly all of that time was ten seconds in
+  every chapter for one form of the suite's that ClaraOS never came
+  back from, NCONC of a list with itself (issue #396). A run takes 45
+  seconds on a runner since. One test, SUBTRACT.4, takes all of its ten
+  seconds there, and fails the job every other run whatever the pull
+  request changed (issue #430): read the summary's "No longer passing"
+  before taking a failed job for the change's doing.
   In the container `make ansi` needs git as well, which the list of
   CI's packages does not have.
   The workflow can only be started by hand once it is on main; a change

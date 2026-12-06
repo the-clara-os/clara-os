@@ -220,8 +220,22 @@ static const struct {
     { "1+", "1+" },
     { "+", "+" },
     { "-", "-" },
-    { "1e", "1E" },
-    { "1/", "1/" },
+    /* a name that could be a number to another Lisp is written between bars as well (CLHS 2.3.1.1): digits with
+       signs, points, slashes, ^ and _ and letters that stand alone, unless it has no digit, begins with a letter or
+       a slash, or ends with a sign */
+    { "1e", "|1E|" },
+    { "1/", "|1/|" },
+    { "+.e2", "|+.E2|" },
+    { "1/2/3", "|1/2/3|" },
+    { "1_000", "|1_000|" },
+    { "^2", "|^2|" },
+    { "1e5x", "|1E5X|" },
+    { "1ex", "1EX" },
+    { "+.e", "+.E" },
+    { "e1", "E1" },
+    { "/5", "/5" },
+    { "1e-", "1E-" },
+    { "1%", "1%" },
     { "a.b", "A.B" },
     { ".b", ".B" },
     { "|.|", "|.|" },
@@ -1105,6 +1119,19 @@ static const struct {
       " (list (nconc a nil b) a b (nconc) (nconc nil) (nconc nil 5) (nconc (list 1) 2) (nconc (list 1) nil)))",
       "((1 2 3) (1 2 3) (3) NIL NIL 5 (1 . 2) (1))" },
     { "(nconc 5 (list 1))", "error: NCONC joins lists, and 5 is none" },
+    /* the last list is not walked, so a list can be joined to itself, which leads it back to its start; and an
+       empty list after one that ends in something else takes that end off */
+    { "(let ((x (list 'a 'b 'c)) (y (list 1))) (nconc x x) (nconc y nil y)"
+      " (list (eq (cdddr x) x) (eq (cdr y) y) (nconc (list* 1 2 3) nil) (nconc nil (list* 1 2 3))))",
+      "(T T (1 2) (1 2 . 3))" },
+    /* a count is an integer: DOTIMES counts up to one, below zero not at all, and NTH and NTHCDR go that many
+       steps along a list, which a number below zero is not; a float is a number that < takes, and is refused.
+       What NTH and NTHCDR say to one is in tools/language.txt and not here: a text that ends in an error is
+       the dearest kind for the boot that collects at every safe point */
+    { "(let ((n 0) (two 2)) (list (dotimes (i -3 n) (incf n)) (dotimes (i two n) (incf n)) (nth 2 '(a b c))"
+      " (nthcdr 0 5) (nthcdr 4 '(a b)) (let ((l (list 1 2 3))) (setf (nth 2 l) 'c) l)))",
+      "(0 2 C 5 NIL (1 2 C))" },
+    { "(dotimes (i 2.5) i)", "error: DOTIMES counts up to an integer, and 2.5 is not one" },
     { "(list (reverse '(1 2 3)) (nth 1 '(a b c)) (last '(1 2 3)) (length '(1 2 3)) (third '(1 2 3)))",
       "((3 2 1) B (3) 3 3)" },
     { "(list (equal '(1 \"a\" (b)) (list 1 \"a\" '(b))) (eq \"a\" \"a\") (eql 1 1))", "(T NIL T)" },

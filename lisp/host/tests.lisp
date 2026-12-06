@@ -514,10 +514,13 @@
             (length (length sequence))
             (start (bound-at-random state length))
             (end (bound-at-random state length t)))
+       ;; A part that a list has not got, one that ends past the list or before it begins, is what
+       ;; SUBSEQ here lets pass: chance gets another. What is no place at all, a symbol or a number
+       ;; below zero, goes through, since both refuse it.
        (when (and (listp sequence)
-                  (not (and (integerp start) (<= 0 start length)
-                            (or (null end) (and (integerp end) (<= start end length))))))
-         (setq start (if (integerp start) (max 0 (min start length)) 0) end nil))
+                  (integerp start) (>= start 0) (or (null end) (integerp end))
+                  (not (and (<= start length) (or (null end) (<= start end length)))))
+         (setq start (min start length) end nil))
        (list* 'subseq sequence start (and (or end (< (random 100 state) 50)) (list end)))))))
 
 ;; What a call of FUNCTION gives, with a copy of every sequence among
@@ -2206,7 +2209,7 @@
 ;; A DECLAIM among the forms is SBCL's own here, and what it says of speed would hold for everything
 ;; that SBCL compiles afterwards: the policy is put back when the forms are done.
 (let ((entries (transcript "tools/language.txt")) (loops 0) (sb-c::*policy* sb-c::*policy*))
-  (check t (> (length entries) 190))
+  (check t (> (length entries) 210))
   (dolist (entry entries)
     (destructuring-bind (text expected) entry
       (incf *checks*)

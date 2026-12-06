@@ -113,7 +113,9 @@ static int is_one_of(uint32_t c, const char *these)
 }
 
 /* Would the reader make something else of this name: another name, a
- * number, or more than one thing? */
+ * number, or more than one thing? Or might another Lisp's reader take it
+ * for a number, which is every name that could be one, 1E or 1/2/3 as
+ * much as 1.5? */
 static int needs_bars(const uint32_t *s, uint64_t length)
 {
     uint64_t dots = 0;
@@ -125,7 +127,7 @@ static int needs_bars(const uint32_t *s, uint64_t length)
             return 1;
         dots += s[i] == '.';
     }
-    return dots == length || lisp_number_syntax(s, length) != LISP_NOT_A_NUMBER;
+    return dots == length || lisp_potential_number(s, length);
 }
 
 /* The name of a symbol or of a package, between bars when it needs them. */

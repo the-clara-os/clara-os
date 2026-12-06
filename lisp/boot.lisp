@@ -170,10 +170,16 @@
   `(dolist (,variable (%package-symbols ,package) ,result)
      ,@body))
 
+;; DOTIMES counts up to an integer. A float is a number that < takes as
+;; well, and the loop would go round until its count was past it: so the
+;; count goes through %TIMES when the loop begins, which gives an integer
+;; back and refuses anything else. %TIMES is in C (kernel/lisp/builtin.c),
+;; and a count that is written out as an integer does not go through it:
+;; every loop of the world pays for what stands here.
 (defmacro dotimes ((variable count &optional result) &body body)
   (let ((limit (gensym)) (next (gensym)))
     `(block nil
-       (let ((,limit ,count) (,variable 0))
+       (let ((,limit ,(if (integerp count) count `(%times ,count))) (,variable 0))
          (tagbody
           ,next
             (if (< ,variable ,limit)
@@ -264,12 +270,30 @@
 
 (defun endp (list) (null list))
 
+;; How far along a list NTHCDR and NTH go is a count, an integer that is
+;; not negative: a float would be counted up to, and a number below zero
+;; would be no step at all. %NTHCDR is the walk of both, and of the place
+;; that SETF writes, each under its own name. It is written with a TAGBODY
+;; and no macro: the evaluator works a macro out again at every call.
+(defun %nthcdr (name n list)
+  (if (if (integerp n) (>= n 0))
+      (tagbody
+       next
+         (if (= n 0)
+             nil
+             (progn
+               (setq list (cdr list) n (1- n))
+               (go next))))
+      (error 'simple-type-error :datum n :expected-type '(integer 0)
+             :format-control "~A takes a count, an integer that is not negative, and ~S is not one"
+             :format-arguments (list name n)))
+  list)
+
 (defun nthcdr (n list)
-  (dotimes (i n list)
-    (setq list (cdr list))))
+  (%nthcdr 'nthcdr n list))
 
 (defun nth (n list)
-  (car (nthcdr n list)))
+  (car (%nthcdr 'nth n list)))
 
 (defun last (list)
   (do () ((atom (cdr list)) list)
@@ -282,19 +306,21 @@
             list (cdr list)))))
 
 ;; NCONC joins its lists by changing them: the last cons of each is made to
-;; lead to the next one that is not empty. Its last argument can be anything.
+;; lead to the next argument, so an empty one after a list that ends in
+;; something else takes that end off. Its last argument can be anything,
+;; and is not walked: it may be a list that leads back into itself, as it
+;; does once a list has been joined to itself.
 (defun nconc (&rest lists)
   (let ((result nil) (end nil))
     (do ((rest lists (cdr rest))) ((null rest) result)
       (let ((list (car rest)))
         (when (and list (atom list) (cdr rest))
           (error "NCONC joins lists, and ~S is none" list))
-        (when list
-          (if end
-              (rplacd end list)
-              (setq result list))
-          (when (consp list)
-            (setq end (last list))))))))
+        (if end
+            (rplacd end list)
+            (setq result list))
+        (when (and (consp list) (cdr rest))
+          (setq end (last list)))))))
 
 (defun %any-null (lists)
   (dolist (list lists nil)
@@ -979,11 +1005,15 @@
     (aref vector (1- filled))))
 
 ;; A part of a string, of a list or of a vector: from start up to end, or
-;; to the end.
+;; to the end. A list is walked, and a part that reaches past its end is
+;; what the list has of it; where the part begins and ends is an integer
+;; all the same.
 (defun subseq (sequence start &optional end)
   (cond ((stringp sequence)
          (%substring sequence start (or end (length sequence))))
         ((listp sequence)
+         (unless (and (integerp start) (>= start 0) (or (null end) (integerp end)))
+           (error "~S has no part from ~S to ~S" sequence start (or end (length sequence))))
          (let ((kept nil) (rest (nthcdr start sequence)) (index start))
            (do () ((or (null rest) (and end (>= index end))) (reverse kept))
              (setq kept (cons (car rest) kept)
@@ -1142,7 +1172,7 @@
 (defun %set-cdr (cons value) (rplacd cons value) value)
 (defun %set-cadr (list value) (%set-car (cdr list) value))
 (defun %set-caddr (list value) (%set-car (cddr list) value))
-(defun %set-nth (n list value) (%set-car (nthcdr n list) value))
+(defun %set-nth (n list value) (%set-car (%nthcdr 'nth n list) value))
 
 (defsetf car %set-car)
 (defsetf first %set-car)
