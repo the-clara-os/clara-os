@@ -2134,6 +2134,10 @@ Rules:
   itself differs by 15 seconds of 300 from one run to the next on the
   Mac, so two builds are held against each other with several boots at
   once, each in a tree of its own, where they see the same weather.
+  And when their lines agree on the collections that the texts took,
+  `texts once more in`: a boot with fewer than the others of its
+  sources stopped collecting after the text that breaks a loop from
+  the keyboard, and is shorter by them (issue #443).
 - The other files in lisp/ are the world, and each has to load under
   SBCL as it stands: the subset of Common Lisp that the evaluator has,
   no name of Common Lisp's given a new meaning (LISTEN is one), and the
@@ -2665,7 +2669,13 @@ Rules:
   before its place (issue #386): a first session that fails at `(BACK
   NEVER T)` or at `(MAXIMIZED OK (60 300) OK)` has met one of the two,
   as the sanitizers' aarch64 boot did twice on 2026-12-05, and its job
-  is run again (`gh run rerun <run> --failed`). Each step of a
+  is run again (`gh run rerun <run> --failed`). The first of the two
+  can also leave the pointer itself with a button down that nobody
+  holds, until the next move: then the step's own `pointer-at` answers
+  NEVER after its twenty seconds. `(pointer-at 0 0 0)` did on
+  2026-12-06 in the first session of the job `aarch64-stress`, the
+  first step that lets a button go and moves at once: that fits, and
+  its log showed nothing more. Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
   boot. These tests look at whole screens, which is what costs
@@ -3718,7 +3728,13 @@ Rules:
   run and
   nothing is wrong with the change, start the job again (`gh run rerun
   <id> --failed`), put the figures on the issue of that limit, and ask
-  him with the ways that there are. The
+  him with the ways that there are. The boot that collects at every
+  safe point is the nearest to its limit: 887 of its 900 s on a slow
+  runner on 2026-12-05, and stopped there the day after with two forms
+  of its session to go (issue #359). What kind a runner was is in that
+  boot's own log, in the line `the compiler compiled itself and
+  boot.lisp in`: 1,830 to 3,110 ms on nine of twelve runs, where the
+  boot took 300 to 470 s, and 3,640 to 4,140 on three. The
   tools `make test` needs are listed at the top of the Makefile, and a
   job installs the ones that it needs in its first step, `host` without
   QEMU and the boots without SBCL; a new one goes into both in the same

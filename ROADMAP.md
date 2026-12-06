@@ -6388,7 +6388,7 @@ Infrastructure, done:
   (DESIGN.md): it fills the free blocks that the reader's self-test left
   before it counts.
   What it costs.
-  What was there costs what it did. At a first prompt, 200,000 rounds of
+  Compiled code costs what it did. At a first prompt, 200,000 rounds of
   each: an ERROR that a HANDLER-CASE takes, 60 ms for main's 70, and an
   error of CAR's 50 for 50. A HANDLER-BIND that is entered and left with
   nothing signalled takes 30 ms for the 200,000, 0.15 µs each, and a
@@ -6396,6 +6396,13 @@ Infrastructure, done:
   HANDLER-BIND's takes by a THROW takes 90 ms, an error of CAR's that
   goes the same way 100, a restart that is invoked 70, and a WARN that
   is muffled 280 ms.
+  The evaluator pays where it walks a form, since it looks for a
+  condition from C where it leaves a call or a special operator: 40
+  million rounds of a loop that it walks take 3.9 s for main's 3.5 in
+  the host's program, a tenth more, and 3.55 s without the two looks. A
+  machine walks boot.lisp, the texts of its self-test and the compiler
+  until that has compiled itself and boot.lisp, which takes 160 to 170
+  ms for main's 150, with boot.lisp 326 lines longer.
   The boot that collects at every safe point, emulated, four at once:
   541 and 543 s for main's 510 and 512, with 11 texts more for the
   evaluator, 11 for the compiler and 34 for the reader. The 31 s are in
@@ -6413,8 +6420,42 @@ Infrastructure, done:
   hour: the x86_64 boot, which is emulated, 75 s for 72, the boot that
   collects at every safe point 49 for 46, the upgrade 37 for 35, and
   every other boot within a second of main's.
-  The ANSI test suite is not run on the Mac. Its job on the pull request
-  is the run, and what the two gain there goes in here with it.
+  The ANSI test suite, in the run on the pull request: 6,062 of 21,953
+  tests pass, 27.6%, where 4,960 did. 1,102 pass that did not, and none
+  no longer does. Structures have 643 for 84 and conditions 509 for 47,
+  symbols 26 more, streams 11, hash tables 8, and nine other chapters
+  two to seven. HANDLER-BIND stood in the way of 2,505 tests and a `#`
+  that the reader did not know of 1,536. What stands there now is
+  WITH-STANDARD-IO-SYNTAX with 1,847 (#395), `#*` with 911 (#433),
+  FORMATTER with 757 (#204), COPY-SEQ with 681 (#332) and two keywords
+  of MAKE-ARRAY with 580 and 451 (#424). A run takes 29 s on a runner
+  where main's took 32.
+  Two jobs failed in the first run on the pull request, neither by a
+  fault in what this changes. The suite's first run was on a runner
+  where every slow test took about twice its time, 49 s in all, and
+  SUBTRACT.4 ran out of its ten seconds (#430): run again, it took 5.9
+  s and the job passed. The job `aarch64-stress` failed twice. First
+  the first session of its machine answered NEVER to `(pointer-at 0 0
+  0)`, the first of the three steps that let a button go and move the
+  pointer at once. Its log showed no more. What fits is the mouse's
+  thread writing the place with the button that it had read as down,
+  after the tablet's thread had said that it came up (#431), which
+  leaves the pointer with a button down that nobody holds until the
+  next move, twenty seconds too long for the step. Run again, that
+  session passed, and the boot that collects at every safe point was
+  stopped at its 900 s with two forms of its session to go, on a
+  runner of the slow kind: the compiler compiled itself there in 4,130
+  ms, where it takes 2,110 on the kind that main's last run met. On
+  such a runner that boot had taken 887 s the day before with the
+  system as it was (run 47567012562 of #429), and the 6% that this
+  adds to it are more than the 13 s that were left. The limit is
+  Julio's, and issue #359 has these figures, where that pass spends
+  its collections, and the ways.
+  Counting them text by text showed one thing more, which is older
+  than this: after the text that breaks a loop from the keyboard that
+  pass no longer collects at every safe point, for seven texts in most
+  boots and for all that follow in one of four (#443). The texts that
+  came with these two pieces stand before it.
   What it left is in the issues: #433, bit vectors and `#*`; #437,
   complex numbers and `#C`; #434, a stack or a heap that is full is not
   shown to a function of HANDLER-BIND's; #435, CCASE, CTYPECASE and
@@ -6423,9 +6464,11 @@ Infrastructure, done:
   environment, for want of which RESTART-CASE does not see a macro of
   MACROLET's; #439, `*PRINT-CIRCLE*`; #440, the two texts in which a
   form after `#.` is evaluated more than once; #441, the second value of
-  READ-FROM-STRING, which is older than this; and lines on #424 (`#nA`),
-  #423 (`#P`), #354 (where a debugger goes) and #339 (CAADR, and CDDR as
-  a place).
+  READ-FROM-STRING, which is older than this; #443, the boot that
+  collects at every safe point and no longer does after a break from
+  the keyboard, which is older too; and lines on #424 (`#nA`), #423
+  (`#P`), #354 (where a debugger goes), #339 (CAADR, and CDDR as a
+  place), #359 (the stress boot's 900 s) and #431 (the pointer's race).
 
 Infrastructure, for sessions with budget left over:
 

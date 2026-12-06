@@ -5636,7 +5636,11 @@ came with them.
   handler of an error can do that anywhere, since ERROR does not return.
   The other way was for every function in C to keep what it holds where
   the collector finds it, at each of the hundreds of places where one
-  can fail, which the next such place would forget.
+  can fail, which the next such place would forget. The evaluator looks
+  for such a condition where it leaves a call or a special operator,
+  which is before any of those places, and that look costs a loop that
+  it walks a tenth of its time. The machine looks only when an exit is
+  under way, and compiled code pays nothing.
 - **A stack or a heap that is full is not shown to those functions**:
   there is nothing left to call one with. A HANDLER-CASE takes such a
   condition as it did (#434).
