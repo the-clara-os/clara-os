@@ -518,10 +518,56 @@ const uint64_t arch_serial_base = 0;
 const char *arch_message_controller = NULL;
 const uint32_t arch_code_trap = 0;
 
+/* What the console prints goes to the standard output, or, while the test
+ * of its fields runs, into a few bytes of its own. */
+static char g_printed[160];
+static unsigned g_printed_count;
+static int g_printing_here;
+
 void arch_serial_putc(char c)
 {
-    if (c != '\r')
+    if (g_printing_here) {
+        if (g_printed_count < sizeof g_printed - 1)
+            g_printed[g_printed_count++] = c;
+    } else if (c != '\r')
         putchar(c);
+}
+
+/* The fields of kprintf: what fills one is as long as the format says,
+ * which a buffer for the digits was once written past (issue #243). The
+ * sanitizers look at the writing, and this at what was written. */
+static void field(const char *wanted, const char *fmt, long long value)
+{
+    g_printed_count = 0;
+    g_printing_here = 1;
+    kprintf(fmt, value);
+    g_printing_here = 0;
+    g_printed[g_printed_count] = 0;
+    if (strcmp(g_printed, wanted))
+        panic("console: \"%s\" printed \"%s\", and not \"%s\"", fmt, g_printed, wanted);
+}
+
+static void console_selftest(void)
+{
+    field("7", "%lld", 7);
+    field("-7", "%lld", -7);
+    field("    7", "%5lld", 7);
+    field("   -7", "%5lld", -7);
+    field("00007", "%05lld", 7);
+    field("-0007", "%05lld", -7);
+    field("-7", "%1lld", -7);
+    field("000000000000beef", "%016llx", 0xbeef);
+    field("BEEF", "%llX", 0xbeef);
+    field("18446744073709551615", "%llu", -1);
+    field("-9223372036854775807", "%lld", -9223372036854775807LL);
+    field("   -9223372036854775807", "%23lld", -9223372036854775807LL);
+    field("                       1", "%24lld", 1);
+    field("000000000000000000000000000001", "%030lld", 1);
+    field("-00000000000000000000000000001", "%030lld", -1);
+    field("                            -1", "%30lld", -1);
+    field("                                                  18446744073709551615", "%70llu", -1);
+    field("0000000000000000000000000000000000000000000000000000000000000000000000ff", "%072llx", 255);
+    kprintf("console: a field is as wide as its format says, 72 characters among them\n");
 }
 
 int arch_serial_getc(void)
@@ -670,6 +716,7 @@ int main(int argc, char **argv)
     kprintf("memory: %u MiB in page frames at %p\n", MEMORY_MIB, (void *)g_memory);
     boot.files = read_files(argc - 1, argv + 1);
 
+    console_selftest();
     sha512_selftest();
     ed25519_selftest();
     sha256_selftest();

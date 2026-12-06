@@ -53,7 +53,11 @@ Rules:
 - Small readable code over frameworks. Abstract after the second
   architecture works, not before.
 - `kprintf` and `panic` are checked by the compiler like printf: 64-bit
-  values are `%llu` and `%llx`, pointers are `%p` with a `void *`.
+  values are `%llu` and `%llx`, pointers are `%p` with a `void *`. A
+  field is as wide as the format says, whatever the width (issue #243):
+  `console_selftest` in tools/host/machine.c holds eighteen fields to
+  what they have to print, under the sanitizers (`make sanitize`), and
+  a new directive gets a row there.
 - kernel/font.c is generated. Change tools/bdf2c.py or the font and run
   `make font`; never edit it by hand.
 - The version is `CLARA_VERSION` in kernel/kernel.h. Every finished piece
@@ -176,7 +180,17 @@ Rules:
 - Disks and files. lisp/disk.lisp is the driver for virtio's disks, and
   for the disks of USB (below, under USB):
   sectors of 512 bytes, into and out of page frames, one request at a
-  time. lisp/fat.lisp reads FAT volumes on them, and hands the language
+  time. A request that a device has is never given up: `ask` makes it
+  and waits for its answer in the cleanup of an UNWIND-PROTECT, where a
+  thread is neither stopped nor interrupted, since the device writes
+  into memory that the thread gives back as it leaves, and an answer
+  that nobody took is taken by the next request for its own (issue
+  #174). Whatever else hands a device memory and waits does the same,
+  as `clara.usb:in-turn` does. The host tests cannot show it: under
+  SBCL a cleanup can be cut short, so the test is a step of
+  tools/session.txt, which stops and interrupts a thread at the moment
+  when the queue has a request that is not answered.
+  lisp/fat.lisp reads FAT volumes on them, and hands the language
   its two functions with `clara:provide-files`; OPEN, LOAD, PROBE-FILE
   and DIRECTORY are in lisp/boot.lisp and ask those. Whatever a function
   there takes from `clara.unsafe:allocate-memory` it gives back on every
@@ -2990,11 +3004,12 @@ Rules:
   n)`, `stand` in lisp/system.lisp), so the tests of the account write
   that line out.
 - A thread that is stopped while it reads the disk, by
-  `clara:destroy-thread` or by a Ctrl-C, leaves the disk refusing every read
-  after it (issue #174). So a session closes an application by its own
-  key, `(clara.windows:key-typed 17)`, and 4 for a REPL, and waits for the
-  window to go before its next form: `clara.windows:launch` comes back when
-  the window is open, and Jaid is reading its directory then.
+  `clara:destroy-thread` or by a Ctrl-C, is stopped when the disk has
+  answered (issue #174, since 0.0.114; before that it left the disk
+  refusing every read after it). A session still closes an application by
+  its own key, `(clara.windows:key-typed 17)`, and 4 for a REPL, and waits
+  for the window to go before its next form: `clara.windows:launch` comes
+  back when the window is open, and Jaid is reading its directory then.
 - With the window manager running, the keyboard is the window's and not
   the console's. So a session types into a window with a line `^T text`,
   which echoes nothing on the serial port, and sees what came of it in the

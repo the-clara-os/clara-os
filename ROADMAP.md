@@ -6507,6 +6507,55 @@ Infrastructure, done:
   (`#P`), #354 (where a debugger goes), #339 (CAADR, and CDDR as a
   place), #359 (the stress boot's 900 s) and #431 (the pointer's race).
 
+- **A read that is stopped** (2026-12-06, version 0.0.114). A thread
+  that is stopped while it waits for a disk, by `clara:destroy-thread`,
+  by `clara:interrupt-thread` or by Ctrl-C at its prompt, is stopped
+  when the disk has answered (issue #174). Until now it left its
+  request with the device, and the next request took that answer for
+  its own: the first read after it came back as if it had gone well,
+  with sectors that the device had not written yet, every read after
+  that was refused with "its answer is 255" until the machine was
+  started again, and the device wrote into page frames that had been
+  given back. `ask` in lisp/disk.lisp makes a request and waits for its
+  answer in the cleanup of an UNWIND-PROTECT, where a thread is neither
+  stopped nor interrupted, as a disk of USB is waited for; DESIGN.md
+  has why that way of the issue's four.
+  How it was checked. tools/session.txt has a step that every machine
+  is asked at its first prompt: a thread reads a directory in a loop,
+  the listener waits until the disk's queue has a request that is not
+  answered, stops the thread, and does it again with an interrupt; then
+  it reads the directory itself. Both first sessions answer it,
+  AArch64 and x86_64. Main's kernel does not: with the stop alone the
+  listener's read gives an empty list and the next one is refused, and
+  the whole step ends that kernel with an exception in the listener's
+  thread, a read of address 16, twice at the same place. The host tests
+  cannot show it, since SBCL may cut a cleanup short; they pass as they
+  were.
+  What it costs: a stop waits for one request, under a millisecond with
+  a disk that answers and `clara.disk:*patience*` with one that does
+  not. The boot that collects at every safe point, emulated, four at
+  once: 427 and 428 s for main's 427 and 428.
+  Left as it is: the sound card asks its device in the same way
+  (`request` in lisp/sound.lisp), which was read and not tried.
+
+- **A field of any width** (2026-12-06, version 0.0.115). `kprintf`
+  pads a number to the width that its format says without writing past
+  anything (issue #243): `put_num` in kernel/console.c had 24
+  characters for the digits and for what fills the field, so a width
+  above 23 wrote on the stack, which nothing in the kernel asked for.
+  What fills the field goes to the console a character at a time now,
+  and the buffer holds the digits alone.
+  How it was checked. The program of `make sanitize` has a self-test of
+  the console, `console_selftest` in tools/host/machine.c: eighteen
+  fields, each held to the characters that it has to print, with and
+  without a sign, filled with zeroes and with spaces, 72 characters
+  wide at the most. With main's `put_num` the sanitizer stops it at the
+  first field of 24, "index 24 out of bounds for type 'char[24]'".
+  500 collections, emulated, take 2,170 and 2,190 ms for main's 2,160
+  and 2,160, and `lisp_collect` and `look_into_the_waiting` begin on a
+  page of their own in both kernels. The AArch64 kernel is 4,096 bytes
+  smaller, 704,512 for 708,608, and the x86_64 one as long as it was.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

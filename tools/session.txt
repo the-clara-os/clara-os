@@ -199,6 +199,17 @@ error: interrupted from the keyboard
 ("{{system}}" "/clara/{{system}}/boot.lisp" "/clara/" NIL)
 > (list (probe-file "/CLARA/{{system}}/Listener.lisp") (eq (clara.system:boot-volume) (car (clara.fat:volumes))))
 ("/CLARA/{{system}}/listener.lisp" T)
+> (let ((queue (clara.disk::disk-queue (clara.fat::volume-disk (clara.system:boot-volume)))) (ends nil))
+    (dolist (stop (list #'clara:destroy-thread #'clara:interrupt-thread))
+      (let ((thread (clara:make-thread
+                     (lambda ()
+                       (handler-case (loop (directory "/clara/*")) (clara:keyboard-interrupt () 'interrupted))))))
+        (loop (when (/= (clara.virtio::queue-added queue) (clara.virtio::queue-taken queue)) (return))
+              (clara:thread-yield))
+        (funcall stop thread)
+        (setq ends (cons (handler-case (clara:join-thread thread) (error () 'stopped)) ends))))
+    (list ends (length (directory "/clara/*"))))
+((INTERRUPTED STOPPED) 1)
 > (list (clara.net:station) (clara.net:address))
 net: this machine is 10.0.2.15 on its network, 10.0.2.2 is the way out, 10.0.2.3 knows names
 net: by IPv6 it is fec0::5054:ff:fe12:3456, fe80::2 is the way out

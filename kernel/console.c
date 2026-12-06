@@ -162,19 +162,23 @@ int console_interrupted(void)
 static void put_num(uint64_t v, unsigned base, int width, char pad, int negative, int upper)
 {
     const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    char buf[24];
+    char buf[24]; /* the digits alone, of which 64 bits have twenty at the most */
     int i = 0;
 
     do {
         buf[i++] = digits[v % base];
         v /= base;
     } while (v);
-    if (negative && pad != '0')
-        buf[i++] = '-';
-    while (i < width - (negative && pad == '0'))
-        buf[i++] = pad;
+    /* What fills the field goes to the console and not through the buffer:
+     * a width can be any number (issue #243). Zeroes come after the sign,
+     * and spaces before it. */
+    width -= i + negative;
     if (negative && pad == '0')
-        buf[i++] = '-';
+        put_char('-');
+    while (width-- > 0)
+        put_char(pad);
+    if (negative && pad != '0')
+        put_char('-');
     while (i--)
         put_char(buf[i]);
 }

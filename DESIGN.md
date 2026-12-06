@@ -5749,6 +5749,70 @@ came with them.
   READ-FROM-STRING, which is older than this), with lines on #339, #354,
   #423 and #424.
 
+## A request that the disk has, and a field of any width (decided for issues #174 and #243, 2026-12-06)
+
+Two bugs that were found by reading and by a session, each as old as
+the code it is in.
+
+- **A request that the device has is not given up** (#174). A thread
+  that was stopped while it waited for a virtio disk, by
+  `clara:destroy-thread`, by `clara:interrupt-thread` or by Ctrl-C at
+  its prompt, left its request with the device. The device answered it
+  later, the next request took that answer for its own, and so did
+  every request after it, each a request late: the byte that says how
+  a request went was still the 255 that the driver had written there,
+  and nothing was read or written until the machine was started again.
+  That was the lesser half. The device also wrote the sectors of the
+  request that nobody waited for into page frames that the thread had
+  given back as it left, which by then could be anybody's.
+  Of the four ways that the issue names, the request now waits: `ask`
+  in lisp/disk.lisp makes the request and waits for its answer in the
+  cleanup of an UNWIND-PROTECT, where a thread is neither stopped nor
+  interrupted, and what stops it is still to be answered when the
+  cleanup is over (`g_cleaning`, kernel/lisp/eval.c). It is the way in
+  which a request of a disk of USB was waited for already
+  (`clara.usb:in-turn`), and for the same reason: the memory is the
+  waiting thread's to give back. A stop costs the time of one request
+  more, which is under a millisecond for a disk that answers, and
+  `clara.disk:*patience*`, ten seconds, for one that does not, after
+  which the disk is asked nothing more, as before.
+  Not taken: remembering that an answer is owed and taking it first
+  leaves the device writing into memory that has been given back,
+  unless the page frames of every request are kept until its answer,
+  which is the waiting again with more to go wrong; and starting the
+  device afresh is the opening moves once more, in the middle of
+  whatever else the disk was doing, for something that a wait of a
+  millisecond does.
+- **What a machine did with it before** was worse than the issue
+  says. The first read after the stop was answered at once with the
+  answer of the request before it, "it went well", and with sectors
+  that the device had not written yet: `(directory "/clara/*")` gave
+  an empty list where there is one entry, and only the reads after it
+  were refused. And a thread that went on reading, a request late each
+  time, gave its page frames back while the device still had them: the
+  step of tools/session.txt that now tests this ends main's kernel
+  with an exception in the listener's thread, a read of address 16, at
+  the same place twice. That it is the device's late write, into
+  memory that had become something else, is the likely reading and was
+  not shown.
+- **The network card and the sound card are as they were.** The
+  network card's pages are its own, and it takes back what was sent
+  before it sends again. The sound card's requests to its device
+  (`request` in lisp/sound.lisp) are made as the disk's were, with a
+  page of the card's own, so a thread that is stopped there would leave
+  an answer for the next request to take. That is from reading, was not
+  tried, and is to be an issue of its own.
+- **What fills a field of `kprintf` goes to the console and not through
+  the buffer** (#243). `put_num` in kernel/console.c had 24 characters
+  for a number and padded the number there, so `%030d` wrote six
+  characters past them, on the stack. Nothing in the kernel asks for
+  more than 16, so nothing happened. Of the two ways, a width that is
+  cut at what the buffer holds would have printed something other than
+  what the format says. The buffer holds the digits alone now, of which
+  a number of 64 bits has twenty at the most, and the sign and what
+  fills the field are written one character at a time: zeroes after the
+  sign, spaces before it, as they were.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry
