@@ -162,6 +162,14 @@ NIL
 "2 files could not be read: a, b"
 > (error "~@(~R~) is too many" 12)
 error: Twelve is too many
+> (progn (break "at ~A" 'noon) 'never)
+break: at NOON
+> (progn (abort) 'never)
+> (let ((*debugger-hook* (lambda (c hook) (throw 'out (list (princ-to-string c) (null *debugger-hook*)))))) (catch 'out (car 5)))
+("CAR wants a list, and 5 is not one" T)
+> (let ((*debugger-hook* (lambda (c hook) (format t "the hook was told: ~A~%" c)))) (error "nobody took ~A" 'this))
+the hook was told: nobody took THIS
+error: nobody took THIS
 > (list (clara.pci:location (car (clara.pci:devices))) (clara.pci:description (car (clara.pci:devices))))
 ("00:00.0" "a host bridge")
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))

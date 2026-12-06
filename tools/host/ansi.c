@@ -76,6 +76,14 @@ static void answer(uint64_t number, uint64_t length)
             kputc('\n');
             return;
         }
+    /* A form after #. is evaluated while the text is read, here at no top level. When it ended with
+     * a condition, that is on its way still, and comes out at the one that is entered for it. */
+    if (lisp_unwinding() && !lisp_evaluate(LISP_NIL)) {
+        went(number, "error ");
+        lisp_princ(lisp_values.value[0], say, NULL);
+        kputc('\n');
+        return;
+    }
     if (status != LISP_READ_END) {
         went(number, "unreadable ");
         for (const char *why = r.error ? r.error : "the reader does not say why"; *why; why++)

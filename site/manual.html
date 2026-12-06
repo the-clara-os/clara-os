@@ -655,6 +655,68 @@ BONE-DRY
 error: not a drop left</pre>
     <p>A type of condition can say in its own words what its conditions say. <code>(:report ...)</code> in <code>define-condition</code> is a string, or a function of the condition and a stream that writes the words, as a <code>lambda</code> form or by its name. The types below say the same, until one has a report of its own. It is what an error shows at the prompt, what <code>~A</code> and <code>princ</code> write, and what stands in quotes after the type where the condition is written with <code>~S</code>. The words are made when the condition is.</p>
 
+    <h3 id="restarts">Going on after an error</h3>
+<pre class="session">&gt; (handler-bind ((warning #'muffle-warning)) (warn "low fuel") 'on)
+ON
+&gt; (warn "low fuel")
+warning: low fuel
+NIL
+&gt; (defun tank (litres)
+    (restart-case (if (&lt; litres 5) (error "only ~D litres" litres) litres)
+      (use-value (other) :report "Use another amount." other)
+      (fill-up () :report "Fill the tank." 60)))
+TANK
+&gt; (tank 3)
+error: only 3 litres
+&gt; (handler-bind ((error (lambda (c) (invoke-restart 'fill-up)))) (tank 3))
+60
+&gt; (handler-bind ((error (lambda (c) (use-value 12 c)))) (tank 3))
+12
+&gt; (handler-bind ((error (lambda (c) (format t "~A, and the ways on:~{ ~A~}~%" c (compute-restarts c)))))
+    (tank 3))
+only 3 litres, and the ways on: Use another amount. Fill the tank. Give up what was typed and go back to the prompt.
+error: only 3 litres
+&gt; (handler-bind ((error #'continue)) (list (cerror "Go on without it." "no map") 'on))
+(NIL ON)
+&gt; (let ((speed 'fast))
+    (handler-bind ((type-error (lambda (c) (store-value 90 c)))) (check-type speed integer) speed))
+90
+&gt; (let ((n 0)) (handler-bind ((error (lambda (c) (incf n) (continue c)))) (assert (&gt; n 2)) n))
+3
+&gt; (progn (break "at ~A" 'noon) 'never)
+break: at NOON</pre>
+    <p><code>handler-case</code> has left the form by the time its clause runs, and whatever the form was doing is gone. <code>handler-bind</code> binds a function to a type of condition for as long as its forms run, and that function is called where the condition was signalled, before anything is left. A function that returns has declined, and the next handler is asked; an error that every handler declined is an error at the prompt, like the one above that lists the ways on. A function takes the condition by leaving: with a <code>return-from</code> or a <code>throw</code> of its own, or for a <em>restart</em>, a way on that the program which failed has offered by name. The type is any type, <code>(or type-error low-fuel)</code> too.</p>
+    <p><code>restart-case</code> evaluates a form with restarts in force. A clause is a name, the arguments that it takes, and forms: <code>(invoke-restart 'fill-up)</code> leaves the form for that clause, and the values of its forms are the values of the <code>restart-case</code>. Before the forms, <code>:report</code> says what the restart does, in a string or with a function of a stream; <code>:interactive</code> names a function that makes the list of its arguments, for <code>invoke-restart-interactively</code>; and <code>:test</code> one that is given a condition and says whether the restart is for it. <code>find-restart</code> gives the innermost restart of a name, or <code>nil</code>, and <code>compute-restarts</code> all that are in force, the innermost first; <code>restart-name</code> gives the name of one, and <code>~A</code> writes what it says for itself. <code>with-simple-restart</code> is a <code>restart-case</code> of one clause, which takes nothing and gives <code>nil</code> and <code>t</code>. <code>restart-bind</code> binds a function to a name, and nothing is left when it is invoked unless the function leaves.</p>
+    <p>Common Lisp names five restarts, and has a function for each that invokes the innermost one of the name: <code>abort</code>; <code>continue</code>, which <code>cerror</code> and <code>assert</code> offer; <code>muffle-warning</code>, which <code>warn</code> offers, so that the warning is not written; <code>use-value</code>; and <code>store-value</code>, which <a href="#types"><code>check-type</code></a> offers: the value goes into the place, and the place is looked at again. Each takes a condition for its last argument, and then passes over a restart that belongs to another condition. <code>continue</code>, <code>use-value</code> and <code>store-value</code> do nothing when no restart has the name.</p>
+    <p><code>(assert test)</code> is an error when the test is not true, which says so, or says what a string and its arguments make: <code>(assert (&gt; n 0) () "~A is not above zero" n)</code>. Whoever continues has the test made again. With places in the list after the test, <code>(assert (&gt; n 0) (n))</code>, whoever continues is asked at the terminal for a new value of each first.</p>
+    <p>There is no debugger yet. Where one would stop, <code>invoke-debugger</code> calls the function in <code>*debugger-hook*</code> with the condition and itself, when there is one, and then says the condition and gives up what was typed, through the restart <code>abort</code> that a prompt offers around every form. An error that nothing in a form handled goes to that function too, before it is said. <code>break</code> comes to the same without asking any handler: for now it stops a program where it stands, and nothing goes on from there. <code>(abort)</code> gives up what was typed without a word.</p>
+
+    <h3 id="sharp">What a <code>#</code> begins</h3>
+<pre class="session">&gt; (list #b101 #o17 #xFF #3r201 #36rClara)
+(5 15 255 19 21149110)
+&gt; '(#3(a b) #1A(1 2) #.(* 6 7))
+(#(A B B) #(1 2) 42)
+&gt; (let ((ring '#1=(a b . #1#))) (list (third ring) (eq ring (cddr ring))))
+(A T)
+&gt; (point-y '#S(point :x 3 :y 4))
+4
+&gt; '(#+clara here #-clara elsewhere)
+(HERE)
+&gt; (let ((*read-eval* nil)) (read-from-string "#.(* 6 7)"))
+error: a form after #., which is not evaluated while *READ-EVAL* is NIL, at line 1, column 1</pre>
+    <table class="wrap">
+      <tr><td><code>#'car</code></td><td>The function of a name, <code>(function car)</code>.</td></tr>
+      <tr><td><code>#\a</code></td><td>A character, as itself or by its name, <code>#\Space</code>.</td></tr>
+      <tr><td><code>#(1 2 3)</code></td><td>A vector. With a number, <code>#5(1 2)</code>, it has that many elements, and the last one that is written fills the rest. <code>#1A(1 2 3)</code> is the same vector, written as an array of one dimension.</td></tr>
+      <tr><td><code>#:name</code></td><td>A symbol that is in no package.</td></tr>
+      <tr><td><code>#b101</code> <code>#o17</code> <code>#xFF</code> <code>#3r201</code></td><td>An integer in base two, eight or sixteen, or in the base that stands before the <code>r</code>, from 2 to 36.</td></tr>
+      <tr><td><code>#.form</code></td><td>The value of the form, which is evaluated while the text is read, once the text of the form around it is all there. It is refused while <code>*read-eval*</code> is <code>nil</code>, which is what to bind around the reading of a text that is nobody's program.</td></tr>
+      <tr><td><code>#1=</code> <code>#1#</code></td><td>The object that follows <code>#1=</code>, and that same object again wherever <code>#1#</code> stands, to the end of the form. Inside the object too, which makes a list that leads back into itself.</td></tr>
+      <tr><td><code>#S(point :x 3 :y 4)</code></td><td>A <a href="#structures">structure</a>, as it is written: the function that makes one is called with the slots.</td></tr>
+      <tr><td><code>#+feature form</code> <code>#-feature form</code></td><td>The form, where <code>*features*</code> has the feature, and nothing where it has not; the other way round after <code>#-</code>. A feature is a name, or <code>(and ...)</code>, <code>(or ...)</code> or <code>(not ...)</code> of features. What is left out is read past, whatever it is.</td></tr>
+      <tr><td><code>#| ... |#</code></td><td>A comment, which can hold others.</td></tr>
+    </table>
+
     <h3 id="differs">Where it stops short</h3>
     <p>What is refused is refused with an error that says so. Nothing is quietly taken for something else, so a program does not mean one thing here and another elsewhere.</p>
     <ul>
@@ -667,7 +729,8 @@ error: not a drop left</pre>
       <li><code>defstruct</code> has <a href="#structures">its options</a> but <code>:type</code>, <code>:named</code> and <code>:initial-offset</code>, which make a structure a list or a vector, and the <code>:type</code> of a slot is read and not held: a slot takes any value.</li>
       <li><code>declaim</code> and <code>proclaim</code> take <code>special</code>, and read every other declaration and do nothing with it.</li>
       <li>The name of a file is a string, and there are no pathnames: <code>merge-pathnames</code>, <code>namestring</code> and <code>truename</code> give strings, and nothing takes a name apart.</li>
-      <li>Conditions are handled by <code>handler-case</code>. There is no <code>handler-bind</code>, no restart and no debugger.</li>
+      <li>There is no debugger: <code>break</code>, and an error that comes to <code>invoke-debugger</code>, <a href="#restarts">give up what was typed</a>. A function of <code>handler-bind</code> is not called for a stack or a heap that is full. A clause of <code>handler-case</code> names one type of condition, and not <code>(or ...)</code> of several. There is no <code>*break-on-signals*</code>, <code>ccase</code> or <code>ctypecase</code>, and a <code>restart-case</code> around a macro of <code>macrolet</code> that signals does not see that it does.</li>
+      <li>After a <code>#</code>, what would begin an object of a kind that is not here is refused by name: <code>#*</code> a bit vector, <code>#C</code> a complex number, <code>#P</code> a pathname, and <code>#2A</code> an array of more than one dimension. The printer writes no <code>#1=</code>: a list that leads back into itself is written until the printer has written enough, and ends in <code>...</code>.</li>
       <li>A <a href="#tables">hash table</a> does not say how large it is, has no keys that it does not keep alive, and goes through its keys in an order of its own. Classes and generic functions are there, and <a href="#objects-short">their chapter</a> says what of them is not.</li>
       <li>A package can be made, used when it is made, exported from, and deleted when no other uses it. Nothing is imported or shadowed afterwards.</li>
       <li><code>eq</code> and <code>eql</code> are the same function. The letters are those of ASCII, and the digits its ten: <code>(string-upcase "é")</code> is <code>"é"</code>, and <code>(alpha-char-p #\é)</code> is NIL.</li>
@@ -1080,7 +1143,7 @@ error: the value of N is 70, which is not a digit
       <tr><td><code>(satisfies evenp)</code></td><td>whatever the function of that name says yes to.</td></tr>
     </table>
     <p><code>(deftype digit () '(integer 0 9))</code> gives a type a name of your own. With parameters it is a type that takes arguments, <code>(below 10)</code>, and a parameter that can be left out is <code>*</code> when it is, as in the types above. The body gives the type that the name stands for.</p>
-    <p><code>(check-type place type)</code> is for the first lines of a function: it does nothing when the value is of the type, and stops with a <code>type-error</code> that names the place, the value and the type when it is not, or what a string after the type says in place of the type, "a digit". <code>(coerce object type)</code> gives the object itself when it is of the type, and otherwise makes one of it that is: a list, a string or a vector with the elements of another, the character that a string or a symbol of one letter stands for, the function of a name or of a <code>lambda</code> form, the float nearest to a number, <code>(coerce 1 'double-float)</code>.</p>
+    <p><code>(check-type place type)</code> is for the first lines of a function: it does nothing when the value is of the type, and stops with a <code>type-error</code> that names the place, the value and the type when it is not, or what a string after the type says in place of the type, "a digit". The error comes with the <a href="#restarts">restart</a> <code>store-value</code>: a handler that calls <code>(store-value 5 condition)</code> has 5 put in the place, and the place is looked at again. <code>(coerce object type)</code> gives the object itself when it is of the type, and otherwise makes one of it that is: a list, a string or a vector with the elements of another, the character that a string or a symbol of one letter stands for, the function of a name or of a <code>lambda</code> form, the float nearest to a number, <code>(coerce 1 'double-float)</code>.</p>
     <p><code>(subtypep one other)</code> says whether every object of the first type is one of the second. It gives two values: the answer, and whether it is known. What a function of <code>satisfies</code> will say is not known until it is asked, and two classes of yours that neither is a kind of the other may get a class below both some day: there the two values are <code>nil</code> and <code>nil</code>. A type means what it means in Common Lisp, also where this system has less: <code>integer</code> is not inside <code>fixnum</code> and <code>vector</code> not inside <code>simple-vector</code>, although every integer here is a <code>fixnum</code> and every vector a simple one.</p>
 
     <h3 id="objects-short">Where it stops short</h3>
@@ -1094,7 +1157,7 @@ error: the value of N is 70, which is not a digit
       <li>Only an instance is written with its address by itself. A function, a thread, a lock and an event have no text to read back either, and are written without one: two functions that have no name look alike.</li>
       <li>There is no class <code>bignum</code> beside <code>fixnum</code>, since no integer is one: a method for it is refused, and <code>typep</code> does not know the name.</li>
       <li>There are no types for what is not here: no <code>ratio</code>, <code>bignum</code> or <code>complex</code>, no <code>standard-char</code> or <code>base-char</code>, no <code>compiled-function</code>, and <code>(function ...)</code> and <code>(values ...)</code> are refused. <code>subtypep</code> does not know some things that it could: a range of <code>real</code> or <code>rational</code> is known for its integers only, the floats of a range are not counted out, and an array of more than one dimension only as no vector.</li>
-      <li><code>check-type</code> stops with an error and offers no way on: there are no restarts, so no new value can be stored. <code>deftype</code> takes the parameters of a function, and does not take a list apart as a macro does.</li>
+      <li><code>deftype</code> takes the parameters of a function, and does not take a list apart as a macro does.</li>
       <li>A function of the system's cannot be made a generic function: <code>(defmethod car ...)</code> is refused, and <code>fmakunbound</code> does not take it away. There is no <code>fdefinition</code> yet.</li>
     </ul>
   </section>
@@ -2826,7 +2889,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>t</code> <code>nil</code> <code>symbol-name</code> <code>symbol-package</code> <code>symbol-value</code> <code>symbol-plist</code> <code>get</code> <code>set</code> <code>boundp</code> <code>symbolp</code> <code>keywordp</code> <code>make-symbol</code> <code>gensym</code> <code>*gensym-counter*</code> <code>intern</code> <code>find-symbol</code> <code>export</code> <code>find-package</code> <code>package-name</code> <code>packagep</code> <code>make-package</code> <code>delete-package</code> <code>list-all-packages</code> <code>do-symbols</code> <code>in-package</code> <code>*package*</code></p>
 
     <h3>Conditions</h3>
-    <p class="names"><code>error</code> <code>warn</code> <code>signal</code> <code>handler-case</code> <code>ignore-errors</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>simple-type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>floating-point-overflow</code> <code>floating-point-invalid-operation</code> <code>stream-error</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code></p>
+    <p class="names"><code>error</code> <code>cerror</code> <code>warn</code> <code>signal</code> <code>assert</code> <code>handler-case</code> <code>handler-bind</code> <code>ignore-errors</code> <code>restart-case</code> <code>restart-bind</code> <code>with-simple-restart</code> <code>with-condition-restarts</code> <code>restart</code> <code>restart-name</code> <code>find-restart</code> <code>compute-restarts</code> <code>invoke-restart</code> <code>invoke-restart-interactively</code> <code>abort</code> <code>continue</code> <code>muffle-warning</code> <code>store-value</code> <code>use-value</code> <code>break</code> <code>invoke-debugger</code> <code>*debugger-hook*</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>simple-type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>floating-point-overflow</code> <code>floating-point-invalid-operation</code> <code>stream-error</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code></p>
 
     <h3>Objects</h3>
     <p class="names"><code>defclass</code> <code>make-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>change-class</code> <code>update-instance-for-different-class</code> <code>update-instance-for-redefined-class</code> <code>make-instances-obsolete</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>subtypep</code> <code>deftype</code> <code>check-type</code> <code>coerce</code> <code>satisfies</code></p>
@@ -2834,7 +2897,7 @@ error: nothing is mapped at #x0</pre>
     <p class="aside">The second list is names of classes and of types, which <code>defmethod</code>, <code>typep</code> and <code>find-class</code> take. <code>list</code>, <code>cons</code>, <code>null</code>, <code>vector</code>, <code>string</code>, <code>function</code>, <code>atom</code>, <code>t</code> and the types of conditions are such names too, and stand in the lists of what else they are.</p>
 
     <h3>Printing and reading</h3>
-    <p class="names"><code>format</code> <code>print</code> <code>prin1</code> <code>princ</code> <code>prin1-to-string</code> <code>princ-to-string</code> <code>write-string</code> <code>write-char</code> <code>write-line</code> <code>terpri</code> <code>fresh-line</code> <code>finish-output</code> <code>force-output</code> <code>read-line</code> <code>read-from-string</code> <code>y-or-n-p</code> <code>yes-or-no-p</code> <code>*standard-output*</code> <code>*standard-input*</code> <code>*query-io*</code> <code>streamp</code> <code>make-string-output-stream</code> <code>get-output-stream-string</code> <code>with-output-to-string</code> <code>make-string-input-stream</code></p>
+    <p class="names"><code>format</code> <code>print</code> <code>prin1</code> <code>princ</code> <code>prin1-to-string</code> <code>princ-to-string</code> <code>write-string</code> <code>write-char</code> <code>write-line</code> <code>terpri</code> <code>fresh-line</code> <code>finish-output</code> <code>force-output</code> <code>read-line</code> <code>read-from-string</code> <code>*read-eval*</code> <code>y-or-n-p</code> <code>yes-or-no-p</code> <code>*standard-output*</code> <code>*standard-input*</code> <code>*query-io*</code> <code>streamp</code> <code>make-string-output-stream</code> <code>get-output-stream-string</code> <code>with-output-to-string</code> <code>make-string-input-stream</code></p>
 
     <h3>Files</h3>
     <p class="names"><code>open</code> <code>close</code> <code>with-open-file</code> <code>probe-file</code> <code>directory</code> <code>delete-file</code> <code>load</code> <code>*load-pathname*</code> <code>*load-truename*</code> <code>*default-pathname-defaults*</code> <code>merge-pathnames</code> <code>namestring</code> <code>truename</code></p>

@@ -640,19 +640,31 @@
 
 ;; (check-type place type): nothing when the value of the place is of the
 ;; type, and an error that says what it is and what it should be when it
-;; is not, in the words of the string when there is one, "a digit".
+;; is not, in the words of the string when there is one, "a digit". The
+;; error comes with the restart STORE-VALUE: the value that it is invoked
+;; with is stored in the place, and the place is looked at again. Whoever
+;; invokes it without one, a debugger, is asked on the terminal for a form
+;; whose value it is to be.
 (defun wrong-type (value place type string)
-  (error 'simple-type-error :datum value :expected-type type
-         :format-control (if string
-                             "the value of ~S is ~S, which is not ~A"
-                             "the value of ~S is ~S, which is not of the type ~S")
-         :format-arguments (list place value (or string type))))
+  (restart-case
+      (error 'simple-type-error :datum value :expected-type type
+             :format-control (if string
+                                 "the value of ~S is ~S, which is not ~A"
+                                 "the value of ~S is ~S, which is not of the type ~S")
+             :format-arguments (list place value (or string type)))
+    (store-value (new)
+      :report (lambda (stream) (format stream "Store another value in ~S." place))
+      :interactive (lambda ()
+                     (fresh-line *query-io*)
+                     (write-string "Type a form to be evaluated: " *query-io*)
+                     (list (eval (read-from-string (read-line *query-io*)))))
+      new)))
 
 (defmacro check-type (place type &optional string)
   (let ((value (gensym)))
-    `(let ((,value ,place))
-       (unless (typep ,value ',type)
-         (wrong-type ,value ',place ',type ,string)))))
+    `(do ((,value ,place ,place))
+         ((typep ,value ',type) nil)
+       (setf ,place (wrong-type ,value ',place ',type ,string)))))
 
 ;;; SUBTYPEP
 ;;;

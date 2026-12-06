@@ -24,6 +24,8 @@ enum {
 #define FAILING  0x1fULL /* a condition that no HANDLER-CASE takes, on its way to the top level */
 #define HANDLING 0x27ULL /* a condition on its way to the HANDLER-CASE that takes it */
 #define STOPPING 0x2fULL /* the thread was told to stop: all the way out, past every handler */
+#define SIGNALLING 0x37ULL /* a condition that a handler of HANDLER-BIND is to be called for, or INVOKE-DEBUGGER,
+                              before anything is left: lisp_handle makes one of the others of it (eval.c) */
 
 struct binding {
     lisp symbol, value; /* a special variable, and the value it had before it was bound */
@@ -64,6 +66,7 @@ extern const struct lisp_primitive *g_primitive; /* the function in C that was c
 struct known {
     lisp lambda, declare, special, optional, rest, body, key, allow_other_keys, aux, whole, environment;
     lisp execute, eval, allow, no_error, condition, destructuring_bind, compiler, setf, setf_symbol, setf_of;
+    lisp handlers, restarts, debugger_hook, invoke_debugger, storage_condition;
 };
 extern struct known S;
 
@@ -77,6 +80,7 @@ lisp undefined_function(lisp symbol);
 lisp program_error(const char *control, ...);
 lisp control_error(const char *control, ...);
 lisp stack_is_full(void);
+lisp lisp_handle(void);                     /* g_unwind.to is SIGNALLING: the handlers are called. Returns NIL */
 
 /* The values of the form that was evaluated last, all in lisp_values: with
  * one value, only the count is sure to be there until this is called. */

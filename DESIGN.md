@@ -398,13 +398,14 @@ architectures (kernel/vm.c).
   one type is another's descendant. The substrate's own errors have
   Common Lisp's types where a program would tell them apart, and are
   plain ERRORs otherwise.
-- HANDLER-CASE handles conditions, and nothing else does yet. Signalling
-  a condition looks for the innermost clause that names its type and
-  leaves for it, the way a THROW leaves for its CATCH; no handler runs
-  in the middle of the form that signalled. So there is no HANDLER-BIND
-  and there are no restarts: both want a debugger to be of use, and can
-  come with it. UNWIND-PROTECT is on the way out like every other form,
-  and evaluates its cleanup whichever exit is passing.
+- HANDLER-CASE handled conditions, and nothing else did until 0.0.112.
+  Signalling a condition looks for the innermost clause that names its
+  type and leaves for it, the way a THROW leaves for its CATCH; no
+  handler ran in the middle of the form that signalled. HANDLER-BIND and
+  the restarts were left for the day of a debugger, and came before it,
+  since programs and the ANSI tests are written with them ("Handlers
+  that are called", below). UNWIND-PROTECT is on the way out like every
+  other form, and evaluates its cleanup whichever exit is passing.
 - What a condition says is a string, put together when the condition is
   made. A report function would write to a stream, which there was none
   of when this was decided, and DEFINE-CONDITION refused one until
@@ -2873,8 +2874,10 @@ architectures (kernel/vm.c).
 - CHECK-TYPE signals a SIMPLE-TYPE-ERROR, which is a type of the
   language's that came with it: the error holds the value and the type
   for a handler, and says the place, the value and the type, or what
-  the string says in the type's place. There are no restarts, so it
-  offers no new value to store (#305). COERCE makes sequences of
+  the string says in the type's place. It offers the restart
+  STORE-VALUE since 0.0.112 (#305): the value that the restart is
+  invoked with is stored in the place, and the place is looked at
+  again. COERCE makes sequences of
   sequences, a character of a string or a symbol of one letter, and a
   function of a name or a LAMBDA form; there is no number to make of
   another. DEFTYPE keeps a function on the name that gives the type
@@ -5597,6 +5600,150 @@ the third was seen beside them.
   manager can hear as a press that nobody made, and which failed the
   sanitizers' aarch64 boot of this change once, as #386 did once; and
   a line on #205, since the letters of the rule are ASCII's.
+
+## Handlers that are called, restarts, and what follows a `#` (decided for issues #397 and #398, 2026-12-06)
+
+The two things that stood in the way of the most ANSI tests. ASSERT
+(#399) and the new value of CHECK-TYPE (#305) waited for restarts, and
+came with them.
+
+- **A function that HANDLER-BIND bound is called where the condition
+  was signalled**, before anything is left, and takes the condition by
+  leaving: with a RETURN-FROM, a GO or a THROW of its own, which is what
+  invoking a restart comes to. A function that returns has declined, and
+  the next handler is asked. The HANDLER-CASEs in force are a chain in
+  C, as they were. What HANDLER-BIND bound is a list in Lisp, the value
+  of `%*HANDLERS*`, and each item of it holds the bindings of one
+  HANDLER-BIND and the number of HANDLER-CASEs that were in force when
+  it was evaluated. By that number a condition finds which of the two
+  kinds is the inner one, so neither had to be written again as the
+  other. A function is called with the handlers that were in force where
+  it was bound and no others, as the standard has it: a condition that
+  it signals itself does not come back to it. A type that is no name of
+  a type of condition, `(or type-error my-condition)`, gets a function
+  that asks TYPEP and declines for the rest.
+- **An error that C signals reaches those functions a little later.**
+  Whoever fails in C is in the middle of something, with objects in
+  variables that the collector knows nothing of, and no function in Lisp
+  can be called from there. So C asks without calling. When a
+  HANDLER-CASE comes first, control leaves for it as it always did. When
+  a function comes first, every function in C returns, as for any other
+  exit, up to the first that would undo something, a binding, a block, a
+  CATCH, a HANDLER-CASE, an UNWIND-PROTECT, and that one has the
+  handlers called before it undoes anything. The function finds every
+  variable, block, CATCH and restart as they were when the error came
+  up. What it cannot do is have the computation go on from there, and no
+  handler of an error can do that anywhere, since ERROR does not return.
+  The other way was for every function in C to keep what it holds where
+  the collector finds it, at each of the hundreds of places where one
+  can fail, which the next such place would forget.
+- **A stack or a heap that is full is not shown to those functions**:
+  there is nothing left to call one with. A HANDLER-CASE takes such a
+  condition as it did (#434).
+- **Restarts are Lisp**, in lisp/boot.lisp. A restart is a structure:
+  its name, what it says for itself, its function, the function that
+  asks for its arguments, and the one that says whether it is for a
+  condition. The restarts in force are a list, `%*RESTARTS*`, the
+  innermost first. A clause of RESTART-CASE is a tag: the restart's
+  function keeps the arguments and leaves for the tag with a GO, and the
+  forms of the clause are evaluated there, outside the handler that
+  invoked the restart and outside the restarts of that RESTART-CASE.
+  When the form of a RESTART-CASE is a call of SIGNAL, ERROR, CERROR or
+  WARN, the condition is made first and the restarts are said to be for
+  that one, so that whoever asks for the restarts of another condition
+  is not shown them; WITH-CONDITION-RESTARTS says the same of any list.
+  That look at the form does not see a macro of MACROLET's (#438).
+  A restart that is invoked after its RESTART-CASE or RESTART-BIND was
+  left is a CONTROL-ERROR, and so is a name that no restart in force
+  has. ABORT and MUFFLE-WARNING are for a restart that has to be there;
+  CONTINUE, STORE-VALUE and USE-VALUE do nothing when there is none.
+- **WARN writes the warning on standard output**, after "warning: ",
+  when no handler took it and none muffled it. There is no stream for
+  errors apart from that one.
+- **ASSERT with places, and the STORE-VALUE of CHECK-TYPE, ask on the
+  terminal.** A handler that invokes ASSERT's CONTINUE is asked on
+  `*QUERY-IO*`, for each place, whether it is to have another value, and
+  then for a form whose value that is, and the test is made again. The
+  STORE-VALUE of CHECK-TYPE stores the value that it is invoked with,
+  and asks for a form only when it is invoked without one
+  (INVOKE-RESTART-INTERACTIVELY), which is what a debugger will do.
+- **There is no debugger yet (#354), and INVOKE-DEBUGGER says what
+  stands in its place.** The function in `*DEBUGGER-HOOK*` is called
+  first, with the condition and itself, and the variable is NIL
+  meanwhile. When that returns, or there is none: with a restart ABORT
+  in force, the condition is said on `*QUERY-IO*` and the innermost
+  ABORT is invoked, a program's own when it has one. Without one the
+  condition goes to the top level of its thread as one that nothing
+  handled, which is where every such condition went before. A listener
+  offers ABORT around every form that it evaluates. So `(abort)` in what
+  was typed gives the form up without a word, and BREAK says "break: "
+  and what it was told, and gives the form up as well: nobody can be
+  asked yet whether to go on, and a program that stopped at a BREAK and
+  went on unasked would have had no BREAK. It offers CONTINUE all the
+  same, for the debugger that will ask. An error that nothing in a form
+  handled is said by the listener as it was; when somebody has put a
+  function in `*DEBUGGER-HOOK*`, the error goes to that first.
+- **A form after `#.` is evaluated when the text of the form around it
+  is all there, and not before.** SBCL evaluates it as it reads, from a
+  stream that gives each character once. A listener here reads what is
+  typed a line at a time, and comes back with the text from its
+  beginning when a line was not the end of a form, so the form after
+  `#.` would be evaluated once for every line. Before the first `#.` or
+  `#S` of a form is evaluated, the text is therefore read once by a
+  reader that evaluates nothing, and a text that stops short is a text
+  that stops short. One text gets past that: a `#+` or `#-` at the top
+  whose own feature has a `#.` in it and does not hold, with the
+  beginning of another form after it on the line. What a feature is
+  cannot be known without evaluating, so the feature's form is
+  evaluated, the read goes on for the other form, and that one stops
+  short (#440). A form after `#.` is evaluated in the
+  package that the text is read in and with no variables but the
+  special ones; `*READ-EVAL*` at NIL makes it an error of the reader's;
+  nothing is evaluated in what `#+` or `#-` leaves out; and a form that
+  leaves, with a THROW or an error, has the read leave with it. A form
+  that gives no value gives NIL: the reader has no way to make nothing
+  of what it has begun.
+- **A label stands for its object from `#n=` to the end of the form
+  that is being read.** Until the object is there a cons stands in for
+  it, and when it is, the object takes the place of the stand-in in the
+  lists and the vectors that the reader made of that text. What Lisp
+  made for a `#.` or a `#S` is not gone into: nobody knows what is in
+  it, or whether it ever ends. And Lisp is never handed a stand-in: a
+  `#n#` inside a `#.` or a `#S`, for an object that is not all read
+  yet, is refused. So is `#1=#1#`, and a number that two labels have in
+  one form. The printer writes no labels yet (#439).
+- **`#S` goes through a constructor**, the one that takes every slot by
+  a keyword, whose name DEFSTRUCT leaves on the name of the structure.
+  That is the standard's own account of `#S`. A structure without such
+  a constructor is not read, and a slot may be named by a symbol of any
+  package or by a string.
+- **What needs a kind of object that is not there is refused by name**:
+  `#*` wants bit vectors (#433), `#C` complex numbers (#437), `#P`
+  pathnames (#423), and `#nA` an array of no dimension or of more than
+  one (#424). `#1A` is a vector, and is read. Each is read past under a
+  `#+` or `#-` that leaves it out, which is where a file for several
+  Lisps has them.
+- **What the system keeps of what was typed is its text**, and it reads
+  that text again when it looks for the definition that a new one
+  replaces. A form after `#.` in such a text is evaluated again then
+  (#440).
+- **The collector's self-test fills the heap's free blocks first.** It
+  makes two lots of objects and says that the second fits where the
+  first was. The reader's self-test runs before it and leaves free
+  blocks behind, and two objects of the first lot that came to lie side
+  by side inside one of them were freed as one block, of a length that
+  nothing asks for. Which objects lie so depends on every text that the
+  reader's self-test reads, and with the new ones two did: the heap
+  grew by 48 bytes, and the test called that a leak. It fills those
+  blocks with a list that it holds, before it counts.
+- **What it left** is in the issues: #433 (bit vectors and `#*`), #434
+  (a stack or a heap that is full, and HANDLER-BIND), #435 (CCASE,
+  CTYPECASE and `*BREAK-ON-SIGNALS*`), #436 (a clause of HANDLER-CASE
+  for a type put together of several), #437 (complex numbers and `#C`),
+  #438 (`&ENVIRONMENT`), #439 (`*PRINT-CIRCLE*`), #440 (a form after
+  `#.` that is evaluated more than once) and #441 (the second value of
+  READ-FROM-STRING, which is older than this), with lines on #339, #354,
+  #423 and #424.
 
 ## Conventions
 

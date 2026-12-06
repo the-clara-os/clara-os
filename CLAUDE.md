@@ -1288,6 +1288,73 @@ Rules:
   puts bars around a few names more (issue #427): a change is held
   against SBCL with names that chance writes, and those few are what
   differs.
+- Handlers that are called, restarts, and what follows a `#` (issues
+  #397 and #398; DESIGN.md has what was decided). What holds for whoever
+  changes one:
+  - An error that C signals may have a function to call, one that
+    HANDLER-BIND bound, or INVOKE-DEBUGGER, and C cannot call it where
+    it stands. `lisp_fail` and its relations then leave with the exit
+    SIGNALLING, and the first that would undo something calls
+    `lisp_handle()` before it does (`lisp_error` in kernel/lisp/eval.c
+    has the whole account). The machine does that for compiled code, at
+    `unwind:` in vm.c, and the evaluator for a form, on its way out of
+    `eval_car`. A function in C that only returns when an exit is under
+    way needs nothing. One that binds a variable, or puts something
+    back, around a call that can fail does it for itself, after the
+    call and before the undoing, with what it holds on the value stack
+    as at a safe point: `if (g_unwind.to == SIGNALLING) lisp_handle();`,
+    as `lisp_load_text` has it. What comes of that is an exit like any
+    other. A condition that says that something is full never takes
+    this way: there is nothing to call a function with.
+  - `eval_car` has a frame for every form inside a form. What it does
+    after something went wrong is a tail call of a function that is
+    marked `COLD` (`left`, `no_value`, `no_function`, `no_form`,
+    `wrong_parts`), and never code of its own: with the test for
+    SIGNALLING written into it, its frame was 0x70 bytes for 0x60 on
+    AArch64, and a function called itself 3108 deep where it had 3455.
+    The boot report's line says so, and `objdump -d` of eval.o shows
+    the frame.
+  - `%*HANDLERS*`, `%*RESTARTS*` and the structure RESTART are Lisp's
+    (lisp/boot.lisp), and C reads them: `offer` in eval.c goes through
+    the clusters of the first, `debugger_wanted` asks whether the second
+    is empty, and the printer knows the first two slots of a restart by
+    their places (print.c). Whoever changes the shape of one changes
+    both sides. `offer` looks at the list before it follows it, like a
+    form, since anybody can bind the variable.
+  - INVOKE-DEBUGGER ends in the restart ABORT that a listener offers
+    around every form (lisp/listener.lisp, `answer`), for as long as
+    there is no debugger (#354). Whatever else comes to evaluate what a
+    person gave it offers the same, or a BREAK there goes to the top
+    level of its thread.
+  - No form of tools/language.txt or tools/objects.txt may come to
+    INVOKE-DEBUGGER under SBCL: a BREAK, an ABORT with no restart of the
+    form's own around it, an ASSERT with places that is continued, which
+    asks on the terminal. The host tests give SBCL those forms as a
+    script, and SBCL ends there. Such a form goes into
+    tools/session.txt, which only a kernel answers, or into the
+    evaluator's texts, which have `asking` for what is asked on the
+    terminal.
+  - Lisp runs for the reader, for a form after `#.` and for the
+    constructor of a `#S` (kernel/lisp/read.c). Before it does, the
+    text of the form has to be all there (`whole`), and what the reader
+    has in hand goes on the value stack (`hold`: its lists, its labels,
+    and the package that the text is read in while a feature is read in
+    KEYWORD); what comes back goes through `made`. A new place where
+    the reader calls Lisp does all three. The value stack is not there
+    yet when the reader's self-test runs, and a `lisp_push` there is a
+    fault: a text of `forms` or `refused` evaluates nothing. A text
+    with a form to evaluate goes into `evaluations`, in a string for
+    READ-FROM-STRING: a `#S` that is written into the text of a row is
+    read before the row's DEFSTRUCT is evaluated, and a label holds for
+    the whole row.
+  - `collector_selftest` says that a second lot of objects fits where
+    the first was, which holds only when no two objects of the first
+    lot are freed as one block. The reader's self-test leaves free
+    blocks behind, and two objects of that lot can come to lie side by
+    side inside one, so the test fills those blocks first, with a list
+    that it holds. When
+    it says that the heap grew by a few words after a change to the
+    reader's texts, look at the free lists before the collector.
 - The ends of a string, and what kind of character a character is
   (Julio's issues #197 and #334; DESIGN.md has what was decided).
   STRING-TRIM and its two relations are one function, `%trim`, in

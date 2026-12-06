@@ -6291,6 +6291,142 @@ Infrastructure, done:
   runner met; and a line on #205, since the letters of the rule are
   ASCII's.
 
+- **Handlers that are called, and restarts** (2026-12-06, version
+  0.0.112). HANDLER-BIND, RESTART-CASE, RESTART-BIND,
+  WITH-SIMPLE-RESTART, WITH-CONDITION-RESTARTS, INVOKE-RESTART and
+  INVOKE-RESTART-INTERACTIVELY, FIND-RESTART, COMPUTE-RESTARTS,
+  RESTART-NAME, the five functions ABORT, CONTINUE, MUFFLE-WARNING,
+  USE-VALUE and STORE-VALUE, CERROR, ASSERT, BREAK, INVOKE-DEBUGGER and
+  `*DEBUGGER-HOOK*` are there (issue #397; ASSERT was #399, and the new
+  value of CHECK-TYPE #305). A function that HANDLER-BIND bound is
+  called where the condition was signalled, before anything is left,
+  for an error of the substrate's as for one of ERROR's, and takes the
+  condition by leaving. WARN offers MUFFLE-WARNING, CERROR and ASSERT
+  offer CONTINUE, and CHECK-TYPE offers STORE-VALUE, which stores the
+  value and looks at the place again. There is no debugger yet (#354):
+  INVOKE-DEBUGGER calls the function in `*DEBUGGER-HOOK*`, and then
+  says the condition and takes the restart ABORT, which a listener
+  offers around every form. So BREAK says "break: " and what it was
+  told and gives the form up, and `(abort)` gives it up without a word.
+  DESIGN.md has what was decided: the two kinds of handler in one
+  order, why an error that C signals reaches a function a little
+  later, and what stands in a debugger's place.
+
+- **What follows a `#`** (2026-12-06, version 0.0.113). The reader takes
+  a number after the `#`, and reads `#.`, `#nR`, `#n=` and `#n#`, `#S`,
+  `#n(` and `#1A` (issue #398). `#.form` is the value of the form,
+  evaluated once the text of the form around it is all there, and
+  refused while `*READ-EVAL*` is NIL, a new variable. `#3r201` is an
+  integer in a base from 2 to 36. `#1=` names an object and `#1#` is
+  that object again, inside itself too. `#S(point :x 3 :y 4)` is a
+  structure, made by the constructor that DEFSTRUCT gave its type.
+  `#5(1 2)` is a vector of five, and `#1A(1 2)` a vector. What needs a
+  kind of object that is not there is refused by its name, `#*`, `#C`,
+  `#P` and `#2A`, and all of it is read past where `#+` or `#-` leaves
+  it out. A listener says an error that came up while it read, a form
+  after `#.` that failed, and drops the text, as it does with a text
+  that cannot be read.
+  How the two were checked.
+  SBCL was the second opinion. The program that answers forms (`make
+  build/ansi/clara`) and SBCL were given the same forms, 393 of them,
+  and ClaraOS alone 38 more that end SBCL's run or are this system's
+  own: BREAK, INVOKE-DEBUGGER, `(abort)` and `(continue)` with nothing
+  around them, and what is in a package of ClaraOS's. 59 of the 393
+  answers differ, and each is of one of these kinds. What a condition or
+  a restart says is in this system's words; SBCL has restarts of its own
+  in every list of them, and writes a restart, a function, a backquote,
+  the type of a vector and its features otherwise. On purpose, with the
+  reason in DESIGN.md: WARN writes on standard output, `#.(values)` is
+  NIL, a form after `#.` in a text that stops short is not evaluated,
+  `(invoke-restart 5)` is a CONTROL-ERROR, and a `#n#` inside a `#.` for
+  an object that is not all read yet is refused. In an issue: `#*`
+  (#433), `#C` (#437), `#P` (#423), `#2A` (#424), a clause of
+  HANDLER-CASE for a type put together of several (#436), a list that
+  leads into itself and is printed (#439), the second value of
+  READ-FROM-STRING, which is older than this (#441), and CAADR and CDDR
+  as a place, which two of the forms used (#339).
+  tools/language.txt has 62 forms more, 287 for 225, which the host
+  tests read under SBCL and a machine answers in the boot
+  `aarch64-format`; tools/objects.txt has four of the STORE-VALUE of
+  CHECK-TYPE, which both object systems answer under SBCL; and the host
+  tests ask the question that the restart asks when somebody chooses it,
+  and hold a listener to what it says of `(abort)`, of an error in a
+  form after `#.` and of a function in `*DEBUGGER-HOOK*`. No form of
+  those files may come to SBCL's debugger, which ends the run, so BREAK,
+  `(abort)` with nothing around it and the functions in
+  `*DEBUGGER-HOOK*` are in tools/session.txt, which every machine is
+  asked at its first prompt, and ASSERT with places is in the
+  evaluator's texts. Those are 11 more, 666 for 655, and the reader's
+  are four more that it reads and prints back, 156 for 152, and 30 more
+  that it refuses, 107 for 77. The manual has two sections more, "Going
+  on after an error" and "What a `#` begins", whose sessions a machine
+  is asked.
+  97 mistakes were planted, one at a time, in the new C and Lisp, each
+  held against the forms of the transcripts and the self-tests under the
+  sanitizers. The tests let 29 pass at first, most of them in what a
+  restart is for: the innermost of two with one name, a restart that
+  belongs to another condition, one that is no longer in force, and what
+  ABORT, CONTINUE and INVOKE-DEBUGGER do when there is nothing to take.
+  17 forms were written for tools/language.txt and two texts for the
+  evaluator, four texts were made longer, and the reader refuses two
+  more. All 97 are noticed now: a form of the transcripts answers
+  otherwise for 58, the evaluator's texts alone for 13, the reader's
+  texts stop the kernel at 15, five never come back, five are a fault or
+  freed memory that the sanitizers' build says, and the host tests'
+  question notices the last.
+  Three things were found on the way. `eval_car` has a frame for every
+  form inside a form, and with the test for the new exit written into it
+  a function called itself 3108 deep where main's goes 3456: what it
+  does after something went wrong is in functions of their own now, and
+  the depth is 3454 for 3456 on AArch64 and 2702 for 2704 on x86_64. The
+  reader kept the package that it reads in, while a feature is read in
+  KEYWORD, in a variable in C, where a form after `#.` in the feature
+  could do away with it and the collector take it: the reader holds it
+  now, and a text has such a form. And the collector's self-test stopped
+  the kernel with the reader's new texts, "the heap grew from 3734752 to
+  3734800 bytes", which was the test's own assumption and no leak
+  (DESIGN.md): it fills the free blocks that the reader's self-test left
+  before it counts.
+  What it costs.
+  What was there costs what it did. At a first prompt, 200,000 rounds of
+  each: an ERROR that a HANDLER-CASE takes, 60 ms for main's 70, and an
+  error of CAR's 50 for 50. A HANDLER-BIND that is entered and left with
+  nothing signalled takes 30 ms for the 200,000, 0.15 µs each, and a
+  RESTART-CASE that nobody invokes the same; an ERROR that a function of
+  HANDLER-BIND's takes by a THROW takes 90 ms, an error of CAR's that
+  goes the same way 100, a restart that is invoked 70, and a WARN that
+  is muffled 280 ms.
+  The boot that collects at every safe point, emulated, four at once:
+  541 and 543 s for main's 510 and 512, with 11 texts more for the
+  evaluator, 11 for the compiler and 34 for the reader. The 31 s are in
+  what such a boot evaluates once more before its first prompt with a
+  collection at every safe point, boot.lisp and the evaluator's texts:
+  76,724 collections for 69,102, each over a heap of 576 KiB for 509.
+  What the session asks after that takes 351 s in both. 500 collections
+  take 2,130 and 2,220 ms for 2,120 and 2,080, with that heap of 576 KiB
+  for 509 before a file is loaded: boot.lisp has 294 functions and
+  macros for 260.
+  The kernel is 25 KB larger on each architecture, 708,608 bytes for
+  683,008 on AArch64. The host tests have 82,750 checks for 82,614, and
+  82,742 under the runners' SBCL in CI's container, where they take 92
+  s. `make test` on the Mac took 765 s where main's took 753 the same
+  hour: the x86_64 boot, which is emulated, 75 s for 72, the boot that
+  collects at every safe point 49 for 46, the upgrade 37 for 35, and
+  every other boot within a second of main's.
+  The ANSI test suite is not run on the Mac. Its job on the pull request
+  is the run, and what the two gain there goes in here with it.
+  What it left is in the issues: #433, bit vectors and `#*`; #437,
+  complex numbers and `#C`; #434, a stack or a heap that is full is not
+  shown to a function of HANDLER-BIND's; #435, CCASE, CTYPECASE and
+  `*BREAK-ON-SIGNALS*`; #436, a clause of HANDLER-CASE for a type put
+  together of several; #438, `&ENVIRONMENT` and MACROEXPAND with an
+  environment, for want of which RESTART-CASE does not see a macro of
+  MACROLET's; #439, `*PRINT-CIRCLE*`; #440, the two texts in which a
+  form after `#.` is evaluated more than once; #441, the second value of
+  READ-FROM-STRING, which is older than this; and lines on #424 (`#nA`),
+  #423 (`#P`), #354 (where a debugger goes) and #339 (CAADR, and CDDR as
+  a place).
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

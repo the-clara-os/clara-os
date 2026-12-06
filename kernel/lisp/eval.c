@@ -33,7 +33,10 @@
  * An error is a condition, an object that says what went wrong. Signalling
  * one looks for the innermost HANDLER-CASE with a clause for its type, and
  * leaves for it the way a THROW leaves for its CATCH. With no such clause
- * an error goes all the way to the top level, which prints it.
+ * an error goes all the way to the top level, which prints it. A function
+ * that HANDLER-BIND bound to the type is asked on the way, in its turn: it
+ * is called where the condition was signalled, with nothing left yet, and
+ * what it does about the condition it does by leaving (Conditions, below).
  *
  * The collector (heap.c) runs at safe points only, and the evaluator comes
  * to one at every call and every GO. Whatever it holds then has to be
@@ -100,6 +103,11 @@ struct known S;
 
 static lisp eval_car(lisp cell, lisp env);
 static lisp progn(lisp body, lisp env);
+
+/* A function that is kept out of its callers, for what is seldom done: the
+ * evaluator calls itself for every form inside a form, and what such a
+ * function needs on the stack is not to be paid for at every level. */
+#define COLD __attribute__((noinline))
 
 /* A form that is not what it should be must not take the kernel down, so
  * the evaluator never follows a pointer it has not looked at: the CAR and
@@ -250,35 +258,219 @@ static int is_a(lisp type, lisp of, unsigned depth)
     return 0;
 }
 
-/* A condition is signalled: the innermost HANDLER-CASE that has a clause
- * for a condition of its type takes it, and control leaves for that
- * clause, which is 1. With none, 0, and nothing has happened. */
-int lisp_signal(lisp condition)
-{
-    lisp type = lisp_as_condition(condition)->type;
+/* Conditions. Two kinds of handler can be in force for one. A HANDLER-CASE
+ * with a clause for its type takes it: control leaves for the clause, as a
+ * THROW leaves for its CATCH. A function that HANDLER-BIND bound to its
+ * type is called where the condition was signalled, before anything is
+ * left, and takes the condition by leaving, with a RETURN-FROM, a GO or a
+ * THROW of its own, which is what invoking a restart comes to
+ * (lisp/boot.lisp). A function that returns has declined, and the next
+ * handler is asked.
+ *
+ * The HANDLER-CASEs in force are g_handlers. What HANDLER-BIND bound is a
+ * list, the value of %*HANDLERS*, the newest first. Each item is a
+ * cluster, (depth (type . function)...): the bindings of one HANDLER-BIND
+ * in their order, and how many HANDLER-CASEs were in force when it was
+ * evaluated. That count is what puts the two kinds in one order: the
+ * HANDLER-CASEs beyond it were made inside the cluster, and are asked
+ * before it.
+ *
+ * A function is called with the handlers that were in force when it was
+ * bound and no others, so that a condition which it signals itself does
+ * not come back to it: %*HANDLERS* is bound to the clusters after its own,
+ * and g_handlers is cut back to the HANDLER-CASEs outside its cluster.
+ *
+ * The list is Lisp's, and anybody can put anything there: it is looked at
+ * before it is followed, like a form. */
+enum { ASK, CALL, FRAMES };       /* how offer is to go about it */
+enum { NOBODY, TAKEN, WANTED };   /* and what it says */
 
-    for (struct handler *h = g_handlers; h; h = h->outer)
-        for (lisp c = h->clauses; lisp_is_cons(c); c = lisp_as_cons(c)->cdr)
-            if (car(lisp_as_cons(c)->car) != S.no_error && is_a(type, car(lisp_as_cons(c)->car), 0)) {
-                g_unwind.to = HANDLING;
-                g_unwind.tag = condition;
-                g_unwind.clause = lisp_as_cons(c)->car;
-                g_unwind.handler = h;
-                return 1;
-            }
-    return 0;
+/* The clause of a HANDLER-CASE that is for a condition of the type, or NIL. */
+static lisp clause_for(const struct handler *h, lisp type)
+{
+    for (lisp c = h->clauses; lisp_is_cons(c); c = lisp_as_cons(c)->cdr)
+        if (car(lisp_as_cons(c)->car) != S.no_error && is_a(type, car(lisp_as_cons(c)->car), 0))
+            return lisp_as_cons(c)->car;
+    return LISP_NIL;
 }
 
-/* A condition that somebody has to handle: when no HANDLER-CASE does,
- * every caller returns, up to the top level. What is returned is NIL, so
- * that a function can say return lisp_error(...). */
+unsigned lisp_handler_depth(void)
+{
+    unsigned n = 0;
+
+    for (const struct handler *h = g_handlers; h; h = h->outer)
+        n++;
+    return n;
+}
+
+/* The handlers are gone through for a condition, the innermost first.
+ * CALL: every function that HANDLER-BIND bound to its type is called in
+ * its turn, until one leaves or a HANDLER-CASE takes the condition, each
+ * of which is TAKEN, with the exit under way; NOBODY when the last one has
+ * returned. This calls Lisp, so it is for where Lisp can be called. ASK:
+ * nothing is called. A HANDLER-CASE that comes before every such function
+ * takes the condition; WANTED says that a function comes first. FRAMES:
+ * the same with the HANDLER-CASEs alone. */
+static int offer(lisp condition, int mode)
+{
+    lisp type = lisp_as_condition(condition)->type, entries = LISP_NIL, clause;
+    lisp *base = g_sp;
+    struct handler *all = g_handlers, *h = all;
+    unsigned n = lisp_handler_depth(), bound = g_bound;
+
+    if (mode != FRAMES)
+        entries = lisp_as_symbol(S.handlers)->value;
+    /* What is held while a function is called: the condition, the clusters from the one that is being gone
+     * through, what is left of its bindings, and the function with its argument. */
+    for (unsigned i = 0; mode == CALL && i < 5; i++)
+        if (!lisp_push(i ? LISP_NIL : condition)) {
+            g_sp = base;
+            return TAKEN; /* the stack is full, and that is what is under way now */
+        }
+    for (;; entries = lisp_as_cons(entries)->cdr) {
+        lisp depth = lisp_is_cons(entries) ? car(lisp_as_cons(entries)->car) : LISP_NIL;
+        unsigned inside = lisp_is_fixnum(depth) && lisp_fixnum_value(depth) > 0 ? (unsigned)lisp_fixnum_value(depth) : 0;
+
+        for (; h && n > inside; h = h->outer, n--)
+            if ((clause = clause_for(h, type)) != LISP_NIL) {
+                g_unwind.to = HANDLING;
+                g_unwind.tag = condition;
+                g_unwind.clause = clause;
+                g_unwind.handler = h;
+                g_sp = base;
+                return TAKEN;
+            }
+        if (!lisp_is_cons(entries))
+            break;
+        for (lisp b = cdr(lisp_as_cons(entries)->car); lisp_is_cons(b); b = lisp_as_cons(b)->cdr) {
+            if (!is_a(type, car(lisp_as_cons(b)->car), 0))
+                continue;
+            if (mode == ASK)
+                return WANTED;
+            base[1] = entries;
+            base[2] = b;
+            base[3] = cdr(lisp_as_cons(b)->car);
+            base[4] = condition;
+            g_handlers = h;
+            bind_special(S.handlers, lisp_as_cons(entries)->cdr);
+            if (!g_unwind.to)
+                lisp_apply(base[3], 1, base + 4);
+            if (g_unwind.to == SIGNALLING)
+                lisp_handle(); /* a condition of the function's own, among the handlers that it was called with */
+            unbind(bound);
+            g_handlers = all;
+            if (g_unwind.to) {
+                g_sp = base;
+                return TAKEN;
+            }
+        }
+    }
+    g_sp = base;
+    return NOBODY;
+}
+
+/* Would INVOKE-DEBUGGER (lisp/boot.lisp) do anything for a condition but
+ * let it go to the top level? It would with a function in *DEBUGGER-HOOK*,
+ * and with a restart in force, which is where it looks for an ABORT. */
+static int debugger_wanted(void)
+{
+    lisp debugger = lisp_as_symbol(S.invoke_debugger)->function, hook = lisp_as_symbol(S.debugger_hook)->value;
+
+    return lisp_is(debugger, LISP_FUNCTION) && lisp_function_kind(debugger) != LISP_MACRO &&
+           lisp_function_kind(debugger) != LISP_SPECIAL_OPERATOR &&
+           ((hook != LISP_NIL && hook != LISP_UNBOUND) || lisp_is_cons(lisp_as_symbol(S.restarts)->value));
+}
+
+/* There is no debugger: a condition that nothing handled has every caller
+ * return, up to the top level, which says what the condition says. */
+lisp lisp_to_top_level(lisp condition)
+{
+    g_unwind.to = FAILING;
+    g_unwind.tag = condition;
+    return LISP_NIL;
+}
+
+/* A condition that somebody had to handle, and nobody did. It is handed
+ * to INVOKE-DEBUGGER when that has something to do, which does not come
+ * back, and goes to the top level otherwise. */
+lisp lisp_unhandled(lisp condition)
+{
+    lisp *base = g_sp;
+
+    if (debugger_wanted() && lisp_push(lisp_as_symbol(S.invoke_debugger)->function) && lisp_push(condition)) {
+        lisp_apply(base[0], 1, base + 1);
+        if (g_unwind.to == SIGNALLING)
+            lisp_handle();
+        condition = base[1];
+    }
+    g_sp = base;
+    return g_unwind.to ? LISP_NIL : lisp_to_top_level(condition);
+}
+
+/* SIGNAL and ERROR, as Lisp calls them (builtin.c): the handlers are asked
+ * here and now, and a function of HANDLER-BIND's that returns has the
+ * caller go on, which is how a warning is muffled or not. For an error
+ * that nobody took, see above. Returns NIL. */
+lisp lisp_signal(lisp condition, int error)
+{
+    if (offer(condition, CALL) == NOBODY && error)
+        lisp_unhandled(condition);
+    return LISP_NIL;
+}
+
+/* A condition that somebody has to handle, from C: when nobody does, every
+ * caller returns, up to the top level. What is returned is NIL, so that a
+ * function can say return lisp_error(...).
+ *
+ * Whoever calls this is in the middle of something, with objects in
+ * variables that the collector knows nothing of, so no function in Lisp
+ * can be called from here. When a function of HANDLER-BIND's is the first
+ * to be asked, or INVOKE-DEBUGGER has something to do, the exit under way
+ * is SIGNALLING, and every caller returns as for any other, up to the
+ * first that would undo something: a binding, a block, a CATCH, a
+ * HANDLER-CASE, an UNWIND-PROTECT. That one calls lisp_handle first. For
+ * compiled code it is the machine, at the one place where it looks at an
+ * exit (vm.c); the evaluator does it on its way out of the form that the
+ * condition came up in (eval_car); and whatever binds or cleans up in C
+ * does it for itself, as lisp_load_text and the top level do below.
+ *
+ * So the function is called a little later than the condition was
+ * signalled, with everything still as it was then, and cannot have the
+ * computation go on from there: what C has given up it has given up. It
+ * leaves, or it declines.
+ *
+ * Not for a condition that says that something is full, the stack, the
+ * heap, the bindings: there is nothing to call a function with. A
+ * HANDLER-CASE takes such a one as it always did. */
 lisp lisp_error(lisp condition)
 {
-    if (!lisp_signal(condition)) {
-        g_unwind.to = FAILING;
+    int full = is_a(lisp_as_condition(condition)->type, S.storage_condition, 0);
+
+    switch (offer(condition, full ? FRAMES : ASK)) {
+    case NOBODY:
+        if (full || !debugger_wanted())
+            return lisp_to_top_level(condition);
+        /* fall through */
+    case WANTED:
+        g_unwind.to = SIGNALLING;
         g_unwind.tag = condition;
+        break;
     }
     return LISP_NIL;
+}
+
+/* The exit under way is SIGNALLING, and whoever calls this has everything
+ * that it holds where the collector finds it, as at a safe point: the
+ * handlers are asked, the functions among them called. What comes of it is
+ * an exit like any other, to a HANDLER-CASE, to wherever a function went,
+ * or to the top level. Returns NIL. */
+COLD lisp lisp_handle(void)
+{
+    lisp condition = g_unwind.tag;
+
+    g_unwind.to = 0;
+    g_unwind.tag = LISP_NIL;
+    return lisp_signal(condition, 1);
 }
 
 static lisp fail(const char *type, const char *slot, lisp value, const char *control, va_list ap)
@@ -329,10 +521,8 @@ lisp lisp_wants(const char *what, lisp x)
 }
 
 /* The errors that the evaluator tells apart for a program. They are
- * functions of their own, kept out of the functions that call them: the
- * evaluator calls itself for every form inside a form, and what one of
- * these needs on the stack is not to be paid for at every level. */
-#define COLD __attribute__((noinline))
+ * functions of their own, kept out of the functions that call them (COLD,
+ * above). */
 
 COLD lisp unbound_variable(lisp symbol)
 {
@@ -1715,6 +1905,42 @@ static const struct special {
     { "HANDLER-CASE", sf_handler_case, 1, LISP_MANY, 1 },
 };
 
+/* What a form comes to when the evaluator leaves it with an exit under
+ * way. A condition that came up in the form and waits for the handlers of
+ * HANDLER-BIND (lisp_error) has them called here, before anything outside
+ * the form is undone: no form is left with such a condition under way.
+ *
+ * It is a function of its own, and so is each of the three after it, which
+ * eval_car leaves by: that function has a frame on the stack for every form
+ * inside a form, and whatever it does itself after a call that failed
+ * costs every one of those frames two words. With the test for the
+ * condition written into it, a function called itself 3108 deep where it
+ * had 3455. */
+static COLD lisp left(lisp value)
+{
+    return g_unwind.to == SIGNALLING ? lisp_handle() : value;
+}
+
+static COLD lisp no_value(lisp symbol)
+{
+    return left(unbound_variable(symbol));
+}
+
+static COLD lisp no_function(lisp symbol)
+{
+    return left(undefined_function(symbol));
+}
+
+static COLD lisp no_form(lisp operator, lisp form)
+{
+    return left(lisp_fail("~S is not the name of a function, so ~S is not a form", operator, form));
+}
+
+static COLD lisp wrong_parts(lisp form, lisp operator)
+{
+    return left(program_error("~S has the wrong number of parts for ~S", form, operator));
+}
+
 /* A call: the function, then each argument as it is evaluated, on the
  * value stack, and from there to the function. It is part of eval_car and
  * not a function of its own, because every level of a call that Lisp
@@ -1732,7 +1958,7 @@ static inline __attribute__((always_inline)) lisp call(lisp f, lisp args, lisp e
     value = lisp_apply(f, (unsigned)(g_sp - base - 1), base + 1);
 out:
     g_sp = base;
-    return value;
+    return g_unwind.to ? left(value) : value;
 }
 
 /* The value of the form in the CAR of a cons. The evaluator is given the
@@ -1750,7 +1976,7 @@ static lisp eval_car(lisp cell, lisp env)
         if (is_form(local))
             return eval_car(form_cell(local), env); /* the form that SYMBOL-MACROLET gave the name */
         f = local ? *local : lisp_as_symbol(form)->value;
-        return f == LISP_UNBOUND ? unbound_variable(form) : f;
+        return f == LISP_UNBOUND ? no_value(form) : f;
     }
     if (!lisp_is_cons(form))
         return form;
@@ -1761,11 +1987,11 @@ static lisp eval_car(lisp cell, lisp env)
         local = lookup(env, FUNCTIONS, operator);
         f = local ? *local : lisp_as_symbol(operator)->function;
         if (f == LISP_UNBOUND)
-            return undefined_function(operator);
+            return no_function(operator);
     } else if (car(operator) == S.lambda && lisp_is_cons(operator))
         f = make_function(LISP_CLOSURE, LISP_NIL, lisp_as_cons(operator)->cdr, env);
     else
-        return lisp_fail("~S is not the name of a function, so ~S is not a form", operator, form);
+        return no_form(operator, form);
     switch (lisp_function_kind(f)) {
     case LISP_SPECIAL_OPERATOR:
         s = &specials[lisp_fixnum_value(lisp_as_function(f)->code)];
@@ -1773,11 +1999,13 @@ static lisp eval_car(lisp cell, lisp env)
         for (lisp a = lisp_as_cons(form)->cdr; lisp_is_cons(a) && n < most; a = lisp_as_cons(a)->cdr)
             n++;
         if (n < s->min || n > s->max)
-            return program_error("~S has the wrong number of parts for ~S", form, operator);
+            return wrong_parts(form, operator);
         f = s->fn(lisp_as_cons(form)->cdr, env);
         /* Not on the way out of it: a RETURN-FROM that passes through, out
          * of a loop for one, has its own values in hand. */
-        if (!s->values && !g_unwind.to)
+        if (g_unwind.to)
+            return left(f);
+        if (!s->values)
             lisp_values.count = 1;
         return f;
     case LISP_MACRO:
@@ -1788,7 +2016,7 @@ static lisp eval_car(lisp cell, lisp env)
         f = expand(f, form);
         g_sp--;
         if (g_unwind.to)
-            return LISP_NIL;
+            return left(LISP_NIL);
         if (lisp_as_cons(cell)->car == form)
             lisp_as_cons(cell)->car = f;
         return eval_car(cell, env);
@@ -1900,11 +2128,16 @@ void lisp_load_text(const void *data, size_t size, lisp name)
         if (status == LISP_READ_END)
             break;
         lisp_reader_where(&r, &line, &column);
-        if (status != LISP_READ_OK) {
+        if (!g_unwind.to && status != LISP_READ_OK) {
             lisp_fail("~Z, at line ~A, column ~A of ~A", r.error, lisp_fixnum(line), lisp_fixnum(column), name);
+            if (g_unwind.to == SIGNALLING)
+                lisp_handle();
             break;
         }
-        lisp_eval_form(form);
+        if (!g_unwind.to) /* or a form after #. was evaluated as the text was read, and did not come back */
+            lisp_eval_form(form);
+        if (g_unwind.to == SIGNALLING)
+            lisp_handle(); /* before *PACKAGE* is what it was */
         /* A condition on its way out of the text, to a handler or to the top level: what it says
          * from here on says where it was, since whoever prints it is outside the text. */
         if (g_unwind.to == FAILING || g_unwind.to == HANDLING)
@@ -1988,20 +2221,32 @@ lisp lisp_load(lisp name)
  * all of them, 0 with the condition as the one value, and -1 when the
  * thread was told to stop and has come all the way out. The evaluator's
  * stacks have to be where they were: every piece of it gives back what it
- * took, on every way out. */
+ * took, on every way out.
+ *
+ * It may be entered with an exit under way: a condition that came up where
+ * there was no top level, in a form after #. while a text was read. Then
+ * nothing is evaluated, and the condition comes out here like one of the
+ * form's own (tools/host/ansi.c reads its texts so). */
 static int top_level(lisp form, lisp function, unsigned argc, const lisp *argv)
 {
-    lisp *base = g_sp, value;
-    unsigned bound = g_bound;
+    lisp *base = g_sp, value = LISP_NIL;
+    unsigned bound = g_bound, inside;
     struct catch *catches = g_catches;
     struct handler *handlers = g_handlers;
 
     /* A top level inside another, which is what the self-test's texts are when they are evaluated
-     * again from the prompt, begins with no handler and no catch in sight: what goes wrong in it
-     * ends here, and not in a HANDLER-CASE of whoever is outside. */
+     * again from the prompt, begins with no handler, no restart and no catch in sight: what goes
+     * wrong in it ends here, and not in a HANDLER-CASE of whoever is outside, or by way of a
+     * function that somebody outside bound with HANDLER-BIND or a restart of his, which would leave
+     * through here. */
     g_catches = NULL;
     g_handlers = NULL;
-    if (function) {
+    bind_special(S.handlers, LISP_NIL);
+    bind_special(S.restarts, LISP_NIL);
+    inside = g_bound;
+    if (g_unwind.to)
+        ; /* no room for the two bindings */
+    else if (function) {
         *g_sp++ = function;
         memcpy(g_sp, argv, argc * sizeof(lisp));
         g_sp += argc;
@@ -2009,9 +2254,12 @@ static int top_level(lisp form, lisp function, unsigned argc, const lisp *argv)
         g_sp = base;
     } else
         value = lisp_eval(form, LISP_NIL);
-    if (g_sp != base || g_bound != bound || g_catches || g_handlers)
+    if (g_unwind.to == SIGNALLING)
+        lisp_handle(); /* of a function in C that was called from here, or of the safe point before it */
+    if (g_sp != base || g_bound != inside || g_catches || g_handlers)
         panic("lisp: the evaluator left %lld values on its stack, %d bindings, and the catches and handlers %s",
-              (long long)(g_sp - base), (int)(g_bound - bound), !g_catches && !g_handlers ? "as they were" : "changed");
+              (long long)(g_sp - base), (int)(g_bound - inside), !g_catches && !g_handlers ? "as they were" : "changed");
+    unbind(bound);
     g_catches = catches;
     g_handlers = handlers;
     if (!g_unwind.to) {
@@ -2141,6 +2389,20 @@ void lisp_eval_init(const struct boot_file *files)
     S.setf = lisp_symbol_in(cl, "SETF", 1);
     S.setf_symbol = lisp_symbol_in(cl, "%SETF", 0);
     S.setf_of = lisp_symbol_in(cl, "%SETF-OF", 0);
+    S.storage_condition = lisp_symbol_in(cl, "STORAGE-CONDITION", 1);
+    S.invoke_debugger = lisp_symbol_in(cl, "INVOKE-DEBUGGER", 1);
+    /* Three variables that the substrate reads, special from the start and NIL outside every binding: what
+     * HANDLER-BIND bound, the restarts in force (lisp/boot.lisp), and the function that stands in for a
+     * debugger. */
+    S.handlers = lisp_symbol_in(cl, "%*HANDLERS*", 0);
+    S.restarts = lisp_symbol_in(cl, "%*RESTARTS*", 0);
+    S.debugger_hook = lisp_symbol_in(cl, "*DEBUGGER-HOOK*", 1);
+    for (unsigned i = 0; i < 3; i++) {
+        symbol = i == 0 ? S.handlers : i == 1 ? S.restarts : S.debugger_hook;
+        if (lisp_as_symbol(symbol)->value == LISP_UNBOUND)
+            lisp_as_symbol(symbol)->value = LISP_NIL;
+        lisp_symbol_flag(symbol, LISP_SPECIAL);
+    }
     for (unsigned i = 0; i < sizeof specials / sizeof specials[0]; i++) {
         symbol = lisp_symbol_in(cl, specials[i].name, specials[i].fn != sf_quasiquote);
         if (lisp_as_symbol(symbol)->function == LISP_UNBOUND)
