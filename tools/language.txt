@@ -496,3 +496,184 @@ error: (A B C D) has no part from -1 to 4
 (|1E| 100000.0 T "1E")
 > (format nil "~S ~A ~S" '|1E| '|1E| '(|1/2/3| . |2.|))
 "|1E| 1E (|1/2/3| . |2.|)"
+> (let ((seen nil)) (list (handler-case (handler-bind ((error (lambda (c) (push (princ-to-string c) seen))))
+  (error "it ~A" 'broke)) (error () 'left)) seen))
+(LEFT ("it BROKE"))
+> (let ((seen nil)) (handler-case (handler-bind ((error (lambda (c) (push 1 seen))) (error (lambda (c) (push 2
+  seen)))) (handler-bind ((error (lambda (c) (push 3 seen)))) (error "x"))) (error () (reverse seen))))
+(3 1 2)
+> (let ((seen nil)) (handler-case (handler-bind ((error (lambda (c) (push 'outer seen)))) (handler-bind
+  ((error (lambda (c) (push 'inner seen) (error "again")))) (error "x"))) (error (c) (list (princ-to-string c)
+  (reverse seen)))))
+("again" (INNER OUTER))
+> (list (handler-bind () 1) (block b (handler-bind ((type-error (lambda (c) (return-from b (type-error-datum
+  c))))) (car 1))) (block b (handler-bind (((or symbol error) (lambda (c) (return-from b 'compound)))) (error
+  "x"))))
+(1 1 COMPOUND)
+> (handler-bind ((warning (lambda (c) (muffle-warning c)))) (list (warn "careful") 7))
+(NIL 7)
+> (list (signal "nobody listens") (catch 'heard (handler-bind ((condition (lambda (c) (throw 'heard
+  (princ-to-string c))))) (signal "somebody ~A" 'listens))))
+(NIL "somebody LISTENS")
+> (list (restart-case (invoke-restart 'mine 1 2) (mine (a b) (list a b))) (restart-case (+ 1 2) (mine () 9))
+  (restart-case 1 (mine () 2)) (find-restart 'mine))
+((1 2) 3 1 NIL)
+> (list (multiple-value-list (with-simple-restart (mine "Give ~A up" 'it) (invoke-restart 'mine)))
+  (with-simple-restart (mine "Give ~A up" 'it) (princ-to-string (find-restart 'mine))))
+((NIL T) "Give IT up")
+> (handler-bind ((error (lambda (c) (continue c)))) (list (cerror "Go on" "bad ~A" 1) 5))
+(NIL 5)
+> (list (handler-bind ((error (lambda (c) (use-value 21 c)))) (restart-case (error "x") (use-value (v) (* v
+  2)))) (restart-case (store-value 5) (store-value (v) (list v 'stored))) (use-value 1) (store-value 1)
+  (restart-case (continue) (continue () 'went-on)) (restart-case (abort) (abort () 'gone)))
+(42 (5 STORED) NIL NIL WENT-ON GONE)
+> (restart-case (list (subseq (mapcar #'restart-name (compute-restarts)) 0 2) (princ-to-string (find-restart
+  'b)) (restart-name (find-restart 'a)) (find-restart 'nothing-of-the-kind)) (a () 1) (b () :report "Do B."
+  2))
+((A B) "Do B." A NIL)
+> (list (restart-case (princ-to-string (find-restart 'mine)) (mine () :report (lambda (s) (format s "Take ~A"
+  2)) 1)) (restart-case (invoke-restart-interactively 'mine) (mine (x y) :interactive (lambda () (list 1 2))
+  (+ x y))))
+("Take 2" 3)
+> (restart-case (list (find-restart 'mine) (handler-case (invoke-restart 'mine) (control-error () 'none)))
+  (mine () :test (lambda (c) (declare (ignore c)) nil) 1))
+(NIL NONE)
+> (restart-bind ((mine (lambda (x) (* x 2)) :report-function (lambda (s) (write-string "Twice" s)))) (list
+  (invoke-restart 'mine 4) (princ-to-string (find-restart 'mine))))
+(8 "Twice")
+> (list (handler-case (invoke-restart 'nothing-of-the-kind) (control-error () 'none)) (handler-bind ((error
+  (lambda (c) (invoke-restart (find-restart 'mine c))))) (restart-case (error "x") (mine () 'its-own))))
+(NONE ITS-OWN)
+> (let ((c (make-condition 'simple-error :format-control "x")) (d (make-condition 'simple-error
+  :format-control "y"))) (restart-case (with-condition-restarts c (list (find-restart 'mine)) (list
+  (restart-name (find-restart 'mine c)) (find-restart 'mine d) (restart-name (find-restart 'mine)))) (mine ()
+  1)))
+(MINE NIL MINE)
+> (let ((log nil)) (list (restart-case (unwind-protect (invoke-restart 'mine) (push 'cleaned log)) (mine ()
+  'out)) log))
+(OUT (CLEANED))
+> (let ((n 0)) (list (handler-bind ((error (lambda (c) (incf n) (invoke-restart 'again)))) (let ((tries 0))
+  (loop (restart-case (return (if (< (incf tries) 3) (error "x") tries)) (again () nil))))) n))
+(3 2)
+> (restart-case (find-restart 'mine) (mine () 1))
+#<RESTART MINE {...}>
+> (let ((x nil)) (list (handler-bind ((error (lambda (c) (setq x 17) (continue c)))) (assert x)) x (assert (=
+  1 1)) (handler-case (assert (= 1 2)) (error () 'failed))))
+(NIL 17 NIL FAILED)
+> (handler-case (assert (= 1 2) () "~A is not ~A" 1 2) (error (c) (princ-to-string c)))
+"1 is not 2"
+> (handler-case (handler-bind ((type-error (lambda (c) (error "again")))) (handler-case (car 1) (simple-error
+  () 'inner))) (simple-error () 'outer))
+OUTER
+> (handler-bind ((condition (lambda (c) nil))) (handler-case (progn (signal "first") (error "second")) (error
+  () 'inner)))
+INNER
+> (handler-case (catch 'out (handler-bind (((or type-error division-by-zero) (lambda (c) (throw 'out
+  'taken)))) (error "another"))) (simple-error () 'passed))
+PASSED
+> (restart-case (restart-case (invoke-restart 'mine) (mine () 'inner)) (mine () 'outer))
+INNER
+> (restart-case (restart-bind ((inner (lambda () 1))) (and (find-restart 'outer) t)) (outer () 2))
+T
+> (let ((r (restart-bind ((mine (lambda () 'called))) (find-restart 'mine)))) (handler-case (invoke-restart r)
+  (control-error () 'gone)))
+GONE
+> (restart-bind ((abort (lambda () 'back))) (handler-case (abort) (control-error () 'came-back)))
+CAME-BACK
+> (handler-case (warn (make-condition 'simple-error :format-control "no warning")) (type-error () 'refused))
+REFUSED
+> (let ((one (make-condition 'simple-error :format-control "one")) (two (make-condition 'simple-error
+  :format-control "two"))) (restart-case (with-condition-restarts one (list (find-restart 'mine)) (list (and
+  (member 'mine (mapcar #'restart-name (compute-restarts one))) t) (and (member 'mine (mapcar #'restart-name
+  (compute-restarts two))) t) (and (member 'mine (mapcar #'restart-name (compute-restarts))) t))) (mine ()
+  1)))
+(T NIL T)
+> (let ((other (make-condition 'simple-error :format-control "other"))) (catch 'out (handler-bind ((error
+  (lambda (c) (throw 'out (list (and (find-restart 'mine c) t) (and (find-restart 'mine other) t) (and
+  (find-restart 'mine) t)))))) (restart-case (error "this") (mine () 1)))))
+(T NIL T)
+> (let ((one (make-condition 'simple-error :format-control "one")) (two (make-condition 'simple-error
+  :format-control "two"))) (list (restart-case (restart-case (with-condition-restarts one (list (find-restart
+  'continue)) (continue two)) (continue () 'inner)) (continue () 'outer)) (restart-case (restart-case
+  (with-condition-restarts one (list (find-restart 'use-value)) (use-value 1 two)) (use-value (v) (list 'inner
+  v))) (use-value (v) (list 'outer v))) (restart-case (restart-case (with-condition-restarts one (list
+  (find-restart 'store-value)) (store-value 2 two)) (store-value (v) (list 'inner v))) (store-value (v) (list
+  'outer v)))))
+(OUTER (OUTER 1) (OUTER 2))
+> (let ((one (make-condition 'simple-error :format-control "one")) (two (make-condition 'simple-error
+  :format-control "two"))) (list (restart-case (restart-case (with-condition-restarts one (list (find-restart
+  'abort)) (abort two)) (abort () 'inner)) (abort () 'outer)) (restart-case (restart-case
+  (with-condition-restarts one (list (find-restart 'muffle-warning)) (muffle-warning two)) (muffle-warning ()
+  'inner)) (muffle-warning () 'outer))))
+(OUTER OUTER)
+> (list '(a #.(+ 1 2)) (read-from-string "#.(list 1 2)") (let ((*read-eval* nil)) (handler-case
+  (read-from-string "#.(+ 1 2)") (reader-error () 'not-evaluated))))
+((A 3) (1 2) NOT-EVALUATED)
+> (let ((made (list 1 2))) (defun made () made) (eq (car (read-from-string "(#.(made))")) made))
+T
+> (list (read-from-string "#+nothing-of-the-kind #.(car 'b) 1") (read-from-string
+  "(#-nothing-of-the-kind #.(+ 1 2) #+nothing-of-the-kind #1=(a #1#))"))
+(1 (3))
+> '(1 #.(car 'b))
+error: CAR wants a list, and B is not one
+> (let ((p *package*)) (list (read-from-string "(#+#.(cl:if (cl:find-package \"COMMON-LISP\") '(:and) '(:or)) yes
+  #-#.(cl:if (cl:find-package \"COMMON-LISP\") '(:and) '(:or)) no)") (handler-case (read-from-string
+  "(#+#.(cl:car 5) a b)") (type-error () 'failed)) (eq p *package*)))
+((YES) FAILED T)
+> (list (read-from-string "(#+#.(cl:if cl:nil '(:and) '(:or)) 1 2)") (handler-case (read-from-string
+  "#+#.(cl:if cl:nil '(:and) '(:or)) 1") (end-of-file () 'nothing-there)))
+((2) NOTHING-THERE)
+> (progn (defvar *times* 0) (list (read-from-string "(#.(incf *times*) #.(incf *times*))") *times*))
+((1 2) 2)
+> (list #.(incf *times*)
+  #.(incf *times*) *times*)
+(3 4 4)
+> (list #3r102 #36rZZ #2r-101 #16R+ff (read-from-string "#8r17"))
+(11 1295 -5 255 15)
+> (read-from-string "#3r3")
+error: not an integer in the base that the # asks for, at line 1, column 1
+> (read-from-string "#37r1")
+error: #R with a base that is not from 2 to 36, at line 1, column 1
+> (list #3(a) #3(a b) #0() #1A(a (b)) #1a"ab" (length #5(1)))
+(#(A A A) #(A B B) #() #(A (B)) #(#\a #\b) 5)
+> (read-from-string "#2(a b c)")
+error: more items in a vector than the number after the # says it has, at line 1, column 1
+> (let ((x '(#1=(a b) #1# #2=c . #1#))) (list x (eq (car x) (cadr x)) (eq (car x) (cdddr x))))
+(((A B) (A B) C A B) T T)
+> (let ((x '#1=(a #1# . #1#))) (list (car x) (eq x (cadr x)) (eq x (cddr x))))
+(A T T)
+> (let ((v '#1=#(a #1# #2=(b) #2#))) (list (eq v (aref v 1)) (eq (aref v 2) (aref v 3))))
+(T T)
+> (let ((x (read-from-string "(#1=#.(list 1 2) #1#)"))) (list x (eq (car x) (cadr x))))
+(((1 2) (1 2)) T)
+> (let ((x (read-from-string "#1=(a #.(let ((l (list 1 2))) (rplacd (cdr l) l) l) . #1#)")))
+  (list (car x) (car (cadr x)) (eq (cadr x) (cddr (cadr x))) (eq x (cddr x))))
+(A 1 T T)
+> (list (handler-case (read-from-string "(#1=a #1=b)") (reader-error () 'twice)) (handler-case
+  (read-from-string "(#1=a #2#)") (reader-error () 'unknown)) (handler-case (read-from-string "#1=#1#")
+  (reader-error () 'itself)))
+(TWICE UNKNOWN ITSELF)
+> (read-from-string "#1=")
+error: the text ends in the middle of what a # began
+> (progn (defstruct spot x (y 2)) (list (read-from-string "#S(spot :x 1)") (read-from-string
+  "#s(spot y 3 x (a))")))
+(#S(SPOT :X 1 :Y 2) #S(SPOT :X (A) :Y 3))
+> (list '#S(spot :y 5) (spot-x '#S(spot :x (1 2))) (spot-p #S(spot)) (read-from-string (prin1-to-string
+  (make-spot :x "a"))))
+(#S(SPOT :X NIL :Y 5) (1 2) T #S(SPOT :X "a" :Y 2))
+> (read-from-string "#S(spot :z 1)")
+error: #<FUNCTION MAKE-SPOT> does not take the keyword argument :Z
+> (read-from-string "#S(nothing-of-the-kind :a 1)")
+error: #S without the name of a structure that has a constructor which takes its slots by keywords, at line 1, column 1
+> (let ((x (read-from-string "#1=(a #.(let ((l (list 1 2 3))) (rplacd (cddr l) (cdr l)) l) . #1#)"))) (list
+  (car x) (car (cadr x)) (eq (cddr x) x) (eq (cdddr (cadr x)) (cdr (cadr x)))))
+(A 1 T T)
+> '(#+nothing-of-the-kind #1=(a) #1=(b) #1#)
+((B) (B))
+> (list (read-from-string "#+#.(cl:if cl:t '(:and) '(:or)) 1 ("))
+(1)
+> (length (read-from-string (with-output-to-string (s) (write-string "(" s) (dotimes (i 100) (write-string
+  "#1A() " s)) (write-string ")" s))))
+100
+> (handler-case (read-from-string "#S(spot :x)") (error () 'odd))
+ODD

@@ -5,23 +5,42 @@
  *   symbols: letters fold to upper case; \ and | | keep a character as it
  *     is; package:name, package::name, :keyword, #:in-no-package
  *   integers that fit a fixnum, and #x #o #b for other bases
- *   "strings", #\a and #\Space characters, #(vectors)
+ *   "strings", #\a and #\Space characters, #(vectors), and #3(a) and
+ *     #1A(a b) for two more of them
+ *   #36rZZ: an integer in the base that is named, from 2 to 36
  *   'form and #'form
  *   `form, and inside it ,form and ,@form: lists for the evaluator, which
  *     knows what a backquote stands for (eval.c)
  *   ; to the end of the line, and #| |# around anything, as comments
  *   #+feature form and #-feature form: the form is there or is not,
  *     by whether *FEATURES* has the feature
+ *   #.form: the value of the form, which is evaluated as the text is
+ *     read, unless *READ-EVAL* is NIL
+ *   #S(name :slot value ...): the structure that the type's constructor
+ *     makes of the slots, which is how the printer writes one
+ *   #1=object and #1#: the object under a number, and the same object
+ *     again where the number comes back; inside the object too, which
+ *     is how a text says a list that leads back into itself
  *
  * A token that Common Lisp would read as a float or a ratio is refused,
  * not taken for a symbol: the same text must not mean one thing here and
- * another under SBCL. The rest of the # syntax is refused for now too,
- * and so is a vector inside a backquote.
+ * another under SBCL. What the # syntax has besides is refused, each with
+ * the name of what is not there yet: bit vectors (#*), arrays of more
+ * dimensions than one (#2A), pathnames (#P) and complex numbers (#C). So
+ * is a vector inside a backquote.
  *
  * The text is all in memory, so the reader never waits. Where the text
  * ends in the middle of a form it says LISP_READ_SHORT, and whoever can
  * get more of the text comes back with all of it. Lists nest by recursion
- * in C, on a stack of fixed size, so they may nest LISP_DEPTH deep. */
+ * in C, on a stack of fixed size, so they may nest LISP_DEPTH deep.
+ *
+ * #. and #S have Lisp run in the middle of a read, and with it the
+ * collector may come by. What the reader has in hand then is nobody's but
+ * its own: the lists that it is in the middle of, and what #n= has named.
+ * It keeps those where it can find them (held, labels) and puts them on
+ * the value stack for the time (hold). And what Lisp does then may not
+ * come back, an error or a THROW: the read has failed, and whoever asked
+ * for it looks at lisp_unwinding before it says anything of its own. */
 #include "lisp.h"
 
 enum item { FORM, CLOSE, DOT, END }; /* what read_item came upon */
@@ -393,10 +412,12 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
  * list began, to say so when it turns out to be nested too deep. */
 static lisp read_list(struct lisp_reader *r, const uint8_t *open)
 {
-    lisp head = LISP_NIL, tail = LISP_NIL, item = LISP_NIL;
+    lisp head = LISP_NIL, tail = LISP_NIL, item = LISP_NIL, *held;
 
     if (++r->depth > LISP_DEPTH)
         return fail(r, open, "lists nested too deep for the reader");
+    held = &r->held[r->lists++]; /* no more of them than the depth allows */
+    *held = LISP_NIL;
     for (;;) {
         const uint8_t *before;
         enum item what;
@@ -437,12 +458,13 @@ static lisp read_list(struct lisp_reader *r, const uint8_t *open)
         }
         item = lisp_cons(item, LISP_NIL);
         if (head == LISP_NIL)
-            head = item;
+            *held = head = item;
         else
             lisp_as_cons(tail)->cdr = item;
         tail = item;
     }
     r->depth--;
+    r->lists--;
     return head;
 }
 
@@ -538,36 +560,329 @@ static lisp read_character(struct lisp_reader *r, const uint8_t *start)
     return fail(r, start, "no character has that name");
 }
 
-/* What follows a #. */
+/* The one form that has to follow what a # began: after #., #S, #1A and
+ * #1=. Says 0 after failing. */
+static int read_after(struct lisp_reader *r, const uint8_t *sharp, lisp *form)
+{
+    const uint8_t *before;
+    enum item what;
+
+    if (++r->depth > LISP_DEPTH) {
+        fail(r, sharp, "what a # begins nested too deep for the reader");
+        return 0;
+    }
+    skip(r);
+    before = r->at;
+    what = read_item(r, form);
+    if (failed(r))
+        return 0;
+    if (what == END) {
+        short_of(r, "the text ends in the middle of what a # began");
+        return 0;
+    }
+    if (what != FORM) {
+        fail(r, before, "no form after a # that wants one");
+        return 0;
+    }
+    r->depth--;
+    return 1;
+}
+
+/* Lisp is about to run for the reader, and the collector may come by
+ * meanwhile: what the reader has in hand goes on the value stack for the
+ * time. Says 0 when that is full, and then an exit is under way. */
+static int hold(struct lisp_reader *r)
+{
+    if (!lisp_push(r->labels) || !lisp_push(r->aside))
+        return 0;
+    for (unsigned i = 0; i < r->lists; i++)
+        if (!lisp_push(r->held[i]))
+            return 0;
+    return 1;
+}
+
+/* Lisp ran for the reader, down to `base` of the value stack. Either it
+ * did not come back, and the read has failed with it: an error, which is
+ * on its way to whoever handles it, or an exit for somewhere else. Or it
+ * made something. A list or a vector that it made is nothing that a label
+ * is looked for in afterwards (resolve): nobody knows what is in it, or
+ * whether it ever ends. */
+static lisp made(struct lisp_reader *r, const uint8_t *sharp, lisp *base, lisp value)
+{
+    lisp_stack_drop(base);
+    if (lisp_unwinding())
+        return fail(r, sharp, "what Lisp was to make for a #. or a #S did not come back");
+    if (r->open && (lisp_is_cons(value) || lisp_is(value, LISP_VECTOR)))
+        r->labels = lisp_cons(lisp_cons(LISP_NIL, lisp_cons(value, LISP_NIL)), r->labels);
+    return value;
+}
+
+/* A form after #. is evaluated once the text of the form around it is all
+ * there, and not before: whoever reads what is typed, a line at a time,
+ * comes back with the text from its beginning when a line was not the end
+ * of it (lisp/listener.lisp), and the form would be evaluated at every
+ * line. So before the first one of a form is evaluated the text is read
+ * once to see that it does not stop short, by a reader that evaluates
+ * nothing (dry). Says 0 when it does stop short, which the read then has
+ * done as well. One text gets past that: a #+ or a #- whose feature has a
+ * form after #. in it and turns out not to hold, with the beginning of
+ * another form after it. The form after such a feature is left out, the
+ * read goes on for the other, which stops short, and the form after #. is
+ * evaluated again when the next line has come (DESIGN.md). */
+static int whole(struct lisp_reader *r)
+{
+    struct lisp_reader dry;
+    lisp form;
+
+    if (r->dry || r->whole)
+        return 1;
+    dry = *r;
+    dry.at = r->from;
+    dry.dry = 1;
+    dry.depth = dry.backquotes = dry.suppress = dry.lists = dry.open = dry.handing = 0;
+    dry.labels = LISP_NIL;
+    read_item(&dry, &form);
+    if (dry.status == LISP_READ_SHORT) {
+        r->status = dry.status;
+        r->where = dry.where;
+        r->error = dry.error;
+        return 0;
+    }
+    return r->whole = 1;
+}
+
+/* Labels. r->labels is what #n= has named in the form that is being read,
+ * the newest first, each (n object . state). While the object is read, it
+ * is a cons that stands in for it, which is what #n# gives until then,
+ * and the state is T, or 0 once a #n# has given it out. When the object
+ * is there it takes the place of its stand-in wherever that got to
+ * (resolve), and the state is NIL, or a number that resolve leaves. What
+ * Lisp made has an entry too, with NIL for a number (made). */
+static struct lisp_cons *label(const struct lisp_reader *r, uint64_t number)
+{
+    for (lisp l = r->labels; lisp_is_cons(l); l = lisp_as_cons(l)->cdr)
+        if (lisp_as_cons(lisp_as_cons(l)->car)->car == lisp_fixnum((int64_t)number))
+            return lisp_as_cons(lisp_as_cons(lisp_as_cons(l)->car)->cdr);
+    return NULL;
+}
+
+/* May a list or a vector be gone into, for the label whose entry is
+ * `mine`? Not one that Lisp made. Not one that has had a label since
+ * before this one began: the stand-in cannot be in it. One that got its
+ * label since is gone into where it stands, which is where it is come to
+ * first, and not again where a #n# has put it: that is what keeps a list
+ * that leads back into itself from being gone round for ever. */
+static int entered(struct lisp_reader *r, lisp x, lisp mine)
+{
+    lisp walk = lisp_fixnum(lisp_fixnum_value(lisp_as_cons(mine)->car) + 1);
+    int older = 0;
+
+    for (lisp l = r->labels; lisp_is_cons(l); l = lisp_as_cons(l)->cdr) {
+        struct lisp_cons *entry = lisp_as_cons(lisp_as_cons(l)->car), *named = lisp_as_cons(entry->cdr);
+
+        if (lisp_as_cons(l)->car == mine)
+            older = 1;
+        else if (named->car == x) {
+            if (older || entry->car == LISP_NIL || named->cdr == walk)
+                return 0;
+            named->cdr = walk;
+            return 1;
+        }
+    }
+    return 1;
+}
+
+/* One place in what is gone through: the stand-in goes, and the object is
+ * there instead. Returns what is to be gone into next, a list or a vector
+ * that was there, or NIL. */
+static lisp inside(struct lisp_reader *r, lisp *place, lisp from, lisp to, lisp mine)
+{
+    lisp x = *place;
+
+    if (x == from) {
+        *place = to;
+        return LISP_NIL;
+    }
+    return (lisp_is_cons(x) || lisp_is(x, LISP_VECTOR)) && entered(r, x, mine) ? x : LISP_NIL;
+}
+
+/* An object that was read under a label, and that a #n# inside it has
+ * named before it was there: wherever its stand-in is, in the lists and
+ * the vectors that the reader made of that text, the object goes. Along a
+ * list it does not call itself, and it goes no deeper than the reader
+ * did. */
+static void resolve(struct lisp_reader *r, lisp x, lisp from, lisp to, lisp mine, unsigned depth)
+{
+    lisp into;
+
+    if (depth > 2 * LISP_DEPTH)
+        return;
+    while (lisp_is_cons(x)) {
+        if ((into = inside(r, &lisp_as_cons(x)->car, from, to, mine)) != LISP_NIL)
+            resolve(r, into, from, to, mine, depth + 1);
+        x = inside(r, &lisp_as_cons(x)->cdr, from, to, mine);
+    }
+    if (lisp_is(x, LISP_VECTOR))
+        for (uint64_t i = 0; i < lisp_length(lisp_as_vector(x)->header); i++)
+            if ((into = inside(r, &lisp_as_vector(x)->items[i], from, to, mine)) != LISP_NIL)
+                resolve(r, into, from, to, mine, depth + 1);
+}
+
+/* #n=object: the object, which #n# stands for from here on to the end of
+ * the form that is being read. */
+static lisp read_labelled(struct lisp_reader *r, const uint8_t *start, uint64_t number)
+{
+    lisp entry, stand_in, form = LISP_NIL;
+    struct lisp_cons *named;
+
+    if (r->suppress)
+        return read_after(r, start, &form), LISP_NIL;
+    if (label(r, number))
+        return fail(r, start, "a #n= with a number that another one has in the same form");
+    stand_in = lisp_cons(LISP_NIL, LISP_NIL);
+    entry = lisp_cons(lisp_fixnum((int64_t)number), lisp_cons(stand_in, lisp_roots.t));
+    r->labels = lisp_cons(entry, r->labels);
+    r->open++;
+    if (!read_after(r, start, &form))
+        return LISP_NIL;
+    r->open--;
+    if (form == stand_in)
+        return fail(r, start, "#n=#n#, an object that is nothing but itself");
+    named = lisp_as_cons(lisp_as_cons(entry)->cdr);
+    named->car = form;
+    if (named->cdr != lisp_roots.t) {
+        named->cdr = LISP_NIL;
+        resolve(r, form, stand_in, form, entry, 0);
+    }
+    named->cdr = LISP_NIL;
+    return form;
+}
+
+/* What a name has on its property list under an indicator of COMMON-LISP's, or NIL. */
+static lisp property(lisp name, const char *indicator)
+{
+    lisp symbol = lisp_symbol_in(lisp_roots.common_lisp, indicator, 0);
+
+    for (lisp l = lisp_as_symbol(name)->plist; lisp_is_cons(l) && lisp_is_cons(lisp_as_cons(l)->cdr);
+         l = lisp_as_cons(lisp_as_cons(l)->cdr)->cdr)
+        if (lisp_as_cons(l)->car == symbol)
+            return lisp_as_cons(lisp_as_cons(l)->cdr)->car;
+    return LISP_NIL;
+}
+
+/* #S(name slot value ...): what the constructor of the structure makes of
+ * the values, the one that takes each slot by a keyword, which DEFSTRUCT
+ * leaves under %CONSTRUCTOR on the name (lisp/boot.lisp). A slot is named
+ * by a symbol of any package or by a string. */
+static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
+{
+    lisp *base = lisp_stack(), form = LISP_NIL, constructor = LISP_NIL;
+    unsigned argc = 0;
+
+    r->handing++;
+    if (!read_after(r, start, &form))
+        return LISP_NIL;
+    r->handing--;
+    if (r->suppress || r->dry)
+        return LISP_NIL;
+    if (r->backquotes)
+        return fail(r, start, "a structure inside a backquote, which the reader does not know yet");
+    if (lisp_is_cons(form) && lisp_is_symbol(lisp_as_cons(form)->car))
+        constructor = property(lisp_as_cons(form)->car, "%CONSTRUCTOR");
+    if (!lisp_is_symbol(constructor) || constructor == LISP_NIL || lisp_as_symbol(constructor)->function == LISP_UNBOUND)
+        return fail(r, start, "#S without the name of a structure that has a constructor which takes its slots by keywords");
+    if (!whole(r))
+        return LISP_NIL;
+    if (!hold(r))
+        return made(r, start, base, LISP_NIL);
+    for (form = lisp_as_cons(form)->cdr; lisp_is_cons(form) && lisp_is_cons(lisp_as_cons(form)->cdr);
+         form = lisp_as_cons(lisp_as_cons(form)->cdr)->cdr, argc += 2) {
+        lisp slot = lisp_as_cons(form)->car, name = lisp_is_symbol(slot) ? lisp_as_symbol(slot)->name : slot;
+
+        if (!lisp_is(name, LISP_STRING)) {
+            lisp_stack_drop(base);
+            return fail(r, start, "a slot in a #S that is named by neither a symbol nor a string");
+        }
+        slot = lisp_intern(lisp_roots.keyword, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header));
+        if (!lisp_push(slot) || !lisp_push(lisp_as_cons(lisp_as_cons(form)->cdr)->car))
+            return made(r, start, base, LISP_NIL);
+    }
+    if (form != LISP_NIL) {
+        lisp_stack_drop(base);
+        return fail(r, start, "a slot in a #S without a value after it");
+    }
+    return made(r, start, base, lisp_apply(constructor, argc, lisp_stack() - argc));
+}
+
+/* A vector of what a list, a vector or a string holds, for #( and #1A.
+ * With a length it is that long, and the last item is there as often as
+ * it takes to fill it. */
+static lisp read_vector(struct lisp_reader *r, const uint8_t *start, lisp from, int sized, uint64_t size)
+{
+    const struct lisp_string *s = lisp_is(from, LISP_STRING) ? lisp_as_string(from) : NULL;
+    const struct lisp_vector *v = lisp_is(from, LISP_VECTOR) ? lisp_as_vector(from) : NULL;
+    uint64_t length = s ? lisp_length(s->header) : v ? lisp_length(v->header) : 0;
+    lisp vector, item = LISP_NIL;
+
+    if (!s && !v) {
+        for (item = from; lisp_is_cons(item); item = lisp_as_cons(item)->cdr)
+            length++;
+        if (item != LISP_NIL)
+            return fail(r, start, lisp_is_cons(from) ? "a dot in a vector" : "#1A without a list, a vector or a string after it");
+    }
+    if (!sized)
+        size = length;
+    if (length > size)
+        return fail(r, start, "more items in a vector than the number after the # says it has");
+    if (size && !length)
+        return fail(r, start, "a vector that is to have items, and nothing to fill it with");
+    if (!lisp_heap_room(1 + size))
+        return fail(r, start, "a vector of more items than there is room for");
+    vector = lisp_make_vector(size);
+    for (uint64_t i = 0; i < size; i++) {
+        if (i < length) {
+            item = s ? lisp_character(s->chars[i]) : v ? v->items[i] : lisp_as_cons(from)->car;
+            if (!s && !v)
+                from = lisp_as_cons(from)->cdr;
+        }
+        lisp_as_vector(vector)->items[i] = item;
+    }
+    return vector;
+}
+
+/* What follows a #, after the number that some of it has in between:
+ * #3(a), #16rFF, #1A(a), #1= and #1#. */
 static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
 {
     int64_t c = next(r);
+    uint64_t number = 0;
+    int numbered = 0;
     struct token t;
-    lisp form = LISP_NIL;
+    lisp form = LISP_NIL, *base;
 
+    for (; c >= '0' && c <= '9'; c = next(r), numbered = 1)
+        if ((number = number * 10 + (uint64_t)(c - '0')) >> 32)
+            return fail(r, start, "a number after a # that is larger than anything it could mean");
+    if (c >= 'a' && c <= 'z')
+        c -= 'a' - 'A';
+    if (c < 0)
+        return short_of(r, "the text ends after a #");
+    if (numbered ? c != '(' && c != 'R' && c != 'A' && c != '=' && c != '#' && c != '*' : c == 'R' || c == '=' || c == '#')
+        return fail(r, start, numbered ? "a number after a # where what follows takes none"
+                                       : "#R, #= or ## without the number that belongs between the two");
     switch (c) {
     case '\'':
         return read_quoted(r, lisp_roots.function, start);
     case '\\':
         return read_character(r, start);
-    case '(': {
+    case '(':
         /* A vector is read as a list and copied. */
-        lisp list = read_list(r, start), vector;
-        uint64_t length = 0;
-
+        form = read_list(r, start);
         if (failed(r))
             return LISP_NIL;
         if (r->backquotes)
             return fail(r, start, "a vector inside a backquote, which the reader does not know yet");
-        for (form = list; lisp_is_cons(form); form = lisp_as_cons(form)->cdr)
-            length++;
-        if (form != LISP_NIL)
-            return fail(r, start, "a dot in a vector");
-        vector = lisp_make_vector(length);
-        for (uint64_t i = 0; i < length; i++, list = lisp_as_cons(list)->cdr)
-            lisp_as_vector(vector)->items[i] = lisp_as_cons(list)->car;
-        return vector;
-    }
+        return read_vector(r, start, form, numbered, number);
     case ':':
         read_token(r, &t);
         if (failed(r))
@@ -575,19 +890,67 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (t.colons)
             return fail(r, start, "a colon in the name of a symbol that is in no package");
         return lisp_make_symbol(r->token, t.length);
-    case 'x': case 'X': case 'o': case 'O': case 'b': case 'B':
+    case 'X': case 'O': case 'B': case 'R':
         read_token(r, &t);
-        if (failed(r))
+        if (failed(r) || r->suppress)
             return LISP_NIL;
-        if (t.escaped || !read_integer(r, start, r->token, t.length, (c | 0x20) == 'x' ? 16 : (c | 0x20) == 'o' ? 8 : 2,
-                                       &form))
+        if (c != 'R')
+            number = c == 'X' ? 16 : c == 'O' ? 8 : 2;
+        if (number < 2 || number > 36)
+            return fail(r, start, "#R with a base that is not from 2 to 36");
+        if (t.escaped || !read_integer(r, start, r->token, t.length, (unsigned)number, &form))
             return fail(r, start, "not an integer in the base that the # asks for");
         return form;
+    case '.':
+        base = lisp_stack();
+        r->handing++;
+        if (!read_after(r, start, &form))
+            return LISP_NIL;
+        r->handing--;
+        if (r->suppress || r->dry)
+            return LISP_NIL;
+        if (lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*READ-EVAL*", 1))->value == LISP_NIL)
+            return fail(r, start, "a form after #., which is not evaluated while *READ-EVAL* is NIL");
+        if (!whole(r))
+            return LISP_NIL;
+        return made(r, start, base, hold(r) ? lisp_eval_form(form) : LISP_NIL);
+    case 'S':
+        return read_structure(r, start);
+    case 'A':
+        if (!read_after(r, start, &form) || r->suppress)
+            return LISP_NIL;
+        if (!numbered || number != 1)
+            return fail(r, start, "#A with an array of no dimension or of more than one, and there are only vectors yet");
+        if (r->backquotes)
+            return fail(r, start, "a vector inside a backquote, which the reader does not know yet");
+        return read_vector(r, start, form, 0, 0);
+    case '=':
+        return read_labelled(r, start, number);
+    case '#': {
+        struct lisp_cons *named = r->suppress ? NULL : label(r, number);
+
+        if (r->suppress)
+            return LISP_NIL;
+        if (!named)
+            return fail(r, start, "a #n# without a #n= before it for the same number");
+        if (named->cdr == lisp_roots.t || named->cdr == lisp_fixnum(0)) {
+            if (r->handing) /* its stand-in is nothing that Lisp is to see */
+                return fail(r, start, "a #n# in a #. or a #S for an object that is not all read yet");
+            named->cdr = lisp_fixnum(0);
+        }
+        return named->car;
+    }
+    case '*':
+        read_token(r, &t);
+        return r->suppress ? LISP_NIL : fail(r, start, "#* begins a bit vector, and there are none yet");
+    case 'P': case 'C':
+        if (!read_after(r, start, &form) || r->suppress)
+            return LISP_NIL;
+        return fail(r, start, c == 'P' ? "#P begins a pathname, the name of a file as an object, and there are none yet"
+                                       : "#C begins a complex number, and there are none yet");
     case '<':
         return fail(r, start, "#< begins the print of an object that cannot be read back");
     }
-    if (c < 0)
-        return short_of(r, "the text ends after a #");
     return fail(r, start, "a # followed by something the reader does not know yet");
 }
 
@@ -631,7 +994,7 @@ static enum item read_item(struct lisp_reader *r, lisp *form);
 static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, lisp *form)
 {
     struct lisp_symbol *package = lisp_as_symbol(lisp_roots.package);
-    lisp reading_in = package->value, feature = LISP_NIL, left_out = LISP_NIL;
+    lisp reading_in = package->value, aside = r->aside, feature = LISP_NIL, left_out = LISP_NIL;
     int wanted = *r->at++ == '+', kept = 0;
     enum item what;
 
@@ -639,11 +1002,16 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
         fail(r, start, "#+ and #- nested too deep for the reader");
         return FORM;
     }
+    /* The feature may have a form after #. in it, which could do away with the package that the text is
+     * read in: the reader has the package meanwhile, for the collector (hold). */
+    if (aside == LISP_NIL)
+        r->aside = reading_in;
     package->value = lisp_roots.keyword;
     what = read_item(r, &feature);
     package->value = reading_in;
+    r->aside = aside;
     if (!failed(r) && what == FORM) {
-        kept = featured(feature, 0) == wanted;
+        kept = !r->dry && featured(feature, 0) == wanted;
         r->suppress += !kept;
         what = read_item(r, kept ? form : &left_out);
         r->suppress -= !kept;
@@ -659,7 +1027,9 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
         fail(r, start, "a #+ or a #- without a feature and a form after it");
         return FORM;
     }
-    return kept ? FORM : read_item(r, form);
+    /* A reader that evaluates nothing cannot know the feature, which may have a form after #. in it: it
+     * passes over the form, and takes that for all there is (whole). */
+    return kept || r->dry ? FORM : read_item(r, form);
 }
 
 /* The next thing in the text. A form is stored; a closing parenthesis, a
@@ -723,6 +1093,10 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->where = r->text;
     r->depth = 0;
     r->suppress = 0;
+    r->lists = r->open = r->handing = 0;
+    r->dry = r->whole = 0;
+    r->labels = r->aside = LISP_NIL;
+    r->from = r->text;
 }
 
 /* The next form of the text. After LISP_READ_SHORT or LISP_READ_ERROR,
@@ -736,8 +1110,11 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->depth = 0;
     r->backquotes = 0;
     r->suppress = 0;
+    r->lists = r->open = r->handing = 0;
+    r->whole = 0;
+    r->labels = r->aside = LISP_NIL; /* a label is for the form that it is in, and no further */
     skip(r);
-    start = r->at;
+    start = r->from = r->at;
     switch (read_item(r, form)) {
     case FORM:
         if (!failed(r))

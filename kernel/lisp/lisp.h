@@ -499,6 +499,16 @@ struct lisp_reader {
     unsigned backquotes;  /* and how many backquotes that no comma has answered yet */
     unsigned suppress;    /* inside a form that #+ or #- leaves out: tokens are passed over, not made sense of */
     uint32_t token[LISP_TOKEN_MAX];
+    /* For #. and #S, which have Lisp run in the middle of a read, and for #n= and #n# (read.c): */
+    const uint8_t *from;  /* where the form began that is being read */
+    unsigned lists;       /* how many lists it is in the middle of, one inside the other, */
+    lisp held[LISP_DEPTH]; /* and each of them as far as it has come */
+    lisp labels;          /* what #n= has named in the form */
+    lisp aside;           /* the package that the text is read in, while the feature of a #+ or a #- is read in KEYWORD */
+    unsigned open;        /* how many of those objects are still being read */
+    unsigned handing;     /* inside what a #. or a #S hands to Lisp */
+    int dry;              /* this reader evaluates nothing: it only sees whether the text of a form is all there */
+    int whole;            /* which has been seen for the form that is being read */
 };
 
 void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size);
@@ -612,9 +622,9 @@ struct lisp_multiple {
 struct handler;
 struct unwind {
     lisp to;     /* 0, or where control is on its way to: a BLOCK or TAGS frame, the tag of a block or a tagbody of
-                    compiled code, THROWING, HANDLING, FAILING, STOPPING */
-    lisp tag;    /* GO: the place in the body, or which of the tags it is. THROW: the tag. HANDLING and FAILING: the
-                    condition */
+                    compiled code, THROWING, HANDLING, FAILING, STOPPING, SIGNALLING */
+    lisp tag;    /* GO: the place in the body, or which of the tags it is. THROW: the tag. HANDLING, FAILING and
+                    SIGNALLING: the condition */
     lisp clause; /* HANDLING: the clause that takes the condition, */
     struct handler *handler; /* and the HANDLER-CASE it belongs to */
 };
@@ -686,8 +696,15 @@ lisp lisp_fail(const char *control, ...);   /* an error: ~S and ~A take a lisp, 
                                                string. Returns NIL, to be returned */
 lisp lisp_fail_as(const char *type, const char *slot, lisp value, const char *control, ...);
 lisp lisp_wants(const char *what, lisp x);  /* the error of a primitive that was given x where it wants something else */
-int  lisp_signal(lisp condition);           /* 1: a HANDLER-CASE takes it, and control is on its way there. 0: none does */
-lisp lisp_error(lisp condition);            /* the same, and with no handler to the top level. Returns NIL */
+lisp lisp_error(lisp condition);            /* a condition from C that somebody has to handle: to the handler that
+                                               takes it, and with none to the top level. Returns NIL */
+lisp lisp_signal(lisp condition, int error); /* SIGNAL and ERROR as Lisp calls them: the handlers are asked now, the
+                                               functions of HANDLER-BIND among them, and when all of them decline an
+                                               error goes the way of lisp_unhandled. Returns NIL */
+lisp lisp_unhandled(lisp condition);        /* a condition that nobody took: to INVOKE-DEBUGGER when that has
+                                               anything to do, and to the top level. Returns NIL */
+lisp lisp_to_top_level(lisp condition);     /* and that last way alone. Returns NIL */
+unsigned lisp_handler_depth(void);          /* how many HANDLER-CASEs are in force */
 void lisp_eval_roots(void);                 /* for the collector: lisp_reach for everything the evaluator holds */
 lisp lisp_macroexpand_1(lisp form, int *expanded);
 lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function (SETF name) lives, for a name

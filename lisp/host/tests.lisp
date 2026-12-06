@@ -1179,6 +1179,22 @@
               ((not (equal theirs expected))
                (failed "~A~%   SBCL answers ~S~%   and tools/objects.txt has ~S" text theirs expected)))))))
 
+;; CHECK-TYPE offers the restart STORE-VALUE, and the transcript has both
+;; systems choose it with a value. Chosen by somebody, it asks on *QUERY-IO*
+;; for a form to evaluate, and says for itself what it does, both in words
+;; that are lisp/clos.lisp's own.
+(check '("(7 \"Type a form to be evaluated: \" \"Store another value in X.\")")
+       (answer-of "(let ((x 'a) (said nil) (asked (make-string-output-stream)))
+                     (with-input-from-string (typed \"(+ 3 4)\")
+                       (let ((*query-io* (make-two-way-stream typed asked)))
+                         (handler-bind ((type-error (lambda (c)
+                                                      (let ((restart (find-restart 'store-value c)))
+                                                        (setq said (princ-to-string restart))
+                                                        (invoke-restart-interactively restart)))))
+                           (check-type x integer))))
+                     (list x (get-output-stream-string asked) said))"
+                  *ours*))
+
 ;; Where lisp/clos.lisp is not SBCL on purpose, it is asked alone. The class
 ;; of an object of the language's own is the standard's, where SBCL has
 ;; classes of its own below those: a string is a STRING here, and of a
@@ -2209,7 +2225,7 @@
 ;; A DECLAIM among the forms is SBCL's own here, and what it says of speed would hold for everything
 ;; that SBCL compiles afterwards: the policy is put back when the forms are done.
 (let ((entries (transcript "tools/language.txt")) (loops 0) (sb-c::*policy* sb-c::*policy*))
-  (check t (> (length entries) 210))
+  (check t (> (length entries) 250))
   (dolist (entry entries)
     (destructuring-bind (text expected) entry
       (incf *checks*)
@@ -6794,15 +6810,38 @@
                (list '(in-package "COMMON-LISP-USER") "(in-package \"COMMON-LISP-USER\")" "CLARA.TESTS")
                (list ''cl-user::told-in-it "'told-in-it" "COMMON-LISP-USER"))
          (reverse told)))
-(check '(t nil) (let ((well nil) (badly t))
-                  (with-output-to-string (*standard-output*)
-                    (setq well (clara.listener:answer '(+ 1 2))
-                          badly (clara.listener:answer '(car 5))))
-                  (list well badly)))
+(check '(t nil nil) (let ((well nil) (badly t) (given-up t))
+                      (with-output-to-string (*standard-output*)
+                        (setq well (clara.listener:answer '(+ 1 2))
+                              badly (clara.listener:answer '(car 5))
+                              given-up (clara.listener:answer '(progn (abort) 1))))
+                      (list well badly given-up)))
 (let ((heard (listen-to (format nil "1 ) 2~%3~%"))))    ; what cannot be read is dropped, and said
   (check t (and (search (format nil "> ~%1~%error: ") heard)
                 (search (format nil "~%> ~%3~%> ~%") heard)
                 (not (search (format nil "~%2~%") heard)))))
+(let ((heard (listen-to (format nil "1 (list #.(car 5)) 2~%3~%"))))    ; and so is a form after #. that fails as it is read
+  (check t (and (search (format nil "> ~%1~%error: ") heard)
+                (search (format nil "~%> ~%3~%> ~%") heard)
+                (not (search (format nil "~%2~%") heard)))))
+;; The restart ABORT is in force around every form: (abort) gives the form
+;; up without a word, the listener goes on, and nobody is told of the form.
+(let ((told nil))
+  (let ((clara.listener:*record* (lambda (form text package)
+                                   (declare (ignore text package))
+                                   (push form told))))
+    (check (heard "> ~%> ~%3~%> ~%") (listen-to (format nil "(progn (abort) 1)~%(+ 1 2)~%"))))
+  (check '((+ 1 2)) told))
+;; An error that nothing in the form handled goes to the function in
+;; *DEBUGGER-HOOK*, when there is one, before the listener says it: with the
+;; variable NIL meanwhile, as INVOKE-DEBUGGER calls it. SBCL has a hook of
+;; its own that comes before that one and ends a program which was started
+;; the way these tests are: it is out of the way meanwhile.
+(check (heard "> ~%(\"boom\" T)~%> ~%")
+       (let ((sb-ext:*invoke-debugger-hook* nil))
+         (listen-to (format nil "(let ((*debugger-hook* (lambda (c hook) (declare (ignore hook)) ~
+                                                          (throw 'out (list (princ-to-string c) (null *debugger-hook*)))))) ~
+                                   (catch 'out (error \"boom\")))~%"))))
 (check (format nil "error: gone~%> ~%")
        (with-output-to-string (*standard-output*)
          (with-input-from-string (*standard-input* "")

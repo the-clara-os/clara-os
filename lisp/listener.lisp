@@ -47,24 +47,37 @@
 ;; An error is said and goes no further; so does a heap that is full, and
 ;; Ctrl-C, which are no errors and stop a computation all the same. T when
 ;; the form went well.
+;;
+;; The restart ABORT is in force meanwhile, and gives the form up: for
+;; (abort) in what was typed, and for BREAK and INVOKE-DEBUGGER, which end
+;; there for as long as there is no debugger to end in. And an error that
+;; nothing in the form handled goes to the function in *DEBUGGER-HOOK*
+;; when somebody has put one there, before it is said.
 (defun answer (form)
   (let ((well nil))
-    (handler-case
-        (progn
-          (dolist (value (multiple-value-list (eval form)))
+    (restart-case
+        (handler-case
+            (handler-bind ((error (lambda (condition)
+                                    (when *debugger-hook*
+                                      (invoke-debugger condition)))))
+              (dolist (value (multiple-value-list (eval form)))
+                (fresh-line)
+                (prin1 value))
+              (setq well t))
+          (serious-condition (condition)
             (fresh-line)
-            (prin1 value))
-          (setq well t))
-      (serious-condition (condition)
-        (fresh-line)
-        (format t "error: ~A" condition)))
+            (format t "error: ~A" condition)))
+      (abort ()
+        :report "Give up what was typed and go back to the prompt."
+        nil))
     (fresh-line)
     well))
 
 ;; The forms of a text, each answered as soon as it has been read. What is
 ;; returned is the text that is still to be read: the beginning of a form
 ;; that the next line may finish, or nothing. A text that cannot be read
-;; is dropped, with the reason.
+;; is dropped, with the reason: and so is one with a form after #. in it
+;; that fails as the text is read, whatever the error is.
 (defun read-and-answer (text)
   (let ((start 0))
     (loop
@@ -73,7 +86,7 @@
             (handler-case (read-from-string text nil *nothing* :start start)
               (end-of-file ()
                 (return (subseq text start)))
-              (reader-error (condition)
+              (error (condition)
                 (fresh-line)
                 (format t "error: ~A~%" condition)
                 (return "")))

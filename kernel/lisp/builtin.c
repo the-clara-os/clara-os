@@ -2448,7 +2448,7 @@ static void sink_put(void *to, char c)
  * and whatever a method of PRINT-OBJECT was written for (print.c). It is
  * gone through three times then. The first time it counts, and notes
  * those structures in base[0], the last first. Then Lisp is asked for the
- * text of each (%OBJECT-TEXT, lisp/clos.lisp), here, between two rounds of
+ * text of each (%OBJECT-TEXT, lisp/clos.lisp; %RESTART-TEXT of a restart, lisp/boot.lisp), here, between two rounds of
  * the printer and not in the middle of one; the texts are base[1], in the
  * order in which the printer came to the structures. The second time it counts with the texts in place, and
  * the third time it stores. base[2] is the list as far as the printer has
@@ -2475,13 +2475,18 @@ static lisp turned(lisp list) /* a list back to front, in its own conses */
 
 static int ask_for_texts(lisp *base)
 {
-    lisp symbol = lisp_symbol_in(lisp_roots.common_lisp, "%OBJECT-TEXT", 0);
+    lisp object = lisp_symbol_in(lisp_roots.common_lisp, "%OBJECT-TEXT", 0);
+    lisp restart = lisp_symbol_in(lisp_roots.common_lisp, "%RESTART-TEXT", 0);
 
     base[0] = turned(base[0]);
     while (base[0] != NIL) {
-        lisp *argv = lisp_stack(), text = NIL;
+        lisp *argv = lisp_stack(), text = NIL, item = lisp_as_cons(base[0])->car, symbol = object;
 
-        if (!lisp_push(lisp_as_cons(base[0])->car))
+        if (lisp_is_cons(item)) { /* a restart, to say for itself what it does (print.c) */
+            item = lisp_as_cons(item)->car;
+            symbol = restart;
+        }
+        if (!lisp_push(item))
             return 0;
         base[0] = lisp_as_cons(base[0])->cdr;
         if (lisp_as_symbol(symbol)->function != LISP_UNBOUND)
@@ -2727,8 +2732,11 @@ PRIMITIVE(p_substring)
  * nothing is left but blanks and comments. A text that stops in the
  * middle of a form is the condition END-OF-FILE, and one that the reader
  * refuses is READER-ERROR, which says where: the line and the column in
- * the string. The reader wants its text in UTF-8, so the string is
- * written out in page frames that are given back at the end. */
+ * the string. A form after #. is evaluated while the text is read, and
+ * may end with a condition of its own or leave for somewhere else: that
+ * is then what comes out of here. The reader wants its text in UTF-8, so
+ * the string is written out in page frames that are given back at the
+ * end. */
 struct bytes {
     uint8_t *at; /* NULL: only count */
     uint64_t length;
@@ -2748,6 +2756,7 @@ PRIMITIVE(p_read_from_string)
     const struct lisp_string *s = lisp_as_string(argv[0]);
     struct bytes text = { NULL, 0 };
     struct lisp_reader r;
+    enum lisp_read_status status;
     uint64_t start = (uint64_t)lisp_fixnum_value(argv[1]), memory, pages, position = 0;
     unsigned line, column;
     lisp form = NIL;
@@ -2767,7 +2776,12 @@ PRIMITIVE(p_read_from_string)
     for (; start; start--) /* past that many characters: a character is a byte and the bytes that continue it */
         for (r.at++; r.at < r.end && (*r.at & 0xc0) == 0x80; r.at++)
             ;
-    switch (lisp_read(&r, &form)) {
+    status = lisp_read(&r, &form);
+    if (lisp_unwinding()) { /* a form after #. was evaluated and did not come back: what it left for has its own values */
+        pmm_free(memory, pages);
+        return NIL;
+    }
+    switch (status) {
     case LISP_READ_OK:
         for (const uint8_t *p = r.text; p < r.at; p++)
             position += (*p & 0xc0) != 0x80;
@@ -2867,24 +2881,42 @@ static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
     return 0;
 }
 
-/* (error datum argument...): a condition that somebody has to handle. With
- * no HANDLER-CASE for it, it goes to the top level. */
+/* (error datum argument...): a condition that somebody has to handle. The
+ * handlers are asked, the innermost first: a HANDLER-CASE with a clause
+ * for it takes it, and a function that HANDLER-BIND bound to its type is
+ * called, here, and takes it by leaving. When nobody has taken it, it goes
+ * to INVOKE-DEBUGGER, or to the top level (lisp_unhandled, eval.c). */
 PRIMITIVE(p_error)
 {
     lisp condition = condition_of(argc, argv, lisp_symbol_in(lisp_roots.common_lisp, "SIMPLE-ERROR", 1));
 
-    return condition ? lisp_error(condition) : NIL;
+    return condition ? lisp_signal(condition, 1) : NIL;
 }
 
-/* (signal datum argument...): a condition for whoever wants it. With no
- * HANDLER-CASE for it, nothing happens. */
+/* (signal datum argument...): a condition for whoever wants it, asked in
+ * the same way. NIL when nobody took it. */
 PRIMITIVE(p_signal)
 {
     lisp condition = condition_of(argc, argv, lisp_symbol_in(lisp_roots.common_lisp, "SIMPLE-CONDITION", 1));
 
-    if (condition)
-        lisp_signal(condition);
-    return NIL;
+    return condition ? lisp_signal(condition, 0) : NIL;
+}
+
+/* (%handler-depth): how many HANDLER-CASEs are in force, which HANDLER-BIND
+ * (lisp/boot.lisp) keeps with the functions that it binds: by that number
+ * a condition finds which of the two kinds of handler is the inner one. */
+PRIMITIVE(p_handler_depth)
+{
+    (void)argv;
+    return lisp_fixnum(lisp_handler_depth());
+}
+
+/* (%unhandled condition): INVOKE-DEBUGGER's last word (lisp/boot.lisp).
+ * There is no debugger, so the condition goes to the top level as one that
+ * nothing handled. */
+PRIMITIVE(p_unhandled)
+{
+    return lisp_is(argv[0], LISP_CONDITION) ? lisp_to_top_level(argv[0]) : lisp_wants("a condition", argv[0]);
 }
 
 /* (%condition simple-type datum argument...): the condition itself, for
@@ -3143,6 +3175,8 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%READ-FROM-STRING", p_read_from_string, 2, 2 },
     { "ERROR", p_error, 1, LISP_MANY },
     { "SIGNAL", p_signal, 1, LISP_MANY },
+    { "%HANDLER-DEPTH", p_handler_depth, 0, 0 },
+    { "%UNHANDLED", p_unhandled, 1, 1 },
     { "%CONDITION", p_condition, 2, LISP_MANY },
     { "%MAKE-CONDITION", p_make_condition, 3, 3 },
     { "%CONDITION-TYPE", p_condition_type, 1, 1 },

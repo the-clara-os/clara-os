@@ -36,6 +36,10 @@
           array-has-fill-pointer-p adjustable-array-p
           make-hash-table hash-table hash-table-p maphash with-hash-table-iterator
           define-condition make-condition ignore-errors
+          handler-bind restart-case restart-bind with-simple-restart with-condition-restarts
+          restart restart-name find-restart compute-restarts invoke-restart invoke-restart-interactively
+          abort continue muffle-warning store-value use-value
+          cerror assert break invoke-debugger *debugger-hook*
           condition warning serious-condition storage-condition
           simple-condition simple-error simple-warning
           type-error simple-type-error program-error control-error cell-error
@@ -49,7 +53,7 @@
           write-string write-char write-line terpri fresh-line
           prin1 princ print format finish-output force-output
           make-string-output-stream get-output-stream-string with-output-to-string
-          make-string-input-stream read-line read-from-string y-or-n-p yes-or-no-p
+          make-string-input-stream read-line read-from-string *read-eval* y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
           load *load-pathname* *load-truename* *default-pathname-defaults*
           merge-pathnames namestring truename declaim proclaim
@@ -1382,6 +1386,7 @@
          (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
          (%put ',name '%slots ',slots)
          (%put ',name '%includes ',include)
+         (%put ',name '%constructor ',(caar (remove-if #'cdr constructors))) ; for #S (kernel/lisp/read.c)
          ,@(mapcar (lambda (constructor)
                      (if (cdr constructor)
                          (let ((bound (%bound-names (cadr constructor))))
@@ -1762,6 +1767,12 @@
     (cond (line (values line nil))
           (eof-error-p (error 'end-of-file))
           (t (values eof-value t)))))
+
+;; Whether the reader evaluates the form after a #. (kernel/lisp/read.c).
+;; Whoever reads a text that is nobody's program, what came over a network
+;; or out of a file of somebody else's, binds it to NIL: the reader then
+;; refuses such a form, with a READER-ERROR.
+(defvar *read-eval* t)
 
 ;; The first form of a string, and where in the string it ends. When
 ;; nothing is left to read: EOF-VALUE, or the condition END-OF-FILE. A
@@ -2166,16 +2177,331 @@
          (format t "~D milliseconds~%"
                  (* (floor 1000 internal-time-units-per-second) (- (get-internal-real-time) ,start)))))))
 
-;; With no HANDLER-CASE for it, a warning is written down and the program
-;; goes on.
+;;; Handlers and restarts
+;;;
+;;; HANDLER-CASE leaves the form in which a condition was signalled and
+;;; then runs a clause. HANDLER-BIND binds functions to types of condition
+;;; for as long as its forms run, and such a function is called where the
+;;; condition was signalled, with the condition, before anything is left.
+;;; It declines by returning, and the next handler is asked. Or it leaves:
+;;; with a RETURN-FROM or a THROW of its own, or for a place that the
+;;; program which signalled has offered for the purpose, a restart.
+;;;
+;;; A restart is a name and a function, in force while the forms of a
+;;; RESTART-CASE or a RESTART-BIND run. A handler finds one by its name
+;;; (FIND-RESTART, COMPUTE-RESTARTS) and calls it (INVOKE-RESTART); ABORT,
+;;; CONTINUE, MUFFLE-WARNING, USE-VALUE and STORE-VALUE do both for the
+;;; restarts of those names. So what can be done about a failure is said
+;;; where it happens, and which of it is done is decided where somebody
+;;; knows: WARN offers MUFFLE-WARNING, CERROR and ASSERT offer CONTINUE,
+;;; CHECK-TYPE offers STORE-VALUE (lisp/clos.lisp), and a listener offers
+;;; ABORT around every form (lisp/listener.lisp).
+;;;
+;;; The substrate looks at two variables of this part (kernel/lisp/eval.c,
+;;; which says what an item of the first is): %*HANDLERS*, what HANDLER-BIND
+;;; bound, and %*RESTARTS*, the restarts in force, the innermost first.
+
+(defvar %*handlers* nil)
+(defvar %*restarts* nil)
+(defvar %*associated* nil) ; what WITH-CONDITION-RESTARTS said: each (condition . restarts), the innermost first
+(defvar *debugger-hook* nil)
+
+;; What HANDLER-BIND binds for one type: the type and the function. The
+;; substrate knows a type of condition by its name. For any other type a
+;; function stands in that declines unless the condition is of the type.
+(defun %handler (type function)
+  (if (and (symbolp type) (or (eq type t) (get type '%condition)))
+      (cons type function)
+      (cons t (lambda (condition) (if (typep condition type) (funcall function condition))))))
+
+(defmacro handler-bind (bindings &body body)
+  (dolist (binding bindings)
+    (unless (and (consp binding) (consp (cdr binding)) (null (cddr binding)))
+      (error "HANDLER-BIND has ~S where a type and a function belong" binding)))
+  (if bindings
+      `(let ((%*handlers* (cons (list (%handler-depth)
+                                      ,@(mapcar (lambda (binding) `(%handler ',(car binding) ,(cadr binding)))
+                                                bindings))
+                                %*handlers*)))
+         ,@body)
+      `(progn ,@body)))
+
+;; Is a condition of the one type a condition of the other too? As the
+;; substrate asks, by the parents that DEFINE-CONDITION names.
+(defun %of-type (type of)
+  (or (eq type of)
+      (eq of t)
+      (some (lambda (parent) (%of-type parent of)) (car (get type '%condition)))))
+
+;; A restart: its name; what it says for itself, a string, a function of a
+;; stream, or NIL for its name; its function; the function that asks for
+;; the arguments of that one, for INVOKE-RESTART-INTERACTIVELY; and the
+;; function of a condition that says whether the restart is for that one.
+;; The printer knows the first two by their places (kernel/lisp/print.c).
+(defstruct (restart (:conc-name %restart-) (:constructor %make-restart (name report function interactive test))
+                    (:predicate %restart-p) (:copier nil))
+  (name nil :read-only t) (report nil :read-only t) (function nil :read-only t)
+  (interactive nil :read-only t) (test nil :read-only t))
+
+(defun restart-name (restart)
+  (%restart-name restart))
+
+;; What a restart says for itself, which is how it is written for a person:
+;; the printer asks for it when that is no string (kernel/lisp/builtin.c).
+(defun %restart-text (restart)
+  (let ((report (%restart-report restart)))
+    (cond ((stringp report) report)
+          (report (with-output-to-string (stream) (funcall report stream)))
+          ((%restart-name restart) (princ-to-string (%restart-name restart)))
+          (t (prin1-to-string restart)))))
+
+;; The restarts of a list are for one condition while the forms run:
+;; whoever asks for the restarts of another condition is not shown them.
+(defmacro with-condition-restarts (condition restarts &body body)
+  `(let ((%*associated* (cons (cons ,condition ,restarts) %*associated*)))
+     ,@body))
+
+;; Is a restart for a condition? With no condition every restart is. With
+;; one, a restart that was said to be for other conditions and not for
+;; this one is not. And the restart's own test has the last word, with
+;; the condition, or with NIL when there is none.
+(defun %restart-for-p (restart condition)
+  (and (or (null condition)
+           (let ((own nil) (another nil))
+             (dolist (pair %*associated*)
+               (when (member restart (cdr pair))
+                 (if (eq (car pair) condition) (setq own t) (setq another t))))
+             (or own (not another))))
+       (or (null (%restart-test restart))
+           (funcall (%restart-test restart) condition))))
+
+;; The innermost restart that IDENTIFIER stands for, a restart or the name
+;; of one, among those that are for the condition.
+(defun find-restart (identifier &optional condition)
+  (dolist (restart %*restarts*)
+    (when (and (if (%restart-p identifier)
+                   (eq restart identifier)
+                   (and identifier (eq (%restart-name restart) identifier)))
+               (%restart-for-p restart condition))
+      (return restart))))
+
+(defun compute-restarts (&optional condition)
+  (remove-if-not (lambda (restart) (%restart-for-p restart condition)) %*restarts*))
+
+(defun %control-error (control &rest arguments)
+  (error (%make-condition 'control-error (apply #'format nil control arguments) nil)))
+
+;; The restart to invoke: one that is given as itself has only to be in
+;; force still, and a name stands for what FIND-RESTART finds.
+(defun %restart-in-force (identifier)
+  (or (if (%restart-p identifier)
+          (car (member identifier %*restarts*))
+          (find-restart identifier))
+      (%control-error "~S is not a restart that is in force, nor the name of one" identifier)))
+
+(defun invoke-restart (restart &rest arguments)
+  (apply (%restart-function (%restart-in-force restart)) arguments))
+
+(defun invoke-restart-interactively (restart)
+  (let* ((restart (%restart-in-force restart)) (ask (%restart-interactive restart)))
+    (apply (%restart-function restart) (if ask (funcall ask)))))
+
+(defmacro restart-bind (bindings &body body)
+  `(let ((%*restarts*
+           (list* ,@(mapcar (lambda (binding)
+                              (let ((options (cddr binding)))
+                                (do ((rest options (cddr rest))) ((null rest))
+                                  (unless (member (car rest) '(:report-function :interactive-function :test-function))
+                                    (error "RESTART-BIND with ~S, which is not something to say of a restart"
+                                           (car rest))))
+                                `(%make-restart ',(car binding) ,(getf options :report-function) ,(cadr binding)
+                                                ,(getf options :interactive-function)
+                                                ,(getf options :test-function))))
+                            bindings)
+                    %*restarts*)))
+     ,@body))
+
+;; The form of a RESTART-CASE when it signals: (signal ...), (error ...),
+;; (cerror ...) or (warn ...), written out or what a macro call comes to.
+;; The condition is made first, so that the restarts can be said to be for
+;; that one and no other.
+(defun %restartable (form restarts)
+  (let* ((signals (macroexpand form))
+         (name (if (consp signals) (car signals)))
+         (cerror (eq name 'cerror))
+         (operands (if (member name '(signal error cerror warn)) (if cerror (cddr signals) (cdr signals)))))
+    (if operands
+        (let ((names (mapcar (lambda (operand) (declare (ignore operand)) (gensym)) operands))
+              (control (gensym)) (condition (gensym)))
+          `(let* (,@(if cerror `((,control ,(cadr signals))))
+                  ,@(mapcar #'list names operands)
+                  (,condition ,(if cerror
+                                   `(%cerror-condition ,(car names) (list ,@(cdr names)))
+                                   `(%condition ',(case name
+                                                    (signal 'simple-condition)
+                                                    (warn 'simple-warning)
+                                                    (t 'simple-error))
+                                                ,@names))))
+             (with-condition-restarts ,condition ,restarts
+               ,(if cerror
+                    `(cerror ,control ,condition ,@(cdr names))
+                    `(,name ,condition)))))
+        form)))
+
+;; (restart-case form (name lambda-list [:report r] [:interactive f]
+;; [:test f] form...)...): the values of the form, unless one of the
+;; restarts is invoked meanwhile. Then control leaves the form for that
+;; clause, and the values are those of its forms, with the arguments that
+;; the restart was invoked with.
+(defmacro restart-case (form &rest clauses)
+  (let ((block (gensym)) (arguments (gensym)) (restarts (gensym)) (made nil) (taken nil))
+    (dolist (clause clauses)
+      (let ((rest (cddr clause)) (tag (gensym)) (report nil) (interactive nil) (test nil))
+        (loop
+          (case (car rest)
+            (:report (setq report (if (stringp (cadr rest)) (cadr rest) `(function ,(cadr rest)))))
+            (:interactive (setq interactive `(function ,(cadr rest))))
+            (:test (setq test `(function ,(cadr rest))))
+            (t (return)))
+          (setq rest (cddr rest)))
+        (push `(%make-restart ',(car clause) ,report (lambda (&rest given) (setq ,arguments given) (go ,tag))
+                              ,interactive ,test)
+              made)
+        (push `(return-from ,block (apply (lambda ,(cadr clause) ,@rest) ,arguments)) taken)
+        (push tag taken)))
+    (if clauses
+        `(block ,block
+           (let ((,arguments nil))
+             (tagbody
+               (let* ((,restarts (list ,@(reverse made)))
+                      (%*restarts* (append ,restarts %*restarts*)))
+                 (return-from ,block ,(%restartable form restarts)))
+               ,@taken)))
+        form)))
+
+(defmacro with-simple-restart ((name control &rest arguments) &body body)
+  `(restart-case ,(if (cdr body) `(progn ,@body) (car body))
+     (,name () :report (lambda (stream) (format stream ,control ,@arguments)) (values nil t))))
+
+;; The restarts that Common Lisp names, each by a function: the innermost
+;; one of the name is invoked. ABORT and MUFFLE-WARNING are for restarts
+;; that have to be there; the other three do nothing when there is none.
+(defun abort (&optional condition)
+  (invoke-restart (or (find-restart 'abort condition)
+                      (%control-error "ABORT finds no restart of its name in force")))
+  (%control-error "the restart ABORT came back, which ABORT never does"))
+
+(defun muffle-warning (&optional condition)
+  (invoke-restart (or (find-restart 'muffle-warning condition)
+                      (%control-error "MUFFLE-WARNING finds no restart of its name in force"))))
+
+(defun continue (&optional condition)
+  (let ((restart (find-restart 'continue condition)))
+    (if restart (invoke-restart restart))))
+
+(defun store-value (value &optional condition)
+  (let ((restart (find-restart 'store-value condition)))
+    (if restart (invoke-restart restart value))))
+
+(defun use-value (value &optional condition)
+  (let ((restart (find-restart 'use-value condition)))
+    (if restart (invoke-restart restart value))))
+
+;; There is no debugger yet. What stands in for one where a listener runs
+;; is the restart ABORT that the listener offers around every form: the
+;; condition is said on the terminal, as a listener says an error, and the
+;; form is given up. Anywhere else the condition goes to the top level of
+;; its thread as one that nothing handled.
+(defun %give-up (what condition)
+  (let ((restart (find-restart 'abort condition)))
+    (when restart
+      (fresh-line *query-io*)
+      (format *query-io* "~A: ~A" what condition)
+      (invoke-restart restart)))
+  (%unhandled condition))
+
+;; Where an error ends up that no handler took (kernel/lisp/eval.c), and
+;; what a program calls for a condition that it cannot go on from. The
+;; function in *DEBUGGER-HOOK* is asked first, with the condition and
+;; itself, and with the variable NIL meanwhile; it leaves, or it returns
+;; and the condition is given up.
+(defun invoke-debugger (condition)
+  (let ((hook *debugger-hook*))
+    (when hook
+      (let ((*debugger-hook* nil))
+        (funcall hook condition hook))))
+  (%give-up "error" condition))
+
+;; (break "now at ~A" place) stops a program where it stands, and no
+;; handler is asked: for whoever is looking for a mistake. CONTINUE is
+;; offered, for the debugger that will let somebody choose it.
+(defun break (&optional (control "BREAK was called") &rest arguments)
+  (restart-case (%give-up "break" (apply #'%condition 'simple-condition control arguments))
+    (continue () :report "Return from BREAK." nil)))
+
+;; An error that a program can go on from: CONTINUE is offered with it,
+;; and says for itself what FORMAT makes of the first string and the
+;; arguments, which a condition that is given as it is leaves to it. NIL
+;; when the restart was invoked.
+(defun %cerror-condition (datum arguments)
+  (if (get (%type-of datum) '%condition) datum (apply #'%condition 'simple-error datum arguments)))
+
+(defun cerror (continue-control datum &rest arguments)
+  (restart-case (error (%cerror-condition datum arguments))
+    (continue () :report (lambda (stream) (apply #'format stream continue-control arguments)) nil)))
+
+;; With no handler for it, a warning is written down and the program goes
+;; on. A handler that wants it neither written nor in the way invokes
+;; MUFFLE-WARNING.
 (defun warn (datum &rest arguments)
   (let ((condition (apply #'%condition 'simple-warning datum arguments)))
-    (signal condition)
+    (unless (%of-type (%condition-type condition) 'warning)
+      (error (%make-condition 'type-error
+                              (format nil "WARN wants a warning, and ~S is a condition of another type" condition)
+                              (list 'datum condition 'expected-type 'warning))))
+    (restart-case (signal condition)
+      (muffle-warning () :report "Skip the warning." (return-from warn nil)))
     (fresh-line)
     (write-string "warning: ")
     (princ condition)
     (terpri)
     nil))
+
+;; (assert test [(place...) [datum argument...]]): NIL when the test is
+;; true. When it is not, an error, the one that the datum and the arguments
+;; make when they are there, with the restart CONTINUE: whoever invokes it
+;; is asked on the terminal for a new value of each place, and the test is
+;; made again.
+(defun %assert-failed (test places datum &rest arguments)
+  (let ((condition (if datum
+                       (apply #'%condition 'simple-error datum arguments)
+                       (%condition 'simple-error "the assertion ~S failed" test))))
+    (restart-case (error condition)
+      (continue ()
+        :report (lambda (stream)
+                  (write-string "Try the assertion again" stream)
+                  (when places
+                    (write-string ", with new values for" stream)
+                    (dolist (place places)
+                      (format stream " ~S" place)))
+                  (write-string "." stream))
+        nil))))
+
+(defun %assert-ask (place value)
+  (cond ((y-or-n-p "The value of ~S is ~S.~%Do you want to give it another?" place value)
+         (fresh-line *query-io*)
+         (write-string "Type a form to be evaluated: " *query-io*)
+         (eval (read-from-string (read-line *query-io*))))
+        (t value)))
+
+(defmacro assert (test &optional places datum &rest arguments)
+  (let ((again (gensym)))
+    `(tagbody
+       ,again
+       (unless ,test
+         (%assert-failed ',test ',places ,datum ,@arguments)
+         ,@(mapcar (lambda (place) `(setf ,place (%assert-ask ',place ,place))) places)
+         (go ,again)))))
 
 (defun room (&optional detail)
   (declare (ignore detail))
