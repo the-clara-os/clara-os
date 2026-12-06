@@ -3546,15 +3546,20 @@ Rules:
   therefore has to be one that comes nowhere else. A line for the
   keyboard is short, 64 events at most, a key being four and eight with
   Shift, and a session does not end with a `^M`. What a step sends so
-  goes at once, whatever the machine has made of the line before:
-  tools/resumed.txt stops a `(loop)` in the window by a `^M sendkey
-  ctrl-c` straight after its `^T`, and a Ctrl-C that reaches the window
-  while its thread is between the Enter and the form gives the line up
-  without a word, where a loop that is stopped leaves "error:
-  interrupted from the keyboard". The rows after it are one higher then
-  than the later steps look for, and the boot `<arch>-resumed` answers
-  `(T T T NIL NEVER)`, as the sanitizers' aarch64 boot did on
-  2026-12-06 (issue #444): its job is run again. What a machine answered is in
+  goes at once, whatever the machine has made of the line before. So a
+  Ctrl-C for a form that was typed in a window goes in a step of its
+  own, after a step in which that form has said that it runs: `(busy)`
+  of tools/session.txt signals the event that its step waits for and
+  loops then. A Ctrl-C that reaches a window after the Enter of a line
+  and before its form gives the line up without a word, where a form
+  that is stopped leaves "error: interrupted from the keyboard", and
+  the rows after it are one higher than the later steps look for. The
+  boot `<arch>-resumed` answered `(T T T NIL NEVER)` so in two
+  sanitizer jobs on 2026-12-06, when `(loop)` and its Ctrl-C went in
+  one step and a change had moved a collection to that Enter (issue
+  #444). Where a collection falls is an accident of the build, so a
+  step does not count on what a machine gets done in the 10 ms
+  between two keys. What a machine answered is in
   build/session-<name>.txt, and `SESSION=file tools/boottest.sh <arch>`
   types another session. A boot that panics or faults fails at once,
   without waiting for the timeout. tools/resumed.txt is the session for
@@ -3739,12 +3744,13 @@ Rules:
   <id> --failed`), put the figures on the issue of that limit, and ask
   him with the ways that there are. The boot that collects at every
   safe point is the nearest to its limit: 887 of its 900 s on a slow
-  runner on 2026-12-05, and the day after once stopped there with two
-  forms of its session to go and once through in 889 (issue #359). What
+  runner on 2026-12-05, and the day after twice stopped there, with
+  two forms of its session to go and with one, and once through in 889
+  (issue #359). What
   kind a runner was is in that
   boot's own log, in the line `the compiler compiled itself and
-  boot.lisp in`: 1,830 to 3,110 ms on nine of thirteen runs, where the
-  boot took 300 to 470 s, and 3,640 to 4,140 on four. The
+  boot.lisp in`: 1,830 to 3,110 ms on nine of fourteen runs, where the
+  boot took 300 to 470 s, and 3,640 to 4,140 on five. The
   tools `make test` needs are listed at the top of the Makefile, and a
   job installs the ones that it needs in its first step, `host` without
   QEMU and the boots without SBCL; a new one goes into both in the same

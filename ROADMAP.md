@@ -6448,21 +6448,43 @@ Infrastructure, done:
   ms, where it takes 2,110 on the kind that main's last run met. On
   such a runner that boot had taken 887 s the day before with the
   system as it was (run 47567012562 of #429), and this adds 6% to it.
-  In the runs after, on a commit that changed these documents alone,
-  a runner of that kind (4,050 ms) let it through in 889 s. The limit is
+  In the two runs after, on commits that changed these documents
+  alone, a runner of that kind (4,050 ms both times) let it through in
+  889 s once and stopped it once more, a form further on. The limit is
   Julio's, and issue #359 has these figures, where that pass spends
   its collections, and the ways.
-  Those runs had a failure of their own, in the sanitizers' aarch64 job:
-  the second boot answered `(T T T NIL NEVER)` where tools/resumed.txt
-  looks at the rows of the window after a question. The step before
-  types `(loop)` there and sends Ctrl-C at the same moment, and the
-  Ctrl-C reached the window while its thread was between the Enter and
-  the form. The line is given up without a word then, where a loop
-  that is stopped leaves "error: interrupted from the keyboard", so
-  every row after it stood one higher than the step looks for. The
-  step is M12's and the look at the rows #394's, and main's kernel
-  answers the same once half a second of waiting is put after the
-  Enter (#444).
+  Those two runs had a failure of their own, one each, in the
+  sanitizers' aarch64 jobs: the second boot answered
+  `(T T T NIL NEVER)` where tools/resumed.txt looks at the rows of the
+  window after a question. The step before typed `(loop)` in the
+  window and sent Ctrl-C at the same moment, and the Ctrl-C reached
+  the window when its thread had taken the Enter and not yet begun the
+  form. The line is given up without a word then, where a loop that is
+  stopped leaves "error: interrupted from the keyboard", so every row
+  after it stood one higher than the step looks for. The step is M12's
+  and the look at the rows #394's, and 31 boots of the sanitized
+  kernel had passed it on the runners since: with this change, four of
+  six.
+  What the change moved is a collection. The collector runs when as
+  much has been made again as was in use, so where it falls in a
+  session is an accident of the build, and with this one it falls
+  where the window's thread takes that Enter. On the Mac, with QEMU's
+  clock tied to the instructions that the machine runs (`-icount`), 16
+  ns for each, main's kernel passed the step five times of five and
+  this one failed five of five. A look at where the processor is,
+  asked of QEMU again and again through such a boot, finds the
+  collector at work between the Enter and the end of the step with
+  this kernel, and after the loop was stopped with main's; and this
+  kernel passes once a collection is forced in a step before. A
+  collection takes 10 ms there, emulated on the Mac, which the runners
+  are slower than, and QEMU puts 30 between the Enter and the C of the
+  Ctrl-C.
+  So the three sessions wait now. The window is given `(busy)`, which
+  signals the event that its step waits for and loops then, and the
+  Ctrl-C goes in a step of its own after that. The sanitized kernel
+  passes so at each speed of that clock at which the old step failed.
+  What is left of #444 is the window: whether it should say something
+  for a line that it gives up after its Enter.
   Counting them text by text showed one thing more, which is older
   than this: after the text that breaks a loop from the keyboard that
   pass no longer collects at every safe point, for seven texts in most
@@ -6478,9 +6500,10 @@ Infrastructure, done:
   form after `#.` is evaluated more than once; #441, the second value of
   READ-FROM-STRING, which is older than this; #443, the boot that
   collects at every safe point and no longer does after a break from
-  the keyboard, which is older too; #444, the Ctrl-C that a session
-  sends at once with the line before it, which a window can take for
-  one at its prompt, older as well; and lines on #424 (`#nA`), #423
+  the keyboard, which is older too; #444, a window that gives a line
+  up without a word when a Ctrl-C comes after its Enter and before its
+  form, which no session asks of it any more; and lines on #424
+  (`#nA`), #423
   (`#P`), #354 (where a debugger goes), #339 (CAADR, and CDDR as a
   place), #359 (the stress boot's 900 s) and #431 (the pointer's race).
 

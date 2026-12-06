@@ -418,6 +418,8 @@ OK
 *SEEN*
 > (defun k () (clara:signal-event *seen*) 'k)
 K
+> (defun busy () (k) (loop))                                            ; says that it runs, and runs on: for a Ctrl-C to stop
+BUSY
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
 (NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and
@@ -466,8 +468,10 @@ OK
 > (list 'launched (pointer-at 20 30 0) (where))
 ^M mouse_button 0
 (LAUNCHED OK (64 88))
-> (list 'stopped (clara:wait-event *seen* 60000))
-^T (loop)
+> (list 'running (clara:wait-event *seen* 60000))                       ; what never ends says in the window that it runs,
+^T (busy)
+(RUNNING T)
+> (list 'stopped (clara:wait-event *seen* 60000))                       ; and Ctrl-C stops it then: sooner, it gives the line up
 ^M sendkey ctrl-c
 ^T (k)
 (STOPPED T)
@@ -590,7 +594,7 @@ OK
 ^M sendkey ret
 (T OK T T)
 > (clara.terminal:history)                                               ; what was read in a window, the newest line first
-("(k)" "(p)" "(k)" "(p)" "(k)" "(loop)" "(k)")
+("(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
 > (defvar *window* (clara.windows:open-window "A picture" 200 120 :x 500 :y 400))
 *WINDOW*
 > (list (picture (clara.windows:window-surface *window*)) (clara.windows:show *window*) (clara.windows:show *window*)
