@@ -21,7 +21,7 @@ Lisp's own with a LET around it, and ClaraOS, which cannot shadow a name yet, wo
 new definitions of Common Lisp's. Nothing else stands in for anything: where the suite's own files
 ask for more of Common Lisp than there is, the tests that needed it fail.
 
-A form has ten seconds (rt.lisp); one that takes longer is interrupted and has run out of time. A
+A form has twenty seconds (rt.lisp); one that takes longer is interrupted and has run out of time. A
 process that ends before its last record has met a form that the program does not survive, and one
 that says nothing for a minute has met a form that it does not come back from. That record is
 written down as such, and the chapter goes on in another process, which is first handed again the
@@ -31,7 +31,7 @@ A test of the suite's list is one of:
   pass     its form gave the values that the test names
   fail     it gave other values
   error    it ended with a condition, or its record could not be read or evaluated; the words follow
-  timeout  it was interrupted after ten seconds
+  timeout  it was interrupted after twenty seconds
   crash    it ended the program
   stuck    the program never came back from it
   missing  nothing defined it: the form that would have is no DEFTEST, and did not go well
@@ -62,7 +62,7 @@ A_LOAD = re.compile(r'\((load|compile-and-load\*?)\s+"([^"]+)"\s*\)')
 # Two macros of the suite's that need a package that shadows; see the text above.
 SHADOWING = ("auxiliary/ansi-aux-macros.lsp", re.compile(r"\(defmacro\s+(handler-case|handler-bind)\s"))
 OWN = [open(os.path.join(HERE, "rt.lisp"), "rb").read(), b"(in-package :cl-test)"]  # the first records of every process
-ARM = b"(regression-test::arm)\n"   # before every form of the suite: its ten seconds begin
+ARM = b"(regression-test::arm)\n"   # before every form of the suite: its twenty seconds begin
 SILENCE = 60                        # seconds without a line: the process is taken for stuck
 PROCESSES = 400                     # for one chapter, before the run is given up
 OUT_OF_TIME = "interrupted from the keyboard"  # what ClaraOS says of a form that rt.lisp's clock interrupted
@@ -463,7 +463,7 @@ def report(suite, chapters, out, seconds, version, commit):
     if hard:
         text += ["", "### Forms that ran out of time, ended the program, or never came back", ""] + hard[:100]
     if slow:
-        text += ["", "### Tests that took a second or more of their ten", ""]
+        text += ["", "### Tests that took a second or more of their twenty", ""]
         text += ["- `%s` in %s: %.1f s" % (test, chapter, ticks / 100) for ticks, chapter, test in sorted(slow, reverse=True)[:50]]
     if others:
         text += ["", "### Tests that ran and that SBCL does not count", "", " ".join("`%s`" % test for _, test in others[:200])]

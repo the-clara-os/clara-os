@@ -2149,9 +2149,10 @@ Rules:
   Mac, so two builds are held against each other with several boots at
   once, each in a tree of its own, where they see the same weather.
   And when their lines agree on the collections that the texts took,
-  `texts once more in`: a boot with fewer than the others of its
-  sources stopped collecting after the text that breaks a loop from
-  the keyboard, and is shorter by them (issue #443).
+  `texts once more in`: until 0.0.117 a boot could stop collecting
+  after the text that breaks a loop from the keyboard, and was shorter
+  by what it was spared (issue #443), so a kernel older than that is
+  held against a newer one by boots whose lines agree.
 - The other files in lisp/ are the world, and each has to load under
   SBCL as it stands: the subset of Common Lisp that the evaluator has,
   no name of Common Lisp's given a new meaning (LISTEN is one), and the
@@ -2565,7 +2566,10 @@ Rules:
   functions) and what a click launches are called after the lock is let
   go, in the thread of the keyboard or the mouse, which is where
   `key-typed` and `pointer-moved` run (`clara.input:send-keys-to`,
-  `send-pointer-to`). A new layer goes into `compose` and into
+  `send-pointer-to`); `pointer-moved` is in one thread at a time since
+  0.0.116, the thread of the mouse or the tablet that found nobody
+  telling, and hears every change of the pointer in its order
+  (`tell-pointer`, lisp/input.lisp). A new layer goes into `compose` and into
   `should-show` of the host tests, and a new part of a frame into
   `paint-window`, `part-at` (which `window-at` asks) and the tests' `window-rule`: the tests hold
   every pixel of the screen against that rule after each thing they do
@@ -2676,20 +2680,19 @@ Rules:
   with a thread, and a move and a press that were sent in one step came
   in the other order on x86_64, where the press then landed before the
   move. A button that comes up may share a step with the move after it,
-  where nothing is held that the move would take along. Such a step can
-  end in a press that nobody made, when the mouse's thread gives way to
-  the tablet's between reading the buttons and telling the window
-  manager (issue #431), and the size of a window can be read a moment
-  before its place (issue #386): a first session that fails at `(BACK
-  NEVER T)` or at `(MAXIMIZED OK (60 300) OK)` has met one of the two,
-  as the sanitizers' aarch64 boot did twice on 2026-12-05, and its job
-  is run again (`gh run rerun <run> --failed`). The first of the two
-  can also leave the pointer itself with a button down that nobody
-  holds, until the next move: then the step's own `pointer-at` answers
-  NEVER after its twenty seconds. `(pointer-at 0 0 0)` did on
-  2026-12-06 in the first session of the job `aarch64-stress`, the
-  first step that lets a button go and moves at once: that fits, and
-  its log showed nothing more. Each step of a
+  where nothing is held that the move would take along. Until 0.0.116
+  such a step could end in a press that nobody made, when the mouse's
+  thread gave way to the tablet's between reading the buttons and
+  telling the window manager (issue #431): `(BACK NEVER T)`, or a
+  `pointer-at` of such a step that answered NEVER, in all three of
+  them between 2026-12-05 and 2026-12-06. The buttons are read where
+  they are written since, and the window manager hears the changes in
+  their order (`move-pointer`, `tell-pointer`, lisp/input.lisp), so a
+  session that fails there now is looked into and not run again. The
+  size of a window can still be read a moment before its place (issue
+  #386): a first session that fails at `(MAXIMIZED OK (60 300) OK)` has
+  met that, and its job is run again (`gh run rerun <run> --failed`).
+  Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
   boot. These tests look at whole screens, which is what costs
@@ -3758,10 +3761,16 @@ Rules:
   nothing is wrong with the change, start the job again (`gh run rerun
   <id> --failed`), put the figures on the issue of that limit, and ask
   him with the ways that there are. The boot that collects at every
-  safe point is the nearest to its limit: 887 of its 900 s on a slow
+  safe point was the nearest to its limit: 887 of its 900 s on a slow
   runner on 2026-12-05, and the day after twice stopped there, with
-  two forms of its session to go and with one, and once through in 889
-  (issue #359). What
+  two forms of its session to go and with one, and once through in 889.
+  It has 1,500 s since (issue #359, `TIMEOUT=` in its line of the
+  Makefile), and grows with every piece of the language that is
+  written in Lisp. With the kernel that checks itself the line keeps
+  900, three times over, 2,700 s, of which the boot took 1,763 to 1,778
+  on the slowest runners of 2026-12-06: a `TIMEOUT` there times
+  `PATIENCE` has to stay under the hour of the sanitizers' job, or a
+  boot that stands still ends as `cancel`. What
   kind a runner was is in that
   boot's own log, in the line `the compiler compiled itself and
   boot.lisp in`: 1,830 to 3,110 ms on nine of fourteen runs, where the
@@ -3876,7 +3885,7 @@ Rules:
   only loads a file is that file's forms, and the suite's own
   HANDLER-CASE and HANDLER-BIND are left out, which need a package that
   shadows; with SHADOW in the language that one goes.
-  A form has ten seconds, after which a thread of rt.lisp's interrupts
+  A form has twenty seconds, after which a thread of rt.lisp's interrupts
   it as Ctrl-C would. A form that ends the program, or that the program
   does not come back from within a minute, costs its chapter a process,
   and the next one goes on behind it.
@@ -3904,10 +3913,12 @@ Rules:
   same 3,055, until 0.0.109: nearly all of that time was ten seconds in
   every chapter for one form of the suite's that ClaraOS never came
   back from, NCONC of a list with itself (issue #396). A run takes 45
-  seconds on a runner since. One test, SUBTRACT.4, takes all of its ten
-  seconds there, and fails the job every other run whatever the pull
-  request changed (issue #430): read the summary's "No longer passing"
-  before taking a failed job for the change's doing.
+  seconds on a runner since. One test, SUBTRACT.4, takes seven to twelve
+  seconds there, and failed the job every other run whatever the pull
+  request changed while a form had ten (issue #430): read the summary's
+  "No longer passing" before taking a failed job for the change's
+  doing, and its list of the slowest tests for one that comes near
+  twenty.
   In the container `make ansi` needs git as well, which the list of
   CI's packages does not have.
   The workflow can only be started by hand once it is on main; a change

@@ -698,7 +698,10 @@ void lisp_evaluator_reach(const struct lisp_evaluator *e)
  * word is cleared before anything is looked at, so that what comes up
  * meanwhile is not lost, and whatever is still to be looked at when this
  * returns, a thread that waits for its turn, a stop that could not be
- * acted on yet, sets it again (thread.c, heap.c). */
+ * acted on yet, sets it again (thread.c, heap.c). So does a thread that
+ * is stopped or interrupted here while every safe point is to collect or
+ * the self-test watches: it goes on, in a handler or a cleanup, and the
+ * safe points after this one count as they did before it (#443). */
 COLD int attend(void)
 {
     lisp_attention = 0;
@@ -709,9 +712,13 @@ COLD int attend(void)
             g_unwind.to = STOPPING;
             g_unwind.tag = LISP_NIL;
         }
+        if (lisp_collecting_every() || lisp_compiled_watching())
+            lisp_attention = 1;
         return 0;
     case LISP_BREAK:
         lisp_fail_as("CLARA:KEYBOARD-INTERRUPT", NULL, 0, "interrupted from the keyboard");
+        if (lisp_collecting_every() || lisp_compiled_watching())
+            lisp_attention = 1;
         return 0;
     case LISP_GO_ON:
         break;

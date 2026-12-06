@@ -41,7 +41,10 @@
 ;;; looks at that once a second, and interrupts this one when it has
 ;;; passed: the form ends with CLARA:KEYBOARD-INTERRUPT, as it does when
 ;;; Ctrl-C is typed. The runner puts (ARM) before every form of the suite.
-(defvar *limit* 1000)
+;;; Twenty seconds: SUBTRACT.4 takes seven to twelve on a runner, where
+;;; twenty-four processes share four processors, and with ten it ran out
+;;; of time every other run (#430).
+(defvar *limit* 2000)
 (defvar *deadline* nil)
 (defvar *tested* (clara:current-thread))
 

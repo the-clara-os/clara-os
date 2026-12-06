@@ -625,6 +625,13 @@ int lisp_heap_safe_point(void)
     return !g_full;
 }
 
+/* Is every nth safe point to collect? For a safe point that returns before
+ * it comes to the function above (attend, eval.c). */
+int lisp_collecting_every(void)
+{
+    return g_every != 0;
+}
+
 /* For the top level, once a computation has been given up: if it was
  * stopped because the heap was full, what it held can be freed now. */
 void lisp_collect_if_full(void)
