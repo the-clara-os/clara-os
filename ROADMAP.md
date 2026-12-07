@@ -6658,6 +6658,50 @@ Infrastructure, done:
   `look_into_the_waiting` begin where they began in main's kernel.
   DESIGN.md has the ways that were not taken.
 
+- **Sara, a small language model** (2026-12-06, version 0.0.119). The
+  fifth application that is a file, lisp/sara.lisp, in the launcher's
+  list after Settings (issue #313): a window in which a language model
+  of the smallest kind learns names, a character at a time, and makes
+  up names of its own as it goes. It is Andrej Karpathy's microGPT as
+  the chapter "Building a MicroGPT in Common Lisp" of Mark Watson's
+  *Loving Common Lisp* has it: one layer, four heads, 4192 numbers,
+  Adam's rule, a thousand names to a lesson. The code is written for
+  this system. The names are the 32,033 of Karpathy's makemore,
+  lisp/names.txt, 223 KiB more in every system, under the MIT license
+  in lisp/LICENSE.names. The window says how many names the model has
+  learned from, how wrong it was about the last one and of late, and
+  what it makes up after every hundredth; Space has it wait, Enter has
+  it make up names now, Ctrl-Q closes. At a prompt the model is
+  `clara.sara:read-names`, `make-model`, `learn` and `make-up`. A
+  lesson takes 17.8 s on the Mac, 18 ms a name, and half a second to a
+  second a name where the processor is emulated.
+  How it was checked. Under SBCL the model is held against a second
+  one of the tests' own, in plain numbers and the chapter's way, which
+  has to be wrong about a name by the same; the slope of every number
+  against what the loss does when the number moves; Adam's first step;
+  a name that is learned in forty times; the window cell by cell, and
+  its keys, also in the middle of a name; the application in its
+  thread. 36 mistakes planted in lisp/sara.lisp one at a time are each
+  found. The tests found one of the first draft's own: a guess that
+  was sure and wrong gave the character that came a share of nothing,
+  and the logarithm of that would have ended the lesson with an error;
+  the loss is worked out another way now, which is a number whatever
+  the guess. What the manual shows of Sara is typed at a kernel.
+  The boot that collects at every safe point took 454 and 455 s for
+  main's 458 and 459, emulated on the Mac and four at once, with 73,072
+  and 73,072 collections for the texts for main's 73,072 and 73,073.
+  500 collections at a first prompt, emulated, took 2,170 to 2,260 ms
+  in five boots for main's 2,150 to 2,180 in five: some two in a
+  hundred more, of which that boot shows nothing. It is not code that
+  moved: every symbol of the two kernels lies where it lies in main's,
+  `attend`, `lisp_collect` and `look_into_the_waiting` among them, the
+  kernels are as long, and the heap in use at a first prompt is 3,710
+  KiB in both. What differs is outside the kernel, two files more in
+  the system's directory and a line more in lisp/terminal.lisp, and
+  where the time goes is not known (issue #451).
+  DESIGN.md has what was chosen, and what else each choice could have
+  been.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

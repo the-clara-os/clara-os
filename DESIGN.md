@@ -5924,6 +5924,124 @@ it ran for. Two were bugs of the system and two were limits.
   size, which makes the moment shorter and of the other kind, the old
   size at the new place.
 
+## Sara, a small language model (decided for issue #313, 2026-12-06)
+
+Julio's issue is one line: Sara is a MicroGPT based on the chapter
+"Building a MicroGPT in Common Lisp" of Mark Watson's *Loving Common
+Lisp, or the Savvy Programmer's Secret Weapon*, which is Andrej
+Karpathy's microGPT in Common Lisp. The language's part came first,
+for the chapter's program (#280 to #295, above). What Sara is was left
+to choose, and each choice below is one that Julio can turn over; the
+pull request names them.
+
+- **Sara is an application**, the fifth that is a file (lisp/sara.lisp,
+  CLARA.SARA), in the launcher's list after Settings: a window in which
+  a model learns names, says how it is doing and shows what it makes
+  up. The other shapes were a package for Parker, which a machine
+  fetches when somebody asks for it and which keeps the names out of
+  every system, and functions with no window. The things of this system
+  that have a name of their own are applications, and a model that
+  learns is something to watch.
+- **The model, the way of learning and every number are the chapter's;
+  the code is written for this system.** One layer, sixteen numbers to
+  a character, four heads, sixteen places: 4192 numbers for names of 26
+  letters. They are drawn near nothing, 0.08 from it on the whole. A
+  character and its place are added and leveled; attention; a matrix of
+  four times the width, nothing kept that is below nothing, and one
+  back; what came in is added after each of the two. Adam's rule moves
+  the numbers, by 0.01 that falls in a line to nothing over the lesson,
+  with 0.85, 0.99 and 1e-8, and a name is made up at a temperature of
+  0.5. The host tests hold this against a second model of their own,
+  written the chapter's way in plain numbers, which has to be wrong
+  about a name by the same.
+  What the code does otherwise than the chapter's:
+  - The values that a sum makes are kept in the order in which they are
+    made, and GRADE goes back through them. The chapter looks for that
+    order afterwards, with a table of the values that it has seen. A
+    value has six slots: its number, its slope, the one or two values
+    that it was made of and what it changes by with each.
+  - How wrong a guess was is the logarithm of all that the values count
+    for together, less what the value of the character that came is
+    above the largest. The chapter takes the logarithm of that
+    character's share, which is the same number until the share is too
+    small for a float: then it is the logarithm of nothing, an error
+    here as in SBCL, and the lesson would end. A model fifty times as
+    sure as one begins is in the tests.
+  - Every number is a single float, and nothing is raised to a power: a
+    quotient is a division and the leveling a square root, where the
+    chapter has `(expt x -1.0)` and `(expt x -0.5)`.
+  - What chance gives comes through a function in a variable
+    (`*chance*`), which is RANDOM unless a test says otherwise. The
+    application draws from a state of its own, begun as
+    `(make-random-state t)` begins one: the world's state is as it was
+    saved, and a machine that came back to the same world twice would
+    give the same lesson twice.
+  - The model is asked between two characters whether to go on
+    (`*between*`), which is how the window answers a key within a
+    character's time and not a name's.
+  The other way was the chapter's program as a file of the system, with
+  a window around a program that prints. It is Mark Watson's text, and
+  it would have been his under this system's license and in another
+  voice than the rest of lisp/; and it could not be asked to stop
+  between two characters.
+- **The names come with the system.** lisp/names.txt is the names.txt
+  of Karpathy's makemore, which the chapter's program reads too: 32,033
+  names, 29,494 that differ, of 2 to 15 of the letters a to z, 228,145
+  bytes. It is unchanged, from https://github.com/karpathy/makemore at
+  commit 988aa59e4d8fefa526d06f3b453ad116258398d4, where it has been
+  the same file since the first commit; its SHA-256 is
+  0a30b5557f192f32ab962680889aac5f6fda0f4cecf40a6d0b5694f58ea8cc4d,
+  and it is under the MIT license in lisp/LICENSE.names. The build
+  copies it to the system's directory as it copies lisp/roots.pem, and
+  READ-NAMES reads it from the volume that the machine was started
+  from, as lisp/tls.lisp reads that list. What it costs: a system's
+  directory is 6,544 KiB with it, 223 of them the names, which is 3.5%
+  more to read at every start and to fetch with every upgrade. The
+  other ways were
+  to fetch the names when a lesson first asks, which needs a network
+  and somewhere to keep them, and a shorter list, which would not be
+  the chapter's lesson. It is a file that is replaced by hand, like the
+  fonts and the list of roots, and its notice is in the repository, as
+  the fonts' are, and not in the system's directory.
+- **The window.** Four headings in the colour of a lit frame, a row for
+  each thing that it says, a row for each time that the model made
+  names up, and a status row with the keys: Space has the model wait
+  and go on, Enter has it make up five names now, Ctrl-Q closes. The
+  number to watch is the loss of late, what it was before with the last
+  name's loss for a twentieth of it: one name is easy and the next is
+  not. The rows are drawn in cells, as Settings draws its lines, and a
+  row is drawn only when it says something else than it did.
+- **A lesson is its window's.** Closing the window ends the model, and
+  nothing writes a model to a file. A world that is saved comes back
+  without the window, as without any other.
+- **What it takes.** A name takes about 18 ms on the Mac, where the
+  machine runs at the processor's own speed, and the thousand names of
+  a lesson 17.8 s; with the processor emulated a name takes half a
+  second to a second. The values that a name makes, some fifty
+  thousand for one of six letters, are garbage after it, and the
+  collector ran 1,112 times in a boot that learned from a thousand
+  names, in a heap of 24 MiB with 14 MiB free at the end. What the
+  manual shows of Sara at a prompt is therefore small: a lesson of ten
+  names, and a model that learns from three, 7.5 s in all on the Mac
+  with the processor emulated.
+- **How it is held.** Under SBCL: the sums of a value against
+  arithmetic done by hand; the model against the tests' plain one, as
+  it begins and with every number five times as far from nothing; the
+  slope of every number against what the loss does when the number
+  moves; Adam's first step, a hundredth for every number, and the rate
+  that falls; a loss that falls and a name that is learned; the window
+  cell by cell; the keys, also in the middle of a name; and the
+  application in its thread. 36 mistakes planted one at a time in
+  lisp/sara.lisp are each found. The four sums of floats are the
+  processor's and SBCL's to the bit here (#280), and the roots, powers
+  and logarithms are SBCL's answers (#281), so what holds there holds
+  on the machine; the manual's transcript is typed at a kernel.
+- **What it left.** A lesson that is kept and taken up again (issue
+  #450). And 500 collections at a first prompt take some two in a
+  hundred longer with Sara where the processor is emulated, with no
+  code moved and the boot that collects at every safe point no slower
+  (issue #451; ROADMAP.md has the figures).
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

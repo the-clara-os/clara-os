@@ -1274,8 +1274,8 @@ NIL</pre>
 &gt; (clara.system:system-file "boot.lisp")
 "/clara/{{version}}-8f3a1c2e/boot.lisp"</code></pre>
 <pre class="session">&gt; (clara.fat:names (clara.system:system-file ""))
-("ares.lisp" "arm64.lisp" "boot.lisp" "BOOTAA64.EFI" "BOOTX64.EFI" "Charter-Bold-Italic.ttf" "Charter-Bold.ttf" "Charter-Italic.ttf" "Charter-Regular.ttf" "clos.lisp" "compiler.lisp" "console.lisp" "disk.lisp" "draw.lisp" "ehci.lisp" "emma.lisp" "fat.lisp" "font.lisp" "format.lisp" "Go-Bold-Italic.ttf" "Go-Bold.ttf" "Go-Italic.ttf" "Go-Mono-Bold-Italic.ttf" "Go-Mono-Bold.ttf" "Go-Mono-Italic.ttf" "Go-Mono.ttf" "Go-Regular.ttf" "hda.lisp" "input.lisp" "jaid.lisp" "listener.lisp" "loop.lisp" "manifest" "native.lisp" "net.lisp" "parker.lisp" "pci.lisp" "random.lisp" "roots.pem" "self-test.lisp" "settings.lisp" "sound.lisp" "syntax.lisp" "system.lisp" "terminal.lisp" "tls.lisp" "Twemoji.Mozilla.ttf" "type.lisp" "uhci.lisp" "usb.lisp" "virtio.lisp" "windows.lisp" "x86-64.lisp")</pre>
-    <p>Those are the system's Lisp files: the language's part that is written in Lisp, <a href="#format">the directives of <code>format</code></a>, <a href="#loops">the keywords of <code>loop</code></a>, the compiler, the console, the drivers, the file system, the window manager, what knows which <a href="#parentheses">parentheses</a> of a text belong together, what sees to <a href="#stop">the machine as a whole</a> and what installs <a href="#parker">packages</a>, and four that are not loaded until they are wanted, the <a href="#applications">applications</a> <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code> and <code>settings.lisp</code>. <code>native.lisp</code> is what <a href="#processor">translates for the processor</a>, with a file for each kind of processor, <code>arm64.lisp</code> and <code>x86-64.lisp</code>, of which a machine loads its own. Beside them are a second copy of the kernels and <code>manifest</code>, the list of what the system is made of, which is what <a href="#upgrade">another machine reads</a> when it takes this system from this disk. The thirteen files whose names end in <code>.ttf</code> are the system's <a href="#fonts">fonts</a>, the last of them the pictures of its <a href="#emoji">emoji</a>, and <code>roots.pem</code> is the list of whom it <a href="#https">trusts</a>. Everything outside <code>/clara</code> and <code>/EFI</code> is yours, and no system writes there but for one file in <code>/home</code>.</p>
+("ares.lisp" "arm64.lisp" "boot.lisp" "BOOTAA64.EFI" "BOOTX64.EFI" "Charter-Bold-Italic.ttf" "Charter-Bold.ttf" "Charter-Italic.ttf" "Charter-Regular.ttf" "clos.lisp" "compiler.lisp" "console.lisp" "disk.lisp" "draw.lisp" "ehci.lisp" "emma.lisp" "fat.lisp" "font.lisp" "format.lisp" "Go-Bold-Italic.ttf" "Go-Bold.ttf" "Go-Italic.ttf" "Go-Mono-Bold-Italic.ttf" "Go-Mono-Bold.ttf" "Go-Mono-Italic.ttf" "Go-Mono.ttf" "Go-Regular.ttf" "hda.lisp" "input.lisp" "jaid.lisp" "listener.lisp" "loop.lisp" "manifest" "names.txt" "native.lisp" "net.lisp" "parker.lisp" "pci.lisp" "random.lisp" "roots.pem" "sara.lisp" "self-test.lisp" "settings.lisp" "sound.lisp" "syntax.lisp" "system.lisp" "terminal.lisp" "tls.lisp" "Twemoji.Mozilla.ttf" "type.lisp" "uhci.lisp" "usb.lisp" "virtio.lisp" "windows.lisp" "x86-64.lisp")</pre>
+    <p>Those are the system's Lisp files: the language's part that is written in Lisp, <a href="#format">the directives of <code>format</code></a>, <a href="#loops">the keywords of <code>loop</code></a>, the compiler, the console, the drivers, the file system, the window manager, what knows which <a href="#parentheses">parentheses</a> of a text belong together, what sees to <a href="#stop">the machine as a whole</a> and what installs <a href="#parker">packages</a>, and five that are not loaded until they are wanted, the <a href="#applications">applications</a> <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code>, <code>settings.lisp</code> and <code>sara.lisp</code>. <code>native.lisp</code> is what <a href="#processor">translates for the processor</a>, with a file for each kind of processor, <code>arm64.lisp</code> and <code>x86-64.lisp</code>, of which a machine loads its own. Beside them are a second copy of the kernels and <code>manifest</code>, the list of what the system is made of, which is what <a href="#upgrade">another machine reads</a> when it takes this system from this disk. The thirteen files whose names end in <code>.ttf</code> are the system's <a href="#fonts">fonts</a>, the last of them the pictures of its <a href="#emoji">emoji</a>, and <code>roots.pem</code> is the list of whom it <a href="#https">trusts</a>. <code>names.txt</code> is the names that <a href="#sara">Sara</a> learns from. Everything outside <code>/clara</code> and <code>/EFI</code> is yours, and no system writes there but for one file in <code>/home</code>.</p>
 
     <h3 id="reading">Reading and loading</h3>
 <pre class="session">&gt; (with-open-file (in (clara.system:system-file "listener.lisp")) (list (read-line in) (read-line in)))
@@ -2325,10 +2325,10 @@ NIL</pre>
         (sleep 2))))
 "Hello"
 &gt; (clara.windows:applications)
-("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker" "Hello")
+("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker" "Hello")
 &gt; (clara:join-thread (clara.windows:launch "Hello"))
 NIL</pre>
-    <p>The window is there for two seconds, and goes with its application. From now on <code>Hello</code> is in the list under <code>Applications</code>, below the six that come with the system, until it is <a href="#order">moved</a>. <code>REPL</code> is <code>clara.terminal:repl</code>, the first application and the one that is launched when the window manager starts; <code>Emma</code>, <code>Jaid</code>, <code>Ares</code> and <code>Settings</code> are the subject of <a href="#applications">the next chapter</a>, and <code>Parker</code> of <a href="#parker">the one after it</a>.</p>
+    <p>The window is there for two seconds, and goes with its application. From now on <code>Hello</code> is in the list under <code>Applications</code>, below the seven that come with the system, until it is <a href="#order">moved</a>. <code>REPL</code> is <code>clara.terminal:repl</code>, the first application and the one that is launched when the window manager starts; <code>Emma</code>, <code>Jaid</code>, <code>Ares</code>, <code>Settings</code> and <code>Sara</code> are the subject of <a href="#applications">the next chapter</a>, and <code>Parker</code> of <a href="#parker">the one after it</a>.</p>
     <p>What the list has under its line are commands: a name and a function of no arguments, which is called in a thread of its own when the name is picked, and which opens no window that anything waits for.</p>
 <pre class="session">&gt; (clara.windows:commands)
 ("Restart" "Shut Down")
@@ -2340,7 +2340,7 @@ NIL</pre>
     <h3 id="order">The order of the list</h3>
     <p>A name stands in the list where it was first defined, under the ones that were there. <code>clara.windows:move-up</code> and <code>clara.windows:move-down</code> take a line one place up or down, by its name, and answer with the names of its kind as they stand then.</p>
 <pre class="session">&gt; (clara.windows:move-up "Hello")
-("REPL" "Emma" "Jaid" "Ares" "Settings" "Hello" "Parker")
+("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Hello" "Parker")
 &gt; (clara.windows:move-down "restart")
 ("Shut Down" "Restart")
 &gt; (clara.windows:move-down "Restart")
@@ -2362,7 +2362,7 @@ NIL</pre>
 <pre class="session again">&gt; (list (clara.windows:running-p) (mapcar #'clara.windows:window-title (clara.windows:windows)))
 (T ("REPL"))
 &gt; (list (clara.windows:applications) (clara.windows:commands))
-(("REPL" "Emma" "Jaid" "Ares" "Settings" "Hello" "Parker") ("Shut Down" "Restart"))
+(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Hello" "Parker") ("Shut Down" "Restart"))
 &gt; (clara.windows:stop)
 T</pre>
     <p>What is defined comes back, the applications among it, in the order that the list was left in. The windows that were open do not: a window is pixels and a thread, and an image has neither, so the window manager starts with one REPL, as it does the first time. <code>clara.windows:stop</code> ends the applications and gives the screen back to the console, cleared; a world that is saved after that starts at the console again.</p>
@@ -2371,7 +2371,7 @@ T</pre>
 
   <section id="applications">
     <h2>{{spleen:Applications}}</h2>
-    <p>Four applications come with the system besides the REPL: Emma, an editor for text, Jaid, a browser for the files of the disk, Ares, a browser for the web, and Settings, a window that lists what there is to set of the system. Each is a file of Lisp among <a href="#listing">the system's own</a>, <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code> and <code>settings.lisp</code>, which the system does not load as it starts. The file is loaded the first time its application is picked from <code>Applications</code>, or launched from a prompt, and the application can be unloaded again while everything else goes on.</p>
+    <p>Five applications come with the system besides the REPL: Emma, an editor for text, Jaid, a browser for the files of the disk, Ares, a browser for the web, Settings, a window that lists what there is to set of the system, and Sara, a small language model that learns names. Each is a file of Lisp among <a href="#listing">the system's own</a>, <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code>, <code>settings.lisp</code> and <code>sara.lisp</code>, which the system does not load as it starts. The file is loaded the first time its application is picked from <code>Applications</code>, or launched from a prompt, and the application can be unloaded again while everything else goes on.</p>
 
     <h3 id="editor">Emma, the editor</h3>
     <p><code>Emma</code> in the list opens a window with no text in it yet, whose title is <code>Emma</code>. From a prompt, Emma is launched with the name of a file, and the window's title is <code>Emma - </code> and that name:</p>
@@ -2535,8 +2535,67 @@ NIL
       <li>Each Settings window is a thread of its own, and two of them show the same. Its function is <code>clara.settings:settings</code>, which takes what <code>launch</code> takes after the name and comes back when the window closes.</li>
     </ul>
 
+    <h3 id="sara">Sara, a small language model</h3>
+    <p><code>Sara</code> in the list opens a window in which a language model learns names. It is a model of the kind that is called a GPT, as small as one can be and still be one: 4192 numbers, and the sums that lead from the characters of a name so far to a guess at the one that comes next. It reads a name a character at a time, hears how wrong each guess was, and moves every one of its numbers a little the way that would have made the guesses less wrong; and from what it has learned it makes up names that nobody gave it. The names that it learns from are 32033 given names, the file <code>names.txt</code> among <a href="#listing">the system's own</a>. A lesson is a thousand of them. From a prompt, what comes after the name says what the lesson is to be otherwise, here one of ten names:</p>
+<pre class="session">&gt; (find-package "CLARA.SARA")
+NIL
+&gt; (clara.windows:launch "Sara" :steps 10)
+#&lt;THREAD "Sara"&gt;
+&gt; (list (package-name (find-package "CLARA.SARA"))
+        (clara.windows:window-title (clara.windows:focused-window)))
+("CLARA.SARA" "Sara")</pre>
+    <p>The window has four headings. Under <code>The names</code> it says how many names there are and which characters they are made of, and under <code>The model</code> how many numbers the model has and what its shape is. Under <code>Learning</code> it says how many names the model has learned from so far, which one was the last, how wrong the model was about that one, which is called its loss, and how wrong it was of late, over the last twenty names or so. That last number is the one to watch. One name is easy and the next is not, so the loss of a name goes up and down; the loss of late begins near 3.3, which is what a guess among 27 characters that are as likely comes to, and is about 2.3 at the end of a lesson. Under <code>What it makes up</code> there is a row for each time that the model made names up, five at a time, which it does after every hundredth name and after the last. The first rows are letters in a heap, <code>ontvtlo, dyfec, cvo</code>, and the last could mostly be names: <code>cariti, mil, tendan, kona, kaven</code>.</p>
+    <p>The last row says what the model is doing, and what the keys do:</p>
+    <table class="wrap">
+      <tr><td><kbd>Space</kbd></td><td>has the model wait, and go on.</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td>has it make up five names now, whether it learns, waits or has learned from all its names.</td></tr>
+      <tr><td><kbd>Ctrl-Q</kbd>, the <code>x</code> in the title</td><td>close the window, which is the end of the model.</td></tr>
+    </table>
+    <p>What a lesson can be told after the name:</p>
+    <table class="wrap">
+      <tr><td><code>:steps</code></td><td>how many names the model learns from, 1000 unless it is told. It goes through them in an order that chance gives them, and begins again when it has been through them all.</td></tr>
+      <tr><td><code>:every</code></td><td>after how many names it makes some up, 100 unless it is told.</td></tr>
+      <tr><td><code>:names</code></td><td>what it learns from, when that is not the system's names: a list of strings, or the name of a file that has a name to the line, <code>:names "/home/rivers.txt"</code>. They need not be names, nor of the letters a to z: the model learns whatever characters its lines are made of.</td></tr>
+      <tr><td><code>:layers</code>, <code>:width</code>, <code>:heads</code>, <code>:places</code></td><td>the shape of the model: how many times a guess goes through the model's sums (1), how many numbers stand for a character on the way (16), into how many parts those are taken for looking back at the characters before (4, and the width has to divide by it), and how many characters of a name the model looks at (16). A larger model has more numbers and takes longer over a name.</td></tr>
+      <tr><td><code>:columns</code>, <code>:rows</code>, <code>:x</code>, <code>:y</code>, <code>:font</code></td><td>do for this window what they do for Emma's. Without them it is 62 cells wide and has 22 rows above its last, ten of them for what the model makes up, and is written in <a href="#letters">the letters of the windows of text</a>, unless the screen has no room for 62 cells of those, where it is written in the console's.</td></tr>
+    </table>
+    <p>The model can be had without the window. <code>clara.sara:read-names</code> gives the names of a file, a string to the line, and the system's own names when it is told no file. <code>clara.sara:make-model</code> makes a model of a list of names, with <code>:steps</code> and the four keys of its shape as above. <code>clara.sara:learn</code> has a model learn from its next name, or from as many as it is told, and gives the loss of the last of them, or <code>NIL</code> once the model has learned from as many names as it was to. <code>clara.sara:make-up</code> gives a name that the model makes up.</p>
+<pre class="session">&gt; (length (clara.sara:read-names))
+32033
+&gt; (defvar *model* (clara.sara:make-model (clara.sara:read-names) :steps 3))
+*MODEL*
+&gt; *model*
+#&lt;a model of 4192 numbers that has learned from 0 of 3 names&gt;
+&gt; (list (floatp (clara.sara:learn *model* 2)) *model*)
+(T #&lt;a model of 4192 numbers that has learned from 2 of 3 names&gt;)
+&gt; (list (floatp (clara.sara:learn *model* 2)) (clara.sara:learn *model*)
+        (stringp (clara.sara:make-up *model*)))
+(T NIL T)</pre>
+    <p>A whole lesson at a prompt looks like this. What chance gives is different every time, so the loss and the names here are one lesson's, and yours will be others:</p>
+<pre><code>&gt; (defvar *whole* (clara.sara:make-model (clara.sara:read-names)))
+*WHOLE*
+&gt; (clara.sara:learn *whole* 1000)
+2.1276147
+&gt; (list (clara.sara:make-up *whole*) (clara.sara:make-up *whole*) (clara.sara:make-up *whole*))
+("nazani" "mavonly" "jaran")
+&gt; (clara.sara:make-up *whole* :temperature 0.1)
+"saria"
+&gt; (clara.sara:make-up *whole* :temperature 2.0)
+"vrvovaxlb"</code></pre>
+    <p><code>:temperature</code> says how much chance has to say in a name that is made up. It is 0.5 unless it is told. Nearer nothing, the model keeps to what it finds likeliest, and makes up the same few names again and again; above one, it finds little unlikely.</p>
+    <p>What to know about Sara as it is now:</p>
+    <ul>
+      <li>It is Andrej Karpathy's microGPT, as Mark Watson has it in Common Lisp in his book "Loving Common Lisp, or the Savvy Programmer's Secret Weapon", in the chapter "Building a MicroGPT in Common Lisp": the same model, the same way of learning and the same names, which are the ones of Karpathy's makemore. The code is this system's own, written for it.</li>
+      <li>A lesson of a thousand names takes about twenty seconds on a machine that has the speed of the computer it runs on, and many times as long on one whose processor is emulated. It takes what time the processor has until it is done, and the other windows go on meanwhile. <kbd>Space</kbd> has it wait.</li>
+      <li>The model is its window's. Closing the window is the end of what the model learned, and a lesson cannot be kept or taken up again; a <a href="#image">world that is saved</a> comes back without the window, as it does without the others. A model that you make at a prompt is yours for as long as a variable holds it.</li>
+      <li>No two lessons are the same. A window draws the numbers that its model begins with, the order of the names and the names that are made up from a chance of its own, which begins somewhere else every time. At a prompt, a model draws what <code>random</code> gives.</li>
+      <li>After a thousand names the model has seen one name in thirty, each once. More names help a little, <code>:steps 5000</code>, and a model this small goes no further than names that could be names: it knows which letters follow which, and nothing of who is called what.</li>
+      <li>The model looks at no more characters of a name than it has places, and a line that is longer is learned from as far as those go. Its numbers are single floats.</li>
+      <li>Each Sara window is a lesson and a thread of its own, and two of them learn side by side and share the processor. Its function is <code>clara.sara:sara</code>, which takes what <code>launch</code> takes after the name and comes back when the window closes.</li>
+    </ul>
+
     <h3 id="installed">Applications in files</h3>
-    <p>The launcher knows Emma, Jaid, Ares and Settings by a name and the name of a file. <code>clara.windows:install-application</code> says so for any file, and the file itself says <code>clara.windows:define-application</code> for the function, under the same name, as its last form. Here is such a file, written from the prompt, a line of it to the string, so that this page can be tried as it stands; Emma is the place to write one.</p>
+    <p>The launcher knows Emma, Jaid, Ares, Settings and Sara by a name and the name of a file. <code>clara.windows:install-application</code> says so for any file, and the file itself says <code>clara.windows:define-application</code> for the function, under the same name, as its last form. Here is such a file, written from the prompt, a line of it to the string, so that this page can be tried as it stands; Emma is the place to write one.</p>
 <pre class="session">&gt; (defvar *greeting*
     '("(defpackage \"GREETING\" (:use \"COMMON-LISP\"))"
       "(in-package \"GREETING\")"
@@ -2559,7 +2618,7 @@ NIL
 &gt; (clara.windows:install-application "Greeting" "/greeting.lisp")
 "Greeting"
 &gt; (list (clara.windows:applications) (find-package "GREETING"))
-(("REPL" "Emma" "Jaid" "Ares" "Settings" "Hello" "Parker" "Greeting") NIL)
+(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Hello" "Parker" "Greeting") NIL)
 &gt; (clara.windows:launch "Greeting" "Good morning")
 #&lt;THREAD "Greeting"&gt;
 &gt; (list (package-name (find-package "GREETING"))
@@ -2569,17 +2628,17 @@ NIL
 <pre class="session">&gt; (clara.windows:unload-application "Greeting")
 "Greeting"
 &gt; (list (find-package "GREETING") (clara.windows:applications))
-(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Hello" "Parker" "Greeting"))
+(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Hello" "Parker" "Greeting"))
 &gt; (clara.windows:remove-application "Greeting")
 "Greeting"
 &gt; (clara.windows:applications)
-("REPL" "Emma" "Jaid" "Ares" "Settings" "Hello" "Parker")</pre>
+("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Hello" "Parker")</pre>
     <ul>
       <li><code>clara.windows:unload-application</code> stops the application wherever it runs, which closes its windows, and deletes the packages that its file made: what the file defined is gone from the world, and the memory it took comes back. The application stays in the list, and the next launch loads the file as it is by then. That is how to try a change to an application: save the file, unload, launch.</li>
       <li><code>clara.windows:remove-application</code> does the same and takes the name out of the list. It is also what takes out an application that was defined at a prompt, like <code>Hello</code>.</li>
       <li>What is typed at a prompt to define an application or to install one is <a href="#defined">written down</a> with everything else that you define, so the launcher of a world that is made again, after <a href="#upgrade">an upgrade</a> for one, has it in its list. <code>clara.windows:remove-application</code> and <code>clara.windows:remove-command</code>, typed at a prompt with the name written out, take the form that put it there out of <code>/home/defined.lisp</code> again.</li>
       <li>An application that fails, in its file or later, ends with its windows closed. The reason is said on the console, as for any thread: <code>error in #&lt;THREAD "Greeting"&gt;:</code> and what went wrong.</li>
-      <li>Emma, Jaid, Ares and Settings are unloaded and launched again the same way, and the system's <code>emma.lisp</code> can be changed in Emma: <code>(clara.system:system-file "emma.lisp")</code> is its name. A file that is installed by a name without a directory, as those four are, is one of the system's own.</li>
+      <li>Emma, Jaid, Ares, Settings and Sara are unloaded and launched again the same way, and the system's <code>emma.lisp</code> can be changed in Emma: <code>(clara.system:system-file "emma.lisp")</code> is its name. A file that is installed by a name without a directory, as those five are, is one of the system's own.</li>
       <li>What an application is installed as is part of the world, and is saved with it. Whether its file has been loaded is too: a world that is saved after Emma was used starts with Emma in it.</li>
     </ul>
   </section>
@@ -2946,12 +3005,13 @@ error: nothing is mapped at #x0</pre>
     <p>What makes <a href="#processor">the processor's own instructions</a> of a compiled function. <code>start</code> is the system's: it asks the kernel, at every start, which processor this is and where the kernel keeps what such code reads.</p>
     <p class="names" data-package="CLARA.NATIVE"><code>clara.native:*translate*</code> <code>clara.native:translate</code> <code>clara.native:translate-all</code> <code>clara.native:translated-p</code> <code>clara.native:start</code></p>
 
-    <h3>The packages CLARA.EMMA, CLARA.JAID, CLARA.ARES and CLARA.SETTINGS</h3>
-    <p>The four <a href="#applications">applications</a> that are files. Each package is there once its application has been launched, and gone again when it is unloaded; the first name of each is the function that <code>clara.windows:launch</code> calls.</p>
+    <h3>The packages CLARA.EMMA, CLARA.JAID, CLARA.ARES, CLARA.SETTINGS and CLARA.SARA</h3>
+    <p>The five <a href="#applications">applications</a> that are files. Each package is there once its application has been launched, and gone again when it is unloaded; the first name of each is the function that <code>clara.windows:launch</code> calls.</p>
     <p class="names" data-package="CLARA.EMMA"><code>clara.emma:edit</code></p>
     <p class="names" data-package="CLARA.JAID"><code>clara.jaid:browse</code></p>
     <p class="names" data-package="CLARA.ARES"><code>clara.ares:browse</code> <code>clara.ares:*home*</code></p>
     <p class="names" data-package="CLARA.SETTINGS"><code>clara.settings:settings</code></p>
+    <p class="names" data-package="CLARA.SARA"><code>clara.sara:sara</code> <code>clara.sara:read-names</code> <code>clara.sara:make-model</code> <code>clara.sara:learn</code> <code>clara.sara:make-up</code></p>
 
     <h3>The package CLARA.PARKER</h3>
     <p><a href="#parker">Packages</a> says what each of these is for. <code>clara.parker:parker</code> is the function of the application, which <code>clara.windows:launch</code> calls.</p>

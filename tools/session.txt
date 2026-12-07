@@ -432,7 +432,7 @@ K
 > (defun busy () (k) (loop))                                            ; says that it runs, and runs on: for a Ctrl-C to stop
 BUSY
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
-(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker") T T)
+(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and
         (clara.windows:day-and-time 3976214400)                         ; the time, at the place that the machine is
         (let ((clara:*time-zone* 5)) (clara.windows:day-and-time 3976214400))) ; said to be in
@@ -689,7 +689,7 @@ OK
 > (hi)
 THERE
 > (clara.windows:launch "Files")
-error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker")
+error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker")
 > (clara:thread-alive-p (clara.windows:launch "Jaid"))
 T
 > (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows))
@@ -785,13 +785,13 @@ OK
     (write-line "(clara.windows:define-application \"Hello\" #'hello)" out))
 "(clara.windows:define-application \"Hello\" #'hello)"
 > (list (clara.windows:install-application "Hello" "/clara/hello.lisp") (clara.windows:applications) (find-package "HELLO"))
-("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker" "Hello") NIL)
+("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker" "Hello") NIL)
 > (list (clara:thread-alive-p (clara.windows:launch "Hello" "Hello, world")) (package-name (find-package "HELLO"))
         (clara.windows:window-title (clara.windows:focused-window)))
 (T "HELLO" "Hello, world")
 > (list (clara.windows:remove-application "Hello") (find-package "HELLO") (clara.windows:applications)
         (length (clara.windows:windows)))
-("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker") 1)
+("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") 1)
 > (let ((font (clara.type:font "Mono" 15 :bold t)) (sizes nil))          ; the applications in a font: the REPL and Jaid
     (setq clara.windows:*text-font* (list "Mono" 15 :bold t))            ; by what the variable says, and Emma by what it
     (dolist (launch (list (lambda () (clara.windows:launch "REPL"))      ; is told. Each is closed by its own key

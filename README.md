@@ -77,9 +77,10 @@ which says the day and the time at its end, and the REPL, a listener in a window
 same world as the prompt on the serial port. A window is minimized into the bar
 and brought back from it, maximized, and given another size by its edges,
 at which a REPL lays its lines out again. A world that is saved while it runs
-boots straight into it. Four applications come with it, Emma, a text editor
+boots straight into it. Five applications come with it, Emma, a text editor
 (lisp/emma.lisp), Jaid, a file browser (lisp/jaid.lisp), Ares, a web
-browser (lisp/ares.lisp), and Settings (lisp/settings.lisp): each is a file
+browser (lisp/ares.lisp), Settings (lisp/settings.lisp), and Sara, a small
+language model (lisp/sara.lisp): each is a file
 on the boot volume that the
 launcher loads when it is first picked, and unloads again when asked, and
 `(clara.windows:launch "Emma" "/notes.txt")` opens a file from a prompt.
@@ -88,6 +89,10 @@ how loud it is, which letters the bar and the windows are written in, a
 line each with what it is set to: the arrows change it, the variable that
 a form at a prompt would set is what changes, and an upgrade takes it
 across.
+Sara is a language model of the smallest kind, a GPT of 4192 numbers,
+which learns names in its window, a character at a time, and makes up
+names of its own as it goes: Andrej Karpathy's microGPT, as Mark Watson's
+*Loving Common Lisp* has it in Common Lisp, written anew for this system.
 Jaid lists the volumes above their directories, and a file is copied or
 moved from one directory or volume to another with Ctrl-C, Ctrl-X and
 Ctrl-V, or by the pointer, which carries it from one window of Jaid's to
@@ -270,7 +275,8 @@ Layout:
                      of a kernel that is built without it
     lisp/            Lisp sources: the language's own part, the compiler, the object system, the console, drawing, the drivers, the
                      file system, the fonts, the network, sound, the listener, the window manager, the terminal in a window and Parker, which installs packages,
-                     all of which the kernel loads as it starts, and the four applications, emma.lisp, jaid.lisp, ares.lisp and settings.lisp, which the launcher loads when they are picked;
+                     all of which the kernel loads as it starts, and the five applications, emma.lisp, jaid.lisp, ares.lisp, settings.lisp and sara.lisp, which the launcher loads when they are picked,
+                     with names.txt, the names that Sara learns from;
                      the build copies them to the system's directory on the ESP, \clara\<its name>, read at boot
     fonts/           the console font, Spleen 8x16, which tools/bdf2c.py turns into kernel/font.c, and the
                      fonts of outlines, the Go fonts, Charter and Twemoji, the pictures of the emoji, which go
@@ -359,4 +365,8 @@ notice in [fonts/LICENSE.charter](fonts/LICENSE.charter). The pictures of
 the emoji are [Twemoji](https://github.com/twitter/twemoji), which Twitter
 and others drew, under CC BY 4.0, as the font that Mozilla made of them,
 [twemoji-colr](https://github.com/mozilla/twemoji-colr), unchanged: both
-licenses are in [fonts/LICENSE.twemoji](fonts/LICENSE.twemoji).
+licenses are in [fonts/LICENSE.twemoji](fonts/LICENSE.twemoji). The names
+that Sara learns from, [lisp/names.txt](lisp/names.txt), are the names of
+[makemore](https://github.com/karpathy/makemore) by Andrej Karpathy,
+unchanged, under the MIT license in
+[lisp/LICENSE.names](lisp/LICENSE.names).
