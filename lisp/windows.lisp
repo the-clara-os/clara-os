@@ -741,13 +741,21 @@
       (settle)))
   title)
 
-;; Where the inside's upper left corner is on the screen: two values.
+;; Where the inside's upper left corner is on the screen: two values. They
+;; are read with the lock, as they are written with it: NEW-SURFACE gives a
+;; window its size and then its place, and whoever asked between the two
+;; without the lock saw a window of the new size where the old one lay
+;; (issue #386). So a thread that has seen the new size here finds the new
+;; place too. The lock is not held by whoever calls this.
 (defun window-position (window)
-  (values (window-x window) (window-y window)))
+  (clara:with-lock-held (*lock*)
+    (values (window-x window) (window-y window))))
 
-;; How wide the inside is and how high, in pixels: two values.
+;; How wide the inside is and how high, in pixels: two values, read with the
+;; lock like the place.
 (defun window-size (window)
-  (values (window-width window) (window-height window)))
+  (clara:with-lock-held (*lock*)
+    (values (window-width window) (window-height window))))
 
 ;; The window goes there, as far as a window can go, and where it is then
 ;; is what comes back.

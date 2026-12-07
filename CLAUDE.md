@@ -2144,7 +2144,13 @@ Rules:
   keeps each of them within one page, for as long as they are no longer
   than it (heap.c): `llvm-nm -n` on the two kernels says where they
   begin and how long they are, and they are looked at after a change to
-  that file. The 500 collections are the steady figure. That boot
+  that file. The 500 collections are the steady figure, within a boot:
+  the next 500 of the same boot take as long. From one boot to the
+  next they do not, 2,140 to 2,280 ms for one build on 2026-12-06 and
+  2,440 to 2,540 in the table of issue #385, so two builds that are
+  less than a twentieth apart are held against each other with seven
+  boots of each or more before anything is written of it (issue #451
+  was opened on five and closed on fifteen). That boot
   itself differs by 15 seconds of 300 from one run to the next on the
   Mac, so two builds are held against each other with several boots at
   once, each in a tree of its own, where they see the same weather.
@@ -2688,10 +2694,15 @@ Rules:
   them between 2026-12-05 and 2026-12-06. The buttons are read where
   they are written since, and the window manager hears the changes in
   their order (`move-pointer`, `tell-pointer`, lisp/input.lisp), so a
-  session that fails there now is looked into and not run again. The
-  size of a window can still be read a moment before its place (issue
-  #386): a first session that fails at `(MAXIMIZED OK (60 300) OK)` has
-  met that, and its job is run again (`gh run rerun <run> --failed`).
+  session that fails there now is looked into and not run again. Until
+  0.0.118 the size of a window could be read a moment before its place
+  (issue #386), and a first session answered `(MAXIMIZED OK (60 300)
+  OK)` by it, once on each of the three machines. `window-size` and
+  `window-position` take `*lock*` since, which `new-surface` holds from
+  the size to the place, so a session that fails there now is looked
+  into as well. A function that reads what another thread writes under
+  `*lock*` in more than one step takes the lock too, and is therefore
+  never called with it held: a lock is not taken twice.
   Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64
@@ -3067,7 +3078,7 @@ Rules:
   application is written: a loop that waits, changes what it holds, and
   draws. The close box is told once until the program has taken it.
 - Applications in files (lisp/emma.lisp, lisp/jaid.lisp, lisp/ares.lisp,
-  lisp/settings.lisp).
+  lisp/settings.lisp, lisp/sara.lisp).
   They are in lisp/, so the build puts them on the boot volume, and they
   are not in
   `world` of lisp.c: the last lines of lisp/terminal.lisp install them
@@ -3082,6 +3093,14 @@ Rules:
   else leaves them behind. One application starts another by its name,
   `(clara.windows:launch "Emma" name)`, and holds none of its symbols:
   the package may not be there when the file is read.
+  A new one is named in more places than its file: the line of
+  lisp/terminal.lisp that installs it; in lisp/host/tests.lisp the files
+  that are loaded at the top and the checks of the launcher's list; the
+  lists of applications in tools/session.txt, network.txt, upgrade.txt
+  and resumed.txt; in the manual its six lists of applications, the
+  listing of the system's files, the sentences that count the
+  applications, a section of its own and the names of its package; and
+  README.md, which counts them twice.
 - The editor is Emma (Julio's issue #41; it was the Editor until 0.0.50):
   that is the application's name, in the launcher's list and for its
   threads, and its file and its package go by it, lisp/emma.lisp and
@@ -3225,6 +3244,58 @@ Rules:
   second. tools/upgrade.txt is where a kernel runs the file: it launches
   the window, presses its keys and its `>`, and finds what was set in
   the world that the newer system makes.
+- Sara (lisp/sara.lisp, the package CLARA.SARA, Julio's issue #313;
+  DESIGN.md has what was decided, and what else each choice could have
+  been). A small language model that learns names in a window: the
+  model and the numbers of the chapter that the issue names, in this
+  system's own code. What chance gives it comes through `*chance*`, and
+  every test of it draws from a chance that is counted
+  (`counted-chance` in lisp/host/tests.lisp): no test of it waits on
+  luck. What a test holds is a count, an order, a comparison, or a loss
+  as the model itself has it, never the digits of a float written out.
+  The model is held against `plain-loss` of the tests, the same sums in
+  plain numbers and the chapter's way: a change to what the model is
+  goes into both, and one that the plain numbers should not have is a
+  mistake. A number that can come out as nothing is not divided by and
+  not given to LOG: a share can be too small for a float, which is why
+  the loss of a guess is worked out as it is (`surprise`). The lesson
+  asks its window between two characters (`*between*`), so that a key
+  waits a character long and not a name; whatever else a lesson comes
+  to do for long asks the same way. lisp/names.txt is makemore's file,
+  unchanged, and is replaced by hand like the fonts and the roots: its
+  SHA-256 is in DESIGN.md, its license in lisp/LICENSE.names, and the
+  tests and the manual count its names. A model keeps only the names
+  that it will come to (`given` is how many there were): what a window
+  keeps alive, every collection of the machine goes through for as long
+  as the window is open. What the manual shows of Sara is typed at an
+  emulated kernel on CI, where a name takes up to a second, in the boot
+  that types the whole manual in its minute and a half. That boot took
+  66 to 70 s on CI's slow runners before Sara and 83 s with a lesson
+  left learning in its window, of ten names and of two alike: a thread
+  that learns shares the processor with the lines that are typed after
+  it, and both collect with whatever it keeps alive. So the transcript
+  closes the window as soon as it has seen it, Ctrl-Q through
+  `clara.windows:key-typed` and `join-thread` on what `launch` gave, in
+  one `let`, and nothing leaves a thread learning behind it. What a
+  chapter's transcript adds to that boot is measured where it is typed,
+  in the manual's own session (the time and `(room)` typed before and
+  after the chapter in a copy of build/manual-first.txt, `NO_HVF=1`),
+  not at a first prompt, and read in the log of a slow runner
+  (`boottest manual: ok after`, where `compiled itself and boot.lisp
+  in` says 4,000 ms or more) before a pull request's description is
+  called done. And no transcript makes something of an application's in
+  a `defvar`: a `defvar` typed at a prompt is written down in
+  /home/defined.lisp and evaluated again by the machine that the manual
+  starts again, before the application's file is loaded, where
+  `clara.sara:` cannot be read and everything after it in the file is
+  passed over with it; and one that launches opens its window there.
+  The model goes into its variable with `setq`. The second boot's log
+  says what it loaded and what it passed over (`home:` in
+  build/boot-manual-again.log), and no line of a session asks: read it
+  after a change to what the manual types. The window's rows
+  are `lesson-rows` of the tests, written a second time, and the keys
+  are tried in the middle of a name as well, through the window's own
+  events.
 - Finding (lisp/emma.lisp, Julio's issue #59; DESIGN.md has what was
   decided). `look-for` is the one place that looks: from the cursor to
   the end of the text and then from its start, a line at a time

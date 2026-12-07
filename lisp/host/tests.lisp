@@ -97,10 +97,11 @@
 (load-source "lisp/system.lisp")
 (load-source "lisp/tls.lisp")
 (load-source "lisp/parker.lisp")
-(load-source "lisp/emma.lisp")               ; the four that the kernel leaves on the volume for the launcher to load
+(load-source "lisp/emma.lisp")               ; the five that the kernel leaves on the volume for the launcher to load
 (load-source "lisp/jaid.lisp")
 (load-source "lisp/ares.lisp")
 (load-source "lisp/settings.lisp")
+(load-source "lisp/sara.lisp")
 (defvar *defined-applications* clara.windows::*applications*) ; what the files defined, for the tests to put back
 (defvar *defined-commands* clara.windows::*commands*)
 ;; The window manager's clock has a thread that tells the time every second.
@@ -8208,6 +8209,24 @@
   (check '((100 60) ((1 41) (298 98))) (list (car *wishes*) (window-place window)))
   (clara.windows:new-surface window 100 60)
   (check '((30 70) (100 60) 0) (window-facts window))
+  ;; The size and the place are read with the lock that NEW-SURFACE gives
+  ;; them with (issue #386): a thread that asks while the lock is held has
+  ;; no answer until it is free. Asked without it, a window that was just
+  ;; maximized had its new size where the old one lay, and the first
+  ;; session of a boot failed by that once in a while.
+  (check '((nil (100 60)) (nil (30 70)))
+         (mapcar (lambda (ask)
+                   (let ((asked (clara:make-event)) (answered (clara:make-event)) (answer nil) (early nil) (thread nil))
+                     (clara:with-lock-held (clara.windows::*lock*)
+                       (setq thread (clara:make-thread (lambda ()
+                                                         (clara:signal-event asked)
+                                                         (setq answer (multiple-value-list (funcall ask window)))
+                                                         (clara:signal-event answered))))
+                       (clara:wait-event asked)
+                       (setq early (clara:wait-event answered 20)))
+                     (clara:join-thread thread)
+                     (list early answer)))
+                 (list #'clara.windows:window-size #'clara.windows:window-position)))
   ;; By its name: twice before the program answers is the same wish twice,
   ;; and once more when the window is as large as that is nothing.
   (setq *wishes* nil)
@@ -11889,21 +11908,21 @@
     (setf (symbol-function 'clara.terminal:open-terminal) open-terminal)))
 (setq clara.windows::*applications* *defined-applications*)
 ;; What lisp/terminal.lisp defined and installed when it was loaded, and
-;; after it lisp/parker.lisp: the four that are files have a function here
+;; after it lisp/parker.lisp: the five that are files have a function here
 ;; because the tests loaded the files.
 (check '(("REPL" nil) ("Emma" "emma.lisp") ("Jaid" "jaid.lisp") ("Ares" "ares.lisp") ("Settings" "settings.lisp")
-         ("Parker" nil))
+         ("Sara" "sara.lisp") ("Parker" nil))
        (mapcar (lambda (application)
                  (list (clara.windows::application-name application) (clara.windows::application-file application)))
                clara.windows::*applications*))
-(check '("REPL" "Emma" "Jaid" "Ares" "Settings" "Parker") (clara.windows:applications))
+(check '("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") (clara.windows:applications))
 ;; The name that the file browser had before is no application's, and
 ;; whoever asks for it is told which ones there are.
-(check "there is no application \"Files\": the ones that there are are (\"REPL\" \"Emma\" \"Jaid\" \"Ares\" \"Settings\" \"Parker\")"
+(check "there is no application \"Files\": the ones that there are are (\"REPL\" \"Emma\" \"Jaid\" \"Ares\" \"Settings\" \"Sara\" \"Parker\")"
        (handler-case (clara.windows:launch "Files")
          (error (condition) (let ((*print-pretty* nil)) (princ-to-string condition)))))
 (check (list #'clara.terminal:repl #'clara.emma:edit #'clara.jaid:browse #'clara.ares:browse #'clara.settings:settings
-             #'clara.parker:parker)
+             #'clara.sara:sara #'clara.parker:parker)
        (mapcar #'clara.windows::application-function clara.windows::*applications*))
 
 ;;; A terminal at another size (Julio's issue #99). Its window takes any
@@ -15169,6 +15188,673 @@ second
        (let ((listed (mapcar #'clara.settings::setting-variable (remove-if #'stringp clara.settings::*lines*)))
              (taken (cons 'clara:*time-zone* (mapcar #'car clara.system::*settings*))))
          (list (set-difference listed taken) (set-difference taken listed))))
+
+
+;;; Sara (lisp/sara.lisp): the small language model that learns names, and
+;;; its window. What a model draws, the numbers that it begins with, the
+;;; order of its names and the names that it makes up, it draws here from
+;;; a chance that is counted, the same every time. What it is held against
+;;; is what does not hang on the last digit of a float: how many numbers a
+;;; model has, that a slope is what the loss does when the number moves,
+;;; that the loss falls; and the rows of its window against rows that are
+;;; written out here a second time, with the losses as the model has them.
+
+;; A chance that is counted: what it draws is the same every time, from
+;; SEED on, a whole number below a limit that is one, and a float below a
+;; limit that is a float.
+(defun counted-chance (seed)
+  (let ((state seed))
+    (lambda (limit)
+      (setq state (mod (+ (* state 1103515245) 12345) 2147483648))
+      (if (integerp limit)
+          (mod (ash state -8) limit)
+          (* limit (/ (float (ash state -7) 1.0) 16777216.0))))))
+
+;; The numbers of a model as they are now, in a list.
+(defun model-data (model)
+  (map 'list #'clara.sara::value-data (clara.sara::model-numbers model)))
+
+;; How wrong a model is about a name, as a number.
+(defun loss-of (model name)
+  (let ((clara.sara::*made* nil))
+    (clara.sara::value-data (clara.sara::wrong model name))))
+
+;; How far the slopes that GRADE tells the numbers of a model are, at the
+;; worst, from what the loss of NAME does when a number is H more and H
+;; less; the largest of the slopes; and how many numbers there were.
+(defun slopes-apart (model name h)
+  (let ((numbers (clara.sara::model-numbers model)) (worst 0.0) (largest 0.0))
+    (let ((clara.sara::*made* nil))
+      (clara.sara::grade (clara.sara::wrong model name)))
+    (loop for value across numbers
+          do (let ((slope (clara.sara::value-slope value)) (was (clara.sara::value-data value)))
+               (setf (clara.sara::value-data value) (+ was h))
+               (let ((more (loss-of model name)))
+                 (setf (clara.sara::value-data value) (- was h))
+                 (let ((less (loss-of model name)))
+                   (setf (clara.sara::value-data value) was)
+                   (setq worst (max worst (abs (- (/ (- more less) (* 2 h)) slope)))
+                         largest (max largest (abs slope)))))))
+    (list worst largest (length numbers))))
+
+;; How wrong a model is about a name, worked out a second time, the slow
+;; way and in plain numbers, as the chapter has the model. A character and
+;; its place are a row of numbers each, added up and leveled, so that their
+;; squares are one on average. In each layer every head looks back from
+;; the place, with its part of the query, at the keys of the places so far,
+;; and takes of their values by how much the two have to do with each
+;; other, each product by the root of the head's size; what the heads took
+;; goes through a matrix and is added to what came into the layer; that,
+;; leveled, goes through two more, with nothing kept that is below nothing
+;; between them, and is added once more. A last matrix makes a number for
+;; each character of it, and the loss of a place is the logarithm of the
+;; share that the character which came has of those, taken from nothing;
+;; the loss of a name is what that is on average over its places.
+(defun plain-loss (model name)
+  (let* ((letters (clara.sara::model-letters model)) (end (length letters))
+         (tokens (append (list end) (map 'list (lambda (character) (position character letters)) name) (list end)))
+         (heads (clara.sara::model-heads model)) (size (/ (clara.sara::model-width model) heads))
+         (kept (make-list (clara.sara::model-layers model)))
+         (count (min (clara.sara::model-places model) (1- (length tokens))))
+         (loss 0.0))
+    (labels ((plain (matrix)
+               (map 'list (lambda (row) (map 'list #'clara.sara::value-data row)) matrix))
+             (through (matrix values)
+               (mapcar (lambda (row) (reduce #'+ (mapcar #'* row values))) (plain matrix)))
+             (leveled (values)
+               (let ((scale (/ 1.0 (sqrt (+ (/ (reduce #'+ (mapcar #'* values values)) (length values)) 1e-5)))))
+                 (mapcar (lambda (value) (* value scale)) values)))
+             (shares (values)
+               (let* ((most (reduce #'max values))
+                      (counts (mapcar (lambda (value) (exp (- value most))) values))
+                      (sum (reduce #'+ counts)))
+                 (mapcar (lambda (count) (/ count sum)) counts))))
+      (dotimes (place count)
+        (let ((x (leveled (mapcar #'+ (nth (nth place tokens) (plain (clara.sara::model-embedding model)))
+                                  (nth place (plain (clara.sara::model-placing model)))))))
+          (loop for matrices in (clara.sara::model-blocks model)
+                for layer from 0
+                do (let* ((level (leveled x))
+                          (query (through (first matrices) level)))
+                     (setf (nth layer kept)
+                           (append (nth layer kept)
+                                   (list (cons (through (second matrices) level) (through (third matrices) level)))))
+                     (let ((joined (loop for head below heads
+                                         append (let* ((from (* head size)) (to (+ from size))
+                                                       (taken (shares (mapcar (lambda (seen)
+                                                                                (/ (reduce #'+ (mapcar #'* (subseq query from to)
+                                                                                                       (subseq (car seen) from to)))
+                                                                                   (sqrt (float size 1.0))))
+                                                                              (nth layer kept)))))
+                                                  (loop for j from from below to
+                                                        collect (reduce #'+ (mapcar (lambda (share seen) (* share (nth j (cdr seen))))
+                                                                                    taken (nth layer kept))))))))
+                       (setq x (mapcar #'+ (through (fourth matrices) joined) x)))
+                     (setq x (mapcar #'+
+                                     (through (sixth matrices)
+                                              (mapcar (lambda (value) (max value 0.0)) (through (fifth matrices) (leveled x))))
+                                     x))))
+          (setq loss (- loss (log (nth (nth (1+ place) tokens) (shares (through (clara.sara::model-out model) x)))))))))
+    (/ loss count)))
+
+;; Numbers that remember. Six times two, six by two, six by four, six and
+;; nothing, since what is below nothing is nothing, and six times six,
+;; added up: what that makes, and what GRADE tells the three numbers when
+;; it goes back from there, which is how much the end changes with each.
+;; Every value that was made on the way is in *MADE*.
+(let* ((clara.sara::*made* nil)
+       (a (clara.sara::learned 6.0)) (b (clara.sara::learned 2.0)) (c (clara.sara::learned -1.0))
+       (end (clara.sara::total (list (clara.sara::v* a b) (clara.sara::v/ a b) (clara.sara::shared a 4.0)
+                                     (clara.sara::vrelu a) (clara.sara::vrelu c) (clara.sara::v* a a)))))
+  (clara.sara::grade end)
+  (check '(58.5 15.75 4.5 0.0 11 "#<a value of 6.0>")
+         (list (clara.sara::value-data end) (clara.sara::value-slope a) (clara.sara::value-slope b)
+               (clara.sara::value-slope c) (length clara.sara::*made*) (princ-to-string a))))
+;; What chance gives: an order for the elements of a vector, and numbers
+;; near nothing, which are as often above it as below, 0.08 from it on the
+;; whole, and one in twenty or so further than twice that.
+(check '((2 4 1 7 5 0 3 6) ("c" "b" "a"))
+       (list (let ((clara.sara::*chance* (counted-chance 1)))
+               (coerce (clara.sara::shuffled (vector 0 1 2 3 4 5 6 7)) 'list))
+             (let ((clara.sara::*chance* (counted-chance 2)))
+               (coerce (clara.sara::shuffled (vector "a" "b" "c")) 'list))))
+(let ((clara.sara::*chance* (counted-chance 1)) (sum 0.0) (squares 0.0) (far 0))
+  (dotimes (i 2000)
+    (let ((number (clara.sara::near-nothing 0.08)))
+      (setq sum (+ sum number)
+            squares (+ squares (* number number)))
+      (when (> (abs number) 0.16)
+        (incf far))))
+  (check '(t t t) (list (< (abs (/ sum 2000)) 0.005) (< 0.075 (sqrt (/ squares 2000)) 0.085) (< 60 far 120))))
+;; A model as it is made: for names of the 26 letters it has the 4192
+;; numbers of the chapter's, and smaller ones have fewer. It knows the
+;; letters of its names, in their order, and has its names in the order
+;; that chance gave them.
+(let* ((clara.sara::*chance* (counted-chance 7))
+       (small (clara.sara:make-model '("ba" "ab" "abba") :width 4 :heads 2 :places 4 :steps 5)))
+  (check '("#<a model of 232 numbers that has learned from 0 of 5 names>"
+           "#<a model of 4192 numbers that has learned from 0 of 1000 names>"
+           "#<a model of 1608 numbers that has learned from 0 of 5 names>"
+           "ab" ("ab" "ba" "abba") (3 4 3) 1)
+         (list (princ-to-string small)
+               (princ-to-string (clara.sara:make-model (list "abcdefghijklmnopqrstuvwxyz")))
+               (princ-to-string (clara.sara:make-model '("ab") :width 8 :heads 4 :places 3 :layers 2 :steps 5))
+               (clara.sara::model-letters small) (coerce (clara.sara::model-names small) 'list)
+               (mapcar #'length (list (clara.sara::model-embedding small) (clara.sara::model-placing small)
+                                      (clara.sara::model-out small)))
+               (length (clara.sara::model-blocks small)))))
+;; What is no model: names that are no list of strings, a size that is no
+;; number above nothing, and numbers that do not go into the heads.
+(check-condition error (clara.sara:make-model nil))
+(check-condition error (clara.sara:make-model "ab"))
+(check-condition error (clara.sara:make-model '("ab" 5)))
+(check-condition error (clara.sara:make-model '("ab") :steps 0))
+(check-condition error (clara.sara:make-model '("ab") :layers 1.5))
+(check-condition error (clara.sara:make-model '("ab") :places -1))
+(check "the 6 numbers of a character are taken into 4 heads of the same size, and they do not go"
+       (condition-text (lambda () (clara.sara:make-model '("ab") :width 6 :heads 4))))
+;; How wrong a model is about a name is what the plain numbers above make
+;; it: a model of one layer and one of two, each with a name that it has
+;; places for, with one that it has not, and with a name of one letter. As
+;; a model begins, its numbers are so near nothing that a head takes nearly
+;; the same of every place, and it is as wrong as a guess among the five
+;; that are as likely; so the same is asked of the two with every number
+;; five times as far from nothing, where each part of the sums counts.
+(let ((clara.sara::*chance* (counted-chance 1)))
+  (let ((one (clara.sara:make-model '("ana" "bob" "abba") :width 4 :heads 2 :places 5))
+        (two (clara.sara:make-model '("ana" "bob" "abba") :width 8 :heads 4 :places 3 :layers 2)))
+    (flet ((same ()
+             (loop for (model name) in (list (list one "abba") (list one "anabobabba") (list one "o")
+                                             (list two "bob") (list two "anabobabba") (list two "o"))
+                   collect (let ((loss (loss-of model name)))
+                             (< (abs (- (plain-loss model name) loss)) (* 1e-4 (max 1.0 loss)))))))
+      (check '((t t t t t t) t) (list (same) (< 1.4 (loss-of one "abba") 1.8)))
+      (dolist (model (list one two))
+        (loop for value across (clara.sara::model-numbers model)
+              do (setf (clara.sara::value-data value) (* 5.0 (clara.sara::value-data value)))))
+      (check '((t t t t t t) t) (list (same) (> (abs (- (loss-of one "abba") (log 5.0))) 0.2)))
+      ;; And with every number fifty times as far again, a model is so sure
+      ;; of what it guesses that the character which comes has a share of
+      ;; nothing, which has no logarithm: it is wrong by a number all the
+      ;; same, a large one, and learns from the name.
+      (dolist (model (list one two))
+        (loop for value across (clara.sara::model-numbers model)
+              do (setf (clara.sara::value-data value) (* 50.0 (clara.sara::value-data value)))))
+      (check '(t t t t)
+             (list (> (loss-of one "abba") 100.0) (> (loss-of two "bob") 100.0)
+                   (floatp (clara.sara:learn one)) (floatp (clara.sara:learn two)))))))
+;; The slope that GRADE tells a number is what the loss does when the
+;; number is a little more and a little less: for every number of a model,
+;; with a name that fills its places, and of one that has two layers and
+;; four heads of one number each. Where a sum comes out right at nothing,
+;; a little more is another side of what is below nothing than a little
+;; less, so the two are a little apart.
+(let ((clara.sara::*chance* (counted-chance 1)))
+  (destructuring-bind (worst largest count)
+      (slopes-apart (clara.sara:make-model '("ana" "bob" "abba") :width 4 :heads 2 :places 5 :steps 10) "abba" 0.005)
+    (check '(t t 252) (list (< worst 0.005) (> largest 0.2) count))))
+(let ((clara.sara::*chance* (counted-chance 3)))
+  (destructuring-bind (worst largest count)
+      (slopes-apart (clara.sara:make-model '("ana" "bob" "abba") :width 4 :heads 4 :places 3 :steps 10 :layers 2)
+                    "bob" 0.005)
+    (check '(t t 436) (list (< worst 0.005) (> largest 0.2) count))))
+;; A model learns. Of the one name "ana" it is as wrong at first as a guess
+;; among three that are as likely, the logarithm of three, and far less so
+;; after forty times; and what it makes up then, with the likely made
+;; likelier, is that name every time. Once it has learned from as many
+;; names as it was to, it learns from no more. What it makes up otherwise
+;; is of its letters, and no longer than its places.
+(let* ((clara.sara::*chance* (counted-chance 1))
+       (model (clara.sara:make-model '("ana") :steps 40 :width 4 :heads 2 :places 4))
+       (nothing (clara.sara:learn model 0))
+       (first (clara.sara:learn model))
+       (last (clara.sara:learn model 100)))
+  (check '(nil t t t "#<a model of 232 numbers that has learned from 40 of 40 names>"
+           ("ana" "ana" "ana" "ana" "ana" "ana") nil 40)
+         (list nothing (< 0.9 first 1.3) (< 0.0 last 0.4) (eql last (clara.sara::model-loss model))
+               (princ-to-string model)
+               (loop repeat 6 collect (clara.sara:make-up model :temperature 0.1))
+               (clara.sara:learn model) (clara.sara::model-step model)))
+  (let ((names (loop repeat 40 collect (clara.sara:make-up model :temperature 2.0))))
+    (check '(t t)
+           (list (every (lambda (name)
+                          (and (stringp name) (<= (length name) 4) (every (lambda (character) (find character "an")) name)))
+                        names)
+                 (> (length (remove-duplicates names :test #'equal)) 3))))
+  (check-condition error (clara.sara:learn 5))
+  (check-condition error (clara.sara:learn model -1))
+  (check-condition error (clara.sara:learn model 1.5))
+  (check-condition error (clara.sara:make-up 5))
+  (check-condition error (clara.sara:make-up model :temperature 0))
+  (check-condition error (clara.sara:make-up model :temperature "warm")))
+;; A model learns from its names in the order that it has them, and from
+;; the first again after the last; and the loss that comes back is how
+;; wrong it was about the name before it learned from it.
+(let* ((clara.sara::*chance* (counted-chance 6))
+       (model (clara.sara:make-model '("ana" "bob" "cy") :steps 5 :width 4 :heads 2 :places 4))
+       (names (coerce (clara.sara::model-names model) 'list)))
+  (check '(t t t t t)
+         (loop for name in (append names names)
+               repeat 5
+               collect (let ((before (loss-of model name)))
+                         (eql before (clara.sara:learn model))))))
+;; A model that is to learn from fewer names than it was given keeps the
+;; ones that it will come to and no others: the first of the order that
+;; chance gave them all, as a model has them that keeps them all. How many
+;; it was given it knows still, its letters are the letters of them all,
+;; and it is as wrong about its first name as the other is about the same.
+(flet ((model (steps)
+         (let ((clara.sara::*chance* (counted-chance 6)))
+           (clara.sara:make-model '("ana" "bob" "cy" "dee" "ed") :steps steps :width 4 :heads 2 :places 4))))
+  (let ((few (model 2)) (all (model 5)) (more (model 9)))
+    (flet ((names (model)
+             (coerce (clara.sara::model-names model) 'list)))
+      (check '((2 5 5) (5 5 5) t t ("abcdenoy" "abcdenoy") t)
+             (list (mapcar #'length (list (names few) (names all) (names more)))
+                   (mapcar #'clara.sara::model-given (list few all more))
+                   (equal (names few) (subseq (names all) 0 2))
+                   (equal (names all) (names more))
+                   (list (clara.sara::model-letters few) (clara.sara::model-letters all))
+                   (eql (clara.sara:learn few) (clara.sara:learn all)))))))
+;; Adam's rule. The first name moves every number that has a slope by a
+;; hundredth, whatever the slope is. The second moves them half as far in a
+;; model that is to learn from two names as in one that has a thousand
+;; before it: a model goes less far the more of its names it has learned
+;; from.
+(flet ((moved (steps)
+         (let* ((clara.sara::*chance* (counted-chance 5))
+                (model (clara.sara:make-model '("ana" "bob") :steps steps :width 4 :heads 2 :places 4))
+                (before (model-data model)))
+           (clara.sara:learn model)
+           (let ((between (model-data model)))
+             (clara.sara:learn model)
+             (list (reduce #'max (mapcar (lambda (a b) (abs (- a b))) before between))
+                   (reduce #'max (mapcar (lambda (a b) (abs (- a b))) between (model-data model))))))))
+  (let ((few (moved 2)) (many (moved 1000)))
+    (check '(t t t) (list (< 0.0099 (first few) 0.0101) (= (first few) (first many))
+                          (< 0.49 (/ (second few) (second many)) 0.51)))))
+;; The temperature. Far below one, a model makes up the likeliest name
+;; whatever chance gives; far above, another name for nearly every chance.
+(let ((model (let ((clara.sara::*chance* (counted-chance 2)))
+               (clara.sara:make-model '("ana" "bob" "cy") :width 4 :heads 2 :places 6))))
+  (flet ((made-up (temperature)
+           (length (remove-duplicates (loop for seed from 1 to 8
+                                            collect (let ((clara.sara::*chance* (counted-chance seed)))
+                                                      (clara.sara:make-up model :temperature temperature)))
+                                      :test #'equal))))
+    (check '(1 t) (list (made-up 0.001) (> (made-up 5.0) 4)))))
+;; Two models that draw the same learn the same, to the last digit, and
+;; make up the same; two that draw otherwise do not.
+(flet ((learned-with (seed)
+         (let* ((clara.sara::*chance* (counted-chance seed))
+                (model (clara.sara:make-model '("ana" "bob") :steps 6 :width 4 :heads 2 :places 4)))
+           (list (clara.sara:learn model 3) (model-data model) (clara.sara:make-up model)
+                 (coerce (clara.sara::model-names model) 'list)))))
+  (check '(t nil) (list (equal (learned-with 3) (learned-with 3)) (equal (learned-with 3) (learned-with 4)))))
+;; *BETWEEN* is called between two characters of a name, and not before
+;; the first. When it answers true the model leaves the name at that, and
+;; is as it was before the name: none of its numbers has moved or has a
+;; slope, it has learned from as many names as before, and its last loss
+;; is the one before. A name that is being made up is left the same way.
+(let* ((clara.sara::*chance* (counted-chance 3))
+       (model (clara.sara:make-model '("ana" "bob") :steps 6 :width 4 :heads 2 :places 4))
+       (calls 0))
+  (check '(t 3 1)
+         (list (let ((clara.sara::*between* (lambda () (incf calls) nil)))
+                 (floatp (clara.sara:learn model)))
+               calls (clara.sara::model-step model)))
+  (let ((before (model-data model)) (loss (clara.sara::model-loss model)))
+    (check '(nil 5 1 t t t nil)
+           (list (let ((clara.sara::*between* (lambda () (= (incf calls) 5))))
+                   (clara.sara:learn model 3))
+                 calls (clara.sara::model-step model) (equal before (model-data model))
+                 (every (lambda (value) (= 0.0 (clara.sara::value-slope value))) (clara.sara::model-numbers model))
+                 (eql loss (clara.sara::model-loss model))
+                 (let ((clara.sara::*between* (lambda () t)))
+                   (clara.sara:make-up model))))))
+;; The names that come with the system (lisp/names.txt), as READ-NAMES
+;; reads them: 32033 of them, 29494 that differ, of 2 to 15 of the letters
+;; a to z. Told no file, it reads that one on the volume that the machine
+;; was started from, and there is none here. In a file of a test's own,
+;; what is blank at the ends of a line is not the name's, and a line that
+;; has nothing else is no name.
+(let ((names (clara.sara:read-names (namestring (source "lisp/names.txt")))) (differ (make-hash-table :test #'equal)))
+  (dolist (name names)
+    (setf (gethash name differ) t))
+  (check '(32033 "emma" "olivia" "zzyzx" t 29494 2 15)
+         (list (length names) (first names) (second names) (car (last names))
+               (every (lambda (name) (every (lambda (character) (char<= #\a character #\z)) name)) names)
+               (hash-table-count differ) (reduce #'min (mapcar #'length names)) (reduce #'max (mapcar #'length names)))))
+(check "the machine was not started from a disk that is known here, so the names that come with the system cannot be read"
+       (let ((clara.system::*boot-volume* nil))
+         (condition-text #'clara.sara:read-names)))
+(check '("ana" "bob" "cy" "d e")
+       (clara.sara:read-names (write-scratch "names.txt" "ana" "" "  bob " (format nil "~Ccy~C" #\Tab #\Return) "   " "d e")))
+
+;; What a row of a lesson's window says, in a window of 62 cells: what it
+;; is called from the fourth cell on, and what that is from the 23rd.
+(defun lesson-row (name value)
+  (pad (format nil "   ~19A~A" name value) 62))
+
+;; The rows of the window of a lesson, written out a second time, for a
+;; window of ROWS rows above its status. ABOVE is what the four rows under
+;; the first two headings say, and LEARNING what the four under the third
+;; do. MADE-UP are the rows under the last heading, each after how many
+;; names and the names; and the last row says STATUS, with ink and paper
+;; the other way round.
+(defun lesson-rows (rows above learning made-up status)
+  (append (list (pad " The names" 62)
+                (lesson-row "How many" (first above))
+                (lesson-row "Their characters" (second above))
+                (pad " The model" 62)
+                (lesson-row "Its numbers" (third above))
+                (lesson-row "Its shape" (fourth above))
+                (pad " Learning" 62)
+                (lesson-row "Names so far" (first learning))
+                (lesson-row "The last one" (second learning))
+                (lesson-row "Its loss" (third learning))
+                (lesson-row "Loss of late" (fourth learning))
+                (pad " What it makes up" 62))
+          (loop for row from 12 below rows
+                collect (let ((made (nth (- row 12) made-up)))
+                          (if made
+                              (lesson-row (format nil "after ~D" (car made)) (cdr made))
+                              (pad "" 62))))
+          (list (list (pad (concatenate 'string " " status) 62)))))
+
+;; The rows of a window of 15 rows that a lesson is held against while it
+;; runs: how many names it has learned from, when that is known, after how
+;; many it made names up, and its status. The rest are rows that are not
+;; looked at.
+(defun lesson-glance (so-far afters status)
+  (append (make-list 7) (list (and so-far (lesson-row "Names so far" so-far))) (make-list 4)
+          (loop for after in afters
+                collect (pad (format nil "   after ~D" after) 22))
+          (make-list (- 3 (length afters)))
+          (list (list (pad (concatenate 'string " " status) 62)))))
+
+(defvar *lesson-tints*
+  (loop for (number . heading) in '((0 . "The names") (3 . "The model") (6 . "Learning") (11 . "What it makes up"))
+        append (heading-tints number heading)))
+(defvar *learns* "It learns. Space: wait, Enter: names, Ctrl-Q: close")
+(defvar *waits* "It waits. Space: go on, Enter: names, Ctrl-Q: close")
+(defvar *has-learned* "It has learned from them all. Enter: names, Ctrl-Q: close")
+
+(new-desk :width 240 :height 160 :fonts '("Go-Mono.ttf"))
+(setq clara.windows::*applications* *defined-applications*)
+;; A lesson by hand: a model of two names that is to learn from them six
+;; times, and to make names up after every fourth, in a window of 15 rows,
+;; which has three for what it makes up. Chance has "bob" first. What the
+;; model makes up is said here, by a function that stands in for MAKE-UP
+;; and gives the names that it is told, and then NIL.
+(let* ((clara.sara::*chance* (counted-chance 3))
+       (lesson (clara.sara::open-lesson :names '("ana" "bob") :steps 6 :every 4 :width 4 :heads 2 :places 4
+                                        :rows 15 :x -380 :y 45))
+       (model (clara.sara::lesson-model lesson))
+       (make-up #'clara.sara:make-up)
+       (long (make-string 39 :initial-element #\n))
+       (learning (list "0 of 6" "" "" ""))
+       (of-late nil))
+  (labels ((cells (made-up status)
+             (clara.sara::render lesson)
+             (wrong-cells (clara.sara::lesson-surface lesson)
+                          (lesson-rows 15 '("2" "abno" "248" "layers 1, heads 2, width 4, places 4") learning made-up
+                                       status)
+                          nil *lesson-tints*))
+           ;; One name more, and what the rows under "Learning" say after it:
+           ;; the loss as the model has it, and of late what it was before
+           ;; with this loss for a twentieth of it.
+           (one-more (so-far name)
+             (clara.sara::learn-one lesson)
+             (let ((loss (clara.sara::model-loss model)))
+               (setq of-late (if of-late (+ (* 0.95 of-late) (* 0.05 loss)) loss)
+                     learning (list so-far name (format nil "~,4F" loss) (format nil "~,4F" of-late)))))
+           (makes-up (&rest names)
+             (setf (symbol-function 'clara.sara:make-up)
+                   (lambda (model &key temperature)
+                     (declare (ignore model temperature))
+                     (pop names)))))
+    (unwind-protect
+         (progn
+           ;; As it opens: 62 cells by 16 rows in the console's letters, the
+           ;; headings in the colour of a lit frame, and nothing learned.
+           (check '("Sara" 496 256 0 0)
+                  (list (clara.windows:window-title (clara.sara::lesson-window lesson))
+                        (clara.draw:surface-width (clara.sara::lesson-surface lesson))
+                        (clara.draw:surface-height (clara.sara::lesson-surface lesson))
+                        (cells nil *learns*) (wrong-pixels)))
+           ;; The first name: its loss is the loss of late as well.
+           (one-more "1 of 6" "bob")
+           (check '(0 1 nil t)
+                  (list (cells nil *learns*) (clara.sara::model-step model) (clara.sara::lesson-made-up lesson)
+                        (equal (third learning) (fourth learning))))
+           ;; What is typed while the model is at a name is the lesson's
+           ;; between two characters of it. Space: the name is learned to
+           ;; its end, and the lesson waits from then on; Space once more,
+           ;; and it does not.
+           (clara.windows:key-typed 32)
+           (one-more "2 of 6" "ana")
+           (check '(0 t 2 nil)
+                  (list (cells nil *waits*) (clara.sara::lesson-paused lesson) (clara.sara::model-step model)
+                        (equal (third learning) (fourth learning))))
+           (clara.sara::key lesson 32)
+           (check '(0 nil) (list (cells nil *learns*) (clara.sara::lesson-paused lesson)))
+           ;; Enter asks for names, as a line feed does, and other keys ask
+           ;; for nothing.
+           (check '(nil t t (nil nil nil))
+                  (list (clara.sara::lesson-asked lesson)
+                        (progn (clara.sara::key lesson 13) (clara.sara::lesson-asked lesson))
+                        (progn (setf (clara.sara::lesson-asked lesson) nil)
+                               (clara.sara::key lesson 10)
+                               (clara.sara::lesson-asked lesson))
+                        (progn (setf (clara.sara::lesson-asked lesson) nil)
+                               (clara.sara::key lesson 65)
+                               (clara.sara::key lesson clara.input:+down+)
+                               (list (clara.sara::lesson-paused lesson) (clara.sara::lesson-asked lesson)
+                                     (clara.sara::lesson-done lesson)))))
+           ;; The names that it makes up, five of them, in a row: one that
+           ;; is no name at all is left out, and so is one that the row has
+           ;; no room for, which is 39 cells.
+           (makes-up "ana" "" "bob" (concatenate 'string long "n") "nan")
+           (clara.sara::make-some-up lesson)
+           (check 0 (cells '((2 . "ana, bob, nan")) *learns*))
+           (makes-up (concatenate 'string long "n") long "a")
+           (clara.sara::make-some-up lesson)
+           (check 0 (cells (list '(2 . "ana, bob, nan") (cons 2 long)) *learns*))
+           ;; Ctrl-Q while the model is at a name: it leaves the name, as it
+           ;; was before it, and the lesson is to close.
+           (clara.windows:key-typed 17)
+           (let ((before (model-data model)))
+             (clara.sara::learn-one lesson)
+             (check '(t 2 t 0)
+                    (list (clara.sara::lesson-done lesson) (clara.sara::model-step model) (equal before (model-data model))
+                          (cells (list '(2 . "ana, bob, nan") (cons 2 long)) *learns*))))
+           (setf (clara.sara::lesson-done lesson) nil)
+           ;; After the fourth name it makes names up by itself, and after
+           ;; the sixth, which is the last: the window has three rows for
+           ;; that, and the oldest goes. The status says that it is done,
+           ;; and there is nothing more for it to learn.
+           (makes-up "bo" "an")
+           (one-more "3 of 6" "bob")
+           (check 0 (cells (list '(2 . "ana, bob, nan") (cons 2 long)) *learns*))
+           (one-more "4 of 6" "ana")
+           (check 0 (cells (list '(2 . "ana, bob, nan") (cons 2 long) '(4 . "bo, an")) *learns*))
+           (makes-up "nob")
+           (one-more "5 of 6" "bob")
+           (check 0 (cells (list '(2 . "ana, bob, nan") (cons 2 long) '(4 . "bo, an")) *learns*))
+           (one-more "6 of 6" "ana")
+           (check '(0 6) (list (cells (list (cons 2 long) '(4 . "bo, an") '(6 . "nob")) *has-learned*)
+                               (clara.sara::model-step model)))
+           (clara.sara::learn-one lesson)
+           (check '(0 6) (list (cells (list (cons 2 long) '(4 . "bo, an") '(6 . "nob")) *has-learned*)
+                               (clara.sara::model-step model)))
+           (makes-up "ab" "ba")
+           (clara.sara::make-some-up lesson)
+           (check 0 (cells '((4 . "bo, an") (6 . "nob") (6 . "ab, ba")) *has-learned*))
+           ;; What has happened to the window: nothing, something that is
+           ;; nothing to a lesson, and the close box, as Ctrl-Q.
+           (check '(nil nil t t t 0)
+                  (list (clara.sara::attend lesson 0)
+                        (progn (clara.sara::happened lesson '(:pointer 1 1 1)) (clara.sara::lesson-done lesson))
+                        (progn (clara.sara::happened lesson '(:close)) (clara.sara::lesson-done lesson))
+                        (clara.sara::attend lesson 0)
+                        (progn (setf (clara.sara::lesson-done lesson) nil)
+                               (clara.sara::happened lesson '(:key 17))
+                               (clara.sara::lesson-done lesson))
+                        (wrong-pixels))))
+      (setf (symbol-function 'clara.sara:make-up) make-up))
+    (clara.windows:close-window (clara.sara::lesson-window lesson))))
+;; A lesson that is to learn from fewer names than it was given, two of
+;; three: the window says how many names there are, not how many of them
+;; the model keeps, and the last one is each of those two in its turn.
+(let* ((clara.sara::*chance* (counted-chance 3))
+       (lesson (clara.sara::open-lesson :names '("ana" "bob" "cy") :steps 2 :every 4 :width 4 :heads 2 :places 4
+                                        :rows 15 :x -380 :y 45))
+       (model (clara.sara::lesson-model lesson))
+       (kept (coerce (clara.sara::model-names model) 'list))
+       (make-up #'clara.sara:make-up))
+  (flet ((cells (so-far name made-up status)
+           (clara.sara::render lesson)
+           (wrong-cells (clara.sara::lesson-surface lesson)
+                        (lesson-rows 15 '("3" "abcnoy" "264" "layers 1, heads 2, width 4, places 4")
+                                     (if name
+                                         (list so-far name (format nil "~,4F" (clara.sara::model-loss model))
+                                               (format nil "~,4F" (clara.sara::lesson-of-late lesson)))
+                                         (list so-far "" "" ""))
+                                     made-up status)
+                        nil *lesson-tints*)))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'clara.sara:make-up)
+                 (let ((names (list "cy")))
+                   (lambda (model &key temperature)
+                     (declare (ignore model temperature))
+                     (pop names))))
+           (check '(2 3 0) (list (length kept) (clara.sara::model-given model) (cells "0 of 2" nil nil *learns*)))
+           (clara.sara::learn-one lesson)
+           (check 0 (cells "1 of 2" (first kept) nil *learns*))
+           (clara.sara::learn-one lesson)
+           (check 0 (cells "2 of 2" (second kept) '((2 . "cy")) *has-learned*)))
+      (setf (symbol-function 'clara.sara:make-up) make-up))
+    (clara.windows:close-window (clara.sara::lesson-window lesson))))
+;; A lesson that is told its names and nothing else: the window of 62 cells
+;; by 22 rows and the status, and the model of the chapter's sizes, which
+;; is to learn from a thousand names and to make some up after every
+;; hundredth. And what is no lesson, which leaves no window behind.
+(let ((lesson (clara.sara::open-lesson :names '("ana") :x -380 :y 45)))
+  (check '(496 368 62 22 100 "#<a model of 3424 numbers that has learned from 0 of 1000 names>")
+         (list (clara.draw:surface-width (clara.sara::lesson-surface lesson))
+               (clara.draw:surface-height (clara.sara::lesson-surface lesson))
+               (clara.sara::lesson-columns lesson) (clara.sara::lesson-rows lesson) (clara.sara::lesson-every lesson)
+               (princ-to-string (clara.sara::lesson-model lesson))))
+  (clara.windows:close-window (clara.sara::lesson-window lesson)))
+(check-condition error (clara.sara::open-lesson :names '("ana") :columns 39))
+(check-condition error (clara.sara::open-lesson :names '("ana") :rows 12))
+(check-condition error (clara.sara::open-lesson :names '("ana") :every 0))
+(check-condition error (clara.sara::open-lesson :names '("ana") :width 6 :heads 4))
+(check-condition error (clara.sara::open-lesson :names 5))
+(check nil (titles))
+;; Names that are the name of a file are the names in it.
+(let ((lesson (clara.sara::open-lesson :names (scratch "names.txt") :rows 13 :x -380 :y 45)))
+  (check '(4 " abcdenoy")
+         (list (length (clara.sara::model-names (clara.sara::lesson-model lesson)))
+               (clara.sara::model-letters (clara.sara::lesson-model lesson))))
+  (clara.windows:close-window (clara.sara::lesson-window lesson)))
+(sb-ext:delete-directory *scratch* :recursive t)
+(check nil (probe-file *scratch*))
+;; The letters of the window are the ones that it is told, or the ones that
+;; windows of text are written in, when the screen has room for 62 cells of
+;; those, and the console's when it has not: this desk has room for 62
+;; cells of letters of 4 pixels, and for a third as many of 14.
+(setq clara.windows:*text-font* (list "Mono" 14))
+(let* ((font (clara.type:font "Mono" 14))
+       (told (clara.sara::open-lesson :names '("ana") :rows 13 :x -376 :y 44 :font font))
+       (untold (clara.sara::open-lesson :names '("ana") :rows 13 :x -376 :y 44)))
+  (clara.sara::render told)
+  (check (list font (* 62 (clara.draw:cell-width font)) (* 14 (clara.draw:cell-height font)) 0 nil 496)
+         (list (clara.sara::lesson-font told) (clara.draw:surface-width (clara.sara::lesson-surface told))
+               (clara.draw:surface-height (clara.sara::lesson-surface told))
+               (let ((*cell-font* font))
+                 (wrong-cells (clara.sara::lesson-surface told)
+                              (lesson-rows 13 '("1" "an" "3424" "layers 1, heads 4, width 16, places 16")
+                                           '("0 of 1000" "" "" "") nil *learns*)
+                              nil *lesson-tints*))
+               (clara.sara::lesson-font untold) (clara.draw:surface-width (clara.sara::lesson-surface untold))))
+  (clara.windows:close-window (clara.sara::lesson-window untold))
+  (clara.windows:close-window (clara.sara::lesson-window told)))
+(setq clara.windows:*text-font* (list "Mono" 4))
+(let ((small (clara.type:font "Mono" 4))
+      (lesson (clara.sara::open-lesson :names '("ana") :rows 13 :x 4 :y 44)))
+  (check (list small (* 62 (clara.draw:cell-width small)))
+         (list (clara.sara::lesson-font lesson) (clara.draw:surface-width (clara.sara::lesson-surface lesson))))
+  (clara.windows:close-window (clara.sara::lesson-window lesson)))
+(setq clara.windows:*text-font* nil)
+;; The application, in a thread of its own, which the tests look into
+;; through the lesson that its RUN was given. It learns from two names
+;; thirty times, makes names up after every tenth, and then waits: Enter
+;; has it make up more, and Ctrl-Q ends it. What chance gave it came from
+;; a state of its own, and the state that everybody draws from is as it was.
+(check 1000 clara.sara::*look*)
+(defvar *lesson* nil)
+(let ((run #'clara.sara::run))
+  (setf (symbol-function 'clara.sara::run)
+        (lambda (lesson)
+          (setq *lesson* lesson)
+          (funcall run lesson)))
+  (unwind-protect
+       (progn
+         (let* ((state (make-random-state nil))
+                (thread (clara.windows:launch "sara" :names '("ana" "bob") :steps 30 :every 10 :width 4 :heads 2 :places 4
+                                                     :rows 15 :x -380 :y 45))
+                (face (clara.windows:window-surface (clara.windows:focused-window))))
+           (check '(("Sara") t t)
+                  (list (titles)
+                        (eventually (lambda () (zerop (wrong-cells face (lesson-glance "30 of 30" '(10 20 30) *has-learned*)))))
+                        (and *lesson* t)))
+           (when *lesson*
+             (check '((30 20 10) t)
+                    (list (mapcar #'car (clara.sara::lesson-made-up *lesson*))
+                          (every (lambda (made) (every (lambda (character) (find character "abno, ")) (cdr made)))
+                                 (clara.sara::lesson-made-up *lesson*))))
+             (clara.windows:key-typed 13)
+             (check t (eventually (lambda ()
+                                    (and (equal '(30 30 20) (mapcar #'car (clara.sara::lesson-made-up *lesson*)))
+                                         (zerop (wrong-cells face (lesson-glance "30 of 30" '(20 30 30) *has-learned*))))))))
+           (clara.windows:key-typed 17)
+           (check '(t t) (list (eventually (lambda () (and (null (clara.windows:windows)) (not (clara:thread-alive-p thread)))))
+                               (equalp state *random-state*))))
+         ;; One that has a million names before it: Space has it wait, and
+         ;; it learns from none while it does; Enter has it make names up
+         ;; all the same; Space has it go on; and Ctrl-Q ends it where it
+         ;; is.
+         (setq *lesson* nil)
+         (let* ((thread (clara.windows:launch "Sara" :names '("ana" "bob") :steps 1000000 :every 1000000 :width 4 :heads 2
+                                                     :places 4 :rows 15 :x -380 :y 45))
+                (face (clara.windows:window-surface (clara.windows:focused-window)))
+                (lesson (and (eventually (lambda () *lesson*)) *lesson*)))
+           (check t (and lesson t))
+           (when lesson
+             (flet ((so-far ()
+                      (clara.sara::model-step (clara.sara::lesson-model lesson))))
+               (check t (eventually (lambda () (> (so-far) 20))))
+               (clara.windows:key-typed 32)
+               (check t (eventually (lambda () (zerop (wrong-cells face (lesson-glance nil nil *waits*))))))
+               (let ((waited (so-far)))
+                 (sleep 0.05)
+                 (check t (= waited (so-far)))
+                 (clara.windows:key-typed 13)
+                 (check t (eventually (lambda ()
+                                        (zerop (wrong-cells face (lesson-glance (format nil "~D of 1000000" waited)
+                                                                                (list waited) *waits*))))))
+                 (clara.windows:key-typed 32)
+                 (check t (eventually (lambda ()
+                                        (and (> (so-far) (+ waited 20))
+                                             (zerop (wrong-cells face (lesson-glance nil (list waited) *learns*))))))))))
+           (clara.windows:key-typed 17)
+           (check t (eventually (lambda () (and (null (clara.windows:windows)) (not (clara:thread-alive-p thread))))))
+           (check 0 (wrong-pixels))))
+    (setf (symbol-function 'clara.sara::run) run)))
+(clara.windows:stop)
 
 
 ;;; The stand-ins themselves, as far as what is written for ClaraOS will

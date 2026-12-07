@@ -83,7 +83,7 @@ endif
 VERSION     := $(shell sed -n 's/^\#define CLARA_VERSION "\(.*\)"/\1/p' kernel/kernel.h)
 FONTS       := $(wildcard fonts/*.ttf)
 SYSTEM_SRCS := $(sort kernel/system.c $(COMMON_SRCS) $(HEADERS) kernel/lisp/self-test.lisp \
-                 $(wildcard kernel/arch/*/*.c kernel/arch/*/*.S lisp/*.lisp) lisp/roots.pem $(FONTS))
+                 $(wildcard kernel/arch/*/*.c kernel/arch/*/*.S lisp/*.lisp) lisp/roots.pem lisp/names.txt $(FONTS))
 SYSTEM      := $(VERSION)-$(shell python3 -I tools/system.py id $(SYSTEM_SRCS))
 BOOTDIR     := $(BUILD)/esp/clara/$(SYSTEM)
 
@@ -136,10 +136,10 @@ $(eval $(call ARCH_RULES,aarch64,aarch64-unknown-windows,,BOOTAA64.EFI,arm64))
 # The manifest is written last, and is what says that a system is whole.
 # A kernel that names another system than the directory it is put in would
 # look for its files somewhere else, and find none: the build stops there.
-$(BOOT_FILES): lisp $(wildcard lisp/*.lisp) lisp/roots.pem $(FONTS) kernel/lisp/self-test.lisp $(ESP)/BOOTX64.EFI $(ESP)/BOOTAA64.EFI tools/system.py
+$(BOOT_FILES): lisp $(wildcard lisp/*.lisp) lisp/roots.pem lisp/names.txt $(FONTS) kernel/lisp/self-test.lisp $(ESP)/BOOTX64.EFI $(ESP)/BOOTAA64.EFI tools/system.py
 	rm -rf $(BUILD)/esp/clara
 	mkdir -p $(BOOTDIR)
-	cp lisp/*.lisp lisp/roots.pem $(FONTS) kernel/lisp/self-test.lisp $(ESP)/BOOTX64.EFI $(ESP)/BOOTAA64.EFI $(BOOTDIR)/
+	cp lisp/*.lisp lisp/roots.pem lisp/names.txt $(FONTS) kernel/lisp/self-test.lisp $(ESP)/BOOTX64.EFI $(ESP)/BOOTAA64.EFI $(BOOTDIR)/
 	@for kernel in $(ESP)/BOOTX64.EFI $(ESP)/BOOTAA64.EFI; do \
 		LC_ALL=C grep -q -F "$(SYSTEM)" $$kernel || { \
 			echo "make: $$kernel was linked as another system than $(SYSTEM), which is what this build is: remove it, and make again" >&2; \

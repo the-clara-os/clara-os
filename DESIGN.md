@@ -4766,7 +4766,11 @@ minimized, and resized."
   were it moved at once and given the size later, it would be seen in
   between, at the new place in the old size. So the wish keeps the place,
   and `new-surface` moves the window as it gives it the surface, with the
-  lock that the screen is put together under. What a window was before it
+  lock that the screen is put together under. Whoever asks for the size
+  or the place asks with that lock as well, since 0.0.118 (issue #386,
+  "A window's size and its place are read with the lock" below): a
+  thread that asked between the two saw the new size at the old place.
+  What a window was before it
   was maximized is kept with it from the moment at which its program
   answers that wish, and forgotten when the program gives it any size
   that is not the answer to one: a size of the program's own is the
@@ -5888,6 +5892,192 @@ it ran for. Two were bugs of the system and two were limits.
   processors. Julio chose the longer limit over asking such a test
   again alone and over forgiving a test that was near its limit on
   main. A form that never ends costs its chapter ten seconds more.
+
+## A window's size and its place are read with the lock (decided for issue #386, 2026-12-06)
+
+- **Whoever asks for the size or the place of a window waits for the
+  window manager's lock** (#386). `new-surface` gives a window its
+  width and its height and, some forms later, its place, all with the
+  lock held, and `window-size` and `window-position` read without it.
+  A thread that was given the processor between the two saw a window of
+  the new size where the old one lay, which is what the place going
+  with the size ("Minimizing, maximizing and other sizes" above) was
+  there to keep from the screen. The first session of a boot waits for
+  the size of the window that it maximized and then asks for its place,
+  and answered `(MAXIMIZED OK (60 300) OK)` three times between
+  2026-12-01 and 2026-12-06, once on each of the three machines.
+  Of the three ways that the issue names, Julio took the second. The
+  two functions take the lock, so each gives two values of one moment,
+  and a thread that has seen the new size finds the new place: it was
+  told the size only when `new-surface` had let the lock go. The
+  session is as it was, and is the check of this at a real kernel.
+  What it costs: a thread that asks while the screen is put together
+  waits until that is done, where it had an answer at once. And a
+  thread that holds the lock cannot ask, since a lock is not taken
+  twice: nothing in lisp/windows.lisp asks with it held, and what the
+  window manager calls for a window, its functions for a key, for the
+  pointer, for the close box and for another size, and the function of
+  the bar's clock, is called when the lock is free.
+  Not taken: a session that waits for the place as it waits for the
+  size, which passes and leaves the window between two sizes to every
+  other thread that asks; and `new-surface` giving the place before the
+  size, which makes the moment shorter and of the other kind, the old
+  size at the new place.
+
+## Sara, a small language model (decided for issue #313, 2026-12-06)
+
+Julio's issue is one line: Sara is a MicroGPT based on the chapter
+"Building a MicroGPT in Common Lisp" of Mark Watson's *Loving Common
+Lisp, or the Savvy Programmer's Secret Weapon*, which is Andrej
+Karpathy's microGPT in Common Lisp. The language's part came first,
+for the chapter's program (#280 to #295, above). What Sara is was left
+to choose, and each choice below is one that Julio can turn over; the
+pull request names them.
+
+- **Sara is an application**, the fifth that is a file (lisp/sara.lisp,
+  CLARA.SARA), in the launcher's list after Settings: a window in which
+  a model learns names, says how it is doing and shows what it makes
+  up. The other shapes were a package for Parker, which a machine
+  fetches when somebody asks for it and which keeps the names out of
+  every system, and functions with no window. The things of this system
+  that have a name of their own are applications, and a model that
+  learns is something to watch.
+- **The model, the way of learning and every number are the chapter's;
+  the code is written for this system.** One layer, sixteen numbers to
+  a character, four heads, sixteen places: 4192 numbers for names of 26
+  letters. They are drawn near nothing, 0.08 from it on the whole. A
+  character and its place are added and leveled; attention; a matrix of
+  four times the width, nothing kept that is below nothing, and one
+  back; what came in is added after each of the two. Adam's rule moves
+  the numbers, by 0.01 that falls in a line to nothing over the lesson,
+  with 0.85, 0.99 and 1e-8, and a name is made up at a temperature of
+  0.5. The host tests hold this against a second model of their own,
+  written the chapter's way in plain numbers, which has to be wrong
+  about a name by the same.
+  What the code does otherwise than the chapter's:
+  - The values that a sum makes are kept in the order in which they are
+    made, and GRADE goes back through them. The chapter looks for that
+    order afterwards, with a table of the values that it has seen. A
+    value has six slots: its number, its slope, the one or two values
+    that it was made of and what it changes by with each.
+  - How wrong a guess was is the logarithm of all that the values count
+    for together, less what the value of the character that came is
+    above the largest. The chapter takes the logarithm of that
+    character's share, which is the same number until the share is too
+    small for a float: then it is the logarithm of nothing, an error
+    here as in SBCL, and the lesson would end. A model fifty times as
+    sure as one begins is in the tests.
+  - Every number is a single float, and nothing is raised to a power: a
+    quotient is a division and the leveling a square root, where the
+    chapter has `(expt x -1.0)` and `(expt x -0.5)`.
+  - What chance gives comes through a function in a variable
+    (`*chance*`), which is RANDOM unless a test says otherwise. The
+    application draws from a state of its own, begun as
+    `(make-random-state t)` begins one: the world's state is as it was
+    saved, and a machine that came back to the same world twice would
+    give the same lesson twice.
+  - The model is asked between two characters whether to go on
+    (`*between*`), which is how the window answers a key within a
+    character's time and not a name's.
+  The other way was the chapter's program as a file of the system, with
+  a window around a program that prints. It is Mark Watson's text, and
+  it would have been his under this system's license and in another
+  voice than the rest of lisp/; and it could not be asked to stop
+  between two characters.
+- **The names come with the system.** lisp/names.txt is the names.txt
+  of Karpathy's makemore, which the chapter's program reads too: 32,033
+  names, 29,494 that differ, of 2 to 15 of the letters a to z, 228,145
+  bytes. It is unchanged, from https://github.com/karpathy/makemore at
+  commit 988aa59e4d8fefa526d06f3b453ad116258398d4, where it has been
+  the same file since the first commit; its SHA-256 is
+  0a30b5557f192f32ab962680889aac5f6fda0f4cecf40a6d0b5694f58ea8cc4d,
+  and it is under the MIT license in lisp/LICENSE.names. The build
+  copies it to the system's directory as it copies lisp/roots.pem, and
+  READ-NAMES reads it from the volume that the machine was started
+  from, as lisp/tls.lisp reads that list. What it costs: a system's
+  directory is 6,544 KiB with it, 223 of them the names, which is 3.5%
+  more to read at every start and to fetch with every upgrade. The
+  other ways were
+  to fetch the names when a lesson first asks, which needs a network
+  and somewhere to keep them, and a shorter list, which would not be
+  the chapter's lesson. It is a file that is replaced by hand, like the
+  fonts and the list of roots, and its notice is in the repository, as
+  the fonts' are, and not in the system's directory.
+- **The window.** Four headings in the colour of a lit frame, a row for
+  each thing that it says, a row for each time that the model made
+  names up, and a status row with the keys: Space has the model wait
+  and go on, Enter has it make up five names now, Ctrl-Q closes. The
+  number to watch is the loss of late, what it was before with the last
+  name's loss for a twentieth of it: one name is easy and the next is
+  not. The rows are drawn in cells, as Settings draws its lines, and a
+  row is drawn only when it says something else than it did.
+- **A lesson is its window's.** Closing the window ends the model, and
+  nothing writes a model to a file. A world that is saved comes back
+  without the window, as without any other.
+- **What it takes.** A name takes about 18 ms on the Mac, where the
+  machine runs at the processor's own speed, and the thousand names of
+  a lesson 17.8 s; with the processor emulated a name takes half a
+  second to a second. The values that a name makes, some fifty
+  thousand for one of six letters, are garbage after it, and the
+  collector ran 1,112 times in a boot that learned from a thousand
+  names, in a heap of 24 MiB with 14 MiB free at the end.
+- **A model keeps the names that it will come to, and no others**: the
+  first so many of the order that chance gave them all, and how many it
+  was given as a number, for the window's row. A lesson of a thousand
+  reads one name in thirty, and a collection goes through whatever is
+  alive: with the window of a lesson open, the heap in use was 5,677
+  KiB while the model kept all 32,033 and is 4,267 KiB, and 200
+  collections took 1,810 ms emulated on the Mac and take 1,280, for 870
+  without the window. Every other window pays that for as long as the
+  lesson's is open. The lesson itself is no quicker for it that three
+  lessons of each could show (18.6 to 19.4 s for a thousand names
+  before, 18.4 to 18.6 after, on the Mac at the processor's own speed).
+- **What the manual types of Sara** is a lesson that is launched and
+  closed again as soon as its window is there, Ctrl-Q through
+  `clara.windows:key-typed` and `join-thread` on what `launch` gave, in
+  one `let`; and a model that learns from two names at a prompt. It is
+  typed at a kernel in the boot that types the whole manual, which has
+  a minute and a half on CI. Two things about the first transcript were
+  wrong, and neither showed in a test that failed.
+  It left the lesson in its window. That boot took 83 s on CI's slow
+  runners where it had taken 66 to 70 s before Sara, with a lesson of
+  ten names and with one of two alike, so the lesson's length was not
+  what cost the time. The lesson learned in its thread beside the lines
+  that were typed after it, the two shared the processor, and each
+  collected with all the names alive: typed in the manual's own
+  session, emulated on the Mac, the chapter took 5.2 s that way and
+  takes 2.3 s, and the boot 31 s for main's 29. (Timed at a first
+  prompt the same lines had taken 4 s, and the first estimate for CI
+  was made from that: a chapter is timed where it is typed.)
+  And it made the names and the model in a `defvar` each. A `defvar`
+  typed at a prompt is written down in /home/defined.lisp as it stands,
+  and a world that is made anew, or one that comes back from an image
+  saved before it, evaluates it again. Sara's file is not loaded then:
+  the machine that the manual starts again found no package before the
+  colon of `clara.sara:read-names`, and passed over that form and
+  everything after it in the file. Nothing that is typed there asks for
+  what came after, so the boot passed; a launch in a `defvar`, tried
+  for the thread, opened a lesson's window in that machine, and that
+  was seen. So the thread is held in a `let`, the model goes into its
+  variable with `setq` after a `defvar` that gives it nothing, and the
+  manual says why. What the loader of /home does after a form that it
+  cannot read is issue #452.
+- **How it is held.** Under SBCL: the sums of a value against
+  arithmetic done by hand; the model against the tests' plain one, as
+  it begins and with every number five times as far from nothing; the
+  slope of every number against what the loss does when the number
+  moves; Adam's first step, a hundredth for every number, and the rate
+  that falls; a loss that falls and a name that is learned; the window
+  cell by cell; the keys, also in the middle of a name; and the
+  application in its thread. 42 mistakes planted one at a time in
+  lisp/sara.lisp are each found. The four sums of floats are the
+  processor's and SBCL's to the bit here (#280), and the roots, powers
+  and logarithms are SBCL's answers (#281), so what holds there holds
+  on the machine; the manual's transcript is typed at a kernel.
+- **What it left.** A lesson that is kept and taken up again (issue
+  #450), and what a world that is made anew does with a form of
+  /home/defined.lisp that names the package of an application that is
+  not loaded yet (issue #452).
 
 ## Conventions
 

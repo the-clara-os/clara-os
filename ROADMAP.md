@@ -6630,6 +6630,103 @@ Infrastructure, done:
   out of that pass, 3%), and a test that ran out of time asked again
   alone.
 
+- **A window's size and its place are read with the lock** (2026-12-06,
+  version 0.0.118). `clara.windows:window-size` and
+  `clara.windows:window-position` take the window manager's lock (issue
+  #386, the second of its three ways, Julio's choice). `new-surface`
+  gives a window its size and, some forms later, its place, with that
+  lock held, and the two functions read without it: a thread that was
+  given the processor in between saw a window of the new size where
+  the old one lay. The first session of a boot, which waits for the
+  size of the window that it maximized and then asks for its place,
+  answered `(MAXIMIZED OK (60 300) OK)` by that three times in six
+  days, once on each of the three machines, the last time on the Mac's
+  x86_64 on 2026-12-06. The session is as it was.
+  How it was checked. A host test holds the lock and has another
+  thread ask for the size, and one more for the place: neither is
+  answered within 20 ms, and both are once the lock is free. With the
+  lock taken out of either function the test says which of the two
+  answered early. And the issue's wait, 120 ms planted in `new-surface`
+  between the size and the place: this piece's first AArch64 session
+  passes three times of three, and main's with the same wait fails
+  three times of three, each time with the line above.
+  The boot that collects at every safe point took 465 and 465 s for
+  main's 468 and 470, emulated on the Mac and four at once, with 73,075
+  and 73,071 collections for the texts for main's 73,075 and 73,068.
+  500 collections, emulated, take 2,150 and 2,140 ms, as main's do, the
+  two kernels are as long as main's, and `attend`, `lisp_collect` and
+  `look_into_the_waiting` begin where they began in main's kernel.
+  DESIGN.md has the ways that were not taken.
+
+- **Sara, a small language model** (2026-12-06, version 0.0.119). The
+  fifth application that is a file, lisp/sara.lisp, in the launcher's
+  list after Settings (issue #313): a window in which a language model
+  of the smallest kind learns names, a character at a time, and makes
+  up names of its own as it goes. It is Andrej Karpathy's microGPT as
+  the chapter "Building a MicroGPT in Common Lisp" of Mark Watson's
+  *Loving Common Lisp* has it: one layer, four heads, 4192 numbers,
+  Adam's rule, a thousand names to a lesson. The code is written for
+  this system. The names are the 32,033 of Karpathy's makemore,
+  lisp/names.txt, 223 KiB more in every system, under the MIT license
+  in lisp/LICENSE.names. The window says how many names the model has
+  learned from, how wrong it was about the last one and of late, and
+  what it makes up after every hundredth; Space has it wait, Enter has
+  it make up names now, Ctrl-Q closes. At a prompt the model is
+  `clara.sara:read-names`, `make-model`, `learn` and `make-up`. A
+  lesson takes 17.8 s on the Mac, 18 ms a name, and half a second to a
+  second a name where the processor is emulated.
+  How it was checked. Under SBCL the model is held against a second
+  one of the tests' own, in plain numbers and the chapter's way, which
+  has to be wrong about a name by the same; the slope of every number
+  against what the loss does when the number moves; Adam's first step;
+  a name that is learned in forty times; the window cell by cell, and
+  its keys, also in the middle of a name; the application in its
+  thread. 42 mistakes planted in lisp/sara.lisp one at a time are each
+  found. The tests found one of the first draft's own: a guess that
+  was sure and wrong gave the character that came a share of nothing,
+  and the logarithm of that would have ended the lesson with an error;
+  the loss is worked out another way now, which is a number whatever
+  the guess.
+  What the manual shows of Sara is typed at a kernel: a lesson that is
+  launched and closed again with Ctrl-Q as soon as its window is there,
+  and a model that learns from two names at a prompt. The first
+  transcript left the lesson in its window, and the boot that types the
+  manual took 83 s of its minute and a half on CI's slow runners, where
+  it had taken 66 to 70 s, with a lesson of ten names and with one of
+  two alike. The lesson's length was not what cost the time: the lesson
+  learned in its thread beside the lines that were typed after it, the
+  two shared the processor, and each collected with all the names
+  alive. Typed in the manual's own session, emulated on the Mac, the
+  chapter took 5.2 s that way and takes 2.3 s; the boot takes 31 s
+  there for main's 29. A model keeps the names that it will come to
+  and no others since then: with a lesson's window open, 200
+  collections took 1,810 ms emulated while it kept all 32,033, and
+  take 1,280 ms, for 870 without the window.
+  That transcript also made the names and the model in a `defvar`
+  each, which is written down in /home/defined.lisp and evaluated again
+  by a machine that is started again: there Sara's file is not loaded
+  yet, `clara.sara:` could not be read, and that form and everything
+  after it in the file was passed over. No transcript asked for what
+  came after it, so the boot passed. The model goes into its variable
+  with `setq` now, the manual says why, and what the loader does after
+  a form that it cannot read is issue #452.
+  The boot that collects at every safe point took 454 and 455 s for
+  main's 458 and 459, emulated on the Mac and four at once, with 73,072
+  and 73,072 collections for the texts for main's 73,072 and 73,073.
+  500 collections at a first prompt, emulated, took 2,170 to 2,260 ms
+  in seven boots for main's 2,140 to 2,280 in seven, and 420 to 450 ms
+  in eight for main's 420 to 430 where the Mac's processor runs the
+  machine; the next 500 of a boot and 2,000 after them take as long on
+  both. Every symbol of the two kernels lies where it lies in main's,
+  `attend`, `lisp_collect` and `look_into_the_waiting` among them, the
+  kernels are as long, and the heap in use at a first prompt is 3,710
+  KiB in both. (The first five emulated boots of each had the branch's
+  500 above main's, by two in a hundred, and issue #451 was opened for
+  that; ten more boots of each put the two builds inside what one
+  build's boots differ by, and the issue is closed.)
+  DESIGN.md has what was chosen, and what else each choice could have
+  been.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming
