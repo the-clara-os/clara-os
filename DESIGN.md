@@ -6037,10 +6037,7 @@ pull request names them.
   and logarithms are SBCL's answers (#281), so what holds there holds
   on the machine; the manual's transcript is typed at a kernel.
 - **What it left.** A lesson that is kept and taken up again (issue
-  #450). And 500 collections at a first prompt take some two in a
-  hundred longer with Sara where the processor is emulated, with no
-  code moved and the boot that collects at every safe point no slower
-  (issue #451; ROADMAP.md has the figures).
+  #450).
 
 ## Conventions
 

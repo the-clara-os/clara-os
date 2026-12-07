@@ -2144,7 +2144,13 @@ Rules:
   keeps each of them within one page, for as long as they are no longer
   than it (heap.c): `llvm-nm -n` on the two kernels says where they
   begin and how long they are, and they are looked at after a change to
-  that file. The 500 collections are the steady figure. That boot
+  that file. The 500 collections are the steady figure, within a boot:
+  the next 500 of the same boot take as long. From one boot to the
+  next they do not, 2,140 to 2,280 ms for one build on 2026-12-06 and
+  2,440 to 2,540 in the table of issue #385, so two builds that are
+  less than a twentieth apart are held against each other with seven
+  boots of each or more before anything is written of it (issue #451
+  was opened on five and closed on fifteen). That boot
   itself differs by 15 seconds of 300 from one run to the next on the
   Mac, so two builds are held against each other with several boots at
   once, each in a tree of its own, where they see the same weather.

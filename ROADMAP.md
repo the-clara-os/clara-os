@@ -6691,14 +6691,16 @@ Infrastructure, done:
   main's 458 and 459, emulated on the Mac and four at once, with 73,072
   and 73,072 collections for the texts for main's 73,072 and 73,073.
   500 collections at a first prompt, emulated, took 2,170 to 2,260 ms
-  in five boots for main's 2,150 to 2,180 in five: some two in a
-  hundred more, of which that boot shows nothing. It is not code that
-  moved: every symbol of the two kernels lies where it lies in main's,
+  in seven boots for main's 2,140 to 2,280 in seven, and 420 to 450 ms
+  in eight for main's 420 to 430 where the Mac's processor runs the
+  machine; the next 500 of a boot and 2,000 after them take as long on
+  both. Every symbol of the two kernels lies where it lies in main's,
   `attend`, `lisp_collect` and `look_into_the_waiting` among them, the
   kernels are as long, and the heap in use at a first prompt is 3,710
-  KiB in both. What differs is outside the kernel, two files more in
-  the system's directory and a line more in lisp/terminal.lisp, and
-  where the time goes is not known (issue #451).
+  KiB in both. (The first five emulated boots of each had the branch's
+  500 above main's, by two in a hundred, and issue #451 was opened for
+  that; ten more boots of each put the two builds inside what one
+  build's boots differ by, and the issue is closed.)
   DESIGN.md has what was chosen, and what else each choice could have
   been.
 
