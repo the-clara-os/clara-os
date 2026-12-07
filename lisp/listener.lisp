@@ -23,7 +23,8 @@
 ;;;; A listener that is told to (*DEBUGGER*) does not give a form up when it
 ;;;; fails. It stops where the form failed, in the debugger, which is the
 ;;;; second half of this file: the restarts that are in force can be chosen
-;;;; there, and forms be evaluated with everything as the failure left it.
+;;;; there, the calls that led to the failure looked at, and forms be
+;;;; evaluated with everything as the failure left it.
 
 (defpackage "CLARA.LISTENER"
   (:use "COMMON-LISP")
@@ -171,9 +172,17 @@
 ;;; defines something. A form that fails there is in a debugger of its
 ;;; own, one level deeper, whose first restart goes back to this one.
 ;;; The way it speaks is SBCL's, whose debugger this one is made after.
+;;;
+;;; It knows the calls that led to where it was entered (CLARA:BACKTRACE):
+;;; which function was called with which arguments, the innermost call
+;;; first, each with a number. One of them is the one that is looked at,
+;;; whose number the prompt begins with, and that is all that looking at
+;;; one is: a form is evaluated with what is bound, whichever call it is,
+;;; and knows none of a call's own variables.
 
 ;; The commands, by the names that they are typed with.
-(defvar *commands* '("HELP" "?" "ERROR" "RESTART" "TOPLEVEL" "TOP"))
+(defvar *commands* '("HELP" "?" "ERROR" "RESTART" "TOPLEVEL" "TOP"
+                     "BACKTRACE" "DOWN" "D" "UP" "U" "FRAME" "F" "BOTTOM" "B" "PRINT" "P"))
 
 (defvar *help*
   '("A form that is typed here is evaluated where the first one stopped, with"
@@ -185,10 +194,29 @@
     " RESTART n      invokes the restart of that number, or of that name"
     " RESTART        lists the restarts, and asks for one of them"
     " ERROR          says once more what happened, and lists the restarts"
+    " BACKTRACE n    lists n of the calls that led here, the innermost first"
+    " BACKTRACE      lists them all"
+    " DOWN, D        looks at the call that made the one that is looked at"
+    " UP, U          looks at the call that it made"
+    " FRAME n, F n   looks at the call that has the number n in that list"
+    " BOTTOM, B      looks at the outermost call"
+    " PRINT, P       writes the call that is looked at once more"
     " TOPLEVEL, TOP  gives up what was typed first: back to the listener"
     " HELP, ?        says this"
-    "A second number in the prompt, in brackets, says how many debuggers deep"
-    "this one is, each entered by a form that failed in the one before."))
+    "The first number in the prompt is the call that is looked at, 0 for the"
+    "innermost. A second number, in brackets, says how many debuggers deep this"
+    "one is, each entered by a form that failed in the one before."))
+
+;; While a thread is in a debugger: the calls that led there, the innermost
+;; first, each a list of a function and its arguments (CLARA:BACKTRACE),
+;; and the place in that list of the one that is looked at. A call's
+;; number is its place.
+(defvar *frames* nil)
+(defvar *frame* 0)
+
+;; A call is shown in no more characters than this, and three dots when it
+;; was more: what an argument holds can be most of the world.
+(defvar *width* 160)
 
 ;; What an object says for itself, as it is written for a person. It is
 ;; the debugger that asks, where a second failure helps nobody: so a
@@ -196,6 +224,12 @@
 (defun said (object)
   (handler-case (princ-to-string object)
     (error () "(what this says for itself could not be written)")))
+
+;; What an object is written as for somebody to read back, with the same
+;; care.
+(defun written (object)
+  (handler-case (prin1-to-string object)
+    (error () "(this could not be written)")))
 
 ;; A text, each of its lines behind a space. (One, where SBCL has two: a
 ;; line that begins with two is one that was typed, a form that goes on,
@@ -248,6 +282,96 @@
     (terpri stream)
     (say-restarts restarts stream)
     (terpri stream)))
+
+;; The calls that led to the debugger: what the thread is in the middle of,
+;; from the call in which the condition came up, or which called BREAK or
+;; INVOKE-DEBUGGER. What lies between that call and this one is the
+;; debugger's own way in and is left out, and so is the function by which
+;; a listener sends an error here (UNHANDLED).
+(defun calls ()
+  (let ((calls (clara:backtrace)) (entered nil))
+    (do ((rest calls (cdr rest)))
+        ((null rest))
+      (let ((function (car (car rest))))
+        (cond ((or (eq function #'invoke-debugger) (eq function #'break))
+               (setq entered (cdr rest))
+               (return))
+              ((eq function #'debugger)
+               ;; this debugger's own call; a second one is a debugger further out, and this one
+               ;; was called by something else than those two
+               (when entered
+                 (return))
+               (setq entered (cdr rest))))))
+    (setq calls (or entered calls))
+    (loop
+      (unless (and calls (eq (car (car calls)) #'unhandled))
+        (return))
+      (setq calls (cdr calls)))
+    calls))
+
+;; The name that the function of a call is shown by: its own, and for a
+;; function that has none what stands between "#<FUNCTION " and ">" where
+;; it is written, (LAMBDA (X)).
+(defun call-name (function)
+  (let ((name (and (functionp function)
+                   (handler-case (nth-value 2 (function-lambda-expression function))
+                     (error () nil))))
+        (text (written function)))
+    (cond (name
+           (written name))
+          ((and (> (length text) 12)
+                (string= (subseq text 0 11) "#<FUNCTION ")
+                (char= (char text (1- (length text))) #\>))
+           (subseq text 11 (1- (length text))))
+          (t
+           text))))
+
+;; A call as it is shown: the name of the function and the arguments,
+;; between parentheses, the way it could have been typed. It is one line,
+;; so the end of a line in it, in a string among the arguments, is shown
+;; as a space; and it is cut where it gets too long, and ends in three
+;; dots then.
+(defun call-text (call)
+  (let ((text (concatenate 'string "(" (call-name (car call)))))
+    (dolist (argument (cdr call))
+      (when (> (length text) *width*)
+        (return))
+      (setq text (concatenate 'string text " " (written argument))))
+    (setq text (concatenate 'string text ")"))
+    (when (> (length text) *width*)
+      (setq text (concatenate 'string (subseq text 0 *width*) "...")))
+    (dotimes (i (length text))
+      (when (char= (char text i) #\Newline)
+        (setf (char text i) #\Space)))
+    text))
+
+;; The call that is looked at, on a line of its own; nothing, when the
+;; thread is in no call that is known.
+(defun say-call (stream)
+  (let ((call (nth *frame* *frames*)))
+    (when call
+      (fresh-line stream)
+      (write-line (call-text call) stream))))
+
+;; The calls, each behind its number, the innermost first: COUNT of them,
+;; or all of them.
+(defun say-calls (count stream)
+  (format stream "Backtrace for: ~S~%" (clara:current-thread))
+  (let ((number 0))
+    (dolist (call *frames*)
+      (when (and count (>= number count))
+        (return))
+      (format stream "~D: ~A~%" number (call-text call))
+      (setq number (1+ number)))))
+
+;; Another call is looked at, the one with the number TO, and is shown; or
+;; there is none of that number, and that is said, in WORDS.
+(defun look-at (to words stream)
+  (cond ((and (integerp to) (>= to 0) (< to (length *frames*)))
+         (setq *frame* to)
+         (say-call stream))
+        (t
+         (write-line words stream))))
 
 ;; What a number or a name stands for that was typed at the debugger by
 ;; itself: a restart, by its number or by its name; the name of a command;
@@ -321,6 +445,30 @@
              (if restart
                  (invoke-restart-interactively restart)
                  (write-line "There is no such restart." stream)))))
+        ((string= name "BACKTRACE")
+         (multiple-value-bind (count position) (argument text start)
+           (setq start position)
+           (cond ((eq count *nothing*)
+                  (say-calls nil stream))
+                 ((and (integerp count) (>= count 0))
+                  (say-calls count stream))
+                 (t
+                  (write-line "BACKTRACE takes how many calls to list, a number." stream)))))
+        ((member name '("DOWN" "D") :test #'string=)
+         (look-at (1+ *frame*) "Bottom of stack." stream))
+        ((member name '("UP" "U") :test #'string=)
+         (look-at (1- *frame*) "Top of stack." stream))
+        ((member name '("BOTTOM" "B") :test #'string=)
+         (look-at (1- (length *frames*)) "There is no call to look at." stream))
+        ((member name '("FRAME" "F") :test #'string=)
+         (multiple-value-bind (which position) (argument text start)
+           (setq start position)
+           (when (eq which *nothing*)
+             (write-string "frame number: " stream)
+             (setq which (asked stream)))
+           (look-at which "There is no such frame." stream)))
+        ((member name '("PRINT" "P") :test #'string=)
+         (look-at *frame* "There is no call to look at." stream))
         (t
          (invoke-restart *top*)))
   start)
@@ -380,23 +528,27 @@
 ;; condition is given up as it is where there is no debugger. What ends it
 ;; is a restart; the end of the input, Ctrl-D at its prompt, is the one
 ;; that goes back to the listener's prompt, and Ctrl-C there gives up the
-;; line, as at that prompt.
+;; line, as at that prompt. It begins by looking at the innermost call,
+;; which it shows under the restarts.
 (defun debugger (condition)
   (when (and *debugger* (top))
     (let* ((*level* (1+ *level*))
+           (*frames* (calls))
+           (*frame* 0)
            (stream *query-io*)
            (restarts (handler-case (compute-restarts condition)
                        (error () nil)))
            (text ""))
       (announce condition restarts stream)
+      (say-call stream)
       (loop
         (cond ((plusp (length text))
                (write-string "  " stream))
               (t
                (fresh-line stream)
                (if (= *level* 1)
-                   (format stream "~D] " 0)
-                   (format stream "~D[~D] " 0 *level*))))
+                   (format stream "~D] " *frame*)
+                   (format stream "~D[~D] " *frame* *level*))))
         (let ((line (handler-case (let ((*begun* text))
                                     (read-line stream nil))
                       (clara:keyboard-interrupt () :given-up))))

@@ -3205,6 +3205,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CLARA:SIGNAL-EVENT", lisp_p_signal_event, 1, 2 },
     { "CLARA:WAIT-EVENT", lisp_p_wait_event, 1, 2 },
     { "CLARA:VARIABLE-KIND", lisp_p_variable_kind, 1, 1 },
+    { "CLARA:BACKTRACE", lisp_p_backtrace, 0, 0 },
     { "GET-INTERNAL-REAL-TIME", p_get_internal_real_time, 0, 0 },
     { "GET-UNIVERSAL-TIME", p_get_universal_time, 0, 0 },
     { "LISP-IMPLEMENTATION-TYPE", p_lisp_implementation_type, 0, 0 },

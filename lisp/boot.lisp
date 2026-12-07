@@ -2534,7 +2534,7 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file provide-format provide-loop provide-entropy provide-debugger *time-zone*))
+          volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New

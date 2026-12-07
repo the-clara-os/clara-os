@@ -6104,11 +6104,13 @@ The rest was left to choose, and the pull request names each choice.
   debugger at every listener, with every session and transcript that
   shows an error written anew, and no debugger until a form asks for
   one.
-- **It knows what happened and which restarts there are, and not the
-  calls that led there.** A backtrace needs every call to leave
-  something behind that can be followed, and neither compiled code nor
-  the evaluator leaves it. That is the second piece of the issue, which
-  Julio asked for in the same pull request, with a version of its own.
+- **It knows what happened, which restarts there are, and the calls
+  that led there.** The first two came with 0.0.120. A backtrace needs
+  every call to leave something behind that can be followed, and
+  neither compiled code nor the evaluator left it: that is the second
+  piece of the issue, which Julio asked for in the same pull request,
+  with a version of its own, 0.0.121. "The calls that led there",
+  below, has what was decided for it.
 - **How a condition comes to it.** The debugger is Lisp, in
   lisp/listener.lisp, which is loaded after lisp/boot.lisp, where
   INVOKE-DEBUGGER and BREAK are. It says that it is there with
@@ -6134,7 +6136,8 @@ The rest was left to choose, and the pull request names each choice.
   for itself; a name that an inner restart has already is left out,
   since by name only the inner one is reached. The prompt is `0] `, and
   `0[2] ` in a debugger that a form of the first one came to: the first
-  number is the frame's in SBCL, and is 0 here until there are frames.
+  number is that of the call that is looked at, as in SBCL, and 0 is
+  the innermost.
   What it does otherwise than SBCL's:
   - A line that SBCL begins with two spaces begins with one. A session
     of the test run, and a transcript of the manual, take a line that
@@ -6155,7 +6158,9 @@ The rest was left to choose, and the pull request names each choice.
     cannot be gone on with as things are.
 - **What is typed there.** A number is the restart of that number, and a
   name the first restart of that name, or one of the debugger's own
-  words: HELP and `?`, ERROR, RESTART, TOPLEVEL and TOP. A name can be
+  words: HELP and `?`, ERROR, RESTART, TOPLEVEL and TOP, and since
+  0.0.121 BACKTRACE, DOWN and D, UP and U, FRAME and F, BOTTOM and B,
+  PRINT and P. A name can be
   shortened to any beginning that only one of all those names has, and
   one of the debugger's words comes before a restart of the same name,
   which is SBCL's rule too. A beginning that several have is said to be
@@ -6177,6 +6182,89 @@ The rest was left to choose, and the pull request names each choice.
   at its prompt gives up the line. A form that went well is told to
   `*RECORD*`, so what is defined there is kept as text like what is
   defined at the prompt.
+- **The calls that led there (0.0.121).** Whether they come with the
+  debugger was asked of Julio, and he said now, in the same pull
+  request. How was left to choose:
+  - *A call says which call it came from, in one word of the value
+    stack.* The variables of a compiled function's call lie on the value
+    stack, the parameters first, with the function in the word under
+    them. Behind them there is one word more now: where the variables
+    lie of the call that this one came from, or 0 (kernel/lisp/eval.h
+    has the picture). So the calls of a thread are a chain, from the
+    innermost outwards, and `g_call` is where it begins. The other ways
+    were to read the processor's own stack, which code for the processor
+    has and the machine in C has not, and which each processor and the C
+    compiler lay out as they like; and a list of calls kept beside the
+    stacks, which is a store at every call and at every return, and one
+    more thing for a thread to carry. The word is one push where a
+    function begins, of a register that code for the processor has at
+    hand: the place of the caller's variables, which it is about to make
+    its own.
+  - *`g_call` is right whenever C runs, and code for the processor does
+    not keep it.* A store at every call and return would be paid by
+    every call for a question that is asked when something has failed.
+    So the code keeps the place of its variables in a register, as it
+    did, and every way from it into C that can come to call Lisp says
+    whose call it is: a step or an exit that the machine does for the
+    code, a safe point, a call that the code does not do alone, and
+    arguments that it cannot take as they lie (vm.c). The machine sets
+    it where a call begins and puts it back where the call ends. The top
+    level begins in no call, and panics when it ends in one.
+  - *A function in C is no call*: ERROR, CAR and `+` are not on the
+    list, and the innermost call is the function in Lisp that called
+    one of them, which is what somebody wants to see first. For that
+    function to be there still when the debugger looks, a condition
+    that comes up in C is handed to the functions of HANDLER-BIND before
+    code for the processor leaves the call: right behind the function in
+    C, and where arguments are refused. Until then a function that makes
+    no record was simply over, and the handlers were called by whatever
+    had entered it, which nothing could tell, since such a function has
+    nothing to undo.
+  - *The evaluator's calls are not followed.* A function that the
+    evaluator walks leaves nothing on the chain. No function of a world
+    that is loaded is walked, and what is typed at a prompt is compiled
+    before it runs, so the debugger never meets one. Following them
+    would be a word in every frame of `eval_car`, and the evaluator's
+    depth is counted in such words ("3110 deep where it had 3456",
+    CLAUDE.md).
+  - *What is shown of a call is what its parameters hold.* Nothing keeps
+    what a function was called with: the arguments become the
+    parameters where they lie. So `CLARA:BACKTRACE` gives each call as
+    the function and its parameters as they are at that moment: the
+    positional ones up to the first that was left out, the elements of
+    a `&rest` list, and otherwise each keyword parameter that has a
+    value behind its keyword. A default that was taken stands there
+    like an argument that was passed, a parameter that the function has
+    set shows what it was set to, and one that a function inside sets
+    shows the vector that it is kept in (#456 and #457). SBCL shows what
+    was passed where it still has it.
+  - *What the debugger leaves out* is its own way in: every call down to
+    that of INVOKE-DEBUGGER or BREAK, and the function by which a
+    listener sends an error there. The listener's own calls stay, under
+    the form that was typed, as SBCL's do.
+  - *A call is one line* of 160 characters at most, with three dots
+    behind them when it was longer, and the end of a line in a string
+    among the arguments is shown as a space. SBCL would go over several
+    lines; the lines of a session and of a REPL window are short of
+    room. An argument is written whole before the line is cut, which
+    the printer bounds by itself: it stops after 65,536 objects, and a
+    list of a hundred thousand numbers is 5 ms of a line.
+  - *Looking at a call is only that.* DOWN, UP, FRAME, BOTTOM and PRINT
+    move through the list and show a line, as in SBCL, and the prompt
+    says the number. A form that is typed is evaluated with what is
+    bound, whichever call is looked at, and knows nothing of a call's
+    own variables: the compiler keeps no names of them (#456). There is
+    no returning from a call, no starting it again and no stepping
+    (#458).
+  - *What it costs.* A word of the value stack for every call: a
+    function of one parameter that calls itself runs 16,379 deep as code
+    for an AArch64 processor where it ran 21,840, and as deep as before
+    on x86-64 and in the machine in C, where another stack ends first.
+    An instruction more where a function begins, 5 KiB more of the code
+    that a boot translates. And a saved world is of another kind
+    (FORMAT 9, image.c), since it holds the code that it made for the
+    processor, which lays a call out: a world that an older kernel
+    saved is made anew from the files, as after any such change.
 - **How it is held.** Under SBCL the debugger is given its lines in a
   string and held to every line that it writes: lisp/host/clara.lisp
   puts a function of its own where SBCL would enter its debugger, which
@@ -6184,11 +6272,24 @@ The rest was left to choose, and the pull request names each choice.
   too. At a kernel, the first session of every machine turns the
   console's debugger on and goes through it, then types a form that
   fails into the REPL window and reads the window's cells; and the
-  manual's chapter is typed at a kernel like the others.
-- **What it left.** The calls that led to an error (the second piece,
-  above); a form that Ctrl-C stopped, which could stop there and go on
-  (#453); and a thread that is not at a prompt, whose error ends it as
-  before (#454).
+  manual's chapter is typed at a kernel like the others. The calls are
+  held in three places. Two texts of the evaluator's (lisp.c) ask
+  `CLARA:BACKTRACE` what the parameters of each kind hold, and which
+  call is the innermost when a function in C fails, when arguments are
+  refused and when a thread begins, in the machine and as code for the
+  processor: taking the handlers' call out of either place in vm.c is a
+  panic of that boot. Under SBCL the calls are made up
+  (`CLARA::*CALLS*`, lisp/host/clara.lisp), with the debugger's way in
+  among them as a kernel has it, and every command is held to its
+  lines. And the first session lists the calls of a function that
+  divides by zero, of a method, and of a function without a name, and
+  goes up and down them, to the listener's own outermost call.
+- **What it left.** A form that Ctrl-C stopped, which could stop there
+  and go on (#453); a thread that is not at a prompt, whose error ends
+  it as before (#454); and of the calls: their own variables, by name
+  and for a form that is typed (#456), a call as it was made, without
+  the defaults that it took (#457), and returning from a call, starting
+  it again and stepping (#458).
 
 ## Conventions
 

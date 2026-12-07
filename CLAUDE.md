@@ -1312,7 +1312,13 @@ Rules:
     `lisp_handle()` before it does (`lisp_error` in kernel/lisp/eval.c
     has the whole account). The machine does that for compiled code, at
     `unwind:` in vm.c, and the evaluator for a form, on its way out of
-    `eval_car`. A function in C that only returns when an exit is under
+    `eval_car`. Code for the processor does it sooner, since 0.0.121:
+    right behind the function in C that it called
+    (`lisp_native_slow_call`) and where arguments are refused
+    (`lisp_native_arguments`), so that the call in which the condition
+    came up is still there when a handler, or the debugger, asks what
+    led to it ("The calls", below). A function in C that only returns
+    when an exit is under
     way needs nothing. One that binds a variable, or puts something
     back, around a call that can fail does it for itself, after the
     call and before the undoing, with what it holds on the value stack
@@ -1413,6 +1419,59 @@ Rules:
     NIL around what they type (`debugged`). The rule above about
     tools/language.txt and tools/objects.txt holds as it did, since the
     console's debugger is off there.
+  - The calls (0.0.121). Behind the variables of every compiled call
+    lies one word of the value stack: where the variables lie of the
+    call that it came from, or 0 (kernel/lisp/eval.h has the picture),
+    and `g_call` is the innermost call of the thread that runs, kept
+    with the thread's stacks (`lisp_evaluator_out`, eval.c). Three
+    places make the variables of a call and write that word: `machine`
+    where it begins a call, `lisp_native_arguments` (both vm.c), and
+    the code that `lower` writes where a function begins
+    (lisp/native.lisp), whose check of the stack counts the word. A
+    fourth place does the same. A change to the words of a call is a
+    new FORMAT in image.c, since a saved world holds the code that it
+    made for the processor, which lays a call out.
+  - `g_call` is right whenever C runs, and code for the processor does
+    not store it: it has the place of its variables in a register. So
+    every function in C that such code calls, and that can come to call
+    Lisp, takes that place and sets `g_call` first: `native`,
+    `lisp_native_safe_point`, `lisp_native_arguments` and
+    `lisp_native_slow_call` in vm.c, the last through `lisp_native_call`
+    in both entry.S files. A new way from that code into C does the
+    same, or a backtrace from there begins at a call that is over. The
+    machine sets it where a call begins and puts it back at both of its
+    returns, and `top_level` panics when a call is left in it.
+  - Two texts of the evaluator's hold all that at every boot,
+    CALLS_SHOWN and CALLS_NAMED in lisp.c: what the parameters of each
+    kind show,
+    and which call is the innermost when a function in C fails, when
+    arguments are refused, and in a thread of its own. The evaluator
+    leaves no calls, so their answers there are lists of NIL, and what
+    compiled code answers is in `compiled[]`. Either of the two calls of
+    `lisp_handle` taken out of vm.c is a panic of that boot: try it
+    after a change to how code for the processor leaves a call.
+  - `lisp_p_backtrace` (vm.c) follows the chain with pointers into the
+    stack in variables of C while it makes its lists. That holds for as
+    long as making an object never collects, which is so: a collection
+    runs at a safe point. It panics on a call that says it came from a
+    call that is not under it.
+  - Under SBCL the calls are made up: `clara:backtrace` there gives
+    `clara::*calls*` (lisp/host/clara.lisp), which is NIL unless a test
+    binds it, so the debugger's other tests show no line for a call.
+    The tests put the debugger's own way in at the front of the list,
+    as a kernel has it (`led-there`), and `calls` in lisp/listener.lisp
+    leaves it out: a function more between INVOKE-DEBUGGER and the
+    debugger, or between a listener's handler and INVOKE-DEBUGGER, is
+    looked at there.
+  - The line under the restarts is one row more in a REPL window: the
+    rows that tools/session.txt reads after `(car 7)` count it. That
+    session goes to the outermost call at the console, `7] ` and
+    `(CLARA.LISTENER:RUN NIL)`, and the manual lists all of them: a
+    function more between a listener and the form that it evaluates
+    changes those lines in both.
+  - A function's code is one push longer where it begins: the host
+    test that holds FIB's code to a size has the figures
+    (lisp/host/tests.lisp).
 - The ends of a string, and what kind of character a character is
   (Julio's issues #197 and #334; DESIGN.md has what was decided).
   STRING-TRIM and its two relations are one function, `%trim`, in
@@ -1716,7 +1775,16 @@ Rules:
   function's there, since 0.0.74: the transcript's `deepness` and
   `aglow` were `depth` and `lit` until then, which tools/session.txt
   defines, and the boot refused them where both systems under SBCL
-  took them.
+  took them. It holds the other way round: a DEFUN that is new in
+  tools/session.txt takes a name that no transcript typed into that
+  world has for a generic function or for an accessor. The session's
+  `per-hour` was `rate` for an hour (0.0.121), which is an accessor of
+  the transcript's `savings`, and only the boot x86_64-objects said so,
+  eight boots into `make test`. `git grep -w` for the name in tools/
+  comes before the form does: tools/resumed.txt, tools/upgrade.txt,
+  tools/format.txt and tools/language.txt are typed into such a world
+  too. The manual's boots start from the files and have a world of
+  their own.
   So a form
   there shows nothing that the two systems put differently (the type of
   5, the text of an error of the substrate's), and every error in it is

@@ -6761,11 +6761,64 @@ Infrastructure, done:
   had to be turned on. The manual has a chapter, typed at a kernel like
   the others.
   Not built: the calls that led to an error (BACKTRACE and the frames,
-  the second piece of the issue, next in the same pull request); a form
+  the second piece of the issue, which is the next entry); a form
   that Ctrl-C stopped, which could stop in the debugger and go on
   (#453); and a debugger for a thread that is not at a prompt (#454).
   DESIGN.md has what was chosen, and what else each choice could have
   been.
+
+- **The calls that led to an error** (2026-12-07, version 0.0.121). The
+  debugger knows which function was called with what, the innermost
+  call first (issue #354, the second of its two pieces, in the same
+  pull request as Julio asked). The innermost stands under the
+  restarts, `(TANK 3)`, and its number begins the prompt. BACKTRACE
+  lists the calls, all or as many as it is told, DOWN and UP, FRAME and
+  BOTTOM look at another and PRINT shows the one that is looked at;
+  each has a short name, as in SBCL. `(clara:backtrace)` gives the list
+  to a program.
+  How. Behind the variables of every compiled call lies one word of the
+  value stack that says where the call came from, so the calls of a
+  thread are a chain, and `g_call` is its beginning (kernel/lisp/eval.h,
+  vm.c). Code for the processor pushes the word where a function begins
+  and keeps nothing else: every way from it into C that can come to
+  call Lisp says whose call it is. A condition that comes up in a
+  function in C is handed to the functions of HANDLER-BIND before the
+  call is left, so the function that failed is still the innermost when
+  the debugger looks. A function in C is no call on the list, and a
+  function that the evaluator walks leaves none: a world that is loaded
+  has no such function.
+  What it costs. One word a call: a function that calls itself runs
+  16,379 deep as code for an AArch64 processor where it ran 21,840,
+  and as deep as before on x86-64 and in the machine in C, where
+  another stack ends first. 5 KiB more of translated code in a boot, of
+  449 and 536. A saved world of an older kernel is made anew (FORMAT 9).
+  500 collections, emulated, took 2,251 ms where main's kernel took
+  2,208, the mean of seven boots of each, which is no finding: main's
+  own boots were anywhere from 2,140 to 2,340. The collector's two
+  functions lie where they lay. The boot that collects at every safe
+  point, emulated, two of each build at once, took 838 and 841 s where
+  main's took 832 and 835: the two texts more are 712 of its 100,649
+  collections.
+  How it was checked. Two texts of the evaluator's ask at every boot
+  what the calls are: each kind of parameter, a function in C that
+  fails under a function that makes no record, arguments that are
+  refused, and a thread of its own, in the machine and as code for the
+  processor; with either of the two new calls of the handlers taken out
+  of vm.c that boot panics. Under SBCL the calls are made up, with the
+  debugger's own way in among them, and every command is held to its
+  lines: the ends of the list, a number that is none, a level deeper
+  and back, a short name before a restart of that beginning, a line
+  that is cut, an argument that cannot be written. The first session of
+  every machine lists the calls of a function that divides by zero, of
+  a method and of a function without a name, and goes through them to
+  both ends and past each, the listener's own outermost call at the
+  far one; the REPL window shows the call under the restarts. The manual's chapter has a part on the
+  calls, typed at a kernel.
+  Not built: a call's own variables, by name and for a form that is
+  typed there (#456); a call as it was made, without the defaults that
+  it took (#457); returning from a call, starting it again and stepping
+  (#458). DESIGN.md has what was chosen, and what else each choice
+  could have been.
 
 Infrastructure, for sessions with budget left over:
 

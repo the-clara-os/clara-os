@@ -25,7 +25,7 @@
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
            "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
-           "*TIME-ZONE*"))
+           "BACKTRACE" "*TIME-ZONE*"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -359,6 +359,15 @@
     (invoke-debugger condition)))
 
 (setq sb-ext:*invoke-debugger-hook* #'to-debugger)
+
+;; The calls that a thread is in the middle of, the innermost first, each a
+;; list of a function and its arguments (kernel/lisp/vm.c). SBCL lays its
+;; calls out in its own way and gives them other names, so here they are
+;; what a test says they are, and none when no test says.
+(defvar *calls* nil)
+
+(defun backtrace ()
+  *calls*)
 
 ;; The digits of a float, as kernel/lisp/builtin.c gives them: SBCL's own
 ;; function, which that one was written after.

@@ -660,6 +660,12 @@
 ;; function is in :A, the number of arguments in :B, and the arguments are
 ;; on top of the value stack, where they become the first local variables
 ;; as they lie.
+;;
+;; The word after a call's local variables says where the call came from:
+;; the local variables of the call that made it, which :LOCALS has until
+;; this call's own are there (g_call, kernel/lisp/eval.h). A function of
+;; required parameters puts it there itself, and the kernel is told it for
+;; any other, and for a call that got the wrong number of arguments.
 (defun lower (code)
   (let* ((instructions (aref code 0))
          (required (aref code 4)) (variables (aref code 9)) (depth (aref code 10))
@@ -685,14 +691,16 @@
            (emit :jump-if :ne :b required wrong)
            (emit :save)
            ;; is there room for the call: on the value stack, and on the processor's own
-           (emit :lea :e :vsp (* 8 (+ (- variables required) hidden depth)))
+           (emit :lea :e :vsp (* 8 (+ (- variables required) 1 hidden depth)))
            (emit :load :f :rt (where :stack-end))
            (emit :jump-if :hi :e :f full)
            (emit :load :f :rt (where :c-limit))
            (emit :jump-if :lo :csp :f full)
-           (emit :lea :locals :vsp (* -8 required))
            (dotimes (i (- variables required))
              (emit :push :nil))
+           ;; where the call came from, after its variables: :LOCALS is still the caller's
+           (emit :push :locals)
+           (emit :lea :locals :vsp (* -8 (+ variables 1)))
            (unless *plain*
              ;; no record in force yet, and the bindings that there are now, as a fixnum
              (emit :const :e 0)
@@ -704,6 +712,7 @@
            ;; a lambda list with more to it than required parameters: the kernel sorts the arguments out
            (place wrong)
            (emit :save)
+           (emit :move :c :locals)
            (emit :move :e :b)
            (emit :shl :e 3)
            (emit :move :locals :vsp)
@@ -746,6 +755,7 @@
       ;; the wrong number of arguments: the kernel says so
       (place wrong)
       (emit :save)
+      (emit :move :c :locals)
       (emit :move :e :b)
       (emit :shl :e 3)
       (emit :move :locals :vsp)

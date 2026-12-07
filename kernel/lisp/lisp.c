@@ -677,6 +677,34 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
 #define TOO_LARGE  "error: the result is an integer too large for a fixnum, and there are no larger integers yet"
 #define STACK_FULL "error: the stack is full: the forms are nested too deep, or a function calls itself without end"
 
+/* Two texts about the calls that a thread is in the middle of
+ * (CLARA:BACKTRACE), which are the calls of compiled functions: the
+ * evaluator's answer is that there are none, and compiled code's is
+ * another (compiled, below). The first is what a call is shown as: the
+ * parameters as they are, the positional ones as far as they have a value,
+ * the rest by its elements, and a keyword's behind its keyword once it has
+ * one. The second is which calls there are, by the names of their
+ * functions: through a function in C that calls one, in a function that
+ * was called for a condition while the call that the condition came up in
+ * is still there, for a function in C that failed and for arguments that
+ * were not what a function takes, and none of the thread's that made
+ * this one. */
+#define CALLS_SHOWN \
+    "(progn (defun seen (a &optional (b (cdr (car (clara:backtrace)))) &rest more)" \
+    " (list b more (cdr (car (clara:backtrace)))))" \
+    " (defun keyed (a &key (b 2) (c (cdr (car (clara:backtrace))))) (list c (cdr (car (clara:backtrace)))))" \
+    " (list (seen 1) (seen 1 2 3 4) (keyed 1) (keyed 1 :c 3 :b 4)))"
+#define CALLS_NAMED \
+    "(progn (defun names (n) (let ((names nil)) (dolist (call (clara:backtrace) (reverse names))" \
+    " (when (= (length names) n) (return (reverse names)))" \
+    " (push (nth-value 2 (function-lambda-expression (car call))) names))))" \
+    " (defun inner (x) (list x (names 3))) (defun outer (x) (car (list (funcall #'inner x))))" \
+    " (defun failing (x) (list (string-upcase x)))" \
+    " (defun caught (x) (handler-bind ((error (lambda (c) (return-from caught (names 3))))) (list (failing x))))" \
+    " (defun misused () (list (inner)))" \
+    " (defun wrongly () (handler-bind ((error (lambda (c) (return-from wrongly (names 3))))) (list (misused))))" \
+    " (list (outer 1) (caught 5) (wrongly) (clara:join-thread (clara:make-thread (lambda () (names 3))))))"
+
 /* Texts and what evaluating them has to give. They are evaluated in
  * order, in a package of the self-test's own, and a text can use what an
  * earlier one defined. The first part needs nothing but the substrate;
@@ -1764,6 +1792,9 @@ static const struct {
     /* and with no ABORT in force the condition goes to the top level, as one that nothing handled */
     { "(progn (invoke-debugger (make-condition 'simple-error :format-control \"to the top\")) 'came-back)",
       "error: to the top" },
+    /* the calls that led to where a thread is: none that the evaluator walks */
+    { CALLS_SHOWN, "((NIL NIL NIL) (2 (3 4) NIL) (NIL NIL) (3 NIL))" },
+    { CALLS_NAMED, "((1 NIL) NIL NIL NIL)" },
     /* #.: the value of a form, evaluated while the text is read, once the text of the form around it is all
        there and not before; refused while *READ-EVAL* is NIL; and what the form ends with instead of a value is
        what comes out of the read: a condition of its own, or a THROW with its values */
@@ -2317,8 +2348,9 @@ static const struct {
 static const struct {
     const char *text, *printed;
 } compiled[] = {
-    /* a block that the compiler can see is never left needs no tag: nothing here to list yet */
-    { "", "" },
+    /* the calls of compiled functions are followed, each to the one that it came from */
+    { CALLS_SHOWN, "(((1) NIL (1 (1))) (2 (3 4) (1 2 3 4)) ((1 :B 2) (1 :B 2 :C (1 :B 2))) (3 (1 :B 4 :C 3)))" },
+    { CALLS_NAMED, "((1 (NAMES INNER OUTER)) (NAMES NIL FAILING) (NAMES NIL MISUSED) (NAMES NIL))" },
 };
 
 /* Texts for the evaluator once there is a compiler: what COMPILE and its

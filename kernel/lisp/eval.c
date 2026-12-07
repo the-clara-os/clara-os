@@ -83,11 +83,12 @@ struct handler *g_handlers;
 struct catch *g_catches;
 const struct lisp_primitive *g_primitive;
 unsigned g_cleaning;
+lisp *g_call;
 
 /* All of the above for a thread that is not running, and the memory of its
  * two stacks right after. */
 struct lisp_evaluator {
-    lisp *stack, *sp;
+    lisp *stack, *sp, *call;
     struct binding *bindings;
     unsigned bound;
     struct handler *handlers;
@@ -624,6 +625,7 @@ void lisp_evaluator_out(struct lisp_evaluator *e)
 {
     lisp_bindings_out();
     e->sp = g_sp;
+    e->call = g_call;
     e->bound = g_bound;
     e->handlers = g_handlers;
     e->unwind = g_unwind;
@@ -641,6 +643,7 @@ void lisp_evaluator_in(const struct lisp_evaluator *e)
     g_stack = e->stack;
     lisp_machine.stack_end = g_stack + STACK_SLOTS;
     g_sp = e->sp;
+    g_call = e->call;
     g_bindings = e->bindings;
     g_bound = e->bound;
     g_handlers = e->handlers;
@@ -2239,7 +2242,7 @@ lisp lisp_load(lisp name)
  * form's own (tools/host/ansi.c reads its texts so). */
 static int top_level(lisp form, lisp function, unsigned argc, const lisp *argv)
 {
-    lisp *base = g_sp, value = LISP_NIL;
+    lisp *base = g_sp, *outer = g_call, value = LISP_NIL;
     unsigned bound = g_bound, inside;
     struct catch *catches = g_catches;
     struct handler *handlers = g_handlers;
@@ -2248,9 +2251,10 @@ static int top_level(lisp form, lisp function, unsigned argc, const lisp *argv)
      * again from the prompt, begins with no handler, no restart and no catch in sight: what goes
      * wrong in it ends here, and not in a HANDLER-CASE of whoever is outside, or by way of a
      * function that somebody outside bound with HANDLER-BIND or a restart of his, which would leave
-     * through here. */
+     * through here. It begins in no call either: the calls that led to it are not its own. */
     g_catches = NULL;
     g_handlers = NULL;
+    g_call = NULL;
     bind_special(S.handlers, LISP_NIL);
     bind_special(S.restarts, LISP_NIL);
     inside = g_bound;
@@ -2269,9 +2273,12 @@ static int top_level(lisp form, lisp function, unsigned argc, const lisp *argv)
     if (g_sp != base || g_bound != inside || g_catches || g_handlers)
         panic("lisp: the evaluator left %lld values on its stack, %d bindings, and the catches and handlers %s",
               (long long)(g_sp - base), (int)(g_bound - inside), !g_catches && !g_handlers ? "as they were" : "changed");
+    if (g_call)
+        panic("lisp: a call that is over is still the one that the evaluator takes itself to be in");
     unbind(bound);
     g_catches = catches;
     g_handlers = handlers;
+    g_call = outer;
     if (!g_unwind.to) {
         settle(value);
         return 1;

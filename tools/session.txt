@@ -182,6 +182,7 @@ Type HELP for debugger help.
 restarts (invokable by number or by possibly-abbreviated name):
  0: [ABORT] Give up what was typed and go back to the prompt.
 
+((LAMBDA NIL))
 ^A (list *depth* (length (compute-restarts)))
 0] (list *depth* (length (compute-restarts)))
 (3 2)
@@ -197,6 +198,7 @@ restarts (invokable by number or by possibly-abbreviated name):
  0: [ABORT] Reduce debugger level (to debug level 1).
  1:         Give up what was typed and go back to the prompt.
 
+((LAMBDA NIL))
 ^A t
 0[2] t
 Your command, T, is ambiguous:
@@ -222,6 +224,7 @@ restarts (invokable by number or by possibly-abbreviated name):
  0: [CONTINUE] Return from BREAK.
  1: [ABORT   ] Give up what was typed and go back to the prompt.
 
+((LAMBDA NIL))
 ^A con
 0] con
 (AFTER 0)
@@ -236,6 +239,7 @@ restarts (invokable by number or by possibly-abbreviated name):
  0: [STORE-VALUE] Store another value in X.
  1: [ABORT      ] Give up what was typed and go back to the prompt.
 
+(CLARA.CLOS::WRONG-TYPE 5 X STRING NIL)
 ^A store
 0] store
 ^A "five"
@@ -250,6 +254,7 @@ restarts (invokable by number or by possibly-abbreviated name):
  0: [CONTINUE] Go on.
  1: [ABORT   ] Give up what was typed and go back to the prompt.
 
+(CERROR "Go on." "~A is too much" 9)
 ^A restart
 0] restart
 restarts (invokable by number or by possibly-abbreviated name):
@@ -269,8 +274,95 @@ Type HELP for debugger help.
 restarts (invokable by number or by possibly-abbreviated name):
  0: [ABORT] Give up what was typed and go back to the prompt.
 
+((LAMBDA NIL))
 ^A a
 0] a
+> (defun per-hour (distance &key (hours 0)) (/ distance hours))          ; it knows the calls that led there: which function was
+PER-HOUR
+> (defun trip (name &rest legs) (list name (per-hour (apply #'+ legs)))) ; called with what, the innermost first, each with a number
+TRIP
+> (trip "north" 30 12)
+
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+ division by zero
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(PER-HOUR 42 :HOURS 0)
+^A backtrace 3
+0] backtrace 3
+Backtrace for: #<THREAD "listener">
+0: (PER-HOUR 42 :HOURS 0)
+1: (TRIP "north" 30 12)
+2: ((LAMBDA NIL))
+^A down
+0] down
+(TRIP "north" 30 12)
+^A (drain *tank* 0)
+1] (drain *tank* 0)
+
+debugger invoked on a LOW-FUEL in thread #<THREAD "listener">:
+ #<LOW-FUEL :LEFT 6>
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Reduce debugger level (to debug level 1).
+ 1:         Give up what was typed and go back to the prompt.
+
+((LAMBDA (TANK AMOUNT)) #<TANK main at 6> 0)
+^A backtrace 1
+0[2] backtrace 1
+Backtrace for: #<THREAD "listener">
+0: ((LAMBDA (TANK AMOUNT)) #<TANK main at 6> 0)
+^A 0
+0[2] 0
+^A p
+1] p
+(TRIP "north" 30 12)
+^A u
+1] u
+(PER-HOUR 42 :HOURS 0)
+^A u
+0] u
+Top of stack.
+^A frame
+0] frame
+^A 2
+frame number: 2
+((LAMBDA NIL))
+^A b
+2] b
+(CLARA.LISTENER:RUN NIL)
+^A d
+7] d
+Bottom of stack.
+^A f 8
+7] f 8
+There is no such frame.
+^A top
+7] top
+> (funcall (adder 1) 'two)
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ + wants a number, and TWO is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+((LAMBDA (M)) TWO)
+^A backtrace 2
+0] backtrace 2
+Backtrace for: #<THREAD "listener">
+0: ((LAMBDA (M)) TWO)
+1: ((LAMBDA NIL))
+^A top
+0] top
 > (setq clara.listener:*debugger* nil)                                   ; and without it a form that fails is given up
 NIL
 > (car 7)
@@ -709,12 +801,13 @@ OK
 ^M sendkey shift-0
 ^M sendkey ret
 (T OK T T)
-> (list (until (shows 23 "0] ")) (shows 13 "> (car 7)" '(2 0) '(8 0))     ; a form that fails in a window stops in the
-        (shows 15 "debugger invoked on a TYPE-ERROR in thread #<THREAD \"REPL\">:") ; debugger there, without being told
-        (shows 16 " CAR wants a list, and 7 is not one")                 ; to: what happened, and the restarts under it,
-        (shows 21 " 0: [ABORT] Give up what was typed and go back to the prompt."))
+> (list (until (shows 23 "0] ")) (shows 12 "> (car 7)" '(2 0) '(8 0))     ; a form that fails in a window stops in the
+        (shows 14 "debugger invoked on a TYPE-ERROR in thread #<THREAD \"REPL\">:") ; debugger there, without being told
+        (shows 15 " CAR wants a list, and 7 is not one")                 ; to: what happened, the restarts under it,
+        (shows 20 " 0: [ABORT] Give up what was typed and go back to the prompt.")
+        (shows 22 "((LAMBDA NIL))"))                                     ; and the innermost of the calls that led there
 ^T (car 7)
-(OK T T T T)
+(OK T T T T T)
 > (list (clara:wait-event *seen* 60000) (until (bar-p)) (shows 20 "0] 0") (shows 21 "> (k)" '(2 0) '(4 0)) (shows 22 "K ")) ; and out
 ^T 0
 ^T (k)
