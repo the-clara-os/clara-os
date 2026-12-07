@@ -2536,10 +2536,10 @@ NIL
     </ul>
 
     <h3 id="sara">Sara, a small language model</h3>
-    <p><code>Sara</code> in the list opens a window in which a language model learns names. It is a model of the kind that is called a GPT, as small as one can be and still be one: 4192 numbers, and the sums that lead from the characters of a name so far to a guess at the one that comes next. It reads a name a character at a time, hears how wrong each guess was, and moves every one of its numbers a little the way that would have made the guesses less wrong; and from what it has learned it makes up names that nobody gave it. The names that it learns from are 32033 given names, the file <code>names.txt</code> among <a href="#listing">the system's own</a>. A lesson is a thousand of them. From a prompt, what comes after the name says what the lesson is to be otherwise, here one of ten names:</p>
+    <p><code>Sara</code> in the list opens a window in which a language model learns names. It is a model of the kind that is called a GPT, as small as one can be and still be one: 4192 numbers, and the sums that lead from the characters of a name so far to a guess at the one that comes next. It reads a name a character at a time, hears how wrong each guess was, and moves every one of its numbers a little the way that would have made the guesses less wrong; and from what it has learned it makes up names that nobody gave it. The names that it learns from are 32033 given names, the file <code>names.txt</code> among <a href="#listing">the system's own</a>. A lesson is a thousand of them. From a prompt, what comes after the name says what the lesson is to be otherwise, here one of two names:</p>
 <pre class="session">&gt; (find-package "CLARA.SARA")
 NIL
-&gt; (clara.windows:launch "Sara" :steps 10)
+&gt; (clara.windows:launch "Sara" :steps 2)
 #&lt;THREAD "Sara"&gt;
 &gt; (list (package-name (find-package "CLARA.SARA"))
         (clara.windows:window-title (clara.windows:focused-window)))
@@ -2560,19 +2560,21 @@ NIL
       <tr><td><code>:columns</code>, <code>:rows</code>, <code>:x</code>, <code>:y</code>, <code>:font</code></td><td>do for this window what they do for Emma's. Without them it is 62 cells wide and has 22 rows above its last, ten of them for what the model makes up, and is written in <a href="#letters">the letters of the windows of text</a>, unless the screen has no room for 62 cells of those, where it is written in the console's.</td></tr>
     </table>
     <p>The model can be had without the window. <code>clara.sara:read-names</code> gives the names of a file, a string to the line, and the system's own names when it is told no file. <code>clara.sara:make-model</code> makes a model of a list of names, with <code>:steps</code> and the four keys of its shape as above. <code>clara.sara:learn</code> has a model learn from its next name, or from as many as it is told, and gives the loss of the last of them, or <code>NIL</code> once the model has learned from as many names as it was to. <code>clara.sara:make-up</code> gives a name that the model makes up.</p>
-<pre class="session">&gt; (length (clara.sara:read-names))
+<pre class="session">&gt; (defvar *names* (clara.sara:read-names))
+*NAMES*
+&gt; (length *names*)
 32033
-&gt; (defvar *model* (clara.sara:make-model (clara.sara:read-names) :steps 3))
+&gt; (defvar *model* (clara.sara:make-model *names* :steps 2))
 *MODEL*
 &gt; *model*
-#&lt;a model of 4192 numbers that has learned from 0 of 3 names&gt;
-&gt; (list (floatp (clara.sara:learn *model* 2)) *model*)
-(T #&lt;a model of 4192 numbers that has learned from 2 of 3 names&gt;)
+#&lt;a model of 4192 numbers that has learned from 0 of 2 names&gt;
+&gt; (list (floatp (clara.sara:learn *model*)) *model*)
+(T #&lt;a model of 4192 numbers that has learned from 1 of 2 names&gt;)
 &gt; (list (floatp (clara.sara:learn *model* 2)) (clara.sara:learn *model*)
         (stringp (clara.sara:make-up *model*)))
 (T NIL T)</pre>
     <p>A whole lesson at a prompt looks like this. What chance gives is different every time, so the loss and the names here are one lesson's, and yours will be others:</p>
-<pre><code>&gt; (defvar *whole* (clara.sara:make-model (clara.sara:read-names)))
+<pre><code>&gt; (defvar *whole* (clara.sara:make-model *names*))
 *WHOLE*
 &gt; (clara.sara:learn *whole* 1000)
 2.1276147

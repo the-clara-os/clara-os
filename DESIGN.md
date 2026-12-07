@@ -6021,9 +6021,12 @@ pull request names them.
   thousand for one of six letters, are garbage after it, and the
   collector ran 1,112 times in a boot that learned from a thousand
   names, in a heap of 24 MiB with 14 MiB free at the end. What the
-  manual shows of Sara at a prompt is therefore small: a lesson of ten
-  names, and a model that learns from three, 7.5 s in all on the Mac
-  with the processor emulated.
+  manual shows of Sara at a prompt is therefore small: a lesson of two
+  names in the window, and a model that learns from two at a prompt,
+  4 s in all on the Mac with the processor emulated. It was ten names
+  and three at first, 7.5 s there, and the boot that types the manual
+  took 83 s of its minute and a half on one of CI's slow runners, where
+  it had taken 66 to 70 s before Sara.
 - **How it is held.** Under SBCL: the sums of a value against
   arithmetic done by hand; the model against the tests' plain one, as
   it begins and with every number five times as far from nothing; the

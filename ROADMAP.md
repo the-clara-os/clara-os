@@ -6686,7 +6686,12 @@ Infrastructure, done:
   was sure and wrong gave the character that came a share of nothing,
   and the logarithm of that would have ended the lesson with an error;
   the loss is worked out another way now, which is a number whatever
-  the guess. What the manual shows of Sara is typed at a kernel.
+  the guess. What the manual shows of Sara is typed at a kernel: a
+  lesson of two names and a model that learns from two. With ten and
+  three the boot that types the manual took 83 s of its minute and a
+  half on one of CI's slow runners, where it had taken 66 to 70 s; with
+  the processor emulated on the Mac it takes 33 s now, for 36 then and
+  main's 29.
   The boot that collects at every safe point took 454 and 455 s for
   main's 458 and 459, emulated on the Mac and four at once, with 73,072
   and 73,072 collections for the texts for main's 73,072 and 73,073.

@@ -3266,8 +3266,14 @@ Rules:
   SHA-256 is in DESIGN.md, its license in lisp/LICENSE.names, and the
   tests and the manual count its names. What the manual shows of Sara
   at a prompt is typed at an emulated kernel on CI, where a name takes
-  up to a second: a lesson of ten names and a model of three there, and
-  nothing that leaves a thread learning behind it. The window's rows
+  up to a second, in the boot that types the whole manual in its minute
+  and a half. That boot took 66 to 70 s on CI's slow runners before
+  Sara and 83 s with a lesson of ten names and a model of three, so
+  they are two and two, and nothing leaves a thread learning behind it.
+  What a chapter's transcript adds to that boot is read in the log of
+  a slow runner (`boottest manual: ok after`, where `compiled itself
+  and boot.lisp in` says 4,000 ms or more) before a pull request's
+  description is called done. The window's rows
   are `lesson-rows` of the tests, written a second time, and the keys
   are tried in the middle of a name as well, through the window's own
   events.
