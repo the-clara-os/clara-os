@@ -8208,6 +8208,24 @@
   (check '((100 60) ((1 41) (298 98))) (list (car *wishes*) (window-place window)))
   (clara.windows:new-surface window 100 60)
   (check '((30 70) (100 60) 0) (window-facts window))
+  ;; The size and the place are read with the lock that NEW-SURFACE gives
+  ;; them with (issue #386): a thread that asks while the lock is held has
+  ;; no answer until it is free. Asked without it, a window that was just
+  ;; maximized had its new size where the old one lay, and the first
+  ;; session of a boot failed by that once in a while.
+  (check '((nil (100 60)) (nil (30 70)))
+         (mapcar (lambda (ask)
+                   (let ((asked (clara:make-event)) (answered (clara:make-event)) (answer nil) (early nil) (thread nil))
+                     (clara:with-lock-held (clara.windows::*lock*)
+                       (setq thread (clara:make-thread (lambda ()
+                                                         (clara:signal-event asked)
+                                                         (setq answer (multiple-value-list (funcall ask window)))
+                                                         (clara:signal-event answered))))
+                       (clara:wait-event asked)
+                       (setq early (clara:wait-event answered 20)))
+                     (clara:join-thread thread)
+                     (list early answer)))
+                 (list #'clara.windows:window-size #'clara.windows:window-position)))
   ;; By its name: twice before the program answers is the same wish twice,
   ;; and once more when the window is as large as that is nothing.
   (setq *wishes* nil)

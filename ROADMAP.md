@@ -6630,6 +6630,34 @@ Infrastructure, done:
   out of that pass, 3%), and a test that ran out of time asked again
   alone.
 
+- **A window's size and its place are read with the lock** (2026-12-06,
+  version 0.0.118). `clara.windows:window-size` and
+  `clara.windows:window-position` take the window manager's lock (issue
+  #386, the second of its three ways, Julio's choice). `new-surface`
+  gives a window its size and, some forms later, its place, with that
+  lock held, and the two functions read without it: a thread that was
+  given the processor in between saw a window of the new size where
+  the old one lay. The first session of a boot, which waits for the
+  size of the window that it maximized and then asks for its place,
+  answered `(MAXIMIZED OK (60 300) OK)` by that three times in six
+  days, once on each of the three machines, the last time on the Mac's
+  x86_64 on 2026-12-06. The session is as it was.
+  How it was checked. A host test holds the lock and has another
+  thread ask for the size, and one more for the place: neither is
+  answered within 20 ms, and both are once the lock is free. With the
+  lock taken out of either function the test says which of the two
+  answered early. And the issue's wait, 120 ms planted in `new-surface`
+  between the size and the place: this piece's first AArch64 session
+  passes three times of three, and main's with the same wait fails
+  three times of three, each time with the line above.
+  The boot that collects at every safe point took 465 and 465 s for
+  main's 468 and 470, emulated on the Mac and four at once, with 73,075
+  and 73,071 collections for the texts for main's 73,075 and 73,068.
+  500 collections, emulated, take 2,150 and 2,140 ms, as main's do, the
+  two kernels are as long as main's, and `attend`, `lisp_collect` and
+  `look_into_the_waiting` begin where they began in main's kernel.
+  DESIGN.md has the ways that were not taken.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

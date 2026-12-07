@@ -2688,10 +2688,15 @@ Rules:
   them between 2026-12-05 and 2026-12-06. The buttons are read where
   they are written since, and the window manager hears the changes in
   their order (`move-pointer`, `tell-pointer`, lisp/input.lisp), so a
-  session that fails there now is looked into and not run again. The
-  size of a window can still be read a moment before its place (issue
-  #386): a first session that fails at `(MAXIMIZED OK (60 300) OK)` has
-  met that, and its job is run again (`gh run rerun <run> --failed`).
+  session that fails there now is looked into and not run again. Until
+  0.0.118 the size of a window could be read a moment before its place
+  (issue #386), and a first session answered `(MAXIMIZED OK (60 300)
+  OK)` by it, once on each of the three machines. `window-size` and
+  `window-position` take `*lock*` since, which `new-surface` holds from
+  the size to the place, so a session that fails there now is looked
+  into as well. A function that reads what another thread writes under
+  `*lock*` in more than one step takes the lock too, and is therefore
+  never called with it held: a lock is not taken twice.
   Each step of a
   session costs the first boots about a third of a second, whatever it
   does: the twelve of this piece are seven seconds of the first x86_64

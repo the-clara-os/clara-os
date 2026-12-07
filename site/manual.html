@@ -2072,7 +2072,7 @@ T</pre>
 &gt; (clara.windows:window-title (clara.windows:resize-window *repl* 640 384))
 "REPL"</pre>
     <ul>
-      <li><code>clara.windows:window-size</code> gives the width and the height of a window's inside, in pixels: two values.</li>
+      <li><code>clara.windows:window-size</code> gives the width and the height of a window's inside, in pixels: two values. A window that is given another size and another place at once, as one that is maximized is, has both from the same moment on for whoever asks: once the size is the new one, <code>clara.windows:window-position</code> gives the new place.</li>
       <li><code>clara.windows:resize-window</code> asks for the inside to be so wide and so high, as the pointer does when it lets go of an edge. The window's program is told, and gives the window that size, or the nearest one that it can make something of: a REPL window is never smaller than one cell. A window whose program takes no other size is an error here.</li>
       <li><code>clara.windows:maximize-window</code> asks for the size of the screen under the bar, and <code>clara.windows:restore-window</code> for the size and the place that the window had before it was maximized.</li>
       <li><code>clara.windows:minimize-window</code> takes a window off the screen and puts its title into the bar. <code>clara.windows:minimized-windows</code> lists the windows that are there, in the order of their titles, and <code>clara.windows:raise-window</code> brings one back to the top of the others, as <code>restore-window</code> does. <code>clara.windows:windows</code> lists the windows that are on the screen, and those alone.</li>

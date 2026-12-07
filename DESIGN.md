@@ -4766,7 +4766,11 @@ minimized, and resized."
   were it moved at once and given the size later, it would be seen in
   between, at the new place in the old size. So the wish keeps the place,
   and `new-surface` moves the window as it gives it the surface, with the
-  lock that the screen is put together under. What a window was before it
+  lock that the screen is put together under. Whoever asks for the size
+  or the place asks with that lock as well, since 0.0.118 (issue #386,
+  "A window's size and its place are read with the lock" below): a
+  thread that asked between the two saw the new size at the old place.
+  What a window was before it
   was maximized is kept with it from the moment at which its program
   answers that wish, and forgotten when the program gives it any size
   that is not the answer to one: a size of the program's own is the
@@ -5888,6 +5892,37 @@ it ran for. Two were bugs of the system and two were limits.
   processors. Julio chose the longer limit over asking such a test
   again alone and over forgiving a test that was near its limit on
   main. A form that never ends costs its chapter ten seconds more.
+
+## A window's size and its place are read with the lock (decided for issue #386, 2026-12-06)
+
+- **Whoever asks for the size or the place of a window waits for the
+  window manager's lock** (#386). `new-surface` gives a window its
+  width and its height and, some forms later, its place, all with the
+  lock held, and `window-size` and `window-position` read without it.
+  A thread that was given the processor between the two saw a window of
+  the new size where the old one lay, which is what the place going
+  with the size ("Minimizing, maximizing and other sizes" above) was
+  there to keep from the screen. The first session of a boot waits for
+  the size of the window that it maximized and then asks for its place,
+  and answered `(MAXIMIZED OK (60 300) OK)` three times between
+  2026-12-01 and 2026-12-06, once on each of the three machines.
+  Of the three ways that the issue names, Julio took the second. The
+  two functions take the lock, so each gives two values of one moment,
+  and a thread that has seen the new size finds the new place: it was
+  told the size only when `new-surface` had let the lock go. The
+  session is as it was, and is the check of this at a real kernel.
+  What it costs: a thread that asks while the screen is put together
+  waits until that is done, where it had an answer at once. And a
+  thread that holds the lock cannot ask, since a lock is not taken
+  twice: nothing in lisp/windows.lisp asks with it held, and what the
+  window manager calls for a window, its functions for a key, for the
+  pointer, for the close box and for another size, and the function of
+  the bar's clock, is called when the lock is free.
+  Not taken: a session that waits for the place as it waits for the
+  size, which passes and leaves the window between two sizes to every
+  other thread that asks; and `new-surface` giving the place before the
+  size, which makes the moment shorter and of the other kind, the old
+  size at the new place.
 
 ## Conventions
 
