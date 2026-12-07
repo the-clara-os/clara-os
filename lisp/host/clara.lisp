@@ -24,7 +24,8 @@
            "MAKE-LOCK" "ACQUIRE-LOCK" "RELEASE-LOCK" "WITH-LOCK-HELD"
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
-           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "*TIME-ZONE*"))
+           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
+           "*TIME-ZONE*"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -327,6 +328,37 @@
 (defun provide-loop (&optional function)
   (setq *loop* function)
   nil)
+
+;; The debugger says that it is there the same way (lisp/listener.lisp,
+;; PROVIDE-DEBUGGER). INVOKE-DEBUGGER and BREAK are SBCL's own here, and
+;; ask a function of SBCL's before anything else, so that one does what
+;; lisp/boot.lisp does there: the function in *DEBUGGER-HOOK* is asked
+;; first, with the variable NIL meanwhile, which BREAK has seen to before
+;; it comes here; then the debugger that said it is there; and when that
+;; returns, the condition is SBCL's again, to do with as it did before this
+;; file was loaded, which is to end a program that was started the way the
+;; tests are. SBCL calls its function with the variable that holds it NIL,
+;; and a form that fails in the debugger is to come here as well: so the
+;; variable holds the function again while the other two are asked.
+(defvar *debugger* nil)
+(defvar *sbcl-debugger* sb-ext:*invoke-debugger-hook*)
+
+(defun provide-debugger (&optional function)
+  (setq *debugger* function)
+  nil)
+
+(defun to-debugger (condition hook)
+  (declare (ignore hook))
+  (let ((sb-ext:*invoke-debugger-hook* #'to-debugger) (own *debugger-hook*))
+    (when own
+      (let ((*debugger-hook* nil))
+        (funcall own condition own)))
+    (when *debugger*
+      (funcall *debugger* condition)))
+  (let ((*debugger-hook* nil) (sb-ext:*invoke-debugger-hook* *sbcl-debugger*))
+    (invoke-debugger condition)))
+
+(setq sb-ext:*invoke-debugger-hook* #'to-debugger)
 
 ;; The digits of a float, as kernel/lisp/builtin.c gives them: SBCL's own
 ;; function, which that one was written after.

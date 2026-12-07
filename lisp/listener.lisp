@@ -19,10 +19,15 @@
 ;;;; is in the heap and nowhere else. So whoever wants to keep the text of
 ;;;; what is typed is told of every form that went well (*RECORD*): that is
 ;;;; how what is defined at a prompt gets written down (lisp/system.lisp).
+;;;;
+;;;; A listener that is told to (*DEBUGGER*) does not give a form up when it
+;;;; fails. It stops where the form failed, in the debugger, which is the
+;;;; second half of this file: the restarts that are in force can be chosen
+;;;; there, and forms be evaluated with everything as the failure left it.
 
 (defpackage "CLARA.LISTENER"
   (:use "COMMON-LISP")
-  (:export "RUN" "ANSWER" "READ-AND-ANSWER" "ANSWER-LINES" "*RECORD*" "*BEGUN*"))
+  (:export "RUN" "ANSWER" "READ-AND-ANSWER" "ANSWER-LINES" "*RECORD*" "*BEGUN*" "*DEBUGGER*" "DEBUGGER"))
 (in-package "CLARA.LISTENER")
 
 ;; What READ-FROM-STRING gives when no form is left: a cons, which is EQ to
@@ -43,26 +48,50 @@
 ;; then is some program's, and goes on from nothing.
 (defvar *begun* nil)
 
+;; Whether a form that fails in a listener ends up in the debugger: with
+;; NIL the error is said and the form is given up, which is how the console
+;; begins, and a listener in a window binds it to T (lisp/terminal.lisp).
+;; It is asked where the form fails, so a form can set it for itself.
+(defvar *debugger* nil)
+
+;; While a listener evaluates a form: the restart that gives the form up
+;; and goes back to the listener's prompt, and how many debuggers the form
+;; is in, one inside the other.
+(defvar *top* nil)
+(defvar *level* 0)
+
+;; That restart, when this thread is in a form of a listener's.
+(defun top ()
+  (and *top* (find-restart *top*)))
+
+;; What a listener does with an error that nothing in a form handled, where
+;; it was signalled and before anything is left: it goes to
+;; INVOKE-DEBUGGER when the function in *DEBUGGER-HOOK* or the debugger
+;; is to have it, and otherwise on, to be said.
+(defun unhandled (condition)
+  (when (or *debugger-hook* (and *debugger* (top)))
+    (invoke-debugger condition)))
+
 ;; A form: evaluated, and its values printed, each on a line of its own.
 ;; An error is said and goes no further; so does a heap that is full, and
 ;; Ctrl-C, which are no errors and stop a computation all the same. T when
 ;; the form went well.
 ;;
 ;; The restart ABORT is in force meanwhile, and gives the form up: for
-;; (abort) in what was typed, and for BREAK and INVOKE-DEBUGGER, which end
-;; there for as long as there is no debugger to end in. And an error that
-;; nothing in the form handled goes to the function in *DEBUGGER-HOOK*
-;; when somebody has put one there, before it is said.
+;; (abort) in what was typed, for whoever chooses it in the debugger, and
+;; for BREAK and INVOKE-DEBUGGER where there is no debugger to end in. And
+;; an error that nothing in the form handled goes to the function in
+;; *DEBUGGER-HOOK* when somebody has put one there, and then to the
+;; debugger when the listener has one, before it is said (UNHANDLED).
 (defun answer (form)
   (let ((well nil))
     (restart-case
         (handler-case
-            (handler-bind ((error (lambda (condition)
-                                    (when *debugger-hook*
-                                      (invoke-debugger condition)))))
-              (dolist (value (multiple-value-list (eval form)))
-                (fresh-line)
-                (prin1 value))
+            (handler-bind ((error #'unhandled))
+              (let ((*top* (find-restart 'abort)) (*level* 0))
+                (dolist (value (multiple-value-list (eval form)))
+                  (fresh-line)
+                  (prin1 value)))
               (setq well t))
           (serious-condition (condition)
             (fresh-line)
@@ -125,3 +154,259 @@
         (format t "error: ~A~%" condition))
       (write-line "clara: reading the serial port and the keyboard: a form is evaluated, Ctrl-C stops it, Ctrl-D ends"))
   (answer-lines))
+
+;;; The debugger
+;;;
+;;; Where a form of a listener's ends up, when the listener is to have a
+;;; debugger, with an error that nothing handled, with BREAK and with
+;;; INVOKE-DEBUGGER: the function that INVOKE-DEBUGGER calls, with the
+;;; condition (CLARA:PROVIDE-DEBUGGER, lisp/boot.lisp). The form has not
+;;; been left then. So the debugger says what happened and which restarts
+;;; are in force, and reads lines as a listener does, on *QUERY-IO*, the
+;;; terminal that the thread is at: the number of a restart or its name
+;;; invokes the restart, which is the way out; the name of a command does
+;;; what the command is for; and anything else is a form, which is
+;;; evaluated where the first one stopped, with what that one had bound
+;;; still bound, and written down like a form of the listener's when it
+;;; defines something. A form that fails there is in a debugger of its
+;;; own, one level deeper, whose first restart goes back to this one.
+;;; The way it speaks is SBCL's, whose debugger this one is made after.
+
+;; The commands, by the names that they are typed with.
+(defvar *commands* '("HELP" "?" "ERROR" "RESTART" "TOPLEVEL" "TOP"))
+
+(defvar *help*
+  '("A form that is typed here is evaluated where the first one stopped, with"
+    "what that one had bound, and its values are written. A number or a name"
+    "that is typed by itself is one of these when it can be, and a name can be"
+    "shortened to any beginning of it that no other name begins with:"
+    " a number       invokes the restart that has the number in the list"
+    " a name         invokes the restart that has the name in the list"
+    " RESTART n      invokes the restart of that number, or of that name"
+    " RESTART        lists the restarts, and asks for one of them"
+    " ERROR          says once more what happened, and lists the restarts"
+    " TOPLEVEL, TOP  gives up what was typed first: back to the listener"
+    " HELP, ?        says this"
+    "A second number in the prompt, in brackets, says how many debuggers deep"
+    "this one is, each entered by a form that failed in the one before."))
+
+;; What an object says for itself, as it is written for a person. It is
+;; the debugger that asks, where a second failure helps nobody: so a
+;; report that fails is no report.
+(defun said (object)
+  (handler-case (princ-to-string object)
+    (error () "(what this says for itself could not be written)")))
+
+;; A text, each of its lines behind a space. (One, where SBCL has two: a
+;; line that begins with two is one that was typed, a form that goes on,
+;; wherever what a listener said is written down, in a session of the boot
+;; test and in the manual. So nothing that the debugger says begins so.)
+(defun write-indented (text stream)
+  (let ((start 0))
+    (loop
+      (let ((end (position #\Newline text :start start)))
+        (write-string " " stream)
+        (write-line (subseq text start end) stream)
+        (unless end
+          (return))
+        (setq start (1+ end))))))
+
+;; The restarts, each with its number, which is its place in the list. A
+;; name stands for the first restart that has it, and is shown with that
+;; one only.
+(defun say-restarts (restarts stream)
+  (fresh-line stream)
+  (write-line "restarts (invokable by number or by possibly-abbreviated name):" stream)
+  (let ((width 0) (shown nil) (number 0))
+    (dolist (restart restarts)
+      (when (restart-name restart)
+        (setq width (max width (length (symbol-name (restart-name restart)))))))
+    (dolist (restart restarts)
+      (let ((name (and (restart-name restart) (symbol-name (restart-name restart)))))
+        (format stream "~A~D: " (if (< number 10) " " "") number)
+        (cond ((and name (not (member name shown :test #'string=)))
+               (push name shown)
+               (write-string "[" stream)
+               (write-string name stream)
+               (write-string (make-string (- width (length name)) :initial-element #\Space) stream)
+               (write-string "] " stream))
+              ((plusp width)
+               (write-string (make-string (+ width 3) :initial-element #\Space) stream)))
+        (write-line (said restart) stream)
+        (setq number (1+ number))))))
+
+;; What the debugger says when it is entered.
+(defun announce (condition restarts stream)
+  (let ((type (prin1-to-string (type-of condition))))
+    (fresh-line stream)
+    (terpri stream)
+    (format stream "debugger invoked on ~A ~A in thread ~S:~%"
+            (if (find (char type 0) "AEIOU") "an" "a") type (clara:current-thread))
+    (write-indented (said condition) stream)
+    (terpri stream)
+    (write-line "Type HELP for debugger help." stream)
+    (terpri stream)
+    (say-restarts restarts stream)
+    (terpri stream)))
+
+;; What a number or a name stands for that was typed at the debugger by
+;; itself: a restart, by its number or by its name; the name of a command;
+;; a list of names, when it is the beginning of several and is none of
+;; them; or NIL, when it is none of that and is a form like any other. A
+;; command comes before a restart of the same name, and of two restarts
+;; with one name the first is meant.
+(defun meant (form restarts)
+  (cond ((integerp form)
+         (and (>= form 0) (nth form restarts)))
+        ((and form (symbolp form))
+         (let ((typed (symbol-name form)) (named nil) (begun nil))
+           (dolist (command *commands*)
+             (push (cons command command) named))
+           (dolist (restart restarts)
+             (let ((name (restart-name restart)))
+               (when (and name (not (assoc (symbol-name name) named :test #'string=)))
+                 (push (cons (symbol-name name) restart) named))))
+           (or (cdr (assoc typed named :test #'string=))
+               (dolist (pair named (cond ((null begun) nil)
+                                         ((null (cdr begun)) (cdr (car begun)))
+                                         (t (mapcar #'car begun))))
+                 (when (and (< 0 (length typed) (length (car pair)))
+                            (string= typed (subseq (car pair) 0 (length typed))))
+                   (push pair begun))))))))
+
+;; What follows a command on its line: the next form of TEXT from START on,
+;; and where that ends; or *NOTHING* and START, when the line has no more,
+;; or nothing that can be read.
+(defun argument (text start)
+  (multiple-value-bind (form position)
+      (handler-case (read-from-string text nil *nothing* :start start)
+        (error () *nothing*))
+    (if (eq form *nothing*)
+        (values *nothing* start)
+        (values form position))))
+
+;; The form of a line that is asked for on STREAM, or *NOTHING* when none
+;; came that can be read.
+(defun asked (stream)
+  (let ((line (read-line stream nil)))
+    (if line
+        (handler-case (read-from-string line nil *nothing*)
+          (error () *nothing*))
+        *nothing*)))
+
+;; A command, by its name. What it takes behind its name is read from TEXT
+;; at START, and what comes back is where the text has been read to.
+(defun command (name text start condition restarts stream)
+  (fresh-line stream)
+  (cond ((member name '("HELP" "?") :test #'string=)
+         (dolist (line *help*)
+           (write-line line stream)))
+        ((string= name "ERROR")
+         (write-line (said condition) stream)
+         (say-restarts restarts stream))
+        ((string= name "RESTART")
+         (multiple-value-bind (which position) (argument text start)
+           (setq start position)
+           (when (eq which *nothing*)
+             (say-restarts restarts stream)
+             (write-string "restart: " stream)
+             (setq which (asked stream)))
+           (let ((restart (cond ((integerp which)
+                                 (and (>= which 0) (nth which restarts)))
+                                ((and which (symbolp which))
+                                 (dolist (restart restarts)
+                                   (when (and (restart-name restart)
+                                              (string= (symbol-name (restart-name restart)) (symbol-name which)))
+                                     (return restart)))))))
+             (if restart
+                 (invoke-restart-interactively restart)
+                 (write-line "There is no such restart." stream)))))
+        (t
+         (invoke-restart *top*)))
+  start)
+
+;; The forms of a text that was typed at the debugger, each obeyed as soon
+;; as it has been read, and what is returned is the text that is still to
+;; be read, as for a listener (READ-AND-ANSWER). A form is evaluated as a
+;; listener evaluates one, but for where it writes: its values and what
+;; becomes of it are the debugger's to say, on STREAM, and
+;; *STANDARD-OUTPUT* is the form's, whatever it was when the first one
+;; stopped. The restart ABORT that is in force meanwhile comes back here.
+(defun obey (text condition restarts stream)
+  (let ((start 0) (level *level*))
+    (loop
+      (let ((package (package-name *package*)) (from start))
+        (multiple-value-bind (form position)
+            (handler-case (read-from-string text nil *nothing* :start start)
+              (end-of-file ()
+                (return (subseq text start)))
+              (error (unread)
+                (fresh-line stream)
+                (format stream "error: ~A~%" unread)
+                (return "")))
+          (when (eq form *nothing*)
+            (return ""))
+          (setq start position)
+          (let ((what (meant form restarts)) (well nil))
+            (restart-case
+                (handler-case
+                    (handler-bind ((error #'unhandled))
+                      (cond ((null what)
+                             (dolist (value (multiple-value-list (eval form)))
+                               (fresh-line stream)
+                               (prin1 value stream))
+                             (setq well t))
+                            ((consp what)
+                             (fresh-line stream)
+                             (format stream "Your command, ~S, is ambiguous:~%" form)
+                             (dolist (name what)
+                               (format stream " ~A~%" name)))
+                            ((stringp what)
+                             (setq start (command what text start condition restarts stream)))
+                            (t
+                             (invoke-restart-interactively what))))
+                  (serious-condition (stopped)
+                    (fresh-line stream)
+                    (format stream "error: ~A" stopped)))
+              (abort ()
+                :report (lambda (to) (format to "Reduce debugger level (to debug level ~D)." level))
+                nil))
+            (fresh-line stream)
+            (when (and well *record*)
+              (funcall *record* form (subseq text from position) package))))))))
+
+;; The debugger: for a listener that is to have one, and for the thread
+;; that is in a form of it. Anywhere else it returns at once, and the
+;; condition is given up as it is where there is no debugger. What ends it
+;; is a restart; the end of the input, Ctrl-D at its prompt, is the one
+;; that goes back to the listener's prompt, and Ctrl-C there gives up the
+;; line, as at that prompt.
+(defun debugger (condition)
+  (when (and *debugger* (top))
+    (let* ((*level* (1+ *level*))
+           (stream *query-io*)
+           (restarts (handler-case (compute-restarts condition)
+                       (error () nil)))
+           (text ""))
+      (announce condition restarts stream)
+      (loop
+        (cond ((plusp (length text))
+               (write-string "  " stream))
+              (t
+               (fresh-line stream)
+               (if (= *level* 1)
+                   (format stream "~D] " 0)
+                   (format stream "~D[~D] " 0 *level*))))
+        (let ((line (handler-case (let ((*begun* text))
+                                    (read-line stream nil))
+                      (clara:keyboard-interrupt () :given-up))))
+          (cond ((null line)
+                 (terpri stream)
+                 (invoke-restart *top*))
+                ((eq line :given-up)
+                 (setq text ""))
+                (t
+                 (setq text (obey (concatenate 'string text line (string #\Newline))
+                                  condition restarts stream)))))))))
+
+(clara:provide-debugger #'debugger)

@@ -6727,6 +6727,46 @@ Infrastructure, done:
   DESIGN.md has what was chosen, and what else each choice could have
   been.
 
+- **The debugger** (2026-12-07, version 0.0.120). A form that fails in a
+  REPL window stops where it failed, in a debugger made after SBCL's
+  (issue #354, the first of its two pieces): it says what happened and
+  in which thread, lists the restarts in force with their numbers and
+  names, and waits at the prompt `0] `. A number or a name invokes a
+  restart, and a name can be shortened to any beginning that no other
+  has; RESTART, ERROR, TOPLEVEL and TOP, HELP and `?` are the debugger's
+  own words; anything else is a form, evaluated with what the form that
+  failed had bound, and one that fails in its turn stops a level deeper,
+  at `0[2] `. BREAK stops there and CONTINUE goes on from it, and the
+  STORE-VALUE of CHECK-TYPE asks for its form. The console gives a form
+  up with "error: " as it did, since what types at it may be a script,
+  until `(setq clara.listener:*debugger* t)`: where the debugger is
+  entered was Julio's choice. The debugger's lines are a listener's
+  lines, so a REPL window edits them, colours their parentheses and
+  keeps them in its history, and what is defined there is kept as text.
+  INVOKE-DEBUGGER and BREAK come to it through `CLARA:PROVIDE-DEBUGGER`,
+  after the function in `*DEBUGGER-HOOK*`. Ctrl-C and a stack or a heap
+  that is full do not stop there, and a thread that is not at a prompt
+  has no debugger.
+  How it was checked. Under SBCL the debugger is given what is typed in
+  a string and held to every line that it writes: the restarts' list
+  with names of several lengths, a name that two restarts have, a
+  restart without a name, one whose report fails and one named HELP;
+  numbers, names, beginnings of names and ambiguous ones; forms over
+  several lines, forms that fail three levels deep, and what is recorded
+  of them; the function in `*DEBUGGER-HOOK*` first, and not for BREAK;
+  Ctrl-C at its prompt and the end of input; and a REPL window that a
+  failing form is typed into, cell by cell. At a kernel, the first
+  session of every machine turns the console's debugger on and goes
+  through it, and types `(car 7)` into the REPL window, where nothing
+  had to be turned on. The manual has a chapter, typed at a kernel like
+  the others.
+  Not built: the calls that led to an error (BACKTRACE and the frames,
+  the second piece of the issue, next in the same pull request); a form
+  that Ctrl-C stopped, which could stop in the debugger and go on
+  (#453); and a debugger for a thread that is not at a prompt (#454).
+  DESIGN.md has what was chosen, and what else each choice could have
+  been.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

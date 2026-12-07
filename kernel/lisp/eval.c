@@ -371,7 +371,9 @@ static int offer(lisp condition, int mode)
 
 /* Would INVOKE-DEBUGGER (lisp/boot.lisp) do anything for a condition but
  * let it go to the top level? It would with a function in *DEBUGGER-HOOK*,
- * and with a restart in force, which is where it looks for an ABORT. */
+ * and with a restart in force, which is where it looks for an ABORT, and
+ * where the debugger stops (lisp/listener.lisp): that one wants the ABORT
+ * of a listener around it. */
 static int debugger_wanted(void)
 {
     lisp debugger = lisp_as_symbol(S.invoke_debugger)->function, hook = lisp_as_symbol(S.debugger_hook)->value;
@@ -381,8 +383,9 @@ static int debugger_wanted(void)
            ((hook != LISP_NIL && hook != LISP_UNBOUND) || lisp_is_cons(lisp_as_symbol(S.restarts)->value));
 }
 
-/* There is no debugger: a condition that nothing handled has every caller
- * return, up to the top level, which says what the condition says. */
+/* A condition that nothing handled, and that no debugger stopped for, has
+ * every caller return, up to the top level, which says what the condition
+ * says. */
 lisp lisp_to_top_level(lisp condition)
 {
     g_unwind.to = FAILING;

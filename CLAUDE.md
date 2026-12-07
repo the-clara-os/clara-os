@@ -1335,11 +1335,11 @@ Rules:
     their places (print.c). Whoever changes the shape of one changes
     both sides. `offer` looks at the list before it follows it, like a
     form, since anybody can bind the variable.
-  - INVOKE-DEBUGGER ends in the restart ABORT that a listener offers
-    around every form (lisp/listener.lisp, `answer`), for as long as
-    there is no debugger (#354). Whatever else comes to evaluate what a
-    person gave it offers the same, or a BREAK there goes to the top
-    level of its thread.
+  - INVOKE-DEBUGGER ends in the debugger (below) where that stops, and
+    otherwise in the restart ABORT that a listener offers around every
+    form (lisp/listener.lisp, `answer`). Whatever else comes to evaluate
+    what a person gave it offers the same, or a BREAK there goes to the
+    top level of its thread.
   - No form of tools/language.txt or tools/objects.txt may come to
     INVOKE-DEBUGGER under SBCL: a BREAK, an ABORT with no restart of the
     form's own around it, an ASSERT with places that is continued, which
@@ -1369,6 +1369,50 @@ Rules:
     that it holds. When
     it says that the heap grew by a few words after a change to the
     reader's texts, look at the free lists before the collector.
+- The debugger (Julio's issue #354; DESIGN.md has what was decided). It
+  is `debugger` in lisp/listener.lisp, which INVOKE-DEBUGGER and BREAK
+  call through `CLARA:PROVIDE-DEBUGGER` (lisp/boot.lisp, `%give-up`),
+  and it stops only inside a form of a listener's whose
+  `clara.listener:*debugger*` is true: a REPL window's, or the console's
+  after a `setq`. What holds for whoever changes it:
+  - No line that it writes begins with two spaces. A session of the test
+    run and a transcript of the manual take such a line for one that is
+    typed (tools/boottest.sh, site/build.py), so what SBCL's debugger
+    indents by two is indented by one here: what the condition says, the
+    restarts, the names that a beginning could mean, the lines of HELP.
+    A new line of its own keeps to that, and a host test holds the lines
+    of HELP to it.
+  - The console's is off, and stays off: every session and every
+    transcript shows an error as "error: " and goes on. A session that
+    turns it on turns it off again, and ends at the listener's prompt:
+    at the end of input the debugger gives up the form and the listener
+    finds the end next, so a session that ran off its end in the
+    debugger shows an END-OF-FILE that nobody typed.
+  - A line that is typed at its prompt is `^A text` in a session, before
+    the kernel's line `0] text`, and `0] <kbd class="answer">text</kbd>`
+    in the manual, as an answer to a question is. The second line of a
+    form that is typed there begins with two spaces in both, like any
+    other.
+  - Its lines are a listener's lines (`*begun*` is bound around each),
+    so a REPL window keeps them in its history: the lists of
+    `(clara.terminal:history)` in tools/session.txt and
+    tools/resumed.txt, and the count in tools/upgrade.txt, have the
+    lines that the session typed at the debugger in the window.
+  - Its words are in `*commands*`, and `*help*` says each of them, which
+    a host test holds it to. A new word may begin like the name of a
+    restart: a beginning that both could mean is then ambiguous, and the
+    manual says which beginnings are enough (`c` for CONTINUE, `abort`).
+  - Under SBCL, lisp/host/clara.lisp puts `to-debugger` into
+    `sb-ext:*invoke-debugger-hook*`, which does what INVOKE-DEBUGGER
+    does here: the function in `*DEBUGGER-HOOK*`, then the debugger,
+    then SBCL's own, which ends a script. SBCL calls that function with
+    the variable bound to NIL, so it binds the variable to itself again
+    for as long as the debugger runs. SBCL has restarts of its own in
+    force around a file that it loads, and they would stand in the
+    debugger's list: the tests bind `sb-kernel::*restart-clusters*` to
+    NIL around what they type (`debugged`). The rule above about
+    tools/language.txt and tools/objects.txt holds as it did, since the
+    console's debugger is off there.
 - The ends of a string, and what kind of character a character is
   (Julio's issues #197 and #334; DESIGN.md has what was decided).
   STRING-TRIM and its two relations are one function, `%trim`, in

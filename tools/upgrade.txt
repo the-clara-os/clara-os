@@ -3,7 +3,7 @@
 > (list (equal (clara.system:system) "{{system}}") (fact 5) (eq (clara.system:boot-volume) (first (clara.fat:volumes))))
 (T 120 T)
 > (length (clara.terminal:history))
-7
+10
 > (list (length (clara.fat:volumes)) (delete-file "/clara/stress") (clara.fat:make-directory "/letters"))
 (2 T "/letters")
 > (with-open-file (out "/letters/first.txt" :direction :output) (write-line "written before the upgrade" out))

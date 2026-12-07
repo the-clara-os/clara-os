@@ -2911,9 +2911,9 @@ PRIMITIVE(p_handler_depth)
     return lisp_fixnum(lisp_handler_depth());
 }
 
-/* (%unhandled condition): INVOKE-DEBUGGER's last word (lisp/boot.lisp).
- * There is no debugger, so the condition goes to the top level as one that
- * nothing handled. */
+/* (%unhandled condition): INVOKE-DEBUGGER's last word (lisp/boot.lisp),
+ * when no debugger stopped for the condition and no ABORT is in force: it
+ * goes to the top level as one that nothing handled. */
 PRIMITIVE(p_unhandled)
 {
     return lisp_is(argv[0], LISP_CONDITION) ? lisp_to_top_level(argv[0]) : lisp_wants("a condition", argv[0]);

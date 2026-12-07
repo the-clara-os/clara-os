@@ -1741,8 +1741,9 @@ static const struct {
       " (assert (> n 3)) n)))",
       "(NIL NIL 7 NIL 4)" },
     /* an error that nothing handles goes to the function in *DEBUGGER-HOOK*, with the function itself for its
-       second argument and the variable NIL meanwhile; and BREAK, with no debugger to stop in, says so on the
-       terminal and takes the restart ABORT, whose function may take the CONTINUE that BREAK offers */
+       second argument and the variable NIL meanwhile; and BREAK, with no debugger to stop in (the listener's is
+       not loaded here), says so on the terminal and takes the restart ABORT, whose function may take the CONTINUE
+       that BREAK offers */
     { "(progn (defun hooked (c hook) (throw 'out (list (princ-to-string c) *debugger-hook* (eq hook #'hooked))))"
       " (let ((*debugger-hook* #'hooked)) (list (catch 'out (error \"nobody took ~A\" 'this)) (catch 'out (car 'x))"
       " (with-output-to-string (*query-io*) (restart-case (break \"now at ~A\" 1) (abort () nil)))"

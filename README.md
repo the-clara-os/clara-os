@@ -74,7 +74,9 @@ in the console's letters or in any such font
 on it, each a surface that its program draws on, with the focus, the keys
 and the pointer going to the one that is picked, a launcher along the top,
 which says the day and the time at its end, and the REPL, a listener in a window (lisp/terminal.lisp), which is the
-same world as the prompt on the serial port. A window is minimized into the bar
+same world as the prompt on the serial port. A form that fails there stops
+in a debugger made after SBCL's (lisp/listener.lisp), which lists the
+restarts and takes a number, a name or a form. A window is minimized into the bar
 and brought back from it, maximized, and given another size by its edges,
 at which a REPL lays its lines out again. A world that is saved while it runs
 boots straight into it. Five applications come with it, Emma, a text editor

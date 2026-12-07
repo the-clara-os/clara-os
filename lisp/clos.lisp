@@ -643,7 +643,7 @@
 ;; is not, in the words of the string when there is one, "a digit". The
 ;; error comes with the restart STORE-VALUE: the value that it is invoked
 ;; with is stored in the place, and the place is looked at again. Whoever
-;; invokes it without one, a debugger, is asked on the terminal for a form
+;; invokes it without one, the debugger, is asked on the terminal for a form
 ;; whose value it is to be.
 (defun wrong-type (value place type string)
   (restart-case
