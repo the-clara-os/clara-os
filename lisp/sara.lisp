@@ -150,7 +150,8 @@
 
 (defstruct (model (:constructor %make-model) (:print-function print-model))
   names           ; what it learns from, in the order in which it reads them: a vector of strings
-  letters         ; the characters of those names, in their order: a string
+  given           ; how many names it was given, of which those are the ones that it will come to
+  letters         ; the characters of all that it was given, in their order: a string
   layers          ; how many times a guess goes through attention and the sums after it
   width           ; how many numbers stand for a character on the way
   heads           ; into how many parts those are taken for looking back at the characters before
@@ -210,6 +211,11 @@
 ;; is to learn from STEPS of them, in an order that chance gives them. A
 ;; guess goes through LAYERS layers, each with HEADS heads, in WIDTH
 ;; numbers, and looks at PLACES characters of a name.
+;;
+;; The model keeps the names that it will come to, and no others: one that
+;; is to learn from a thousand names of thirty thousand never reads the
+;; rest, and every collection of the machine would go through them for as
+;; long as the model is there.
 (defun make-model (names &key (steps 1000) (layers 1) (width 16) (heads 4) (places 16))
   (unless (and names (listp names) (every #'stringp names))
     (error "a model learns from a list of names, strings, and ~S is not one" names))
@@ -237,8 +243,10 @@
         (setq blocks (cons (list (matrix width width) (matrix width width) (matrix width width) (matrix width width)
                                  (matrix (* 4 width) width) (matrix width (* 4 width)))
                            blocks)))
-      (let ((numbers (coerce (nreverse *numbers*) 'vector)))
-        (%make-model :names (shuffled (coerce names 'vector)) :letters letters
+      (let* ((numbers (coerce (nreverse *numbers*) 'vector))
+             (order (shuffled (coerce names 'vector)))
+             (given (length order)))
+        (%make-model :names (if (< steps given) (subseq order 0 steps) order) :given given :letters letters
                     :layers layers :width width :heads heads :places places
                     :embedding embedding :placing placing :out out :blocks (nreverse blocks)
                     :numbers numbers
@@ -542,7 +550,7 @@
 (defun page (lesson)
   (let* ((model (lesson-model lesson)) (step (model-step model)) (names (model-names model)))
     (append (list (heading "The names")
-                  (row "How many" (format nil "~D" (length names)))
+                  (row "How many" (format nil "~D" (model-given model)))
                   (row "Their characters" (model-letters model))
                   (heading "The model")
                   (row "Its numbers" (format nil "~D" (length (model-numbers model))))

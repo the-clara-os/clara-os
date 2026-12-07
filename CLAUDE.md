@@ -3264,16 +3264,35 @@ Rules:
   to do for long asks the same way. lisp/names.txt is makemore's file,
   unchanged, and is replaced by hand like the fonts and the roots: its
   SHA-256 is in DESIGN.md, its license in lisp/LICENSE.names, and the
-  tests and the manual count its names. What the manual shows of Sara
-  at a prompt is typed at an emulated kernel on CI, where a name takes
-  up to a second, in the boot that types the whole manual in its minute
-  and a half. That boot took 66 to 70 s on CI's slow runners before
-  Sara and 83 s with a lesson of ten names and a model of three, so
-  they are two and two, and nothing leaves a thread learning behind it.
-  What a chapter's transcript adds to that boot is read in the log of
-  a slow runner (`boottest manual: ok after`, where `compiled itself
-  and boot.lisp in` says 4,000 ms or more) before a pull request's
-  description is called done. The window's rows
+  tests and the manual count its names. A model keeps only the names
+  that it will come to (`given` is how many there were): what a window
+  keeps alive, every collection of the machine goes through for as long
+  as the window is open. What the manual shows of Sara is typed at an
+  emulated kernel on CI, where a name takes up to a second, in the boot
+  that types the whole manual in its minute and a half. That boot took
+  66 to 70 s on CI's slow runners before Sara and 83 s with a lesson
+  left learning in its window, of ten names and of two alike: a thread
+  that learns shares the processor with the lines that are typed after
+  it, and both collect with whatever it keeps alive. So the transcript
+  closes the window as soon as it has seen it, Ctrl-Q through
+  `clara.windows:key-typed` and `join-thread` on what `launch` gave, in
+  one `let`, and nothing leaves a thread learning behind it. What a
+  chapter's transcript adds to that boot is measured where it is typed,
+  in the manual's own session (the time and `(room)` typed before and
+  after the chapter in a copy of build/manual-first.txt, `NO_HVF=1`),
+  not at a first prompt, and read in the log of a slow runner
+  (`boottest manual: ok after`, where `compiled itself and boot.lisp
+  in` says 4,000 ms or more) before a pull request's description is
+  called done. And no transcript makes something of an application's in
+  a `defvar`: a `defvar` typed at a prompt is written down in
+  /home/defined.lisp and evaluated again by the machine that the manual
+  starts again, before the application's file is loaded, where
+  `clara.sara:` cannot be read and everything after it in the file is
+  passed over with it; and one that launches opens its window there.
+  The model goes into its variable with `setq`. The second boot's log
+  says what it loaded and what it passed over (`home:` in
+  build/boot-manual-again.log), and no line of a session asks: read it
+  after a change to what the manual types. The window's rows
   are `lesson-rows` of the tests, written a second time, and the keys
   are tried in the middle of a name as well, through the window's own
   events.

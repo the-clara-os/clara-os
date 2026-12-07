@@ -2536,14 +2536,16 @@ NIL
     </ul>
 
     <h3 id="sara">Sara, a small language model</h3>
-    <p><code>Sara</code> in the list opens a window in which a language model learns names. It is a model of the kind that is called a GPT, as small as one can be and still be one: 4192 numbers, and the sums that lead from the characters of a name so far to a guess at the one that comes next. It reads a name a character at a time, hears how wrong each guess was, and moves every one of its numbers a little the way that would have made the guesses less wrong; and from what it has learned it makes up names that nobody gave it. The names that it learns from are 32033 given names, the file <code>names.txt</code> among <a href="#listing">the system's own</a>. A lesson is a thousand of them. From a prompt, what comes after the name says what the lesson is to be otherwise, here one of two names:</p>
+    <p><code>Sara</code> in the list opens a window in which a language model learns names. It is a model of the kind that is called a GPT, as small as one can be and still be one: 4192 numbers, and the sums that lead from the characters of a name so far to a guess at the one that comes next. It reads a name a character at a time, hears how wrong each guess was, and moves every one of its numbers a little the way that would have made the guesses less wrong; and from what it has learned it makes up names that nobody gave it. The names that it learns from are 32033 given names, the file <code>names.txt</code> among <a href="#listing">the system's own</a>. A lesson is a thousand of them. From a prompt, <code>launch</code> gives the lesson's thread once the window is open, and the thread ends when the window closes. Here the window is closed again as soon as it is there: <code>clara.windows:key-typed</code> stands in for a key, as it does for <a href="#own">a window of your own</a>, and 17 is the code of <kbd>Ctrl-Q</kbd>.</p>
 <pre class="session">&gt; (find-package "CLARA.SARA")
 NIL
-&gt; (clara.windows:launch "Sara" :steps 2)
-#&lt;THREAD "Sara"&gt;
-&gt; (list (package-name (find-package "CLARA.SARA"))
-        (clara.windows:window-title (clara.windows:focused-window)))
-("CLARA.SARA" "Sara")</pre>
+&gt; (let ((lesson (clara.windows:launch "Sara")))
+    (list (clara.windows:window-title (clara.windows:focused-window))
+          (clara.windows:key-typed 17)
+          (clara:join-thread lesson)))
+("Sara" 17 NIL)
+&gt; (package-name (find-package "CLARA.SARA"))
+"CLARA.SARA"</pre>
     <p>The window has four headings. Under <code>The names</code> it says how many names there are and which characters they are made of, and under <code>The model</code> how many numbers the model has and what its shape is. Under <code>Learning</code> it says how many names the model has learned from so far, which one was the last, how wrong the model was about that one, which is called its loss, and how wrong it was of late, over the last twenty names or so. That last number is the one to watch. One name is easy and the next is not, so the loss of a name goes up and down; the loss of late begins near 3.3, which is what a guess among 27 characters that are as likely comes to, and is about 2.3 at the end of a lesson. Under <code>What it makes up</code> there is a row for each time that the model made names up, five at a time, which it does after every hundredth name and after the last. The first rows are letters in a heap, <code>ontvtlo, dyfec, cvo</code>, and the last could mostly be names: <code>cariti, mil, tendan, kona, kaven</code>.</p>
     <p>The last row says what the model is doing, and what the keys do:</p>
     <table class="wrap">
@@ -2551,7 +2553,7 @@ NIL
       <tr><td><kbd>Enter</kbd></td><td>has it make up five names now, whether it learns, waits or has learned from all its names.</td></tr>
       <tr><td><kbd>Ctrl-Q</kbd>, the <code>x</code> in the title</td><td>close the window, which is the end of the model.</td></tr>
     </table>
-    <p>What a lesson can be told after the name:</p>
+    <p>What a lesson can be told after the name, as in <code>(clara.windows:launch "Sara" :steps 5000 :every 500)</code>:</p>
     <table class="wrap">
       <tr><td><code>:steps</code></td><td>how many names the model learns from, 1000 unless it is told. It goes through them in an order that chance gives them, and begins again when it has been through them all.</td></tr>
       <tr><td><code>:every</code></td><td>after how many names it makes some up, 100 unless it is told.</td></tr>
@@ -2559,14 +2561,12 @@ NIL
       <tr><td><code>:layers</code>, <code>:width</code>, <code>:heads</code>, <code>:places</code></td><td>the shape of the model: how many times a guess goes through the model's sums (1), how many numbers stand for a character on the way (16), into how many parts those are taken for looking back at the characters before (4, and the width has to divide by it), and how many characters of a name the model looks at (16). A larger model has more numbers and takes longer over a name.</td></tr>
       <tr><td><code>:columns</code>, <code>:rows</code>, <code>:x</code>, <code>:y</code>, <code>:font</code></td><td>do for this window what they do for Emma's. Without them it is 62 cells wide and has 22 rows above its last, ten of them for what the model makes up, and is written in <a href="#letters">the letters of the windows of text</a>, unless the screen has no room for 62 cells of those, where it is written in the console's.</td></tr>
     </table>
-    <p>The model can be had without the window. <code>clara.sara:read-names</code> gives the names of a file, a string to the line, and the system's own names when it is told no file. <code>clara.sara:make-model</code> makes a model of a list of names, with <code>:steps</code> and the four keys of its shape as above. <code>clara.sara:learn</code> has a model learn from its next name, or from as many as it is told, and gives the loss of the last of them, or <code>NIL</code> once the model has learned from as many names as it was to. <code>clara.sara:make-up</code> gives a name that the model makes up.</p>
-<pre class="session">&gt; (defvar *names* (clara.sara:read-names))
-*NAMES*
-&gt; (length *names*)
+    <p>The model can be had without the window. <code>clara.sara:read-names</code> gives the names of a file, a string to the line, and the system's own names when it is told no file. <code>clara.sara:make-model</code> makes a model of a list of names, with <code>:steps</code> and the four keys of its shape as above. <code>clara.sara:learn</code> has a model learn from its next name, or from as many as it is told, and gives the loss of the last of them, or <code>NIL</code> once the model has learned from as many names as it was to. <code>clara.sara:make-up</code> gives a name that the model makes up. The model is put into its variable with <code>setq</code>: a <code>defvar</code> that made it would be <a href="#defined">written down</a> as it stands and done again in every new world, before Sara is loaded, where its names cannot be read.</p>
+<pre class="session">&gt; (length (clara.sara:read-names))
 32033
-&gt; (defvar *model* (clara.sara:make-model *names* :steps 2))
+&gt; (defvar *model* nil)
 *MODEL*
-&gt; *model*
+&gt; (setq *model* (clara.sara:make-model (clara.sara:read-names) :steps 2))
 #&lt;a model of 4192 numbers that has learned from 0 of 2 names&gt;
 &gt; (list (floatp (clara.sara:learn *model*)) *model*)
 (T #&lt;a model of 4192 numbers that has learned from 1 of 2 names&gt;)
@@ -2574,15 +2574,15 @@ NIL
         (stringp (clara.sara:make-up *model*)))
 (T NIL T)</pre>
     <p>A whole lesson at a prompt looks like this. What chance gives is different every time, so the loss and the names here are one lesson's, and yours will be others:</p>
-<pre><code>&gt; (defvar *whole* (clara.sara:make-model *names*))
-*WHOLE*
-&gt; (clara.sara:learn *whole* 1000)
+<pre><code>&gt; (setq *model* (clara.sara:make-model (clara.sara:read-names)))
+#&lt;a model of 4192 numbers that has learned from 0 of 1000 names&gt;
+&gt; (clara.sara:learn *model* 1000)
 2.1276147
-&gt; (list (clara.sara:make-up *whole*) (clara.sara:make-up *whole*) (clara.sara:make-up *whole*))
+&gt; (list (clara.sara:make-up *model*) (clara.sara:make-up *model*) (clara.sara:make-up *model*))
 ("nazani" "mavonly" "jaran")
-&gt; (clara.sara:make-up *whole* :temperature 0.1)
+&gt; (clara.sara:make-up *model* :temperature 0.1)
 "saria"
-&gt; (clara.sara:make-up *whole* :temperature 2.0)
+&gt; (clara.sara:make-up *model* :temperature 2.0)
 "vrvovaxlb"</code></pre>
     <p><code>:temperature</code> says how much chance has to say in a name that is made up. It is 0.5 unless it is told. Nearer nothing, the model keeps to what it finds likeliest, and makes up the same few names again and again; above one, it finds little unlikely.</p>
     <p>What to know about Sara as it is now:</p>

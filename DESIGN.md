@@ -6020,13 +6020,48 @@ pull request names them.
   second to a second. The values that a name makes, some fifty
   thousand for one of six letters, are garbage after it, and the
   collector ran 1,112 times in a boot that learned from a thousand
-  names, in a heap of 24 MiB with 14 MiB free at the end. What the
-  manual shows of Sara at a prompt is therefore small: a lesson of two
-  names in the window, and a model that learns from two at a prompt,
-  4 s in all on the Mac with the processor emulated. It was ten names
-  and three at first, 7.5 s there, and the boot that types the manual
-  took 83 s of its minute and a half on one of CI's slow runners, where
-  it had taken 66 to 70 s before Sara.
+  names, in a heap of 24 MiB with 14 MiB free at the end.
+- **A model keeps the names that it will come to, and no others**: the
+  first so many of the order that chance gave them all, and how many it
+  was given as a number, for the window's row. A lesson of a thousand
+  reads one name in thirty, and a collection goes through whatever is
+  alive: with the window of a lesson open, the heap in use was 5,677
+  KiB while the model kept all 32,033 and is 4,267 KiB, and 200
+  collections took 1,810 ms emulated on the Mac and take 1,280, for 870
+  without the window. Every other window pays that for as long as the
+  lesson's is open. The lesson itself is no quicker for it that three
+  lessons of each could show (18.6 to 19.4 s for a thousand names
+  before, 18.4 to 18.6 after, on the Mac at the processor's own speed).
+- **What the manual types of Sara** is a lesson that is launched and
+  closed again as soon as its window is there, Ctrl-Q through
+  `clara.windows:key-typed` and `join-thread` on what `launch` gave, in
+  one `let`; and a model that learns from two names at a prompt. It is
+  typed at a kernel in the boot that types the whole manual, which has
+  a minute and a half on CI. Two things about the first transcript were
+  wrong, and neither showed in a test that failed.
+  It left the lesson in its window. That boot took 83 s on CI's slow
+  runners where it had taken 66 to 70 s before Sara, with a lesson of
+  ten names and with one of two alike, so the lesson's length was not
+  what cost the time. The lesson learned in its thread beside the lines
+  that were typed after it, the two shared the processor, and each
+  collected with all the names alive: typed in the manual's own
+  session, emulated on the Mac, the chapter took 5.2 s that way and
+  takes 2.3 s, and the boot 31 s for main's 29. (Timed at a first
+  prompt the same lines had taken 4 s, and the first estimate for CI
+  was made from that: a chapter is timed where it is typed.)
+  And it made the names and the model in a `defvar` each. A `defvar`
+  typed at a prompt is written down in /home/defined.lisp as it stands,
+  and a world that is made anew, or one that comes back from an image
+  saved before it, evaluates it again. Sara's file is not loaded then:
+  the machine that the manual starts again found no package before the
+  colon of `clara.sara:read-names`, and passed over that form and
+  everything after it in the file. Nothing that is typed there asks for
+  what came after, so the boot passed; a launch in a `defvar`, tried
+  for the thread, opened a lesson's window in that machine, and that
+  was seen. So the thread is held in a `let`, the model goes into its
+  variable with `setq` after a `defvar` that gives it nothing, and the
+  manual says why. What the loader of /home does after a form that it
+  cannot read is issue #452.
 - **How it is held.** Under SBCL: the sums of a value against
   arithmetic done by hand; the model against the tests' plain one, as
   it begins and with every number five times as far from nothing; the
@@ -6034,13 +6069,15 @@ pull request names them.
   moves; Adam's first step, a hundredth for every number, and the rate
   that falls; a loss that falls and a name that is learned; the window
   cell by cell; the keys, also in the middle of a name; and the
-  application in its thread. 36 mistakes planted one at a time in
+  application in its thread. 42 mistakes planted one at a time in
   lisp/sara.lisp are each found. The four sums of floats are the
   processor's and SBCL's to the bit here (#280), and the roots, powers
   and logarithms are SBCL's answers (#281), so what holds there holds
   on the machine; the manual's transcript is typed at a kernel.
 - **What it left.** A lesson that is kept and taken up again (issue
-  #450).
+  #450), and what a world that is made anew does with a form of
+  /home/defined.lisp that names the package of an application that is
+  not loaded yet (issue #452).
 
 ## Conventions
 

@@ -15438,6 +15438,24 @@ second
                repeat 5
                collect (let ((before (loss-of model name)))
                          (eql before (clara.sara:learn model))))))
+;; A model that is to learn from fewer names than it was given keeps the
+;; ones that it will come to and no others: the first of the order that
+;; chance gave them all, as a model has them that keeps them all. How many
+;; it was given it knows still, its letters are the letters of them all,
+;; and it is as wrong about its first name as the other is about the same.
+(flet ((model (steps)
+         (let ((clara.sara::*chance* (counted-chance 6)))
+           (clara.sara:make-model '("ana" "bob" "cy" "dee" "ed") :steps steps :width 4 :heads 2 :places 4))))
+  (let ((few (model 2)) (all (model 5)) (more (model 9)))
+    (flet ((names (model)
+             (coerce (clara.sara::model-names model) 'list)))
+      (check '((2 5 5) (5 5 5) t t ("abcdenoy" "abcdenoy") t)
+             (list (mapcar #'length (list (names few) (names all) (names more)))
+                   (mapcar #'clara.sara::model-given (list few all more))
+                   (equal (names few) (subseq (names all) 0 2))
+                   (equal (names all) (names more))
+                   (list (clara.sara::model-letters few) (clara.sara::model-letters all))
+                   (eql (clara.sara:learn few) (clara.sara:learn all)))))))
 ;; Adam's rule. The first name moves every number that has a slope by a
 ;; hundredth, whatever the slope is. The second moves them half as far in a
 ;; model that is to learn from two names as in one that has a thousand
@@ -15684,6 +15702,39 @@ second
                                (clara.sara::happened lesson '(:key 17))
                                (clara.sara::lesson-done lesson))
                         (wrong-pixels))))
+      (setf (symbol-function 'clara.sara:make-up) make-up))
+    (clara.windows:close-window (clara.sara::lesson-window lesson))))
+;; A lesson that is to learn from fewer names than it was given, two of
+;; three: the window says how many names there are, not how many of them
+;; the model keeps, and the last one is each of those two in its turn.
+(let* ((clara.sara::*chance* (counted-chance 3))
+       (lesson (clara.sara::open-lesson :names '("ana" "bob" "cy") :steps 2 :every 4 :width 4 :heads 2 :places 4
+                                        :rows 15 :x -380 :y 45))
+       (model (clara.sara::lesson-model lesson))
+       (kept (coerce (clara.sara::model-names model) 'list))
+       (make-up #'clara.sara:make-up))
+  (flet ((cells (so-far name made-up status)
+           (clara.sara::render lesson)
+           (wrong-cells (clara.sara::lesson-surface lesson)
+                        (lesson-rows 15 '("3" "abcnoy" "264" "layers 1, heads 2, width 4, places 4")
+                                     (if name
+                                         (list so-far name (format nil "~,4F" (clara.sara::model-loss model))
+                                               (format nil "~,4F" (clara.sara::lesson-of-late lesson)))
+                                         (list so-far "" "" ""))
+                                     made-up status)
+                        nil *lesson-tints*)))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'clara.sara:make-up)
+                 (let ((names (list "cy")))
+                   (lambda (model &key temperature)
+                     (declare (ignore model temperature))
+                     (pop names))))
+           (check '(2 3 0) (list (length kept) (clara.sara::model-given model) (cells "0 of 2" nil nil *learns*)))
+           (clara.sara::learn-one lesson)
+           (check 0 (cells "1 of 2" (first kept) nil *learns*))
+           (clara.sara::learn-one lesson)
+           (check 0 (cells "2 of 2" (second kept) '((2 . "cy")) *has-learned*)))
       (setf (symbol-function 'clara.sara:make-up) make-up))
     (clara.windows:close-window (clara.sara::lesson-window lesson))))
 ;; A lesson that is told its names and nothing else: the window of 62 cells

@@ -6681,17 +6681,35 @@ Infrastructure, done:
   against what the loss does when the number moves; Adam's first step;
   a name that is learned in forty times; the window cell by cell, and
   its keys, also in the middle of a name; the application in its
-  thread. 36 mistakes planted in lisp/sara.lisp one at a time are each
+  thread. 42 mistakes planted in lisp/sara.lisp one at a time are each
   found. The tests found one of the first draft's own: a guess that
   was sure and wrong gave the character that came a share of nothing,
   and the logarithm of that would have ended the lesson with an error;
   the loss is worked out another way now, which is a number whatever
-  the guess. What the manual shows of Sara is typed at a kernel: a
-  lesson of two names and a model that learns from two. With ten and
-  three the boot that types the manual took 83 s of its minute and a
-  half on one of CI's slow runners, where it had taken 66 to 70 s; with
-  the processor emulated on the Mac it takes 33 s now, for 36 then and
-  main's 29.
+  the guess.
+  What the manual shows of Sara is typed at a kernel: a lesson that is
+  launched and closed again with Ctrl-Q as soon as its window is there,
+  and a model that learns from two names at a prompt. The first
+  transcript left the lesson in its window, and the boot that types the
+  manual took 83 s of its minute and a half on CI's slow runners, where
+  it had taken 66 to 70 s, with a lesson of ten names and with one of
+  two alike. The lesson's length was not what cost the time: the lesson
+  learned in its thread beside the lines that were typed after it, the
+  two shared the processor, and each collected with all the names
+  alive. Typed in the manual's own session, emulated on the Mac, the
+  chapter took 5.2 s that way and takes 2.3 s; the boot takes 31 s
+  there for main's 29. A model keeps the names that it will come to
+  and no others since then: with a lesson's window open, 200
+  collections took 1,810 ms emulated while it kept all 32,033, and
+  take 1,280 ms, for 870 without the window.
+  That transcript also made the names and the model in a `defvar`
+  each, which is written down in /home/defined.lisp and evaluated again
+  by a machine that is started again: there Sara's file is not loaded
+  yet, `clara.sara:` could not be read, and that form and everything
+  after it in the file was passed over. No transcript asked for what
+  came after it, so the boot passed. The model goes into its variable
+  with `setq` now, the manual says why, and what the loader does after
+  a form that it cannot read is issue #452.
   The boot that collects at every safe point took 454 and 455 s for
   main's 458 and 459, emulated on the Mac and four at once, with 73,072
   and 73,072 collections for the texts for main's 73,072 and 73,073.
