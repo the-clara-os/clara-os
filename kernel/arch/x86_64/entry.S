@@ -163,7 +163,9 @@ lisp_native_enter:
  * is called is such code too, and no safe point has anything to look at,
  * this goes straight on into it, and it returns to whoever called this.
  * Everything else is C's to sort out: another kind of function, something
- * that is no function, a safe point (lisp_native_slow_call). */
+ * that is no function, a safe point (lisp_native_slow_call, which is told
+ * how many arguments there are and whose call this is, by its local
+ * variables). */
     .globl lisp_native_call
 lisp_native_call:
     lea (,%rdx,8), %r10
@@ -190,6 +192,7 @@ lisp_native_call:
     jmp *%rax
 2:  mov %rbx, MACHINE_SP(%r15)
     mov %rdx, %rcx
+    mov %rsi, %rdx
     sub $40, %rsp                   /* 32 bytes for the callee, and 8 that put the stack right for a call */
     call lisp_native_slow_call
     add $40, %rsp

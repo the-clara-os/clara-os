@@ -2407,12 +2407,21 @@
   (let ((restart (find-restart 'use-value condition)))
     (if restart (invoke-restart restart value))))
 
-;; There is no debugger yet. What stands in for one where a listener runs
-;; is the restart ABORT that the listener offers around every form: the
-;; condition is said on the terminal, as a listener says an error, and the
-;; form is given up. Anywhere else the condition goes to the top level of
-;; its thread as one that nothing handled.
+;; The debugger is Lisp that is loaded after this file (lisp/listener.lisp),
+;; and it says that it is there with CLARA:PROVIDE-DEBUGGER, which it gives
+;; its function: that is called with the condition, lets somebody look at
+;; what happened and choose a restart, and returns only when it is not for
+;; this thread or nobody answers it. What stands in for a debugger then,
+;; and where there is none, is the restart ABORT that a listener offers
+;; around every form: the condition is said on the terminal, as a listener
+;; says an error, and the form is given up. Anywhere else the condition
+;; goes to the top level of its thread as one that nothing handled.
+(defvar %debugger nil)
+
 (defun %give-up (what condition)
+  (let ((debugger %debugger))
+    (when debugger
+      (funcall debugger condition)))
   (let ((restart (find-restart 'abort condition)))
     (when restart
       (fresh-line *query-io*)
@@ -2424,7 +2433,8 @@
 ;; what a program calls for a condition that it cannot go on from. The
 ;; function in *DEBUGGER-HOOK* is asked first, with the condition and
 ;; itself, and with the variable NIL meanwhile; it leaves, or it returns
-;; and the condition is given up.
+;; and the condition is the debugger's, which gives it up when it returns
+;; too.
 (defun invoke-debugger (condition)
   (let ((hook *debugger-hook*))
     (when hook
@@ -2433,8 +2443,9 @@
   (%give-up "error" condition))
 
 ;; (break "now at ~A" place) stops a program where it stands, and no
-;; handler is asked: for whoever is looking for a mistake. CONTINUE is
-;; offered, for the debugger that will let somebody choose it.
+;; handler is asked, nor the function in *DEBUGGER-HOOK*: for whoever is
+;; looking for a mistake. CONTINUE is offered, which the debugger lets
+;; somebody choose, and the program goes on behind the BREAK then.
 (defun break (&optional (control "BREAK was called") &rest arguments)
   (restart-case (%give-up "break" (apply #'%condition 'simple-condition control arguments))
     (continue () :report "Return from BREAK." nil)))
@@ -2523,7 +2534,7 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file provide-format provide-loop provide-entropy *time-zone*))
+          volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -2618,6 +2629,14 @@
 ;; stands for, of the forms that it was written with.
 (defun provide-loop (&optional function)
   (setq cl::%looper function)
+  nil)
+
+;; The debugger says that it is there (lisp/listener.lisp): FUNCTION is
+;; called with the condition by INVOKE-DEBUGGER, after the function in
+;; *DEBUGGER-HOOK*, and by BREAK. Without a function a condition that gets
+;; that far is given up again, as the comment on INVOKE-DEBUGGER says.
+(defun provide-debugger (&optional function)
+  (setq cl::%debugger function)
   nil)
 
 ;; The world is saved: all that is in the heap goes into a file, and a

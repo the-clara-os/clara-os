@@ -460,9 +460,14 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
  * So the instructions are written once, here, whoever runs the function,
  * and the two cannot come to mean different things. Such a call keeps its
  * records and its count of bindings in two words of the value stack
- * after its local variables, where this finds them and leaves them
- * (LISP_NATIVE_HIDDEN, eval.h), and the place that one of its records
- * names is counted in bytes from the beginning of its code. */
+ * after its local variables and the word that says where the call came
+ * from, where this finds them and leaves them (LISP_NATIVE_HIDDEN, eval.h),
+ * and the place that one of its records names is counted in bytes from the
+ * beginning of its code.
+ *
+ * A call that begins here says where it came from, in the word after its
+ * local variables, and is the innermost for as long as it lasts (g_call,
+ * eval.h). */
 enum { CALL, STEP, UNWIND };
 
 static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned argc, lisp *argv, const int mode,
@@ -477,7 +482,7 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
     unsigned variables = small(code[LISP_CODE_LOCALS]), depth = small(code[LISP_CODE_DEPTH]);
     unsigned hidden = fn->entry ? small(lisp_as_native(code[LISP_CODE_NATIVE])->hidden) : 0;
     unsigned bound = g_bound, i, a, b, n;
-    lisp *records = NULL, *state = locals + variables, *r, *args, value = LISP_NIL, other, tag, symbol;
+    lisp *records = NULL, *link = locals + variables, *state = link + 1, *r, *args, value = LISP_NIL, other, tag, symbol;
     uint64_t pc = 0, word, block = fn->entry ? (uint64_t)fn->entry - NATIVE_FAST : 0;
     int stepped = 0, landed = 0;
     int64_t sum;
@@ -491,6 +496,8 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
         if (!arguments(f, code, argc, argv, locals, NULL))
             return LISP_NIL;
         base[0] = f; /* in use for as long as it runs, whatever its name comes to mean meanwhile */
+        *link = (lisp)(uintptr_t)g_call;
+        g_call = locals;
         g_sp = state;
         if (fn->entry) {
             /* The processor runs it. This is the way in for everybody who is not such code himself:
@@ -502,6 +509,7 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
             }
             g_entered++;
             value = lisp_native_enter((const void *)(uintptr_t)block, locals, f, &lisp_machine, LISP_NIL);
+            g_call = (lisp *)(uintptr_t)*link;
             g_sp = base;
             return value;
         }
@@ -990,6 +998,7 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
         unbind(bound);
         if (mode != CALL)
             return block + NATIVE_LEAVE; /* the code gives the stack back itself, and says NIL */
+        g_call = (lisp *)(uintptr_t)*link;
         g_sp = base;
         return value;
     }
@@ -1002,9 +1011,11 @@ lisp lisp_call_compiled(lisp f, unsigned argc, lisp *argv)
 
 /* The same machine for code for the processor: the instructions that it
  * does not do itself, and the records. One copy of it serves both, which
- * is why the mode is no constant here. */
+ * is why the mode is no constant here. Whatever is called from here is
+ * called in the call whose local variables these are (g_call, eval.h). */
 static uint64_t native(lisp *locals, int mode, uint64_t word)
 {
+    g_call = locals;
     return machine(0, 0, locals, mode, word);
 }
 
@@ -1024,6 +1035,7 @@ uint64_t lisp_native_unwinding(lisp *locals)
  * through lisp_native_slow_call, and comes to its safe point there.) */
 uint64_t lisp_native_safe_point(lisp *locals)
 {
+    g_call = locals;
     watched_native();
     return safe_point() ? 0 : native(locals, UNWIND, 0);
 }
@@ -1034,7 +1046,7 @@ uint64_t lisp_native_safe_point(lisp *locals)
 uint64_t lisp_native_finish(lisp *locals)
 {
     const lisp *code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
-    lisp *state = locals + small(code[LISP_CODE_LOCALS]);
+    lisp *state = locals + small(code[LISP_CODE_LOCALS]) + 1;
 
     for (lisp *records = (lisp *)(uintptr_t)state[0]; records;)
         records = retire(records);
@@ -1079,23 +1091,37 @@ lisp lisp_native_closure(lisp code, uint64_t count, const lisp *top)
  * more to it than required parameters. The arguments become the local
  * variables where they are, with the rest of the call's words after them.
  * Says 0 when the call can go on, and otherwise where it ends, with the
- * error made. */
-uint64_t lisp_native_arguments(lisp f, uint64_t argc)
+ * error made.
+ *
+ * CALLER is the call that this one is made in, its local variables. It is
+ * where this call says that it came from; and when the arguments are not
+ * what the function takes, the functions that HANDLER-BIND bound are
+ * called here, while the call that got them wrong is still the innermost
+ * and can be looked at (lisp_error, eval.c): there is nothing of this call
+ * yet to be in the way, and what the caller holds is under its arguments. */
+uint64_t lisp_native_arguments(lisp f, uint64_t argc, lisp *caller)
 {
     const struct lisp_function *fn = lisp_as_function(f);
     const lisp *code = lisp_as_vector(fn->code)->items;
     unsigned hidden = small(lisp_as_native(code[LISP_CODE_NATIVE])->hidden);
-    lisp *locals = g_sp - argc, *state = locals + small(code[LISP_CODE_LOCALS]);
+    lisp *locals = g_sp - argc, *link = locals + small(code[LISP_CODE_LOCALS]), *state = link + 1;
     uint64_t leave = (uint64_t)fn->entry - NATIVE_FAST + NATIVE_LEAVE;
 
+    g_call = caller;
     if (lisp_out_of_stack())
         return leave;
     if (state + hidden + small(code[LISP_CODE_DEPTH]) + argc > g_stack + STACK_SLOTS) {
         stack_is_full();
         return leave;
     }
-    if (!arguments(f, code, (unsigned)argc, locals, locals, state + hidden))
+    if (!arguments(f, code, (unsigned)argc, locals, locals, state + hidden)) {
+        if (g_unwind.to == SIGNALLING) {
+            watched_native();
+            lisp_handle();
+        }
         return leave;
+    }
+    *link = (lisp)(uintptr_t)caller;
     if (hidden) {
         state[0] = 0;
         state[1] = lisp_fixnum(g_bound);
@@ -1107,19 +1133,95 @@ uint64_t lisp_native_arguments(lisp f, uint64_t argc)
 /* The call that lisp_native_call (entry.S) does not do alone: the function
  * is none that the processor runs, it is no function at all, or a safe
  * point has something to look at. The function and its ARGC arguments are
- * on top of the value stack, and go from it. */
-lisp lisp_native_slow_call(uint64_t argc)
+ * on top of the value stack, and go from it. LOCALS are the local
+ * variables of the call that is making this one.
+ *
+ * A condition that came up in a function in C, and that waits for the
+ * functions of HANDLER-BIND, has them called here and not where the code
+ * comes to look at the exit: a function that makes no record does not look
+ * at all and is simply over (lisp/native.lisp), and its call would be gone
+ * by the time somebody asks what led to the condition. What the code holds
+ * is on the stack under the arguments, as at any call. */
+lisp lisp_native_slow_call(uint64_t argc, lisp *locals)
 {
     lisp *args = g_sp - argc, f = args[-1], function = lisp_is_symbol(f) ? lisp_as_symbol(f)->function : f, value;
 
+    g_call = locals;
     /* A call of anything but a function in C is a safe point, here as for the machine. */
     if (!lisp_is(function, LISP_FUNCTION) || lisp_function_kind(function) != LISP_PRIMITIVE) {
         watched_native();
         g_slow++;
     }
     value = call(f, (unsigned)argc, args);
+    if (g_unwind.to == SIGNALLING) {
+        watched_native();
+        value = lisp_handle();
+    }
     g_sp = args - 1;
     return value;
+}
+
+/* One more element at the end of a list that is being made: *END is its
+ * last cons, before and after. */
+static void append(lisp *end, lisp value)
+{
+    lisp cell = lisp_cons(value, LISP_NIL);
+
+    lisp_as_cons(*end)->cdr = cell;
+    *end = cell;
+}
+
+/* (clara:backtrace): the calls that the thread is in the middle of, the
+ * innermost first, which is the call that this was called in. Each is a
+ * list of the function and its arguments as they are now: what its
+ * parameters hold, which is what it was given unless it has changed them
+ * since. A parameter that has no value yet, an optional one whose default
+ * is still to be worked out, ends the positional ones; of a parameter for
+ * the rest, the elements are shown, which are the keywords too when the
+ * function takes both; and a keyword's parameter is shown behind its
+ * keyword once it has a value. What a call has besides parameters is not
+ * shown.
+ *
+ * The calls are the ones of compiled functions, each of which says where
+ * it came from (g_call, eval.h). A function in C is no call here, and
+ * neither is one that the evaluator walks, of which a world that is loaded
+ * has none. A call lies above the one that it came from, so the way is
+ * down the stack and ends; a list that a function has put into its
+ * parameter for the rest need not end, and is followed no further than a
+ * stack has words. Nothing here comes to a safe point. */
+LISP_PRIMITIVE(lisp_p_backtrace)
+{
+    lisp calls = lisp_cons(LISP_NIL, LISP_NIL), last = calls;
+
+    (void)argc;
+    (void)argv;
+    for (const lisp *locals = g_call, *next; locals; locals = next) {
+        const lisp *code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
+        unsigned positional = small(code[LISP_CODE_REQUIRED]) + small(code[LISP_CODE_OPTIONAL]), i;
+        lisp shown = lisp_cons(locals[-1], LISP_NIL), end = shown;
+
+        for (i = 0; i < positional && locals[i] != LISP_UNBOUND; i++)
+            append(&end, locals[i]);
+        if (code[LISP_CODE_REST] != LISP_NIL) {
+            lisp rest = locals[positional];
+
+            for (i = 0; i < STACK_SLOTS && lisp_is_cons(rest); i++, rest = lisp_as_cons(rest)->cdr)
+                append(&end, lisp_as_cons(rest)->car);
+        } else if (code[LISP_CODE_KEYS] != LISP_NIL) {
+            const struct lisp_vector *keys = lisp_as_vector(code[LISP_CODE_KEYS]);
+
+            for (i = 0; i < lisp_length(keys->header); i++)
+                if (locals[positional + i] != LISP_UNBOUND) {
+                    append(&end, keys->items[i]);
+                    append(&end, locals[positional + i]);
+                }
+        }
+        append(&last, shown);
+        next = (const lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+        if (next && (next >= locals || next <= g_stack))
+            panic("lisp: a call on the value stack says that it came from a call that is not under it");
+    }
+    return lisp_as_cons(calls)->cdr;
 }
 
 /* Code, looked at before it is made a function: whether the machine can run

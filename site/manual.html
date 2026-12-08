@@ -307,7 +307,7 @@ ONE
     </table>
     <p>That is all the editing there is at this prompt. The arrow keys do nothing here, and no line that was typed before can be called back: that is for a REPL window, below. In a terminal on the serial port, the terminal's own copy and paste do what is missing: many forms can be pasted at once.</p>
     <p>The keyboard is read as one of the United States, with <kbd>Shift</kbd>, <kbd>Ctrl</kbd> and <kbd>Caps Lock</kbd>, and a key that is held down repeats. What is typed on the serial port can be any character, as UTF-8. The screen shows the characters of ASCII, and a box for any other; in a <a href="#windows">window</a>, an <a href="#emoji">emoji</a> is its picture.</p>
-    <p>A REPL <a href="#windows">window</a> has the same keys, and more: there <kbd>Ctrl-D</kbd> closes the window, and the machine goes on; the arrows left and right move <a href="#cursor">the cursor</a> through the line, so that it can be changed anywhere, and <kbd>Delete</kbd> takes out the character that the cursor stands at; the arrows up and down bring back <a href="#history">the lines that were typed before</a>; and <kbd>Page Up</kbd> and <kbd>Page Down</kbd> show <a href="#back">what has left the window</a>. It also shows which <a href="#parentheses">parentheses</a> of what you type belong together, and what it shows can be <a href="#copying">highlighted, copied and put in again</a>, <kbd>Ctrl-C</kbd> and <kbd>Ctrl-V</kbd>.</p>
+    <p>A REPL <a href="#windows">window</a> has the same keys, and more: there <kbd>Ctrl-D</kbd> closes the window, and the machine goes on; the arrows left and right move <a href="#cursor">the cursor</a> through the line, so that it can be changed anywhere, and <kbd>Delete</kbd> takes out the character that the cursor stands at; the arrows up and down bring back <a href="#history">the lines that were typed before</a>; and <kbd>Page Up</kbd> and <kbd>Page Down</kbd> show <a href="#back">what has left the window</a>. It also shows which <a href="#parentheses">parentheses</a> of what you type belong together, and what it shows can be <a href="#copying">highlighted, copied and put in again</a>, <kbd>Ctrl-C</kbd> and <kbd>Ctrl-V</kbd>. A form that fails there stops in <a href="#debugger">the debugger</a>.</p>
     <p>The screen holds 100 columns and 37 rows at 800 by 600 pixels, and what scrolls off its top is gone: that is the screen of the first prompt, before there are windows. A REPL window keeps its rows, and the terminal on the serial port keeps whatever a terminal keeps.</p>
 
     <h3 id="errors">Mistakes</h3>
@@ -320,6 +320,7 @@ error: the function NO-SUCH-FUNCTION is not defined
 <kbd>Ctrl-C</kbd>
 error: interrupted from the keyboard</pre>
     <p>A form that does not end, like that <code>(loop)</code>, runs until <kbd>Ctrl-C</kbd> stops it. So does one that waits for something that never comes.</p>
+    <p>That is the prompt of the console. In a REPL <a href="#windows">window</a> a form that fails is not given up at once: it stops where it failed, in <a href="#debugger">the debugger</a>, and the console does the same when it is told to.</p>
   </section>
 
   <section id="language">
@@ -689,7 +690,145 @@ break: at NOON</pre>
     <p><code>restart-case</code> evaluates a form with restarts in force. A clause is a name, the arguments that it takes, and forms: <code>(invoke-restart 'fill-up)</code> leaves the form for that clause, and the values of its forms are the values of the <code>restart-case</code>. Before the forms, <code>:report</code> says what the restart does, in a string or with a function of a stream; <code>:interactive</code> names a function that makes the list of its arguments, for <code>invoke-restart-interactively</code>; and <code>:test</code> one that is given a condition and says whether the restart is for it. <code>find-restart</code> gives the innermost restart of a name, or <code>nil</code>, and <code>compute-restarts</code> all that are in force, the innermost first; <code>restart-name</code> gives the name of one, and <code>~A</code> writes what it says for itself. <code>with-simple-restart</code> is a <code>restart-case</code> of one clause, which takes nothing and gives <code>nil</code> and <code>t</code>. <code>restart-bind</code> binds a function to a name, and nothing is left when it is invoked unless the function leaves.</p>
     <p>Common Lisp names five restarts, and has a function for each that invokes the innermost one of the name: <code>abort</code>; <code>continue</code>, which <code>cerror</code> and <code>assert</code> offer; <code>muffle-warning</code>, which <code>warn</code> offers, so that the warning is not written; <code>use-value</code>; and <code>store-value</code>, which <a href="#types"><code>check-type</code></a> offers: the value goes into the place, and the place is looked at again. Each takes a condition for its last argument, and then passes over a restart that belongs to another condition. <code>continue</code>, <code>use-value</code> and <code>store-value</code> do nothing when no restart has the name.</p>
     <p><code>(assert test)</code> is an error when the test is not true, which says so, or says what a string and its arguments make: <code>(assert (&gt; n 0) () "~A is not above zero" n)</code>. Whoever continues has the test made again. With places in the list after the test, <code>(assert (&gt; n 0) (n))</code>, whoever continues is asked at the terminal for a new value of each first.</p>
-    <p>There is no debugger yet. Where one would stop, <code>invoke-debugger</code> calls the function in <code>*debugger-hook*</code> with the condition and itself, when there is one, and then says the condition and gives up what was typed, through the restart <code>abort</code> that a prompt offers around every form. An error that nothing in a form handled goes to that function too, before it is said. <code>break</code> comes to the same without asking any handler: for now it stops a program where it stands, and nothing goes on from there. <code>(abort)</code> gives up what was typed without a word.</p>
+    <p><code>invoke-debugger</code> is where an error ends up that no handler took, and what a program calls with a condition that it cannot go on from. It calls the function in <code>*debugger-hook*</code> with the condition and itself, when there is one, and when that returns the condition is <a href="#debugger">the debugger's</a>. <code>break</code> comes to the debugger without asking any handler or that function, and offers the restart <code>continue</code>: it stops a program where it stands, for whoever is looking for a mistake. Where there is no debugger to stop in, at the prompt of the console as it begins, both say the condition and give up what was typed, through the restart <code>abort</code> that a prompt offers around every form: that is the last line above. <code>(abort)</code> gives up what was typed without a word.</p>
+
+    <h3 id="debugger">The debugger</h3>
+    <p>A form that fails in a REPL <a href="#windows">window</a> is not given up. It stops where it failed, in the debugger, which is made after SBCL's: it says what happened, lists the restarts that are in force there, the innermost first, shows the call that it happened in, and waits for a line. The prompt of the console gives a form up, as above, so that a script which types at it is never left waiting. <code>(setq clara.listener:*debugger* t)</code> has it stop in the debugger as well, and <code>nil</code> has it give up again.</p>
+<pre class="session">&gt; (setq clara.listener:*debugger* t)
+T
+&gt; (tank 3)
+
+debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "listener"&gt;:
+ only 3 litres
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [USE-VALUE] Use another amount.
+ 1: [FILL-UP  ] Fill the tank.
+ 2: [ABORT    ] Give up what was typed and go back to the prompt.
+
+(TANK 3)
+0] <kbd class="answer">1</kbd>
+60
+&gt; (let ((*depth* 3)) (list (tank (depth)) 'litres))
+
+debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "listener"&gt;:
+ only 3 litres
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [USE-VALUE] Use another amount.
+ 1: [FILL-UP  ] Fill the tank.
+ 2: [ABORT    ] Give up what was typed and go back to the prompt.
+
+(TANK 3)
+0] <kbd class="answer">(list *depth* (depth))</kbd>
+(3 3)
+0] <kbd class="answer">(car *depth*)</kbd>
+
+debugger invoked on a TYPE-ERROR in thread #&lt;THREAD "listener"&gt;:
+ CAR wants a list, and 3 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT    ] Reduce debugger level (to debug level 1).
+ 1: [USE-VALUE] Use another amount.
+ 2: [FILL-UP  ] Fill the tank.
+ 3:             Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+0[2] <kbd class="answer">abort</kbd>
+0] <kbd class="answer">(use-value (* 4 *depth*))</kbd>
+(12 LITRES)
+&gt; *depth*
+0</pre>
+    <p>What can be typed there:</p>
+    <table class="wrap">
+      <tr><td>A number</td><td>invokes the restart that has the number in the list. That is the way out: the form goes on from where the restart leads, or is given up.</td></tr>
+      <tr><td>A name</td><td>invokes the restart of that name, the first in the list that has it: <code>abort</code>, above.</td></tr>
+      <tr><td><code>restart</code></td><td>with a number or a name behind it, invokes that restart; by itself, lists the restarts and asks for one.</td></tr>
+      <tr><td><code>error</code></td><td>says once more what happened, and lists the restarts.</td></tr>
+      <tr><td><code>backtrace</code></td><td>lists the calls that led there, the innermost first, each behind its number; with a number behind it, that many of them.</td></tr>
+      <tr><td><code>down</code>, <code>d</code></td><td>looks at the call that made the one that is looked at, and shows it. <code>up</code>, <code>u</code> looks at the call that it made, and <code>bottom</code>, <code>b</code> at the outermost.</td></tr>
+      <tr><td><code>frame</code>, <code>f</code></td><td>looks at the call that has the number behind it, or asks for the number.</td></tr>
+      <tr><td><code>print</code>, <code>p</code></td><td>shows the call that is looked at once more.</td></tr>
+      <tr><td><code>toplevel</code>, <code>top</code></td><td>gives up the form that was typed at the prompt, from any depth. <kbd>Ctrl-D</kbd> does the same.</td></tr>
+      <tr><td><code>help</code>, <code>?</code></td><td>says what there is to type.</td></tr>
+      <tr><td>Any other form</td><td>is evaluated, and its values are printed, as at the prompt.</td></tr>
+    </table>
+    <p>The form that failed has not been left. What it bound is still bound, so <code>*depth*</code> is 3 for a form that is typed there, and the restarts that it offered can be invoked by such a form as well, with whatever they take: <code>(use-value 12)</code>. A form that fails in its turn stops in a debugger of its own, one level deeper, which the prompt says in brackets, and the first restart of that one goes back to the debugger before. What a form defines there is <a href="#defined">written down</a> like what is defined at the prompt. A line can be given up with <kbd>Ctrl-C</kbd>, and in a window it is edited and <a href="#history">comes back</a> like a line of the prompt's.</p>
+    <p>A name can be shortened to any beginning of it that no other name begins with: <code>c</code> is enough for <code>continue</code> below. <code>t</code> could be <code>toplevel</code> or <code>top</code>, so the debugger says that and does nothing. A command comes before a restart that has its name, which still has its number. A number or a symbol that is none of these is a form like any other. So a variable whose name is one, or begins one, is asked for inside a form: <code>(progn a)</code>.</p>
+<pre class="session">&gt; (list (break "at ~A" 'noon) 'on)
+
+debugger invoked on a SIMPLE-CONDITION in thread #&lt;THREAD "listener"&gt;:
+ at NOON
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+0] <kbd class="answer">c</kbd>
+(NIL ON)
+&gt; (let ((speed 'fast)) (check-type speed integer) speed)
+
+debugger invoked on a SIMPLE-TYPE-ERROR in thread #&lt;THREAD "listener"&gt;:
+ the value of SPEED is FAST, which is not of the type INTEGER
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [STORE-VALUE] Store another value in SPEED.
+ 1: [ABORT      ] Give up what was typed and go back to the prompt.
+
+(CLARA.CLOS::WRONG-TYPE FAST SPEED INTEGER NIL)
+0] <kbd class="answer">0</kbd>
+Type a form to be evaluated: <kbd class="answer">(* 9 10)</kbd>
+90</pre>
+    <p>A restart that takes something asks for it when it knows how: <code>store-value</code> of <code>check-type</code> does, and so does <code>continue</code> of an <code>assert</code> with places. One that was given no <code>:interactive</code>, like <code>use-value</code> of <code>tank</code>, is invoked with nothing by its number, and is better invoked by a form.</p>
+    <p>The line under the restarts is the call that the condition came up in: the function by its name, and what its parameters hold, the way the call could have been typed. It is the innermost of the calls that led there, and <code>backtrace</code> lists them all, each behind its number:</p>
+<pre class="session">&gt; (defun refill (name &amp;key (litres 3)) (list name (tank litres)))
+REFILL
+&gt; (refill "main")
+
+debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "listener"&gt;:
+ only 3 litres
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [USE-VALUE] Use another amount.
+ 1: [FILL-UP  ] Fill the tank.
+ 2: [ABORT    ] Give up what was typed and go back to the prompt.
+
+(TANK 3)
+0] <kbd class="answer">backtrace</kbd>
+Backtrace for: #&lt;THREAD "listener"&gt;
+0: (TANK 3)
+1: (REFILL "main" :LITRES 3)
+2: ((LAMBDA NIL))
+3: (CLARA.COMPILER:EVALUATE (REFILL "main"))
+4: (CLARA.LISTENER:ANSWER (REFILL "main"))
+5: (CLARA.LISTENER:READ-AND-ANSWER "(refill \"main\") ")
+6: (CLARA.LISTENER:ANSWER-LINES)
+7: (CLARA.LISTENER:RUN NIL)
+0] <kbd class="answer">down</kbd>
+(REFILL "main" :LITRES 3)
+1] <kbd class="answer">up</kbd>
+(TANK 3)
+0] <kbd class="answer">1</kbd>
+("main" 60)
+&gt; (setq clara.listener:*debugger* nil)
+NIL</pre>
+    <p>The form that was typed is the third of them: it is made a function that takes nothing, <code>(lambda nil)</code>, and called, and under it are the prompt's own calls. A function without a name is shown as it is written, like that one, and a call of a <a href="#objects">generic function</a> is several lines, the method's the innermost. A function of the system's that is written in C is no call here: <code>error</code>, <code>car</code> and <code>+</code> are not in the list, and the innermost call is the function in Lisp that called one of them. That function can be the system's too: after the <code>check-type</code> above it is the one that says what is wrong with a type.</p>
+    <p>The prompt begins with the number of the call that is looked at. <code>down</code> looks at the call that made it and <code>up</code> goes back, <code>frame 5</code> looks at the call of that number and <code>bottom</code> at the outermost, and each shows the call. Looking is all that it is: a form that is typed is evaluated with what is bound, whichever call is looked at, and knows nothing of a call's own variables, so <code>litres</code> cannot be asked for.</p>
+    <p>What is shown of a call is what its parameters hold now, since nothing keeps what a function was called with. Nobody passed <code>:litres 3</code> above: a parameter that was left out and took its default stands there like one that was passed. A parameter that the function has set since shows what it was set to, and one that a function inside the call sets is shown as the vector of one element that it is kept in, <code>#(3)</code>. The elements of a <code>&amp;rest</code> list are shown as they were passed, and a line ends after 160 characters, with three dots, whatever an argument holds. <code>(clara:backtrace)</code> gives the list to a program, the call that asks first: each call is a list of the function and those values.</p>
+    <p>Whether a form stops there is asked when it fails: <code>clara.listener:*debugger*</code> is true in a REPL window and <code>nil</code> at the console, a form can bind it around what it calls, and what the console is told with <code>setq</code> stays with a <a href="#image">world that is saved</a>. Only an error stops there, and <code>break</code> and <code>invoke-debugger</code>. <kbd>Ctrl-C</kbd>, a stack that is full and a heap that is full are said, and the form is given up, in a window as at the console. A thread that is not at a prompt has no debugger: an error there <a href="#threads">ends the thread</a>, as it did.</p>
 
     <h3 id="sharp">What a <code>#</code> begins</h3>
 <pre class="session">&gt; (list #b101 #o17 #xFF #3r201 #36rClara)
@@ -729,7 +868,7 @@ error: a form after #., which is not evaluated while *READ-EVAL* is NIL, at line
       <li><code>defstruct</code> has <a href="#structures">its options</a> but <code>:type</code>, <code>:named</code> and <code>:initial-offset</code>, which make a structure a list or a vector, and the <code>:type</code> of a slot is read and not held: a slot takes any value.</li>
       <li><code>declaim</code> and <code>proclaim</code> take <code>special</code>, and read every other declaration and do nothing with it.</li>
       <li>The name of a file is a string, and there are no pathnames: <code>merge-pathnames</code>, <code>namestring</code> and <code>truename</code> give strings, and nothing takes a name apart.</li>
-      <li>There is no debugger: <code>break</code>, and an error that comes to <code>invoke-debugger</code>, <a href="#restarts">give up what was typed</a>. A function of <code>handler-bind</code> is not called for a stack or a heap that is full. A clause of <code>handler-case</code> names one type of condition, and not <code>(or ...)</code> of several. There is no <code>*break-on-signals*</code>, <code>ccase</code> or <code>ctypecase</code>, and a <code>restart-case</code> around a macro of <code>macrolet</code> that signals does not see that it does.</li>
+      <li><a href="#debugger">The debugger</a> knows what happened, which restarts there are and the calls that led there, and nothing of a call's own variables: a form that is typed there is not evaluated inside a call, a call is shown with what its parameters hold now, and there is no returning from a call, no starting it again and no stepping. A function of <code>handler-bind</code> is not called for a stack or a heap that is full. A clause of <code>handler-case</code> names one type of condition, and not <code>(or ...)</code> of several. There is no <code>*break-on-signals*</code>, <code>ccase</code> or <code>ctypecase</code>, and a <code>restart-case</code> around a macro of <code>macrolet</code> that signals does not see that it does.</li>
       <li>After a <code>#</code>, what would begin an object of a kind that is not here is refused by name: <code>#*</code> a bit vector, <code>#C</code> a complex number, <code>#P</code> a pathname, and <code>#2A</code> an array of more than one dimension. The printer writes no <code>#1=</code>: a list that leads back into itself is written until the printer has written enough, and ends in <code>...</code>.</li>
       <li>A <a href="#tables">hash table</a> does not say how large it is, has no keys that it does not keep alive, and goes through its keys in an order of its own. Classes and generic functions are there, and <a href="#objects-short">their chapter</a> says what of them is not.</li>
       <li>A package can be made, used when it is made, exported from, and deleted when no other uses it. Nothing is imported or shadowed afterwards.</li>
@@ -2970,7 +3109,7 @@ error: nothing is mapped at #x0</pre>
 
     <h3>The package CLARA</h3>
     <p>Threads, locks and events, the image, <a href="#work">which volumes there are and a file like another</a>, <a href="#clock">where the machine is</a> for the time of day, and what whoever writes a console, a file system or a compiler needs: a stream made of two functions, the way a file system, a compiler, the directives of <code>format</code> and the keywords of <code>loop</code> tell the language that they are there, the digits of a float as far as a place, which <code>format</code> writes a number with a fraction from, and what kind of variable a name is, <code>:special</code>, <code>:constant</code> or neither.</p>
-    <p class="names" data-package="CLARA"><code>clara:make-thread</code> <code>clara:current-thread</code> <code>clara:threadp</code> <code>clara:thread-name</code> <code>clara:thread-alive-p</code> <code>clara:all-threads</code> <code>clara:join-thread</code> <code>clara:destroy-thread</code> <code>clara:interrupt-thread</code> <code>clara:thread-yield</code> <code>clara:make-lock</code> <code>clara:acquire-lock</code> <code>clara:release-lock</code> <code>clara:with-lock-held</code> <code>clara:make-event</code> <code>clara:signal-event</code> <code>clara:wait-event</code> <code>clara:save-image</code> <code>clara:volumes</code> <code>clara:copy-file</code> <code>clara:keyboard-interrupt</code> <code>clara:make-stream</code> <code>clara:provide-files</code> <code>clara:provide-compiler</code> <code>clara:provide-format</code> <code>clara:provide-loop</code> <code>clara:provide-entropy</code> <code>clara:float-to-digits</code> <code>clara:variable-kind</code> <code>clara:*time-zone*</code></p>
+    <p class="names" data-package="CLARA"><code>clara:make-thread</code> <code>clara:current-thread</code> <code>clara:threadp</code> <code>clara:thread-name</code> <code>clara:thread-alive-p</code> <code>clara:all-threads</code> <code>clara:join-thread</code> <code>clara:destroy-thread</code> <code>clara:interrupt-thread</code> <code>clara:thread-yield</code> <code>clara:make-lock</code> <code>clara:acquire-lock</code> <code>clara:release-lock</code> <code>clara:with-lock-held</code> <code>clara:make-event</code> <code>clara:signal-event</code> <code>clara:wait-event</code> <code>clara:save-image</code> <code>clara:volumes</code> <code>clara:copy-file</code> <code>clara:keyboard-interrupt</code> <code>clara:make-stream</code> <code>clara:provide-files</code> <code>clara:provide-compiler</code> <code>clara:provide-format</code> <code>clara:provide-loop</code> <code>clara:provide-entropy</code> <code>clara:provide-debugger</code> <code>clara:backtrace</code> <code>clara:float-to-digits</code> <code>clara:variable-kind</code> <code>clara:*time-zone*</code></p>
     <p class="aside"><code>clara:keyboard-interrupt</code> is the condition that <kbd>Ctrl-C</kbd> is.</p>
 
     <h3>The package CLARA.DRAW</h3>
@@ -3039,7 +3178,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names" data-package="CLARA.NET"><code>clara.net:start</code> <code>clara.net:up</code> <code>clara.net:address</code> <code>clara.net:addresses</code> <code>clara.net:station</code> <code>clara.net:resolve</code> <code>clara.net:ping</code> <code>clara.net:fetch</code> <code>clara.net:fetch-text</code> <code>clara.net:connect</code> <code>clara.net:with-connection</code> <code>clara.net:serve</code> <code>clara.net:stop-serving</code> <code>clara.net:serving</code> <code>clara.net:*patience*</code> <code>clara.net:*again*</code> <code>clara.net:*name-server*</code> <code>clara.net:*name-port*</code> <code>clara.net:*ipv6*</code> <code>clara.net:*secure*</code></p>
     <p class="names" data-package="CLARA.RANDOM"><code>clara.random:start</code> <code>clara.random:bytes</code> <code>clara.random:below</code> <code>clara.random:*patience*</code></p>
     <p class="names" data-package="CLARA.TLS"><code>clara.tls:start</code> <code>clara.tls:trust</code> <code>clara.tls:roots</code></p>
-    <p class="names" data-package="CLARA.LISTENER"><code>clara.listener:run</code> <code>clara.listener:answer</code> <code>clara.listener:read-and-answer</code> <code>clara.listener:answer-lines</code> <code>clara.listener:*record*</code> <code>clara.listener:*begun*</code></p>
+    <p class="names" data-package="CLARA.LISTENER"><code>clara.listener:run</code> <code>clara.listener:answer</code> <code>clara.listener:read-and-answer</code> <code>clara.listener:answer-lines</code> <code>clara.listener:*record*</code> <code>clara.listener:*begun*</code> <code>clara.listener:*debugger*</code> <code>clara.listener:debugger</code></p>
 
     <h3>The package CLARA.UNSAFE</h3>
     <p>For drivers. What can be read with one of the first seven can be written with <code>setf</code>. The eight after <code>give-screen</code> are the compiler's and the translator's. The first two are a function made of code, and the code of a function: code is looked at before it is made a function, and refused when it points where it should not; that it uses its stack as it says is taken on trust, which is why the two are here. The other six are for <a href="#processor">the processor's own instructions</a>: where the kernel keeps what they read, the instructions of a function handed to the kernel, how many bytes of them a function has, whether the processor runs a function, what the compiler made of every function that the processor does not run yet, and every function that has such instructions entered by them from then on. Those instructions are run as they are given, and nothing looks at them first. <code>power-off</code> and <code>reset</code> turn the machine off and start it again there and then, with nothing saved and nobody asked, which is what <a href="#stop">shutting down</a> sees to before it calls them; <code>power-button</code> says whether the machine's power button has been pressed since it was last asked. <code>sha-512</code> is the sum of some bytes of memory, by which a system's files are known to be what its list says, and <code>start-state</code> is what the kernel knows of this start and of the ones before it. The seven from <code>digest</code> to <code>ecdsa</code> are the arithmetic of <a href="#https">HTTPS</a>, on bytes of memory: a sum of them, SHA-256, SHA-384 or SHA-512; such a sum with a key; bytes closed with a key and opened again, with a tag that says nobody changed them; what two sides agree on who tell each other half of it; a number to a power, modulo another, which is what checking a signature of RSA's is; and whether two numbers are the signature that a key on a curve gives a sum.</p>

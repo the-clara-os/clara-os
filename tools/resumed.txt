@@ -239,7 +239,7 @@ T
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))
 (KEYBOARDS AND POINTERS 3)
 > (clara.terminal:history)
-("(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
+("(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
 > (clara:wait-event *seen* 60000)
 ^M sendkey up
 ^M sendkey ret

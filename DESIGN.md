@@ -5674,23 +5674,26 @@ came with them.
   then for a form whose value that is, and the test is made again. The
   STORE-VALUE of CHECK-TYPE stores the value that it is invoked with,
   and asks for a form only when it is invoked without one
-  (INVOKE-RESTART-INTERACTIVELY), which is what a debugger will do.
-- **There is no debugger yet (#354), and INVOKE-DEBUGGER says what
-  stands in its place.** The function in `*DEBUGGER-HOOK*` is called
-  first, with the condition and itself, and the variable is NIL
-  meanwhile. When that returns, or there is none: with a restart ABORT
-  in force, the condition is said on `*QUERY-IO*` and the innermost
-  ABORT is invoked, a program's own when it has one. Without one the
-  condition goes to the top level of its thread as one that nothing
-  handled, which is where every such condition went before. A listener
-  offers ABORT around every form that it evaluates. So `(abort)` in what
-  was typed gives the form up without a word, and BREAK says "break: "
-  and what it was told, and gives the form up as well: nobody can be
-  asked yet whether to go on, and a program that stopped at a BREAK and
-  went on unasked would have had no BREAK. It offers CONTINUE all the
-  same, for the debugger that will ask. An error that nothing in a form
-  handled is said by the listener as it was; when somebody has put a
-  function in `*DEBUGGER-HOOK*`, the error goes to that first.
+  (INVOKE-RESTART-INTERACTIVELY), which is what the debugger does.
+- **INVOKE-DEBUGGER, and what stands in a debugger's place where none
+  stops.** The function in `*DEBUGGER-HOOK*` is called first, with the
+  condition and itself, and the variable is NIL meanwhile. When that
+  returns, or there is none, the condition is the debugger's ("The
+  debugger", below, since 0.0.120), which stops for it inside a
+  listener that was told to. Where it does not stop, what was decided
+  before there was one holds: with a restart ABORT in force, the
+  condition is said on `*QUERY-IO*` and the innermost ABORT is invoked,
+  a program's own when it has one. Without one the condition goes to
+  the top level of its thread as one that nothing handled, which is
+  where every such condition went before. A listener offers ABORT
+  around every form that it evaluates. So `(abort)` in what was typed
+  gives the form up without a word, and BREAK there says "break: " and
+  what it was told, and gives the form up as well: nobody can be asked
+  whether to go on, and a program that stopped at a BREAK and went on
+  unasked would have had no BREAK. It offers CONTINUE all the same,
+  which the debugger lets somebody choose. An error that nothing in a
+  form handled is said by the listener as it was; when somebody has put
+  a function in `*DEBUGGER-HOOK*`, the error goes to that first.
 - **A form after `#.` is evaluated when the text of the form around it
   is all there, and not before.** SBCL evaluates it as it reads, from a
   stream that gives each character once. A listener here reads what is
@@ -6078,6 +6081,215 @@ pull request names them.
   #450), and what a world that is made anew does with a form of
   /home/defined.lisp that names the package of an application that is
   not loaded yet (issue #452).
+
+## The debugger (decided for issue #354, 2026-12-07)
+
+Julio's issue is one line: the REPL should enter an SBCL-like debugger
+when errors occur. Where it is entered, and whether the calls that led
+to an error come with it, were asked of him before anything was built.
+The rest was left to choose, and the pull request names each choice.
+
+- **A form stops in the debugger in a REPL window, and at the console
+  when the console is told to** (Julio's choice of three ways).
+  `CLARA.LISTENER:*DEBUGGER*` says whether a listener's form stops
+  there. The REPL of a window binds it to T. It is NIL otherwise, so the
+  console says "error: " and what happened and gives the form up, as it
+  did. Somebody is at a window. What types at the console may be a
+  script: every session of the test run is one, and so is every
+  transcript of the manual, and a script that made a mistake would be
+  left at a prompt that it knows nothing of. The variable is looked at
+  when the form fails, so `(setq clara.listener:*debugger* t)` turns the
+  console's on, a form can bind it around what it calls, and a world
+  that is saved keeps what it was set to. The other ways were the
+  debugger at every listener, with every session and transcript that
+  shows an error written anew, and no debugger until a form asks for
+  one.
+- **It knows what happened, which restarts there are, and the calls
+  that led there.** The first two came with 0.0.120. A backtrace needs
+  every call to leave something behind that can be followed, and
+  neither compiled code nor the evaluator left it: that is the second
+  piece of the issue, which Julio asked for in the same pull request,
+  with a version of its own, 0.0.121. "The calls that led there",
+  below, has what was decided for it.
+- **How a condition comes to it.** The debugger is Lisp, in
+  lisp/listener.lisp, which is loaded after lisp/boot.lisp, where
+  INVOKE-DEBUGGER and BREAK are. It says that it is there with
+  `CLARA:PROVIDE-DEBUGGER`, as the compiler, FORMAT and LOOP say that
+  they are: a function of a condition, which is called after the
+  function in `*DEBUGGER-HOOK*`, and by BREAK without it. It returns
+  when it does not stop for the condition, and what stood in a
+  debugger's place before is what happens then ("INVOKE-DEBUGGER",
+  above). A listener calls INVOKE-DEBUGGER for an error of its form that
+  no handler took, from a function that HANDLER-BIND bound, so that the
+  form is where it failed when somebody looks: when the variable is
+  true, or there is a function in `*DEBUGGER-HOOK*`, as before. It stops
+  only inside a form of a listener's, where that listener's ABORT is in
+  force and somebody is at the other end of `*QUERY-IO*`. A thread of a
+  window's, or one that a program made, has neither, and an error there
+  ends the thread as it did.
+- **It is made after SBCL's**, since that is the debugger that whoever
+  writes Common Lisp knows: a line that says "debugger invoked on a
+  TYPE-ERROR in thread" and the thread, what the condition says, "Type
+  HELP for debugger help.", and the restarts in force under "restarts
+  (invokable by number or by possibly-abbreviated name):", each with its
+  number, its name in brackets as wide as the longest, and what it says
+  for itself; a name that an inner restart has already is left out,
+  since by name only the inner one is reached. The prompt is `0] `, and
+  `0[2] ` in a debugger that a form of the first one came to: the first
+  number is that of the call that is looked at, as in SBCL, and 0 is
+  the innermost.
+  What it does otherwise than SBCL's:
+  - A line that SBCL begins with two spaces begins with one. A session
+    of the test run, and a transcript of the manual, take a line that
+    begins with two spaces for one that is typed, the second line of a
+    form, and the debugger's lines have to stand in both. The other way
+    was a mark in those files for a line that is printed and begins with
+    two spaces, in tools/boottest.sh and site/build.py, and every such
+    line marked by hand.
+  - What is typed at the end of input, Ctrl-D, gives up the form that
+    was typed at the listener, from any depth, as TOPLEVEL does. SBCL
+    goes one level up. A session that ends in the debugger ends at the
+    listener that way, and the listener's own end of input is the next
+    thing that it finds.
+  - Ctrl-C does not stop a form there, nor does a stack or a heap that
+    is full: neither is an error, the listener gives the form up for
+    them as it did, in a window as well. There is nothing to call a
+    function with when something is full, and a form that Ctrl-C stopped
+    cannot be gone on with as things are.
+- **What is typed there.** A number is the restart of that number, and a
+  name the first restart of that name, or one of the debugger's own
+  words: HELP and `?`, ERROR, RESTART, TOPLEVEL and TOP, and since
+  0.0.121 BACKTRACE, DOWN and D, UP and U, FRAME and F, BOTTOM and B,
+  PRINT and P. A name can be
+  shortened to any beginning that only one of all those names has, and
+  one of the debugger's words comes before a restart of the same name,
+  which is SBCL's rule too. A beginning that several have is said to be
+  ambiguous, with the names, and nothing is done. So `a`, `c` and `t`
+  are not variables at that prompt, and a variable of such a name is
+  asked for inside a form. Anything else is a form. It is evaluated
+  where the first one stopped, with what that one had bound and its
+  restarts in force, and with one more, an ABORT that goes back to this
+  debugger; a form that fails there stops in a debugger one level
+  deeper, which lists that ABORT first. A restart is invoked as
+  INVOKE-RESTART-INTERACTIVELY invokes it, so one that asks for what it
+  takes asks on the terminal.
+- **Its lines are a listener's lines.** The debugger writes and reads on
+  `*QUERY-IO*`, and what the form itself writes stays on standard
+  output. It reads a line at a time with `*BEGUN*` bound to what was
+  typed of the form before, which is how a REPL window knows a line of a
+  listener's: the line is edited, comes back with the arrows, and has
+  its parentheses coloured, and a form can go over several lines. Ctrl-C
+  at its prompt gives up the line. A form that went well is told to
+  `*RECORD*`, so what is defined there is kept as text like what is
+  defined at the prompt.
+- **The calls that led there (0.0.121).** Whether they come with the
+  debugger was asked of Julio, and he said now, in the same pull
+  request. How was left to choose:
+  - *A call says which call it came from, in one word of the value
+    stack.* The variables of a compiled function's call lie on the value
+    stack, the parameters first, with the function in the word under
+    them. Behind them there is one word more now: where the variables
+    lie of the call that this one came from, or 0 (kernel/lisp/eval.h
+    has the picture). So the calls of a thread are a chain, from the
+    innermost outwards, and `g_call` is where it begins. The other ways
+    were to read the processor's own stack, which code for the processor
+    has and the machine in C has not, and which each processor and the C
+    compiler lay out as they like; and a list of calls kept beside the
+    stacks, which is a store at every call and at every return, and one
+    more thing for a thread to carry. The word is one push where a
+    function begins, of a register that code for the processor has at
+    hand: the place of the caller's variables, which it is about to make
+    its own.
+  - *`g_call` is right whenever C runs, and code for the processor does
+    not keep it.* A store at every call and return would be paid by
+    every call for a question that is asked when something has failed.
+    So the code keeps the place of its variables in a register, as it
+    did, and every way from it into C that can come to call Lisp says
+    whose call it is: a step or an exit that the machine does for the
+    code, a safe point, a call that the code does not do alone, and
+    arguments that it cannot take as they lie (vm.c). The machine sets
+    it where a call begins and puts it back where the call ends. The top
+    level begins in no call, and panics when it ends in one.
+  - *A function in C is no call*: ERROR, CAR and `+` are not on the
+    list, and the innermost call is the function in Lisp that called
+    one of them, which is what somebody wants to see first. For that
+    function to be there still when the debugger looks, a condition
+    that comes up in C is handed to the functions of HANDLER-BIND before
+    code for the processor leaves the call: right behind the function in
+    C, and where arguments are refused. Until then a function that makes
+    no record was simply over, and the handlers were called by whatever
+    had entered it, which nothing could tell, since such a function has
+    nothing to undo.
+  - *The evaluator's calls are not followed.* A function that the
+    evaluator walks leaves nothing on the chain. No function of a world
+    that is loaded is walked, and what is typed at a prompt is compiled
+    before it runs, so the debugger never meets one. Following them
+    would be a word in every frame of `eval_car`, and the evaluator's
+    depth is counted in such words ("3110 deep where it had 3456",
+    CLAUDE.md).
+  - *What is shown of a call is what its parameters hold.* Nothing keeps
+    what a function was called with: the arguments become the
+    parameters where they lie. So `CLARA:BACKTRACE` gives each call as
+    the function and its parameters as they are at that moment: the
+    positional ones up to the first that was left out, the elements of
+    a `&rest` list, and otherwise each keyword parameter that has a
+    value behind its keyword. A default that was taken stands there
+    like an argument that was passed, a parameter that the function has
+    set shows what it was set to, and one that a function inside sets
+    shows the vector that it is kept in (#456 and #457). SBCL shows what
+    was passed where it still has it.
+  - *What the debugger leaves out* is its own way in: every call down to
+    that of INVOKE-DEBUGGER or BREAK, and the function by which a
+    listener sends an error there. The listener's own calls stay, under
+    the form that was typed, as SBCL's do.
+  - *A call is one line* of 160 characters at most, with three dots
+    behind them when it was longer, and the end of a line in a string
+    among the arguments is shown as a space. SBCL would go over several
+    lines; the lines of a session and of a REPL window are short of
+    room. An argument is written whole before the line is cut, which
+    the printer bounds by itself: it stops after 65,536 objects, and a
+    list of a hundred thousand numbers is 5 ms of a line.
+  - *Looking at a call is only that.* DOWN, UP, FRAME, BOTTOM and PRINT
+    move through the list and show a line, as in SBCL, and the prompt
+    says the number. A form that is typed is evaluated with what is
+    bound, whichever call is looked at, and knows nothing of a call's
+    own variables: the compiler keeps no names of them (#456). There is
+    no returning from a call, no starting it again and no stepping
+    (#458).
+  - *What it costs.* A word of the value stack for every call: a
+    function of one parameter that calls itself runs 16,379 deep as code
+    for an AArch64 processor where it ran 21,840, and as deep as before
+    on x86-64 and in the machine in C, where another stack ends first.
+    An instruction more where a function begins, 5 KiB more of the code
+    that a boot translates. And a saved world is of another kind
+    (FORMAT 9, image.c), since it holds the code that it made for the
+    processor, which lays a call out: a world that an older kernel
+    saved is made anew from the files, as after any such change.
+- **How it is held.** Under SBCL the debugger is given its lines in a
+  string and held to every line that it writes: lisp/host/clara.lisp
+  puts a function of its own where SBCL would enter its debugger, which
+  does what INVOKE-DEBUGGER does here. A REPL window is typed at there
+  too. At a kernel, the first session of every machine turns the
+  console's debugger on and goes through it, then types a form that
+  fails into the REPL window and reads the window's cells; and the
+  manual's chapter is typed at a kernel like the others. The calls are
+  held in three places. Two texts of the evaluator's (lisp.c) ask
+  `CLARA:BACKTRACE` what the parameters of each kind hold, and which
+  call is the innermost when a function in C fails, when arguments are
+  refused and when a thread begins, in the machine and as code for the
+  processor: taking the handlers' call out of either place in vm.c is a
+  panic of that boot. Under SBCL the calls are made up
+  (`CLARA::*CALLS*`, lisp/host/clara.lisp), with the debugger's way in
+  among them as a kernel has it, and every command is held to its
+  lines. And the first session lists the calls of a function that
+  divides by zero, of a method, and of a function without a name, and
+  goes up and down them, to the listener's own outermost call.
+- **What it left.** A form that Ctrl-C stopped, which could stop there
+  and go on (#453); a thread that is not at a prompt, whose error ends
+  it as before (#454); and of the calls: their own variables, by name
+  and for a form that is typed (#456), a call as it was made, without
+  the defaults that it took (#457), and returning from a call, starting
+  it again and stepping (#458).
 
 ## Conventions
 

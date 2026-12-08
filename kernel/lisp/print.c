@@ -10,7 +10,7 @@
  * :SLOT value) and #<TYPE "what it says">. lisp_princ writes for a person: no quotes, no
  * bars, no package, and of a condition what it says and no more. A restart
  * is #<RESTART NAME {40000012A458}>, and for a person what it says for
- * itself, which a debugger lists.
+ * itself, which the debugger lists.
  *
  * A structure of a type whose name has %PRINTED on its property list is
  * not the printer's to write: it is an instance of a class, or of a type

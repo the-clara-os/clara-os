@@ -61,6 +61,23 @@ extern struct catch *g_catches;
 extern unsigned g_cleaning; /* the cleanups of UNWIND-PROTECT that the thread is in the middle of: none is cut short */
 extern const struct lisp_primitive *g_primitive; /* the function in C that was called last: an error names it */
 
+/* The calls of compiled functions that the thread is in the middle of, the
+ * innermost first: where its local variables are, or NULL when it is in
+ * none. A call is so many words of the value stack, one after the other:
+ * the function; its local variables, the parameters first; the local
+ * variables of the call that it came from, or 0 (this is how the calls are
+ * followed, for whoever asks what led to where the thread is, vm.c); the
+ * two words of LISP_NATIVE_HIDDEN, when the processor runs it and it has
+ * them; and what its instructions push.
+ *
+ * It is right whenever C runs. Code for the processor does not keep it: a
+ * function of that kind that is called by another puts the caller's local
+ * variables into its own call by itself, from the register that has them,
+ * and whichever function in C such code calls is told whose call it is,
+ * unless it is one that calls nothing and only makes an object. Whatever
+ * makes a call in C puts back what was here when the call is over. */
+extern lisp *g_call;
+
 /* Symbols the evaluator knows by sight: all in COMMON-LISP or KEYWORD, so
  * the packages hold them. */
 struct known {
@@ -113,10 +130,11 @@ static inline int safe_point(void)
 lisp lisp_call_compiled(lisp function, unsigned argc, lisp *argv);
 
 /* A call of code for the processor keeps so many words between its local
- * variables and its stack, when its instructions make records or bind
- * special variables: the innermost record in force, and how many special
- * variables were bound when it began. The machine of vm.c has both in
- * variables of its own. */
+ * variables, with the word after them that says where the call came from
+ * (g_call, above), and its stack, when its instructions make records or
+ * bind special variables: the innermost record in force, and how many
+ * special variables were bound when it began. The machine of vm.c has both
+ * in variables of its own. */
 #define LISP_NATIVE_HIDDEN 2
 
 /* vm.c: what code for the processor calls, by way of lisp_machine. Each
@@ -124,13 +142,14 @@ lisp lisp_call_compiled(lisp function, unsigned argc, lisp *argv);
 uint64_t lisp_native_step(lisp *locals, uint64_t word);    /* one instruction of the machine's, done by the machine */
 uint64_t lisp_native_unwinding(lisp *locals);              /* an exit is under way: which record takes it, if any */
 uint64_t lisp_native_safe_point(lisp *locals);             /* there is something to look at */
-uint64_t lisp_native_arguments(lisp function, uint64_t argc); /* the arguments are not simply the parameters */
+uint64_t lisp_native_arguments(lisp function, uint64_t argc, lisp *caller); /* the arguments are not simply the
+                                                              parameters; CALLER is the call that this one is made in */
 uint64_t lisp_native_finish(lisp *locals);                 /* the function returns with records in force, or bindings */
 uint64_t lisp_native_stack_full(void);
 lisp     lisp_native_cell(lisp value);                     /* the three that make an object: a cell, */
 lisp     lisp_native_closure(lisp code, uint64_t count, const lisp *top); /* a function that closes over values, */
                                                            /* and lisp_cons */
-lisp     lisp_native_slow_call(uint64_t argc);             /* from lisp_native_call: any call that it cannot do alone */
+lisp     lisp_native_slow_call(uint64_t argc, lisp *locals); /* from lisp_native_call: any call that it cannot do alone */
 
 /* arch/<arch>/entry.S: the way into code for the processor from C, and the
  * way that such code calls a function. */

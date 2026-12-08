@@ -1356,7 +1356,10 @@
 ;;; many as the screen has room for in the font that its text is written
 ;;; in, and the listener reading from it and writing to it, with a package
 ;;; of its own to be in. Ctrl-D at its prompt ends it, and so does the close
-;;; box; either way the window goes with it.
+;;; box; either way the window goes with it. A form that fails here stops
+;;; in the debugger (CLARA.LISTENER:*DEBUGGER*), where the console gives it
+;;; up: somebody is at a window, and what the console is typed at may be a
+;;; script.
 
 (defun repl (&key (font (clara.windows:text-font)))
   (let* ((screen (clara.draw:screen))
@@ -1370,7 +1373,8 @@
          (*standard-output* (terminal-stream terminal))
          (*standard-input* (terminal-stream terminal))
          (*query-io* (terminal-stream terminal))
-         (*package* (find-package "COMMON-LISP-USER")))
+         (*package* (find-package "COMMON-LISP-USER"))
+         (clara.listener:*debugger* t))
     (write-line "ClaraOS: a form is evaluated, Ctrl-C stops it, and Ctrl-D closes the window")
     ;; A condition that comes all the way out of the listener is said, and
     ;; the listener goes on.

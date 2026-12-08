@@ -653,12 +653,12 @@ struct lisp_machine {
     uintptr_t c_limit;           /* the lowest address that the thread's own stack may reach while it evaluates */
     lisp t;                      /* the symbol T */
     /* What code for the processor calls: the first is its own way of calling a function (entry.S), the others are
-       functions in C, which take up to two arguments and give a word back. */
+       functions in C, which take up to three arguments and give a word back. */
     void (*call)(void);
     uint64_t (*step)(lisp *locals, uint64_t word);
     uint64_t (*unwinding)(lisp *locals);
     uint64_t (*safe_point)(lisp *locals);
-    uint64_t (*arguments)(lisp function, uint64_t argc);
+    uint64_t (*arguments)(lisp function, uint64_t argc, lisp *caller);
     uint64_t (*finish)(lisp *locals);
     uint64_t (*stack_full)(void);
     /* And three that make an object for it, which is all that they do: nothing of the value stack is theirs. */
@@ -862,6 +862,7 @@ LISP_PRIMITIVE(lisp_p_compiled_function_code);
 LISP_PRIMITIVE(lisp_p_compiled_function_p);
 LISP_PRIMITIVE(lisp_p_function_lambda_expression);
 LISP_PRIMITIVE(lisp_p_variable_kind);
+LISP_PRIMITIVE(lisp_p_backtrace);
 LISP_PRIMITIVE(lisp_p_native_layout);
 LISP_PRIMITIVE(lisp_p_install_native_code);
 LISP_PRIMITIVE(lisp_p_native_code_bytes);

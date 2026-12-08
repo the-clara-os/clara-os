@@ -2911,9 +2911,9 @@ PRIMITIVE(p_handler_depth)
     return lisp_fixnum(lisp_handler_depth());
 }
 
-/* (%unhandled condition): INVOKE-DEBUGGER's last word (lisp/boot.lisp).
- * There is no debugger, so the condition goes to the top level as one that
- * nothing handled. */
+/* (%unhandled condition): INVOKE-DEBUGGER's last word (lisp/boot.lisp),
+ * when no debugger stopped for the condition and no ABORT is in force: it
+ * goes to the top level as one that nothing handled. */
 PRIMITIVE(p_unhandled)
 {
     return lisp_is(argv[0], LISP_CONDITION) ? lisp_to_top_level(argv[0]) : lisp_wants("a condition", argv[0]);
@@ -3205,6 +3205,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CLARA:SIGNAL-EVENT", lisp_p_signal_event, 1, 2 },
     { "CLARA:WAIT-EVENT", lisp_p_wait_event, 1, 2 },
     { "CLARA:VARIABLE-KIND", lisp_p_variable_kind, 1, 1 },
+    { "CLARA:BACKTRACE", lisp_p_backtrace, 0, 0 },
     { "GET-INTERNAL-REAL-TIME", p_get_internal_real_time, 0, 0 },
     { "GET-UNIVERSAL-TIME", p_get_universal_time, 0, 0 },
     { "LISP-IMPLEMENTATION-TYPE", p_lisp_implementation_type, 0, 0 },

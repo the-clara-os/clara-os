@@ -2809,7 +2809,9 @@
 ;; comparison and its jump as one, and by one way to the machine for a
 ;; function, is not to be lost without anybody noticing: the answers would
 ;; be the same. The code of FIB was 732 bytes for AArch64 and 828 for x86-64
-;; before those, and is 560 and 660 with them.
+;; before those, and was 560 and 660 with them. It is 564 and 668 since a
+;; call says which call it came from (0.0.121): one word more that is
+;; pushed where a function begins.
 (check '(t t)
        (let ((code (clara.compiler::generate
                     (clara.compiler::convert-function
@@ -6868,14 +6870,14 @@
   (check '((+ 1 2)) told))
 ;; An error that nothing in the form handled goes to the function in
 ;; *DEBUGGER-HOOK*, when there is one, before the listener says it: with the
-;; variable NIL meanwhile, as INVOKE-DEBUGGER calls it. SBCL has a hook of
+;; variable NIL meanwhile, as INVOKE-DEBUGGER calls it. (SBCL has a hook of
 ;; its own that comes before that one and ends a program which was started
-;; the way these tests are: it is out of the way meanwhile.
+;; the way these tests are: lisp/host/clara.lisp has put the order of
+;; lisp/boot.lisp in its place.)
 (check (heard "> ~%(\"boom\" T)~%> ~%")
-       (let ((sb-ext:*invoke-debugger-hook* nil))
-         (listen-to (format nil "(let ((*debugger-hook* (lambda (c hook) (declare (ignore hook)) ~
-                                                          (throw 'out (list (princ-to-string c) (null *debugger-hook*)))))) ~
-                                   (catch 'out (error \"boom\")))~%"))))
+       (listen-to (format nil "(let ((*debugger-hook* (lambda (c hook) (declare (ignore hook)) ~
+                                                        (throw 'out (list (princ-to-string c) (null *debugger-hook*)))))) ~
+                                 (catch 'out (error \"boom\")))~%")))
 (check (format nil "error: gone~%> ~%")
        (with-output-to-string (*standard-output*)
          (with-input-from-string (*standard-input* "")
@@ -6904,6 +6906,393 @@
       (clara.listener:run)))
   (check (list "" (format nil "(list 1~%") (format nil "(car~%") "" "" "") (reverse said))
   (check nil clara.listener:*begun*))
+
+;;; The debugger, on strings. A listener that is to have one is a listener
+;;; with CLARA.LISTENER:*DEBUGGER* true, and the terminal that the debugger
+;;; speaks on, *QUERY-IO*, is the same two strings here. Nothing echoes
+;;; what is typed, so a prompt has what is said next behind it, on its
+;;; line. What the debugger indents it indents by one space, and no line
+;;; of its own begins with two: such a line is one that was typed, in a
+;;; session of the boot test and in the manual. SBCL has restarts of its
+;;; own in force around whatever it loads, which a machine has not: they
+;;; are out of the way meanwhile.
+
+(defun debugged (text &key (debugger t))
+  (with-output-to-string (out)
+    (with-input-from-string (in text)
+      (let ((*standard-output* out) (*standard-input* in) (*query-io* (make-two-way-stream in out))
+            (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* debugger))
+        (clara.listener:answer-lines)))))
+
+(defun as-lines (&rest lines)
+  (format nil "~{~A~%~}" lines))
+
+;; What the debugger says when it is entered behind a prompt: what kind of
+;; condition it has, what the condition says, and the restarts as listed.
+(defun entered (kind says &rest restarts)
+  (apply #'as-lines "" ""
+         (format nil "debugger invoked on ~A in thread ~S:" kind (clara:current-thread))
+         (format nil " ~A" says)
+         ""
+         "Type HELP for debugger help."
+         ""
+         "restarts (invokable by number or by possibly-abbreviated name):"
+         (append (mapcar (lambda (restart) (format nil " ~A" restart)) restarts) (list ""))))
+
+(defvar *given-up* "Give up what was typed and go back to the prompt.")
+
+;; An error that nothing handled: the form is not given up. The debugger
+;; says what happened and which restarts there are, and the number of one
+;; invokes it: the listener's own gives the form up, and the listener goes
+;; on. This one is spelled out, to the letter.
+(check (as-lines "> " ""
+                 "debugger invoked on a SIMPLE-ERROR in thread #<THREAD \"listener\">:"
+                 " boom 7"
+                 ""
+                 "Type HELP for debugger help."
+                 ""
+                 "restarts (invokable by number or by possibly-abbreviated name):"
+                 " 0: [ABORT] Give up what was typed and go back to the prompt."
+                 ""
+                 "0] "
+                 "> "
+                 "3"
+                 "> ")
+       (debugged (format nil "(error \"boom ~~D\" 7)~%0~%(+ 1 2)~%")))
+;; BREAK ends there too, with the restart CONTINUE, which goes on behind
+;; the BREAK; a name can be shortened. An article is "an" before a vowel.
+(check (concatenate 'string "> "
+                    (entered "a SIMPLE-CONDITION" "at NOON" "0: [CONTINUE] Return from BREAK."
+                             (format nil "1: [ABORT   ] ~A" *given-up*))
+                    "0] " (as-lines "" "AFTER" "> "))
+       (debugged (format nil "(progn (break \"at ~~A\" 'noon) 'after)~%con~%")))
+(define-condition unusual (error) ()
+  (:report (lambda (condition stream)
+             (declare (ignore condition))
+             (write-string "not the usual" stream))))
+(check (concatenate 'string "> " (entered "an UNUSUAL" "not the usual" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(error 'unusual)~%0~%")))
+;; So does INVOKE-DEBUGGER, with whatever condition it is given.
+(check (concatenate 'string "> " (entered "a SIMPLE-WARNING" "by hand" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(invoke-debugger (make-condition 'simple-warning :format-control \"by hand\"))~%top~%")))
+;; A form that is typed there is evaluated where the first one stopped:
+;; what that one bound is bound. Its values are written as a listener
+;; writes them, it can be more lines than one, and a number that is no
+;; restart's is a form like any other. Whoever keeps what is typed is
+;; told of each that went well, and of no command.
+(defvar *depth* 0)
+(let ((told nil))
+  (let ((clara.listener:*record* (lambda (form text package)
+                                   (declare (ignore text package))
+                                   (push form told))))
+    (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "deep" (format nil "0: [ABORT] ~A" *given-up*))
+                        "0] " (as-lines "" "3") "  " (as-lines "" "(1 2)" "5" "NIL")
+                        "0] " (as-lines "" "*FOUND*") "0] " (as-lines "") "> " (as-lines "" "0" "> "))
+           (debugged (format nil "(let ((*depth* 3)) (error \"deep\"))~%*depth* (list 1~% 2) (values) 5 nil~%~
+                                  (defvar *found* 7)~%abort~%*depth*~%"))))
+  (check '(*depth* (list 1 2) (values) 5 nil (defvar *found* 7) *depth*) (reverse told)))
+;; A form that fails there is in a debugger of its own, one level deeper,
+;; which the prompt says. Its first restart goes back to the one before,
+;; and the listener's own is still there, without the name that the first
+;; has taken. TOP goes back to the listener from any depth, and the next
+;; failure is in a first debugger again. A name that is the beginning of
+;; several is none of them.
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "one" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (entered "a SIMPLE-ERROR" "two" "0: [ABORT] Reduce debugger level (to debug level 1)."
+                                   (format nil "1:         ~A" *given-up*))
+                    "0[2] " (as-lines "" "Your command, T, is ambiguous:" " TOPLEVEL" " TOP")
+                    "0[2] " (as-lines "") "0] " (as-lines "" "2")
+                    "0] " (entered "a SIMPLE-ERROR" "three" "0: [ABORT] Reduce debugger level (to debug level 1)."
+                                   (format nil "1:         ~A" *given-up*))
+                    "0[2] " (entered "a SIMPLE-ERROR" "four" "0: [ABORT] Reduce debugger level (to debug level 2)."
+                                     "1:         Reduce debugger level (to debug level 1)."
+                                     (format nil "2:         ~A" *given-up*))
+                    "0[3] " (as-lines "") "> "
+                    (entered "a SIMPLE-ERROR" "five" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "") "> " (as-lines ""))
+       (debugged (format nil "(error \"one\")~%(error \"two\")~%t~%0~%(+ 1 1)~%(error \"three\")~%(error \"four\")~%top~%~
+                              (error \"five\")~%toplevel~%")))
+;; The commands. HELP says what there is to type, every command among it,
+;; and ? is the same; ERROR says the condition and the restarts again;
+;; RESTART takes the number of one, or its name, behind it or on a line
+;; that it asks for.
+(let ((help (debugged (format nil "(error \"x\")~%help~%")))
+      (asked (debugged (format nil "(error \"x\")~%?~%"))))
+  (check t (equal help asked))
+  (check nil (remove-if (lambda (command) (or (string= command "?") (search (format nil " ~A" command) help)))
+                        clara.listener::*commands*))
+  (check nil (find-if (lambda (line) (> (length line) 78)) clara.listener::*help*))
+  (check nil (search (format nil "~%  ") help)))
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "too much" "0: [CONTINUE] Go on."
+                                          (format nil "1: [ABORT   ] ~A" *given-up*))
+                    "0] " (as-lines "" "too much" "restarts (invokable by number or by possibly-abbreviated name):"
+                                    " 0: [CONTINUE] Go on." (format nil " 1: [ABORT   ] ~A" *given-up*))
+                    "0] " (as-lines "" "There is no such restart.")
+                    "0] " (as-lines "" "There is no such restart.")
+                    "0] " (as-lines "" "restarts (invokable by number or by possibly-abbreviated name):"
+                                    " 0: [CONTINUE] Go on." (format nil " 1: [ABORT   ] ~A" *given-up*))
+                    "restart: " (as-lines "There is no such restart.")
+                    "0] " (as-lines "" "restarts (invokable by number or by possibly-abbreviated name):"
+                                    " 0: [CONTINUE] Go on." (format nil " 1: [ABORT   ] ~A" *given-up*))
+                    "restart: " (as-lines "" "NIL") "> "
+                    (entered "a SIMPLE-ERROR" "too much" "0: [CONTINUE] Go on."
+                             (format nil "1: [ABORT   ] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(cerror \"Go on.\" \"too much\")~%error~%restart 2~%restart nothing~%restart~%)~%restart~%0~%~
+                              (cerror \"Go on.\" \"too much\")~%restart abort~%")))
+;; The restarts of a form: one without a name has none to show, a name
+;; stands for the first restart that has it, and one that takes something
+;; asks for it as the restart says. A command comes before a restart of
+;; its name, which still has its number. A restart whose report fails is
+;; listed without one.
+(check (concatenate 'string "> "
+                    (entered "a SIMPLE-ERROR" "pick" "0:             No name." "1: [ABORT    ] Mine."
+                             "2: [USE-VALUE] Use it." "3: [HELP     ] A restart of that name."
+                             "4: [ODD      ] (what this says for itself could not be written)"
+                             (format nil "5:             ~A" *given-up*))
+                    "0] " (as-lines "" "42") "> "
+                    (entered "a SIMPLE-ERROR" "pick" "0:             No name." "1: [ABORT    ] Mine."
+                             "2: [USE-VALUE] Use it." "3: [HELP     ] A restart of that name."
+                             "4: [ODD      ] (what this says for itself could not be written)"
+                             (format nil "5:             ~A" *given-up*))
+                    "0] " (as-lines "") "0] " (as-lines "" ":HELPED" "> "))
+       (let* ((form "(restart-case (error \"pick\") (nil () :report \"No name.\" :nameless) ~
+                                   (abort () :report \"Mine.\" :mine) ~
+                                   (use-value (v) :report \"Use it.\" :interactive (lambda () (list 42)) v) ~
+                                   (help () :report \"A restart of that name.\" :helped) ~
+                                   (odd () :report (lambda (s) (declare (ignore s)) (error \"no report\")) :odd))")
+              (heard (debugged (format nil "~@?~%use~%~@?~%help~%3~%" form form)))
+              (from (search "A form that is typed here" heard))
+              (to (and from (search "0] " heard :start2 from))))
+         (if (and from to)
+             (concatenate 'string (subseq heard 0 from) (subseq heard to))    ; without what HELP said
+             heard)))
+;; The function in *DEBUGGER-HOOK* is asked first, and the debugger has
+;; the condition when that returns. BREAK passes the function over.
+(check (concatenate 'string "> hook: to both" (entered "a SIMPLE-ERROR" "to both" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "") "> "
+                    (entered "a SIMPLE-CONDITION" "past it" "0: [CONTINUE] Return from BREAK."
+                             (format nil "1: [ABORT   ] ~A" *given-up*))
+                    "0] " (as-lines "" "ON" "> "))
+       (debugged (format nil "(let ((*debugger-hook* (lambda (c h) (declare (ignore h)) (format t \"hook: ~~A\" c)))) ~
+                                (error \"to both\"))~%0~%~
+                              (let ((*debugger-hook* (lambda (c h) (declare (ignore c h)) (write-string \"hook\")))) ~
+                                (break \"past it\") 'on)~%0~%")))
+;; The end of the input there goes back to the listener's prompt.
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "left in it" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(error \"left in it\")~%")))
+;; What cannot be read there is dropped, and said; and what stops a form
+;; there without being an error is said, and the debugger is still the one
+;; that it was.
+(let ((heard (debugged (format nil "(error \"x\")~%1 ) 2~%(signal 'clara:keyboard-interrupt)~%(+ 1 2)~%0~%"))))
+  (check t (and (search (format nil "0] ~%1~%error: ") heard)
+                (search (format nil "~%0] ~%3~%0] ~%> ~%") heard)
+                (not (search (format nil "~%2~%") heard))
+                (not (search "0[2]" heard)))))
+(let ((heard (debugged (format nil "(error \"x\")~%(error 'clara:keyboard-interrupt)~%(+ 1 2)~%0~%"))))
+  (check t (and (search (format nil "0] ~%error: ") heard)
+                (search (format nil "~%0] ~%3~%0] ~%> ~%") heard)
+                (not (search "0[2]" heard)))))
+;; Ctrl-C at its prompt gives up the line, and the form that it was to go on.
+(let ((lines (list "(error \"x\")" "(list 1" :interrupt "(+ 1 2)" "0")) (written (make-string-output-stream)))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      "0] " "  " (as-lines "") "0] " (as-lines "" "3") "0] " (as-lines "" "> "))
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda ()
+                                                        (let ((line (pop lines)))
+                                                          (if (eq line :interrupt)
+                                                              (error 'clara:keyboard-interrupt)
+                                                              line)))))
+                (*standard-output* stream) (*standard-input* stream) (*query-io* stream)
+                (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+;; Whether a form ends up there is asked where it fails: a form can say so
+;; for itself, either way. And the debugger is for a form of a listener's:
+;; called anywhere else, it returns at once.
+(check (as-lines "> " "error: quiet" "> ")
+       (debugged (format nil "(let ((clara.listener:*debugger* nil)) (error \"quiet\"))~%")))
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "loud" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(let ((clara.listener:*debugger* t)) (error \"loud\"))~%0~%") :debugger nil))
+(check '(nil nil) (list (clara.listener:debugger (make-condition 'simple-error))
+                        (let ((clara.listener:*debugger* t))
+                          (clara.listener:debugger (make-condition 'simple-error)))))
+
+;; The calls that led there. A machine knows them (CLARA:BACKTRACE), and
+;; SBCL's own are not what ClaraOS would be in, so the stand-in gives what
+;; it is told to (CLARA::*CALLS*): a list as the substrate makes it, the
+;; innermost call first, each a function and its arguments, with the
+;; debugger's own way in at the front.
+(defun fleet (count &key (each 3))
+  (list count each))
+(defun depot (&rest names)
+  names)
+;; A function that has no name is shown as what stands in it where it is
+;; written. SBCL has a name for every function, so this one is of the
+;; tests' making: something that is written as the substrate writes a
+;; function without a name.
+(defclass unnamed () ())
+(defmethod print-object ((object unnamed) stream)
+  (write-string "#<FUNCTION (LAMBDA (X))>" stream))
+(defun led-there (&rest calls)
+  (append (list (list #'clara.listener::calls)
+                (list #'clara.listener:debugger :condition)
+                (list #'invoke-debugger :condition)
+                (list #'clara.listener::unhandled :condition))
+          calls))
+(defvar *three-calls* (led-there (list #'fleet 2 :each 2)
+                                 (list #'depot 'north (format nil "so~%uth"))
+                                 (list (make-instance 'unnamed) 7)))
+
+;; The innermost call stands under the restarts, the way it could have
+;; been typed, and it is the one that is looked at: its number, 0, begins
+;; the prompt. BACKTRACE lists the calls, each behind its number: all of
+;; them, or as many as it is told. A call is one line, so the end of a line
+;; in a string is shown as a space.
+(let ((clara::*calls* *three-calls*)
+      (listed "Backtrace for: #<THREAD \"listener\">"))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" listed "0: (FLEET 2 :EACH 2)" "1: (DEPOT NORTH \"so uth\")" "2: ((LAMBDA (X)) 7)")
+                      "0] " (as-lines "" listed "0: (FLEET 2 :EACH 2)" "1: (DEPOT NORTH \"so uth\")")
+                      "0] " (as-lines "" listed)
+                      "0] " (as-lines "" listed "0: (FLEET 2 :EACH 2)" "1: (DEPOT NORTH \"so uth\")" "2: ((LAMBDA (X)) 7)")
+                      "0] " (as-lines "" listed "0: (FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "BACKTRACE takes how many calls to list, a number.")
+                      "0] " (as-lines "" "BACKTRACE takes how many calls to list, a number.")
+                      "0] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%backtrace~%backtrace 2~%backtrace 0~%backtrace 9~%ba 1~%backtrace -1~%~
+                                backtrace all~%0~%")))
+  ;; DOWN looks at the call that made the one that is looked at, UP at the
+  ;; call that it made, FRAME at the one of a number, which it asks for
+  ;; when it is given none, BOTTOM at the outermost, and PRINT writes the
+  ;; one that is looked at once more. Each has a short name, and each says
+  ;; so when there is no such call. A form is evaluated as before,
+  ;; whichever call is looked at.
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "(DEPOT NORTH \"so uth\")")
+                      "1] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2] " (as-lines "" "Bottom of stack.")
+                      "2] " (as-lines "" "3")
+                      "2] " (as-lines "" "(DEPOT NORTH \"so uth\")")
+                      "1] " (as-lines "" "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "Top of stack.")
+                      "0] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2] " (as-lines "" "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "") "frame number: " (as-lines "" "(DEPOT NORTH \"so uth\")")
+                      "1] " (as-lines "" "There is no such frame.")
+                      "1] " (as-lines "" "There is no such frame.")
+                      "1] " (as-lines "" "There is no such frame.")
+                      "1] " (as-lines "") "frame number: " (as-lines "There is no such frame.")
+                      "1] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%down~%d~%d~%(+ 1 2)~%up~%u~%u~%frame 2~%f 0~%f~%1~%f 3~%f -1~%f x~%frame~%)~%~
+                                bottom~%b~%print~%p~%0~%")))
+  ;; A form that fails there is in a debugger of its own, which begins at
+  ;; its own innermost call; and the one before is where it was, when that
+  ;; one is left.
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "(DEPOT NORTH \"so uth\")")
+                      "1] " (entered "a SIMPLE-ERROR" "y" "0: [ABORT] Reduce debugger level (to debug level 1)."
+                                     (format nil "1:         ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0[2] " (as-lines "" "((LAMBDA (X)) 7)")
+                      "2[2] " (as-lines "")
+                      "1] " (as-lines "" "(DEPOT NORTH \"so uth\")")
+                      "1] " (as-lines "") "> " (as-lines ""))
+         (debugged (format nil "(error \"x\")~%d~%(error \"y\")~%b~%0~%p~%top~%")))
+  ;; The short names are names like the long ones, and come before the
+  ;; restarts: D is DOWN where a restart begins with a D, and U is UP where
+  ;; a restart has that very name, which still has its number.
+  (check (concatenate 'string "> "
+                      (entered "a SIMPLE-ERROR" "pick" "0: [DOWNHILL] Roll." "1: [U       ] Turn."
+                               (format nil "2: [ABORT   ] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "(DEPOT NORTH \"so uth\")")
+                      "1] " (as-lines "" "Your command, DO, is ambiguous:" " DOWN" " DOWNHILL")
+                      "1] " (as-lines "" "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" ":TURNED" "> "))
+         (debugged (format nil "(restart-case (error \"pick\") (downhill () :report \"Roll.\" :rolled) ~
+                                               (u () :report \"Turn.\" :turned))~%d~%do~%u~%1~%"))))
+
+;; What BACKTRACE lists in a debugger that CALLS led to.
+(defun listed (&rest calls)
+  (let* ((heard (let ((clara::*calls* calls))
+                  (debugged (format nil "(error \"x\")~%backtrace~%"))))
+         (header (format nil "Backtrace for: ~S~%" (clara:current-thread)))
+         (from (search header heard))
+         (to (and from (search "0] " heard :start2 from))))
+    (if to
+        (subseq heard (+ from (length header)) to)
+        heard)))
+
+;; What is left out of the calls is the debugger's own way in: everything
+;; down to the call of INVOKE-DEBUGGER or of BREAK, whatever stands in
+;; between, and the function by which a listener sends an error there. A
+;; debugger that something else called leaves out itself and no more: the
+;; debugger further out, and what led to that one, are calls like any
+;; other then. And a thread that is in none of them is shown as it is.
+(check (as-lines "0: (FLEET 1)")
+       (listed (list #'clara.listener::calls) (list #'clara.listener:debugger :c) (list #'break "x") (list #'fleet 1)))
+(check (as-lines "0: (FLEET 1)")
+       (listed (list #'clara.listener::calls) (list #'clara.listener:debugger :c) (list #'depot :between)
+               (list #'invoke-debugger :c) (list #'fleet 1)))
+(check (as-lines "0: (DEPOT 1)" "1: (FLEET 1)")
+       (listed (list #'clara.listener::calls) (list #'clara.listener:debugger :c) (list #'depot 1) (list #'fleet 1)))
+(check (as-lines "0: (DEPOT 1)" "1: (CLARA.LISTENER:DEBUGGER :OUTER)" "2: (INVOKE-DEBUGGER :OUTER)"
+                 "3: (CLARA.LISTENER::UNHANDLED :OUTER)" "4: (FLEET 1)")
+       (listed (list #'clara.listener::calls) (list #'clara.listener:debugger :inner) (list #'depot 1)
+               (list #'clara.listener:debugger :outer) (list #'invoke-debugger :outer)
+               (list #'clara.listener::unhandled :outer) (list #'fleet 1)))
+(check (as-lines "0: (DEPOT 1)" "1: (CLARA.LISTENER:DEBUGGER :OUTER)" "2: (INVOKE-DEBUGGER :OUTER)" "3: (FLEET 1)")
+       (listed (list #'clara.listener::calls) (list #'clara.listener:debugger :inner) (list #'invoke-debugger :inner)
+               (list #'clara.listener::unhandled :inner) (list #'depot 1)
+               (list #'clara.listener:debugger :outer) (list #'invoke-debugger :outer) (list #'fleet 1)))
+(check (as-lines "0: (FLEET 1)") (listed (list #'fleet 1)))
+(check "" (apply #'listed (led-there)))
+
+;; A call is shown in 160 characters and no more, with three dots behind
+;; them when it was longer, and what is cut off is not written at all.
+(flet ((cut (length)
+         (let* ((heard (let ((clara::*calls* (led-there (list #'depot (make-string length :initial-element #\a) 'more))))
+                         (debugged (format nil "(error \"x\")~%"))))
+                (from (search "(DEPOT " heard)))
+           (subseq heard from (position #\Newline heard :start from)))))
+  (check (format nil "(DEPOT ~S MORE)" (make-string 145 :initial-element #\a)) (cut 145))
+  (check 160 (length (cut 145)))
+  (check (format nil "(DEPOT ~S MORE..." (make-string 146 :initial-element #\a)) (cut 146))
+  (check (format nil "(DEPOT \"~A..." (make-string 152 :initial-element #\a)) (cut 152))
+  (check (format nil "(DEPOT \"~A..." (make-string 152 :initial-element #\a)) (cut 2000)))
+
+;; An argument that cannot be written is said to be one, and the call is
+;; shown all the same.
+(defclass unwritable () ())
+(defmethod print-object ((object unwritable) stream)
+  (declare (ignore stream))
+  (error "nothing to say for itself"))
+(check (as-lines "0: (DEPOT 1 (this could not be written) 2)")
+       (apply #'listed (led-there (list #'depot 1 (make-instance 'unwritable) 2))))
+
+;; A thread that is in no call that is known: nothing stands under the
+;; restarts, and each command says what it has not got.
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "Backtrace for: #<THREAD \"listener\">")
+                    "0] " (as-lines "" "There is no call to look at.")
+                    "0] " (as-lines "" "Top of stack.")
+                    "0] " (as-lines "" "Bottom of stack.")
+                    "0] " (as-lines "" "There is no call to look at.")
+                    "0] " (as-lines "" "There is no such frame.")
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(error \"x\")~%backtrace~%print~%up~%down~%bottom~%frame 0~%0~%")))
 
 ;;; The window manager, on a screen that is made up. What the screen should
 ;;; show is worked out here, pixel by pixel, from the windows there are and
@@ -11894,6 +12283,19 @@
                                            (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)))))
                (check '(("(setq *in-a-window* (read-line *query-io*))" "(eq *query-io* *standard-output*)") 0)
                       (list (subseq (clara.terminal:history) 0 2) (wrong-pixels)))))
+           ;; A form that fails here stops in the debugger, which the listener of a window is to have and
+           ;; the console's is not: its prompt is where the listener's was, the number of the restart that
+           ;; the listener offers goes back to that one, and the line that chose it is remembered like
+           ;; one of the listener's. (The rows above the prompt are the restarts, of which SBCL has some of
+           ;; its own in a thread.)
+           (check '(nil t) (list clara.listener:*debugger*
+                                 (eventually (lambda () (and (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+))))))
+           (type-text (format nil "(error \"in a window\")~%"))
+           (check t (eventually (lambda () (and (row-shows-p face 5 "0] ") (bar-at-p face 5 3 +ink+)))))
+           (type-text (format nil "0~%"))
+           (check t (eventually (lambda () (and (row-shows-p face 4 "0] 0 ") (row-shows-p face 5 "> ")
+                                                (bar-at-p face 5 2 +ink+)))))
+           (check '(("0" "(error \"in a window\")") 0) (list (subseq (clara.terminal:history) 0 2) (wrong-pixels)))
            (clara.windows:key-typed 4)             ; Ctrl-D at its prompt: it ends, and its window goes with it
            (check t (eventually (lambda () (and (null (clara.windows:windows)) (not (clara:thread-alive-p thread))))))
            (check '(0 nil) (list (wrong-pixels) clara.windows::*made*)))
