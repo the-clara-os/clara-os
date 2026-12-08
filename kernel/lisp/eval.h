@@ -83,7 +83,7 @@ extern lisp *g_call;
 struct known {
     lisp lambda, declare, special, optional, rest, body, key, allow_other_keys, aux, whole, environment;
     lisp execute, eval, allow, no_error, condition, destructuring_bind, compiler, setf, setf_symbol, setf_of;
-    lisp handlers, restarts, debugger_hook, invoke_debugger, storage_condition;
+    lisp handlers, restarts, debugger_hook, invoke_debugger, storage_condition, or, and, not;
 };
 extern struct known S;
 
@@ -92,6 +92,7 @@ void bind_special(lisp symbol, lisp value);
 void unbind(unsigned to);                   /* back to that many bindings */
 lisp make_function(enum lisp_function_kind kind, lisp name, lisp code, lisp env);
 lisp property(lisp symbol, lisp indicator); /* what a symbol has under an indicator on its property list, or NIL */
+int  clause_type(lisp type);                /* can a clause of HANDLER-CASE be for that? 0 with the error under way */
 lisp unbound_variable(lisp symbol);         /* the errors that a program can tell apart: each returns NIL */
 lisp undefined_function(lisp symbol);
 lisp program_error(const char *control, ...);

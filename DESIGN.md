@@ -5702,12 +5702,15 @@ came with them.
   `#.` would be evaluated once for every line. Before the first `#.` or
   `#S` of a form is evaluated, the text is therefore read once by a
   reader that evaluates nothing, and a text that stops short is a text
-  that stops short. One text gets past that: a `#+` or `#-` at the top
+  that stops short. One text got past that: a `#+` or `#-` at the top
   whose own feature has a `#.` in it and does not hold, with the
   beginning of another form after it on the line. What a feature is
-  cannot be known without evaluating, so the feature's form is
-  evaluated, the read goes on for the other form, and that one stops
-  short (#440). A form after `#.` is evaluated in the
+  cannot be known without evaluating, so the feature's form was
+  evaluated, the read went on for the other form, and that one stopped
+  short (#440). Since 0.0.123 a listener reads what is typed in another
+  way, which evaluates that form once as well, and the way of this
+  paragraph is the one of every reader that is not a listener's ("A
+  text that is read once", below). A form after `#.` is evaluated in the
   package that the text is read in and with no variables but the
   special ones; `*READ-EVAL*` at NIL makes it an error of the reader's;
   nothing is evaluated in what `#+` or `#-` leaves out; and a form that
@@ -5736,8 +5739,9 @@ came with them.
   Lisps has them.
 - **What the system keeps of what was typed is its text**, and it reads
   that text again when it looks for the definition that a new one
-  replaces. A form after `#.` in such a text is evaluated again then
-  (#440).
+  replaces. A form after `#.` in such a text was evaluated again then
+  (#440); since 0.0.123 the text is read for that as it is written, and
+  nothing of it runs ("A text that is read once", below).
 - **The collector's self-test fills the heap's free blocks first.** It
   makes two lots of objects and says that the second fits where the
   first was. The reader's self-test runs before it and leaves free
@@ -6290,6 +6294,117 @@ The rest was left to choose, and the pull request names each choice.
   and for a form that is typed (#456), a call as it was made, without
   the defaults that it took (#457), and returning from a call, starting
   it again and stepping (#458).
+
+## A text that is read once, where a form ends, and a clause for several types (decided for issues #440, #441 and #436, 2026-12-08)
+
+Three issues that 0.0.113 left behind, each with a way or two written
+into it. Which of them was taken, and why not the other, is here.
+
+- **What is typed is read with a memory** (#440, its second text). A
+  listener comes back with the text from its beginning when a line was
+  not the end of a form, and the reader that ran nothing first (0.0.113)
+  could not say of every text whether it was all there: what a `#+` or a
+  `#-` comes to is not known until the form in its feature has been
+  evaluated. A first pass that takes the form after such a feature to be
+  there lets the text of the issue through, and the feature's form ran
+  once for every line. One that takes it to be left out never finds
+  `'#+#.(f) a` whole when the feature holds, and a text that is in order
+  would be an END-OF-FILE for READ-FROM-STRING and for LOAD. No pass
+  that evaluates nothing is right for both. So the reader is given
+  somewhere to remember, which is the way that the issue names. A
+  listener holds a cons beside the text that is still to be read and
+  reads with `CLARA:READ-TYPED`. In the cons the reader keeps, in the
+  order of the text, the value of every form after `#.`, every
+  structure that a `#S` made, and for every `#+` and `#-` whether its
+  form was there. When the text is back, longer, it takes them from the
+  cons as it comes to each place, and evaluates from where the read
+  before it stopped. What a `#+` came to is kept with the rest, and not
+  asked again: a form of the same text that ran in between may have
+  changed `*FEATURES*`, and the second read would go another way
+  through the text than the first, past values that were kept for other
+  places.
+- **So a form after `#.` at a prompt is evaluated when its line has
+  been typed**, as under SBCL, where it was when the whole form had
+  been. With a cons there is no first pass. What the form did is done
+  when the rest of the text turns out to be wrong, or is given up with
+  Ctrl-C; the values that were kept go with the text then, and the same
+  line typed again is evaluated again. The cons is emptied whenever a
+  read ends in another way than at a text that stops short.
+- **A reader without a memory reads once first, as before**, and
+  READ-FROM-STRING and LOAD are such readers: nothing is evaluated
+  until the text of the whole form is there. That first pass decides a
+  `#+` or a `#-` as READ does for as long as it has passed no form that
+  Lisp would run for, so what a feature leaves out is no part of the
+  question. From there on it takes the form after a feature to be
+  there, which never refuses a text that is in order. A program that
+  calls READ-FROM-STRING again with more of the issue's text has the
+  feature's form evaluated again, as it would under SBCL, and
+  READ-TYPED is there for that program.
+- **The system looks at what it keeps and evaluates nothing** (#440, its
+  first text). `CLARA:READ-AS-WRITTEN` reads as READ does and has Lisp
+  run for nothing: where `#.form` stands it gives the form, and for a
+  `#S(...)` the list, and its third value says whether there was one.
+  The system reads `/home/defined.lisp` that way when it looks for the
+  definition that a new one replaces, when it says what a world has of
+  the file, and when a definition is taken out. A new world that loads
+  the file evaluates each form once, and a form after `#.` with it: the
+  form's own text is read by READ-FROM-STRING then, inside what passes
+  a failed form over. So a `#.` that fails is one form that was passed
+  over, where it ended the loading of the file before. The issue's two
+  ways were `*READ-EVAL*` at NIL for those reads, and a mark beside the
+  text. With the first, a definition that has a `#.` cannot be read at
+  all: the file would be known up to it, no definition from there on
+  would be found again, and each new one would be written at the end
+  beside the old. The second changes a file that every later system
+  reads and that is its owner's to change by hand. One thing such a
+  reader cannot decide is a feature that has a `#.` in it: it takes
+  the form after it to be there, and the third value tells whoever is
+  about to evaluate the form to read it again. And a package whose name
+  is worked out as the text is read, `(in-package #.(...))`, ends what
+  the system knows of the file there, as a package that is not there
+  does.
+- **READ-FROM-STRING says where it stopped as READ would** (#441): one
+  further when a blank follows the form, since READ takes that
+  character from its stream, and at the end of the form with
+  `:preserve-whitespace`. `:start` and `:end` are places in the string,
+  in characters, and the text between them is all that the reader
+  sees. The function in C behind it took two arguments and takes up to
+  five now. With two it answers as it did, since a world that an older
+  kernel saved calls it so.
+- **A clause of HANDLER-CASE is for a type that C decides alone**
+  (#436): the name of a type of condition, T, NIL, and an OR, an AND or
+  a NOT of those, to a depth of 16. No Lisp is called to find the
+  clause, so a stack or a heap that is full still finds its clause,
+  which is what a listener's own clause for it lives on (#434). That is
+  why two other ways were left. HANDLER-CASE as a macro over
+  HANDLER-BIND, which is how SBCL has it, calls a function for every
+  handler that is asked. And TYPEP called from C is Lisp as well, and
+  with SATISFIES it is anybody's function, in the middle of a search
+  that has to come to an end. A type that only TYPEP can decide is
+  refused where the form begins, as every type but a name was before,
+  in words that say what is taken (#464); HANDLER-BIND takes
+  any type, as it did.
+- **How it is held.** The kernel's self-test reads the texts of all
+  three at every boot: where READ-FROM-STRING stops, with a string of
+  more bytes than characters among them; a text that comes back twice
+  with a cons, with a `#.`, a `#S` and a feature in it, and what the
+  cons holds after each read; the same text read as it is written; and
+  the types of a clause, to the depth that is taken and one past it,
+  with a stack that is full. That one is asked in the text that filled
+  the stack already: a second text that fills it is some 3,700
+  collections more in the boot that collects at every safe point, the
+  one that ran out of its time on a slow runner before (#359).
+  tools/language.txt types the issue's own texts at a kernel and under
+  SBCL, and the host tests type them at a listener and at the
+  debugger's prompt, with Ctrl-C and a text that cannot be read in
+  between. For the system they define something with a `#.` in it,
+  replace it, take it out and load it into a new world, and count what
+  was evaluated. READ-FROM-STRING was held against SBCL 2.6.10 with 85
+  forms, and HANDLER-CASE with 54.
+- **What it left.** A clause of HANDLER-CASE for a type that only TYPEP
+  knows (#464), and a clause without a lambda list, which is
+  taken and should not be (#465). READ, READ-CHAR and
+  WITH-INPUT-FROM-STRING are #390, as they were.
 
 ## Conventions
 

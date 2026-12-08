@@ -6820,6 +6820,121 @@ Infrastructure, done:
   (#458). DESIGN.md has what was chosen, and what else each choice
   could have been.
 
+- **Where READ-FROM-STRING stops** (2026-12-08, version 0.0.122). The
+  second value of READ-FROM-STRING is one further when a blank follows
+  the form, as under SBCL, since READ takes that character along with
+  the form (issue #441): `(read-from-string "abc def")` gives ABC and 4,
+  where it gave 3. `:end` and `:preserve-whitespace` are taken, and
+  with the second it stops at the end of the form, as it did. `:start`
+  and `:end` count characters, and the reader sees no more of the
+  string than what lies between them.
+  How. The function in C behind it, `%READ-FROM-STRING`, takes the end,
+  whether a blank is to be taken, and how the text is read, which the
+  piece after this one is for. With the two arguments that it took it
+  answers as it did: a world that an older kernel saved calls it so.
+  One character is taken, and not all the blanks that there are.
+  What reads a text form by form went on working as it was: the place
+  where a form ends was looked for behind the blanks already
+  (`form-end`, lisp/system.lisp), and Emma goes past blanks before each
+  form.
+  How it was checked. SBCL 2.6.10 and the program that answers forms
+  (`make build/ansi/clara`) were given the same 85 forms: the answers
+  are the same but for seven, which differ in how a condition is
+  written or need WITH-INPUT-FROM-STRING (#390). The kernel's self-test
+  asks where it stops at every boot, with a string of more bytes than
+  characters among its texts and with each end out of bounds;
+  tools/language.txt has two entries, which a machine answers and SBCL
+  reads; and tools/resumed.txt says 8 where it said 7.
+- **A form after `#.` is evaluated once** (2026-12-08, version 0.0.123).
+  Two texts had it evaluated again (issue #440). A definition that is
+  typed at a prompt is kept as text, and the system read that text
+  again, with what stands after a `#.` in it, whenever it looked for a
+  definition: with `(defun stamp () '#.(incf *times*))` kept,
+  `*times*` went up with every definition that was typed after it. And
+  a `#+` whose own feature has a `#.` in it and does not hold, with the
+  beginning of another form behind it on the line, had the feature's
+  form evaluated once for each line that followed. Both are evaluated
+  once now.
+  How. For the second, the reader remembers. A listener holds a cons
+  beside the text that is still to be read and reads with
+  `CLARA:READ-TYPED`; the reader keeps there, in the order of the text,
+  what each form after `#.` gave, each structure that a `#S` made, and
+  whether the form after each `#+` or `#-` was there, and takes them
+  from it when the text comes back longer (`again` and `keep`,
+  kernel/lisp/read.c). The pass that evaluated nothing first cannot be
+  made right for that text, since what a feature comes to is not known
+  without evaluating; it stays for a reader that brings no cons,
+  READ-FROM-STRING and LOAD, and decides a `#+` as READ does until it
+  has passed a form that Lisp would run for. For the first, the system
+  reads what it keeps with `CLARA:READ-AS-WRITTEN`, which gives the
+  form of a `#.` in the place of its value and evaluates nothing. A new
+  world that loads `/home/defined.lisp` evaluates each definition once,
+  and a form after `#.` with it.
+  What somebody sees besides. A form after `#.` at a prompt is
+  evaluated when its line has been typed, as under SBCL, where it was
+  when the whole form had been: what it did is done when the rest of
+  the form is given up. A definition whose `#.` fails in a new world is
+  one form that was passed over, and the forms after it are loaded,
+  where the file ended there. And the listener's own call in a
+  backtrace has the cons behind the text, `(NIL)`.
+  How it was checked. The issue's texts are typed at a kernel in
+  tools/language.txt, which SBCL reads too, and the manual's are typed
+  at one. The kernel's self-test reads a text twice with a cons, with a
+  `#.`, a `#S` and a feature that is worked out, and looks at what the
+  cons holds after each read; it reads the same texts as they are
+  written, and asks what the first pass evaluates. The host tests type
+  the texts at a listener and at the debugger's prompt, with Ctrl-C and
+  a text that cannot be read in between, and for the system they keep a
+  definition with a `#.`, replace it, take it out and load it into a
+  new world, counting what was evaluated.
+- **A clause of HANDLER-CASE for several types** (2026-12-08, version
+  0.0.124). `(handler-case (error "x") ((or type-error simple-error) ()
+  'both))` answers BOTH (issue #436). A clause is for the name of a
+  type of condition, for T or NIL, or for an OR, an AND or a NOT of
+  those, 16 deep; the form is refused where it begins for any other
+  type, in words that say what is taken.
+  How. C decides such a type alone (`condition_type` and `covers`,
+  kernel/lisp/eval.c; the machine asks `clause_type` where it begins a
+  HANDLER-CASE, vm.c). No Lisp is called to find a clause, so a stack
+  or a heap that is full still finds its own, which the listeners live
+  on. That is why HANDLER-CASE did not become a macro over
+  HANDLER-BIND, the way that the issue names, and why TYPEP is not
+  asked: a type that only TYPEP knows, SATISFIES, MEMBER, EQL, a name
+  of DEFTYPE's, stays refused (#464).
+  What the three cost. The AArch64 kernel is 718,848 bytes where it
+  was 707,072, and the heap holds 582 KiB after boot.lisp where it
+  held 577. 500 collections, emulated, took 2,166 ms where main's
+  kernel took 2,153, the mean of seven boots of each, which is no
+  finding: main's own boots were anywhere from 2,130 to 2,260. The
+  collector's two functions lie where they lay in their page, one
+  page further on. The boot that collects at every safe point,
+  emulated, two of each build at once, took 417 and 418 s where
+  main's took 418 and 415: the 18 texts more are 2,315 of its 102,973
+  collections. A second text that fills the stack would be some
+  3,700 more, so the clause for several types is asked for in the
+  text that filled the stack already.
+  How it was checked. SBCL and the program that answers forms were
+  given the same 54 forms: they differ where a type needs TYPEP, where
+  a name is no type at all, which is refused here before anything is
+  evaluated, and in a clause without a lambda list, which is taken
+  here and is older than this (#465). The kernel's self-test
+  has a clause for each kind of type, a stack that is full, the depth
+  that is taken and one more, and eight types that are refused, as the
+  evaluator answers them and as compiled code does; the host tests ask
+  the machine of lisp/host/vm.lisp the same, and nine forms are held
+  against SBCL as compiled code. tools/language.txt has two entries,
+  and the manual one.
+  Mistakes were planted in the three, one at a time and each in a copy
+  of the tree, 45 of them. Six passed at first. One was a branch that
+  could never be taken, which is gone. Five showed a test that asked
+  too little: of the depth of a type, of Ctrl-C at the debugger's
+  prompt, of a kept definition behind a feature that is worked out, of
+  a package whose name is worked out, and of a first pass that decided
+  a feature which it could not know. Each has its test now, and all 45
+  are noticed.
+  DESIGN.md has what was chosen, and what else each choice could have
+  been.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

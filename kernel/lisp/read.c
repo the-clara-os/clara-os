@@ -34,6 +34,17 @@
  * get more of the text comes back with all of it. Lists nest by recursion
  * in C, on a stack of fixed size, so they may nest LISP_DEPTH deep.
  *
+ * A text that comes back longer is read from its beginning, and a form
+ * after #. must still be evaluated once. There are two ways to that
+ * here. Whoever reads what is being typed brings a cons along
+ * (r->given): the reader evaluates a form where it comes to it, as a
+ * reader of a stream does, keeps in the cons what it was given, and
+ * takes it from there when the text is back (again, keep). Whoever
+ * brings none has nothing evaluated until the text of the whole form is
+ * there, which a reader that runs nothing finds out first (whole). Such
+ * a reader is what CLARA:READ-AS-WRITTEN gives a program too (r->dry):
+ * the text as objects, with the form of a #. where its value would be.
+ *
  * #. and #S have Lisp run in the middle of a read, and with it the
  * collector may come by. What the reader has in hand then is nobody's but
  * its own: the lists that it is in the middle of, and what #n= has named.
@@ -617,29 +628,76 @@ static lisp made(struct lisp_reader *r, const uint8_t *sharp, lisp *base, lisp v
     return value;
 }
 
-/* A form after #. is evaluated once the text of the form around it is all
- * there, and not before: whoever reads what is typed, a line at a time,
- * comes back with the text from its beginning when a line was not the end
- * of it (lisp/listener.lisp), and the form would be evaluated at every
+/* Whoever reads what is being typed, a line at a time, comes back with
+ * the text from its beginning when a line was not the end of a form
+ * (lisp/listener.lisp). What Lisp ran for in the first read is not to run
+ * again in the second: a stream would have given the reader each character
+ * once. So such a reader brings a cons (r->given), and in its car the read
+ * keeps, in their order, what came of more than the text: what a form
+ * after #. gave, what a #S made, and T or NIL for a #+ or a #- whose form
+ * was there or was not. The read that comes next goes the same way
+ * through the same text, takes each of them from there (r->again) and has
+ * Lisp run only from where the first one had to stop. The cons is on the
+ * value stack of whoever brought it, and so the collector finds what
+ * hangs on it.
+ *
+ * again: what the read before this one had here, when it came this far. */
+static int again(struct lisp_reader *r, lisp *what)
+{
+    if (!lisp_is_cons(r->again))
+        return 0;
+    *what = lisp_as_cons(r->again)->car;
+    r->again = lisp_as_cons(r->again)->cdr;
+    return 1;
+}
+
+/* And what this read has here, for the next one. */
+static void keep(struct lisp_reader *r, lisp what)
+{
+    lisp *end;
+
+    if (!lisp_is_cons(r->given))
+        return;
+    what = lisp_cons(what, LISP_NIL);
+    for (end = &lisp_as_cons(r->given)->car; lisp_is_cons(*end); end = &lisp_as_cons(*end)->cdr)
+        ;
+    *end = what;
+}
+
+/* A reader without such a cons evaluates a form after #. once the text of
+ * the form around it is all there, and not before: somebody may come back
+ * with the text all the same, and the form would be evaluated at every
  * line. So before the first one of a form is evaluated the text is read
- * once to see that it does not stop short, by a reader that evaluates
- * nothing (dry). Says 0 when it does stop short, which the read then has
- * done as well. One text gets past that: a #+ or a #- whose feature has a
- * form after #. in it and turns out not to hold, with the beginning of
- * another form after it. The form after such a feature is left out, the
- * read goes on for the other, which stops short, and the form after #. is
- * evaluated again when the next line has come (DESIGN.md). */
+ * once to see that it does not stop short, by a reader that has Lisp run
+ * for nothing (dry). Says 0 when it does stop short, which the read then
+ * has done as well.
+ *
+ * That reader cannot go everywhere this one will. Once it has passed a
+ * form that Lisp is to run for, it no longer knows what a #+ or a #-
+ * comes to: the form may be the feature, or may have changed *FEATURES*.
+ * So it does not know whether the form after one is left out and the
+ * read goes on for the next. It takes that form to be there, the
+ * shortest way through the text (read_conditional): a text that can be
+ * read is never taken to stop short. One that stops short on the way
+ * that this reader goes then has had its forms evaluated, and they are
+ * evaluated again when the text comes back, which is what the cons is
+ * there to prevent.
+ *
+ * The other reader that has Lisp run for nothing (LISP_DRY_WRITTEN) gives
+ * the forms of a text as they are written. A feature is to it what it is
+ * to this one, but for a feature that has such a form in it: nobody
+ * knows what that comes to, and the form after it is there. */
 static int whole(struct lisp_reader *r)
 {
     struct lisp_reader dry;
     lisp form;
 
-    if (r->dry || r->whole)
+    if (r->dry || r->whole || r->given != LISP_NIL)
         return 1;
     dry = *r;
     dry.at = r->from;
-    dry.dry = 1;
-    dry.depth = dry.backquotes = dry.suppress = dry.lists = dry.open = dry.handing = 0;
+    dry.dry = LISP_DRY_WHOLE;
+    dry.depth = dry.backquotes = dry.suppress = dry.lists = dry.open = dry.handing = dry.passed = 0;
     dry.labels = LISP_NIL;
     read_item(&dry, &form);
     if (dry.status == LISP_READ_SHORT) {
@@ -783,8 +841,10 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
     if (!read_after(r, start, &form))
         return LISP_NIL;
     r->handing--;
-    if (r->suppress || r->dry)
+    if (r->suppress)
         return LISP_NIL;
+    if (r->dry)
+        return r->passed++, form; /* as it is written: no constructor is called */
     if (r->backquotes)
         return fail(r, start, "a structure inside a backquote, which the reader does not know yet");
     if (lisp_is_cons(form) && lisp_is_symbol(lisp_as_cons(form)->car))
@@ -793,6 +853,8 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
         return fail(r, start, "#S without the name of a structure that has a constructor which takes its slots by keywords");
     if (!whole(r))
         return LISP_NIL;
+    if (again(r, &form))
+        return made(r, start, base, form); /* the one that the read before this one made */
     if (!hold(r))
         return made(r, start, base, LISP_NIL);
     for (form = lisp_as_cons(form)->cdr; lisp_is_cons(form) && lisp_is_cons(lisp_as_cons(form)->cdr);
@@ -811,7 +873,10 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
         lisp_stack_drop(base);
         return fail(r, start, "a slot in a #S without a value after it");
     }
-    return made(r, start, base, lisp_apply(constructor, argc, lisp_stack() - argc));
+    form = made(r, start, base, lisp_apply(constructor, argc, lisp_stack() - argc));
+    if (!failed(r))
+        keep(r, form);
+    return form;
 }
 
 /* A vector of what a list, a vector or a string holds, for #( and #1A.
@@ -907,13 +972,20 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (!read_after(r, start, &form))
             return LISP_NIL;
         r->handing--;
-        if (r->suppress || r->dry)
+        if (r->suppress)
             return LISP_NIL;
+        if (r->dry)
+            return r->passed++, form; /* as it is written: nothing is evaluated */
         if (lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*READ-EVAL*", 1))->value == LISP_NIL)
             return fail(r, start, "a form after #., which is not evaluated while *READ-EVAL* is NIL");
         if (!whole(r))
             return LISP_NIL;
-        return made(r, start, base, hold(r) ? lisp_eval_form(form) : LISP_NIL);
+        if (again(r, &form))
+            return made(r, start, base, form); /* what it gave the read before this one */
+        form = made(r, start, base, hold(r) ? lisp_eval_form(form) : LISP_NIL);
+        if (!failed(r))
+            keep(r, form);
+        return form;
     case 'S':
         return read_structure(r, start);
     case 'A':
@@ -994,7 +1066,8 @@ static enum item read_item(struct lisp_reader *r, lisp *form);
 static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, lisp *form)
 {
     struct lisp_symbol *package = lisp_as_symbol(lisp_roots.package);
-    lisp reading_in = package->value, aside = r->aside, feature = LISP_NIL, left_out = LISP_NIL;
+    lisp reading_in = package->value, aside = r->aside, feature = LISP_NIL, left_out = LISP_NIL, before;
+    unsigned passed = r->dry == LISP_DRY_WRITTEN ? r->passed : 0;
     int wanted = *r->at++ == '+', kept = 0;
     enum item what;
 
@@ -1011,7 +1084,16 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
     package->value = reading_in;
     r->aside = aside;
     if (!failed(r) && what == FORM) {
-        kept = !r->dry && featured(feature, 0) == wanted;
+        /* A reader that has Lisp run for nothing does not always know what the feature comes to, and then
+         * takes the form to be there: after any form that Lisp would have run for when it sees whether a
+         * text is whole, and after one in the feature when it gives the forms of a text (whole). One that
+         * is back with a text does what it did here the last time (again). */
+        if (r->dry && r->passed != passed)
+            kept = 1;
+        else if (again(r, &before))
+            kept = before != LISP_NIL;
+        else
+            keep(r, (kept = featured(feature, 0) == wanted) ? lisp_roots.t : LISP_NIL);
         r->suppress += !kept;
         what = read_item(r, kept ? form : &left_out);
         r->suppress -= !kept;
@@ -1027,9 +1109,7 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
         fail(r, start, "a #+ or a #- without a feature and a form after it");
         return FORM;
     }
-    /* A reader that evaluates nothing cannot know the feature, which may have a form after #. in it: it
-     * passes over the form, and takes that for all there is (whole). */
-    return kept || r->dry ? FORM : read_item(r, form);
+    return kept ? FORM : read_item(r, form);
 }
 
 /* The next thing in the text. A form is stored; a closing parenthesis, a
@@ -1095,7 +1175,8 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->suppress = 0;
     r->lists = r->open = r->handing = 0;
     r->dry = r->whole = 0;
-    r->labels = r->aside = LISP_NIL;
+    r->passed = 0;
+    r->labels = r->aside = r->given = r->again = LISP_NIL;
     r->from = r->text;
 }
 
@@ -1112,7 +1193,9 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->suppress = 0;
     r->lists = r->open = r->handing = 0;
     r->whole = 0;
+    r->passed = 0;
     r->labels = r->aside = LISP_NIL; /* a label is for the form that it is in, and no further */
+    r->again = lisp_is_cons(r->given) ? lisp_as_cons(r->given)->car : LISP_NIL;
     skip(r);
     start = r->from = r->at;
     switch (read_item(r, form)) {
@@ -1132,6 +1215,16 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
         break;
     }
     return r->status;
+}
+
+/* READ takes the blank character that follows a form along with the form,
+ * when there is one, and READ-PRESERVING-WHITESPACE leaves it (CLHS, READ):
+ * past it, for whoever reads as the first does. One character, and not all
+ * the blanks that there are. */
+void lisp_read_blank(struct lisp_reader *r)
+{
+    if (r->at != r->end && is_blank(*r->at))
+        r->at++;
 }
 
 /* A string of the characters that the text holds in UTF-8, as far as it is

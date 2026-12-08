@@ -522,7 +522,12 @@
 ;; and ends; the name of the package it is read in; and what it defines.
 ;; The second value is the name of the package that a form after the last
 ;; would be read in, or NIL when the text could not be read to its end,
-;; which a form in a package that is not there is enough for.
+;; which a form in a package that is not there is enough for, and a
+;; package whose name is worked out as the text is read.
+;;
+;; The text is looked at here, and nothing of it is to run for that: a
+;; form after #. is evaluated when its definition is, and at no other
+;; time. So the forms are read as they are written (CLARA:READ-AS-WRITTEN).
 (defun records (text)
   (let ((package "COMMON-LISP-USER") (start 0) (found nil) (whole t))
     (loop
@@ -531,15 +536,19 @@
           (setq whole nil)
           (return))
         (multiple-value-bind (form position)
-            (handler-case (let ((*package* in)) (read-from-string text nil *nothing* :start start))
+            (handler-case (let ((*package* in)) (clara:read-as-written text nil *nothing* :start start))
               (error ()
                 (setq whole nil)
                 (return)))
           (when (eq form *nothing*)
             (return))
-          (if (and (consp form) (eq (car form) 'in-package) (consp (cdr form)))
-              (setq package (string (car (cdr form))))
-              (setq found (cons (list start position package (key-of form in)) found)))
+          (cond ((not (and (consp form) (eq (car form) 'in-package) (consp (cdr form))))
+                 (setq found (cons (list start position package (key-of form in)) found)))
+                ((or (stringp (car (cdr form))) (symbolp (car (cdr form))))
+                 (setq package (string (car (cdr form)))))
+                (t
+                 (setq whole nil)
+                 (return)))
           (setq start position))))
     (values (reverse found) (and whole package))))
 
@@ -594,13 +603,15 @@
 ;; TEXT, a form that was read in the package of that name, goes into
 ;; defined.lisp: where an earlier form of the same name is, or at the end,
 ;; after a line that says which package it is read in when that is not
-;; the package of what stands before it.
+;; the package of what stands before it. What it defines is seen in the
+;; form as it is written, like the forms of the file (RECORDS): whoever
+;; typed it has had its forms after #. evaluated.
 (defun note (text package)
   (let* ((name (home-file "defined.lisp"))
          (there (there-p (home) "defined.lisp"))
          (old (if there (clara.fat:file-text name) *first-lines*))
          (in (find-package package))
-         (key (and in (key-of (let ((*package* in)) (read-from-string text)) in))))
+         (key (and in (key-of (let ((*package* in)) (clara:read-as-written text)) in))))
     (multiple-value-bind (records last) (records old)
       (let* ((same (and key (find-if (lambda (record)
                                        (and (string= (third record) package) (equal (fourth record) key)))
@@ -727,6 +738,16 @@
                           (form-end text (first record) (second record)))))
           (records text)))
 
+;; The form of a text between START and END as READ gives it, for whoever
+;; is about to evaluate it. FORM is how it is written there. When that
+;; has a form after #. in it, which PASSED says, the text is read again,
+;; and the form is evaluated then, the one time. *NOTHING* comes of a text
+;; that has no form after all, a #+ that such a form did not hold for.
+(defun as-read (form passed text start end)
+  (if passed
+      (read-from-string text nil *nothing* :start start :end end)
+      form))
+
 ;; The forms of a file, evaluated one after the other, as COMMON-LISP-USER
 ;; finds them. A form that fails is passed over, and so is everything after
 ;; a place that cannot be read: how many forms went well, and what did
@@ -738,14 +759,20 @@
 ;; afterwards. With HAD, a text that the world has loaded before, only the
 ;; forms that are not in it are evaluated and counted, and the ones that
 ;; name a package. The third value is the text that was read.
+;;
+;; A form is read as it is written, to see where it ends and whether the
+;; world has it (CLARA:READ-AS-WRITTEN). Nothing of a form that is passed
+;; over is evaluated that way, and of one that is not, a form after #. is
+;; evaluated when the form itself is, where what it fails with is the
+;; form's failure (AS-READ).
 (defun load-forms (name &optional had)
   (let ((text (on-volume (*boot-volume*) (clara.fat:file-text name))) (start 0) (count 0) (failed nil)
         (skip (and had (pieces had))) (missing nil)
         (*package* (find-package "COMMON-LISP-USER")))
     (loop
       (let ((package (package-name *package*)))
-        (multiple-value-bind (form position)
-            (handler-case (read-from-string text nil *nothing* :start start)
+        (multiple-value-bind (form position passed)
+            (handler-case (clara:read-as-written text nil *nothing* :start start)
               (error (condition)
                 (setq failed (cons (list (brief (subseq text start)) condition) failed))
                 (return)))
@@ -758,7 +785,7 @@
             (cond (names-package
                    (handler-case
                        (progn
-                         (evaluate form)
+                         (evaluate (as-read form passed text start position))
                          (setq missing nil)
                          (unless had
                            (setq count (1+ count))))
@@ -770,9 +797,10 @@
                    (setq failed (cons (list (brief piece) (format nil "its package, ~A, is not there" missing)) failed)))
                   (t
                    (handler-case
-                       (progn
-                         (evaluate form)
-                         (setq count (1+ count)))
+                       (let ((form (as-read form passed text start position)))
+                         (unless (eq form *nothing*)
+                           (evaluate form)
+                           (setq count (1+ count))))
                      (serious-condition (condition)
                        (setq failed (cons (list (brief piece) condition) failed)))))))
           (setq start position))))

@@ -259,6 +259,71 @@ static int is_a(lisp type, lisp of, unsigned depth)
     return 0;
 }
 
+/* What a clause of HANDLER-CASE can be for, besides the name of a type of
+ * condition and T: (or type...), (and type...) and (not type) of such
+ * types, one inside the other as deep as a type's parents go, and NIL,
+ * the type that nothing is of, which (or) is as well. They are told
+ * apart here and not by TYPEP (lisp/boot.lisp), which knows more types
+ * than these: the clause for a condition has to be found where no Lisp
+ * can be called, with a stack or a heap that is full.
+ *
+ * condition_type: is that such a type? */
+static int condition_type(lisp type, unsigned depth)
+{
+    lisp rest = cdr(type);
+
+    if (!lisp_is_cons(type))
+        return lisp_is_symbol(type) &&
+               (type == lisp_roots.t || type == LISP_NIL || property(type, S.condition) != LISP_NIL);
+    if (depth == 16)
+        return 0;
+    if (lisp_as_cons(type)->car == S.not)
+        return lisp_is_cons(rest) && lisp_as_cons(rest)->cdr == LISP_NIL &&
+               condition_type(lisp_as_cons(rest)->car, depth + 1);
+    if (lisp_as_cons(type)->car != S.or && lisp_as_cons(type)->car != S.and)
+        return 0;
+    for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
+        if (!condition_type(lisp_as_cons(rest)->car, depth + 1))
+            return 0;
+    return rest == LISP_NIL;
+}
+
+/* Whoever begins a HANDLER-CASE asks about each of its clauses, the
+ * evaluator and compiled code (vm.c): 0, with the error under way, for a
+ * clause that is for anything else. */
+int clause_type(lisp type)
+{
+    if (condition_type(type, 0))
+        return 1;
+    lisp_fail("HANDLER-CASE has a clause for ~S, which is neither the name of a type of condition nor an OR, an AND"
+              " or a NOT of such types",
+              type);
+    return 0;
+}
+
+/* Is a condition of the type TYPE one that a clause for OF takes? */
+static int covers(lisp of, lisp type, unsigned depth)
+{
+    lisp rest = cdr(of);
+
+    if (!lisp_is_cons(of))
+        return of != LISP_NIL && is_a(type, of, 0);
+    if (depth == 16)
+        return 0;
+    if (lisp_as_cons(of)->car == S.not)
+        return !covers(car(rest), type, depth + 1);
+    if (lisp_as_cons(of)->car == S.or) {
+        for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
+            if (covers(lisp_as_cons(rest)->car, type, depth + 1))
+                return 1;
+        return 0;
+    }
+    for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
+        if (!covers(lisp_as_cons(rest)->car, type, depth + 1))
+            return 0;
+    return 1;
+}
+
 /* Conditions. Two kinds of handler can be in force for one. A HANDLER-CASE
  * with a clause for its type takes it: control leaves for the clause, as a
  * THROW leaves for its CATCH. A function that HANDLER-BIND bound to its
@@ -290,7 +355,7 @@ enum { NOBODY, TAKEN, WANTED };   /* and what it says */
 static lisp clause_for(const struct handler *h, lisp type)
 {
     for (lisp c = h->clauses; lisp_is_cons(c); c = lisp_as_cons(c)->cdr)
-        if (car(lisp_as_cons(c)->car) != S.no_error && is_a(type, car(lisp_as_cons(c)->car), 0))
+        if (car(lisp_as_cons(c)->car) != S.no_error && covers(car(lisp_as_cons(c)->car), type, 0))
             return lisp_as_cons(c)->car;
     return LISP_NIL;
 }
@@ -1824,9 +1889,9 @@ static lisp sf_unwind_protect(lisp args, lisp env)
 
 /* (handler-case form (type ([variable]) form...)...): the values of the
  * form, unless a condition is signalled meanwhile that one of the clauses
- * has the type for. Then control leaves the form for the first such
- * clause, and the values are those of its forms, with the variable, if it
- * names one, bound to the condition. A clause (:no-error lambda-list
+ * has the type for (condition_type). Then control leaves the form for the
+ * first such clause, and the values are those of its forms, with the
+ * variable, if it names one, bound to the condition. A clause (:no-error lambda-list
  * form...) is for when the form comes to its end: its forms, with the
  * values of the form for arguments. */
 static lisp sf_handler_case(lisp args, lisp env)
@@ -1840,8 +1905,8 @@ static lisp sf_handler_case(lisp args, lisp env)
 
         if (type == S.no_error)
             no_error = lisp_as_cons(c)->car;
-        else if (!lisp_is_symbol(type) || (type != lisp_roots.t && property(type, S.condition) == LISP_NIL))
-            return lisp_fail("HANDLER-CASE has a clause for ~S, which is not the name of a type of condition", type);
+        else if (!clause_type(type))
+            return LISP_NIL;
     }
     g_handlers = &here;
     value = eval_car(args, env);
@@ -2401,6 +2466,9 @@ void lisp_eval_init(const struct boot_file *files)
     S.execute = lisp_symbol_in(lisp_roots.keyword, "EXECUTE", 1);
     S.allow = lisp_symbol_in(lisp_roots.keyword, "ALLOW-OTHER-KEYS", 1);
     S.no_error = lisp_symbol_in(lisp_roots.keyword, "NO-ERROR", 1);
+    S.or = lisp_symbol_in(cl, "OR", 1);
+    S.and = lisp_symbol_in(cl, "AND", 1);
+    S.not = lisp_symbol_in(cl, "NOT", 1);
     S.condition = lisp_symbol_in(cl, "%CONDITION", 0);
     S.compiler = lisp_symbol_in(cl, "%COMPILER", 0);
     S.setf = lisp_symbol_in(cl, "SETF", 1);
