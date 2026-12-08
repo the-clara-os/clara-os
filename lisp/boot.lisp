@@ -1774,15 +1774,23 @@
 ;; refuses such a form, with a READER-ERROR.
 (defvar *read-eval* t)
 
-;; The first form of a string, and where in the string it ends. When
-;; nothing is left to read: EOF-VALUE, or the condition END-OF-FILE. A
-;; string that stops in the middle of a form is END-OF-FILE whatever
-;; EOF-ERROR-P says, as under any Common Lisp.
-(defun read-from-string (string &optional (eof-error-p t) eof-value &key (start 0))
-  (multiple-value-bind (form position) (%read-from-string string start)
-    (cond (position (values form position))
+;; The first form of a string, and where in the string the reading of it
+;; ends: behind the form, and behind the blank after the form when there
+;; is one, which READ takes along unless PRESERVE-WHITESPACE says to
+;; leave it. START and END bound what is read of the string. When nothing
+;; is left to read: EOF-VALUE, or the condition END-OF-FILE. A string that
+;; stops in the middle of a form is END-OF-FILE whatever EOF-ERROR-P says,
+;; as under any Common Lisp. HOW is for the two in CLARA that read a text
+;; otherwise, and the third value for the first of them.
+(defun %read-string (string eof-error-p eof-value start end preserve how)
+  (multiple-value-bind (form position passed) (%read-from-string string start end (not preserve) how)
+    (cond (position (values form position passed))
           (eof-error-p (error 'end-of-file))
-          (t (values eof-value (length string))))))
+          (t (values eof-value (or end (length string)) nil)))))
+
+(defun read-from-string (string &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
+  (multiple-value-bind (form position) (%read-string string eof-error-p eof-value start end preserve-whitespace nil)
+    (values form position)))
 
 ;; A question, asked on *QUERY-IO* until it is answered: T for YES and NIL
 ;; for NO, in either case. It is asked at the start of a line: what FORMAT
@@ -2534,7 +2542,8 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*))
+          volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
+          read-as-written read-typed))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -2659,6 +2668,31 @@
       (unwind-protect (funcall store name memory bytes)
         (clara.unsafe:free-memory memory pages))))
   name)
+
+;; Two that read as READ-FROM-STRING does, and take what it takes, for
+;; whoever is not to have a form after #. evaluated as the reader goes.
+;;
+;; The first is for a text that somebody wants to look at and not to run,
+;; a file's forms to find a definition in: nothing of it is evaluated. A
+;; form after #. stands in what is read as it is written, and so does the
+;; list after #S. A third value says whether one of them is in the form,
+;; which then is not what READ-FROM-STRING would have given.
+(defun read-as-written (string &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
+  (cl::%read-string string eof-error-p eof-value start end preserve-whitespace t))
+
+;; The second is for a text that is being typed, and that comes back from
+;; its beginning when more of it has been typed, because a line was not
+;; the end of a form. GIVEN is a list of one item that whoever reads the
+;; text made for it, (list nil), and brings again with the text: in it
+;; the reader keeps what the forms after #. gave for as long as the text
+;; stops short, and none of them is evaluated a second time. It is empty
+;; again when the form has been read, or cannot be.
+(defun read-typed (string given &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
+  (unless (consp given)
+    (error 'type-error :datum given :expected-type 'cons))
+  (multiple-value-bind (form position)
+      (cl::%read-string string eof-error-p eof-value start end preserve-whitespace given)
+    (values form position)))
 
 ;; The substrate calls this when a thread ends with a condition that
 ;; nothing handled: nobody may ever ask what became of the thread.

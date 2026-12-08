@@ -1693,14 +1693,42 @@ static const struct {
     { "(handler-case (handler-case (/ 1 0) (error () (car 5))) (type-error () 'from-the-clause))", "FROM-THE-CLAUSE" },
     { "(handler-case (car) (program-error () 'program))", "PROGRAM" },
     { "(handler-case (go nowhere) (control-error () 'control))", "CONTROL" },
-    { "(defun deeper (n) (+ 1 (deeper n))) (handler-case (deeper 1) (error () 'an-error) (storage-condition () 'full))",
+    /* a stack that is full: no Lisp can be called to ask about a type then, and the clause is found all the
+       same, one for a type that is put together like any other (covers, eval.c) */
+    { "(defun deeper (n) (+ 1 (deeper n))) (handler-case (deeper 1) (error () 'an-error)"
+      " ((and error (not storage-condition)) () 'an-error) ((or type-error storage-condition) () 'full))",
       "FULL" },
     /* and a function of HANDLER-BIND's is not called for it: there is nothing to call one with */
     { "(handler-case (handler-bind ((storage-condition (lambda (c) (throw 'full 'called)))) (catch 'full (make-array 4000000000)))"
       " (storage-condition (c) (format nil \"~A\" c)))",
       "\"the heap is full: there is no room for an object that large\"" },
     { "(handler-case 1 (no-such-type () 2))",
-      "error: HANDLER-CASE has a clause for NO-SUCH-TYPE, which is not the name of a type of condition" },
+      "error: HANDLER-CASE has a clause for NO-SUCH-TYPE, which is neither the name of a type of condition nor an OR, an"
+      " AND or a NOT of such types" },
+    /* a clause for more types than one: an OR, an AND or a NOT of types of condition, one inside the other. NIL
+       and (or) are the type that nothing is of, and (and) is every condition's. The first clause that is for
+       the condition takes it */
+    { "(handler-case (error \"x\") ((or type-error simple-error) () 'both))", "BOTH" },
+    { "(list (handler-case (car 5) ((or type-error simple-error) (c) (type-error-datum c)))"
+      " (handler-case (/ 1 0) ((or type-error simple-error) () 'no) ((and error (not type-error)) () 'yes))"
+      " (handler-case (car 5) ((and error (not type-error)) () 'no) ((not (or warning arithmetic-error)) () 'yes))"
+      " (handler-case (error \"x\") (nil () 'no) ((or) () 'no) ((not t) () 'no) ((and) () 'yes))"
+      " (handler-case (warn \"x\") ((or (and warning (not error)) type-error) () 'warned))"
+      " (handler-case (error \"x\") ((or t) () 'first) (error () 'second))"
+      " (handler-case (handler-case (car 5) ((or arithmetic-error program-error) () 'inner)) ((or type-error) () 'outer)))",
+      "(5 YES YES YES WARNED FIRST OUTER)" },
+    /* as deep as 16, where a clause is still found, and one deeper is refused before the form is evaluated;
+     * so is what else TYPEP knows for a type */
+    { "(flet ((nested (n form) (let ((type 'error)) (dotimes (i n) (setq type (list 'or type)))"
+      " (handler-case (eval (list 'handler-case form (list type () ''taken))) (error () 'too-deep)))))"
+      " (list (nested 16 '(error \"x\")) (nested 16 ''unasked) (nested 17 ''unasked)))",
+      "(TAKEN UNASKED TOO-DEEP)" },
+    { "(handler-case 1 ((or type-error no-such-type) () 2))",
+      "error: HANDLER-CASE has a clause for (OR TYPE-ERROR NO-SUCH-TYPE), which is neither the name of a type of condition"
+      " nor an OR, an AND or a NOT of such types" },
+    { "(mapcar (lambda (type) (handler-case (eval (list 'handler-case 1 (list type () 2))) (error () 'refused)))"
+      " '((not) (not error warning) (or . error) (or error . warning) (satisfies identity) (member a) string (error)))",
+      "(REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED)" },
     { "(error 'no-such-type)", "error: NO-SUCH-TYPE is not the name of a type of condition" },
     { "(error 5)", "error: 5 is not a condition, nor the name of a type of one, nor a string to make one of" },
     { "(define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)"
@@ -1824,6 +1852,46 @@ static const struct {
     { "(progn (defstruct spot x (y 2)) (let ((s (read-from-string (prin1-to-string (list (make-spot :x '(1)) (read-from-string \"#s(spot y 3)\"))))))"
       " (list s (spot-p (car s)) (spot-x (cadr s)) (handler-case (read-from-string \"#S(spot :z 1)\") (program-error () 'no-z)))))",
       "((#S(SPOT :X (1) :Y 2) #S(SPOT :X NIL :Y 3)) T NIL NO-Z)" },
+    /* a text that is being typed comes back from its beginning when more of it is there, and what a form after
+       #. gave the first time is not asked for again, nor what became of a #+ or a #-: each form is evaluated
+       once, wherever the text stopped short; what was kept is gone when the form is whole, or cannot be */
+    { "(let ((n 0) (given (list nil))) (defun counted () (setq n (+ n 1)))"
+      " (list (handler-case (clara:read-typed \"(a #.(counted) #-clara b\" given) (end-of-file () (copy-list (car given))))"
+      " (clara:read-typed \"(a #.(counted) #-clara b #.(counted))\" given) given n"
+      " (handler-case (clara:read-typed \"#+#.(cl:progn (clara.self-test::counted) '(:or)) 1 (a\" given)"
+      " (end-of-file () (car given)))"
+      " (clara:read-typed \"#+#.(cl:progn (clara.self-test::counted) '(:or)) 1 (a)\" given) n"
+      " (handler-case (clara:read-typed \"(#.(counted) #<\" given) (reader-error () (list (car given) n)))"
+      " (handler-case (clara:read-typed \"(#.(counted) #.(car 'b)\" given) (type-error () (list (car given) n)))))",
+      "((1 NIL) (A 1 2) (NIL) 2 ((:OR) NIL) (A) 3 (NIL 4) (NIL 5))" },
+    /* a #S that the text stopped short behind is the same structure when the text is back */
+    { "(let* ((given (list nil))"
+      " (kept (handler-case (clara:read-typed \"(#S(spot :x 1)\" given) (end-of-file () (car (car given))))))"
+      " (list (spot-p kept) (eq kept (car (clara:read-typed \"(#S(spot :x 1))\" given)))"
+      " (handler-case (clara:read-typed \"a\" nil) (type-error (c) (type-error-datum c)))))",
+      "(T T NIL)" },
+    /* and a text that somebody only looks at has nothing of it evaluated: its forms as they are written, and
+       whether one of them had a form in it that Lisp would have run for. A #+ or a #- is what it is to READ,
+       but for one whose own feature is such a form: the form after that is there, whatever the form would
+       come to as a feature */
+    { "(let ((n 0)) (defun counted () (setq n (+ n 1)))"
+      " (list (multiple-value-list (clara:read-as-written \"(a #.(counted) #S(spot :x 1)) b\"))"
+      " (multiple-value-list (clara:read-as-written \"(a b) c\" t nil :start 1 :end 4))"
+      " (multiple-value-list (clara:read-as-written \"(#.(counted) #-clara a #+clara b)\"))"
+      " (multiple-value-list (clara:read-as-written \"#+#.(cl:identity :none) a b\"))"
+      " (multiple-value-list (clara:read-as-written \"#-#.(cl:identity :clara) a b\"))"
+      " (multiple-value-list (clara:read-as-written \"#-clara #.(counted) b\"))"
+      " (multiple-value-list (clara:read-as-written \"\" nil 'none))"
+      " (let ((*read-eval* nil)) (clara:read-as-written \"#.(counted)\")) n))",
+      "(((A (COUNTED) (SPOT :X 1)) 30 T) (A 3 NIL) (((COUNTED) B) 33 T) (A 26 T) (A 27 T) (B 21 NIL) (NONE 0 NIL)"
+      " (COUNTED) 0)" },
+    /* a reader that only sees whether a text is all there knows what a #+ or a #- comes to as READ does, so
+       the form behind one that is left out is seen to stop short before anything of it is evaluated; and when
+       it cannot know, the text is read all the same */
+    { "(let ((n 0)) (defun counted () (setq n (+ n 1)))"
+      " (list (handler-case (read-from-string \"#-clara 1 (a #.(counted)\") (end-of-file () n))"
+      " (read-from-string \"'#+#.(cl:progn (clara.self-test::counted) (cl:and :none :clara)) a\") n))",
+      "(0 'A 1)" },
     /* unwind-protect */
     { "(let ((log nil)) (list (unwind-protect 1 (push 'cleaned log)) log))", "(1 (CLEANED))" },
     { "(multiple-value-list (unwind-protect (values 1 2) (values 3 4)))", "(1 2)" },
@@ -1907,8 +1975,21 @@ static const struct {
     { "(list (streamp *query-io*) (handler-case (let ((*query-io* 5)) (y-or-n-p)) (error (c) (princ-to-string c))))",
       "(T \"5 is not a stream that can be written to\")" },
     /* the reader, from Lisp */
-    { "(read-from-string \"(a b) c\")", "(A B) 5" },
+    { "(read-from-string \"(a b) c\")", "(A B) 6" }, /* behind the blank after the form, which READ takes along */
+    { "(read-from-string \"(a b) c\" t nil :preserve-whitespace t)", "(A B) 5" },
+    { "(read-from-string \"(a b)  c\")", "(A B) 6" }, /* the one blank, and no more of them */
     { "(read-from-string \"(a b) c\" t nil :start 5)", "C 7" },
+    { "(read-from-string \"(a b) c\" t nil :start 1 :end 4)", "A 3" },
+    { "(read-from-string \"(a b) c\" t nil :start 1 :end 2)", "A 2" }, /* the blank is past the end: not taken */
+    { "(read-from-string \"abc def\" nil 'none :start 3 :end 4)", "NONE 4" },
+    { "(handler-case (read-from-string \"(a b) c\" nil 'none :end 4) (end-of-file () 'short))", "SHORT" },
+    { "(read-from-string \"caf\xc3\xa9 b c\" t nil :start 5 :end 7)", "B 7" }, /* counted in characters */
+    { "(read-from-string \"abc\" t nil :end 4)",
+      "error: %READ-FROM-STRING wants a place in the string to stop reading at, not before its start, or NIL, and 4 is not"
+      " one" },
+    { "(read-from-string \"abc\" t nil :start 2 :end 1)",
+      "error: %READ-FROM-STRING wants a place in the string to stop reading at, not before its start, or NIL, and 1 is not"
+      " one" },
     { "(read-from-string \" ; nothing\" nil 'none)", "NONE 10" },
     { "(read-from-string \"\")", "error: #<END-OF-FILE>" },
     { "(handler-case (read-from-string \"(a b\") (end-of-file (c) (format nil \"~A\" c)))",
@@ -1916,7 +1997,7 @@ static const struct {
     { "(handler-case (read-from-string \"caf\xc3\xa9 (a . )\" t nil :start 4) (reader-error (c) (format nil \"~A\" c)))",
       "\"no form between the dot and what follows it, at line 1, column 11\"" },
     { "(handler-case (read-from-string \"(a b\") (reader-error () 'wrong) (error () 'an-error))", "AN-ERROR" },
-    { "(read-from-string \"#+clara here #-clara there\")", "HERE 12" },
+    { "(read-from-string \"#+clara here #-clara there\")", "HERE 13" },
     { "(list (subseq \"hello\" 1 3) (subseq \"hello\" 2) (subseq '(a b c d) 1 3) (subseq '(a b c) 1))",
       "(\"el\" \"llo\" (B C) (B C))" },
     { "(subseq \"abc\" 2 5)", "error: \"abc\" has no part from 2 to 5" },

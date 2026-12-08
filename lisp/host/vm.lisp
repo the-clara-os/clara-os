@@ -77,6 +77,22 @@
     (setf (gethash function *codes*) code)
     function))
 
+;; What a clause of HANDLER-CASE can be for, as the kernel tells it
+;; (condition_type, kernel/lisp/eval.c): the name of a type of condition, T,
+;; NIL, and an OR, an AND or a NOT of such types, one inside the other.
+(defun condition-type-p (type &optional (depth 0))
+  (if (consp type)
+      (and (< depth 16)
+           (case (car type)
+             (not (and (consp (cdr type)) (null (cddr type)) (condition-type-p (cadr type) (1+ depth))))
+             ((or and) (do ((rest (cdr type) (cdr rest)))
+                           ((atom rest) (null rest))
+                         (unless (condition-type-p (car rest) (1+ depth))
+                           (return nil))))))
+      (and (symbolp type)
+           (or (eq type t) (null type)
+               (and (find-class type nil) (subtypep type 'condition))))))
+
 ;; The instructions of FRAME's code from PC on, until the function returns
 ;; or the stretch that this call is for comes to its end.
 (defun execute (frame pc)
@@ -222,11 +238,10 @@
             (:handler (let ((clauses (aref constants b)) (base (fill-pointer stack)) (bindings (bound))
                             (landing (list nil)) (outside (frame-records frame)))
                         (dolist (clause clauses)
-                          (unless (or (eq (car clause) t)
-                                      (and (symbolp (car clause)) (find-class (car clause) nil)
-                                           (subtypep (car clause) 'condition)))
+                          (unless (condition-type-p (car clause))
                             (fail 'compiled-error
-                                  "HANDLER-CASE has a clause for ~S, which is not the name of a type of condition"
+                                  (concatenate 'string "HANDLER-CASE has a clause for ~S, which is neither the name of a"
+                                               " type of condition nor an OR, an AND or a NOT of such types")
                                   (car clause))))
                         (record)
                         (let ((results (multiple-value-list

@@ -2727,15 +2727,25 @@ PRIMITIVE(p_substring)
     return lisp_make_string(s->chars + start, end - start);
 }
 
-/* Reading. (%read-from-string string start): the first form of the text
- * from there on, and where in the string it ends; NIL and NIL when
- * nothing is left but blanks and comments. A text that stops in the
- * middle of a form is the condition END-OF-FILE, and one that the reader
- * refuses is READER-ERROR, which says where: the line and the column in
- * the string. A form after #. is evaluated while the text is read, and
- * may end with a condition of its own or leave for somewhere else: that
- * is then what comes out of here. The reader wants its text in UTF-8, so
- * the string is written out in page frames that are given back at the
+/* Reading. (%read-from-string string start end blank how): the first
+ * form of the text from START on, as far as END when that is a number,
+ * and where in the string it ends; NIL and NIL when nothing is left but
+ * blanks and comments. With BLANK, the blank after the form is taken
+ * along when there is one, as READ takes it. HOW says what becomes of a
+ * form after #. and of a #S. NIL: Lisp runs for them while the text is
+ * read, and may end with a condition of its own or leave for somewhere
+ * else, which is then what comes out of here. T: nothing runs, the forms
+ * are as they are written, and a third value says whether one of them
+ * had such a form in it (CLARA:READ-AS-WRITTEN). A cons: the text is
+ * being typed and comes back when more of it is there, and the cons has
+ * what Lisp gave so far, for as long as the text stops short and no
+ * longer (CLARA:READ-TYPED; again, read.c). Two arguments are all that a
+ * world has for it which an older kernel saved.
+ *
+ * A text that stops in the middle of a form is the condition END-OF-FILE,
+ * and one that the reader refuses is READER-ERROR, which says where: the
+ * line and the column in the string. The reader wants its text in UTF-8,
+ * so the string is written out in page frames that are given back at the
  * end. */
 struct bytes {
     uint8_t *at; /* NULL: only count */
@@ -2751,20 +2761,35 @@ static void bytes_put(void *to, char c)
     b->length++;
 }
 
+/* Past n characters of a text in UTF-8, which has that many: a character
+ * is a byte and the bytes that continue it. */
+static const uint8_t *past(const uint8_t *at, const uint8_t *end, uint64_t n)
+{
+    for (; n; n--)
+        for (at++; at < end && (*at & 0xc0) == 0x80; at++)
+            ;
+    return at;
+}
+
 PRIMITIVE(p_read_from_string)
 {
     const struct lisp_string *s = lisp_as_string(argv[0]);
     struct bytes text = { NULL, 0 };
     struct lisp_reader r;
     enum lisp_read_status status;
-    uint64_t start = (uint64_t)lisp_fixnum_value(argv[1]), memory, pages, position = 0;
+    lisp to = argc > 2 ? argv[2] : NIL, blank = argc > 3 ? argv[3] : NIL, how = argc > 4 ? argv[4] : NIL, form = NIL;
+    uint64_t start = (uint64_t)lisp_fixnum_value(argv[1]), end, memory, pages, position = 0;
     unsigned line, column;
-    lisp form = NIL;
 
     if (!lisp_is(argv[0], LISP_STRING))
         return lisp_wants("a string", argv[0]);
     if (!lisp_is_fixnum(argv[1]) || start > lisp_length(s->header))
         return lisp_wants("a place in the string to start reading at", argv[1]);
+    end = to == NIL ? lisp_length(s->header) : (uint64_t)lisp_fixnum_value(to);
+    if (to != NIL && (!lisp_is_fixnum(to) || end < start || end > lisp_length(s->header)))
+        return lisp_wants("a place in the string to stop reading at, not before its start, or NIL", to);
+    if (how != NIL && how != T && !lisp_is_cons(how))
+        return lisp_wants("NIL, T or a cons for what was read of the text before", how);
     lisp_princ(argv[0], bytes_put, &text);
     pages = text.length / PAGE_SIZE + 1;
     if (!(memory = pmm_alloc(pages)))
@@ -2773,21 +2798,28 @@ PRIMITIVE(p_read_from_string)
     text.length = 0;
     lisp_princ(argv[0], bytes_put, &text);
     lisp_reader_init(&r, text.at, text.length);
-    for (; start; start--) /* past that many characters: a character is a byte and the bytes that continue it */
-        for (r.at++; r.at < r.end && (*r.at & 0xc0) == 0x80; r.at++)
-            ;
+    r.at = past(r.at, r.end, start);
+    r.end = past(r.at, r.end, end - start);
+    r.dry = how == T ? LISP_DRY_WRITTEN : 0;
+    if (lisp_is_cons(how))
+        r.given = how;
     status = lisp_read(&r, &form);
+    if (lisp_is_cons(how) && status != LISP_READ_SHORT)
+        lisp_as_cons(how)->car = NIL; /* the form is whole, or never will be: nobody comes back for it */
     if (lisp_unwinding()) { /* a form after #. was evaluated and did not come back: what it left for has its own values */
         pmm_free(memory, pages);
         return NIL;
     }
     switch (status) {
     case LISP_READ_OK:
+        if (blank != NIL)
+            lisp_read_blank(&r);
         for (const uint8_t *p = r.text; p < r.at; p++)
             position += (*p & 0xc0) != 0x80;
-        lisp_values.count = 2;
+        lisp_values.count = how == T ? 3 : 2;
         lisp_values.value[0] = form;
         lisp_values.value[1] = lisp_fixnum((int64_t)position);
+        lisp_values.value[2] = r.passed ? T : NIL;
         break;
     case LISP_READ_END:
         lisp_values.count = 2;
@@ -3172,7 +3204,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },
-    { "%READ-FROM-STRING", p_read_from_string, 2, 2 },
+    { "%READ-FROM-STRING", p_read_from_string, 2, 5 },
     { "ERROR", p_error, 1, LISP_MANY },
     { "SIGNAL", p_signal, 1, LISP_MANY },
     { "%HANDLER-DEPTH", p_handler_depth, 0, 0 },

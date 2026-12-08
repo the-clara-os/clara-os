@@ -108,12 +108,18 @@
 ;; that the next line may finish, or nothing. A text that cannot be read
 ;; is dropped, with the reason: and so is one with a form after #. in it
 ;; that fails as the text is read, whatever the error is.
-(defun read-and-answer (text)
+;;
+;; Such a form is evaluated when the reader comes to it, and the reader
+;; comes to it again when the text is back here with the line that was
+;; typed next. It is not evaluated again then: GIVEN goes with the text
+;; that is still to be read, and has what its forms gave so far
+;; (CLARA:READ-TYPED).
+(defun read-and-answer (text given)
   (let ((start 0))
     (loop
       (let ((package (package-name *package*)))
         (multiple-value-bind (form position)
-            (handler-case (read-from-string text nil *nothing* :start start)
+            (handler-case (clara:read-typed text given nil *nothing* :start start)
               (end-of-file ()
                 (return (subseq text start)))
               (error (condition)
@@ -127,9 +133,9 @@
           (setq start position))))))
 
 ;; Read and answer until the input ends. Ctrl-C at the prompt gives up the
-;; line and the form that it was to go on.
+;; line and the form that it was to go on, with what the reader has of it.
 (defun answer-lines ()
-  (let ((text ""))
+  (let ((text "") (given (list nil)))
     (loop
       (write-string (if (zerop (length text)) "> " "  "))
       (let ((line (handler-case (let ((*begun* text))
@@ -141,9 +147,9 @@
                  (write-line "the input ended in the middle of a form"))
                (return))
               ((eq line :given-up)
-               (setq text ""))
+               (setq text "" given (list nil)))
               (t
-               (setq text (read-and-answer (concatenate 'string text line (string #\Newline))))))))))
+               (setq text (read-and-answer (concatenate 'string text line (string #\Newline)) given))))))))
 
 ;; The listener of the console. CONDITION is for the substrate, which
 ;; starts it again when a condition has come all the way out of it, and
@@ -475,17 +481,17 @@
 
 ;; The forms of a text that was typed at the debugger, each obeyed as soon
 ;; as it has been read, and what is returned is the text that is still to
-;; be read, as for a listener (READ-AND-ANSWER). A form is evaluated as a
-;; listener evaluates one, but for where it writes: its values and what
-;; becomes of it are the debugger's to say, on STREAM, and
-;; *STANDARD-OUTPUT* is the form's, whatever it was when the first one
+;; be read, as for a listener, and GIVEN goes with it (READ-AND-ANSWER). A
+;; form is evaluated as a listener evaluates one, but for where it writes:
+;; its values and what becomes of it are the debugger's to say, on STREAM,
+;; and *STANDARD-OUTPUT* is the form's, whatever it was when the first one
 ;; stopped. The restart ABORT that is in force meanwhile comes back here.
-(defun obey (text condition restarts stream)
+(defun obey (text given condition restarts stream)
   (let ((start 0) (level *level*))
     (loop
       (let ((package (package-name *package*)) (from start))
         (multiple-value-bind (form position)
-            (handler-case (read-from-string text nil *nothing* :start start)
+            (handler-case (clara:read-typed text given nil *nothing* :start start)
               (end-of-file ()
                 (return (subseq text start)))
               (error (unread)
@@ -538,7 +544,7 @@
            (stream *query-io*)
            (restarts (handler-case (compute-restarts condition)
                        (error () nil)))
-           (text ""))
+           (text "") (given (list nil)))
       (announce condition restarts stream)
       (say-call stream)
       (loop
@@ -556,9 +562,9 @@
                  (terpri stream)
                  (invoke-restart *top*))
                 ((eq line :given-up)
-                 (setq text ""))
+                 (setq text "" given (list nil)))
                 (t
                  (setq text (obey (concatenate 'string text line (string #\Newline))
-                                  condition restarts stream)))))))))
+                                  given condition restarts stream)))))))))
 
 (clara:provide-debugger #'debugger)

@@ -25,7 +25,7 @@
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
            "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
-           "BACKTRACE" "*TIME-ZONE*"))
+           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -368,6 +368,96 @@
 
 (defun backtrace ()
   *calls*)
+
+;; The two that read as READ-FROM-STRING does and do not evaluate a form
+;; after #. as it does (lisp/boot.lisp). SBCL's reader is told what such a
+;; form comes to by a readtable for each, and where it has nothing to
+;; evaluate anyway its own function is asked.
+;;
+;; READ-AS-WRITTEN: the form stands as it is written, and so does the list
+;; after #S; the third value says whether there was one. A #+ or a #- is
+;; decided as SBCL decides it, unless such a form stands in its feature:
+;; nobody knows what that comes to without evaluating it, and the form
+;; after the feature is taken to be there, as the kernel takes it.
+(defvar *sharp-dot* (get-dispatch-macro-character #\# #\.))
+(defvar *passed* nil)
+
+(defun written (stream character number)
+  (if *read-suppress*
+      (funcall *sharp-dot* stream character number)
+      (progn
+        (setq *passed* t)
+        (read stream t nil t))))
+
+(defun featured (stream character number)
+  (declare (ignore number))
+  (if *read-suppress*
+      (progn
+        (read stream t nil t)
+        (read stream t nil t)
+        (values))
+      (let* ((outside *passed*)
+             (feature (let ((*package* (find-package "KEYWORD")))
+                        (setq *passed* nil)
+                        (read stream t nil t)))
+             (inside *passed*))
+        (setq *passed* (or outside inside))
+        (if (or inside (eq (and (sb-int:featurep feature) t) (char= character #\+)))
+            (read stream t nil t)
+            (let ((*read-suppress* t))
+              (read stream t nil t)
+              (values))))))
+
+(defvar *as-written*
+  (let ((table (copy-readtable nil)))
+    (set-dispatch-macro-character #\# #\. #'written table)
+    (set-dispatch-macro-character #\# #\S #'written table)
+    (set-dispatch-macro-character #\# #\+ #'featured table)
+    (set-dispatch-macro-character #\# #\- #'featured table)
+    table))
+
+(defun read-as-written (string &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
+  (let ((*readtable* *as-written*) (*passed* nil))
+    (multiple-value-bind (form position)
+        (read-from-string string eof-error-p eof-value
+                          :start start :end end :preserve-whitespace preserve-whitespace)
+      (values form position *passed*))))
+
+;; READ-TYPED: GIVEN has what the forms after #. gave when the text was
+;; read before and stopped short, and those are not evaluated again. It
+;; is empty again unless the text stops short. The kernel keeps there
+;; what a #S made as well, and what became of a #+ or a #-: here it is
+;; what the tests of the listener ask for.
+(defvar *given* nil)
+(defvar *again* nil)
+
+(defun typed (stream character number)
+  (cond ((or *read-suppress* (not *read-eval*))
+         (funcall *sharp-dot* stream character number))
+        (*again*
+         (read stream t nil t)
+         (pop *again*))
+        (t
+         (let ((value (eval (read stream t nil t))))
+           (setf (car *given*) (append (car *given*) (list value)))
+           value))))
+
+(defvar *typed*
+  (let ((table (copy-readtable nil)))
+    (set-dispatch-macro-character #\# #\. #'typed table)
+    table))
+
+(defun read-typed (string given &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
+  (check-type given cons)
+  (let ((*readtable* *typed*) (*given* given) (*again* (car given)) (short nil))
+    (unwind-protect
+         (handler-bind ((end-of-file (lambda (condition)
+                                       (declare (ignore condition))
+                                       (setq short t))))
+           (read-from-string string eof-error-p eof-value
+                             :start start :end end :preserve-whitespace preserve-whitespace))
+      (unless short
+        (setf (car given) nil)))))
 
 ;; The digits of a float, as kernel/lisp/builtin.c gives them: SBCL's own
 ;; function, which that one was written after.

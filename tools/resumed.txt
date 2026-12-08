@@ -129,7 +129,7 @@ NIL
 "1 and \"two\""
 > (read-from-string "(a . b) c")
 (A . B)
-7
+8
 > (list #+clara 'here #-clara 'elsewhere)
 (HERE)
 > (list "café" #\λ (char-code #\λ))

@@ -735,7 +735,18 @@ Rules:
   PROGN. What a new world says of the text, the lines that begin with
   `home:`, is asked for with `EXPECT=` (`UPGRADED` in the Makefile). The
   file's form is read by every later system, like the manifest's: forms,
-  comments and `(cl:in-package "NAME")` lines, and nothing else. A world
+  comments and `(cl:in-package "NAME")` lines, and nothing else. The
+  text is looked at with CLARA:READ-AS-WRITTEN, which evaluates nothing
+  (`records`, `note`, `load-forms`): a form after `#.` in a definition
+  runs when the definition is evaluated (`as-read`), and whatever else
+  reads a text of `/home` to look at it reads it so. A listener reads
+  what is typed with CLARA:READ-TYPED, and keeps the cons that the
+  reader fills beside the text that is still to be read (`given` in
+  `answer-lines` and in `debugger`): whatever drops that text drops the
+  cons with it. READ-FROM-STRING says where it stopped behind the blank
+  after a form, so a piece that is cut out there has the blank
+  (`form-end`, `trimmed`). `%READ-FROM-STRING` takes two arguments from
+  a world that an older kernel saved, and answers those as it did. A world
   is saved on that volume too, whatever `clara.fat:*volume*` holds
   (`clara.fat:*image-volume*`). In the host tests `home-tree` gives a
   machine a `/home` and `one-disk` a machine with one disk; a test that
@@ -1334,6 +1345,16 @@ Rules:
     AArch64, and a function called itself 3108 deep where it had 3455.
     The boot report's line says so, and `objdump -d` of eval.o shows
     the frame.
+  - A clause of HANDLER-CASE is for a type that C decides alone
+    (`condition_type` and `covers`, eval.c): the name of a type of
+    condition, T, NIL, and an OR, an AND or a NOT of those, 16 deep. The
+    evaluator and the machine ask `clause_type` where the form begins,
+    and lisp/host/vm.lisp has the same question (`condition-type-p`).
+    No Lisp is called to find a clause, so a stack or a heap that is
+    full is taken by one, which is what a listener's own clause for
+    SERIOUS-CONDITION lives on. A type that only TYPEP knows stays
+    refused there (#464): HANDLER-BIND takes it, by way of
+    `%handler` in lisp/boot.lisp.
   - `%*HANDLERS*`, `%*RESTARTS*` and the structure RESTART are Lisp's
     (lisp/boot.lisp), and C reads them: `offer` in eval.c goes through
     the clusters of the first, `debugger_wanted` asks whether the second
@@ -1360,7 +1381,17 @@ Rules:
     has in hand goes on the value stack (`hold`: its lists, its labels,
     and the package that the text is read in while a feature is read in
     KEYWORD); what comes back goes through `made`. A new place where
-    the reader calls Lisp does all three. The value stack is not there
+    the reader calls Lisp does all three, and two things more. It asks
+    first whether the read before this one has the answer (`again`),
+    and leaves its own for the next (`keep`): a reader that came with a
+    cons (`r->given`, CLARA:READ-TYPED) is back with a text that stopped
+    short, and nothing runs twice for it. So does `read_conditional`
+    for what became of a `#+` or a `#-`, since a form that ran since
+    may have changed `*FEATURES*`. And in a reader that has Lisp run
+    for nothing (`r->dry`: the one of `whole`, and CLARA:READ-AS-WRITTEN)
+    the place gives the form as it is written and counts it
+    (`r->passed`), which is how `read_conditional` knows that it can no
+    longer say what a feature comes to. The value stack is not there
     yet when the reader's self-test runs, and a `lisp_push` there is a
     fault: a text of `forms` or `refused` evaluates nothing. A text
     with a form to evaluate goes into `evaluations`, in a string for

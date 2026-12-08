@@ -721,10 +721,8 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
             for (lisp c = constants[b]; lisp_is_cons(c); c = lisp_as_cons(c)->cdr) {
                 lisp type = lisp_is_cons(lisp_as_cons(c)->car) ? lisp_as_cons(lisp_as_cons(c)->car)->car : LISP_NIL;
 
-                if (!lisp_is_symbol(type) || (type != lisp_roots.t && property(type, S.condition) == LISP_NIL)) {
-                    lisp_fail("HANDLER-CASE has a clause for ~S, which is not the name of a type of condition", type);
+                if (!clause_type(type))
                     goto unwind;
-                }
             }
             records = record(records, R_HANDLER, a, constants[b]);
             h = (struct handler *)&records[4];

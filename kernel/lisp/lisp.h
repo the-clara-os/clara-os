@@ -508,12 +508,25 @@ struct lisp_reader {
     lisp aside;           /* the package that the text is read in, while the feature of a #+ or a #- is read in KEYWORD */
     unsigned open;        /* how many of those objects are still being read */
     unsigned handing;     /* inside what a #. or a #S hands to Lisp */
-    int dry;              /* this reader evaluates nothing: it only sees whether the text of a form is all there */
-    int whole;            /* which has been seen for the form that is being read */
+    int dry;              /* this reader has Lisp run for nothing (LISP_DRY_...): 0 in one that reads as READ does */
+    int whole;            /* the text of the form that is being read has been seen to be all there */
+    unsigned passed;      /* how many forms a dry reader has passed in the form that Lisp would have run for */
+    lisp given;           /* a cons of whoever comes back with a text when more of it is there, or NIL (again, read.c) */
+    lisp again;           /* what is left in it from the read before this one */
 };
+
+/* A reader that has Lisp run for nothing: a form after #. and the list
+ * after #S stand in what it reads as they are written. The reader has one
+ * of its own, to see whether the text of a form is all there before
+ * anything of it is evaluated (whole, read.c). The other is for whoever
+ * wants the forms of a text and nothing of it run: r->dry is set after
+ * lisp_reader_init. So is r->given, for a text that is being typed, before
+ * the one lisp_read that it is for. */
+enum { LISP_DRY_WHOLE = 1, LISP_DRY_WRITTEN };
 
 void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size);
 enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form); /* the next form of the text */
+void lisp_read_blank(struct lisp_reader *r); /* past the one blank character that READ takes along with a form */
 void lisp_reader_where(const struct lisp_reader *r, unsigned *line, unsigned *column); /* r->where, both from 1 */
 lisp lisp_string_from_utf8(const void *text, size_t size); /* as far as it is UTF-8 */
 size_t lisp_utf8_length(const void *text, size_t size);   /* which is this many of its bytes */

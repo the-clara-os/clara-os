@@ -571,6 +571,15 @@ INNER
 > (handler-case (catch 'out (handler-bind (((or type-error division-by-zero) (lambda (c) (throw 'out
   'taken)))) (error "another"))) (simple-error () 'passed))
 PASSED
+> (list (handler-case (error "x") ((or type-error simple-error) () 'both)) (handler-case (car 5) ((or type-error
+  simple-error) (c) (type-error-datum c))) (handler-case (/ 1 0) ((or type-error simple-error) () 'no) ((and error
+  (not type-error)) () 'yes)) (handler-case (error "x") (nil () 'no) ((or) () 'no) ((not t) () 'no) ((and) ()
+  'every)) (handler-case (warn "x") ((or (and warning (not error)) type-error) () 'warned)) (handler-case
+  (handler-case (car 5) ((or arithmetic-error program-error) () 'inner)) ((or type-error) () 'outer)))
+(BOTH 5 YES EVERY WARNED OUTER)
+> (funcall (compile nil '(lambda (x) (handler-case (if x (error "x") (car 1)) ((or simple-error type-error) (c)
+  (if (typep c 'type-error) 'type 'simple)) ((not error) () 'none)))) nil)
+TYPE
 > (restart-case (restart-case (invoke-restart 'mine) (mine () 'inner)) (mine () 'outer))
 INNER
 > (restart-case (restart-bind ((inner (lambda () 1))) (and (find-restart 'outer) t)) (outer () 2))
@@ -628,6 +637,26 @@ error: CAR wants a list, and B is not one
 > (list #.(incf *times*)
   #.(incf *times*) *times*)
 (3 4 4)
+> (progn (defvar cl-user::*feature-runs* 0) cl-user::*feature-runs*)
+0
+> #+#.(cl:progn (cl:incf cl-user::*feature-runs*) '(:or)) 1 (list
+  (prog1 cl-user::*feature-runs* (setq cl-user::*feature-runs* 0)))
+(1)
+> #+nothing-of-the-kind 1 (list #.(incf *times*)
+  *times*)
+(5 5)
+> (list (multiple-value-list (read-from-string "abc def")) (multiple-value-list (read-from-string "(1 2) x"))
+  (multiple-value-list (read-from-string "abc def" t nil :preserve-whitespace t)) (multiple-value-list
+  (read-from-string "abc  def")) (multiple-value-list (read-from-string "abc;c")) (multiple-value-list
+  (read-from-string "abc")))
+((ABC 4) ((1 2) 6) (ABC 3) (ABC 4) (ABC 3) (ABC 3))
+> (list (multiple-value-list (read-from-string "abc def ghi" t nil :start 4 :end 8)) (multiple-value-list
+  (read-from-string "abc def ghi" t nil :start 4 :end 7)) (multiple-value-list (read-from-string "abc def" nil
+  'none :start 3 :end 4)) (multiple-value-list (read-from-string "abc def" t nil :end nil)) (handler-case
+  (read-from-string "(a b) c" nil nil :end 4) (end-of-file () 'short)) (handler-case (read-from-string "abc" t
+  nil :end 4) (error () 'past-the-end)) (handler-case (read-from-string "abc" t nil :start 2 :end 1) (error ()
+  'before-the-start)))
+((DEF 8) (DEF 7) (NONE 4) (ABC 4) SHORT PAST-THE-END BEFORE-THE-START)
 > (list #3r102 #36rZZ #2r-101 #16R+ff (read-from-string "#8r17"))
 (11 1295 -5 255 15)
 > (read-from-string "#3r3")

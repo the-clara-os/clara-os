@@ -2522,6 +2522,15 @@
  (list 1 (handler-case (error "x") (error () 2) (:no-error () 3)) (handler-case 5 (error () 2) (:no-error (v) (+ v 1))) 4)
  (handler-case 1)
  (handler-case (values 1 2) (:no-error (&rest all) all))
+ (handler-case (error "x") ((or type-error simple-error) () 'both))
+ (handler-case (car 5) ((or type-error simple-error) (c) (type-error-datum c)))
+ (handler-case (/ 1 0) ((or type-error simple-error) () 'no) ((and error (not type-error)) () 'yes))
+ (handler-case (car 5) ((and error (not type-error)) () 'no) ((not (or warning arithmetic-error)) () 'yes))
+ (handler-case (error "x") (nil () 'no) ((or) () 'no) ((not t) () 'no) ((and) () 'yes))
+ (handler-case (warn "x") ((or (and warning (not error)) type-error) () 'warned))
+ (handler-case (error "x") ((or t) () 'first) (error () 'second))
+ (handler-case (handler-case (car 5) ((or arithmetic-error program-error) () 'inner)) ((or type-error) () 'outer))
+ (handler-case (floor 7 2) ((or error warning) () 'never) (:no-error (q r) (list r q)))
  (car (multiple-value-list (ignore-errors (car 5) 7)))
  (ignore-errors (values 1 2))
  ;; special variables: bound, and put back whichever way control leaves
@@ -2673,8 +2682,26 @@
 (check "a DECLARE where a form has to be: it belongs at the start of a body" (failing '(list (declare))))
 (check "RETURN-FROM B, a block that has been left already"
        (failing '(funcall (block b (lambda () (return-from b 1))))))
-(check "HANDLER-CASE has a clause for NO-SUCH-TYPE, which is not the name of a type of condition"
+(check (concatenate 'string "HANDLER-CASE has a clause for NO-SUCH-TYPE, which is neither the name of a type of"
+                    " condition nor an OR, an AND or a NOT of such types")
        (failing '(handler-case 1 (no-such-type () 2))))
+;; A clause for an OR, an AND or a NOT of types of condition is one that the
+;; machine begins, and for any other type that TYPEP knows it refuses.
+(dolist (type '((not) (not error warning) (or . error) (or error . warning) (satisfies identity) (member a) string
+                (error) (or type-error no-such-type)))
+  (check (format nil "HANDLER-CASE has a clause for ~S, which is neither the name of a type of ~
+                      condition nor an OR, an AND or a NOT of such types" type)
+         (failing (list 'handler-case 1 (list type () 2)))))
+;; As deep as 16, where a clause is still found; one deeper is refused where
+;; the form begins, whether or not anything is signalled in it.
+(flet ((nested (n form)
+         (let ((type 'error))
+           (dotimes (i n)
+             (setq type (list 'or type)))
+           (handler-case (clara.compiler:evaluate (list 'handler-case form (list type () ''taken)))
+             (error () 'too-deep)))))
+  (check '(taken unasked too-deep)
+         (list (nested 16 '(error "x")) (nested 16 ''unasked) (nested 17 ''unasked))))
 (check-condition program-error (clara.compiler:evaluate '(if)))
 (check-condition control-error (clara.compiler:evaluate '(go nowhere)))
 (check-condition program-error (clara.compiler:evaluate '(funcall (lambda (a) a))))
@@ -6894,6 +6921,29 @@
                                                          line))))))
              (clara.listener:run)))))
 
+;; A form after #. is evaluated when the reader comes to it, and once: the
+;; text comes back to the reader with the line that the form around it
+;; goes on in, and what the form gave is kept until then. Ctrl-C at the
+;; prompt gives that up with the line, and so does a text that cannot be
+;; read: the same text, typed again, is evaluated again.
+(defvar *read-times* 0)
+(check (heard ">     ~%(1 2 3 2)~%> ~%2~%> ~%")
+       (listen-to (format nil "(list #.(incf *read-times*)~% #.(incf *read-times*)~% 3 *read-times*)~%*read-times*~%")))
+(let ((lines (list "(list #.(incf *read-times*)" :interrupt "(list #.(incf *read-times*)" "*read-times*)"
+                   "(list #.(incf *read-times*) #<" "(list #.(incf *read-times*)" "*read-times*)")))
+  (setq *read-times* 0)
+  (let ((heard (with-output-to-string (*standard-output*)
+                 (let ((*standard-input*
+                         (clara:make-stream :read-line (lambda ()
+                                                         (let ((line (pop lines)))
+                                                           (if (eq line :interrupt)
+                                                               (error 'clara:keyboard-interrupt)
+                                                               line))))))
+                   (clara.listener:run)))))
+    (check t (and (search (format nil ">   >   ~%(2 2)~%> ~%error: ") heard)
+                  (search (format nil "~%>   ~%(4 4)~%> ~%") heard)
+                  t))))
+
 ;; While it reads a line, the listener says what the line goes on from, for
 ;; whoever gives it its lines: nothing at the start of a form, what the
 ;; form has so far in the middle of one, and what a line left after the
@@ -7096,10 +7146,32 @@
   (check t (and (search (format nil "0] ~%error: ") heard)
                 (search (format nil "~%0] ~%3~%0] ~%> ~%") heard)
                 (not (search "0[2]" heard)))))
+;; A form after #. that is typed there is evaluated once as well, when the
+;; form around it goes on in the next line.
+(setq *read-times* 0)
+(let ((heard (debugged (format nil "(error \"x\")~%(list #.(incf *read-times*)~% *read-times*)~%0~%"))))
+  (check t (and (search (format nil "0]   ~%(1 1)~%0] ~%> ~%") heard) t)))
 ;; Ctrl-C at its prompt gives up the line, and the form that it was to go on.
 (let ((lines (list "(error \"x\")" "(list 1" :interrupt "(+ 1 2)" "0")) (written (make-string-output-stream)))
   (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
                       "0] " "  " (as-lines "") "0] " (as-lines "" "3") "0] " (as-lines "" "> "))
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda ()
+                                                        (let ((line (pop lines)))
+                                                          (if (eq line :interrupt)
+                                                              (error 'clara:keyboard-interrupt)
+                                                              line)))))
+                (*standard-output* stream) (*standard-input* stream) (*query-io* stream)
+                (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+;; With the form goes what the reader kept of it: the same text, typed
+;; again, is evaluated again.
+(setq *read-times* 0)
+(let ((lines (list "(error \"x\")" "(list #.(incf *read-times*)" :interrupt "(list #.(incf *read-times*)" "*read-times*)" "0"))
+      (written (make-string-output-stream)))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      "0] " "  " (as-lines "") "0] " "  " (as-lines "" "(2 2)") "0] " (as-lines "" "> "))
          (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
                                            :read-line (lambda ()
                                                         (let ((line (pop lines)))
@@ -16971,6 +17043,87 @@ second
 (clara.system::record '(defun two () 22) "(defun two () 22)" "COMMON-LISP-USER")
 (check (format nil "(defun one () 1)~%(defun two () (~%~%(cl:in-package \"COMMON-LISP-USER\")~%~%(defun two () 22)~%")
        (on-disk *machine-disk* "/home/defined.lisp"))
+
+;; A form after #. in a definition is evaluated when the definition is,
+;; and not when somebody looks through the file: the text is written down
+;; as it was typed, found by its name when the name is defined a second
+;; time, and gone past when another form is written down or taken out, and
+;; nothing of it runs for any of that. Nor is a structure made for a #S.
+;; (The one read that evaluates here stands in for the listener's.)
+(defvar *stamped* 0)
+(defvar *spots* 0)
+(defstruct stamped-spot (n (incf *spots*)))
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(one-disk (home-tree (list "defined.lisp" (format nil "(defun stamp () '#.(incf clara.tests::*stamped*))~%"))))
+(said-by-all #'clara.system:start)
+(flet ((typed (text)
+         (clara.system::record (read-from-string text) text "COMMON-LISP-USER")))
+  (typed "(defun other () 1)")
+  (check 0 *stamped*)
+  (typed "(defun stamp () '#.(incf clara.tests::*stamped*) 'twice)")
+  (typed "(defun other () '#S(clara.tests::stamped-spot))")
+  (check (list 1 1 (format nil "(defun stamp () '#.(incf clara.tests::*stamped*) 'twice)~%~%~
+                               (defun other () '#S(clara.tests::stamped-spot))~%"))
+         (list *stamped* *spots* (on-disk *machine-disk* "/home/defined.lisp")))
+  (check '(("COMMON-LISP-USER" . "(defun stamp () '#.(incf clara.tests::*stamped*) 'twice)")
+           ("COMMON-LISP-USER" . "(defun other () '#S(clara.tests::stamped-spot))"))
+         (clara.system::pieces (on-disk *machine-disk* "/home/defined.lisp")))
+  (typed "(fmakunbound 'other)")
+  (check (list 1 1 (format nil "(defun stamp () '#.(incf clara.tests::*stamped*) 'twice)~%~%"))
+         (list *stamped* *spots* (on-disk *machine-disk* "/home/defined.lisp"))))
+;; A world that is made of the text evaluates such a form once, with the
+;; definition that it is in, and what it fails with is that definition's
+;; failure: the forms after it are loaded. A form that the world has
+;; already is not evaluated again when the file is looked through for
+;; what is new, and neither is anything in it.
+(one-disk (home-tree (list "defined.lisp" (format nil "(defun stamp () '#.(incf clara.tests::*stamped*))~%~
+                                                       (defun broken () '#.(error \"no stamp\"))~%~
+                                                       (defun spot () '#S(clara.tests::stamped-spot))~%~
+                                                       (push :after clara.tests::*order*)~%"))))
+(clara.host:set-start-state)
+(setq *stamped* 0 *spots* 0 *order* nil)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '(1 1 (:after) 1) (list *stamped* *spots* *order* (funcall 'cl-user::stamp)))
+  (check t (and (search (format nil "home: /home/defined.lisp is loaded, 3 forms of it, and 1 was passed over:~%~
+                                     home:   (defun broken () '#.(error \"no stamp\"))~%home:     no stamp~%")
+                        said)
+                t)))
+(multiple-value-bind (count failed text) (clara.system::load-forms "/home/defined.lisp" (on-disk *machine-disk* "/home/defined.lisp"))
+  (check (list 0 nil t 1 1) (list count failed (stringp text) *stamped* *spots*)))
+(multiple-value-bind (count failed) (clara.system::load-forms "/home/defined.lisp" "(defun spot () '#S(clara.tests::stamped-spot))")
+  (check (list 2 1 2 1) (list count (length failed) *stamped* *spots*)))
+;; A form that is there or is not by a feature which is worked out as the
+;; text is read: the feature's form is evaluated when the form is, once.
+;; A form that is not there after all is neither evaluated nor counted,
+;; and the form after it is not taken in its place.
+(one-disk (home-tree (list "defined.lisp"
+                           (format nil "#+#.(cl:progn (cl:incf clara.tests::*stamped*) '(:and)) (push :there clara.tests::*order*)~%~
+                                        #+#.(cl:progn (cl:incf clara.tests::*stamped*) '(:or)) (push :not-there clara.tests::*order*)~%~
+                                        (push :after clara.tests::*order*)~%"))))
+(clara.host:set-start-state)
+(setq *stamped* 0 *order* nil)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '(2 (:there :after)) (list *stamped* (reverse *order*)))
+  (check t (and (search (format nil "home: /home/defined.lisp is loaded, 2 forms~%") said) t)))
+;; A package whose name is worked out as the text is read is not known to
+;; whoever only looks at the text: what the file has is known up to there.
+(multiple-value-bind (records last)
+    (clara.system::records (format nil "(defun one () 1)~%(cl:in-package #.(string 'cl-user))~%(defun two () 2)~%"))
+  (check '(1 nil) (list (length records) last)))
+;; The function that stands in for CLARA:READ-AS-WRITTEN under SBCL
+;; (lisp/host/clara.lisp) is held to what the kernel's self-test asks of
+;; the function itself (kernel/lisp/lisp.c), text by text.
+(check '(((a (counted) (spot :x 1)) 30 t) (a 3 nil) (((counted) b) 31 t) (a 26 t) (a 26 t) (b 20 nil) (none 0 nil)
+         (counted))
+       (list (multiple-value-list (clara:read-as-written "(a #.(counted) #S(spot :x 1)) b"))
+             (multiple-value-list (clara:read-as-written "(a b) c" t nil :start 1 :end 4))
+             (multiple-value-list (clara:read-as-written "(#.(counted) #-sbcl a #+sbcl b)"))
+             (multiple-value-list (clara:read-as-written "#+#.(cl:identity :none) a b"))
+             (multiple-value-list (clara:read-as-written "#-#.(cl:identity :sbcl) a b"))
+             (multiple-value-list (clara:read-as-written "#-sbcl #.(counted) b"))
+             (multiple-value-list (clara:read-as-written "" nil 'none))
+             (let ((*read-eval* nil)) (clara:read-as-written "#.(counted)"))))
 
 ;; A world that was made on this start loads what /home has: init.lisp and
 ;; then defined.lisp, each form by itself, in COMMON-LISP-USER until a form
