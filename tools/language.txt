@@ -618,6 +618,32 @@ REFUSED
 > (list '(a #.(+ 1 2)) (read-from-string "#.(list 1 2)") (let ((*read-eval* nil)) (handler-case
   (read-from-string "#.(+ 1 2)") (reader-error () 'not-evaluated))))
 ((A 3) (1 2) NOT-EVALUATED)
+> (list (with-standard-io-syntax) (multiple-value-list (with-standard-io-syntax 1 (values 2 3))))
+(NIL (2 3))
+> (let ((*package* (find-package "KEYWORD")) (*read-eval* nil)) (list (with-standard-io-syntax (list (package-name
+  *package*) *read-eval* (read-from-string "#.(+ 1 2)"))) (package-name *package*) *read-eval*))
+(("COMMON-LISP-USER" T 3) "KEYWORD" NIL)
+> (let ((*package* (find-package "KEYWORD"))) (list (package-name (symbol-package (read-from-string "car")))
+  (prin1-to-string 'car) (with-standard-io-syntax (list (package-name (symbol-package (read-from-string "car")))
+  (prin1-to-string '(1 "two" car :key 4.5))))))
+("KEYWORD" "COMMON-LISP:CAR" ("COMMON-LISP" "(1 \"two\" CAR :KEY 4.5)"))
+> (let ((here *package*)) (list (with-standard-io-syntax (setq *read-eval* nil) *read-eval*) *read-eval* (catch 'out
+  (let ((*package* (find-package "KEYWORD"))) (with-standard-io-syntax (throw 'out (package-name *package*)))))
+  (eq here *package*)))
+(NIL T "COMMON-LISP-USER" T)
+> (list (format nil (lambda (stream a b) (format stream "~A-~A" a b)) 1 2) (format nil (formatter "~A-~A") 1 2))
+("1-2" "1-2")
+> (list (with-output-to-string (out) (format out (formatter "~a and ~a") 1 2)) (with-output-to-string (out)
+  (write-string "abc" out) (format out (formatter "~&def~&")) (format out (formatter "~&~a") 'ghi)))
+("1 and 2" "abc
+def
+GHI")
+> (let ((left 'unset)) (list (with-output-to-string (out) (setq left (format out (formatter "~a") 1 2))) left
+  (with-output-to-string (out) (format out (lambda (stream &rest arguments) (prin1 arguments stream)) 1 2))))
+("1" NIL "(1 2)")
+> (let ((seen nil)) (format t (lambda (stream &rest arguments) (setq seen (list (eq stream *standard-output*)
+  arguments))) 1 2) (list seen (funcall (formatter "") t) (funcall (formatter "") nil 1 2)))
+((T (1 2)) NIL (1 2))
 > (let ((made (list 1 2))) (defun made () made) (eq (car (read-from-string "(#.(made))")) made))
 T
 > (list (read-from-string "#+nothing-of-the-kind #.(car 'b) 1") (read-from-string

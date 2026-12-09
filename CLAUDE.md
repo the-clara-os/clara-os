@@ -1869,16 +1869,38 @@ Rules:
   stream, another list of arguments, it puts back after its CATCH or in
   an UNWIND-PROTECT. boot.lisp, the compiler, lisp/native.lisp, the
   processors' files and lisp/clos.lisp are loaded before the file, so a
-  control string that runs while those load keeps to the five; any other
-  file may use them all.
+  control string that runs while those load keeps to the five, and none
+  of them calls a function that FORMATTER made; any other file may use
+  them all.
+- A function where a control string goes (issue #204; DESIGN.md has
+  what was decided). FORMAT in lisp/boot.lisp calls one with the stream
+  and the arguments, and FORMATTER there makes one of a control string
+  (`%format-left`): it asks the file's function, whose second value is
+  the arguments that the control string left, writes the text, and
+  gives those back. In lisp/format.lisp a function that is the argument
+  of a `~?` or a `~{~}` is called by `call`, with a string stream of
+  its own that begins as far into a line as the job is. Where the
+  directive goes on with what the function left, a `~@?` and a `~{~}`
+  that is not a `~:{~}`, it is `call-on`, which takes from what was
+  given back how long it is and goes on with so many of the job's own
+  arguments: the job's `rest` is a tail of its `all` at all times, and
+  `~:*` and `~:P` find their place by that. A directive that takes a
+  control string from its arguments takes a function there too. What
+  makes a condition of a control string does not: `condition_of` in C
+  refuses a function for ERROR, SIGNAL and WARN, and `%said` in
+  lisp/boot.lisp has nothing to say for one (#469).
 - The tests of FORMAT. SBCL's own FORMAT is the second opinion, as its
   object system is for lisp/clos.lisp. tools/format.txt is a transcript
   that is answered three times: by the file under SBCL, to the letter;
   by SBCL's FORMAT, which has to fail where the answer is an error and
   to give the same text otherwise; and by a kernel, aarch64-format of
-  `make test`. Its forms are `(format nil ...)` and nothing that writes
-  to a stream, so every answer is a string or an error that the file
-  words itself. A new directive, or another way for one to be wrong,
+  `make test`. Its forms are `(format nil ...)`, and a function of
+  FORMATTER's that is called with a string stream of the form's own;
+  nothing else writes to a stream, since FORMAT in the package that
+  asks the file is a stand-in that makes a string, and FORMATTER there
+  one that does what lisp/boot.lisp's does (`our-formatter`). So every
+  answer is text, or an error that the file words itself. A new
+  directive, or another way for one to be wrong,
   gets its forms there: type the form and what should come back, and the
   host tests say what each side answers when that is not it. The control
   strings that chance writes (`any-directive` and what it calls in
@@ -1887,14 +1909,34 @@ Rules:
   takes, since a loop that takes nothing goes round for good on both
   sides and the run then ends at its three minutes. No piece is a `~W`:
   SBCL refuses one in a control string that has a `~:;` anywhere between
-  a `~<` and its `~>`. Where the file is not SBCL on purpose it is asked
+  a `~<` and its `~>`. A control string that is an argument is now and
+  then a function that does what it says (`string-or-function`), the
+  same one for both sides; one for a `~@?` stands last in a list of its
+  own, `~{~@?~}`, because SBCL never comes back from a `~:*` or a `~:P`
+  that follows a function's `~@?` among the same arguments, its own
+  FORMATTER's included (2.6.10), and the run would end at its three
+  minutes. Ten thousand control strings more are given to the function
+  that stands for FORMATTER's and to the one that SBCL's FORMATTER
+  makes, with arguments too many, and both have to give those back.
+  Where the file is not SBCL on purpose it is asked
   alone, in the checks under that heading. What only a kernel has is in
   tools/session.txt, on all three machines: a condition's text by way of
-  C, and a `~&` on a stream that is in the middle of a line. And
+  C, a `~&` on a stream that is in the middle of a line, FORMAT and
+  a function of FORMATTER's that write to the terminal, and a `~:P` and
+  a `~:*` after a function's `~@?`, which no transcript that SBCL
+  answers can hold. And
   `(cl::%self-test)` is typed in a world that has the file
   (tools/resumed.txt), where the texts of `evaluations` were first run
   without it: a text there about FORMAT gives one answer both times, so
-  it keeps to the five, or to an error that both word alike.
+  it keeps to the five, or to an error that both word alike, and it
+  calls no function of FORMATTER's, which has nothing to work with
+  until the file is loaded.
+- WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
+  variables of the reader and the printer that there are, `*PACKAGE*`
+  and `*READ-EVAL*` so far. A variable of either that is added, a
+  `*PRINT-BASE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound there to
+  the value that the standard gives it, in the same change, with a form
+  in tools/language.txt that binds it otherwise around the macro.
 - An instance follows its class at two places and no others: a look at a
   slot (`current`) and a call of a generic function with it
   (`class-in-call`, from `dispatch` and `applicable`). CLASS-OF changes
@@ -2585,7 +2627,8 @@ Rules:
   `xhc-history`, `ehc-history` and `uhc-history` are what the driver had
   a controller do, in order, and a test of what a start comes to holds
   it to the whole list. What the threads of a machine say is read with
-  `said-until`, which waits for a test and a moment longer; a variable
+  `said-until` in a `check-said`, which waits for a test and then for
+  the text that the check expects (issue #336); a variable
   that a controller's thread is to see, `*patience*` for one, is set and
   not bound. A name of the tests may be taken already: `utf-16` was, and
   a second definition failed fifteen checks two thousand lines further
@@ -3209,7 +3252,22 @@ Rules:
   millisecond or two, and slept through six of its ninety seconds when it
   looked every five from the start (0.0.79; issue #122). A test that
   passed only because a wait was that coarse has a race, and is given the
-  thing to wait for. Under SBCL a thread can be stopped before it has run at all,
+  thing to wait for. Four kinds of it have been met, and each has its
+  way. What a terminal shows after a key is looked at with `typed-p`
+  and `hint-p`, which look with the terminal's lock (`caught-up-p`):
+  `echo` in lisp/terminal.lisp has that lock from the first cell that
+  it draws for a key until the cursor and the hint are drawn and the
+  window has shown them, and whatever a key comes to draw besides goes
+  inside it, or a look falls between two of them again (issue #360).
+  What threads say is held against a text with `check-said`, which
+  gives `said-by-all` or `said-until` the text to wait for: a line that
+  a thread writes after the thing that the test waited for is not there
+  yet when the test comes back (issue #336). The last words of a thread
+  are there when the thread has ended, and not when it has told
+  somebody that it is done (issue #195). And one look asks a thing
+  once: a thread that was there for the first question can be gone for
+  the second (issue #363). Under SBCL a thread can be stopped before it
+  has run at all,
   and on CI one is: lisp/host/clara.lisp lets go of a thread that SBCL no
   longer has when the list of threads is asked for, since such a thread
   never took itself off, and the last check of the tests wants that list
@@ -4132,7 +4190,11 @@ Rules:
   request changed while a form had ten (issue #430): read the summary's
   "No longer passing" before taking a failed job for the change's
   doing, and its list of the slowest tests for one that comes near
-  twenty.
+  twenty. FORMAT.F.38 is such a one since 0.0.125: it passes in 16.6 s
+  in the container on the Mac and runs out of time on a runner, so the
+  Mac counts one test more than a runner does, and a runner that is
+  quick enough to pass it once makes the next slow one fail the job
+  (issue #470).
   In the container `make ansi` needs git as well, which the list of
   CI's packages does not have.
   The workflow can only be started by hand once it is on main; a change

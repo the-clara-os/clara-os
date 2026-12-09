@@ -10,7 +10,9 @@
 ;;;; again, with their parameters and modifiers, columns, numbers in any
 ;;;; radix, in words and in Roman numerals, numbers with a fraction, ~F ~E
 ;;;; ~G and ~$, and the directives that say what the others are given, ~*
-;;;; ~? ~[ ~{ ~^ ~( and ~<.
+;;;; ~? ~[ ~{ ~^ ~( and ~<. Where a ~? or a ~{~} takes a control string as
+;;;; an argument, a function may stand in its place, as FORMATTER makes one
+;;;; (lisp/boot.lisp, which also takes one as FORMAT's own control string).
 ;;;;
 ;;;; What is not here: the pretty printer's, ~_ ~I ~/ ~:T and a ~< that
 ;;;; ends in ~:>, since there is no pretty printer.
@@ -534,24 +536,59 @@
       (run job (read-pieces job 0 nil)))
     (setf (job-control job) outer)))
 
+;; A function where a control string would be, as FORMATTER makes one: it
+;; is called with a stream and ARGUMENTS, writes there, and gives back the
+;; arguments that it left. The stream is one of its own, so that the job
+;; knows of what was written; it begins as far into a line as the job is,
+;; and a ~& or a FRESH-LINE of the function's knows whether it has a line
+;; to end.
+(defun call (job function arguments)
+  (let ((out (make-string-output-stream))
+        (lead (if (job-fresh job) 0 (max 1 (job-column job)))))
+    (write-string (make-string lead :initial-element #\Space) out)
+    (let ((left (apply function out arguments)))
+      (emit job (subseq (get-output-stream-string out) lead))
+      left)))
+
+;; The same with the arguments that are still to come, and the job goes on
+;; with the ones that the function left. What it gives back has to be a
+;; list, and no longer than what it was given; and since it may have been
+;; handed its arguments in a list of its own (APPLY and &REST), what counts
+;; of that list is how long it is: so many of the job's own are left, and a
+;; ~:* or a ~:P after it finds its place among them.
+(defun call-on (job function)
+  (let* ((rest (job-rest job))
+         (left (call job function rest))
+         (taken (if (listp left) (- (length rest) (length left)) -1)))
+    (when (minusp taken)
+      (error "FORMAT wants the arguments that are left from a function that ~S calls, and ~S is no list of them"
+             (job-control job) left))
+    (setf (job-rest job) (nthcdr taken rest))))
+
 ;; ~?: an argument is a control string, and the next the list of its
-;; arguments; with an at-sign it goes on with the arguments that are here.
+;; arguments; with an at-sign it goes on with the arguments that are here,
+;; and a function in the control string's place with those that it left.
 (defun indirect (job directive)
   (no-colon job directive)
   (settle job directive '())
   (let ((control (next job)))
-    (unless (stringp control)
-      (error "FORMAT wants a control string for the ~~? in ~S, and ~S is not one" (job-control job) control))
+    (unless (or (stringp control) (functionp control))
+      (error "FORMAT wants a control string or a function for the ~~? in ~S, and ~S is not one" (job-control job) control))
     (if (directive-at directive)
-        (inner job control)
+        (if (functionp control)
+            (call-on job control)
+            (inner job control))
         (let ((arguments (next job)) (all (job-all job)) (rest (job-rest job)))
           (unless (listp arguments)
             (error "FORMAT wants a list of arguments for the ~~? in ~S, and ~S is not one" (job-control job) arguments))
-          (setf (job-all job) arguments)
-          (setf (job-rest job) arguments)
-          (inner job control)
-          (setf (job-all job) all)
-          (setf (job-rest job) rest)))))
+          (if (functionp control)
+              (call job control arguments)
+              (progn
+                (setf (job-all job) arguments)
+                (setf (job-rest job) arguments)
+                (inner job control)
+                (setf (job-all job) all)
+                (setf (job-rest job) rest)))))))
 
 ;; ~[ to ~]: one of the parts between them is gone through, the one that an
 ;; argument counts to, the first being 0, or the last when a ~:; stands
@@ -590,7 +627,9 @@
 ;; a colon each time through has a list of its own, an item of that list
 ;; or, with both, one of the arguments here. A parameter says how many
 ;; times at the most, ~:} at the end that once is the least, and with
-;; nothing in between the control string is an argument too.
+;; nothing in between the control string is an argument too, or a function
+;; in its place, which is called each time through with the arguments that
+;; are left and gives back the ones that it leaves.
 (defun iterate (job directive)
   (let* ((limit (car (settle job directive '(nil))))
          (body (car (directive-clauses directive)))
@@ -606,15 +645,19 @@
                  (and limit (minusp (setq limit (1- limit))))))
            (turn ()
              (cond ((car (directive-clauses directive)) (run job body))
-                   (t
+                   ((not (functionp string))
                     (unless (stringp string)
-                      (error "FORMAT wants a control string for the ~~{~~} in ~S, and ~S is not one" control string))
+                      (error "FORMAT wants a control string or a function for the ~~{~~} in ~S, and ~S is not one"
+                             control string))
                     (setf (job-control job) string)
                     (unless body
                       (setq body (read-pieces job 0 nil)))
                     (catch 'out
                       (run job body))
-                    (setf (job-control job) control))))
+                    (setf (job-control job) control))
+                   ((directive-colon directive)   ; a list of its own each time: what the function leaves of it is not asked for
+                    (call job string (job-rest job)))
+                   (t (call-on job string))))
            (items (list)
              (unless (listp list)
                (error "FORMAT wants a list to go through for the ~~{ in ~S, and ~S is not one" control list))
@@ -1076,11 +1119,13 @@
 
 ;; What FORMAT makes of a control string and its arguments. FRESH says
 ;; that the text begins a line, which a ~& at its beginning asks about.
+;; The second value is the arguments that the control string did not come
+;; to, which a function of FORMATTER's gives back.
 (defun formatted (control arguments fresh)
   (let ((job (make-job :control control :out (make-string-output-stream) :fresh fresh
                        :all arguments :rest arguments)))
     (catch 'out
       (run job (read-pieces job 0 nil)))
-    (get-output-stream-string (job-out job))))
+    (values (get-output-stream-string (job-out job)) (job-rest job))))
 
 (clara:provide-format #'formatted)

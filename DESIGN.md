@@ -4073,8 +4073,9 @@ architectures (kernel/vm.c).
   `~/`, `~:T` and a `~<` that ends in `~:>`
   are the pretty printer's, and there is none. Each of them is refused,
   in the words that an unknown directive always was, or, for the last
-  two, with the reason, since their letters are known. So are a function
-  as a control string and FORMATTER, which makes one.
+  two, with the reason, since their letters are known. So were a
+  function as a control string and FORMATTER, which makes one, until
+  0.0.126 ("Checks that wait for what they look at", below).
 - It is Lisp, a file of the world (lisp/format.lisp), and the five stay
   where they were, in C. Nearly every control string in the system and in
   a user's program is made of the five, and for those nothing has
@@ -6405,6 +6406,142 @@ into it. Which of them was taken, and why not the other, is here.
   knows (#464), and a clause without a lambda list, which is
   taken and should not be (#465). READ, READ-CHAR and
   WITH-INPUT-FROM-STRING are #390, as they were.
+
+## Checks that wait for what they look at, a function for a control string, and WITH-STANDARD-IO-SYNTAX (decided for issues #360, #363, #336, #195, #204 and #395, 2026-12-08)
+
+Four checks of the host tests looked at what a thread does before the
+thread had done all of it, and two names of Common Lisp's were not
+there. Each issue had a way or two written into it. Which of them was
+taken, and why not the other, is here.
+
+- **A look at a terminal is taken with the terminal's lock** (#360). The
+  thread that reads has that lock from the first cell that it draws for
+  a key until the cursor and the hint are where they belong and the
+  window has shown them (`echo`, lisp/terminal.lisp). `typed-p` and
+  `hint-p` look with the lock (`caught-up-p`), so a row that shows what
+  was typed is one whose cursor and hint are drawn as well, and no look
+  falls between the two. The issue's ways were to have its four checks
+  wait for the hint with `hint-p` before they look at the hint's row,
+  and to give `typed-p` that row too. Either mends the four and leaves
+  the next check that is written like them to be found as these were.
+  With the lock the checks stay as they are written, in whatever order
+  they look. It holds for as long as `echo` draws all that a key changes
+  with the lock, and CLAUDE.md says so where it says how the tests wait.
+- **One look asks for a thread once** (#363), as the issue says: the
+  thread of the check before may be there for the first question and
+  gone for a second.
+- **What threads say is waited for as text** (#336). `said-by-all` takes
+  the text that a check expects, and when its function has come back it
+  waits for as long as what was said is a beginning of that text, since
+  the rest may be on its way. A text that has gone wrong is known at
+  once, and one that stops short after five seconds. `check-said` hands
+  the expected text to the check and to the wait, so that it is written
+  once. What the threads write goes to a stream that can be read while
+  they write, under a lock (`said-stream`); it was a string stream,
+  which gives up its text once. The other way in the issue was for the
+  product to say its line before the device is listed. That mends the
+  one check, and fifteen more of the hubs and the sticks had the same
+  question answered with a sleep: they waited for a test and then a
+  fiftieth of a second for the lines to come (`said-until`). They wait
+  for their text now, and the sleep is gone.
+- **The sound card's last line is there when its thread is not** (#195).
+  The thread tells whoever waits that the card is quiet, says why it
+  gives up, and ends, in that order (`serve`, lisp/sound.lisp), so the
+  check waits for the thread to end, as the two checks beside it did
+  already. Of the issue's ways, to wait for the whole line is the way of
+  #336 and would do here too. A line that the thread writes in one piece
+  can still be a line that is not there yet: the check has read nothing
+  at all once (the issue's second comment). And a `wait` that comes back
+  after the line makes everybody who waits for a quiet card wait for
+  something that is said when a card gives up, and at no other time.
+- **A function where a control string goes** (#204). FORMAT takes one
+  for its control string and calls it with the stream and the arguments;
+  with NIL for the stream it is given a string stream, whose text FORMAT
+  gives back (lisp/boot.lisp). `~?`, `~@?` and `~{~}` take one where
+  they take a control string as an argument (lisp/format.lisp). There it
+  is called with a string stream of the directive's own, so that the
+  call of FORMAT knows what was written: where its line stands
+  afterwards, and the text itself, for a `~(` or a `~<` around it. That
+  stream begins as far into a line as the call is, with blanks that are
+  taken off again, so a `~&` or a FRESH-LINE of the function's knows
+  whether there is a line to end.
+- **What such a function gives back** is the arguments that it left, and
+  a `~@?` and a `~{~}` go on with them. It has to be a list, and no
+  longer than what the function was given. What is taken from it is how
+  long it is, and the call goes on with so many of its own arguments:
+  the function may have been handed them in a list of its own, which is
+  what APPLY and `&REST` come to in more Lisps than one, and a `~:*` or
+  a `~:P` afterwards looks for its place among the call's own. SBCL
+  2.6.10 goes on with the list that it was given back, and never comes
+  back from `(format nil "~@?~:*~a" (formatter "~a") 1 2)`; the control
+  strings that chance writes found that, and that the `~:P` of
+  lisp/format.lisp would look as long if it were handed such a list.
+  Where nothing goes on with what is left, FORMAT itself, a `~?` and a
+  `~:{~}`, what the function gave back is not looked at.
+- **FORMATTER, the plain way.** `(formatter "...")` is a function that
+  hands its control string and its arguments to lisp/format.lisp, writes
+  the text to its stream, and gives back the arguments that the control
+  string did not come to, which that file's function has for a second
+  value now. The control string is taken apart at every call. The other
+  way in the issue takes it apart when the macro is expanded and makes
+  code of the directives: a second FORMAT, to be held against the first
+  for every directive with its parameters and modifiers, for a function
+  that is quicker than the string, which nothing has asked for yet. What
+  the issue was opened for is programs and tests that do not run at all
+  without the name: the ANSI suite defines a test of FORMATTER beside
+  most of its tests of FORMAT, 650 of them. So the plain way is first,
+  and the other is #467. Two things follow from it. A mistake in the
+  control string is an error when the function is called, where SBCL has
+  it when the macro is expanded; only what is no string is refused
+  there. And until lisp/format.lisp is loaded such a function has
+  nothing to take its control string apart with, and says so: the files
+  that are loaded before it do not use FORMATTER.
+- **A column in such a function** is counted from where its text begins.
+  The stream that it is given says whether a line begins there and not
+  how far into one it is, which is what a `~T` of FORMAT's own lives
+  with already (#202): `(format nil "ab~?" (formatter "~5tc") nil)` is
+  `"ab     c"` here and `"ab   c"` under SBCL.
+- **WITH-STANDARD-IO-SYNTAX binds what there is** (#395): `*PACKAGE*`,
+  to COMMON-LISP-USER, and `*READ-EVAL*`, to T. Common Lisp binds
+  twenty-one variables there, and the other nineteen are not here: the
+  printer has none to be told by, and the reader has no readtable, no
+  `*READ-BASE*` and no `*READ-DEFAULT-FLOAT-FORMAT*` (#408). What the
+  system does without them is what their standard values ask for, with
+  one exception: `*PRINT-READABLY*` is T there, and an object that
+  cannot be read back is an error for a printer that has it, where this
+  one writes its `#<...>`. The other way was to define the nineteen with
+  those values. `(let ((*print-base* 16)) ...)` would then be a binding
+  of a variable that is there and that nothing reads, in a system where
+  what is not there says so: as it is, a program that asks for one of
+  them is told that it has no value. They come with the printer that
+  reads them (#468).
+- **How it is held.** For each of the four checks the second of its two
+  things was made late, in a copy of main's tree and in a copy of this
+  one: main's tests fail in the checks of the issues, and this tree's
+  pass (ROADMAP.md has the delays and the numbers). For a function in a
+  control string's place SBCL's FORMAT and FORMATTER are the second
+  opinion, in the transcript's forms and in the control strings that
+  chance writes, and a kernel answers the same transcript. 33 mistakes
+  were planted, one at a time and each in a copy of the tree: five in
+  WITH-STANDARD-IO-SYNTAX, eleven in FORMAT and FORMATTER of
+  lisp/boot.lisp, one in C's words and sixteen in lisp/format.lisp. Each
+  was noticed by the check that it was given to: the kernel's self-test,
+  the transcripts as a kernel's Lisp answers them, or the host tests.
+  Six were given to a second check, and one of those passed there. With
+  a `~@?` that goes on with the list which a function gave back, a
+  kernel's Lisp answered both transcripts as they are written: a form
+  that goes back over an argument that a function took is one that SBCL
+  never comes back from, so the transcripts could have none.
+  tools/session.txt has one now, which only a kernel answers, and a
+  kernel with that mistake does not come back from it.
+- **What it left.** FORMATTER that takes its control string apart when
+  the macro is expanded (#467); the variables of the printer and the
+  reader, with a WITH-STANDARD-IO-SYNTAX that binds them (#468); and a
+  function where a condition is made of a control string, which ERROR,
+  WARN, CERROR, SIGNAL, BREAK and ASSERT refuse (#469): what a condition
+  says is made in C when the condition is, of a string, and that is
+  another place than the two that #204 names. A column that a stream
+  knows is #202, as it was.
 
 ## Conventions
 

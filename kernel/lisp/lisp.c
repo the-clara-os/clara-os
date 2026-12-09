@@ -1949,7 +1949,22 @@ static const struct {
     { "(list (prin1-to-string \"a\") (princ-to-string \"a\") (streamp *standard-output*) (streamp 5))",
       "(\"\\\"a\\\"\" \"a\" T NIL)" },
     { "(write-string \"x\" 5)", "error: 5 is not a stream that can be written to" },
-    { "(format nil 5)", "error: FORMAT wants a string to go by, and 5 is not one" },
+    { "(format nil 5)", "error: FORMAT wants a control string or a function to go by, and 5 is not one" },
+    /* a function in the control string's place is called with the stream and the arguments; FORMATTER makes one,
+     * which has nothing to call until lisp/format.lisp is loaded, so what it writes is asked where that file is */
+    { "(list (format nil (lambda (stream a b) (write-string a stream) (prin1 b stream)) \"x\" 'y)"
+      " (with-output-to-string (s) (prin1 (format s (lambda (stream) (write-string \"z\" stream))) s))"
+      " (format nil (lambda (stream &rest all) (prin1 (length all) stream)) 1 2 3))",
+      "(\"xY\" \"zNIL\" \"3\")" },
+    { "(format nil 'car '(1))", "error: FORMAT wants a control string or a function to go by, and CAR is not one" },
+    { "(list (functionp (formatter \"~A\")) (functionp (formatter \"\")))", "(T T)" },
+    { "(formatter 5)", "error: FORMATTER wants a control string, and 5 is not one" },
+    /* the two variables of the reader and the printer that are here, as a Lisp has them when it starts */
+    { "(let ((*package* (find-package \"KEYWORD\")) (*read-eval* nil))"
+      " (list (with-standard-io-syntax (list (package-name *package*) *read-eval* (read-from-string \"#.(+ 1 2)\")))"
+      " (package-name *package*) *read-eval*))",
+      "((\"COMMON-LISP-USER\" T 3) \"KEYWORD\" NIL)" },
+    { "(list (with-standard-io-syntax) (multiple-value-list (with-standard-io-syntax 1 (values 2 3))))", "(NIL (2 3))" },
     { "(with-output-to-string (*standard-output*) (warn \"~A is low\" 'fuel))", "\"warning: FUEL is low\n\"" },
     { "(let ((s (make-string-input-stream (format nil \"one~%two~%~%four\"))))"
       " (list (read-line s) (read-line s) (read-line s) (read-line s) (read-line s nil 'end)))",
