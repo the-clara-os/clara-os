@@ -158,6 +158,13 @@ in the middle of a line
 left      | right|
 and one new line
 NIL
+> (progn (write-string "and from a function") (format t (formatter "~&~A is ~R~%") 'this 1) (funcall (formatter "~A and ~A~%") t 2 3 4))
+and from a function
+THIS is one
+2 and 3
+(4)
+> (format nil "~@? tr~:@P, ~:*~A and ~A" (formatter "~D") 1 2)
+"1 try, 1 and 2"
 > (handler-case (error "~D file~:P ~:[could not~;could~] be read: ~{~A~^, ~}" 2 nil '("a" "b")) (error (c) (format nil "~A" c)))
 "2 files could not be read: a, b"
 > (error "~@(~R~) is too many" 12)

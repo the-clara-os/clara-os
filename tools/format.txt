@@ -167,7 +167,52 @@ error: FORMAT finds both a colon and an at-sign at a ~* in "~:@*", which has no 
 > (format nil "~?" "~a ~q" '(1))
 error: FORMAT does not know the directive #\Q in "~a ~q"
 > (format nil "~?" 'no-string '(1))
-error: FORMAT wants a control string for the ~? in "~?", and NO-STRING is not one
+error: FORMAT wants a control string or a function for the ~? in "~?", and NO-STRING is not one
+> (format nil "~@?" 'no-string 1)
+error: FORMAT wants a control string or a function for the ~? in "~@?", and NO-STRING is not one
+> (format nil (formatter "~a and ~s") "a" "b")
+"a and \"b\""
+> (format nil (formatter "~a") 1 2)
+"1"
+> (format nil (formatter "~a"))
+error: FORMAT has no argument left for a directive of "~a"
+> (format nil "~? ~a" (formatter "<~a ~d>") '("in" 1) "out")
+"<in 1> out"
+> (format nil "~@? ~a" (formatter "<~a ~d>") "in" 1 "out")
+"<in 1> out"
+> (format nil "~? and ~a" (formatter "~a~^ ~a") '(1) 2)
+"1 and 2"
+> (format nil "~?" (formatter "~a ~q") '(1))
+error: FORMAT does not know the directive #\Q in "~a ~q"
+> (format nil "~? ~a" (lambda (stream &rest arguments) (write-string "seen" stream) arguments) '(1) 2)
+"seen 2"
+> (format nil "~@?~a" (lambda (stream first &rest arguments) (write-string (string first) stream) arguments) 'a 'b)
+"AB"
+> (format nil "~?|" (lambda (stream &rest arguments) (write-char #\x stream) 7) '(1))
+"x|"
+> (format nil "abc~?" (formatter "~&def") nil)
+"abc
+def"
+> (format nil "~?def" (formatter "~&abc~&") nil)
+"abc
+def"
+> (format nil "~10<~?~;~a~>|~:(~?~)" (formatter "~a~a") '(1 2) 3 (formatter "~a ~a") '(one two))
+"12       3|One Two"
+> (format nil "~?~6t|~?~&|" (formatter "ab") nil (formatter "c~%") nil)
+"ab    |c
+|"
+> (with-output-to-string (out) (write-string "abc" out) (funcall (formatter "~?") out (formatter "~&def") nil))
+"abc
+def"
+> (let ((left nil)) (list (with-output-to-string (out) (setq left (funcall (formatter "~a-~a") out 1 2 3 4))) left))
+("1-2" (3 4))
+> (let ((left nil)) (list (with-output-to-string (out) (setq left (funcall (formatter "~a~:*~a~:*") out 1 2))) left))
+("11" (1 2))
+> (let ((left nil)) (list (with-output-to-string (out) (setq left (funcall (formatter "~a~^~a") out 1))) left))
+("1" NIL)
+> (let ((left nil)) (list (with-output-to-string (out) (setq left (funcall (formatter "~{~a~}~1@*") out '(1 2) 3 4)))
+  left))
+("12" (3 4))
 > (format nil "~(~a~) ~:(~a~) ~@(~a~) ~:@(~a~)" "tHe Cat" "tHe Cat" "tHe Cat" "tHe Cat")
 "the cat The Cat The cat THE CAT"
 > (format nil "~:(~a~)" "o'neill's 3rd try-out")
@@ -242,6 +287,17 @@ error: FORMAT finds a ~; in "a~;b" that is not between a ~[ or a ~< and its end
 "1-2-|<3><4>"
 > (format nil "~{~}|" "~a~0^x" '(1 2 3))
 "123|"
+> (format nil "~{~}." (formatter "~a, ~a; ") '(1 2 3 4))
+"1, 2; 3, 4; ."
+> (format nil "~2{~}|~:{~}|~@{~}" (formatter "~a ") '(1 2 3) (formatter "<~a~a>") '((1 2) (3 4 5)) (formatter "[~a]") 6 7)
+"1 2 |<12><34>|[6][7]"
+> (format nil "~:@{~}" (formatter "[~a~^ ~a]") '(1 2) '(3) '(4 5 6))
+"[1 2][3[4 5]"
+> (format nil "~:{~}|~0{~}|~{~:}" (lambda (stream &rest arguments) (write-char #\x stream) 7) '((1) (2)) 'nothing '(1)
+  (formatter "once") nil)
+"xx||once"
+> (format nil "~{~}" 5 '(1))
+error: FORMAT wants a control string or a function for the ~{~} in "~{~}", and 5 is not one
 > (format nil "~{~{~a~^+~}~^ = ~}" '((1 2) (3)))
 "1+2 = 3"
 > (format nil "~{~a~#[~; and ~:;, ~]~}" '(1 2 3))

@@ -2442,7 +2442,9 @@ Infrastructure, done:
   integer as `~A` does, with the integers inside it in tens, where
   Common Lisp writes those in the radix, because the printer has no
   `*print-base*` (issue #203). A control string is a string: no function,
-  and no FORMATTER to make one (issue #204). And `~(` knows the letters
+  and no FORMATTER to make one (issue #204; both are there since
+  0.0.126, "A function where a control string goes, and FORMATTER"
+  below). And `~(` knows the letters
   that `char-upcase` knows, which are those of ASCII (issue #205). A loop
   whose body takes no argument, `(format nil "~{x~}" '(1))`, goes round
   until Ctrl-C or until the memory is full, as in any Common Lisp.
@@ -6426,8 +6428,9 @@ Infrastructure, done:
   symbols 26 more, streams 11, hash tables 8, and nine other chapters
   two to seven. HANDLER-BIND stood in the way of 2,505 tests and a `#`
   that the reader did not know of 1,536. What stands there now is
-  WITH-STANDARD-IO-SYNTAX with 1,847 (#395), `#*` with 911 (#433),
-  FORMATTER with 757 (#204), COPY-SEQ with 681 (#332) and two keywords
+  WITH-STANDARD-IO-SYNTAX with 1,847 (#395, there since 0.0.125), `#*`
+  with 911 (#433), FORMATTER with 757 (#204, there since 0.0.126),
+  COPY-SEQ with 681 (#332) and two keywords
   of MAKE-ARRAY with 580 and 451 (#424). A run takes 29 s on a runner
   where main's took 32.
   Two jobs failed in the first run on the pull request, neither by a
@@ -6932,6 +6935,146 @@ Infrastructure, done:
   a package whose name is worked out, and of a first pass that decided
   a feature which it could not know. Each has its test now, and all 45
   are noticed.
+  DESIGN.md has what was chosen, and what else each choice could have
+  been.
+- **Four checks of the host tests wait for what they look at**
+  (2026-12-08, issues #360, #363, #336 and #195; the system is as it
+  was, and so is its version). Each of them looked at what a thread
+  does before the thread had done all of it, and failed a run now and
+  then with nothing wrong; the first failed main's CI on 2026-12-08. A
+  look at a terminal after a key is taken with the terminal's lock,
+  which the thread that reads has until the cursor and the hint are
+  drawn (`caught-up-p`, under `typed-p` and `hint-p`). What threads
+  say is waited for as the text that the check expects (`check-said`):
+  for the mouse that is plugged in, and for fifteen checks of the hubs
+  and the sticks, which slept a fiftieth of a second after their test
+  and do not sleep now. The sound card's last line is read when its
+  thread has ended. And the look for Emma's thread asks for it once.
+  How it was checked. A delay was planted where the second of the two
+  things is done, in a copy of main's tree and in a copy of this one:
+  30 ms before the hint is drawn, 50 ms before a device's line is
+  said, 50 ms before the card's line is said. Main's tests fail with
+  each: in 8 checks that look at a hint, the issue's four among them;
+  in 10 that read what devices say, the issue's and nine that are
+  written like it; and in the card's one. This tree's pass with each.
+  For the fourth the test's own question was answered as the issue
+  says it was, with a thread that has ended and then with none: main's
+  check fails as in the issue, and this tree's passes. The host tests
+  take 92 seconds on the Mac, where they took 90, with ten thousand
+  checks more for 0.0.126.
+  DESIGN.md has which way was taken for each, and what the others
+  were.
+- **WITH-STANDARD-IO-SYNTAX** (2026-12-08, version 0.0.125). The macro
+  is there (issue #395). The forms in it are read and written as a
+  system reads and writes that nobody has told anything, in the
+  package COMMON-LISP-USER and with `*READ-EVAL*` true, whatever is
+  bound around them. Those are the two that are here of the
+  twenty-one variables that Common Lisp binds in it. What the other
+  nineteen would say, this printer and this reader do in the
+  standard's way whatever is bound, but for one: an object that cannot
+  be read back is written as `#<...>`, where the standard's printer
+  refuses it there, `*PRINT-READABLY*` being true. The nineteen are
+  #468, and are bound in the macro as they come.
+  What it brings. The ANSI suite has the macro around every test of
+  FORMAT and around a good part of the printer's and the reader's:
+  6,790 of its 21,953 tests pass where 6,063 did, 727 more, and none
+  that passed no longer does (a run of this tree without FORMATTER, in
+  CI's container on the Mac). One of the 727 passes only where the
+  computer is quick: FORMAT.F.38 takes 16.6 s of its twenty there, and
+  runs out of time on a runner as it does on main, so a runner counts
+  one less. Most of its time is COERCE (#470).
+  How it was checked. SBCL 2.6.10 and the program that answers forms
+  were given the same forms. The kernel's self-test has two texts, and
+  tools/language.txt four entries, which a kernel answers and SBCL
+  too; the manual has one. Five mistakes were planted in the macro,
+  one at a time and each in a copy of the tree: a package that is not
+  bound, a `*READ-EVAL*` that is not, another package, NIL where T
+  belongs, and values that are set and not put back. The self-test
+  noticed all five, and tools/language.txt the one that it was given
+  as well.
+- **A function where a control string goes, and FORMATTER**
+  (2026-12-08, version 0.0.126). `(format nil (lambda (stream a b)
+  (format stream "~A-~A" a b)) 1 2)` answers `"1-2"`, and so does
+  `(format nil (formatter "~A-~A") 1 2)` (issue #204). FORMAT takes a
+  function for its control string and calls it with the stream and the
+  arguments. `~?`, `~@?` and `~{~}` take one where they take a control
+  string as an argument, and a `~@?` and a `~{~}` go on with the
+  arguments that it gives back. FORMATTER makes such a function of a
+  control string: one that writes what FORMAT would write, and gives
+  back the arguments that the control string did not come to.
+  How. The plain way of the issue's two: the function hands its
+  control string to lisp/format.lisp at every call. So it is no
+  quicker than the string, a mistake in the control string is an error
+  at the call and not where the macro is expanded, and a `~T` in it
+  counts from where the function began to write (#202). Taking the
+  control string apart when the macro is expanded is #467.
+  ERROR, WARN, CERROR, SIGNAL, BREAK and ASSERT, which make a
+  condition of a control string, refuse a function there as they did
+  (#469).
+  A function that is called for a `~?` or a `~{~}` writes to a string
+  stream of the directive's own, which begins as far into a line as
+  the call is, so that the call knows what was written and the
+  function knows whether a line begins.
+  What the tests found. The control strings that chance writes are
+  now and then given a function for a control string that is an
+  argument, and SBCL did not come back from one of them: SBCL 2.6.10
+  never returns from `(format nil "~@?~:*~a" (formatter "~a") 1 2)`.
+  It looks for the place of a `~:*` or a `~:P` by the list that the
+  function gave back, which is the rest of another list than its own
+  when the function was called with APPLY. The same strings showed
+  that the `~:P` of lisp/format.lisp would look as long with such a
+  list, before any of this was committed: so FORMAT here goes on with
+  its own arguments, as many as the function left, and
+  `(format nil "~@? tr~:@P, ~:*~A and ~A" (formatter "~D") 1 2)` is
+  `"1 try, 1 and 2"`.
+  What it brings. 7,352 of the suite's 21,953 tests pass, 562 more
+  than with 0.0.125 and 1,289 more than main's 6,063, and none that
+  passed no longer does: the suite has 650 tests of FORMATTER, twins
+  of its tests of FORMAT, and 548 of them pass. What stands in the way
+  of the other 102 is not FORMATTER: GENSYM with an argument (#462)
+  for 42 of them, and what stops their FORMAT test for the other 60.
+  What it costs. A function of FORMATTER's takes what a control string
+  with a sixth directive takes: 100,000 calls of `(format nil
+  (formatter "~A, ~A, ~A") 1 2 3)` take 640 ms on a machine that the
+  Mac runs itself, and the string in its place, which C does alone, 20.
+  The AArch64 kernel is 721,408 bytes, 2,560 more than main's, which
+  is the self-test's six texts and the words of one refusal: no code
+  of C changed. boot.lisp has three definitions more, and the heap
+  holds 586 KiB after it where it held 582. 500 collections, emulated,
+  seven boots of each kernel in turn: 2,215 ms against main's 2,210,
+  both between 2,140 and 2,350, with the collector's two functions at
+  the places where main has them. The boot that collects at every
+  safe point, emulated, two of each build at once: 469 and 470 s
+  against main's 466 and 467, for 75,205 collections in the 692 texts
+  where main has 74,289 in its 686. Where the Mac runs the machine
+  itself, as `make test` does, that boot took 53 to 57 s over five
+  runs against main's 53 and 54 over four; with the lines of two boots
+  of each stamped as they arrived, both builds come to every part
+  within half a second of each other, so the seconds are what one run
+  differs from the next by.
+  How it was checked. SBCL's own FORMAT and FORMATTER are the second
+  opinion. tools/format.txt has 25 forms more, 209 in all, which the
+  file answers under SBCL, SBCL's FORMAT answers, and a kernel
+  answers; tools/language.txt has four entries for FORMAT with a
+  stream and a function, and tools/session.txt two, on all three
+  machines: one writes to the terminal, and one goes back over an
+  argument that a function took, which SBCL cannot be asked. The ten
+  thousand control strings of chance have functions among their
+  arguments, and ten thousand more are given to a function as
+  FORMATTER makes it here and to the one that SBCL's FORMATTER makes,
+  with arguments too many: both have to write the same text and give
+  the same arguments back. The kernel's self-test has four texts more,
+  and one with new words, in a world without lisp/format.lisp and in
+  one with it.
+  28 mistakes were planted, one at a time and each in a copy of the
+  tree: eleven in FORMAT and FORMATTER of lisp/boot.lisp, one in C's
+  words and sixteen in lisp/format.lisp. Each was noticed by the check
+  that it was given to. Five were given to the transcripts as a
+  kernel's Lisp answers them as well, and one passed there: with a
+  `~@?` that goes on with the list which a function gave back, both
+  transcripts are answered as they are written, since they can hold no
+  form that SBCL does not come back from. tools/session.txt has that
+  form now, and a kernel with the mistake never answers it.
   DESIGN.md has what was chosen, and what else each choice could have
   been.
 

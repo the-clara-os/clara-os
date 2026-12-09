@@ -2591,7 +2591,7 @@ PRIMITIVE(p_format)
     lisp string, beyond;
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_fail("FORMAT wants a string to go by, and ~S is not one", argv[0]);
+        return lisp_fail("FORMAT wants a control string or a function to go by, and ~S is not one", argv[0]);
     string = format_string(&argv[0], argc - 1, argv + 1, &beyond);
     return string ? string : beyond ? beyond : NIL;
 }

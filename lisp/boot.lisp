@@ -51,9 +51,10 @@
           subseq warn room
           *standard-output* *standard-input* *query-io* streamp
           write-string write-char write-line terpri fresh-line
-          prin1 princ print format finish-output force-output
+          prin1 princ print format formatter finish-output force-output
           make-string-output-stream get-output-stream-string with-output-to-string
-          make-string-input-stream read-line read-from-string *read-eval* y-or-n-p yes-or-no-p
+          make-string-input-stream read-line read-from-string *read-eval* with-standard-io-syntax
+          y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
           load *load-pathname* *load-truename* *default-pathname-defaults*
           merge-pathnames namestring truename declaim proclaim
@@ -1708,17 +1709,46 @@
 ;; than its five directives, ~A ~S ~D ~% and ~~, and for any other it gives
 ;; the character that it stopped at. Such a control string is
 ;; lisp/format.lisp's to do, which is also told whether the text begins a
-;; line, for a ~& at its beginning.
+;; line, for a ~& at its beginning. A function in the control string's
+;; place is called with the stream and the arguments, and writes there
+;; what it has to write.
 (defun format (destination control &rest arguments)
-  (let ((text (apply #'%format control arguments)))
-    (unless (stringp text)
-      (unless %formatter
-        (error "FORMAT does not know the directive ~S in ~S" text control))
-      (setq text (funcall %formatter control arguments
-                          (if destination (%stream-fresh (%output destination)) t))))
-    (if destination
-        (progn (write-string text destination) nil)
-        text)))
+  (if (functionp control)
+      (if destination
+          (progn (apply control (%output destination) arguments) nil)
+          (let ((stream (make-string-output-stream)))
+            (apply control stream arguments)
+            (get-output-stream-string stream)))
+      (let ((text (apply #'%format control arguments)))
+        (unless (stringp text)
+          (unless %formatter
+            (error "FORMAT does not know the directive ~S in ~S" text control))
+          (setq text (funcall %formatter control arguments
+                              (if destination (%stream-fresh (%output destination)) t))))
+        (if destination
+            (progn (write-string text destination) nil)
+            text))))
+
+;; FORMATTER makes such a function of a control string: one that writes to
+;; its stream what FORMAT would write, and gives back the arguments that
+;; the control string did not come to, which is what a ~@? and a ~{~} go
+;; on from when they are handed a function (lisp/format.lisp). The control
+;; string is taken apart at every call, as FORMAT's is, and by that file
+;; whatever it has in it, since only there is it known how far it came:
+;; until the file is loaded there is nothing to call.
+(defmacro formatter (control)
+  (unless (stringp control)
+    (error "FORMATTER wants a control string, and ~S is not one" control))
+  `(lambda (stream &rest rest)
+     (%format-left stream ,control rest)))
+
+(defun %format-left (stream control arguments)
+  (unless %formatter
+    (error "FORMATTER has nothing to take ~S apart with until lisp/format.lisp is loaded" control))
+  (let ((stream (%output stream)))
+    (multiple-value-bind (text left) (funcall %formatter control arguments (%stream-fresh stream))
+      (write-string text stream)
+      left)))
 
 ;; What is written reaches its stream at once, so there is nothing to finish.
 (defun finish-output (&optional stream)
@@ -1773,6 +1803,19 @@
 ;; or out of a file of somebody else's, binds it to NIL: the reader then
 ;; refuses such a form, with a READER-ERROR.
 (defvar *read-eval* t)
+
+;; The variables that say how the reader reads and the printer writes, as
+;; the standard has them when a Lisp starts. Of its twenty-one there are
+;; two here: *PACKAGE*, which is COMMON-LISP-USER while the forms of the body
+;; run, and *READ-EVAL*, which is T. What the others would say, the base
+;; of a number, the case of a name, how deep into a list, this printer and
+;; this reader do in the standard's way whatever is bound, but for one:
+;; with *PRINT-READABLY* the standard's printer refuses what cannot be
+;; read back, and this one writes its #< as always.
+(defmacro with-standard-io-syntax (&body body)
+  `(let ((*package* (find-package "COMMON-LISP-USER"))
+         (*read-eval* t))
+     ,@body))
 
 ;; The first form of a string, and where in the string the reading of it
 ;; ends: behind the form, and behind the blank after the form when there

@@ -1858,19 +1858,46 @@
 
 (check t (functionp clara::*format*))
 
+;; The text alone: the function's second value is the arguments that the control string left.
 (defun our-format (control &rest arguments)
-  (funcall clara::*format* control arguments t))
+  (values (funcall clara::*format* control arguments t)))
+
+;; What FORMATTER makes of a control string in lisp/boot.lisp, which SBCL cannot load: a function that
+;; writes what lisp/format.lisp made to the stream it is given, and gives back the arguments that were
+;; left. A line begins on a stream of SBCL's where its column is 0. (*MADE-OF* has the control string
+;; of every such function, for what a check that failed says.)
+(defvar *made-of* (make-hash-table :test 'eq))
+
+(defun our-format-left (stream control arguments)
+  (multiple-value-bind (text left) (funcall clara::*format* control arguments (eql (sb-kernel:charpos stream) 0))
+    (write-string text stream)
+    left))
+
+(defun our-formatter (control)
+  (let ((function (lambda (stream &rest arguments)
+                    (our-format-left stream control arguments))))
+    (setf (gethash function *made-of*) control)
+    function))
 
 ;; Two worlds again: FORMAT.SBCL has Common Lisp as SBCL has it, and in
-;; FORMAT.CLARA the name FORMAT is a function that asks lisp/format.lisp.
+;; FORMAT.CLARA the name FORMAT is a function that asks lisp/format.lisp,
+;; or calls the function that it was given for a control string as FORMAT
+;; in lisp/boot.lisp does, and FORMATTER makes the function above.
 (defvar *their-format* (make-package "FORMAT.SBCL" :use '("COMMON-LISP")))
 (defvar *our-format* (make-package "FORMAT.CLARA" :use '("COMMON-LISP")))
-(shadow '("FORMAT") *our-format*)
+(shadow '("FORMAT" "FORMATTER") *our-format*)
 (setf (symbol-function (find-symbol "FORMAT" *our-format*))
       (lambda (destination control &rest arguments)
         (when destination
           (error "tools/format.txt writes to no stream, and a form of it names ~S" destination))
-        (apply #'our-format control arguments)))
+        (if (functionp control)
+            (with-output-to-string (stream)
+              (apply control stream arguments))
+            (apply #'our-format control arguments))))
+(setf (macro-function (find-symbol "FORMATTER" *our-format*))
+      (lambda (form environment)
+        (declare (ignore environment))
+        `(our-formatter ,(second form))))
 
 ;; tools/format.txt is typed at a kernel by `make test`, which holds the
 ;; kernel to its answers. Here the same forms are given to lisp/format.lisp
@@ -1918,7 +1945,37 @@
   ;; And a character where one is wanted, as the one that fills a field too narrow for a ~F, which
   ;; SBCL never looks at when the field is wide enough.
   (check "FORMAT wants a character for a parameter of the ~F in \"~,,,5f|\", and 5 is not one" (ours "~,,,5f|" 1.0))
-  (check "1.0|" (format nil "~,,,5f|" 1.0)))
+  (check "1.0|" (format nil "~,,,5f|" 1.0))
+  ;; A function in the place of a control string has to give back a list where the directive goes on
+  ;; with the arguments that it left, a ~@? and a ~{~}, and no more of them than it was given. SBCL
+  ;; goes on with whatever it was given, and says nothing as long as no directive asks for an argument.
+  ;; (Where nothing goes on with them, a ~? and a ~:{~}, neither looks at what the function gave back.)
+  (flet ((seven (stream &rest arguments)
+           (declare (ignore arguments))
+           (write-char #\x stream)
+           7)
+         (one-more (stream &rest arguments)
+           (declare (ignore stream))
+           (cons 0 arguments)))
+    (check "FORMAT wants the arguments that are left from a function that \"~@?|\" calls, and (0 1) is no list of them"
+           (let ((*print-pretty* nil))        ; or SBCL, which words the condition here, breaks the line in the list
+             (ours "~@?|" #'one-more 1)))
+    (check "|" (format nil "~@?|" #'one-more 1))
+    (check "FORMAT wants the arguments that are left from a function that \"~@?|\" calls, and 7 is no list of them"
+           (ours "~@?|" #'seven 1))
+    (check "x|" (format nil "~@?|" #'seven 1))
+    (check "FORMAT wants the arguments that are left from a function that \"~{~}|\" calls, and 7 is no list of them"
+           (ours "~{~}|" #'seven '(1)))
+    (check '("x|xx|" "x|xx|")
+           (list (ours "~?|~:{~}|" #'seven '(1) #'seven '((1) (2))) (format nil "~?|~:{~}|" #'seven '(1) #'seven '((1) (2))))))
+  ;; A function that FORMATTER made counts its columns from where its text begins: the stream that it is
+  ;; given does not say how far into a line it is, only whether it begins one (lisp/boot.lisp). SBCL's
+  ;; streams know their column.
+  (check "ab     c" (ours "ab~?" (our-formatter "~5tc") nil))
+  (check "ab   c" (format nil "ab~?" (formatter "~5tc") nil))
+  ;; After a ~@? that called a function, a ~:* and a ~:P find their place by counting. SBCL does not
+  ;; come back from either as long as an argument is still to come (see the pieces that chance writes).
+  (check '("112" "1 try2") (list (ours "~@?~:*~a~a" (our-formatter "~a") 1 2) (ours "~@? tr~:@p~a" (our-formatter "~a") 1 2))))
 
 ;; ~F, ~E, ~G and ~$ write what SBCL writes, and SBCL has not always written the same: 2.6.0, which
 ;; the runners have, writes "529.9999999999999d-16" where 2.6.10 writes "530.0d-16", rounds 85000 to
@@ -2020,6 +2077,19 @@
 (defun any-pad ()
   (one-of "'*" "'0" "' " "'." "'x"))
 
+;; A control string that is an argument, of a ~? or a ~{~}: itself, or one time in three a function in
+;; its place that does what it says, the one that stands for FORMATTER's here. Both sides are given
+;; the same function, so what is asked of them is what they do with one: where its text goes, what
+;; it is told of the line, and how they go on with the arguments that it left.
+(defun string-or-function (control)
+  (if (zerop (chance 3)) (our-formatter control) control))
+
+;; A function among the arguments, as a check that failed shows it.
+(defun shown (object)
+  (cond ((consp object) (cons (shown (car object)) (shown (cdr object))))
+        ((functionp object) `(formatter ,(gethash object *made-of*)))
+        (t object)))
+
 (defun some-directives (depth most)
   (let ((pieces nil))
     (dotimes (i (1+ (chance most)))
@@ -2081,8 +2151,9 @@
                         (lambda () (list (times-over inside)))))
       (1 (control-piece (format nil "~~~A:{~A~A~A" limit (car inside) (one-of between "~:^; ") end)
                         (lambda () (list (times-over inside t)))))
-      (2 (control-piece (format nil "~~~A{~~}" limit)
-                        (lambda () (list (concatenate 'string (car inside) between) (times-over inside)))))
+      (2 (let ((body (concatenate 'string (car inside) between)))
+           (control-piece (format nil "~~~A{~~}" limit)
+                          (lambda () (list (string-or-function body) (times-over inside))))))
       (t (control-piece (format nil "~~{~A~~#[~~; and ~~:;, ~~]~~}" (car inside))
                         (lambda () (list (times-over inside))))))))
 
@@ -2149,9 +2220,17 @@
       ((24 25) (any-choice depth))
       ((26 27 28) (any-loop depth))
       (29 (let ((inside (some-directives (1- depth) 3)))
-            (if (zerop (chance 2))
-                (control-piece "~?" (lambda () (list (car inside) (piece-arguments inside))))
-                (control-piece "~@?" (lambda () (cons (car inside) (piece-arguments inside)))))))
+            (case (chance 6)
+              ((0 1 2) (control-piece "~?" (lambda () (list (string-or-function (car inside)) (piece-arguments inside)))))
+              ((3 4) (control-piece "~@?" (lambda () (cons (car inside) (piece-arguments inside)))))
+              ;; A function for a ~@? is the last thing in a list of its own that is gone through. SBCL
+              ;; finds the place of a ~:* or a ~:P by looking among the arguments for the very list that is
+              ;; left, and a function that was called with APPLY gives back the rest of another list: with
+              ;; one of the two after such a ~@?, and an argument still to come, SBCL 2.6.10 never comes
+              ;; back, also from the function of its own FORMATTER, as in
+              ;; (format nil "~@?~:*~a" (formatter "~a") 1 2). lisp/format.lisp counts, and does.
+              (t (control-piece "~{~@?~}"
+                                (lambda () (list (cons (our-formatter (car inside)) (piece-arguments inside)))))))))
       (t (any-field depth)))))
 
 ;; A whole control string and arguments for it: some pieces, and now and
@@ -2188,9 +2267,48 @@
         (when (consp ours)
           (incf refused))
         (unless (if (consp ours) (consp theirs) (equal ours theirs))
-          (failed "~S with the arguments ~S:~%   lisp/format.lisp makes ~S~%   and SBCL ~S" control arguments ours theirs)))))
-  ;; Most of them are gone through to their ends, and the long ones are long.
-  (check '(t t) (list (< 50 refused 1000) (> longest 250))))
+          (failed "~S with the arguments ~S:~%   lisp/format.lisp makes ~S~%   and SBCL ~S"
+                  control (shown arguments) ours theirs)))))
+  ;; Most of them are gone through to their ends, the long ones are long, and many a function was called.
+  (check '(t t t) (list (< 50 refused 1000) (> longest 250) (> (hash-table-count *made-of*) 500))))
+
+;; What a control string leaves of its arguments, which a function of FORMATTER's gives back. Ten
+;; thousand more, each with some arguments more than its pieces take, are given to lisp/format.lisp
+;; through the function that stands for FORMATTER's here, and to the function that SBCL's own FORMATTER
+;; makes of the same control string. Both begin a line of a stream of their own, write the same text
+;; there or refuse, and give back the arguments that were too many. (As a list like them: SBCL's
+;; APPLY makes a list of its own of what a function takes with &REST.)
+(let ((*chance* 20261208) (*print-pretty* nil) (sb-ext:*evaluator-mode* :interpret) (refused 0) (left-over 0))
+  (flet ((asked (function arguments)
+           (handler-case (let ((left nil))
+                           (list (with-output-to-string (out)
+                                   (setq left (apply function out arguments)))
+                                 left))
+             (error (condition) (list :refused (princ-to-string condition))))))
+    (dotimes (i 10000)
+      (let* ((pieces (some-directives 3 5))
+             (control (car pieces))
+             (more (let ((more nil))
+                     (dotimes (i (chance 4) more)
+                       (push (any-object) more))))
+             (arguments (append (piece-arguments pieces) more))
+             (ours (asked (our-formatter control) arguments))
+             (theirs (asked (lambda (out &rest arguments)
+                              (apply (handler-bind ((warning #'muffle-warning))
+                                       (eval `(formatter ,control)))
+                                     out arguments))
+                            arguments)))
+        (incf *checks*)
+        (when (eq (car ours) :refused)
+          (incf refused))
+        (when (and more (stringp (car ours)))
+          (incf left-over))
+        (unless (if (eq (car ours) :refused)
+                    (eq (car theirs) :refused)
+                    (and (equal ours theirs) (equal (second ours) (last arguments (length more)))))
+          (failed "(formatter ~S) with the arguments ~S:~%   lisp/format.lisp makes ~S~%   and SBCL ~S"
+                  control (shown arguments) ours theirs)))))
+  (check '(t t) (list (< 50 refused 1000) (> left-over 5000))))
 
 ;;; The language, where SBCL is the second opinion (tools/language.txt):
 ;;; hash tables, vectors that grow, DEFSTRUCT with its options, LOOP with
@@ -11067,10 +11185,20 @@
 ;; (lisp/syntax.lisp). A pair has the colour of its level, the outermost
 ;; the first, and while the last character of the line is a closing one,
 ;; the one that opens it has a block under it: the hint.
+;; The thread that reads has the terminal's lock from the first cell that it
+;; draws for a key until the cursor and the hint are where they belong and
+;; the window has shown them (ECHO in lisp/terminal.lisp). So what the tests
+;; wait for of a key they look at with that lock: a row that shows what was
+;; typed is then one whose cursor and hint are drawn as well, and a look
+;; never falls between the two (issue #360).
+(defun caught-up-p (function)
+  (eventually (lambda ()
+                (clara:with-lock-held ((clara.terminal::terminal-lock *terminal*))
+                  (funcall function)))))
 (defun typed-p (row string &rest tints)        ; what a row shows once the thread that reads has caught up
-  (eventually (lambda () (apply #'row-tinted-p *face* row string tints))))
+  (caught-up-p (lambda () (apply #'row-tinted-p *face* row string tints))))
 (defun hint () (clara.terminal::terminal-hint *terminal*))
-(defun hint-p (cell) (eventually (lambda () (equal (hint) cell))))
+(defun hint-p (cell) (caught-up-p (lambda () (equal (hint) cell))))
 
 (clara.terminal:clear *terminal*)
 (let ((reader (reads-a-line)))
@@ -14534,9 +14662,12 @@
     (flet ((evaluating ()
              (find "evaluating" (clara:all-threads) :key #'clara:thread-name :test #'equal)))
       (let ((thread (clara:make-thread (lambda () (clara.emma::key editor 5)))))
+        ;; One look asks for the thread once: the one of the check before this may be there for the first
+        ;; question and gone for a second (issue #363).
         (check t (eventually (lambda ()
-                               (and (evaluating) (clara:thread-alive-p (evaluating))
-                                    (equal (clara.emma::editor-message editor) "evaluating: Ctrl-C stops it")))))
+                               (let ((found (evaluating)))
+                                 (and found (clara:thread-alive-p found)
+                                      (equal (clara.emma::editor-message editor) "evaluating: Ctrl-C stops it"))))))
         (clara:destroy-thread thread)
         (check t (eventually (lambda () (and (not (clara:thread-alive-p thread)) (null (evaluating)))))))))
   (clara.windows:close-window (clara.emma::editor-window editor)))
@@ -16390,15 +16521,53 @@ second
 
 ;; What FUNCTION writes, and what the threads write that it makes: a new
 ;; thread writes where *STANDARD-OUTPUT* points outside every binding.
-(defun said-by-all (function)
-  (let ((output (sb-ext:symbol-global-value '*standard-output*)) (text (make-string-output-stream)))
+;;
+;; A thread says its line when it comes to it, which can be after the thing
+;; that a test waits for, a device among the devices, and SBCL writes a
+;; line in pieces: read at that moment, what was said is a line short, or
+;; half a line (issue #336). So with EXPECTED the text is waited for until
+;; it is EXPECTED, or cannot come to be it any more. What the threads write
+;; goes to a stream that can be looked at while they write: every character
+;; is written, and every look is taken, with the stream's lock.
+(defclass said-stream (sb-gray:fundamental-character-output-stream)
+  ((lock :initform (sb-thread:make-mutex :name "said") :reader said-lock)
+   (text :initform (make-array 0 :element-type 'character :adjustable t :fill-pointer 0) :reader said-text)
+   (column :initform 0 :accessor said-column)))        ; for FRESH-LINE and a ~&
+
+(defmethod sb-gray:stream-write-char ((stream said-stream) character)
+  (sb-thread:with-mutex ((said-lock stream))
+    (vector-push-extend character (said-text stream))
+    (setf (said-column stream) (if (char= character #\Newline) 0 (1+ (said-column stream)))))
+  character)
+
+(defmethod sb-gray:stream-line-column ((stream said-stream))
+  (sb-thread:with-mutex ((said-lock stream))
+    (said-column stream)))
+
+(defun said-so-far (stream)
+  (sb-thread:with-mutex ((said-lock stream))
+    (coerce (said-text stream) 'simple-string)))
+
+(defun said-by-all (function &optional expected)
+  (let ((output (sb-ext:symbol-global-value '*standard-output*)) (text (make-instance 'said-stream)))
     (setf (sb-ext:symbol-global-value '*standard-output*) text)
     ;; What SBCL has to say about a form that a test has loaded a second time is nobody's business.
     (unwind-protect (let ((*standard-output* text))
                       (handler-bind ((warning #'muffle-warning))
-                        (funcall function)))
+                        (funcall function))
+                      (when expected
+                        ;; As long as what was said is the beginning of EXPECTED, the rest may be on its way.
+                        (eventually (lambda ()
+                                      (let* ((said (said-so-far text)) (differs (mismatch said expected)))
+                                        (or (null differs) (< differs (length said))))))))
       (setf (sb-ext:symbol-global-value '*standard-output*) output))
-    (get-output-stream-string text)))
+    (said-so-far text)))
+
+;; What the threads say has to come to be EXPECTED: FORM is a call of
+;; SAID-BY-ALL or of SAID-UNTIL, which is handed the text to wait for.
+(defmacro check-said (expected form)
+  `(let ((text ,expected))
+     (check text (,@form text))))
 
 (defvar *cannot-off* "clara: this machine cannot be turned off from inside: it can be switched off now")
 (defvar *cannot-again* "clara: this machine cannot be started again from inside: that is for whoever runs it")
@@ -22702,11 +22871,11 @@ second
   (new-usb (list keyboard))
   (setq pages (clara.host:allocated-pages)
         threads (length (clara:all-threads)))
-  (check (format nil "usb: a device at 00:02.0 port 3: 0627:0001 Made-up Mouse~@
-                      input: 00:02.0 port 3 is a mouse, Made-up Mouse~%")
-         (said-by-all (lambda ()
-                        (usb-plug *xhc* 3 mouse)
-                        (eventually (lambda () (= (length (clara.input:devices)) 2))))))
+  (check-said (format nil "usb: a device at 00:02.0 port 3: 0627:0001 Made-up Mouse~@
+                           input: 00:02.0 port 3 is a mouse, Made-up Mouse~%")
+              (said-by-all (lambda ()
+                             (usb-plug *xhc* 3 mouse)
+                             (eventually (lambda () (= (length (clara.input:devices)) 2))))))
   (check t (eventually (lambda () (= (length (clara:all-threads)) (1+ threads)))))
   (usb-report *xhc* mouse '(1 7 7))
   (check t (pointer-p 327 247 1))
@@ -22747,13 +22916,13 @@ second
 ;; start is said once, and its port is tried again when it is plugged anew.
 (let ((keyboard (usb-keyboard)) (mouse (usb-mouse)))
   (new-usb (list keyboard))
-  (check (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0001 Made-up Keyboard~@
-                      usb: a device at 00:02.0 port 1: 0627:0001 Made-up Mouse~@
-                      input: 00:02.0 port 1 is a mouse, Made-up Mouse~%")
-         (said-by-all (lambda ()
-                        (usb-plug *xhc* 1 mouse)
-                        (eventually (lambda ()
-                                      (equal (mapcar #'clara.input::input-kind (clara.input:devices)) '("a mouse")))))))
+  (check-said (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0001 Made-up Keyboard~@
+                           usb: a device at 00:02.0 port 1: 0627:0001 Made-up Mouse~@
+                           input: 00:02.0 port 1 is a mouse, Made-up Mouse~%")
+              (said-by-all (lambda ()
+                             (usb-plug *xhc* 1 mouse)
+                             (eventually (lambda ()
+                                           (equal (mapcar #'clara.input::input-kind (clara.input:devices)) '("a mouse")))))))
   (check (format nil "usb: what is at 00:02.0 port 2 did not start: the USB controller 00:02.0 was asked to give a device ~
                       its address and says that the device did not answer as a device should~%")
          (said-by-all (lambda ()
@@ -22964,12 +23133,13 @@ second
     (clara.input:send-keys-to (lambda (code) (clara:with-lock-held (*typed-lock*) (push code *typed-codes*))))))
 
 ;; What the threads of the machine say while FUNCTION runs and until TEST
-;; is true, and for a moment after.
-(defun said-until (function test)
+;; is true, and from then on until it is EXPECTED: a device is among the
+;; devices before the line about it is written (issue #336).
+(defun said-until (function test expected)
   (said-by-all (lambda ()
                  (funcall function)
-                 (eventually test)
-                 (sleep 0.02))))
+                 (eventually test))
+               expected))
 
 (defun usb-count-p (devices inputs)
   (lambda () (and (= (length (clara.usb:devices)) devices) (= (length (clara.input:devices)) inputs))))
@@ -23011,27 +23181,27 @@ second
   ;; A keyboard that is plugged into the hub is found, what is typed on it arrives, and when it is pulled
   ;; out again every page frame that it took is given back.
   (setq pages (clara.host:allocated-pages))
-  (check (format nil "usb: a device at 00:02.0 port 2.3: 0627:0001 Made-up Keyboard~@
-                      input: 00:02.0 port 2.3 is a keyboard, Made-up Keyboard~%")
-         (said-until (lambda () (hub-plug outer 3 second)) (usb-count-p 6 4)))
+  (check-said (format nil "usb: a device at 00:02.0 port 2.3: 0627:0001 Made-up Keyboard~@
+                           input: 00:02.0 port 2.3 is a keyboard, Made-up Keyboard~%")
+              (said-until (lambda () (hub-plug outer 3 second)) (usb-count-p 6 4)))
   (usb-report *xhc* second '(0 0 4 0 0 0 0 0))
   (check t (typed-p 97))
   (usb-report *xhc* second '(0 0 0 0 0 0 0 0))
-  (check (format nil "usb: the device at 00:02.0 port 2.3 is gone: 0627:0001 Made-up Keyboard~%")
-         (said-until (lambda () (hub-plug outer 3 nil)) (usb-count-p 5 3)))
+  (check-said (format nil "usb: the device at 00:02.0 port 2.3 is gone: 0627:0001 Made-up Keyboard~%")
+              (said-until (lambda () (hub-plug outer 3 nil)) (usb-count-p 5 3)))
   (check pages (clara.host:allocated-pages))
   ;; A hub that is pulled out takes what hangs from it along, and that goes first.
-  (check (format nil "usb: the device at 00:02.0 port 2.4.1 is gone: 0627:0001 Made-up Tablet~@
-                      usb: the device at 00:02.0 port 2.4 is gone: 0627:0002 Made-up Hub~%")
-         (said-until (lambda () (hub-plug outer 4 nil)) (usb-count-p 3 2)))
-  (check (format nil "usb: the device at 00:02.0 port 2.2 is gone: 0627:0001 Made-up Mouse~@
-                      usb: the device at 00:02.0 port 2 is gone: 0627:0002 Made-up Hub~%")
-         (said-until (lambda () (usb-plug *xhc* 2 nil)) (usb-count-p 1 1)))
+  (check-said (format nil "usb: the device at 00:02.0 port 2.4.1 is gone: 0627:0001 Made-up Tablet~@
+                           usb: the device at 00:02.0 port 2.4 is gone: 0627:0002 Made-up Hub~%")
+              (said-until (lambda () (hub-plug outer 4 nil)) (usb-count-p 3 2)))
+  (check-said (format nil "usb: the device at 00:02.0 port 2.2 is gone: 0627:0001 Made-up Mouse~@
+                           usb: the device at 00:02.0 port 2 is gone: 0627:0002 Made-up Hub~%")
+              (said-until (lambda () (usb-plug *xhc* 2 nil)) (usb-count-p 1 1)))
   (check t (eventually (lambda () (not (find-if (lambda (name) (search "port 2" name)) (thread-names))))))
-  (check (format nil "usb: a device at 00:02.0 port 2: 0627:0002 Made-up Hub~@
-                      usb: a device at 00:02.0 port 2.2: 0627:0001 Made-up Mouse~@
-                      input: 00:02.0 port 2.2 is a mouse, Made-up Mouse~%")
-         (said-until (lambda () (usb-plug *xhc* 2 outer)) (usb-count-p 3 2))))
+  (check-said (format nil "usb: a device at 00:02.0 port 2: 0627:0002 Made-up Hub~@
+                           usb: a device at 00:02.0 port 2.2: 0627:0001 Made-up Mouse~@
+                           input: 00:02.0 port 2.2 is a mouse, Made-up Mouse~%")
+              (said-until (lambda () (usb-plug *xhc* 2 outer)) (usb-count-p 3 2))))
 
 ;; A slow keyboard behind a hub of the fast kind: the controller is told
 ;; of the hub that turns its packets round, which the controller of the
@@ -23106,24 +23276,24 @@ second
   (check t (typed-p 97))
   (usb-report nil keyboard '(0 0 0 0 0 0 0 0))
   (setq pages (clara.host:allocated-pages))
-  (check (format nil "usb: a device at 00:04.0 port 2.1: 0627:0001 Made-up Keyboard~@
-                      input: 00:04.0 port 2.1 is a keyboard, Made-up Keyboard~%")
-         (said-until (lambda () (hub-plug hub 1 second)) (usb-count-p 4 3)))
+  (check-said (format nil "usb: a device at 00:04.0 port 2.1: 0627:0001 Made-up Keyboard~@
+                           input: 00:04.0 port 2.1 is a keyboard, Made-up Keyboard~%")
+              (said-until (lambda () (hub-plug hub 1 second)) (usb-count-p 4 3)))
   (usb-report nil second '(0 0 5 0 0 0 0 0))
   (check t (typed-p 97 98))
   (usb-report nil second '(0 0 0 0 0 0 0 0))
-  (check (format nil "usb: the device at 00:04.0 port 2.1 is gone: 0627:0001 Made-up Keyboard~%")
-         (said-until (lambda () (hub-plug hub 1 nil)) (usb-count-p 3 2)))
+  (check-said (format nil "usb: the device at 00:04.0 port 2.1 is gone: 0627:0001 Made-up Keyboard~%")
+              (said-until (lambda () (hub-plug hub 1 nil)) (usb-count-p 3 2)))
   (check pages (clara.host:allocated-pages))
   ;; Nothing says that a device was plugged into a port of the controller itself: it is found when the
   ;; ports are next looked at, within a quarter of a second. The hub goes with what hangs from it, and
   ;; nothing is said of the mouse behind it but that it is gone.
-  (check (format nil "usb: the device at 00:04.0 port 2.2 is gone: 0627:0001 Made-up Mouse~@
-                      usb: the device at 00:04.0 port 2 is gone: 0627:0002 Made-up Hub~%")
-         (said-until (lambda () (usb-plug (car *usbs*) 2 nil)) (usb-count-p 1 1)))
-  (check (format nil "usb: a device at 00:04.0 port 2: 0627:0001 Made-up Keyboard~@
-                      input: 00:04.0 port 2 is a keyboard, Made-up Keyboard~%")
-         (said-until (lambda () (usb-plug (car *usbs*) 2 second)) (usb-count-p 2 2)))
+  (check-said (format nil "usb: the device at 00:04.0 port 2.2 is gone: 0627:0001 Made-up Mouse~@
+                           usb: the device at 00:04.0 port 2 is gone: 0627:0002 Made-up Hub~%")
+              (said-until (lambda () (usb-plug (car *usbs*) 2 nil)) (usb-count-p 1 1)))
+  (check-said (format nil "usb: a device at 00:04.0 port 2: 0627:0001 Made-up Keyboard~@
+                           input: 00:04.0 port 2 is a keyboard, Made-up Keyboard~%")
+              (said-until (lambda () (usb-plug (car *usbs*) 2 second)) (usb-count-p 2 2)))
   (check 2 (udev-address second)))
 
 ;; A controller of the kind EHCI, with one of the slower kind beside it
@@ -23164,18 +23334,18 @@ second
   (usb-report nil keyboard '(0 0 0 0 0 0 0 0))
   ;; A port that is empty again is the controller's own again, and what is plugged into it next is looked
   ;; at anew: a keyboard of the fast kind stays, and one that is not is handed on.
-  (check (format nil "usb: the device at 00:03.0 port 2 is gone: 0627:0001 Made-up Mouse~%")
-         (said-until (lambda () (usb-plug (second *usbs*) 2 nil)) (usb-count-p 3 2)))
+  (check-said (format nil "usb: the device at 00:03.0 port 2 is gone: 0627:0001 Made-up Mouse~%")
+              (said-until (lambda () (usb-plug (second *usbs*) 2 nil)) (usb-count-p 3 2)))
   (setq pages (clara.host:allocated-pages))
-  (check (format nil "usb: a device at 00:05.0 port 2: 0627:0001 Made-up Keyboard~@
-                      input: 00:05.0 port 2 is a keyboard, Made-up Keyboard~%")
-         (said-until (lambda () (usb-plug (second *usbs*) 2 (usb-keyboard))) (usb-count-p 4 3)))
-  (check (format nil "usb: the device at 00:05.0 port 2 is gone: 0627:0001 Made-up Keyboard~%")
-         (said-until (lambda () (usb-plug (second *usbs*) 2 nil)) (usb-count-p 3 2)))
+  (check-said (format nil "usb: a device at 00:05.0 port 2: 0627:0001 Made-up Keyboard~@
+                           input: 00:05.0 port 2 is a keyboard, Made-up Keyboard~%")
+              (said-until (lambda () (usb-plug (second *usbs*) 2 (usb-keyboard))) (usb-count-p 4 3)))
+  (check-said (format nil "usb: the device at 00:05.0 port 2 is gone: 0627:0001 Made-up Keyboard~%")
+              (said-until (lambda () (usb-plug (second *usbs*) 2 nil)) (usb-count-p 3 2)))
   (check pages (clara.host:allocated-pages))
-  (check (format nil "usb: a device at 00:03.0 port 2: 0627:0001 Made-up Keyboard~@
-                      input: 00:03.0 port 2 is a keyboard, Made-up Keyboard~%")
-         (said-until (lambda () (usb-plug (second *usbs*) 2 slow)) (usb-count-p 4 3)))
+  (check-said (format nil "usb: a device at 00:03.0 port 2: 0627:0001 Made-up Keyboard~@
+                           input: 00:03.0 port 2 is a keyboard, Made-up Keyboard~%")
+              (said-until (lambda () (usb-plug (second *usbs*) 2 slow)) (usb-count-p 4 3)))
   (usb-report nil slow '(0 0 5 0 0 0 0 0))
   (check t (typed-p 97 98)))
 
@@ -23266,18 +23436,18 @@ second
     (usb-report nil keyboard '(0 0 4 0 0 0 0 0))
     (check t (typed-p 97))
     (usb-report nil keyboard '(0 0 0 0 0 0 0 0))
-    (check (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0003 Made-up Stick~@
-                        disk: 00:02.0 port 1 has been taken away~@
-                        files: the volume on the disk 00:02.0 port 1, from its sector 0 on, is gone~%")
-           (said-until (lambda () (usb-plug (car *usbs*) 1 nil))
-                       (lambda () (and (null (clara.disk:disks)) (null (clara.fat:volumes))))))
+    (check-said (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0003 Made-up Stick~@
+                             disk: 00:02.0 port 1 has been taken away~@
+                             files: the volume on the disk 00:02.0 port 1, from its sector 0 on, is gone~%")
+                (said-until (lambda () (usb-plug (car *usbs*) 1 nil))
+                            (lambda () (and (null (clara.disk:disks)) (null (clara.fat:volumes))))))
     (check "the disk 00:02.0 port 1 has been taken away"
            (condition-text (lambda () (clara.disk:read-sectors disk 0 1 memory))))
-    (check (format nil "usb: a device at 00:02.0 port 1: 0627:0003 Made-up Stick~@
-                        disk: 00:02.0 port 1 has ~D sectors of 512 bytes, ~D MiB~@
-                        files: a FAT16 volume of 2 MiB on the disk 00:02.0 port 1, from its sector 0 on~%"
-                   sectors (floor sectors 2048))
-           (said-until (lambda () (usb-plug (car *usbs*) 1 stick)) (lambda () (clara.fat:volumes))))
+    (check-said (format nil "usb: a device at 00:02.0 port 1: 0627:0003 Made-up Stick~@
+                             disk: 00:02.0 port 1 has ~D sectors of 512 bytes, ~D MiB~@
+                             files: a FAT16 volume of 2 MiB on the disk 00:02.0 port 1, from its sector 0 on~%"
+                        sectors (floor sectors 2048))
+                (said-until (lambda () (usb-plug (car *usbs*) 1 stick)) (lambda () (clara.fat:volumes))))
     (check "A stick of USB." (let ((clara.fat:*volume* (car (clara.fat:volumes)))) (clara.fat::file-text "hello.txt")))
     (clara.unsafe:free-memory memory 38)))
 
@@ -24734,11 +24904,16 @@ second
 (progn
   (setq clara.sound::*patience* 300)
   (new-intel :deaf t)
+  ;; The card's thread tells whoever waits that it is quiet, says why it gives up, and ends: its line is
+  ;; all there when the thread is not, and no sooner (issue #195).
   (check "sound: the sound card 00:06.0 has not played what it was given 300 milliseconds ago"
          (string-right-trim '(#\Newline)
                             (said-by-all (lambda ()
                                            (clara.sound:tone 440 100)
-                                           (clara.sound:wait)))))
+                                           (clara.sound:wait)
+                                           (eventually (lambda ()
+                                                         (not (clara:thread-alive-p
+                                                               (clara.sound::card-thread clara.sound::*card*)))))))))
   (check nil (clara.sound:tone 440 100))
   (check t (and (search "which plays nothing more" (clara.sound:card)) t))
   (check nil (logbitp 1 (hcard-switches *intel*)))
