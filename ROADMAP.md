@@ -7078,6 +7078,251 @@ Infrastructure, done:
   DESIGN.md has what was chosen, and what else each choice could have
   been.
 
+- **The functions on sequences that were not there** (2026-12-10, version
+  0.0.127). ELT, COPY-SEQ, FILL, REPLACE and MISMATCH are there;
+  SUBSTITUTE and NSUBSTITUTE, each with its -IF and its -IF-NOT; DELETE
+  with its two; REMOVE-DUPLICATES and DELETE-DUPLICATES; STABLE-SORT and
+  MERGE (issue #332). Each takes a list, a string or a vector, and has
+  all the keyword arguments that Common Lisp gives it. REMOVE, REMOVE-IF
+  and REMOVE-IF-NOT have theirs now, `:key`, `:start`, `:end`, `:count`,
+  `:from-end` and `:test-not` (issue #329): DELETE is the same function.
+  `(elt sequence index)` is a place for SETF, and SORT takes `:key nil`,
+  which it refused.
+  How. They are Lisp, eighteen functions more in lisp/boot.lisp. What
+  takes elements out or puts others in their place looks at a sequence
+  by its places, a list copied into a vector first as SEARCH has it, and
+  marks what goes; a REMOVE or a DELETE of the whole sequence, which is
+  how the system's own files call them, goes through it once and copies
+  nothing. DELETE and DELETE-DUPLICATES give a new sequence and leave
+  the one that they were given as it is, which the standard lets them
+  do, and NSUBSTITUTE, FILL and REPLACE change theirs where it is, a
+  list too. ELT of a place that a sequence has not got is a TYPE-ERROR,
+  in a list too, where NTH gives NIL. What is no sequence is refused in
+  the function's name, with a TYPE-ERROR.
+  What the boot that collects at every safe point showed. With every
+  function written the one way, by places, that boot took 481 and 483
+  s, emulated, against main's 454, a sixteenth more, with 84,162
+  collections in the self-test's texts for main's 75,204. Counted text
+  by text on both builds, most of those were in texts that were there
+  before: a refusal's TYPE-ERROR was made by MAKE-CONDITION, which
+  looks through the slots of the type for every argument, some 470
+  collections for each refusal that a text asks for; and REMOVE made a
+  vector of every list, and DEFSTRUCT's expansion calls REMOVE-IF, 90
+  collections more for each DEFSTRUCT. So a refusal's condition is made
+  by the primitive that WARN's is made by (`%type-error`), a twentieth
+  of that, and a REMOVE of the whole sequence goes through it once, as
+  it did before it had keywords. NTHCDR's and MAKE-RANDOM-STATE's
+  refusals were made the long way too, and are made the short way now:
+  the text that asks `(make-random-state 5)` took 777 collections and
+  takes 22. That took 6,500 collections out, and a hundredth off the
+  boot: 494 and 497 s against main's 470 and 473 on a slower evening, a
+  twentieth more. What is left is not in the count. With the lines of
+  the boot stamped as they arrived, where the Mac runs the machine
+  itself, two boots of each build: the evaluator's pass takes 15.5 and
+  15.3 s against main's 12.9 and 12.7, a fifth more for a twenty-eighth
+  more collections, 82,144 for 79,327, and the rest of the boot 52.2 s
+  against 51.3 and 51.1. Every collection of that pass goes through
+  what boot.lisp left in the heap, 671 KiB where it was 586, a seventh
+  more: the boot pays for the size of the file.
+  What it brings. Of the ANSI suite's 1,622 tests of these functions,
+  told by the first word of their names, 864 pass where 55 did:
+  SUBSTITUTE with its two 219 of 407 and NSUBSTITUTE with its two 210
+  of 397, REMOVE and DELETE with their two 95 of 145, where 27 passed,
+  the two -DUPLICATES 43 of 68, MISMATCH 99 of 156, REPLACE 64 of 101,
+  FILL 22 of 54, ELT 15 of 69, COPY-SEQ 10 of 33, MERGE 65 of 124,
+  STABLE-SORT 12 of 34 and SORT 10 of 34, where 5 passed. The entry of
+  0.0.132 has the suite's count for the six pieces together, and what
+  the other tests stop at.
+  How it was checked. SBCL's own functions are the second opinion. The
+  host tests read the part of lisp/boot.lisp that is headed Sequences
+  into a package of their own, and give it and SBCL the same calls that
+  chance makes: 30,000 calls of 42 functions, where they were 20,000 of
+  22, with sequences of the three kinds, parts that are sometimes not
+  there, counts, keys, tests either way round, and now and then
+  something that is no sequence. Where SBCL and this differ on purpose
+  the test says so: SBCL's DELETE uses up what it is given, and its SORT
+  of a vector is not stable. tools/language.txt has 40 entries for
+  these, which SBCL and a kernel answer alike, the refusals with their
+  words; the kernel's self-test has two texts; and the manual's lines
+  are typed at a kernel.
+- **MAKE-SEQUENCE** (2026-12-10, version 0.0.128). `(make-sequence
+  'string 3 :initial-element #\.)` is `"..."` (issue #340). A kind of
+  sequence is known by its name: LIST, NULL and CONS make a list,
+  VECTOR and SIMPLE-VECTOR a vector, STRING and SIMPLE-STRING a string,
+  and a list that begins with one of the last four may say what the
+  elements are and how many, as `(vector character 3)`, which is a
+  string. A length in the type has to be the length that is asked for,
+  NULL is of no elements and CONS of one at least. MERGE asks the same
+  function for the kind that it is to make. Any other type is refused,
+  with a TYPE-ERROR that says so: `(array t (*))` and `(simple-array
+  character (*))` among them, which name a vector and a string in
+  Common Lisp.
+  The standard's way is to ask SUBTYPEP, which is in lisp/clos.lisp and
+  is loaded after this file; MAP and CONCATENATE have shorter lists of
+  their own, and #474 has the four side by side.
+  How it was checked. The calls that chance makes have MAKE-SEQUENCE and
+  MERGE among them, with types that cannot hold what they are given and
+  types that are none; tools/language.txt has nine entries, and the
+  self-test's text of refusals two of its forms. 45 of the ANSI suite's
+  85 tests of MAKE-SEQUENCE pass, where none did.
+- **MAKE-LIST** (2026-12-10, version 0.0.129). `(make-list 3
+  :initial-element 0)` is `(0 0 0)` (issue #447). What is no count, an
+  integer that is not negative, is refused with a TYPE-ERROR before a
+  cons is made. tools/language.txt has four entries, the self-test two
+  forms, and the manual one line. 14 of the ANSI suite's 21 tests of it
+  pass, where none did.
+- **Every name from CAAR to CDDDDR, each a place** (2026-12-10, version
+  0.0.130). The 28 functions of two, three and four letters between the
+  C and the R are there, where seven were (issue #339): CAADR and
+  CDDDDR, which the issue names, and nineteen more. Each is a place for
+  SETF, and FOURTH with them, which was the one of FIRST to FOURTH that
+  was none: `(setf (cddr l) l)`, which the issue was refused with `SETF
+  does not know the place (CDDR L)`, makes the ring. SETF has the places
+  from a table, the writer and the reader of the cons for each name, and
+  asks it after the places that have a writer of their own, so those
+  cost what they did. What is in the place is evaluated once, as
+  for any place.
+  How it was checked. tools/language.txt has twelve entries, which SBCL
+  answers the same: trees of sixteen, eight and four leaves are read
+  through every one of the 28 names and written through every one of
+  them; the self-test has a text for the readers and the places. Of the
+  ANSI suite's 208 tests that are named for one of the 28, 56 pass
+  where four did. 96 stop at a CAR or a CDR of what is no list, a
+  TYPE-ERROR of the kernel's that has no expected type (#476), and 56
+  are tests of a wrong number of arguments, which end at
+  WRITE-TO-STRING (#477).
+- **A form of /home that cannot be read is passed over by itself, and
+  `*READ-SUPPRESS*`** (2026-12-10, version 0.0.131). A world that is made
+  anew loads `/home/defined.lisp`, and a form in it that names a symbol
+  of an application's package, `(defvar *names*
+  (clara.sara:read-names))`, cannot be read there: the application's
+  file is loaded when it is first launched. The loader stopped at such a
+  form and passed over everything after it (issue #452). Now it passes
+  over that form, says so with the reader's reason, and loads what
+  comes after:
+  `home: /home/defined.lisp is loaded, 7 forms of it, and 1 was passed
+  over:`, the form's beginning, and `no package has the name before the
+  colon, at line 18, column 18`. It is the first of the issue's four
+  ways. A form that is typed again still takes the place of the one
+  that it was, behind such a form too, and FMAKUNBOUND takes out what
+  stands behind it.
+  How. The reader knows where a form ends that it makes nothing of: it
+  leaves out the form behind a `#+` that way. `*READ-SUPPRESS*` is
+  Common Lisp's name for asking it to, and the variable is there:
+  while it is true, READ-FROM-STRING gives NIL and where the form ends,
+  and nothing after a `#.` is evaluated. The loader asks for the end of
+  a form that it could not read. The prompt, LOAD and the system's own
+  readers do not ask the variable, so that one which somebody left true
+  costs them no form, and the prompt still takes the form that sets it
+  back. WITH-STANDARD-IO-SYNTAX binds it, the third of the standard's
+  twenty-one (#468 has eighteen left). What is left out or passed over
+  is held to nothing that only a form which is kept has to keep to: a
+  number after a `#` that takes none or that has more digits than any
+  can mean, a `#2(` with three items, a colon in the name of a `#:`, a
+  comma with no backquote around it and a dot where no dot goes were
+  refused behind a `#+` as well, and are passed over now, as SBCL
+  passes over them.
+  What is still not there: the definition itself. `*names*` is not
+  bound in the new world until its form is typed again, which the
+  issue's other ways are about (#472).
+  How it was checked. The host tests load files of both kinds with
+  forms that cannot be read, in a new world and in one that comes back,
+  and hold the report line by line; the upgrade boot of `make test`
+  has such a form in the `init.lisp` that it writes, on both
+  architectures, and expects the report's lines; tools/language.txt has
+  nine entries for the variable, which SBCL answers the same; the
+  self-test has a text; and the issue's own session was typed at a
+  kernel, with the launcher, Sara and a second start. The ANSI suite
+  has 161 tests named for the variable, and 153 of them pass, where two
+  did. Its first run found the number of many digits, which was still
+  refused in a form that is passed over, in eleven of them.
+- **What was passed over is tried again when the rest of the file has
+  been loaded** (2026-12-10, version 0.0.132). A form that is typed again
+  takes the place of the form that it was, and can then stand before
+  something that it needs: a class before the class above it, a generic
+  function before the way its methods are put together (issue #269).
+  A world made of the text lost such a form, and what it lost was said
+  in the report. Now what was passed over is tried again at the end of
+  the file, in the file's order, each form read in its own package,
+  round after round for as long as a round takes one of them. It is the
+  second of the issue's three ways. A form is tried again only when
+  another has gone well since it failed, so a file in which nothing
+  goes well after a failure is loaded as before, and the report has
+  what failed in the end, once, with the reason that it had last.
+  What it costs. A form that fails with forms after it may be evaluated
+  a second time, and what it did before it failed it then does again
+  (#475). The minute that a file is given is for the rounds too.
+  How it was checked. The host tests have files whose forms stand in
+  the wrong order, a chain of three, a form in a package that a form
+  further down makes, and forms that never go well, and count how
+  often each form was tried; the upgrade boot has a form before what it
+  needs; and the issue's session was typed at a kernel: `(reach 5)` is
+  5 and `(find-class 'crate)` a class in the world after the next
+  start, where main lost both.
+  What the six pieces cost together, 0.0.127 to 0.0.132, which are one
+  commit. lisp/boot.lisp has 57 definitions more, 327 for 270, and the
+  heap holds 671 KiB after it where it held 586: 20,286 conses for
+  17,197. The AArch64 kernel is 724,480 bytes, 3,072 more than main's,
+  which is the self-test's four texts and what the reader gained. 635
+  functions are translated for the processor, 499 KiB of code, where it
+  was 578 and 458. The boot that collects at every safe point,
+  emulated, two of each build at once: 494 and 497 s against main's 470
+  and 473, for 77,664 collections in the 696 texts where main has
+  75,205 in its 692; the entry of 0.0.127 has where the seconds go. 500
+  collections in the loaded world, emulated, seven boots of each kernel
+  in turn and three times in a boot: 2,270 ms against main's 2,190 at
+  the middle of the 21, main's between 2,160 and 2,260 and this tree's
+  between 2,210 and 2,350 but for two, with the collector's functions
+  at the places where main has them. Calls, where the Mac runs the
+  machine itself, the middle one of three boots of each kernel:
+  3,000,000 of `(remove 3 l)` on a list of eight take 830 ms where they
+  took 790, since the keywords are looked for at every call; REMOVE-IF
+  670 for 610, REMOVE of a vector 920 for 890 and of a string of
+  fourteen characters 1,720 for 1,660; a million SORTs of a list of
+  five 1,070 ms for 1,010. REVERSE, FIND and a SETF of THIRD take what
+  they took. A refusal of NTHCDR's takes 1.6 µs where it took 3.6, and
+  one of REVERSE's 0.87 for 0.77, a TYPE-ERROR now. Of the new ones, a
+  call on a list of eight: ELT 40 ns where NTH takes 17, DELETE 270,
+  REMOVE with a `:count`, by places, 470, REMOVE-DUPLICATES 500,
+  SUBSTITUTE 690, and a SETF of CDDR 8. `make test` took 788 s, which
+  is what main's tree took two evenings before (789), so the boots side
+  by side are the ones to go by.
+  What the ANSI suite says of the six together. 8,673 of its 21,953
+  tests pass where 7,351 did, in CI's container on the Mac: 1,322 more,
+  and none that passed no longer does. One of them is FORMAT.F.38,
+  which passes only where the computer is quick (#470). 1,071 are tests
+  of what is new: there are 2,097 of those by the first word of their
+  names, and 1,132 pass where 61 did. The other 251 are mostly tests of
+  something else that called COPY-SEQ (86), MAKE-LIST (29) or ELT (20)
+  on the way, and the 42 tests that each name is a symbol of
+  COMMON-LISP's. Of the 965 that do not pass, 306 stop at `#*` (#433),
+  129 at a keyword argument of MAKE-ARRAY's (#424), 114 at a TYPE-ERROR
+  of the kernel's, which has no expected type (#476), 65 at GENSYM with
+  an argument (#462), 48 at a CONCATENATE that is to make a vector or a
+  simple string (#474) and 14 at COMPLEMENT or CONSTANTLY (#459). 247
+  end with other values, and 233 of those are tests of errors: the
+  suite asks WRITE-TO-STRING about every error that it tests, and
+  WRITE-TO-STRING is not there (#477).
+  How the six were checked together. The host tests have 103,653
+  checks under SBCL 2.6.10 where main's have 93,452, and 103,645 in
+  CI's container. 94 mistakes were planted, one at a time and each in a
+  copy of the tree: 69 in lisp/boot.lisp, fifteen in lisp/system.lisp,
+  seven in kernel/lisp/read.c and three in kernel/lisp/builtin.c. Each
+  was given to one check, the kernel's self-test (33), the calls that
+  chance makes (27), the transcripts as a kernel's Lisp answers them
+  (19) or the host tests (15), and 93 were noticed by it. The one that
+  passes spells the type that a count was expected to be, `(integer 1)`
+  for `(integer 0)`: nothing that is refused as a count is of the one
+  and not of the other. The first round had 95, and seven passed. Two
+  had been given to the calls of chance, which cannot see them, and
+  went to the transcripts, which do. Three showed what no check asked:
+  a first argument of MISMATCH that is no sequence, a form that is
+  tried again in a later round though nothing has gone well since it
+  last failed, and what is counted when a world that comes back loads
+  the forms that are new to it. Each has its check now. One was no
+  mistake, and came off the list.
+  DESIGN.md has which way was taken for each, and what the others were.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming
@@ -10038,22 +10283,29 @@ No milestone yet, to be picked up when they start to matter:
   0.0.81 ("Strings and vectors where a list went" above), but
   CONCATENATE, which makes a string of strings or a list of lists (issue
   #331). FIND, POSITION and COUNT, each with its -IF and its
-  -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82; of
-  the keyword arguments of the others there is `:test` for REMOVE,
-  MEMBER and ASSOC (REMOVE's others are issue #329), `:key` for
-  MEMBER, ASSOC and SORT, and all five for REDUCE since 0.0.106, and
-  EVERY and SOME take one sequence (issue #328,
+  -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82,
+  REDUCE all five since 0.0.106, and REMOVE with its two since 0.0.127,
+  which brought the functions that were not there, each with all of
+  its own: ELT, COPY-SEQ, FILL, REPLACE, MISMATCH, the SUBSTITUTEs, the
+  DELETEs, REMOVE-DUPLICATES, STABLE-SORT and MERGE ("The functions on
+  sequences that were not there" above). MAKE-SEQUENCE is there since
+  0.0.128 and MAKE-LIST since 0.0.129. MEMBER, ASSOC and ADJOIN take
+  `:test` and `:key`, and EVERY and SOME take one sequence (issue #328,
   with NOTANY and NOTEVERY, which are not there). MAP and MAP-INTO are
-  there since 0.0.102; ELT, COPY-SEQ and the other functions on
-  sequences that are not there, issue #332. SUBSEQ of a list gives what the list has of
-  a part that it has not all of (issue #330). SETF knows the places that boot.lisp lists with DEFSETF and the
-  ones DEFSTRUCT adds. `eq` and `eql` are one function, `char=` and
+  there since 0.0.102. SUBSEQ of a list gives what the list has of
+  a part that it has not all of (issue #330). SETF knows the places
+  that boot.lisp lists with DEFSETF, the ones DEFSTRUCT adds, and
+  every name from CAAR to CDDDDR since 0.0.130. `eq` and `eql` are one
+  function, `char=` and
   `char<` take two characters, and the ten other comparisons of
   characters are not there (issue #231). A file in lisp/ that needs one
   of these loads under SBCL and not here: only a boot tells.
 - What `#+` and `#-` leave out still has to be syntax that the reader
   knows, apart from its symbols, numbers and characters, which are
-  passed over.
+  passed over, and since 0.0.131 a number after a `#` that takes none,
+  the items of a `#3(`, the colons in the name of a `#:`, a dot and a
+  comma with no backquote around it. A `#<` is refused there, as in
+  SBCL.
 - Packages can be made, used at their making, and exported from. There is
   no `import`, `unintern`, `shadow`, `use-package` or `delete-package`;
   `export` does not look whether the name is taken in a package that uses

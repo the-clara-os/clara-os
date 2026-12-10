@@ -499,6 +499,7 @@ struct lisp_reader {
     unsigned depth;       /* how many lists are open around what is being read */
     unsigned backquotes;  /* and how many backquotes that no comma has answered yet */
     unsigned suppress;    /* inside a form that #+ or #- leaves out: tokens are passed over, not made sense of */
+    unsigned passing;     /* 1 in a reader that passes over all it reads, as *READ-SUPPRESS* asks: set after lisp_reader_init */
     uint32_t token[LISP_TOKEN_MAX];
     /* For #. and #S, which have Lisp run in the middle of a read, and for #n= and #n# (read.c): */
     const uint8_t *from;  /* where the form began that is being read */

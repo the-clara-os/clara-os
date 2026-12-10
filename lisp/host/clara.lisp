@@ -379,6 +379,9 @@
 ;; decided as SBCL decides it, unless such a form stands in its feature:
 ;; nobody knows what that comes to without evaluating it, and the form
 ;; after the feature is taken to be there, as the kernel takes it.
+;;
+;; Neither asks *READ-SUPPRESS*, as the kernel's do not: only
+;; READ-FROM-STRING passes over a form for it, which is SBCL's own here.
 (defvar *sharp-dot* (get-dispatch-macro-character #\# #\.))
 (defvar *passed* nil)
 
@@ -417,7 +420,7 @@
     table))
 
 (defun read-as-written (string &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
-  (let ((*readtable* *as-written*) (*passed* nil))
+  (let ((*readtable* *as-written*) (*passed* nil) (*read-suppress* nil))
     (multiple-value-bind (form position)
         (read-from-string string eof-error-p eof-value
                           :start start :end end :preserve-whitespace preserve-whitespace)
@@ -449,7 +452,7 @@
 
 (defun read-typed (string given &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
   (check-type given cons)
-  (let ((*readtable* *typed*) (*given* given) (*again* (car given)) (short nil))
+  (let ((*readtable* *typed*) (*given* given) (*again* (car given)) (short nil) (*read-suppress* nil))
     (unwind-protect
          (handler-bind ((end-of-file (lambda (condition)
                                        (declare (ignore condition))
