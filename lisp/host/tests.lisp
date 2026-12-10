@@ -305,8 +305,9 @@
 ;;; vector are Lisp too, and SBCL's own are the second opinion on them, as
 ;;; its DECODE-UNIVERSAL-TIME is above: the part of the file that is headed
 ;;; Sequences, and SUBSEQ from further down, are read into a package where
-;;; those names are other symbols, with the four functions of the substrate
-;;; that they call made of SBCL's. Then both are given the same sequences
+;;; those names are other symbols, with the five functions of the substrate
+;;; that they call made of SBCL's, and the one of boot.lisp's own from before
+;;; that part, which makes their TYPE-ERRORs. Then both are given the same sequences
 ;;; and the same keyword arguments, which chance picks: sequences of the
 ;;; three kinds, short and of few different elements, so that things are
 ;;; found, counted and taken out often, parts that are sometimes not
@@ -315,25 +316,36 @@
 ;;; kinds, or when both are errors. Each side has sequences of its own, and
 ;;; where one of them was a string or a vector it has to be the same on
 ;;; both sides afterwards, and given back or not given back on both, since
-;;; SORT and NREVERSE change those where they are. SBCL's SORT of a vector
-;;; does not keep the order of what its predicate does not tell apart, and
-;;; the one here does, so it is held against SBCL's STABLE-SORT. What is
-;;; left out is what the functions here refuse and SBCL takes: the keyword
-;;; arguments that REMOVE does not have, a second sequence for EVERY and
-;;; SOME, a kind of sequence for MAP to make other than a list, a vector
-;;; or a string, and a part of a list that the list has not got, which
-;;; SUBSEQ here lets pass and SBCL's REDUCE does.
+;;; SORT, NREVERSE, FILL, REPLACE and the NSUBSTITUTEs change those where
+;;; they are. SBCL's SORT of a vector does not keep the order of what its
+;;; predicate does not tell apart, and the one here does, so it is held
+;;; against SBCL's STABLE-SORT, as STABLE-SORT is. The DELETEs and
+;;; DELETE-DUPLICATES are held to SBCL's by what they give and by nothing
+;;; else: SBCL's make a vector shorter where it is and give it back, and
+;;; the ones here leave what they were given alone, which the standard
+;;; lets both do. MERGE is given two sequences that are in the order of its
+;;; predicate, which is what it is for. What is left out is what the
+;;; functions here refuse and SBCL takes: a second sequence for EVERY and
+;;; SOME, a kind of sequence for MAP, MERGE or MAKE-SEQUENCE to make other
+;;; than a list, a vector or a string, and a part of a list that the list
+;;; has not got, which SUBSEQ here lets pass and SBCL's REDUCE does.
 
 (defpackage "CLARA.SEQUENCE-TESTS"
   (:use "COMMON-LISP")
   (:shadow "REVERSE" "NREVERSE" "FIND" "FIND-IF" "FIND-IF-NOT" "POSITION" "POSITION-IF" "POSITION-IF-NOT"
-           "COUNT" "COUNT-IF" "COUNT-IF-NOT" "SEARCH" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
-           "EVERY" "SOME" "REDUCE" "MAP" "MAP-INTO" "SORT" "SUBSEQ"))
+           "COUNT" "COUNT-IF" "COUNT-IF-NOT" "SEARCH" "MISMATCH" "ELT" "COPY-SEQ" "FILL" "REPLACE"
+           "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT"
+           "SUBSTITUTE" "SUBSTITUTE-IF" "SUBSTITUTE-IF-NOT" "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT"
+           "REMOVE-DUPLICATES" "DELETE-DUPLICATES"
+           "EVERY" "SOME" "REDUCE" "MAP" "MAP-INTO" "SORT" "STABLE-SORT" "MERGE" "MAKE-SEQUENCE" "SUBSEQ"))
 
 (defun clara.sequence-tests::%make-string (length element) (make-string length :initial-element element))
 (defun clara.sequence-tests::%make-vector (length element) (make-array length :initial-element element))
 (defun clara.sequence-tests::%set-aref (vector index value) (setf (aref vector index) value))
+(defun clara.sequence-tests::%set-car (cons value) (rplaca cons value) value)
 (defun clara.sequence-tests::%substring (string start end) (subseq string start end))
+(defun clara.sequence-tests::%type-error (datum expected control &rest arguments) ; of boot.lisp, from before this part
+  (error 'simple-type-error :datum datum :expected-type expected :format-control control :format-arguments arguments))
 
 (let* ((text (file-text "lisp/boot.lisp"))
        (start (search (format nil "~%;;; Sequences~%") text))
@@ -398,8 +410,10 @@
 
 ;; The arguments of a call that chance makes, after the function's name: a
 ;; list of them, in which a sequence is to be copied for each side.
-(defun call-at-random (state)
-  (ecase (pick state 'seek 'seek 'seek 'search 'remove 'ask 'reduce 'reduce 'map 'map 'turn 'sort 'part)
+(defun call-at-random (state &aux (kind (pick state 'seek 'seek 'seek 'search 'mismatch 'remove 'remove
+                                                    'substitute 'substitute 'once 'ask 'reduce 'reduce 'map 'map
+                                                    'turn 'sort 'merge 'make 'place 'copy 'fill 'replace 'part)))
+  (ecase kind
     (seek
      (multiple-value-bind (sequence elements)
          (if (< (random 100 state) 12)
@@ -442,18 +456,159 @@
                       (and key (list :key key))
                       (cond ((< chance 25) (list :test (test-at-random state seen)))
                             ((< chance 40) (list :test-not (test-at-random state seen))))))))
-    (remove
+    (mismatch
+     (let* ((elements (pick state 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (one (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements :longest 5))
+            (other (if (< (random 100 state) 40)
+                       ;; often the same elements, or the same with one more or one fewer, so that nothing differs
+                       (let ((items (coerce one 'list)))
+                         (coerce (case (random 3 state)
+                                   (0 items)
+                                   (1 (append items (list (item-at-random state elements))))
+                                   (t (butlast items)))
+                                 (if (eq elements 'letters) (pick state 'list 'vector 'string) (pick state 'list 'vector))))
+                       (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements
+                                                 :longest 5)))
+            (key (and (< (random 100 state) 20)
+                      (if (eq elements 'numbers) (pick state #'1+ #'identity nil) (pick state #'char-code #'identity nil))))
+            (seen (if (eq key #'char-code) 'numbers elements))
+            (chance (random 100 state)))
+       (when (= (random 200 state) 0)
+         (setq one (pick state 5 'a)))
+       (list* 'mismatch one other
+              (append (part-at-random state (length other) :start2 :end2)
+                      (and (typep one 'sequence) (part-at-random state (length one) :start1 :end1))
+                      (and (< (random 100 state) 40) (list :from-end (pick state t t nil)))
+                      (and key (list :key key))
+                      (cond ((< chance 25) (list :test (test-at-random state seen)))
+                            ((< chance 40) (list :test-not (test-at-random state seen)))
+                            ((< chance 42) (list :test (test-at-random state seen) :test-not (test-at-random state seen))))))))
+    ((remove substitute)
+     ;; REMOVE and DELETE, SUBSTITUTE and NSUBSTITUTE, each with its -IF and its -IF-NOT: an item with a
+     ;; test, or a predicate; a part; a key; and how many, from which end, where a number below zero is
+     ;; none and what is no integer is refused. What is put in the place of an element is of the kind that
+     ;; the others are, which is what a string can hold.
      (multiple-value-bind (sequence elements)
          (if (< (random 100 state) 12)
              (sequence-at-random state :kind (pick state 'list 'vector) :elements 'lists)
              (sequence-at-random state))
-       (when (= (random 200 state) 0)
-         (setq sequence (pick state 5 'a)))
-       (ecase (pick state 'remove 'remove-if 'remove-if-not)
-         (remove (list* 'remove (item-at-random state elements) sequence
-                        (and (< (random 100 state) 30) (list :test (test-at-random state elements)))))
-         (remove-if (list 'remove-if (predicate-at-random state elements) sequence))
-         (remove-if-not (list 'remove-if-not (predicate-at-random state elements) sequence)))))
+       (let* ((name (if (eq kind 'remove)
+                        (pick state 'remove 'remove-if 'remove-if-not 'delete 'delete-if 'delete-if-not)
+                        (pick state 'substitute 'substitute-if 'substitute-if-not
+                              'nsubstitute 'nsubstitute-if 'nsubstitute-if-not)))
+              (key (and (< (random 100 state) 30)
+                        (ecase elements
+                          (numbers (pick state #'1+ #'- #'identity nil))
+                          (letters (pick state #'identity #'char-code nil))
+                          (lists (pick state #'car #'identity nil)))))
+              (seen (cond ((eq key #'char-code) 'numbers) ((eq key #'car) 'numbers) (t elements)))
+              (words (append (part-at-random state (length sequence))
+                             (and key (list :key key))
+                             (and (< (random 100 state) 45)
+                                  (list :count (if (= (random 60 state) 0) (pick state 'a 1.5) (pick state 0 1 1 2 3 nil -1))))
+                             (and (< (random 100 state) 40) (list :from-end (pick state t t nil)))))
+              (new (and (eq kind 'substitute) (list (item-at-random state elements))))
+              (chance (random 100 state)))
+         (when (= (random 200 state) 0)
+           (setq sequence (pick state 5 'a)))
+         (if (member name '(remove delete substitute nsubstitute))
+             (append (list name) new (list (item-at-random state seen) sequence)
+                     (cond ((< chance 30) (list :test (test-at-random state seen)))
+                           ((< chance 50) (list :test-not (test-at-random state seen)))
+                           ((< chance 53) (list :test (test-at-random state seen) :test-not (test-at-random state seen))))
+                     words)
+             (append (list name) new (list (predicate-at-random state seen) sequence) words)))))
+    (once
+     ;; REMOVE-DUPLICATES and DELETE-DUPLICATES, with tests that are the same either way round and tests
+     ;; that are not, which say which of two elements the test is given first.
+     (multiple-value-bind (sequence elements)
+         (if (< (random 100 state) 20)
+             (sequence-at-random state :kind (pick state 'list 'vector) :elements 'lists)
+             (sequence-at-random state))
+       (let* ((key (and (< (random 100 state) 30)
+                        (ecase elements
+                          (numbers (pick state #'1+ #'- #'identity nil (lambda (n) (rem n 2))))
+                          (letters (pick state #'identity #'char-code nil))
+                          (lists (pick state #'car #'identity nil)))))
+              (seen (cond ((eq key #'char-code) 'numbers) ((eq key #'car) 'numbers) (t elements)))
+              (part (part-at-random state (length sequence)))
+              (chance (random 100 state)))
+         (when (= (random 200 state) 0)
+           (setq sequence (pick state 5 'a)))
+         (list* (pick state 'remove-duplicates 'remove-duplicates 'delete-duplicates) sequence
+                (append part
+                        (and key (list :key key))
+                        (and (< (random 100 state) 45) (list :from-end (pick state t t nil)))
+                        (cond ((< chance 35) (list :test (test-at-random state seen)))
+                              ((< chance 50) (list :test-not (test-at-random state seen)))
+                              ((< chance 52) (list :test (test-at-random state seen) :test-not (test-at-random state seen)))))))))
+    (merge
+     ;; Two sequences of one kind of element, each in the order of the predicate, by what the key makes of
+     ;; an element; and a kind for what is made of them, which now and then cannot hold it or is none.
+     (let* ((elements (pick state 'numbers 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (predicate (if (eq elements 'numbers)
+                           (pick state #'< #'> #'<= (lambda (a b) (< (rem a 2) (rem b 2))))
+                           (pick state #'char< (lambda (a b) (char< b a)))))
+            (key (and (< (random 100 state) 40)
+                      (if (eq elements 'numbers) (pick state #'- #'identity nil) (pick state #'identity nil))))
+            (sequences (loop repeat 2
+                             collect (stable-sort (sequence-at-random state :kind (nth (random (length kinds) state) kinds)
+                                                                             :elements elements :longest 4)
+                                                  predicate :key key)))
+            (type (if (eq elements 'letters)
+                      (pick state 'list 'vector 'string 'simple-string 'string '(vector character))
+                      (pick state 'list 'list 'vector 'vector 'simple-vector '(vector t) 'cons 'null '(vector * 3) 'string
+                            'fixnum))))
+       (when (= (random 100 state) 0)
+         (setf (car sequences) (pick state 5 'a)))
+       ;; (What SBCL makes of CONS and nothing to merge is its own affair.)
+       (when (and (eq type 'cons) (every (lambda (sequence) (and (typep sequence 'sequence) (= (length sequence) 0))) sequences))
+         (setq type 'list))
+       (list* 'merge type (first sequences) (second sequences) predicate (and key (list :key key)))))
+    (make
+     (let* ((type (pick state 'list 'list 'vector 'vector 'string 'string 'simple-vector 'simple-string 'null 'cons
+                        '(vector t) '(vector * 3) '(vector * *) '(vector t 2) '(simple-vector 2) '(simple-vector *)
+                        '(string 2) '(simple-string 3) '(string *) '(vector character) '(vector character 1)
+                        'fixnum 'symbol nil))
+            (letters (member type '(string simple-string (string 2) (simple-string 3) (string *) (vector character)
+                                    (vector character 1))
+                             :test #'equal))
+            (size (if (= (random 40 state) 0) (pick state -1 'a 1.5) (random 5 state))))
+       (list* 'make-sequence type size
+              (and (or letters (< (random 100 state) 50))
+                   (< (random 100 state) 80)
+                   (list :initial-element (if letters (item-at-random state 'letters) (pick state 7 'z nil)))))))
+    (place
+     ;; ELT, and what SETF makes of it: a place that is there, one that is not, and what is no place.
+     (multiple-value-bind (sequence elements) (sequence-at-random state)
+       (let ((index (bound-at-random state (length sequence))))
+         (when (= (random 100 state) 0)
+           (setq sequence (pick state 5 'a)))
+         (if (< (random 100 state) 50)
+             (list 'elt sequence index)
+             (list '%set-elt sequence index (item-at-random state elements))))))
+    (copy
+     (list 'copy-seq (if (= (random 50 state) 0) (pick state 5 'a) (sequence-at-random state))))
+    (fill
+     (multiple-value-bind (sequence elements) (sequence-at-random state)
+       (let ((item (item-at-random state elements)) (part (part-at-random state (length sequence))))
+         (when (= (random 100 state) 0)
+           (setq sequence (pick state 5 'a)))
+         (list* 'fill sequence item part))))
+    (replace
+     (let* ((elements (pick state 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (into (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements))
+            (from (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements)))
+       (when (= (random 100 state) 0)
+         (if (= (random 2 state) 0)
+             (setq into (pick state 5 'a))
+             (setq from (pick state 5 'a))))
+       (list* 'replace into from
+              (append (and (typep into 'sequence) (part-at-random state (length into) :start1 :end1))
+                      (and (typep from 'sequence) (part-at-random state (length from) :start2 :end2))))))
     (ask
      (multiple-value-bind (sequence elements) (sequence-at-random state)
        (list (pick state 'every 'some)
@@ -504,12 +659,14 @@
      (list (pick state 'reverse 'nreverse) (if (= (random 200 state) 0) (pick state 5 'a) (sequence-at-random state))))
     (sort
      (multiple-value-bind (sequence elements) (sequence-at-random state)
-       (list* 'sort sequence
+       (when (= (random 100 state) 0)
+         (setq sequence (pick state 5 'a)))
+       (list* (pick state 'sort 'stable-sort) sequence
               (if (eq elements 'numbers)
                   (list* (pick state #'< #'> #'<= (lambda (a b) (< (rem a 2) (rem b 2))))
-                         (and (< (random 100 state) 50) (list :key (pick state #'- #'identity))))
+                         (and (< (random 100 state) 50) (list :key (pick state #'- #'identity nil))))
                   (list* (pick state #'char< (lambda (a b) (char< b a)))
-                         (and (< (random 100 state) 30) (list :key #'identity)))))))
+                         (and (< (random 100 state) 30) (list :key (pick state #'identity nil))))))))
     (part
      (let* ((sequence (sequence-at-random state :kind (pick state 'vector 'vector 'string 'list)))
             (length (length sequence))
@@ -547,21 +704,39 @@
         ((vectorp a) (and (vectorp b) (not (stringp b)) (= (length a) (length b)) (every #'alike a b)))
         (t (eql a b))))
 
-(let ((state (sb-ext:seed-random-state 82)) (apart nil) (refused 0) (rounds 20000))
+(let ((state (sb-ext:seed-random-state 82)) (apart nil) (refused 0) (rounds 30000) (asked nil))
   (dotimes (round rounds)
     (destructuring-bind (name &rest arguments) (call-at-random state)
       (let ((here (answer-of (find-symbol (symbol-name name) "CLARA.SEQUENCE-TESTS") arguments))
-            (there (answer-of (if (eq name 'sort) #'stable-sort name) arguments)))
+            (there (answer-of (case name
+                                (sort #'stable-sort)
+                                (%set-elt (lambda (sequence index value) (setf (elt sequence index) value)))
+                                (t name))
+                              arguments)))
         (when (eq (first here) 'refused)
           (incf refused))
-        (unless (alike here there)
+        (pushnew name asked)
+        (unless (if (member name '(delete delete-if delete-if-not delete-duplicates))
+                    (alike (first here) (first there))
+                    (alike here there))
           (push (list name arguments here there) apart)))))
   (incf *checks* rounds)
   (when apart
     (failed "~D of ~D calls of the functions on sequences gave another answer than SBCL's, the first of them ~S"
             (length apart) rounds (first (last apart))))
-  ;; Chance has to come to what is refused as well, and not to that alone.
-  (check t (< (floor rounds 20) refused (floor rounds 4))))
+  ;; Chance has to come to what is refused as well, and not to that alone; and to every function.
+  (check t (< (floor rounds 20) refused (floor rounds 4)))
+  (check 42 (length asked)))
+;; REPLACE of a sequence onto itself: what it copies is as it was before,
+;; whichever way the two parts lie, which chance does not come to, since
+;; it gives every argument a sequence of its own.
+(check t (every (lambda (kind)
+                  (loop for start1 below 5
+                        always (loop for start2 below 5
+                                     always (let ((ours (coerce '(0 1 2 3 4) kind)) (theirs (coerce '(0 1 2 3 4) kind)))
+                                              (and (eq ours (clara.sequence-tests::replace ours ours :start1 start1 :start2 start2))
+                                                   (alike ours (replace theirs theirs :start1 start1 :start2 start2)))))))
+                '(list vector)))
 
 ;;; The ends of a string. STRING-TRIM and its two relations are Lisp too,
 ;;; in boot.lisp, and SBCL's own are the second opinion on them in the same
@@ -12417,10 +12592,17 @@
              ;; Ctrl-C stops what it computes, and it reads again. The form is typed once the window reads
              ;; the next line: typed before that, it is typed ahead, and the Ctrl-C would forget it unread.
              (check t (eventually (lambda () (clara.terminal::terminal-reading *terminal*))))
-             (type-text (format nil "(loop)~%"))
-             (check t (eventually (lambda () (not (clara.terminal::terminal-reading *terminal*)))))
-             (clara.windows:key-typed 3)
-             (check t (eventually (lambda () (clara.terminal::terminal-reading *terminal*))))
+             ;; (SBCL has something to say when the evaluation of a form is cut short, where every thread
+             ;; writes its errors: not for this run's output, which showed it or not as its buffers went.)
+             (let ((errors (sb-ext:symbol-global-value '*error-output*)))
+               (setf (sb-ext:symbol-global-value '*error-output*) (make-broadcast-stream))
+               (unwind-protect
+                    (progn
+                      (type-text (format nil "(loop)~%"))
+                      (check t (eventually (lambda () (not (clara.terminal::terminal-reading *terminal*)))))
+                      (clara.windows:key-typed 3)
+                      (check t (eventually (lambda () (clara.terminal::terminal-reading *terminal*)))))
+                 (setf (sb-ext:symbol-global-value '*error-output*) errors)))
              (type-text (format nil "(setq *in-a-window* 8)~%"))
              (check t (eventually (lambda () (eql (in-a-window) 8)))))
            ;; A form of two lines. The listener says what the second goes on
@@ -17335,6 +17517,102 @@ second
 (check t (and (search "home: /home/init.lisp is loaded" (said-by-all #'clara.system:load-home)) t))
 (check '(t t) (list (and (member :init *order*) t) clara.system::*follows*))
 
+;; A form that cannot be read, one that names a package which is not
+;; there, is passed over by itself (Julio's issue #452): the forms after
+;; it are loaded. Whoever looks through the text sees them where they are:
+;; a new form goes to the end without a line for its package, a form that
+;; defines a name again takes the place of the first, and one that takes a
+;; name back takes its form out. And the world has the form that it could
+;; not read as it has the others: it is not what is new in the text.
+(one-disk (home-tree (list "defined.lisp" (format nil "(defvar *one-there* 1)~%~%~
+                                                       (defvar *names-there* (clara.no-such-application:read-names))~%~%~
+                                                       (defvar *two-there* 2)~%~%(defun three-there () 3)~%"))))
+(clara.host:set-start-state)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '(t nil t t) (list (boundp 'cl-user::*one-there*) (boundp 'cl-user::*names-there*) (boundp 'cl-user::*two-there*)
+                            (and (fboundp 'cl-user::three-there) t)))
+  (check t (and (search (format nil "home: /home/defined.lisp is loaded, 3 forms of it, and 1 was passed over:~%~
+                                     home:   (defvar *names-there* (clara.no-such-application:read-names))~%")
+                        said)
+                t)))
+(multiple-value-bind (records last) (clara.system::records (on-disk *machine-disk* "/home/defined.lisp"))
+  (check '(("DEFVAR *ONE-THERE*" nil "DEFVAR *TWO-THERE*" "DEFUN THREE-THERE") "COMMON-LISP-USER")
+         (list (mapcar #'fourth records) last)))
+(multiple-value-bind (count failed) (clara.system::load-forms "/home/defined.lisp" (on-disk *machine-disk* "/home/defined.lisp"))
+  (check '(0 nil) (list count failed)))
+(clara.system::record '(defvar cl-user::*four-there* 4) "(defvar *four-there* 4)" "COMMON-LISP-USER")
+(clara.system::record '(defvar cl-user::*two-there* 22) "(defvar *two-there* 22)" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'three-there) "(fmakunbound 'three-there)" "COMMON-LISP-USER")
+(check (format nil "(defvar *one-there* 1)~%~%(defvar *names-there* (clara.no-such-application:read-names))~%~%~
+                    (defvar *two-there* 22)~%~%(defvar *four-there* 4)~%")
+       (on-disk *machine-disk* "/home/defined.lisp"))
+;; Where such a form ends is what the reader says when it passes over it
+;; (*READ-SUPPRESS*), and nothing when the text stops inside it.
+(check '(39 nil 12 nil)
+       (list (clara.system::end-of-unread "(defvar *names* (clara.no-such:names)) (next)" 0)
+             (clara.system::end-of-unread "(defvar *names* (clara.no-such:names" 0)
+             (clara.system::end-of-unread "(one) (two) (three)" 6)
+             (clara.system::end-of-unread "(one)  " 5)))
+;; The two readers of CLARA do not ask the variable, and READ-FROM-STRING
+;; does: what the kernel's self-test asks of them (kernel/lisp/lisp.c).
+(check '((nil 6) (nil 12) ((a b) 6 nil) (a 2))
+       (let ((*read-suppress* t))
+         (list (multiple-value-list (read-from-string "(a b) c"))
+               (multiple-value-list (read-from-string "nosuch:name rest"))
+               (multiple-value-list (clara:read-as-written "(a b) c"))
+               (multiple-value-list (clara:read-typed "a b" (list nil))))))
+
+;; What was passed over is tried again when the rest of the file has been
+;; gone through (Julio's issue #269): a form that stands before what it
+;; needs goes well then. The forms are tried in the order of the file,
+;; round after round for as long as a round takes one of them: here *A*
+;; waits for *B*, which waits for *C*, so the first round takes *B* and the
+;; second *A*. A form in a package that a form further down makes is read
+;; in that package then. And a form that fails every time is said once,
+;; with the reason that it had last: *D* is tried in the two rounds that
+;; follow a form which went well, and not in a third, since nothing has
+;; gone well after it failed the last time.
+(defvar *tries* nil)
+(one-disk (home-tree (list "defined.lisp"
+                           (format nil "(defvar *a-there* (progn (push :a clara.tests::*tries*) (symbol-value '*b-there*)))~%~
+                                        (defvar *b-there* (progn (push :b clara.tests::*tries*) (symbol-value '*c-there*)))~%~
+                                        (cl:in-package \"CLARA.TESTS.LATER\")~%~
+                                        (defun in-later () (package-name (symbol-package 'in-later)))~%~
+                                        (cl:in-package \"COMMON-LISP-USER\")~%~
+                                        (defvar *c-there* 3)~%~
+                                        (defpackage \"CLARA.TESTS.LATER\" (:use \"COMMON-LISP\"))~%~
+                                        (defvar *d-there* (progn (push :d clara.tests::*tries*)~%~
+                                          (error (if (boundp '*a-there*) \"second reason\" \"first reason\"))))~%"))))
+(clara.host:set-start-state)
+(setq *tries* nil)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '((:a :b :d :a :b :d :a :d) 3 3 3 "CLARA.TESTS.LATER" nil)
+         (list (reverse *tries*) (symbol-value 'cl-user::*a-there*) (symbol-value 'cl-user::*b-there*)
+               (symbol-value 'cl-user::*c-there*) (funcall (find-symbol "IN-LATER" "CLARA.TESTS.LATER"))
+               (boundp 'cl-user::*d-there*)))
+  (check t (and (search (format nil "home: /home/defined.lisp is loaded, 7 forms of it, and 1 was passed over:~%~
+                                     home:   (defvar *d-there* (progn (push :d clara.tests::*tries*) ...~%~
+                                     home:     second reason~%")
+                        said)
+                t)))
+;; A form is tried again when another has gone well since it failed, and
+;; not otherwise: nothing has changed for it. The last form of a file that
+;; fails is evaluated once, and one with a form after it twice.
+(one-disk (home-tree (list "init.lisp" (format nil "(push :one clara.tests::*tries*)~%~
+                                                    (progn (push :fails clara.tests::*tries*) (error \"no\"))~%"))
+                     (list "defined.lisp" (format nil "(progn (push :fails-too clara.tests::*tries*) (error \"not this one\"))~%~
+                                                       (push :two clara.tests::*tries*)~%"))))
+(clara.host:set-start-state)
+(setq *tries* nil)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '(:one :fails :fails-too :two :fails-too) (reverse *tries*))
+  (check t (and (search (format nil "home: /home/init.lisp is loaded, 1 form of it, and 1 was passed over:~%") said)
+                (search (format nil "home: /home/defined.lisp is loaded, 1 form of it, and 1 was passed over:~%~
+                                     home:   (progn (push :fails-too clara.tests::*tries*) (error \"not this one\"))~%~
+                                     home:     not this one~%")
+                        said)
+                t)))
+
 ;; A text that does not come to an end is given so long, and stopped: the
 ;; machine comes to its prompt all the same, and the file after it is
 ;; loaded.
@@ -17836,6 +18114,18 @@ second
                     home: /home/defined.lisp has 1 form that this world did not have, which is loaded now~%")
        (said-by-all #'clara.system:start))
 (check '(:unasked) *order*)
+;; A form that says which package the next ones are read in is not counted in such a world, and is not when it goes
+;; well the second time either. Here the package is made further down: the form that names it and the one that is
+;; read in it wait, and go well when the rest of the file has been gone through (Julio's issue #269).
+(setq *order* nil)
+(clara.system::write-text "/home/defined.lisp"
+                          (format nil "(push :unasked clara.tests::*order*)~%(cl:in-package \"CLARA.TESTS.NEWER\")~%~
+                                       (cl:push :in-newer clara.tests::*order*)~%(cl:in-package \"COMMON-LISP-USER\")~%~
+                                       (defpackage \"CLARA.TESTS.NEWER\" (:use))~%"))
+(check (format nil "system: this is ClaraOS 0.0.0-host~%~
+                    home: /home/defined.lisp has 2 forms that this world did not have, which are loaded now~%")
+       (said-by-all #'clara.system:start))
+(check '(:in-newer) *order*)
 ;; What a listener writes down the world has, and does not load again. A
 ;; form that somebody wrote into the file in between it has not: that one
 ;; is loaded at the next start, and the form that was typed with it.

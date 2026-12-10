@@ -724,7 +724,22 @@ Rules:
   form at a time, each file in a thread that is given `*patience*`. So
   what a session defines at the top of a line is written to the disk of
   its boot, and is loaded by every later boot that makes a world from
-  that disk: the upgrade boots and the stress boot. A form takes the
+  that disk: the upgrade boots and the stress boot. A form that cannot
+  be read is passed over by itself, wherever the text is gone through
+  (`load-forms`, and `records` for `note`, `forget` and `pieces`): the
+  reader says where it ends (`end-of-unread`, READ-FROM-STRING with
+  `*READ-SUPPRESS*`), and whatever goes through such a text does the
+  same, or a form that names a package which is not there costs the
+  forms behind it again (Julio's issue #452). What was passed over is
+  tried again when the rest of the file has been loaded, each form read
+  in its own package, when another form has gone well since it failed
+  (`try-again`, `went`; issue #269; DESIGN.md has what was decided for
+  both). So a form of a session or of a test that fails with forms
+  behind it may be evaluated more than once, and whatever counts what
+  such a form did counts on that. The report has what failed in the
+  end, with the reason that it had last; tools/upgrade.txt writes an
+  init.lisp with a form before what it needs and one that cannot be
+  read, and `UPGRADED` has its lines. A form takes the
   place of an earlier one with the same key (`key-of`), its first two
   words, and for a DEFMETHOD also the words before its parameters and
   what each parameter is for: the methods of a generic function are so
@@ -1258,18 +1273,44 @@ Rules:
   a macro in its loops (`%passes`), which calls nothing but what it was
   given, not EQ and not NOT either. What makes a sequence makes one of
   the kind it was given (`%like`), and SORT and NREVERSE change a string
-  or a vector where it is. A list is never asked for its length where a
+  or a vector where it is. What takes elements out or puts others in
+  their place looks at the sequence by its places, a list copied into a
+  vector first, and marks what goes (`%without-some` for REMOVE and
+  DELETE, `%substitute`, `%once` for the duplicates, `%kept`; issue
+  #332): a part has to be there for those, in a list too. A REMOVE or
+  a DELETE of the whole sequence with no :COUNT, which is what the
+  files of the world call, goes through it once and makes no vector
+  of a list (`%without`): a call of REMOVE on a list costs a twentieth
+  more than before the keywords, and with a vector for every list each
+  DEFSTRUCT was 90 collections more in the boot that collects. DELETE and
+  DELETE-DUPLICATES leave what they are given alone; NSUBSTITUTE, FILL
+  and REPLACE change it where it is. What is no sequence is refused
+  with a TYPE-ERROR in the function's own name (`%none`, through
+  `%by-kind` or `%sequence`). A TYPE-ERROR with words is made by
+  `%type-error`, here and wherever this file refuses an argument, and
+  not by `(error 'simple-type-error ...)`: MAKE-CONDITION looks through
+  the slots of the type for every argument, which is some 470
+  collections for each refusal that a text of the self-test asks for
+  in the boot that collects, and `%type-error` a twentieth of that. Which types
+  name a kind of sequence, for MAKE-SEQUENCE and MERGE, is in one
+  place (`%kind`).
+  A list is never asked for its length where a
   walk will do: that it has not got a part shows when the walk comes to
   its end first, so `%part-end`, which measures, is for strings and
   vectors. SBCL never loads this file and is the second opinion on
   these functions all the same: the host tests read the part of the
   file from the line `;;; Sequences` to the line `;;; Numbers`, and
   SUBSEQ, into a package where the names are other symbols, and give
-  both the same 20,000 calls that chance makes (lisp/host/tests.lisp,
+  both the same 30,000 calls that chance makes (lisp/host/tests.lisp,
   "Sequences"). So a function on sequences belongs in that part of the
   file; a new one goes into the `:shadow` list there and into
-  `call-at-random`, and a function of the substrate that the part
-  calls gets a stand-in beside the four that are there. What the
+  `call-at-random`, the test says how many functions were asked
+  (`(check 42 (length asked))`), and a function of the substrate that
+  the part calls gets a stand-in beside the five that are there;
+  `%type-error`, which is this file's own from before that part, has
+  one too. What
+  DELETE and DELETE-DUPLICATES give is held against SBCL's, and not
+  what they leave of their argument. What the
   functions refuse and SBCL takes is left out of what chance makes, and
   what an error says is not compared: the evaluator's texts have the
   words, and one form or two for each function on a list and on a
@@ -1280,7 +1321,21 @@ Rules:
   collection there goes through the whole of boot.lisp, so that a
   tenth more of the file is a tenth more for each of them. Time that
   boot on main's build and on the branch's after a change to this file
-  (`NO_HVF=1`, where CI is: the Mac's own processor hides it).
+  (`NO_HVF=1`, where CI is: the Mac's own processor hides it), and
+  when it is slower, see first which part of the boot it is, with the
+  lines of an accelerated boot stamped as they arrive: the evaluator's
+  pass is from the heap's line to "a collection at every safe point".
+  With issue #332 the file's heap grew by a seventh, 671 KiB for 586,
+  and that pass took a fifth more for a twenty-eighth more
+  collections, while the session that is typed afterwards took what it
+  did: what a collection costs there, and not how many there are. The
+  count is the second thing to look at, the collections of each text
+  on both builds (the program of `make sanitize` with a line in
+  `eval_texts` that writes how many a text took). There the same
+  change had a REMOVE that made a vector of every list and a refusal
+  that made its condition the long way, 6,500 collections in texts
+  that were there before, and taking them out was worth a hundredth of
+  the boot.
 - Counts (lisp/boot.lisp; Julio's issue #410; DESIGN.md has what was
   decided). DOTIMES hands a count that is not written out as an integer
   through %TIMES when the loop begins, a function in C (builtin.c) that
@@ -1398,6 +1453,21 @@ Rules:
     READ-FROM-STRING: a `#S` that is written into the text of a row is
     read before the row's DEFSTRUCT is evaluated, and a label holds for
     the whole row.
+  - What the reader leaves out, the form behind a `#+` that does not
+    hold, and what it passes over, every form of a reader that
+    READ-FROM-STRING made while `*READ-SUPPRESS*` was true
+    (`r->passing`, set after `lisp_reader_init`), go one way
+    (`r->suppress`): nothing is made of a token, nothing runs for a
+    `#.` or a `#S`, what follows a `#` is held to nothing that only
+    an object which is kept has to keep to, and a comma needs no
+    backquote around it. A new refusal in read.c
+    asks `r->suppress` first. A new place that calls Lisp asks
+    `r->passing` as well: the feature of a `#+` at the top of a form
+    that is passed over is read for what it says (`read_conditional`
+    takes the suppression off for it), and nothing is to run there
+    either. The prompt, LOAD and CLARA:READ-AS-WRITTEN make readers
+    that do not ask the variable, so a `*READ-SUPPRESS*` that somebody
+    left true costs them no form (issue #452; DESIGN.md has why).
   - `collector_selftest` says that a second lot of objects fits where
     the first was, which holds only when no two objects of the first
     lot are freed as one block. The reader's self-test leaves free
@@ -1932,8 +2002,9 @@ Rules:
   calls no function of FORMATTER's, which has nothing to work with
   until the file is loaded.
 - WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
-  variables of the reader and the printer that there are, `*PACKAGE*`
-  and `*READ-EVAL*` so far. A variable of either that is added, a
+  variables of the reader and the printer that there are, `*PACKAGE*`,
+  `*READ-EVAL*` and `*READ-SUPPRESS*` so far. A variable of either that
+  is added, a
   `*PRINT-BASE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound there to
   the value that the standard gives it, in the same change, with a form
   in tools/language.txt that binds it otherwise around the macro.
@@ -2165,7 +2236,12 @@ Rules:
   with the error that an unknown place always had. So a text of the
   self-test whose answer is that error uses a name that no other text
   writes as `(setf name)`. FBOUNDP makes no symbol. DEFSETF comes first:
-  a reader with a writer of that kind never gets as far. Under SBCL the
+  a reader with a writer of that kind never gets as far. After it comes
+  the table of the places that are the car or the cdr of what another
+  reader gives (`%inside`, lisp/boot.lisp): the names from CAAR to
+  CDDDDR that have no writer of their own, and FOURTH (Julio's issue
+  #339). `(setf (cddr l) v)` is `(%set-cdr (cdr l) v)`, so a place of
+  that kind is a line of the table and no function. Under SBCL the
   compiler knows such a function by its name, which SBCL's FDEFINITION
   takes and SBCL's SETF asks for.
 - A name that has an ordinary function, or a macro, cannot be made a

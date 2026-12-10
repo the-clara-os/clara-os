@@ -732,3 +732,202 @@ error: #S without the name of a structure that has a constructor which takes its
 100
 > (handler-case (read-from-string "#S(spot :x)") (error () 'odd))
 ODD
+> (list (elt '(a b c) 1) (elt "abc" 2) (elt (vector 1 2) 0) (let ((s (list 1 2 3))) (list (setf (elt s 2) 'c) s)) (let
+  ((s (make-string 2 :initial-element #\a))) (setf (elt s 1) #\b) s))
+(B #\c 1 (C (1 2 C)) "ab")
+> (elt '(a b c) 3)
+error: (A B C) has no element 3
+> (elt "abc" -1)
+error: "abc" has no element -1
+> (elt 5 0)
+error: ELT takes a list, a string or a vector, and 5 is none
+> (let ((v (make-array 3 :fill-pointer 1))) (elt v 1))
+error: #(0) has no element 1
+> (setf (elt (list 1 2) 2) 0)
+error: (1 2) has no element 2
+> (flet ((held (c) (list (type-error-datum c) (typep (type-error-datum c) (type-error-expected-type c))))) (list
+  (handler-case (elt '(a b) 2) (type-error (c) (held c))) (handler-case (elt "ab" 'x) (type-error (c) (held c)))
+  (handler-case (elt 5 0) (type-error (c) (held c))) (handler-case (elt '(a b) 1) (type-error (c) (held c)))))
+((2 NIL) (X NIL) (5 NIL) B)
+> (let ((ring (list 1 2 3))) (setf (cdddr ring) ring) (list (elt ring 7) (handler-case (elt ring -1) (type-error ()
+  'no-place))))
+(2 NO-PLACE)
+> (list (copy-seq '(1 2)) (copy-seq "ab") (copy-seq (vector 1 2)) (let ((s "ab")) (eq s (copy-seq s))) (copy-seq nil))
+((1 2) "ab" #(1 2) NIL NIL)
+> (copy-seq 'a)
+error: COPY-SEQ takes a list, a string or a vector, and A is none
+> (list (fill (list 1 2 3) 'x) (fill (make-string 3 :initial-element #\a) #\b :start 1 :end 2) (fill (vector 1 2 3) 0
+  :end 1) (fill nil 1))
+((X X X) "aba" #(0 2 3) NIL)
+> (fill (list 1 2 3) 0 :start 2 :end 5)
+error: (1 2 3) has no part from 2 to 5
+> (fill 5 0)
+error: FILL takes a list, a string or a vector, and 5 is none
+> (list (replace (list 1 2 3) "ab") (replace (vector 1 2 3) '(a b c d) :start1 1 :start2 2) (let ((v (vector 1 2 3
+  4))) (replace v v :start1 1)) (let ((l (list 1 2 3 4))) (replace l l :start2 1)) (replace (list 1 2) nil))
+((#\a #\b 3) #(1 C D) #(1 1 2 3) (2 3 4 4) (1 2))
+> (replace (list 1 2) '(a) :start1 3)
+error: (1 2) has no part from 3 to 2
+> (replace (list 1 2) 'a)
+error: REPLACE takes a list, a string or a vector, and A is none
+> (list (mismatch '(1 2 3) '(1 2 4)) (mismatch "abc" "abc") (mismatch "abc" "ab") (mismatch "abc" "xbc" :from-end t)
+  (mismatch '(1 2) (vector 1 2 3)) (mismatch "ab" "AB" :key #'char-upcase) (mismatch '(1 2 3) '(2 3 4) :test #'<)
+  (mismatch "abcd" "bc" :start1 1 :end1 3) (mismatch '(1 2) '(1 3) :test-not #'=))
+(2 NIL 2 1 2 NIL NIL NIL 0)
+> (mismatch "abc" 5)
+error: MISMATCH takes a list, a string or a vector, and 5 is none
+> (mismatch 'a "abc")
+error: MISMATCH takes a list, a string or a vector, and A is none
+> (mismatch "abc" "abc" :end2 4)
+error: "abc" has no part from 0 to 4
+> (mismatch '(1) '(1) :test #'= :test-not #'=)
+error: MISMATCH takes :TEST or :TEST-NOT, and not both
+> (list (remove 1 '(1 2 1 3 1) :count 2) (remove 1 '(1 2 1 3 1) :count 2 :from-end t) (remove 1 (vector 1 2 1) :start
+  1) (remove #\a "banana" :end 3) (remove '(1) '((1) (2)) :test #'equal) (remove 2 '(1 2 3) :test-not #'=) (remove 1
+  '((1) (2)) :key #'car) (remove 1 '(1 1) :count -1) (remove-if #'evenp '(1 2 3 4) :count 1) (remove-if-not #'evenp
+  (vector 1 2 3 4) :from-end t :count 1))
+((2 3 1) (1 2 3) #(1 2) "bnana" ((2)) (2) ((2)) (1 1) (1 3 4) #(1 2 4))
+> (remove 1 '(1 2) :count 'a)
+error: REMOVE takes an integer for :COUNT, or NIL for all there are, and A is neither
+> (remove 1 '(1 2) :start 3)
+error: (1 2) has no part from 3 to 2
+> (list (delete 2 (list 1 2 3)) (delete 2 (vector 1 2 3)) (delete-if #'oddp (list 1 2 3)) (delete-if-not #'oddp "abc"
+  :key #'char-code) (delete 1 (list 1 2 1 3 1) :count 2 :from-end t))
+((1 3) #(1 3) (2) "ac" (1 2 3))
+> (delete 1 5)
+error: DELETE takes a list, a string or a vector, and 5 is none
+> (list (substitute 'x 1 '(1 2 1)) (substitute #\- #\a "banana" :count 2) (substitute 0 1 (vector 1 2 1) :from-end t
+  :count 1) (substitute-if 0 #'evenp '(1 2 3 4)) (substitute-if-not 0 #'evenp '(1 2 3 4) :start 1) (substitute 'x '(1)
+  '((1) (2)) :test #'equal) (substitute 9 2 '(1 2 3) :test #'<) (substitute 0 1 '((1) (2)) :key #'car))
+((X 2 X) "b-n-na" #(1 2 0) (1 0 3 0) (1 2 0 4) (X (2)) (1 2 9) (0 (2)))
+> (let ((l (list 1 2 1)) (v (vector 1 2 1)) (s (make-string 2 :initial-element #\a))) (list (eq l (nsubstitute 0 1 l))
+  l (eq v (nsubstitute-if 0 #'oddp v :count 1)) v (nsubstitute-if-not #\b #'digit-char-p s :start 1) s))
+(T (0 2 0) T #(0 2 1) "ab" "ab")
+> (substitute 1 2 'a)
+error: SUBSTITUTE takes a list, a string or a vector, and A is none
+> (substitute #\a #\b "abc" :count 1.5)
+error: SUBSTITUTE takes an integer for :COUNT, or NIL for all there are, and 1.5 is neither
+> (list (remove-duplicates '(1 2 1 3 2)) (remove-duplicates '(1 2 1 3 2) :from-end t) (remove-duplicates "banana")
+  (remove-duplicates (vector 1 1 2)) (remove-duplicates '((1 a) (2 b) (1 c)) :key #'car) (remove-duplicates '("a" "A"
+  "b") :test #'string-equal) (remove-duplicates '(1 2 1 2) :start 1 :end 3) (remove-duplicates '(1 2 3) :test #'<)
+  (delete-duplicates (list 1 1)) (remove-duplicates nil))
+((1 3 2) (1 2 3) "bna" #(1 2) ((2 B) (1 C)) ("A" "b") (1 2 1 2) (3) (1) NIL)
+> (remove-duplicates 5)
+error: REMOVE-DUPLICATES takes a list, a string or a vector, and 5 is none
+> (remove-duplicates '(1 2) :end 3)
+error: (1 2) has no part from 0 to 3
+> (list (sort (list 3 1 2) #'<) (stable-sort (vector '(2 . a) '(1 . b) '(2 . c)) #'< :key #'car) (stable-sort
+  (copy-seq "bca") #'char<) (sort (list 2 1) #'< :key nil) (stable-sort nil #'<))
+((1 2 3) #((1 . B) (2 . A) (2 . C)) "abc" (1 2) NIL)
+> (stable-sort 5 #'<)
+error: STABLE-SORT takes a list, a string or a vector, and 5 is none
+> (list (merge 'list (list 1 3 5) (list 2 4) #'<) (merge 'vector (vector 1 3) (list 2) #'<) (merge 'string "ac" "b"
+  #'char<) (merge 'list (list '(1 . a) '(2 . b)) (list '(1 . c)) #'< :key #'car) (merge 'list nil nil #'<) (merge
+  '(vector t 2) (list 1) (list 2) #'<) (merge 'simple-vector (list 2) (list 1) #'<))
+((1 2 3 4 5) #(1 2 3) "abc" ((1 . A) (1 . C) (2 . B)) NIL #(1 2) #(1 2))
+> (merge 'hash-table (list 1) (list 2) #'<)
+error: MERGE makes a list, a vector or a string, and the type HASH-TABLE names none of them
+> (merge 'list 5 (list 2) #'<)
+error: MERGE takes a list, a string or a vector, and 5 is none
+> (merge '(vector t 3) (list 1) (list 2) #'<)
+error: MERGE cannot make a (VECTOR T 3) of 2 elements
+> (merge 'null (list 1) nil #'<)
+error: MERGE cannot make a NULL of 1 elements
+> (list (make-sequence 'list 2) (make-sequence 'list 2 :initial-element 'x) (make-sequence 'vector 2) (make-sequence
+  'vector 2 :initial-element 'x) (make-sequence 'string 2 :initial-element #\a) (length (make-sequence 'string 3))
+  (make-sequence 'simple-vector 1) (make-sequence 'simple-string 1 :initial-element #\z) (make-sequence '(vector
+  character) 1 :initial-element #\y) (make-sequence '(vector t 2) 2) (make-sequence '(vector * *) 1) (make-sequence
+  '(string 2) 2 :initial-element #\s) (make-sequence '(simple-vector 1) 1) (make-sequence 'null 0) (make-sequence
+  'cons 1) (make-sequence 'list 0))
+((NIL NIL) (X X) #(0 0) #(X X) "aa" 3 #(0) "z" "y" #(0 0) #(0) "ss" #(0) NIL (NIL) NIL)
+> (make-sequence 'hash-table 2)
+error: MAKE-SEQUENCE makes a list, a vector or a string, and the type HASH-TABLE names none of them
+> (make-sequence 'list -1)
+error: MAKE-SEQUENCE takes a count, an integer that is not negative, and -1 is not one
+> (make-sequence 'list 1.5)
+error: MAKE-SEQUENCE takes a count, an integer that is not negative, and 1.5 is not one
+> (make-sequence 'null 1)
+error: MAKE-SEQUENCE cannot make a NULL of 1 elements
+> (make-sequence 'cons 0)
+error: MAKE-SEQUENCE cannot make a CONS of 0 elements
+> (make-sequence '(vector t 3) 2)
+error: MAKE-SEQUENCE cannot make a (VECTOR T 3) of 2 elements
+> (make-sequence '(string 3) 2)
+error: MAKE-SEQUENCE cannot make a (STRING 3) of 2 elements
+> (flet ((held (c) (list (type-error-datum c) (typep (type-error-datum c) (type-error-expected-type c))))) (list
+  (handler-case (make-sequence 'symbol 1) (type-error (c) (held c))) (handler-case (make-sequence '(vector t 3) 2)
+  (type-error (c) (held c))) (handler-case (make-sequence 'cons 0) (type-error (c) (held c))) (handler-case
+  (make-list -1) (type-error (c) (held c))) (handler-case (make-list 'x) (type-error (c) (held c)))))
+((SYMBOL NIL) (2 NIL) (0 NIL) (-1 NIL) (X NIL))
+> (list (make-list 3) (make-list 2 :initial-element 'x) (make-list 0) (let ((l (make-list 2 :initial-element (list
+  1)))) (eq (car l) (cadr l))))
+((NIL NIL NIL) (X X) NIL T)
+> (make-list -1)
+error: MAKE-LIST takes a count, an integer that is not negative, and -1 is not one
+> (make-list 'a)
+error: MAKE-LIST takes a count, an integer that is not negative, and A is not one
+> (make-list 1.0)
+error: MAKE-LIST takes a count, an integer that is not negative, and 1.0 is not one
+> (defun leaves (n from) (if (= n 0) from (cons (leaves (1- n) from) (leaves (1- n) (+ from (expt 2 (1- n)))))))
+LEAVES
+> (let ((l (leaves 4 1))) (list (caaaar l) (cdaaar l) (cadaar l) (cddaar l) (caadar l) (cdadar l) (caddar l) (cdddar
+  l) (caaadr l) (cdaadr l) (cadadr l) (cddadr l) (caaddr l) (cdaddr l) (cadddr l) (cddddr l)))
+(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+> (let ((l (leaves 3 1))) (list (caaar l) (cdaar l) (cadar l) (cddar l) (caadr l) (cdadr l) (caddr l) (cdddr l) (caar
+  l) (cdar l) (cadr l) (cddr l)))
+(1 2 3 4 5 6 7 8 (1 . 2) (3 . 4) (5 . 6) (7 . 8))
+> (let ((l (leaves 4 1))) (setf (caaaar l) 'a (cdaaar l) 'b (cadaar l) 'c (cddaar l) 'd (caadar l) 'e (cdadar l) 'f
+  (caddar l) 'g (cdddar l) 'h (caaadr l) 'i (cdaadr l) 'j (cadadr l) 'k (cddadr l) 'l (caaddr l) 'm (cdaddr l) 'n
+  (cadddr l) 'o (cddddr l) 'p) l)
+((((A . B) C . D) (E . F) G . H) ((I . J) K . L) (M . N) O . P)
+> (let ((l (leaves 3 1)) (m (leaves 2 1))) (setf (caaar l) 'a (cdaar l) 'b (cadar l) 'c (cddar l) 'd (caadr l) 'e
+  (cdadr l) 'f (caddr l) 'g (cdddr l) 'h (caar m) 'i (cdar m) 'j (cadr m) 'k (cddr m) 'l) (list l m))
+((((A . B) C . D) (E . F) G . H) ((I . J) K . L))
+> (list (caaar nil) (cddddr nil) (cadddr '(1 2)) (cdadr '(1)))
+(NIL NIL NIL NIL)
+> (caadr '(1 2))
+error: CAR wants a list, and 2 is not one
+> (cddddr '(1 2 . 3))
+error: CDR wants a list, and 3 is not one
+> (let ((l (list 1 2 3 4))) (list (setf (cddr l) '(c)) l (setf (fourth (list 1 2 3 4)) 'd) (incf (cadr l) 10) l (let
+  ((m (list 1 2 3 4))) (push 0 (cdddr m)) m)))
+((C) (1 12 C) D 12 (1 12 C) (1 2 3 0 4))
+> (setf (cddr (list 1)) 5)
+error: RPLACD wants a cons, and NIL is not one
+> (setf (cadddr (list 1 2)) 5)
+error: RPLACA wants a cons, and NIL is not one
+> (let ((l (list 1 2)) (n 0)) (setf (cddr (progn (incf n) l)) (progn (incf n) '(3))) (list l n))
+((1 2 3) 2)
+> (let ((*read-suppress* t)) (list (multiple-value-list (read-from-string "(a b) c")) (multiple-value-list
+  (read-from-string "no-such-package:name rest")) (multiple-value-list (read-from-string "(1 . 2 3) #<nothing>"))
+  (multiple-value-list (read-from-string "#S(no-structure :a 1) x")) (multiple-value-list (read-from-string "#5r9 x"))
+  (multiple-value-list (read-from-string "#2(1 2 3) x")) (multiple-value-list (read-from-string "'#:a:b x"))
+  (multiple-value-list (read-from-string "#r1 x")) (multiple-value-list (read-from-string "#10000000000000() x"))
+  (multiple-value-list (read-from-string "#99999999999999999999r1 x")) (multiple-value-list (read-from-string "" nil
+  'none)) (multiple-value-list (read-from-string "  ; a comment" nil 'none))))
+((NIL 6) (NIL 21) (NIL 10) (NIL 22) (NIL 5) (NIL 10) (NIL 7) (NIL 4) (NIL 18) (NIL 24) (NONE 0) (NONE 13))
+> (let ((n 0)) (defun counted () (setq n (+ n 1))) (list (let ((*read-suppress* t)) (multiple-value-list
+  (read-from-string "(a #.(counted) #.(counted)) b"))) n (let ((*read-suppress* t)) (handler-case (read-from-string
+  "(a b") (end-of-file () 'short))) (let ((*read-suppress* t)) (handler-case (read-from-string ")") (reader-error ()
+  'wrong))) (let ((*read-suppress* 5)) (read-from-string "(a b)")) (let ((*read-suppress* nil)) (read-from-string
+  "(a b)"))))
+((NIL 28) 0 SHORT WRONG NIL (A B))
+> (let ((*read-suppress* t)) (list (multiple-value-list (clara:read-as-written "(a b) c")) (multiple-value-list
+  (clara:read-typed "(a b) c" (list nil))) (with-standard-io-syntax *read-suppress*) (with-standard-io-syntax
+  (read-from-string "(1 2)")) (multiple-value-list (read-from-string "#-no-such-thing (a) (b)")) (multiple-value-list
+  (read-from-string "#+no-such-thing (a) (b)"))))
+(((A B) 6 NIL) ((A B) 6) NIL (1 2) (NIL 20) (NIL 23))
+> (let ((*read-suppress* t)) (read-from-string "(a #<b>)"))
+error: #< begins the print of an object that cannot be read back, at line 1, column 4
+> (let ((*read-suppress* t)) (list (multiple-value-list (read-from-string "(a ,b ,@c) d")) (multiple-value-list
+  (read-from-string "`(a ,,b) d"))))
+((NIL 11) (NIL 9))
+> (read-from-string "(a ,b)")
+error: a comma that is not inside a backquote, at line 1, column 4
+> (let ((*read-suppress* t)) (read-from-string "#+no-such-package:feature a b"))
+error: no package has the name before the colon, at line 1, column 3
+> '(#+nothing-of-the-kind #2(1 2 3) #+nothing-of-the-kind #:a:b #+nothing-of-the-kind #r1 #+nothing-of-the-kind
+  (a ,b) #+nothing-of-the-kind #10000000000000(1) x)
+(X)
+> (list (boundp '*read-suppress*) *read-suppress*)
+(T NIL)

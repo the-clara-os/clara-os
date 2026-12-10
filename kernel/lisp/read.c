@@ -45,6 +45,14 @@
  * a reader is what CLARA:READ-AS-WRITTEN gives a program too (r->dry):
  * the text as objects, with the form of a #. where its value would be.
  *
+ * A reader can be told to pass over all that it reads (r->passing), which
+ * is what *READ-SUPPRESS* asks of READ-FROM-STRING: every form is read as
+ * one that a #+ or a #- leaves out, so nothing in it has to make sense
+ * and nothing of it is evaluated, and what is left of the read is where
+ * the form ends. The feature of a #+ or a #- outside any form that is
+ * left out is still read for what it says: the form ends where it would
+ * have ended for a reader that made something of it.
+ *
  * #. and #S have Lisp run in the middle of a read, and with it the
  * collector may come by. What the reader has in hand then is nobody's but
  * its own: the lists that it is in the middle of, and what #n= has named.
@@ -391,7 +399,10 @@ static lisp read_float(struct lisp_reader *r, const uint8_t *where, const uint32
 }
 
 /* A token is a number if it spells one and a symbol if it does not. A dot
- * all by itself is neither: it belongs to the list around it. */
+ * all by itself is neither: it belongs to the list around it. In a form
+ * that is left out or passed over a token need not make sense, and a dot
+ * is a token like any other there: the standard asks for that
+ * (*READ-SUPPRESS*, "invalid uses of the dot character are suppressed"). */
 static enum item read_atom(struct lisp_reader *r, lisp *form)
 {
     const uint8_t *start = r->at;
@@ -403,13 +414,13 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
         return FORM;
     while (dots < t.length && r->token[dots] == '.')
         dots++;
-    if (!t.escaped && dots == t.length) {
+    if (r->suppress)
+        *form = LISP_NIL;
+    else if (!t.escaped && dots == t.length) {
         if (dots == 1)
             return DOT;
         fail(r, start, "a name of nothing but dots");
-    } else if (r->suppress)
-        *form = LISP_NIL; /* part of a form that #+ or #- leaves out: it need not make sense here */
-    else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) == LISP_FLOAT)
+    } else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) == LISP_FLOAT)
         *form = read_float(r, start, r->token, t.length);
     else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) != LISP_NOT_A_NUMBER) {
         if (!read_integer(r, start, r->token, t.length - (r->token[t.length - 1] == '.'), 10, form))
@@ -841,7 +852,7 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
     if (!read_after(r, start, &form))
         return LISP_NIL;
     r->handing--;
-    if (r->suppress)
+    if (r->suppress || r->passing)
         return LISP_NIL;
     if (r->dry)
         return r->passed++, form; /* as it is written: no constructor is called */
@@ -925,14 +936,18 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
     struct token t;
     lisp form = LISP_NIL, *base;
 
+    /* The digits of what is left out or passed over are passed over, however many: nothing asks what they say. */
     for (; c >= '0' && c <= '9'; c = next(r), numbered = 1)
-        if ((number = number * 10 + (uint64_t)(c - '0')) >> 32)
+        if (!r->suppress && (number = number * 10 + (uint64_t)(c - '0')) >> 32)
             return fail(r, start, "a number after a # that is larger than anything it could mean");
     if (c >= 'a' && c <= 'z')
         c -= 'a' - 'A';
     if (c < 0)
         return short_of(r, "the text ends after a #");
-    if (numbered ? c != '(' && c != 'R' && c != 'A' && c != '=' && c != '#' && c != '*' : c == 'R' || c == '=' || c == '#')
+    /* What is left out or passed over is held to none of this: not to whether a number stands there, not to
+     * what the number is, and further down not to what the items of a vector or the name of a symbol are. */
+    if (!r->suppress &&
+        (numbered ? c != '(' && c != 'R' && c != 'A' && c != '=' && c != '#' && c != '*' : c == 'R' || c == '=' || c == '#'))
         return fail(r, start, numbered ? "a number after a # where what follows takes none"
                                        : "#R, #= or ## without the number that belongs between the two");
     switch (c) {
@@ -943,14 +958,14 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
     case '(':
         /* A vector is read as a list and copied. */
         form = read_list(r, start);
-        if (failed(r))
+        if (failed(r) || r->suppress)
             return LISP_NIL;
         if (r->backquotes)
             return fail(r, start, "a vector inside a backquote, which the reader does not know yet");
         return read_vector(r, start, form, numbered, number);
     case ':':
         read_token(r, &t);
-        if (failed(r))
+        if (failed(r) || r->suppress)
             return LISP_NIL;
         if (t.colons)
             return fail(r, start, "a colon in the name of a symbol that is in no package");
@@ -972,7 +987,7 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (!read_after(r, start, &form))
             return LISP_NIL;
         r->handing--;
-        if (r->suppress)
+        if (r->suppress || r->passing) /* and not in the feature of a #+ either, for a reader that passes over its forms */
             return LISP_NIL;
         if (r->dry)
             return r->passed++, form; /* as it is written: nothing is evaluated */
@@ -1067,7 +1082,7 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
 {
     struct lisp_symbol *package = lisp_as_symbol(lisp_roots.package);
     lisp reading_in = package->value, aside = r->aside, feature = LISP_NIL, left_out = LISP_NIL, before;
-    unsigned passed = r->dry == LISP_DRY_WRITTEN ? r->passed : 0;
+    unsigned passed = r->dry == LISP_DRY_WRITTEN ? r->passed : 0, passing = r->suppress ? r->passing : 0;
     int wanted = *r->at++ == '+', kept = 0;
     enum item what;
 
@@ -1080,7 +1095,9 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
     if (aside == LISP_NIL)
         r->aside = reading_in;
     package->value = lisp_roots.keyword;
+    r->suppress -= passing; /* a reader that passes over its forms still wants to know which of them are there */
     what = read_item(r, &feature);
+    r->suppress += passing;
     package->value = reading_in;
     r->aside = aside;
     if (!failed(r) && what == FORM) {
@@ -1147,18 +1164,22 @@ static enum item read_item(struct lisp_reader *r, lisp *form)
         *form = read_quoted(r, lisp_roots.quasiquote, start);
         r->backquotes--;
         return FORM;
-    case ',':
-        /* A comma answers a backquote, the innermost that is still open. */
-        if (!r->backquotes) {
+    case ',': {
+        /* A comma answers a backquote, the innermost that is still open. What is left out or passed over need
+         * not have one: the comma goes with the form after it. */
+        unsigned open = r->backquotes != 0;
+
+        if (!open && !r->suppress) {
             fail(r, start, "a comma that is not inside a backquote");
             return FORM;
         }
         c = looking_at(r, '@') || looking_at(r, '.');
         r->at += c;
-        r->backquotes--;
+        r->backquotes -= open;
         *form = read_quoted(r, c ? lisp_roots.splice : lisp_roots.unquote, start);
-        r->backquotes++;
+        r->backquotes += open;
         return FORM;
+    }
     }
     r->at = start;
     return read_atom(r, form);
@@ -1172,7 +1193,7 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->error = NULL;
     r->where = r->text;
     r->depth = 0;
-    r->suppress = 0;
+    r->suppress = r->passing = 0;
     r->lists = r->open = r->handing = 0;
     r->dry = r->whole = 0;
     r->passed = 0;
@@ -1190,7 +1211,7 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->status = LISP_READ_OK;
     r->depth = 0;
     r->backquotes = 0;
-    r->suppress = 0;
+    r->suppress = r->passing;
     r->lists = r->open = r->handing = 0;
     r->whole = 0;
     r->passed = 0;

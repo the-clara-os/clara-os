@@ -20,13 +20,20 @@
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
           defstruct in-package defpackage make-package
-          identity cadr cddr caar cdar caddr cdddr cadddr
+          identity cadr cddr caar cdar
+          caaar caadr cadar caddr cdaar cdadr cddar cdddr
+          caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
+          cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr
           first rest second third fourth endp nthcdr nth last
-          reverse nreverse copy-list nconc mapcar mapc mapcan
+          reverse nreverse copy-list make-list nconc mapcar mapc mapcan
           member assoc adjoin remove-if remove-if-not remove map map-into
+          delete delete-if delete-if-not remove-duplicates delete-duplicates
+          substitute substitute-if substitute-if-not
+          nsubstitute nsubstitute-if nsubstitute-if-not
           find find-if find-if-not position position-if position-if-not
-          count count-if count-if-not search
-          every some reduce sort getf get
+          count count-if count-if-not search mismatch
+          elt copy-seq fill replace make-sequence
+          every some reduce sort stable-sort merge getf get
           zerop plusp minusp evenp oddp max min expt pi
           random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
@@ -53,7 +60,8 @@
           write-string write-char write-line terpri fresh-line
           prin1 princ print format formatter finish-output force-output
           make-string-output-stream get-output-stream-string with-output-to-string
-          make-string-input-stream read-line read-from-string *read-eval* with-standard-io-syntax
+          make-string-input-stream read-line read-from-string *read-eval* *read-suppress*
+          with-standard-io-syntax
           y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
           load *load-pathname* *load-truename* *default-pathname-defaults*
@@ -259,13 +267,37 @@
 
 (defun identity (x) x)
 
+;; The CAR or the CDR of what a CAR or a CDR gave, up to four deep: the
+;; letters between the C and the R say which, read from the right. All
+;; twenty-eight are here, and SETF writes the place of each (Places, below).
 (defun cadr (list) (car (cdr list)))
 (defun cddr (list) (cdr (cdr list)))
 (defun caar (list) (car (car list)))
 (defun cdar (list) (cdr (car list)))
+(defun caaar (list) (car (caar list)))
+(defun caadr (list) (car (cadr list)))
+(defun cadar (list) (car (cdar list)))
 (defun caddr (list) (car (cddr list)))
+(defun cdaar (list) (cdr (caar list)))
+(defun cdadr (list) (cdr (cadr list)))
+(defun cddar (list) (cdr (cdar list)))
 (defun cdddr (list) (cdr (cddr list)))
+(defun caaaar (list) (car (caaar list)))
+(defun caaadr (list) (car (caadr list)))
+(defun caadar (list) (car (cadar list)))
+(defun caaddr (list) (car (caddr list)))
+(defun cadaar (list) (car (cdaar list)))
+(defun cadadr (list) (car (cdadr list)))
+(defun caddar (list) (car (cddar list)))
 (defun cadddr (list) (car (cdddr list)))
+(defun cdaaar (list) (cdr (caaar list)))
+(defun cdaadr (list) (cdr (caadr list)))
+(defun cdadar (list) (cdr (cadar list)))
+(defun cdaddr (list) (cdr (caddr list)))
+(defun cddaar (list) (cdr (cdaar list)))
+(defun cddadr (list) (cdr (cdadr list)))
+(defun cdddar (list) (cdr (cddar list)))
+(defun cddddr (list) (cdr (cdddr list)))
 
 (defun first (list) (car list))
 (defun rest (list) (cdr list))
@@ -274,6 +306,18 @@
 (defun fourth (list) (cadddr list))
 
 (defun endp (list) (null list))
+
+;; A TYPE-ERROR that says in words what was wrong: what was given, the type
+;; that was wanted, and a control string with its arguments. The condition
+;; is the one that (error 'simple-type-error :datum ... :expected-type ...
+;; :format-control ... :format-arguments ...) makes, and it is made here
+;; without MAKE-CONDITION, which looks through the slots of the type for
+;; every argument: where the evaluator walks this file, that way is some
+;; 470 collections for one refusal.
+(defun %type-error (datum expected control &rest arguments)
+  (error (%make-condition 'simple-type-error (apply #'format nil control arguments)
+                          (list 'format-control control 'format-arguments arguments
+                                'datum datum 'expected-type expected))))
 
 ;; How far along a list NTHCDR and NTH go is a count, an integer that is
 ;; not negative: a float would be counted up to, and a number below zero
@@ -289,9 +333,7 @@
              (progn
                (setq list (cdr list) n (1- n))
                (go next))))
-      (error 'simple-type-error :datum n :expected-type '(integer 0)
-             :format-control "~A takes a count, an integer that is not negative, and ~S is not one"
-             :format-arguments (list name n)))
+      (%type-error n '(integer 0) "~A takes a count, an integer that is not negative, and ~S is not one" name n))
   list)
 
 (defun nthcdr (n list)
@@ -309,6 +351,12 @@
     (do () ((atom list) (rplacd tail list) (cdr head))
       (setq tail (cdr (rplacd tail (list (car list))))
             list (cdr list)))))
+
+;; A list of so many elements, each of them NIL or what :INITIAL-ELEMENT
+;; says. How many is a count, as for NTHCDR above (%SIZE, under Sequences).
+(defun make-list (size &key initial-element)
+  (do ((list nil (cons initial-element list)) (left (%size 'make-list size) (1- left)))
+      ((= left 0) list)))
 
 ;; NCONC joins its lists by changing them: the last cons of each is made to
 ;; lead to the next argument, so an empty one after a list that ends in
@@ -388,11 +436,23 @@
 ;;; has the two ways written out. The ones that make a sequence make one of
 ;;; the kind that they were given.
 
+;; What is no sequence is refused in the name of the function that was
+;; given it, with a TYPE-ERROR, which is what the standard asks for.
+(defun %none (name sequence)
+  (%type-error sequence 'sequence "~A takes a list, a string or a vector, and ~S is none" name sequence))
+
 ;; The two ways through a sequence, and the refusal of what is none.
 (defmacro %by-kind (name sequence walked read)
   `(cond ((listp ,sequence) ,walked)
          ((vectorp ,sequence) ,read)
-         (t (error "~A takes a list, a string or a vector, and ~S is none" ',name ,sequence))))
+         (t (%none ',name ,sequence))))
+
+;; The sequence itself, for a function that hands it on to another and is
+;; to refuse what is none in its own name first.
+(defun %sequence (name sequence)
+  (if (or (listp sequence) (vectorp sequence))
+      sequence
+      (%none name sequence)))
 
 ;; A new string or vector of LENGTH places, of the kind that LIKE is.
 (defun %like (like length)
@@ -541,6 +601,15 @@
         ((vectorp sequence) sequence)
         (t (error "~A looks into a list, a string or a vector, and ~S is none" name sequence))))
 
+;; Whether two elements match: TEST is true of what KEY makes of each, the
+;; first before the second, or false of them with NEGATE, as for a :TEST-NOT.
+(defmacro %matches (test key negate one other)
+  `(if (if ,key
+           (funcall ,test (funcall ,key ,one) (funcall ,key ,other))
+           (funcall ,test ,one ,other))
+       (if ,negate nil t)
+       ,negate))
+
 (defun search (part sequence &key test test-not key from-end (start1 0) end1 (start2 0) end2)
   (let* ((test (%test search test test-not)) (negate (if test-not t))
          (sought (%vector-of 'search part)) (text (%vector-of 'search sequence))
@@ -549,41 +618,249 @@
     (do ((at (if from-end last start2) (if from-end (1- at) (1+ at))))
         ((or (< at start2) (> at last)) nil)
       (when (do ((here start1 (1+ here)) (there at (1+ there))) ((>= here end1) t)
-              (let ((one (aref sought here)) (other (aref text there)))
-                (when key
-                  (setq one (funcall key one) other (funcall key other)))
-                (unless (if (funcall test one other) (if negate nil t) negate)
-                  (return nil))))
+              (unless (%matches test key negate (aref sought here) (aref text there))
+                (return nil)))
         (return at)))))
 
-;; What REMOVE, REMOVE-IF and REMOVE-IF-NOT leave of a sequence: a new one
-;; of its kind, without the elements that pass.
-(defun %without (name item test negate sequence)
-  (cond ((listp sequence)
+;; MISMATCH holds two sequences against each other, element for element,
+;; and gives the place in the first where they stop matching, which is
+;; where the shorter one ends when all that it has matches, or NIL when
+;; nothing differs. With FROM-END it goes from the ends back, and gives the
+;; place behind the last element of the first that does not match.
+(defun mismatch (sequence1 sequence2 &key test test-not key from-end (start1 0) end1 (start2 0) end2)
+  (let* ((test (%test mismatch test test-not)) (negate (if test-not t))
+         (one (%vector-of 'mismatch (%sequence 'mismatch sequence1)))
+         (other (%vector-of 'mismatch (%sequence 'mismatch sequence2)))
+         (end1 (%part-end sequence1 start1 end1)) (end2 (%part-end sequence2 start2 end2)))
+    (if from-end
+        (do ((here end1 (1- here)) (there end2 (1- there)))
+            ((or (<= here start1) (<= there start2))
+             (if (and (= here start1) (= there start2)) nil here))
+          (unless (%matches test key negate (aref one (1- here)) (aref other (1- there)))
+            (return here)))
+        (do ((here start1 (1+ here)) (there start2 (1+ there)))
+            ((or (>= here end1) (>= there end2))
+             (if (and (= here end1) (= there end2)) nil here))
+          (unless (%matches test key negate (aref one here) (aref other there))
+            (return here))))))
+
+;; ELT is the element at a place of a sequence, counted from 0, and SETF
+;; writes it. A place that the sequence has not got is a TYPE-ERROR, for a
+;; list too, where NTH would give NIL. %ELEMENT is where both look: the cons
+;; of a list that holds the element, or the place itself in a string or a
+;; vector, which ends where its fill pointer says. The length of a list is
+;; asked for only when the walk came to its end, so that a list that leads
+;; back into itself is never counted.
+(defun %element (sequence index)
+  (let* ((count (if (integerp index) (>= index 0)))
+         (place (%by-kind elt sequence
+                  (if count (nthcdr index sequence))
+                  (if count (if (< index (length sequence)) index)))))
+    (if (if (listp sequence) (consp place) place)
+        place
+        (%type-error index (if count `(integer 0 (,(length sequence))) '(integer 0))
+                     "~S has no element ~S" sequence index))))
+
+(defun elt (sequence index)
+  (let ((place (%element sequence index)))
+    (if (consp place) (car place) (aref sequence place))))
+
+(defun %set-elt (sequence index value)
+  (let ((place (%element sequence index)))
+    (if (consp place) (%set-car place value) (%set-aref sequence place value))))
+
+;; COPY-SEQ is a new sequence with the same elements.
+(defun copy-seq (sequence)
+  (subseq (%sequence 'copy-seq sequence) 0))
+
+;; FILL puts one thing into every place of a part of a sequence, and
+;; REPLACE the elements of a part of another sequence, as many as both
+;; parts have. Both change the sequence where it is and give it back. What
+;; REPLACE copies out of the sequence that it writes to is as it was before.
+(defun fill (sequence item &key (start 0) end)
+  (let ((end (%part-end (%sequence 'fill sequence) start end)))
+    (%by-kind fill sequence
+      (do ((rest (nthcdr start sequence) (cdr rest)) (index start (1+ index))) ((>= index end))
+        (rplaca rest item))
+      (do ((index start (1+ index))) ((>= index end))
+        (%set-aref sequence index item)))
+    sequence))
+
+(defun replace (sequence1 sequence2 &key (start1 0) end1 (start2 0) end2)
+  (let ((end1 (%part-end (%sequence 'replace sequence1) start1 end1))
+        (end2 (%part-end (%sequence 'replace sequence2) start2 end2))
+        (from (%vector-of 'replace sequence2)))
+    (if (eq from sequence1)
+        (setq from (subseq from 0)))
+    (%by-kind replace sequence1
+      (do ((rest (nthcdr start1 sequence1) (cdr rest)) (index start1 (1+ index)) (there start2 (1+ there)))
+          ((or (>= index end1) (>= there end2)))
+        (rplaca rest (aref from there)))
+      (do ((index start1 (1+ index)) (there start2 (1+ there)))
+          ((or (>= index end1) (>= there end2)))
+        (%set-aref sequence1 index (aref from there))))
+    sequence1))
+
+;; How many :COUNT lets go: NIL for all that there are, or an integer, and
+;; one below zero is none.
+(defun %count (name count)
+  (cond ((null count) nil)
+        ((integerp count) (if (< count 0) 0 count))
+        (t (%type-error count '(or null integer)
+                        "~A takes an integer for :COUNT, or NIL for all there are, and ~S is neither" name count))))
+
+;; A sequence of the kind of LIKE with the elements of ITEMS, a vector,
+;; that are not marked in GONE, a vector as long: LEFT of them.
+(defun %kept (like items gone left)
+  (if (listp like)
+      (let ((kept nil))
+        (do ((index (1- (length gone)) (1- index))) ((< index 0) kept)
+          (unless (aref gone index)
+            (setq kept (cons (aref items index) kept)))))
+      (let ((kept (%like like left)) (place 0))
+        (dotimes (index (length gone) kept)
+          (unless (aref gone index)
+            (%set-aref kept place (aref items index))
+            (setq place (1+ place)))))))
+
+;; What REMOVE and DELETE, each with its -IF and its -IF-NOT, leave of a
+;; sequence: a new one of its kind without the elements that pass. DELETE
+;; may use up the sequence that it is given, and does not: it is REMOVE
+;; under another name.
+;;
+;; Most calls look at the whole of the sequence and say nothing of how
+;; many are to go. A list is walked once then and a string or a vector
+;; read once, as they were when REMOVE took no more than that, and FROM-END
+;; changes nothing but the order that the test is called in.
+(defun %without (name item test negate sequence start end count from-end key)
+  (cond ((not (and (eql start 0) (null end) (null count)))
+         (%without-some name item test negate sequence start end count from-end key))
+        ((listp sequence)
          (let* ((head (list nil)) (tail head))
            (dolist (element sequence (cdr head))
-             (unless (%passes item test nil element negate)
+             (unless (%passes item test key element negate)
                (setq tail (cdr (rplacd tail (list element))))))))
         ((vectorp sequence)
-         (let ((kept nil) (count 0))
+         (let ((kept nil) (left 0))
            (dotimes (index (length sequence))
              (let ((element (aref sequence index)))
-               (unless (%passes item test nil element negate)
-                 (setq kept (cons element kept) count (1+ count)))))
-           (let ((left (%like sequence count)))
-             (dolist (element kept left)
-               (setq count (1- count))
-               (%set-aref left count element)))))
-        (t (error "~A takes a list, a string or a vector, and ~S is none" name sequence))))
+               (unless (%passes item test key element negate)
+                 (setq kept (cons element kept) left (1+ left)))))
+           (let ((made (%like sequence left)))
+             (dolist (element kept made)
+               (setq left (1- left))
+               (%set-aref made left element)))))
+        (t (%none name sequence))))
 
-(defun remove-if (predicate sequence)
-  (%without 'remove-if predicate nil nil sequence))
+;; The same for a part of the sequence, from START to END, and for COUNT
+;; of them at most: the first ones that pass, or the last ones with
+;; FROM-END. The elements are looked at by their places, so a list is made
+;; a vector first.
+(defun %without-some (name item test negate sequence start end count from-end key)
+  (let* ((items (%vector-of name (%sequence name sequence)))
+         (end (%part-end sequence start end))
+         (count (%count name count))
+         (length (length items))
+         (gone (%make-vector length nil))
+         (left length))
+    (do ((index (if from-end (1- end) start) (if from-end (1- index) (1+ index))))
+        ((or (eql count 0) (if from-end (< index start) (>= index end))))
+      (when (%passes item test key (aref items index) negate)
+        (%set-aref gone index t)
+        (setq left (1- left))
+        (if count (setq count (1- count)))))
+    (%kept sequence items gone left)))
 
-(defun remove-if-not (predicate sequence)
-  (%without 'remove-if-not predicate nil t sequence))
+(defun remove (item sequence &key test test-not (start 0) end count key from-end)
+  (%without 'remove item (%test remove test test-not) (if test-not t) sequence start end count from-end key))
 
-(defun remove (item sequence &key (test #'eql))
-  (%without 'remove item test nil sequence))
+(defun remove-if (predicate sequence &key (start 0) end count key from-end)
+  (%without 'remove-if predicate nil nil sequence start end count from-end key))
+
+(defun remove-if-not (predicate sequence &key (start 0) end count key from-end)
+  (%without 'remove-if-not predicate nil t sequence start end count from-end key))
+
+(defun delete (item sequence &key test test-not (start 0) end count key from-end)
+  (%without 'delete item (%test delete test test-not) (if test-not t) sequence start end count from-end key))
+
+(defun delete-if (predicate sequence &key (start 0) end count key from-end)
+  (%without 'delete-if predicate nil nil sequence start end count from-end key))
+
+(defun delete-if-not (predicate sequence &key (start 0) end count key from-end)
+  (%without 'delete-if-not predicate nil t sequence start end count from-end key))
+
+;; SUBSTITUTE and NSUBSTITUTE, each with its -IF and its -IF-NOT, put
+;; something new in the place of the elements of the part from START to END
+;; that pass, COUNT of them at most. The N ones change the sequence that
+;; they are given, where it is, and give it back; the others change a copy
+;; of it. A list is made a vector for the look, and written back.
+(defun %substitute (name new item test negate sequence start end count from-end key)
+  (let* ((items (%vector-of name sequence))
+         (end (%part-end sequence start end))
+         (count (%count name count)))
+    (do ((index (if from-end (1- end) start) (if from-end (1- index) (1+ index))))
+        ((or (eql count 0) (if from-end (< index start) (>= index end))))
+      (when (%passes item test key (aref items index) negate)
+        (%set-aref items index new)
+        (if count (setq count (1- count)))))
+    (if (listp sequence)
+        (do ((rest sequence (cdr rest)) (index 0 (1+ index))) ((null rest))
+          (rplaca rest (aref items index))))
+    sequence))
+
+(defun nsubstitute (new old sequence &key test test-not (start 0) end count key from-end)
+  (%substitute 'nsubstitute new old (%test nsubstitute test test-not) (if test-not t)
+               (%sequence 'nsubstitute sequence) start end count from-end key))
+
+(defun nsubstitute-if (new predicate sequence &key (start 0) end count key from-end)
+  (%substitute 'nsubstitute-if new predicate nil nil (%sequence 'nsubstitute-if sequence) start end count from-end key))
+
+(defun nsubstitute-if-not (new predicate sequence &key (start 0) end count key from-end)
+  (%substitute 'nsubstitute-if-not new predicate nil t (%sequence 'nsubstitute-if-not sequence)
+               start end count from-end key))
+
+(defun substitute (new old sequence &key test test-not (start 0) end count key from-end)
+  (%substitute 'substitute new old (%test substitute test test-not) (if test-not t)
+               (subseq (%sequence 'substitute sequence) 0) start end count from-end key))
+
+(defun substitute-if (new predicate sequence &key (start 0) end count key from-end)
+  (%substitute 'substitute-if new predicate nil nil (subseq (%sequence 'substitute-if sequence) 0)
+               start end count from-end key))
+
+(defun substitute-if-not (new predicate sequence &key (start 0) end count key from-end)
+  (%substitute 'substitute-if-not new predicate nil t (subseq (%sequence 'substitute-if-not sequence) 0)
+               start end count from-end key))
+
+;; REMOVE-DUPLICATES leaves one of the elements of the part from START to
+;; END that match, as the test sees it: the last of them, an element going
+;; when one after it matches, or with FROM-END the first, an element going
+;; when one that stays before it matches. The test is given the element
+;; that may go first. DELETE-DUPLICATES is the same under another name, as
+;; DELETE is REMOVE.
+(defun %once (name sequence test negate start end key from-end)
+  (let* ((items (%vector-of name (%sequence name sequence)))
+         (end (%part-end sequence start end))
+         (length (length items))
+         (gone (%make-vector length nil))
+         (left length))
+    (do ((index start (1+ index))) ((>= index end))
+      (when (if from-end
+                (do ((other start (1+ other))) ((>= other index) nil)
+                  (unless (aref gone other)
+                    (if (%matches test key negate (aref items index) (aref items other))
+                        (return t))))
+                (do ((other (1+ index) (1+ other))) ((>= other end) nil)
+                  (if (%matches test key negate (aref items index) (aref items other))
+                      (return t))))
+        (%set-aref gone index t)
+        (setq left (1- left))))
+    (%kept sequence items gone left)))
+
+(defun remove-duplicates (sequence &key test test-not (start 0) end key from-end)
+  (%once 'remove-duplicates sequence (%test remove-duplicates test test-not) (if test-not t) start end key from-end))
+
+(defun delete-duplicates (sequence &key test test-not (start 0) end key from-end)
+  (%once 'delete-duplicates sequence (%test delete-duplicates test test-not) (if test-not t) start end key from-end))
 
 (defun every (predicate sequence)
   (%by-kind every sequence
@@ -728,16 +1005,88 @@
                 (%sort (nthcdr half list) predicate key)
                 predicate key))))
 
-(defun sort (sequence predicate &key (key #'identity))
-  (%by-kind sort sequence
-    (%sort sequence predicate key)
-    (let ((elements nil))
-      (do ((index (1- (length sequence)) (1- index))) ((< index 0))
-        (setq elements (cons (aref sequence index) elements)))
-      (setq elements (%sort elements predicate key))
-      (dotimes (index (length sequence) sequence)
-        (%set-aref sequence index (car elements))
-        (setq elements (cdr elements))))))
+;; The elements of a sequence as a list, which is the sequence itself when
+;; it is one; and the elements of a list put into a string or a vector,
+;; from its first place on.
+(defun %list-of (name sequence)
+  (cond ((listp sequence) sequence)
+        ((vectorp sequence)
+         (do ((index (1- (length sequence)) (1- index)) (list nil (cons (aref sequence index) list)))
+             ((< index 0) list)))
+        (t (%none name sequence))))
+
+(defun %into (list into)
+  (do ((rest list (cdr rest)) (index 0 (1+ index))) ((null rest) into)
+    (%set-aref into index (car rest))))
+
+(defun %sorted (name sequence predicate key)
+  (let ((sorted (%sort (%list-of name sequence) predicate (or key #'identity))))
+    (if (listp sequence)
+        sorted
+        (%into sorted sequence))))
+
+(defun sort (sequence predicate &key key)
+  (%sorted 'sort sequence predicate key))
+
+;; STABLE-SORT is to keep the order of what the predicate does not tell
+;; apart, which SORT here does as well.
+(defun stable-sort (sequence predicate &key key)
+  (%sorted 'stable-sort sequence predicate key))
+
+;; MERGE makes one sequence of two that are each in the order of the
+;; predicate, in that order as well; where the predicate does not tell two
+;; elements apart, the one of the first sequence comes first. It may use up
+;; the two, and does not. What it makes is of the kind that its first
+;; argument names, as for MAKE-SEQUENCE below.
+(defun merge (type sequence1 sequence2 predicate &key key)
+  (let* ((merged (%merge (%list-of 'merge sequence1) (%list-of 'merge sequence2) predicate (or key #'identity)))
+         (kind (%kind 'merge type (length merged))))
+    (if (eq kind 'list)
+        merged
+        (%into merged (%like (if (eq kind 'string) "" #()) (length merged))))))
+
+;; A sequence of a kind that a type names, of so many elements, each of
+;; them what :INITIAL-ELEMENT says: when nothing is said, NIL in a list, 0
+;; in a vector, and in a string the character of code 0, as MAKE-LIST,
+;; MAKE-ARRAY and MAKE-STRING have it.
+;;
+;; How many is a count, an integer that is not negative.
+(defun %size (name size)
+  (if (if (integerp size) (>= size 0))
+      size
+      (%type-error size '(integer 0) "~A takes a count, an integer that is not negative, and ~S is not one" name size)))
+
+;; The kind of sequence that TYPE names, LIST, VECTOR or STRING, for a
+;; function that is to make one of SIZE elements. The names are LIST, NULL
+;; and CONS; VECTOR and SIMPLE-VECTOR; STRING and SIMPLE-STRING; and a list
+;; that begins with one of the vectors' or the strings' names, where
+;; (VECTOR CHARACTER) is a string too. A type that names none of those is
+;; refused, and so is a size that the type does not allow: the 3 of
+;; (VECTOR T 3), the none of NULL, the one or more of CONS.
+(defun %kind (name type size)
+  (let* ((word (if (consp type) (car type) type))
+         (rest (if (consp type) (cdr type)))
+         (kind (cond ((member word '(list null cons)) 'list)
+                     ((member word '(string simple-string)) 'string)
+                     ((eq word 'simple-vector) 'vector)
+                     ((eq word 'vector) (if (eq (car rest) 'character) 'string 'vector))))
+         (wanted (cond ((eq word 'null) 0)
+                       ((eq word 'vector) (cadr rest))
+                       ((eq kind 'list) nil)
+                       (t (car rest)))))
+    (unless kind
+      (%type-error type '(member list vector string)
+                   "~A makes a list, a vector or a string, and the type ~S names none of them" name type))
+    (unless (if (eq word 'cons) (> size 0) (or (null wanted) (eq wanted '*) (eql wanted size)))
+      (%type-error size (if (eq word 'cons) '(integer 1) (list 'eql wanted))
+                   "~A cannot make a ~S of ~S elements" name type size))
+    kind))
+
+(defun make-sequence (type size &key (initial-element nil given))
+  (let ((kind (%kind 'make-sequence type (%size 'make-sequence size))))
+    (cond ((eq kind 'list) (make-list size :initial-element initial-element))
+          ((eq kind 'string) (%make-string size (if given initial-element (code-char 0))))
+          (t (%make-vector size (if given initial-element 0))))))
 
 ;;; Numbers
 ;;;
@@ -1065,6 +1414,9 @@
         ((not (symbolp (car place))) (error "SETF does not know the place ~S" place))
         ((get (car place) '%writer)
          `(,(get (car place) '%writer) ,@(cdr place) ,value))
+        ((get (car place) '%inside)
+         (let ((inside (get (car place) '%inside)))
+           `(,(car inside) (,(cdr inside) ,@(cdr place)) ,value)))
         (t (multiple-value-bind (expansion expanded) (macroexpand-1 place)
              (if expanded
                  (%setf expansion value)
@@ -1188,6 +1540,7 @@
 (defsetf caddr %set-caddr)
 (defsetf third %set-caddr)
 (defsetf nth %set-nth)
+(defsetf elt %set-elt)
 (defsetf aref %set-aref)
 (defsetf svref %set-aref)
 (defsetf char %set-char)
@@ -1198,6 +1551,23 @@
 (defsetf get %put)
 (defsetf fill-pointer %set-fill-pointer)
 (defsetf gethash %puthash)
+
+;; The other places of the C..R family, and FOURTH: SETF writes the CAR or
+;; the CDR that the first letter of the name says, of what the rest of the
+;; name reads. A name keeps the two under %INSIDE, what writes and what
+;; reads, and %SETF above makes the form of them.
+(dolist (place '((caar %set-car . car) (cdar %set-cdr . car) (cddr %set-cdr . cdr)
+                 (caaar %set-car . caar) (caadr %set-car . cadr) (cadar %set-car . cdar)
+                 (cdaar %set-cdr . caar) (cdadr %set-cdr . cadr) (cddar %set-cdr . cdar)
+                 (cdddr %set-cdr . cddr)
+                 (caaaar %set-car . caaar) (caaadr %set-car . caadr) (caadar %set-car . cadar)
+                 (caaddr %set-car . caddr) (cadaar %set-car . cdaar) (cadadr %set-car . cdadr)
+                 (caddar %set-car . cddar) (cadddr %set-car . cdddr)
+                 (cdaaar %set-cdr . caaar) (cdaadr %set-cdr . caadr) (cdadar %set-cdr . cadar)
+                 (cdaddr %set-cdr . caddr) (cddaar %set-cdr . cdaar) (cddadr %set-cdr . cdadr)
+                 (cdddar %set-cdr . cddar) (cddddr %set-cdr . cdddr)
+                 (fourth %set-car . cdddr)))
+  (%put (car place) '%inside (cdr place)))
 
 (defun macroexpand (form)
   (loop
@@ -1619,9 +1989,8 @@
            (if words
                (%random-state words)
                (%begun-random-state %states t))))
-        (t (error 'simple-type-error :datum state :expected-type '(or random-state (member nil t))
-                  :format-control "~S is not a random state, T or NIL, which is what a new random state is made of"
-                  :format-arguments (list state)))))
+        (t (%type-error state '(or random-state (member nil t))
+                        "~S is not a random state, T or NIL, which is what a new random state is made of" state))))
 
 (defvar *random-state* (make-random-state t))
 
@@ -1804,17 +2173,31 @@
 ;; refuses such a form, with a READER-ERROR.
 (defvar *read-eval* t)
 
+;; Whether the reader only passes over what it reads. While this is true,
+;; READ-FROM-STRING goes through a form without making anything of it: it
+;; gives NIL and where the form ends. Nothing in the form is looked up or
+;; evaluated, so a name in a package that is not there, or a number that
+;; cannot be one, stops nobody. That is how the end of a form is found
+;; that cannot be read (lisp/system.lisp, what is kept as text). The other
+;; readers do not ask: a text that is being typed is read as ever
+;; (CLARA:READ-TYPED), so whoever sets the variable at a prompt can still
+;; type the form that sets it back, and so are a text that somebody wants
+;; the forms of (CLARA:READ-AS-WRITTEN) and a file that LOAD reads.
+(defvar *read-suppress* nil)
+
 ;; The variables that say how the reader reads and the printer writes, as
 ;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; two here: *PACKAGE*, which is COMMON-LISP-USER while the forms of the body
-;; run, and *READ-EVAL*, which is T. What the others would say, the base
-;; of a number, the case of a name, how deep into a list, this printer and
-;; this reader do in the standard's way whatever is bound, but for one:
-;; with *PRINT-READABLY* the standard's printer refuses what cannot be
-;; read back, and this one writes its #< as always.
+;; three here: *PACKAGE*, which is COMMON-LISP-USER while the forms of the
+;; body run, *READ-EVAL*, which is T, and *READ-SUPPRESS*, which is NIL.
+;; What the others would say, the base of a number, the case of a name,
+;; how deep into a list, this printer and this reader do in the standard's
+;; way whatever is bound, but for one: with *PRINT-READABLY* the standard's
+;; printer refuses what cannot be read back, and this one writes its #< as
+;; always.
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
-         (*read-eval* t))
+         (*read-eval* t)
+         (*read-suppress* nil))
      ,@body))
 
 ;; The first form of a string, and where in the string the reading of it

@@ -66,6 +66,9 @@ WRITTEN-DOWN
     (write-line "(defvar *from-init* (list 'loaded 'before (boundp '*jobs*)))" out)
     (write-line "(this-is-not-defined-anywhere)" out)
     (write-line "(labels ((deeper (n) (+ 1 (deeper n)))) (deeper 1))" out)
+    (write-line "(defvar *early* (list 'had (later-on)))" out)           ; a form before what it needs, which is tried
+    (write-line "(defvar *unread* (no-such-package:name))" out)          ; again; one that cannot be read, and the
+    (write-line "(defun later-on () 'what-stands-further-down)" out)     ; file goes on behind it
     (write-line "(load \"/home/init.lisp\")" out))
 "(load \"/home/init.lisp\")"
 > (clara.windows:define-command "Tidy" (lambda () 'tidied))
@@ -85,6 +88,8 @@ clara: starting the machine again
 (120 42 NOT-ZERO 0 "PLAY")
 > (list *from-init* *jobs* (fboundp 'not-written-down) (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c))))
 ((LOADED BEFORE NIL) CHANGED-AND-NOT-DEFINED-AGAIN NIL 3)
+> (list *early* (boundp '*unread*) (find-package "NO-SUCH-PACKAGE"))
+((HAD WHAT-STANDS-FURTHER-DOWN) NIL NIL)
 > (list (drain *tank* 4) (drain (make-point :x 1) 2) (handler-case (drain *tank* 0) (low-fuel (c) (fuel-left c))) *tank*)
 (6 (A-POINT 1 2) 6 #<TANK main at 6>)
 > (list (clara.windows:running-p) (clara.windows:window-title *window*) (> (length clara.system::*report*) 10))

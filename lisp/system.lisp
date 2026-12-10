@@ -438,6 +438,14 @@
 ;;; first made; everything else goes to its end. The file is the user's to
 ;;; read and to change, and what this cannot read of it any more is left
 ;;; as it is.
+;;;
+;;; A form of the file that cannot be read is a form all the same: one
+;;; whose text names a package that is not there, an application's whose
+;;; file is loaded when the application is first launched (Julio's issue
+;;; #452). The reader passes over such a form to see where it ends
+;;; (*READ-SUPPRESS*, END-OF-UNREAD), and the forms after it are the forms
+;;; that they were: only a text that cannot even be passed over, one that
+;;; stops in the middle of a list, ends what can be told of the file.
 
 (defun home ()
   "/home/")
@@ -517,13 +525,28 @@
              (format nil "DEFMETHOD ~S ~S" (car (cdr form)) (method-key (cdr (cdr form))))
              (format nil "~A ~S" (symbol-name (car form)) (car (cdr form)))))))
 
+;; Where the form ends that begins at START in a text and cannot be read,
+;; or NIL when that cannot be told either, in a text that stops in the
+;; middle of a list or of a string. READ-FROM-STRING passes over the form
+;; for it and makes nothing of what it reads (*READ-SUPPRESS*,
+;; lisp/boot.lisp): it looks nothing up, so a name in a package that is
+;; not there does not stop it, and nothing is evaluated.
+(defun end-of-unread (text start)
+  (handler-case
+      (multiple-value-bind (form position)
+          (let ((*read-suppress* t)) (read-from-string text nil *nothing* :start start))
+        (and (not (eq form *nothing*)) position))
+    (error () nil)))
+
 ;; The forms of a text that is defined.lisp, in order, each as (start end
 ;; package key): where it begins in the text, with what lies before it,
 ;; and ends; the name of the package it is read in; and what it defines.
 ;; The second value is the name of the package that a form after the last
-;; would be read in, or NIL when the text could not be read to its end,
-;; which a form in a package that is not there is enough for, and a
-;; package whose name is worked out as the text is read.
+;; would be read in, or NIL when the text could not be gone through to its
+;; end, which a package that is not there is enough for when forms are to
+;; be read in it, and a package whose name is worked out as the text is
+;; read. A form that cannot be read is among the forms, as one that
+;; defines nothing which is known here.
 ;;
 ;; The text is looked at here, and nothing of it is to run for that: a
 ;; form after #. is evaluated when its definition is, and at no other
@@ -531,25 +554,28 @@
 (defun records (text)
   (let ((package "COMMON-LISP-USER") (start 0) (found nil) (whole t))
     (loop
-      (let ((in (find-package package)))
+      (let ((in (find-package package)) (form nil) (position nil))
         (unless in
           (setq whole nil)
           (return))
-        (multiple-value-bind (form position)
-            (handler-case (let ((*package* in)) (clara:read-as-written text nil *nothing* :start start))
-              (error ()
-                (setq whole nil)
-                (return)))
-          (when (eq form *nothing*)
-            (return))
-          (cond ((not (and (consp form) (eq (car form) 'in-package) (consp (cdr form))))
-                 (setq found (cons (list start position package (key-of form in)) found)))
-                ((or (stringp (car (cdr form))) (symbolp (car (cdr form))))
-                 (setq package (string (car (cdr form)))))
-                (t
-                 (setq whole nil)
-                 (return)))
-          (setq start position))))
+        (handler-case (multiple-value-setq (form position)
+                        (let ((*package* in)) (clara:read-as-written text nil *nothing* :start start)))
+          (error ()
+            (setq form nil
+                  position (end-of-unread text start))))
+        (when (null position)
+          (setq whole nil)
+          (return))
+        (when (eq form *nothing*)
+          (return))
+        (cond ((not (and (consp form) (eq (car form) 'in-package) (consp (cdr form))))
+               (setq found (cons (list start position package (key-of form in)) found)))
+              ((or (stringp (car (cdr form))) (symbolp (car (cdr form))))
+               (setq package (string (car (cdr form)))))
+              (t
+               (setq whole nil)
+               (return)))
+        (setq start position)))
     (values (reverse found) (and whole package))))
 
 ;; What a new defined.lisp begins with. (The lines are put together here
@@ -745,20 +771,58 @@
 ;; that has no form after all, a #+ that such a form did not hold for.
 (defun as-read (form passed text start end)
   (if passed
-      (read-from-string text nil *nothing* :start start :end end)
+      (let ((*read-suppress* nil))
+        (read-from-string text nil *nothing* :start start :end end))
       form))
 
+;; A form that was passed over, read again in its package and evaluated,
+;; when the rest of the file has been gone through. ONE is what LOAD-FORMS
+;; keeps of such a form. NIL when it went well this time, and otherwise why
+;; it did not: the condition, or that its package is still not there.
+(defun try-again (text one)
+  (let ((in (find-package (first one))))
+    (if in
+        (handler-case
+            (let* ((*package* in)
+                   (form (let ((*read-suppress* nil))
+                           (read-from-string text nil *nothing* :start (second one) :end (third one)))))
+              (unless (eq form *nothing*)
+                (evaluate form))
+              nil)
+          (serious-condition (condition)
+            condition))
+        (format nil "its package, ~A, is not there" (first one)))))
+
 ;; The forms of a file, evaluated one after the other, as COMMON-LISP-USER
-;; finds them. A form that fails is passed over, and so is everything after
-;; a place that cannot be read: how many forms went well, and what did
-;; not, each as the beginning of its text and the reason. When a form that
-;; says which package the next ones are read in fails, those are passed
-;; over too, up to the next such form: they would be read in a package
-;; that they were not written for. The file is the one on the volume that
-;; the machine was started from, wherever its forms have names looked up
-;; afterwards. With HAD, a text that the world has loaded before, only the
-;; forms that are not in it are evaluated and counted, and the ones that
-;; name a package. The third value is the text that was read.
+;; finds them. A form that fails is passed over, and the forms after it
+;; are evaluated all the same. So is a form that cannot be read, when the
+;; reader can tell where it ends (END-OF-UNREAD). When a form that says
+;; which package the next ones are read in fails, those are passed over
+;; too, up to the next such form: they would be read in a package that
+;; they were not written for.
+;;
+;; What was passed over is tried again when the rest of the file has been
+;; gone through (Julio's issue #269): a form may stand before what it
+;; needs, one that was typed again and took the place of the form that it
+;; was first, or one that names a package which a form further down makes.
+;; The forms are tried in the order of the file, each read in its own
+;; package (TRY-AGAIN), round after round for as long as a round takes one
+;; of them. A form is tried again only when another has gone well since it
+;; failed: nothing else has changed for it. Of each such form is kept
+;; (package start end reason went counted): the name of the package that
+;; it is read in, where it stands in the text, why it was passed over, how
+;; many forms had gone well by then, and whether it is counted when it
+;; goes well.
+;;
+;; The values: how many forms went well; what did not in the end, each as
+;; the beginning of its text and the reason, in the order of the file; and
+;; the text that was read. Where the text cannot be gone through any
+;; further, a list that does not close, what is left of it is the last of
+;; those that did not go well, as one. The file is the one on the volume
+;; that the machine was started from, wherever its forms have names looked
+;; up afterwards. With HAD, a text that the world has loaded before, only
+;; the forms that are not in it are evaluated and counted, and the ones
+;; that name a package.
 ;;
 ;; A form is read as it is written, to see where it ends and whether the
 ;; world has it (CLARA:READ-AS-WRITTEN). Nothing of a form that is passed
@@ -766,45 +830,79 @@
 ;; evaluated when the form itself is, where what it fails with is the
 ;; form's failure (AS-READ).
 (defun load-forms (name &optional had)
-  (let ((text (on-volume (*boot-volume*) (clara.fat:file-text name))) (start 0) (count 0) (failed nil)
+  (let ((text (on-volume (*boot-volume*) (clara.fat:file-text name))) (start 0) (count 0) (went 0)
+        (waiting nil) (rest nil)
         (skip (and had (pieces had))) (missing nil)
         (*package* (find-package "COMMON-LISP-USER")))
     (loop
-      (let ((package (package-name *package*)))
-        (multiple-value-bind (form position passed)
-            (handler-case (clara:read-as-written text nil *nothing* :start start)
-              (error (condition)
-                (setq failed (cons (list (brief (subseq text start)) condition) failed))
-                (return)))
-          (when (eq form *nothing*)
-            (return))
-          (let* ((piece (subseq text (form-start text start position) (form-end text start position)))
-                 (names-package (and (consp form) (eq (car form) 'in-package)))
-                 (old (and skip
-                           (find-if (lambda (one) (and (string= (car one) package) (string= (cdr one) piece))) skip))))
-            (cond (names-package
-                   (handler-case
-                       (progn
-                         (evaluate (as-read form passed text start position))
-                         (setq missing nil)
-                         (unless had
-                           (setq count (1+ count))))
-                     (serious-condition (condition)
-                       (setq missing (format nil "~A" (car (cdr form))))
-                       (setq failed (cons (list (brief piece) condition) failed)))))
-                  (old nil)
-                  (missing
-                   (setq failed (cons (list (brief piece) (format nil "its package, ~A, is not there" missing)) failed)))
+      (let ((package (package-name *package*)) (form nil) (position nil) (passed nil) (refused nil))
+        (handler-case (multiple-value-setq (form position passed)
+                        (clara:read-as-written text nil *nothing* :start start))
+          (error (condition)
+            (setq refused condition
+                  position (end-of-unread text start))))
+        (when (null position)
+          (setq rest (list (list (brief (subseq text start)) refused)))
+          (return))
+        (when (and (not refused) (eq form *nothing*))
+          (return))
+        (let* ((piece (subseq text (form-start text start position) (form-end text start position)))
+               (names-package (and (consp form) (eq (car form) 'in-package)))
+               (old (and skip
+                         (find-if (lambda (one) (and (string= (car one) package) (string= (cdr one) piece))) skip)))
+               (in package) (reason nil))
+          (cond (names-package
+                 (handler-case
+                     (progn
+                       (evaluate (as-read form passed text start position))
+                       (setq missing nil
+                             went (1+ went))
+                       (unless had
+                         (setq count (1+ count))))
+                   (serious-condition (condition)
+                     (setq missing (format nil "~A" (car (cdr form)))
+                           reason condition))))
+                (old nil)
+                (missing
+                 (setq in missing
+                       reason (format nil "its package, ~A, is not there" missing)))
+                (refused
+                 (setq reason refused))
+                (t
+                 (handler-case
+                     (let ((form (as-read form passed text start position)))
+                       (unless (eq form *nothing*)
+                         (evaluate form)
+                         (setq count (1+ count)
+                               went (1+ went))))
+                   (serious-condition (condition)
+                     (setq reason condition)))))
+          (when reason
+            (setq waiting (cons (list in start position reason went (not (and names-package had))) waiting))))
+        (setq start position)))
+    (setq waiting (reverse waiting))
+    (loop
+      (let ((took nil) (still nil))
+        (dolist (one waiting)
+          (let ((reason (if (> went (nth 4 one)) (try-again text one) (fourth one))))
+            (cond (reason
+                   (setq still (cons (list (first one) (second one) (third one) reason went (nth 5 one)) still)))
                   (t
-                   (handler-case
-                       (let ((form (as-read form passed text start position)))
-                         (unless (eq form *nothing*)
-                           (evaluate form)
-                           (setq count (1+ count))))
-                     (serious-condition (condition)
-                       (setq failed (cons (list (brief piece) condition) failed)))))))
-          (setq start position))))
-    (values count (reverse failed) text)))
+                   (setq took t
+                         went (1+ went))
+                   (when (nth 5 one)
+                     (setq count (1+ count)))))))
+        (setq waiting (reverse still))
+        (unless took
+          (return))))
+    (values count
+            (append (mapcar (lambda (one)
+                              (list (brief (subseq text (form-start text (second one) (third one))
+                                                   (form-end text (second one) (third one))))
+                                    (fourth one)))
+                            waiting)
+                    rest)
+            text)))
 
 (defun forms (count)
   (if (= count 1) "1 form" (format nil "~D forms" count)))

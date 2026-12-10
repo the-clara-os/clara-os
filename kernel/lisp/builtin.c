@@ -2742,6 +2742,15 @@ PRIMITIVE(p_substring)
  * longer (CLARA:READ-TYPED; again, read.c). Two arguments are all that a
  * world has for it which an older kernel saved.
  *
+ * While *READ-SUPPRESS* is true, READ-FROM-STRING passes over the form
+ * and makes nothing of it (r->passing, read.c): the first value is NIL
+ * then, and the second is where the form ends. The other two do not ask:
+ * a text that is being typed is read as ever, so that whoever set the
+ * variable can type the form that sets it back, and so is a text that the
+ * system wants the forms of, which is not to lose them to a variable. A
+ * world that an older kernel saved has no such variable, which is as good
+ * as NIL.
+ *
  * A text that stops in the middle of a form is the condition END-OF-FILE,
  * and one that the reader refuses is READER-ERROR, which says where: the
  * line and the column in the string. The reader wants its text in UTF-8,
@@ -2778,6 +2787,7 @@ PRIMITIVE(p_read_from_string)
     struct lisp_reader r;
     enum lisp_read_status status;
     lisp to = argc > 2 ? argv[2] : NIL, blank = argc > 3 ? argv[3] : NIL, how = argc > 4 ? argv[4] : NIL, form = NIL;
+    lisp suppress = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*READ-SUPPRESS*", 1))->value;
     uint64_t start = (uint64_t)lisp_fixnum_value(argv[1]), end, memory, pages, position = 0;
     unsigned line, column;
 
@@ -2803,6 +2813,8 @@ PRIMITIVE(p_read_from_string)
     r.dry = how == T ? LISP_DRY_WRITTEN : 0;
     if (lisp_is_cons(how))
         r.given = how;
+    else if (how == NIL && suppress != LISP_UNBOUND && suppress != NIL)
+        r.passing = 1;
     status = lisp_read(&r, &form);
     if (lisp_is_cons(how) && status != LISP_READ_SHORT)
         lisp_as_cons(how)->car = NIL; /* the form is whole, or never will be: nobody comes back for it */
@@ -2816,6 +2828,8 @@ PRIMITIVE(p_read_from_string)
             lisp_read_blank(&r);
         for (const uint8_t *p = r.text; p < r.at; p++)
             position += (*p & 0xc0) != 0x80;
+        if (r.passing)
+            form = NIL; /* what a reader that passes over a form made on its way is nothing to anybody */
         lisp_values.count = how == T ? 3 : 2;
         lisp_values.value[0] = form;
         lisp_values.value[1] = lisp_fixnum((int64_t)position);

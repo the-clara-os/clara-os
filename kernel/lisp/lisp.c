@@ -1179,6 +1179,28 @@ static const struct {
       "(\"REMOVE takes a list, a string or a vector, and 5 is none\" \"EVERY takes a list, a string or a vector, and 5"
       " is none\" \"REVERSE takes a list, a string or a vector, and A is none\" \"SORT takes a list, a string or a"
       " vector, and 5 is none\" \"SUBSEQ takes a list, a string or a vector, and 5 is none\")" },
+    /* The rest of the sequence functions (issues #332 and #340): one call
+     * of each kind, with SBCL's answer but for DELETE, which leaves its
+     * argument as it was here, and what four of them say to what
+     * they cannot take, the first with what its condition holds beside
+     * the words (%TYPE-ERROR, lisp/boot.lisp). That they answer as SBCL's
+     * do whatever they are given is the host tests' to say, here as above. */
+    { "(list (mismatch \"abc\" \"abd\") (elt (vector 1 2) 1) (let ((l (list 1 2 3))) (setf (elt l 1) 'b) l)"
+      " (fill (list 1 2 3) 0 :start 1) (replace (vector 1 2 3) '(a b) :start1 1) (copy-seq \"ab\")"
+      " (substitute 'x 1 '(1 2 1) :count 1 :from-end t) (remove-duplicates \"abca\")"
+      " (remove 1 '(1 2 1) :count 1) (merge 'list (list 1 3) (list 2) #'<) (stable-sort (vector 2 1) #'<)"
+      " (make-sequence 'string 2 :initial-element #\\a) (make-sequence '(vector t 1) 1)"
+      " (let ((l (list 1 2 3))) (list (delete 2 l) l)))",
+      "(2 2 (1 B 3) (1 0 0) #(1 A B) \"ab\" (1 2 X) \"bca\" (2 1) (1 2 3) #(1 2) \"aa\" #(0) ((1 3) (1 2 3)))" },
+    { "(list (handler-case (elt '(1 2) 2) (simple-type-error (c) (list (princ-to-string c) (type-error-datum c)"
+      " (simple-condition-format-control c) (simple-condition-format-arguments c))))"
+      " (handler-case (make-sequence '(array t (*)) 2) (error (c) (princ-to-string c)))"
+      " (handler-case (make-sequence '(vector t 3) 2) (error (c) (princ-to-string c)))"
+      " (handler-case (make-list -1) (error (c) (princ-to-string c))))",
+      "((\"(1 2) has no element 2\" 2 \"~S has no element ~S\" ((1 2) 2))"
+      " \"MAKE-SEQUENCE makes a list, a vector or a string, and the type (ARRAY T (*)) names none of them\""
+      " \"MAKE-SEQUENCE cannot make a (VECTOR T 3) of 2 elements\""
+      " \"MAKE-LIST takes a count, an integer that is not negative, and -1 is not one\")" },
     { "(member 2 '(1 2 3))", "(2 3)" },
     { "(member \"b\" '(\"a\" \"b\") :test #'equal)", "(\"b\")" },
     { "(assoc 'b '((a . 1) (b . 2)))", "(B . 2)" },
@@ -1202,6 +1224,12 @@ static const struct {
     { "(dotimes (i 2.5) i)", "error: DOTIMES counts up to an integer, and 2.5 is not one" },
     { "(list (reverse '(1 2 3)) (nth 1 '(a b c)) (last '(1 2 3)) (length '(1 2 3)) (third '(1 2 3)))",
       "((3 2 1) B (3) 3 3)" },
+    /* every name of up to four As and Ds between a C and an R is there (issue #339), and is a place, as FOURTH
+       is; and MAKE-LIST makes a list of so many (issue #447) */
+    { "(let ((l (list 1 (list 2 3) 4 5 6)))"
+      " (list (caadr l) (cddddr l) (setf (cddr l) (list 'c 'd) (caadr l) 'b (fourth l) 'e) l"
+      " (make-list 2 :initial-element 'x) (make-list 0)))",
+      "(2 (6) E (1 (B 3) C E) (X X) NIL)" },
     { "(list (equal '(1 \"a\" (b)) (list 1 \"a\" '(b))) (eq \"a\" \"a\") (eql 1 1))", "(T NIL T)" },
     { "(list (max 1 3 2) (min 1 3 2) (abs -5) (expt 2 10) (evenp 4))", "(3 1 5 1024 T)" },
     /* the time of day, taken apart: the second, the minute, the hour, the day, the month, the year, the day of the
@@ -2013,6 +2041,25 @@ static const struct {
       "\"no form between the dot and what follows it, at line 1, column 11\"" },
     { "(handler-case (read-from-string \"(a b\") (reader-error () 'wrong) (error () 'an-error))", "AN-ERROR" },
     { "(read-from-string \"#+clara here #-clara there\")", "HERE 13" },
+    /* while *READ-SUPPRESS* is true, READ-FROM-STRING passes over a form and gives NIL and where the form ends,
+       be it one that could not be read: a package that is not there, a dot too many, a structure that nobody
+       defined, a vector of more items than it says, a colon too many, a #R without its number, a comma with
+       no backquote around it; and nothing of it is evaluated. A #+ or a #- is still asked what it says, and
+       a text that stops short is still one. The two readers of CLARA do not ask the variable, and
+       WITH-STANDARD-IO-SYNTAX sets it to NIL (lisp/host/tests.lisp asks the same of the host's) */
+    { "(let ((n 0)) (defun counted () (setq n (+ n 1)))"
+      " (let ((*read-suppress* t))"
+      " (list (multiple-value-list (read-from-string \"(a b) c\"))"
+      " (multiple-value-list (read-from-string \"nosuch:name rest\"))"
+      " (multiple-value-list (read-from-string"
+      " \"(a . . b #.(counted) #S(no-such x 1) no:such::name #2(1 2 3) #:a:b #r1 ,d ,@e) c\"))"
+      " (multiple-value-list (read-from-string \"#+clara (a) (b)\"))"
+      " (multiple-value-list (read-from-string \"#-clara (a) (b)\"))"
+      " (handler-case (read-from-string \"(a\") (end-of-file () 'short))"
+      " (multiple-value-list (clara:read-as-written \"(a b) c\"))"
+      " (multiple-value-list (clara:read-typed \"a b\" (list nil)))"
+      " (with-standard-io-syntax (read-from-string \"(1 2) 3\")) n)))",
+      "((NIL 6) (NIL 12) (NIL 79) (NIL 12) (NIL 15) SHORT ((A B) 6 NIL) (A 2) (1 2) 0)" },
     { "(list (subseq \"hello\" 1 3) (subseq \"hello\" 2) (subseq '(a b c d) 1 3) (subseq '(a b c) 1))",
       "(\"el\" \"llo\" (B C) (B C))" },
     { "(subseq \"abc\" 2 5)", "error: \"abc\" has no part from 2 to 5" },
