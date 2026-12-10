@@ -7323,6 +7323,18 @@ Infrastructure, done:
   mistake, and came off the list.
   DESIGN.md has which way was taken for each, and what the others were.
 
+- **README rewrite** (2026-12-10, issue #297; the system is as it was, and
+  so is its version). The README now opens with what ClaraOS is, a
+  picture and how to try it. The 175-line block that followed is short
+  sections with headings: what's inside, build and test, UTM, the
+  repository's layout, and the licenses in a table. The website's front
+  page got the same treatment. CLAUDE.md has a new rule, "Writing":
+  use the active voice and write for the people who read it. The manual,
+  CONTRIBUTING.md, SECURITY.md, ACCESSIBILITY.md, DESIGN.md, this file
+  and the system's own messages still have the old voice. How I checked
+  it: every command, path and link in the README against the Makefile,
+  tools/run.sh and the manual, and `make site` builds the front page.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

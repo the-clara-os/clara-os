@@ -23,6 +23,37 @@ once: watch that run with `gh pr checks --watch`, and the slice is not
 finished until it passes. The ruleset on main requires one check of it,
 `build-and-boot`, before a merge: the job that waits for all the others.
 
+Writing (Julio, 2026-12-10, after reading the website and the README:
+"EVERYTHING is written in this weird passive voice. I want everything
+written in an active voice", and "Written material is supposed to be
+engaging to the reader, in this case humans"). People read what you write
+here: the README, the website, the manual, commit messages, pull requests,
+issues, ROADMAP.md entries and the messages the system prints. Write all
+of it for them.
+
+- Use the active voice. Name who or what acts and let it act: "ClaraOS
+  reports the fault", "Run `make test`", "You can save the world with
+  `(clara:save-image)`". Say "you" to the reader.
+- Call a thing by its usual name: "the GC stress boot", "USB hubs", "open
+  issues". Don't describe it with a clause in its place ("the boot that
+  collects at every safe point", "what hangs from a hub", "what it left").
+- Keep one idea to a sentence. Split a sentence that grows a third
+  "which" or "and what".
+- Open with what the thing is and why a reader would care. Then use
+  headings, short paragraphs, lists and code blocks. Never leave a screen
+  of unbroken prose.
+- Keep a commit or pull request title under 70 characters and make it
+  name the change, in Title Case after the prefix: `feat(lisp): Add
+  FORMATTER and WITH-STANDARD-IO-SYNTAX`. When one pull request settles
+  several issues, name what they have in common, not every piece. The
+  body says what changed, why, and how you tested it, in short paragraphs
+  or bullets. A pull request with one commit lands on main under that
+  commit's own headline, so write the first line of the message file for
+  tools/api-commit.py the same way.
+- Most of this file, DESIGN.md, ROADMAP.md and the manual still have the
+  old voice. Don't imitate it. When you change a passage, rewrite that
+  passage in the new voice.
+
 Cost: `tools/session-cost.py` adds up what the day's Claude Code sessions in
 this repository have cost, at list prices; run it when a slice is finished
 and report the figure. The money goes on context, not on tool calls: every
@@ -3377,7 +3408,7 @@ Rules:
   and resumed.txt; in the manual its six lists of applications, the
   listing of the system's files, the sentences that count the
   applications, a section of its own and the names of its package; and
-  README.md, which counts them twice.
+  README.md, which lists the applications in a table.
 - The editor is Emma (Julio's issue #41; it was the Editor until 0.0.50):
   that is the application's name, in the launcher's list and for its
   threads, and its file and its package go by it, lisp/emma.lisp and
