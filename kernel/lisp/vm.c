@@ -1353,7 +1353,7 @@ LISP_PRIMITIVE(lisp_p_compiled_function_code)
 {
     (void)argc;
     if (!lisp_is(argv[0], LISP_FUNCTION))
-        return lisp_wants("a function", argv[0]);
+        return lisp_wants("a function", "FUNCTION", argv[0]);
     return lisp_function_kind(argv[0]) == LISP_COMPILED ? lisp_as_function(argv[0])->code : LISP_NIL;
 }
 
@@ -1379,7 +1379,7 @@ LISP_PRIMITIVE(lisp_p_function_lambda_expression)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_FUNCTION) || lisp_function_kind(argv[0]) == LISP_SPECIAL_OPERATOR)
-        return lisp_wants("a function", argv[0]);
+        return lisp_wants("a function", lisp_is(argv[0], LISP_FUNCTION) ? NULL : "FUNCTION", argv[0]);
     walked = lisp_function_kind(argv[0]) == LISP_CLOSURE;
     lisp_values.count = 3;
     lisp_values.value[0] = walked ? lisp_cons(S.lambda, f->code) : LISP_NIL;
@@ -1398,7 +1398,7 @@ LISP_PRIMITIVE(lisp_p_variable_kind)
 {
     (void)argc;
     if (!lisp_is_symbol(argv[0]))
-        return lisp_wants("a symbol", argv[0]);
+        return lisp_wants("a symbol", "SYMBOL", argv[0]);
     if (constant(argv[0]))
         return lisp_symbol_in(lisp_roots.keyword, "CONSTANT", 1);
     return special(argv[0]) ? lisp_symbol_in(lisp_roots.keyword, "SPECIAL", 1) : LISP_NIL;

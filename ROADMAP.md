@@ -3470,11 +3470,9 @@ Infrastructure, done:
   `/home/defined.lisp`, his commands, his calendar and Galculator; the
   issue's forms were typed there, and the method for FIXNUM was still
   there, and called, after a start in the world that it saved.
-  What it left: there is no class BIGNUM beside FIXNUM, as nothing is
-  one yet, so a method for it is refused and `(typep 5 'bignum)` is an
-  error (#265); and `most-positive-fixnum` and `most-negative-fixnum`
-  are not there, which the transcript had to write out as numbers
-  (#266).
+  What it left: there is no class BIGNUM beside FIXNUM, since nothing
+  is a bignum yet. ClaraOS refuses a method for it, and `(typep 5
+  'bignum)` is an error (#265).
 - **Method combinations** (2026-11-28, version 0.0.71). The methods of a
   generic function can be put together in other ways than the standard
   one, which is Julio's issue #68. `(defgeneric total (thing)
@@ -7334,6 +7332,194 @@ Infrastructure, done:
   and the system's own messages still have the old voice. How I checked
   it: every command, path and link in the README against the Makefile,
   tools/run.sh and the manual, and `make site` builds the front page.
+- **WRITE and WRITE-TO-STRING** (2026-12-10, version 0.0.133). Both
+  print an object the way their keyword arguments say (issue #477).
+  `(write-to-string '(1 "a" #\b))` is `"(1 \"a\" #\\b)"`, and with
+  `:escape nil` it is `"(1 a b)"`.
+  - WRITE-TO-STRING takes `:escape`. WRITE takes `:escape` and
+    `:stream`, and returns the object. `:escape` is true unless you say
+    otherwise, so the text is PRIN1's.
+  - Both refuse every other keyword with a PROGRAM-ERROR. Each of those
+    keywords stands for a printer variable, and ClaraOS has none of them
+    yet (#468). This is the first of the issue's three ways.
+  - The ANSI suite calls WRITE-TO-STRING on every condition it catches.
+    Of its 2,782 tests named for an error, 36 passed.
+  - How I checked it: tools/language.txt has four entries for the two,
+    which SBCL answers the same, and the kernel's self-test has a text.
+- **The kernel's TYPE-ERRORs name the type they wanted** (2026-12-10,
+  version 0.0.134). `(car 5)` signals a TYPE-ERROR, and a handler can
+  now ask it for both halves (issue #476): `(type-error-datum c)` is 5,
+  and `(type-error-expected-type c)` is `LIST`. Asking for the type used
+  to be an error of its own.
+  - Every refusal in C names its type beside its words: `lisp_wants("a
+    list", "LIST", x)`. The kernel's five files of primitives call
+    `lisp_wants` 92 times.
+  - `lisp_type` reads the type from a text, as Common Lisp writes it:
+    `"(INTEGER 0)"`, `"(OR STRING SYMBOL CHARACTER)"`. A `#` stands for
+    a number that C worked out, so `(char "abc" 3)` wanted `(INTEGER 0
+    (3))`.
+  - The type is exact. The function refuses everything outside it and
+    takes everything inside it.
+  - Where Common Lisp has no name for what a function wants, the type is
+    NIL, which no object is of. Sixteen of the calls can answer that
+    way: for a lock, an event, a list of strings and the like. Types of
+    their own for a thread, a lock and an event are #489.
+  - A list that ends with something other than NIL is refused for that
+    end. `(length '(1 2 . 3))` names the 3, as SBCL does.
+  - DOTIMES and RANDOM made their TYPE-ERRORs by hand, and name a type
+    now. A `*GENSYM-COUNTER*` that is no count was a plain error, and is
+    a TYPE-ERROR now.
+  - This is the first of the issue's ways. The second, NIL for every
+    refusal, is used only where the first has no name.
+  - How I checked it: 130 wrong calls, each asked whether its object is
+    of the type it names. 113 of them are TYPE-ERRORs, and none of those
+    is. The other 17 are plain errors (#492) or call a function that is
+    not there yet. tools/language.txt has six entries, the self-test two
+    texts and the manual one line.
+- **The older sequence functions signal a TYPE-ERROR for a
+  non-sequence** (2026-12-10, version 0.0.135). `(find 1 5)` is a
+  TYPE-ERROR with SEQUENCE for its type, as `(remove 1 5)` already was
+  (issue #473). It was a plain error.
+  - FIND, POSITION and COUNT with their -IF and -IF-NOT, SEARCH, SUBSEQ,
+    MAP and MAP-INTO now refuse through `%none`, like the newer sequence
+    functions.
+  - They all use the same words: `FIND takes a list, a string or a
+    vector, and 5 is none`.
+  - A wrong `:start` or `:end` is still a plain error from every
+    sequence function. That was the second half of the issue, and it is
+    #488 now.
+  - How I checked it: tools/language.txt has three entries, which ask
+    fourteen calls for the object and the type. The self-test's texts
+    hold the new words. The suite's ten tests of this pass.
+- **A quicker COERCE** (2026-12-10, version 0.0.136). `(coerce 123
+  'short-float)` asked SUBTYPEP six questions before it made the float
+  (issue #470). COERCE now looks at the object first, so a number is
+  asked about the float types and nothing else.
+  - 81,910 calls of `(coerce i 'short-float)` take 0.20 s on the Mac,
+    where they took 10.44 s.
+  - FORMAT.F.38 of the ANSI suite makes that many floats. It takes 1.6 s
+    in CI's container, where it took 14.6 s. A runner takes up to three
+    times as long, which is far from the twenty seconds a form has.
+    SUBTRACT.4 takes 0.81 s, where it took 4.3 s.
+  - This is the first of the issue's four ways. SUBTYPEP itself is as
+    slow as it was.
+  - How I checked it: tools/objects.txt has one more entry for COERCE,
+    with the float types that the change touches, and SBCL answers it
+    the same.
+- **GENSYM takes an argument, and GENTEMP** (2026-12-10, version
+  0.0.137). `(gensym "ROW")` makes a symbol like `#:ROW41`, and `(gensym
+  7)` makes `#:G7` (issue #462). GENSYM took no argument.
+  - A string replaces the `G` for that call, and the counter goes up. An
+    integer that is not negative is the name's number, and the counter
+    stays. GENSYM refuses anything else with a TYPE-ERROR.
+  - GENTEMP makes a symbol in a package: `T` or your prefix, then a
+    number. It skips a name the package already has. It counts on its
+    own, so `*GENSYM-COUNTER*` stays where it is.
+  - How I checked it: tools/language.txt has six entries, and a seventh
+    that it shares with CONSTANTP. SBCL answers them the same. The
+    self-test has three texts.
+- **CONSTANTP** (2026-12-10, version 0.0.138). `(constantp 'pi)` is T
+  (issue #461). CONSTANTP tells you whether a form always has the same
+  value.
+  - It answers T for an object that is its own value, for a symbol whose
+    value cannot change (T, NIL, a keyword, a name that DEFCONSTANT
+    defined) and for `(quote object)`. It answers NIL for every other
+    form, which the standard allows.
+  - The function is in C, where a symbol's mark of a constant is
+    (`LISP_CONSTANT`).
+  - Its second argument is an environment. NIL is the only one there is
+    (#438).
+  - How I checked it: tools/language.txt has two entries, the self-test
+    a text, and the manual two lines that `make test` types at a kernel.
+- **MOST-POSITIVE-FIXNUM and MOST-NEGATIVE-FIXNUM** (2026-12-10, version
+  0.0.139). The two constants say how far an integer goes:
+  4611686018427387903 and -4611686018427387904 (issue #266). They are
+  two DEFCONSTANTs in lisp/boot.lisp. tools/objects.txt asks for the
+  class of each by its name now, and tools/language.txt has an entry.
+  - **What the seven cost together.** 0.0.133 to 0.0.139 are one commit.
+    - lisp/boot.lisp has three functions more, 330 for 327, two
+      constants and a variable. The heap holds 674 KiB after it, where
+      it held 671: 20,392 conses for 20,286.
+    - The AArch64 kernel is 730,112 bytes, 5,632 more than main's. That
+      is the texts of the types, the self-test's five new texts and the
+      code that reads a type.
+    - 638 functions are translated for the processor, 500 KiB of code,
+      where it was 635 and 499.
+    - The GC stress boot, emulated, two of each build at once: 527 and
+      526 s against main's 524 and 523. It makes 78,144 collections in
+      the evaluator's 701 texts, where main makes 77,656 in its 696.
+    - 500 collections in the loaded world, emulated, seven boots of each
+      kernel in turn and three times in a boot: 2,270 ms against main's
+      2,300 at the middle of the 21. The collector's functions are at
+      the places where main has them.
+    - `make test` took 783 s.
+  - **What calls cost.** The Mac runs the machine itself here, and each
+    figure is the middle one of three boots of each kernel.
+    - A refusal from C that a handler takes, `(car 5)`: 0.37 µs, where
+      it took 0.28. The kernel builds the type now.
+    - FIND's refusal of a non-sequence: 0.90 µs, where it took 0.83.
+    - GENSYM: 146 ns, where it took 137.
+    - COERCE of an integer to a SINGLE-FLOAT: 0.92 µs, where it took 84.
+    - PRIN1-TO-STRING of a short list, SUBSEQ of a string and FIND in a
+      list of eight take what they took.
+    - The new ones: WRITE-TO-STRING of a short list 97 ns, where
+      PRIN1-TO-STRING takes 87. CONSTANTP 4 ns. GENSYM with a string 175
+      ns. GENTEMP 0.4 µs.
+  - **What the ANSI suite says of the seven together.** 10,435 of its
+    21,953 tests pass in CI's container on the Mac, where main's run in
+    CI counted 8,672: 1,763 more, and none that passed stopped passing.
+    - 1,246 of the 2,782 tests named for an error pass, where 36 did.
+    - 1,309 of the gained tests ended with other values on main. Most
+      are tests of an error that passed once WRITE-TO-STRING was there.
+    - 453 ended with a condition on main: all 182 that asked a
+      TYPE-ERROR for its type, 170 of the 184 that called CONSTANTP, 72
+      of the 280 that gave GENSYM an argument, twelve of WRITE's and
+      WRITE-TO-STRING's own tests, the ten that gave a sequence function
+      a non-sequence, three of the 125 that asked for a fixnum limit,
+      two of GENTEMP's eight, and the two that bind `*GENSYM-COUNTER*`
+      to something that is no count.
+    - One ran out of time: FORMAT.F.38.
+    - The chapters that gained most: sequences 350, cons 274, structures
+      249, types-and-classes 137, printer 135, strings 109 and numbers
+      95.
+    - What still stops tests that got further: 170 of the tests that
+      gave GENSYM an argument stop at MAKE-ARRAY's `:element-type` now
+      (#424). 113 of those that asked for a fixnum limit need larger
+      integers. 38 tests give WRITE or WRITE-TO-STRING a keyword that
+      waits for its variable (#468). Eight of CONSTANTP's fill the heap
+      (#490).
+    - The slowest test is GET-UNIVERSAL-TIME.3, which waits for the
+      clock, at 3.8 s. FORMAT.F.44 takes 1.9 s and FORMAT.F.38 1.6 s.
+  - **How I checked the seven together.**
+    - The host tests have 103,689 checks under SBCL 2.6.10, where main's
+      have 103,653, and 103,681 in CI's container.
+    - `make sanitize` runs the self-test's 701 texts under the
+      sanitizers.
+    - I planted 37 mistakes, one at a time, each in a copy of the tree.
+      The first round noticed 31. The other six showed what no check
+      asked: the type in an integer's refusal, the type of a bad
+      `*GENSYM-COUNTER*`, an environment given to CONSTANTP, a name that
+      GENTEMP's package already has, GENTEMP's own words, and GENTEMP's
+      one value. Each has a check now, and all 37 are noticed.
+    - I ran the suite once with a harness that prints what a failed test
+      got. No test of an error failed because a refusal named a type
+      that its object is of.
+  - **What the suite found, and what I left.**
+    - With CONSTANTP there, eight tests reach a SUBTYPEP that fills the
+      heap (#490). They end with a STORAGE-CONDITION, as they ended with
+      an error before.
+    - After a full heap the kernel refuses whatever is long until it
+      collects again (#491). Four tests that ran after the first of the
+      eight lost the words of their own error that way. The suite's
+      harness now collects after a test that ends with a
+      STORAGE-CONDITION (`run` in tools/ansi/rt.lisp). The kernel's
+      collector is as it was.
+    - Still open: a wrong bound's plain error (#488), types for a
+      thread, a lock and an event (#489), other refusals that are plain
+      errors (#492), two `:allow-other-keys` in one call (#309),
+      DO-EXTERNAL-SYMBOLS, where GENTEMP's five tests stop (#422), and
+      the printer's variables (#468).
+  - DESIGN.md says which way I took for each issue, and why.
 
 Infrastructure, for sessions with budget left over:
 

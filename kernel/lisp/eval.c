@@ -542,7 +542,10 @@ COLD lisp lisp_handle(void)
     return lisp_signal(condition, 1);
 }
 
-static lisp fail(const char *type, const char *slot, lisp value, const char *control, va_list ap)
+/* A condition of the type named, with its words. It gets a value for the
+ * slot of that name unless slot is NULL, and the type that was wanted, in
+ * the slot EXPECTED-TYPE, when expected points at one. */
+static lisp fail(const char *type, const char *slot, lisp value, const lisp *expected, const char *control, va_list ap)
 {
     lisp cl = lisp_roots.common_lisp, home = cl, text, slots = LISP_NIL;
 
@@ -553,8 +556,10 @@ static lisp fail(const char *type, const char *slot, lisp value, const char *con
         type += 6;
     }
     text = message(control, ap);
+    if (expected)
+        slots = lisp_cons(lisp_symbol_in(cl, "EXPECTED-TYPE", 0), lisp_cons(*expected, LISP_NIL));
     if (slot)
-        slots = lisp_cons(lisp_symbol_in(cl, slot, 0), lisp_cons(value, LISP_NIL));
+        slots = lisp_cons(lisp_symbol_in(cl, slot, 0), lisp_cons(value, slots));
     return lisp_error(lisp_make_condition(lisp_symbol_in(home, type, 1), text, slots));
 }
 
@@ -565,7 +570,7 @@ lisp lisp_fail(const char *control, ...)
     lisp value;
 
     va_start(ap, control);
-    value = fail("ERROR", NULL, 0, control, ap);
+    value = fail("ERROR", NULL, 0, NULL, control, ap);
     va_end(ap);
     return value;
 }
@@ -579,14 +584,109 @@ lisp lisp_fail_as(const char *type, const char *slot, lisp value, const char *co
     va_list ap;
 
     va_start(ap, control);
-    value = fail(type, slot, value, control, ap);
+    value = fail(type, slot, value, NULL, control, ap);
     va_end(ap);
     return value;
 }
 
-lisp lisp_wants(const char *what, lisp x)
+/* A TYPE-ERROR: the object that a function got, and the type that it
+ * wanted. A handler asks the condition for both, with TYPE-ERROR-DATUM and
+ * TYPE-ERROR-EXPECTED-TYPE, and counts on the object not being of the
+ * type. */
+lisp lisp_type_error(lisp datum, lisp expected, const char *control, ...)
 {
-    return lisp_fail_as("TYPE-ERROR", "DATUM", x, "~Z wants ~Z, and ~S is not one", g_primitive->name, what, x);
+    va_list ap;
+    lisp value;
+
+    va_start(ap, control);
+    value = fail("TYPE-ERROR", "DATUM", datum, &expected, control, ap);
+    va_end(ap);
+    return value;
+}
+
+/* The type that a text of this kernel names. A word is a symbol of
+ * COMMON-LISP, or of CLARA when it begins with CLARA:. A word that begins
+ * with a colon is a keyword, digits are an integer, and parentheses make
+ * a list: "LIST", "(INTEGER 0)", "(OR STRING NULL)", "(MEMBER :TIMER
+ * :SERIAL)". A # is the next of the integers that follow the text, each
+ * an int64_t: "(INTEGER 0 (#))" for the places of something that long.
+ * Nothing here looks for a mistake in a text. */
+static lisp type_from(const char **text, va_list *numbers)
+{
+    const char *at = *text;
+    lisp value = LISP_NIL, tail = LISP_NIL;
+    char word[40] = { 0 };
+    unsigned length = 0;
+
+    while (*at == ' ')
+        at++;
+    if (*at == '(') {
+        for (at++; *at && *at != ')';) {
+            lisp item = lisp_cons(type_from(&at, numbers), LISP_NIL);
+
+            if (tail == LISP_NIL)
+                value = item;
+            else
+                lisp_as_cons(tail)->cdr = item;
+            tail = item;
+            while (*at == ' ')
+                at++;
+        }
+        *text = *at ? at + 1 : at;
+        return value;
+    }
+    while (*at && *at != ' ' && *at != '(' && *at != ')' && length < sizeof word - 1)
+        word[length++] = *at++;
+    word[length] = 0;
+    *text = at;
+    if ((word[0] >= '0' && word[0] <= '9') || (word[0] == '-' && word[1] >= '0' && word[1] <= '9')) {
+        int64_t n = 0;
+
+        for (unsigned i = word[0] == '-'; i < length; i++)
+            n = n * 10 + (word[i] - '0');
+        return lisp_fixnum(word[0] == '-' ? -n : n);
+    }
+    if (word[0] == '#')
+        return lisp_fixnum(va_arg(*numbers, int64_t));
+    if (word[0] == ':')
+        return lisp_symbol_in(lisp_roots.keyword, word + 1, 1);
+    if (!memcmp(word, "CLARA:", 6))
+        return lisp_symbol_in(lisp_roots.clara, word + 6, 1);
+    return lisp_symbol_in(lisp_roots.common_lisp, word, 0);
+}
+
+lisp lisp_type(const char *text, ...)
+{
+    va_list ap;
+    lisp type;
+
+    va_start(ap, text);
+    type = type_from(&text, &ap);
+    va_end(ap);
+    return type;
+}
+
+/* The refusal of a function in C: it wants something, and X is not that.
+ * The type is what the words stand for. */
+lisp lisp_wants_type(const char *what, lisp type, lisp x)
+{
+    return lisp_type_error(x, type, "~Z wants ~Z, and ~S is not one", g_primitive->name, what, x);
+}
+
+/* The same with the type in a text, as lisp_type reads it. The text is
+ * NULL where Common Lisp has no name for what is wanted: the condition
+ * then names the type NIL, which nothing is of. */
+lisp lisp_wants(const char *what, const char *type, lisp x)
+{
+    return lisp_wants_type(what, type ? lisp_type(type) : LISP_NIL, x);
+}
+
+/* The refusal of a list that ends with something other than NIL: that
+ * end is the object which is no list. */
+lisp lisp_wants_end(lisp list, lisp end)
+{
+    return lisp_type_error(end, lisp_type("LIST"), "~Z wants a list that ends with NIL, and ~S ends with ~S",
+                           g_primitive->name, list, end);
 }
 
 /* The errors that the evaluator tells apart for a program. They are
@@ -614,7 +714,7 @@ COLD lisp program_error(const char *control, ...)
     lisp value;
 
     va_start(ap, control);
-    value = fail("PROGRAM-ERROR", NULL, 0, control, ap);
+    value = fail("PROGRAM-ERROR", NULL, 0, NULL, control, ap);
     va_end(ap);
     return value;
 }
@@ -625,7 +725,7 @@ COLD lisp control_error(const char *control, ...)
     lisp value;
 
     va_start(ap, control);
-    value = fail("CONTROL-ERROR", NULL, 0, control, ap);
+    value = fail("CONTROL-ERROR", NULL, 0, NULL, control, ap);
     va_end(ap);
     return value;
 }

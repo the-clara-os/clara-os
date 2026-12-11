@@ -18,12 +18,12 @@
 #define INTEGER(x) \
     do { \
         if (!lisp_is_fixnum(x)) \
-            return lisp_wants("an integer", x); \
+            return lisp_wants("an integer", "INTEGER", x); \
     } while (0)
 #define SYMBOL(x) \
     do { \
         if (!lisp_is_symbol(x)) \
-            return lisp_wants("a symbol", x); \
+            return lisp_wants("a symbol", "SYMBOL", x); \
     } while (0)
 
 static lisp boolean(int x)
@@ -47,20 +47,20 @@ PRIMITIVE(p_car)
 {
     if (argv[0] == NIL)
         return NIL;
-    return lisp_is_cons(argv[0]) ? lisp_as_cons(argv[0])->car : lisp_wants("a list", argv[0]);
+    return lisp_is_cons(argv[0]) ? lisp_as_cons(argv[0])->car : lisp_wants("a list", "LIST", argv[0]);
 }
 
 PRIMITIVE(p_cdr)
 {
     if (argv[0] == NIL)
         return NIL;
-    return lisp_is_cons(argv[0]) ? lisp_as_cons(argv[0])->cdr : lisp_wants("a list", argv[0]);
+    return lisp_is_cons(argv[0]) ? lisp_as_cons(argv[0])->cdr : lisp_wants("a list", "LIST", argv[0]);
 }
 
 PRIMITIVE(p_rplaca)
 {
     if (!lisp_is_cons(argv[0]))
-        return lisp_wants("a cons", argv[0]);
+        return lisp_wants("a cons", "CONS", argv[0]);
     lisp_as_cons(argv[0])->car = argv[1];
     return argv[0];
 }
@@ -68,7 +68,7 @@ PRIMITIVE(p_rplaca)
 PRIMITIVE(p_rplacd)
 {
     if (!lisp_is_cons(argv[0]))
-        return lisp_wants("a cons", argv[0]);
+        return lisp_wants("a cons", "CONS", argv[0]);
     lisp_as_cons(argv[0])->cdr = argv[1];
     return argv[0];
 }
@@ -115,7 +115,7 @@ PRIMITIVE(p_append)
             tail = c;
         }
         if (list != NIL)
-            return lisp_wants("lists", argv[i]);
+            return list == argv[i] ? lisp_wants("lists", "LIST", list) : lisp_wants_end(argv[i], list);
     }
     return head;
 }
@@ -132,7 +132,9 @@ PRIMITIVE(p_length)
         return lisp_fixnum((int64_t)filled);
     for (; lisp_is_cons(x); x = lisp_as_cons(x)->cdr)
         n++;
-    return x == NIL ? lisp_fixnum(n) : lisp_wants("a list, a string or a vector", argv[0]);
+    if (x == NIL)
+        return lisp_fixnum(n);
+    return n ? lisp_wants_end(argv[0], x) : lisp_wants("a list, a string or a vector", "SEQUENCE", x);
 }
 
 /* What things are. EQL is EQ for everything but two double floats: a
@@ -202,6 +204,27 @@ PREDICATE(p_functionp, lisp_is(x, LISP_FUNCTION) && (lisp_function_kind(x) == LI
                                                      lisp_function_kind(x) == LISP_COMPILED))
 PREDICATE(p_packagep, lisp_is(x, LISP_PACKAGE))
 
+/* (constantp form): whether a form has the same value whenever it is
+ * evaluated. That is so of an object that is its own value, which is
+ * everything but a symbol and a cons; of a symbol whose value cannot be
+ * changed, as T, NIL, a keyword and what DEFCONSTANT defined; and of
+ * (QUOTE object). Of any other form it says NIL, which the standard
+ * leaves it free to say. The second argument is an environment, and NIL
+ * is the only one there is (issue #438). */
+PRIMITIVE(p_constantp)
+{
+    lisp form = argv[0], rest;
+
+    if (argc > 1 && argv[1] != NIL)
+        return lisp_wants("NIL for an environment", "NULL", argv[1]);
+    if (lisp_is_symbol(form))
+        return boolean(lisp_symbol_flags(form) & LISP_CONSTANT);
+    if (!lisp_is_cons(form))
+        return T;
+    rest = lisp_as_cons(form)->cdr;
+    return boolean(lisp_as_cons(form)->car == lisp_roots.quote && lisp_is_cons(rest) && lisp_as_cons(rest)->cdr == NIL);
+}
+
 /* Numbers. An integer is a fixnum, and a result that is not one is an
  * error: never the wrong number. Two fixnums can be added as the words
  * they are, and the sum leaves 64 bits exactly when the integers leave 63.
@@ -215,7 +238,7 @@ PREDICATE(p_packagep, lisp_is(x, LISP_PACKAGE))
 #define NUMBER(x) \
     do { \
         if (!lisp_is_fixnum(x) && !lisp_is_float(x)) \
-            return lisp_wants("a number", x); \
+            return lisp_wants("a number", "NUMBER", x); \
     } while (0)
 
 static lisp too_large(void)
@@ -501,7 +524,7 @@ PRIMITIVE(p_abs)
         return lisp_single(lisp_single_bits(x) & 0x7fffffffu);
     if (lisp_is(x, LISP_DOUBLE))
         return lisp_as_double(x)->bits >> 63 ? lisp_double(lisp_as_double(x)->bits & ~(1ULL << 63)) : x;
-    return lisp_wants("a number", x);
+    return lisp_wants("a number", "NUMBER", x);
 }
 
 /* (float number [float]): a float as it is, and an integer as the single
@@ -516,7 +539,7 @@ PRIMITIVE(p_float)
 
     NUMBER(x);
     if (argc > 1 && !lisp_is_float(argv[1]))
-        return lisp_wants("a float", argv[1]);
+        return lisp_wants("a float", "FLOAT", argv[1]);
     if (lisp_is_float(x) && wide == lisp_is(x, LISP_DOUBLE))
         return x;
     if (wide || !lisp_is(x, LISP_DOUBLE))
@@ -544,14 +567,15 @@ PRIMITIVE(p_float_to_digits)
     uint64_t bits;
 
     if (!lisp_is_float(x))
-        return lisp_wants("a float", x);
+        return lisp_wants("a float", "FLOAT", x);
     bits = float_bits(x, wide);
     if (bits >> (wide ? 63 : 31))
-        return lisp_wants("a float that is not below zero", x);
+        return lisp_wants("a float that is not below zero", NULL, x);
     if (cut) {
         if (!lisp_is_fixnum(argv[1]) || lisp_fixnum_value(argv[1]) > LISP_FLOAT_PLACES ||
             lisp_fixnum_value(argv[1]) < (relative ? 1 : -LISP_FLOAT_PLACES))
-            return lisp_wants(relative ? "a count of digits from 1 to 400" : "a power of ten from -400 to 400", argv[1]);
+            return lisp_wants(relative ? "a count of digits from 1 to 400" : "a power of ten from -400 to 400",
+                              relative ? "(INTEGER 1 400)" : "(INTEGER -400 400)", argv[1]);
         position = (int)lisp_fixnum_value(argv[1]);
     }
     digits[0] = '0';
@@ -738,7 +762,7 @@ PRIMITIVE(p_isqrt)
     uint64_t n, root = 0;
 
     if (!lisp_is_fixnum(argv[0]) || lisp_fixnum_value(argv[0]) < 0)
-        return lisp_wants("an integer that is not below zero", argv[0]);
+        return lisp_wants("an integer that is not below zero", "(INTEGER 0)", argv[0]);
     n = (uint64_t)lisp_fixnum_value(argv[0]);
     for (unsigned bit = 32; bit-- > 0;) {
         uint64_t with = root | 1ULL << bit;
@@ -759,8 +783,8 @@ PRIMITIVE(p_isqrt)
 PRIMITIVE(p_times)
 {
     if (!lisp_is_fixnum(argv[0]))
-        return lisp_fail_as("TYPE-ERROR", "DATUM", argv[0], "DOTIMES counts up to an integer, and ~S is not one",
-                            argv[0]);
+        return lisp_type_error(argv[0], lisp_type("INTEGER"), "DOTIMES counts up to an integer, and ~S is not one",
+                               argv[0]);
     return argv[0];
 }
 
@@ -879,7 +903,7 @@ PRIMITIVE(p_ash)
 PRIMITIVE(p_char_code)
 {
     if (!lisp_is_character(argv[0]))
-        return lisp_wants("a character", argv[0]);
+        return lisp_wants("a character", "CHARACTER", argv[0]);
     return lisp_fixnum(lisp_character_code(argv[0]));
 }
 
@@ -906,7 +930,7 @@ static lisp string_of(lisp x)
         return lisp_as_symbol(x)->name;
     if (lisp_is_character(x))
         return lisp_make_string(&c, 1);
-    lisp_wants("a string, a symbol or a character", x);
+    lisp_wants("a string, a symbol or a character", "(OR STRING SYMBOL CHARACTER)", x);
     return 0;
 }
 
@@ -1046,7 +1070,7 @@ PRIMITIVE(p_string_append)
 
     for (unsigned i = 0; i < argc; i++) {
         if (!lisp_is(argv[i], LISP_STRING))
-            return lisp_wants("a string", argv[i]);
+            return lisp_wants("a string", "STRING", argv[i]);
         length += lisp_length(lisp_as_string(argv[i])->header);
     }
     if (!lisp_heap_room(1 + (length + 1) / 2))
@@ -1072,11 +1096,11 @@ PRIMITIVE(p_join)
 
     for (list = argv[0]; lisp_is_cons(list); list = lisp_as_cons(list)->cdr) {
         if (!lisp_is(lisp_as_cons(list)->car, LISP_STRING))
-            return lisp_wants("a list of strings", argv[0]);
+            return lisp_wants("a list of strings", NULL, argv[0]);
         length += lisp_length(lisp_as_string(lisp_as_cons(list)->car)->header);
     }
     if (list != NIL)
-        return lisp_wants("a list of strings", argv[0]);
+        return lisp_wants("a list of strings", NULL, argv[0]);
     if (!lisp_heap_room(1 + (length + 1) / 2))
         return no_room();
     string = lisp_make_string(NULL, length);
@@ -1121,14 +1145,14 @@ PRIMITIVE(p_string_downcase)
 PRIMITIVE(p_char_upcase)
 {
     if (!lisp_is_character(argv[0]))
-        return lisp_wants("a character", argv[0]);
+        return lisp_wants("a character", "CHARACTER", argv[0]);
     return lisp_character(upper(lisp_character_code(argv[0])));
 }
 
 PRIMITIVE(p_char_downcase)
 {
     if (!lisp_is_character(argv[0]))
-        return lisp_wants("a character", argv[0]);
+        return lisp_wants("a character", "CHARACTER", argv[0]);
     return lisp_character(lower(lisp_character_code(argv[0])));
 }
 
@@ -1159,7 +1183,7 @@ static int digit(uint32_t c)
     { \
         uint32_t c = lisp_character_code(argv[0]); \
         if (!lisp_is_character(argv[0])) \
-            return lisp_wants("a character", argv[0]); \
+            return lisp_wants("a character", "CHARACTER", argv[0]); \
         return boolean(test); \
     }
 CHARACTER_PREDICATE(p_alpha_char_p, capital(c) || small(c))
@@ -1178,7 +1202,7 @@ static int radix_of(unsigned argc, lisp *argv)
         return 10;
     if (lisp_is_fixnum(argv[1]) && lisp_fixnum_value(argv[1]) >= 2 && lisp_fixnum_value(argv[1]) <= 36)
         return (int)lisp_fixnum_value(argv[1]);
-    lisp_wants("a radix, an integer from 2 to 36", argv[1]);
+    lisp_wants("a radix, an integer from 2 to 36", "(INTEGER 2 36)", argv[1]);
     return 0;
 }
 
@@ -1192,7 +1216,7 @@ PRIMITIVE(p_digit_char_p)
     int radix, weight;
 
     if (!lisp_is_character(argv[0]))
-        return lisp_wants("a character", argv[0]);
+        return lisp_wants("a character", "CHARACTER", argv[0]);
     radix = radix_of(argc, argv);
     if (!radix)
         return NIL;
@@ -1216,7 +1240,7 @@ PRIMITIVE(p_digit_char)
     int radix;
 
     if (!lisp_is_fixnum(argv[0]) || lisp_fixnum_value(argv[0]) < 0)
-        return lisp_wants("an integer that is not negative", argv[0]);
+        return lisp_wants("an integer that is not negative", "(INTEGER 0)", argv[0]);
     radix = radix_of(argc, argv);
     if (!radix)
         return NIL;
@@ -1233,7 +1257,8 @@ static int index_in(lisp index, uint64_t length, uint64_t *i)
         *i = (uint64_t)lisp_fixnum_value(index);
         return 1;
     }
-    lisp_wants("an index that is inside what it is given", index);
+    lisp_wants_type("an index that is inside what it is given", lisp_type("(INTEGER 0 (#))", (int64_t)length),
+                    index);
     return 0;
 }
 
@@ -1242,7 +1267,7 @@ PRIMITIVE(p_char)
     uint64_t i;
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     if (!index_in(argv[1], lisp_length(lisp_as_string(argv[0])->header), &i))
         return NIL;
     return lisp_character(lisp_as_string(argv[0])->chars[i]);
@@ -1253,9 +1278,9 @@ PRIMITIVE(p_set_char) /* string index character */
     uint64_t i;
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     if (!lisp_is_character(argv[2]))
-        return lisp_wants("a character", argv[2]);
+        return lisp_wants("a character", "CHARACTER", argv[2]);
     if (!index_in(argv[1], lisp_length(lisp_as_string(argv[0])->header), &i))
         return NIL;
     lisp_as_string(argv[0])->chars[i] = lisp_character_code(argv[2]);
@@ -1268,7 +1293,7 @@ PRIMITIVE(p_make_string) /* length, and the character that every place is to hol
     lisp string;
 
     if (!lisp_is_character(argv[1]))
-        return lisp_wants("a character", argv[1]);
+        return lisp_wants("a character", "CHARACTER", argv[1]);
     if (!index_in(argv[0], 1ULL << 32, &length))
         return NIL;
     if (!lisp_heap_room(1 + (length + 1) / 2))
@@ -1321,7 +1346,7 @@ PRIMITIVE(p_aref)
         return p_char(argc, argv);
     lisp_adjustable(vector, NULL, &vector);
     if (!lisp_is(vector, LISP_VECTOR))
-        return lisp_wants("a vector", argv[0]);
+        return lisp_wants("a vector", "VECTOR", argv[0]);
     if (!index_in(argv[1], lisp_length(lisp_as_vector(vector)->header), &i))
         return NIL;
     return lisp_as_vector(vector)->items[i];
@@ -1336,7 +1361,7 @@ PRIMITIVE(p_set_aref) /* vector index value */
         return p_set_char(argc, argv);
     lisp_adjustable(vector, NULL, &vector);
     if (!lisp_is(vector, LISP_VECTOR))
-        return lisp_wants("a vector", argv[0]);
+        return lisp_wants("a vector", "VECTOR", argv[0]);
     if (!index_in(argv[1], lisp_length(lisp_as_vector(vector)->header), &i))
         return NIL;
     return lisp_as_vector(vector)->items[i] = argv[2];
@@ -1413,7 +1438,8 @@ PRIMITIVE(p_fboundp)
     lisp symbol = argv[0];
 
     if (!lisp_is_symbol(symbol) && !(symbol = lisp_setf_symbol(symbol, 0)))
-        return lisp_wants("the name of a function", argv[0]);
+        return lisp_wants("the name of a function",
+                          "(OR SYMBOL (CONS (EQL SETF) (CONS (AND SYMBOL (NOT NULL)) NULL)))", argv[0]);
     return boolean(lisp_as_symbol(symbol)->function != LISP_UNBOUND);
 }
 
@@ -1439,7 +1465,7 @@ PRIMITIVE(p_set_symbol_function) /* symbol function */
     SYMBOL(argv[0]);
     old = lisp_as_symbol(argv[0])->function;
     if (!lisp_is(argv[1], LISP_FUNCTION) || lisp_function_kind(argv[1]) == LISP_SPECIAL_OPERATOR)
-        return lisp_wants("a function", argv[1]);
+        return lisp_wants("a function", lisp_is(argv[1], LISP_FUNCTION) ? NULL : "FUNCTION", argv[1]);
     if (argv[0] == NIL || (old != LISP_UNBOUND && lisp_function_kind(old) == LISP_SPECIAL_OPERATOR))
         return lisp_fail("~S cannot be given a function", argv[0]);
     lisp_set_function(argv[0], argv[1]);
@@ -1471,32 +1497,49 @@ PRIMITIVE(p_make_symbol)
     const struct lisp_string *name = lisp_as_string(argv[0]);
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     return lisp_make_symbol(name->chars, lisp_length(name->header));
 }
 
 /* A symbol in no package, with a name that says which one it is: G and a
  * number that goes up. The number is the value of *GENSYM-COUNTER*, as
  * Common Lisp has it: in the heap, so a world that is saved goes on
- * counting where it was (image.c). */
+ * counting where it was (image.c). (gensym "ROW") begins the name with ROW
+ * in the place of the G, for that call. (gensym 7) makes G7 and leaves the
+ * counter where it is. */
 PRIMITIVE(p_gensym)
 {
     struct lisp_symbol *counter = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*GENSYM-COUNTER*", 1));
-    uint32_t name[24];
+    int counted = !argc || lisp_is(argv[0], LISP_STRING); /* the number is the counter's, which goes up */
+    lisp number = counted ? counter->value : argv[0];
+    uint32_t name[24] = { 'G' }, *chars = name;
+    uint64_t before = 1;
     char digits[20];
-    unsigned length = 0, n = 0;
+    unsigned n = 0;
 
-    (void)argv;
-    if (!lisp_is_fixnum(counter->value) || lisp_fixnum_value(counter->value) < 0 ||
-        lisp_fixnum_value(counter->value) == LISP_FIXNUM_MAX)
-        return lisp_fail("*GENSYM-COUNTER* is ~S, and GENSYM counts with an integer that is not negative", counter->value);
-    name[length++] = 'G';
-    for (uint64_t c = (uint64_t)lisp_fixnum_value(counter->value); c || !n; c /= 10)
+    if (!counted && (!lisp_is_fixnum(number) || lisp_fixnum_value(number) < 0))
+        return lisp_wants("a string or an integer that is not negative", "(OR STRING (INTEGER 0))", number);
+    if (counted &&
+        (!lisp_is_fixnum(number) || lisp_fixnum_value(number) < 0 || lisp_fixnum_value(number) == LISP_FIXNUM_MAX))
+        return lisp_type_error(number, lisp_type("(INTEGER 0 #)", (int64_t)LISP_FIXNUM_MAX - 1),
+                               "*GENSYM-COUNTER* is ~S, and GENSYM counts with an integer that is not negative",
+                               number);
+    for (uint64_t c = (uint64_t)lisp_fixnum_value(number); c || !n; c /= 10)
         digits[n++] = (char)('0' + c % 10);
-    while (n)
-        name[length++] = (uint8_t)digits[--n];
-    counter->value += lisp_fixnum(1);
-    return lisp_make_symbol(name, length);
+    if (argc && counted) { /* a string: the name is as long as the two together */
+        const struct lisp_string *prefix = lisp_as_string(argv[0]);
+
+        before = lisp_length(prefix->header);
+        if (!lisp_heap_room(2 * (1 + (before + n + 1) / 2)))
+            return no_room();
+        chars = lisp_as_string(lisp_make_string(NULL, before + n))->chars;
+        memcpy(chars, prefix->chars, before * sizeof chars[0]);
+    }
+    for (unsigned i = 0; i < n; i++)
+        chars[before + i] = (uint8_t)digits[n - 1 - i];
+    if (counted)
+        counter->value += lisp_fixnum(1);
+    return lisp_make_symbol(chars, before + n);
 }
 
 /* Packages. Where a package is wanted its name will do, as a string or a
@@ -1541,14 +1584,15 @@ PRIMITIVE(p_make_package) /* name, a list of nicknames, a list of the packages i
             const struct lisp_string *name;
 
             if (!lisp_is_cons(names) || !lisp_is(lisp_as_cons(names)->car, LISP_STRING))
-                return lisp_wants("a list of strings for the names of a package", names);
+                return lisp_wants("a list of strings for the names of a package",
+                                  lisp_is_cons(names) ? NULL : "LIST", names);
             name = lisp_as_string(lisp_as_cons(names)->car);
             if (lisp_find_package(name->chars, lisp_length(name->header)))
                 return lisp_fail("there is a package named ~A already", lisp_as_cons(names)->car);
         }
     for (lisp uses = argv[2]; uses != NIL; uses = lisp_as_cons(uses)->cdr)
         if (!lisp_is_cons(uses) || !lisp_is(lisp_as_cons(uses)->car, LISP_PACKAGE))
-            return lisp_wants("a list of packages to use", uses);
+            return lisp_wants("a list of packages to use", lisp_is_cons(uses) ? NULL : "LIST", uses);
     return lisp_new_package(argv[0], argv[1], argv[2]);
 }
 
@@ -1564,7 +1608,7 @@ static lisp find_symbol(unsigned argc, lisp *argv, int make)
     if (!package)
         return NIL;
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     access = lisp_find_symbol(package, name->chars, lisp_length(name->header), &symbol);
     if (access == LISP_ABSENT)
         symbol = make ? lisp_intern(package, name->chars, lisp_length(name->header)) : NIL;
@@ -1675,7 +1719,7 @@ PRIMITIVE(p_make_structure) /* (name slot...) and a value for each slot */
     struct lisp_structure *s;
 
     if (!lisp_is_cons(argv[0]))
-        return lisp_wants("the name and the slots of a structure, in a list", argv[0]);
+        return lisp_wants("the name and the slots of a structure, in a list", "CONS", argv[0]);
     s = lisp_alloc(LISP_STRUCTURE, argc - 1);
     s->type = argv[0];
     memcpy(s->slots, argv + 1, (argc - 1) * sizeof(lisp));
@@ -1930,7 +1974,7 @@ static struct lisp_structure *hash_table(lisp x, enum hash_test *test)
                     *test = (enum hash_test)i;
                 return s;
             }
-    lisp_wants("a hash table", x);
+    lisp_wants("a hash table", "HASH-TABLE", x);
     return NULL;
 }
 
@@ -2156,9 +2200,11 @@ PRIMITIVE(p_random)
     int wide = lisp_is(limit, LISP_DOUBLE);
 
     if ((!lisp_is_fixnum(limit) && !lisp_is_float(limit)) || order(limit, lisp_fixnum(0)) <= 0)
-        return lisp_fail_as("TYPE-ERROR", "DATUM", limit, "RANDOM wants an integer or a float above zero, and ~S is not one", limit);
+        return lisp_type_error(limit, lisp_type("(OR (INTEGER 1) (FLOAT (0)))"),
+                               "RANDOM wants an integer or a float above zero, and ~S is not one", limit);
     if (!random_state(argv[1], argv[2], s))
-        return lisp_fail_as("TYPE-ERROR", "DATUM", argv[1], "RANDOM wants a random state, and ~S is not one", argv[1]);
+        return lisp_type_error(argv[1], lisp_type("RANDOM-STATE"), "RANDOM wants a random state, and ~S is not one",
+                               argv[1]);
     if (lisp_is_fixnum(limit)) {
         n = (uint64_t)lisp_fixnum_value(limit);
         do
@@ -2190,7 +2236,7 @@ PRIMITIVE(p_random_seed)
 
     INTEGER(argv[2]);
     if (!random_state(argv[0], argv[1], s))
-        return lisp_wants("a random state", argv[0]);
+        return lisp_wants("a random state", "RANDOM-STATE", argv[0]);
     z = (uint64_t)lisp_fixnum_value(argv[2]);
     if (argv[3] != NIL)
         z += timer_clock() * 1000003 + timer_ticks() * 4099;
@@ -2281,9 +2327,9 @@ PRIMITIVE(p_set_function_structure)
 {
     if (!lisp_is(argv[0], LISP_FUNCTION) ||
         (lisp_function_kind(argv[0]) != LISP_CLOSURE && lisp_function_kind(argv[0]) != LISP_COMPILED))
-        return lisp_wants("a function that is written in Lisp", argv[0]);
+        return lisp_wants("a function that is written in Lisp", NULL, argv[0]);
     if (!lisp_is(argv[1], LISP_STRUCTURE))
-        return lisp_wants("a structure", argv[1]);
+        return lisp_wants("a structure", "STRUCTURE-OBJECT", argv[1]);
     lisp_as_function(argv[0])->structure = argv[1];
     return argv[0];
 }
@@ -2294,7 +2340,7 @@ PRIMITIVE(p_copy_structure)
     struct lisp_structure *copy;
 
     if (!lisp_is(argv[0], LISP_STRUCTURE))
-        return lisp_wants("a structure", argv[0]);
+        return lisp_wants("a structure", "STRUCTURE-OBJECT", argv[0]);
     copy = lisp_alloc(LISP_STRUCTURE, lisp_length(s->header));
     copy->type = s->type;
     memcpy(copy->slots, s->slots, lisp_length(s->header) * sizeof(lisp));
@@ -2319,8 +2365,10 @@ PRIMITIVE(p_apply)
     for (; lisp_is_cons(list); list = lisp_as_cons(list)->cdr)
         if (!lisp_push(lisp_as_cons(list)->car))
             goto out;
-    if (list != NIL)
-        lisp_wants("a list for its last argument", argv[argc - 1]);
+    if (list != NIL && list != argv[argc - 1])
+        lisp_wants_end(argv[argc - 1], list);
+    else if (list != NIL)
+        lisp_wants("a list for its last argument", "LIST", list);
     else
         value = lisp_apply(argv[0], (unsigned)(lisp_stack() - base), base);
 out:
@@ -2709,7 +2757,7 @@ static void console_put(void *to, char c)
 PRIMITIVE(p_console_write)
 {
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     lisp_princ(argv[0], console_put, NULL);
     return argv[0];
 }
@@ -2721,7 +2769,7 @@ PRIMITIVE(p_substring)
     uint64_t start = (uint64_t)lisp_fixnum_value(argv[1]), end = (uint64_t)lisp_fixnum_value(argv[2]);
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     if (!lisp_is_fixnum(argv[1]) || !lisp_is_fixnum(argv[2]) || start > end || end > lisp_length(s->header))
         return lisp_fail("~S has no part from ~S to ~S", argv[0], argv[1], argv[2]);
     return lisp_make_string(s->chars + start, end - start);
@@ -2792,14 +2840,18 @@ PRIMITIVE(p_read_from_string)
     unsigned line, column;
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     if (!lisp_is_fixnum(argv[1]) || start > lisp_length(s->header))
-        return lisp_wants("a place in the string to start reading at", argv[1]);
+        return lisp_wants_type("a place in the string to start reading at",
+                               lisp_type("(INTEGER 0 #)", (int64_t)lisp_length(s->header)), argv[1]);
     end = to == NIL ? lisp_length(s->header) : (uint64_t)lisp_fixnum_value(to);
     if (to != NIL && (!lisp_is_fixnum(to) || end < start || end > lisp_length(s->header)))
-        return lisp_wants("a place in the string to stop reading at, not before its start, or NIL", to);
+        return lisp_wants_type("a place in the string to stop reading at, not before its start, or NIL",
+                               lisp_type("(OR NULL (INTEGER # #))", (int64_t)start,
+                                         (int64_t)lisp_length(s->header)),
+                               to);
     if (how != NIL && how != T && !lisp_is_cons(how))
-        return lisp_wants("NIL, T or a cons for what was read of the text before", how);
+        return lisp_wants("NIL, T or a cons for what was read of the text before", "(OR CONS BOOLEAN)", how);
     lisp_princ(argv[0], bytes_put, &text);
     pages = text.length / PAGE_SIZE + 1;
     if (!(memory = pmm_alloc(pages)))
@@ -2861,9 +2913,9 @@ PRIMITIVE(p_load_text)
     uint64_t memory, pages;
 
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     if (!lisp_is(argv[1], LISP_STRING))
-        return lisp_wants("a string", argv[1]);
+        return lisp_wants("a string", "STRING", argv[1]);
     lisp_princ(argv[0], bytes_put, &text);
     pages = text.length / PAGE_SIZE + 1;
     if (!(memory = pmm_alloc(pages)))
@@ -2883,18 +2935,20 @@ PRIMITIVE(p_make_condition) /* type, a string or NIL, the names of slots and the
 {
     SYMBOL(argv[0]);
     if (argv[1] != NIL && !lisp_is(argv[1], LISP_STRING))
-        return lisp_wants("a string, or NIL, for what a condition says", argv[1]);
+        return lisp_wants("a string, or NIL, for what a condition says", "(OR STRING NULL)", argv[1]);
     return lisp_make_condition(argv[0], argv[1], argv[2]);
 }
 
 PRIMITIVE(p_condition_type)
 {
-    return lisp_is(argv[0], LISP_CONDITION) ? lisp_as_condition(argv[0])->type : lisp_wants("a condition", argv[0]);
+    return lisp_is(argv[0], LISP_CONDITION) ? lisp_as_condition(argv[0])->type
+                                            : lisp_wants("a condition", "CONDITION", argv[0]);
 }
 
 PRIMITIVE(p_condition_slots)
 {
-    return lisp_is(argv[0], LISP_CONDITION) ? lisp_as_condition(argv[0])->slots : lisp_wants("a condition", argv[0]);
+    return lisp_is(argv[0], LISP_CONDITION) ? lisp_as_condition(argv[0])->slots
+                                            : lisp_wants("a condition", "CONDITION", argv[0]);
 }
 
 /* What ERROR, SIGNAL and WARN make of their arguments, or 0 after failing.
@@ -2962,7 +3016,8 @@ PRIMITIVE(p_handler_depth)
  * goes to the top level as one that nothing handled. */
 PRIMITIVE(p_unhandled)
 {
-    return lisp_is(argv[0], LISP_CONDITION) ? lisp_to_top_level(argv[0]) : lisp_wants("a condition", argv[0]);
+    return lisp_is(argv[0], LISP_CONDITION) ? lisp_to_top_level(argv[0])
+                                            : lisp_wants("a condition", "CONDITION", argv[0]);
 }
 
 /* (%condition simple-type datum argument...): the condition itself, for
@@ -3004,7 +3059,7 @@ PRIMITIVE(p_collect_every)
 {
     INTEGER(argv[0]);
     if (lisp_fixnum_value(argv[0]) < 0)
-        return lisp_wants("an integer that is not negative", argv[0]);
+        return lisp_wants("an integer that is not negative", "(INTEGER 0)", argv[0]);
     return lisp_fixnum((int64_t)lisp_collect_every((uint64_t)lisp_fixnum_value(argv[0])));
 }
 
@@ -3079,6 +3134,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "LISTP", p_listp, 1, 1 },
     { "SYMBOLP", p_symbolp, 1, 1 },
     { "KEYWORDP", p_keywordp, 1, 1 },
+    { "CONSTANTP", p_constantp, 1, 2 },
     { "INTEGERP", p_integerp, 1, 1 },
     { "NUMBERP", p_numberp, 1, 1 },
     { "FLOATP", p_floatp, 1, 1 },
@@ -3175,7 +3231,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%FMAKUNBOUND", p_fmakunbound, 1, 1 },
     { "%SET-SYMBOL-PLIST", p_set_symbol_plist, 2, 2 },
     { "MAKE-SYMBOL", p_make_symbol, 1, 1 },
-    { "GENSYM", p_gensym, 0, 0 },
+    { "GENSYM", p_gensym, 0, 1 },
     { "FIND-PACKAGE", p_find_package, 1, 1 },
     { "PACKAGE-NAME", p_package_name, 1, 1 },
     { "DELETE-PACKAGE", p_delete_package, 1, 1 },

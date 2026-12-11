@@ -59,7 +59,7 @@ static int between(void)
 static int number(lisp x, uint64_t *n)
 {
     if (!lisp_is_fixnum(x) || lisp_fixnum_value(x) < 0) {
-        lisp_wants("an integer that is not negative", x);
+        lisp_wants("an integer that is not negative", "(INTEGER 0)", x);
         return 0;
     }
     *n = (uint64_t)lisp_fixnum_value(x);
@@ -255,7 +255,7 @@ LISP_PRIMITIVE(lisp_p_expand_bits_32)
     int ink = argv[6] != NIL, paper = argv[7] != NIL;
 
     if (!lisp_is(argv[2], LISP_VECTOR))
-        return lisp_wants("a vector of the rows of a bitmap", argv[2]);
+        return lisp_wants("a vector of the rows of a bitmap", "SIMPLE-VECTOR", argv[2]);
     if (!number(argv[1], &pitch) || !number(argv[3], &start) || !number(argv[4], &rows) ||
         !number(argv[5], &width) || (ink && !fits(argv[6], 4, &one)) || (paper && !fits(argv[7], 4, &zero)) ||
         (argc > 8 && !number(argv[8], &skip)) || !place(argv[0], 4, &addr))
@@ -367,7 +367,7 @@ LISP_PRIMITIVE(lisp_p_blend_shades_32)
 
     (void)argc;
     if (!lisp_is(argv[2], LISP_VECTOR))
-        return lisp_wants("a vector of shades", argv[2]);
+        return lisp_wants("a vector of shades", "SIMPLE-VECTOR", argv[2]);
     if (!number(argv[3], &start) || !number(argv[4], &step) || !fits(argv[7], 4, &color) ||
         !fits(argv[8], 4, &mask[0]) || !fits(argv[9], 4, &mask[1]) || !fits(argv[10], 4, &mask[2]) ||
         !rectangle(argv[0], argv[1], argv[6], argv[5], &addr, &pitch, &width, &rows))
@@ -454,7 +454,7 @@ static lisp port_in(lisp x, unsigned size)
     if (!number(x, &port))
         return NIL;
     if (port > 0xffff)
-        return lisp_wants("the number of a port, which has 16 bits", x);
+        return lisp_wants("the number of a port, which has 16 bits", "(UNSIGNED-BYTE 16)", x);
     if (!arch_port_read((uint16_t)port, size, &value))
         return lisp_fail("this machine has no I/O ports");
     return lisp_fixnum(value);
@@ -467,7 +467,7 @@ static lisp port_out(lisp x, lisp new, unsigned size)
     if (!number(x, &port) || !fits(new, size, &value))
         return NIL;
     if (port > 0xffff)
-        return lisp_wants("the number of a port, which has 16 bits", x);
+        return lisp_wants("the number of a port, which has 16 bits", "(UNSIGNED-BYTE 16)", x);
     if (!arch_port_write((uint16_t)port, size, (uint32_t)value))
         return lisp_fail("this machine has no I/O ports");
     return new;
@@ -522,7 +522,7 @@ LISP_PRIMITIVE(lisp_p_system_file)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("the name of a file, in a string", argv[0]);
+        return lisp_wants("the name of a file, in a string", "STRING", argv[0]);
     file = lisp_boot_file_of(argv[0]);
     if (!file)
         return NIL;
@@ -996,7 +996,7 @@ LISP_PRIMITIVE(lisp_p_string_bytes)
 {
     (void)argc;
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     return lisp_fixnum((int64_t)utf8_bytes(lisp_as_string(argv[0])));
 }
 
@@ -1008,7 +1008,7 @@ LISP_PRIMITIVE(lisp_p_string_memory)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_STRING))
-        return lisp_wants("a string", argv[0]);
+        return lisp_wants("a string", "STRING", argv[0]);
     total = utf8_bytes(s);
     if (!number(argv[1], &addr) || !mapped(addr, total))
         return NIL;
