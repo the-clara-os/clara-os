@@ -19,7 +19,7 @@
           dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
-          defstruct in-package defpackage make-package
+          defstruct in-package defpackage make-package gentemp
           identity cadr cddr caar cdar
           caaar caadr cadar caddr cdaar cdadr cddar cdddr
           caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
@@ -35,6 +35,7 @@
           elt copy-seq fill replace make-sequence
           every some reduce sort stable-sort merge getf get
           zerop plusp minusp evenp oddp max min expt pi
+          most-positive-fixnum most-negative-fixnum
           random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
@@ -58,7 +59,7 @@
           subseq warn room
           *standard-output* *standard-input* *query-io* streamp
           write-string write-char write-line terpri fresh-line
-          prin1 princ print format formatter finish-output force-output
+          prin1 princ print write write-to-string format formatter finish-output force-output
           make-string-output-stream get-output-stream-string with-output-to-string
           make-string-input-stream read-line read-from-string *read-eval* *read-suppress*
           with-standard-io-syntax
@@ -556,7 +557,7 @@
                   (do ((index start (1+ index))) ((>= index end) nil)
                     (when (%passes item test key (aref sequence index) negate)
                       (return (if element (aref sequence index) index))))))))
-        (t (error "~A looks into a list, a string or a vector, and ~S is none" name sequence))))
+        (t (%none name sequence))))
 
 (defun find (item sequence &key test test-not (start 0) end key from-end)
   (%seek 'find t nil item (%test find test test-not) (if test-not t) sequence start end from-end key))
@@ -599,7 +600,7 @@
              (%set-aref vector index element)
              (setq index (1+ index)))))
         ((vectorp sequence) sequence)
-        (t (error "~A looks into a list, a string or a vector, and ~S is none" name sequence))))
+        (t (%none name sequence))))
 
 ;; Whether two elements match: TEST is true of what KEY makes of each, the
 ;; first before the second, or false of them with NEGATE, as for a :TEST-NOT.
@@ -934,7 +935,7 @@
             ((vectorp sequence)
              (if (or (null limit) (< (length sequence) limit))
                  (setq limit (length sequence))))
-            (t (error "~A takes a list, a string or a vector, and ~S is none" name sequence))))
+            (t (%none name sequence))))
     (loop
       (if (and limit (>= index limit)) (return index))
       (let ((arguments nil))
@@ -1112,6 +1113,11 @@
 ;; LOG, SIN, COS and TAN, and ISQRT beside them, whose answer is an integer
 ;; (kernel/lisp/float.c, builtin.c). PI is the double float nearest to it.
 (defconstant pi 3.141592653589793d0)
+
+;; How far an integer goes either way: 62 bits and a sign. A sum that would
+;; pass one of the two is refused, for there are no larger integers yet.
+(defconstant most-positive-fixnum 4611686018427387903)
+(defconstant most-negative-fixnum -4611686018427387904)
 
 ;; A power of integers is so many products. A power of a float, or to one,
 ;; is e to the power times the logarithm, which the substrate works out as
@@ -1377,7 +1383,7 @@
          (let* ((end (%part-end sequence start end)) (part (%make-vector (- end start) nil)))
            (do ((index start (1+ index))) ((>= index end) part)
              (%set-aref part (- index start) (aref sequence index)))))
-        (t (error "SUBSEQ takes a list, a string or a vector, and ~S is none" sequence))))
+        (t (%none 'subseq sequence))))
 
 ;;; Places
 ;;;
@@ -1664,6 +1670,27 @@
 
 (defmacro defpackage (name &rest options)
   `(%defpackage ',name ',options))
+
+;; GENTEMP makes a symbol that is in a package, the one that is typed in
+;; unless it is given another: what the name begins with, T where nothing
+;; says, and then a number that makes a name which the package has not got
+;; yet. The numbers are its own, and *GENSYM-COUNTER* stays where it is.
+;; The standard calls GENTEMP deprecated, and programs of its age call it.
+;; Its loop is written out: LOOP names its tag with GENSYM, which would
+;; move the counter wherever this function is not compiled yet.
+(defvar %gentemp-counter 0)
+
+(defun gentemp (&optional (prefix "T") (package *package*))
+  (unless (stringp prefix)
+    (%type-error prefix 'string "GENTEMP takes a string for what a name begins with, and ~S is none" prefix))
+  (block nil
+    (tagbody
+     next
+       (setq %gentemp-counter (1+ %gentemp-counter))
+       (let ((name (%string-append prefix (princ-to-string %gentemp-counter))))
+         (unless (nth-value 1 (find-symbol name package))
+           (return (values (intern name package)))))
+       (go next))))
 
 ;;; Structures
 ;;;
@@ -2069,6 +2096,20 @@
   (terpri stream)
   (prin1 object stream)
   (write-string " " stream)
+  object)
+
+;; WRITE and WRITE-TO-STRING say how an object is written with keyword
+;; arguments. :ESCAPE tells PRIN1's text, which the reader takes back, from
+;; PRINC's, which is for a person. It is true where it is not given: no
+;; variable of the printer is here yet (issue #468), and that is the value
+;; the standard begins *PRINT-ESCAPE* with. The other keyword arguments
+;; that Common Lisp gives the two wait for their variables, and are refused
+;; until then.
+(defun write-to-string (object &key (escape t))
+  (if escape (prin1-to-string object) (princ-to-string object)))
+
+(defun write (object &key stream (escape t))
+  (write-string (write-to-string object :escape escape) stream)
   object)
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded

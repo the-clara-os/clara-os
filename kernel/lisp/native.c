@@ -391,17 +391,17 @@ LISP_PRIMITIVE(lisp_p_install_native_code)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_VECTOR) || lisp_length(code->header) != LISP_CODE_ITEMS)
-        return lisp_wants("what the compiler makes of a function", argv[0]);
+        return lisp_wants("what the compiler makes of a function", NULL, argv[0]);
     if (code->items[LISP_CODE_NATIVE] != LISP_NIL)
         return lisp_fail("~S has code for the processor already", code->items[LISP_CODE_NAME]);
     if (!lisp_is(argv[1], LISP_VECTOR) || lisp_length(words->header) * sizeof(uint32_t) <= NATIVE_FAST)
-        return lisp_wants("a vector of the words of code for the processor", argv[1]);
+        return lisp_wants("a vector of the words of code for the processor", NULL, argv[1]);
     if (argv[2] != lisp_fixnum(0) && argv[2] != lisp_fixnum(LISP_NATIVE_HIDDEN))
-        return lisp_wants("0, or the number of words that a call hides", argv[2]);
+        return lisp_wants("0, or the number of words that a call hides", NULL, argv[2]);
     count = lisp_length(words->header);
     for (uint64_t i = 0; i < count; i++)
         if (!lisp_is_fixnum(words->items[i]) || words->items[i] > lisp_fixnum(0xffffffffLL))
-            return lisp_wants("a number of 32 bits", words->items[i]);
+            return lisp_wants("a number of 32 bits", "(UNSIGNED-BYTE 32)", words->items[i]);
     address = take(count * sizeof(uint32_t));
     if (!address)
         return lisp_fail_as("STORAGE-CONDITION", NULL, 0, "there is no memory for ~A bytes of code for the processor",
@@ -430,7 +430,7 @@ LISP_PRIMITIVE(lisp_p_native_code_bytes)
 {
     (void)argc;
     if (!lisp_is(argv[0], LISP_VECTOR) || lisp_length(lisp_as_vector(argv[0])->header) != LISP_CODE_ITEMS)
-        return lisp_wants("what the compiler makes of a function", argv[0]);
+        return lisp_wants("what the compiler makes of a function", NULL, argv[0]);
     return lisp_is(lisp_as_vector(argv[0])->items[LISP_CODE_NATIVE], LISP_NATIVE)
                ? lisp_as_native(lisp_as_vector(argv[0])->items[LISP_CODE_NATIVE])->bytes
                : LISP_NIL;
@@ -445,7 +445,7 @@ LISP_PRIMITIVE(lisp_p_native_function)
     struct lisp_function *f = lisp_as_function(argv[0]);
 
     if (!lisp_is(argv[0], LISP_FUNCTION))
-        return lisp_wants("a function", argv[0]);
+        return lisp_wants("a function", "FUNCTION", argv[0]);
     if (argc > 1 && argv[1] != LISP_NIL && lisp_function_kind(argv[0]) == LISP_COMPILED)
         f->entry = (lisp)lisp_native_entry(f->code);
     return f->entry ? lisp_roots.t : LISP_NIL;

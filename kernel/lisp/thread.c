@@ -370,9 +370,9 @@ LISP_PRIMITIVE(lisp_p_make_thread) /* function name */
 
     (void)argc;
     if (!lisp_is_symbol(argv[0]) && !lisp_is(argv[0], LISP_FUNCTION))
-        return lisp_wants("a function", argv[0]);
+        return lisp_wants("a function", "(OR FUNCTION SYMBOL)", argv[0]);
     if (argv[1] != NIL && !lisp_is(argv[1], LISP_STRING))
-        return lisp_wants("a string, or NIL, for the name of a thread", argv[1]);
+        return lisp_wants("a string, or NIL, for the name of a thread", "(OR STRING NULL)", argv[1]);
     c = make(argv[1], argv[0], NULL);
     if (!c)
         return lisp_fail_as("STORAGE-CONDITION", NULL, 0, "there is no memory for another thread");
@@ -395,14 +395,15 @@ LISP_PRIMITIVE(lisp_p_threadp)
 LISP_PRIMITIVE(lisp_p_thread_name)
 {
     (void)argc;
-    return lisp_is(argv[0], LISP_THREAD) ? lisp_as_thread(argv[0])->name : lisp_wants("a thread", argv[0]);
+    return lisp_is(argv[0], LISP_THREAD) ? lisp_as_thread(argv[0])->name
+                                         : lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
 }
 
 LISP_PRIMITIVE(lisp_p_thread_alive_p)
 {
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", argv[0]);
+        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
     return lisp_as_thread(argv[0])->state == lisp_fixnum(LISP_RUNNING) ? T : NIL;
 }
 
@@ -427,7 +428,7 @@ LISP_PRIMITIVE(lisp_p_join_thread)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", argv[0]);
+        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
     if (argv[0] == me->self)
         return lisp_fail("the thread ~S cannot wait for itself to finish", argv[0]);
     while (t->state == lisp_fixnum(LISP_RUNNING)) {
@@ -456,7 +457,7 @@ LISP_PRIMITIVE(lisp_p_destroy_thread)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", argv[0]);
+        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
     c = first(&lisp_as_thread(argv[0])->context);
     if (c == g_first)
         return lisp_fail("the thread ~S reads from the console, and cannot be stopped", argv[0]);
@@ -479,7 +480,7 @@ LISP_PRIMITIVE(lisp_p_interrupt_thread)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", argv[0]);
+        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
     c = first(&lisp_as_thread(argv[0])->context);
     if (!c)
         return NIL;
@@ -509,7 +510,7 @@ LISP_PRIMITIVE(lisp_p_thread_yield)
 static int ticks_of(lisp time, uint64_t per_second, uint64_t *ticks)
 {
     if (!lisp_is_fixnum(time) || lisp_fixnum_value(time) < 0 || lisp_fixnum_value(time) > (int64_t)1 << 40) {
-        lisp_wants("a time, an integer that is not negative", time);
+        lisp_wants("a time, an integer that is not negative", "(INTEGER 0 1099511627776)", time);
         return 0;
     }
     *ticks = ((uint64_t)lisp_fixnum_value(time) * TIMER_HZ + per_second - 1) / per_second;
@@ -542,7 +543,7 @@ LISP_PRIMITIVE(lisp_p_make_lock)
     lisp name = name_of(argc, argv, 0);
 
     if (name != NIL && !lisp_is(name, LISP_STRING))
-        return lisp_wants("a string, or NIL, for the name of a lock", name);
+        return lisp_wants("a string, or NIL, for the name of a lock", "(OR STRING NULL)", name);
     l = lisp_alloc(LISP_LOCK, 0);
     l->name = name;
     l->owner = NIL;
@@ -556,7 +557,7 @@ LISP_PRIMITIVE(lisp_p_acquire_lock)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_LOCK))
-        return lisp_wants("a lock", argv[0]);
+        return lisp_wants("a lock", NULL, argv[0]);
     if (l->owner == me->self)
         return lisp_fail("the thread ~S holds the lock ~S already", me->self, argv[0]);
     for (;;) {
@@ -581,7 +582,7 @@ LISP_PRIMITIVE(lisp_p_release_lock)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_LOCK))
-        return lisp_wants("a lock", argv[0]);
+        return lisp_wants("a lock", NULL, argv[0]);
     if (l->owner != g_running->self)
         return lisp_fail("the thread ~S does not hold the lock ~S", g_running->self, argv[0]);
     next = first(&l->waiting);
@@ -604,7 +605,7 @@ LISP_PRIMITIVE(lisp_p_make_event)
     lisp name = name_of(argc, argv, 0);
 
     if (name != NIL && !lisp_is(name, LISP_STRING))
-        return lisp_wants("a string, or NIL, for the name of an event", name);
+        return lisp_wants("a string, or NIL, for the name of an event", "(OR STRING NULL)", name);
     e = lisp_alloc(LISP_EVENT, 0);
     e->name = name;
     return (lisp)(uintptr_t)e | LISP_TAG_OBJECT;
@@ -626,9 +627,9 @@ LISP_PRIMITIVE(lisp_p_signal_event) /* event, and how many times: once */
     int on;
 
     if (!lisp_is(argv[0], LISP_EVENT))
-        return lisp_wants("an event", argv[0]);
+        return lisp_wants("an event", NULL, argv[0]);
     if (!lisp_is_fixnum(times) || lisp_fixnum_value(times) < 1 || lisp_fixnum_value(times) > 1 << 30)
-        return lisp_wants("a number of times, a positive integer", times);
+        return lisp_wants("a number of times, a positive integer", "(INTEGER 1 1073741824)", times);
     on = arch_interrupts_off();
     e->count += times;
     wake_first(e);
@@ -690,7 +691,7 @@ LISP_PRIMITIVE(lisp_p_interrupt_event) /* :TIMER, a hundred times a second, or :
             }
             return lisp_roots.interrupts[i];
         }
-    return lisp_wants("a source of interrupts, :TIMER or :SERIAL", argv[0]);
+    return lisp_wants("a source of interrupts, :TIMER or :SERIAL", "(MEMBER :TIMER :SERIAL)", argv[0]);
 }
 
 /* A device's interrupt. A PCI device raises one by writing a number to an
@@ -716,7 +717,8 @@ LISP_PRIMITIVE(lisp_p_message_interrupt)
 
     (void)argc;
     if (!lisp_is_fixnum(argv[0]) || device < 0 || device > 0xffff)
-        return lisp_wants("the bus, device and function of a PCI device, as one number of 16 bits", argv[0]);
+        return lisp_wants("the bus, device and function of a PCI device, as one number of 16 bits",
+                          "(UNSIGNED-BYTE 16)", argv[0]);
     source = interrupt_message((uint32_t)device, message_arrived, &m);
     if (source == -1)
         return lisp_fail("nothing in this machine takes a device's message for an interrupt");
@@ -748,7 +750,7 @@ LISP_PRIMITIVE(lisp_p_wait_event)
     int on;
 
     if (!lisp_is(argv[0], LISP_EVENT))
-        return lisp_wants("an event", argv[0]);
+        return lisp_wants("an event", NULL, argv[0]);
     if (argc > 1 && argv[1] != NIL) {
         if (!ticks_of(argv[1], 1000, &ticks))
             return NIL;

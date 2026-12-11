@@ -1134,7 +1134,7 @@ static const struct {
       " (handler-case (find 1 '(1 2 3) :start 'a) (error (c) (princ-to-string c))))",
       "(\"\\\"abc\\\" has no part from 9 to 3\" \"#(1 2) has no part from 0 to 3\""
       " \"(1 2 3) has no part from -1 to 3\" \"(1 2 3) has no part from A to 3\")" },
-    { "(position-if #'evenp 5)", "error: POSITION-IF looks into a list, a string or a vector, and 5 is none" },
+    { "(position-if #'evenp 5)", "error: POSITION-IF takes a list, a string or a vector, and 5 is none" },
     /* Their kin (issue #84): FIND-IF-NOT and POSITION-IF-NOT, COUNT with
      * its -IF and its -IF-NOT, :TEST-NOT, and SEARCH; and then what took a
      * list alone and takes a string or a vector as well (issue #83), with
@@ -1150,14 +1150,14 @@ static const struct {
       "(5 0 2 2 1 2 2 NIL)" },
     { "(find 1 '(1 2 3) :test #'= :test-not #'=)", "error: FIND takes :TEST or :TEST-NOT, and not both" },
     { "(count 1 '(1 2) :end 3)", "error: (1 2) has no part from 0 to 3" },
-    { "(count-if #'evenp 'a)", "error: COUNT-IF looks into a list, a string or a vector, and A is none" },
+    { "(count-if #'evenp 'a)", "error: COUNT-IF takes a list, a string or a vector, and A is none" },
     { "(list (search \"a\" \"aba\") (search \"a\" \"aba\" :from-end t) (search \"ab\" \"abc\" :start2 1 :from-end t)"
       " (search \"xa\" \"ba\" :start1 1) (search \"a\" \"ba\" :end2 1) (search \"\" \"ab\" :from-end t)"
       " (search '(2 3) (vector 1 2 3)) (search '((1)) '((0) (1)) :key #'car :test-not #'/=))",
       "(0 2 NIL 1 NIL 2 1 1)" },
     { "(list (handler-case (search '(1) '(1 2) :end2 5) (error (c) (princ-to-string c)))"
-      " (handler-case (search \"a\" 5) (error (c) (princ-to-string c))))",
-      "(\"(1 2) has no part from 0 to 5\" \"SEARCH looks into a list, a string or a vector, and 5 is none\")" },
+      " (handler-case (search \"a\" 5) (type-error (c) (princ-to-string c))))",
+      "(\"(1 2) has no part from 0 to 5\" \"SEARCH takes a list, a string or a vector, and 5 is none\")" },
     { "(list (remove #\\a \"aba\") (remove 2 (vector 1 2 3) :test #'<) (remove-if-not #'evenp '(1 2 3 4))"
       " (every #'evenp (vector 2 5)) (some (lambda (c) (if (eql c #\\b) 'found)) \"ab\") (reduce #'list (vector 1 2 3))"
       " (reduce #'list \"ab\" :initial-value 0) (reduce #'+ nil))",
@@ -1175,7 +1175,7 @@ static const struct {
       " (handler-case (every #'evenp 5) (error (c) (princ-to-string c)))"
       " (handler-case (reverse 'a) (error (c) (princ-to-string c)))"
       " (handler-case (sort 5 #'<) (error (c) (princ-to-string c)))"
-      " (handler-case (subseq 5 0) (error (c) (princ-to-string c))))",
+      " (handler-case (subseq 5 0) (type-error (c) (princ-to-string c))))",
       "(\"REMOVE takes a list, a string or a vector, and 5 is none\" \"EVERY takes a list, a string or a vector, and 5"
       " is none\" \"REVERSE takes a list, a string or a vector, and A is none\" \"SORT takes a list, a string or a"
       " vector, and 5 is none\" \"SUBSEQ takes a list, a string or a vector, and 5 is none\")" },
@@ -1674,11 +1674,19 @@ static const struct {
       " \"the heap is full: there is no room for an object that large\")" },
     { "(make-string 2 :element-type 'character)",
       "error: #<FUNCTION MAKE-STRING> does not take the keyword argument :ELEMENT-TYPE" },
-    /* what GENSYM counts with is a variable */
-    { "(let ((*gensym-counter* 41)) (list (symbol-name (gensym)) (symbol-name (gensym)) *gensym-counter*))",
-      "(\"G41\" \"G42\" 43)" },
-    { "(let ((*gensym-counter* 'x)) (gensym))",
-      "error: *GENSYM-COUNTER* is X, and GENSYM counts with an integer that is not negative" },
+    /* what GENSYM counts with is a variable; a string is what the name begins with in the place of the G, and an
+       integer is the number of the name, which leaves the counter where it is (issue #462). GENTEMP's symbol is
+       in the package, and its numbers are its own */
+    { "(let ((*gensym-counter* 41)) (list (symbol-name (gensym)) (symbol-name (gensym \"ROW\"))"
+      " (symbol-name (gensym 7)) *gensym-counter*))",
+      "(\"G41\" \"ROW42\" \"G7\" 43)" },
+    { "(let* ((counter *gensym-counter*) (a (gentemp)) (b (gentemp \"ROW\"))) (list (eq a b) (char (symbol-name a) 0)"
+      " (subseq (symbol-name b) 0 3) (eq b (find-symbol (symbol-name b))) (= counter *gensym-counter*)))",
+      "(NIL #\\T \"ROW\" T T)" },
+    { "(let ((*gensym-counter* 'x)) (handler-case (gensym) (type-error (c) (list (princ-to-string c)"
+      " (type-error-expected-type c)))))",
+      "(\"*GENSYM-COUNTER* is X, and GENSYM counts with an integer that is not negative\""
+      " (INTEGER 0 4611686018427387902))" },
     /* memory as text */
     { "(let ((page (clara.unsafe:allocate-memory 1)))"
       " (setf (clara.unsafe:memory-32 page) #x21bbce68)"
@@ -1775,8 +1783,33 @@ static const struct {
       " (list (format nil \"~A\" c) (simple-condition-format-control c) (simple-condition-format-arguments c)))",
       "(\"1 and 2\" \"~A and ~A\" (1 2))" },
     { "(handler-case (error \"~A\" 1) (simple-error (c) (simple-condition-format-arguments c)))", "(1)" },
+    /* WRITE and WRITE-TO-STRING (issue #477): :ESCAPE tells PRIN1's text from PRINC's, and WRITE gives back what
+       it wrote */
+    { "(list (write-to-string '(1 \"a\" #\\b)) (write-to-string '(1 \"a\" #\\b) :escape nil)"
+      " (with-output-to-string (s) (write \"x\" :stream s) (write \"y\" :stream s :escape nil))"
+      " (write 5 :stream (make-string-output-stream)))",
+      "(\"(1 \\\"a\\\" #\\\\b)\" \"(1 a b)\" \"\\\"x\\\"y\" 5)" },
+    /* CONSTANTP (issue #461): what is its own value, a symbol whose value cannot be changed, and (QUOTE object);
+       and the two ends of the integers (issue #266), which are such symbols */
+    { "(list (constantp 1) (constantp \"text\") (constantp :key) (constantp 'pi) (constantp nil) (constantp ''a)"
+      " (constantp 'x) (constantp '(car x)) (constantp '(quote)) (constantp 'most-positive-fixnum)"
+      " most-positive-fixnum most-negative-fixnum)",
+      "(T T T T T T NIL NIL NIL T 4611686018427387903 -4611686018427387904)" },
     { "(multiple-value-list (ignore-errors (car 5)))",
       "(NIL #<TYPE-ERROR \"CAR wants a list, and 5 is not one\">)" },
+    /* a TYPE-ERROR that a function in C makes has what it was given and the type that it wanted (issue #476): a
+       type by its name, one that is worked out, a list for the end of a list that is no list, and NIL, which
+       nothing is of, where Common Lisp has no name for what is wanted */
+    { "(mapcar (lambda (form) (handler-case (eval form) (type-error (c) (list (type-error-datum c)"
+      " (type-error-expected-type c))))) '((car 5) (char \"abc\" 3) (length '(1 2 . 3)) (cl::%join '(\"a\" 5))))",
+      "((5 LIST) (3 (INTEGER 0 (3))) (3 LIST) ((\"a\" 5) NIL))" },
+    /* and the words of a type that are no names of COMMON-LISP's: a symbol of CLARA, keywords, and a number below
+       zero. The types are held against a list, since SATISFIES is written with its package until clos.lisp
+       exports it */
+    { "(equal (mapcar (lambda (form) (handler-case (eval form) (type-error (c) (type-error-expected-type c))))"
+      " '((clara:thread-name 5) (clara.unsafe:interrupt-event 5) (clara:float-to-digits 1.5 500)))"
+      " '((cl::satisfies clara:threadp) (member :timer :serial) (integer -400 400)))",
+      "T" },
     { "(ignore-errors (values 1 2))", "1 2" },
     /* what a type of condition says for itself (:REPORT): a function of the condition and a stream, by itself or
        by its name, or a string; of the type and of the types below it, until one says something else or the

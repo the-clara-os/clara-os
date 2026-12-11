@@ -6606,14 +6606,13 @@ taken, and why not the others, is here.
   walked (`%element`), and its length is asked for only when the walk
   came to its end, for the error's expected type, so a list that leads
   back into itself is never measured.
-- **What is no sequence is refused in the function's name, with a
-  TYPE-ERROR** (`%none`), by every function that is new, and by
-  REVERSE, NREVERSE, REDUCE, EVERY, SOME, SORT and REMOVE with its two,
-  which refused it in the same words with an error that was none: they
-  go through the same refusal. FIND, POSITION and COUNT, SEARCH, SUBSEQ
-  and MAP, with what MAP-INTO takes its elements from, refuse it with
-  an error that is no TYPE-ERROR, as they did, and so does every
-  function for a part that is not there (#473).
+- **Every sequence function refuses a non-sequence in its own name,
+  with a TYPE-ERROR** (`%none`). The new functions did that from the
+  start. REVERSE, NREVERSE, REDUCE, EVERY, SOME, SORT, REMOVE, REMOVE-IF
+  and REMOVE-IF-NOT used the same words with a plain error, and went
+  through `%none` in this change. FIND, POSITION, COUNT, SEARCH, SUBSEQ,
+  MAP and MAP-INTO followed in 0.0.135 (#473). A wrong bound still gets
+  a plain error from every one of them (#488).
 - **A refusal's TYPE-ERROR is made without MAKE-CONDITION**
   (`%type-error`). It is the condition that `(error 'simple-type-error
   :datum ... :expected-type ... :format-control ... :format-arguments
@@ -6801,23 +6800,176 @@ taken, and why not the others, is here.
   reader said that such a form is not held to what the number is. The
   digits are passed over now, and two entries of tools/language.txt ask
   for it.
-- **What it left.** The definition that names an application's package,
-  which is still not in a world that is made anew (#472); the older
-  functions on sequences, which refuse what is no sequence with an
-  error that is no TYPE-ERROR, and a part that is not there, which
-  every function refuses that way (#473); the kinds of sequence, which
-  MAKE-SEQUENCE with MERGE, MAP and CONCATENATE each know by a list of
-  names of their own, where the standard asks SUBTYPEP (#474); a form of
-  /home that fails with forms after it, which is evaluated a second
-  time (#475); and a TYPE-ERROR that the kernel makes, which has what
-  was given and not the type that was wanted, where 182 tests of the
-  ANSI suite end, 96 of them tests of the names from CAAR to CDDDDR
-  (#476). WRITE-TO-STRING is not there, and the suite asks it about
-  every error that it tests: 233 tests of the errors of what is new end
-  with other values for it, and with the function there under
-  PRIN1-TO-STRING's meaning, in a copy of the tree, 1,323 of the
-  suite's tests pass that do not (#477). The variables of the printer
-  and the reader are eighteen now (#468).
+- **What it left.** Five things are still open, each with an issue:
+  - A world made anew still lacks a definition that names an
+    application's package (#472).
+  - MAKE-SEQUENCE with MERGE, MAP and CONCATENATE each keep a list of
+    their own for the names of sequence types. The standard asks
+    SUBTYPEP (#474).
+  - The loader evaluates a form of /home a second time when it fails
+    with forms after it (#475).
+  - Every sequence function refuses a wrong bound with a plain error
+    (#488).
+  - The printer and the reader have eighteen variables to go (#468).
+
+  It also left three things that the next section settles: the older
+  sequence functions' refusal of a non-sequence (#473), the expected
+  type of the kernel's TYPE-ERRORs (#476), and WRITE-TO-STRING (#477).
+
+## A type in every TYPE-ERROR, WRITE, and five small names of Common Lisp (decided for issues #477, #476, #473, #470, #462, #461 and #266, 2026-12-10)
+
+These seven issues are one commit. Most of them stood between the ANSI
+suite and its tests of errors: the suite asks WRITE-TO-STRING about
+every error it tests, and it asks a TYPE-ERROR which type was wanted.
+Four of the issues listed ways to go. I took the first way of each, and
+this section says why. The other three name one thing to add.
+
+### WRITE and WRITE-TO-STRING (#477)
+
+- **What they take.** WRITE-TO-STRING takes `:escape`. WRITE takes
+  `:escape` and `:stream`. `:escape` is true when you leave it out,
+  which is the standard's value of `*PRINT-ESCAPE*`. With it the object
+  is written as PRIN1 writes it, without it as PRINC does. WRITE
+  returns the object.
+- **Every other keyword is refused.** `(write x :base 16)` is a
+  PROGRAM-ERROR. The second way took all of the standard's keywords and
+  looked at these two. A call that asks for base 16 would then print in
+  base 10 and say nothing. The third way waits for the printer's
+  variables (#468). When they arrive, each keyword comes with its
+  variable.
+- **Why the suite needs it.** Its `signals-error` calls `printable-p`
+  on every condition it catches, and `printable-p` calls
+  `(write-to-string object)`. Without the function no test of an error
+  could pass.
+
+### The type that was wanted (#476)
+
+- **Every refusal in C names its type beside its words.**
+  `lisp_wants("a list", "LIST", x)` makes the TYPE-ERROR: the words are
+  for a person, the type is for a program. The condition holds the
+  object in DATUM and the type in EXPECTED-TYPE. All 92 calls of
+  `lisp_wants` in the kernel's five files of primitives do this.
+- **The types are Common Lisp's own.** `lisp_type` reads one from a
+  text: `"LIST"`, `"(INTEGER 0)"`, `"(OR STRING SYMBOL CHARACTER)"`,
+  `"(MEMBER :TIMER :SERIAL)"`. A `#` stands for a number that C worked
+  out, so an index into something three long is refused with
+  `(INTEGER 0 (3))`, as ELT refuses it. Most of the types are the ones
+  SBCL names for the same refusal. A few are spelled another way:
+  SBCL writes `(INTEGER 0 2)` for that index.
+- **The type is exact.** Everything the function refuses is outside the
+  type, and everything it takes is inside. A handler counts on the
+  first half, and the suite checks it: `(typep datum expected-type)`
+  has to be false.
+- **NIL where Common Lisp has no name.** A lock, an event, a list of
+  strings and a function that is written in Lisp have no type name.
+  Those refusals name NIL, the type that nothing is of. That is the
+  second way of the issue, used only where the first has nothing to
+  say. A thread has a predicate, so its refusals name `(SATISFIES
+  CLARA:THREADP)`. Types of their own for the three are #489.
+- **A list that ends with something else.** `(length '(1 2 . 3))`
+  refuses the 3, not the list: the end is the object that is no list.
+  `lisp_wants_end` makes that error for LENGTH, APPEND and APPLY. SBCL
+  has the same datum.
+- **Two errors changed their kind.** A `*GENSYM-COUNTER*` that is no
+  count was a plain error and is a TYPE-ERROR now. DOTIMES and RANDOM
+  made TYPE-ERRORs without a type and name one now.
+- **Why not NIL for all.** The second way would have passed the suite's
+  check with one line of C. A program that reads the type would learn
+  nothing from it.
+- **What I left.** Some refusals are plain errors and no TYPE-ERRORs at
+  all: a call of what is no function, PARSE-INTEGER, COERCE, the
+  functions of a fill pointer (#492).
+
+### What is no sequence (#473)
+
+- FIND, POSITION and COUNT with their -IF and -IF-NOT, SEARCH, SUBSEQ,
+  MAP and MAP-INTO refuse what is no sequence through `%none`, as the
+  newer functions do. The condition is a TYPE-ERROR with SEQUENCE for
+  its type.
+- The words are now the same for all: `FIND takes a list, a string or a
+  vector, and 5 is none`.
+- A wrong `:start` or `:end` stays a plain error. The issue's second
+  way made it a TYPE-ERROR too. Every function on sequences refuses a
+  wrong bound, so that change is wider than this one, and SBCL has two
+  kinds of condition for it. It is #488.
+
+### COERCE asks about the object first (#470)
+
+- `made-of` in lisp/clos.lisp asked SUBTYPEP what the type was before
+  it looked at the object. A number that was to become a SHORT-FLOAT
+  cost six questions. Now each clause tests the object first, so a
+  number is asked about the float types and nothing else.
+- 81,910 calls of `(coerce i 'short-float)` take 0.20 s on the Mac
+  where they took 10.44 s. FORMAT.F.38 takes 1.6 s in CI's
+  container where it took 14.6 s, and SUBTRACT.4 takes 0.81 s
+  where it took 4.3 s.
+- The second way kept a table of type names in COERCE, which SUBTYPEP
+  already knows. The third made SUBTYPEP quicker for everybody, which
+  is a larger change and still open. The fourth gave a form more time
+  and left COERCE slow.
+
+### GENSYM and GENTEMP (#462)
+
+- GENSYM takes one argument or none. A string is what the name begins
+  with in place of `G`, and the counter goes up. An integer that is not
+  negative is the number of the name, and the counter stays. Anything
+  else is a TYPE-ERROR.
+- GENTEMP makes a symbol in a package: `T` or your prefix, then a
+  number. It counts with a counter of its own and passes over a name
+  that the package already has. It leaves `*GENSYM-COUNTER*` alone, as
+  SBCL's does.
+- GENTEMP's loop is written with TAGBODY and GO. LOOP's expansion calls
+  GENSYM, and in a world without the compiler that moved
+  `*GENSYM-COUNTER*` each time GENTEMP ran.
+
+### CONSTANTP (#461)
+
+- CONSTANTP is in C, beside the other predicates, because the mark of
+  a constant is there (`LISP_CONSTANT`).
+- It answers true for an object that is its own value, for a symbol
+  with the mark (T, NIL, a keyword, what DEFCONSTANT defined) and for
+  `(quote object)`. It answers NIL for every other form, which the
+  standard allows.
+- The second argument is an environment. Only NIL is taken until there
+  are environments (#438).
+
+### The ends of the integers (#266)
+
+MOST-POSITIVE-FIXNUM and MOST-NEGATIVE-FIXNUM are two DEFCONSTANTs in
+lisp/boot.lisp: 4611686018427387903 and -4611686018427387904.
+
+### What the suite found, and what I left
+
+- **A SUBTYPEP that fills the heap.** With CONSTANTP there, eight tests
+  reach SUBTYPEP with a NOT of an AND, and it uses all the memory there
+  is (#490). They end with a STORAGE-CONDITION, as they ended with an
+  error before.
+- **A heap that stays full.** After such an error the kernel refuses
+  whatever is long until it collects again, and four tests after the
+  first of the eight were refused the words of their own error (#491).
+  The suite's harness now collects after a test that ends with a
+  STORAGE-CONDITION (`run` in tools/ansi/rt.lisp). I did not change the
+  kernel's collector in this commit: when it collects after a full heap
+  is a decision of its own.
+- **Still open from the suite's run:** two `:allow-other-keys` in one
+  call (#309, WRITE.ERROR.4), and DO-EXTERNAL-SYMBOLS, where GENTEMP's
+  five tests of the suite stop (#422 names it).
+
+### How I checked it
+
+- The suite: 10,435 of its 21,953 tests pass in CI's container
+  on the Mac, where main's run counted 8,672. 1,763 pass that
+  did not, and none that passed stopped passing. ROADMAP.md has the
+  counts by cause.
+- 37 mistakes, planted one at a time in a copy of the tree. The first
+  round noticed 31. The other six showed what no check asked: the type
+  of an integer's refusal, the type of a bad `*GENSYM-COUNTER*`, an
+  environment given to CONSTANTP, a name that GENTEMP's package already
+  has, GENTEMP's own words, and GENTEMP's one value. Each has a check
+  now, and all 37 are noticed.
+- No refusal names a type that its object is of. I ran the suite with a
+  harness that prints what a failed test got, and no test of an error
+  failed for that.
 
 ## Conventions
 

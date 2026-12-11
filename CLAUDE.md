@@ -1315,16 +1315,19 @@ Rules:
   more than before the keywords, and with a vector for every list each
   DEFSTRUCT was 90 collections more in the boot that collects. DELETE and
   DELETE-DUPLICATES leave what they are given alone; NSUBSTITUTE, FILL
-  and REPLACE change it where it is. What is no sequence is refused
-  with a TYPE-ERROR in the function's own name (`%none`, through
-  `%by-kind` or `%sequence`). A TYPE-ERROR with words is made by
-  `%type-error`, here and wherever this file refuses an argument, and
-  not by `(error 'simple-type-error ...)`: MAKE-CONDITION looks through
-  the slots of the type for every argument, which is some 470
-  collections for each refusal that a text of the self-test asks for
-  in the boot that collects, and `%type-error` a twentieth of that. Which types
-  name a kind of sequence, for MAKE-SEQUENCE and MERGE, is in one
-  place (`%kind`).
+  and REPLACE change it where it is.
+  Every function on sequences refuses what is no sequence with a
+  TYPE-ERROR in its own name. Call `%none` for that: `%by-kind` and
+  `%sequence` do, and since issue #473 so do `%seek`, `%vector-of`,
+  `%map` and SUBSEQ. A wrong `:start` or `:end` is still a plain error
+  (issue #488).
+  Make a TYPE-ERROR that has words with `%type-error`, here and
+  wherever this file refuses an argument. Don't write `(error
+  'simple-type-error ...)`: MAKE-CONDITION looks through the slots of
+  the type for every argument. In the GC stress boot that costs some
+  470 collections for each refusal that a text of the self-test asks
+  for, and `%type-error` costs a twentieth of that. One place, `%kind`,
+  says which types name a kind of sequence for MAKE-SEQUENCE and MERGE.
   A list is never asked for its length where a
   walk will do: that it has not got a part shows when the walk comes to
   its end first, so `%part-end`, which measures, is for strings and
@@ -3849,14 +3852,23 @@ Rules:
 - After every one of those calls, look at `g_unwind.to` (or
   `lisp_unwinding()` outside eval.c) and return when it is set: a
   RETURN-FROM, a GO, a THROW or a condition is on its way out, and the
-  value in hand means nothing. An error is `return lisp_fail("... ~S
-  ...", x)`, with ~S and ~A for a `lisp` and ~Z for a C string; say what
-  went wrong in words, the way the fault reports do. It makes a
-  condition of the type ERROR. Where a program would want to tell the
-  error apart, `lisp_fail_as("TYPE-ERROR", "DATUM", x, "...")` makes one
-  of a type that lisp/boot.lisp defines, with a slot or with NULL for
-  none. A full stack or heap is a STORAGE-CONDITION, which no handler
-  for errors takes.
+  value in hand means nothing.
+- Report an error from C with `return lisp_fail("... ~S ...", x)`. ~S
+  and ~A take a `lisp`, ~Z takes a C string. Say what went wrong in
+  words, the way the fault reports do. `lisp_fail` makes a condition of
+  the type ERROR. Where a program would want to tell the error apart,
+  `lisp_fail_as("UNBOUND-VARIABLE", "NAME", x, "...")` makes one of a
+  type that lisp/boot.lisp defines, with a slot or with NULL for none.
+  A full stack or heap is a STORAGE-CONDITION, which no handler for
+  errors takes.
+- Make a TYPE-ERROR in C with `lisp_type_error(x, lisp_type("INTEGER"),
+  "...", ...)`, never with `lisp_fail_as`: the condition needs both what
+  was given and the type that was wanted (issue #476). `lisp_type` reads
+  a type from a text, as Common Lisp writes it: `"LIST"`, `"(INTEGER
+  0)"`, `"(OR STRING NULL)"`. A `#` in the text stands for the next
+  `int64_t` argument: `lisp_type("(INTEGER 0 (#))", length)`. The
+  object must not be of the type you name: a handler counts on that,
+  and so do the ANSI suite's tests of errors.
 - A package can be deleted (`delete-package`): it leaves the list that
   names are looked up in, and its symbols and what they hold go when
   nothing points to them any more. The five that the substrate holds in
@@ -3867,9 +3879,16 @@ Rules:
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in
   builtin.c and a row in `lisp_primitives`: its name, external in
-  COMMON-LISP unless it begins with %, and how many arguments it takes;
-  `lisp_wants("a list", x)` is the error for an argument of the wrong
-  kind. A function that calls a function it was given is written in
+  COMMON-LISP unless it begins with %, and how many arguments it takes.
+  `lisp_wants("a list", "LIST", x)` is the TYPE-ERROR for an argument of
+  the wrong kind: the words for a person, then the type for a program.
+  Name the type exactly: everything the function refuses there is
+  outside it, and everything it takes is inside. Pass NULL where Common
+  Lisp has no name for what you want (a lock, a list of strings): the
+  condition then names NIL, the type that nothing is of.
+  `lisp_wants_type` takes a type that you worked out with `lisp_type`,
+  and `lisp_wants_end(list, end)` refuses a list that ends with
+  something other than NIL. A function that calls a function it was given is written in
   Lisp, in boot.lisp, so that C never holds a list across the call. A
   name that begins with `CLARA:` or `CLARA.UNSAFE:` is in that package;
   the functions of thread.c and unsafe.c are declared in lisp.h with
@@ -4287,21 +4306,29 @@ Rules:
   next one is held against. A change to the language says in its pull
   request what the suite gained by it, and its entry in ROADMAP.md the
   new count.
-  The run took forty seconds on the Mac and a minute and a half on a
-  runner, and the Mac, the container below and the runner counted the
-  same 3,055, until 0.0.109: nearly all of that time was ten seconds in
-  every chapter for one form of the suite's that ClaraOS never came
-  back from, NCONC of a list with itself (issue #396). A run takes 45
-  seconds on a runner since. One test, SUBTRACT.4, takes seven to twelve
-  seconds there, and failed the job every other run whatever the pull
-  request changed while a form had ten (issue #430): read the summary's
-  "No longer passing" before taking a failed job for the change's
-  doing, and its list of the slowest tests for one that comes near
-  twenty. FORMAT.F.38 is such a one since 0.0.125: it passes in 16.6 s
-  in the container on the Mac and runs out of time on a runner, so the
-  Mac counts one test more than a runner does, and a runner that is
-  quick enough to pass it once makes the next slow one fail the job
-  (issue #470).
+  How long a run takes. Until 0.0.109 a run took forty seconds on the
+  Mac and a minute and a half on a runner. Nearly all of that went to
+  one form of the suite's that ClaraOS never came back from, NCONC of a
+  list with itself, which cost ten seconds in every chapter (issue
+  #396). Since then a run takes 45 seconds on a runner.
+  A test that comes near the twenty seconds a form has is a trap: it
+  passes on a quick machine and runs out of time on a slow one, and
+  then the job fails whatever the pull request changed. SUBTRACT.4 did
+  that while a form had ten seconds (issue #430). FORMAT.F.38 did it
+  from 0.0.125 to 0.0.135: it coerces a number some 80,000 times, and
+  COERCE asked SUBTYPEP six times for each (issue #470). Since 0.0.136
+  COERCE looks at the object first, and the test takes 1.6 s in the
+  container on the Mac. One test is slow on every machine:
+  GET-UNIVERSAL-TIME.3 waits five seconds for the clock. So read the
+  summary's "No longer passing" before you take a failed job for the
+  change's doing, and read its list of the slowest tests for one that
+  comes near twenty.
+  A test that fills the heap. Eight tests end with a STORAGE-CONDITION,
+  because SUBTYPEP fills the heap (issue #490). After a full heap the
+  kernel refuses whatever is long until it collects again (issue #491),
+  and the next tests would be refused the words of their own errors.
+  So `run` in rt.lisp collects after a test that ends with a
+  STORAGE-CONDITION. Take that guard out when #491 is closed.
   In the container `make ansi` needs git as well, which the list of
   CI's packages does not have.
   The workflow can only be started by hand once it is on main; a change

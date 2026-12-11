@@ -710,7 +710,15 @@ int  lisp_unwinding(void);
 lisp lisp_fail(const char *control, ...);   /* an error: ~S and ~A take a lisp, ~X an integer for hexadecimal, ~Z a C
                                                string. Returns NIL, to be returned */
 lisp lisp_fail_as(const char *type, const char *slot, lisp value, const char *control, ...);
-lisp lisp_wants(const char *what, lisp x);  /* the error of a primitive that was given x where it wants something else */
+lisp lisp_type_error(lisp datum, lisp expected, const char *control, ...); /* a TYPE-ERROR: what was given, and the
+                                               type that was wanted, which it is not of */
+lisp lisp_type(const char *text, ...);      /* the type that a text names: "LIST", "(INTEGER 0)", "(OR STRING NULL)".
+                                               A # is the next of the int64_t that follow: "(INTEGER 0 (#))" */
+lisp lisp_wants(const char *what, const char *type, lisp x); /* the TYPE-ERROR of a primitive that was given x: what it
+                                               wants in words, and as the text of a type, or NULL where Common Lisp has
+                                               no name for it (the condition then names NIL, which nothing is of) */
+lisp lisp_wants_type(const char *what, lisp type, lisp x); /* the same with a type that was worked out */
+lisp lisp_wants_end(lisp list, lisp end);   /* and for a list that ends with something other than NIL */
 lisp lisp_error(lisp condition);            /* a condition from C that somebody has to handle: to the handler that
                                                takes it, and with none to the top level. Returns NIL */
 lisp lisp_signal(lisp condition, int error); /* SIGNAL and ERROR as Lisp calls them: the handlers are asked now, the

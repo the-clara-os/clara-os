@@ -999,6 +999,9 @@
         (dotimes (index (length sequence) (reverse result))
           (push (aref sequence index) result)))))
 
+;; Each clause asks what the object is before it asks what the type is:
+;; SUBTYPEP is the dear question of the two, and a number is asked about
+;; the float types and nothing else (issue #470).
 (defun made-of (object type)
   (let ((sequence (or (listp object) (vectorp object))))
     (cond ((and sequence (subtypep type 'list))
@@ -1015,18 +1018,18 @@
              (dolist (element elements vector)
                (setf (svref vector index) element
                      index (1+ index)))))
-          ((and (subtypep type 'character) (stringp object) (= (length object) 1))
+          ((and (stringp object) (= (length object) 1) (subtypep type 'character))
            (char object 0))
-          ((and (subtypep type 'character) (symbolp object) (= (length (symbol-name object)) 1))
+          ((and (symbolp object) (= (length (symbol-name object)) 1) (subtypep type 'character))
            (char (symbol-name object) 0))
-          ((and (subtypep type 'function) object (symbolp object) (fboundp object))
+          ((and object (symbolp object) (fboundp object) (subtypep type 'function))
            (symbol-function object))
-          ((and (subtypep type 'function) (consp object) (eq (car object) 'lambda))
+          ((and (consp object) (eq (car object) 'lambda) (subtypep type 'function))
            (eval (list 'function object)))
-          ((and (numberp object) (subtypep type 'double-float))
-           (float object 1.0d0))
           ((and (numberp object) (subtypep type 'single-float))
            (float object 1.0))
+          ((and (numberp object) (subtypep type 'double-float))
+           (float object 1.0d0))
           ((and (integerp object) (subtypep type 'float))
            (float object))
           (t (error "~S cannot be made into the type ~S" object type)))))
