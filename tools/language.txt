@@ -988,3 +988,389 @@ T
 (T T)
 > (list most-positive-fixnum most-negative-fixnum (1+ (1- most-positive-fixnum)) (1- (1+ most-negative-fixnum)))
 (4611686018427387903 -4611686018427387904 4611686018427387903 -4611686018427387904)
+> (list (fifth '(1 2 3 4 5 6 7 8 9 10)) (sixth '(1 2 3 4 5 6 7 8 9 10)) (seventh '(1 2 3 4 5 6 7 8 9 10))
+  (eighth '(1 2 3 4 5 6 7 8 9 10)) (ninth '(1 2 3 4 5 6 7 8 9 10)) (tenth '(1 2 3 4 5 6 7 8 9 10)) (tenth '(1
+  2)))
+(5 6 7 8 9 10 NIL)
+> (let ((l (list 1 2 3 4 5 6 7 8 9 10))) (setf (fifth l) 'e (sixth l) 'f (seventh l) 'g (eighth l) 'h (ninth l)
+  'i (tenth l) 'j (fourth l) 'd) l)
+(1 2 3 D E F G H I J)
+> (list (last '(1 2 3)) (last '(1 2 3) 0) (last '(1 2 3) 2) (last '(1 2 3) 5) (last '(1 2 . 3)) (last '(1 2 . 3)
+  0) (last '(1 2 . 3) 2) (last nil) (last nil 3))
+((3) NIL (2 3) (1 2 3) (2 . 3) 3 (1 2 . 3) NIL NIL)
+> (handler-case (last '(1 2 3) -1) (type-error (c) (list (type-error-datum c) (typep -1
+  (type-error-expected-type c)))))
+(-1 NIL)
+> (handler-case (last '(1 2 3) 'a) (type-error (c) (type-error-datum c)))
+A
+> (list (butlast '(1 2 3)) (butlast '(1 2 3) 0) (butlast '(1 2 3) 2) (butlast '(1 2 3) 3) (butlast '(1 2 3) 9)
+  (butlast '(1 2 . 3)) (butlast nil))
+((1 2) (1 2 3) (1) NIL NIL (1) NIL)
+> (let* ((l (list 1 2 3 4)) (b (butlast l))) (list l b (eq l b)))
+((1 2 3 4) (1 2 3) NIL)
+> (let ((l (list 1 2 3 4))) (list (nbutlast l) l (nbutlast l 2) l (nbutlast l 1) l (nbutlast nil) (nbutlast
+  (list 1 2 3) 0) (nbutlast (list* 1 2 3) 1)))
+((1) (1) (1) (1) NIL (1) NIL (1 2 3) (1))
+> (handler-case (butlast 'a) (type-error (c) (type-error-datum c)))
+A
+> (handler-case (butlast '(1 2) -1) (type-error (c) (type-error-datum c)))
+-1
+> (handler-case (nbutlast 'a) (type-error (c) (type-error-datum c)))
+A
+> (let* ((l (list 1 2 3 4)) (tail (cddr l))) (list (tailp tail l) (tailp nil l) (tailp (list 3 4) l) (tailp l l)
+  (tailp 5 '(1 2 . 5)) (tailp 5.0 '(1 2 . 5)) (tailp nil nil) (tailp 'a nil)))
+(T T NIL T T NIL T NIL)
+> (let* ((l (list 1 2 3 4)) (tail (cddr l))) (list (ldiff l tail) (ldiff l nil) (ldiff l l) (ldiff l (list 3 4))
+  (ldiff '(1 2 . 5) 5) (ldiff '(1 2 . 5) 6) (ldiff nil nil) (eq l (ldiff l nil))))
+((1 2) (1 2 3 4) NIL (1 2 3 4) (1 2) (1 2 . 5) NIL NIL)
+> (handler-case (ldiff 'a 'b) (type-error (c) (type-error-datum c)))
+A
+> (list (revappend '(1 2 3) '(a b)) (revappend nil '(a)) (revappend '(1 2) 5) (nreconc (list 1 2 3) '(a b))
+  (nreconc nil 'a))
+((3 2 1 A B) (A) (2 1 . 5) (3 2 1 A B) A)
+> (let ((l (list 1 2 3)) (tail (list 'a))) (list (eq tail (cdddr (nreconc l tail))) l))
+(T (1 A))
+> (list (maplist #'identity '(1 2 3)) (maplist #'list '(1 2 3) '(a b)) (maplist #'car nil) (maplist (lambda (a
+  b) (+ (car a) (car b))) '(1 2 3) '(10 20 30)))
+(((1 2 3) (2 3) (3)) (((1 2 3) (A B)) ((2 3) (B))) NIL (11 22 33))
+> (let ((seen nil)) (list (mapl (lambda (rest) (push rest seen)) '(1 2 3)) seen (mapl (lambda (a b) (push (list
+  (car a) (car b)) seen)) '(1 2) '(x y z)) seen))
+((1 2 3) ((3) (2 3) (1 2 3)) (1 2) ((2 Y) (1 X) (3) (2 3) (1 2 3)))
+> (list (mapcon #'copy-list '(1 2 3)) (mapcon (lambda (a b) (list (car a) (car b))) '(1 2 3) '(a b)) (mapcon
+  #'list nil))
+((1 2 3 2 3 3) (1 A 2 B) NIL)
+> (list (member 2 '(1 2 3)) (member 2 '(1 2 3) :test #'<) (member 2 '(1 2 3) :test-not #'=) (member 2 '((1) (2)
+  (3)) :key #'car) (member '(2) '((1) (2)) :test #'equal) (member 2 '(1 2 3) :key nil) (member 5 '(1 2 3))
+  (member nil '(1 nil 3)))
+((2 3) (3) (1 2 3) ((2) (3)) ((2)) (2 3) NIL (NIL 3))
+> (list (member-if #'evenp '(1 2 3)) (member-if #'evenp '((1) (2) (3)) :key #'car) (member-if #'evenp '(1 3))
+  (member-if-not #'evenp '(2 4 5 6)) (member-if-not #'evenp '((2) (3)) :key #'car) (member-if-not #'evenp '(2
+  4)) (member-if #'evenp nil))
+((2 3) ((2) (3)) NIL (5 6) ((3)) NIL NIL)
+> (handler-case (member 1 '(1) :test #'eql :test-not #'eql) (error () :refused))
+:REFUSED
+> (handler-case (member 1 'a) (type-error (c) (type-error-datum c)))
+A
+> (handler-case (member-if #'evenp '(1 . 2)) (type-error (c) (type-error-datum c)))
+2
+> (list (adjoin 1 '(1 2)) (adjoin 3 '(1 2)) (adjoin 1 '(2) :test-not #'=) (adjoin 3 '(1 2) :test-not #'=)
+  (adjoin '(1) '((1) (2)) :key #'car) (adjoin '(3) '((1) (2)) :key #'car :test-not #'/=) (adjoin 1 nil) (adjoin
+  2 '(1 2) :key nil))
+((1 2) (3 1 2) (2) (1 2) ((1) (2)) ((3) (1) (2)) (1) (1 2))
+> (let ((l nil)) (pushnew 1 l) (pushnew 1 l) (pushnew 2 l :test-not #'/=) (pushnew 3 l :test #'<) l)
+(3 2 1)
+> (list (assoc 1 '((1 . a) (2 . b))) (assoc 1 '((1 . a) (2 . b)) :test-not #'=) (assoc 2 '((1 . a) nil (2 . b)))
+  (assoc 3 '((1 . a))) (assoc 2 '(((1) . a) ((2) . b)) :key #'car) (assoc 1.5 '((1 . a) (2 . b)) :test #'<)
+  (assoc nil '((nil . 1))) (assoc 1 '((1 . a)) :key nil))
+((1 . A) (2 . B) (2 . B) NIL ((2) . B) (2 . B) (NIL . 1) (1 . A))
+> (list (assoc-if #'evenp '((1 . one) (2 . two))) (assoc-if #'evenp '((1 . one) nil (3 . three))) (assoc-if
+  #'evenp '(((1) . a) ((2) . b)) :key #'car) (assoc-if-not #'evenp '((2 . two) (1 . one))) (assoc-if-not #'evenp
+  '(((2) . a) ((3) . b)) :key #'car))
+((2 . TWO) NIL ((2) . B) (1 . ONE) ((3) . B))
+> (list (rassoc 2 '((a . 1) (b . 2))) (rassoc 2 '((a . 1) (b . 2)) :test-not #'=) (rassoc 2 '((a . 1) nil (b .
+  2)) :test #'<=) (rassoc 3 '((a . 1))) (rassoc 2 '((a 1) (b 2)) :key #'car) (rassoc-if #'evenp '((a . 1) (b .
+  2))) (rassoc-if-not #'evenp '((a . 2) (b . 1))) (rassoc-if #'evenp '((a 1) (b 2)) :key #'car) (rassoc-if-not
+  #'evenp '((a 2) (b 1)) :key #'car))
+((B . 2) (A . 1) (B . 2) NIL (B 2) (B . 2) (B . 1) (B 2) (B 1))
+> (handler-case (assoc 1 '(a)) (type-error (c) (type-error-datum c)))
+A
+> (handler-case (rassoc 1 '((a . 2) b)) (type-error (c) (type-error-datum c)))
+B
+> (list (acons 'a 1 nil) (acons 'a 1 '((b . 2))) (acons 1 2 3))
+(((A . 1)) ((A . 1) (B . 2)) ((1 . 2) . 3))
+> (list (pairlis '(a b) '(1 2)) (pairlis '(a b) '(1 2) '((c . 3))) (pairlis nil nil))
+(((B . 2) (A . 1)) ((B . 2) (A . 1) (C . 3)) NIL)
+> (handler-case (pairlis '(a b) '(1)) (error () :refused))
+:REFUSED
+> (let* ((a (list (cons 1 2) (cons 3 4) nil 5)) (c (copy-alist a))) (list c (eq a c) (eq (car a) (car c)) (eq
+  (cdr a) (cdr c)) (progn (rplacd (car c) 9) a)))
+(((1 . 9) (3 . 4) NIL 5) NIL NIL NIL ((1 . 2) (3 . 4) NIL 5))
+> (let* ((tree (list (list 1 2) (list 3 (list 4)) 5)) (copy (copy-tree tree))) (list copy (equal tree copy) (eq
+  tree copy) (eq (car tree) (car copy)) (eq (cadadr tree) (cadadr copy)) (copy-tree 5) (copy-tree nil)
+  (copy-tree '(1 . 2)) (copy-tree '((1 . 2) . (3 . 4)))))
+(((1 2) (3 (4)) 5) T NIL NIL NIL 5 NIL (1 . 2) ((1 . 2) 3 . 4))
+> (list (tree-equal '(1 (2 3)) '(1 (2 3))) (tree-equal '(1 (2 3)) '(1 (2 4))) (tree-equal '(1 2) '(1 2 3))
+  (tree-equal 1 1) (tree-equal '("a") '("a")) (tree-equal '("a") '("a") :test #'equal) (tree-equal '(1 (2)) '(2
+  (3)) :test (lambda (a b) (or (and (null a) (null b)) (and (numberp a) (numberp b) (< a b))))) (tree-equal '(1
+  (2)) '(1 (2)) :test-not (lambda (a b) (and (numberp a) (numberp b) (/= a b)))) (tree-equal nil nil)
+  (tree-equal '(1 . 2) '(1 . 2)) (tree-equal '(1) 1) (tree-equal 1 '(1)))
+(T NIL NIL T NIL T T T T T NIL NIL)
+> (let ((tree '(a (b c) (a . b) b))) (list (subst 'x 'b tree) tree (subst 'x 'b 'b) (subst 'x 'b 'c) (subst 'x
+  '(b c) tree) (subst 'x '(b c) tree :test #'equal) (subst 'x 'q tree)))
+((A (X C) (A . X) X) (A (B C) (A . B) B) X C (A (B C) (A . B) B) (A X (A . B) B) (A (B C) (A . B) B))
+> (list (subst 'x 2 '(1 2 (3 2) . 2)) (subst 'x 2 '(1 2 (3 2) . 2) :test (lambda (a b) (and (numberp b) (< a
+  b)))) (subst 'x 2 '(1 2 (3 2)) :test-not (lambda (a b) (or (consp b) (null b) (/= a b)))) (subst 'x 1 '((1 2)
+  (3 4)) :key (lambda (n) (if (consp n) (car n)))) (subst 'x 2 '(1 2) :key nil))
+((1 X (3 X) . X) (1 2 (X 2) . 2) (1 X (3 X)) (X (3 4)) (1 X))
+> (list (subst-if 'x #'numberp '(1 a (2 b) . 3)) (subst-if 'x #'consp '(1 (2))) (subst-if 'x #'evenp '((1) (2)
+  3) :key (lambda (n) (if (consp n) (if (integerp (car n)) (car n) 1) (if (integerp n) 1 1)))) (subst-if-not 'x
+  #'listp '(1 a (2 b))) (subst-if-not 'x #'consp '(1 2)))
+((X A (X B) . X) X ((1) X 3) (X X (X X)) (X X . X))
+> (let ((tree (list 'a (list 'b 'c) 'b))) (list (nsubst 'x 'b tree) tree (nsubst 'x 'b 'b) (nsubst-if 'y
+  #'numberp (list 1 (list 2 'a) 3)) (nsubst-if-not 'z #'listp (list 1 (list 2)))))
+((A (X C) X) (A (X C) X) X (Y (Y A) Y) (Z (Z)))
+> (let ((tree (list 1 2 (list 3 2)))) (list (eq tree (nsubst 'x 2 tree)) tree (nsubst 'x 2 (list* 1 2 2))
+  (nsubst 'x 2 (list 1 2) :test (lambda (a b) (and (numberp b) (< a b)))) (nsubst 'x 2 (list 1 2 3) :test-not
+  #'(lambda (a b) (or (listp b) (>= a b))))))
+(T (1 X (3 X)) (1 X . X) (1 2) (1 2 X))
+> (list (sublis '((a . 1) (b . 2)) '(a (b c) a . b)) (sublis nil '(a b)) (sublis '((a . 1)) 'a) (sublis '(((a) .
+  1)) '((a) b)) (sublis '(((a) . 1)) '((a) b) :test #'equal) (sublis '((1 . x) (5 . y) (10 . z)) (list 0 3 8 20)
+  :test (lambda (x y) (and (integerp x) (integerp y) (< x y)))) (sublis '((1 . x)) '(1 2) :test-not (lambda (x
+  y) (or (consp x) (null x) (/= x y)))) (sublis '((1 . 2) (a . b)) '(1 2 a b) :key nil) (sublis '((nil . z))
+  '(a)))
+((1 (2 C) 1 . 2) (A B) 1 ((A) B) (1 B) (X Y Z 20) (X 2) (2 2 B B) (A . Z))
+> (let ((tree (list 'a (list 'b 'c) 'a))) (list (nsublis '((a . 1) (b . 2)) tree) tree (nsublis '((a . 1)) 'a)
+  (nsublis '((x . 1)) (list 'a 'b)) (nsublis '((b . 2)) (list* 'a 'b 'b))))
+((1 (2 C) 1) (1 (2 C) 1) 1 (A B) (A 2 . 2))
+> (list (sort (union '(1 2) '(2 3)) #'<) (sort (union '(1 2) nil) #'<) (sort (union nil '(1 2)) #'<) (union nil
+  nil) (length (union '(1 2) '(2.0 3) :test #'=)) (sort (union '((1) (2)) '((2) (3)) :key #'car) #'< :key #'car)
+  (sort (union '(1 2) '(2 3) :test-not #'/=) #'<) (sort (union '(1 2 3) '(2 3 4) :key nil) #'<))
+((1 2 3) (1 2) (1 2) NIL 3 ((1) (2) (3)) (1 2 3) (1 2 3 4))
+> (list (sort (intersection '(1 2 3) '(2 3 4)) #'<) (intersection '(1 2) '(3 4)) (intersection nil '(1))
+  (intersection '(1) nil) (sort (intersection '((1) (2)) '((2) (3)) :key #'car) #'< :key #'car) (sort
+  (intersection '(1 2 3) '(2 3 5) :test #'=) #'<) (sort (intersection '(1 2 3) '(2 3) :test-not #'/=) #'<))
+((2 3) NIL NIL NIL ((2)) (2 3) (2 3))
+> (list (sort (set-difference '(1 2 3) '(2)) #'<) (set-difference '(1 2) '(1 2)) (sort (set-difference '(1 2)
+  nil) #'<) (set-difference nil '(1)) (sort (set-difference '((1) (2) (3)) '((2)) :key #'car) #'< :key #'car)
+  (sort (set-difference '(1 2 3) '(2.0) :test #'=) #'<) (sort (set-difference '(1 2 3) '(2) :test-not #'/=)
+  #'<))
+((1 3) NIL (1 2) NIL ((1) (3)) (1 3) (1 3))
+> (list (sort (set-exclusive-or '(1 2 3) '(2 3 4)) #'<) (set-exclusive-or '(1 2) '(2 1)) (sort (set-exclusive-or
+  '(1 2) nil) #'<) (sort (set-exclusive-or nil '(1 2)) #'<) (sort (set-exclusive-or '((1) (2)) '((2) (3)) :key
+  #'car) #'< :key #'car) (sort (set-exclusive-or '(1 2) '(2.0 3) :test #'=) #'<) (sort (set-exclusive-or '(1 2)
+  '(2 3) :test-not #'/=) #'<))
+((1 4) NIL (1 2) (1 2) ((1) (3)) (1 3) (1 3))
+> (list (intersection '(1 2 3) '(10 20 30) :test (lambda (a b) (= (* 10 a) b))) (set-difference '(1 2 3) '(10
+  30) :test (lambda (a b) (= (* 10 a) b))) (length (union '(1 2) '(10 30) :test (lambda (a b) (= (* 10 a) b))))
+  (set-exclusive-or '(1 2) '(10 30) :test (lambda (a b) (= (* 10 a) b))) (subsetp '(1 2) '(10 20 30) :test
+  (lambda (a b) (= (* 10 a) b))) (subsetp '(10 20) '(1 2 3) :test (lambda (a b) (= (* 10 a) b))))
+((3 2 1) (2) 3 (30 2) T NIL)
+> (list (subsetp '(1) '(1 2)) (subsetp '(1 3) '(1 2)) (subsetp nil '(1)) (subsetp nil nil) (subsetp '(1) nil)
+  (subsetp '((1)) '((1) (2)) :key #'car) (subsetp '(1 2) '(1.0 2.0) :test #'=) (subsetp '(1 2) '(1 2) :test-not
+  #'/=) (subsetp '(1 1) '(1)))
+(T NIL T T NIL T T T T)
+> (list (sort (nunion (list 1 2) (list 2 3)) #'<) (sort (nintersection (list 1 2 3) (list 2 3 4)) #'<) (sort
+  (nset-difference (list 1 2 3) (list 2)) #'<) (sort (nset-exclusive-or (list 1 2 3) (list 2 3 4)) #'<) (length
+  (nunion (list 1 2) (list 2.0 3) :test #'=)) (sort (nintersection (list '(1) '(2)) (list '(2)) :key #'car) #'<
+  :key #'car))
+((1 2 3) (2 3) (1 3) (1 4) 3 ((2)))
+> (handler-case (union '(1) '(2) :test #'eql :test-not #'eql) (error () :refused))
+:REFUSED
+> (handler-case (union '(1) 'a) (type-error (c) (type-error-datum c)))
+A
+> (handler-case (intersection 'a '(1)) (type-error (c) (type-error-datum c)))
+A
+> (list (multiple-value-list (get-properties '(a 1 b 2 c 3) '(b c))) (multiple-value-list (get-properties '(a 1
+  b 2) '(z))) (multiple-value-list (get-properties nil '(a))) (multiple-value-list (get-properties '(a 1) nil))
+  (multiple-value-list (get-properties '(a 1 b 2 a 3) '(a))))
+((B 2 (B 2 C 3)) (NIL NIL NIL) (NIL NIL NIL) (NIL NIL NIL) (A 1 (A 1 B 2 A 3)))
+> (let ((p (list 'a 1 'b 2 'c 3))) (list (remf p 'b) p (remf p 'a) p (remf p 'z) p (remf p 'c) p (remf p 'c)))
+(T (A 1 C 3) T (C 3) NIL (C 3) T NIL NIL)
+> (let ((v (vector (list 'a 1 'b 2))) (i 0)) (list (remf (aref v (progn (incf i) 0)) 'a) v i (remf (aref v 0)
+  'b) v))
+(T #(NIL) 1 T #(NIL))
+> (let ((s (list (list 'a 1 'a 2)))) (list (remf (car s) 'a) s))
+(T ((A 2)))
+> (list (funcall (complement #'evenp) 3) (funcall (complement #'evenp) 2) (funcall (complement #'<) 1 2)
+  (funcall (complement #'member) 1 '(1 2)) (mapcar (complement #'null) '(1 nil)) (funcall (complement
+  (constantly nil))))
+(T NIL NIL NIL (T NIL) T)
+> (list (funcall (constantly 5) 'anything) (funcall (constantly 5)) (funcall (constantly nil) 1 2 3) (mapcar
+  (constantly 'x) '(1 2 3)) (multiple-value-list (funcall (constantly 1) 2)))
+(5 5 NIL (X X X) (1))
+> (list (handler-case (last 'a 2) (type-error (c) (type-error-datum c))) (handler-case (pairlis 'a '(1))
+  (type-error (c) (type-error-datum c))) (handler-case (pairlis '(a . b) '(c . d)) (type-error (c)
+  (type-error-datum c))))
+(A A B)
+> (let* ((inner (list 1 2)) (tree (list 0 inner))) (list (nsubst 'x 1 tree) (eq (cadr tree) inner) inner
+  (nsublis '((2 . y)) tree) (eq (cadr tree) inner) inner))
+((0 (X Y)) T (X Y) (0 (X Y)) T (X Y))
+> (list (subst 'x 2 '(1 (1 2)) :key (lambda (leaf) (if (integerp leaf) (1+ leaf) leaf))) (sublis '((2 . two))
+  '(1 (1 2)) :key (lambda (leaf) (if (integerp leaf) (1+ leaf) leaf))))
+((X (X 2)) (TWO (TWO 2)))
+> (list (make-array 3 :initial-contents '(1 2 3)) (make-array 3 :initial-contents #(a b c)) (make-array 2
+  :initial-contents "ab") (make-array 0) (make-array '(3) :initial-element 'x))
+(#(1 2 3) #(A B C) #(#\a #\b) #() #(X X X))
+> (list (make-array 3 :element-type 'single-float :initial-element 0.0) (make-array 2 :element-type t
+  :initial-element 'x) (make-array 3 :element-type 'character :initial-element #\a) (make-array 2 :element-type
+  'bit :initial-element 1) (stringp (make-array 3 :element-type 'character)) (length (make-array 3 :element-type
+  'character)))
+(#(0.0 0.0 0.0) #(X X) "aaa" #*11 T 3)
+> (let ((s (make-array 0 :element-type 'character :fill-pointer 0 :adjustable t))) (vector-push-extend #\h s)
+  (vector-push-extend #\i s) (list s (length s) (stringp s) (string= s "hi") (char s 1) (concatenate 'string s
+  "!") (string-upcase s) (equal s "hi") (simple-string-p s) (simple-string-p "hi") (string< "ha" s) (subseq s 1)
+  (intern s) (parse-integer (make-array 3 :element-type 'character :fill-pointer 2 :initial-contents "125"))))
+("hi" 2 T T #\i "hi!" "HI" T NIL T 1 "i" |hi| 12)
+> (let ((s (make-array 3 :element-type 'character :fill-pointer 1 :initial-contents "abc"))) (list s (aref s 2)
+  (char s 2) (setf (char s 1) #\x) (setf (fill-pointer s) 3) s (format nil "~A-~S" s s) (string-trim "a" s)
+  (symbol-name (make-symbol s)) (position #\x s) (reverse s) (with-output-to-string (o) (write-string s o))))
+("axc" #\c #\c #\x 3 "axc" "axc-\"axc\"" "xc" "axc" 1 "cxa" "axc")
+> (let ((a (make-array '(2 3) :initial-element 0))) (setf (aref a 1 2) 'x (aref a 0 0) 'y) (list a (aref a 1 2)
+  (array-dimensions a) (array-rank a) (array-total-size a) (array-dimension a 1) (arrayp a) (vectorp a)
+  (array-in-bounds-p a 1 2) (array-in-bounds-p a 2 0) (array-row-major-index a 1 2) (row-major-aref a 5) (setf
+  (row-major-aref a 1) 'z) a))
+(#2A((Y Z 0) (0 0 X)) X (2 3) 2 6 3 T NIL T NIL 5 X Z #2A((Y Z 0) (0 0 X)))
+> (list (make-array '(2 2) :initial-contents '((1 2) (3 4))) (make-array '(2 2) :initial-contents '(#(1 2)
+  "ab")) (make-array nil :initial-element 7) (aref (make-array nil :initial-element 7)) (make-array '(0 2))
+  (make-array '(2 0)) (make-array '(2 1 2) :initial-contents '(((1 2)) ((3 4)))))
+(#2A((1 2) (3 4)) #2A((1 2) (#\a #\b)) #0A7 7 #2A() #2A(() ()) #3A(((1 2)) ((3 4))))
+> (list (arrayp (vector)) (arrayp "a") (arrayp 5) (arrayp nil) (arrayp (make-array '(2 2))) (simple-vector-p
+  (vector 1)) (simple-vector-p (make-array 2 :fill-pointer 0)) (simple-vector-p "a") (vectorp (make-array '(2
+  2))) (stringp (make-array 2 :element-type 'character :fill-pointer 1)) (array-rank "abc") (array-dimensions
+  "abc") (array-total-size (vector 1 2)) (array-rank (make-array nil)) (array-dimensions (make-array nil)))
+(T T NIL NIL T T NIL NIL NIL T 1 (3) 2 0 NIL)
+> (list (array-element-type "abc") (array-element-type (make-array 2 :element-type 'bit)) (array-element-type
+  (vector 1)) (array-element-type (make-array '(2 2))) (upgraded-array-element-type 'bit)
+  (upgraded-array-element-type 'character) (upgraded-array-element-type t) (upgraded-array-element-type
+  '(integer 0 1)) (upgraded-array-element-type '(mod 2)) (upgraded-array-element-type 'symbol) (list (>=
+  array-rank-limit 8) (>= array-dimension-limit 1024) (>= array-total-size-limit 1024)))
+(CHARACTER BIT T T BIT CHARACTER T BIT BIT T (T T T))
+> (let* ((a (make-array 6 :initial-contents '(0 1 2 3 4 5))) (d (make-array 3 :displaced-to a
+  :displaced-index-offset 2))) (setf (aref d 0) 'x) (list d a (length d) (multiple-value-list
+  (array-displacement d)) (multiple-value-list (array-displacement a)) (reverse d) (position 3 d)
+  (array-dimensions d)))
+(#(X 3 4) #(0 1 X 3 4 5) 3 (#(0 1 X 3 4 5) 2) (NIL 0) #(4 3 X) 1 (3))
+> (let* ((s (make-array 5 :element-type 'character :initial-contents "hello")) (d (make-array 3 :element-type
+  'character :displaced-to s :displaced-index-offset 1))) (list d (string= d "ell") (stringp d) (string-upcase
+  d) (progn (setf (char d 0) #\a) s) (length d)))
+("all" T T "ELL" "hallo" 3)
+> (let* ((m (make-array '(2 3) :initial-contents '((1 2 3) (4 5 6)))) (v (make-array 6 :displaced-to m)) (w
+  (make-array '(3 2) :displaced-to v))) (list v (aref v 4) (progn (setf (aref v 0) 'x) m) w (aref w 2 1)))
+(#(X 2 3 4 5 6) 5 #2A((X 2 3) (4 5 6)) #2A((X 2) (3 4) (5 6)) 6)
+> (let ((v (make-array 5 :fill-pointer 2 :initial-contents '(a b c d e)))) (list v (length v) (aref v 4)
+  (array-dimensions v) (fill-pointer v) (setf (fill-pointer v) 4) v (array-total-size v) (reverse v) (copy-seq
+  v) (vector-pop v) (vector-push 'z v) (vector-push 'y v) (vector-push 'w v) v (array-has-fill-pointer-p v)
+  (array-has-fill-pointer-p (vector))))
+(#(A B C Z Y) 2 E (5) 2 4 #(A B C Z Y) 5 #(D C B A) #(A B C D) D 3 4 NIL #(A B C Z Y) T NIL)
+> (let ((a (make-array '(2 2) :initial-contents '((1 2) (3 4)) :adjustable t))) (list (eq a (adjust-array a '(3
+  3) :initial-element 0)) a (array-dimensions a) (adjustable-array-p a) (adjustable-array-p (make-array '(2
+  2)))))
+(T #2A((1 2 0) (3 4 0) (0 0 0)) (3 3) T NIL)
+> (let ((a (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (list (adjust-array a '(1 3) :initial-element
+  9) a))
+(#2A((1 2 9)) #2A((1 2) (3 4)))
+> (list (adjust-array (vector 1 2 3) 5 :initial-element 0) (adjust-array "abc" 2) (adjust-array (vector 1 2) 3
+  :initial-contents '(a b c)) (adjust-array (make-array 3 :element-type 'bit :initial-element 1) 5
+  :initial-element 0) (let ((v (make-array 2 :fill-pointer 1 :adjustable t :initial-element 'a))) (adjust-array
+  v 4 :fill-pointer 3 :initial-element 'b) (list v (array-total-size v))))
+(#(1 2 3 0 0) "ab" #(A B C) #*11100 (#(A A B) 4))
+> (list #*101 (read-from-string "#*") #*0 (length #*1010) (bit #*101 0) (sbit #*101 2) (aref #*101 1)
+  (bit-vector-p #*1) (bit-vector-p #(1 0)) (bit-vector-p "10") (simple-bit-vector-p #*1) (simple-bit-vector-p
+  (make-array 2 :element-type 'bit :fill-pointer 1)) (equal #*101 #*101) (equal #*101 #*100) (equal #*101 #(1 0
+  1)) (equalp #*101 #(1 0 1)) (equalp #*101 #*1011) (equal (make-array 3 :element-type 'bit :fill-pointer 2
+  :initial-contents '(1 0 1)) #*10))
+(#*101 #* #*0 4 1 1 0 T NIL NIL T NIL T NIL NIL T NIL T)
+> (list (make-array 4 :element-type 'bit) (make-array 3 :element-type 'bit :initial-contents '(1 0 1))
+  (make-array '(2 2) :element-type 'bit :initial-element 1) (let ((b (make-array 3 :element-type 'bit
+  :initial-element 0))) (setf (bit b 1) 1 (sbit b 2) 1 (aref b 0) 1) b) (let ((b (make-array '(2 2)
+  :element-type 'bit :initial-element 0))) (setf (bit b 1 0) 1) (list b (bit b 1 0) (sbit b 0 1))))
+(#*0000 #*101 #2A((1 1) (1 1)) #*111 (#2A((0 0) (1 0)) 1 0))
+> (list (bit-and #*1100 #*1010) (bit-ior #*1100 #*1010) (bit-xor #*1100 #*1010) (bit-eqv #*1100 #*1010)
+  (bit-nand #*1100 #*1010) (bit-nor #*1100 #*1010) (bit-andc1 #*1100 #*1010) (bit-andc2 #*1100 #*1010) (bit-orc1
+  #*1100 #*1010) (bit-orc2 #*1100 #*1010) (bit-not #*1100))
+(#*1000 #*1110 #*0110 #*1001 #*0111 #*0001 #*0010 #*0100 #*1011 #*1101 #*0011)
+> (let ((a (copy-seq #*1100)) (r (make-array 4 :element-type 'bit :initial-element 0))) (list (eq a (bit-and a
+  #*1010 t)) a (eq r (bit-ior #*1100 #*1010 r)) r (bit-not (make-array '(2 2) :element-type 'bit
+  :initial-contents '((1 0) (0 1)))) (let ((b (copy-seq #*10))) (list (eq b (bit-not b t)) b))))
+(T #*1000 T #*1110 #2A((0 1) (1 0)) (T #*01))
+> (list (count 1 #*10110) (position 0 #*110) (find 1 #*001) (reverse #*110) (subseq #*10110 1 4) (remove 1
+  #*10110) (sort (copy-seq #*1010) #'<) (fill (copy-seq #*000) 1) (substitute 0 1 #*101) (search #*01 #*1101)
+  (reduce #'+ #*1101) (map 'list #'1+ #*10) (coerce #*10 'list) (copy-seq #*101) (make-sequence 'bit-vector 3)
+  (map 'bit-vector #'identity '(1 0 1)) (coerce '(1 0 1) 'bit-vector) (every #'zerop #*000) (elt #*01 1)
+  (nreverse (copy-seq #*100)) (replace (copy-seq #*000) #*11) (mismatch #*101 #*100) (remove-duplicates #*1101)
+  (length (remove-if #'zerop #*10110)))
+(3 2 1 #*011 #*011 #*00 #*0011 #*111 #*000 2 3 (2 1) (1 0) #*101 #*000 #*101 #*101 T 1 #*001 #*110 2 #*01 3)
+> (list (handler-case (progn (setf (bit (make-array 2 :element-type 'bit) 0) 2) :stored) (type-error (c)
+  (type-error-datum c))) (handler-case (make-array 2 :element-type 'bit :initial-element 5) (type-error (c)
+  (type-error-datum c))) (handler-case (aref (make-array '(2 2)) 2 0) (error () :refused)) (handler-case (aref
+  (make-array '(2 2)) 0) (error () :refused)) (handler-case (make-array 2 :initial-element 1 :initial-contents
+  '(1 2)) (error () :refused)) (handler-case (make-array 2 :initial-contents '(1 2 3)) (error () :refused))
+  (handler-case (make-array '(2 2) :fill-pointer 1) (error () :refused)) (handler-case (fill-pointer (vector 1))
+  (type-error (c) (type-error-datum c))) (handler-case (array-dimensions 5) (type-error (c) (type-error-datum
+  c))) (handler-case (bit-and #*10 #*101) (error () :refused)) (handler-case (read-from-string "#*102") (error
+  () :refused)) (handler-case (read-from-string "#2A((1 2) (3))") (error () :refused)) (handler-case (progn
+  (setf (char (make-array 2 :element-type 'character :fill-pointer 0) 0) 5) :stored) (type-error (c)
+  (type-error-datum c))) (handler-case (length (make-array '(2 2))) (type-error () :refused)))
+(2 5 :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED #(1) 5 :REFUSED :REFUSED :REFUSED 5 :REFUSED)
+> (list (read-from-string "#2A((1 2) (3 4))") (read-from-string "#0A5") (read-from-string "#1A(1 2)")
+  (read-from-string "#3A(((1) (2)) ((3) (4)))") (read-from-string "#2A(\"ab\" \"cd\")") (read-from-string
+  "#5*10") (read-from-string "#2A()") (read-from-string "#2A(#(1 2) (3 4))") (prin1-to-string (make-array '(2 2)
+  :element-type 'character :initial-element #\a)) (princ-to-string (make-array 2 :element-type 'character
+  :initial-element #\a :adjustable t)) (prin1-to-string (make-array 3 :element-type 'bit :fill-pointer 2
+  :initial-element 1)) (prin1-to-string (make-array 2 :element-type 'character :fill-pointer 1 :initial-contents
+  "a\"")))
+(#2A((1 2) (3 4)) #0A5 #(1 2) #3A(((1) (2)) ((3) (4))) #2A((#\a #\b) (#\c #\d)) #*10000 #2A() #2A((1 2) (3 4)) "#2A((#\\a #\\a) (#\\a #\\a))" "aa" "#*11" "\"a\"")
+> (let ((table (make-hash-table :test 'equal))) (setf (gethash #*101 table) 'bits (gethash (make-array 2
+  :element-type 'character :fill-pointer 2 :initial-contents "hi") table) 'text) (list (gethash (copy-seq #*101)
+  table) (gethash "hi" table) (gethash #*100 table) (hash-table-count table)))
+(BITS TEXT NIL 2)
+> (list (type-of "the dog ran quickly") (type-of 100193) (type-of 0) (type-of 1) (type-of -5) (type-of (vector 1
+  2)) (type-of (make-array 3 :fill-pointer 0)) (type-of #*101) (type-of (make-array '(2 2))) (type-of nil)
+  (type-of t) (type-of :a) (type-of 'a) (type-of 1.5) (type-of 1.5d0) (type-of '(1)) (type-of (make-array '(2 2)
+  :element-type 'bit)) (type-of (make-array nil)))
+((SIMPLE-ARRAY CHARACTER (19)) (INTEGER 0 4611686018427387903) BIT BIT FIXNUM (SIMPLE-VECTOR 2) (VECTOR T 3) (SIMPLE-BIT-VECTOR 3) (SIMPLE-ARRAY T (2 2)) NULL BOOLEAN KEYWORD SYMBOL SINGLE-FLOAT DOUBLE-FLOAT CONS (SIMPLE-ARRAY BIT (2 2)) (SIMPLE-ARRAY T NIL))
+> (list (typep #*101 'bit-vector) (typep #*101 'simple-bit-vector) (typep #*101 '(simple-bit-vector 3)) (typep
+  #*101 '(bit-vector 2)) (typep #*101 '(array bit (3))) (typep #*101 '(vector t)) (typep "abc" '(simple-array
+  character (3))) (typep (make-array '(2 3)) '(array t (2 3))) (typep (make-array '(2 3)) '(array t (2 *)))
+  (typep (make-array '(2 3)) '(array t 2)) (typep (make-array '(2 3)) '(simple-array * (* 3))) (typep
+  (make-array '(2 3)) 'vector) (typep (make-array 3 :fill-pointer 0) '(vector t 3)) (typep (make-array 3
+  :fill-pointer 0) 'simple-vector) (typep 5 'bit-vector) (typep (make-array '(2 3)) 'array) (typep (make-array
+  '(2 3)) '(array t 3)) (typep (make-array 2 :element-type 'character :fill-pointer 0) 'string) (typep
+  (make-array 2 :element-type 'character :fill-pointer 0) 'simple-string))
+(T T T NIL T NIL T T T T T NIL T NIL NIL T NIL T NIL)
+> (list (multiple-value-list (subtypep 'simple-bit-vector 'bit-vector)) (multiple-value-list (subtypep
+  'bit-vector 'vector)) (multiple-value-list (subtypep 'bit-vector 'string)) (multiple-value-list (subtypep
+  '(simple-array bit (3)) 'simple-bit-vector)) (multiple-value-list (subtypep 'bit-vector '(vector bit)))
+  (multiple-value-list (subtypep '(vector bit) 'bit-vector)) (multiple-value-list (subtypep 'string
+  'bit-vector)) (multiple-value-list (subtypep '(array bit) 'array)) (multiple-value-list (subtypep 'base-char
+  'character)) (multiple-value-list (subtypep 'standard-char 'character)) (multiple-value-list (subtypep
+  'simple-base-string 'string)) (multiple-value-list (subtypep 'bit-vector 'sequence)) (multiple-value-list
+  (subtypep 'vector 'bit-vector)))
+((T T) (T T) (NIL T) (T T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (T T) (NIL T))
+> (let ((v (make-array 6 :initial-element 'x :fill-pointer 3))) (list (copy-seq (map-into v #'identity '(1 2)))
+  (fill-pointer v) (copy-seq (map-into v #'identity '(1 2 3 4 5))) (fill-pointer v) (aref v 5)))
+(#(1 2) 2 #(1 2 3 4 5) 5 X)
+> (let* ((a (make-package "USED-BY-A")) (b (make-package "USED-BY-B" :use (list a)))) (prog1 (list (mapcar
+  #'package-name (package-used-by-list a)) (package-used-by-list b) (mapcar #'package-name (package-used-by-list
+  "USED-BY-A"))) (delete-package b) (delete-package a)))
+(("USED-BY-B") NIL ("USED-BY-B"))
+> (list (make-string 2 :initial-element #\a :element-type 'base-char) (length (make-string 3 :element-type
+  'character)) (make-sequence '(vector bit) 2) (make-sequence '(vector (unsigned-byte 1)) 2 :initial-element 1)
+  (make-sequence '(vector character) 2 :initial-element #\z) (typep (make-sequence '(vector (unsigned-byte 1))
+  2) '(vector (unsigned-byte 1))))
+("aa" 3 #*00 #*11 "zz" T)
+> (list (typep #() '(array * nil)) (typep (make-array nil) '(array * nil)) (typep (make-array nil) '(array t 0))
+  (typep "abcd" '(array * nil)) (multiple-value-list (subtypep '(array t nil) 'integer)) (multiple-value-list
+  (subtypep '(array t nil) '(array t (*)))) (multiple-value-list (subtypep '(array bit nil) '(array bit 1)))
+  (multiple-value-list (subtypep '(array t 2) '(array t (* *)))) (multiple-value-list (subtypep '(array t (* *))
+  '(array t 2))) (multiple-value-list (subtypep '(array t 2) 'array)) (multiple-value-list (subtypep '(array t
+  2) 'vector)))
+(NIL T T NIL (NIL T) (NIL T) (NIL T) (T T) (T T) (T T) (NIL T))
+> (list (handler-case (progn (setf (aref (make-array '(2 2) :element-type 'character) 0 0) 5) :stored)
+  (type-error (c) (type-error-datum c))) (equal #*101 #*1011) (equalp (make-array 3 :fill-pointer 2
+  :initial-contents '(1 2 3)) #(1 2)) (equalp (make-array '(2 2) :initial-element 1) (make-array '(2 2)
+  :initial-element 1.0)) (equalp (make-array '(2 2) :initial-element 1) (make-array 4 :initial-element 1))
+  (prin1-to-string (make-array 2 :element-type 'character :fill-pointer 2 :initial-contents "a\""))
+  (handler-case (make-array 3 :initial-contents '(1 2)) (error () :refused)) (handler-case (make-array 3
+  :displaced-to (vector 1 2)) (error () :refused)) (handler-case (make-array 2 :displaced-to "ab") (error ()
+  :refused)) (typep (make-array '(2 3)) '(array t (3 *))) (read-from-string "#3*01"))
+(5 NIL T T NIL "\"a\\\"\"" :REFUSED :REFUSED :REFUSED NIL #*011)
+> (let ((s (make-array 3 :element-type 'character :fill-pointer 2 :initial-contents "abc"))) (list
+  (string-upcase s) (concatenate 'string s "!") (string= s "ab") (string< s "abc") (symbol-name (make-symbol s))
+  (subseq s 0) (read-from-string (make-array 3 :element-type 'character :fill-pointer 1 :initial-contents
+  "123")) (format nil s) (equal s "ab") (length (string-trim "a" s))))
+("AB" "ab!" T 2 "ab" "ab" 1 "ab" T 1)
+> (progn (defgeneric kind-of-vector (x) (:method ((x vector)) 'vector) (:method ((x bit-vector)) 'bits) (:method
+  ((x string)) 'text)) (list (kind-of-vector #*1) (kind-of-vector "a") (kind-of-vector (vector 1))
+  (kind-of-vector (make-array 2 :element-type 'bit :fill-pointer 0)) (multiple-value-list (subtypep (class-of
+  #*101) (find-class 'bit-vector))) (multiple-value-list (subtypep (class-of #*101) (find-class 'vector)))))
+(BITS TEXT VECTOR BITS (T T) (T T))
+> (list (type-of #\a) (type-of #\Space) (type-of #\Newline) (type-of (code-char 0)) (type-of (code-char 127))
+  (type-of #\Tab) (type-of #'car) (type-of #'print-object))
+(STANDARD-CHAR STANDARD-CHAR STANDARD-CHAR BASE-CHAR BASE-CHAR BASE-CHAR COMPILED-FUNCTION STANDARD-GENERIC-FUNCTION)
+> (list (multiple-value-list (subtypep 'standard-char 'character)) (multiple-value-list (subtypep
+  'compiled-function 'function)) (multiple-value-list (subtypep 'base-char 'character)) (multiple-value-list
+  (subtypep 'standard-char 'base-char)) (typep #\a 'standard-char) (typep (code-char 0) 'standard-char) (typep
+  #'car 'compiled-function) (typep 5 'compiled-function) (typep #\Newline 'standard-char) (typep #\Tab
+  'standard-char) (typep #\a 'base-char) (typep #\a 'extended-char))
+((T T) (T T) (T T) (T T) T NIL T NIL T NIL T NIL)

@@ -47,9 +47,10 @@
  * leans on, since the world holds that too: the order of the words of
  * struct lisp_machine, what the functions that it names there take and
  * give, the numbers of machine.h, and which words of the value stack a
- * call is (g_call, eval.h). A change to any of them is a new number here,
- * and no older image is taken after it. */
-#define FORMAT 9
+ * call is (g_call, eval.h). And the header of an array, a structure whose
+ * slots this kernel reads by their places (builtin.c, Arrays). A change to
+ * any of them is a new number here, and no older image is taken after it. */
+#define FORMAT 10
 
 struct image {
     char     magic[8];    /* "CLARAIMG" */

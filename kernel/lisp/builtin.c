@@ -122,14 +122,15 @@ PRIMITIVE(p_append)
 
 PRIMITIVE(p_length)
 {
-    lisp x = argv[0], items;
-    uint64_t filled;
+    lisp x = argv[0];
+    struct lisp_array a;
     int64_t n = 0;
 
     if (lisp_is(x, LISP_STRING) || lisp_is(x, LISP_VECTOR))
         return lisp_fixnum((int64_t)lisp_length(*(lisp *)lisp_object(x)));
-    if (lisp_adjustable(x, &filled, &items))
-        return lisp_fixnum((int64_t)filled);
+    if (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)) /* a vector's length is its fill pointer */
+        return a.rank == 1 ? lisp_fixnum((int64_t)a.active)
+                           : lisp_wants("a list, a string or a vector", "SEQUENCE", x);
     for (; lisp_is_cons(x); x = lisp_as_cons(x)->cdr)
         n++;
     if (x == NIL)
@@ -155,6 +156,21 @@ PRIMITIVE(p_eql)
     return boolean(eql(argv[0], argv[1]));
 }
 
+/* EQUAL of two arrays that are not both simple strings: two strings with the same characters, or two vectors
+ * of bits with the same bits, each as far as its fill pointer goes. No other two arrays are EQUAL. */
+static int equal_arrays(lisp a, lisp b)
+{
+    struct lisp_array x, y;
+
+    if (!lisp_array(a, &x) || !lisp_array(b, &y) || x.rank != 1 || y.rank != 1 || x.kind != y.kind ||
+        (x.kind != LISP_ARRAY_CHARACTER && x.kind != LISP_ARRAY_BIT) || x.active != y.active)
+        return 0;
+    for (uint64_t i = 0; i < x.active; i++)
+        if (lisp_array_element(&x, i) != lisp_array_element(&y, i))
+            return 0;
+    return 1;
+}
+
 static int equal(lisp a, lisp b)
 {
     for (;;) {
@@ -172,6 +188,8 @@ static int equal(lisp a, lisp b)
 
             return s->header == t->header && !memcmp(s->chars, t->chars, lisp_length(s->header) * sizeof s->chars[0]);
         }
+        if (lisp_is(a, LISP_STRUCTURE) || lisp_is(b, LISP_STRUCTURE))
+            return equal_arrays(a, b);
         return eql(a, b);
     }
 }
@@ -197,8 +215,31 @@ PREDICATE(p_integerp, lisp_is_fixnum(x))
 PREDICATE(p_floatp, lisp_is_float(x))
 PREDICATE(p_numberp, lisp_is_fixnum(x) || lisp_is_float(x))
 PREDICATE(p_characterp, lisp_is_character(x))
-PREDICATE(p_stringp, lisp_is(x, LISP_STRING))
-PREDICATE(p_vectorp, lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRING) || lisp_adjustable(x, NULL, NULL))
+
+/* Is it a vector that is no simple vector and no simple string: one with a header (below)? Of that kind of
+ * element, or with ANY of whatever kind; and with SIMPLE only one that has no fill pointer and cannot grow. */
+static int vector_with_header(lisp x, enum lisp_array_kind kind, int any, int simple)
+{
+    struct lisp_array a;
+
+    return lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) && a.rank == 1 && (any || a.kind == kind) &&
+           (!simple || a.simple);
+}
+
+static int is_array(lisp x)
+{
+    struct lisp_array a;
+
+    return lisp_array(x, &a);
+}
+
+PREDICATE(p_stringp, lisp_is(x, LISP_STRING) || vector_with_header(x, LISP_ARRAY_CHARACTER, 0, 0))
+PREDICATE(p_vectorp, lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRING) || vector_with_header(x, LISP_ARRAY_T, 1, 0))
+PREDICATE(p_arrayp, is_array(x))
+PREDICATE(p_simple_vector_p, lisp_is(x, LISP_VECTOR))
+PREDICATE(p_simple_string_p, lisp_is(x, LISP_STRING))
+PREDICATE(p_bit_vector_p, vector_with_header(x, LISP_ARRAY_BIT, 0, 0))
+PREDICATE(p_simple_bit_vector_p, vector_with_header(x, LISP_ARRAY_BIT, 0, 1))
 PREDICATE(p_functionp, lisp_is(x, LISP_FUNCTION) && (lisp_function_kind(x) == LISP_PRIMITIVE ||
                                                      lisp_function_kind(x) == LISP_CLOSURE ||
                                                      lisp_function_kind(x) == LISP_COMPILED))
@@ -924,6 +965,7 @@ static lisp string_of(lisp x)
 {
     uint32_t c = lisp_character_code(x);
 
+    x = lisp_plain(x); /* a string with a fill pointer: the part of it that counts */
     if (lisp_is(x, LISP_STRING))
         return x;
     if (lisp_is_symbol(x))
@@ -1068,19 +1110,21 @@ PRIMITIVE(p_string_append)
     uint64_t length = 0, at = 0;
     lisp string;
 
+    const uint32_t *chars;
+    uint64_t n;
+
     for (unsigned i = 0; i < argc; i++) {
-        if (!lisp_is(argv[i], LISP_STRING))
+        if (!lisp_string_chars(argv[i], &chars, &n))
             return lisp_wants("a string", "STRING", argv[i]);
-        length += lisp_length(lisp_as_string(argv[i])->header);
+        length += n;
     }
     if (!lisp_heap_room(1 + (length + 1) / 2))
         return no_room();
     string = lisp_make_string(NULL, length);
     for (unsigned i = 0; i < argc; i++) {
-        const struct lisp_string *s = lisp_as_string(argv[i]);
-
-        memcpy(lisp_as_string(string)->chars + at, s->chars, lisp_length(s->header) * sizeof s->chars[0]);
-        at += lisp_length(s->header);
+        lisp_string_chars(argv[i], &chars, &n);
+        memcpy(lisp_as_string(string)->chars + at, chars, n * sizeof chars[0]);
+        at += n;
     }
     return string;
 }
@@ -1094,10 +1138,13 @@ PRIMITIVE(p_join)
     uint64_t length = 0, at = 0;
     lisp string, list;
 
+    const uint32_t *chars;
+    uint64_t n;
+
     for (list = argv[0]; lisp_is_cons(list); list = lisp_as_cons(list)->cdr) {
-        if (!lisp_is(lisp_as_cons(list)->car, LISP_STRING))
+        if (!lisp_string_chars(lisp_as_cons(list)->car, &chars, &n))
             return lisp_wants("a list of strings", NULL, argv[0]);
-        length += lisp_length(lisp_as_string(lisp_as_cons(list)->car)->header);
+        length += n;
     }
     if (list != NIL)
         return lisp_wants("a list of strings", NULL, argv[0]);
@@ -1105,10 +1152,9 @@ PRIMITIVE(p_join)
         return no_room();
     string = lisp_make_string(NULL, length);
     for (list = argv[0]; lisp_is_cons(list); list = lisp_as_cons(list)->cdr) {
-        const struct lisp_string *s = lisp_as_string(lisp_as_cons(list)->car);
-
-        memcpy(lisp_as_string(string)->chars + at, s->chars, lisp_length(s->header) * sizeof s->chars[0]);
-        at += lisp_length(s->header);
+        lisp_string_chars(lisp_as_cons(list)->car, &chars, &n);
+        memcpy(lisp_as_string(string)->chars + at, chars, n * sizeof chars[0]);
+        at += n;
     }
     return string;
 }
@@ -1262,28 +1308,46 @@ static int index_in(lisp index, uint64_t length, uint64_t *i)
     return 0;
 }
 
+/* Where the characters of a string are, simple or not, and how many it has room for: CHAR reaches every one of
+ * them, as AREF does, and not only those before a fill pointer. */
+static uint32_t *string_places(lisp x, uint64_t *room)
+{
+    struct lisp_array a;
+
+    if (lisp_is(x, LISP_STRING)) {
+        *room = lisp_length(lisp_as_string(x)->header);
+        return lisp_as_string(x)->chars;
+    }
+    if (!lisp_is(x, LISP_STRUCTURE) || !lisp_array(x, &a) || a.rank != 1 || a.kind != LISP_ARRAY_CHARACTER)
+        return NULL;
+    *room = a.total;
+    return lisp_as_string(a.storage)->chars + a.first;
+}
+
 PRIMITIVE(p_char)
 {
-    uint64_t i;
+    uint64_t i, room;
+    const uint32_t *chars = string_places(argv[0], &room);
 
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!chars)
         return lisp_wants("a string", "STRING", argv[0]);
-    if (!index_in(argv[1], lisp_length(lisp_as_string(argv[0])->header), &i))
+    if (!index_in(argv[1], room, &i))
         return NIL;
-    return lisp_character(lisp_as_string(argv[0])->chars[i]);
+    return lisp_character(chars[i]);
 }
 
 PRIMITIVE(p_set_char) /* string index character */
 {
-    uint64_t i;
+    uint64_t i, room;
+    uint32_t *chars = string_places(argv[0], &room);
 
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!chars)
         return lisp_wants("a string", "STRING", argv[0]);
     if (!lisp_is_character(argv[2]))
         return lisp_wants("a character", "CHARACTER", argv[2]);
-    if (!index_in(argv[1], lisp_length(lisp_as_string(argv[0])->header), &i))
+    if (!index_in(argv[1], room, &i))
         return NIL;
-    lisp_as_string(argv[0])->chars[i] = lisp_character_code(argv[2]);
+    chars[i] = lisp_character_code(argv[2]);
     return argv[2];
 }
 
@@ -1304,67 +1368,340 @@ PRIMITIVE(p_make_string) /* length, and the character that every place is to hol
     return string;
 }
 
-/* A vector that can grow (Julio's issue #292). A vector is a header with
- * its length and its elements after it, and an object neither moves nor
- * grows, so one whose length can change is another object: a structure of
- * the type %ADJUSTABLE, which lisp/boot.lisp makes, with two slots, the
- * fill pointer, or NIL for a vector that has none, and a vector of the
- * elements, which is let go for a longer one when it is full. Its length
- * is the fill pointer, and AREF reaches every place that there is room
- * for, as Common Lisp has it. Here it says how much of one is in use and
- * where its elements are, for whoever reads a vector: LENGTH, AREF and
- * the printer. */
-int lisp_adjustable(lisp x, uint64_t *filled, lisp *items)
+/* Arrays (Julio's issue #292, and issues #424 and #433). A simple vector is a header with its length and its
+ * elements after it, and a simple string is the same with characters. An object neither moves nor grows, and
+ * those two have room for nothing else. So every other array is a second object beside its elements: a
+ * structure of the type %ARRAY, which lisp/boot.lisp makes, with seven slots.
+ *
+ *   the fill pointer   a fixnum, or NIL for an array that has none
+ *   the elements       a simple vector, or a simple string for an array of characters; for an array that is
+ *                      displaced, the array whose elements it shares
+ *   the dimensions     a list of fixnums: one of them for a vector, none for an array of no dimension
+ *   the kind           what an element can be: T, CHARACTER, BIT, or NIL for an array that can hold nothing
+ *   adjustable         T for an array that ADJUST-ARRAY changes where it is
+ *   the offset         for a displaced array, where its first element is in the other array; NIL otherwise
+ *   the total          how many elements there are: the product of the dimensions
+ *
+ * A vector of bits keeps every bit as a fixnum, 0 or 1, in a simple vector. That takes 64 times the room of
+ * bits side by side, and everything here that reads a simple vector reads it as it is.
+ *
+ * lisp_array is how C reads an array of any kind: where its elements are, the first of them, how many there
+ * are, and how many count. It trusts nothing that a slot holds. Lisp can put anything into a structure, so an
+ * array whose slots do not agree is cut down to what its storage has. */
+enum { ARRAY_FILL, ARRAY_ELEMENTS, ARRAY_DIMENSIONS, ARRAY_KIND, ARRAY_ADJUSTABLE, ARRAY_OFFSET, ARRAY_TOTAL,
+       ARRAY_SLOTS };
+enum { ARRAY_RANK_LIMIT = 8,  /* an array has fewer dimensions than this, */
+       ARRAY_DISPLACED = 16 };/* and its elements are found at most so many arrays away */
+
+/* The name of a header's type, and the names of the four kinds, T, CHARACTER, BIT and NIL: found once in a
+ * boot, symbols of COMMON-LISP, which stay. */
+static lisp array_name, array_kinds[4];
+
+static void array_names(void)
 {
-    static lisp name; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+    if (array_name)
+        return;
+    array_name = lisp_symbol_in(lisp_roots.common_lisp, "%ARRAY", 1);
+    array_kinds[LISP_ARRAY_T] = lisp_roots.t;
+    array_kinds[LISP_ARRAY_CHARACTER] = lisp_symbol_in(lisp_roots.common_lisp, "CHARACTER", 1);
+    array_kinds[LISP_ARRAY_BIT] = lisp_symbol_in(lisp_roots.common_lisp, "BIT", 1);
+    array_kinds[LISP_ARRAY_NIL] = NIL;
+}
+
+static const struct lisp_structure *array_header(lisp x)
+{
     const struct lisp_structure *s;
-    uint64_t room;
 
     if (!lisp_is(x, LISP_STRUCTURE))
-        return 0;
-    if (!name)
-        name = lisp_symbol_in(lisp_roots.common_lisp, "%ADJUSTABLE", 0);
+        return NULL;
+    array_names();
     s = lisp_as_structure(x);
-    if (lisp_as_cons(s->type)->car != name || lisp_length(s->header) != 2 || !lisp_is(s->slots[1], LISP_VECTOR))
+    return lisp_as_cons(s->type)->car == array_name && lisp_length(s->header) == ARRAY_SLOTS ? s : NULL;
+}
+
+int lisp_array(lisp x, struct lisp_array *a)
+{
+    const struct lisp_structure *s;
+    uint64_t room;
+    lisp d;
+
+    if (lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRING)) {
+        a->storage = x;
+        a->first = 0;
+        a->total = a->active = lisp_length(*(lisp *)lisp_object(x));
+        a->dimensions = 0;
+        a->rank = 1;
+        a->kind = lisp_is(x, LISP_STRING) ? LISP_ARRAY_CHARACTER : LISP_ARRAY_T;
+        a->simple = 1;
+        return 1;
+    }
+    if (!(s = array_header(x)))
         return 0;
-    room = lisp_length(lisp_as_vector(s->slots[1])->header);
-    if (filled)
-        *filled = lisp_is_fixnum(s->slots[0]) && (uint64_t)lisp_fixnum_value(s->slots[0]) < room
-                      ? (uint64_t)lisp_fixnum_value(s->slots[0])
-                      : room;
-    if (items)
-        *items = s->slots[1];
+    a->dimensions = s->slots[ARRAY_DIMENSIONS];
+    for (a->rank = 0, d = a->dimensions; lisp_is_cons(d) && a->rank < ARRAY_RANK_LIMIT; d = lisp_as_cons(d)->cdr)
+        a->rank++;
+    if (d != NIL)
+        return 0;
+    a->kind = s->slots[ARRAY_KIND] == array_kinds[LISP_ARRAY_CHARACTER] ? LISP_ARRAY_CHARACTER
+              : s->slots[ARRAY_KIND] == array_kinds[LISP_ARRAY_BIT]     ? LISP_ARRAY_BIT
+              : s->slots[ARRAY_KIND] == NIL                             ? LISP_ARRAY_NIL
+                                                                        : LISP_ARRAY_T;
+    a->simple = s->slots[ARRAY_FILL] == NIL && s->slots[ARRAY_ADJUSTABLE] == NIL && s->slots[ARRAY_OFFSET] == NIL;
+    a->total = lisp_is_fixnum(s->slots[ARRAY_TOTAL]) && lisp_fixnum_value(s->slots[ARRAY_TOTAL]) > 0
+                   ? (uint64_t)lisp_fixnum_value(s->slots[ARRAY_TOTAL])
+                   : 0;
+    a->active = lisp_is_fixnum(s->slots[ARRAY_FILL]) && (uint64_t)lisp_fixnum_value(s->slots[ARRAY_FILL]) < a->total
+                    ? (uint64_t)lisp_fixnum_value(s->slots[ARRAY_FILL])
+                    : a->total;
+    /* The elements are the header's own, or those of the array that it is displaced to, some way in, or of
+     * the array that that one is displaced to. */
+    a->first = 0;
+    for (unsigned away = 0;; away++) {
+        lisp elements = s->slots[ARRAY_ELEMENTS], offset = s->slots[ARRAY_OFFSET];
+
+        if (lisp_is_fixnum(offset) && lisp_fixnum_value(offset) > 0)
+            a->first += (uint64_t)lisp_fixnum_value(offset);
+        if (lisp_is(elements, LISP_VECTOR) || lisp_is(elements, LISP_STRING)) {
+            a->storage = elements;
+            break;
+        }
+        if (away == ARRAY_DISPLACED || !(s = array_header(elements)))
+            return 0;
+    }
+    if (lisp_is(a->storage, LISP_STRING) != (a->kind == LISP_ARRAY_CHARACTER))
+        return 0;
+    room = lisp_length(*(lisp *)lisp_object(a->storage));
+    if (a->first > room)
+        a->first = room;
+    if (a->total > room - a->first) /* the array that it shares was made shorter under it */
+        a->total = room - a->first;
+    if (a->active > a->total)
+        a->active = a->total;
     return 1;
 }
 
-PRIMITIVE(p_aref)
+lisp lisp_array_element(const struct lisp_array *a, uint64_t i)
 {
-    lisp vector = argv[0];
-    uint64_t i;
-
-    if (lisp_is(vector, LISP_STRING))
-        return p_char(argc, argv);
-    lisp_adjustable(vector, NULL, &vector);
-    if (!lisp_is(vector, LISP_VECTOR))
-        return lisp_wants("a vector", "VECTOR", argv[0]);
-    if (!index_in(argv[1], lisp_length(lisp_as_vector(vector)->header), &i))
-        return NIL;
-    return lisp_as_vector(vector)->items[i];
+    return a->kind == LISP_ARRAY_CHARACTER ? lisp_character(lisp_as_string(a->storage)->chars[a->first + i])
+                                           : lisp_as_vector(a->storage)->items[a->first + i];
 }
 
-PRIMITIVE(p_set_aref) /* vector index value */
+int lisp_string_chars(lisp x, const uint32_t **chars, uint64_t *length)
 {
-    lisp vector = argv[0];
-    uint64_t i;
+    struct lisp_array a;
 
-    if (lisp_is(vector, LISP_STRING))
-        return p_set_char(argc, argv);
-    lisp_adjustable(vector, NULL, &vector);
-    if (!lisp_is(vector, LISP_VECTOR))
-        return lisp_wants("a vector", "VECTOR", argv[0]);
-    if (!index_in(argv[1], lisp_length(lisp_as_vector(vector)->header), &i))
+    if (!lisp_array(x, &a) || a.rank != 1 || a.kind != LISP_ARRAY_CHARACTER)
+        return 0;
+    *chars = lisp_as_string(a.storage)->chars + a.first;
+    *length = a.active;
+    return 1;
+}
+
+/* When there is no room for the simple string, x stays what it was, and the function that wanted a string
+ * refuses it in its own words. */
+lisp lisp_plain(lisp x)
+{
+    const uint32_t *chars;
+    uint64_t length;
+
+    if (!lisp_is(x, LISP_STRUCTURE) || !lisp_string_chars(x, &chars, &length) ||
+        !lisp_heap_room(1 + (length + 1) / 2))
+        return x;
+    return lisp_make_string(chars, length);
+}
+
+/* The type of a header, as DEFSTRUCT writes a type down: the name and the slots. It is the value of %ARRAY, and
+ * lisp/boot.lisp has a DEFVAR of the same list, so whichever comes first makes it and both use that one. */
+static lisp array_type(void)
+{
+    static const char *const slots[] = { "TOTAL", "OFFSET", "ADJUSTABLE", "KIND", "DIMENSIONS", "ELEMENTS",
+                                         "FILL-POINTER" };
+    lisp list = NIL;
+
+    array_names();
+    if (!lisp_is_cons(lisp_as_symbol(array_name)->value)) {
+        for (unsigned i = 0; i < sizeof slots / sizeof slots[0]; i++)
+            list = lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, slots[i], 1), list);
+        lisp_as_symbol(array_name)->value = lisp_cons(array_name, list);
+    }
+    return lisp_as_symbol(array_name)->value;
+}
+
+/* A header for storage that was just made: for the reader, which makes an array of what it reads. */
+lisp lisp_make_array(lisp storage, lisp dimensions, enum lisp_array_kind kind)
+{
+    lisp type = array_type();
+    struct lisp_structure *s;
+    int64_t total = 1;
+
+    for (lisp d = dimensions; lisp_is_cons(d); d = lisp_as_cons(d)->cdr)
+        total *= lisp_fixnum_value(lisp_as_cons(d)->car);
+    s = lisp_alloc(LISP_STRUCTURE, ARRAY_SLOTS);
+    s->type = type;
+    s->slots[ARRAY_FILL] = NIL;
+    s->slots[ARRAY_ELEMENTS] = storage;
+    s->slots[ARRAY_DIMENSIONS] = dimensions;
+    s->slots[ARRAY_KIND] = array_kinds[kind];
+    s->slots[ARRAY_ADJUSTABLE] = NIL;
+    s->slots[ARRAY_OFFSET] = NIL;
+    s->slots[ARRAY_TOTAL] = lisp_fixnum(total);
+    return (lisp)(uintptr_t)s | LISP_TAG_OBJECT;
+}
+
+/* The place of an element in its array, counted row by row, that so many subscripts name: one for each
+ * dimension, each inside its dimension. Says 0 after failing. */
+static int array_place(lisp array, const struct lisp_array *a, unsigned count, const lisp *subscripts, uint64_t *place)
+{
+    uint64_t i, at = 0;
+    lisp d = a->dimensions;
+
+    if (count != a->rank) {
+        lisp_fail("~S has ~S dimensions, and was given ~S subscripts", array, lisp_fixnum((int64_t)a->rank),
+                  lisp_fixnum((int64_t)count));
+        return 0;
+    }
+    if (!d) { /* a simple vector or a simple string */
+        if (!index_in(subscripts[0], a->total, &at))
+            return 0;
+    } else {
+        for (unsigned k = 0; k < count; k++, d = lisp_as_cons(d)->cdr) {
+            lisp size = lisp_as_cons(d)->car;
+            uint64_t length = lisp_is_fixnum(size) && lisp_fixnum_value(size) > 0 ? (uint64_t)lisp_fixnum_value(size) : 0;
+
+            if (!index_in(subscripts[k], length, &i))
+                return 0;
+            at = at * length + i;
+        }
+        if (at >= a->total) { /* its slots do not agree, or what it shares was made shorter */
+            lisp_fail("~S has no element at those subscripts any more", array);
+            return 0;
+        }
+    }
+    *place = at;
+    return 1;
+}
+
+/* Whether an array of that kind can hold a value: a string holds characters, an array of bits 0 and 1, and an
+ * array of the type NIL nothing. Says 0 after failing. */
+static int array_takes(const struct lisp_array *a, lisp value)
+{
+    if (a->kind == LISP_ARRAY_CHARACTER && !lisp_is_character(value))
+        return lisp_wants("a character", "CHARACTER", value), 0;
+    if (a->kind == LISP_ARRAY_BIT && value != lisp_fixnum(0) && value != lisp_fixnum(1))
+        return lisp_wants("a bit, 0 or 1", "BIT", value), 0;
+    if (a->kind == LISP_ARRAY_NIL)
+        return lisp_wants("nothing: the elements of this array are of the type NIL, and it holds none", "NIL", value), 0;
+    return 1;
+}
+
+static lisp array_store(const struct lisp_array *a, uint64_t place, lisp value)
+{
+    if (a->kind == LISP_ARRAY_CHARACTER)
+        lisp_as_string(a->storage)->chars[a->first + place] = lisp_character_code(value);
+    else
+        lisp_as_vector(a->storage)->items[a->first + place] = value;
+    return value;
+}
+
+PRIMITIVE(p_aref) /* an array and a subscript for each of its dimensions */
+{
+    struct lisp_array a;
+    uint64_t place;
+
+    if (argc == 2 && lisp_is(argv[0], LISP_VECTOR)) { /* the commonest by far */
+        if (!index_in(argv[1], lisp_length(lisp_as_vector(argv[0])->header), &place))
+            return NIL;
+        return lisp_as_vector(argv[0])->items[place];
+    }
+    if (!lisp_array(argv[0], &a)) /* with one subscript it was to be a vector */
+        return argc == 2 ? lisp_wants("a vector", "VECTOR", argv[0]) : lisp_wants("an array", "ARRAY", argv[0]);
+    if (!array_place(argv[0], &a, argc - 1, argv + 1, &place))
         return NIL;
-    return lisp_as_vector(vector)->items[i] = argv[2];
+    return lisp_array_element(&a, place);
+}
+
+PRIMITIVE(p_set_aref) /* an array, a subscript for each of its dimensions, and the value */
+{
+    struct lisp_array a;
+    uint64_t place;
+
+    if (!lisp_array(argv[0], &a))
+        return argc == 3 ? lisp_wants("a vector", "VECTOR", argv[0]) : lisp_wants("an array", "ARRAY", argv[0]);
+    if (!array_place(argv[0], &a, argc - 2, argv + 1, &place) || !array_takes(&a, argv[argc - 1]))
+        return NIL;
+    return array_store(&a, place, argv[argc - 1]);
+}
+
+/* (%array-ref array place) and (%array-set array place value): an element by its place in the whole array,
+ * counted row by row. ROW-MAJOR-AREF is the first, and lisp/boot.lisp goes through an array of any shape with
+ * the two. */
+PRIMITIVE(p_array_ref)
+{
+    struct lisp_array a;
+    uint64_t place;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    if (!index_in(argv[1], a.total, &place))
+        return NIL;
+    return lisp_array_element(&a, place);
+}
+
+PRIMITIVE(p_array_set)
+{
+    struct lisp_array a;
+    uint64_t place;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    if (!index_in(argv[1], a.total, &place) || !array_takes(&a, argv[2]))
+        return NIL;
+    return array_store(&a, place, argv[2]);
+}
+
+PRIMITIVE(p_array_rank)
+{
+    struct lisp_array a;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    return lisp_fixnum((int64_t)a.rank);
+}
+
+PRIMITIVE(p_array_total_size)
+{
+    struct lisp_array a;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    return lisp_fixnum((int64_t)a.total);
+}
+
+/* The dimensions in a list of the caller's own: a fill pointer does not shorten a vector here. */
+PRIMITIVE(p_array_dimensions)
+{
+    struct lisp_array a;
+    lisp list = NIL, *tail = &list;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    if (!a.dimensions)
+        return lisp_cons(lisp_fixnum((int64_t)a.total), NIL);
+    for (lisp d = a.dimensions; lisp_is_cons(d); d = lisp_as_cons(d)->cdr) {
+        *tail = lisp_cons(lisp_as_cons(d)->car, NIL);
+        tail = &lisp_as_cons(*tail)->cdr;
+    }
+    return list;
+}
+
+PRIMITIVE(p_array_element_type)
+{
+    struct lisp_array a;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    array_names();
+    return array_kinds[a.kind];
 }
 
 PRIMITIVE(p_vector)
@@ -1494,7 +1831,7 @@ PRIMITIVE(p_set_symbol_plist) /* symbol list */
 
 PRIMITIVE(p_make_symbol)
 {
-    const struct lisp_string *name = lisp_as_string(argv[0]);
+    const struct lisp_string *name = lisp_as_string(argv[0] = lisp_plain(argv[0]));
 
     if (!lisp_is(argv[0], LISP_STRING))
         return lisp_wants("a string", "STRING", argv[0]);
@@ -1510,7 +1847,7 @@ PRIMITIVE(p_make_symbol)
 PRIMITIVE(p_gensym)
 {
     struct lisp_symbol *counter = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*GENSYM-COUNTER*", 1));
-    int counted = !argc || lisp_is(argv[0], LISP_STRING); /* the number is the counter's, which goes up */
+    int counted = !argc || lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING); /* the counter's number, which goes up */
     lisp number = counted ? counter->value : argv[0];
     uint32_t name[24] = { 'G' }, *chars = name;
     uint64_t before = 1;
@@ -1602,7 +1939,7 @@ static lisp find_symbol(unsigned argc, lisp *argv, int make)
 {
     static const char *const how[] = { NULL, "INTERNAL", "EXTERNAL", "INHERITED" };
     lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), symbol;
-    const struct lisp_string *name = lisp_as_string(argv[0]);
+    const struct lisp_string *name = lisp_as_string(argv[0] = lisp_plain(argv[0]));
     enum lisp_access access;
 
     if (!package)
@@ -1654,6 +1991,23 @@ PRIMITIVE(p_delete_package)
             return T;
         }
     return NIL;
+}
+
+/* The packages that use a package, in a list of the caller's own (issue #486, its first way). The ANSI suite
+ * asks this before it deletes a package that a test left behind. */
+PRIMITIVE(p_package_used_by_list)
+{
+    lisp package = package_of(argv[0]), list = NIL;
+
+    if (!package)
+        return NIL;
+    for (lisp all = lisp_roots.packages; all != NIL; all = lisp_as_cons(all)->cdr)
+        for (lisp uses = lisp_as_package(lisp_as_cons(all)->car)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr)
+            if (lisp_as_cons(uses)->car == package) {
+                list = lisp_cons(lisp_as_cons(all)->car, list);
+                break;
+            }
+    return list;
 }
 
 /* Every package there is, the oldest first, in a list of the caller's own. */
@@ -1788,22 +2142,23 @@ PRIMITIVE(p_structure_set) /* object name index value */
 
 /* EQUALP: what EQUAL takes for the same, and more: two numbers that are
  * the same number, whatever their kinds; two characters and two strings
- * that differ in the case of their letters only; two vectors, or a vector
- * and a string, with elements that are EQUALP in turn; two structures of
- * one type whose slots are. A hash table is EQUALP to itself. */
-static int elements(lisp x, uint64_t *length, lisp *items)
+ * that differ in the case of their letters only; two arrays of one shape,
+ * whatever each can hold, with elements that are EQUALP in turn; two
+ * structures of one type whose slots are. A hash table is EQUALP to itself. */
+/* Two arrays have the same shape: as many dimensions, each as long, where a vector is as long as its fill
+ * pointer says. */
+static int same_shape(const struct lisp_array *a, const struct lisp_array *b)
 {
-    if (lisp_is(x, LISP_STRING) || lisp_is(x, LISP_VECTOR)) {
-        *length = lisp_length(*(lisp *)lisp_object(x));
-        *items = x;
-        return 1;
-    }
-    return lisp_adjustable(x, length, items);
-}
+    lisp d = a->dimensions, e = b->dimensions;
 
-static lisp element(lisp items, uint64_t i)
-{
-    return lisp_is(items, LISP_STRING) ? lisp_character(lisp_as_string(items)->chars[i]) : lisp_as_vector(items)->items[i];
+    if (a->rank != b->rank)
+        return 0;
+    if (a->rank == 1)
+        return a->active == b->active;
+    for (; lisp_is_cons(d) && lisp_is_cons(e); d = lisp_as_cons(d)->cdr, e = lisp_as_cons(e)->cdr)
+        if (lisp_as_cons(d)->car != lisp_as_cons(e)->car)
+            return 0;
+    return a->total == b->total;
 }
 
 static int is_number(lisp x)
@@ -1813,8 +2168,7 @@ static int is_number(lisp x)
 
 static int equalp(lisp a, lisp b)
 {
-    uint64_t n, m;
-    lisp v, w;
+    struct lisp_array v, w;
 
     for (;;) {
         if (a == b)
@@ -1831,11 +2185,11 @@ static int equalp(lisp a, lisp b)
             b = lisp_as_cons(b)->cdr;
             continue;
         }
-        if (elements(a, &n, &v)) {
-            if (!elements(b, &m, &w) || n != m || lisp_out_of_stack())
+        if (lisp_array(a, &v)) {
+            if (!lisp_array(b, &w) || !same_shape(&v, &w) || lisp_out_of_stack())
                 return 0;
-            for (uint64_t i = 0; i < n; i++)
-                if (!equalp(element(v, i), element(w, i)))
+            for (uint64_t i = 0; i < (v.rank == 1 ? v.active : v.total); i++)
+                if (!equalp(lisp_array_element(&v, i), lisp_array_element(&w, i)))
                     return 0;
             return 1;
         }
@@ -1920,7 +2274,7 @@ static uint64_t number_hash(lisp x)
 static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
 {
     uint64_t h = 0xcbf29ce484222325ULL, n;
-    lisp items;
+    struct lisp_array a;
 
     if (test == HASH_EQUALP && is_number(x))
         return number_hash(x);
@@ -1938,10 +2292,21 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
             h = (h ^ s->chars[i]) * 0x100000001b3ULL;
         return mixed(h);
     }
-    if (test == HASH_EQUALP && elements(x, &n, &items)) {
+    /* What EQUAL takes for one key has one number: a string that is no simple one has the number of the simple
+     * string with its characters, and a vector of bits the number of its bits. */
+    if (test == HASH_EQUAL && lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) && a.rank == 1 &&
+        (a.kind == LISP_ARRAY_CHARACTER || a.kind == LISP_ARRAY_BIT)) {
+        for (uint64_t i = 0; i < a.active; i++)
+            h = (h ^ (a.kind == LISP_ARRAY_CHARACTER ? lisp_as_string(a.storage)->chars[a.first + i]
+                                                     : (uint32_t)lisp_fixnum_value(lisp_array_element(&a, i)))) *
+                0x100000001b3ULL;
+        return mixed(a.kind == LISP_ARRAY_CHARACTER ? h : h ^ 0x62697473ULL);
+    }
+    if (test == HASH_EQUALP && lisp_array(x, &a)) {
+        n = a.rank == 1 ? a.active : a.total;
         h ^= n;
         for (uint64_t i = 0; i < n && i < 8 && depth < 3; i++)
-            h = mixed(h ^ hash(element(items, i), test, depth + 1));
+            h = mixed(h ^ hash(lisp_array_element(&a, i), test, depth + 1));
         return mixed(h);
     }
     if (test == HASH_EQUALP && lisp_is(x, LISP_STRUCTURE))
@@ -2258,17 +2623,21 @@ PRIMITIVE(p_random_seed)
  * structure too, of the type STANDARD-OBJECT, and Lisp looks inside. A
  * function that carries a structure is of that structure's type, so a
  * generic function is a STANDARD-GENERIC-FUNCTION and no plain FUNCTION.
+ * An array is a STRING, a BIT-VECTOR or a VECTOR when it has one
+ * dimension, by what it holds, and an ARRAY otherwise.
  * A float is a SINGLE-FLOAT or a DOUBLE-FLOAT. What has no class of its
  * own is a T: a thread, a lock, an event. */
 PRIMITIVE(p_type_of)
 {
     static const char *const names[] = { "INTEGER", "CHARACTER", "NULL",    "SYMBOL",       "CONS",         "STRING",
-                                         "VECTOR",  "FUNCTION",  "PACKAGE", "SINGLE-FLOAT", "DOUBLE-FLOAT", "T" };
+                                         "VECTOR",  "FUNCTION",  "PACKAGE", "SINGLE-FLOAT", "DOUBLE-FLOAT", "T",
+                                         "BIT-VECTOR", "ARRAY" };
     static lisp symbols[sizeof names / sizeof names[0]]; /* found once in a boot: symbols of COMMON-LISP, which stay */
     lisp x = lisp_carried(argv[0]) ? lisp_carried(argv[0]) : argv[0];
+    struct lisp_array a;
     unsigned i;
 
-    if (lisp_is(x, LISP_STRUCTURE) && !lisp_adjustable(x, NULL, NULL))
+    if (lisp_is(x, LISP_STRUCTURE) && !lisp_array(x, &a))
         return lisp_as_cons(lisp_as_structure(x)->type)->car;
     if (lisp_is(x, LISP_CONDITION))
         return lisp_as_condition(x)->type;
@@ -2279,7 +2648,8 @@ PRIMITIVE(p_type_of)
         : lisp_is_cons(x)             ? 4
         : lisp_is(x, LISP_STRING)     ? 5
         : lisp_is(x, LISP_VECTOR)     ? 6
-        : lisp_is(x, LISP_STRUCTURE)  ? 6 /* a vector that can grow */
+        : lisp_is(x, LISP_STRUCTURE)  ? (a.rank != 1 ? 13 /* an array with a header: by its shape and its kind */
+                                         : a.kind == LISP_ARRAY_CHARACTER ? 5 : a.kind == LISP_ARRAY_BIT ? 12 : 6)
         : lisp_is(x, LISP_FUNCTION)   ? 7
         : lisp_is(x, LISP_PACKAGE)    ? 8
         : lisp_is_single(x)           ? 9
@@ -2638,7 +3008,7 @@ PRIMITIVE(p_format)
 {
     lisp string, beyond;
 
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
         return lisp_fail("FORMAT wants a control string or a function to go by, and ~S is not one", argv[0]);
     string = format_string(&argv[0], argc - 1, argv + 1, &beyond);
     return string ? string : beyond ? beyond : NIL;
@@ -2756,7 +3126,7 @@ static void console_put(void *to, char c)
 
 PRIMITIVE(p_console_write)
 {
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
         return lisp_wants("a string", "STRING", argv[0]);
     lisp_princ(argv[0], console_put, NULL);
     return argv[0];
@@ -2765,7 +3135,7 @@ PRIMITIVE(p_console_write)
 /* (%substring string start end) */
 PRIMITIVE(p_substring)
 {
-    const struct lisp_string *s = lisp_as_string(argv[0]);
+    const struct lisp_string *s = lisp_as_string(argv[0] = lisp_plain(argv[0]));
     uint64_t start = (uint64_t)lisp_fixnum_value(argv[1]), end = (uint64_t)lisp_fixnum_value(argv[2]);
 
     if (!lisp_is(argv[0], LISP_STRING))
@@ -2830,7 +3200,7 @@ static const uint8_t *past(const uint8_t *at, const uint8_t *end, uint64_t n)
 
 PRIMITIVE(p_read_from_string)
 {
-    const struct lisp_string *s = lisp_as_string(argv[0]);
+    const struct lisp_string *s = lisp_as_string(argv[0] = lisp_plain(argv[0]));
     struct bytes text = { NULL, 0 };
     struct lisp_reader r;
     enum lisp_read_status status;
@@ -2912,9 +3282,9 @@ PRIMITIVE(p_load_text)
     struct bytes text = { NULL, 0 };
     uint64_t memory, pages;
 
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
         return lisp_wants("a string", "STRING", argv[0]);
-    if (!lisp_is(argv[1], LISP_STRING))
+    if (!lisp_is(argv[1] = lisp_plain(argv[1]), LISP_STRING))
         return lisp_wants("a string", "STRING", argv[1]);
     lisp_princ(argv[0], bytes_put, &text);
     pages = text.length / PAGE_SIZE + 1;
@@ -2934,7 +3304,7 @@ PRIMITIVE(p_load_text)
 PRIMITIVE(p_make_condition) /* type, a string or NIL, the names of slots and their values in turn */
 {
     SYMBOL(argv[0]);
-    if (argv[1] != NIL && !lisp_is(argv[1], LISP_STRING))
+    if (argv[1] != NIL && !lisp_is(argv[1] = lisp_plain(argv[1]), LISP_STRING))
         return lisp_wants("a string, or NIL, for what a condition says", "(OR STRING NULL)", argv[1]);
     return lisp_make_condition(argv[0], argv[1], argv[2]);
 }
@@ -2959,7 +3329,7 @@ PRIMITIVE(p_condition_slots)
  * values. */
 static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
 {
-    lisp cl = lisp_roots.common_lisp, datum = argv[0], said, beyond, arguments = NIL;
+    lisp cl = lisp_roots.common_lisp, datum = argv[0] = lisp_plain(argv[0]), said, beyond, arguments = NIL;
 
     if (lisp_is(datum, LISP_CONDITION) && argc == 1)
         return datum;
@@ -3141,6 +3511,11 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CHARACTERP", p_characterp, 1, 1 },
     { "STRINGP", p_stringp, 1, 1 },
     { "VECTORP", p_vectorp, 1, 1 },
+    { "ARRAYP", p_arrayp, 1, 1 },
+    { "SIMPLE-VECTOR-P", p_simple_vector_p, 1, 1 },
+    { "SIMPLE-STRING-P", p_simple_string_p, 1, 1 },
+    { "BIT-VECTOR-P", p_bit_vector_p, 1, 1 },
+    { "SIMPLE-BIT-VECTOR-P", p_simple_bit_vector_p, 1, 1 },
     { "FUNCTIONP", p_functionp, 1, 1 },
     { "COMPILED-FUNCTION-P", lisp_p_compiled_function_p, 1, 1 },
     { "FUNCTION-LAMBDA-EXPRESSION", lisp_p_function_lambda_expression, 1, 1 },
@@ -3213,9 +3588,15 @@ const struct lisp_primitive lisp_primitives[] = {
     { "SCHAR", p_char, 2, 2 },
     { "%SET-CHAR", p_set_char, 3, 3 },
     { "%MAKE-STRING", p_make_string, 2, 2 },
-    { "AREF", p_aref, 2, 2 },
+    { "AREF", p_aref, 1, LISP_MANY },
     { "SVREF", p_aref, 2, 2 },
-    { "%SET-AREF", p_set_aref, 3, 3 },
+    { "%SET-AREF", p_set_aref, 2, LISP_MANY },
+    { "%ARRAY-REF", p_array_ref, 2, 2 },
+    { "%ARRAY-SET", p_array_set, 3, 3 },
+    { "ARRAY-RANK", p_array_rank, 1, 1 },
+    { "ARRAY-TOTAL-SIZE", p_array_total_size, 1, 1 },
+    { "ARRAY-DIMENSIONS", p_array_dimensions, 1, 1 },
+    { "ARRAY-ELEMENT-TYPE", p_array_element_type, 1, 1 },
     { "VECTOR", p_vector, 0, LISP_MANY },
     { "%MAKE-VECTOR", p_make_vector, 2, 2 },
     { "SYMBOL-NAME", p_symbol_name, 1, 1 },
@@ -3236,6 +3617,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "PACKAGE-NAME", p_package_name, 1, 1 },
     { "DELETE-PACKAGE", p_delete_package, 1, 1 },
     { "LIST-ALL-PACKAGES", p_list_all_packages, 0, 0 },
+    { "PACKAGE-USED-BY-LIST", p_package_used_by_list, 1, 1 },
     { "%PACKAGE-SYMBOLS", p_package_symbols, 1, 1 },
     { "%MAKE-PACKAGE", p_make_package, 3, 3 },
     { "INTERN", p_intern, 1, 2 },

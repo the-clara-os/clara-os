@@ -73,6 +73,26 @@
   (when (or *debugger-hook* (and *debugger* (top)))
     (invoke-debugger condition)))
 
+;; The values of a form that was typed, in a list. Common Lisp keeps ten
+;; variables for a prompt, and this is where they are set: - is the form
+;; while it is evaluated, + ++ and +++ are the last three forms, * ** and
+;; *** the first value of each, and / // and /// the lists of all their
+;; values. A form that fails moves the forms along and leaves the values,
+;; as SBCL's prompt does. A form becomes + when it ends, so one that
+;; stopped in the debugger comes after the forms that were typed there.
+;; This is a macro so that the listener has no call of its own between a
+;; form and ANSWER: the debugger lists the calls that led to an error.
+(defmacro evaluated (form)
+  (let ((typed (gensym)) (values (gensym)))
+    `(let ((,typed ,form))
+       (setq - ,typed)
+       (unwind-protect
+            (let ((,values (multiple-value-list (eval ,typed))))
+              (setq /// // // / / ,values
+                    *** ** ** * * (car ,values))
+              ,values)
+         (setq +++ ++ ++ + + ,typed)))))
+
 ;; A form: evaluated, and its values printed, each on a line of its own.
 ;; An error is said and goes no further; so does a heap that is full, and
 ;; Ctrl-C, which are no errors and stop a computation all the same. T when
@@ -90,7 +110,7 @@
         (handler-case
             (handler-bind ((error #'unhandled))
               (let ((*top* (find-restart 'abort)) (*level* 0))
-                (dolist (value (multiple-value-list (eval form)))
+                (dolist (value (evaluated form))
                   (fresh-line)
                   (prin1 value)))
               (setq well t))
@@ -134,8 +154,11 @@
 
 ;; Read and answer until the input ends. Ctrl-C at the prompt gives up the
 ;; line and the form that it was to go on, with what the reader has of it.
+;; Every listener begins with the ten variables of a prompt at NIL and
+;; keeps its own from there, so * in one window is that window's last value.
 (defun answer-lines ()
-  (let ((text "") (given (list nil)))
+  (let ((text "") (given (list nil))
+        (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil))
     (loop
       (write-string (if (zerop (length text)) "> " "  "))
       (let ((line (handler-case (let ((*begun* text))
@@ -506,7 +529,7 @@
                 (handler-case
                     (handler-bind ((error #'unhandled))
                       (cond ((null what)
-                             (dolist (value (multiple-value-list (eval form)))
+                             (dolist (value (evaluated form))
                                (fresh-line stream)
                                (prin1 value stream))
                              (setq well t))

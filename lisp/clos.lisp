@@ -50,7 +50,7 @@
           invalid-method-error method-combination-error method-combination standard
           class-of find-class class-name typep type-of typecase etypecase
           subtypep deftype check-type coerce
-          bit unsigned-byte signed-byte simple-vector simple-array simple-string
+          unsigned-byte signed-byte simple-vector simple-array simple-string
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
@@ -91,6 +91,10 @@
 (progn
   (defun kind-of (object)
     (cl::%type-of object))
+
+  ;; What the elements of an array can be: T, CHARACTER, BIT or NIL.
+  (defun element-kind-of (array)
+    (array-element-type array))
 
   (defun carry (function structure)
     (cl::%set-function-structure function structure))
@@ -388,7 +392,7 @@
                (float real) (single-float float) (double-float float)
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
-               (array t) (vector array sequence) (string vector)
+               (array t) (vector array sequence) (string vector) (bit-vector vector)
                (function t) (package t) (stream t)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
                (generic-function function) (standard-generic-function generic-function)
@@ -429,10 +433,10 @@
 ;;;              here;
 ;;;   KEYWORD    for the keywords;
 ;;;   CONS       and a form for the CAR and one for the CDR;
-;;;   ARRAY      and what it holds, CHARACTER, T, or NIL for either,
-;;;              whether it is to be a simple one, and its shape: NIL for
-;;;              any, * for a vector, a length, and (:MANY shape) for what
-;;;              is no vector;
+;;;   ARRAY      and what it holds, CHARACTER, T, BIT, or NIL for any of
+;;;              them, whether it is to be a simple one, and its shape:
+;;;              NIL for any, * for a vector, a length, and (:MANY shape)
+;;;              for what is no vector;
 ;;;   VAGUE      and a class and a range as it was written, for the numbers
 ;;;              of that class in the range that are no integers: the
 ;;;              floats of it. There are no other such numbers here.
@@ -518,18 +522,34 @@
           ((= bits 62) (list 'integer 0 *most*))
           (t (list 'integer 0 (list :huge bits))))))
 
+;; The types of numbers that a program names most often for the elements
+;; of an array, by name, as lisp/boot.lisp knows them (%NUMBER-TYPE-P).
+;; An array for one of them holds anything. TYPEP asks ELEMENT-KIND of
+;; every type of array that it is given, and SUBTYPEP is slow.
+(defun number-type-p (written)
+  (if (consp written)
+      (and (member (car written) '(unsigned-byte signed-byte))
+           (consp (cdr written)) (integerp (cadr written)) (> (cadr written) 1) (null (cddr written)))
+      (member written '(fixnum integer float single-float double-float number real rational))))
+
 ;; What is said of the elements of an array, as the kind of array that
-;; holds them: CHARACTER for a type of characters, which is a string, T
-;; for any other, and NIL for * or nothing, which is either.
+;; holds them: CHARACTER for a type of characters, which is a string, BIT
+;; for a type of bits, T for any other, and NIL for * or nothing, which
+;; is any of the three.
 (defun element-kind (written)
   (cond ((or (null written) (eq written '*)) nil)
+        ((or (eq written t) (number-type-p written)) t)
+        ((subtypep written 'bit) 'bit)
         ((subtypep written 'character) 'character)
         (t t)))
 
 ;; The shape of an array as it is written: * or nothing for any, a number
-;; of dimensions, or a list with a length or * for each.
-(defun shape (written)
-  (cond ((or (null written) (eq written '*)) nil)
+;; of dimensions, or a list with a length or * for each. GIVEN says that
+;; something was written: an empty list is then the shape of an array
+;; with no dimension.
+(defun shape (written &optional given)
+  (cond ((eq written '*) nil)
+        ((null written) (if given (list :many 0)))
         ((integerp written) (if (= written 1) '* (list :many written)))
         ((and (consp written) (null (cdr written))) (size (car written)))
         ((consp written) (list :many written))
@@ -573,10 +593,18 @@
                 (if (or (null (cdr arguments)) (eq (cadr arguments) '*)) t (canonical (cadr arguments)))))
     (vector (list 'array (element-kind (car arguments)) nil (size (cadr arguments))))
     (simple-vector (list 'array t t (size (car arguments))))
-    (array (list 'array (element-kind (car arguments)) nil (shape (cadr arguments))))
-    (simple-array (list 'array (element-kind (car arguments)) t (shape (cadr arguments))))
-    (string (list 'array 'character nil (size (car arguments))))
-    (simple-string (list 'array 'character t (size (car arguments))))
+    (array (list 'array (element-kind (car arguments)) nil (shape (cadr arguments) (consp (cdr arguments)))))
+    (simple-array (list 'array (element-kind (car arguments)) t (shape (cadr arguments) (consp (cdr arguments)))))
+    ((string base-string) (list 'array 'character nil (size (car arguments))))
+    ((simple-string simple-base-string) (list 'array 'character t (size (car arguments))))
+    (bit-vector (list 'array 'bit nil (size (car arguments))))
+    (simple-bit-vector (list 'array 'bit t (size (car arguments))))
+    ;; There is one kind of character, so every character is a BASE-CHAR and none is an EXTENDED-CHAR.
+    (base-char (list 'class (find-class 'character)))
+    (standard-char (list 'and (list 'class (find-class 'character)) '(satisfies standard-char-p)))
+    (extended-char nil)
+    ;; A function that the compiler has been over, or that is written in C.
+    (compiled-function (list 'and (list 'class (find-class 'function)) '(satisfies compiled-function-p)))
     (t (let ((expander (get name 'deftype)))
          (cond (expander (canonical (apply expander arguments)))
                (arguments (error "TYPEP does not know the type ~S yet" (cons name arguments)))
@@ -601,12 +629,30 @@
                          (subclass-p (class-of object) (cadr form))
                          (within-p object (caddr form) (cadddr form))))
              (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
-             (array (let ((kind (kind-of object)) (shape (cadddr form)))
-                      (and (or (eq kind 'string) (eq kind 'vector))
-                           (or (null (cadr form)) (eq (cadr form) (if (eq kind 'string) 'character t)))
-                           (or (null (caddr form)) (not (adjustable-array-p object)))
-                           (if (integerp shape) (= (length object) shape) (not (consp shape))))))
+             (array (let ((shape (cadddr form)))
+                      (and (arrayp object)
+                           (or (null (cadr form)) (eq (cadr form) (element-kind-of object)))
+                           (or (null (caddr form)) (simple-p object))
+                           (cond ((null shape) t)
+                                 ((eq shape '*) (vectorp object))
+                                 ((integerp shape) (and (vectorp object) (= (array-dimension object 0) shape)))
+                                 (t (shaped-p (cadr shape) (array-dimensions object)))))))
              (t nil)))))
+
+;; An array that has no fill pointer, cannot grow and shares no other
+;; array's elements.
+(defun simple-p (array)
+  (not (or (adjustable-array-p array) (array-has-fill-pointer-p array) (array-displacement array))))
+
+;; Whether dimensions are what the shape of a type says, which is written
+;; as a number of dimensions or as a list with a length or * for each.
+(defun shaped-p (written dimensions)
+  (if (integerp written)
+      (= written (length dimensions))
+      (and (= (length written) (length dimensions))
+           (do ((wanted written (cdr wanted)) (sizes dimensions (cdr sizes))) ((null wanted) t)
+             (unless (or (eq (car wanted) '*) (eql (car wanted) (car sizes)))
+               (return nil))))))
 
 (defun typep (object type)
   (cond ((class-p type) (subclass-p (class-of object) type))
@@ -753,7 +799,9 @@
 
 (defun nothing ()
   (list (list nil nil nil) (cons nil nil) (cons nil nil) (cons nil nil) nil
-        (list (cons (cons nil nil) nil) (cons (cons nil nil) nil) (cons (cons nil nil) nil) (cons (cons nil nil) nil))
+        (list (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
+              (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
+              (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil)))
         nil))
 
 ;; A part of a product: a set, or T for everything.
@@ -812,11 +860,25 @@
 (defun integers-or (some others)
   (list (or (car some) (car others)) (merged (cadr some) (cadr others)) (or (caddr some) (caddr others))))
 
+;; The arrays of a set are six kinds: strings, vectors of anything and
+;; vectors of bits, each simple or not. A kind is two sets of numbers:
+;; the lengths of its vectors, and the numbers of dimensions of its
+;; arrays that are no vectors.
 (defun arrays-not (arrays)
-  (mapcar (lambda (kind) (cons (fc-not (car kind)) (not (cdr kind)))) arrays))
+  (mapcar (lambda (kind) (cons (fc-not (car kind)) (fc-not (cdr kind)))) arrays))
 
 (defun arrays-or (some others)
-  (mapcar (lambda (kind other) (cons (fc-or (car kind) (car other)) (or (cdr kind) (cdr other)))) some others))
+  (mapcar (lambda (kind other) (cons (fc-or (car kind) (car other)) (fc-or (cdr kind) (cdr other)))) some others))
+
+;; The arrays that are no vectors, of a shape as it is written, by their
+;; number of dimensions. A shape that is a number, or so many *, is that
+;; number exactly. One with a length in it is fewer arrays than its
+;; number has: all of that number when the set may be too large, and
+;; none when it may be too small.
+(defun ranks (written over)
+  (cond ((integerp written) (cons nil (list written)))
+        ((or over (every (lambda (size) (eq size '*)) written)) (cons nil (list (length written))))
+        (t (cons nil nil))))
 
 (defun set-not (set)
   (list (integers-not (car set)) (fc-not (cadr set)) (fc-not (caddr set)) (fc-not (cadddr set))
@@ -864,7 +926,7 @@
   (let ((integers (car set)) (unknown nil))
     (when (or (car integers) (cadr integers) (caddr integers)
               (not (fc-empty-p (cadr set))) (not (fc-empty-p (caddr set))) (not (fc-empty-p (cadddr set)))
-              (some (lambda (kind) (or (cdr kind) (not (fc-empty-p (car kind))))) (nth 5 set)))
+              (some (lambda (kind) (not (and (fc-empty-p (car kind)) (fc-empty-p (cdr kind))))) (nth 5 set)))
       (return-from set-empty :not-empty))
     (dolist (product (nth 4 set))
       (let ((car (part-empty (car product))) (cdr (part-empty (cdr product))))
@@ -886,8 +948,10 @@
            (conses () (put set 4 (list (cons t t))))
            (arrays (elements many)
              (put set 5 (mapcar (lambda (kind)
-                                  (if (member kind elements) (cons (cons t nil) many) (cons (cons nil nil) nil)))
-                                '(character character t t))))
+                                  (if (member kind elements)
+                                      (cons (cons t nil) (cons many nil))
+                                      (cons (cons nil nil) (cons nil nil))))
+                                '(character character t t bit bit))))
            (others () (put set 6 (list (cons (list class) nil))))
            ;; The floats are the single ones and the double ones and no others, and the numbers that are
            ;; REAL are those and the rational ones: said here, since no list of classes says that two
@@ -908,10 +972,11 @@
             (null (symbols (cons nil nil) (cons nil (list nil))))
             (cons (conses))
             (list (symbols (cons nil nil) (cons nil (list nil))) (conses))
-            (sequence (symbols (cons nil nil) (cons nil (list nil))) (conses) (arrays '(character t) nil) (others))
-            (array (arrays '(character t) t))
-            (vector (arrays '(character t) nil))
+            (sequence (symbols (cons nil nil) (cons nil (list nil))) (conses) (arrays '(character t bit) nil) (others))
+            (array (arrays '(character t bit) t))
+            (vector (arrays '(character t bit) nil))
             (string (arrays '(character) nil))
+            (bit-vector (arrays '(bit) nil))
             (t (others)))
           (others)))
     set))
@@ -957,12 +1022,12 @@
                                            (setq place (1+ place))
                                            (if (and (or (null (cadr form)) (eq (cadr form) kind))
                                                     (or (not (caddr form)) (evenp place)))
-                                               (cond ((integerp shape) (cons (cons nil (list shape)) nil))
-                                                     ((eq shape '*) (cons (cons t nil) nil))
-                                                     ((consp shape) (cons (cons nil nil) over))
-                                                     (t (cons (cons t nil) t)))
-                                               (cons (cons nil nil) nil)))
-                                         '(character character t t)))
+                                               (cond ((integerp shape) (cons (cons nil (list shape)) (cons nil nil)))
+                                                     ((eq shape '*) (cons (cons t nil) (cons nil nil)))
+                                                     ((consp shape) (cons (cons nil nil) (ranks (cadr shape) over)))
+                                                     (t (cons (cons t nil) (cons t nil))))
+                                               (cons (cons nil nil) (cons nil nil))))
+                                         '(character character t t bit bit)))
                       set))
              (vague (if over
                         (let ((set (class-set (cadr form))))
@@ -1013,6 +1078,9 @@
                  (error "~S cannot be made into the type ~S: ~S is no character" object type element))
                (setf (char string index) element
                      index (1+ index)))))
+          ((and sequence (subtypep type 'bit-vector))
+           (let ((elements (elements object)))
+             (make-array (length elements) :element-type 'bit :initial-contents elements)))
           ((and sequence (subtypep type 'array))
            (let* ((elements (elements object)) (vector (make-array (length elements))) (index 0))
              (dolist (element elements vector)
@@ -1042,8 +1110,44 @@
           (error "~S cannot be made into the type ~S" object type))
         made)))
 
+;; TYPE-OF answers as SBCL does (Julio's issue #325). An integer that is
+;; not negative is of (INTEGER 0 4611686018427387903), and a 0 or a 1 of
+;; BIT; one below zero is a FIXNUM. An array says what it holds and how
+;; long each dimension is: a fill pointer does not shorten one. T is a
+;; BOOLEAN and a keyword a KEYWORD. A character that every Common Lisp
+;; has is a STANDARD-CHAR, any other of ASCII's a BASE-CHAR, and the rest
+;; are CHARACTERs: SBCL calls those EXTENDED-CHAR, and here there is one
+;; kind of character. A function that is compiled is a
+;; COMPILED-FUNCTION. Anything else is of the class that it is an
+;; instance of, by that class's name.
 (defun type-of (object)
-  (class-name (class-of object)))
+  (let ((kind (kind-of object)))
+    (cond ((eq kind 'integer)
+           (cond ((or (eql object 0) (eql object 1)) 'bit)
+                 ((> object 0) (list 'integer 0 *most*))
+                 (t 'fixnum)))
+          ((eq kind 'symbol)
+           (cond ((eq object t) 'boolean)
+                 ((keywordp object) 'keyword)
+                 (t 'symbol)))
+          ((eq kind 'character)
+           (cond ((standard-char-p object) 'standard-char)
+                 ((< (char-code object) 128) 'base-char)
+                 (t 'character)))
+          ((eq kind 'function)
+           (if (compiled-function-p object) 'compiled-function 'function))
+          ((member kind '(string vector bit-vector array))
+           (let ((simple (simple-p object)) (dimensions (array-dimensions object))
+                 (elements (element-kind-of object)))
+             (cond ((eq kind 'array) (list (if simple 'simple-array 'array) elements dimensions))
+                   ((eq elements 'character)
+                    (if simple
+                        (list 'simple-array 'character dimensions)
+                        (list 'vector 'character (car dimensions))))
+                   ((eq elements 'bit) (list (if simple 'simple-bit-vector 'bit-vector) (car dimensions)))
+                   ((and simple (eq elements t)) (list 'simple-vector (car dimensions)))
+                   (t (list 'vector elements (car dimensions))))))
+          (t (class-name (class-of object))))))
 
 (defun type-clauses (value clauses)
   (mapcar (lambda (clause)
