@@ -1230,6 +1230,70 @@ static const struct {
       " (list (caadr l) (cddddr l) (setf (cddr l) (list 'c 'd) (caadr l) 'b (fourth l) 'e) l"
       " (make-list 2 :initial-element 'x) (make-list 0)))",
       "(2 (6) E (1 (B 3) C E) (X X) NIL)" },
+    /* the list functions of issue #459. FIFTH to TENTH are places, LAST takes a count, and BUTLAST, NBUTLAST, LDIFF,
+       TAILP, REVAPPEND and NRECONC work on the end of a list, which may be something other than NIL. The host tests
+       hold all of them against SBCL's with calls that chance makes */
+    { "(let ((l (list 1 2 3 4 5 6 7 8 9 10))) (list (fifth l) (tenth l) (setf (sixth l) 'f) (ninth l) (last l"
+      " 2) (last l 0) (last '(1 2 . 3) 0) (butlast l 8) (butlast '(1 2 . 3)) (nbutlast l 7) l (ldiff l (cddr l))"
+      " (tailp (cdr l) l) (tailp '(3) l) (revappend '(1 2) '(3)) (nreconc (list 1 2) 3)))",
+      "(5 10 F 9 (9 10) NIL 3 (1 2) (1) (1 2 3) (1 2 3) (1 2) T NIL (2 1 3) (2 1 . 3))" },
+    /* MAPLIST, MAPL and MAPCON hand their function the rest of a list. MEMBER, ADJOIN and ASSOC take :TEST-NOT, and
+       each has an -IF and an -IF-NOT beside it, as RASSOC does, which looks at the other half of a pair */
+    { "(list (maplist #'identity '(1 2)) (mapcon #'copy-list '(1 2)) (let ((n 0)) (mapl (lambda (r) (incf n"
+      " (length r))) '(1 2 3)) n) (member-if #'evenp '(1 2 3)) (member-if-not #'evenp '(2 3) :key #'1+) (member"
+      " 2 '(1 2 3) :test-not #'=) (adjoin 1 '(2) :test-not #'=) (assoc 1 '((1 . a) (2 . b)) :test-not #'=)"
+      " (assoc-if #'evenp '((1 . a) nil (2 . b))) (assoc-if-not #'evenp '((2 . a) (3 . b))) (rassoc 2 '((a . 1)"
+      " (b . 2))) (rassoc-if #'evenp '((a . 1) (b . 2))) (rassoc-if-not #'evenp '((a . 2) (b . 1))) (acons 'a 1"
+      " nil) (pairlis '(a b) '(1 2) '((c . 3))) (copy-alist '((a . 1) nil)))",
+      "(((1 2) (2)) (1 2 2) 6 (2 3) (2 3) (1 2 3) (2) (2 . B) (2 . B) (3 . B) (B . 2) (B . 2) (B . 1) ((A . 1))"
+      " ((B . 2) (A . 1) (C . 3)) ((A . 1) NIL))" },
+    /* trees: COPY-TREE, TREE-EQUAL, SUBST and SUBLIS with their relations. The ones that begin with N write into the
+       tree they are given */
+    { "(let ((tree '(a (b c) (a . b) b))) (list (copy-tree tree) (eq (cadr tree) (cadr (copy-tree tree)))"
+      " (tree-equal tree (copy-tree tree)) (tree-equal '(1 2) '(1 3)) (tree-equal '(\"a\") '(\"a\") :test"
+      " #'equal) (subst 'x 'b tree) (subst 'x '(b c) tree :test #'equal) (subst-if 'n #'null '(1 (2)))"
+      " (subst-if-not 'x #'listp '(1 (2))) (let ((l (list 1 (list 2 1)))) (list (eq l (nsubst 'x 1 l)) l))"
+      " (nsubst-if 'y #'numberp (list 1 'a)) (nsubst-if-not 'z #'listp (list 1)) (sublis '((a . 1) (b . 2))"
+      " tree) (sublis '((2 . two)) '(1 2 3) :test (lambda (leaf key) (and (integerp leaf) (= leaf (1- key)))))"
+      " (let ((l (list 'a (list 'b)))) (list (eq l (nsublis '((a . 1) (b . 2)) l)) l)) tree))",
+      "((A (B C) (A . B) B) NIL T NIL T (A (X C) (A . X) X) (A X (A . B) B) (1 (2 . N) . N) (X (X)) (T (X (2"
+      " X))) (Y A) (Z) (1 (2 C) (1 . 2) 2) (TWO 2 3) (T (1 (2))) (A (B C) (A . B) B))" },
+    /* lists as sets. The order of an answer is not promised, so the text sorts it */
+    { "(flet ((s (list) (sort list #'<))) (list (s (union '(1 2) '(2 3))) (s (intersection '(1 2 3) '(2 3 4)))"
+      " (s (set-difference '(1 2 3) '(2))) (s (set-exclusive-or '(1 2 3) '(2 3 4))) (s (nunion (list 1 2) (list"
+      " 3))) (nintersection (list 1 2) (list 2 3)) (nset-difference (list 1 2) (list 1)) (nset-exclusive-or"
+      " (list 1 2) (list 2)) (subsetp '(1 2) '(2 1 3)) (subsetp '(1 4) '(1 2)) (length (union '((1 a)) '((1 b))"
+      " :key #'car)) (intersection '(1 2) '(10 30) :test (lambda (a b) (= (* 10 a) b))) (set-difference '(1 2 3)"
+      " '(2) :test-not #'/=) (subsetp '(1) '(2) :test-not #'=)))",
+      "((1 2 3) (2 3) (1 3) (1 4) (1 2 3) (2) (2) (1) T NIL 1 (1) (3 1) T)" },
+    /* property lists, and two functions that make a function */
+    { "(let ((p (list 'a 1 'b 2 'c 3))) (list (multiple-value-list (get-properties p '(c b)))"
+      " (multiple-value-list (get-properties p '(z))) (remf p 'b) p (remf p 'a) p (remf p 'z) (funcall"
+      " (complement #'evenp) 3) (funcall (complement #'<) 1 2) (funcall (constantly 5) 1 2) (mapcar (constantly"
+      " 0) '(a b))))",
+      "((B 2 (B 2 C 3)) (NIL NIL NIL) T (A 1 C 3) T (C 3) NIL T NIL 5 (0 0))" },
+    /* what is no list, and a count below zero, are TYPE-ERRORs that name what was given */
+    { "(list (handler-case (butlast 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type"
+      " c)))) (handler-case (last '(1) -1) (type-error (c) (type-error-datum c))) (handler-case (pairlis '(a)"
+      " 'b) (type-error (c) (type-error-datum c))))",
+      "((A LIST) -1 B)" },
+    { "(handler-case (union '(1) '(1) :test #'eql :test-not #'eql) (error (c) (princ-to-string c)))",
+      "\"UNION takes :TEST or :TEST-NOT, and not both\"" },
+    /* the ten variables of a prompt (issue #326) are special variables. A listener sets them, and here nothing does,
+       so the text binds the four that are also functions and asks whether the other six are there */
+    { "(let ((* 2) (+ 3) (- 4) (/ '(8 2))) (list (* * 3) (symbol-value '*) (+ + 1) (- -) (apply #'/ /) (boundp"
+      " '***) (boundp '///) (boundp '+++)))",
+      "(6 2 4 -4 4 T T T)" },
+    /* APROPOS-LIST finds the symbols whose names contain a string, whatever the case of its letters, and APROPOS
+       writes them in the order of their names (issue #432). A package of five symbols keeps the text short: every
+       symbol looked at is a call */
+    { "(let ((p (make-package \"APROPOS-TEXT\"))) (dolist (name '(\"BETA\" \"ALPHORN\" \"ALPHA\" \"ALPHANUMERIC\"))"
+      " (intern name p)) (set (intern \"ALPHA\" p) 1) (setf (symbol-function (intern \"ALPHABET\" p)) #'car) (prog1"
+      " (list (mapcar #'symbol-name (apropos-list \"alph\" p)) (apropos-list \"z\" p)"
+      " (with-output-to-string (*standard-output*) (apropos 'alphab p)) (with-output-to-string"
+      " (*standard-output*) (apropos \"lpha\" p))) (delete-package p)))",
+      "((\"ALPHA\" \"ALPHABET\" \"ALPHANUMERIC\" \"ALPHORN\") NIL \"APROPOS-TEXT::ALPHABET (fbound)\n\""
+      " \"APROPOS-TEXT::ALPHA (bound)\nAPROPOS-TEXT::ALPHABET (fbound)\nAPROPOS-TEXT::ALPHANUMERIC\n\")" },
     { "(list (equal '(1 \"a\" (b)) (list 1 \"a\" '(b))) (eq \"a\" \"a\") (eql 1 1))", "(T NIL T)" },
     { "(list (max 1 3 2) (min 1 3 2) (abs -5) (expt 2 10) (evenp 4))", "(3 1 5 1024 T)" },
     /* the time of day, taken apart: the second, the minute, the hour, the day, the month, the year, the day of the

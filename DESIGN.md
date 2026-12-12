@@ -6971,6 +6971,138 @@ lisp/boot.lisp: 4611686018427387903 and -4611686018427387904.
   harness that prints what a failed test got, and no test of an error
   failed for that.
 
+## The prompt's variables, APROPOS, and the missing list functions (decided for issues #326, #432 and #459, 2026-12-12)
+
+These three issues are one commit. Two are Julio's own asks at the
+prompt: `*` for the last value, and APROPOS. The third brings the 46
+list functions that Common Lisp has and ClaraOS lacked. The issues say
+what to add. This section says what I chose where they and the standard
+leave room.
+
+### `*` and the nine variables beside it (#326)
+
+- **A listener sets ten variables.** `*`, `**` and `***` hold the first
+  value of each of the last three forms. `/`, `//` and `///` hold the
+  lists of all their values. `+`, `++` and `+++` hold the forms
+  themselves, and `-` holds the form that is being evaluated. The macro
+  `evaluated` in lisp/listener.lisp sets them, and the console's prompt,
+  a REPL window and the debugger all evaluate through it. It is a macro
+  and no function, so the debugger's list of calls has no call of the
+  listener's between your form and ANSWER.
+- **A form that fails moves `+` and leaves `*` and `/`.** SBCL's prompt
+  does the same.
+- **Every listener has its own ten.** `answer-lines` binds them to NIL
+  when a listener starts, as SBCL's top level does. A window is a
+  thread, and a thread has its own dynamic bindings, so `*` in one REPL
+  window is that window's last value. The other way was one set for the
+  whole machine. A value typed in one window would then turn up as `*`
+  in another.
+- **A form that stopped in the debugger becomes `+` when it ends.** It
+  comes after the forms you typed in the debugger. SBCL sets `+` from
+  `-` at that moment, and the debugger's forms have changed `-` by then,
+  so SBCL names the last of them twice. ClaraOS keeps the form itself.
+- **The ten are DEFVARs in lisp/boot.lisp.** A program can read them
+  where no listener runs, and they are NIL there.
+
+### APROPOS and APROPOS-LIST (#432)
+
+- **What matches.** A symbol matches when its name contains the string,
+  whatever the case of the letters. A symbol or a character can stand
+  for the string.
+- **Where they look.** With a package, they look at every symbol you can
+  reach in it, the inherited ones too. With none, they look at every
+  package and take each symbol once, in its home package.
+- **The answer is sorted by name, then by package.** The standard
+  promises no order. A sorted list reads better, and a transcript can
+  show it.
+- **APROPOS writes a symbol to a line, the way SBCL's does:** the symbol
+  as PRIN1 writes it, then ` (bound)` when it has a value and `
+  (fbound)` when it has a function.
+- **Both are Lisp, in lisp/boot.lisp.** They upcase every name and call
+  SEARCH. C would be quicker, and nobody has asked for that yet.
+
+### The list functions (#459)
+
+- **What is new.** For trees: COPY-TREE, TREE-EQUAL, SUBST, SUBST-IF,
+  SUBST-IF-NOT, SUBLIS and the four that write into the tree, NSUBST,
+  NSUBST-IF, NSUBST-IF-NOT and NSUBLIS. For lists as sets: UNION,
+  INTERSECTION, SET-DIFFERENCE, SET-EXCLUSIVE-OR, their four N relations
+  and SUBSETP. For association lists: ACONS, PAIRLIS, COPY-ALIST,
+  ASSOC-IF, ASSOC-IF-NOT, RASSOC, RASSOC-IF and RASSOC-IF-NOT. MEMBER-IF
+  and MEMBER-IF-NOT. For the end of a list: BUTLAST, NBUTLAST, LDIFF,
+  TAILP, REVAPPEND and NRECONC. MAPL, MAPLIST and MAPCON. GET-PROPERTIES
+  and REMF. FIFTH to TENTH, which SETF can write.
+- **What changed in the functions that were there.** LAST takes a count.
+  MEMBER, ADJOIN and ASSOC take `:test-not`, and so PUSHNEW does. A
+  `:key` of NIL means no key, as the standard says.
+- **COMPLEMENT and CONSTANTLY** came along. The issue asks for them
+  because the suite's tests of lists call them.
+- **They are in lisp/boot.lisp, under Lists**, where the issue puts
+  them. That file's size has a price: the heap holds 774 KiB after it,
+  where it held 674, and every collection of the GC stress boot's first
+  pass goes through all of it. ROADMAP.md has the boots. The other way
+  is a file of their own for functions that nothing in boot.lisp calls,
+  loaded with the world as lisp/format.lisp is. It was the first open
+  choice of the pull request for #332, and it is still open.
+- **One helper for a family.** `%subst` is SUBST and its five relations,
+  `%sublis` the two SUBLISes, `%assoc` seven of the eight association
+  functions, and `%those` the four set functions. MEMBER and ASSOC keep
+  loops of their own: the system calls them often, and where the
+  evaluator walks this file a call costs a collection in the GC stress
+  boot.
+- **A tree is walked in a loop along its CDRs.** The functions call
+  themselves only for a CAR. A list of 20,000 elements costs no stack
+  that way, and tools/session.txt asks for one at every kernel.
+- **Which functions write into their argument.** NSUBST, NSUBST-IF,
+  NSUBST-IF-NOT, NSUBLIS, NBUTLAST and NRECONC do. NUNION,
+  NINTERSECTION, NSET-DIFFERENCE and NSET-EXCLUSIVE-OR do not. They call
+  the other four, which the standard allows.
+- **The order of a set.** UNION puts what only the second list has
+  before the first list. INTERSECTION and SET-DIFFERENCE give their
+  elements in reverse. SBCL 2.6.10 answers the issue's forms in the same
+  order. The standard promises none, so don't count on it.
+- **Which argument a test gets first.** A set function hands the test an
+  element of the first list, then one of the second. SUBLIS hands it
+  what KEY made of the subtree, then the key from the association list.
+  SBCL does the same, and the suite's SUBLIS.9 counts on it.
+- **One answer differs from SBCL's.** `(butlast '(1 2 . 3) 0)` is `(1
+  2)` here. The standard defines BUTLAST as LDIFF of LAST, and LDIFF
+  drops the 3. SBCL answers `(1 2 . 3)`.
+- **What they refuse.** What is no list is a TYPE-ERROR that names LIST.
+  A count below zero is a TYPE-ERROR that names `(INTEGER 0)`. `:test`
+  together with `:test-not` is an error, as it is for the sequence
+  functions; the standard leaves that open and SBCL refuses it too.
+  PAIRLIS refuses two lists of different lengths, which the standard
+  leaves undefined.
+- **What I left.** LIST-LENGTH has an issue of its own (#428), and
+  thirteen of the chapter's tests wait for it. `(setf (getf plist
+  indicator) value)` is no place yet (#494). REALP is not there (#412).
+
+### How I checked it
+
+- **Against SBCL, with calls that chance makes.** The host tests read
+  the part of lisp/boot.lisp headed Lists into a package of their own
+  and give it and SBCL the same 30,000 calls of 72 functions. A set
+  function's answer is held as a set. BUTLAST of a dotted list is never
+  asked to drop nothing.
+- **Against SBCL, by transcript.** tools/language.txt has 63 entries
+  more. SBCL and a kernel answer each of them the same.
+- **The ANSI suite.** 11,714 of its 21,953 tests pass in CI's container
+  on the Mac, where main's run counted 10,435. The chapter on conses
+  passes 1,763 of its 1,882, where it passed 634. ROADMAP.md has the
+  counts by cause.
+- **The listener.** The host tests run it on strings: at a prompt, in
+  the debugger, and in two listeners one after the other.
+  tools/session.txt types the variables and APROPOS at every kernel, and
+  the manual shows both.
+- **Mistakes planted on purpose.** 64 mistakes, one at a time, each in a
+  copy of the tree. The first round had 62 and noticed 57. Two had gone
+  to a check that cannot see them, and the kernel's transcript notices
+  both. Three showed what no check asked: whether NSUBST writes into a
+  subtree, a key for SUBLIS, and the order of APROPOS-LIST's answer.
+  Each has a check now. I planted two more for the new checks, and all
+  64 are noticed.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

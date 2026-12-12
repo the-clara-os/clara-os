@@ -19,14 +19,23 @@
           dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
-          defstruct in-package defpackage make-package gentemp
+          defstruct in-package defpackage make-package gentemp apropos apropos-list
+          ** *** ++ +++ // ///
           identity cadr cddr caar cdar
           caaar caadr cadar caddr cdaar cdadr cddar cdddr
           caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
           cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr
-          first rest second third fourth endp nthcdr nth last
-          reverse nreverse copy-list make-list nconc mapcar mapc mapcan
-          member assoc adjoin remove-if remove-if-not remove map map-into
+          first rest second third fourth fifth sixth seventh eighth ninth tenth
+          endp nthcdr nth last butlast nbutlast ldiff tailp revappend nreconc
+          reverse nreverse copy-list make-list nconc
+          mapcar mapc mapcan maplist mapl mapcon
+          member member-if member-if-not adjoin
+          assoc assoc-if assoc-if-not rassoc rassoc-if rassoc-if-not acons pairlis copy-alist
+          copy-tree tree-equal subst subst-if subst-if-not nsubst nsubst-if nsubst-if-not sublis nsublis
+          union nunion intersection nintersection set-difference nset-difference
+          set-exclusive-or nset-exclusive-or subsetp
+          get-properties remf complement constantly
+          remove-if remove-if-not remove map map-into
           delete delete-if delete-if-not remove-duplicates delete-duplicates
           substitute substitute-if substitute-if-not
           nsubstitute nsubstitute-if nsubstitute-if-not
@@ -305,6 +314,12 @@
 (defun second (list) (cadr list))
 (defun third (list) (caddr list))
 (defun fourth (list) (cadddr list))
+(defun fifth (list) (car (cddddr list)))
+(defun sixth (list) (cadr (cddddr list)))
+(defun seventh (list) (caddr (cddddr list)))
+(defun eighth (list) (cadddr (cddddr list)))
+(defun ninth (list) (car (cddddr (cddddr list))))
+(defun tenth (list) (cadr (cddddr (cddddr list))))
 
 (defun endp (list) (null list))
 
@@ -343,9 +358,65 @@
 (defun nth (n list)
   (car (%nthcdr 'nth n list)))
 
-(defun last (list)
-  (do () ((atom (cdr list)) list)
+;; How many conses a list has before it ends, in NIL or in anything else.
+(defun %conses (list)
+  (do ((count 0 (1+ count))) ((atom list) count)
     (setq list (cdr list))))
+
+;; LAST gives the last cons of a list, or the last COUNT of them: the tail
+;; that begins that far from the end. BUTLAST gives a copy without them,
+;; and NBUTLAST cuts them off the list itself. A list may end in something
+;; other than NIL, which LAST keeps and the other two drop.
+(defun last (list &optional (count 1))
+  (if (eql count 1)
+      (do () ((atom (cdr list)) list)
+        (setq list (cdr list)))
+      (do ((skip (- (%conses (%list 'last list)) (%size 'last count)) (1- skip))) ((<= skip 0) list)
+        (setq list (cdr list)))))
+
+(defun %list (name list)
+  (if (listp list)
+      list
+      (%type-error list 'list "~A takes a list, and ~S is none" name list)))
+
+(defun butlast (list &optional (count 1))
+  (let* ((head (list nil)) (tail head))
+    (do ((keep (- (%conses (%list 'butlast list)) (%size 'butlast count)) (1- keep))) ((<= keep 0) (cdr head))
+      (setq tail (cdr (rplacd tail (list (car list))))
+            list (cdr list)))))
+
+(defun nbutlast (list &optional (count 1))
+  (let ((keep (- (%conses (%list 'nbutlast list)) (%size 'nbutlast count))))
+    (when (> keep 0)
+      (rplacd (%nthcdr 'nbutlast (1- keep) list) nil)
+      list)))
+
+;; TAILP is true of a list and one of its tails: the list itself, what is
+;; left after any number of its conses, or what it ends in. LDIFF copies
+;; the list up to that tail, and all of it when the object is no tail.
+(defun tailp (object list)
+  (do () ((atom list) (eql object list))
+    (if (eql object list) (return t))
+    (setq list (cdr list))))
+
+(defun ldiff (list object)
+  (let* ((head (list nil)) (tail head))
+    (do ((rest (%list 'ldiff list) (cdr rest)))
+        ((atom rest) (if (eql rest object) nil (rplacd tail rest)) (cdr head))
+      (if (eql rest object) (return (cdr head)))
+      (setq tail (cdr (rplacd tail (list (car rest))))))))
+
+;; REVAPPEND puts the elements of a list before a tail in reverse order,
+;; and NRECONC does it with the list's own conses.
+(defun revappend (list tail)
+  (dolist (item list tail)
+    (setq tail (cons item tail))))
+
+(defun nreconc (list tail)
+  (do () ((null list) tail)
+    (let ((next (cdr list)))
+      (rplacd list tail)
+      (setq tail list list next))))
 
 (defun copy-list (list)
   (let* ((head (list nil)) (tail head))
@@ -397,23 +468,284 @@
 (defun mapcan (function &rest lists)
   (apply #'append (apply #'mapcar function lists)))
 
-(defun member (item list &key (test #'eql) (key #'identity))
+;; MAPLIST, MAPL and MAPCON are MAPCAR, MAPC and MAPCAN for a function that
+;; wants the rest of each list where those hand it an element.
+(defun maplist (function list &rest more)
+  (let* ((head (list nil)) (tail head))
+    (do ((lists (cons list more) (mapcar #'cdr lists)))
+        ((%any-null lists) (cdr head))
+      (setq tail (cdr (rplacd tail (list (apply function lists))))))))
+
+(defun mapl (function list &rest more)
+  (apply #'maplist function list more)
+  list)
+
+(defun mapcon (function &rest lists)
+  (apply #'nconc (apply #'maplist function lists)))
+
+;; MEMBER looks for an item in a list and gives the tail that begins with
+;; it. :TEST or :TEST-NOT says how the item is compared, EQL when neither
+;; does, and :KEY what is looked at of an element (%TEST and %PASSES, under
+;; Sequences). MEMBER-IF and MEMBER-IF-NOT take a predicate for the item.
+(defun member (item list &key test test-not key)
+  (let ((test (%test member test test-not)) (negate (if test-not t)))
+    (do ((rest list (cdr rest))) ((null rest) nil)
+      (if (%passes item test key (car rest) negate)
+          (return rest)))))
+
+(defun %member-if (predicate list key negate)
   (do ((rest list (cdr rest))) ((null rest) nil)
-    (if (funcall test item (funcall key (car rest)))
+    (if (%passes predicate nil key (car rest) negate)
         (return rest))))
+
+(defun member-if (predicate list &key key)
+  (%member-if predicate list key nil))
+
+(defun member-if-not (predicate list &key key)
+  (%member-if predicate list key t))
 
 ;; ADJOIN: the list with the item before it, unless the list has it already.
 ;; What KEY makes of the item is looked for among what it makes of the
 ;; elements.
-(defun adjoin (item list &key (test #'eql) (key #'identity))
-  (if (member (funcall key item) list :test test :key key)
+(defun adjoin (item list &key test test-not key)
+  (if (member (if key (funcall key item) item) list :test test :test-not test-not :key key)
       list
       (cons item list)))
 
-(defun assoc (item alist &key (test #'eql) (key #'identity))
+;; An association list is a list of conses, a key and what goes with it.
+;; ASSOC finds the first cons whose key is the item, and RASSOC the first
+;; whose other half is. A NIL in the list is passed over.
+(defun assoc (item alist &key test test-not key)
+  (let ((test (%test assoc test test-not)) (negate (if test-not t)))
+    (dolist (pair alist)
+      (if (and pair (%passes item test key (car pair) negate))
+          (return pair)))))
+
+;; The other seven of the kind: ITEM is a predicate when there is no TEST,
+;; and what is looked at is the CDR of a pair when BACK is true.
+(defun %assoc (item alist test negate key back)
   (dolist (pair alist)
-    (if (and pair (funcall test item (funcall key (car pair))))
+    (if (and pair (%passes item test key (if back (cdr pair) (car pair)) negate))
         (return pair))))
+
+(defun assoc-if (predicate alist &key key)
+  (%assoc predicate alist nil nil key nil))
+
+(defun assoc-if-not (predicate alist &key key)
+  (%assoc predicate alist nil t key nil))
+
+(defun rassoc (item alist &key test test-not key)
+  (%assoc item alist (%test rassoc test test-not) (if test-not t) key t))
+
+(defun rassoc-if (predicate alist &key key)
+  (%assoc predicate alist nil nil key t))
+
+(defun rassoc-if-not (predicate alist &key key)
+  (%assoc predicate alist nil t key t))
+
+(defun acons (key datum alist)
+  (cons (cons key datum) alist))
+
+;; PAIRLIS makes an association list of a list of keys and a list of what
+;; goes with each, before ALIST. The pairs come out in reverse, as SBCL's do.
+(defun pairlis (keys data &optional alist)
+  (do () ((or (atom keys) (atom data))
+          (%list 'pairlis keys)
+          (%list 'pairlis data)
+          (if (or keys data)
+              (error "PAIRLIS takes as many keys as data, and ~S is left over" (or keys data))
+              alist))
+    (setq alist (cons (cons (car keys) (car data)) alist)
+          keys (cdr keys)
+          data (cdr data))))
+
+;; COPY-ALIST copies the list and every pair in it, so that changing a
+;; pair of the copy leaves the original alone.
+(defun copy-alist (alist)
+  (let* ((head (list nil)) (tail head))
+    (dolist (pair alist (cdr head))
+      (setq tail (cdr (rplacd tail (list (if (consp pair) (cons (car pair) (cdr pair)) pair))))))))
+
+;;; Trees
+;;;
+;;; A tree is a cons whose halves are trees, or anything else: a leaf.
+;;; These functions go down both halves. They walk along the CDRs in a
+;;; loop and call themselves only for a CAR, so a long list costs no stack.
+
+(defun copy-tree (tree)
+  (if (atom tree)
+      tree
+      (let* ((head (list nil)) (tail head))
+        (do () ((atom tree) (rplacd tail tree) (cdr head))
+          (setq tail (cdr (rplacd tail (list (copy-tree (car tree)))))
+                tree (cdr tree))))))
+
+;; TREE-EQUAL: two trees have the same shape, and their leaves pass the
+;; test in pairs.
+(defun %tree-equal (tree-1 tree-2 test negate)
+  (do () ((or (atom tree-1) (atom tree-2))
+          (if (or (consp tree-1) (consp tree-2))
+              nil
+              (%passes tree-1 test nil tree-2 negate)))
+    (if (%tree-equal (car tree-1) (car tree-2) test negate)
+        (setq tree-1 (cdr tree-1) tree-2 (cdr tree-2))
+        (return nil))))
+
+(defun tree-equal (tree-1 tree-2 &key test test-not)
+  (%tree-equal tree-1 tree-2 (%test tree-equal test test-not) (if test-not t)))
+
+;; SUBST and its five relations put NEW where a subtree or a leaf passes:
+;; where it is ITEM by TEST, or, with no TEST, where the predicate ITEM is
+;; true of it. A subtree that passes is not looked into. With CHANGE the
+;; tree's own conses are written, which is what the three whose names
+;; begin with N do; otherwise the tree is copied.
+(defun %subst (new item test negate key tree change)
+  (cond ((%passes item test key tree negate) new)
+        ((atom tree) tree)
+        (change
+         (do ((rest tree)) (nil)
+           (rplaca rest (%subst new item test negate key (car rest) t))
+           (let ((next (cdr rest)))
+             (cond ((%passes item test key next negate)
+                    (rplacd rest new)
+                    (return tree))
+                   ((atom next) (return tree)))
+             (setq rest next))))
+        (t
+         (let* ((head (list nil)) (tail head))
+           (do () (nil)
+             (setq tail (cdr (rplacd tail (list (%subst new item test negate key (car tree) nil))))
+                   tree (cdr tree))
+             (cond ((%passes item test key tree negate)
+                    (rplacd tail new)
+                    (return (cdr head)))
+                   ((atom tree)
+                    (rplacd tail tree)
+                    (return (cdr head)))))))))
+
+(defun subst (new old tree &key test test-not key)
+  (%subst new old (%test subst test test-not) (if test-not t) key tree nil))
+
+(defun subst-if (new predicate tree &key key)
+  (%subst new predicate nil nil key tree nil))
+
+(defun subst-if-not (new predicate tree &key key)
+  (%subst new predicate nil t key tree nil))
+
+(defun nsubst (new old tree &key test test-not key)
+  (%subst new old (%test nsubst test test-not) (if test-not t) key tree t))
+
+(defun nsubst-if (new predicate tree &key key)
+  (%subst new predicate nil nil key tree t))
+
+(defun nsubst-if-not (new predicate tree &key key)
+  (%subst new predicate nil t key tree t))
+
+;; SUBLIS makes several replacements at once: where a subtree or a leaf is
+;; a key of the association list, it puts what goes with that key. The
+;; test gets what KEY makes of the subtree first and the list's key second.
+(defun %sublis-pair (alist tree test negate key)
+  (let ((looked-at (if key (funcall key tree) tree)))
+    (dolist (pair alist)
+      (if (and pair (%passes looked-at test nil (car pair) negate))
+          (return pair)))))
+
+(defun %sublis (alist tree test negate key change)
+  (let ((pair (%sublis-pair alist tree test negate key)))
+    (cond (pair (cdr pair))
+          ((atom tree) tree)
+          (change
+           (do ((rest tree)) (nil)
+             (rplaca rest (%sublis alist (car rest) test negate key t))
+             (let ((next (cdr rest)))
+               (setq pair (%sublis-pair alist next test negate key))
+               (cond (pair
+                      (rplacd rest (cdr pair))
+                      (return tree))
+                     ((atom next) (return tree)))
+               (setq rest next))))
+          (t
+           (let* ((head (list nil)) (tail head))
+             (do () (nil)
+               (setq tail (cdr (rplacd tail (list (%sublis alist (car tree) test negate key nil))))
+                     tree (cdr tree)
+                     pair (%sublis-pair alist tree test negate key))
+               (cond (pair
+                      (rplacd tail (cdr pair))
+                      (return (cdr head)))
+                     ((atom tree)
+                      (rplacd tail tree)
+                      (return (cdr head))))))))))
+
+(defun sublis (alist tree &key test test-not key)
+  (%sublis alist tree (%test sublis test test-not) (if test-not t) key nil))
+
+(defun nsublis (alist tree &key test test-not key)
+  (%sublis alist tree (%test nsublis test test-not) (if test-not t) key t))
+
+;;; Lists as sets
+;;;
+;;; A list stands for a set here: what counts is which elements it has, and
+;;; the order of the answer is nobody's promise. The test gets an element of
+;;; the first list first and one of the second list second, each as KEY
+;;; made it. The four whose names begin with N may use the conses of their
+;;; lists again, and do not: they are the other four.
+
+;; Whether LIST has an element that passes the test with KEYED, which KEY
+;; made of an element of the other list. FIRST says that LIST is the first
+;; of the two lists.
+(defun %among (keyed list test negate key first)
+  (do ((rest list (cdr rest))) ((null rest) nil)
+    (let ((other (if key (funcall key (car rest)) (car rest))))
+      (if (if (if first (funcall test other keyed) (funcall test keyed other))
+              (if negate nil t)
+              negate)
+          (return t)))))
+
+;; The elements of LIST that are among OTHER, or with MISSING the ones that
+;; are not, put before RESULT.
+(defun %those (list other test negate key first missing result)
+  (dolist (element list result)
+    (if (if (%among (if key (funcall key element) element) other test negate key first)
+            (if missing nil t)
+            missing)
+        (setq result (cons element result)))))
+
+(defun union (list-1 list-2 &key test test-not key)
+  (%those list-2 list-1 (%test union test test-not) (if test-not t) key t t list-1))
+
+(defun intersection (list-1 list-2 &key test test-not key)
+  (%those list-1 list-2 (%test intersection test test-not) (if test-not t) key nil nil nil))
+
+(defun set-difference (list-1 list-2 &key test test-not key)
+  (%those list-1 list-2 (%test set-difference test test-not) (if test-not t) key nil t nil))
+
+(defun set-exclusive-or (list-1 list-2 &key test test-not key)
+  (let ((test (%test set-exclusive-or test test-not)) (negate (if test-not t)))
+    (%those list-2 list-1 test negate key t t
+            (%those list-1 list-2 test negate key nil t nil))))
+
+(defun subsetp (list-1 list-2 &key test test-not key)
+  (let ((test (%test subsetp test test-not)) (negate (if test-not t)))
+    (dolist (element list-1 t)
+      (unless (%among (if key (funcall key element) element) list-2 test negate key nil)
+        (return nil)))))
+
+(defun nunion (list-1 list-2 &rest keys)
+  (apply #'union list-1 list-2 keys))
+
+(defun nintersection (list-1 list-2 &rest keys)
+  (apply #'intersection list-1 list-2 keys))
+
+(defun nset-difference (list-1 list-2 &rest keys)
+  (apply #'set-difference list-1 list-2 keys))
+
+(defun nset-exclusive-or (list-1 list-2 &rest keys)
+  (apply #'set-exclusive-or list-1 list-2 keys))
+
+;;; Property lists
+;;;
+;;; A property list is a list of indicators, each followed by its value.
 
 (defun getf (plist indicator &optional default)
   (do ((rest plist (cddr rest))) ((null rest) default)
@@ -429,6 +761,45 @@
     (if (eq (car rest) indicator)
         (return (rplaca (cdr rest) value))))
   value)
+
+;; GET-PROPERTIES looks for the first of several indicators, and gives the
+;; indicator, its value, and the tail of the list that begins with it.
+(defun get-properties (plist indicators)
+  (do ((rest plist (cddr rest))) ((null rest) (values nil nil nil))
+    (if (member (car rest) indicators :test #'eq)
+        (return (values (car rest) (cadr rest) rest)))))
+
+;; REMF takes an indicator and its value out of the property list in a
+;; place, and says whether it was there. %REMF cuts one out that is not
+;; the first; the first is cut by writing the place.
+(defun %remf (plist indicator)
+  (do ((rest (cdr plist) (cddr rest))) ((null (cdr rest)) nil)
+    (when (eq (cadr rest) indicator)
+      (rplacd rest (cdddr rest))
+      (return t))))
+
+(defmacro remf (place indicator)
+  (multiple-value-bind (bindings read) (%place place)
+    (let ((name (gensym)) (plist (gensym)))
+      `(let* (,@bindings (,name ,indicator) (,plist ,read))
+         (cond ((null ,plist) nil)
+               ((eq (car ,plist) ,name)
+                (setf ,read (cddr ,plist))
+                t)
+               (t (%remf ,plist ,name)))))))
+
+;;; Functions that make a function
+
+;; COMPLEMENT: a function that says the opposite of another.
+(defun complement (function)
+  (lambda (&rest arguments)
+    (not (apply function arguments))))
+
+;; CONSTANTLY: a function that gives one value, whatever it is called with.
+(defun constantly (value)
+  (lambda (&rest arguments)
+    (declare (ignore arguments))
+    value))
 
 ;;; Sequences
 ;;;
@@ -1536,6 +1907,12 @@
 (defun %set-cadr (list value) (%set-car (cdr list) value))
 (defun %set-caddr (list value) (%set-car (cddr list) value))
 (defun %set-nth (n list value) (%set-car (%nthcdr 'nth n list) value))
+(defun %set-fifth (list value) (%set-nth 4 list value))
+(defun %set-sixth (list value) (%set-nth 5 list value))
+(defun %set-seventh (list value) (%set-nth 6 list value))
+(defun %set-eighth (list value) (%set-nth 7 list value))
+(defun %set-ninth (list value) (%set-nth 8 list value))
+(defun %set-tenth (list value) (%set-nth 9 list value))
 
 (defsetf car %set-car)
 (defsetf first %set-car)
@@ -1546,6 +1923,12 @@
 (defsetf caddr %set-caddr)
 (defsetf third %set-caddr)
 (defsetf nth %set-nth)
+(defsetf fifth %set-fifth)
+(defsetf sixth %set-sixth)
+(defsetf seventh %set-seventh)
+(defsetf eighth %set-eighth)
+(defsetf ninth %set-ninth)
+(defsetf tenth %set-tenth)
 (defsetf elt %set-elt)
 (defsetf aref %set-aref)
 (defsetf svref %set-aref)
@@ -1670,6 +2053,32 @@
 
 (defmacro defpackage (name &rest options)
   `(%defpackage ',name ',options))
+
+;; APROPOS-LIST finds the symbols whose names contain a string, whatever
+;; the case of its letters: in one package, with the symbols it takes from
+;; the packages it uses, or in every package. The list is in the order of
+;; the names. APROPOS writes them, one to a line, and says which of them
+;; has a value and which a function, the way SBCL's does.
+(defun %apropos-key (symbol)
+  (let ((home (symbol-package symbol)))
+    (%string-append (symbol-name symbol) " " (if home (package-name home) ""))))
+
+(defun apropos-list (string &optional package)
+  (let ((part (string-upcase (string string))) (found nil))
+    (dolist (in (if package (list (%package package)) (list-all-packages)))
+      (dolist (symbol (%package-symbols in))
+        (if (and (or package (eq (symbol-package symbol) in))
+                 (search part (string-upcase (symbol-name symbol))))
+            (setq found (cons symbol found)))))
+    (sort found #'string< :key #'%apropos-key)))
+
+(defun apropos (string &optional package)
+  (dolist (symbol (apropos-list string package) (values))
+    (fresh-line)
+    (prin1 symbol)
+    (if (boundp symbol) (write-string " (bound)"))
+    (if (fboundp symbol) (write-string " (fbound)"))
+    (terpri)))
 
 ;; GENTEMP makes a symbol that is in a package, the one that is typed in
 ;; unless it is given another: what the name begins with, T where nothing
@@ -2995,6 +3404,24 @@
     (fresh-line)
     (format t "the heap is ~D KiB long, with ~D KiB of it free, after ~D collections~%"
             size free collections)))
+
+;;; The variables of a prompt
+;;;
+;;; A listener sets these ten for every form you type (lisp/listener.lisp).
+;;; * is the value of the last form, ** of the one before it and *** of the
+;;; one before that. / // and /// are the lists of all their values. + ++
+;;; and +++ are the three forms themselves, and - is the form that is being
+;;; evaluated now. Each listener has its own, so two windows do not share.
+(defvar * nil)
+(defvar ** nil)
+(defvar *** nil)
+(defvar + nil)
+(defvar ++ nil)
+(defvar +++ nil)
+(defvar / nil)
+(defvar // nil)
+(defvar /// nil)
+(defvar - nil)
 
 ;;; The package CLARA
 ;;;

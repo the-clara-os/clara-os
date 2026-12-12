@@ -1370,6 +1370,42 @@ Rules:
   that made its condition the long way, 6,500 collections in texts
   that were there before, and taking them out was worth a hundredth of
   the boot.
+- Lists (lisp/boot.lisp, "Lists"; issue #459; DESIGN.md has what I
+  decided). Every function of the standard's chapter on conses is there
+  but LIST-LENGTH (#428). Keep these in mind when you change that part:
+  - The host tests read it into a package of their own and give each
+    function and SBCL's the same 30,000 calls that chance makes. A new
+    function there needs a call in `list-call-at-random`
+    (lisp/host/tests.lisp), and the check at the end counts the
+    functions: 72.
+  - The part borrows `%passes`, `%test` and `%size` from Sequences and
+    `%place` from Places. The host tests read those four by name. Tell
+    them when the part needs another.
+  - A set function's answer is held as a set, because Common Lisp
+    promises no order. Give chance only tests that are equivalences
+    there (EQL, EQUAL, `=`).
+  - `(butlast '(1 2 . 3) 0)` is `(1 2)` here and `(1 2 . 3)` in SBCL.
+    Chance never asks for it.
+  - A tree function walks along the CDRs in a loop and calls itself only
+    for a CAR. tools/session.txt hands each a list of 20,000 elements.
+  - MEMBER and ASSOC keep loops of their own. The system calls them
+    often, and a call costs a collection in the GC stress boot's first
+    pass.
+- The prompt's variables (lisp/listener.lisp, lisp/boot.lisp; Julio's
+  issue #326). A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
+  `++`, `+++` and `-` for every form.
+  - `evaluated` is a macro on purpose. A function there puts a call of
+    the listener's into every list of calls that the debugger shows, and
+    tools/session.txt and the manual count those calls.
+  - `answer-lines` binds all ten, so each listener has its own. The
+    debugger runs inside a listener and shares that listener's.
+  - `(cl::%self-test)` can run at a prompt, where the ten are set. A text
+    of the self-test that reads one binds it first.
+- APROPOS and APROPOS-LIST (lisp/boot.lisp; Julio's issue #432) are
+  Lisp: they upcase every name and call SEARCH. That is thousands of
+  calls for a whole world, so a text of the self-test asks about a
+  package of its own with five symbols. tools/session.txt asks about
+  the whole world once, where the functions are compiled.
 - Counts (lisp/boot.lisp; Julio's issue #410; DESIGN.md has what was
   decided). DOTIMES hands a count that is not written out as an integer
   through %TIMES when the loop begins, a function in C (builtin.c) that

@@ -738,6 +738,280 @@
                                                    (alike ours (replace theirs theirs :start1 start1 :start2 start2)))))))
                 '(list vector)))
 
+;;; Lists. The functions of boot.lisp that take lists are Lisp as well,
+;;; and SBCL's own are the second opinion on them in the same way. The
+;;; part of the file from the heading Lists to the heading Sequences is
+;;; read into a package where every name that it defines is another
+;;; symbol, with two macros, a function and the one that SETF's macros
+;;; share from further down. Chance then makes calls of 72 functions:
+;;; short lists of few different elements, trees of them, association
+;;; lists, tests and keys, and now and then something that is no list.
+;;; Both sides get copies, down to the last cons, since eight of the
+;;; functions write into what they are given. Two answers are the same
+;;; when they are the same things in the same order, or when both are
+;;; errors. Three things are held another way. The answer of a set
+;;; function is held as a set: Common Lisp promises no order and no count
+;;; of the duplicates. LDIFF and TAILP get a tail of their own list by its
+;;; place, since a copy has other conses. And BUTLAST of a list that ends
+;;; in something other than NIL is never asked to drop nothing: SBCL
+;;; copies the end there, where the standard's own words say that it goes.
+
+(defpackage "CLARA.LIST-TESTS"
+  (:use "COMMON-LISP"))
+
+(let* ((text (file-text "lisp/boot.lisp"))
+       (start (search (format nil "~%;;; Lists~%") text))
+       (end (and start (search (format nil "~%;;; Sequences~%") text :start2 start)))
+       (package (find-package "CLARA.LIST-TESTS"))
+       (*package* package)
+       (others (mapcar (lambda (head)
+                         (let ((at (search (format nil "~%~A" head) text)))
+                           (check t (and at t))
+                           (subseq text at (search (format nil "~%~%") text :start2 (1+ at)))))
+                       '("(defmacro %passes " "(defmacro %test " "(defun %size " "(defun %place "))))
+  (check t (and end t))
+  ;; Every name that the part defines is a symbol of this package first.
+  (let ((part (subseq text start end)) (from 0))
+    (loop
+      (let ((at (search (format nil "~%(def") part :start2 from)))
+        (unless at (return))
+        (let* ((name-start (1+ (position #\Space part :start at)))
+               (name-end (position-if (lambda (c) (member c '(#\Space #\Newline))) part :start name-start)))
+          (shadow (string-upcase (subseq part name-start name-end)) package)
+          (setq from name-end))))
+    (handler-bind ((warning #'muffle-warning))
+      (with-input-from-string (in (apply #'concatenate 'string (append others (list part))))
+        (loop for form = (read in nil in)
+              until (eq form in)
+              do (eval form))))))
+
+;; What the part calls of the substrate, made of SBCL's.
+(handler-bind ((warning #'muffle-warning))
+  (defun clara.list-tests::%type-error (datum expected control &rest arguments)
+    (error 'simple-type-error :datum datum :expected-type expected :format-control control :format-arguments arguments))
+  (defun clara.list-tests::%set-symbol-plist (symbol plist)
+    (setf (symbol-plist symbol) plist)))
+
+;; A list that chance makes of up to LONGEST elements: small integers, or
+;; lists of one. Once in thirty times it ends in something other than NIL.
+(defun list-at-random (state &key (elements 'numbers) (longest 6) (dotted t))
+  (let ((items (loop repeat (random (1+ longest) state) collect (item-at-random state elements))))
+    (if (and dotted items (= (random 30 state) 0))
+        (apply #'list* (append items (list (pick state 5 'a))))
+        items)))
+
+;; A tree of small integers and a few symbols, up to three deep.
+(defun tree-at-random (state &optional (depth 3))
+  (if (or (= depth 0) (< (random 100 state) 35))
+      (pick state 0 1 2 3 'a 'b nil)
+      (loop repeat (random 4 state) collect (tree-at-random state (1- depth)))))
+
+;; A key for the subtrees of such a tree: the next integer for an integer,
+;; and anything else as it is.
+(defun leaf-key (subtree)
+  (if (integerp subtree) (1+ subtree) subtree))
+
+;; A test for the leaves of a tree, which are integers, symbols and NIL:
+;; one that does not mind a cons, since SUBST shows it every subtree.
+(defun leaf-test-at-random (state)
+  (pick state #'eql #'equal #'eq
+        (lambda (a b) (and (integerp a) (integerp b) (< a b)))
+        (lambda (a b) (and (integerp a) (integerp b) (= a (1+ b))))))
+
+(defun alist-at-random (state)
+  (let ((pairs (loop repeat (random 5 state)
+                     collect (if (= (random 12 state) 0)
+                                 nil
+                                 (cons (pick state 0 1 2 'a 'b nil) (pick state 0 1 2 'x 'y nil))))))
+    (if (= (random 40 state) 0) (append pairs (list 7)) pairs)))
+
+;; The keywords of a call that compares: :TEST or :TEST-NOT, sometimes
+;; both, which both sides refuse, and a key.
+(defun comparing-at-random (state tests keys)
+  (append (and (< (random 100 state) 40) (list :test (apply #'pick state tests)))
+          (and (< (random 100 state) 15) (list :test-not (apply #'pick state tests)))
+          (and (< (random 100 state) 30) (list :key (apply #'pick state keys)))))
+
+(defun list-call-at-random (state)
+  (let ((numbers (list #'eql #'= #'< #'equal #'/=)) (plain (list #'identity nil #'-)))
+    (ecase (pick state 'member 'member 'member-if 'adjoin 'assoc 'assoc 'assoc-if 'rassoc 'rassoc-if 'pairs 'alist
+                 'tree 'tree-equal 'subst 'subst 'subst-if 'sublis 'sublis 'set 'set 'set 'subsetp
+                 'end 'end 'end 'tail 'tail 'turn 'map 'map 'nth 'nth 'properties 'make 'join 'make-function)
+      (member
+       (if (= (random 2 state) 0)
+           (list* 'member (random 4 state) (list-at-random state) (comparing-at-random state numbers plain))
+           (list* 'member (list (random 3 state)) (list-at-random state :elements 'lists)
+                  (comparing-at-random state (list #'equal #'eql (lambda (a b) (< (car a) (car b))))
+                                       (list #'identity nil)))))
+      (member-if
+       (list* (pick state 'member-if 'member-if-not) (pick state #'evenp #'oddp #'zerop #'plusp) (list-at-random state)
+              (and (< (random 100 state) 30) (list :key (pick state #'identity nil #'1+)))))
+      (adjoin
+       (if (= (random 2 state) 0)
+           (list* 'adjoin (random 4 state) (list-at-random state) (comparing-at-random state numbers plain))
+           (list* 'adjoin (list (random 3 state)) (list-at-random state :elements 'lists)
+                  (comparing-at-random state (list #'equal #'eql) (list #'car #'identity nil)))))
+      (assoc
+       (list* (pick state 'assoc 'rassoc) (pick state 0 1 2 'a 'x nil) (alist-at-random state)
+              (comparing-at-random state (list #'eql #'equal #'eq (lambda (a b) (and (integerp a) (integerp b) (< a b))))
+                                   (list #'identity nil))))
+      (assoc-if
+       (list* (pick state 'assoc-if 'assoc-if-not) (pick state #'symbolp #'integerp #'null) (alist-at-random state)
+              (and (< (random 100 state) 30) (list :key (pick state #'identity nil #'list)))))
+      (rassoc
+       (list* 'rassoc (pick state 0 1 2 'x 'y) (alist-at-random state)
+              (comparing-at-random state (list #'eql #'equal) (list #'identity nil))))
+      (rassoc-if
+       (list* (pick state 'rassoc-if 'rassoc-if-not) (pick state #'symbolp #'integerp) (alist-at-random state)
+              (and (< (random 100 state) 30) (list :key (pick state #'identity nil #'list)))))
+      (pairs
+       (let ((keys (list-at-random state)) (alist (alist-at-random state)))
+         (pick state
+               (list 'acons (random 3 state) (random 3 state) alist)
+               (list* 'pairlis keys
+                      (if (= (random 12 state) 0)
+                          (list-at-random state)
+                          (loop for nil in (if (listp (cdr (last keys))) keys nil) collect (random 3 state)))
+                      (and (= (random 2 state) 0) (list alist))))))
+      (alist
+       (list 'copy-alist (alist-at-random state)))
+      (tree
+       (list 'copy-tree (tree-at-random state)))
+      (tree-equal
+       (let ((tree (tree-at-random state)))
+         (list* 'tree-equal tree (if (= (random 2 state) 0) (copy-tree tree) (tree-at-random state))
+                (append (and (< (random 100 state) 40) (list :test (leaf-test-at-random state)))
+                        (and (< (random 100 state) 15) (list :test-not (leaf-test-at-random state)))))))
+      (subst
+       (list* (pick state 'subst 'nsubst) 'new (pick state 0 1 2 'a nil) (tree-at-random state)
+              (append (and (< (random 100 state) 40) (list :test (leaf-test-at-random state)))
+                      (and (< (random 100 state) 15) (list :test-not (leaf-test-at-random state)))
+                      (and (< (random 100 state) 25) (list :key (pick state #'identity nil #'leaf-key))))))
+      (subst-if
+       (list* (pick state 'subst-if 'subst-if-not 'nsubst-if 'nsubst-if-not) 'new
+              (pick state #'integerp #'symbolp #'null #'consp (lambda (x) (and (consp x) (integerp (car x)))))
+              (tree-at-random state)
+              (and (< (random 100 state) 25) (list :key (pick state #'identity nil #'leaf-key)))))
+      (sublis
+       (list* (pick state 'sublis 'nsublis)
+              (remove-if-not #'listp (alist-at-random state))
+              (tree-at-random state)
+              (append (and (< (random 100 state) 40) (list :test (leaf-test-at-random state)))
+                      (and (< (random 100 state) 15) (list :test-not (leaf-test-at-random state)))
+                      (and (< (random 100 state) 25) (list :key (pick state #'identity nil #'leaf-key))))))
+      (set
+       (let ((name (pick state 'union 'intersection 'set-difference 'set-exclusive-or
+                         'nunion 'nintersection 'nset-difference 'nset-exclusive-or)))
+         (if (= (random 2 state) 0)
+             (list* name (list-at-random state :dotted nil) (list-at-random state :dotted nil)
+                    (append (and (< (random 100 state) 40) (list :test (pick state #'eql #'= #'equal)))
+                            (and (< (random 100 state) 15) (list :test-not #'/=))
+                            (and (< (random 100 state) 30) (list :key (pick state #'identity nil #'-)))))
+             (list* name (list-at-random state :elements 'lists :dotted nil) (list-at-random state :elements 'lists :dotted nil)
+                    (append (list (pick state :test :test) #'equal)
+                            (and (< (random 100 state) 30) (list :key (pick state #'identity nil #'car))))))))
+      (subsetp
+       (list* 'subsetp (list-at-random state :dotted nil :longest 3) (list-at-random state :dotted nil)
+              (append (and (< (random 100 state) 40) (list :test (pick state #'eql #'= #'< #'equal)))
+                      (and (< (random 100 state) 15) (list :test-not (pick state #'/= #'<)))
+                      (and (< (random 100 state) 30) (list :key (pick state #'identity nil #'-))))))
+      (end
+       (let* ((list (if (= (random 40 state) 0) 'a (list-at-random state)))
+              (count (pick state 0 1 1 2 3 9 -1 'a))
+              (name (pick state 'last 'butlast 'nbutlast)))
+         ;; SBCL's BUTLAST copies the end of a dotted list when it is to drop nothing.
+         (when (and (member name '(butlast nbutlast)) (eql count 0) (consp list) (cdr (last list)))
+           (setq count 1))
+         (list* name list (and (or (not (eql count 1)) (= (random 2 state) 0)) (list count)))))
+      (tail
+       (let ((list (list-at-random state)))
+         (list (pick state 'ldiff 'tailp) list
+               (pick state (random 8 state) (random 8 state) :other :end))))
+      (turn
+       (list (pick state 'revappend 'nreconc) (list-at-random state :dotted nil) (pick state nil 5 (list 'a 'b))))
+      (map
+       (let ((name (pick state 'maplist 'mapl 'mapcon 'mapcar 'mapc 'mapcan)))
+         (list* name
+                (if (member name '(mapcon mapcan))
+                    (lambda (&rest things) (list (length things) (car things)))
+                    (lambda (&rest things) (copy-tree things)))
+                (loop repeat (pick state 1 1 2 3) collect (list-at-random state :dotted nil)))))
+      (nth
+       (let ((list (list-at-random state :longest 12 :dotted nil)))
+         (pick state
+               (list (pick state 'first 'second 'third 'fourth 'fifth 'sixth 'seventh 'eighth 'ninth 'tenth 'rest) list)
+               (list (pick state 'nth 'nthcdr) (pick state 0 1 5 11 13 -1 'a) list)
+               (list (pick state 'cadr 'cddr 'caddr 'cdddr 'cadddr 'cddddr) list))))
+      (properties
+       (let ((plist (loop repeat (random 4 state) append (list (pick state 'a 'b 'c) (random 3 state)))))
+         (pick state
+               (list 'get-properties plist (loop repeat (random 3 state) collect (pick state 'a 'b 'c 'd)))
+               (list* 'getf plist (pick state 'a 'b 'c 'd) (and (= (random 2 state) 0) (list 'none))))))
+      (make
+       (pick state
+             (list* 'make-list (pick state 0 1 3 -1 'a) (and (= (random 2 state) 0) (list :initial-element 'x)))
+             (list 'copy-list (list-at-random state))
+             (list 'endp (pick state nil (list 1)))))
+      (join
+       (list* 'nconc (loop repeat (random 4 state) collect (list-at-random state :dotted nil))))
+      (make-function
+       (pick state
+             (list 'complement (pick state #'evenp #'null) (random 4 state))
+             (list 'constantly (random 4 state) (random 4 state)))))))
+
+;; What a call gives on one side, with a copy of every list among the
+;; arguments down to its last cons: its values, or that it was refused,
+;; and the lists as the call left them.
+(defun list-answer-of (name function arguments)
+  (let* ((own (mapcar #'copy-tree arguments))
+         (values (handler-case
+                     (multiple-value-list
+                      (case name
+                        ((ldiff tailp)
+                         (let* ((list (first own))
+                                (object (case (second own)
+                                          (:other (list 1))
+                                          (:end (if (consp list) (cdr (last list)) list))
+                                          (t (do ((rest list (cdr rest)) (n (second own) (1- n)))
+                                                 ((or (atom rest) (= n 0)) rest))))))
+                           (if (eq name 'tailp) (funcall function object list) (funcall function list object))))
+                        ((complement constantly)
+                         (funcall (funcall function (first own)) (second own)))
+                        (t (apply function own))))
+                   (error () 'refused))))
+    (list values own)))
+
+;; The answer of a set function, as a set.
+(defun as-set (answer)
+  (if (and (consp (first answer)) (listp (first (first answer))) (listp (cdr (last (first (first answer))))))
+      (list (remove-duplicates (sort (mapcar #'prin1-to-string (first (first answer))) #'string<) :test #'string=))
+      answer))
+
+(let ((state (sb-ext:seed-random-state 459)) (apart nil) (refused 0) (rounds 30000) (asked nil))
+  (dotimes (round rounds)
+    (destructuring-bind (name &rest arguments) (list-call-at-random state)
+      (let ((here (list-answer-of name (symbol-function (find-symbol (symbol-name name) "CLARA.LIST-TESTS")) arguments))
+            (there (list-answer-of name (symbol-function name) arguments)))
+        (when (eq (first here) 'refused)
+          (incf refused))
+        (pushnew name asked)
+        (unless (cond ((member name '(union intersection set-difference set-exclusive-or
+                                      nunion nintersection nset-difference nset-exclusive-or))
+                       (alike (as-set here) (as-set there)))
+                      ((member name '(subsetp tree-equal tailp endp complement))
+                       (or (and (eq (first here) 'refused) (eq (first there) 'refused))
+                           (and (listp (first here)) (listp (first there))
+                                (eq (not (first (first here))) (not (first (first there)))))))
+                      (t (alike here there)))
+          (push (list name arguments here there) apart)))))
+  (incf *checks* rounds)
+  (when apart
+    (failed "~D of ~D calls of the functions on lists gave another answer than SBCL's, the first of them ~S"
+            (length apart) rounds (first (last apart))))
+  ;; Chance has to come to what is refused as well, and not to that alone; and to every function.
+  (check t (< (floor rounds 50) refused (floor rounds 4)))
+  (check 72 (length asked)))
+
 ;;; The ends of a string. STRING-TRIM and its two relations are Lisp too,
 ;;; in boot.lisp, and SBCL's own are the second opinion on them in the same
 ;;; way: the lines of the file from %TRIM to the empty line after
@@ -7154,6 +7428,22 @@
 (check (heard "> ~%error: boom 7~%> ~%1~%> ~%") (listen-to (format nil "(error \"boom ~~D\" 7)~%1~%")))
 (check (heard "> x~%\"x\"~%> ~%") (listen-to (format nil "(write-string \"x\")~%")))
 (check (heard ">   ~%the input ended in the middle of a form~%") (listen-to (format nil "(car~%")))
+;; The ten variables of a prompt (Julio's issue #326). * ** and *** are the
+;; first values of the last three forms, / // and /// the lists of all
+;; their values, + ++ and +++ the forms themselves, and - is the form that
+;; is being evaluated. A form that fails moves the forms along and leaves
+;; the values where they were. Every listener begins with the ten at NIL,
+;; and what they were outside it they are again when it ends.
+(check (heard "> ~%15~%> ~%15~%> ~%(15 15 NIL)~%> ~%") (listen-to (format nil "(+ 1 2 3 4 5)~%*~%(list * ** ***)~%")))
+(check (heard "> ~%1~%2~%> ~%(1 2)~%> ~%(((1 2)) (1 2) NIL)~%> ~%") (listen-to (format nil "(values 1 2)~%/~%(list / // ///)~%")))
+(check (heard "> ~%(1)~%> ~%(LIST 1)~%> ~%(+ (LIST 1) NIL)~%> ~%-~%> ~%")
+       (listen-to (format nil "(list 1)~%+~%(list + ++ +++)~%-~%")))
+(check (heard "> ~%7~%> ~%error: boom~%> ~%(7 (ERROR \"boom\") 7)~%> ~%> ~%(NIL NIL)~%> ~%")
+       (listen-to (format nil "7~%(error \"boom\")~%(list * + (car /))~%(values)~%(list * /)~%")))
+(check (heard "> ~%(NIL NIL NIL NIL NIL NIL NIL NIL NIL)~%> ~%") (listen-to (format nil "(list * ** *** + ++ +++ / // ///)~%")))
+(check '(mine (mine) (mine)) (let ((* 'mine) (/ '(mine)) (+ '(mine)))
+                               (listen-to (format nil "5~%6~%"))
+                               (list * / +)))
 ;; Whoever wants to keep what was typed is told of every form that went
 ;; well, with the text it was read from and the package it was read in,
 ;; and of none that ended in an error or could not be read.
@@ -7320,6 +7610,13 @@
 (check (concatenate 'string "> " (entered "a SIMPLE-WARNING" "by hand" (format nil "0: [ABORT] ~A" *given-up*))
                     "0] " (as-lines "" "> "))
        (debugged (format nil "(invoke-debugger (make-condition 'simple-warning :format-control \"by hand\"))~%top~%")))
+;; A form that is typed there sets the variables of a prompt, as one at
+;; the prompt does, and they are what it left when the debugger is gone.
+;; The form that stopped becomes + when it ends, after the ones typed here.
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "deep" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "11") "0] " (as-lines "" "(11 (+ 5 6))") "0] " (as-lines "")
+                    "> " (as-lines "" "((11 (+ 5 6)) (ERROR \"deep\") (LIST * +))" "> "))
+       (debugged (format nil "(error \"deep\")~%(+ 5 6)~%(list * +)~%abort~%(list * + ++)~%")))
 ;; A form that is typed there is evaluated where the first one stopped:
 ;; what that one bound is bound. Its values are written as a listener
 ;; writes them, it can be more lines than one, and a number that is no

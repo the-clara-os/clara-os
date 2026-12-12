@@ -7520,6 +7520,114 @@ Infrastructure, done:
       DO-EXTERNAL-SYMBOLS, where GENTEMP's five tests stop (#422), and
       the printer's variables (#468).
   - DESIGN.md says which way I took for each issue, and why.
+- **The prompt remembers its last values and forms** (2026-12-12,
+  version 0.0.140). Type `*` and you get the value of the last form you
+  typed (Julio's issue #326). `(+ 1 2 3 4 5)` answers 15, and `(setq x
+  *)` then sets X to 15.
+  - A listener sets ten variables. `*`, `**` and `***` hold the first
+    value of each of the last three forms, and `/`, `//` and `///` the
+    lists of all their values. `+`, `++` and `+++` hold the forms, and
+    `-` the form that is being evaluated.
+  - A form that fails becomes `+` and leaves `*` and `/` as they were,
+    as at SBCL's prompt.
+  - Every listener has its own ten: the console, each REPL window, and
+    the debugger with the window it stopped in. They are DEFVARs in
+    lisp/boot.lisp, bound again by each listener.
+  - How I checked it: the host tests run the listener and the debugger
+    on strings, seven checks. tools/session.txt types the variables at
+    every kernel, the self-test has a text, and the manual shows them at
+    the prompt.
+- **APROPOS and APROPOS-LIST** (2026-12-12, version 0.0.141). `(apropos
+  "make-hash")` writes `MAKE-HASH-TABLE (fbound)` (Julio's issue #432).
+  It finds every symbol whose name contains the string.
+  - Capitals don't matter. A symbol or a character can stand for the
+    string.
+  - With a package as its second argument, it looks at the symbols you
+    can reach in that package. With none, it looks at every package.
+  - APROPOS writes a symbol to a line, with ` (bound)` after one that
+    has a value and ` (fbound)` after one that has a function, as SBCL's
+    does. APROPOS-LIST gives the symbols as a list. Both sort them by
+    name.
+  - How I checked it: the self-test has a text with a package of five
+    symbols, tools/session.txt asks both functions at every kernel, and
+    the manual shows APROPOS at the prompt.
+- **The 46 list functions that were missing** (2026-12-12, version
+  0.0.142). `(union '(1 2) '(2 3))` is `(3 1 2)`, and `(subst 'x 'b '(a
+  (b c)))` is `(A (X C))` (issue #459). Every function of the standard's
+  chapter on conses is there now but LIST-LENGTH (#428).
+  - Trees: COPY-TREE, TREE-EQUAL, SUBST, SUBST-IF, SUBST-IF-NOT and
+    SUBLIS, and NSUBST, NSUBST-IF, NSUBST-IF-NOT and NSUBLIS, which
+    write into the tree.
+  - Lists as sets: UNION, INTERSECTION, SET-DIFFERENCE,
+    SET-EXCLUSIVE-OR, their four N relations, and SUBSETP.
+  - Association lists: ACONS, PAIRLIS, COPY-ALIST, ASSOC-IF,
+    ASSOC-IF-NOT, RASSOC, RASSOC-IF and RASSOC-IF-NOT.
+  - The rest: MEMBER-IF and MEMBER-IF-NOT; BUTLAST, NBUTLAST, LDIFF,
+    TAILP, REVAPPEND and NRECONC; MAPL, MAPLIST and MAPCON;
+    GET-PROPERTIES and REMF; FIFTH to TENTH, which SETF writes.
+  - LAST takes a count. MEMBER, ADJOIN, ASSOC and PUSHNEW take
+    `:test-not`. COMPLEMENT and CONSTANTLY are there, because the
+    suite's tests of lists call them.
+  - A tree is walked in a loop along its CDRs, so a list of 20,000
+    elements costs no stack.
+  - One answer differs from SBCL's: `(butlast '(1 2 . 3) 0)` is `(1 2)`,
+    as the standard's own definition has it, where SBCL answers `(1 2 .
+    3)`.
+  - **What the three cost together.** 0.0.140 to 0.0.142 are one commit.
+    - lisp/boot.lisp has 398 functions and macros, where it had 330. The
+      heap holds 774 KiB after it, where it held 674: 23,936 conses for
+      20,392.
+    - The AArch64 kernel is 736,256 bytes, 6,144 more than main's. That
+      is the self-test's nine new texts. No code in C changed, and every
+      function of the kernel lies where main has it, the collector's
+      too.
+    - 706 functions are translated for the processor, 540 KiB of code,
+      where it was 638 and 500.
+    - The GC stress boot, emulated, two of each build at once: 477 and
+      480 s against main's 467 and 465. It makes 84,811 collections in
+      the evaluator's 710 texts, where main makes 78,152 in its 701, and
+      each collection goes through a heap that is a seventh larger.
+    - `make test` took 787 s.
+  - **What the ANSI suite says of the three together.** 11,714 of its
+    21,953 tests pass in CI's container on the Mac, where main's run in
+    CI counted 10,435: 1,279 more, and none that passed stopped passing.
+    - The chapter on conses passes 1,763 of its 1,882 tests, where it
+      passed 634.
+    - 1,227 tests stopped at one of these names on main, and 1,190 of
+      them pass. The others got further and stop at something else:
+      eight at REALP and two at SIGNUM (#412), five at ARRAYP and two at
+      `:element-type` (#424), three at COPY-READTABLE (#460), two at
+      LIST-LENGTH (#428), two at a ratio (#282), and thirteen at
+      something of their own.
+    - The chapters that gained most: cons 1,129, symbols 57, sequences
+      41, data-and-control-flow 24, environment 13 and misc 10.
+    - 119 tests of the chapter on conses still do not pass. 45 need
+      `*UNIVERSE*` or `*MINI-UNIVERSE*`, which the suite could not
+      define here. 23 need `&ENVIRONMENT` (#438), thirteen LIST-LENGTH
+      (#428), ten SETF of GETF (#494), eight REALP (#412) and six
+      MACRO-FUNCTION (#485). Six need larger integers, three a ratio
+      (#282), two `:element-type` (#424) and one CALL-ARGUMENTS-LIMIT.
+      Two give other values: ENDP takes what is no list, and one test
+      asks whether every function of the chapter is there.
+  - **How I checked the three together.**
+    - The host tests have 133,912 checks under SBCL 2.6.10, where main's
+      have 103,689, and 133,904 in CI's container. 30,000 of the new
+      ones are calls of 72 list functions that chance makes, each given
+      to lisp/boot.lisp's function and to SBCL's.
+    - tools/language.txt has 63 entries more, which SBCL and a kernel
+      answer the same.
+    - `make sanitize` runs the evaluator's 710 texts under the
+      sanitizers.
+    - I planted 64 mistakes, one at a time, each in a copy of the tree.
+      The first round had 62 and noticed 57. Two had gone to a check
+      that cannot see them, and the kernel's transcript notices both.
+      Three showed what no check asked: whether NSUBST writes into a
+      subtree, a key for SUBLIS, and the order of APROPOS-LIST's answer.
+      Each has a check now. I planted two more for the new checks, and
+      all 64 are noticed.
+  - **What I left.** LIST-LENGTH is #428. `(setf (getf plist indicator)
+    value)` is no place yet (#494), and REALP is not there (#412).
+  - DESIGN.md says what I chose where the standard leaves room, and why.
 
 Infrastructure, for sessions with budget left over:
 

@@ -1,5 +1,29 @@
 > (+ 1 2)
 3
+> *
+3
+> (floor 17 5)
+3
+2
+> (list * / + ** //)
+(3 (3 2) (FLOOR 17 5) 3 (3))
+> (car 5)
+error: CAR wants a list, and 5 is not one
+> (list * +)
+((3 (3 2) (FLOOR 17 5) 3 (3)) (CAR 5))
+> -
+-
+> (apropos "MAKE-HASH")
+MAKE-HASH-TABLE (fbound)
+> (apropos-list "apropos" "COMMON-LISP-USER")
+(APROPOS APROPOS-LIST)
+> (let ((a (make-package "ZQ-A")) (b (make-package "ZQ-B"))) (intern "ZQXJ" b) (intern "ZQXJ" a)
+  (prog1 (mapcar (lambda (s) (package-name (symbol-package s))) (apropos-list "zqxj"))
+    (delete-package a) (delete-package b)))
+("ZQ-A" "ZQ-B")
+> (let ((big (make-list 20000 :initial-element 1))) (list (length (copy-tree big)) (length (subst 2 1 big))
+  (length (sublis '((1 . 2)) big)) (tree-equal big big) (length (butlast big 5)) (length (nsubst 3 1 big)) (car big)))
+(20000 20000 20000 T 19995 20000 3)
 > (defun fact (n) (if (< n 2) 1 (* n (fact (- n 1)))))
 FACT
 > (fact 20)
