@@ -78,7 +78,7 @@ evaluator. The rest of the language is Lisp code. Together they cover a
 growing subset of Common Lisp: closures, macros, multiple values,
 structures, conditions and restarts, CLOS with method combinations, `loop`,
 `format`, hash tables and floats. CI runs the ANSI Common Lisp test suite on
-every pull request, and more than 11,700 of its 21,953 tests pass so far.
+every pull request, and more than 14,100 of its 21,953 tests pass so far.
 
 **A compiler that compiles itself.** Everything you type or load goes
 through a compiler written in Lisp. It produces bytecode for a small virtual

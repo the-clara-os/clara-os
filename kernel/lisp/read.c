@@ -926,6 +926,118 @@ static lisp read_vector(struct lisp_reader *r, const uint8_t *start, lisp from, 
     return vector;
 }
 
+/* How many items a list or a vector of any kind has, for the dimension of an array that is read; 0 for
+ * anything else, and for a list that ends in something. */
+static int items_of(lisp x, uint64_t *count)
+{
+    struct lisp_array a;
+
+    *count = 0;
+    if (lisp_array(x, &a)) {
+        *count = a.active;
+        return a.rank == 1;
+    }
+    for (; lisp_is_cons(x); x = lisp_as_cons(x)->cdr)
+        ++*count;
+    return x == LISP_NIL;
+}
+
+/* The first of them, when there is one. */
+static lisp first_item(lisp x)
+{
+    struct lisp_array a;
+
+    return lisp_is_cons(x) ? lisp_as_cons(x)->car : lisp_array(x, &a) && a.active ? lisp_array_element(&a, 0) : LISP_NIL;
+}
+
+/* The items of X put into ITEMS from *AT on, for the dimensions from the one numbered K: 0 when X, or something
+ * inside it, has not as many items as its dimension says. */
+static int fill_array(lisp x, const uint64_t *dimensions, unsigned rank, unsigned k, lisp *items, uint64_t *at)
+{
+    uint64_t count;
+
+    if (k == rank) {
+        items[(*at)++] = x;
+        return 1;
+    }
+    if (!items_of(x, &count) || count != dimensions[k])
+        return 0;
+    if (lisp_is_cons(x) || x == LISP_NIL) {
+        for (; lisp_is_cons(x); x = lisp_as_cons(x)->cdr)
+            if (!fill_array(lisp_as_cons(x)->car, dimensions, rank, k + 1, items, at))
+                return 0;
+    } else {
+        struct lisp_array a;
+
+        lisp_array(x, &a);
+        for (uint64_t i = 0; i < count; i++)
+            if (!fill_array(lisp_array_element(&a, i), dimensions, rank, k + 1, items, at))
+                return 0;
+    }
+    return 1;
+}
+
+/* #nA and what follows: an array of n dimensions, whose elements are the items of a sequence, of sequences
+ * inside it for a second dimension, and so on. The first item at every level says how long its dimension is,
+ * and every other one has to be as long. #0A takes the object itself for the array's one element. */
+static lisp read_array(struct lisp_reader *r, const uint8_t *start, lisp from, uint64_t rank)
+{
+    enum { RANKS = 8 };
+    uint64_t dimensions[RANKS], total = 1, at = 0;
+    lisp storage, list = LISP_NIL, level = from;
+
+    if (rank >= RANKS)
+        return fail(r, start, "#nA with more dimensions than an array can have, which is 7");
+    for (unsigned k = 0; k < rank; k++) {
+        if (!items_of(level, &dimensions[k]))
+            return fail(r, start, "#nA without a list or a vector for each of its dimensions");
+        if (dimensions[k] >> 32)
+            return fail(r, start, "an array of more items than there is room for");
+        total *= dimensions[k];
+        if (total >> 32)
+            return fail(r, start, "an array of more items than there is room for");
+        if (!dimensions[k]) { /* nothing to look into: the dimensions after this one are 0 as well */
+            for (k++; k < rank; k++)
+                dimensions[k] = 0;
+            break;
+        }
+        level = first_item(level);
+    }
+    if (!lisp_heap_room(1 + total + 3 * rank + 10))
+        return fail(r, start, "an array of more items than there is room for");
+    storage = lisp_make_vector(total);
+    if (total && !fill_array(from, dimensions, (unsigned)rank, 0, lisp_as_vector(storage)->items, &at))
+        return fail(r, start, "#nA with a row that is not as long as the first row of its dimension");
+    for (unsigned k = (unsigned)rank; k--;)
+        list = lisp_cons(lisp_fixnum((int64_t)dimensions[k]), list);
+    return lisp_make_array(storage, list, LISP_ARRAY_T);
+}
+
+/* #* and its bits, the zeroes and ones of a token: a vector of bits. With a number between the two it is that
+ * long, and the last bit is there as often as it takes to fill it. */
+static lisp read_bits(struct lisp_reader *r, const uint8_t *start, const struct token *t, int sized, uint64_t size)
+{
+    lisp storage;
+
+    if (t->escaped || t->colons)
+        return fail(r, start, "#* with something other than zeroes and ones after it");
+    for (uint64_t i = 0; i < t->length; i++)
+        if (r->token[i] != '0' && r->token[i] != '1')
+            return fail(r, start, "#* with something other than zeroes and ones after it");
+    if (!sized)
+        size = t->length;
+    if (t->length > size)
+        return fail(r, start, "more bits after a #* than the number before the * says it has");
+    if (size && !t->length)
+        return fail(r, start, "a vector of bits that is to have bits, and nothing to fill it with");
+    if (!lisp_heap_room(1 + size + 16))
+        return fail(r, start, "a vector of more bits than there is room for");
+    storage = lisp_make_vector(size);
+    for (uint64_t i = 0; i < size; i++)
+        lisp_as_vector(storage)->items[i] = lisp_fixnum(r->token[i < t->length ? i : t->length - 1] == '1');
+    return lisp_make_array(storage, lisp_cons(lisp_fixnum((int64_t)size), LISP_NIL), LISP_ARRAY_BIT);
+}
+
 /* What follows a #, after the number that some of it has in between:
  * #3(a), #16rFF, #1A(a), #1= and #1#. */
 static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
@@ -1006,11 +1118,11 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
     case 'A':
         if (!read_after(r, start, &form) || r->suppress)
             return LISP_NIL;
-        if (!numbered || number != 1)
-            return fail(r, start, "#A with an array of no dimension or of more than one, and there are only vectors yet");
+        if (!numbered)
+            return fail(r, start, "#A without the number of its dimensions between the two");
         if (r->backquotes)
-            return fail(r, start, "a vector inside a backquote, which the reader does not know yet");
-        return read_vector(r, start, form, 0, 0);
+            return fail(r, start, "an array inside a backquote, which the reader does not know yet");
+        return number == 1 ? read_vector(r, start, form, 0, 0) : read_array(r, start, form, number);
     case '=':
         return read_labelled(r, start, number);
     case '#': {
@@ -1029,7 +1141,9 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
     }
     case '*':
         read_token(r, &t);
-        return r->suppress ? LISP_NIL : fail(r, start, "#* begins a bit vector, and there are none yet");
+        if (failed(r) || r->suppress)
+            return LISP_NIL;
+        return read_bits(r, start, &t, numbered, number);
     case 'P': case 'C':
         if (!read_after(r, start, &form) || r->suppress)
             return LISP_NIL;

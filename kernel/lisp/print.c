@@ -94,10 +94,13 @@ static void put_number(struct printer *p, uint64_t n, unsigned base)
         put_char(p, (uint8_t)digits[i]);
 }
 
-/* The list, or the vector, one level further in. */
+/* The list, the vector or the array, one level further in. */
 static void print_nested(struct printer *p, lisp x)
 {
-    if (p->depth == LISP_DEPTH && (lisp_is_cons(x) || lisp_is(x, LISP_VECTOR))) {
+    struct lisp_array a;
+
+    if (p->depth == LISP_DEPTH &&
+        (lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) || (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)))) {
         put_char(p, '#');
         return;
     }
@@ -461,10 +464,90 @@ static void print_named(struct printer *p, const char *type, lisp name)
     put_char(p, '>');
 }
 
+/* An array that is no simple vector and no simple string (builtin.c). A vector is written as far as its fill
+ * pointer goes: a string as a string, a vector of bits as #* and its bits, any other as #( and its elements.
+ * An array of another shape is written as #nA and its elements in lists, one inside the other for each
+ * dimension, whatever the elements are: SBCL writes a row of characters as a list of them too. */
+enum row { ROW_LIST, ROW_BITS, ROW_STRING };
+
+static void print_row(struct printer *p, const struct lisp_array *a, uint64_t from, uint64_t count, enum row as)
+{
+    if (from > a->total)
+        from = a->total;
+    if (count > a->total - from)
+        count = a->total - from;
+    if (as == ROW_STRING) {
+        const uint32_t *chars = lisp_as_string(a->storage)->chars + a->first + from;
+
+        if (p->escape)
+            put_char(p, '"');
+        for (uint64_t i = 0; i < count; i++) {
+            if (p->escape && (chars[i] == '"' || chars[i] == '\\'))
+                put_char(p, '\\');
+            put_char(p, chars[i]);
+        }
+        if (p->escape)
+            put_char(p, '"');
+    } else if (as == ROW_BITS) {
+        for (uint64_t i = 0; i < count && p->left; i++)
+            put_char(p, lisp_array_element(a, from + i) == lisp_fixnum(0) ? '0' : '1');
+    } else {
+        put_char(p, '(');
+        for (uint64_t i = 0; i < count && p->left; i++) {
+            if (i)
+                put_char(p, ' ');
+            print_nested(p, lisp_array_element(a, from + i));
+        }
+        put_char(p, ')');
+    }
+}
+
+/* SIZE elements from FROM on: the part of an array that the dimensions DIMENSIONS are left of. */
+static void print_part(struct printer *p, const struct lisp_array *a, lisp dimensions, uint64_t from, uint64_t size)
+{
+    uint64_t count, each;
+
+    if (!lisp_is_cons(dimensions)) {
+        if (from < a->total)
+            print_nested(p, lisp_array_element(a, from));
+        return;
+    }
+    count = (uint64_t)lisp_fixnum_value(lisp_as_cons(dimensions)->car);
+    if (!lisp_is_cons(lisp_as_cons(dimensions)->cdr)) {
+        print_row(p, a, from, count, ROW_LIST);
+        return;
+    }
+    each = count ? size / count : 0;
+    put_char(p, '(');
+    for (uint64_t i = 0; i < count && p->left; i++) {
+        if (i)
+            put_char(p, ' ');
+        print_part(p, a, lisp_as_cons(dimensions)->cdr, from + i * each, each);
+    }
+    put_char(p, ')');
+}
+
+static void print_array(struct printer *p, const struct lisp_array *a)
+{
+    if (a->rank != 1) {
+        put_char(p, '#');
+        put_number(p, a->rank, 10);
+        put_char(p, 'A');
+        print_part(p, a, a->dimensions, 0, a->total);
+    } else if (a->kind == LISP_ARRAY_CHARACTER)
+        print_row(p, a, 0, a->active, ROW_STRING);
+    else if (a->kind == LISP_ARRAY_BIT) {
+        put_text(p, "#*");
+        print_row(p, a, 0, a->active, ROW_BITS);
+    } else {
+        put_char(p, '#');
+        print_row(p, a, 0, a->active, ROW_LIST);
+    }
+}
+
 static void print_object(struct printer *p, lisp x)
 {
-    uint64_t filled;
-    lisp items;
+    struct lisp_array a;
 
     if (!p->left)
         return;
@@ -511,14 +594,8 @@ static void print_object(struct printer *p, lisp x)
             print_nested(p, v->items[i]);
         }
         put_char(p, ')');
-    } else if (lisp_adjustable(x, &filled, &items)) { /* a vector that can grow: what is in use of it */
-        put_text(p, "#(");
-        for (uint64_t i = 0; i < filled && p->left; i++) {
-            if (i)
-                put_char(p, ' ');
-            print_nested(p, lisp_as_vector(items)->items[i]);
-        }
-        put_char(p, ')');
+    } else if (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)) {
+        print_array(p, &a);
     } else if (lisp_is(x, LISP_PACKAGE)) {
         put_text(p, "#<PACKAGE ");
         p->escape++;

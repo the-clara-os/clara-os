@@ -1188,3 +1188,189 @@ A
 > (list (subst 'x 2 '(1 (1 2)) :key (lambda (leaf) (if (integerp leaf) (1+ leaf) leaf))) (sublis '((2 . two))
   '(1 (1 2)) :key (lambda (leaf) (if (integerp leaf) (1+ leaf) leaf))))
 ((X (X 2)) (TWO (TWO 2)))
+> (list (make-array 3 :initial-contents '(1 2 3)) (make-array 3 :initial-contents #(a b c)) (make-array 2
+  :initial-contents "ab") (make-array 0) (make-array '(3) :initial-element 'x))
+(#(1 2 3) #(A B C) #(#\a #\b) #() #(X X X))
+> (list (make-array 3 :element-type 'single-float :initial-element 0.0) (make-array 2 :element-type t
+  :initial-element 'x) (make-array 3 :element-type 'character :initial-element #\a) (make-array 2 :element-type
+  'bit :initial-element 1) (stringp (make-array 3 :element-type 'character)) (length (make-array 3 :element-type
+  'character)))
+(#(0.0 0.0 0.0) #(X X) "aaa" #*11 T 3)
+> (let ((s (make-array 0 :element-type 'character :fill-pointer 0 :adjustable t))) (vector-push-extend #\h s)
+  (vector-push-extend #\i s) (list s (length s) (stringp s) (string= s "hi") (char s 1) (concatenate 'string s
+  "!") (string-upcase s) (equal s "hi") (simple-string-p s) (simple-string-p "hi") (string< "ha" s) (subseq s 1)
+  (intern s) (parse-integer (make-array 3 :element-type 'character :fill-pointer 2 :initial-contents "125"))))
+("hi" 2 T T #\i "hi!" "HI" T NIL T 1 "i" |hi| 12)
+> (let ((s (make-array 3 :element-type 'character :fill-pointer 1 :initial-contents "abc"))) (list s (aref s 2)
+  (char s 2) (setf (char s 1) #\x) (setf (fill-pointer s) 3) s (format nil "~A-~S" s s) (string-trim "a" s)
+  (symbol-name (make-symbol s)) (position #\x s) (reverse s) (with-output-to-string (o) (write-string s o))))
+("axc" #\c #\c #\x 3 "axc" "axc-\"axc\"" "xc" "axc" 1 "cxa" "axc")
+> (let ((a (make-array '(2 3) :initial-element 0))) (setf (aref a 1 2) 'x (aref a 0 0) 'y) (list a (aref a 1 2)
+  (array-dimensions a) (array-rank a) (array-total-size a) (array-dimension a 1) (arrayp a) (vectorp a)
+  (array-in-bounds-p a 1 2) (array-in-bounds-p a 2 0) (array-row-major-index a 1 2) (row-major-aref a 5) (setf
+  (row-major-aref a 1) 'z) a))
+(#2A((Y Z 0) (0 0 X)) X (2 3) 2 6 3 T NIL T NIL 5 X Z #2A((Y Z 0) (0 0 X)))
+> (list (make-array '(2 2) :initial-contents '((1 2) (3 4))) (make-array '(2 2) :initial-contents '(#(1 2)
+  "ab")) (make-array nil :initial-element 7) (aref (make-array nil :initial-element 7)) (make-array '(0 2))
+  (make-array '(2 0)) (make-array '(2 1 2) :initial-contents '(((1 2)) ((3 4)))))
+(#2A((1 2) (3 4)) #2A((1 2) (#\a #\b)) #0A7 7 #2A() #2A(() ()) #3A(((1 2)) ((3 4))))
+> (list (arrayp (vector)) (arrayp "a") (arrayp 5) (arrayp nil) (arrayp (make-array '(2 2))) (simple-vector-p
+  (vector 1)) (simple-vector-p (make-array 2 :fill-pointer 0)) (simple-vector-p "a") (vectorp (make-array '(2
+  2))) (stringp (make-array 2 :element-type 'character :fill-pointer 1)) (array-rank "abc") (array-dimensions
+  "abc") (array-total-size (vector 1 2)) (array-rank (make-array nil)) (array-dimensions (make-array nil)))
+(T T NIL NIL T T NIL NIL NIL T 1 (3) 2 0 NIL)
+> (list (array-element-type "abc") (array-element-type (make-array 2 :element-type 'bit)) (array-element-type
+  (vector 1)) (array-element-type (make-array '(2 2))) (upgraded-array-element-type 'bit)
+  (upgraded-array-element-type 'character) (upgraded-array-element-type t) (upgraded-array-element-type
+  '(integer 0 1)) (upgraded-array-element-type '(mod 2)) (upgraded-array-element-type 'symbol) (list (>=
+  array-rank-limit 8) (>= array-dimension-limit 1024) (>= array-total-size-limit 1024)))
+(CHARACTER BIT T T BIT CHARACTER T BIT BIT T (T T T))
+> (let* ((a (make-array 6 :initial-contents '(0 1 2 3 4 5))) (d (make-array 3 :displaced-to a
+  :displaced-index-offset 2))) (setf (aref d 0) 'x) (list d a (length d) (multiple-value-list
+  (array-displacement d)) (multiple-value-list (array-displacement a)) (reverse d) (position 3 d)
+  (array-dimensions d)))
+(#(X 3 4) #(0 1 X 3 4 5) 3 (#(0 1 X 3 4 5) 2) (NIL 0) #(4 3 X) 1 (3))
+> (let* ((s (make-array 5 :element-type 'character :initial-contents "hello")) (d (make-array 3 :element-type
+  'character :displaced-to s :displaced-index-offset 1))) (list d (string= d "ell") (stringp d) (string-upcase
+  d) (progn (setf (char d 0) #\a) s) (length d)))
+("all" T T "ELL" "hallo" 3)
+> (let* ((m (make-array '(2 3) :initial-contents '((1 2 3) (4 5 6)))) (v (make-array 6 :displaced-to m)) (w
+  (make-array '(3 2) :displaced-to v))) (list v (aref v 4) (progn (setf (aref v 0) 'x) m) w (aref w 2 1)))
+(#(X 2 3 4 5 6) 5 #2A((X 2 3) (4 5 6)) #2A((X 2) (3 4) (5 6)) 6)
+> (let ((v (make-array 5 :fill-pointer 2 :initial-contents '(a b c d e)))) (list v (length v) (aref v 4)
+  (array-dimensions v) (fill-pointer v) (setf (fill-pointer v) 4) v (array-total-size v) (reverse v) (copy-seq
+  v) (vector-pop v) (vector-push 'z v) (vector-push 'y v) (vector-push 'w v) v (array-has-fill-pointer-p v)
+  (array-has-fill-pointer-p (vector))))
+(#(A B C Z Y) 2 E (5) 2 4 #(A B C Z Y) 5 #(D C B A) #(A B C D) D 3 4 NIL #(A B C Z Y) T NIL)
+> (let ((a (make-array '(2 2) :initial-contents '((1 2) (3 4)) :adjustable t))) (list (eq a (adjust-array a '(3
+  3) :initial-element 0)) a (array-dimensions a) (adjustable-array-p a) (adjustable-array-p (make-array '(2
+  2)))))
+(T #2A((1 2 0) (3 4 0) (0 0 0)) (3 3) T NIL)
+> (let ((a (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (list (adjust-array a '(1 3) :initial-element
+  9) a))
+(#2A((1 2 9)) #2A((1 2) (3 4)))
+> (list (adjust-array (vector 1 2 3) 5 :initial-element 0) (adjust-array "abc" 2) (adjust-array (vector 1 2) 3
+  :initial-contents '(a b c)) (adjust-array (make-array 3 :element-type 'bit :initial-element 1) 5
+  :initial-element 0) (let ((v (make-array 2 :fill-pointer 1 :adjustable t :initial-element 'a))) (adjust-array
+  v 4 :fill-pointer 3 :initial-element 'b) (list v (array-total-size v))))
+(#(1 2 3 0 0) "ab" #(A B C) #*11100 (#(A A B) 4))
+> (list #*101 (read-from-string "#*") #*0 (length #*1010) (bit #*101 0) (sbit #*101 2) (aref #*101 1)
+  (bit-vector-p #*1) (bit-vector-p #(1 0)) (bit-vector-p "10") (simple-bit-vector-p #*1) (simple-bit-vector-p
+  (make-array 2 :element-type 'bit :fill-pointer 1)) (equal #*101 #*101) (equal #*101 #*100) (equal #*101 #(1 0
+  1)) (equalp #*101 #(1 0 1)) (equalp #*101 #*1011) (equal (make-array 3 :element-type 'bit :fill-pointer 2
+  :initial-contents '(1 0 1)) #*10))
+(#*101 #* #*0 4 1 1 0 T NIL NIL T NIL T NIL NIL T NIL T)
+> (list (make-array 4 :element-type 'bit) (make-array 3 :element-type 'bit :initial-contents '(1 0 1))
+  (make-array '(2 2) :element-type 'bit :initial-element 1) (let ((b (make-array 3 :element-type 'bit
+  :initial-element 0))) (setf (bit b 1) 1 (sbit b 2) 1 (aref b 0) 1) b) (let ((b (make-array '(2 2)
+  :element-type 'bit :initial-element 0))) (setf (bit b 1 0) 1) (list b (bit b 1 0) (sbit b 0 1))))
+(#*0000 #*101 #2A((1 1) (1 1)) #*111 (#2A((0 0) (1 0)) 1 0))
+> (list (bit-and #*1100 #*1010) (bit-ior #*1100 #*1010) (bit-xor #*1100 #*1010) (bit-eqv #*1100 #*1010)
+  (bit-nand #*1100 #*1010) (bit-nor #*1100 #*1010) (bit-andc1 #*1100 #*1010) (bit-andc2 #*1100 #*1010) (bit-orc1
+  #*1100 #*1010) (bit-orc2 #*1100 #*1010) (bit-not #*1100))
+(#*1000 #*1110 #*0110 #*1001 #*0111 #*0001 #*0010 #*0100 #*1011 #*1101 #*0011)
+> (let ((a (copy-seq #*1100)) (r (make-array 4 :element-type 'bit :initial-element 0))) (list (eq a (bit-and a
+  #*1010 t)) a (eq r (bit-ior #*1100 #*1010 r)) r (bit-not (make-array '(2 2) :element-type 'bit
+  :initial-contents '((1 0) (0 1)))) (let ((b (copy-seq #*10))) (list (eq b (bit-not b t)) b))))
+(T #*1000 T #*1110 #2A((0 1) (1 0)) (T #*01))
+> (list (count 1 #*10110) (position 0 #*110) (find 1 #*001) (reverse #*110) (subseq #*10110 1 4) (remove 1
+  #*10110) (sort (copy-seq #*1010) #'<) (fill (copy-seq #*000) 1) (substitute 0 1 #*101) (search #*01 #*1101)
+  (reduce #'+ #*1101) (map 'list #'1+ #*10) (coerce #*10 'list) (copy-seq #*101) (make-sequence 'bit-vector 3)
+  (map 'bit-vector #'identity '(1 0 1)) (coerce '(1 0 1) 'bit-vector) (every #'zerop #*000) (elt #*01 1)
+  (nreverse (copy-seq #*100)) (replace (copy-seq #*000) #*11) (mismatch #*101 #*100) (remove-duplicates #*1101)
+  (length (remove-if #'zerop #*10110)))
+(3 2 1 #*011 #*011 #*00 #*0011 #*111 #*000 2 3 (2 1) (1 0) #*101 #*000 #*101 #*101 T 1 #*001 #*110 2 #*01 3)
+> (list (handler-case (progn (setf (bit (make-array 2 :element-type 'bit) 0) 2) :stored) (type-error (c)
+  (type-error-datum c))) (handler-case (make-array 2 :element-type 'bit :initial-element 5) (type-error (c)
+  (type-error-datum c))) (handler-case (aref (make-array '(2 2)) 2 0) (error () :refused)) (handler-case (aref
+  (make-array '(2 2)) 0) (error () :refused)) (handler-case (make-array 2 :initial-element 1 :initial-contents
+  '(1 2)) (error () :refused)) (handler-case (make-array 2 :initial-contents '(1 2 3)) (error () :refused))
+  (handler-case (make-array '(2 2) :fill-pointer 1) (error () :refused)) (handler-case (fill-pointer (vector 1))
+  (type-error (c) (type-error-datum c))) (handler-case (array-dimensions 5) (type-error (c) (type-error-datum
+  c))) (handler-case (bit-and #*10 #*101) (error () :refused)) (handler-case (read-from-string "#*102") (error
+  () :refused)) (handler-case (read-from-string "#2A((1 2) (3))") (error () :refused)) (handler-case (progn
+  (setf (char (make-array 2 :element-type 'character :fill-pointer 0) 0) 5) :stored) (type-error (c)
+  (type-error-datum c))) (handler-case (length (make-array '(2 2))) (type-error () :refused)))
+(2 5 :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED #(1) 5 :REFUSED :REFUSED :REFUSED 5 :REFUSED)
+> (list (read-from-string "#2A((1 2) (3 4))") (read-from-string "#0A5") (read-from-string "#1A(1 2)")
+  (read-from-string "#3A(((1) (2)) ((3) (4)))") (read-from-string "#2A(\"ab\" \"cd\")") (read-from-string
+  "#5*10") (read-from-string "#2A()") (read-from-string "#2A(#(1 2) (3 4))") (prin1-to-string (make-array '(2 2)
+  :element-type 'character :initial-element #\a)) (princ-to-string (make-array 2 :element-type 'character
+  :initial-element #\a :adjustable t)) (prin1-to-string (make-array 3 :element-type 'bit :fill-pointer 2
+  :initial-element 1)) (prin1-to-string (make-array 2 :element-type 'character :fill-pointer 1 :initial-contents
+  "a\"")))
+(#2A((1 2) (3 4)) #0A5 #(1 2) #3A(((1) (2)) ((3) (4))) #2A((#\a #\b) (#\c #\d)) #*10000 #2A() #2A((1 2) (3 4)) "#2A((#\\a #\\a) (#\\a #\\a))" "aa" "#*11" "\"a\"")
+> (let ((table (make-hash-table :test 'equal))) (setf (gethash #*101 table) 'bits (gethash (make-array 2
+  :element-type 'character :fill-pointer 2 :initial-contents "hi") table) 'text) (list (gethash (copy-seq #*101)
+  table) (gethash "hi" table) (gethash #*100 table) (hash-table-count table)))
+(BITS TEXT NIL 2)
+> (list (type-of "the dog ran quickly") (type-of 100193) (type-of 0) (type-of 1) (type-of -5) (type-of (vector 1
+  2)) (type-of (make-array 3 :fill-pointer 0)) (type-of #*101) (type-of (make-array '(2 2))) (type-of nil)
+  (type-of t) (type-of :a) (type-of 'a) (type-of 1.5) (type-of 1.5d0) (type-of '(1)) (type-of (make-array '(2 2)
+  :element-type 'bit)) (type-of (make-array nil)))
+((SIMPLE-ARRAY CHARACTER (19)) (INTEGER 0 4611686018427387903) BIT BIT FIXNUM (SIMPLE-VECTOR 2) (VECTOR T 3) (SIMPLE-BIT-VECTOR 3) (SIMPLE-ARRAY T (2 2)) NULL BOOLEAN KEYWORD SYMBOL SINGLE-FLOAT DOUBLE-FLOAT CONS (SIMPLE-ARRAY BIT (2 2)) (SIMPLE-ARRAY T NIL))
+> (list (typep #*101 'bit-vector) (typep #*101 'simple-bit-vector) (typep #*101 '(simple-bit-vector 3)) (typep
+  #*101 '(bit-vector 2)) (typep #*101 '(array bit (3))) (typep #*101 '(vector t)) (typep "abc" '(simple-array
+  character (3))) (typep (make-array '(2 3)) '(array t (2 3))) (typep (make-array '(2 3)) '(array t (2 *)))
+  (typep (make-array '(2 3)) '(array t 2)) (typep (make-array '(2 3)) '(simple-array * (* 3))) (typep
+  (make-array '(2 3)) 'vector) (typep (make-array 3 :fill-pointer 0) '(vector t 3)) (typep (make-array 3
+  :fill-pointer 0) 'simple-vector) (typep 5 'bit-vector) (typep (make-array '(2 3)) 'array) (typep (make-array
+  '(2 3)) '(array t 3)) (typep (make-array 2 :element-type 'character :fill-pointer 0) 'string) (typep
+  (make-array 2 :element-type 'character :fill-pointer 0) 'simple-string))
+(T T T NIL T NIL T T T T T NIL T NIL NIL T NIL T NIL)
+> (list (multiple-value-list (subtypep 'simple-bit-vector 'bit-vector)) (multiple-value-list (subtypep
+  'bit-vector 'vector)) (multiple-value-list (subtypep 'bit-vector 'string)) (multiple-value-list (subtypep
+  '(simple-array bit (3)) 'simple-bit-vector)) (multiple-value-list (subtypep 'bit-vector '(vector bit)))
+  (multiple-value-list (subtypep '(vector bit) 'bit-vector)) (multiple-value-list (subtypep 'string
+  'bit-vector)) (multiple-value-list (subtypep '(array bit) 'array)) (multiple-value-list (subtypep 'base-char
+  'character)) (multiple-value-list (subtypep 'standard-char 'character)) (multiple-value-list (subtypep
+  'simple-base-string 'string)) (multiple-value-list (subtypep 'bit-vector 'sequence)) (multiple-value-list
+  (subtypep 'vector 'bit-vector)))
+((T T) (T T) (NIL T) (T T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (T T) (NIL T))
+> (let ((v (make-array 6 :initial-element 'x :fill-pointer 3))) (list (copy-seq (map-into v #'identity '(1 2)))
+  (fill-pointer v) (copy-seq (map-into v #'identity '(1 2 3 4 5))) (fill-pointer v) (aref v 5)))
+(#(1 2) 2 #(1 2 3 4 5) 5 X)
+> (let* ((a (make-package "USED-BY-A")) (b (make-package "USED-BY-B" :use (list a)))) (prog1 (list (mapcar
+  #'package-name (package-used-by-list a)) (package-used-by-list b) (mapcar #'package-name (package-used-by-list
+  "USED-BY-A"))) (delete-package b) (delete-package a)))
+(("USED-BY-B") NIL ("USED-BY-B"))
+> (list (make-string 2 :initial-element #\a :element-type 'base-char) (length (make-string 3 :element-type
+  'character)) (make-sequence '(vector bit) 2) (make-sequence '(vector (unsigned-byte 1)) 2 :initial-element 1)
+  (make-sequence '(vector character) 2 :initial-element #\z) (typep (make-sequence '(vector (unsigned-byte 1))
+  2) '(vector (unsigned-byte 1))))
+("aa" 3 #*00 #*11 "zz" T)
+> (list (typep #() '(array * nil)) (typep (make-array nil) '(array * nil)) (typep (make-array nil) '(array t 0))
+  (typep "abcd" '(array * nil)) (multiple-value-list (subtypep '(array t nil) 'integer)) (multiple-value-list
+  (subtypep '(array t nil) '(array t (*)))) (multiple-value-list (subtypep '(array bit nil) '(array bit 1)))
+  (multiple-value-list (subtypep '(array t 2) '(array t (* *)))) (multiple-value-list (subtypep '(array t (* *))
+  '(array t 2))) (multiple-value-list (subtypep '(array t 2) 'array)) (multiple-value-list (subtypep '(array t
+  2) 'vector)))
+(NIL T T NIL (NIL T) (NIL T) (NIL T) (T T) (T T) (T T) (NIL T))
+> (list (handler-case (progn (setf (aref (make-array '(2 2) :element-type 'character) 0 0) 5) :stored)
+  (type-error (c) (type-error-datum c))) (equal #*101 #*1011) (equalp (make-array 3 :fill-pointer 2
+  :initial-contents '(1 2 3)) #(1 2)) (equalp (make-array '(2 2) :initial-element 1) (make-array '(2 2)
+  :initial-element 1.0)) (equalp (make-array '(2 2) :initial-element 1) (make-array 4 :initial-element 1))
+  (prin1-to-string (make-array 2 :element-type 'character :fill-pointer 2 :initial-contents "a\""))
+  (handler-case (make-array 3 :initial-contents '(1 2)) (error () :refused)) (handler-case (make-array 3
+  :displaced-to (vector 1 2)) (error () :refused)) (handler-case (make-array 2 :displaced-to "ab") (error ()
+  :refused)) (typep (make-array '(2 3)) '(array t (3 *))) (read-from-string "#3*01"))
+(5 NIL T T NIL "\"a\\\"\"" :REFUSED :REFUSED :REFUSED NIL #*011)
+> (let ((s (make-array 3 :element-type 'character :fill-pointer 2 :initial-contents "abc"))) (list
+  (string-upcase s) (concatenate 'string s "!") (string= s "ab") (string< s "abc") (symbol-name (make-symbol s))
+  (subseq s 0) (read-from-string (make-array 3 :element-type 'character :fill-pointer 1 :initial-contents
+  "123")) (format nil s) (equal s "ab") (length (string-trim "a" s))))
+("AB" "ab!" T 2 "ab" "ab" 1 "ab" T 1)
+> (progn (defgeneric kind-of-vector (x) (:method ((x vector)) 'vector) (:method ((x bit-vector)) 'bits) (:method
+  ((x string)) 'text)) (list (kind-of-vector #*1) (kind-of-vector "a") (kind-of-vector (vector 1))
+  (kind-of-vector (make-array 2 :element-type 'bit :fill-pointer 0)) (multiple-value-list (subtypep (class-of
+  #*101) (find-class 'bit-vector))) (multiple-value-list (subtypep (class-of #*101) (find-class 'vector)))))
+(BITS TEXT VECTOR BITS (T T) (T T))
+> (list (type-of #\a) (type-of #\Space) (type-of #\Newline) (type-of (code-char 0)) (type-of (code-char 127))
+  (type-of #\Tab) (type-of #'car) (type-of #'print-object))
+(STANDARD-CHAR STANDARD-CHAR STANDARD-CHAR BASE-CHAR BASE-CHAR BASE-CHAR COMPILED-FUNCTION STANDARD-GENERIC-FUNCTION)
+> (list (multiple-value-list (subtypep 'standard-char 'character)) (multiple-value-list (subtypep
+  'compiled-function 'function)) (multiple-value-list (subtypep 'base-char 'character)) (multiple-value-list
+  (subtypep 'standard-char 'base-char)) (typep #\a 'standard-char) (typep (code-char 0) 'standard-char) (typep
+  #'car 'compiled-function) (typep 5 'compiled-function) (typep #\Newline 'standard-char) (typep #\Tab
+  'standard-char) (typep #\a 'base-char) (typep #\a 'extended-char))
+((T T) (T T) (T T) (T T) T NIL T NIL T NIL T NIL)

@@ -50,13 +50,24 @@
     (cl:symbol 'symbol)
     (cl:cons 'cons)
     (cl:string 'string)
+    (cl:bit-vector 'bit-vector)
     (cl:vector 'vector)
+    (cl:array 'array)
     (carrier (cl:type-of (carrier-carried object)))
     (cl:function 'function)
     (cl:package 'package)
     (cl:stream 'stream)
     ((or cl:structure-object cl:condition) (cl:type-of object))
     (t 't)))
+
+;; What the elements of an array can be, as the kernel has it: one of
+;; three kinds. SBCL has more kinds of array than that, and an array of
+;; another kind counts as one that holds anything.
+(defun element-kind-of (array)
+  (let ((type (cl:array-element-type array)))
+    (cond ((eq type 'cl:bit) 'bit)
+          ((and type (cl:subtypep type 'cl:character)) 'character)
+          (t t))))
 
 (defun structure-slots (name)
   (let ((class (and (symbolp name) (cl:find-class name nil))))

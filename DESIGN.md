@@ -2592,11 +2592,12 @@ architectures (kernel/vm.c).
   The day there are larger integers they are of another class below
   INTEGER, BIGNUM in those four, and the substrate has to say which an
   integer is; until then there is no class BIGNUM, which nothing would
-  be of. TYPEP takes FIXNUM as it takes any class. TYPE-OF is the name
-  of the class, so the type of 5 is FIXNUM, where the four say four
+  be of. TYPEP takes FIXNUM as it takes any class. TYPE-OF was the name
+  of the class, so the type of 5 was FIXNUM, where the four say four
   things, `(INTEGER 0 4611686018427387903)` in SBCL: a type in a list,
-  which TYPEP knows here since 0.0.78 (below) and TYPE-OF does not
-  give. A type that DEFSTRUCT made and a type
+  which TYPEP knows here since 0.0.78 (below) and TYPE-OF did not
+  give until 0.0.145 ("Arrays, bit vectors, and TYPE-OF as SBCL answers
+  it", below). A type that DEFSTRUCT made and a type
   of condition are classes, made when they are first asked for; what has
   no class of its own, a thread, is a T. A method can be written for any
   of them. Only a class that DEFCLASS made can have a class below it,
@@ -2875,7 +2876,9 @@ architectures (kernel/vm.c).
   not do for SATISFIES. A range of REAL or RATIONAL is known for its
   integers and no further, and an array of more than one dimension as
   no vector and no further: there some answers are NIL and NIL that
-  the standard wants known (#304).
+  the standard wants known (#304). Since 0.0.145 such an array is known
+  by its number of dimensions too ("Arrays, bit vectors, and TYPE-OF as
+  SBCL answers it", below).
 - CHECK-TYPE signals a SIMPLE-TYPE-ERROR, which is a type of the
   language's that came with it: the error holds the value and the type
   for a handler, and says the place, the value and the type, or what
@@ -5443,7 +5446,10 @@ is being loaded, and FORMAT for a number with a fraction.
   MAKE-ARRAY takes one dimension, `:initial-element`, `:fill-pointer`
   and `:adjustable`; a vector with either of the last two is of this
   kind, and so ADJUST-ARRAY gives that vector itself and a new one for a
-  plain vector, which is what the standard allows.
+  plain vector, which is what the standard allows. Since 0.0.143 the
+  structure is %ARRAY, with seven slots, and MAKE-ARRAY takes every
+  argument that it has in Common Lisp ("Arrays, bit vectors, and
+  TYPE-OF as SBCL answers it", below).
 - **DEFSTRUCT does the options that give things other names, and
   `:include`.** `:conc-name`, `:constructor` as often as it comes, with
   a list of arguments for one that takes them by their order,
@@ -5745,7 +5751,8 @@ came with them.
   pathnames (#423), and `#nA` an array of no dimension or of more than
   one (#424). `#1A` is a vector, and is read. Each is read past under a
   `#+` or `#-` that leaves it out, which is where a file for several
-  Lisps has them.
+  Lisps has them. Since 0.0.144 `#*` and `#nA` are read, and only `#C`
+  and `#P` are refused.
 - **What the system keeps of what was typed is its text**, and it reads
   that text again when it looks for the definition that a new one
   replaces. A form after `#.` in such a text was evaluated again then
@@ -7102,6 +7109,254 @@ leave room.
   subtree, a key for SUBLIS, and the order of APROPOS-LIST's answer.
   Each has a check now. I planted two more for the new checks, and all
   64 are noticed.
+## Arrays, bit vectors, and TYPE-OF as SBCL answers it (decided for issues #424, #433 and #325, 2026-12-12)
+
+These three issues are one commit, because they share one question: what
+an array is. #424 asks for MAKE-ARRAY's missing arguments, for arrays of
+more than one dimension, and for a string that grows. #433 asks for bit
+vectors. #325 asks TYPE-OF to answer as SBCL does, and half of SBCL's
+answers name an array type.
+
+### What an array is
+
+- **A simple vector and a simple string stay as they were.** Each is one
+  object in the heap: a header with its length, and the elements after
+  it.
+- **Every other array is a header beside its elements.** The header is a
+  structure of the type %ARRAY with seven slots: the fill pointer, the
+  elements, the dimensions, what an element can be, whether the array
+  can grow, the offset of a displaced array, and the total. It replaces
+  %ADJUSTABLE, the two-slot structure that issue #292 made for a vector
+  that grows. kernel/lisp/builtin.c has the slots in a comment and reads
+  them. lisp/boot.lisp makes the structure.
+- **Why a structure.** The other way was a new kind of object in the
+  heap. The collector, the image and every function that walks the heap
+  would have to learn it. They know a structure already, and a vector
+  with a fill pointer was one before this change.
+- **There are three kinds of element.** An array holds anything,
+  characters, or bits. MAKE-ARRAY upgrades the type you name to one of
+  them: a type of characters makes a string, a type of bits a vector of
+  bits, and any other type an array that holds anything. `(make-array 3
+  :element-type 'single-float)` holds anything, and ARRAY-ELEMENT-TYPE
+  says T of it. The issue suggested exactly that. The type NIL is a
+  fourth kind, for an array that can hold nothing, because the standard
+  has one.
+- **A bit is a fixnum in a simple vector.** A vector of bits takes a
+  word of memory for each bit, 64 times what bits side by side would
+  take. In return, everything in C that reads a simple vector reads this
+  storage as it is: AREF, the printer, EQUALP, the sequence functions.
+  Packed bits would be a third kind of storage for all of them (#496).
+- **C trusts no slot.** Lisp can put anything into a structure.
+  `lisp_array` checks what it reads and cuts an array down to what its
+  storage really has, so a header whose slots disagree gives a wrong
+  answer and never a read outside the heap.
+- **An array has up to seven dimensions.** ARRAY-RANK-LIMIT is 8, the
+  least the standard allows.
+
+### MAKE-ARRAY and ADJUST-ARRAY (#424)
+
+- **MAKE-ARRAY takes all its keyword arguments now.**
+  `:initial-contents` takes the elements as sequences inside sequences,
+  one level for each dimension. When you name nothing, an array is
+  filled with 0 and a string with the character of code 0, as before and
+  as in SBCL.
+- **A fill pointer still makes a vector that can grow.**
+  VECTOR-PUSH-EXTEND works on a vector made with `:fill-pointer` alone,
+  as it has since #292, and ADJUSTABLE-ARRAY-P says T of it. SBCL
+  refuses to extend such a vector. The standard leaves that to the
+  implementation, and programs written here already count on it.
+- **A string can have a fill pointer.** `(make-array 0 :element-type
+  'character :fill-pointer 0 :adjustable t)` is a string, and
+  VECTOR-PUSH-EXTEND gathers text in it a character at a time. Every
+  function in C that takes a string calls `lisp_plain` first. For a
+  string that is not simple, that makes a simple string with the
+  characters that count, and the function goes on as it always did. CHAR
+  and AREF read the string itself and reach past the fill pointer.
+- **Displaced arrays came along.** The issue does not name
+  `:displaced-to`. The ANSI suite makes every special string and vector
+  four ways, two of them displaced, so without it the tests of
+  `:element-type` would stop one step later. A displaced array has no
+  elements of its own. Its header points at the array it shares, and
+  `lisp_array` follows that at every access, up to sixteen arrays away.
+  So the array still sees the other one's elements after ADJUST-ARRAY
+  gave the other new storage. When the other array becomes too short,
+  the displaced one is cut down to what is left.
+- **ADJUST-ARRAY keeps each element at its subscripts.** An array that
+  can grow is changed where it is and stays the same object. For any
+  other array you get a new one, which is a simple vector or a simple
+  string when that is what the result is.
+- **MAP-INTO fills past a fill pointer.** It fills the vector as far as
+  there is room and then sets the fill pointer to how far it came, as
+  the standard says.
+- **MAKE-STRING takes `:element-type`** for a type of characters, and
+  changes nothing for it. The same tests that give MAKE-ARRAY the
+  argument give it to MAKE-STRING.
+- **What they refuse.** A subscript outside its dimension and a wrong
+  number of subscripts are errors. Storing what is no bit into an array
+  of bits, or what is no character into a string, is a TYPE-ERROR that
+  names the type. The functions of a fill pointer signal a TYPE-ERROR
+  for a vector without one, where they signalled a plain error.
+
+### Bit vectors (#433)
+
+- **`#*1011` reads as a vector of bits, and prints that way.** With a
+  number, `#6*10`, it has that many bits and the last one fills it.
+- **BIT and SBIT read a bit, and SETF writes one.** They take a
+  subscript for each dimension, since an array of bits can have any
+  shape.
+- **One function is the ten that combine two arrays.** `%bits` takes a
+  table of four bits that says what each pair of bits gives. BIT-AND is
+  the table 8, BIT-XOR the table 6, and BIT-NOT is NOR of an array with
+  itself. The last argument says where the answer goes: a new array, the
+  first array for T, or the array you hand over.
+- **Two vectors of bits are EQUAL when their bits are.** An EQUAL hash
+  table finds one by its bits. The same holds for a string with a fill
+  pointer and its characters.
+- **A vector of bits is a sequence.** COUNT, FIND, REVERSE and the rest
+  read it through AREF. A function that makes a sequence of the kind it
+  was given makes a vector of bits: SUBSEQ, REMOVE, COPY-SEQ.
+  MAKE-SEQUENCE, MAP, MERGE and COERCE make one by the name BIT-VECTOR.
+- **BIT-VECTOR is a class, below VECTOR.** SIMPLE-BIT-VECTOR is a type:
+  a vector of bits with no fill pointer that cannot grow and is not
+  displaced.
+
+### The reader and the printer
+
+- **`#nA` reads an array of n dimensions**, up to seven. Each row is a
+  list or a vector. `#0A5` is the array of no dimension that holds 5.
+  The first row at each level says how long its dimension is, and a row
+  of another length is refused.
+- **The reader makes its arrays in C**, so `#*101` and `#2A((1 2) (3
+  4))` are read before lisp/boot.lisp is loaded, and the reader's own
+  self-test holds them. The type of the header is the value of %ARRAY.
+  Whichever of C and lisp/boot.lisp gets there first makes that list.
+- **The printer writes what the reader reads.** A string with a fill
+  pointer is written as a string, as far as the fill pointer goes. An
+  array of another shape is written as `#2A((1 2) (3 4))`. Its rows are
+  lists whatever they hold: SBCL writes a row of characters as `(#\a
+  #\b)` too.
+
+### Types
+
+- **The type forms know bits and shapes.** `(array bit)`, BIT-VECTOR,
+  `(simple-bit-vector 3)`, `(array t (2 *))`, `(array * 2)` and `(array
+  * nil)` are all understood. TYPEP is exact for every one of them.
+- **SUBTYPEP knows an array that is no vector by its number of
+  dimensions.** `(subtypep '(array t 2) '(array t (* *)))` is certain. A
+  type that names a length inside a shape, `(array t (2 3))`, is a
+  guess: SUBTYPEP answers what it is sure of and says NIL and NIL
+  otherwise.
+- **BASE-CHAR is CHARACTER.** There is one kind of character, so every
+  character is a BASE-CHAR and none is an EXTENDED-CHAR. STANDARD-CHAR
+  is the characters that STANDARD-CHAR-P is true of.
+- **lisp/boot.lisp exports the type names that MAKE-ARRAY compares.**
+  UPGRADED-ARRAY-ELEMENT-TYPE knows BIT, CHARACTER, BASE-CHAR and
+  STANDARD-CHAR by name and asks SUBTYPEP about any other type. Before
+  lisp/clos.lisp is loaded there is no SUBTYPEP, and any other type
+  upgrades to T.
+- **The commonest types of numbers are known by name.** These are
+  FIXNUM, INTEGER, the floats, NUMBER, REAL and RATIONAL, and
+  `(unsigned-byte 8)` or `(signed-byte 16)` with any count of bits above
+  one. An array for one of them holds anything. SUBTYPEP takes about 20
+  microseconds, and MAKE-ARRAY asked it three times: `(make-array 8
+  :element-type 'fixnum)` took 57 microseconds, and takes 0.3 now. TYPEP
+  asks the same question of every type of array that it is given, so
+  lisp/clos.lisp has the same list.
+
+### TYPE-OF (#325)
+
+- **TYPE-OF answers as SBCL does.** `(type-of "the dog ran quickly")` is
+  `(SIMPLE-ARRAY CHARACTER (19))`, and `(type-of 100193)` is `(INTEGER 0
+  4611686018427387903)`. These are the issue's two examples.
+- **Integers.** A 0 or a 1 is a BIT, any other integer that is not
+  negative is `(INTEGER 0 4611686018427387903)`, and one below zero is a
+  FIXNUM.
+- **Arrays.** `(SIMPLE-VECTOR 2)`, `(VECTOR T 3)` for a vector with a
+  fill pointer, `(SIMPLE-BIT-VECTOR 3)`, `(SIMPLE-ARRAY T (2 2))`. A
+  fill pointer does not shorten a dimension.
+- **Symbols.** T is a BOOLEAN, a keyword a KEYWORD, NIL a NULL, and any
+  other symbol a SYMBOL.
+- **Characters.** A character that every Common Lisp has is a
+  STANDARD-CHAR, and any other character of ASCII a BASE-CHAR, as in
+  SBCL. STANDARD-CHAR is a type now, the characters that STANDARD-CHAR-P
+  is true of, and SUBTYPEP places it below CHARACTER.
+- **Functions.** A function that is compiled, or written in C, is a
+  COMPILED-FUNCTION, which is a type now too. A generic function is a
+  STANDARD-GENERIC-FUNCTION, as it was.
+- **Anything else is the name of its class**, as it was: a structure, an
+  instance, a condition, a float, a cons.
+- **What still differs.** A character past ASCII is a CHARACTER here and
+  an EXTENDED-CHAR in SBCL. There is one kind of character here, so no
+  character is an EXTENDED-CHAR. SBCL writes `(AND (VECTOR CHARACTER 3)
+  (NOT SIMPLE-ARRAY))` for a string that is not simple. ClaraOS writes
+  `(VECTOR CHARACTER 3)`, because the standard asks TYPE-OF for a type
+  without AND and NOT.
+- **TYPE-OF is no longer the name of the class.** That was the decision
+  for issue #67. CLASS-OF is unchanged: the class of 5 is still FIXNUM.
+  PRINT-UNREADABLE-OBJECT writes the type, so it writes `#<(INTEGER 0
+  4611686018427387903)>` for a 5 now, as SBCL does.
+
+### PACKAGE-USED-BY-LIST came along (#486)
+
+- **Why.** The suite has a test that makes a package named TEST1 from a
+  string of the element type BASE-CHAR and leaves it there. That test
+  stopped at `:element-type` before. Now it passes, and the next tests
+  ask PACKAGE-USED-BY-LIST before they delete TEST1. Two of them passed
+  on main and would have stopped.
+- **What I took.** The first of #486's four ways: PACKAGE-USED-BY-LIST
+  alone, in C beside DELETE-PACKAGE. The issue stays open for
+  UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST.
+
+### The ANSI harness compares arrays
+
+- `same` in tools/ansi/rt.lisp is the suite's own EQUALP-WITH-CASE. It
+  compared conses and vectors, and took any other array for unequal,
+  since there were none. It now compares two arrays of another shape by
+  their dimensions and their elements, as the suite's RT does. About 200
+  tests of the arrays chapter expect an array of no dimension or of two.
+
+### What I left
+
+- CONCATENATE makes a string of strings or a list of lists (#474, #331).
+  147 tests stop there now, where 80 did: tests that stopped at
+  MAKE-ARRAY before come as far as CONCATENATE. 22 of them want a vector
+  of bits.
+- MAP takes the names BIT-VECTOR and SIMPLE-BIT-VECTOR, and not
+  `(bit-vector 6)` (#474). Four tests.
+- A vector of the element type NIL is no string here. The suite marks
+  the 73 tests that expect one with a note of their own,
+  `:nil-vectors-are-strings`. Ten of them pass.
+- Two `:allow-other-keys` in one call are still refused the wrong way
+  (#309): MAKE-ARRAY.ERROR.4 and ADJUST-ARRAY.ERROR.5.
+- UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST are still missing
+  (#486). 114 tests stop at one of them, where 142 stopped at
+  PACKAGE-USED-BY-LIST.
+- A bit takes a word of memory (#496).
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 35 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The type algebra, against SBCL's.** The host tests give both
+  SUBTYPEPs the same 2,000 pairs of types that chance writes, and both
+  TYPEPs 300 types with objects of every kind. Chance now writes types
+  of bits and of shapes, and the objects include vectors of bits and
+  arrays of two dimensions.
+- **The kernel's self-test** has 17 texts more for the evaluator, and
+  the reader's has the new syntax and what it refuses.
+- **The ANSI suite.** 14,121 of its 21,953 tests pass, where the first
+  commit of this pull request counted 11,714 and main 10,435. ROADMAP.md
+  has the counts by chapter.
+- **Mistakes planted on purpose.** 77 mistakes, one at a time, each in a
+  copy of the tree. The first round had 66 and noticed 60. Two were
+  behind a form that answers the same whether it stored or refused. One
+  was in the string functions, for a string with unused room past its
+  fill pointer. One was the class BIT-VECTOR's row. Two were where the
+  host tests did not ask: TYPEP and TYPE-OF of an array that is not
+  simple. Each has a check now. I planted eleven more for the code that
+  came later, and one of those needed a new host check. All 77 are
+  noticed.
 
 ## Conventions
 

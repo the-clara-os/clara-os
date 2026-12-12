@@ -51,6 +51,11 @@
           concatenate make-string make-array macroexpand
           fill-pointer vector-push vector-push-extend vector-pop adjust-array
           array-has-fill-pointer-p adjustable-array-p
+          array-dimension array-in-bounds-p array-row-major-index row-major-aref array-displacement
+          upgraded-array-element-type array-rank-limit array-dimension-limit array-total-size-limit
+          bit sbit bit-and bit-ior bit-xor bit-eqv bit-nand bit-nor bit-andc1 bit-andc2 bit-orc1 bit-orc2 bit-not
+          bit-vector simple-bit-vector base-string simple-base-string base-char standard-char extended-char
+          compiled-function
           make-hash-table hash-table hash-table-p maphash with-hash-table-iterator
           define-condition make-condition ignore-errors
           handler-bind restart-case restart-bind with-simple-restart with-condition-restarts
@@ -828,9 +833,15 @@
 
 ;; A new string or vector of LENGTH places, of the kind that LIKE is.
 (defun %like (like length)
-  (if (stringp like)
-      (%make-string length (code-char 0))
-      (%make-vector length nil)))
+  (cond ((stringp like) (%make-string length (code-char 0)))
+        ((bit-vector-p like) (make-array length :element-type 'bit))
+        (t (%make-vector length nil))))
+
+;; The same by the name of the kind, as %KIND gives it for a type.
+(defun %of-kind (kind length)
+  (cond ((eq kind 'string) (%make-string length (code-char 0)))
+        ((eq kind 'bit-vector) (make-array length :element-type 'bit))
+        (t (%make-vector length nil))))
 
 (defun reverse (sequence)
   (%by-kind reverse sequence
@@ -1324,7 +1335,8 @@
 (defun map (type function sequence &rest more)
   (let* ((kind (cond ((null type) nil)
                      ((eq type 'list) 'list)
-                     ((member type '(string simple-string)) 'string)
+                     ((member type '(string simple-string base-string simple-base-string)) 'string)
+                     ((member type '(bit-vector simple-bit-vector)) 'bit-vector)
                      ((member (if (consp type) (car type) type) '(vector simple-vector)) 'vector)
                      (t (error "MAP makes a LIST, a VECTOR or a STRING, or nothing for NIL, and not a ~S" type))))
          (head (list nil)) (tail head)
@@ -1335,7 +1347,7 @@
                             (setq tail (cdr (rplacd tail (list value)))))))))
     (cond ((null kind) nil)
           ((eq kind 'list) (cdr head))
-          (t (let ((made (%like (if (eq kind 'string) "" #()) count)) (index 0))
+          (t (let ((made (%of-kind kind count)) (index 0))
                (dolist (value (cdr head) made)
                  (%set-aref made index value)
                  (setq index (1+ index))))))))
@@ -1348,8 +1360,14 @@
               (declare (ignore index))
               (rplaca rest value)
               (setq rest (cdr rest)))))
-    (%map 'map-into function sequences (length result)
-          (lambda (index value) (%set-aref result index value))))
+    ;; A fill pointer does not stop MAP-INTO: it fills the vector as far as
+    ;; there is room, and then the fill pointer says how far it came.
+    (if (array-has-fill-pointer-p result)
+        (setf (fill-pointer result)
+              (%map 'map-into function sequences (array-total-size result)
+                    (lambda (index value) (%set-aref result index value))))
+        (%map 'map-into function sequences (length result)
+              (lambda (index value) (%set-aref result index value)))))
   result)
 
 ;; SORT may use up the list it is given, and does not: it makes a new one,
@@ -1415,7 +1433,7 @@
          (kind (%kind 'merge type (length merged))))
     (if (eq kind 'list)
         merged
-        (%into merged (%like (if (eq kind 'string) "" #()) (length merged))))))
+        (%into merged (%of-kind kind (length merged))))))
 
 ;; A sequence of a kind that a type names, of so many elements, each of
 ;; them what :INITIAL-ELEMENT says: when nothing is said, NIL in a list, 0
@@ -1439,9 +1457,17 @@
   (let* ((word (if (consp type) (car type) type))
          (rest (if (consp type) (cdr type)))
          (kind (cond ((member word '(list null cons)) 'list)
-                     ((member word '(string simple-string)) 'string)
+                     ((member word '(string simple-string base-string simple-base-string)) 'string)
+                     ((member word '(bit-vector simple-bit-vector)) 'bit-vector)
                      ((eq word 'simple-vector) 'vector)
-                     ((eq word 'vector) (if (eq (car rest) 'character) 'string 'vector))))
+                     ((eq word 'vector)
+                      ;; what the vector is to hold decides its kind, as MAKE-ARRAY decides it
+                      (let ((holds (if (and rest (not (eq (car rest) '*)))
+                                       (upgraded-array-element-type (car rest))
+                                       t)))
+                        (cond ((eq holds 'character) 'string)
+                              ((eq holds 'bit) 'bit-vector)
+                              (t 'vector))))))
          (wanted (cond ((eq word 'null) 0)
                        ((eq word 'vector) (cadr rest))
                        ((eq kind 'list) nil)
@@ -1458,6 +1484,7 @@
   (let ((kind (%kind 'make-sequence type (%size 'make-sequence size))))
     (cond ((eq kind 'list) (make-list size :initial-element initial-element))
           ((eq kind 'string) (%make-string size (if given initial-element (code-char 0))))
+          ((eq kind 'bit-vector) (make-array size :element-type 'bit :initial-element (if given initial-element 0)))
           (t (%make-vector size (if given initial-element 0))))))
 
 ;;; Numbers
@@ -1635,96 +1662,324 @@
 
 ;; A new string of LENGTH characters, each of them INITIAL-ELEMENT. When
 ;; nothing is said it is the character of code 0, which is what SBCL fills
-;; a string with: a program gets the same string here and there.
-(defun make-string (length &key (initial-element (code-char 0)))
+;; a string with: a program gets the same string here and there. There is
+;; one kind of character, so :ELEMENT-TYPE can only name a type of
+;; characters, and changes nothing.
+(defun make-string (length &key (initial-element (code-char 0)) (element-type 'character))
+  (unless (eq (upgraded-array-element-type element-type) 'character)
+    (error "MAKE-STRING makes a string of characters, and ~S is no type of them" element-type))
   (%make-string length initial-element))
 
-;; A vector of LENGTH places. One that is made with :FILL-POINTER or
-;; :ADJUSTABLE can grow (kernel/lisp/builtin.c has what it is): its length
-;; is its fill pointer, how many of its places are in use, which
-;; VECTOR-PUSH moves on by one and VECTOR-POP back; VECTOR-PUSH-EXTEND gives
-;; a vector that is full twice the room first, and ADJUST-ARRAY as much as
-;; it is told. The vector stays the object that it was through all of it.
-(defun make-array (length &key (initial-element 0) fill-pointer adjustable)
-  (when (consp length)
-    (if (cdr length)
-        (error "MAKE-ARRAY makes a vector, of one dimension, and not an array of ~S yet" length))
-    (setq length (car length)))
-  (let ((vector (%make-vector length initial-element)))
-    (cond ((or fill-pointer adjustable)
-           (unless (or (member fill-pointer '(nil t))
-                       (and (integerp fill-pointer) (<= 0 fill-pointer length)))
-             (error "~S is no fill pointer for a vector of ~S places" fill-pointer length))
-           (%make-structure '(%adjustable fill-pointer elements)
-                            (cond ((eq fill-pointer t) length)
-                                  (fill-pointer)
-                                  (t nil))
-                            vector))
-          (t vector))))
+;;; Arrays
+;;;
+;;; A simple vector and a simple string are objects of their own. Every
+;;; other array is a header beside its elements, which
+;;; kernel/lisp/builtin.c describes: an array with a fill pointer, one
+;;; that can grow, one of bits, one with more or fewer dimensions than
+;;; one, and one that shares the elements of another array. The header is
+;;; a structure of the type %ARRAY, and the function %ARRAY makes one.
+;;; AREF, LENGTH and the printer are in C and read both kinds.
 
+;; The type of a header, as DEFSTRUCT writes a type down. The reader makes
+;; its arrays with this list too, and has made it already when it read an
+;; array before this file (array_type, kernel/lisp/builtin.c).
+(defvar %array '(%array fill-pointer elements dimensions kind adjustable offset total))
+
+(defun %array (fill-pointer elements dimensions kind adjustable offset total)
+  (%make-structure %array fill-pointer elements dimensions kind adjustable offset total))
+
+;; An array has fewer dimensions than ARRAY-RANK-LIMIT, and a dimension
+;; and the whole are below the other two.
+(defconstant array-rank-limit 8)
+(defconstant array-dimension-limit 4294967296)
+(defconstant array-total-size-limit 4294967296)
+
+;; The types of numbers that a program names most often for the elements
+;; of an array: FIXNUM, SINGLE-FLOAT, (UNSIGNED-BYTE 8). An array for one
+;; of them holds anything. They are known by name because SUBTYPEP takes
+;; some twenty microseconds, and MAKE-ARRAY would ask it three times.
+(defun %number-type-p (type)
+  (if (consp type)
+      (and (member (car type) '(unsigned-byte signed-byte))
+           (consp (cdr type)) (integerp (cadr type)) (> (cadr type) 1) (null (cddr type)))
+      (member type '(fixnum integer float single-float double-float number real rational))))
+
+;; What the elements of an array can be, for the type that :ELEMENT-TYPE
+;; names. There are four kinds: T for anything, CHARACTER for a string,
+;; BIT, and NIL for the type that nothing is of. Common Lisp calls this
+;; upgrading the type. The commonest names are known here. This file
+;; exports the names of the types of characters and of bits, so that they
+;; are the symbols that every package means. Any other type is SUBTYPEP's
+;; to say, once lisp/clos.lisp is loaded, and is T before.
+(defun upgraded-array-element-type (type &optional environment)
+  (declare (ignore environment))
+  (cond ((eq type t) t)
+        ((null type) nil)
+        ((eq type 'bit) 'bit)
+        ((member type '(character base-char standard-char)) 'character)
+        ((%number-type-p type) t)
+        ((not (fboundp 'subtypep)) t)
+        ((subtypep type nil) nil)
+        ((subtypep type 'bit) 'bit)
+        ((subtypep type 'character) 'character)
+        (t t)))
+
+(defun %not-array (name object)
+  (%type-error object 'array "~A takes an array, and ~S is none" name object))
+
+;; How many elements an array of those dimensions has.
+(defun %product (dimensions)
+  (let ((total 1))
+    (dolist (dimension dimensions total)
+      (setq total (* total dimension)))))
+
+;; The same for dimensions that were just handed over: each is a count,
+;; and there are fewer of them than ARRAY-RANK-LIMIT.
+(defun %total (name dimensions)
+  (let ((rank 0))
+    (dolist (dimension dimensions)
+      (%size name dimension)
+      (setq rank (1+ rank)))
+    (if (>= rank array-rank-limit)
+        (error "~A takes fewer than ~D dimensions, and ~S has ~D" name array-rank-limit dimensions rank))
+    (%product dimensions)))
+
+;; An element that an array of a kind is to be filled with, or the one
+;; that it is filled with when nothing is said: 0, and in a string the
+;; character of code 0.
+(defun %filling (name kind given element)
+  (cond ((not given) (if (eq kind 'character) (code-char 0) 0))
+        ((eq kind t) element)
+        ((eq kind 'character)
+         (if (characterp element)
+             element
+             (%type-error element 'character "~A makes an array of characters, and ~S is none" name element)))
+        ((eq kind 'bit)
+         (if (or (eql element 0) (eql element 1))
+             element
+             (%type-error element 'bit "~A makes an array of bits, and ~S is neither 0 nor 1" name element)))
+        (t (%type-error element nil "~A makes an array that can hold nothing, and was given ~S for it" name element))))
+
+;; :INITIAL-CONTENTS: the elements as sequences inside sequences, one
+;; level for each dimension. PLACE is where the part begins in the whole
+;; array, and what comes back is where the next part begins.
+(defun %contents (name array dimensions contents place)
+  (cond ((null dimensions)
+         (%array-set array place contents)
+         (1+ place))
+        ((and (or (listp contents) (vectorp contents)) (= (length contents) (car dimensions)))
+         (if (listp contents)
+             (dolist (part contents place)
+               (setq place (%contents name array (cdr dimensions) part place)))
+             (dotimes (index (length contents) place)
+               (setq place (%contents name array (cdr dimensions) (aref contents index) place)))))
+        (t (error "~A needs a sequence of ~D elements in its :INITIAL-CONTENTS where it has ~S"
+                  name (car dimensions) contents))))
+
+;; The array that another is to be displaced to: one that holds the same
+;; kind of element and has enough elements from the offset on.
+(defun %displaced (name to offset kind total)
+  (unless (arrayp to)
+    (%not-array name to))
+  (unless (eq (array-element-type to) kind)
+    (error "~A cannot displace an array of the element type ~S to ~S, whose elements are ~S"
+           name kind to (array-element-type to)))
+  (unless (and (integerp offset) (<= 0 offset) (<= (+ offset total) (array-total-size to)))
+    (error "~S has no ~D elements from ~S on for another array to share" to total offset))
+  to)
+
+;; MAKE-ARRAY. The dimensions are a count for a vector, or a list of
+;; counts. :ELEMENT-TYPE says what the array can hold, :INITIAL-ELEMENT or
+;; :INITIAL-CONTENTS what it begins with. A vector with :FILL-POINTER
+;; counts only so many of its elements as its length, and VECTOR-PUSH
+;; moves that on. One made with :ADJUSTABLE, or with a fill pointer, can
+;; grow where it is (ADJUST-ARRAY, VECTOR-PUSH-EXTEND). :DISPLACED-TO
+;; makes an array that has no elements of its own and shares another's,
+;; from :DISPLACED-INDEX-OFFSET on.
+(defun make-array (dimensions &key (element-type t) (initial-element nil elementp)
+                                   (initial-contents nil contentsp) adjustable fill-pointer
+                                   displaced-to (displaced-index-offset 0))
+  ;; The commonest call by far is for a simple vector, and has a line of its own.
+  (if (and (integerp dimensions) (eq element-type t)
+           (not contentsp) (not adjustable) (not fill-pointer) (not displaced-to))
+      (%make-vector dimensions (if elementp initial-element 0))
+      (%make-array (if (listp dimensions) dimensions (list dimensions))
+                   (upgraded-array-element-type element-type)
+                   elementp initial-element contentsp initial-contents
+                   adjustable fill-pointer displaced-to displaced-index-offset)))
+
+(defun %make-array (dimensions kind elementp element contentsp contents adjustable fill-pointer to offset)
+  (let ((total (%total 'make-array dimensions))
+        (vector (and dimensions (null (cdr dimensions)))))
+    (if (and elementp contentsp)
+        (error "MAKE-ARRAY takes :INITIAL-ELEMENT or :INITIAL-CONTENTS, and not both"))
+    (if (and to (or elementp contentsp))
+        (error "MAKE-ARRAY takes nothing to fill a displaced array with: its elements are the other array's"))
+    (if (and fill-pointer (not vector))
+        (error "only a vector has a fill pointer, and MAKE-ARRAY was asked for one with the dimensions ~S"
+               dimensions))
+    (unless (or (member fill-pointer '(nil t))
+                (and (integerp fill-pointer) (<= 0 fill-pointer total)))
+      (error "~S is no fill pointer for a vector of ~S places" fill-pointer total))
+    (let* ((elements (cond (to (%displaced 'make-array to offset kind total))
+                           ((eq kind 'character)
+                            (%make-string total (%filling 'make-array kind elementp element)))
+                           (t (%make-vector total (%filling 'make-array kind elementp element)))))
+           (array (if (and vector (member kind '(t character)) (not fill-pointer) (not adjustable) (not to))
+                      elements
+                      (%array (cond ((eq fill-pointer t) total)
+                                    (fill-pointer))
+                              elements dimensions kind
+                              (if (or adjustable fill-pointer) t)
+                              (if to offset)
+                              total))))
+      (if contentsp
+          (%contents 'make-array array dimensions contents 0))
+      array)))
+
+;; What an array is, beyond its elements. C answers ARRAYP, ARRAY-RANK,
+;; ARRAY-DIMENSIONS, ARRAY-TOTAL-SIZE and ARRAY-ELEMENT-TYPE. A fill
+;; pointer does not shorten a dimension: only LENGTH and the functions on
+;; sequences stop there.
 (defun adjustable-array-p (array)
-  (cond ((%structure-p array '%adjustable) t)
-        ((vectorp array) nil)
-        (t (error "~S is not an array" array))))
+  (cond ((%structure-p array '%array) (if (%structure-ref array '%array 4) t))
+        ((arrayp array) nil)
+        (t (%not-array 'adjustable-array-p array))))
 
 (defun array-has-fill-pointer-p (array)
-  (if (adjustable-array-p array)
-      (integerp (%structure-ref array '%adjustable 0))))
+  (cond ((%structure-p array '%array) (if (%structure-ref array '%array 0) t))
+        ((arrayp array) nil)
+        (t (%not-array 'array-has-fill-pointer-p array))))
+
+;; The array that an array is displaced to and where it begins there, or
+;; NIL and 0 for an array with elements of its own.
+(defun array-displacement (array)
+  (cond ((and (%structure-p array '%array) (%structure-ref array '%array 5))
+         (values (%structure-ref array '%array 1) (%structure-ref array '%array 5)))
+        ((arrayp array) (values nil 0))
+        (t (%not-array 'array-displacement array))))
+
+(defun array-dimension (array axis)
+  (let ((dimensions (array-dimensions array)))
+    (if (and (integerp axis) (<= 0 axis) (< axis (length dimensions)))
+        (nth axis dimensions)
+        (%type-error axis (list 'integer 0 (list (length dimensions)))
+                     "~S has ~D dimensions, and ~S is the number of none" array (length dimensions) axis))))
+
+;; The subscripts of an array against its dimensions: %SUBSCRIPTS gives
+;; the place they name in the whole array, counted row by row, or NIL
+;; when one of them lies outside.
+(defun %subscripts (name array subscripts)
+  (let ((dimensions (array-dimensions array)) (place 0))
+    (unless (= (length subscripts) (length dimensions))
+      (error "~A was given ~D subscripts for ~S, which has ~D dimensions"
+             name (length subscripts) array (length dimensions)))
+    (do ((rest subscripts (cdr rest)) (sizes dimensions (cdr sizes))) ((null rest) place)
+      (unless (integerp (car rest))
+        (%type-error (car rest) 'integer "~A takes integers for subscripts, and ~S is none" name (car rest)))
+      (if (and (<= 0 (car rest)) (< (car rest) (car sizes)))
+          (setq place (+ (* place (car sizes)) (car rest)))
+          (return nil)))))
+
+(defun array-in-bounds-p (array &rest subscripts)
+  (if (%subscripts 'array-in-bounds-p array subscripts) t))
+
+(defun array-row-major-index (array &rest subscripts)
+  (or (%subscripts 'array-row-major-index array subscripts)
+      (error "~S has no element at the subscripts ~S" array subscripts)))
+
+(defun row-major-aref (array index)
+  (%array-ref array index))
 
 (defun fill-pointer (vector)
-  (if (and (vectorp vector) (array-has-fill-pointer-p vector))
-      (%structure-ref vector '%adjustable 0)
-      (error "~S is not a vector with a fill pointer" vector)))
+  (if (and (%structure-p vector '%array) (%structure-ref vector '%array 0))
+      (%structure-ref vector '%array 0)
+      (%type-error vector '(and vector (satisfies array-has-fill-pointer-p))
+                   "~S is not a vector with a fill pointer" vector)))
 
 (defun %set-fill-pointer (vector fill-pointer)
-  (let ((room (length (%structure-ref vector '%adjustable 1))))
-    (fill-pointer vector)
+  (fill-pointer vector)
+  (let ((room (array-total-size vector)))
     (unless (and (integerp fill-pointer) (<= 0 fill-pointer room))
       (error "~S is no fill pointer for a vector of ~S places" fill-pointer room))
-    (%structure-set vector '%adjustable 0 fill-pointer)))
+    (%structure-set vector '%array 0 fill-pointer)))
 
-;; The vector with room for LENGTH elements, which keeps the ones that it
-;; has as far as they fit, and has INITIAL-ELEMENT in the places that are
-;; new. A vector that cannot grow is left as it is, and what comes back is
-;; a new one.
-(defun adjust-array (vector length &key (initial-element 0) (fill-pointer nil fill-pointer-p))
-  (when (consp length)
-    (setq length (car length)))
-  (unless (and (vectorp vector) (not (stringp vector)))
-    (error "ADJUST-ARRAY takes a vector, and ~S is none" vector))
-  (let* ((growing (adjustable-array-p vector))
-         (old (if growing (%structure-ref vector '%adjustable 1) vector))
-         (new (%make-vector length initial-element))
-         (filled (if growing (%structure-ref vector '%adjustable 0))))
-    (dotimes (index (min length (length old)))
-      (%set-aref new index (aref old index)))
-    (cond ((not growing)
-           (if fill-pointer
-               (error "~S has no fill pointer to set" vector))
-           new)
-          (t
-           (cond ((and fill-pointer-p fill-pointer (null filled))
-                  (error "~S has no fill pointer to set" vector))
-                 ((eq fill-pointer t) (setq filled length))
-                 (fill-pointer (setq filled fill-pointer)))
-           (if (and filled (not (and (integerp filled) (<= 0 filled length))))
-               (error "~S is no fill pointer for a vector of ~S places" filled length))
-           (%structure-set vector '%adjustable 1 new)
-           (%structure-set vector '%adjustable 0 filled)
-           vector))))
+;; The elements that an array has at subscripts which other dimensions
+;; have too, put at those subscripts of new elements. FROM and TO are
+;; where a part begins in the old elements and in the new, and OLD and
+;; DIMENSIONS the dimensions that are left to go through of each.
+(defun %carry (array old new dimensions from to)
+  (if (null old)
+      (%array-set new to (%array-ref array from))
+      (let ((old-step (%product (cdr old))) (new-step (%product (cdr dimensions))))
+        (dotimes (index (min (car old) (car dimensions)))
+          (%carry array (cdr old) new (cdr dimensions) (+ from (* index old-step)) (+ to (* index new-step)))))))
+
+;; ADJUST-ARRAY gives an array other dimensions, as many as it had. It
+;; keeps the elements whose subscripts the new dimensions still have, and
+;; fills the rest with :INITIAL-ELEMENT; or it takes all of them from
+;; :INITIAL-CONTENTS, or shares another array's with :DISPLACED-TO. An
+;; array that can grow is changed where it is and stays the object that
+;; it was. Any other is left alone, and what comes back is a new array.
+(defun adjust-array (array dimensions &key (element-type nil typep) (initial-element nil elementp)
+                                           (initial-contents nil contentsp) (fill-pointer nil fill-pointer-p)
+                                           displaced-to (displaced-index-offset 0))
+  (let* ((dimensions (if (listp dimensions) dimensions (list dimensions)))
+         (old (array-dimensions array))
+         (kind (array-element-type array))
+         (header (%structure-p array '%array))
+         (filled (if header (%structure-ref array '%array 0)))
+         (total (%total 'adjust-array dimensions)))
+    (unless (= (length dimensions) (length old))
+      (error "ADJUST-ARRAY keeps the number of dimensions: ~S has ~D of them, and ~S is ~D"
+             array (length old) dimensions (length dimensions)))
+    (if (and typep (not (eq (upgraded-array-element-type element-type) kind)))
+        (error "ADJUST-ARRAY keeps what an array can hold: the elements of ~S are ~S, and not ~S"
+               array kind element-type))
+    (if (and elementp contentsp)
+        (error "ADJUST-ARRAY takes :INITIAL-ELEMENT or :INITIAL-CONTENTS, and not both"))
+    (if (and displaced-to (or elementp contentsp))
+        (error "ADJUST-ARRAY takes nothing to fill a displaced array with: its elements are the other array's"))
+    (cond ((and fill-pointer-p fill-pointer (null filled))
+           (error "~S has no fill pointer to set" array))
+          ((eq fill-pointer t) (setq filled total))
+          (fill-pointer (setq filled fill-pointer)))
+    (if (and filled (not (and (integerp filled) (<= 0 filled total))))
+        (error "~S is no fill pointer for a vector of ~S places" filled total))
+    (let ((elements (cond (displaced-to (%displaced 'adjust-array displaced-to displaced-index-offset kind total))
+                          ((eq kind 'character)
+                           (%make-string total (%filling 'adjust-array kind elementp initial-element)))
+                          (t (%make-vector total (%filling 'adjust-array kind elementp initial-element))))))
+      (cond (displaced-to)
+            (contentsp
+             ;; Through a header of its own, which holds a vector of bits to bits.
+             (%contents 'adjust-array (%array nil elements dimensions kind nil nil total) dimensions initial-contents 0))
+            (t (%carry array old elements dimensions 0 0)))
+      (cond ((and header (%structure-ref array '%array 4))
+             (%structure-set array '%array 0 filled)
+             (%structure-set array '%array 1 elements)
+             (%structure-set array '%array 2 dimensions)
+             (%structure-set array '%array 5 (if displaced-to displaced-index-offset))
+             (%structure-set array '%array 6 total)
+             array)
+            ((and dimensions (null (cdr dimensions)) (member kind '(t character)) (null filled) (not displaced-to))
+             elements)
+            (t (%array filled elements dimensions kind nil (if displaced-to displaced-index-offset) total))))))
 
 ;; VECTOR-PUSH gives the place that the element went to, or NIL when the
 ;; vector was full and nothing was put there; VECTOR-PUSH-EXTEND makes room.
 (defun vector-push (element vector)
   (let ((filled (fill-pointer vector)))
-    (when (< filled (length (%structure-ref vector '%adjustable 1)))
-      (%set-aref vector filled element)
-      (%structure-set vector '%adjustable 0 (1+ filled))
+    (when (< filled (array-total-size vector))
+      (%array-set vector filled element)
+      (%structure-set vector '%array 0 (1+ filled))
       filled)))
 
 (defun vector-push-extend (element vector &optional extension)
   (let ((filled (fill-pointer vector)))
-    (when (= filled (length (%structure-ref vector '%adjustable 1)))
+    (when (= filled (array-total-size vector))
+      (unless (%structure-ref vector '%array 4)
+        (error "~S is full, and it cannot grow" vector))
       (adjust-array vector (+ filled (or extension (max 1 filled)))))
     (vector-push element vector)))
 
@@ -1732,8 +1987,75 @@
   (let ((filled (fill-pointer vector)))
     (if (= filled 0)
         (error "there is nothing left in ~S to pop" vector))
-    (%structure-set vector '%adjustable 0 (1- filled))
-    (aref vector (1- filled))))
+    (%structure-set vector '%array 0 (1- filled))
+    (%array-ref vector (1- filled))))
+
+;;; Arrays of bits
+;;;
+;;; BIT and SBIT read a bit, and SETF writes one. The ten functions from
+;;; BIT-AND to BIT-ORC2 combine two arrays of one shape bit by bit, and
+;;; BIT-NOT turns every bit of one. Each makes a new array for its answer,
+;;; or writes into the first array when the last argument is T, or into
+;;; the array that the last argument is.
+
+(defun bit (bit-array &rest subscripts)
+  (apply #'aref bit-array subscripts))
+
+(defun sbit (bit-array &rest subscripts)
+  (apply #'aref bit-array subscripts))
+
+(defun %bit-array (name array)
+  (if (and (arrayp array) (eq (array-element-type array) 'bit))
+      array
+      (%type-error array '(array bit) "~A takes arrays of bits, and ~S is none" name array)))
+
+;; TABLE says what two bits give: its bit 0 for 0 and 0, bit 1 for 0 and
+;; 1, bit 2 for 1 and 0, and bit 3 for 1 and 1.
+(defun %bits (name table array-1 array-2 result)
+  (let* ((dimensions (array-dimensions (%bit-array name array-1)))
+         (into (cond ((null result) (make-array dimensions :element-type 'bit))
+                     ((eq result t) array-1)
+                     (t (%bit-array name result)))))
+    (unless (and (equal dimensions (array-dimensions (%bit-array name array-2)))
+                 (equal dimensions (array-dimensions into)))
+      (error "~A takes arrays of one shape, and was given ~S, ~S and ~S" name array-1 array-2 into))
+    (dotimes (place (array-total-size into) into)
+      (%array-set into place
+                  (logand 1 (ash table (- (+ (* 2 (%array-ref array-1 place)) (%array-ref array-2 place)))))))))
+
+(defun bit-and (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-and 8 bit-array-1 bit-array-2 result))
+
+(defun bit-ior (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-ior 14 bit-array-1 bit-array-2 result))
+
+(defun bit-xor (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-xor 6 bit-array-1 bit-array-2 result))
+
+(defun bit-eqv (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-eqv 9 bit-array-1 bit-array-2 result))
+
+(defun bit-nand (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-nand 7 bit-array-1 bit-array-2 result))
+
+(defun bit-nor (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-nor 1 bit-array-1 bit-array-2 result))
+
+(defun bit-andc1 (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-andc1 2 bit-array-1 bit-array-2 result))
+
+(defun bit-andc2 (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-andc2 4 bit-array-1 bit-array-2 result))
+
+(defun bit-orc1 (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-orc1 11 bit-array-1 bit-array-2 result))
+
+(defun bit-orc2 (bit-array-1 bit-array-2 &optional result)
+  (%bits 'bit-orc2 13 bit-array-1 bit-array-2 result))
+
+;; A bit turned is what NOR makes of the bit and itself.
+(defun bit-not (bit-array &optional result)
+  (%bits 'bit-not 1 bit-array bit-array result))
 
 ;; A part of a string, of a list or of a vector: from start up to end, or
 ;; to the end. A list is walked, and a part that reaches past its end is
@@ -1751,7 +2073,7 @@
                    rest (cdr rest)
                    index (1+ index)))))
         ((vectorp sequence)
-         (let* ((end (%part-end sequence start end)) (part (%make-vector (- end start) nil)))
+         (let* ((end (%part-end sequence start end)) (part (%like sequence (- end start))))
            (do ((index start (1+ index))) ((>= index end) part)
              (%set-aref part (- index start) (aref sequence index)))))
         (t (%none 'subseq sequence))))
@@ -1939,6 +2261,9 @@
 (defsetf symbol-plist %set-symbol-plist)
 (defsetf get %put)
 (defsetf fill-pointer %set-fill-pointer)
+(defsetf row-major-aref %array-set)
+(defsetf bit %set-aref)
+(defsetf sbit %set-aref)
 (defsetf gethash %puthash)
 
 ;; The other places of the C..R family, and FOURTH: SETF writes the CAR or

@@ -371,7 +371,7 @@ LISP_PRIMITIVE(lisp_p_make_thread) /* function name */
     (void)argc;
     if (!lisp_is_symbol(argv[0]) && !lisp_is(argv[0], LISP_FUNCTION))
         return lisp_wants("a function", "(OR FUNCTION SYMBOL)", argv[0]);
-    if (argv[1] != NIL && !lisp_is(argv[1], LISP_STRING))
+    if (argv[1] != NIL && !lisp_is(argv[1] = lisp_plain(argv[1]), LISP_STRING))
         return lisp_wants("a string, or NIL, for the name of a thread", "(OR STRING NULL)", argv[1]);
     c = make(argv[1], argv[0], NULL);
     if (!c)
@@ -540,7 +540,7 @@ LISP_PRIMITIVE(lisp_p_sleep)
 LISP_PRIMITIVE(lisp_p_make_lock)
 {
     struct lisp_lock *l;
-    lisp name = name_of(argc, argv, 0);
+    lisp name = lisp_plain(name_of(argc, argv, 0));
 
     if (name != NIL && !lisp_is(name, LISP_STRING))
         return lisp_wants("a string, or NIL, for the name of a lock", "(OR STRING NULL)", name);
@@ -602,7 +602,7 @@ LISP_PRIMITIVE(lisp_p_release_lock)
 LISP_PRIMITIVE(lisp_p_make_event)
 {
     struct lisp_event *e;
-    lisp name = name_of(argc, argv, 0);
+    lisp name = lisp_plain(name_of(argc, argv, 0));
 
     if (name != NIL && !lisp_is(name, LISP_STRING))
         return lisp_wants("a string, or NIL, for the name of an event", "(OR STRING NULL)", name);

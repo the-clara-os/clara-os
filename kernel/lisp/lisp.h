@@ -459,8 +459,28 @@ void     lisp_heap_empty(void);                            /* and empty again */
 lisp     lisp_cons(lisp car, lisp cdr);
 lisp     lisp_make_string(const uint32_t *chars, uint64_t length); /* chars may be NULL, to fill it in later */
 lisp     lisp_make_vector(uint64_t length);                /* of fixnum zeroes */
-int      lisp_adjustable(lisp x, uint64_t *filled, lisp *items); /* builtin.c: is it a vector that can grow? and if
-                                                              so, how many places are in use, and the vector of them */
+
+/* An array, as C reads one (builtin.c has what an array is). A simple vector and a simple string are their own
+ * storage. Any other array is a header beside its storage, and the storage may be another array's. */
+enum lisp_array_kind { LISP_ARRAY_T, LISP_ARRAY_CHARACTER, LISP_ARRAY_BIT, LISP_ARRAY_NIL };
+struct lisp_array {
+    lisp storage;              /* a simple vector, or a simple string for an array of characters */
+    uint64_t first;            /* where the array's first element is in it: not 0 for a displaced array */
+    uint64_t total;            /* how many elements the array has, */
+    uint64_t active;           /* and how many count where a vector is a sequence: up to its fill pointer */
+    lisp dimensions;           /* a list of fixnums, or 0 for a simple vector or string, whose length is its one */
+    unsigned rank;             /* how many dimensions */
+    enum lisp_array_kind kind; /* what an element can be */
+    int simple;                /* it has no fill pointer, cannot grow and shares no other array's elements */
+};
+int      lisp_array(lisp x, struct lisp_array *a);         /* builtin.c: is it an array? and if so, all of the above */
+lisp     lisp_array_element(const struct lisp_array *a, uint64_t i); /* its ith element, counted row by row */
+int      lisp_string_chars(lisp x, const uint32_t **chars, uint64_t *length); /* is it a string, simple or not? and
+                                                              if so, the characters that count of it */
+lisp     lisp_plain(lisp x);                               /* x as a function that reads strings wants it: for a
+                                                              string that is no simple one, a simple string with
+                                                              the characters that count; anything else as it is */
+lisp     lisp_make_array(lisp storage, lisp dimensions, enum lisp_array_kind kind); /* a header for new storage */
 lisp     lisp_make_condition(lisp type, lisp message, lisp slots);
 lisp     lisp_double(uint64_t bits);                       /* a double float of those bits */
 

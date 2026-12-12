@@ -1650,10 +1650,10 @@
 ;; classes of its own below those: a string is a STRING here, and of a
 ;; class below STRING there. The one such class that is here too is
 ;; FIXNUM, the class of every integer, which the transcript asks both
-;; for. What is left of it for here alone: the name of that class is the
-;; type of an integer, where SBCL says (INTEGER 0 4611686018427387903) of a
-;; 5 and BIT of a 1, and there is no class BIGNUM for the integers that
-;; are not here yet.
+;; for. What is left of it for here alone: there is no class BIGNUM for
+;; the integers that are not here yet. TYPE-OF answers an integer as
+;; SBCL does since Julio's issue #325: (INTEGER 0 4611686018427387903)
+;; for a 5, BIT for a 0 or a 1, and FIXNUM for one below zero.
 (flet ((ours (text)
          (answer-of text *ours*)))
   (check '("(FIXNUM CHARACTER SYMBOL NULL CONS STRING VECTOR FUNCTION PACKAGE)")
@@ -1662,11 +1662,38 @@
   (check '("((NULL SYMBOL LIST SEQUENCE T) (STRING VECTOR ARRAY SEQUENCE T) (INTEGER RATIONAL REAL NUMBER T) (FIXNUM INTEGER RATIONAL REAL NUMBER T) (CONS LIST SEQUENCE T))")
          (ours "(mapcar (lambda (name) (mapcar #'class-name (clara.clos::class-precedence-list (find-class name))))
                         '(null string integer fixnum cons))"))
-  (check '("(FIXNUM FIXNUM FIXNUM FIXNUM NIL \"no BIGNUM\")")
-         (ours "(list (type-of 5) (type-of 1) (type-of 0) (type-of 4611686018427387903) (find-class 'bignum nil)
-                      (handler-case (find-class 'bignum) (error () \"no BIGNUM\")))"))
+  (check '("((INTEGER 0 4611686018427387903) BIT BIT (INTEGER 0 4611686018427387903) FIXNUM NIL \"no BIGNUM\")")
+         (ours "(list (type-of 5) (type-of 1) (type-of 0) (type-of 4611686018427387903) (type-of -5)
+                      (find-class 'bignum nil) (handler-case (find-class 'bignum) (error () \"no BIGNUM\")))"))
   (check '("(BIT (INTEGER 0 4611686018427387903) FIXNUM BIGNUM)")
          (answer-of "(list (type-of 1) (type-of 5) (type-of -5) (class-name (find-class 'bignum)))" *theirs*))
+  ;; TYPE-OF of an array, a symbol, a character and a function, and what is a simple array and what
+  ;; is not: lisp/clos.lisp and SBCL answer alike.
+  (let ((text "(list (type-of \"abc\") (type-of (vector 1 2)) (type-of #*101) (type-of (make-array '(2 2) :initial-element 0))
+                     (type-of (make-array 3 :fill-pointer 0 :initial-element 0))
+                     (type-of (make-array '(2 2) :element-type 'cl:bit :initial-element 0)) (type-of (make-array nil :initial-element 0))
+                     (type-of t) (type-of :a) (type-of nil) (type-of 'a) (type-of #\\a) (type-of (code-char 0)) (type-of #'car)
+                     (type-of 1.5) (type-of '(1)))"))
+    (check (answer-of text *theirs*) (answer-of text *ours*)))
+  (let ((text "(let ((objects (list (make-array 3 :fill-pointer 1 :initial-element 0) (make-array 2 :adjustable t :initial-element 0)
+                                    (make-array 2 :element-type 'cl:bit :fill-pointer 0 :initial-element 0)
+                                    (make-array 2 :element-type 'cl:character :fill-pointer 1 :initial-element #\\a)
+                                    (vector 1) #*1 \"a\" (make-array '(2 2) :initial-element 0)
+                                    (make-array '(2 2) :adjustable t :initial-element 0))))
+                 (mapcar (lambda (type) (mapcar (lambda (object) (typep object type)) objects))
+                         '(simple-vector simple-array (simple-array t (*)) simple-bit-vector simple-string (simple-array * 2)
+                           vector array bit-vector string)))"))
+    (check (answer-of text *theirs*) (answer-of text *ours*)))
+  ;; A type of bits by another name names an array of bits, and a type of other numbers does not. An
+  ;; array for such numbers holds anything here and is an array of its own kind in SBCL, so only
+  ;; what both answer alike is asked.
+  (let ((text "(list (typep #*10 '(array (unsigned-byte 1))) (typep #*10 '(vector (integer 0 1))) (typep #*10 '(array (member 0 1)))
+                     (typep \"ab\" '(array (unsigned-byte 1))) (typep #*10 '(array (unsigned-byte 8)))
+                     (typep \"ab\" '(vector (signed-byte 8))) (typep #*10 '(vector fixnum)) (typep #*10 '(vector (signed-byte 1)))
+                     (multiple-value-list (subtypep '(array (unsigned-byte 1)) 'bit-vector))
+                     (multiple-value-list (subtypep '(vector (unsigned-byte 1)) 'bit-vector))
+                     (multiple-value-list (subtypep 'bit-vector '(vector (unsigned-byte 8)))))"))
+    (check (answer-of text *theirs*) (answer-of text *ours*)))
   ;; A function that is defined under the name of a generic function is an ordinary function from then
   ;; on, and a method for the name is refused, as SBCL refuses it, until FMAKUNBOUND has taken the
   ;; function away: the generic function that comes then is a new one, with none of the old one's
@@ -2212,7 +2239,10 @@
     (10 "character") (11 "symbol") (12 "keyword") (13 "null") (14 "list") (15 "cons") (16 (one-of "vector" "(or list vector)"))
     (17 "atom")
     (18 (one-of "vector" "array" "(vector t)" "(vector character)" "(vector t 2)" "(vector character 3)" "simple-vector"
-                "(simple-vector 2)" "(array t (*))" "(array character (3))" "(vector * 2)" "simple-array" "(simple-array t (*))"))
+                "(simple-vector 2)" "(array t (*))" "(array character (3))" "(vector * 2)" "simple-array" "(simple-array t (*))"
+                "bit-vector" "simple-bit-vector" "(bit-vector 3)" "(simple-bit-vector 2)" "(vector bit)" "(array bit (*))"
+                "(array t 2)" "(array * 0)" "(array t nil)" "(simple-array t (* *))" "(array bit 2)" "(array * (* *))"
+                "(simple-array bit (3))" "(array character 2)"))
     (19 (one-of "(member 1 2)" "(member a :b)" "(member #\\a 5 nil)" "(eql 3)" "(member :a :b)" "(member t nil)" "(eql nil)"))
     (20 (one-of "parcel" "registered" "drawer" "chest" "coin" "leak" "drip" "standard-object" "structure-object" "function"
                 "error"))
@@ -2226,6 +2256,10 @@
          (let ((*package* package)) (read-from-string text))))
   (let ((ours-subtypep (find-symbol "SUBTYPEP" "CLARA.CLOS")) (ours-typep (find-symbol "TYPEP" "CLARA.CLOS"))
         (objects "(list 5 -3 0 1 300 1.5 -0.0 2.5d0 #\\a 'a :b nil t \"abc\" \"\" (vector 1 2) (vector) '(1 . 2) '(1 2) '(a) #'car
+                        #*101 #* (make-array '(2 2) :initial-element 0) (make-array nil :initial-element 0)
+                        (make-array '(2 3) :element-type 'cl:bit :initial-element 0) (make-array 3 :fill-pointer 1 :initial-element 0)
+                        (make-array 2 :element-type 'cl:bit :adjustable t :initial-element 0)
+                        (make-array 3 :element-type 'cl:character :fill-pointer 0 :initial-element #\\a)
                         (make-instance 'parcel) (make-instance 'registered) (make-instance 'chest) (make-coin :value 1)
                         (make-condition 'leak :drops 1) (make-condition 'drip :drops 1))")
         (certain 0))
@@ -2253,8 +2287,8 @@
 ;; Where the types of lisp/clos.lisp are not SBCL's, on purpose or for what is not there yet, they
 ;; are asked alone: a string is a vector of characters and nothing else; a MEMBER is held against a
 ;; function of SATISFIES and against KEYWORD object by object, where SBCL does not know; a range of
-;; REAL or RATIONAL is known for its integers only, and an array of more than one dimension, of
-;; which there are none here, as no vector and no more, so some questions about either are not known
+;; REAL or RATIONAL is known for its integers only, and an array that is no vector by how many
+;; dimensions it has and not by how long each is, so some questions about either are not known
 ;; here that SBCL knows; a range that ends past the integers that there are is known as far as those
 ;; go; and CHECK-TYPE says the type as it was written, which SBCL writes as it understands it.
 (flet ((ours (text)
@@ -2267,7 +2301,7 @@
   (check '("((NIL T) (NIL T) (NIL T) (NIL NIL) (NIL NIL))")
          (theirs "(list (sub 'string '(vector character)) (sub '(string 3) '(vector character 3)) (sub 'string '(array character (*)))
                         (sub '(member 2 4) '(satisfies evenp)) (sub '(member a :b) 'keyword))"))
-  (check '("((NIL NIL) (T T) (NIL NIL) (T T) (NIL NIL) (NIL T) (NIL NIL))")
+  (check '("((NIL NIL) (T T) (NIL T) (T T) (NIL NIL) (NIL T) (NIL NIL))")
          (ours "(list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) 'real) (sub '(array t 2) '(array t 3)) (sub '(array t 2) 'array)
                       (sub '(array t (2 2)) 'vector) (sub 'vector '(array t (2 2))) (sub '(real 0 9) '(real 0 20)))"))
   (check '("((NIL T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T))")

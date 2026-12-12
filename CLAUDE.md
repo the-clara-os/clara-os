@@ -1399,13 +1399,66 @@ Rules:
     tools/session.txt and the manual count those calls.
   - `answer-lines` binds all ten, so each listener has its own. The
     debugger runs inside a listener and shares that listener's.
-  - `(cl::%self-test)` can run at a prompt, where the ten are set. A text
-    of the self-test that reads one binds it first.
+  - `(cl::%self-test)` can run at a prompt, where the ten are set. A
+    text of the self-test that reads one binds it first.
 - APROPOS and APROPOS-LIST (lisp/boot.lisp; Julio's issue #432) are
   Lisp: they upcase every name and call SEARCH. That is thousands of
   calls for a whole world, so a text of the self-test asks about a
   package of its own with five symbols. tools/session.txt asks about
   the whole world once, where the functions are compiled.
+- Arrays (kernel/lisp/builtin.c, lisp/boot.lisp, "Arrays"; issues #424
+  and #433; DESIGN.md has what I decided). A simple vector and a simple
+  string are objects of their own. Every other array is a structure of
+  the type %ARRAY beside its elements: one with a fill pointer, one that
+  can grow, one of bits, one with more or fewer dimensions than one, one
+  that is displaced.
+  - builtin.c names the seven slots, and lisp/boot.lisp makes the
+    structure (`%array`). Change both together, and raise `FORMAT` in
+    image.c.
+  - C reads every array through `lisp_array`, which gives the storage,
+    the first element's place, the total and the fill pointer. It trusts
+    no slot: Lisp can put anything into a structure, so it cuts an array
+    down to what its storage has. A new function in C that takes a
+    vector or an array calls it.
+  - There are four kinds of element: T, CHARACTER, BIT, and NIL for an
+    array that can hold nothing. The storage is a simple string for
+    CHARACTER and a simple vector for the others. A vector of bits keeps
+    each bit as a fixnum.
+  - A function in C that takes a string calls `lisp_plain` on its
+    argument first. A string with a fill pointer, or a displaced one,
+    becomes a simple string with the characters that count. Without it
+    the function refuses such a string as no string at all.
+  - The reader makes `#*` and `#nA` in C (`read_bits`, `read_array`,
+    `lisp_make_array`). The type of the structure is the value of
+    %ARRAY, and whichever of C and lisp/boot.lisp comes first makes that
+    list.
+  - AREF with two arguments is the machine's instruction, with a quick
+    path for a simple vector. Any other count of subscripts is a call
+    of the function in C.
+  - UPGRADED-ARRAY-ELEMENT-TYPE knows BIT, CHARACTER, BASE-CHAR and
+    STANDARD-CHAR by name and asks SUBTYPEP for anything else. Before
+    lisp/clos.lisp is loaded there is no SUBTYPEP, and any other type is
+    T: a text of the self-test names its element types by those four.
+    lisp/boot.lisp exports those names, or a program's `'base-char`
+    would be another symbol than the file's.
+  - The commonest types of numbers are known by name too
+    (`%number-type-p` in lisp/boot.lisp, `number-type-p` in
+    lisp/clos.lisp, which hold the same list): FIXNUM, SINGLE-FLOAT,
+    `(unsigned-byte 8)`. SUBTYPEP takes about 20 microseconds, and
+    MAKE-ARRAY asked it three times: 57 microseconds for an array of
+    FIXNUMs, against 0.3 by name. tools/session.txt asks what each
+    upgrades to at every kernel. Change the two lists together.
+  - The type algebra in lisp/clos.lisp has six kinds of array: strings,
+    vectors of anything and vectors of bits, each simple or not. It
+    knows a vector by its length and any other array by its number of
+    dimensions. A type that names a length inside a shape, `(array t (2
+    3))`, is exact for TYPEP and a guess for SUBTYPEP.
+  - The ANSI harness compares arrays as the suite's own RT does (`same`
+    in tools/ansi/rt.lisp): a vector by its elements up to the fill
+    pointer, any other array by its dimensions and its elements.
+  - Ask both SBCLs before a form goes into tools/language.txt: the one
+    on the Mac and the one in CI's container. They answered three forms
+    of UNION differently (issue #459), and each was right.
 - Counts (lisp/boot.lisp; Julio's issue #410; DESIGN.md has what was
   decided). DOTIMES hands a count that is not written out as an integer
   through %TIMES when the loop begins, a function in C (builtin.c) that
@@ -1694,20 +1747,16 @@ Rules:
 - What a small language model asked for (Julio's issues #200, #284 to
   #288, #290 to #293 and #295; DESIGN.md has what was decided). Eleven
   pieces of the language, and what holds for whoever changes one:
-  - A hash table and a vector that grows are structures that C knows by
-    the name of their type, HASH-TABLE and %ADJUSTABLE
-    (kernel/lisp/builtin.c, `hash_table` and `lisp_adjustable`), and
-    lisp/boot.lisp makes them: the order of their slots is said in both
-    files, and whoever changes it changes both. Nothing in the collector
-    or the image knows either. A function in C that takes a vector
-    asks `lisp_adjustable` before it asks for a vector, or it refuses
-    the kind that grows: LENGTH, AREF, its SETF, VECTORP, the printer
-    and EQUALP do, and what else is written in C for vectors has to
-    when it comes. The number of a key for EQ and EQL is where the
-    object lies, which holds because nothing in the heap moves and an
-    image is read back to its addresses: a collector that moves
-    objects, or an image that is read to another place, has to make
-    every table's places again.
+  - A hash table is a structure that C knows by the name of its type,
+    HASH-TABLE (kernel/lisp/builtin.c, `hash_table`), and lisp/boot.lisp
+    makes it. Both files name the order of its slots, so change both
+    together. The collector and the image know nothing of it. An array
+    that is no simple vector or string is such a structure too, and has
+    a rule of its own below (Arrays). The number of a key for EQ and
+    EQL is where the object lies, which holds because nothing in the
+    heap moves and an image is read back to its addresses: a collector
+    that moves objects, or an image that is read to another place, has
+    to make every table's places again.
   - The number of a key for EQUAL and EQUALP (`hash`) has to be the same
     for two keys that the test takes for one, so whatever `equalp` in
     that file is taught, `hash` is taught too: it looks at a number's
@@ -1958,7 +2007,8 @@ Rules:
   their own.
   So a form
   there shows nothing that the two systems put differently (the type of
-  5, the text of an error of the substrate's), and every error in it is
+  a character past ASCII, the text of an error of the substrate's), and
+  every error in it is
   one that lisp/clos.lisp words itself. What only a kernel can answer is
   in tools/session.txt, tools/resumed.txt and the manual. A new thing in
   the file gets its forms there: type the form and what should come back,
@@ -2175,18 +2225,35 @@ Rules:
   that, for CLASS-OF and for a call alike (`class-in-call`): a class
   that the language begins with and that the substrate has no name for
   is a row of the table in lisp/clos.lisp and a line there. TYPEP has no
-  line of its own for FIXNUM, which is a class like any other to it, and
-  TYPE-OF is the name of the class. There is no class BIGNUM: the day
-  there are larger integers the substrate has to say which an integer
-  is, and the class comes with them. SBCL says FIXNUM of the class too,
-  so tools/objects.txt asks both systems for it, and for a method for
-  FIXNUM beside one for INTEGER. What SBCL puts differently stays out
-  of that file: the type of an integer that is not negative, which is
-  `(INTEGER 0 4611686018427387903)` there and BIT for a 0 or a 1 (of a
-  negative one it says FIXNUM, and that is asked), and the class BIGNUM,
-  which it has. Those are asked of lisp/clos.lisp alone in the host
-  tests, with what SBCL says beside them, and of a kernel in the manual
-  and in tools/resumed.txt.
+  line of its own for FIXNUM, which is a class like any other to it.
+  There is no class BIGNUM: the day there are larger integers the
+  substrate has to say which an integer is, and the class comes with
+  them. SBCL says FIXNUM of the class too, so tools/objects.txt asks
+  both systems for it, and for a method for FIXNUM beside one for
+  INTEGER. The class BIGNUM, which SBCL has, stays out of that file:
+  the host tests ask lisp/clos.lisp alone for it, with SBCL's answer
+  beside it.
+- TYPE-OF answers as SBCL does (Julio's issue #325; DESIGN.md has what
+  I decided). It is no longer the name of the class for everything:
+  - An integer is `(INTEGER 0 4611686018427387903)`, BIT for a 0 or a 1,
+    and FIXNUM below zero. T is BOOLEAN and a keyword KEYWORD.
+  - An array says what it holds and how long each dimension is:
+    `(SIMPLE-ARRAY CHARACTER (3))`, `(SIMPLE-VECTOR 2)`, `(VECTOR T 3)`,
+    `(SIMPLE-BIT-VECTOR 3)`, `(SIMPLE-ARRAY T (2 2))`. A fill pointer
+    does not shorten a dimension.
+  - A character is STANDARD-CHAR, BASE-CHAR below code 128, or
+    CHARACTER. A compiled function is COMPILED-FUNCTION. Both names are
+    types that SUBTYPEP places below the class: an AND of the class and
+    a SATISFIES (`canonical-list`).
+  - Anything else is still the name of its class. Two answers differ
+    from SBCL's and stay out of the transcripts: a character past ASCII
+    is CHARACTER here and EXTENDED-CHAR there, and SBCL writes `(AND
+    (VECTOR CHARACTER 3) (NOT SIMPLE-ARRAY))` for a string that is not
+    simple, where ClaraOS writes `(VECTOR CHARACTER 3)`.
+  - Whatever TYPE-OF answers, TYPEP has to take for a type that the
+    object is of, and SUBTYPEP for a type below the object's class.
+    tools/language.txt asks a kernel and SBCL for the answers, and
+    PRINT-UNREADABLE-OBJECT writes them, so tools/objects.txt has two.
 - Method combinations (Julio's issue #68; DESIGN.md has what was
   decided). A generic function keeps the name of its combination and
   what DEFGENERIC wrote after it (`combination`, `options`), and the

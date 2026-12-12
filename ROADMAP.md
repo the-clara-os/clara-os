@@ -7628,6 +7628,150 @@ Infrastructure, done:
   - **What I left.** LIST-LENGTH is #428. `(setf (getf plist indicator)
     value)` is no place yet (#494), and REALP is not there (#412).
   - DESIGN.md says what I chose where the standard leaves room, and why.
+- **Arrays of any shape, and a string that grows** (2026-12-12, version
+  0.0.143). `(make-array '(2 3) :initial-element 0)` makes a grid, and
+  `(aref grid 1 2)` reads it (issue #424). MAKE-ARRAY took one dimension
+  and three keywords.
+  - MAKE-ARRAY takes `:initial-contents`, `:element-type`,
+    `:displaced-to` and `:displaced-index-offset` now, and up to seven
+    dimensions.
+  - An array holds anything, characters or bits. `:element-type
+    'character` makes a string, `:element-type 'bit` a vector of bits,
+    and any other type an array that holds anything.
+  - The commonest types of numbers upgrade by name. `(make-array 8
+    :element-type 'fixnum)` takes 0.3 microseconds, where asking
+    SUBTYPEP took 57.
+  - A string can have a fill pointer. VECTOR-PUSH-EXTEND gathers text in
+    it, and every function that takes a string reads it as far as the
+    fill pointer goes.
+  - ARRAYP, ARRAY-DIMENSIONS, ARRAY-DIMENSION, ARRAY-RANK,
+    ARRAY-TOTAL-SIZE, ARRAY-ELEMENT-TYPE, UPGRADED-ARRAY-ELEMENT-TYPE,
+    ARRAY-IN-BOUNDS-P, ARRAY-ROW-MAJOR-INDEX, ROW-MAJOR-AREF,
+    ARRAY-DISPLACEMENT, SIMPLE-VECTOR-P and SIMPLE-STRING-P are new,
+    with the three limits.
+  - ADJUST-ARRAY gives an array other dimensions and keeps each element
+    at its subscripts. MAP-INTO fills a vector past its fill pointer.
+  - The reader takes `#2A((1 2) (3 4))` and `#0A5`, and the printer
+    writes them.
+  - An array that is no simple vector or string is a structure of seven
+    slots beside its elements (kernel/lisp/builtin.c). It replaces the
+    two-slot structure of a vector that grows.
+  - Came along: displaced arrays, which the suite's helpers make;
+    `:element-type` for MAKE-STRING; and PACKAGE-USED-BY-LIST (#486, its
+    first way), which the suite asks before it deletes a package that a
+    newly passing test leaves behind.
+- **Vectors of bits** (2026-12-12, version 0.0.144). `#*1011` is a
+  vector of four bits, and `(bit-and #*1100 #*1010)` is `#*1000` (issue
+  #433).
+  - BIT and SBIT read a bit, and SETF writes one. BIT-AND, BIT-IOR,
+    BIT-XOR, BIT-EQV, BIT-NAND, BIT-NOR, BIT-ANDC1, BIT-ANDC2, BIT-ORC1,
+    BIT-ORC2 and BIT-NOT work on arrays of bits of any shape.
+  - BIT-VECTOR-P and SIMPLE-BIT-VECTOR-P are new, with the class
+    BIT-VECTOR and the type SIMPLE-BIT-VECTOR.
+  - A vector of bits is a sequence. SUBSEQ, REMOVE and COPY-SEQ of one
+    make one, and MAKE-SEQUENCE, MAP, MERGE and COERCE make one by the
+    name BIT-VECTOR.
+  - Two vectors of bits are EQUAL when their bits are, and an EQUAL hash
+    table finds one by its bits.
+  - A bit takes a word of memory. Packing them is #496.
+- **TYPE-OF answers as SBCL does** (2026-12-12, version 0.0.145).
+  `(type-of "the dog ran quickly")` is `(SIMPLE-ARRAY CHARACTER (19))`,
+  and `(type-of 100193)` is `(INTEGER 0 4611686018427387903)` (Julio's
+  issue #325). They were STRING and FIXNUM.
+  - An integer is `(INTEGER 0 4611686018427387903)`, BIT for a 0 or a 1,
+    and FIXNUM below zero.
+  - An array says what it holds and how long each dimension is:
+    `(SIMPLE-VECTOR 2)`, `(VECTOR T 3)`, `(SIMPLE-BIT-VECTOR 3)`,
+    `(SIMPLE-ARRAY T (2 2))`.
+  - T is a BOOLEAN and a keyword a KEYWORD. `#\a` is a STANDARD-CHAR,
+    and a compiled function a COMPILED-FUNCTION. Anything else is the
+    name of its class, as before.
+  - Two answers still differ. A character past ASCII is a CHARACTER,
+    where SBCL says EXTENDED-CHAR: there is one kind of character here.
+    A string that is not simple is `(VECTOR CHARACTER 3)`, where SBCL
+    adds `(NOT SIMPLE-ARRAY)`.
+  - The type forms know bits and shapes: `(array bit)`,
+    `(simple-bit-vector 3)`, `(array t (2 *))`, `(array * nil)`.
+    SUBTYPEP knows an array that is no vector by its number of
+    dimensions. BASE-CHAR, STANDARD-CHAR, EXTENDED-CHAR and
+    COMPILED-FUNCTION are types.
+  - **What the three cost together.** 0.0.143 to 0.0.145 are one commit,
+    the second of the pull request.
+    - lisp/boot.lisp has 431 functions and macros, where the first
+      commit had 398 and main 330. The heap holds 849 KiB after it,
+      where main's holds 674: 26,052 conses for 20,392.
+    - The AArch64 kernel is 765,952 bytes, 35,840 more than main's.
+    - 739 functions are translated for the processor, 563 KiB of code,
+      where main has 638 and 500.
+    - The GC stress boot, emulated, two of each build at once: 514 and
+      516 s against main's 476 and 479. It makes 94,806 collections in
+      the evaluator's 727 texts, where main makes 78,144 in its 701 and
+      the first commit made 84,811 in its 710. Each collection goes
+      through a heap that is a quarter larger than main's.
+    - 500 collections in the loaded world, emulated, seven boots of each
+      kernel in turn and three times in a boot: 2,260 ms against main's
+      2,210 at the middle of the 21. The loaded world holds 4,074 KiB at
+      its first prompt, where main's holds 3,968. `lisp_collect` begins
+      on a page boundary in both kernels, so where its code lies is not
+      what differs.
+    - `make test` took 805 s.
+  - **What calls cost.** Three boots of each kernel where the Mac runs
+    the machine itself, with a loop of a million calls or more for each
+    figure. AREF of a vector, LENGTH, STRING=, EQUAL and STRINGP take
+    what they took. `(make-array 8 :initial-element 0)` takes 65 ns
+    where it took 55, and SUBSEQ of a vector 120 ns where it took 100.
+    TYPE-OF of a string takes 180 ns where it took 55, since it makes a
+    list now. `(typep v '(vector t))` takes 0.2 microseconds where it
+    took 15: TYPEP knows T and the commonest types of numbers by name
+    too. MEMBER takes 44 ns where it took 63, and ASSOC 32 where it took
+    48, since the first commit rewrote both. New: AREF with two
+    subscripts and AREF of a vector of bits take 12 ns each,
+    VECTOR-PUSH-EXTEND of a character 120 ns, and BIT-AND of two arrays
+    of 64 bits 5.8 microseconds.
+  - **What the ANSI suite says.** 14,121 of its 21,953 tests pass in
+    CI's container on the Mac. The first commit of this pull request
+    counted 11,714 and main 10,435: 2,407 more than the first commit,
+    and none that passed stopped passing.
+    - The chapter on arrays passes 1,253 of its 1,356 tests, where it
+      passed 282.
+    - The chapters that gained most over the first commit: arrays 971,
+      sequences 924, strings 112, reader 70, packages 58 and
+      data-and-control-flow 55.
+    - 103 tests of the chapter on arrays still do not pass. 62 need
+      `&ENVIRONMENT` (#438). 18 need the suite's own variables,
+      `*UNIVERSE*` and two more. Seven need larger integers, seven
+      LOGNAND, LOGEQV or their like (#412), and three EVERY with more
+      than one sequence (#328). Two are #309, and the other four are one
+      each.
+  - **How I checked the three together.**
+    - tools/language.txt has 35 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The host tests have 134,028 checks under SBCL 2.6.10, and 134,020
+      in CI's container. Chance now writes types of bits and of shapes
+      for both SUBTYPEPs, and the objects that both TYPEPs are asked
+      about include vectors of bits and arrays of two dimensions.
+    - The kernel's self-test has 17 texts more for the evaluator, 727 in
+      all, and `make sanitize` runs them under the sanitizers. The
+      reader's self-test has the new syntax.
+    - I planted 77 mistakes, one at a time, each in a copy of the tree.
+      The first round had 66 and noticed 60. Two were behind a form that
+      answers the same whether it stored or refused. One was in the
+      string functions, for a string with unused room past its fill
+      pointer. One was the class BIT-VECTOR's row. Two were where the
+      host tests did not ask: TYPEP and TYPE-OF of an array that is not
+      simple. Each has a check now. I planted eleven more for the code
+      that came later, and one of those needed a new host check. All 77
+      are noticed.
+  - **What I left.**
+    - CONCATENATE makes a string of strings or a list of lists (#474,
+      #331). 147 tests stop there now, where 80 did. 22 of them want a
+      vector of bits.
+    - MAP takes no `(bit-vector 6)` (#474), and a vector of the element
+      type NIL is no string.
+    - #486 stays open for UNUSE-PACKAGE, USE-PACKAGE and
+      PACKAGE-USE-LIST. 114 tests stop at one of them.
+    - #496 is new: a vector of bits takes a word for each bit.
+  - DESIGN.md says what an array is and what I chose, and why.
 
 Infrastructure, for sessions with budget left over:
 
