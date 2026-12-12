@@ -521,7 +521,7 @@ LISP_PRIMITIVE(lisp_p_system_file)
     const struct boot_file *file;
 
     (void)argc;
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
         return lisp_wants("the name of a file, in a string", "STRING", argv[0]);
     file = lisp_boot_file_of(argv[0]);
     if (!file)
@@ -995,14 +995,14 @@ static uint64_t utf8_bytes(const struct lisp_string *s)
 LISP_PRIMITIVE(lisp_p_string_bytes)
 {
     (void)argc;
-    if (!lisp_is(argv[0], LISP_STRING))
+    if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
         return lisp_wants("a string", "STRING", argv[0]);
     return lisp_fixnum((int64_t)utf8_bytes(lisp_as_string(argv[0])));
 }
 
 LISP_PRIMITIVE(lisp_p_string_memory)
 {
-    const struct lisp_string *s = lisp_as_string(argv[0]);
+    const struct lisp_string *s = lisp_as_string(argv[0] = lisp_plain(argv[0]));
     uint64_t addr, total;
     uint8_t *at;
 

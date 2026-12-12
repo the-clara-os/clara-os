@@ -324,6 +324,11 @@ static const struct {
     { "(a #(b (c)) . #(d))", "(A #(B (C)) . #(D))" },
     /* a vector of a length that is said, and the vector that #1A makes of a list, a vector or a string */
     { "(#3(a) #3(a b) #0() #1A(a (b)) #1a\"ab\" #1A#(1 2))", "(#(A A A) #(A B B) #() #(A (B)) #(#\\a #\\b) #(1 2))" },
+    /* a vector of bits, of a length that is said or as long as its bits; and an array of as many dimensions as the
+       number says, whose rows are lists, vectors or strings (issues #424 and #433) */
+    { "(#*101 #* #3*01 #1*1 #0*)", "(#*101 #* #*011 #*1 #*)" },
+    { "(#2A((1 2) (3 4)) #0A5 #0A(a) #2A(\"ab\" #(c d)) #3A(((1) (2))) #2A() #2A(()))",
+      "(#2A((1 2) (3 4)) #0A5 #0A(A) #2A((#\\a #\\b) (C D)) #3A(((1) (2))) #2A() #2A(()))" },
     /* an integer in a base that is said */
     { "(#3r102 #36rZZ #2R-101 #16r+ff)", "(11 1295 -5 255)" },
     /* an object under a number, and the same object where the number comes back */
@@ -381,10 +386,16 @@ static const struct {
     { "#3()", LISP_READ_ERROR },      /* none to fill it with, */
     { "#4000000000(a)", LISP_READ_ERROR }, /* and more than there is room for */
     { "#99999999999(a)", LISP_READ_ERROR },
-    { "#*101", LISP_READ_ERROR }, /* what there are no objects for yet */
-    { "#2A((1 2) (3 4))", LISP_READ_ERROR },
-    { "#A(1)", LISP_READ_ERROR },
-    { "#p\"file\"", LISP_READ_ERROR },
+    { "#*102", LISP_READ_ERROR },      /* what is no bit, more bits than the number says, and none to fill with */
+    { "#*1a", LISP_READ_ERROR },
+    { "#2*101", LISP_READ_ERROR },
+    { "#3*", LISP_READ_ERROR },
+    { "#A(1)", LISP_READ_ERROR },      /* an array without its number of dimensions, with a row that is shorter, */
+    { "#2A((1 2) (3))", LISP_READ_ERROR },
+    { "#2A((1 2) 3)", LISP_READ_ERROR },
+    { "#2A(1 2)", LISP_READ_ERROR },   /* with something that has no rows, and with more dimensions than there are */
+    { "#8A()", LISP_READ_ERROR },
+    { "#p\"file\"", LISP_READ_ERROR }, /* what there are no objects for yet */
     { "#C(1 2)", LISP_READ_ERROR },
     { "#1A5", LISP_READ_ERROR },
     { "#r10", LISP_READ_ERROR }, /* a base that is not said, or is none, and a digit that the base has not got */
@@ -1230,6 +1241,70 @@ static const struct {
       " (list (caadr l) (cddddr l) (setf (cddr l) (list 'c 'd) (caadr l) 'b (fourth l) 'e) l"
       " (make-list 2 :initial-element 'x) (make-list 0)))",
       "(2 (6) E (1 (B 3) C E) (X X) NIL)" },
+    /* the list functions of issue #459. FIFTH to TENTH are places, LAST takes a count, and BUTLAST, NBUTLAST, LDIFF,
+       TAILP, REVAPPEND and NRECONC work on the end of a list, which may be something other than NIL. The host tests
+       hold all of them against SBCL's with calls that chance makes */
+    { "(let ((l (list 1 2 3 4 5 6 7 8 9 10))) (list (fifth l) (tenth l) (setf (sixth l) 'f) (ninth l) (last l"
+      " 2) (last l 0) (last '(1 2 . 3) 0) (butlast l 8) (butlast '(1 2 . 3)) (nbutlast l 7) l (ldiff l (cddr l))"
+      " (tailp (cdr l) l) (tailp '(3) l) (revappend '(1 2) '(3)) (nreconc (list 1 2) 3)))",
+      "(5 10 F 9 (9 10) NIL 3 (1 2) (1) (1 2 3) (1 2 3) (1 2) T NIL (2 1 3) (2 1 . 3))" },
+    /* MAPLIST, MAPL and MAPCON hand their function the rest of a list. MEMBER, ADJOIN and ASSOC take :TEST-NOT, and
+       each has an -IF and an -IF-NOT beside it, as RASSOC does, which looks at the other half of a pair */
+    { "(list (maplist #'identity '(1 2)) (mapcon #'copy-list '(1 2)) (let ((n 0)) (mapl (lambda (r) (incf n"
+      " (length r))) '(1 2 3)) n) (member-if #'evenp '(1 2 3)) (member-if-not #'evenp '(2 3) :key #'1+) (member"
+      " 2 '(1 2 3) :test-not #'=) (adjoin 1 '(2) :test-not #'=) (assoc 1 '((1 . a) (2 . b)) :test-not #'=)"
+      " (assoc-if #'evenp '((1 . a) nil (2 . b))) (assoc-if-not #'evenp '((2 . a) (3 . b))) (rassoc 2 '((a . 1)"
+      " (b . 2))) (rassoc-if #'evenp '((a . 1) (b . 2))) (rassoc-if-not #'evenp '((a . 2) (b . 1))) (acons 'a 1"
+      " nil) (pairlis '(a b) '(1 2) '((c . 3))) (copy-alist '((a . 1) nil)))",
+      "(((1 2) (2)) (1 2 2) 6 (2 3) (2 3) (1 2 3) (2) (2 . B) (2 . B) (3 . B) (B . 2) (B . 2) (B . 1) ((A . 1))"
+      " ((B . 2) (A . 1) (C . 3)) ((A . 1) NIL))" },
+    /* trees: COPY-TREE, TREE-EQUAL, SUBST and SUBLIS with their relations. The ones that begin with N write into the
+       tree they are given */
+    { "(let ((tree '(a (b c) (a . b) b))) (list (copy-tree tree) (eq (cadr tree) (cadr (copy-tree tree)))"
+      " (tree-equal tree (copy-tree tree)) (tree-equal '(1 2) '(1 3)) (tree-equal '(\"a\") '(\"a\") :test"
+      " #'equal) (subst 'x 'b tree) (subst 'x '(b c) tree :test #'equal) (subst-if 'n #'null '(1 (2)))"
+      " (subst-if-not 'x #'listp '(1 (2))) (let ((l (list 1 (list 2 1)))) (list (eq l (nsubst 'x 1 l)) l))"
+      " (nsubst-if 'y #'numberp (list 1 'a)) (nsubst-if-not 'z #'listp (list 1)) (sublis '((a . 1) (b . 2))"
+      " tree) (sublis '((2 . two)) '(1 2 3) :test (lambda (leaf key) (and (integerp leaf) (= leaf (1- key)))))"
+      " (let ((l (list 'a (list 'b)))) (list (eq l (nsublis '((a . 1) (b . 2)) l)) l)) tree))",
+      "((A (B C) (A . B) B) NIL T NIL T (A (X C) (A . X) X) (A X (A . B) B) (1 (2 . N) . N) (X (X)) (T (X (2"
+      " X))) (Y A) (Z) (1 (2 C) (1 . 2) 2) (TWO 2 3) (T (1 (2))) (A (B C) (A . B) B))" },
+    /* lists as sets. The order of an answer is not promised, so the text sorts it */
+    { "(flet ((s (list) (sort list #'<))) (list (s (union '(1 2) '(2 3))) (s (intersection '(1 2 3) '(2 3 4)))"
+      " (s (set-difference '(1 2 3) '(2))) (s (set-exclusive-or '(1 2 3) '(2 3 4))) (s (nunion (list 1 2) (list"
+      " 3))) (nintersection (list 1 2) (list 2 3)) (nset-difference (list 1 2) (list 1)) (nset-exclusive-or"
+      " (list 1 2) (list 2)) (subsetp '(1 2) '(2 1 3)) (subsetp '(1 4) '(1 2)) (length (union '((1 a)) '((1 b))"
+      " :key #'car)) (intersection '(1 2) '(10 30) :test (lambda (a b) (= (* 10 a) b))) (set-difference '(1 2 3)"
+      " '(2) :test-not #'/=) (subsetp '(1) '(2) :test-not #'=)))",
+      "((1 2 3) (2 3) (1 3) (1 4) (1 2 3) (2) (2) (1) T NIL 1 (1) (3 1) T)" },
+    /* property lists, and two functions that make a function */
+    { "(let ((p (list 'a 1 'b 2 'c 3))) (list (multiple-value-list (get-properties p '(c b)))"
+      " (multiple-value-list (get-properties p '(z))) (remf p 'b) p (remf p 'a) p (remf p 'z) (funcall"
+      " (complement #'evenp) 3) (funcall (complement #'<) 1 2) (funcall (constantly 5) 1 2) (mapcar (constantly"
+      " 0) '(a b))))",
+      "((B 2 (B 2 C 3)) (NIL NIL NIL) T (A 1 C 3) T (C 3) NIL T NIL 5 (0 0))" },
+    /* what is no list, and a count below zero, are TYPE-ERRORs that name what was given */
+    { "(list (handler-case (butlast 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type"
+      " c)))) (handler-case (last '(1) -1) (type-error (c) (type-error-datum c))) (handler-case (pairlis '(a)"
+      " 'b) (type-error (c) (type-error-datum c))))",
+      "((A LIST) -1 B)" },
+    { "(handler-case (union '(1) '(1) :test #'eql :test-not #'eql) (error (c) (princ-to-string c)))",
+      "\"UNION takes :TEST or :TEST-NOT, and not both\"" },
+    /* the ten variables of a prompt (issue #326) are special variables. A listener sets them, and here nothing does,
+       so the text binds the four that are also functions and asks whether the other six are there */
+    { "(let ((* 2) (+ 3) (- 4) (/ '(8 2))) (list (* * 3) (symbol-value '*) (+ + 1) (- -) (apply #'/ /) (boundp"
+      " '***) (boundp '///) (boundp '+++)))",
+      "(6 2 4 -4 4 T T T)" },
+    /* APROPOS-LIST finds the symbols whose names contain a string, whatever the case of its letters, and APROPOS
+       writes them in the order of their names (issue #432). A package of five symbols keeps the text short: every
+       symbol looked at is a call */
+    { "(let ((p (make-package \"APROPOS-TEXT\"))) (dolist (name '(\"BETA\" \"ALPHORN\" \"ALPHA\" \"ALPHANUMERIC\"))"
+      " (intern name p)) (set (intern \"ALPHA\" p) 1) (setf (symbol-function (intern \"ALPHABET\" p)) #'car) (prog1"
+      " (list (mapcar #'symbol-name (apropos-list \"alph\" p)) (apropos-list \"z\" p)"
+      " (with-output-to-string (*standard-output*) (apropos 'alphab p)) (with-output-to-string"
+      " (*standard-output*) (apropos \"lpha\" p))) (delete-package p)))",
+      "((\"ALPHA\" \"ALPHABET\" \"ALPHANUMERIC\" \"ALPHORN\") NIL \"APROPOS-TEXT::ALPHABET (fbound)\n\""
+      " \"APROPOS-TEXT::ALPHA (bound)\nAPROPOS-TEXT::ALPHABET (fbound)\nAPROPOS-TEXT::ALPHANUMERIC\n\")" },
     { "(list (equal '(1 \"a\" (b)) (list 1 \"a\" '(b))) (eq \"a\" \"a\") (eql 1 1))", "(T NIL T)" },
     { "(list (max 1 3 2) (min 1 3 2) (abs -5) (expt 2 10) (evenp 4))", "(3 1 5 1024 T)" },
     /* the time of day, taken apart: the second, the minute, the hour, the day, the month, the year, the day of the
@@ -1672,8 +1747,10 @@ static const struct {
       " (handler-case (make-string 4000000000) (storage-condition (c) (princ-to-string c))))",
       "(\"%MAKE-STRING wants an index that is inside what it is given, and -1 is not one\" REFUSED"
       " \"the heap is full: there is no room for an object that large\")" },
-    { "(make-string 2 :element-type 'character)",
-      "error: #<FUNCTION MAKE-STRING> does not take the keyword argument :ELEMENT-TYPE" },
+    /* :ELEMENT-TYPE names a type of characters for MAKE-STRING, which changes nothing, and nothing else */
+    { "(list (length (make-string 2 :element-type 'character)) (make-string 1 :initial-element #\\a :element-type 'base-char)"
+      " (handler-case (make-string 1 :element-type 'bit) (error (c) (princ-to-string c))))",
+      "(2 \"a\" \"MAKE-STRING makes a string of characters, and BIT is no type of them\")" },
     /* what GENSYM counts with is a variable; a string is what the name begins with in the place of the G, and an
        integer is the number of the name, which leaves the counter where it is (issue #462). GENTEMP's symbol is
        in the package, and its numbers are its own */
@@ -2488,6 +2565,124 @@ static const struct {
       " (vector-push 1 (vector 1)) (error (c) (princ-to-string c)))))",
       "(T #(1 1 9 9) \"there is nothing left in #() to pop\" \"#(1) is not a vector with a fill pointer\" \"4"
       " is no fill pointer for a vector of 3 places\" \"#(1) is not a vector with a fill pointer\")" },
+    /* arrays (issues #424 and #433; kernel/lisp/builtin.c has what an array is). MAKE-ARRAY takes :INITIAL-CONTENTS
+       and :ELEMENT-TYPE: a type of characters makes a string, BIT a vector of bits, and any other type a vector that
+       holds anything. SBCL answers each of these texts the same, and tools/language.txt holds it to them */
+    { "(list (make-array 3 :initial-contents '(1 2 3)) (make-array 3 :initial-contents #(a b c)) (make-array 2"
+      " :initial-contents \"ab\") (make-array 0) (make-array '(3) :initial-element 'x) (make-array 3"
+      " :element-type 'character :initial-element #\\a) (make-array 2 :element-type 'bit :initial-element 1)"
+      " (make-array 2 :element-type 'single-float :initial-element 0.5) (make-string 2 :initial-element #\\a"
+      " :element-type 'base-char))",
+      "(#(1 2 3) #(A B C) #(#\\a #\\b) #() #(X X X) \"aaa\" #*11 #(0.5 0.5) \"aa\")" },
+    /* a vector with a fill pointer can grow here, whether MAKE-ARRAY was told :ADJUSTABLE or not. SBCL refuses
+       this one, so no transcript holds it */
+    { "(let ((v (make-array 1 :fill-pointer 0))) (vector-push-extend 'a v) (vector-push-extend 'b v) (list v"
+      " (adjustable-array-p v)))",
+      "(#(A B) T)" },
+    /* a string with a fill pointer grows a character at a time, and the functions on strings read it as far as the
+       fill pointer goes */
+    { "(let ((s (make-array 0 :element-type 'character :fill-pointer 0 :adjustable t))) (vector-push-extend"
+      " #\\h s) (vector-push-extend #\\i s) (list s (length s) (stringp s) (string= s \"hi\") (char s 1)"
+      " (concatenate 'string s \"!\") (string-upcase s) (equal s \"hi\") (simple-string-p s) (simple-string-p"
+      " \"hi\") (string< \"ha\" s) (subseq s 1) (symbol-name (make-symbol s)) (parse-integer (make-array 3"
+      " :element-type 'character :fill-pointer 2 :initial-contents \"125\"))))",
+      "(\"hi\" 2 T T #\\i \"hi!\" \"HI\" T NIL T 1 \"i\" \"hi\" 12)" },
+    /* CHAR and AREF reach past the fill pointer, as far as the string has room */
+    { "(let ((s (make-array 3 :element-type 'character :fill-pointer 1 :initial-contents \"abc\"))) (list s"
+      " (aref s 2) (char s 2) (setf (char s 1) #\\x) (setf (fill-pointer s) 3) s (format nil \"~A-~S\" s s)"
+      " (string-trim \"a\" s) (position #\\x s) (reverse s) (with-output-to-string (o) (write-string s o))))",
+      "(\"axc\" #\\c #\\c #\\x 3 \"axc\" \"axc-\\\"axc\\\"\" \"xc\" 1 \"cxa\" \"axc\")" },
+    /* an array of two dimensions: AREF and SETF take a subscript for each, and ROW-MAJOR-AREF counts the elements
+       row by row. The collector runs with the array in hand */
+    { "(let ((a (make-array '(2 3) :initial-element 0))) (setf (aref a 1 2) 'x (aref a 0 0) 'y) (cl::%collect)"
+      " (list a (aref a 1 2) (array-dimensions a) (array-rank a) (array-total-size a) (array-dimension a 1)"
+      " (arrayp a) (vectorp a) (array-in-bounds-p a 1 2) (array-in-bounds-p a 2 0) (array-row-major-index a 1 2)"
+      " (row-major-aref a 5) (setf (row-major-aref a 1) 'z) a))",
+      "(#2A((Y Z 0) (0 0 X)) X (2 3) 2 6 3 T NIL T NIL 5 X Z #2A((Y Z 0) (0 0 X)))" },
+    /* the contents of every dimension are a sequence; an array of no dimension has one element, and one with a
+       dimension of 0 has none */
+    { "(list (make-array '(2 2) :initial-contents '((1 2) (3 4))) (make-array '(2 2) :initial-contents '(#(1 2)"
+      " \"ab\")) (make-array nil :initial-element 7) (aref (make-array nil :initial-element 7)) (make-array '(0"
+      " 2)) (make-array '(2 0)) (make-array '(2 1 2) :initial-contents '(((1 2)) ((3 4)))))",
+      "(#2A((1 2) (3 4)) #2A((1 2) (#\\a #\\b)) #0A7 7 #2A() #2A(() ()) #3A(((1 2)) ((3 4))))" },
+    /* what an array is: a simple vector and a simple string are arrays, a fill pointer makes neither a dimension
+       shorter, and there are three kinds of element */
+    { "(list (arrayp (vector)) (arrayp \"a\") (arrayp 5) (arrayp (make-array '(2 2))) (simple-vector-p (vector"
+      " 1)) (simple-vector-p (make-array 2 :fill-pointer 0)) (simple-vector-p \"a\") (vectorp (make-array '(2"
+      " 2))) (stringp (make-array 2 :element-type 'character :fill-pointer 1)) (array-rank \"abc\")"
+      " (array-dimensions \"abc\") (array-total-size (vector 1 2)) (array-rank (make-array nil))"
+      " (array-dimensions (make-array nil)) (array-element-type \"abc\") (array-element-type (make-array 2"
+      " :element-type 'bit)) (array-element-type (vector 1)) (upgraded-array-element-type 'bit)"
+      " (upgraded-array-element-type 'character) (upgraded-array-element-type t))",
+      "(T T NIL T T NIL NIL NIL T 1 (3) 2 0 NIL CHARACTER BIT T BIT CHARACTER T)" },
+    /* an array that is displaced has no elements of its own: it shares another array's from an offset on, in
+       whatever shape it was given */
+    { "(let* ((a (make-array 6 :initial-contents '(0 1 2 3 4 5))) (d (make-array 3 :displaced-to a"
+      " :displaced-index-offset 2)) (m (make-array '(2 3) :displaced-to a))) (setf (aref d 0) 'x) (list d a"
+      " (length d) (multiple-value-list (array-displacement d)) (multiple-value-list (array-displacement a))"
+      " (reverse d) (position 3 d) m (aref m 1 1)))",
+      "(#(X 3 4) #(0 1 X 3 4 5) 3 (#(0 1 X 3 4 5) 2) (NIL 0) #(4 3 X) 1 #2A((0 1 X) (3 4 5)) 4)" },
+    { "(let* ((s (make-array 5 :element-type 'character :initial-contents \"hello\")) (d (make-array 3"
+      " :element-type 'character :displaced-to s :displaced-index-offset 1))) (list d (string= d \"ell\")"
+      " (stringp d) (string-upcase d) (progn (setf (char d 0) #\\a) s) (length d)))",
+      "(\"all\" T T \"ELL\" \"hallo\" 3)" },
+    /* a fill pointer is the length of a vector to LENGTH and to the functions on sequences, and VECTOR-PUSH stops
+       where the room does */
+    { "(let ((v (make-array 5 :fill-pointer 2 :initial-contents '(a b c d e)))) (list v (length v) (aref v 4)"
+      " (array-dimensions v) (fill-pointer v) (setf (fill-pointer v) 4) v (array-total-size v) (reverse v)"
+      " (copy-seq v) (vector-pop v) (vector-push 'z v) (vector-push 'y v) (vector-push 'w v) v"
+      " (array-has-fill-pointer-p v) (array-has-fill-pointer-p (vector))))",
+      "(#(A B C Z Y) 2 E (5) 2 4 #(A B C Z Y) 5 #(D C B A) #(A B C D) D 3 4 NIL #(A B C Z Y) T NIL)" },
+    /* ADJUST-ARRAY changes an array that can grow where it is, and makes a new one of any other; the elements keep
+       their subscripts */
+    { "(let ((a (make-array '(2 2) :initial-contents '((1 2) (3 4)) :adjustable t)) (b (make-array '(2 2)"
+      " :initial-contents '((1 2) (3 4))))) (list (eq a (adjust-array a '(3 3) :initial-element 0)) a"
+      " (adjustable-array-p a) (adjustable-array-p b) (adjust-array b '(1 3) :initial-element 9) b (adjust-array"
+      " (vector 1 2 3) 5 :initial-element 0) (adjust-array \"abc\" 2) (adjust-array (vector 1 2) 3"
+      " :initial-contents '(a b c))))",
+      "(T #2A((1 2 0) (3 4 0) (0 0 0)) T NIL #2A((1 2 9)) #2A((1 2) (3 4)) #(1 2 3 0 0) \"ab\" #(A B C))" },
+    /* vectors of bits: #* reads one, BIT and SBIT read a bit, and two of them are EQUAL when their bits are */
+    { "(list #*101 (read-from-string \"#*\") (length #*1010) (bit #*101 0) (sbit #*101 2) (aref #*101 1)"
+      " (bit-vector-p #*1) (bit-vector-p #(1 0)) (simple-bit-vector-p #*1) (simple-bit-vector-p (make-array 2"
+      " :element-type 'bit :fill-pointer 1)) (equal #*101 #*101) (equal #*101 #*100) (equal #*101 #(1 0 1))"
+      " (equalp #*101 #(1 0 1)) (equal (make-array 3 :element-type 'bit :fill-pointer 2 :initial-contents '(1 0"
+      " 1)) #*10) (let ((b (make-array '(2 2) :element-type 'bit :initial-element 0))) (setf (bit b 1 0) 1 (sbit"
+      " b 0 0) 1) b))",
+      "(#*101 #* 4 1 1 0 T NIL T NIL T NIL NIL T T #2A((1 0) (1 0)))" },
+    /* the ten functions that combine two arrays of bits, and BIT-NOT; the last argument says where the answer goes */
+    { "(list (bit-and #*1100 #*1010) (bit-ior #*1100 #*1010) (bit-xor #*1100 #*1010) (bit-eqv #*1100 #*1010)"
+      " (bit-nand #*1100 #*1010) (bit-nor #*1100 #*1010) (bit-andc1 #*1100 #*1010) (bit-andc2 #*1100 #*1010)"
+      " (bit-orc1 #*1100 #*1010) (bit-orc2 #*1100 #*1010) (bit-not #*1100) (let ((a (copy-seq #*1100)) (r"
+      " (make-array 4 :element-type 'bit :initial-element 0))) (list (eq a (bit-and a #*1010 t)) a (eq r"
+      " (bit-ior #*1100 #*1010 r)) r)))",
+      "(#*1000 #*1110 #*0110 #*1001 #*0111 #*0001 #*0010 #*0100 #*1011 #*1101 #*0011 (T #*1000 T #*1110))" },
+    /* a vector of bits is a sequence, and a function that makes a sequence of the kind it was given makes bits */
+    { "(list (count 1 #*10110) (position 0 #*110) (reverse #*110) (subseq #*10110 1 4) (remove 1 #*10110) (sort"
+      " (copy-seq #*1010) #'<) (fill (copy-seq #*000) 1) (make-sequence 'bit-vector 3) (map 'bit-vector"
+      " #'identity '(1 0 1)) (replace (copy-seq #*000) #*11) (mismatch #*101 #*100))",
+      "(3 2 #*011 #*011 #*00 #*0011 #*111 #*000 #*101 #*110 2)" },
+    /* what an array refuses */
+    { "(list (handler-case (progn (setf (bit (make-array 2 :element-type 'bit) 0) 2) :stored) (type-error (c)"
+      " (type-error-datum c))) (handler-case (progn (setf (aref (make-array '(1 1) :element-type 'character) 0 0)"
+      " 5) :stored) (type-error (c) (type-error-datum c))) (handler-case (make-array 2 :element-type 'bit"
+      " :initial-element 5) (type-error (c) (type-error-datum c))) (handler-case (aref (make-array '(2 2)) 0)"
+      " (error () :refused)) (handler-case (make-array 2 :initial-element 1 :initial-contents '(1 2)) (error ()"
+      " :refused)) (handler-case (fill-pointer (vector 1)) (type-error (c) (type-error-datum c))) (handler-case"
+      " (read-from-string \"#*102\") (error () :refused)))",
+      "(2 5 5 :REFUSED :REFUSED #(1) :REFUSED)" },
+    /* a vector of bits and a string with a fill pointer are keys of an EQUAL table by their contents; and MAP-INTO
+       fills a vector past its fill pointer and then moves the fill pointer */
+    { "(let ((table (make-hash-table :test 'equal)) (v (make-array 6 :initial-element 'x :fill-pointer 3)))"
+      " (setf (gethash #*101 table) 'bits (gethash (make-array 2 :element-type 'character :fill-pointer 2"
+      " :initial-contents \"hi\") table) 'text) (cl::%collect) (list (gethash (copy-seq #*101) table) (gethash"
+      " \"hi\" table) (gethash #*100 table) (hash-table-count table) (copy-seq (map-into v #'identity '(1 2)))"
+      " (fill-pointer v) (copy-seq (map-into v #'identity '(1 2 3 4 5))) (fill-pointer v)))",
+      "(BITS TEXT NIL 2 #(1 2) 2 #(1 2 3 4 5) 5)" },
+    /* PACKAGE-USED-BY-LIST: the packages that use a package (issue #486, its first way) */
+    { "(let* ((a (make-package \"USED-TEXT\")) (b (make-package \"USER-TEXT\" :use (list a)))) (prog1 (list"
+      " (mapcar #'package-name (package-used-by-list a)) (package-used-by-list b) (mapcar #'package-name"
+      " (package-used-by-list \"USED-TEXT\"))) (delete-package b) (delete-package a)))",
+      "((\"USER-TEXT\") NIL (\"USER-TEXT\"))" },
     /* DEFSTRUCT with options: other names for what it defines, a constructor that takes its arguments by their
        order, a slot that is only read */
     { "(progn (defstruct (dot (:conc-name d-) (:constructor new-dot (x &optional (y 2))) (:copier nil)"

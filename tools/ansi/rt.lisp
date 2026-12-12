@@ -61,9 +61,11 @@
                            (clara:interrupt-thread *tested*)))))
                    :name "the suite's clock")
 
-;;; RT's EQUALP-WITH-CASE: conses by their parts, vectors by their
-;;; elements, and anything else with EQL. A list is followed along its
-;;; CDRs without a call, so that a long one is no deeper than a short one.
+;;; RT's EQUALP-WITH-CASE: conses by their parts, arrays by their
+;;; elements, and anything else with EQL. A vector is as long as its fill
+;;; pointer says, and two arrays of another shape have the same
+;;; dimensions. A list is followed along its CDRs without a call, so that
+;;; a long one is no deeper than a short one.
 (defun same (x y)
   (cond ((eq x y) t)
         ((consp x)
@@ -78,6 +80,12 @@
               (= (length x) (length y))
               (dotimes (i (length x) t)
                 (unless (same (aref x i) (aref y i))
+                  (return nil)))))
+        ((arrayp x)
+         (and (arrayp y)
+              (equal (array-dimensions x) (array-dimensions y))
+              (dotimes (i (array-total-size x) t)
+                (unless (same (row-major-aref x i) (row-major-aref y i))
                   (return nil)))))
         (t (eql x y))))
 
