@@ -5916,6 +5916,9 @@ it ran for. Two were bugs of the system and two were limits.
   would have been 4,500 s there, more than the hour of its job, so that
   a boot which stands still would end as `cancel` and not with its own
   report. It takes 1,763 to 1,778 s of them on the slowest runners.
+  (Since 2026-12-13 the line has 1,500 for both kernels, and the
+  sanitizers' job ninety minutes: #506, "Seventy-five minutes for the
+  sanitized boot that collects at every safe point" below.)
 
 - **Twenty seconds for a form of the ANSI suite** (#430). A form had
   ten (`*limit*` in tools/ansi/rt.lisp), and one test, SUBTRACT.4, takes
@@ -7885,6 +7888,32 @@ This is the second.
   Two passed: a `(copy-readtable nil)` that copied the current
   readtable, and a `*READTABLE*` that was the standard readtable itself.
   The self-test's third text asks for both now, and notices all 26.
+
+## Seventy-five minutes for the sanitized boot that collects at every safe point (decided for issue #506, 2026-12-13)
+
+- **What happened.** The kernel that checks itself gave that boot 900 s
+  three times over, 2,700 s (`TIMEOUT` in its line of the Makefile, and
+  `PATIENCE`). On a slow runner the boot took 2,126 s on main at
+  0.0.145 and 2,411 s at 0.0.151. On a fast one the same trees take
+  half of that: 1,232 s, and 909 s at 0.0.154.
+- **Why it grows.** The boot's first pass collects at every call of the
+  evaluator's self-test, and every collection goes through the heap
+  that lisp/boot.lisp leaves. Both grow with the language. By
+  collections and heap, 0.0.154 costs the boot 5% more than 0.0.151:
+  about 2,530 s on a slow runner.
+- **Julio chose more time**, as for the other kernel in #359, over a
+  smaller world for the evaluator. The line has `TIMEOUT=1500` for both
+  kernels now. Three times over that is 4,500 s, seventy-five minutes.
+- **The job has ninety minutes**, for sixty
+  (.github/workflows/sanitizers.yml). Its other steps take three to
+  five minutes, so a boot that stands still ends with its own report
+  after eighty, and not as `cancel`.
+- **What it costs.** A boot that hangs takes seventy-five minutes to
+  say so, where it took forty-five.
+- **Not built.** Parts of the language that load after the compiler, as
+  lisp/format.lisp and lisp/loop.lisp do, so that the evaluator's world
+  stops growing. Lighter texts: two of them make 19% of that pass on
+  main. #506 has both.
 
 ## Conventions
 

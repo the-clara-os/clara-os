@@ -8084,6 +8084,18 @@ Infrastructure, done:
     - #468: `*PRINT-CASE*` and the other variables of the printer. The
       printer writes a name as `*PRINT-CASE*` would at `:UPCASE`.
   - DESIGN.md says what I chose for readtables, and why.
+- **Seventy-five minutes for the sanitized boot that collects at every
+  safe point** (2026-12-13, issue #506; the system is as it was). Julio
+  chose more time over a smaller world for the evaluator.
+  - The boot's line in the Makefile has `TIMEOUT=1500` for both kernels.
+    The kernel that checks itself had 900 there. With the three times
+    that its boots are given (`PATIENCE`) that is 4,500 s, for 2,700.
+  - The sanitizers' job has ninety minutes, for sixty.
+  - Why: the boot took 2,411 s of its 2,700 on a slow runner at
+    0.0.151, and 2,126 s on main the same day. By collections and heap
+    it takes about 2,530 s at 0.0.154 on such a runner. Fast runners
+    take half: 909 s at 0.0.154.
+  - DESIGN.md has what was decided, and what was not built.
 
 Infrastructure, for sessions with budget left over:
 

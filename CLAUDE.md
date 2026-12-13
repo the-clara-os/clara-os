@@ -1938,8 +1938,9 @@ Rules:
     functions of lisp/boot.lisp goes there. Count before a text goes
     into `evaluations` (the program of `make sanitize` with a line in
     `eval_texts` that writes each text's collections): the sanitized
-    kernel's stress boot took 2,411 s of its 2,700 on CI with 0.0.151,
-    and 2,126 s on main the same day. What that boot costs is the
+    kernel's stress boot took 2,411 s of the 2,700 that it had on CI
+    with 0.0.151 (4,500 since #506), and 2,126 s on main the same day.
+    What that boot costs is the
     collections times the heap that lisp/boot.lisp leaves, and the heap
     grows with every definition in the file.
 - Readtables (Julio's issue #460; DESIGN.md has what was decided,
@@ -4380,11 +4381,14 @@ Rules:
   two forms of its session to go and with one, and once through in 889.
   It has 1,500 s since (issue #359, `TIMEOUT=` in its line of the
   Makefile), and grows with every piece of the language that is
-  written in Lisp. With the kernel that checks itself the line keeps
-  900, three times over, 2,700 s, of which the boot took 1,763 to 1,778
-  on the slowest runners of 2026-12-06: a `TIMEOUT` there times
-  `PATIENCE` has to stay under the hour of the sanitizers' job, or a
-  boot that stands still ends as `cancel`. What
+  written in Lisp. The kernel that checks itself has the same 1,500
+  three times over, 4,500 s, since issue #506 (Julio's choice of more
+  time, 2026-12-13). It had 900 three times over, and the boot took
+  2,411 of those 2,700 s on a slow runner with 0.0.151. A `TIMEOUT`
+  there times `PATIENCE` has to stay under the ninety minutes of the
+  sanitizers' job (`timeout-minutes` in sanitizers.yml), with five
+  minutes for the job's other steps, or a boot that stands still ends
+  as `cancel`. What
   kind a runner was is in that
   boot's own log, in the line `the compiler compiled itself and
   boot.lisp in`: 1,830 to 3,110 ms on nine of fourteen runs, where the

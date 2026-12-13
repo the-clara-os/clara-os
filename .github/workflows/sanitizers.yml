@@ -49,10 +49,13 @@ jobs:
         part: [x86_64, aarch64, aarch64-gic2, aarch64-stress]
     runs-on: ubuntu-latest
     # A part of CI's has forty-five minutes for the same boots on kernels
-    # without the checks. These boots take half as long again where the
-    # machines are emulated, so each part has the hour that the one job
-    # had for all of them.
-    timeout-minutes: 60
+    # without the checks. These boots take longer where the machines are
+    # emulated, and the one that collects at every safe point most of all:
+    # 2,411 s on a slow runner (issue #506). That boot has twenty-five
+    # minutes three times over, seventy-five (`TIMEOUT` in its line of the
+    # Makefile, and `PATIENCE`), so each part has ninety: a boot that
+    # stands still ends with its own report, and not as `cancel`.
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
