@@ -69,6 +69,8 @@ struct token {
     int escaped;       /* a \ or a | was in it: it is a symbol, whatever it looks like */
     unsigned colons;   /* package markers: colons that were not escaped */
     uint64_t colon[2]; /* where the first two are */
+    uint64_t letter[(LISP_TOKEN_MAX + 63) / 64]; /* a bit for each character: a letter that nothing escaped, */
+    uint64_t small[(LISP_TOKEN_MAX + 63) / 64];  /* and one that was written small, which is a capital in r->token */
 };
 
 const struct lisp_character_name lisp_character_names[] = {
@@ -198,9 +200,11 @@ static void skip(struct lisp_reader *r)
 }
 
 /* A token into r->token: the characters up to one that ends it (CLHS 2.2,
- * steps 8 and 9). Letters fold to upper case, ASCII ones only. After a \
- * the next character is taken as it is, and so is everything between two
- * bars. */
+ * steps 8 and 9). Letters fold to upper case, ASCII ones only, and the
+ * token notes which ones they were and how each was written, for a
+ * readtable that wants them otherwise in a symbol's name
+ * (letters_as_asked). After a \ the next character is taken as it is, and
+ * so is everything between two bars. */
 static void read_token(struct lisp_reader *r, struct token *t)
 {
     int bars = 0;
@@ -208,6 +212,8 @@ static void read_token(struct lisp_reader *r, struct token *t)
     t->length = 0;
     t->escaped = 0;
     t->colons = 0;
+    for (unsigned i = 0; i < sizeof t->letter / sizeof t->letter[0]; i++)
+        t->letter[i] = t->small[i] = 0;
     for (;;) {
         const uint8_t *before = r->at;
         int64_t c = next(r);
@@ -241,8 +247,13 @@ static void read_token(struct lisp_reader *r, struct token *t)
                 if (t->colons < 2)
                     t->colon[t->colons] = t->length;
                 t->colons++;
-            } else if (c >= 'a' && c <= 'z')
-                c -= 'a' - 'A';
+            } else if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && t->length < LISP_TOKEN_MAX) {
+                t->letter[t->length / 64] |= 1ULL << (t->length % 64);
+                if (c >= 'a') {
+                    t->small[t->length / 64] |= 1ULL << (t->length % 64);
+                    c -= 'a' - 'A';
+                }
+            }
         }
         if (t->length == LISP_TOKEN_MAX) {
             fail(r, before, "a name or a number of more than 255 characters");
@@ -356,6 +367,69 @@ static int read_integer(struct lisp_reader *r, const uint8_t *where, const uint3
     return 1;
 }
 
+/* What the readtable in *READTABLE* does with the letters of a name. A
+ * readtable is a structure of one slot (lisp/boot.lisp, "Readtables"),
+ * which holds :UPCASE, :DOWNCASE, :PRESERVE or :INVERT: READTABLE-CASE
+ * lets nothing else in. Before the variable has a value, and with anything
+ * else in it, letters are capitals, as the standard readtable has them. */
+enum lisp_letters lisp_letters(void)
+{
+    lisp table = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*READTABLE*", 1))->value, how;
+    const struct lisp_structure *s;
+    const struct lisp_string *name;
+
+    if (!lisp_is(table, LISP_STRUCTURE))
+        return LISP_UPCASE;
+    s = lisp_as_structure(table);
+    if (!lisp_is_cons(s->type) || lisp_length(s->header) != 1 ||
+        lisp_as_cons(s->type)->car != lisp_symbol_in(lisp_roots.common_lisp, "READTABLE", 1))
+        return LISP_UPCASE;
+    how = s->slots[0];
+    if (!lisp_is_symbol(how) || how == LISP_NIL || lisp_as_symbol(how)->package != lisp_roots.keyword)
+        return LISP_UPCASE;
+    name = lisp_as_string(lisp_as_symbol(how)->name);
+    switch (lisp_length(name->header) ? name->chars[0] : 0) {
+    case 'D':
+        return LISP_DOWNCASE;
+    case 'P':
+        return LISP_PRESERVE;
+    case 'I':
+        return LISP_INVERT;
+    default:
+        return LISP_UPCASE;
+    }
+}
+
+/* The letters of a token as the readtable wants them in a symbol's name
+ * (READTABLE-CASE, CLHS 23.1.2). read_token made capitals of the letters
+ * that nothing escaped: that is what :UPCASE asks for, and what a number
+ * is read by under any readtable. :DOWNCASE makes them small, :PRESERVE
+ * leaves each as it was written, and :INVERT turns each around when all
+ * of them were written in one case, and leaves them when they were not.
+ * An escaped letter stays as it is. */
+static void letters_as_asked(struct lisp_reader *r, const struct token *t)
+{
+    int capitals = 0, smalls = 0;
+
+    if (r->letters == LISP_UPCASE)
+        return;
+    for (uint64_t i = 0; i < t->length; i++)
+        if (t->letter[i / 64] >> (i % 64) & 1) {
+            if (t->small[i / 64] >> (i % 64) & 1)
+                smalls = 1;
+            else
+                capitals = 1;
+        }
+    for (uint64_t i = 0; i < t->length; i++)
+        if (t->letter[i / 64] >> (i % 64) & 1) {
+            int small = (int)(t->small[i / 64] >> (i % 64) & 1);
+
+            if (r->letters == LISP_DOWNCASE || (r->letters == LISP_PRESERVE && small) ||
+                (r->letters == LISP_INVERT && (capitals && smalls ? small : !small)))
+                r->token[i] += 'a' - 'A';
+        }
+}
+
 /* The symbol that a token names: in the package where names are read, or
  * in the one named before the colon. */
 static lisp read_symbol(struct lisp_reader *r, const struct token *t, const uint8_t *where)
@@ -425,8 +499,10 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
     else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) != LISP_NOT_A_NUMBER) {
         if (!read_integer(r, start, r->token, t.length - (r->token[t.length - 1] == '.'), 10, form))
             fail(r, start, "a ratio, which this Lisp does not have yet");
-    } else
+    } else {
+        letters_as_asked(r, &t);
         *form = read_symbol(r, &t, start);
+    }
     return FORM;
 }
 
@@ -1081,6 +1157,7 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
             return LISP_NIL;
         if (t.colons)
             return fail(r, start, "a colon in the name of a symbol that is in no package");
+        letters_as_asked(r, &t);
         return lisp_make_symbol(r->token, t.length);
     case 'X': case 'O': case 'B': case 'R':
         read_token(r, &t);
@@ -1308,6 +1385,7 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->where = r->text;
     r->depth = 0;
     r->suppress = r->passing = 0;
+    r->letters = LISP_UPCASE;
     r->lists = r->open = r->handing = 0;
     r->dry = r->whole = 0;
     r->passed = 0;
@@ -1326,6 +1404,7 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->depth = 0;
     r->backquotes = 0;
     r->suppress = r->passing;
+    r->letters = lisp_letters(); /* a form can change the readtable for the forms after it */
     r->lists = r->open = r->handing = 0;
     r->whole = 0;
     r->passed = 0;

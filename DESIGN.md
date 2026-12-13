@@ -6541,7 +6541,9 @@ taken, and why not the other, is here.
   them is told that it has no value. They come with the printer that
   reads them (#468). (`*READ-SUPPRESS*` came with a reader that asks
   it, in 0.0.131, and is bound here to NIL: three of the twenty-one,
-  and eighteen that are not here.)
+  and eighteen that are not here. `*READTABLE*` came with readtables,
+  in 0.0.154, and is bound here to the standard readtable: four, and
+  seventeen that are not here.)
 - **How it is held.** For each of the four checks the second of its two
   things was made late, in a copy of main's tree and in a copy of this
   one: main's tests fail in the checks of the issues, and this tree's
@@ -6735,6 +6737,7 @@ taken, and why not the others, is here.
   SBCL.
 - **WITH-STANDARD-IO-SYNTAX binds it** to NIL, so three of the
   standard's twenty-one are here now, and #468 has eighteen left.
+  (Four since 0.0.154, which brought `*READTABLE*`.)
 - **What was passed over is tried again when the rest of the file has
   been loaded** (#269, the second of the issue's three ways), in the
   order of the file, each form read in its own package, round after
@@ -7772,6 +7775,116 @@ that now, and four variables lead to it.
   not grow, and a question that kept what was typed ahead of it. A list
   of 300 lines and an `n` typed ahead of an answer notice them now, and
   all 60 are noticed.
+
+## Readtables: the object first, and the case of a name's letters (decided for issue #460, 2026-12-13)
+
+Issue #460 offers two ways: a table that the reader asks at every
+character, or the object first, with every character as it is today.
+This is the second.
+
+### What a readtable is
+
+- **A structure with one slot**, which holds `:UPCASE`, `:DOWNCASE`,
+  `:PRESERVE` or `:INVERT` (lisp/boot.lisp, "Readtables"). read.c and
+  print.c know it by its name and that slot, so the three change
+  together. No object changed in memory, so `FORMAT` in image.c stays.
+- **Two readtables are there when the system starts.** `*READTABLE*`
+  holds one that a program may change. The standard readtable is
+  another: `(copy-readtable nil)` copies it, and
+  WITH-STANDARD-IO-SYNTAX binds it.
+- **Nothing changes the standard readtable.** The SETF of
+  READTABLE-CASE refuses it, and so does COPY-READTABLE when it is the
+  second argument. The standard leaves that undefined. SBCL refuses it
+  too.
+- **Its class is a structure's**, as HASH-TABLE's is here, so `(typep
+  table 'structure-object)` is T. SBCL says the same.
+- **The printer writes `#<READTABLE {address}>`.**
+
+### Who asks for the case
+
+- **The reader, once for each form.** `lisp_read` asks `*READTABLE*` as
+  it begins a form (`lisp_letters`, read.c). A form that changes the
+  case changes it for the forms after it, and not for itself. SBCL asks
+  at every name: after a `#.` that changes the case, it reads the rest
+  of the same form by the new one.
+- **A token keeps how its letters were written.** `read_token` makes
+  capitals as before, which is what a number is read by under any
+  readtable. It notes each letter that nothing escaped, and its case,
+  in two rows of bits. A symbol's name gets its letters as the readtable
+  wants them just before the symbol is made (`letters_as_asked`). A
+  number, a character after `#\` and the digits after `#x` do not ask.
+- **The whole token is one name for `:INVERT`**, the package before a
+  colon too, as the standard says. `cl:car` reads as `CL:CAR` there.
+  Under `:PRESERVE` it names a package `cl`, which is not there.
+- **The printer, once for each object that it writes**, and only when
+  it comes to a name (`print_name`). It writes a name so that the
+  readtable in `*READTABLE*` reads the same name back (CLHS
+  22.1.3.3.2): bars around a name with letters that the reader would
+  change; capitals for small letters under `:DOWNCASE`; and every
+  letter of a name of one case turned around under `:INVERT`.
+- **`*PRINT-CASE*` is not here** (#468). The printer writes what the
+  standard's value for it, `:UPCASE`, asks for.
+- **Every name that is written hears the readtable**: the type in
+  `#<BROADCAST-STREAM {...}>`, a slot in `#S(...)`, a symbol in an
+  error's message. Under `:INVERT` a missing function is `zzz`. SBCL
+  does the same.
+
+### What reads through a readtable
+
+- **LOAD binds `*READTABLE*`**, in C beside `*PACKAGE*`
+  (`lisp_load_text`), once the variable has a value. A file that sets
+  it to a readtable of its own is read by that one, and nothing after
+  the file is. A file that changes the readtable it was given changes
+  it for everyone, as in any Common Lisp.
+- **The prompt reads by `*READTABLE*`** like everything else. After
+  `(setf (readtable-case *readtable*) :preserve)` at a prompt, the next
+  form has to be typed in capitals. `*READ-SUPPRESS*` is not asked at
+  the prompt, because nothing could be typed to set it back. Here
+  something can.
+- **The system's own files are read by it too.** A window that loads a
+  file while `*READTABLE*` says `:PRESERVE` reads `defun` as a name in
+  small letters, and fails. I left that as the standard has it. The
+  other way binds the standard readtable around every text that the
+  system reads for itself.
+
+### READ-DELIMITED-LIST
+
+- **It is Lisp, on top of PEEK-CHAR and READ.** It looks for the
+  character where a form could begin. A character that does not end a
+  name, as `]` does not, has to stand after a blank: `3]` is one name.
+  The standard says the same, and tells a program to make such a
+  character a macro character, which cannot be done here yet.
+- **A comment before the character is passed over**, of a line or
+  between `#|` and `|#`. READ would pass over the comment and take the
+  character for the start of a name.
+
+### What I left
+
+- SET-MACRO-CHARACTER, GET-MACRO-CHARACTER, the three functions for what
+  a `#` begins, and SET-SYNTAX-FROM-CHAR (#507). They need the first way
+  of #460: a reader that asks a table at every character.
+- `*PRINT-CASE*` and the other variables of the printer (#468).
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 14 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The kernel's self-test** has three texts more, all in the
+  compiler's table: five spellings of a name under the four cases, what
+  the printer writes under each and that it reads back, and the object
+  with its refusals, LOAD's binding and READ-DELIMITED-LIST. The
+  transcript has the nine spellings of the ANSI suite's own table.
+- **A session at a kernel.** The manual's new session is typed at one
+  by `make test`.
+- **The ANSI suite.** 15,340 of its 21,953 tests pass in CI's container,
+  where 0.0.153 passes 15,236: 104 more, and none that passed stopped
+  passing.
+- **Mistakes planted on purpose.** I planted 26, one at a time, each in
+  a copy of the tree. The self-test noticed 23 and the transcript one.
+  Two passed: a `(copy-readtable nil)` that copied the current
+  readtable, and a `*READTABLE*` that was the standard readtable itself.
+  The self-test's third text asks for both now, and notices all 26.
 
 ## Conventions
 

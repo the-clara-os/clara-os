@@ -58,6 +58,7 @@ struct printer {
     struct lisp_printing *ask; /* what to do about a structure that Lisp writes, or NULL */
     lisp printed;  /* the symbol %PRINTED, once it has been looked for, */
     lisp condition; /* and %CONDITION */
+    int letters;   /* what the readtable does with the letters of a name (lisp_letters), or -1 before a name asked */
 };
 
 static void print_object(struct printer *p, lisp x);
@@ -120,34 +121,59 @@ static int is_one_of(uint32_t c, const char *these)
 /* Would the reader make something else of this name: another name, a
  * number, or more than one thing? Or might another Lisp's reader take it
  * for a number, which is every name that could be one, 1E or 1/2/3 as
- * much as 1.5? */
-static int needs_bars(const uint32_t *s, uint64_t length)
+ * much as 1.5? The letters that the reader would change are the small
+ * ones under a readtable that makes capitals, the capitals under one that
+ * makes small letters, and none under the other two (CLHS 22.1.3.3.2). */
+static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters letters)
 {
     uint64_t dots = 0;
 
     if (!length || s[0] == '#')
         return 1;
     for (uint64_t i = 0; i < length; i++) {
-        if (s[i] <= ' ' || s[i] == 0x7f || (s[i] >= 'a' && s[i] <= 'z') || is_one_of(s[i], "()'\";`,|\\:"))
+        if (s[i] <= ' ' || s[i] == 0x7f || is_one_of(s[i], "()'\";`,|\\:") ||
+            (letters == LISP_UPCASE && s[i] >= 'a' && s[i] <= 'z') ||
+            (letters == LISP_DOWNCASE && s[i] >= 'A' && s[i] <= 'Z'))
             return 1;
         dots += s[i] == '.';
     }
     return dots == length || lisp_potential_number(s, length);
 }
 
-/* The name of a symbol or of a package, between bars when it needs them. */
+/* The name of a symbol or of a package, between bars when it needs them.
+ * Between bars it is written as it is. Without them it is written so that
+ * the readtable in *READTABLE* reads the same name back: as it is under
+ * :UPCASE and :PRESERVE; under :DOWNCASE with capitals for its small
+ * letters, which that reader makes small again; and under :INVERT with
+ * every letter turned around when all of them are of one case. */
 static void print_name(struct printer *p, lisp string)
 {
     const struct lisp_string *s = lisp_as_string(string);
     uint64_t length = lisp_length(s->header);
-    int bars = p->escape && needs_bars(s->chars, length);
+    enum lisp_letters letters;
+    int bars, capitals = 0, smalls = 0;
 
+    if (p->letters < 0)
+        p->letters = (int)lisp_letters();
+    letters = (enum lisp_letters)p->letters;
+    bars = p->escape && needs_bars(s->chars, length, letters);
+    if (letters == LISP_INVERT && !bars)
+        for (uint64_t i = 0; i < length; i++) {
+            capitals |= s->chars[i] >= 'A' && s->chars[i] <= 'Z';
+            smalls |= s->chars[i] >= 'a' && s->chars[i] <= 'z';
+        }
     if (bars)
         put_char(p, '|');
     for (uint64_t i = 0; i < length; i++) {
-        if (bars && (s->chars[i] == '|' || s->chars[i] == '\\'))
+        uint32_t c = s->chars[i];
+
+        if (bars && (c == '|' || c == '\\'))
             put_char(p, '\\');
-        put_char(p, s->chars[i]);
+        if (!bars && c >= 'a' && c <= 'z' && (letters == LISP_DOWNCASE || (letters == LISP_INVERT && !capitals)))
+            c -= 'a' - 'A';
+        else if (!bars && c >= 'A' && c <= 'Z' && letters == LISP_INVERT && !smalls)
+            c += 'a' - 'A';
+        put_char(p, c);
     }
     if (bars)
         put_char(p, '|');
@@ -424,6 +450,13 @@ static void print_structure(struct printer *p, lisp x)
         put_text(p, "}>");
         return;
     }
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "READTABLE", 1) &&
+        lisp_length(s->header) == 1) { /* a readtable (lisp/boot.lisp): its address, as the standard's printers have it */
+        put_text(p, "#<READTABLE {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
     put_text(p, "#S(");
     print_object(p, lisp_as_cons(names)->car);
     for (uint64_t i = 0; i < lisp_length(s->header) && p->left; i++) {
@@ -650,7 +683,7 @@ static void print_object(struct printer *p, lisp x)
 
 void lisp_print_asking(lisp x, int escape, void (*put)(void *to, char c), void *to, struct lisp_printing *ask)
 {
-    struct printer p = { put, to, escape, 0, LIMIT, ask, 0, 0 };
+    struct printer p = { put, to, escape, 0, LIMIT, ask, 0, 0, -1 };
 
     print_nested(&p, x);
 }

@@ -88,6 +88,7 @@
           make-string-input-stream with-input-from-string with-open-stream
           read-char unread-char peek-char read-char-no-hang listen clear-input read-line
           read read-preserving-whitespace read-from-string *read-eval* *read-suppress*
+          read-delimited-list *readtable* readtable readtablep copy-readtable readtable-case
           with-standard-io-syntax
           y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
@@ -3583,6 +3584,57 @@
   (%the-stream stream)
   'character)
 
+;;; Readtables
+;;;
+;;; A readtable says how the reader takes the characters of a text. Here it
+;;; says one thing: what becomes of the letters of a name that nothing
+;;; escaped (READTABLE-CASE). The reader asks as it makes a symbol of a
+;;; token, and the printer as it writes one (lisp_letters in
+;;; kernel/lisp/read.c, print_name in kernel/lisp/print.c). Every character
+;;; means what the reader in C takes it to mean: no function gives one
+;;; another meaning yet. The structure has one slot. read.c and print.c
+;;; know it by its name and that slot, so the three change together.
+;;;
+;;; *READTABLE* begins with a readtable that a program may change. The
+;;; standard readtable is another: WITH-STANDARD-IO-SYNTAX binds it,
+;;; (COPY-READTABLE NIL) copies it, and nothing changes it.
+
+(defstruct (readtable (:conc-name %readtable-) (:constructor %make-readtable (letters)) (:copier nil)
+                      (:predicate readtablep))
+  letters)
+
+(defvar %standard-readtable (%make-readtable :upcase))
+(defvar *readtable* (%make-readtable :upcase))
+
+(defun %the-readtable (object)
+  (unless (readtablep object)
+    (%type-error object 'readtable "~S is not a readtable" object))
+  object)
+
+(defun readtable-case (readtable)
+  (%readtable-letters (%the-readtable readtable)))
+
+(defun %set-readtable-case (readtable how)
+  (%the-readtable readtable)
+  (unless (member how '(:upcase :downcase :preserve :invert))
+    (%type-error how '(member :upcase :downcase :preserve :invert)
+                 "a readtable takes the letters of a name as :UPCASE, :DOWNCASE, :PRESERVE or :INVERT says, and not as ~S"
+                 how))
+  (if (eq readtable %standard-readtable)
+      (error "the standard readtable is not to be changed: COPY-READTABLE makes one that can be"))
+  (setf (%readtable-letters readtable) how)
+  how)
+
+(defsetf readtable-case %set-readtable-case)
+
+;; A readtable like FROM, which is the one in *READTABLE* unless another is
+;; given, and the standard one for NIL: a new one, or TO made like FROM.
+(defun copy-readtable (&optional (from *readtable*) to)
+  (let ((how (%readtable-letters (if from (%the-readtable from) %standard-readtable))))
+    (cond (to (setf (readtable-case to) how)
+              to)
+          (t (%make-readtable how)))))
+
 ;; Whether the reader evaluates the form after a #. (kernel/lisp/read.c).
 ;; Whoever reads a text that is nobody's program, what came over a network
 ;; or out of a file of somebody else's, binds it to NIL: the reader then
@@ -3603,8 +3655,9 @@
 
 ;; The variables that say how the reader reads and the printer writes, as
 ;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; three here: *PACKAGE*, which is COMMON-LISP-USER while the forms of the
-;; body run, *READ-EVAL*, which is T, and *READ-SUPPRESS*, which is NIL.
+;; four here: *PACKAGE*, which is COMMON-LISP-USER while the forms of the
+;; body run, *READ-EVAL*, which is T, *READ-SUPPRESS*, which is NIL, and
+;; *READTABLE*, which is the standard readtable.
 ;; What the others would say, the base of a number, the case of a name,
 ;; how deep into a list, this printer and this reader do in the standard's
 ;; way whatever is bound, but for one: with *PRINT-READABLY* the standard's
@@ -3613,7 +3666,8 @@
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
          (*read-eval* t)
-         (*read-suppress* nil))
+         (*read-suppress* nil)
+         (*readtable* %standard-readtable))
      ,@body))
 
 ;; The first form of a string, and where in the string the reading of it
@@ -4191,6 +4245,41 @@
 (defun read-preserving-whitespace (&optional stream (eof-error-p t) eof-value recursive-p)
   (declare (ignore recursive-p))
   (%read stream eof-error-p eof-value t))
+
+;; Past a comment between #| and |#, whose first two characters are read
+;; already. Such comments can hold one another.
+(defun %pass-comment (stream)
+  (let ((open 1) (last nil))
+    (loop
+      (let ((c (read-char stream)))
+        (cond ((and (eql last #\|) (char= c #\#))
+               (setq open (1- open) c nil)
+               (if (= open 0) (return)))
+              ((and (eql last #\#) (char= c #\|))
+               (setq open (1+ open) c nil)))
+        (setq last c)))))
+
+;; The forms up to CHAR, as a list: (READ-DELIMITED-LIST #\]) reads
+;; "1 2 3 ]" as (1 2 3). CHAR ends the list where a form could begin:
+;; after a blank, or after a character that ends a name, as a closing
+;; parenthesis does. A comment counts as a blank there, of a line or
+;; between #| and |#. The stream ending first is an END-OF-FILE.
+(defun read-delimited-list (char &optional stream recursive-p)
+  (declare (ignore recursive-p))
+  (unless (characterp char)
+    (%type-error char 'character "READ-DELIMITED-LIST reads up to a character, and ~S is not one" char))
+  (let ((forms nil))
+    (loop
+      (let ((next (peek-char t stream)))
+        (cond ((char= next char)
+               (read-char stream)
+               (return (reverse forms)))
+              ((char= next #\;) (read-line stream))
+              ((and (char= next #\#) (progn (read-char stream) (eql (peek-char nil stream nil nil) #\|)))
+               (read-char stream)
+               (%pass-comment stream))
+              (t (if (char= next #\#) (unread-char #\# stream))
+                 (setq forms (cons (read-preserving-whitespace stream t nil t) forms))))))))
 
 ;; A restart: its name; what it says for itself, a string, a function of a
 ;; stream, or NIL for its name; its function; the function that asks for

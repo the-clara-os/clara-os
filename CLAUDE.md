@@ -1942,6 +1942,23 @@ Rules:
     and 2,126 s on main the same day. What that boot costs is the
     collections times the heap that lisp/boot.lisp leaves, and the heap
     grows with every definition in the file.
+- Readtables (Julio's issue #460; DESIGN.md has what was decided,
+  "Readtables: the object first").
+  - READTABLE is a structure of one slot (lisp/boot.lisp, "Readtables").
+    kernel/lisp/read.c (`lisp_letters`) and kernel/lisp/print.c
+    (`print_structure`) know it by its name and that slot. A slot more
+    changes the three.
+  - The reader asks `*READTABLE*` once for each form (`lisp_read`), and
+    the printer once for each object that has a name in it
+    (`print_name`). Whatever else makes a symbol of a token calls
+    `letters_as_asked` first, and whatever else writes a name goes
+    through `print_name`.
+  - WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to
+    `%standard-readtable`. READTABLE-CASE's SETF and COPY-READTABLE
+    refuse to change that one.
+  - A text of the self-test, an entry of tools/language.txt or a test
+    that changes a readtable's case binds `*READTABLE*` to a copy first.
+    Every form that is read after it would be read by the change.
 - Floats (Julio's issue #280; DESIGN.md has what was decided). A float
   is a single one, 32 bits in the upper half of an immediate word
   (`LISP_SINGLE`, lisp.h), or a double one, an object of the type
@@ -2203,7 +2220,8 @@ Rules:
   until the file is loaded.
 - WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
   variables of the reader and the printer that there are, `*PACKAGE*`,
-  `*READ-EVAL*` and `*READ-SUPPRESS*` so far. A variable of either that
+  `*READ-EVAL*`, `*READ-SUPPRESS*` and `*READTABLE*` so far. A variable
+  of either that
   is added, a
   `*PRINT-BASE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound there to
   the value that the standard gives it, in the same change, with a form

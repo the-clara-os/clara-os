@@ -503,6 +503,13 @@ lisp lisp_current_package(void);
 #define LISP_DEPTH     64  /* how deep lists may nest for the reader to read them and the printer to print them */
 #define LISP_TOKEN_MAX 255 /* characters in a number or in a symbol's name with its package */
 
+/* What a readtable does with the letters of a name that nothing escaped
+ * (READTABLE-CASE): the reader as it makes a symbol of a token, and the
+ * printer as it writes one. lisp_letters is what the readtable in
+ * *READTABLE* says. */
+enum lisp_letters { LISP_UPCASE, LISP_DOWNCASE, LISP_PRESERVE, LISP_INVERT };
+enum lisp_letters lisp_letters(void);
+
 enum lisp_read_status {
     LISP_READ_OK,    /* a form */
     LISP_READ_END,   /* nothing was left but blanks and comments */
@@ -520,6 +527,7 @@ struct lisp_reader {
     unsigned backquotes;  /* and how many backquotes that no comma has answered yet */
     unsigned suppress;    /* inside a form that #+ or #- leaves out: tokens are passed over, not made sense of */
     unsigned passing;     /* 1 in a reader that passes over all it reads, as *READ-SUPPRESS* asks: set after lisp_reader_init */
+    enum lisp_letters letters; /* what the readtable does with the letters of a name: asked at the start of every lisp_read */
     uint32_t token[LISP_TOKEN_MAX];
     /* For #. and #S, which have Lisp run in the middle of a read, and for #n= and #n# (read.c): */
     const uint8_t *from;  /* where the form began that is being read */

@@ -3147,6 +3147,44 @@ static const struct {
       " (let ((kept nil)) (list (with-open-stream (s (make-string-input-stream \"abc\")) (setq kept s) (read-char s))"
       " (open-stream-p kept)))))",
       "((T T T 2) \"xz01\n\" \"xz01\n\" (1 2) \"filled up\" (#\\a NIL))" },
+    /* a readtable says what becomes of the letters of a name that nothing escaped (READTABLE-CASE): the reader asks for every symbol, and not for a number, a character or the letters of a #x */
+    { "(list (mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how)"
+      " (mapcar (lambda (x) (symbol-name (read-from-string x))) '(\"zebra\" \"Zebra\" \"ZEBRA\" \"zebr\\\\a\" \"Zebr\\\\A\"))))"
+      " '(:upcase :downcase :preserve :invert))"
+      " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :invert)"
+      " (list (read-from-string \"1e2\") (read-from-string \"#xff\") (symbol-name (read-from-string \"#:abC\"))"
+      " (eq (read-from-string \"cl:car\") 'car) (read-from-string \"#\\\\a\")"
+      " (with-input-from-string (in \"(setf (readtable-case *readtable*) :preserve) Abc\")"
+      " (eval (read in)) (symbol-name (read in))))))",
+      "(((\"ZEBRA\" \"ZEBRA\" \"ZEBRA\" \"ZEBRa\" \"ZEBRA\") (\"zebra\" \"zebra\" \"zebra\" \"zebra\" \"zebrA\") (\"zebra\" \"Zebra\" \"ZEBRA\" \"zebra\" \"ZebrA\") (\"ZEBRA\" \"Zebra\" \"zebra\" \"ZEBRa\" \"ZebrA\")) (100.0 255 \"abC\" T #\\a \"Abc\"))" },
+    /* the printer writes a name so that the readtable reads the same name back: bars around the letters that the reader would change, capitals for small letters under :DOWNCASE, and every letter of a name of one case turned around under :INVERT */
+    { "(mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how)"
+      " (list (mapcar (lambda (name) (list (prin1-to-string (make-symbol name)) (princ-to-string (make-symbol name))))"
+      " '(\"ZEBRA\" \"zebra\" \"Zebra\" \"a b\"))"
+      " (every (lambda (name) (let ((symbol (intern name \"KEYWORD\"))) (eq symbol (read-from-string (prin1-to-string symbol)))))"
+      " '(\"ZEBRA\" \"zebra\" \"Zebra\" \"a b\" \"1E5\" \"x:y\")))))"
+      " '(:upcase :downcase :preserve :invert))",
+      "((((\"#:ZEBRA\" \"ZEBRA\") (\"#:|zebra|\" \"zebra\") (\"#:|Zebra|\" \"Zebra\") (\"#:|a b|\" \"a b\")) T) (((\"#:|ZEBRA|\" \"ZEBRA\") (\"#:ZEBRA\" \"ZEBRA\") (\"#:|Zebra|\" \"ZEBRA\") (\"#:|a b|\" \"A B\")) T) (((\"#:ZEBRA\" \"ZEBRA\") (\"#:zebra\" \"zebra\") (\"#:Zebra\" \"Zebra\") (\"#:|a b|\" \"a b\")) T) (((\"#:zebra\" \"zebra\") (\"#:ZEBRA\" \"ZEBRA\") (\"#:Zebra\" \"Zebra\") (\"#:|a b|\" \"A B\")) T))" },
+    /* a readtable as an object: COPY-READTABLE makes one or makes one like another, READTABLE-CASE refuses what is no readtable and what is no case, the standard readtable is not changed and WITH-STANDARD-IO-SYNTAX binds it, the printer writes its address, LOAD binds *READTABLE*, READ-DELIMITED-LIST reads up to a character and passes over a comment before it, and the readtable that a program may change is not the standard one, which (copy-readtable nil) copies whatever the current one says */
+    { "(let ((rt (copy-readtable)))"
+      " (list (readtablep rt) (readtablep 5) (eq rt *readtable*) (setf (readtable-case rt) :invert) (readtable-case (copy-readtable rt))"
+      " (readtable-case (copy-readtable nil)) (eq (copy-readtable nil rt) rt) (readtable-case rt)"
+      " (let ((text (prin1-to-string rt))) (subseq text 0 (1+ (position #\\{ text))))"
+      " (handler-case (readtable-case 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (setf (readtable-case rt) :up) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (copy-readtable nil 5) (type-error (c) (type-error-datum c)))"
+      " (handler-case (with-standard-io-syntax (setf (readtable-case *readtable*) :invert)) (error (c) (princ-to-string c)))"
+      " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :downcase)"
+      " (list (with-standard-io-syntax (symbol-name (read-from-string \"abc\"))) (symbol-name (read-from-string \"ABC\"))))"
+      " (let ((*readtable* (copy-readtable)))"
+      " (cl::%load-text \"(setq *readtable* (copy-readtable nil)) (setf (readtable-case *readtable*) :preserve)\" \"a text\")"
+      " (readtable-case *readtable*))"
+      " (with-input-from-string (in \"1 (2 a) ; a note\n #| b #| c |# |# \\\"x\\\" #(3) ; the end\n]y\") (list (read-delimited-list #\\] in) (read-char in)))"
+      " (with-input-from-string (in \"1 2\") (handler-case (read-delimited-list #\\) in) (end-of-file () :end)))"
+      " (eq *readtable* (with-standard-io-syntax *readtable*))"
+      " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :invert)"
+      " (list (readtable-case (copy-readtable nil)) (readtable-case (copy-readtable))))))",
+      "(T NIL NIL :INVERT :INVERT :UPCASE T :UPCASE \"#<READTABLE {\" (5 READTABLE) (:UP (MEMBER :UPCASE :DOWNCASE :PRESERVE :INVERT)) 5 \"the standard readtable is not to be changed: COPY-READTABLE makes one that can be\" (\"ABC\" \"abc\") :UPCASE ((1 (2 A) \"x\" #(3)) #\\y) :END NIL (:UPCASE :INVERT))" },
 };
 
 /* The texts of the table above that give something else when what is

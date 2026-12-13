@@ -1536,3 +1536,67 @@ T
   (s ") x") (handler-case (read s) (reader-error (c) (list (eq (stream-error-stream c) s) (read s)))))
   (with-input-from-string (s "(a") (handler-case (read s) (end-of-file (c) (eq (stream-error-stream c) s))))))
 ((T T T) (T X) T)
+> (list (readtablep *readtable*) (readtablep 5) (readtable-case *readtable*) (typep *readtable* 'readtable)
+  (class-name (class-of *readtable*)))
+(T NIL :UPCASE T READTABLE)
+> (let ((rt (copy-readtable))) (list (eq rt *readtable*) (readtable-case rt) (setf (readtable-case rt) :invert)
+  (readtable-case rt) (readtable-case (copy-readtable rt)) (readtable-case (copy-readtable nil)) (eq
+  (copy-readtable nil rt) rt) (readtable-case rt)))
+(NIL :UPCASE :INVERT :INVERT :INVERT :UPCASE T :UPCASE)
+> (mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how)
+  (mapcar (lambda (x) (symbol-name (read-from-string x))) '("zebra" "Zebra" "ZEBRA" "zebr\\a" "zebr\\A"
+  "ZEBR\\a" "ZEBR\\A" "Zebr\\a" "Zebr\\A")))) '(:upcase :downcase :preserve :invert))
+(("ZEBRA" "ZEBRA" "ZEBRA" "ZEBRa" "ZEBRA" "ZEBRa" "ZEBRA" "ZEBRa" "ZEBRA") ("zebra" "zebra" "zebra" "zebra" "zebrA" "zebra" "zebrA" "zebra" "zebrA") ("zebra" "Zebra" "ZEBRA" "zebra" "zebrA" "ZEBRa" "ZEBRA" "Zebra" "ZebrA") ("ZEBRA" "Zebra" "zebra" "ZEBRa" "ZEBRA" "zebra" "zebrA" "Zebra" "ZebrA"))
+> (mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how)
+  (mapcar (lambda (name) (list (prin1-to-string (make-symbol name)) (princ-to-string (make-symbol name))))
+  '("ZEBRA" "zebra" "Zebra" "a b")))) '(:upcase :downcase :preserve :invert))
+((("#:ZEBRA" "ZEBRA") ("#:|zebra|" "zebra") ("#:|Zebra|" "Zebra") ("#:|a b|" "a b")) (("#:|ZEBRA|" "ZEBRA") ("#:ZEBRA" "ZEBRA") ("#:|Zebra|" "ZEBRA") ("#:|a b|" "A B")) (("#:ZEBRA" "ZEBRA") ("#:zebra" "zebra") ("#:Zebra" "Zebra") ("#:|a b|" "a b")) (("#:zebra" "zebra") ("#:ZEBRA" "ZEBRA") ("#:Zebra" "Zebra") ("#:|a b|" "A B")))
+> (mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how) (every
+  (lambda (name) (let ((symbol (intern name "KEYWORD"))) (eq symbol (read-from-string (prin1-to-string
+  symbol))))) '("ZEBRA" "zebra" "Zebra" "a b" "1E5" "x:y" "CAR")))) '(:upcase :downcase :preserve :invert))
+(T T T T)
+> (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :invert) (list (read-from-string
+  "#\\a") (read-from-string "1e2") (read-from-string "#xff") (symbol-name (read-from-string "#:abC"))
+  (symbol-name (car (read-from-string "(Car cdr)"))) (prin1-to-string 'car) (prin1-to-string '(:zebra :|Mixed|
+  :|low|)) (prin1-to-string :key)))
+(#\a 100.0 255 "abC" "Car" "car" "(:zebra :Mixed :LOW)" ":key")
+> (list (with-input-from-string (*standard-input* "1 2 3)") (read-delimited-list #\))) (with-input-from-string
+  (s "1 2 3 ]") (read-delimited-list #\] s)) (with-input-from-string (is "1 (2 a) \"x\" ; note") (handler-case
+  (read-delimited-list #\] is) (end-of-file () :end))) (with-input-from-string (is (format nil
+  "1;one~%2;two~%)X")) (list (read-delimited-list #\) is) (read-char is))))
+((1 2 3) (1 2 3) :END ((1 2) #\X))
+> (list (handler-case (copy-readtable 5) (type-error (c) (type-error-datum c))) (handler-case (copy-readtable
+  nil 5) (type-error (c) (type-error-datum c))) (handler-case (copy-readtable *readtable* nil nil)
+  (program-error () :program-error)) (handler-case (readtablep) (program-error () :program-error)))
+(5 5 :PROGRAM-ERROR :PROGRAM-ERROR)
+> (list (handler-case (readtable-case 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (setf (readtable-case (copy-readtable)) :up) (type-error (c) (list :refused
+  (type-error-datum c)))) (handler-case (with-standard-io-syntax (setf (readtable-case *readtable*) :invert))
+  (error () :refused)) (with-standard-io-syntax (readtable-case *readtable*)) (let ((*readtable*
+  (copy-readtable))) (setf (readtable-case *readtable*) :downcase) (with-standard-io-syntax (symbol-name
+  (read-from-string "abc")))))
+((5 READTABLE) (:REFUSED :UP) :REFUSED :UPCASE "ABC")
+> (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :preserve) (list (symbol-name
+  (read-from-string "Zebra")) (prin1-to-string 'car) (prin1-to-string '|car|) (prin1-to-string '|Car x|)
+  (handler-case (read-from-string "cl:car") (error () :no-package)) (eq (read-from-string "CL:CAR") 'car)))
+("Zebra" "CAR" "car" "|Car x|" :NO-PACKAGE T)
+> (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :downcase) (list (prin1-to-string
+  'car) (prin1-to-string '|car|) (princ-to-string '|Car|) (prin1-to-string :|key|) (eq (read-from-string
+  "|CAR|") 'car) (symbol-name (read-from-string "FOO:BAR" nil nil :start 4))))
+("|CAR|" "CAR" "CAR" ":KEY" T "bar")
+> (let ((seen nil)) (let ((*readtable* (copy-readtable))) (with-input-from-string (in "(setf (readtable-case
+  *readtable*) :invert) Abc abc ABC") (eval (read in)) (dotimes (i 3) (push (symbol-name (read in)) seen))))
+  (list (reverse seen) (readtable-case *readtable*)))
+(("Abc" "ABC" "abc") :UPCASE)
+> (list (with-input-from-string (in "1 #| c |# ] 2 ]") (read-delimited-list #\] in)) (with-input-from-string (in
+  "1 #| a #| b |# c |# 2 #(3) #\\] |#| ]x") (list (read-delimited-list #\] in) (read-char in)))
+  (with-input-from-string (in "1 #| open") (handler-case (read-delimited-list #\] in) (end-of-file () :end)))
+  (with-input-from-string (in "a ; ] in a comment") (handler-case (read-delimited-list #\] in) (end-of-file ()
+  :end))) (with-input-from-string (in "1 2 #") (handler-case (read-delimited-list #\# in) (end-of-file ()
+  :end))))
+((1) ((1 2 #(3) #\] |#|) #\x) :END :END (1 2))
+> (list (eq *readtable* (with-standard-io-syntax *readtable*)) (let ((*readtable* (copy-readtable))) (setf
+  (readtable-case *readtable*) :invert) (list (readtable-case (copy-readtable nil)) (readtable-case
+  (copy-readtable)))) (with-input-from-string (in (format nil "1 (2 a) ;note~%#|b #|c|# |# #(3) ;end~%]y"))
+  (list (read-delimited-list #\] in) (read-char in))))
+(NIL (:UPCASE :INVERT) ((1 (2 A) #(3)) #\y))

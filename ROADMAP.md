@@ -8019,6 +8019,71 @@ Infrastructure, done:
     - READ-DELIMITED-LIST goes with the readtable (#460). Eight tests.
     - #506: the time that the sanitized stress boot has on CI.
   - DESIGN.md says what I chose for the two, and why.
+- **A readtable says what becomes of a name's letters** (2026-12-13,
+  version 0.0.154). `(let ((*readtable* (copy-readtable))) (setf
+  (readtable-case *readtable*) :preserve) (read-from-string "Zebra"))`
+  is `|Zebra|` (issue #460). There were no readtables.
+  - `*READTABLE*`, COPY-READTABLE, READTABLEP, READTABLE-CASE with its
+    SETF and the type READTABLE are new. So is READ-DELIMITED-LIST.
+  - A readtable says one thing: `:UPCASE`, `:DOWNCASE`, `:PRESERVE` or
+    `:INVERT`. The reader asks it for every symbol. The printer writes a
+    symbol so that the same readtable reads it back.
+  - Every character still means what the reader in C takes it to mean.
+    That is the second of the issue's two ways, the object first.
+  - WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to the standard
+    readtable, which nothing changes. LOAD binds `*READTABLE*` as it
+    binds `*PACKAGE*`.
+  - **What it cost.**
+    - lisp/boot.lisp has 503 functions and macros, where 0.0.153 has
+      497. The heap holds 978 KiB after it, where 0.0.153's holds 966.
+    - The AArch64 kernel is 792,576 bytes, 6,656 more than 0.0.153's.
+    - `make test` took 809 s.
+    - The GC stress boot's first pass, emulated, makes 96,964
+      collections in 733 texts, where 0.0.153 makes 96,962: the three
+      new texts are in the compiler's table.
+    - Two emulated boots of each build at once take 584 and 584 s,
+      against main's 532 and 532. For 0.0.153 it was 568 and 570 against
+      524 and 526. By that, and by the heap, this version costs the boot
+      1% more than 0.0.153.
+    - CI gave 0.0.153's sanitized stress boot a fast runner: 1,095 s of
+      its 2,700. #506 has what a slow one takes.
+  - **What the ANSI suite says.** 15,340 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.153 counts 15,236: 104 more,
+    and none that passed stopped passing.
+    - The chapters that gained most: the printer's 58 (1,438 of its
+      2,446 tests pass), the reader's 40 (485 of 673) and 6 of the
+      symbols'.
+    - Of the 484 tests that stopped at a readtable in 0.0.153, 98 pass.
+      124 run to their end and print otherwise than the test wants: they
+      bind `*PRINT-BASE*`, `*PRINT-RADIX*`, `*PRINT-CASE*` or
+      `*PRINT-LENGTH*` (#468). 90 stop at the class PATHNAME, 51 at the
+      pretty printer's functions, 30 at the six functions of #507 and 18
+      at a keyword of WRITE-TO-STRING (#468).
+  - **How I checked it.**
+    - tools/language.txt has 14 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The kernel's self-test has three texts more, all in the compiler's
+      table. `make sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+    - The host tests make 134,282 checks under SBCL 2.6.10 and 134,274
+      under SBCL 2.6.0 in CI's container, and none fails. They ask SBCL
+      the transcript from a package of their own, where one new entry
+      printed a symbol with its package. That entry prints keywords now.
+    - A session of the new entries at a kernel found one whose line
+      broke inside a string. A kernel is typed a new line there, and the
+      string had a comment in it. The string has no blank now.
+    - I planted 26 mistakes, one at a time, each in a copy of the tree.
+      The self-test noticed 23 and the transcript one. Two passed: a
+      `(copy-readtable nil)` that copied the current readtable, and a
+      `*READTABLE*` that was the standard readtable itself. The
+      self-test's third text asks for both now, and notices all 26.
+  - **What I left.**
+    - #507: SET-MACRO-CHARACTER, GET-MACRO-CHARACTER, the three
+      functions for what a `#` begins, and SET-SYNTAX-FROM-CHAR. 33
+      tests stop at one of them.
+    - #468: `*PRINT-CASE*` and the other variables of the printer. The
+      printer writes a name as `*PRINT-CASE*` would at `:UPCASE`.
+  - DESIGN.md says what I chose for readtables, and why.
 
 Infrastructure, for sessions with budget left over:
 

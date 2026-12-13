@@ -2372,16 +2372,20 @@ lisp lisp_eval_form(lisp form)
 }
 
 /* LOAD: the forms of a text, evaluated one after the other. *PACKAGE* is
- * bound meanwhile, so that an IN-PACKAGE in the text ends with it. An
- * error says where in the text it was, and of which file: its name is a
- * string that the caller holds. */
+ * bound meanwhile, so that an IN-PACKAGE in the text ends with it, and so
+ * is *READTABLE* once it has a value, so that a text which sets it to a
+ * readtable of its own reads itself by that one and nobody after it does.
+ * An error says where in the text it was, and of which file: its name is
+ * a string that the caller holds. */
 void lisp_load_text(const void *data, size_t size, lisp name)
 {
     struct lisp_reader r;
     unsigned bound = g_bound, line, column;
-    lisp form;
+    lisp form, table = lisp_symbol_in(lisp_roots.common_lisp, "*READTABLE*", 1);
 
     bind_special(lisp_roots.package, lisp_current_package());
+    if (lisp_as_symbol(table)->value != LISP_UNBOUND)
+        bind_special(table, lisp_as_symbol(table)->value);
     lisp_reader_init(&r, data, size);
     while (!g_unwind.to) {
         enum lisp_read_status status = lisp_read(&r, &form);
