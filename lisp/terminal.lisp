@@ -1372,7 +1372,7 @@
                     :close (lambda () (clara:destroy-thread thread))))
          (*standard-output* (terminal-stream terminal))
          (*standard-input* (terminal-stream terminal))
-         (*query-io* (terminal-stream terminal))
+         (*terminal-io* (terminal-stream terminal))
          (*package* (find-package "COMMON-LISP-USER"))
          (clara.listener:*debugger* t))
     (write-line "ClaraOS: a form is evaluated, Ctrl-C stops it, and Ctrl-D closes the window")

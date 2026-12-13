@@ -3299,6 +3299,12 @@ PRIMITIVE(p_substring)
  * longer (CLARA:READ-TYPED; again, read.c). Two arguments are all that a
  * world has for it which an older kernel saved.
  *
+ * A sixth argument is for READ, which reads a stream a part at a time
+ * and can get more of the text (lisp/boot.lisp): when it is not NIL, a
+ * text that stops in the middle of a form is no condition, and the two
+ * values are NIL and that argument. A seventh is the stream that READ has
+ * the text from, for the condition to keep.
+ *
  * While *READ-SUPPRESS* is true, READ-FROM-STRING passes over the form
  * and makes nothing of it (r->passing, read.c): the first value is NIL
  * then, and the second is where the form ends. The other two do not ask:
@@ -3310,9 +3316,12 @@ PRIMITIVE(p_substring)
  *
  * A text that stops in the middle of a form is the condition END-OF-FILE,
  * and one that the reader refuses is READER-ERROR, which says where: the
- * line and the column in the string. The reader wants its text in UTF-8,
- * so the string is written out in page frames that are given back at the
- * end. */
+ * line and the column in the string. Either keeps its stream, as a
+ * STREAM-ERROR does: the one that READ named, or else the string and how
+ * many of its characters the reader had read, which STREAM-ERROR-STREAM
+ * makes a stream of when somebody asks for it (lisp/boot.lisp). The
+ * reader wants its text in UTF-8, so the string is written out in page
+ * frames that are given back at the end. */
 struct bytes {
     uint8_t *at; /* NULL: only count */
     uint64_t length;
@@ -3335,6 +3344,18 @@ static const uint8_t *past(const uint8_t *at, const uint8_t *end, uint64_t n)
         for (at++; at < end && (*at & 0xc0) == 0x80; at++)
             ;
     return at;
+}
+
+/* What a condition of the reader keeps in its slot STREAM. */
+static lisp read_from(const struct lisp_reader *r, lisp string, lisp stream)
+{
+    uint64_t position = 0;
+
+    if (stream != NIL)
+        return stream;
+    for (const uint8_t *p = r->text; p < r->at; p++)
+        position += (*p & 0xc0) != 0x80;
+    return lisp_cons(string, lisp_fixnum((int64_t)position));
 }
 
 PRIMITIVE(p_read_from_string)
@@ -3401,12 +3422,18 @@ PRIMITIVE(p_read_from_string)
         lisp_values.value[0] = lisp_values.value[1] = NIL;
         break;
     case LISP_READ_SHORT:
-        lisp_fail_as("END-OF-FILE", NULL, 0, "~Z", r.error);
+        if (argc > 5 && argv[5] != NIL) { /* whoever asked can get more of the text, and says so */
+            lisp_values.count = 2;
+            lisp_values.value[0] = NIL;
+            lisp_values.value[1] = argv[5];
+            break;
+        }
+        lisp_fail_as("END-OF-FILE", "STREAM", read_from(&r, argv[0], argc > 6 ? argv[6] : NIL), "~Z", r.error);
         break;
     default:
         lisp_reader_where(&r, &line, &column);
-        lisp_fail_as("READER-ERROR", NULL, 0, "~Z, at line ~A, column ~A", r.error, lisp_fixnum(line),
-                     lisp_fixnum(column));
+        lisp_fail_as("READER-ERROR", "STREAM", read_from(&r, argv[0], argc > 6 ? argv[6] : NIL),
+                     "~Z, at line ~A, column ~A", r.error, lisp_fixnum(line), lisp_fixnum(column));
     }
     pmm_free(memory, pages);
     return form;
@@ -3802,7 +3829,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },
-    { "%READ-FROM-STRING", p_read_from_string, 2, 5 },
+    { "%READ-FROM-STRING", p_read_from_string, 2, 7 },
     { "ERROR", p_error, 1, LISP_MANY },
     { "SIGNAL", p_signal, 1, LISP_MANY },
     { "%HANDLER-DEPTH", p_handler_depth, 0, 0 },

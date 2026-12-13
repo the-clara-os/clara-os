@@ -5488,7 +5488,8 @@ Infrastructure, done:
   its terminal, as it has it for its output (issue #391).
   It holds the terminal's stream and is no stream of a kind of its own:
   Common Lisp has it lead to `*TERMINAL-IO*` through a stream that
-  stands for a variable, and neither is here (issue #389;
+  stands for a variable, and neither is here (issue #389, settled with
+  0.0.153, below: both are here now;
   DESIGN.md, "Questions, and the integer in a string", has the other way
   that was looked at, one stream that follows the other two, and why a
   question would be lost in a string with it). So it and
@@ -5560,7 +5561,8 @@ Infrastructure, done:
   `(y-or-n-p "Ripped [y/n]: ")`, as Practical Common Lisp writes it,
   shows `Ripped [y/n]:  (y or n) ` here as it does there. An answer is a
   line, where SBCL's Y-OR-N-P reads a character and lets go of the rest
-  of its line (issue #390): the first character of the line
+  of its line (issue #390; a stream gives characters since 0.0.152, and
+  a question still takes a line): the first character of the line
   decides. There is no bell before YES-OR-NO-P (issue #392). At the
   end of what there is to read a question is END-OF-FILE, which says no
   more than its name (issue #393), and Ctrl-C gives it up.
@@ -5646,9 +5648,10 @@ Infrastructure, done:
   meanwhile, so the count of a boot says nothing of fourteen texts, and
   the seconds do.
   What it left is in the issues: #389, `*TERMINAL-IO*`,
-  `*ERROR-OUTPUT*` and the other streams that Common Lisp names;
+  `*ERROR-OUTPUT*` and the other streams that Common Lisp names
+  (0.0.153, below);
   #390, the characters that a stream does not give, READ-CHAR and
-  its relations; #391, a thread that is no listener's asks on
+  its relations (0.0.152, below); #391, a thread that is no listener's asks on
   the console; #392, no bell before YES-OR-NO-P; #393,
   END-OF-FILE says its name and nothing more; and a line on #382, the
   digits of other scripts in PARSE-INTEGER.
@@ -7894,6 +7897,128 @@ Infrastructure, done:
     - #501: the four functions that make a sequence refuse a class and
       an `(or ...)`. 12 tests.
   - DESIGN.md says what I chose for each of the six, and why.
+- **A stream gives characters and forms** (2026-12-13, version 0.0.152).
+  `(with-input-from-string (in "12 (a b) the rest") (list (read in)
+  (read in) (read-line in)))` is `(12 (A B) "the rest")` (issue #390). A
+  stream gave lines and nothing smaller.
+  - READ-CHAR, UNREAD-CHAR, PEEK-CHAR, READ-CHAR-NO-HANG, LISTEN and
+    CLEAR-INPUT are new. So are READ, READ-PRESERVING-WHITESPACE,
+    WITH-INPUT-FROM-STRING and WITH-OPEN-STREAM.
+  - They read any stream: a string's, a file's, the console's, a
+    window's and a connection's.
+  - MAKE-STRING-INPUT-STREAM takes a start and an end. WRITE-STRING and
+    WRITE-LINE take `:start` and `:end`. WITH-OUTPUT-TO-STRING writes to
+    a string of the program's that has a fill pointer.
+  - READ hands the reader 512 characters at a time and on to the end of
+    their line, and twice as many when the form goes on. The reader in C
+    turns its whole string into UTF-8 at every call, so a long text read
+    whole for each form would cost its length times its forms.
+  - READ passes over a form that cannot be read. The next READ reads
+    what follows it.
+  - A form that reads at the prompt waits for the next line. The prompt
+    forgets what the form left unread of it, and so do the debugger and
+    a question.
+  - STREAM-ERROR-STREAM gives the stream of an END-OF-FILE or a
+    READER-ERROR. For a string that READ-FROM-STRING read, it is a
+    stream of the rest of that string.
+- **`*TERMINAL-IO*`, and four streams that lead to it** (2026-12-13,
+  version 0.0.153). `(with-output-to-string (*standard-output*) (warn
+  "low fuel") (princ "kept"))` is `"kept"`, and the warning goes to the
+  terminal (issue #389). The warning was in the string.
+  - `*TERMINAL-IO*`, `*DEBUG-IO*`, `*ERROR-OUTPUT*` and `*TRACE-OUTPUT*`
+    are new. `*TERMINAL-IO*` holds the terminal's stream, which
+    `*QUERY-IO*` held. `*QUERY-IO*` and the other three are synonym
+    streams for it.
+  - WARN writes to `*ERROR-OUTPUT*`, the debugger speaks on
+    `*DEBUG-IO*`, and TIME writes to `*TRACE-OUTPUT*`.
+  - T for a stream names `*TERMINAL-IO*`. It named `*STANDARD-OUTPUT*`.
+    The T of FORMAT is `*STANDARD-OUTPUT*` as before.
+  - MAKE-SYNONYM-STREAM, MAKE-TWO-WAY-STREAM and MAKE-BROADCAST-STREAM
+    are new, with their accessors. So are OPEN-STREAM-P, INPUT-STREAM-P,
+    OUTPUT-STREAM-P, INTERACTIVE-STREAM-P, STREAM-ELEMENT-TYPE and
+    CLEAR-OUTPUT.
+  - STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM and
+    BROADCAST-STREAM are types, and classes below STREAM.
+  - A stream prints as `#<STRING-STREAM {...}>`. It printed as a
+    structure, with all its text.
+  - Writing to a closed stream is an error. It wrote.
+  - **What the two cost together.** 0.0.152 and 0.0.153 are one commit.
+    - lisp/boot.lisp has 497 functions and macros, where 0.0.151 has
+      459. The heap holds 966 KiB after it, where 0.0.151's holds 903:
+      29,600 conses for 27,531.
+    - The AArch64 kernel is 785,920 bytes, 10,240 more than 0.0.151's.
+    - 818 functions are translated for the processor, 615 KiB of code,
+      where 0.0.151 has 768 and 580.
+    - `make test` took 813 s.
+  - **What the GC stress boot pays, and what I did about it.**
+    - With the streams' texts in the evaluator's table, the evaluator's
+      pass made 113,453 collections, where 0.0.151 makes 100,025 and
+      main 94,801.
+    - A text of that table costs a collection for every call in the
+      evaluator's pass. The two passes for compiled code stop at 200 and
+      at 50 collections a text, and a text of the compiler's table
+      (`compilations`, kernel/lisp/lisp.c) runs in those alone. Eleven
+      of the thirteen new texts are in the compiler's table, and so are
+      four texts of 0.0.146 to 0.0.151: they call functions of
+      lisp/boot.lisp and ask nothing new of the evaluator.
+    - FORMAT called `eq` once for every string that it made, 600
+      collections in one text. It asks with `if` now. `%output`,
+      WRITE-STRING, WRITE-LINE and PRINT lost a call each the same way.
+    - The pass makes 97,046 collections in 733 texts now.
+    - Emulated, two of each build at once: 568 and 570 s against main's
+      524 and 526.
+    - **The sanitized kernel's stress boot is near its limit on CI.** It
+      has 2,700 s. It took 2,126 s on main (0.0.145) and 2,411 s with
+      0.0.151, both on 2026-12-12 on slow runners, and 1,232 s on a fast
+      one. By collections and heap, 0.0.153 costs that boot 4% more than
+      0.0.151: about 2,500 s on a runner that slow.
+    - What that boot costs is the collections times the heap that
+      lisp/boot.lisp leaves. The heap grows with every definition in
+      that file: it is 966 KiB now and was 849 on main. Moving texts
+      does not change that. The limit is Julio's to change (DESIGN.md,
+      "Twenty-five minutes for the boot that collects at every safe
+      point").
+  - **What the ANSI suite says.** 15,236 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.151 counts 14,876: 360 more,
+    and none that passed stopped passing.
+    - The chapters that gained most: streams 230, reader 86, symbols 28,
+      environment 8 and printer 5.
+    - The chapter on streams passes 295 of its 803 tests, where it
+      passed 65. The reader's passes 445 of its 673, where it passed
+      359.
+    - What stands in the way of the most tests of the chapter on streams
+      now: the suite's own DEF-OPEN-TEST and DEF-OPEN-PROBE-TEST, which
+      have a pathname in their lambda lists (145, #423), READ-SEQUENCE
+      and WRITE-SEQUENCE (102), concatenated and echo streams (67), `#P`
+      (61) and a file of bytes (26).
+  - **How I checked the two together.**
+    - tools/language.txt has 21 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The host tests have 134,253 checks under SBCL 2.6.10, and 134,245
+      in CI's container. They run the listener and the debugger with
+      forms that read, and a question with text typed ahead of it.
+    - The kernel's self-test has thirteen texts more: two for the
+      evaluator, 733 in all, and eleven in the compiler's table. `make
+      sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new section at a kernel, with a
+      line typed in answer to `(list (read) (read-line))`.
+    - I planted 60 mistakes, one at a time, each in a copy of the tree.
+      The checks noticed 58. Two passed: a part of READ that did not
+      grow, and a question that kept what was typed ahead of it. A list
+      of 300 lines and an `n` typed ahead of an answer notice them now,
+      and all 60 are noticed.
+  - **What I left.**
+    - #503: concatenated and echo streams. 70 tests stop there, 67 of
+      them in the chapter on streams.
+    - #504: READ-SEQUENCE and WRITE-SEQUENCE. 102 tests.
+    - #505: FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE
+      and WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened
+      for bytes. 55 tests.
+    - #463: `(declare (special ...))`. 11 tests of the chapter on
+      streams stop there.
+    - READ-DELIMITED-LIST goes with the readtable (#460). Eight tests.
+    - #506: the time that the sanitized stress boot has on CI.
+  - DESIGN.md says what I chose for the two, and why.
 
 Infrastructure, for sessions with budget left over:
 
@@ -10798,6 +10923,8 @@ No milestone yet, to be picked up when they start to matter:
   `read-char`, no `read` from a stream and no `with-input-from-string`
   (issue #390), no `*error-output*` or `*terminal-io*` (issue
   #389), and `write-string` takes no `:start` and `:end`.
+  (All of these are here since 0.0.152 and 0.0.153: "A stream gives
+  characters and forms" above.)
   `*query-io*` is there since 0.0.91 ("Where a question is asked"
   above), as the stream of the terminal itself. Everything that prints
   makes a string first, and

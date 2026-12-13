@@ -190,13 +190,19 @@
        t))
 
 ;;; CLARA: a stream made of two functions
+;;;
+;;; The one that reads gives lines. A line that was asked for by a reader
+;;; of characters is the stream's text until it is read, with the new line
+;;; that ended it, as on ClaraOS (lisp/boot.lisp, "Streams").
 
 (defclass function-stream (sb-gray:fundamental-character-output-stream
                            sb-gray:fundamental-character-input-stream)
   ((write :initarg :write :initform nil)
    (read :initarg :read :initform nil)
    (close :initarg :close :initform nil)
-   (fresh :initform t)))
+   (fresh :initform t)
+   (text :initform "")  ; what came in and is not all read yet
+   (at :initform 0)))   ; how many of its characters are read
 
 (defun make-stream (&key write-string read-line close)
   (make-instance 'function-stream :write write-string :read read-line :close close))
@@ -207,7 +213,9 @@
   (let ((close (slot-value stream 'close)))
     (setf (slot-value stream 'close) nil
           (slot-value stream 'read) nil
-          (slot-value stream 'write) nil)
+          (slot-value stream 'write) nil
+          (slot-value stream 'text) ""
+          (slot-value stream 'at) 0)
     (when (and close (not abort))
       (funcall close)))
   t)
@@ -231,14 +239,50 @@
 (defmethod sb-gray:stream-start-line-p ((stream function-stream))
   (slot-value stream 'fresh))
 
-(defmethod sb-gray:stream-read-line ((stream function-stream))
+;; The next line that came in is the stream's text, with its new line; NIL
+;; when no more will come.
+(defun more-text (stream)
   (let ((line (and (slot-value stream 'read) (funcall (slot-value stream 'read)))))
-    (if line
-        (values line nil)
-        (values "" t))))
+    (when line
+      (setf (slot-value stream 'text) (concatenate 'string line (string #\Newline))
+            (slot-value stream 'at) 0)
+      t)))
+
+(defmethod sb-gray:stream-read-line ((stream function-stream))
+  (let ((text (slot-value stream 'text)) (at (slot-value stream 'at)))
+    (if (< at (length text))
+        (progn
+          (setf (slot-value stream 'at) (length text))
+          (values (subseq text at (1- (length text))) nil))
+        (let ((line (and (slot-value stream 'read) (funcall (slot-value stream 'read)))))
+          (if line
+              (values line nil)
+              (values "" t))))))
 
 (defmethod sb-gray:stream-read-char ((stream function-stream))
-  (error "~S gives lines, not characters" stream))
+  (if (or (< (slot-value stream 'at) (length (slot-value stream 'text))) (more-text stream))
+      (prog1 (char (slot-value stream 'text) (slot-value stream 'at))
+        (incf (slot-value stream 'at)))
+      :eof))
+
+(defmethod sb-gray:stream-unread-char ((stream function-stream) character)
+  (declare (ignore character))
+  (decf (slot-value stream 'at))
+  nil)
+
+;; A character that is there without waiting for a line to be typed.
+(defmethod sb-gray:stream-read-char-no-hang ((stream function-stream))
+  (if (< (slot-value stream 'at) (length (slot-value stream 'text)))
+      (sb-gray:stream-read-char stream)
+      nil))
+
+(defmethod sb-gray:stream-listen ((stream function-stream))
+  (< (slot-value stream 'at) (length (slot-value stream 'text))))
+
+;; What was typed and is not read yet is forgotten.
+(defmethod sb-gray:stream-clear-input ((stream function-stream))
+  (setf (slot-value stream 'at) (length (slot-value stream 'text)))
+  nil)
 
 ;;; CLARA: where files come from
 ;;;

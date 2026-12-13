@@ -1853,16 +1853,18 @@ Rules:
     TRUENAME give strings. Nothing in the world's files may count on a
     pathname as an object (#423).
 - Questions, and the integer in a string (Julio's issues #222, #233 and
-  #234; DESIGN.md has what was decided). `*QUERY-IO*` holds the stream of
-  the terminal that a thread is at, and is where a question is written
-  and its answer read: lisp/console.lisp puts its stream there in
-  `start`, beside `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`, and the
-  REPL of lisp/terminal.lisp binds it to its window's stream beside
-  those two. Whatever comes to run a listener somewhere of its own does
-  the same, or what a form asks there is asked on the console; and under
-  SBCL a file of the world that reads from it reads SBCL's own terminal
-  unless it is bound, so a test binds it wherever it binds the other
-  two. Y-OR-N-P and YES-OR-NO-P are one function, `%ask`, in
+  #234; DESIGN.md has what was decided). `*TERMINAL-IO*` holds the stream
+  of the terminal that a thread is at (since 0.0.153; `*QUERY-IO*` held
+  it before), and `*QUERY-IO*` is a synonym stream for it, where a
+  question is written and its answer read: lisp/console.lisp puts its
+  stream into `*TERMINAL-IO*` in `start`, beside `*STANDARD-OUTPUT*` and
+  `*STANDARD-INPUT*`, and the REPL of lisp/terminal.lisp binds it to its
+  window's stream beside those two. Whatever comes to run a listener
+  somewhere of its own does the same, or what a form asks there is asked
+  on the console; and under SBCL a file of the world that reads from it
+  reads SBCL's own terminal unless it is bound, so a test binds
+  `*TERMINAL-IO*` wherever it binds the other two. Y-OR-N-P and
+  YES-OR-NO-P are one function, `%ask`, in
   lisp/boot.lisp under "Streams", and PARSE-INTEGER stands under
   "Characters, strings and vectors" with `%past-blanks`. SBCL's own are
   the second opinion on all three at every run: the host tests read the
@@ -1890,6 +1892,56 @@ Rules:
   END-OF-FILE alone, which is why no text has one.
   A session answers a question with `^A`, and the manual with
   `<kbd class="answer">` (below).
+- Streams (Julio's issues #390 and #389; DESIGN.md has what was decided,
+  "Streams that give characters and forms").
+  - `%STREAM` (lisp/boot.lisp, "Streams") has eleven slots.
+    kernel/lisp/print.c reads the ninth and the tenth, `kind` and `of`,
+    and writes a stream as `#<KIND {address}>`. A slot more, or one that
+    moves, changes both files.
+  - Every function that reads or writes begins with `%input` or
+    `%output`. They follow synonym and two-way streams to the stream
+    that reads or writes (`%leads-to`). A new function for streams
+    begins the same way.
+  - `%output`, `%input`, WRITE-STRING and FORMAT are what every written
+    string goes through. A call more in one of them is a collection more
+    for each string in the GC stress boot: one `eq` in FORMAT was 600
+    collections in one text. Tell NIL from T there with `if`.
+  - READ hands the reader a part of the stream's text (`%read`, which
+    stands behind HANDLER-BIND in lisp/boot.lisp because it binds a
+    handler). `%READ-FROM-STRING` takes a sixth argument for it: with
+    one, a text that stops short gives NIL and that argument, and
+    signals nothing. A seventh names the stream, which the reader's
+    condition keeps (STREAM-ERROR-STREAM). `%part-end` is
+    PARSE-INTEGER's, and the host tests read it, so READ's is
+    `%text-part-end`.
+  - The listener, the debugger and `%ask` call CLEAR-INPUT before they
+    read a line. Whatever else reads a line for itself at a terminal
+    does the same, or it takes what a form left unread.
+  - The host tests run under `sbcl --script`. There `*DEBUG-IO*` is a
+    two-way stream of SBCL's standard input and standard error, and
+    `*ERROR-OUTPUT*` is standard error: neither leads to `*TERMINAL-IO*`
+    as at an SBCL prompt. A host test of the debugger binds `*DEBUG-IO*`
+    to `(make-synonym-stream '*terminal-io*)` beside the other three,
+    and one that calls `clara.console:start` binds `*TERMINAL-IO*`,
+    which `start` sets.
+  - The evaluator's world has lisp/boot.lisp alone, where STREAM and
+    SATISFIES are not exported. A text of `evaluations` that prints one
+    of them prints `COMMON-LISP::STREAM` there and `STREAM` once
+    lisp/clos.lisp is loaded. Such a text asks for the datum instead, or
+    goes into `compilations`.
+  - The texts about streams are in `compilations` (kernel/lisp/lisp.c),
+    with four texts of 0.0.146 to 0.0.151, and a comment there says why.
+    A text of `evaluations` costs the GC stress boot a collection for
+    every call, some thousand for a text of that size. A text of
+    `compilations` runs in the two compiled passes alone, which stop at
+    200 and at 50 collections a text. A new text that only calls
+    functions of lisp/boot.lisp goes there. Count before a text goes
+    into `evaluations` (the program of `make sanitize` with a line in
+    `eval_texts` that writes each text's collections): the sanitized
+    kernel's stress boot took 2,411 s of its 2,700 on CI with 0.0.151,
+    and 2,126 s on main the same day. What that boot costs is the
+    collections times the heap that lisp/boot.lisp leaves, and the heap
+    grows with every definition in the file.
 - Floats (Julio's issue #280; DESIGN.md has what was decided). A float
   is a single one, 32 bits in the upper half of an immediate word
   (`LISP_SINGLE`, lisp.h), or a double one, an object of the type

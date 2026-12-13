@@ -373,6 +373,8 @@
 (defun class-of-kind (kind object)
   (cond ((eq kind 'class) (find-class (class-kind object)))
         ((eq kind 'integer) (get 'fixnum 'class))
+        ;; A stream says which of the classes below STREAM it is of, when it is of one (lisp/boot.lisp).
+        #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) 'class))
         (t (or (get kind 'class) (implied-class kind) (find-class 't)))))
 
 (defun class-of (object)
@@ -394,6 +396,8 @@
                (sequence t) (list sequence) (cons list) (null symbol list)
                (array t) (vector array sequence) (string vector) (bit-vector vector)
                (function t) (package t) (stream t)
+               (string-stream stream) (file-stream stream) (synonym-stream stream) (two-way-stream stream)
+               (broadcast-stream stream)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
                (generic-function function) (standard-generic-function generic-function)
                (method t) (standard-method method) (method-combination t)))

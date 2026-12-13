@@ -73,13 +73,21 @@
           floating-point-overflow floating-point-invalid-operation
           simple-condition-format-control simple-condition-format-arguments
           type-error-datum type-error-expected-type cell-error-name
-          stream-error end-of-file parse-error reader-error package-error package-error-package
+          stream-error stream-error-stream end-of-file parse-error reader-error
+          package-error package-error-package
           subseq warn room
-          *standard-output* *standard-input* *query-io* streamp
+          *standard-output* *standard-input* *terminal-io* *query-io* *debug-io* *error-output* *trace-output*
+          streamp open-stream-p input-stream-p output-stream-p interactive-stream-p stream-element-type
+          string-stream file-stream synonym-stream two-way-stream broadcast-stream
+          make-synonym-stream synonym-stream-symbol
+          make-two-way-stream two-way-stream-input-stream two-way-stream-output-stream
+          make-broadcast-stream broadcast-stream-streams
           write-string write-char write-line terpri fresh-line
-          prin1 princ print write write-to-string format formatter finish-output force-output
+          prin1 princ print write write-to-string format formatter finish-output force-output clear-output
           make-string-output-stream get-output-stream-string with-output-to-string
-          make-string-input-stream read-line read-from-string *read-eval* *read-suppress*
+          make-string-input-stream with-input-from-string with-open-stream
+          read-char unread-char peek-char read-char-no-hang listen clear-input read-line
+          read read-preserving-whitespace read-from-string *read-eval* *read-suppress*
           with-standard-io-syntax
           y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file
@@ -2976,7 +2984,21 @@
 (define-condition package-error (error)
   ((package :initarg :package :reader package-error-package)))
 
-(define-condition stream-error (error) ())
+;; What goes wrong with a stream keeps the stream. A condition that the
+;; reader makes keeps the stream that READ had its text from, and for a
+;; string that was read by itself the string and how far the reader came in
+;; it (kernel/lisp/builtin.c): the first to ask for the stream gets one
+;; that reads the rest of that string, and it stays the condition's.
+(define-condition stream-error (error)
+  ((stream :initarg :stream)))
+
+(defun stream-error-stream (condition)
+  (let ((found (%supplied (%condition-slots condition) 'stream)))
+    (unless found
+      (error "the slot ~A of ~S has no value" 'stream condition))
+    (if (consp (cadr found))
+        (rplaca (cdr found) (make-string-input-stream (car (cadr found)) (cdr (cadr found)))))
+    (cadr found)))
 (define-condition end-of-file (stream-error) ())
 (define-condition parse-error (error) ())
 (define-condition reader-error (parse-error stream-error) ())
@@ -3038,44 +3060,125 @@
 
 ;;; Streams
 ;;;
-;;; A stream is where characters go to, or come from. It is made of two
-;;; functions: one that is given a string to write, and one that gives the
-;;; next line that was read, or NIL when no more will come. The printer
-;;; makes strings (kernel/lisp/builtin.c), and whatever writes hands one to
-;;; a stream. *STANDARD-OUTPUT* begins as the substrate's own console; the
-;;; console that is written in Lisp (lisp/console.lisp) puts its stream
-;;; there when it starts.
+;;; A stream is where characters go to, or come from. One that is written
+;;; to has a function that is given a string: the printer makes strings
+;;; (kernel/lisp/builtin.c), and whatever writes hands one to a stream. One
+;;; that is read from has a text, the characters that came in and are not
+;;; read yet, and READ-CHAR, READ-LINE and READ take what they give from
+;;; there. The text of a string stream is its string. A stream that somebody
+;;; types at has a function as well, which gives the next line that was
+;;; typed, or NIL when no more will come: a line is what a person types, and
+;;; takes back until it is right, so a console hands over lines
+;;; (lisp/console.lisp), and each is the stream's text, with the new line
+;;; that ended it, until it is read.
 ;;;
-;;; *QUERY-IO* is the terminal that a thread is at: the console, or the
-;;; window of a listener that is in one (lisp/terminal.lisp). A question is
-;;; written there and its answer read there, wherever *STANDARD-OUTPUT* and
-;;; *STANDARD-INPUT* have been made to lead meanwhile. It begins as
-;;; *STANDARD-OUTPUT* does, and the console puts its stream there as well.
+;;; A stream can stand for others. A synonym stream is whatever stream a
+;;; variable holds at the moment, a two-way stream reads from one stream and
+;;; writes to another, and a broadcast stream writes to several. Whatever
+;;; reads or writes begins by finding the stream that the characters come
+;;; from or go to in the end (%INPUT, %OUTPUT).
+;;;
+;;; *TERMINAL-IO* is the terminal that a thread is at: the console, or the
+;;; window of a listener that is in one (lisp/terminal.lisp). *QUERY-IO*,
+;;; *DEBUG-IO*, *ERROR-OUTPUT* and *TRACE-OUTPUT* are synonym streams of it.
+;;; So a question is asked and answered at the terminal, the debugger speaks
+;;; there, and a warning and what TIME says are written there, wherever
+;;; *STANDARD-OUTPUT* and *STANDARD-INPUT* have been made to lead meanwhile;
+;;; and each of the four can be made to lead somewhere else by itself.
+;;; *STANDARD-OUTPUT* begins as the substrate's own console and
+;;; *STANDARD-INPUT* as a stream with nothing in it, and *TERMINAL-IO* as
+;;; the two of them. The console that is written in Lisp puts its stream in
+;;; all three when it starts.
+;;;
+;;; The printer writes a stream as its kind and its address
+;;; (kernel/lisp/print.c), by the ninth and the tenth of these slots: the
+;;; two change together.
 
 (defstruct %stream
   write       ; a function of a string, or NIL for a stream that cannot be written to
-  read        ; a function of no arguments, or NIL
+  read        ; a function of no arguments that gives the next line that came in, or NIL
   (fresh t)   ; nothing has been written since the last new line
-  parts       ; of a string stream: what was written, the last first
-  close)      ; a function of no arguments for CLOSE to call, when closing is more than letting go
+  parts       ; of a string stream that is written to: what was written, the last first
+  close       ; a function of no arguments for CLOSE to call, when closing is more than letting go
+  text        ; of a stream that is read from: what came in and is not all read yet, a string
+  (at 0)      ; how many of its characters are read,
+  (end 0)     ; and where it ends
+  kind        ; STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM or BROADCAST-STREAM, and NIL for any other
+  of          ; what a stream is made of that stands for others: a symbol, (input . output), or a list of streams
+  (open t))   ; CLOSE has not been called for it
 
 (defvar *standard-output* (make-%stream :write #'%console-write))
-(defvar *standard-input* (make-%stream))
-(defvar *query-io* *standard-output*)
+(defvar *standard-input* (make-%stream :text ""))
+(defvar *terminal-io* (make-%stream :kind 'two-way-stream :of (cons *standard-input* *standard-output*)))
+(defvar *query-io* (make-%stream :kind 'synonym-stream :of '*terminal-io*))
+(defvar *debug-io* (make-%stream :kind 'synonym-stream :of '*terminal-io*))
+(defvar *error-output* (make-%stream :kind 'synonym-stream :of '*terminal-io*))
+(defvar *trace-output* (make-%stream :kind 'synonym-stream :of '*terminal-io*))
 
 (defun streamp (object)
   (%stream-p object))
 
-(defun %output (stream)
-  (cond ((or (null stream) (eq stream t)) *standard-output*)
-        ((and (%stream-p stream) (%stream-write stream)) stream)
-        (t (error "~S is not a stream that can be written to" stream))))
+;; The stream that STREAM stands for in the end, to be written to when
+;; OUTPUT is true and to be read from otherwise: the stream of a synonym
+;; stream's variable, and the one side of a two-way stream, as often as it
+;; takes. A stream that stands for itself has no end, and is an error.
+(defun %leads-to (stream output)
+  (let ((steps 0))
+    (loop
+      (unless (%stream-p stream)
+        (%type-error stream 'stream "~S is not a stream" stream))
+      (let ((kind (%stream-kind stream)))
+        (cond ((not (%stream-open stream))
+               (error (if output
+                          "a stream that is closed takes nothing more"
+                          "a stream that is closed gives nothing more")))
+              ((eq kind 'synonym-stream)
+               (setq stream (symbol-value (%stream-of stream))))
+              ((eq kind 'two-way-stream)
+               (setq stream (if output (cdr (%stream-of stream)) (car (%stream-of stream)))))
+              (t (return stream))))
+      (setq steps (1+ steps))
+      (when (> steps 64)
+        (error "a synonym stream that leads back to itself is no stream to write to or to read from")))))
 
-(defun write-string (string &optional stream)
-  (let ((stream (%output stream)) (length (length string)))
+;; Where what is written to STREAM goes: NIL is *STANDARD-OUTPUT* and T is
+;; *TERMINAL-IO*.
+(defun %output (stream)
+  (if stream
+      (if (eq stream t) (setq stream *terminal-io*))
+      (setq stream *standard-output*))
+  (if (and (%stream-p stream) (%stream-write stream))
+      stream
+      (let ((end (and (%stream-p stream) (%leads-to stream t))))
+        (unless (and end (%stream-write end))
+          (%type-error stream '(and stream (satisfies output-stream-p))
+                       "~S is not a stream that can be written to" stream))
+        end)))
+
+;; Where what is read from STREAM comes from: NIL is *STANDARD-INPUT* and T
+;; is *TERMINAL-IO*.
+(defun %input (stream)
+  (if stream
+      (if (eq stream t) (setq stream *terminal-io*))
+      (setq stream *standard-input*))
+  (if (and (%stream-p stream) (or (%stream-read stream) (%stream-text stream)))
+      stream
+      (let ((end (and (%stream-p stream) (%leads-to stream nil))))
+        (unless (and end (or (%stream-read end) (%stream-text end)))
+          (%type-error stream '(and stream (satisfies input-stream-p))
+                       "~S is not a stream that can be read from" stream))
+        end)))
+
+;; START and END bound what is written of the string. (A string that is
+;; written whole, which most are, is told from one that is not without a
+;; call.)
+(defun write-string (string &optional stream &key start end)
+  (let* ((stream (%output stream))
+         (text (if start (subseq string start end) (if end (subseq string 0 end) string)))
+         (length (length text)))
     (when (plusp length)
-      (funcall (%stream-write stream) string)
-      (setf (%stream-fresh stream) (char= (char string (1- length)) #\Newline)))
+      (funcall (%stream-write stream) text)
+      (setf (%stream-fresh stream) (char= (char text (1- length)) #\Newline)))
     string))
 
 (defun write-char (character &optional stream)
@@ -3087,13 +3190,14 @@
   nil)
 
 (defun fresh-line (&optional stream)
-  (unless (%stream-fresh (%output stream))
-    (terpri stream)
-    t))
+  (let ((stream (%output stream)))
+    (unless (%stream-fresh stream)
+      (write-string (string #\Newline) stream)
+      t)))
 
-(defun write-line (string &optional stream)
-  (write-string string stream)
-  (terpri stream)
+(defun write-line (string &optional stream &key start end)
+  (write-string string stream :start start :end end)
+  (write-string (string #\Newline) stream)
   string)
 
 (defun prin1 (object &optional stream)
@@ -3105,8 +3209,8 @@
   object)
 
 (defun print (object &optional stream)
-  (terpri stream)
-  (prin1 object stream)
+  (write-string (string #\Newline) stream)
+  (write-string (prin1-to-string object) stream)
   (write-string " " stream)
   object)
 
@@ -3126,15 +3230,21 @@
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded
 
-;; T is *STANDARD-OUTPUT*, and NIL is no stream at all: the string itself.
+;; T is *STANDARD-OUTPUT* here, which it is nowhere else, and NIL is no
+;; stream at all: the string itself.
 ;; The substrate makes the text of a control string that has no more in it
 ;; than its five directives, ~A ~S ~D ~% and ~~, and for any other it gives
 ;; the character that it stopped at. Such a control string is
 ;; lisp/format.lisp's to do, which is also told whether the text begins a
 ;; line, for a ~& at its beginning. A function in the control string's
 ;; place is called with the stream and the arguments, and writes there
-;; what it has to write.
+;; what it has to write. (Nothing is called to tell NIL from T: a FORMAT
+;; that makes a string is the most common one, and a call is a collection
+;; in the boot that collects at every safe point.)
 (defun format (destination control &rest arguments)
+  (if destination
+      (if (eq destination t)
+          (setq destination *standard-output*)))
   (if (functionp control)
       (if destination
           (progn (apply control (%output destination) arguments) nil)
@@ -3172,17 +3282,23 @@
       (write-string text stream)
       left)))
 
-;; What is written reaches its stream at once, so there is nothing to finish.
+;; What is written reaches its stream at once, so there is nothing to
+;; finish, and nothing that could still be taken back.
 (defun finish-output (&optional stream)
-  (declare (ignore stream))
+  (%output stream)
   nil)
 
 (defun force-output (&optional stream)
-  (declare (ignore stream))
+  (%output stream)
   nil)
 
-(defun make-string-output-stream ()
-  (let ((stream (make-%stream)))
+(defun clear-output (&optional stream)
+  (%output stream)
+  nil)
+
+(defun make-string-output-stream (&key element-type)
+  (declare (ignore element-type))
+  (let ((stream (make-%stream :kind 'string-stream)))
     (setf (%stream-write stream)
           (lambda (string)
             (setf (%stream-parts stream) (cons string (%stream-parts stream)))))
@@ -3193,32 +3309,279 @@
     (setf (%stream-parts stream) nil)
     (%join parts)))
 
-(defmacro with-output-to-string ((variable) &body body)
-  `(let ((,variable (make-string-output-stream)))
-     ,@body
-     (get-output-stream-string ,variable)))
+;; The declarations that a body begins with, and the forms behind them.
+(defun %split-body (body)
+  (let ((declarations nil))
+    (loop
+      (unless (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
+        (return))
+      (setq declarations (cons (car body) declarations)
+            body (cdr body)))
+    (values (reverse declarations) body)))
 
-;; The lines of a string, one at a time.
-(defun make-string-input-stream (string)
-  (let ((start 0) (length (length string)))
-    (make-%stream
-     :read (lambda ()
-             (when (< start length)
-               (let ((end start))
-                 (loop
-                   (when (or (= end length) (char= (char string end) #\Newline))
-                     (return))
-                   (setq end (1+ end)))
-                 (prog1 (subseq string start end)
-                   (setq start (min (1+ end) length)))))))))
+;; A stream whose characters go to the end of STRING, which has a fill
+;; pointer.
+(defun %string-output-to (string)
+  (unless (and (stringp string) (array-has-fill-pointer-p string))
+    (%type-error string '(and string (satisfies array-has-fill-pointer-p))
+                 "WITH-OUTPUT-TO-STRING writes to a string that has a fill pointer, and ~S is not one" string))
+  (make-%stream :kind 'string-stream
+                :write (lambda (text)
+                         (dotimes (i (length text))
+                           (vector-push-extend (char text i) string)))))
 
-(defun read-line (&optional stream (eof-error-p t) eof-value)
-  (let* ((stream (if (or (null stream) (eq stream t)) *standard-input* stream))
-         (read (and (%stream-p stream) (%stream-read stream)))
-         (line (if read (funcall read))))
-    (cond (line (values line nil))
-          (eof-error-p (error 'end-of-file))
-          (t (values eof-value t)))))
+;; What the forms write to the stream, as a string. With a string behind
+;; the variable, one that has a fill pointer, what is written goes to the
+;; end of that string instead, and the values are those of the forms.
+(defmacro with-output-to-string ((variable &optional string &key (element-type nil typed)) &body body)
+  (multiple-value-bind (declarations forms) (%split-body body)
+    (let ((stream (gensym)))
+      (if string
+          `(let ((,stream (%string-output-to ,string)))
+             ,@(if typed (list element-type))
+             (let ((,variable ,stream))
+               ,@declarations
+               (unwind-protect (progn ,@forms)
+                 (close ,stream))))
+          `(let ((,stream (make-string-output-stream ,@(if typed `(:element-type ,element-type)))))
+             (let ((,variable ,stream))
+               ,@declarations
+               ,@forms)
+             (get-output-stream-string ,stream))))))
+
+;; A blank to the reader: what it passes over between two forms
+;; (kernel/lisp/read.c).
+(defun %blank-p (character)
+  (let ((code (char-code character)))
+    (or (= code 32) (= code 10) (= code 9) (= code 13) (= code 12))))
+
+;; A stream that reads the characters of STRING from START to END. The
+;; string is not copied when it is a simple one: the stream reads what the
+;; string holds when it is read.
+(defun make-string-input-stream (string &optional (start 0) end)
+  (unless (stringp string)
+    (%type-error string 'string "a string stream reads from a string, and ~S is not one" string))
+  (let ((end (or end (length string))))
+    (unless (and (integerp start) (integerp end) (<= 0 start end (length string)))
+      (error "the characters from ~S to ~S are no part of ~S" start end string))
+    (make-%stream :text (if (simple-string-p string) string (subseq string 0))
+                  :at start :end end :kind 'string-stream)))
+
+;; The next line that came in on STREAM is its text from here on, behind
+;; what was not read yet, and with the new line that ended it. NIL when no
+;; more will come.
+(defun %more (stream)
+  (let* ((read (%stream-read stream))
+         (line (and read (funcall read))))
+    (when line
+      (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
+        (setq text (if (and text (< at end))
+                       (%string-append (subseq text at end) line (string #\Newline))
+                       (%string-append line (string #\Newline))))
+        (setf (%stream-text stream) text
+              (%stream-at stream) 0
+              (%stream-end stream) (length text)))
+      t)))
+
+;; Nothing is left to read: the condition END-OF-FILE, which keeps the
+;; stream, or the value that was asked for in its place.
+(defun %at-end (stream eof-error-p eof-value)
+  (if eof-error-p
+      (error (%make-condition 'end-of-file "nothing is left to read from the stream" (list 'stream stream)))
+      eof-value))
+
+(defun read-char (&optional stream (eof-error-p t) eof-value recursive-p)
+  (declare (ignore recursive-p))
+  (let ((stream (%input stream)))
+    (loop
+      (let ((at (%stream-at stream)))
+        (when (< at (%stream-end stream))
+          (setf (%stream-at stream) (1+ at))
+          (return (char (%stream-text stream) at))))
+      (unless (%more stream)
+        (return (%at-end stream eof-error-p eof-value))))))
+
+;; The character that READ-CHAR gave last is the next one again.
+(defun unread-char (character &optional stream)
+  (let* ((stream (%input stream)) (at (%stream-at stream)))
+    (unless (and (plusp at) (eql (char (%stream-text stream) (1- at)) character))
+      (error "UNREAD-CHAR puts back the character that was read last, and ~S is not that" character))
+    (setf (%stream-at stream) (1- at))
+    nil))
+
+;; The next character, which stays the next one. With T the blanks before
+;; it are read first, and with a character everything before the next one
+;; like it.
+(defun peek-char (&optional peek-type stream (eof-error-p t) eof-value recursive-p)
+  (declare (ignore recursive-p))
+  (let ((stream (%input stream)))
+    (loop
+      (let ((at (%stream-at stream)))
+        (if (< at (%stream-end stream))
+            (let ((character (char (%stream-text stream) at)))
+              (when (cond ((null peek-type) t)
+                          ((eq peek-type t) (not (%blank-p character)))
+                          (t (char= character peek-type)))
+                (return character))
+              (setf (%stream-at stream) (1+ at)))
+            (unless (%more stream)
+              (return (%at-end stream eof-error-p eof-value))))))))
+
+;; A character that is there to be read without waiting for one. A line
+;; that is typed is waited for, so NIL where the next character would be
+;; the first of one.
+(defun read-char-no-hang (&optional stream (eof-error-p t) eof-value recursive-p)
+  (declare (ignore recursive-p))
+  (let ((stream (%input stream)))
+    (cond ((< (%stream-at stream) (%stream-end stream)) (read-char stream))
+          ((%stream-read stream) nil)
+          (t (%at-end stream eof-error-p eof-value)))))
+
+(defun listen (&optional stream)
+  (let ((stream (%input stream)))
+    (< (%stream-at stream) (%stream-end stream))))
+
+;; What was typed and is not read yet is forgotten. The characters of a
+;; string stay.
+(defun clear-input (&optional stream)
+  (let ((stream (%input stream)))
+    (when (%stream-read stream)
+      (setf (%stream-at stream) (%stream-end stream)))
+    nil))
+
+;; A line, without the new line that ends it, and whether it ended without
+;; one because the stream did. With nothing of a line read yet, a stream
+;; that gives lines is asked for the next one as it stands.
+(defun read-line (&optional stream (eof-error-p t) eof-value recursive-p)
+  (declare (ignore recursive-p))
+  (let* ((stream (%input stream)) (at (%stream-at stream)) (end (%stream-end stream)))
+    (if (< at end)
+        (let ((text (%stream-text stream)) (stop at))
+          (loop
+            (when (or (= stop end) (char= (char text stop) #\Newline))
+              (return))
+            (setq stop (1+ stop)))
+          (setf (%stream-at stream) (min (1+ stop) end))
+          (values (subseq text at stop) (= stop end)))
+        (let* ((read (%stream-read stream)) (line (if read (funcall read))))
+          (if line
+              (values line nil)
+              (values (%at-end stream eof-error-p eof-value) t))))))
+
+;; A stream that reads the characters of a string for as long as the forms
+;; run, and is closed when they are left. :START and :END bound what it
+;; reads, and the place behind :INDEX is told how far the reading came when
+;; the forms end by themselves. What stands behind the string is evaluated
+;; in the order in which it is written, and none of it where a declaration
+;; of the body reaches.
+(defmacro with-input-from-string ((variable string &rest options) &body body)
+  (let ((stream (gensym)) (text (gensym)) (start nil) (end nil) (index nil) (indexed nil) (bindings nil))
+    (do ((rest options (cddr rest)))
+        ((null rest))
+      (let ((value (gensym)))
+        (case (car rest)
+          (:start (setq bindings (cons (list value (cadr rest)) bindings))
+                  (unless start (setq start value)))
+          (:end (setq bindings (cons (list value (cadr rest)) bindings))
+                (unless end (setq end value)))
+          (:index (unless indexed (setq index (cadr rest) indexed t)))
+          (t (error "WITH-INPUT-FROM-STRING takes :START, :END and :INDEX, and not ~S" (car rest))))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(let* ((,text ,string)
+              ,@(reverse bindings)
+              (,stream (make-string-input-stream ,text ,(or start 0) ,end)))
+         (let ((,variable ,stream))
+           ,@declarations
+           (unwind-protect
+                ,(if indexed
+                     `(multiple-value-prog1 (progn ,@forms)
+                        (setf ,index (%stream-at ,stream)))
+                     `(progn ,@forms))
+             (close ,stream)))))))
+
+;; The stream is closed whichever way control leaves the forms.
+(defmacro with-open-stream ((variable stream) &body body)
+  (let ((opened (gensym)) (whole (gensym)))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(let ((,opened ,stream) (,whole nil))
+         (let ((,variable ,opened))
+           ,@declarations
+           (unwind-protect (multiple-value-prog1 (progn ,@forms) (setq ,whole t))
+             (close ,opened :abort (not ,whole))))))))
+
+;;; Streams that stand for others
+
+(defun %the-stream (object)
+  (unless (%stream-p object)
+    (%type-error object 'stream "~S is not a stream" object))
+  object)
+
+;; What a stream of a KIND is made of.
+(defun %made-of (stream kind)
+  (unless (and (%stream-p stream) (eq (%stream-kind stream) kind))
+    (%type-error stream kind "~S is not a stream of the type ~S" stream kind))
+  (%stream-of stream))
+
+(defun make-synonym-stream (symbol)
+  (unless (symbolp symbol)
+    (%type-error symbol 'symbol "a synonym stream is the stream of a variable, and ~S is not the name of one" symbol))
+  (make-%stream :kind 'synonym-stream :of symbol))
+
+(defun synonym-stream-symbol (stream)
+  (%made-of stream 'synonym-stream))
+
+(defun make-two-way-stream (input output)
+  (unless (and (%stream-p input) (input-stream-p input))
+    (%type-error input '(and stream (satisfies input-stream-p)) "~S is not a stream that can be read from" input))
+  (unless (and (%stream-p output) (output-stream-p output))
+    (%type-error output '(and stream (satisfies output-stream-p)) "~S is not a stream that can be written to" output))
+  (make-%stream :kind 'two-way-stream :of (cons input output)))
+
+(defun two-way-stream-input-stream (stream)
+  (car (%made-of stream 'two-way-stream)))
+
+(defun two-way-stream-output-stream (stream)
+  (cdr (%made-of stream 'two-way-stream)))
+
+;; What is written to a broadcast stream is written to each of its streams,
+;; and to nobody when it has none.
+(defun make-broadcast-stream (&rest streams)
+  (dolist (stream streams)
+    (unless (and (%stream-p stream) (output-stream-p stream))
+      (%type-error stream '(and stream (satisfies output-stream-p)) "~S is not a stream that can be written to" stream)))
+  (make-%stream :kind 'broadcast-stream :of streams
+                :write (lambda (string)
+                         (dolist (stream streams)
+                           (write-string string stream)))))
+
+(defun broadcast-stream-streams (stream)
+  (%made-of stream 'broadcast-stream))
+
+;;; What a stream says of itself
+
+(defun open-stream-p (stream)
+  (%stream-open (%the-stream stream)))
+
+(defun input-stream-p (stream)
+  (let ((kind (%stream-kind (%the-stream stream))))
+    (cond ((eq kind 'synonym-stream) (input-stream-p (symbol-value (%stream-of stream))))
+          ((eq kind 'two-way-stream) t)
+          ((or (%stream-read stream) (%stream-text stream)) t))))
+
+(defun output-stream-p (stream)
+  (let ((kind (%stream-kind (%the-stream stream))))
+    (cond ((eq kind 'synonym-stream) (output-stream-p (symbol-value (%stream-of stream))))
+          ((eq kind 'two-way-stream) t)
+          ((%stream-write stream) t))))
+
+;; Is somebody typing at the other end? A stream that gives the lines that
+;; are typed is taken for one that somebody is at.
+(defun interactive-stream-p (stream)
+  (if (and (input-stream-p stream) (%stream-read (%leads-to stream nil))) t))
+
+(defun stream-element-type (stream)
+  (%the-stream stream)
+  'character)
 
 ;; Whether the reader evaluates the form after a #. (kernel/lisp/read.c).
 ;; Whoever reads a text that is nobody's program, what came over a network
@@ -3277,7 +3640,8 @@
 ;; and then what an answer looks like. The answer is the line that is typed:
 ;; all of it, with spaces around it or without, when the WHOLE word is
 ;; wanted, and otherwise its first character. Any other line is told what
-;; to type, and the question is asked again.
+;; to type, and the question is asked again. What was typed before the
+;; question and not read is no answer to it, and is forgotten.
 (defun %ask (yes no whole control arguments)
   (let ((question (if control (apply #'format nil control arguments))))
     (loop
@@ -3286,6 +3650,7 @@
         (write-string question *query-io*)
         (write-string " " *query-io*))
       (format *query-io* "(~A or ~A) " yes no)
+      (clear-input *query-io*)
       (let* ((line (read-line *query-io*))
              (answer (if whole (string-trim " " line) (subseq line 0 (min 1 (length line))))))
         (cond ((string-equal answer yes) (return t))
@@ -3435,7 +3800,7 @@
 ;; and makes the file of a name out of all of it when it is closed: a file
 ;; is written whole.
 (defun %output-file (name text)
-  (let ((stream (make-%stream)))
+  (let ((stream (make-%stream :kind 'file-stream)))
     (setf (%stream-parts stream) (if text (list text))
           (%stream-write stream) (lambda (string)
                                    (setf (%stream-parts stream) (cons string (%stream-parts stream))))
@@ -3443,7 +3808,7 @@
                                    (%write-file name (get-output-stream-string stream))))
     stream))
 
-;; A file to read from, a line at a time, or to write to. A file that is
+;; A file to read from or to write to. A file that is
 ;; there already is an error unless :IF-EXISTS says what to do about it:
 ;; :SUPERSEDE, a new file in its place; :APPEND, what is written goes after
 ;; what the file holds; NIL, no stream. A file that is not there is made
@@ -3456,7 +3821,9 @@
   (case direction
     (:input
      (if (or (eq if-does-not-exist :error) (probe-file name))
-         (make-string-input-stream (%file-text name))))
+         (let ((stream (make-string-input-stream (%file-text name))))
+           (setf (%stream-kind stream) 'file-stream)
+           stream)))
     (:output
      (let ((there (probe-file name)))
        (cond ((and there (eq if-exists :error))
@@ -3470,15 +3837,25 @@
              (t (%output-file name (if (and there (eq if-exists :append)) (%file-text name)))))))
     (t (error "OPEN: a file is opened for :INPUT or for :OUTPUT, and not for ~S" direction))))
 
+;; What a stream that was closed is written with: it takes nothing more.
+(defun %closed (string)
+  (declare (ignore string))
+  (error "a stream that is closed takes nothing more"))
+
 ;; A stream that is closed gives nothing more, and takes nothing. A file
 ;; that was written to is made now, unless ABORT says that it is not to be.
+;; A stream that stands for others is closed by itself: they stay open.
 (defun close (stream &key abort)
-  (unless (%stream-p stream)
-    (error "~S is not a stream" stream))
-  (let ((close (%stream-close stream)))
+  (let ((close (%stream-close (%the-stream stream))))
+    (when (or (%stream-read stream) (%stream-text stream))
+      (setf (%stream-text stream) ""))
+    (when (%stream-write stream)
+      (setf (%stream-write stream) #'%closed))
     (setf (%stream-read stream) nil
-          (%stream-write stream) nil
-          (%stream-close stream) nil)
+          (%stream-at stream) 0
+          (%stream-end stream) 0
+          (%stream-close stream) nil
+          (%stream-open stream) nil)
     (if (and close (not abort))
         (funcall close)))
   t)
@@ -3660,8 +4037,8 @@
   (let ((start (gensym)))
     `(let ((,start (get-internal-real-time)))
        (multiple-value-prog1 ,form
-         (fresh-line)
-         (format t "~D milliseconds~%"
+         (fresh-line *trace-output*)
+         (format *trace-output* "~D milliseconds~%"
                  (* (floor 1000 internal-time-units-per-second) (- (get-internal-real-time) ,start)))))))
 
 ;;; Handlers and restarts
@@ -3719,6 +4096,101 @@
   (or (eq type of)
       (eq of t)
       (some (lambda (parent) (%of-type parent of)) (car (get type '%condition)))))
+
+;;; READ: the next form of a stream
+;;;
+;;; The reader reads a text that is all there (kernel/lisp/read.c), and is
+;;; handed its characters anew at every call. So READ hands it a part of
+;;; the stream's text, as a string of its own: some hundred characters, and
+;;; on to the end of the line that they stop in, since a part that ends
+;;; with a line ends no name and no number early. Where the reader refuses
+;;; a text, the line and the column that it names are counted from where
+;;; this form began to be read. When the form goes on behind the part, the next
+;;; part is twice as long. The reader says so in two ways: the text stops
+;;; short, or the form was read up to the part's last character, which is
+;;; the new line that the part ends with and belongs to a form only behind
+;;; a backslash. When the text itself stops short, a stream that gives
+;;; lines is asked for the next line, and one that has no more to give is
+;;; at its end in the middle of a form, which is END-OF-FILE whatever
+;;; EOF-ERROR-P says. Nothing of a form is evaluated before the form is all
+;;; there (#., kernel/lisp/read.c).
+;;;
+;;; A form that cannot be read is passed over, so that whoever reads on
+;;; reads what comes behind it.
+
+;; Where the part of a text ends that begins at AT and has SIZE characters
+;; or more: behind the end of the line that those stop in, or at END.
+(defun %text-part-end (text at end size)
+  (let ((to (+ at size)))
+    (loop
+      (when (>= to end)
+        (return end))
+      (when (char= (char text to) #\Newline)
+        (return (1+ to)))
+      (setq to (1+ to)))))
+
+;; The form that begins the text of a stream could not be read. The text
+;; goes on behind the form, where a reader that makes nothing of a form
+;; finds its end (*READ-SUPPRESS*), and behind its first character when
+;; that reader cannot say either.
+(defun %pass-over (stream)
+  (let ((at (%stream-at stream)) (end (%stream-end stream)))
+    (when (< at end)
+      (let ((behind (handler-case (let ((*read-suppress* t))
+                                    (nth-value 1 (%read-from-string (subseq (%stream-text stream) at end) 0 nil nil nil)))
+                      (error () nil))))
+        (setf (%stream-at stream) (if behind (+ at behind) (1+ at)))))))
+
+;; A stream that ends in the middle of a form: END-OF-FILE, which says
+;; what the text ends in, in the reader's words.
+(defun %stops-short (stream)
+  (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
+    (setf (%stream-at stream) end)
+    (error (%make-condition 'end-of-file
+                            (handler-case (progn (%read-from-string (subseq text at end) 0 nil nil t)
+                                                 "the stream ends in the middle of a form")
+                              (error (condition) (princ-to-string condition)))
+                            (list 'stream stream)))))
+
+;; PRESERVE leaves the blank behind the form to be read, which READ takes
+;; along.
+(defun %read (stream eof-error-p eof-value preserve)
+  (let ((stream (%input stream)) (size 512))
+    (loop
+      (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
+        (if (= at end)
+            (unless (%more stream)
+              (return (%at-end stream eof-error-p eof-value)))
+            (let ((to (%text-part-end text at end size)))
+              (multiple-value-bind (form position)
+                  (handler-bind ((error (lambda (condition)
+                                          (declare (ignore condition))
+                                          (%pass-over stream))))
+                    (%read-from-string (subseq text at to) 0 nil nil nil :short stream))
+                (cond ((eq position :short)
+                       (cond ((< to end) (setq size (* 2 (- to at))))
+                             ((%more stream))
+                             (t (%stops-short stream))))
+                      ((null position)
+                       ;; Blanks and comments were all that the part held.
+                       (setf (%stream-at stream) to))
+                      ((and (= (+ at position) to) (< to end))
+                       (setq size (* 2 (- to at))))
+                      (t
+                       (let ((behind (+ at position)))
+                         (setf (%stream-at stream)
+                               (if (and (not preserve) (< behind end) (%blank-p (char text behind)))
+                                   (1+ behind)
+                                   behind)))
+                       (return form))))))))))
+
+(defun read (&optional stream (eof-error-p t) eof-value recursive-p)
+  (declare (ignore recursive-p))
+  (%read stream eof-error-p eof-value nil))
+
+(defun read-preserving-whitespace (&optional stream (eof-error-p t) eof-value recursive-p)
+  (declare (ignore recursive-p))
+  (%read stream eof-error-p eof-value t))
 
 ;; A restart: its name; what it says for itself, a string, a function of a
 ;; stream, or NIL for its name; its function; the function that asks for
@@ -3911,8 +4383,8 @@
       (funcall debugger condition)))
   (let ((restart (find-restart 'abort condition)))
     (when restart
-      (fresh-line *query-io*)
-      (format *query-io* "~A: ~A" what condition)
+      (fresh-line *debug-io*)
+      (format *debug-io* "~A: ~A" what condition)
       (invoke-restart restart)))
   (%unhandled condition))
 
@@ -3948,9 +4420,9 @@
   (restart-case (error (%cerror-condition datum arguments))
     (continue () :report (lambda (stream) (apply #'format stream continue-control arguments)) nil)))
 
-;; With no handler for it, a warning is written down and the program goes
-;; on. A handler that wants it neither written nor in the way invokes
-;; MUFFLE-WARNING.
+;; With no handler for it, a warning is written down, on *ERROR-OUTPUT*,
+;; and the program goes on. A handler that wants it neither written nor in
+;; the way invokes MUFFLE-WARNING.
 (defun warn (datum &rest arguments)
   (let ((condition (apply #'%condition 'simple-warning datum arguments)))
     (unless (%of-type (%condition-type condition) 'warning)
@@ -3959,10 +4431,11 @@
                               (list 'datum condition 'expected-type 'warning))))
     (restart-case (signal condition)
       (muffle-warning () :report "Skip the warning." (return-from warn nil)))
-    (fresh-line)
-    (write-string "warning: ")
-    (princ condition)
-    (terpri)
+    (let ((stream (%output *error-output*)))
+      (fresh-line stream)
+      (write-string "warning: " stream)
+      (princ condition stream)
+      (terpri stream))
     nil))
 
 ;; (assert test [(place...) [datum argument...]]): NIL when the test is
@@ -4194,8 +4667,8 @@
 ;; The substrate calls this when a thread ends with a condition that
 ;; nothing handled: nobody may ever ask what became of the thread.
 (defun %thread-failed (thread condition)
-  (fresh-line)
-  (format t "error in ~S: ~A~%" thread condition))
+  (fresh-line *error-output*)
+  (format *error-output* "error in ~S: ~A~%" thread condition))
 
 (defun make-thread (function &key name)
   (%make-thread function name))

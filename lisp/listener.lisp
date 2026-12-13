@@ -10,9 +10,11 @@
 ;;;; on ClaraOS are the console (lisp/console.lisp): what is typed on the
 ;;;; serial port, or on a keyboard. A listener in a window binds the two to
 ;;;; the window's stream, and is this one all the same (lisp/terminal.lisp).
-;;;; A question that a form asks (Y-OR-N-P) is asked on *QUERY-IO*, which is
-;;;; the console's stream here and the window's there, wherever the form
-;;;; has made the other two lead.
+;;;; A question that a form asks (Y-OR-N-P) is asked on *QUERY-IO*, which
+;;;; stands for *TERMINAL-IO*: the console's stream here and the window's
+;;;; there, wherever the form has made the other two lead. A warning is
+;;;; written there too (*ERROR-OUTPUT*), and the debugger speaks there
+;;;; (*DEBUG-IO*).
 ;;;; Under SBCL the tests in lisp/host/ run it on strings.
 ;;;;
 ;;;; What was typed is gone once it has been evaluated, and what it defined
@@ -154,6 +156,8 @@
 
 ;; Read and answer until the input ends. Ctrl-C at the prompt gives up the
 ;; line and the form that it was to go on, with what the reader has of it.
+;; What a form left unread of a line that it asked for is forgotten at the
+;; prompt (READ-CHAR): the next line that is typed is the next to be read.
 ;; Every listener begins with the ten variables of a prompt at NIL and
 ;; keeps its own from there, so * in one window is that window's last value.
 (defun answer-lines ()
@@ -161,6 +165,7 @@
         (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil))
     (loop
       (write-string (if (zerop (length text)) "> " "  "))
+      (clear-input *standard-input*)
       (let ((line (handler-case (let ((*begun* text))
                                   (read-line *standard-input* nil))
                     (clara:keyboard-interrupt () :given-up))))
@@ -192,7 +197,7 @@
 ;;; INVOKE-DEBUGGER: the function that INVOKE-DEBUGGER calls, with the
 ;;; condition (CLARA:PROVIDE-DEBUGGER, lisp/boot.lisp). The form has not
 ;;; been left then. So the debugger says what happened and which restarts
-;;; are in force, and reads lines as a listener does, on *QUERY-IO*, the
+;;; are in force, and reads lines as a listener does, on *DEBUG-IO*, the
 ;;; terminal that the thread is at: the number of a restart or its name
 ;;; invokes the restart, which is the way out; the name of a command does
 ;;; what the command is for; and anything else is a form, which is
@@ -441,6 +446,7 @@
 ;; The form of a line that is asked for on STREAM, or *NOTHING* when none
 ;; came that can be read.
 (defun asked (stream)
+  (clear-input stream)
   (let ((line (read-line stream nil)))
     (if line
         (handler-case (read-from-string line nil *nothing*)
@@ -564,7 +570,7 @@
     (let* ((*level* (1+ *level*))
            (*frames* (calls))
            (*frame* 0)
-           (stream *query-io*)
+           (stream *debug-io*)
            (restarts (handler-case (compute-restarts condition)
                        (error () nil)))
            (text "") (given (list nil)))
@@ -578,6 +584,7 @@
                (if (= *level* 1)
                    (format stream "~D] " *frame*)
                    (format stream "~D[~D] " *frame* *level*))))
+        (clear-input stream)
         (let ((line (handler-case (let ((*begun* text))
                                     (read-line stream nil))
                       (clara:keyboard-interrupt () :given-up))))

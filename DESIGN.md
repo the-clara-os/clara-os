@@ -4960,7 +4960,9 @@ line from it, `prompt-for-cd` makes a rating of that line with
   (issue #389). What a program sees of it is the same: what is
   written there is asked at the terminal and what is read there was typed
   at it, whatever `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*` are bound to
-  meanwhile.
+  meanwhile. (Since 0.0.153 both are here: `*TERMINAL-IO*` holds the
+  terminal's stream, and `*QUERY-IO*` is a synonym stream for it. See
+  "Streams that give characters and forms" below.)
 - The other way was one stream for everybody, which writes to whatever
   `*STANDARD-OUTPUT*` is at the moment and reads from `*STANDARD-INPUT*`:
   nothing but lisp/boot.lisp would have changed. But a form that leads its
@@ -4968,7 +4970,9 @@ line from it, `prompt-for-cd` makes a rating of that line with
   sits at the terminal would wait for a question that never shows: that
   is the one thing the variable is there to prevent.
 - So `*QUERY-IO*` and `*STANDARD-OUTPUT*` are one stream at a prompt, where
-  SBCL has two. Nothing should lean on that.
+  SBCL has two. Nothing should lean on that. (Since 0.0.153 it is
+  `*TERMINAL-IO*` that is the same stream as `*STANDARD-OUTPUT*` at a
+  prompt, and `*QUERY-IO*` leads to it.)
 - A thread that is neither the console's listener nor a window's has the
   console for its terminal, as it has it for its output: a thread that a
   form made, an application, a command of the launcher. What such a
@@ -4992,7 +4996,9 @@ line from it, `prompt-for-cd` makes a rating of that line with
   here: `yes` is a yes, and a line with nothing in it, or one that begins
   with a blank, is asked again, as there. YES-OR-NO-P takes the line
   without the spaces around it, and it is spaces alone that SBCL takes
-  off as well.
+  off as well. (Since 0.0.152 a stream gives characters too. A question
+  still takes a line, and forgets first what a form left unread of a
+  line before.)
 - The question is made before anything is written, so a control string
   that FORMAT refuses writes nothing, not half a question.
 - At the end of what there is to read, Ctrl-D at a terminal, a question
@@ -5682,7 +5688,8 @@ came with them.
   CONTINUE, STORE-VALUE and USE-VALUE do nothing when there is none.
 - **WARN writes the warning on standard output**, after "warning: ",
   when no handler took it and none muffled it. There is no stream for
-  errors apart from that one.
+  errors apart from that one. (Since 0.0.153 there is: WARN writes to
+  `*ERROR-OUTPUT*`, which leads to the terminal.)
 - **ASSERT with places, and the STORE-VALUE of CHECK-TYPE, ask on the
   terminal.** A handler that invokes ASSERT's CONTINUE is asked on
   `*QUERY-IO*`, for each place, whether it is to have another value, and
@@ -5697,7 +5704,8 @@ came with them.
   debugger", below, since 0.0.120), which stops for it inside a
   listener that was told to. Where it does not stop, what was decided
   before there was one holds: with a restart ABORT in force, the
-  condition is said on `*QUERY-IO*` and the innermost ABORT is invoked,
+  condition is said on `*QUERY-IO*` (on `*DEBUG-IO*` since 0.0.153) and
+  the innermost ABORT is invoked,
   a program's own when it has one. Without one the condition goes to
   the top level of its thread as one that nothing handled, which is
   where every such condition went before. A listener offers ABORT
@@ -6194,7 +6202,8 @@ The rest was left to choose, and the pull request names each choice.
   INVOKE-RESTART-INTERACTIVELY invokes it, so one that asks for what it
   takes asks on the terminal.
 - **Its lines are a listener's lines.** The debugger writes and reads on
-  `*QUERY-IO*`, and what the form itself writes stays on standard
+  `*QUERY-IO*` (on `*DEBUG-IO*` since 0.0.153, which leads to the same
+  terminal), and what the form itself writes stays on standard
   output. It reads a line at a time with `*BEGUN*` bound to what was
   typed of the form before, which is how a REPL window knows a line of a
   listener's: the line is edited, comes back with the arrows, and has
@@ -6420,7 +6429,8 @@ into it. Which of them was taken, and why not the other, is here.
 - **What it left.** A clause of HANDLER-CASE for a type that only TYPEP
   knows (#464), and a clause without a lambda list, which is
   taken and should not be (#465). READ, READ-CHAR and
-  WITH-INPUT-FROM-STRING are #390, as they were.
+  WITH-INPUT-FROM-STRING are #390, as they were. (They are here since
+  0.0.152.)
 
 ## Checks that wait for what they look at, a function for a control string, and WITH-STANDARD-IO-SYNTAX (decided for issues #360, #363, #336, #195, #204 and #395, 2026-12-08)
 
@@ -7537,6 +7547,231 @@ commit.
   which a package that uses COMMON-LISP refuses anyway, for a name that
   would mean two symbols. The text asks for the words now and uses an
   empty package, and all 38 are noticed.
+
+## Streams that give characters and forms, and the seven stream variables (decided for issues #390 and #389, 2026-12-12)
+
+Two issues, with a version each, 0.0.152 and 0.0.153, in one commit. A
+stream gave lines and nothing smaller. It gives characters and forms
+now. `*QUERY-IO*` was the terminal's stream itself. `*TERMINAL-IO*` is
+that now, and four variables lead to it.
+
+### A stream's text (#390)
+
+- **One text for every way of reading.** A stream that is read has a
+  text, a place in it and an end: `text`, `at` and `end` of `%STREAM`
+  (lisp/boot.lisp). READ-CHAR, PEEK-CHAR, UNREAD-CHAR, READ-LINE and
+  READ all move `at`. So a program reads a form, a character and a line
+  from one stream in any order.
+- **A string stream's text is its string.** A simple string is not
+  copied. A string with a fill pointer is, because the stream reads it
+  with CHAR up to an end of its own.
+- **A stream that gives lines fills the text a line at a time.** The
+  console, a terminal window and a connection give lines
+  (`clara:make-stream`). When a reader of characters has used the text
+  up, `%more` asks for the next line and puts it there with its newline.
+  READ-LINE with nothing left asks for the line itself, as before, so a
+  line costs what it cost.
+- **READ hands the reader a part of the text.** The reader is in C
+  (`%READ-FROM-STRING`) and turns its whole string into UTF-8 at every
+  call. A long file that is read form by form would be turned once for
+  each form. So `%read` hands over 512 characters and on to the end of
+  their line. When the form goes on behind the part, the part doubles.
+- **A sixth argument says "the text stops short".** With it,
+  `%READ-FROM-STRING` gives NIL and that argument where it signaled
+  END-OF-FILE in the middle of a form. `%read` then takes a longer part,
+  or asks the stream for its next line. A stream that has no more is at
+  its end in the middle of a form, which is END-OF-FILE whatever
+  `eof-error-p` says, as in SBCL.
+- **Nothing is evaluated twice.** The reader evaluates a form after `#.`
+  only when the whole form is there (kernel/lisp/read.c), so a part that
+  stops short has run nothing.
+- **A form that cannot be read is passed over.** READ signals the
+  reader's error with the stream behind that form: `%pass-over` reads it
+  once more under `*READ-SUPPRESS*`, and passes one character where that
+  fails too. So the next READ does not meet the same error, and a loop
+  that reads to the end of a stream comes to the end. SBCL stops where
+  the error is and reads on inside the broken form.
+- **READ takes the blank behind a form**, one character, as SBCL's does.
+  READ-PRESERVING-WHITESPACE leaves it.
+- **A READER-ERROR counts its line and column from where its form
+  began**, not from the beginning of the stream.
+- **WITH-INPUT-FROM-STRING evaluates `:start` and `:end` in the order
+  written.** SBCL evaluates `:start` first. The string and the options
+  are evaluated outside the reach of the body's declarations.
+- **LISTEN and READ-CHAR-NO-HANG answer from the text.** They do not ask
+  for a line, so they never wait. A key that is pressed and is no line
+  yet is unknown to them: the console hands over whole lines.
+- **CLEAR-INPUT forgets the rest of a line that was typed**, and leaves
+  the characters of a string.
+
+### The prompt forgets what a form left (#390)
+
+- **The choice.** `(read-char)` at the prompt takes a line, uses one
+  character and leaves the rest in the stream. SBCL's REPL reads its
+  next form from that rest. Here the listener calls CLEAR-INPUT before
+  it reads a line, and so do the debugger and `%ask`. The rest is
+  forgotten.
+- **Why.** The listener reads lines and makes forms of them itself
+  (`clara:read-typed`), so that a window colours and edits what is
+  typed. A rest that came to the listener as a line would run as a form
+  that nobody typed as one, and a question would take text that was
+  typed before it for its answer.
+- **A form that reads takes the next line.** What stands behind it on
+  its own line is the listener's next form: the listener had the whole
+  line before the form ran.
+
+### Streams that stand for others (#389)
+
+- **`kind` and `of`.** A `%STREAM` has a kind: STRING-STREAM,
+  FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM, BROADCAST-STREAM, or NIL
+  for a stream of the system's own, such as the console's. `of` holds
+  what a stream stands for: a symbol, a pair of streams, or a list of
+  streams.
+- **Every function finds the last stream first.** `%output` and `%input`
+  follow synonym and two-way streams to the stream that writes or reads
+  (`%leads-to`). After 64 steps that is an error, so a synonym of itself
+  does not hang the machine. Whether a line has begun (`fresh`) is kept
+  on that last stream, so FRESH-LINE is right through any number of
+  synonyms.
+- **A stream that needs no step pays none.** `%output` and `%input`
+  first ask whether the stream writes or reads by itself, which is one
+  test for the console and for a string.
+- **A broadcast stream is a stream with a function** that writes to each
+  of its streams. With none it swallows the text.
+- **Not here:** concatenated and echo streams (#503).
+
+### The seven variables (#389)
+
+- **`*TERMINAL-IO*` holds the terminal's stream.** `clara.console:start`
+  sets it and a REPL window binds it, where they set and bound
+  `*QUERY-IO*` before. Until the console starts, it is a two-way stream
+  of the first `*STANDARD-INPUT*` and `*STANDARD-OUTPUT*`.
+- **`*QUERY-IO*`, `*DEBUG-IO*`, `*ERROR-OUTPUT*` and `*TRACE-OUTPUT*`
+  are synonym streams for it**, as in SBCL. A program that binds one of
+  them changes that one alone.
+- **`*STANDARD-INPUT*` and `*STANDARD-OUTPUT*` stay the streams
+  themselves.** SBCL has synonym streams there too. Here every FORMAT
+  and every line of the prompt goes through them, and a synonym would
+  cost each a step. `(eq *terminal-io* *standard-output*)` is T at a
+  prompt, where SBCL says NIL. Nothing should lean on that.
+- **Who writes where.** WARN writes to `*ERROR-OUTPUT*`. The debugger,
+  and `%give-up` where no debugger stops, use `*DEBUG-IO*`. TIME writes
+  to `*TRACE-OUTPUT*`. A thread that fails says so on `*ERROR-OUTPUT*`.
+  So a form that binds `*STANDARD-OUTPUT*` to a string gets its own text
+  in the string and no warning.
+- **T names `*TERMINAL-IO*`, and NIL the standard stream.** That is the
+  standard's rule for a stream designator. T named `*STANDARD-OUTPUT*`
+  before. FORMAT keeps its own rule, which is the standard's too: T is
+  `*STANDARD-OUTPUT*` and NIL a string.
+
+### What a stream is to the rest of the language
+
+- **STREAM-ERROR keeps its stream** (STREAM-ERROR-STREAM). An
+  END-OF-FILE that Lisp makes says "nothing is left to read from the
+  stream".
+- **So does a condition of the reader.** READ names its stream to
+  `%READ-FROM-STRING` in a seventh argument, and the READER-ERROR or
+  END-OF-FILE keeps it. READ-FROM-STRING has no stream. Its condition
+  keeps the string and how far the reader came, and STREAM-ERROR-STREAM
+  makes a stream of the rest of that string for the first who asks, the
+  same one for whoever asks again. SBCL has a stream for the string from
+  the start. The ANSI suite asks every such condition for its stream.
+- **The printer writes `#<KIND {address}>`.** It wrote the structure,
+  `#S(COMMON-LISP::%STREAM ...)`, with the stream's functions and all
+  its text. kernel/lisp/print.c knows the structure by its name and its
+  eleven slots, and reads the ninth and the tenth. The two change
+  together. No object changed in memory, so `FORMAT` in image.c stays.
+- **The five kinds are classes below STREAM** (lisp/clos.lisp). CLASS-OF
+  gives the class of the kind, so TYPEP, SUBTYPEP and a method know
+  them.
+- **A TYPE-ERROR for the wrong direction** carries `(and stream
+  (satisfies input-stream-p))`, or the same with OUTPUT-STREAM-P.
+- **A closed stream.** Writing to one is an error. Reading from a closed
+  string or file stream finds its end, as it did. The standard leaves
+  that undefined, and SBCL signals an error. A closed stream that stood
+  for others refuses both.
+- **WITH-OUTPUT-TO-STRING writes to a string of the program's** when one
+  stands behind the variable. That string has a fill pointer.
+  WRITE-STRING and WRITE-LINE take `:start` and `:end`.
+
+### What the GC stress boot pays
+
+- **The texts about streams are in the compiler's table.** The self-test
+  has two tables (kernel/lisp/lisp.c). The evaluator runs `evaluations`
+  in a world that has lisp/boot.lisp alone, and compiled code runs them
+  again. `compilations` waits for the compiler. In the boot that
+  collects at every safe point, a text of the first table costs a
+  collection for every call in the evaluator's pass. The two passes for
+  compiled code stop at 200 and at 50 collections a text, and a text of
+  the second table runs in those alone.
+- **Why.** With all of the streams' texts in the first table, the
+  evaluator's pass made 113,453 collections, where 0.0.151 makes 100,025
+  and main 94,801. The sanitized kernel's stress boot took 2,411 s of
+  its 2,700 on CI with 0.0.151. It would not have fit.
+- **What moved.** Eleven of the thirteen new texts, and four texts of
+  0.0.146 to 0.0.151: EVERY and SOME, CONCATENATE, BOOLE, and GCD. All
+  of them call functions of lisp/boot.lisp and ask nothing of the
+  evaluator that its other texts do not ask. The texts of 0.0.146 to
+  0.0.151 about MACRO-FUNCTION and the packages stay: C answers those.
+- **What stays for the evaluator.** Two small texts: T and a synonym
+  stream as places to write to, and a string read by characters and
+  forms. The warning's text asks about `*ERROR-OUTPUT*` alone.
+- **Four functions lost a call.** FORMAT called `eq` to tell T from NIL
+  for every string that it made, which was 600 collections in one text.
+  It asks with `if` now, and so do `%output` and `%input`. WRITE-STRING
+  tells a whole string from a part without a call.
+- **What I could not move.** The cost of that boot is the collections
+  times the heap that lisp/boot.lisp leaves, since every collection goes
+  through all of it. The heap grows with every definition in the file:
+  849 KiB on main, 903 with 0.0.151, 966 now. The pass makes 97,046
+  collections now, 2% more than main's, in a heap that is 14% larger.
+- **The limit is Julio's.** He chose more time over a cheaper boot once
+  ("Twenty-five minutes for the boot that collects at every safe point"
+  above). The sanitized kernel's boot is where the choice comes up
+  again. The ways I see: more time for that boot and its job; or new
+  parts of the language in a file that loads after the compiler, as
+  lisp/format.lisp and lisp/loop.lisp do, so that the evaluator's world
+  stays as small as it is.
+
+### What I left
+
+- Concatenated and echo streams (#503).
+- READ-SEQUENCE and WRITE-SEQUENCE (#504).
+- FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE and
+  WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened for
+  bytes (#505).
+- READ-DELIMITED-LIST belongs to the readtable (#460).
+- `(declare (special ...))`, which the evaluator refuses (#463). 11
+  tests of the suite's chapter on streams stop there.
+- A condition that LOAD's reader makes is a plain ERROR, and has no
+  stream.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 21 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The host tests** run the listener and the debugger under SBCL with
+  forms that read: `(read-char)`, `(read)` and `(read-line)` at the
+  prompt, and a restart that asks. They hold the stream of
+  lisp/host/clara.lisp, which stands in for a terminal's there, to the
+  same answers. Under `sbcl --script`, `*DEBUG-IO*` is SBCL's own stream
+  of standard input and standard error, so those tests bind it.
+- **The kernel's self-test** has thirteen texts more, two for the
+  evaluator and eleven in the compiler's table. They read a stream of
+  lines by characters, forms and lines, pass over forms that cannot be
+  read, read 40 forms in parts, and ask a question with typed-ahead text
+  in the stream.
+- **A session at a kernel.** The manual's new section is typed at one by
+  `make test`, with a line typed in answer to `(list (read)
+  (read-line))`.
+- **The ANSI suite.** 15,236 of its 21,953 tests pass, where the commit
+  before counts 14,876. None that passed stopped passing.
+- **Mistakes planted on purpose.** 60, one at a time, each in a copy of
+  the tree. The checks noticed 58. Two passed: a part of READ that did
+  not grow, and a question that kept what was typed ahead of it. A list
+  of 300 lines and an `n` typed ahead of an answer notice them now, and
+  all 60 are noticed.
 
 ## Conventions
 

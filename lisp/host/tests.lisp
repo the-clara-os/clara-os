@@ -1423,6 +1423,34 @@
                    (setq answer (if (clara.question-tests::y-or-n-p "Go on?") 'yes 'no))))
                answer
                (get-output-stream-string written))))
+;; What was typed before a question and not read is no answer to it: the
+;; question waits for the next line.
+(check (list #\x 'yes "Go on? (y or n) ")
+       (let* ((written (make-string-output-stream)) (lines (list "xyz" "y"))
+              (*query-io* (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                             :read-line (lambda () (pop lines)))))
+         (list (read-char *query-io*)
+               (if (clara.question-tests::y-or-n-p "Go on?") 'yes 'no)
+               (get-output-stream-string written))))
+
+;;; A stream of two functions gives characters as well, here as on ClaraOS:
+;;; a line that was asked for by a reader of characters is the stream's
+;;; text until it is read, with the new line that ended it.
+(let* ((lines (list "ab" "second" "third"))
+       (stream (clara:make-stream :read-line (lambda () (pop lines)))))
+  (check (list nil #\a nil t #\a #\b #\Newline nil nil "second" #\t "hird" :end)
+         (list (listen stream) (read-char stream) (unread-char #\a stream) (and (listen stream) t) (read-char stream)
+               (read-char stream) (read-char stream) (listen stream) (read-char-no-hang stream) (read-line stream)
+               (read-char stream) (read-line stream) (read-char stream nil :end))))
+(let* ((lines (list "typed ahead" "(a" " b) c" "next"))
+       (stream (clara:make-stream :read-line (lambda () (pop lines)))))
+  (check (list #\t nil '(a b) #\c "" "next" :end)
+         (list (read-char stream) (clear-input stream) (read stream) (read-char stream) (read-line stream)
+               (read-line stream) (read-line stream nil :end))))
+(let ((stream (clara:make-stream :read-line (lambda () "again and again"))))
+  (read-char stream)
+  (close stream)
+  (check :closed (read-char stream nil :closed)))
 
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
@@ -4030,7 +4058,7 @@
 ;; Start and stop: the console takes the serial port and the screen from
 ;; where the substrate says they are, and hands the screen back.
 (new-machine)
-(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*query-io* *query-io*))
+(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*terminal-io* *terminal-io*))
   (setq *pixels* (clara.unsafe:allocate-memory 8))
   (clara.host:set-serial-device :pl011 #x9000000)
   (attach-pl011 #x9000000)
@@ -4044,9 +4072,10 @@
   (check nil (fresh-line))
   (clara.host:type-bytes '(111 107 10))
   (check "ok" (read-line))
-  ;; A question is asked on the console and answered there (*QUERY-IO*), wherever the other two
-  ;; have been made to lead: what is written there is sent, and what is typed is read and echoed.
-  (check '(t t) (list (eq *query-io* *standard-output*) (eq *query-io* *standard-input*)))
+  ;; A question is asked on the console and answered there (*QUERY-IO*, which stands for
+  ;; *TERMINAL-IO*), wherever the other two have been made to lead: what is written there is sent,
+  ;; and what is typed is read and echoed.
+  (check '(t t) (list (eq *terminal-io* *standard-output*) (eq *terminal-io* *standard-input*)))
   (sent)
   (clara.host:type-bytes '(121 101 115 10))
   (check '("yes" "Sure? yes")
@@ -4062,7 +4091,7 @@
 ;; screen, the cursor and the keys that it had when the world was saved:
 ;; that was another machine, and this one has no screen.
 (clara.host:reset-machine)
-(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*query-io* *query-io*))
+(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*terminal-io* *terminal-io*))
   (setq *sent* nil
         clara.console::*screen* #x7fff0000
         clara.console::*lent* t
@@ -7625,7 +7654,9 @@
 
 ;;; The debugger, on strings. A listener that is to have one is a listener
 ;;; with CLARA.LISTENER:*DEBUGGER* true, and the terminal that the debugger
-;;; speaks on, *QUERY-IO*, is the same two strings here. Nothing echoes
+;;; speaks on, *DEBUG-IO*, which stands for *TERMINAL-IO*, is the same two
+;;; strings here; SBCL's own *DEBUG-IO* is a stream of its own when it runs
+;;; a script, so the tests make it the synonym stream that a machine has. Nothing echoes
 ;;; what is typed, so a prompt has what is said next behind it, on its
 ;;; line. What the debugger indents it indents by one space, and no line
 ;;; of its own begins with two: such a line is one that was typed, in a
@@ -7636,7 +7667,8 @@
 (defun debugged (text &key (debugger t))
   (with-output-to-string (out)
     (with-input-from-string (in text)
-      (let ((*standard-output* out) (*standard-input* in) (*query-io* (make-two-way-stream in out))
+      (let ((*standard-output* out) (*standard-input* in) (*terminal-io* (make-two-way-stream in out))
+            (*debug-io* (make-synonym-stream '*terminal-io*))
             (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* debugger))
         (clara.listener:answer-lines)))))
 
@@ -7834,7 +7866,8 @@
                                                           (if (eq line :interrupt)
                                                               (error 'clara:keyboard-interrupt)
                                                               line)))))
-                (*standard-output* stream) (*standard-input* stream) (*query-io* stream)
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
                 (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
            (clara.listener:answer-lines)
            (get-output-stream-string written))))
@@ -7851,7 +7884,34 @@
                                                           (if (eq line :interrupt)
                                                               (error 'clara:keyboard-interrupt)
                                                               line)))))
-                (*standard-output* stream) (*standard-input* stream) (*query-io* stream)
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
+                (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+;; A form that reads takes the next line that is typed, a character of it,
+;; a form or all of it, and what it leaves of that line is forgotten at the
+;; prompt: the line after it is the next to be read as a form. So it is at
+;; the debugger's prompt, and where a command of the debugger asks.
+(let ((lines (list "(list (read-char) (read-char))" "abc" "(read)" "(1 2) left over" "(read-line)" "a line" "(+ 1 2)"))
+      (written (make-string-output-stream)))
+  (check (as-lines "> " "(#\\a #\\b)" "> " "(1 2)" "> " "\"a line\"" "NIL" "> " "3" "> ")
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda () (pop lines))))
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+(let ((lines (list "(error \"x\")" "(read-char)" "abc" "(read-char) restart" "def" "0"))
+      (written (make-string-output-stream)))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      "0] " (as-lines "" "#\\a") "0] "
+                      (as-lines "" "#\\d" "restarts (invokable by number or by possibly-abbreviated name):"
+                                (format nil " 0: [ABORT] ~A" *given-up*))
+                      "restart: " (as-lines "" "> "))
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda () (pop lines))))
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
                 (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
            (clara.listener:answer-lines)
            (get-output-stream-string written))))
@@ -13029,11 +13089,12 @@
                                                 (cell-shows-p face 5 3 #\Space)))))
            (check '(("'(2))" "(list 1" "(setq *in-a-window* 8)" "(loop)" "(defvar *in-a-window* 7)" "(+ 1 2)") 0)
                   (list (clara.terminal:history) (wrong-pixels)))
-           ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: the stream is the
-           ;; window's for the listener that is in it, as the other two are. (Without that it is SBCL's
-           ;; own terminal here, which nothing is to be read from: so the line is read only when it is so.)
+           ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: *TERMINAL-IO*,
+           ;; which that one stands for, is the window's stream for the listener that is in it, as the other
+           ;; two are. (Without that it is SBCL's own terminal here, which nothing is to be read from: so
+           ;; the line is read only when it is so.)
            ;; The line that answers is the form's and not the prompt's, and is not remembered.
-           (type-text (format nil "(eq *query-io* *standard-output*)~%"))
+           (type-text (format nil "(eq *terminal-io* *standard-output*)~%"))
            (let ((own (eventually (lambda () (and (row-shows-p face 4 "T ") (row-shows-p face 5 "> ")
                                                   (bar-at-p face 5 2 +ink+))))))
              (check t own)
@@ -13043,7 +13104,7 @@
                                       (and (equal "seven" (symbol-value (find-symbol "*IN-A-WINDOW*" "COMMON-LISP-USER")))
                                            (row-shows-p face 3 "seven ") (row-shows-p face 4 "\"seven\" ")
                                            (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)))))
-               (check '(("(setq *in-a-window* (read-line *query-io*))" "(eq *query-io* *standard-output*)") 0)
+               (check '(("(setq *in-a-window* (read-line *query-io*))" "(eq *terminal-io* *standard-output*)") 0)
                       (list (subseq (clara.terminal:history) 0 2) (wrong-pixels)))))
            ;; A form that fails here stops in the debugger, which the listener of a window is to have and
            ;; the console's is not: its prompt is where the listener's was, the number of the restart that

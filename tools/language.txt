@@ -1434,3 +1434,105 @@ A
   :no-package)) (subtypep 'package-error 'error) (package-error-package (make-condition 'package-error :package
   "COMMON-LISP")) (handler-case (use-package 5) (type-error () :refused) (package-error () :refused)))
 (:NO-PACKAGE T "COMMON-LISP" :REFUSED)
+> (with-input-from-string (s "hello world") (list (read-char s) (peek-char nil s) (read-char s) (unread-char #\e
+  s) (read-char s) (peek-char t s) (peek-char #\w s) (read-char s) (read-line s) (read-char s nil :end)
+  (peek-char nil s nil :end) (read-line s nil :end)))
+(#\h #\e #\e NIL #\e #\l #\w #\w "orld" :END :END :END)
+> (list (multiple-value-list (read-line (make-string-input-stream (format nil "one~%two")))) (let ((s
+  (make-string-input-stream (format nil "one~%two")))) (read-line s) (multiple-value-list (read-line s)))
+  (multiple-value-list (read-line (make-string-input-stream "") nil :none)) (let ((s (make-string-input-stream
+  "abcdef" 2 4))) (list (read-char s) (read-char s) (read-char s nil))) (handler-case (read-char
+  (make-string-input-stream "")) (end-of-file () :end)) (with-input-from-string (s "ab" :start 1) (read-line
+  s)))
+(("one" NIL) ("two" T) (:NONE T) (#\c #\d NIL) :END "b")
+> (with-input-from-string (s "(a . b) #(1 2) \"str\" sym ; no more") (list (read s) (read s) (read s) (read s)
+  (read s nil :done) (read s nil :done)))
+((A . B) #(1 2) "str" SYM :DONE :DONE)
+> (list (with-input-from-string (s "foo  bar") (list (read s) (char= (read-char s) #\Space) (read s)))
+  (with-input-from-string (s "a b") (list (read-preserving-whitespace s) (char= (read-char s) #\Space) (read
+  s))) (handler-case (with-input-from-string (s "(a b") (read s)) (end-of-file () :short)) (handler-case
+  (with-input-from-string (s "(a b") (read s nil :none)) (end-of-file () :short)) (handler-case
+  (with-input-from-string (s ")") (read s)) (reader-error () :refused)) (with-input-from-string (s "1 2") (let
+  ((*standard-input* s)) (list (read) (read)))))
+((FOO T BAR) (A T B) :SHORT :SHORT :REFUSED (1 2))
+> (let ((i nil) (j nil)) (list (with-input-from-string (s "abcdef" :index i :start 1 :end 4) (read-char s)
+  (read-char s)) i (with-input-from-string (s "12 34" :index j) (read s)) j (with-input-from-string (s "x")
+  (declare (ignorable s)) :body)))
+(#\c 3 12 3 :BODY)
+> (list (string= (with-output-to-string (s) (write-string "abcdef" s :start 1 :end 3) (write-line "xyz" s :end
+  2) (write-char #\! s)) (format nil "bcxy~%!")) (let ((s (make-string-output-stream))) (list (streamp s)
+  (output-stream-p s) (input-stream-p s) (open-stream-p s) (close s) (open-stream-p s))) (let ((s
+  (make-string-input-stream "a"))) (list (input-stream-p s) (output-stream-p s) (stream-element-type s)
+  (interactive-stream-p s))) (with-open-stream (s (make-string-input-stream "abc")) (read-char s)) (let ((kept
+  nil)) (with-open-stream (s (make-string-output-stream)) (setq kept s)) (open-stream-p kept)))
+(T (T T NIL T T NIL) (T NIL CHARACTER NIL) #\a NIL)
+> (list (mapcar #'streamp (list *terminal-io* *query-io* *debug-io* *error-output* *trace-output*
+  *standard-input* *standard-output*)) (with-output-to-string (o) (let ((*standard-output* o)) (write-string
+  "via" (make-synonym-stream '*standard-output*)))) (synonym-stream-symbol (make-synonym-stream 'some-variable))
+  (with-output-to-string (o) (with-input-from-string (i "xyz") (let ((two (make-two-way-stream i o)))
+  (write-char (char-upcase (read-char two)) two) (write-string (read-line two) two)))) (let ((a
+  (make-string-output-stream)) (b (make-string-output-stream))) (let ((both (make-broadcast-stream a b)))
+  (write-string "twice" both) (list (get-output-stream-string a) (get-output-stream-string b) (length
+  (broadcast-stream-streams both)) (write-string "nowhere" (make-broadcast-stream))))))
+((T T T T T T T) "via" SOME-VARIABLE "Xyz" ("twice" "twice" 2 "nowhere"))
+> (string= (with-output-to-string (o) (with-input-from-string (i "typed") (let ((*terminal-io*
+  (make-two-way-stream i o))) (write-string "to the terminal: " t) (write-string (read-line t) t) (princ 1 t)
+  (terpri t) (let ((*standard-output* (make-broadcast-stream))) (write-string "nil is standard output" nil)
+  (format t "and so is the T of FORMAT") (write-char #\. t))))) (format nil "to the terminal: typed1~%."))
+T
+> (with-output-to-string (o) (with-input-from-string (i "asked") (let ((*terminal-io* (make-two-way-stream i
+  o))) (write-string (read-line *query-io*) *query-io*) (write-string "/and answered" *query-io*))))
+"asked/and answered"
+> (list (handler-case (read-char (make-string-output-stream)) (error () :refused)) (handler-case (write-char #\a
+  (make-string-input-stream "")) (error () :refused)) (handler-case (make-two-way-stream
+  (make-string-output-stream) (make-string-output-stream)) (error () :refused)) (handler-case
+  (make-synonym-stream "name") (type-error () :refused)) (handler-case (read-char 5) (type-error () :refused))
+  (handler-case (peek-char nil (make-string-input-stream "")) (end-of-file (c) (streamp (stream-error-stream
+  c)))) (subtypep 'end-of-file 'stream-error) (subtypep 'stream-error 'error))
+(:REFUSED :REFUSED :REFUSED :REFUSED :REFUSED T T T)
+> (with-input-from-string (s "ab") (list (listen s) (read-char-no-hang s) (clear-input s) (read-char s) (listen
+  s) (read-char-no-hang s nil :end)))
+(T #\a NIL #\b NIL :END)
+> (let ((s (make-array 10 :fill-pointer 0 :element-type 'character))) (list (multiple-value-list
+  (with-output-to-string (o s) (write-string "abc" o) (values 1 2))) s (with-output-to-string (o nil
+  :element-type 'character) (write-char #\& o)) (with-output-to-string (o) (declare (ignorable o)))))
+((1 2) "abc" "&" "")
+> (list (typep (make-string-input-stream "") 'string-stream) (typep (make-string-output-stream) 'string-stream)
+  (typep *query-io* 'synonym-stream) (typep (make-two-way-stream (make-string-input-stream "")
+  (make-string-output-stream)) 'two-way-stream) (typep (make-broadcast-stream) 'broadcast-stream) (typep
+  (make-broadcast-stream) 'string-stream) (subtypep 'string-stream 'stream) (subtypep 'two-way-stream 'stream)
+  (typep (make-string-input-stream "") 'stream))
+(T T T T T NIL T T T)
+> (list (with-input-from-string (s "nopackage:sym next") (list (handler-case (read s) (error () :refused)) (read
+  s))) (with-input-from-string (s ") next") (list (handler-case (read s) (error () :refused)) (read s))))
+((:REFUSED NEXT) (:REFUSED NEXT))
+> (let ((n 0)) (with-input-from-string (s (with-output-to-string (o) (dotimes (i 200) (format o "(~D \"a~%b\"
+  |c~%d|)~%" i)))) (let ((last nil)) (loop (let ((form (read s nil :end))) (when (eq form :end) (return)) (setq
+  last form n (1+ n)))) (list n (car last) (length (cadr last)) (length (symbol-name (caddr last)))))))
+(200 199 3 3)
+> (with-input-from-string (s (concatenate 'string (make-string 510 :initial-element #\Space) "ab\\" (string
+  #\Newline) "cd rest")) (let ((name (symbol-name (read s)))) (list (length name) (char= (char name 2)
+  #\Newline) (read s))))
+(5 T REST)
+> (list (handler-case (read-char (make-string-output-stream)) (type-error (c) (typep (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (make-two-way-stream (make-string-input-stream "")
+  (make-string-input-stream "")) (type-error (c) (typep (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (make-broadcast-stream (make-string-input-stream "")) (type-error (c) (typep (type-error-datum
+  c) (type-error-expected-type c)))) (handler-case (clear-input 5) (type-error (c) (list (type-error-datum c)
+  (typep 5 (type-error-expected-type c))))))
+(NIL NIL NIL (5 NIL))
+> (list (class-name (class-of *query-io*)) (class-name (class-of (make-broadcast-stream))) (subtypep
+  'synonym-stream 'stream) (subtypep 'broadcast-stream 'two-way-stream) (typep *terminal-io* 'stream))
+(SYNONYM-STREAM BROADCAST-STREAM T NIL T)
+> (with-input-from-string (s "a   b c") (list (read-char s) (peek-char t s) (read-char s) (peek-char t s nil
+  :end) (progn (unread-char (read-char s) s) (read-char s)) (peek-char #\z s nil :none) (peek-char t s nil
+  :end)))
+(#\a #\b #\b #\c #\c :NONE :END)
+> (with-input-from-string (s (with-output-to-string (o) (write-string "(" o) (dotimes (i 300) (print i o))
+  (write-string ") after" o))) (list (length (read s)) (read s)))
+(300 AFTER)
+> (let ((seen nil)) (dolist (text '("(a" ")" "#<")) (ignore-errors (handler-bind ((stream-error (lambda (c)
+  (push (streamp (stream-error-stream c)) seen)))) (read-from-string text)))) (list seen (with-input-from-string
+  (s ") x") (handler-case (read s) (reader-error (c) (list (eq (stream-error-stream c) s) (read s)))))
+  (with-input-from-string (s "(a") (handler-case (read s) (end-of-file (c) (eq (stream-error-stream c) s))))))
+((T T T) (T X) T)

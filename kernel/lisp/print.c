@@ -406,6 +406,24 @@ static void print_structure(struct printer *p, lisp x)
         put_text(p, "}>");
         return;
     }
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "%STREAM", 0) &&
+        lisp_length(s->header) == 11) { /* a stream (lisp/boot.lisp): its kind, the variable of a synonym stream, and its address */
+        lisp kind = s->slots[8], of = s->slots[9];
+
+        put_text(p, "#<");
+        if (lisp_is_symbol(kind) && kind != LISP_NIL)
+            print_name(p, lisp_as_symbol(kind)->name);
+        else
+            put_text(p, "STREAM");
+        if (lisp_is_symbol(of) && of != LISP_NIL) {
+            put_char(p, ' ');
+            print_nested(p, of);
+        }
+        put_text(p, " {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
     put_text(p, "#S(");
     print_object(p, lisp_as_cons(names)->car);
     for (uint64_t i = 0; i < lisp_length(s->header) && p->left; i++) {
