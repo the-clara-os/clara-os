@@ -750,6 +750,10 @@ lisp lisp_to_top_level(lisp condition);     /* and that last way alone. Returns 
 unsigned lisp_handler_depth(void);          /* how many HANDLER-CASEs are in force */
 void lisp_eval_roots(void);                 /* for the collector: lisp_reach for everything the evaluator holds */
 lisp lisp_macroexpand_1(lisp form, int *expanded);
+int lisp_expands(lisp f);
+lisp lisp_expand(lisp f, lisp form);
+lisp lisp_make_macro(lisp name, lisp function);
+lisp lisp_macro_function(lisp macro);
 lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function (SETF name) lives, for a name
                                                that is such a list: made if there is none yet and `make` says so,
                                                NIL if not; 0 when the name is no such list */

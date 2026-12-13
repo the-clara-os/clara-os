@@ -1305,9 +1305,13 @@ static lisp expand(lisp macro, lisp form)
     *g_sp++ = macro;
     if (lisp_is(lisp_as_function(macro)->code, LISP_FUNCTION)) {
         /* A macro that the compiler made (DEFMACRO, vm.c): its code is a function of the whole form,
-         * which takes the form apart for itself. */
+         * which takes the form apart for itself. One that (SETF MACRO-FUNCTION) made of a function
+         * (lisp_make_macro) has T where the other has no environment: its function takes the form and
+         * an environment, as the standard has it, and there is no environment to give it but NIL. */
         *g_sp++ = form;
-        value = lisp_apply(lisp_as_function(macro)->code, 1, base + 1);
+        *g_sp++ = LISP_NIL;
+        value = lisp_apply(lisp_as_function(macro)->code, lisp_as_function(macro)->env == lisp_roots.t ? 2 : 1,
+                           base + 1);
         goto out;
     }
     for (lisp a = cdr(form); lisp_is_cons(a); a = lisp_as_cons(a)->cdr, argc++)
@@ -1319,8 +1323,10 @@ out:
     return value;
 }
 
-/* MACROEXPAND-1, for macros that DEFMACRO made: a form is looked at
- * outside every MACROLET, there being no environment to pass. */
+/* MACROEXPAND-1, for macros that DEFMACRO made and for the special forms
+ * that the standard calls macros (lisp_expand, below the table of them): a
+ * form is looked at outside every MACROLET, there being no environment to
+ * pass. */
 lisp lisp_macroexpand_1(lisp form, int *expanded)
 {
     lisp f;
@@ -1329,10 +1335,10 @@ lisp lisp_macroexpand_1(lisp form, int *expanded)
     if (!lisp_is_symbol(car(form)) || !lisp_is_cons(form))
         return form;
     f = lisp_as_symbol(car(form))->function;
-    if (!lisp_is(f, LISP_FUNCTION) || lisp_function_kind(f) != LISP_MACRO)
+    if (!lisp_expands(f))
         return form;
     *expanded = 1;
-    return expand(f, form);
+    return lisp_expand(f, form);
 }
 
 /* The forms of a body, one after the other: the values of the last. */
@@ -2041,47 +2047,124 @@ static lisp sf_handler_case(lisp args, lisp env)
     return value;
 }
 
+/* What MACRO-FUNCTION has for a special form that the standard calls a
+ * macro. Nine are: the standard lets a macro be a special form where it
+ * has the definition of a macro as well. LAMBDA's is the one the standard
+ * writes down, (FUNCTION form). The eight others have a second name, the
+ * name after a %, which is a row of its own at the end of the table and
+ * the same special form: the definition makes of (DEFUN ...) the form
+ * (%DEFUN ...), and that one is no macro to anybody. */
+enum { AS_ITSELF, AS_TWIN, AS_FUNCTION };
+
 static const struct special {
     const char *name;
     lisp (*fn)(lisp args, lisp env);
     uint8_t min, max; /* how many subforms it takes */
     uint8_t values;   /* it passes on the values of a form in it, however many there are */
+    uint8_t macro;    /* what its form expands to, when the standard calls it a macro */
 } specials[] = {
-    { "QUOTE", sf_quote, 1, 1, 0 },
-    { "FUNCTION", sf_function, 1, 1, 0 },
-    { "LAMBDA", sf_lambda, 1, LISP_MANY, 0 },
-    { "IF", sf_if, 2, 3, 1 },
-    { "PROGN", progn, 0, LISP_MANY, 1 },
-    { "LET", sf_let, 1, LISP_MANY, 1 },
-    { "LET*", sf_let_star, 1, LISP_MANY, 1 },
-    { "SETQ", sf_setq, 0, LISP_MANY, 0 },
-    { "BLOCK", sf_block, 1, LISP_MANY, 1 },
-    { "RETURN-FROM", sf_return_from, 1, 2, 1 },
-    { "TAGBODY", sf_tagbody, 0, LISP_MANY, 0 },
-    { "GO", sf_go, 1, 1, 0 },
-    { "CATCH", sf_catch, 1, LISP_MANY, 1 },
-    { "THROW", sf_throw, 2, 2, 1 },
-    { "FLET", sf_flet, 1, LISP_MANY, 1 },
-    { "LABELS", sf_labels, 1, LISP_MANY, 1 },
-    { "MACROLET", sf_macrolet, 1, LISP_MANY, 1 },
-    { "SYMBOL-MACROLET", sf_symbol_macrolet, 1, LISP_MANY, 1 },
-    { "MULTIPLE-VALUE-CALL", sf_multiple_value_call, 1, LISP_MANY, 1 },
-    { "MULTIPLE-VALUE-PROG1", sf_multiple_value_prog1, 1, LISP_MANY, 1 },
-    { "MULTIPLE-VALUE-BIND", sf_multiple_value_bind, 2, LISP_MANY, 1 },
-    { "DESTRUCTURING-BIND", sf_destructuring_bind, 2, LISP_MANY, 1 },
-    { "EVAL-WHEN", sf_eval_when, 1, LISP_MANY, 1 },
-    { "LOCALLY", sf_locally, 0, LISP_MANY, 1 },
-    { "THE", sf_the, 2, 2, 1 },
-    { "DECLARE", sf_declare, 0, LISP_MANY, 0 },
-    { "DEFUN", sf_defun, 2, LISP_MANY, 0 },
-    { "DEFMACRO", sf_defmacro, 2, LISP_MANY, 0 },
-    { "DEFVAR", sf_defvar, 1, 3, 0 },
-    { "DEFPARAMETER", sf_defparameter, 2, 3, 0 },
-    { "DEFCONSTANT", sf_defconstant, 2, 3, 0 },
-    { "QUASIQUOTE", sf_quasiquote, 1, 1, 0 },
-    { "UNWIND-PROTECT", sf_unwind_protect, 1, LISP_MANY, 1 },
-    { "HANDLER-CASE", sf_handler_case, 1, LISP_MANY, 1 },
+    { "QUOTE", sf_quote, 1, 1, 0, AS_ITSELF },
+    { "FUNCTION", sf_function, 1, 1, 0, AS_ITSELF },
+    { "LAMBDA", sf_lambda, 1, LISP_MANY, 0, AS_FUNCTION },
+    { "IF", sf_if, 2, 3, 1, AS_ITSELF },
+    { "PROGN", progn, 0, LISP_MANY, 1, AS_ITSELF },
+    { "LET", sf_let, 1, LISP_MANY, 1, AS_ITSELF },
+    { "LET*", sf_let_star, 1, LISP_MANY, 1, AS_ITSELF },
+    { "SETQ", sf_setq, 0, LISP_MANY, 0, AS_ITSELF },
+    { "BLOCK", sf_block, 1, LISP_MANY, 1, AS_ITSELF },
+    { "RETURN-FROM", sf_return_from, 1, 2, 1, AS_ITSELF },
+    { "TAGBODY", sf_tagbody, 0, LISP_MANY, 0, AS_ITSELF },
+    { "GO", sf_go, 1, 1, 0, AS_ITSELF },
+    { "CATCH", sf_catch, 1, LISP_MANY, 1, AS_ITSELF },
+    { "THROW", sf_throw, 2, 2, 1, AS_ITSELF },
+    { "FLET", sf_flet, 1, LISP_MANY, 1, AS_ITSELF },
+    { "LABELS", sf_labels, 1, LISP_MANY, 1, AS_ITSELF },
+    { "MACROLET", sf_macrolet, 1, LISP_MANY, 1, AS_ITSELF },
+    { "SYMBOL-MACROLET", sf_symbol_macrolet, 1, LISP_MANY, 1, AS_ITSELF },
+    { "MULTIPLE-VALUE-CALL", sf_multiple_value_call, 1, LISP_MANY, 1, AS_ITSELF },
+    { "MULTIPLE-VALUE-PROG1", sf_multiple_value_prog1, 1, LISP_MANY, 1, AS_ITSELF },
+    { "MULTIPLE-VALUE-BIND", sf_multiple_value_bind, 2, LISP_MANY, 1, AS_TWIN },
+    { "DESTRUCTURING-BIND", sf_destructuring_bind, 2, LISP_MANY, 1, AS_TWIN },
+    { "EVAL-WHEN", sf_eval_when, 1, LISP_MANY, 1, AS_ITSELF },
+    { "LOCALLY", sf_locally, 0, LISP_MANY, 1, AS_ITSELF },
+    { "THE", sf_the, 2, 2, 1, AS_ITSELF },
+    { "DECLARE", sf_declare, 0, LISP_MANY, 0, AS_ITSELF },
+    { "DEFUN", sf_defun, 2, LISP_MANY, 0, AS_TWIN },
+    { "DEFMACRO", sf_defmacro, 2, LISP_MANY, 0, AS_TWIN },
+    { "DEFVAR", sf_defvar, 1, 3, 0, AS_TWIN },
+    { "DEFPARAMETER", sf_defparameter, 2, 3, 0, AS_TWIN },
+    { "DEFCONSTANT", sf_defconstant, 2, 3, 0, AS_TWIN },
+    { "QUASIQUOTE", sf_quasiquote, 1, 1, 0, AS_ITSELF },
+    { "UNWIND-PROTECT", sf_unwind_protect, 1, LISP_MANY, 1, AS_ITSELF },
+    { "HANDLER-CASE", sf_handler_case, 1, LISP_MANY, 1, AS_TWIN },
+    { "%MULTIPLE-VALUE-BIND", sf_multiple_value_bind, 2, LISP_MANY, 1, AS_ITSELF },
+    { "%DESTRUCTURING-BIND", sf_destructuring_bind, 2, LISP_MANY, 1, AS_ITSELF },
+    { "%DEFUN", sf_defun, 2, LISP_MANY, 0, AS_ITSELF },
+    { "%DEFMACRO", sf_defmacro, 2, LISP_MANY, 0, AS_ITSELF },
+    { "%DEFVAR", sf_defvar, 1, 3, 0, AS_ITSELF },
+    { "%DEFPARAMETER", sf_defparameter, 2, 3, 0, AS_ITSELF },
+    { "%DEFCONSTANT", sf_defconstant, 2, 3, 0, AS_ITSELF },
+    { "%HANDLER-CASE", sf_handler_case, 1, LISP_MANY, 1, AS_ITSELF },
 };
+
+/* The second name of a special form that has one: its own after a %,
+ * internal in COMMON-LISP, where lisp_eval_init put it. */
+static lisp twin_of(const struct special *s)
+{
+    char name[32] = "%";
+    unsigned n = 0;
+
+    while (s->name[n] && n < sizeof name - 2) {
+        name[n + 1] = s->name[n];
+        n++;
+    }
+    name[n + 1] = 0;
+    return lisp_symbol_in(lisp_roots.common_lisp, name, 0);
+}
+
+/* Whether a function is one that makes another form of a form: a macro,
+ * or one of the nine special forms above. */
+int lisp_expands(lisp f)
+{
+    if (!lisp_is(f, LISP_FUNCTION))
+        return 0;
+    if (lisp_function_kind(f) == LISP_MACRO)
+        return 1;
+    return lisp_function_kind(f) == LISP_SPECIAL_OPERATOR &&
+           specials[lisp_fixnum_value(lisp_as_function(f)->code)].macro != AS_ITSELF;
+}
+
+/* What such a function makes of a form, which is what MACROEXPAND-1 gives
+ * and what the function of MACRO-FUNCTION does (lisp/boot.lisp). */
+lisp lisp_expand(lisp f, lisp form)
+{
+    const struct special *s;
+
+    if (lisp_function_kind(f) == LISP_MACRO)
+        return expand(f, form);
+    s = &specials[lisp_fixnum_value(lisp_as_function(f)->code)];
+    if (s->macro == AS_FUNCTION)
+        return lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "FUNCTION", 1), lisp_cons(form, LISP_NIL));
+    return lisp_cons(twin_of(s), cdr(form));
+}
+
+/* A macro of that name which a function expands, given a form and an
+ * environment: what (SETF MACRO-FUNCTION) makes of the function it is
+ * given (expand, above). And the function that such a macro was made of,
+ * or NIL for a macro that was made another way. */
+lisp lisp_make_macro(lisp name, lisp function)
+{
+    return make_function(LISP_MACRO, name, function, lisp_roots.t);
+}
+
+lisp lisp_macro_function(lisp macro)
+{
+    const struct lisp_function *f = lisp_as_function(macro);
+
+    return lisp_function_kind(macro) == LISP_MACRO && lisp_is(f->code, LISP_FUNCTION) && f->env == lisp_roots.t
+               ? f->code
+               : LISP_NIL;
+}
 
 /* What a form comes to when the evaluator leaves it with an exit under
  * way. A condition that came up in the form and waits for the handlers of
@@ -2550,6 +2633,7 @@ int lisp_function_rebind(lisp function)
 void lisp_eval_init(const struct boot_file *files)
 {
     lisp cl = lisp_roots.common_lisp, symbol;
+    unsigned named = 0; /* the special forms, without the second names that eight of them have */
 
     g_files = files;
     S.declare = lisp_symbol_in(cl, "DECLARE", 1);
@@ -2589,7 +2673,8 @@ void lisp_eval_init(const struct boot_file *files)
         lisp_symbol_flag(symbol, LISP_SPECIAL);
     }
     for (unsigned i = 0; i < sizeof specials / sizeof specials[0]; i++) {
-        symbol = lisp_symbol_in(cl, specials[i].name, specials[i].fn != sf_quasiquote);
+        symbol = lisp_symbol_in(cl, specials[i].name, specials[i].name[0] != '%' && specials[i].fn != sf_quasiquote);
+        named += specials[i].name[0] != '%';
         if (lisp_as_symbol(symbol)->function == LISP_UNBOUND)
             lisp_as_symbol(symbol)->function = make_function(LISP_SPECIAL_OPERATOR, symbol, lisp_fixnum(i), LISP_NIL);
     }
@@ -2609,8 +2694,7 @@ void lisp_eval_init(const struct boot_file *files)
     lisp_symbol_flag(symbol, LISP_SPECIAL | LISP_CONSTANT);
     lisp_native_init();
     lisp_vm_init();
-    kprintf("lisp: an evaluator with %u special forms and %u functions in C\n",
-            (unsigned)(sizeof specials / sizeof specials[0]), lisp_primitive_count);
+    kprintf("lisp: an evaluator with %u special forms and %u functions in C\n", named, lisp_primitive_count);
 }
 
 /* For a thread that has the runtime for the first time: the depth it can

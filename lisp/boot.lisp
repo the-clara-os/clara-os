@@ -42,13 +42,17 @@
           find find-if find-if-not position position-if position-if-not
           count count-if count-if-not search mismatch
           elt copy-seq fill replace make-sequence
-          every some reduce sort stable-sort merge getf get
+          every some notany notevery reduce sort stable-sort merge getf get
           zerop plusp minusp evenp oddp max min expt pi
+          realp rationalp complexp signum gcd lcm integer-length numerator denominator conjugate
+          logbitp logtest logcount logandc1 logandc2 logeqv lognand lognor logorc1 logorc2
+          boole boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2 boole-and boole-ior boole-xor
+          boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1 boole-orc2
           most-positive-fixnum most-negative-fixnum
           random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
-          concatenate make-string make-array macroexpand
+          concatenate make-string make-array macroexpand macro-function
           fill-pointer vector-push vector-push-extend vector-pop adjust-array
           array-has-fill-pointer-p adjustable-array-p
           array-dimension array-in-bounds-p array-row-major-index row-major-aref array-displacement
@@ -69,7 +73,7 @@
           floating-point-overflow floating-point-invalid-operation
           simple-condition-format-control simple-condition-format-arguments
           type-error-datum type-error-expected-type cell-error-name
-          stream-error end-of-file parse-error reader-error
+          stream-error end-of-file parse-error reader-error package-error package-error-package
           subseq warn room
           *standard-output* *standard-input* *query-io* streamp
           write-string write-char write-line terpri fresh-line
@@ -1245,21 +1249,51 @@
 (defun delete-duplicates (sequence &key test test-not (start 0) end key from-end)
   (%once 'delete-duplicates sequence (%test delete-duplicates test test-not) (if test-not t) start end key from-end))
 
-(defun every (predicate sequence)
-  (%by-kind every sequence
-    (dolist (item sequence t)
-      (unless (funcall predicate item) (return nil)))
-    (dotimes (index (length sequence) t)
-      (unless (funcall predicate (aref sequence index)) (return nil)))))
+;; EVERY, SOME, NOTANY and NOTEVERY ask a predicate about the elements of
+;; a sequence, or of several, of any kinds together: the first of each,
+;; then the second, as far as the shortest goes. EVERY stops at the first
+;; answer that is NIL, and SOME at the first that is not, which is what it
+;; gives. NOTANY is true when SOME finds nothing, and NOTEVERY when EVERY
+;; is not. %ASKED is the walk of the four: it stops at the first true
+;; answer and gives it when TRUE says so, and at the first NIL otherwise;
+;; at the end of the shortest sequence it gives NIL for the one and T for
+;; the other. One sequence has its two ways written out, and more go
+;; through the walk of MAP below.
+(defun %asked (name predicate sequence more true)
+  (if more
+      (progn
+        (%map name predicate (cons sequence more) nil
+              (lambda (index value)
+                (declare (ignore index))
+                (if true
+                    (if value (return-from %asked value))
+                    (unless value (return-from %asked nil)))))
+        (not true))
+      (cond ((listp sequence)
+             (dolist (item sequence (not true))
+               (let ((value (funcall predicate item)))
+                 (if true
+                     (if value (return value))
+                     (unless value (return nil))))))
+            ((vectorp sequence)
+             (dotimes (index (length sequence) (not true))
+               (let ((value (funcall predicate (aref sequence index))))
+                 (if true
+                     (if value (return value))
+                     (unless value (return nil))))))
+            (t (%none name sequence)))))
 
-(defun some (predicate sequence)
-  (%by-kind some sequence
-    (dolist (item sequence nil)
-      (let ((value (funcall predicate item)))
-        (if value (return value))))
-    (dotimes (index (length sequence) nil)
-      (let ((value (funcall predicate (aref sequence index))))
-        (if value (return value))))))
+(defun every (predicate sequence &rest more)
+  (%asked 'every predicate sequence more nil))
+
+(defun some (predicate sequence &rest more)
+  (%asked 'some predicate sequence more t))
+
+(defun notany (predicate sequence &rest more)
+  (not (%asked 'notany predicate sequence more t)))
+
+(defun notevery (predicate sequence &rest more)
+  (not (%asked 'notevery predicate sequence more nil)))
 
 ;; REDUCE of nothing, with no :INITIAL-VALUE, is what the function gives
 ;; when it is called with no arguments: 0 for +, and an error for a function
@@ -1305,8 +1339,8 @@
 
 ;; MAP calls a function with an element of each sequence, the first of
 ;; each, then the second, as far as the shortest goes, and makes a sequence
-;; of what the function gave: a LIST, a VECTOR or a STRING, as its first
-;; argument says, or nothing when that is NIL. MAP-INTO puts what the
+;; of what the function gave: of the kind that its first argument names,
+;; as for MAKE-SEQUENCE below, or nothing when that is NIL. MAP-INTO puts what the
 ;; function gave into a sequence that is there, as far as that one goes.
 ;; %MAP is the walk of both: it hands each value to STORE, when there is
 ;; one, and stops after LIMIT calls when there is a limit.
@@ -1333,24 +1367,19 @@
       (setq index (1+ index)))))
 
 (defun map (type function sequence &rest more)
-  (let* ((kind (cond ((null type) nil)
-                     ((eq type 'list) 'list)
-                     ((member type '(string simple-string base-string simple-base-string)) 'string)
-                     ((member type '(bit-vector simple-bit-vector)) 'bit-vector)
-                     ((member (if (consp type) (car type) type) '(vector simple-vector)) 'vector)
-                     (t (error "MAP makes a LIST, a VECTOR or a STRING, or nothing for NIL, and not a ~S" type))))
-         (head (list nil)) (tail head)
+  ;; a type that names no kind of sequence is refused before the function is called
+  (if type (%kind 'map type nil))
+  (let* ((head (list nil)) (tail head)
          (count (%map 'map function (cons sequence more) nil
-                      (if kind
+                      (if type
                           (lambda (index value)
                             (declare (ignore index))
                             (setq tail (cdr (rplacd tail (list value)))))))))
-    (cond ((null kind) nil)
-          ((eq kind 'list) (cdr head))
-          (t (let ((made (%of-kind kind count)) (index 0))
-               (dolist (value (cdr head) made)
-                 (%set-aref made index value)
-                 (setq index (1+ index))))))))
+    (if type
+        (let ((kind (%kind 'map type count)))
+          (if (eq kind 'list)
+              (cdr head)
+              (%into (cdr head) (%of-kind kind count)))))))
 
 (defun map-into (result function &rest sequences)
   (%by-kind map-into result
@@ -1452,7 +1481,8 @@
 ;; that begins with one of the vectors' or the strings' names, where
 ;; (VECTOR CHARACTER) is a string too. A type that names none of those is
 ;; refused, and so is a size that the type does not allow: the 3 of
-;; (VECTOR T 3), the none of NULL, the one or more of CONS.
+;; (VECTOR T 3), the none of NULL, the one or more of CONS. A size of NIL
+;; is one that is not known yet, and only the type is looked at.
 (defun %kind (name type size)
   (let* ((word (if (consp type) (car type) type))
          (rest (if (consp type) (cdr type)))
@@ -1475,7 +1505,8 @@
     (unless kind
       (%type-error type '(member list vector string)
                    "~A makes a list, a vector or a string, and the type ~S names none of them" name type))
-    (unless (if (eq word 'cons) (> size 0) (or (null wanted) (eq wanted '*) (eql wanted size)))
+    (unless (or (null size)
+                (if (eq word 'cons) (> size 0) (or (null wanted) (eq wanted '*) (eql wanted size))))
       (%type-error size (if (eq word 'cons) '(integer 1) (list 'eql wanted))
                    "~A cannot make a ~S of ~S elements" name type size))
     kind))
@@ -1486,6 +1517,39 @@
           ((eq kind 'string) (%make-string size (if given initial-element (code-char 0))))
           ((eq kind 'bit-vector) (make-array size :element-type 'bit :initial-element (if given initial-element 0)))
           (t (%make-vector size (if given initial-element 0))))))
+
+;; CONCATENATE makes one sequence of the elements of several, in their
+;; order: a new one, of the kind that its first argument names, as for
+;; MAKE-SEQUENCE above. The sequences can be of any kinds together. Strings
+;; that are to be one string go to the substrate, which copies each of them
+;; whole (%STRING-APPEND, kernel/lisp/builtin.c): that is how most programs
+;; call it.
+(defun concatenate (type &rest sequences)
+  (if (and (eq type 'string)
+           (dolist (sequence sequences t)
+             (unless (stringp sequence) (return nil))))
+      (apply #'%string-append sequences)
+      (let ((size 0))
+        (dolist (sequence sequences)
+          (setq size (+ size (length (%sequence 'concatenate sequence)))))
+        (let ((kind (%kind 'concatenate type size)))
+          (if (eq kind 'list)
+              (let* ((head (list nil)) (tail head))
+                (dolist (sequence sequences (cdr head))
+                  (if (listp sequence)
+                      (dolist (item sequence)
+                        (setq tail (cdr (rplacd tail (list item)))))
+                      (dotimes (index (length sequence))
+                        (setq tail (cdr (rplacd tail (list (aref sequence index)))))))))
+              (let ((made (%of-kind kind size)) (place 0))
+                (dolist (sequence sequences made)
+                  (if (listp sequence)
+                      (dolist (item sequence)
+                        (%set-aref made place item)
+                        (setq place (1+ place)))
+                      (dotimes (index (length sequence))
+                        (%set-aref made place (aref sequence index))
+                        (setq place (1+ place)))))))))))
 
 ;;; Numbers
 ;;;
@@ -1530,6 +1594,178 @@
         (let ((result 1))
           (dotimes (i power result)
             (setq result (* result base)))))))
+
+;; A number here is an integer or a float. So every number is real, every
+;; integer is rational and nothing else is, and no object is complex: the
+;; three questions below are those of other kinds of number, which are not
+;; here yet, and they answer for the numbers that are. An integer is its
+;; own numerator over 1, and a real number is its own conjugate.
+(defun realp (object)
+  (numberp object))
+
+(defun rationalp (object)
+  (integerp object))
+
+(defun complexp (object)
+  (declare (ignore object))
+  nil)
+
+;; The integer that a function was given, which it refuses in its own
+;; name when it is none.
+(defun %integer (name integer)
+  (if (integerp integer)
+      integer
+      (%type-error integer 'integer "~A takes an integer, and ~S is not one" name integer)))
+
+(defun numerator (rational)
+  (if (integerp rational)
+      rational
+      (%type-error rational 'rational "NUMERATOR takes an integer, there being no ratios yet, and ~S is not one" rational)))
+
+(defun denominator (rational)
+  (if (integerp rational)
+      1
+      (%type-error rational 'rational "DENOMINATOR takes an integer, there being no ratios yet, and ~S is not one" rational)))
+
+(defun conjugate (number)
+  (if (numberp number)
+      number
+      (%type-error number 'number "CONJUGATE takes a number, and ~S is not one" number)))
+
+;; SIGNUM says which side of zero a number is on: -1, 0 or 1 for an
+;; integer, and for a float the same as a float of its kind, where a zero
+;; is given back as it came, with its sign.
+(defun signum (number)
+  (cond ((integerp number)
+         (cond ((> number 0) 1) ((< number 0) -1) (t 0)))
+        ((floatp number)
+         (cond ((> number 0) (float 1 number)) ((< number 0) (float -1 number)) (t number)))
+        (t (%type-error number 'number "SIGNUM takes a number, and ~S is not one" number))))
+
+;; GCD is the greatest integer that divides every one of its arguments,
+;; and 0 for none; LCM the least that every one of them divides, and 1 for
+;; none. Neither answer is below zero. Euclid's way is walked on numbers
+;; that are not above zero, because the least integer has no twin above
+;; it: the answer is turned round at the end, and is refused there, as
+;; every sum is, when it is too large for an integer. (A remainder by -1
+;; is 0, and is not asked of REM, which would work out the quotient.)
+(defun %gcd (a b)
+  (do () ((= b 0) a)
+    (psetq a b
+           b (if (= b -1) 0 (rem a b)))))
+
+(defun gcd (&rest integers)
+  (let ((divisor 0))
+    (dolist (integer integers)
+      (setq divisor (%gcd divisor (if (> (%integer 'gcd integer) 0) (- integer) integer))))
+    (- divisor)))
+
+(defun lcm (&rest integers)
+  (let ((multiple 1))
+    (dolist (integer integers multiple)
+      (setq multiple (if (or (= (%integer 'lcm integer) 0) (= multiple 0))
+                         0
+                         (* (truncate multiple (gcd multiple integer)) (abs integer)))))))
+
+;; The bits of an integer. An integer below zero is the ones' complement
+;; of one that is not, with a 1 in every place above its last 0: LOGNOT
+;; turns it into the other, and the two have the same length.
+;; INTEGER-LENGTH is how many bits an integer takes without its sign, and
+;; LOGCOUNT how many of them are 1, or 0 in an integer below zero. LOGBITP
+;; says whether the bit in a place is 1, where place 0 is the lowest, and
+;; a place above them all holds the sign. LOGTEST says whether two
+;; integers have a 1 in the same place.
+(defun integer-length (integer)
+  (let ((bits (%integer 'integer-length integer)) (length 0))
+    (if (< bits 0) (setq bits (lognot bits)))
+    (do () ((= bits 0) length)
+      (setq bits (ash bits -1) length (1+ length)))))
+
+(defun logcount (integer)
+  (let ((bits (%integer 'logcount integer)) (count 0))
+    (if (< bits 0) (setq bits (lognot bits)))
+    (do () ((= bits 0) count)
+      (setq bits (logand bits (1- bits)) count (1+ count)))))
+
+(defun logbitp (index integer)
+  (%integer 'logbitp integer)
+  (unless (if (integerp index) (>= index 0))
+    (%type-error index 'unsigned-byte "LOGBITP takes the place of a bit, an integer that is not negative, and ~S is not one" index))
+  (if (>= index 62)
+      (< integer 0)
+      (/= (logand integer (ash 1 index)) 0)))
+
+(defun logtest (integer1 integer2)
+  (/= (logand (%integer 'logtest integer1) (%integer 'logtest integer2)) 0))
+
+;; The ways to combine two integers bit by bit that LOGAND, LOGIOR, LOGXOR
+;; and LOGNOT do not name themselves: each is one of those of the two
+;; integers, of which C1 or C2 turns the first or the second round before,
+;; and NAND, NOR and EQV turn the answer round after. LOGEQV takes any
+;; number of integers, as LOGXOR does, and is -1 for none.
+(defun logandc1 (integer1 integer2)
+  (logand (lognot (%integer 'logandc1 integer1)) (%integer 'logandc1 integer2)))
+
+(defun logandc2 (integer1 integer2)
+  (logand (%integer 'logandc2 integer1) (lognot (%integer 'logandc2 integer2))))
+
+(defun logorc1 (integer1 integer2)
+  (logior (lognot (%integer 'logorc1 integer1)) (%integer 'logorc1 integer2)))
+
+(defun logorc2 (integer1 integer2)
+  (logior (%integer 'logorc2 integer1) (lognot (%integer 'logorc2 integer2))))
+
+(defun lognand (integer1 integer2)
+  (lognot (logand (%integer 'lognand integer1) (%integer 'lognand integer2))))
+
+(defun lognor (integer1 integer2)
+  (lognot (logior (%integer 'lognor integer1) (%integer 'lognor integer2))))
+
+(defun logeqv (&rest integers)
+  (let ((bits -1))
+    (dolist (integer integers bits)
+      (setq bits (lognot (logxor bits (%integer 'logeqv integer)))))))
+
+;; BOOLE does any of the sixteen by its number, which a program names by
+;; one of these constants: there are sixteen ways to make a bit of two.
+(defconstant boole-clr 0)
+(defconstant boole-set 1)
+(defconstant boole-1 2)
+(defconstant boole-2 3)
+(defconstant boole-c1 4)
+(defconstant boole-c2 5)
+(defconstant boole-and 6)
+(defconstant boole-ior 7)
+(defconstant boole-xor 8)
+(defconstant boole-eqv 9)
+(defconstant boole-nand 10)
+(defconstant boole-nor 11)
+(defconstant boole-andc1 12)
+(defconstant boole-andc2 13)
+(defconstant boole-orc1 14)
+(defconstant boole-orc2 15)
+
+(defun boole (operation integer1 integer2)
+  (let ((a (%integer 'boole integer1)) (b (%integer 'boole integer2)))
+    (case operation
+      (0 0)
+      (1 -1)
+      (2 a)
+      (3 b)
+      (4 (lognot a))
+      (5 (lognot b))
+      (6 (logand a b))
+      (7 (logior a b))
+      (8 (logxor a b))
+      (9 (lognot (logxor a b)))
+      (10 (lognot (logand a b)))
+      (11 (lognot (logior a b)))
+      (12 (logand (lognot a) b))
+      (13 (logand a (lognot b)))
+      (14 (logior (lognot a) b))
+      (15 (logior a (lognot b)))
+      (t (%type-error operation '(integer 0 15)
+                      "BOOLE takes one of its sixteen operations, BOOLE-AND and the others, and ~S is none" operation)))))
 
 ;;; The time of day
 ;;;
@@ -1654,11 +1890,6 @@
                                         string)
                                 nil))))
     (values integer index)))
-
-(defun concatenate (type &rest sequences)
-  (cond ((eq type 'string) (apply #'%string-append sequences))
-        ((eq type 'list) (apply #'append sequences))
-        (t (error "CONCATENATE makes a STRING or a LIST, and not a ~S yet" type))))
 
 ;; A new string of LENGTH characters, each of them INITIAL-ELEMENT. When
 ;; nothing is said it is the character of code 0, which is what SBCL fills
@@ -2289,6 +2520,43 @@
       (unless expanded (return form))
       (setq form expansion))))
 
+;; MACRO-FUNCTION gives the function that expands the macro a symbol
+;; names, or NIL when the symbol names none. The function takes a form and
+;; an environment, as the standard has it, and makes of the form what
+;; MACROEXPAND-1 makes of it; the environment is taken and not looked at,
+;; there being none yet. A macro that DEFMACRO made gives a new function
+;; each time it is asked, which goes on expanding as that macro did when
+;; the name comes to mean another.
+;;
+;; Nine names that the standard calls macros are special operators here:
+;; DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+;; MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE. The standard
+;; lets one be that when it has the definition of a macro as well, and the
+;; substrate has one for each (lisp_expand, kernel/lisp/eval.c): a form of
+;; LAMBDA becomes (FUNCTION form), and a form of one of the others the
+;; same form under the operator's second name, %DEFUN for DEFUN.
+(defun macro-function (symbol &optional environment)
+  (declare (ignore environment))
+  (let ((macro (if (fboundp symbol) (symbol-function symbol))))
+    (if (%expands macro)
+        (or (%expander macro)
+            (lambda (form environment)
+              (declare (ignore environment))
+              (%expand macro form))))))
+
+;; (SETF (MACRO-FUNCTION symbol) function) makes the symbol a macro that
+;; the function expands, and MACRO-FUNCTION gives that very function back
+;; (%MACRO, %EXPANDER). The new value is the last argument: an environment
+;; can stand before it.
+(defun %set-macro-function (symbol function &rest more)
+  (if more (setq function (car (last more))))
+  (unless (functionp function)
+    (%type-error function 'function "a macro is expanded by a function, and ~S is not one" function))
+  (%set-symbol-function symbol (%macro symbol function))
+  function)
+
+(defsetf macro-function %set-macro-function)
+
 ;;; Hash tables
 ;;;
 ;;; A table of keys, each with a value, that finds a key without going
@@ -2352,9 +2620,12 @@
 
 ;;; Packages
 
+;; The package that a name stands for. That there is none is a
+;; PACKAGE-ERROR, which keeps the name that was asked for.
 (defun %package (name)
   (or (find-package name)
-      (error "there is no package named ~A" (string name))))
+      (error (%make-condition 'package-error (format nil "there is no package named ~A" (string name))
+                              (list 'package name)))))
 
 (defmacro in-package (name)
   `(setq *package* (%package ',name)))
@@ -2697,6 +2968,13 @@
 (define-condition division-by-zero (arithmetic-error) ())
 (define-condition floating-point-overflow (arithmetic-error) ())
 (define-condition floating-point-invalid-operation (arithmetic-error) ())
+
+;; What goes wrong with a package: there is none of that name, it is used
+;; by another when it is to be deleted, or it would come to have two
+;; symbols of one name (kernel/lisp/builtin.c). The condition keeps the
+;; package, or the name that found none.
+(define-condition package-error (error)
+  ((package :initarg :package :reader package-error-package)))
 
 (define-condition stream-error (error) ())
 (define-condition end-of-file (stream-error) ())

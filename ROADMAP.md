@@ -4583,7 +4583,8 @@ Infrastructure, done:
   The keyword arguments are what they were: `:test` for REMOVE (issue
   #329), `:initial-value` for REDUCE (issue #293, whose other keywords
   are there since 0.0.106), `:key` for SORT,
-  and EVERY and SOME take one sequence (issue #328).
+  and EVERY and SOME take one sequence (issue #328; several since
+  0.0.151).
 
 - **COUNT, SEARCH and the -IF-NOT functions** (2026-11-29, version
   0.0.82). FIND-IF-NOT, POSITION-IF-NOT, COUNT, COUNT-IF, COUNT-IF-NOT
@@ -4715,9 +4716,11 @@ Infrastructure, done:
   defines one of the six new names.
   On Julio's own keyboard nothing was typed.
   What it left is in the issues: #328, EVERY and SOME take one
-  sequence, and NOTANY and NOTEVERY are not there; #329, the keyword
+  sequence, and NOTANY and NOTEVERY are not there (settled with 0.0.151,
+  below); #329, the keyword
   arguments of REMOVE; #330, SUBSEQ of a list past its end; #331,
-  what CONCATENATE makes of a vector among lists; #332, ELT, COPY-SEQ and
+  what CONCATENATE makes of a vector among lists (settled with 0.0.146,
+  below); #332, ELT, COPY-SEQ and
   the other functions on sequences that are not there; #333, Emma's own
   loop where SEARCH would do; #334, DIGIT-CHAR-P and its kin, which
   Julio's calculator asks for (settled with 0.0.90, below); #335, a list that ends in something
@@ -5794,7 +5797,7 @@ Infrastructure, done:
   fraction of a second; #410, DOTIMES and NTH take a float for a count;
   #411, a name that could be a number is written without bars, which
   was so before; #412, REALP, SIGNUM, GCD and other functions for
-  numbers that are not there; #413, SBCL is asked of the C by hand and
+  numbers that are not there (there since 0.0.148, below); #413, SBCL is asked of the C by hand and
   not at every run; and lines on #281, where a power with a float in it
   waits, on #304 and on #306.
 - **Roots, powers and angles** (2026-12-04, version 0.0.95). The
@@ -7765,13 +7768,132 @@ Infrastructure, done:
   - **What I left.**
     - CONCATENATE makes a string of strings or a list of lists (#474,
       #331). 147 tests stop there now, where 80 did. 22 of them want a
-      vector of bits.
-    - MAP takes no `(bit-vector 6)` (#474), and a vector of the element
-      type NIL is no string.
+      vector of bits. (Settled with 0.0.146 and 0.0.147, below.)
+    - MAP takes no `(bit-vector 6)` (#474; it does since 0.0.147), and a
+      vector of the element type NIL is no string.
     - #486 stays open for UNUSE-PACKAGE, USE-PACKAGE and
-      PACKAGE-USE-LIST. 114 tests stop at one of them.
+      PACKAGE-USE-LIST. 114 tests stop at one of them. (They are there
+      since 0.0.150, below.)
     - #496 is new: a vector of bits takes a word for each bit.
   - DESIGN.md says what an array is and what I chose, and why.
+- **CONCATENATE joins sequences of any kind** (2026-12-12, version
+  0.0.146). `(concatenate 'list '(1) (vector 2))` is `(1 2)` (issue
+  #331). It was `(1 . #(2))`: CONCATENATE handed its sequences to
+  APPEND, and a vector became the end of a dotted list.
+  - CONCATENATE takes lists, strings, vectors and vectors of bits
+    together, and makes a list, a vector, a string or a vector of bits.
+  - `(concatenate 'string "a" '(#\b))` is `"ab"`. Strings alone still go
+    to `%string-append`, which copies each of them whole.
+  - CONCATENATE is in the sequences part of lisp/boot.lisp now, where
+    the host tests hold it against SBCL's own.
+- **MAKE-SEQUENCE, MERGE, MAP and CONCATENATE take the same types**
+  (2026-12-12, version 0.0.147). One function, `%kind`, says for all
+  four what a type makes (issue #474, the first of its four ways).
+  - MAP and CONCATENATE take NULL, CONS, `(string 2)`, `(bit-vector 6)`
+    and `(vector * 3)` now, and hold a length in the type against what
+    they make.
+  - `(map '(vector character) ...)` makes a string, as MAKE-SEQUENCE
+    does. It made a vector of characters.
+  - MAP refuses a type before it calls its function. It called first.
+  - All four still refuse `(array t (*))`, a class and an `(or ...)`.
+    That is #474's second way, and #501 has it.
+- **The integer functions that were missing** (2026-12-12, version
+  0.0.148). `(gcd 12 18)` is 6, and `(logbitp 3 10)` is T (issue #412).
+  - REALP, RATIONALP, COMPLEXP, SIGNUM, GCD, LCM, INTEGER-LENGTH,
+    LOGCOUNT, LOGBITP and LOGTEST are new.
+  - So are LOGANDC1, LOGANDC2, LOGORC1, LOGORC2, LOGNAND, LOGNOR and
+    LOGEQV, and BOOLE with its sixteen constants.
+  - NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a
+    float, as the issue asked.
+  - All are Lisp, in lisp/boot.lisp.
+  - An answer past the 63 bits is an ARITHMETIC-ERROR: `(gcd
+    most-negative-fixnum)` and `(lcm most-positive-fixnum 2)`.
+  - GCD met a bug: `(rem most-negative-fixnum -1)` is an error and
+    should be 0 (#499). GCD steps around it.
+  - BYTE, LDB, DPB and their five relations are #497.
+- **MACRO-FUNCTION** (2026-12-12, version 0.0.149). `(macro-function
+  'when)` is a function of a form and an environment, and
+  `(macro-function 'car)` is NIL (issue #485).
+  - `(setf (macro-function name) function)` makes a macro of a function.
+  - A macro function refuses a wrong number of arguments with a
+    PROGRAM-ERROR. 105 tests of the suite ask that.
+  - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+    MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE are special
+    operators here, and macros in the standard. Each has a macro
+    function now. `(lambda ...)` expands to `(function (lambda ...))`,
+    and a form of the other eight to itself under a second name,
+    `%DEFUN` for DEFUN, which is a special operator of its own.
+  - MACROEXPAND-1 expands those nine now. It left them as they were.
+  - MACRO-FUNCTION makes a new function at each call for a macro of
+    DEFMACRO's, and takes an environment that it does not use (#438).
+  - SPECIAL-OPERATOR-P is still missing (#500).
+- **A package can use another after it is made** (2026-12-12, version
+  0.0.150). `(use-package "PLAY" "GAMES")` gives GAMES the external
+  symbols of PLAY, and `(unuse-package "PLAY" "GAMES")` takes them away
+  (issue #486).
+  - USE-PACKAGE, UNUSE-PACKAGE and PACKAGE-USE-LIST are new, in C beside
+    PACKAGE-USED-BY-LIST.
+  - PACKAGE-ERROR is a condition, with PACKAGE-ERROR-PACKAGE. A name
+    that finds no package signals it, and so does deleting a package
+    that another one uses. Both were plain errors.
+  - USE-PACKAGE refuses a package whose external names would mean two
+    symbols in the using package. It offers no restart, and takes a list
+    one package at a time.
+  - IMPORT, SHADOW, UNINTERN and nine more are #498.
+- **EVERY and SOME over several sequences, NOTANY and NOTEVERY**
+  (2026-12-12, version 0.0.151). `(every #'< '(1 2) (vector 2 3))` is T
+  (issue #328). A second sequence was an argument too many.
+  - The four take any number of sequences, of any kinds together, and
+    stop at the end of the shortest.
+  - NOTANY and NOTEVERY are new.
+  - **What the six cost together.** 0.0.146 to 0.0.151 are one commit.
+    - lisp/boot.lisp has 459 functions and macros, where main has 431.
+      The heap holds 903 KiB after it, where main's holds 849: 27,531
+      conses for 26,052.
+    - The AArch64 kernel is 775,680 bytes, 9,728 more than main's.
+    - 768 functions are translated for the processor, 580 KiB of code,
+      where main has 739 and 563.
+    - The GC stress boot, emulated, two of each build at once: 582 and
+      580 s against main's 547 and 546. It makes 100,025 collections in
+      the evaluator's 735 texts, where main makes 94,801 in its 727.
+    - `make test` took 810 s.
+  - **What the ANSI suite says.** 14,876 of its 21,953 tests pass in
+    CI's container on the Mac, where main counts 14,121: 755 more, and
+    none that passed stopped passing.
+    - The chapters that gained most: sequences 174,
+      data-and-control-flow 147, numbers 126, misc 104 and packages 97.
+    - The chapter on packages passes 216 of its 500 tests, where it
+      passed 119.
+    - What stands in the way of the most tests now: COPY-READTABLE
+      (335), `&environment` (308, #438), an integer past 63 bits (246),
+      and the suite's own lists of objects, `*MINI-UNIVERSE*` and
+      `*UNIVERSE*` (418 together).
+  - **How I checked the six together.**
+    - tools/language.txt has 11 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The host tests have 134,150 checks under SBCL 2.6.10, and 134,142
+      in CI's container. Chance calls 45 sequence functions 30,000
+      times, in SBCL's version and in lisp/boot.lisp's. CONCATENATE,
+      NOTANY and NOTEVERY are among the 45 now, EVERY and SOME get one
+      to three sequences, and MAP gets types of bits and types with a
+      length.
+    - The kernel's self-test has eight texts more for the evaluator, 735
+      in all, and one more for the compiler. `make sanitize` runs them
+      under the sanitizers.
+    - I planted 38 mistakes, one at a time, each in a copy of the tree.
+      The checks noticed 36. Two hid behind a self-test text that
+      answered the same either way. The text asks more now, and all 38
+      are noticed.
+  - **What I left.**
+    - #497: BYTE, LDB, DPB and their five relations. 80 tests stop at
+      one of them.
+    - #498: IMPORT, SHADOW, UNINTERN and nine more package functions.
+      166 tests stop at one of them, 67 at PACKAGE-NICKNAMES alone.
+    - #499: `(rem most-negative-fixnum -1)` is an error.
+    - #500: SPECIAL-OPERATOR-P. Nine tests.
+    - #501: the four functions that make a sequence refuse a class and
+      an `(or ...)`. 12 tests.
+  - DESIGN.md says what I chose for each of the six, and why.
 
 Infrastructure, for sessions with budget left over:
 
@@ -10281,8 +10403,9 @@ No milestone yet, to be picked up when they start to matter:
   make what they always made, so a macro is one of two things, a lambda
   list with a body or a function of a form, and `expand` in eval.c looks
   which. A macro of MACROLET cannot use the variables of the function it
-  is written in, where the evaluator let it. There is no `macro-function`,
-  so nothing lists the instructions of a macro. The boot with a collection
+  is written in, where the evaluator let it. MACRO-FUNCTION is there since
+  0.0.149 and gives a function that calls the macro, not the macro's own
+  code, so nothing lists the instructions of a macro. The boot with a collection
   at every safe point now compiles each form that tools/stress.txt types
   under the collector, compiler and all, which nothing did before, and is
   quicker all the same: emulated on the Mac it takes 61 s, where it took
@@ -10697,8 +10820,8 @@ No milestone yet, to be picked up when they start to matter:
   list or a vector (#421; the others are there since 0.0.100, and the
   type of a slot is read and not held, #420). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is
-  simply not there: `macro-function` and
-  `progv`; pathnames, where a file's name is a string (#423); and the
+  simply not there: `progv` (`macro-function` is there since 0.0.149);
+  pathnames, where a file's name is a string (#423); and the
   functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
@@ -10730,9 +10853,9 @@ No milestone yet, to be picked up when they start to matter:
   above), of the digits of ASCII (issue #382), and Y-OR-N-P and
   YES-OR-NO-P since 0.0.93 ("Questions" above).
   The functions on sequences take a list, a string or a vector since
-  0.0.81 ("Strings and vectors where a list went" above), but
-  CONCATENATE, which makes a string of strings or a list of lists (issue
-  #331). FIND, POSITION and COUNT, each with its -IF and its
+  0.0.81 ("Strings and vectors where a list went" above), and
+  CONCATENATE joins any of them since 0.0.146 ("CONCATENATE joins
+  sequences of any kind" above). FIND, POSITION and COUNT, each with its -IF and its
   -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82,
   REDUCE all five since 0.0.106, and REMOVE with its two since 0.0.127,
   which brought the functions that were not there, each with all of
@@ -10740,8 +10863,8 @@ No milestone yet, to be picked up when they start to matter:
   DELETEs, REMOVE-DUPLICATES, STABLE-SORT and MERGE ("The functions on
   sequences that were not there" above). MAKE-SEQUENCE is there since
   0.0.128 and MAKE-LIST since 0.0.129. MEMBER, ASSOC and ADJOIN take
-  `:test` and `:key`, and EVERY and SOME take one sequence (issue #328,
-  with NOTANY and NOTEVERY, which are not there). MAP and MAP-INTO are
+  `:test` and `:key`, and EVERY and SOME take several sequences since
+  0.0.151, with NOTANY and NOTEVERY. MAP and MAP-INTO are
   there since 0.0.102. SUBSEQ of a list gives what the list has of
   a part that it has not all of (issue #330). SETF knows the places
   that boot.lisp lists with DEFSETF, the ones DEFSTRUCT adds, and
@@ -10756,8 +10879,9 @@ No milestone yet, to be picked up when they start to matter:
   the items of a `#3(`, the colons in the name of a `#:`, a dot and a
   comma with no backquote around it. A `#<` is refused there, as in
   SBCL.
-- Packages can be made, used at their making, and exported from. There is
-  no `import`, `unintern`, `shadow`, `use-package` or `delete-package`;
+- Packages can be made, used, exported from and deleted. USE-PACKAGE and
+  UNUSE-PACKAGE are there since 0.0.150. There is no `import`,
+  `unintern` or `shadow` (#498);
   `export` does not look whether the name is taken in a package that uses
   this one; and nothing stops `(defun car ...)` from replacing CAR.
 - Letters fold to upper case in the reader, and the printer tells the two
@@ -10825,8 +10949,9 @@ No milestone yet, to be picked up when they start to matter:
   since 0.0.96; the arcs and the hyperbolic functions (#415), ROUND and
   CEILING (#405), what takes a
   float apart (#406), the constants (#407),
-  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), SLEEP (#409), and the other
-  functions for numbers that are not there (#412). FORMAT writes a
+  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), SLEEP (#409), and a field of an
+  integer's bits (#497). The other functions for numbers that #412
+  listed are there since 0.0.148. FORMAT writes a
   number with a fraction since 0.0.108.
 - The evaluator's limits. A function can call itself about 2700 deep on
   x86_64 and 3460 on AArch64, on the Lisp thread's megabyte of stack,

@@ -242,10 +242,19 @@
           ((not (external-p name package))
            (failed "the substrate has the function ~A:~A, and SBCL has no such symbol" package name)))))
 
-(dolist (name (table-names "kernel/lisp/eval.c"))
-  (incf *checks*)
-  (unless (or (string= name "QUASIQUOTE") (external-p name "COMMON-LISP"))
-    (failed "the evaluator has the special form ~A, which Common Lisp does not have" name)))
+;; A special form whose name begins with a % is the second name of
+;; another, which MACRO-FUNCTION's definition of that one makes forms of
+;; (kernel/lisp/eval.c): the name after the % is in the table as well.
+(let ((names (table-names "kernel/lisp/eval.c")))
+  (dolist (name names)
+    (incf *checks*)
+    (cond ((string= name "QUASIQUOTE"))
+          ((char= (char name 0) #\%)
+           (unless (member (subseq name 1) names :test #'string=)
+             (failed "the evaluator has the special form ~A, and none named ~A for it to be the second name of"
+                     name (subseq name 1))))
+          ((not (external-p name "COMMON-LISP"))
+           (failed "the evaluator has the special form ~A, which Common Lisp does not have" name)))))
 
 ;;; The time of day. DECODE-UNIVERSAL-TIME is Lisp, in boot.lisp, and SBCL
 ;;; has one of its own, which is the second opinion on it: the definition is
@@ -305,7 +314,7 @@
 ;;; vector are Lisp too, and SBCL's own are the second opinion on them, as
 ;;; its DECODE-UNIVERSAL-TIME is above: the part of the file that is headed
 ;;; Sequences, and SUBSEQ from further down, are read into a package where
-;;; those names are other symbols, with the five functions of the substrate
+;;; those names are other symbols, with the six functions of the substrate
 ;;; that they call made of SBCL's, and the one of boot.lisp's own from before
 ;;; that part, which makes their TYPE-ERRORs. Then both are given the same sequences
 ;;; and the same keyword arguments, which chance picks: sequences of the
@@ -325,10 +334,11 @@
 ;;; the ones here leave what they were given alone, which the standard
 ;;; lets both do. MERGE is given two sequences that are in the order of its
 ;;; predicate, which is what it is for. What is left out is what the
-;;; functions here refuse and SBCL takes: a second sequence for EVERY and
-;;; SOME, a kind of sequence for MAP, MERGE or MAKE-SEQUENCE to make other
-;;; than a list, a vector or a string, and a part of a list that the list
-;;; has not got, which SUBSEQ here lets pass and SBCL's REDUCE does.
+;;; functions here refuse and SBCL takes: a type for MAP, MERGE,
+;;; MAKE-SEQUENCE or CONCATENATE to make that names a kind of sequence in
+;;; another way than those four know, as (SIMPLE-ARRAY CHARACTER (*)) does,
+;;; and a part of a list that the list has not got, which SUBSEQ here lets
+;;; pass and SBCL's REDUCE does.
 
 (defpackage "CLARA.SEQUENCE-TESTS"
   (:use "COMMON-LISP")
@@ -337,13 +347,16 @@
            "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT"
            "SUBSTITUTE" "SUBSTITUTE-IF" "SUBSTITUTE-IF-NOT" "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT"
            "REMOVE-DUPLICATES" "DELETE-DUPLICATES"
-           "EVERY" "SOME" "REDUCE" "MAP" "MAP-INTO" "SORT" "STABLE-SORT" "MERGE" "MAKE-SEQUENCE" "SUBSEQ"))
+           "EVERY" "SOME" "NOTANY" "NOTEVERY" "REDUCE" "MAP" "MAP-INTO" "SORT" "STABLE-SORT" "MERGE"
+           "MAKE-SEQUENCE" "CONCATENATE" "SUBSEQ"))
 
 (defun clara.sequence-tests::%make-string (length element) (make-string length :initial-element element))
 (defun clara.sequence-tests::%make-vector (length element) (make-array length :initial-element element))
 (defun clara.sequence-tests::%set-aref (vector index value) (setf (aref vector index) value))
 (defun clara.sequence-tests::%set-car (cons value) (rplaca cons value) value)
 (defun clara.sequence-tests::%substring (string start end) (subseq string start end))
+(defun clara.sequence-tests::%string-append (&rest strings)
+  (with-output-to-string (out) (dolist (string strings) (write-string string out))))
 (defun clara.sequence-tests::%type-error (datum expected control &rest arguments) ; of boot.lisp, from before this part
   (error 'simple-type-error :datum datum :expected-type expected :format-control control :format-arguments arguments))
 
@@ -412,7 +425,8 @@
 ;; list of them, in which a sequence is to be copied for each side.
 (defun call-at-random (state &aux (kind (pick state 'seek 'seek 'seek 'search 'mismatch 'remove 'remove
                                                     'substitute 'substitute 'once 'ask 'reduce 'reduce 'map 'map
-                                                    'turn 'sort 'merge 'make 'place 'copy 'fill 'replace 'part)))
+                                                    'turn 'sort 'merge 'make 'join 'join 'place 'copy 'fill 'replace
+                                                    'part)))
   (ecase kind
     (seek
      (multiple-value-bind (sequence elements)
@@ -567,6 +581,25 @@
        (when (and (eq type 'cons) (every (lambda (sequence) (and (typep sequence 'sequence) (= (length sequence) 0))) sequences))
          (setq type 'list))
        (list* 'merge type (first sequences) (second sequences) predicate (and key (list :key key)))))
+    (join
+     ;; CONCATENATE: up to three sequences of one kind of element, of any of the kinds, and a kind for
+     ;; what is made of them, which now and then cannot hold them, is of another length, or is none.
+     (let* ((elements (pick state 'numbers 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (sequences (loop repeat (random 4 state)
+                             collect (sequence-at-random state :kind (nth (random (length kinds) state) kinds)
+                                                               :elements elements :longest 3)))
+            (type (if (eq elements 'letters)
+                      (pick state 'list 'vector 'string 'string 'simple-string '(vector character) '(string 2)
+                            '(simple-string *) 'bit-vector)
+                      (pick state 'list 'list 'vector 'vector 'simple-vector '(vector t) 'cons 'null '(vector * 3)
+                            '(simple-vector 2) 'string 'bit-vector 'simple-bit-vector 'fixnum))))
+       (when (and sequences (= (random 100 state) 0))
+         (setf (car sequences) (pick state 5 'a)))
+       ;; (What SBCL makes of CONS and nothing to put together is its own affair.)
+       (when (and (eq type 'cons) (every (lambda (sequence) (and (typep sequence 'sequence) (= (length sequence) 0))) sequences))
+         (setq type 'list))
+       (list* 'concatenate type sequences)))
     (make
      (let* ((type (pick state 'list 'list 'vector 'vector 'string 'string 'simple-vector 'simple-string 'null 'cons
                         '(vector t) '(vector * 3) '(vector * *) '(vector t 2) '(simple-vector 2) '(simple-vector *)
@@ -610,12 +643,23 @@
               (append (and (typep into 'sequence) (part-at-random state (length into) :start1 :end1))
                       (and (typep from 'sequence) (part-at-random state (length from) :start2 :end2))))))
     (ask
-     (multiple-value-bind (sequence elements) (sequence-at-random state)
-       (list (pick state 'every 'some)
-             (if (< (random 100 state) 30)
-                 (let ((item (item-at-random state elements))) (lambda (x) (if (eql x item) x)))
-                 (predicate-at-random state elements))
-             sequence)))
+     ;; EVERY, SOME, NOTANY and NOTEVERY: one sequence, or two or three of one kind of element, of any of
+     ;; the kinds and lengths, for a predicate that takes as many elements as there are sequences.
+     (let* ((elements (pick state 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (sequences (loop repeat (pick state 1 1 1 2 3)
+                             collect (sequence-at-random state :kind (nth (random (length kinds) state) kinds)
+                                                               :elements elements)))
+            (predicate (cond ((cdr sequences)
+                              (if (eq elements 'numbers)
+                                  (pick state #'= #'< #'<= (lambda (&rest all) (if (apply #'/= all) all)))
+                                  (pick state #'char= #'char< (lambda (&rest all) (if (apply #'char/= all) all)))))
+                             ((< (random 100 state) 30)
+                              (let ((item (item-at-random state elements))) (lambda (x) (if (eql x item) x))))
+                             (t (predicate-at-random state elements)))))
+       (when (= (random 100 state) 0)
+         (setf (car sequences) (pick state 5 'a)))
+       (list* (pick state 'every 'some 'notany 'notevery) predicate sequences)))
     (reduce
      (multiple-value-bind (sequence elements) (sequence-at-random state)
        (list* 'reduce (pick state #'list #'list #'+ #'max #'cons (lambda (a b) (list b a)) #'*) sequence
@@ -649,7 +693,8 @@
        (when (= (random 100 state) 0)
          (setf (car sequences) (pick state 5 'a)))
        (if (< (random 100 state) 60)
-           (list* 'map (pick state 'list 'list 'vector 'vector 'string 'simple-vector 'simple-string nil 'fixnum)
+           (list* 'map (pick state 'list 'list 'vector 'vector 'string 'simple-vector 'simple-string nil 'fixnum
+                             'bit-vector '(vector * 2) '(vector t) 'null)
                   function sequences)
            (let ((into (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements)))
              (when (= (random 5 state) 0)
@@ -726,7 +771,7 @@
             (length apart) rounds (first (last apart))))
   ;; Chance has to come to what is refused as well, and not to that alone; and to every function.
   (check t (< (floor rounds 20) refused (floor rounds 4)))
-  (check 42 (length asked)))
+  (check 45 (length asked)))
 ;; REPLACE of a sequence onto itself: what it copies is as it was before,
 ;; whichever way the two parts lie, which chance does not come to, since
 ;; it gives every argument a sequence of its own.
@@ -2906,13 +2951,17 @@
 ;;; same way, with the texts of its self-test (kernel/lisp/lisp.c).
 
 ;; The instructions are the kernel's, by their numbers, and the special
-;; forms the evaluator's, each with as many parts.
+;; forms the evaluator's, each with as many parts. A second name (above)
+;; is in the compiler's list only where the substrate has made its symbol,
+;; which is not here: it has to take as many parts as its first name.
 (check (table-names "kernel/lisp/vm.c")
        (mapcar (lambda (row) (symbol-name (car row))) clara.compiler::*operations*))
 (dolist (line (lines (file-text "kernel/lisp/eval.c")))
   (when (starts-with "    { \"" line)
     (let* ((parts (words (substitute #\Space #\, line)))
-           (known (assoc (second parts) clara.compiler::*special-forms* :test #'string=)))
+           (known (or (assoc (second parts) clara.compiler::*special-forms* :test #'string=)
+                      (and (starts-with "%" (second parts))
+                           (assoc (subseq (second parts) 1) clara.compiler::*special-forms* :test #'string=)))))
       (incf *checks*)
       (cond ((string= (second parts) "QUASIQUOTE"))     ; the reader's own, which SBCL reads another way
             ((null known)

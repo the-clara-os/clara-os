@@ -1880,7 +1880,9 @@ PRIMITIVE(p_gensym)
 }
 
 /* Packages. Where a package is wanted its name will do, as a string or a
- * symbol. */
+ * symbol. A name that finds none is a PACKAGE-ERROR, which keeps what was
+ * given: so is every other refusal here that is about a package and not
+ * about the kind of thing an argument is. */
 static lisp package_of(lisp x)
 {
     lisp name, package;
@@ -1891,7 +1893,7 @@ static lisp package_of(lisp x)
         return 0;
     package = lisp_find_package(lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header));
     if (!package)
-        lisp_fail("there is no package named ~A", name);
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", x, "there is no package named ~A", name);
     return package;
 }
 
@@ -1983,8 +1985,9 @@ PRIMITIVE(p_delete_package)
     for (lisp all = lisp_roots.packages; all != NIL; all = lisp_as_cons(all)->cdr)
         for (lisp uses = lisp_as_package(lisp_as_cons(all)->car)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr)
             if (lisp_as_cons(uses)->car == package)
-                return lisp_fail("the package ~A is used by the package ~A, and is not deleted before that one",
-                                 lisp_as_package(package)->name, lisp_as_package(lisp_as_cons(all)->car)->name);
+                return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                                    "the package ~A is used by the package ~A, and is not deleted before that one",
+                                    lisp_as_package(package)->name, lisp_as_package(lisp_as_cons(all)->car)->name);
     for (lisp *link = &lisp_roots.packages; *link != NIL; link = &lisp_as_cons(*link)->cdr)
         if (lisp_as_cons(*link)->car == package) {
             *link = lisp_as_cons(*link)->cdr;
@@ -2008,6 +2011,106 @@ PRIMITIVE(p_package_used_by_list)
                 break;
             }
     return list;
+}
+
+/* The packages that a package uses, in a list of the caller's own. */
+PRIMITIVE(p_package_use_list)
+{
+    lisp package = package_of(argv[0]), list = NIL, *tail = &list;
+
+    if (!package)
+        return NIL;
+    for (lisp uses = lisp_as_package(package)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr) {
+        *tail = lisp_cons(lisp_as_cons(uses)->car, NIL);
+        tail = &lisp_as_cons(*tail)->cdr;
+    }
+    return list;
+}
+
+/* One package comes to use another: the external symbols of the other can
+ * be had in it by their names from then on. A name must go on standing for
+ * one symbol there, so the other package is refused when it offers a name
+ * that the package has for another symbol, its own or one that it takes
+ * from a package it uses already. Nothing has changed then. Says 0 after
+ * failing. */
+static int use_package(lisp used, lisp package)
+{
+    struct lisp_package *p = lisp_as_package(package);
+    const struct lisp_vector *offered = lisp_as_vector(lisp_as_package(used)->external);
+    uint64_t slots = lisp_length(offered->header) - 1;
+    lisp *link, cell;
+
+    if (used == package)
+        return 1;
+    for (link = &p->uses; *link != NIL; link = &lisp_as_cons(*link)->cdr)
+        if (lisp_as_cons(*link)->car == used)
+            return 1;
+    if (used == lisp_roots.keyword) {
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                     "the package KEYWORD is not one to use: a keyword is written with its colon in every package");
+        return 0;
+    }
+    for (uint64_t i = 1; i <= slots; i++)
+        if (offered->items[i]) {
+            lisp name = lisp_as_symbol(offered->items[i])->name, other;
+
+            if (lisp_find_symbol(package, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header),
+                                 &other) != LISP_ABSENT &&
+                other != offered->items[i]) {
+                lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                             "the package ~A cannot use the package ~A: ~A would name two symbols there, ~S and ~S",
+                             p->name, lisp_as_package(used)->name, name, other, offered->items[i]);
+                return 0;
+            }
+        }
+    cell = lisp_cons(used, NIL);
+    for (link = &p->uses; *link != NIL; link = &lisp_as_cons(*link)->cdr)
+        ;
+    *link = cell;
+    return 1;
+}
+
+/* And lets go of it: the symbols that were read while it was used stay
+ * the symbols they are. */
+static int unuse_package(lisp used, lisp package)
+{
+    for (lisp *link = &lisp_as_package(package)->uses; *link != NIL; link = &lisp_as_cons(*link)->cdr)
+        if (lisp_as_cons(*link)->car == used) {
+            *link = lisp_as_cons(*link)->cdr;
+            break;
+        }
+    return 1;
+}
+
+/* USE-PACKAGE and UNUSE-PACKAGE take a package or a list of packages, each
+ * as itself or by its name, and then the package that is to use them or
+ * to let go of them, which is the current one when nothing says. A list
+ * is gone through in its order, and what was done before a refusal stays
+ * done. */
+static lisp for_each_package(unsigned argc, lisp *argv, int (*each)(lisp used, lisp package))
+{
+    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), names = argv[0];
+
+    if (!package)
+        return NIL;
+    while (names != NIL) {
+        lisp used = package_of(lisp_is_cons(names) ? lisp_as_cons(names)->car : names);
+
+        if (!used || !each(used, package))
+            return NIL;
+        names = lisp_is_cons(names) ? lisp_as_cons(names)->cdr : NIL;
+    }
+    return T;
+}
+
+PRIMITIVE(p_use_package)
+{
+    return for_each_package(argc, argv, use_package);
+}
+
+PRIMITIVE(p_unuse_package)
+{
+    return for_each_package(argc, argv, unuse_package);
 }
 
 /* Every package there is, the oldest first, in a list of the caller's own. */
@@ -2798,6 +2901,42 @@ PRIMITIVE(p_eval)
     lisp form = lisp_compiler() == NIL ? copy(argv[0]) : argv[0];
 
     return lisp_unwinding() ? NIL : lisp_eval_form(form);
+}
+
+/* For MACRO-FUNCTION (lisp/boot.lisp). (%expands object): whether the
+ * object makes another form of a form, as a macro does, and the nine
+ * special forms that the standard calls macros (eval.c). (%expand object
+ * form): what it makes of that form. (%macro name function): a macro of
+ * that name which the function expands, given a form and an environment.
+ * (%expander object): the function that such a macro was made of, or NIL. */
+PRIMITIVE(p_expands)
+{
+    return boolean(lisp_expands(argv[0]));
+}
+
+PRIMITIVE(p_expand)
+{
+    lisp form;
+
+    if (!lisp_expands(argv[0]))
+        return lisp_wants("a macro", NULL, argv[0]);
+    form = lisp_expand(argv[0], argv[1]);
+    lisp_values.count = 1;
+    return lisp_unwinding() ? NIL : form;
+}
+
+PRIMITIVE(p_macro)
+{
+    SYMBOL(argv[0]);
+    if (!lisp_is(argv[1], LISP_FUNCTION) || lisp_expands(argv[1]) ||
+        lisp_function_kind(argv[1]) == LISP_SPECIAL_OPERATOR)
+        return lisp_wants("a function", "FUNCTION", argv[1]);
+    return lisp_make_macro(argv[0], argv[1]);
+}
+
+PRIMITIVE(p_expander)
+{
+    return lisp_expands(argv[0]) ? lisp_macro_function(argv[0]) : NIL;
 }
 
 PRIMITIVE(p_macroexpand_1)
@@ -3618,6 +3757,9 @@ const struct lisp_primitive lisp_primitives[] = {
     { "DELETE-PACKAGE", p_delete_package, 1, 1 },
     { "LIST-ALL-PACKAGES", p_list_all_packages, 0, 0 },
     { "PACKAGE-USED-BY-LIST", p_package_used_by_list, 1, 1 },
+    { "PACKAGE-USE-LIST", p_package_use_list, 1, 1 },
+    { "USE-PACKAGE", p_use_package, 1, 2 },
+    { "UNUSE-PACKAGE", p_unuse_package, 1, 2 },
     { "%PACKAGE-SYMBOLS", p_package_symbols, 1, 1 },
     { "%MAKE-PACKAGE", p_make_package, 3, 3 },
     { "INTERN", p_intern, 1, 2 },
@@ -3647,6 +3789,10 @@ const struct lisp_primitive lisp_primitives[] = {
     { "VALUES-LIST", p_values_list, 1, 1 },
     { "EVAL", p_eval, 1, 1 },
     { "MACROEXPAND-1", p_macroexpand_1, 1, 1 },
+    { "%EXPANDS", p_expands, 1, 1 },
+    { "%EXPAND", p_expand, 2, 2 },
+    { "%MACRO", p_macro, 2, 2 },
+    { "%EXPANDER", p_expander, 1, 1 },
     { "LOAD", p_load, 1, 1 },
     { "%LOAD", p_load, 1, 1 },
     { "%LOAD-TEXT", p_load_text, 2, 2 },

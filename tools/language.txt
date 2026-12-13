@@ -85,7 +85,7 @@ error: (1 2 3) has no part from 2 to 5
 > (map 'list #'1+ 5)
 error: MAP takes a list, a string or a vector, and 5 is none
 > (map 'fixnum #'1+ '(1))
-error: MAP makes a LIST, a VECTOR or a STRING, or nothing for NIL, and not a FIXNUM
+error: MAP makes a list, a vector or a string, and the type FIXNUM names none of them
 > (map 'list #'+ '() '(1))
 NIL
 > (progn (declaim (ftype (function (t t t) t) print-value)) 1)
@@ -1374,3 +1374,63 @@ A
   #'car 'compiled-function) (typep 5 'compiled-function) (typep #\Newline 'standard-char) (typep #\Tab
   'standard-char) (typep #\a 'base-char) (typep #\a 'extended-char))
 ((T T) (T T) (T T) (T T) T NIL T NIL T NIL T NIL)
+> (list (every #'< '(1 2) #(3 4)) (every #'char= "ab" '(#\a #\b #\c)) (some #'eql "ab" '(1)) (some (lambda (a b)
+  (if (char= a b) (list a b))) "abc" '(#\x #\b)) (notany #'evenp '(1 3)) (notany #'> '(1 2) #(0 3 9)) (notevery
+  #'evenp #(2 3)) (notevery #'char= "ab" "abc") (every #'= nil #(1)) (some #'= #() '(1)) (handler-case (notany
+  #'evenp 5) (type-error (c) (type-error-datum c))))
+(T T NIL (#\b #\b) T NIL T NIL T NIL 5)
+> (list (concatenate 'list "ab" #(1) '(c)) (concatenate 'vector "ab" '(1)) (concatenate 'simple-vector)
+  (concatenate 'string '(#\a) #(#\b) "c") (concatenate 'bit-vector #*10 '(1)) (concatenate '(vector * 3) '(1)
+  #(2 3)) (concatenate 'simple-string "ab" "cd") (concatenate '(string 2) "a" '(#\b)) (concatenate 'cons '(1)
+  #(2)) (concatenate 'null nil "") (map 'bit-vector #'logxor #*1100 '(1 0 1 0)) (map '(vector * 2) #'+ '(1 2)
+  #(10 20)))
+((#\a #\b 1 C) #(#\a #\b 1) #() "abc" #*101 #(1 2 3) "abcd" "ab" (1 2) NIL #*0110 #(11 22))
+> (list (handler-case (concatenate '(vector * 3) '(1)) (type-error () :refused)) (handler-case (concatenate
+  'fixnum '(1)) (error () :refused)) (handler-case (concatenate 'list '(1) 5) (type-error (c) (type-error-datum
+  c))) (handler-case (concatenate 'string "a" '(1)) (type-error (c) (type-error-datum c))) (let* ((a (list 1 2))
+  (b (concatenate 'list a))) (list (eq a b) (equal a b))))
+(:REFUSED :REFUSED 5 1 (NIL T))
+> (list (mapcar (lambda (op) (boole op 12 10)) (list boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2
+  boole-and boole-ior boole-xor boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1 boole-orc2))
+  (list (logandc1 12 10) (logandc2 12 10) (logorc1 12 10) (logorc2 12 10) (lognand 12 10) (lognor 12 10) (logeqv
+  12 10) (logeqv 1 2 4) (logeqv)))
+((0 -1 12 10 -13 -11 8 14 6 -7 -9 -15 2 4 -5 -3) (2 4 -5 -3 -9 -15 -7 7 -1))
+> (list (logbitp 3 10) (logbitp 2 10) (logbitp 99 -1) (logbitp 99 1) (logtest 12 3) (logtest 12 4) (logcount 13)
+  (logcount -13) (logcount -1) (integer-length 0) (integer-length 255) (integer-length -256) (integer-length
+  most-negative-fixnum) (integer-length most-positive-fixnum))
+(T NIL T NIL NIL T 3 2 0 0 8 8 62 62)
+> (list (gcd) (gcd 12 -18) (gcd 0 5) (gcd 12 18 8) (gcd most-negative-fixnum 6) (lcm) (lcm 4 -6) (lcm 3 0) (lcm
+  2 3 4) (signum -7) (signum 0) (signum 2.5) (signum -0.0) (signum -3d0) (numerator -3) (denominator -3)
+  (conjugate 1.5) (realp 1.5) (realp 'a) (rationalp 1.5) (rationalp 2) (complexp 2))
+(0 6 5 2 2 1 12 0 12 -1 0 1.0 -0.0 -1.0d0 -3 1 1.5 T NIL NIL T NIL)
+> (list (handler-case (gcd 1.5) (type-error (c) (type-error-datum c))) (handler-case (logbitp -1 1) (type-error
+  (c) (type-error-datum c))) (handler-case (boole 16 1 1) (type-error (c) (type-error-datum c))) (handler-case
+  (lognand 'a 1) (type-error (c) (type-error-datum c))) (handler-case (signum "1") (type-error (c)
+  (type-error-datum c))) (handler-case (numerator 1.5) (type-error (c) (type-error-datum c))))
+(1.5 -1 16 A "1" 1.5)
+> (progn (defmacro twice (form) (list 'progn form form)) (let ((f (macro-function 'twice)) (g (lambda (form
+  environment) (declare (ignore environment)) (list 'quote (cdr form))))) (setf (macro-function 'quoted) g)
+  (list (funcall f '(twice (f)) nil) (functionp f) (macro-function 'car) (macro-function 'if) (macro-function
+  'no-such-macro) (eq g (macro-function 'quoted)) (eval '(quoted 1 2)) (cadr (macroexpand-1 '(quoted 1 2)))
+  (handler-case (funcall f '(twice (f))) (program-error () :refused)) (handler-case (funcall f '(twice (f)) nil
+  nil) (program-error () :refused)))))
+((PROGN (F) (F)) T NIL NIL NIL T (1 2) (1 2) :REFUSED :REFUSED)
+> (list (mapcar (lambda (name) (functionp (macro-function name))) '(defun defmacro defvar defparameter
+  defconstant lambda multiple-value-bind destructuring-bind handler-case when)) (equal (macroexpand-1 '(lambda
+  (x) x)) '(function (lambda (x) x))) (nth-value 1 (macroexpand-1 '(defun f ()))) (eval (macroexpand-1
+  '(multiple-value-bind (q r) (floor 7 2) (list q r)))) (eval (macroexpand '(handler-case (error "x") (error ()
+  :caught)))) (funcall (eval (funcall (macro-function 'lambda) '(lambda (x) (* x 2)) nil)) 4))
+((T T T T T T T T T T) T T (3 1) :CAUGHT 8)
+> (let* ((a (make-package "BASE-FORMS" :use nil)) (b (make-package "LEANS-FORMS" :use nil)) (c (make-package
+  "THIRD-FORMS" :use nil))) (export (intern "THING" a) a) (export (intern "THING" c) c) (prog1 (list
+  (package-use-list b) (use-package a b) (mapcar #'package-name (package-use-list b)) (nth-value 1 (find-symbol
+  "THING" b)) (handler-case (use-package c b) (package-error (e) (package-name (package-error-package e))))
+  (handler-case (delete-package a) (package-error (e) (package-name (package-error-package e)))) (unuse-package
+  (list a c) b) (package-use-list b) (find-symbol "THING" b) (use-package (list "THIRD-FORMS") b) (mapcar
+  #'package-name (package-used-by-list c)) (use-package "THIRD-FORMS" b)) (delete-package b) (delete-package a)
+  (delete-package c)))
+(NIL T ("BASE-FORMS") :INHERITED "LEANS-FORMS" "BASE-FORMS" T NIL NIL T ("LEANS-FORMS") T)
+> (list (handler-case (package-use-list "NO-SUCH-PACKAGE-FORMS") (package-error () :no-package) (type-error ()
+  :no-package)) (subtypep 'package-error 'error) (package-error-package (make-condition 'package-error :package
+  "COMMON-LISP")) (handler-case (use-package 5) (type-error () :refused) (package-error () :refused)))
+(:NO-PACKAGE T "COMMON-LISP" :REFUSED)

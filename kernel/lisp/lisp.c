@@ -2499,8 +2499,8 @@ static const struct {
     { "(list (map 'list #'+ '(1 2) #(10 20 30)) (map 'vector #'1+ '(1 2)) (map 'string #'char-upcase \"ab\")"
       " (map nil #'list '(1)) (map-into (list 0 0 0) #'1+ #(1 2)) (map-into (vector 0 0) #'list \"abc\")"
       " (handler-case (map 'fixnum #'1+ '(1)) (error (c) (princ-to-string c))))",
-      "((11 22) #(2 3) \"AB\" NIL (2 3 0) #((#\\a) (#\\b)) \"MAP makes a LIST, a VECTOR or a STRING, or"
-      " nothing for NIL, and not a FIXNUM\")" },
+      "((11 22) #(2 3) \"AB\" NIL (2 3 0) #((#\\a) (#\\b)) \"MAP makes a list, a vector or a string, and the"
+      " type FIXNUM names none of them\")" },
     /* DECLAIM and PROCLAIM: SPECIAL makes a variable special, with no value, and the other declarations are
        passed over */
     { "(progn (declaim (optimize (speed 3)) (special *declaimed*) (ftype function f)) (proclaim '(inline f))"
@@ -2712,6 +2712,85 @@ static const struct {
       " () 'refused)) (handler-case (clara:float-to-digits 1.0 401) (error () 'refused)) (handler-case"
       " (clara:float-to-digits 1 2) (error () 'refused)))",
       "((1 \"15\") (1 \"267\") (2 \"9996\") (0 \"0\") (24 \"1\") 1 REFUSED REFUSED REFUSED)" },
+    /* EVERY, SOME, NOTANY and NOTEVERY ask about the elements of several sequences, of any kinds together, as far as
+       the shortest goes (issue #328) */
+    { "(list (every #'< '(1 2) #(3 4)) (every #'< '(1 5) #(3 4)) (every #'char= \"ab\" '(#\\a #\\b #\\c)) (some"
+      " #'eql \"ab\" '(1)) (some (lambda (a b) (if (char= a b) (list a b))) \"abc\" '(#\\x #\\b)) (notany"
+      " #'evenp '(1 3)) (notany #'> '(1 2) #(0 3 9)) (notevery #'evenp #(2 3)) (notevery #'char= \"ab\" \"abc\")"
+      " (handler-case (notany #'evenp 5) (type-error (c) (type-error-datum c))) (handler-case (every #'= '(1)"
+      " 'a) (type-error (c) (type-error-datum c))))",
+      "(T NIL T NIL (#\\b #\\b) T NIL T NIL 5 A)" },
+    /* CONCATENATE takes sequences of any kinds and makes any kind that MAKE-SEQUENCE makes, and so does MAP (issues
+       #331 and #474) */
+    { "(list (concatenate 'list \"ab\" #(1) '(c)) (concatenate 'vector \"ab\" '(1)) (concatenate"
+      " 'vector) (concatenate 'string '(#\\a) #(#\\b) \"c\") (concatenate 'bit-vector #*10 '(1))"
+      " (concatenate '(vector * 3) '(1) #(2 3)) (map 'bit-vector #'logxor #*1100 '(1 0 1 0)) (handler-case"
+      " (concatenate '(vector * 3) '(1)) (type-error (c) (type-error-datum c))) (handler-case (concatenate"
+      " 'fixnum '(1)) (type-error (c) (type-error-datum c))) (handler-case (concatenate 'list '(1) 5)"
+      " (type-error (c) (type-error-datum c))))",
+      "((#\\a #\\b 1 C) #(#\\a #\\b 1) #() \"abc\" #*101 #(1 2 3) #*0110 1 FIXNUM 5)" },
+    /* BOOLE with its sixteen operations, the six that have a function of their own, and the questions about the bits
+       of an integer (issue #412) */
+    { "(list (mapcar (lambda (op) (boole op 12 10)) (list boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2"
+      " boole-and boole-ior boole-xor boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1"
+      " boole-orc2)) (list (logandc1 12 10) (logandc2 12 10) (logorc1 12 10) (logorc2 12 10) (lognand 12 10)"
+      " (lognor 12 10) (logeqv 12 10) (logeqv)) (list (logbitp 3 10) (logbitp 2 10) (logbitp 99 -1) (logtest 12"
+      " 3) (logtest 12 4) (logcount 13) (logcount -13) (integer-length 255) (integer-length -256)"
+      " (integer-length most-negative-fixnum)))",
+      "((0 -1 12 10 -13 -11 8 14 6 -7 -9 -15 2 4 -5 -3) (2 4 -5 -3 -9 -15 -7 -1) (T NIL T NIL T 3 2 8 8 62))" },
+    /* GCD and LCM, SIGNUM, and what an integer and a float are to the kinds of number that are not here (issue #412) */
+    { "(list (gcd) (gcd 12 -18) (gcd 0 5) (gcd most-negative-fixnum 6) (lcm) (lcm 4 -6) (lcm 3 0) (signum -7)"
+      " (signum 2.5) (signum -0.0) (signum -3d0) (numerator -3) (denominator -3) (conjugate 1.5) (realp 1.5)"
+      " (rationalp 1.5) (rationalp 2) (complexp 2) (handler-case (gcd 1.5) (type-error (c) (type-error-datum"
+      " c))) (handler-case (logbitp -1 1) (type-error (c) (type-error-datum c))) (handler-case (boole 16 1 1)"
+      " (type-error (c) (type-error-datum c))))",
+      "(0 6 5 2 1 12 0 -1 1.0 -0.0 -1.0d0 -3 1 1.5 T NIL T NIL 1.5 -1 16)" },
+    /* MACRO-FUNCTION gives the function that expands a macro, and SETF makes a macro of a function, which
+       MACRO-FUNCTION then gives back. Nine special forms have one too, as the standard asks (issue #485) */
+    { "(progn (defmacro twice-text (form) (list 'progn form form)) (let ((f (macro-function 'twice-text)) (g"
+      " (lambda (form environment) (declare (ignore environment)) (list 'quote (cdr form))))) (setf"
+      " (macro-function 'quoted-text) g) (list (funcall f '(twice-text (f)) nil) (functionp f)"
+      " (macro-function 'car) (macro-function 'if) (eq g (macro-function 'quoted-text)) (eval"
+      " '(quoted-text 1 2)) (handler-case (funcall f '(twice-text (f))) (program-error () :refused))"
+      " (macroexpand-1 '(lambda (x) x)) (eval (macroexpand-1 '(multiple-value-bind (q r) (floor 7 2) (list q"
+      " r)))) (mapcar (lambda (name) (functionp (macro-function name))) '(defun defmacro defvar defparameter"
+      " defconstant lambda multiple-value-bind destructuring-bind handler-case)))))",
+      "((PROGN (F) (F)) T NIL NIL T (1 2) :REFUSED #'(LAMBDA (X) X) (3 1) (T T T T T T T T T))" },
+    /* what those nine expand to: LAMBDA to (FUNCTION ...), the others to the same form under a second name, which is
+       no macro and means the same */
+    { "(list (symbol-name (car (macroexpand '(defvar *v* 1)))) (symbol-package (car (macroexpand '(defun f"
+      " ())))) (macro-function (car (macroexpand '(defun f ())))) (progn (eval (macroexpand-1 '(defun twin-text"
+      " (x) (* 2 x)))) (funcall 'twin-text 4)) (eval (macroexpand-1 '(handler-case (error \"x\") (error ()"
+      " :caught)))))",
+      "(\"%DEFVAR\" #<PACKAGE \"COMMON-LISP\"> NIL 8 :CAUGHT)" },
+    /* USE-PACKAGE, UNUSE-PACKAGE and PACKAGE-USE-LIST (issue #486). A name that would come to stand for two symbols
+       is refused with a PACKAGE-ERROR, and so are a package that is still used and a name that finds none */
+    { "(let* ((a (make-package \"BASE-TEXT\" :use nil)) (b (make-package \"LEANS-TEXT\" :use nil)) (c"
+      " (make-package \"THIRD-TEXT\" :use nil))) (export (intern \"THING\" a) a) (export (intern \"THING\" c) c)"
+      " (prog1 (list (package-use-list b) (use-package a b) (mapcar #'package-name (package-use-list b))"
+      " (nth-value 1 (find-symbol \"THING\" b)) (handler-case (use-package c b) (package-error (e) (list"
+      " (package-name (package-error-package e)) (princ-to-string e)))) (handler-case (delete-package a)"
+      " (package-error (e) (package-name (package-error-package e)))) (handler-case (use-package"
+      " \"NOWHERE-TEXT\" b) (package-error (e) (package-error-package e))) (unuse-package (list a c) b)"
+      " (package-use-list b) (find-symbol \"THING\" b) (use-package (list \"THIRD-TEXT\") b) (mapcar"
+      " #'package-name (package-used-by-list c))) (delete-package b) (delete-package a) (delete-package c)))",
+      "(NIL T (\"BASE-TEXT\") :INHERITED (\"LEANS-TEXT\" \"the package LEANS-TEXT cannot use the package"
+      " THIRD-TEXT: THING would name two symbols there, BASE-TEXT:THING and THIRD-TEXT:THING\") \"BASE-TEXT\""
+      " \"NOWHERE-TEXT\" T NIL NIL T (\"LEANS-TEXT\"))" },
+    /* the edges of those: the least integer and a remainder by -1, the bit that is the sign, a type that MAP refuses
+       before it calls anything, a macro function that is none, a package that is not there for the functions in
+       Lisp, a package that is used twice, a list of packages, and the one package that none uses */
+    { "(list (gcd most-negative-fixnum 1) (logbitp 62 -1) (logbitp 62 1) (logbitp 61 most-positive-fixnum) (let"
+      " ((n 0)) (list (handler-case (map 'fixnum (lambda (x) (setq n (1+ n)) x) '(1 2)) (type-error ()"
+      " :refused)) n)) (handler-case (setf (macro-function 'bad-text) 5) (type-error (c) (list (type-error-datum"
+      " c) (princ-to-string c)))) (handler-case (in-package \"NOWHERE-TEXT\") (package-error (c)"
+      " (package-error-package c))) (let ((b (make-package \"TWICE-TEXT\" :use nil)) (c (make-package"
+      " \"ONCE-TEXT\" :use nil))) (use-package \"COMMON-LISP\" b) (use-package (list \"COMMON-LISP\" c) b)"
+      " (prog1 (list (length (package-use-list b)) (handler-case (use-package \"KEYWORD\" c) (package-error (e)"
+      " (package-name (package-error-package e)))) (unuse-package (list c \"COMMON-LISP\") b) (package-use-list"
+      " b)) (delete-package b) (delete-package c))))",
+      "(1 T NIL T (:REFUSED 0) (5 \"a macro is expanded by a function, and 5 is not one\") \"NOWHERE-TEXT\" (2"
+      " \"ONCE-TEXT\" T NIL))" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -2743,6 +2822,10 @@ static const struct {
       "(1 2 3)" },
     { "(compile nil (compile nil '(lambda () 1)))",
       "#<FUNCTION (LAMBDA NIL)>" },
+    /* the second names of eight special forms mean the same to the compiler (MACRO-FUNCTION, lisp/boot.lisp) */
+    { "(funcall (compile nil (list 'lambda '(n) (macroexpand-1 '(multiple-value-bind (q r) (floor n 2) (handler-case"
+      " (error \"x\") (error () (list q r))))))) 7)",
+      "(3 1)" },
     { "(compile nil 5)",
       "error: COMPILE takes a function or a LAMBDA form, and 5 is neither" },
     { "(compile 5)",

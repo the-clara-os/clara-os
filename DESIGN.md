@@ -4709,12 +4709,12 @@ program is, and it takes two ways, because this C is a kernel.
   there, in a list too, as in SBCL.
 - What stays as it was. REMOVE takes `:test` and no other keyword
   argument, REMOVE-IF and REMOVE-IF-NOT none (issue #329), and EVERY and
-  SOME one sequence (issue #328). REDUCE has its other keywords since
+  SOME one sequence (issue #328; several since 0.0.151). REDUCE has its other keywords since
   0.0.106, and MAP and MAP-INTO are there since 0.0.102 ("What a small
   language model asked for", below). MAPCAR and its kin, MEMBER and
   ASSOC take lists, as they do in
   any Common Lisp. CONCATENATE makes a string of strings or a list of
-  lists (issue #331), and of the functions on sequences that are
+  lists (issue #331; any kind of sequence since 0.0.146), and of the functions on sequences that are
   not there the manual names ELT and COPY-SEQ (issue #332). (REMOVE and
   its two have their keywords since 0.0.127, and the functions that
   were not there are there: "The other functions on sequences", below.
@@ -6659,7 +6659,7 @@ taken, and why not the others, is here.
   in Common Lisp and to COERCE, are refused by MAKE-SEQUENCE and MERGE
   with every type that is none of the seven names, in an error that
   says so. MAP and CONCATENATE have lists of names of their own, which
-  are shorter (#474). A list is of NILs, a vector of zeros as
+  are shorter (#474; they ask the same function since 0.0.147). A list is of NILs, a vector of zeros as
   MAKE-ARRAY's is, and a string of the character of code 0 as
   MAKE-STRING's, unless `:initial-element` says otherwise.
 - **MAKE-LIST** (#447) stands beside COPY-LIST. What is no count is
@@ -6812,7 +6812,8 @@ taken, and why not the others, is here.
     application's package (#472).
   - MAKE-SEQUENCE with MERGE, MAP and CONCATENATE each keep a list of
     their own for the names of sequence types. The standard asks
-    SUBTYPEP (#474).
+    SUBTYPEP (#474; one function for the four since 0.0.147, and
+    SUBTYPEP is #501).
   - The loader evaluates a form of /home a second time when it fails
     with forms after it (#475).
   - Every sequence function refuses a wrong bound with a plain error
@@ -7083,7 +7084,8 @@ leave room.
   leaves undefined.
 - **What I left.** LIST-LENGTH has an issue of its own (#428), and
   thirteen of the chapter's tests wait for it. `(setf (getf plist
-  indicator) value)` is no place yet (#494). REALP is not there (#412).
+  indicator) value)` is no place yet (#494). REALP is not there (#412;
+  there since 0.0.148).
 
 ### How I checked it
 
@@ -7305,7 +7307,8 @@ answers name an array type.
   on main and would have stopped.
 - **What I took.** The first of #486's four ways: PACKAGE-USED-BY-LIST
   alone, in C beside DELETE-PACKAGE. The issue stays open for
-  UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST.
+  UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST. (They are there
+  since 0.0.150.)
 
 ### The ANSI harness compares arrays
 
@@ -7322,7 +7325,8 @@ answers name an array type.
   MAKE-ARRAY before come as far as CONCATENATE. 22 of them want a vector
   of bits.
 - MAP takes the names BIT-VECTOR and SIMPLE-BIT-VECTOR, and not
-  `(bit-vector 6)` (#474). Four tests.
+  `(bit-vector 6)` (#474). Four tests. (Both are settled since 0.0.146
+  and 0.0.147.)
 - A vector of the element type NIL is no string here. The suite marks
   the 73 tests that expect one with a note of their own,
   `:nil-vectors-are-strings`. Ten of them pass.
@@ -7330,7 +7334,7 @@ answers name an array type.
   (#309): MAKE-ARRAY.ERROR.4 and ADJUST-ARRAY.ERROR.5.
 - UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST are still missing
   (#486). 114 tests stop at one of them, where 142 stopped at
-  PACKAGE-USED-BY-LIST.
+  PACKAGE-USED-BY-LIST. (They are there since 0.0.150.)
 - A bit takes a word of memory (#496).
 
 ### How I checked it
@@ -7357,6 +7361,182 @@ answers name an array type.
   simple. Each has a check now. I planted eleven more for the code that
   came later, and one of those needed a new host check. All 77 are
   noticed.
+
+## CONCATENATE, the integer functions, MACRO-FUNCTION and packages that use packages (decided for issues #331, #474, #412, #485, #486 and #328, 2026-12-12)
+
+Six issues, each a gap in the language that the ANSI suite stops at.
+Each has a version of its own, 0.0.146 to 0.0.151, and they are one
+commit.
+
+### CONCATENATE and MAP make any kind of sequence (#331, #474)
+
+- **What changed.** `(concatenate 'list '(1) (vector 2))` is `(1 2)`. It
+  was `(1 . #(2))`, because CONCATENATE handed its sequences to APPEND.
+  It takes lists, strings, vectors and vectors of bits together now, and
+  makes any of the four.
+- **One function says what a type makes.** That is `%kind` in
+  lisp/boot.lisp, which MAKE-SEQUENCE and MERGE asked already. MAP and
+  CONCATENATE ask it now. So the four take the same types: LIST, NULL
+  and CONS, the names of the vectors, the strings and the vectors of
+  bits, and a list that begins with one of those names, such as
+  `(vector * 3)` or `(string 2)`. `(vector character)` is a string for
+  all four.
+- **I took the first of #474's four ways.** The four refuse `(array t
+  (*))`, `(simple-array character (*))`, a class and an `(or ...)`, all
+  in the same words. The second way asks SUBTYPEP about a type that
+  `%kind` does not know. SUBTYPEP is in lisp/clos.lisp, which loads
+  after lisp/boot.lisp. #501 holds that way, with the 12 tests that
+  need it.
+- **A length in the type counts.** `(concatenate '(vector * 3) "ab")` is
+  a TYPE-ERROR, and so is `(map '(vector * 2) #'identity '(1 2 3))`, as
+  in SBCL. `%kind` holds the length against NULL and CONS too.
+- **MAP asks before it calls.** `(map 'fixnum #'print '(1 2))` printed
+  both elements and then refused the type. It refuses first now.
+- **Strings stay quick.** When the type is STRING and every argument is
+  a string, CONCATENATE calls `%string-append`, as before.
+- **CONCATENATE moved** into the sequences part of lisp/boot.lisp. The
+  host tests read that part and run it under SBCL, so chance now holds
+  CONCATENATE against SBCL's own.
+
+### EVERY, SOME, NOTANY and NOTEVERY (#328)
+
+- EVERY and SOME take several sequences, of any kinds together, and stop
+  at the end of the shortest. NOTANY and NOTEVERY are new.
+- `%asked` in lisp/boot.lisp is the walk for all four. A call with one
+  sequence is the common one, so `%asked` writes that walk out, once for
+  a list and once for a vector or a string. Several sequences go through
+  `%map`, which MAP uses.
+
+### The integer functions (#412)
+
+- **New.** REALP, RATIONALP, COMPLEXP, SIGNUM, GCD, LCM, INTEGER-LENGTH,
+  LOGCOUNT, LOGBITP, LOGTEST, LOGANDC1, LOGANDC2, LOGORC1, LOGORC2,
+  LOGNAND, LOGNOR, LOGEQV, BOOLE with its sixteen constants, NUMERATOR,
+  DENOMINATOR and CONJUGATE.
+- **All are Lisp**, in lisp/boot.lisp, on LOGAND, LOGIOR, LOGXOR, LOGNOT,
+  ASH and REM. None needed C.
+- **An integer has 63 bits and a sign that goes on.** `(logbitp 100 -1)`
+  is T and `(logbitp 100 5)` is NIL, as for an integer of any length.
+- **An answer past the 63 bits is an ARITHMETIC-ERROR.** SBCL answers
+  4611686018427387904 to `(gcd most-negative-fixnum)`, and a larger
+  integer still to `(lcm most-positive-fixnum 2)`. ClaraOS has no such
+  integers, and refuses both as it refuses `(abs most-negative-fixnum)`.
+- **BOOLE's constants are SBCL's numbers**, 0 for BOOLE-CLR to 15 for
+  BOOLE-ORC2. The standard leaves the numbers open. A number that names
+  none of the sixteen is a TYPE-ERROR.
+- **Until there are ratios and complex numbers** (#282, #437), RATIONALP
+  is true of an integer alone, COMPLEXP is false of everything, and
+  NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a float
+  as #412 asked.
+- **GCD found a bug that was there.** `(rem most-negative-fixnum -1)`
+  is an ARITHMETIC-ERROR on main, and 0 in SBCL. GCD steps around it.
+  #499 has the bug.
+
+### MACRO-FUNCTION (#485)
+
+- **What a macro is here.** A macro is an object of its own kind,
+  `LISP_MACRO`. It holds a lambda list with a body, which the evaluator
+  walks, or a function of the whole form, which the compiler made.
+  Neither is a function of a form and an environment, which is what
+  MACRO-FUNCTION has to give.
+- **MACRO-FUNCTION makes that function.** For a macro of DEFMACRO's it
+  gives a new closure that takes a form and an environment and calls the
+  macro. It is new at every call, so two calls for one macro are not EQ.
+  The standard does not ask that they be, and no test of the suite does.
+- **Why it keeps none.** I first kept the closure on the symbol's
+  property list. The kernel's self-test then left nine closures that the
+  evaluator walks in a world that must hold none, and the kernel
+  stopped, as it should.
+- **SETF of MACRO-FUNCTION** stores the function itself as the macro's
+  code. `expand` in eval.c calls such a macro with the form and NIL, and
+  MACRO-FUNCTION gives that same function back. The macro's environment
+  slot holds T to tell the two kinds of code apart.
+- **The other way** makes every compiled macro a function of a form and
+  an environment, and MACRO-FUNCTION returns it as it is. That changes
+  what the compiler makes of DEFMACRO and MACROLET, the machine in
+  vm.c, and the format of a saved world. I did not take it: it is a
+  larger change than #485 asks for, and `&environment` (#438) is where
+  it belongs.
+- **The environment is read and not used**, until #438.
+
+### Nine standard macros are special operators here (#485)
+
+- DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+  MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE are special
+  operators in ClaraOS. The standard calls them macros, and says that a
+  macro may be a special operator as long as it has a macro definition
+  too.
+- **Each has one now.** `(macroexpand-1 '(lambda (x) x))` is `(FUNCTION
+  (LAMBDA (X) X))`, as in SBCL. A form of the other eight expands to the
+  same form under a second name: `(defun f ())` to `(common-lisp::%defun
+  f ())`.
+- **The second name is a special operator of its own**, a row in
+  `specials[]` of eval.c that runs the same C function. My first try
+  gave the second name the first name's function object, and
+  MACROEXPAND expanded `(%defun ...)` into itself for ever.
+- **The compiler knows the second names** too: lisp/compiler.lisp adds
+  them to `*special-forms*` when the kernel has them. Under SBCL it
+  finds none, and adds none.
+- **MACROEXPAND-1 changed.** It answered `(DEFUN F ()) NIL` for such a
+  form, and answers `(COMMON-LISP::%DEFUN F ()) T` now. A program that
+  walks code sees a name that it does not know. The other way gives the
+  nine no macro function: then the suite's tests of them stop, and
+  MACROEXPAND-1 stays as it was.
+
+### Packages that use packages (#486)
+
+- **New.** USE-PACKAGE, UNUSE-PACKAGE and PACKAGE-USE-LIST, in C beside
+  PACKAGE-USED-BY-LIST. PACKAGE-ERROR is a condition now, with
+  PACKAGE-ERROR-PACKAGE.
+- **USE-PACKAGE refuses a name that would mean two symbols.** It looks
+  at every external symbol of the package to be used. When the using
+  package finds another symbol by that name, USE-PACKAGE signals a
+  PACKAGE-ERROR and does not use the package.
+- **It offers no restart.** SBCL offers to take either symbol. That
+  needs SHADOWING-IMPORT and UNINTERN, which are not there (#498).
+- **A list is used one package at a time.** The ones before a package
+  that is refused stay used. SBCL looks at the whole list first.
+- **The package KEYWORD is refused** as a package to use, with a
+  PACKAGE-ERROR. SBCL signals a plain error there.
+- **Three older refusals are PACKAGE-ERRORs now**: a name that finds no
+  package, deleting a package that another one uses, and the new
+  conflict. They were plain errors. The suite's tests handle
+  PACKAGE-ERROR by name.
+
+### What I left
+
+- BYTE, LDB, DPB, LDB-TEST, MASK-FIELD, DEPOSIT-FIELD, BYTE-SIZE and
+  BYTE-POSITION (#497). 80 tests stop at one of them.
+- IMPORT, SHADOW, UNINTERN, UNEXPORT, SHADOWING-IMPORT, RENAME-PACKAGE,
+  PACKAGE-NICKNAMES, PACKAGE-SHADOWING-SYMBOLS, FIND-ALL-SYMBOLS,
+  DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR
+  (#498). 166 tests stop at one of them.
+- SPECIAL-OPERATOR-P is not there (#500).
+- `&environment` (#438): 308 tests stop there, more than at anything
+  else but the readtable.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 11 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **Against SBCL, by chance.** The host tests call 45 sequence
+  functions 30,000 times with arguments that chance makes, in SBCL's
+  version and in lisp/boot.lisp's, and hold the answers together.
+  CONCATENATE, NOTANY and NOTEVERY are among the 45 now, EVERY and SOME
+  get one to three sequences, and MAP gets types of bits and types with
+  a length.
+- **The kernel's self-test** has eight texts more for the evaluator and
+  one for the compiler, which compiles a form of each second name.
+- **The ANSI suite.** 14,876 of its 21,953 tests pass, where main
+  counts 14,121. None that passed stopped passing.
+- **Mistakes planted on purpose.** 38 mistakes, one at a time, each in a
+  copy of the tree. The checks noticed 36. The other two hid behind a
+  self-test text that answered the same either way. One was a refusal
+  that C makes too, in other words. The other was the package KEYWORD,
+  which a package that uses COMMON-LISP refuses anyway, for a name that
+  would mean two symbols. The text asks for the words now and uses an
+  empty package, and all 38 are noticed.
 
 ## Conventions
 

@@ -388,6 +388,31 @@ Rules:
   with `destructure-bindings`, which is told who is doing it, for what an
   error says: the words are the ones of `bind` in eval.c, and the texts of
   `evaluations` about macros hold the two to one answer.
+- MACRO-FUNCTION (lisp/boot.lisp) gives a function of a form and an
+  environment, which no macro here is. For a macro of DEFMACRO's it
+  makes a closure that calls `%expand`, a new one at every call. Do not
+  keep that closure where a world holds on to it, on a property list or
+  in a table: the self-test makes macros while the evaluator still walks
+  functions, and `new_world` panics over a walked function that is left.
+  `(setf (macro-function name) function)` stores the function itself as
+  the macro's code, with T where the environment goes (`lisp_make_macro`
+  in eval.c). `expand` calls such a macro with the form and NIL, and
+  MACRO-FUNCTION gives the same function back (`lisp_macro_function`).
+- Nine names that the standard calls macros are special forms here:
+  DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+  MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE. The standard
+  wants a macro definition for each, so the last field of a row of
+  `specials` says what MACROEXPAND-1 makes of a form: `AS_ITSELF`
+  nothing, `AS_FUNCTION` `(function form)`, which is LAMBDA's, and
+  `AS_TWIN` the same form under a second name, the name after a `%`,
+  internal in COMMON-LISP. The second name has a row of its own at the
+  end of the table, with the same C function and `AS_ITSELF`: give it
+  the first name's function object, and MACROEXPAND never ends.
+  lisp/compiler.lisp adds the second names to `*special-forms*` where
+  the substrate made their symbols, and the host tests hold a second
+  name's row against its first name's. A new special form that the
+  standard calls a macro gets `AS_TWIN`, a second row, and its name in
+  the compiler's list of eight.
 - The machine's instructions are a table in vm.c, with the enum above it
   in the same order, and a list in lisp/compiler.lisp, `*operations*`,
   which says for each what it does to the depth of the stack and what its
@@ -1327,7 +1352,10 @@ Rules:
   the type for every argument. In the GC stress boot that costs some
   470 collections for each refusal that a text of the self-test asks
   for, and `%type-error` costs a twentieth of that. One place, `%kind`,
-  says which types name a kind of sequence for MAKE-SEQUENCE and MERGE.
+  says which types name a kind of sequence for MAKE-SEQUENCE, MERGE, MAP
+  and CONCATENATE; a size of NIL asks it about the type alone, before
+  the size is known, which is how MAP refuses a type before it calls
+  its function.
   A list is never asked for its length where a
   walk will do: that it has not got a part shows when the walk comes to
   its end first, so `%part-end`, which measures, is for strings and
@@ -1339,7 +1367,7 @@ Rules:
   "Sequences"). So a function on sequences belongs in that part of the
   file; a new one goes into the `:shadow` list there and into
   `call-at-random`, the test says how many functions were asked
-  (`(check 42 (length asked))`), and a function of the substrate that
+  (`(check 45 (length asked))`), and a function of the substrate that
   the part calls gets a stand-in beside the five that are there;
   `%type-error`, which is this file's own from before that part, has
   one too. What
@@ -3978,6 +4006,21 @@ Rules:
   `lisp_roots` are refused, and so is one that another package uses. An
   object of a deleted package is still a package, so whatever has one in a
   variable, a thread whose `*package*` it is, goes on as before.
+- A package uses another after it is made (`use-package`,
+  `unuse-package`, builtin.c). USE-PACKAGE refuses a package that offers
+  a name which the using package has for another symbol, before it
+  changes anything. It offers no restart, takes a list one package at a
+  time, and refuses KEYWORD. What is wrong with a package is a
+  PACKAGE-ERROR, from C with `lisp_fail_as("PACKAGE-ERROR", "PACKAGE",
+  package, ...)` and from Lisp with `%package` in lisp/boot.lisp: the
+  ANSI suite handles it by name.
+- GCD, LCM and the functions on an integer's bits are Lisp in
+  lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH and
+  REM. `%integer` refuses an argument that is no integer in the name of
+  the function that got it. An answer past the 63 bits is an
+  ARITHMETIC-ERROR, never a wrong number. Where the least integer can
+  come in, walk on numbers that are not above zero, as `%gcd` does: the
+  least integer has no twin above zero.
 - A new special form is a function `sf_name(args, env)` in eval.c and a
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in
