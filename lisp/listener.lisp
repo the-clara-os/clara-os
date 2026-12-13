@@ -10,9 +10,11 @@
 ;;;; on ClaraOS are the console (lisp/console.lisp): what is typed on the
 ;;;; serial port, or on a keyboard. A listener in a window binds the two to
 ;;;; the window's stream, and is this one all the same (lisp/terminal.lisp).
-;;;; A question that a form asks (Y-OR-N-P) is asked on *QUERY-IO*, which is
-;;;; the console's stream here and the window's there, wherever the form
-;;;; has made the other two lead.
+;;;; A question that a form asks (Y-OR-N-P) is asked on *QUERY-IO*, which
+;;;; stands for *TERMINAL-IO*: the console's stream here and the window's
+;;;; there, wherever the form has made the other two lead. A warning is
+;;;; written there too (*ERROR-OUTPUT*), and the debugger speaks there
+;;;; (*DEBUG-IO*).
 ;;;; Under SBCL the tests in lisp/host/ run it on strings.
 ;;;;
 ;;;; What was typed is gone once it has been evaluated, and what it defined
@@ -154,6 +156,8 @@
 
 ;; Read and answer until the input ends. Ctrl-C at the prompt gives up the
 ;; line and the form that it was to go on, with what the reader has of it.
+;; What a form left unread of a line that it asked for is forgotten at the
+;; prompt (READ-CHAR): the next line that is typed is the next to be read.
 ;; Every listener begins with the ten variables of a prompt at NIL and
 ;; keeps its own from there, so * in one window is that window's last value.
 (defun answer-lines ()
@@ -161,6 +165,7 @@
         (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil))
     (loop
       (write-string (if (zerop (length text)) "> " "  "))
+      (clear-input *standard-input*)
       (let ((line (handler-case (let ((*begun* text))
                                   (read-line *standard-input* nil))
                     (clara:keyboard-interrupt () :given-up))))
@@ -192,7 +197,7 @@
 ;;; INVOKE-DEBUGGER: the function that INVOKE-DEBUGGER calls, with the
 ;;; condition (CLARA:PROVIDE-DEBUGGER, lisp/boot.lisp). The form has not
 ;;; been left then. So the debugger says what happened and which restarts
-;;; are in force, and reads lines as a listener does, on *QUERY-IO*, the
+;;; are in force, and reads lines as a listener does, on *DEBUG-IO*, the
 ;;; terminal that the thread is at: the number of a restart or its name
 ;;; invokes the restart, which is the way out; the name of a command does
 ;;; what the command is for; and anything else is a form, which is
@@ -247,17 +252,30 @@
 ;; was more: what an argument holds can be most of the world.
 (defvar *width* 160)
 
+;; The debugger's own lines are written as the standard has the printer's
+;; variables, whatever they hold where it was entered: it is there to say
+;; what went wrong, and that may be a printer that was told to refuse what
+;; has no text to read back (*PRINT-READABLY*), or to stop at the first
+;; level, or to count in sixteens. A thread has no such text, and the first
+;; line names one. What is typed at the debugger is evaluated with the
+;; variables as they are, and its values are printed by them, as at any
+;; prompt.
+(defmacro plainly (&body body)
+  `(let ((*print-escape* t) (*print-readably* nil) (*print-base* 10) (*print-radix* nil) (*print-case* :upcase)
+         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil))
+     ,@body))
+
 ;; What an object says for itself, as it is written for a person. It is
 ;; the debugger that asks, where a second failure helps nobody: so a
 ;; report that fails is no report.
 (defun said (object)
-  (handler-case (princ-to-string object)
+  (handler-case (plainly (princ-to-string object))
     (error () "(what this says for itself could not be written)")))
 
 ;; What an object is written as for somebody to read back, with the same
 ;; care.
 (defun written (object)
-  (handler-case (prin1-to-string object)
+  (handler-case (plainly (prin1-to-string object))
     (error () "(this could not be written)")))
 
 ;; A text, each of its lines behind a space. (One, where SBCL has two: a
@@ -300,11 +318,12 @@
 
 ;; What the debugger says when it is entered.
 (defun announce (condition restarts stream)
-  (let ((type (prin1-to-string (type-of condition))))
+  (let ((type (written (type-of condition))))
     (fresh-line stream)
     (terpri stream)
-    (format stream "debugger invoked on ~A ~A in thread ~S:~%"
-            (if (find (char type 0) "AEIOU") "an" "a") type (clara:current-thread))
+    (plainly
+      (format stream "debugger invoked on ~A ~A in thread ~S:~%"
+              (if (find (char type 0) "AEIOU") "an" "a") type (clara:current-thread)))
     (write-indented (said condition) stream)
     (terpri stream)
     (write-line "Type HELP for debugger help." stream)
@@ -349,7 +368,7 @@
     (cond (name
            (written name))
           ((and (> (length text) 12)
-                (string= (subseq text 0 11) "#<FUNCTION ")
+                (string-equal (subseq text 0 11) "#<FUNCTION ") ; in small letters under a readtable that inverts
                 (char= (char text (1- (length text))) #\>))
            (subseq text 11 (1- (length text))))
           (t
@@ -385,7 +404,7 @@
 ;; The calls, each behind its number, the innermost first: COUNT of them,
 ;; or all of them.
 (defun say-calls (count stream)
-  (format stream "Backtrace for: ~S~%" (clara:current-thread))
+  (plainly (format stream "Backtrace for: ~S~%" (clara:current-thread)))
   (let ((number 0))
     (dolist (call *frames*)
       (when (and count (>= number count))
@@ -441,6 +460,7 @@
 ;; The form of a line that is asked for on STREAM, or *NOTHING* when none
 ;; came that can be read.
 (defun asked (stream)
+  (clear-input stream)
   (let ((line (read-line stream nil)))
     (if line
         (handler-case (read-from-string line nil *nothing*)
@@ -535,7 +555,7 @@
                              (setq well t))
                             ((consp what)
                              (fresh-line stream)
-                             (format stream "Your command, ~S, is ambiguous:~%" form)
+                             (plainly (format stream "Your command, ~S, is ambiguous:~%" form))
                              (dolist (name what)
                                (format stream " ~A~%" name)))
                             ((stringp what)
@@ -564,7 +584,7 @@
     (let* ((*level* (1+ *level*))
            (*frames* (calls))
            (*frame* 0)
-           (stream *query-io*)
+           (stream *debug-io*)
            (restarts (handler-case (compute-restarts condition)
                        (error () nil)))
            (text "") (given (list nil)))
@@ -578,6 +598,7 @@
                (if (= *level* 1)
                    (format stream "~D] " *frame*)
                    (format stream "~D[~D] " *frame* *level*))))
+        (clear-input stream)
         (let ((line (handler-case (let ((*begun* text))
                                     (read-line stream nil))
                       (clara:keyboard-interrupt () :given-up))))

@@ -503,6 +503,13 @@ lisp lisp_current_package(void);
 #define LISP_DEPTH     64  /* how deep lists may nest for the reader to read them and the printer to print them */
 #define LISP_TOKEN_MAX 255 /* characters in a number or in a symbol's name with its package */
 
+/* What a readtable does with the letters of a name that nothing escaped
+ * (READTABLE-CASE): the reader as it makes a symbol of a token, and the
+ * printer as it writes one. lisp_letters is what the readtable in
+ * *READTABLE* says. */
+enum lisp_letters { LISP_UPCASE, LISP_DOWNCASE, LISP_PRESERVE, LISP_INVERT };
+enum lisp_letters lisp_letters(void);
+
 enum lisp_read_status {
     LISP_READ_OK,    /* a form */
     LISP_READ_END,   /* nothing was left but blanks and comments */
@@ -520,6 +527,8 @@ struct lisp_reader {
     unsigned backquotes;  /* and how many backquotes that no comma has answered yet */
     unsigned suppress;    /* inside a form that #+ or #- leaves out: tokens are passed over, not made sense of */
     unsigned passing;     /* 1 in a reader that passes over all it reads, as *READ-SUPPRESS* asks: set after lisp_reader_init */
+    enum lisp_letters letters; /* what the readtable does with the letters of a name: asked at the start of every lisp_read */
+    unsigned base;        /* the base that an integer is read in, 2 to 36 (*READ-BASE*): asked then too */
     uint32_t token[LISP_TOKEN_MAX];
     /* For #. and #S, which have Lisp run in the middle of a read, and for #n= and #n# (read.c): */
     const uint8_t *from;  /* where the form began that is being read */
@@ -558,7 +567,8 @@ size_t lisp_utf8_length(const void *text, size_t size);   /* which is this many 
  * looks like a number, or nearly, has to be printed between bars. */
 enum lisp_number { LISP_NOT_A_NUMBER, LISP_INTEGER, LISP_RATIO, LISP_FLOAT };
 enum lisp_number lisp_number_syntax(const uint32_t *s, uint64_t length);
-int lisp_potential_number(const uint32_t *s, uint64_t length);
+int lisp_potential_number(const uint32_t *s, uint64_t length, unsigned base); /* where the letters below the base
+                                                                                 are digits (*READ-BASE*) */
 
 /* float.c: floating-point numbers. A float is its bits there, 32 or 64 of
  * them in a word, and `wide` says which: nothing is made in the heap. What
@@ -616,23 +626,62 @@ extern const struct lisp_character_name lisp_character_names[];
 /* print.c: an object as text. It comes out in UTF-8, a byte at a time.
  * lisp_print writes what the reader would read back as the same object,
  * where there is such a text; lisp_princ writes it for a person: a string
- * without its quotes, a character as itself, a symbol by its name alone. */
+ * without its quotes, a character as itself, a symbol by its name alone.
+ * Both write as the standard's values of the printer's variables have it,
+ * whatever the variables are bound to: they are the substrate's own
+ * words, in what an error of its says for one. */
 void lisp_print(lisp x, void (*put)(void *to, char c), void *to);
 void lisp_princ(lisp x, void (*put)(void *to, char c), void *to);
 
-/* The same for a caller that can ask Lisp what a structure looks like
- * which Lisp is to write, an instance of a class for one (print.c says
- * which those are), or a function that carries one. Both words are places
- * on the value stack, and one of them is NULL: `found` collects such
- * objects as the printer comes to them, the last first, and nothing is
- * written for them; `texts` is the list of what Lisp said of them, in the
- * order in which the printer comes to them, and it takes one off for
- * each. */
+/* How an object is written: what the nine variables of the printer say
+ * that are here, *PRINT-ESCAPE* and the others (CLHS 22.1.1.1).
+ * lisp_print_how asks them once for a piece of writing, which the printer
+ * goes through more than once, and a value that is none of its variable's
+ * counts as the standard's. lisp_print_plainly is the standard's values,
+ * to be read back or not. lisp_print_bind binds the nine to what is said
+ * here, for Lisp that runs in the middle of a piece of writing: 0 after
+ * failing. */
+enum lisp_print_case { LISP_PRINT_UPCASE, LISP_PRINT_DOWNCASE, LISP_PRINT_CAPITALIZE };
+struct lisp_print_how {
+    int escape;       /* *PRINT-ESCAPE*: for the reader, with quotes, bars and packages */
+    int readably;     /* *PRINT-READABLY*: only what reads back, and all of it */
+    unsigned base;    /* *PRINT-BASE*: 2 to 36 */
+    int radix;        /* *PRINT-RADIX*: an integer says which base it is in */
+    enum lisp_print_case letters; /* *PRINT-CASE* */
+    int gensym;       /* *PRINT-GENSYM*: #: before a symbol in no package */
+    int array;        /* *PRINT-ARRAY*: the elements of a vector or an array that is no string */
+    int64_t level;    /* *PRINT-LEVEL*: how deep, or -1 for NIL */
+    int64_t length;   /* *PRINT-LENGTH*: how many of each, or -1 for NIL */
+};
+void lisp_print_how(struct lisp_print_how *how);
+void lisp_print_plainly(struct lisp_print_how *how, int escape);
+int  lisp_print_bind(const struct lisp_print_how *how);
+
+/* The printer for a caller that says how, and that can ask Lisp what a
+ * structure looks like which Lisp is to write, an instance of a class for
+ * one (print.c says which those are), or a function that carries one.
+ * Both words of `ask` are places on the value stack, and one of them is
+ * NULL: `found` collects such objects as the printer comes to them, the
+ * last first, each with a number before it that says how the printer was
+ * writing when it came to it (LISP_FOUND_...), and nothing is written for
+ * them; `texts` is the list of what Lisp said of them, in the order in
+ * which the printer comes to them, and it takes one off for each. With no
+ * `ask` nobody can be asked.
+ *
+ * What comes back is 0, or with *PRINT-READABLY* the first object that the
+ * printer has no text for which reads back: the caller's to refuse, since
+ * the printer fails nothing. */
 struct lisp_printing {
     lisp *found;
     lisp *texts;
 };
-void lisp_print_asking(lisp x, int escape, void (*put)(void *to, char c), void *to, struct lisp_printing *ask);
+#define LISP_FOUND_ESCAPE   1u       /* in the number before a found object: *PRINT-ESCAPE*, */
+#define LISP_FOUND_READABLY 2u       /* *PRINT-READABLY* */
+#define LISP_FOUND_RADIX    4u       /* and *PRINT-RADIX* as the printer had them there, */
+#define LISP_FOUND_BASE(n)  ((unsigned)((n) >> 3) & 63u) /* *PRINT-BASE*, */
+#define LISP_FOUND_LEVEL(n) ((unsigned)((n) >> 9))       /* and how deep the object is in what is written */
+lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
+                   struct lisp_printing *ask);
 
 /* eval.c: the evaluator. A form may give several values or none: what
  * lisp_eval and lisp_apply return is the first, or NIL, and lisp_values
@@ -718,6 +767,13 @@ int  lisp_evaluate(lisp form);              /* at the top level. 1: lisp_values 
                                                condition that nothing handled */
 int  lisp_call(lisp function, unsigned argc, const lisp *argv); /* the same for a function and its arguments,
                                                at the bottom of a thread; -1 when the thread was told to stop */
+/* A special variable bound from C, around Lisp that C has run in the
+ * middle of its work. lisp_bound says how many bindings are in force,
+ * lisp_bind makes one more, which fails when there are too many, and
+ * lisp_unbind undoes them down to as many as there were. */
+unsigned lisp_bound(void);
+void lisp_bind(lisp symbol, lisp value);
+void lisp_unbind(unsigned to);
 /* Not zero when a thread that comes to a safe point has something to look
  * at there: it is time to collect, another thread wants the runtime, this
  * one was told to stop, Ctrl-C was typed, an interrupt came in. Whoever
@@ -750,6 +806,10 @@ lisp lisp_to_top_level(lisp condition);     /* and that last way alone. Returns 
 unsigned lisp_handler_depth(void);          /* how many HANDLER-CASEs are in force */
 void lisp_eval_roots(void);                 /* for the collector: lisp_reach for everything the evaluator holds */
 lisp lisp_macroexpand_1(lisp form, int *expanded);
+int lisp_expands(lisp f);
+lisp lisp_expand(lisp f, lisp form);
+lisp lisp_make_macro(lisp name, lisp function);
+lisp lisp_macro_function(lisp macro);
 lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function (SETF name) lives, for a name
                                                that is such a list: made if there is none yet and `make` says so,
                                                NIL if not; 0 when the name is no such list */

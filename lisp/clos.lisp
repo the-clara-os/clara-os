@@ -128,19 +128,26 @@
   (defun printed-by-method (name)
     (setf (get name 'cl::%printed) t))
 
+  ;; What the printer itself writes of an object, for the method that a
+  ;; program's method hands on to. The printer bound its variables for the
+  ;; method that asked (kernel/lisp/builtin.c), *PRINT-ESCAPE* among them,
+  ;; and WRITE-TO-STRING goes by all of them: so a condition is what it
+  ;; says when it is written for a person, and a slot is written as the
+  ;; structure around it is.
   (defun plain-text (object)
     (let* ((kind (kind-of object)) (slots (structure-slots kind)))
       (cond ((or (functionp object) (listp (condition-parents kind)))
              (cl::%plain object))
             ((null slots)
-             (prin1-to-string object))
+             (write-to-string object))
             (t
              (let ((index -1))
-               (format nil "#S(~S~A)" (car slots)
+               (format nil "#S(~A~A)" (write-to-string (car slots))
                        (apply #'concatenate 'string
                               (mapcar (lambda (slot)
                                         (setq index (1+ index))
-                                        (format nil " :~A ~S" slot (cl::%structure-ref object (car slots) index)))
+                                        (format nil " :~A ~A" slot
+                                                (write-to-string (cl::%structure-ref object (car slots) index))))
                                       (cdr slots))))))))))
 
 ;;; What a slot holds that has no value.
@@ -373,6 +380,8 @@
 (defun class-of-kind (kind object)
   (cond ((eq kind 'class) (find-class (class-kind object)))
         ((eq kind 'integer) (get 'fixnum 'class))
+        ;; A stream says which of the classes below STREAM it is of, when it is of one (lisp/boot.lisp).
+        #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) 'class))
         (t (or (get kind 'class) (implied-class kind) (find-class 't)))))
 
 (defun class-of (object)
@@ -394,6 +403,8 @@
                (sequence t) (list sequence) (cons list) (null symbol list)
                (array t) (vector array sequence) (string vector) (bit-vector vector)
                (function t) (package t) (stream t)
+               (string-stream stream) (file-stream stream) (synonym-stream stream) (two-way-stream stream)
+               (broadcast-stream stream)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
                (generic-function function) (standard-generic-function generic-function)
                (method t) (standard-method method) (method-combination t)))
@@ -2003,7 +2014,13 @@
 ;; the arguments on, a new one at every call, which ENSURE-GENERIC then
 ;; has carry what it was given.
 (defun maker-form (name)
-  (let ((own (if (consp name) (make-symbol (format nil "(SETF ~A)" (cadr name))) name))
+  ;; (The name of a SETF function is put together from the symbol's own letters, and not
+  ;; by FORMAT, which would write them as *PRINT-CASE* has it where the function is defined.)
+  (let ((own (if (consp name)
+                 (make-symbol (if (symbolp (cadr name))
+                                  (concatenate 'string "(SETF " (symbol-name (cadr name)) ")")
+                                  (format nil "(SETF ~A)" (cadr name))))
+                 name))
         (generic (gensym)) (arguments (gensym)))
     `(lambda (,generic)
        (flet ((,own (&rest ,arguments) (dispatch ,generic ,arguments)))
@@ -2744,9 +2761,14 @@
         (write-char (char "0123456789ABCDEF" digit) stream))
       (write-string "}" stream))))
 
+;; What is written between #< and > has no text that reads back, so with
+;; *PRINT-READABLY* nothing is written, and the object is refused with
+;; PRINT-NOT-READABLE.
 (defmacro print-unreadable-object ((object stream &key type identity) &body body)
   (let ((thing (gensym)) (to (gensym)) (typed (gensym)) (told-apart (gensym)))
     `(let ((,thing ,object) (,to ,stream) (,typed ,type) (,told-apart ,identity))
+       (when *print-readably*
+         (error 'print-not-readable :object ,thing))
        (write-string "#<" ,to)
        (when ,typed
          (prin1 (type-of ,thing) ,to)
@@ -2775,16 +2797,20 @@
     (format stream "~S ~S" (class-kind class) (class-name class)))
   class)
 
+;; The words of these four are written as names are, by ~A of a symbol: so
+;; they follow *PRINT-CASE* and the readtable like the printer's own words
+;; in C, the FUNCTION of #<FUNCTION CAR> (kernel/lisp/print.c).
 (defmethod print-object ((generic standard-generic-function) stream)
   (let ((kept (kept-by generic)))
     (print-unreadable-object (generic stream)
-      (format stream "STANDARD-GENERIC-FUNCTION ~S (~D)" (standard-generic-function-name kept)
+      (format stream "~A ~S (~D)" 'standard-generic-function (standard-generic-function-name kept)
               (length (standard-generic-function-methods kept)))))
   generic)
 
 (defmethod print-object ((method standard-method) stream)
   (print-unreadable-object (method stream)
-    (format stream "STANDARD-METHOD ~S" (standard-generic-function-name (standard-method-generic-function method)))
+    (format stream "~A ~S" 'standard-method
+            (standard-generic-function-name (standard-method-generic-function method)))
     (dolist (qualifier (standard-method-qualifiers method))
       (format stream " ~S" qualifier))
     (format stream " ~S" (mapcar #'specializer-name (standard-method-specializers method))))
@@ -2792,12 +2818,12 @@
 
 (defmethod print-object ((slot slot) stream)
   (print-unreadable-object (slot stream)
-    (format stream "SLOT ~S" (slot-name slot)))
+    (format stream "~A ~S" 'slot (slot-name slot)))
   slot)
 
 (defmethod print-object ((combination method-combination) stream)
   (print-unreadable-object (combination stream)
-    (format stream "METHOD-COMBINATION ~S" (method-combination-name combination)))
+    (format stream "~A ~S" 'method-combination (method-combination-name combination)))
   combination)
 
 #+clara

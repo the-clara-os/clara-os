@@ -242,10 +242,19 @@
           ((not (external-p name package))
            (failed "the substrate has the function ~A:~A, and SBCL has no such symbol" package name)))))
 
-(dolist (name (table-names "kernel/lisp/eval.c"))
-  (incf *checks*)
-  (unless (or (string= name "QUASIQUOTE") (external-p name "COMMON-LISP"))
-    (failed "the evaluator has the special form ~A, which Common Lisp does not have" name)))
+;; A special form whose name begins with a % is the second name of
+;; another, which MACRO-FUNCTION's definition of that one makes forms of
+;; (kernel/lisp/eval.c): the name after the % is in the table as well.
+(let ((names (table-names "kernel/lisp/eval.c")))
+  (dolist (name names)
+    (incf *checks*)
+    (cond ((string= name "QUASIQUOTE"))
+          ((char= (char name 0) #\%)
+           (unless (member (subseq name 1) names :test #'string=)
+             (failed "the evaluator has the special form ~A, and none named ~A for it to be the second name of"
+                     name (subseq name 1))))
+          ((not (external-p name "COMMON-LISP"))
+           (failed "the evaluator has the special form ~A, which Common Lisp does not have" name)))))
 
 ;;; The time of day. DECODE-UNIVERSAL-TIME is Lisp, in boot.lisp, and SBCL
 ;;; has one of its own, which is the second opinion on it: the definition is
@@ -305,7 +314,7 @@
 ;;; vector are Lisp too, and SBCL's own are the second opinion on them, as
 ;;; its DECODE-UNIVERSAL-TIME is above: the part of the file that is headed
 ;;; Sequences, and SUBSEQ from further down, are read into a package where
-;;; those names are other symbols, with the five functions of the substrate
+;;; those names are other symbols, with the six functions of the substrate
 ;;; that they call made of SBCL's, and the one of boot.lisp's own from before
 ;;; that part, which makes their TYPE-ERRORs. Then both are given the same sequences
 ;;; and the same keyword arguments, which chance picks: sequences of the
@@ -325,10 +334,11 @@
 ;;; the ones here leave what they were given alone, which the standard
 ;;; lets both do. MERGE is given two sequences that are in the order of its
 ;;; predicate, which is what it is for. What is left out is what the
-;;; functions here refuse and SBCL takes: a second sequence for EVERY and
-;;; SOME, a kind of sequence for MAP, MERGE or MAKE-SEQUENCE to make other
-;;; than a list, a vector or a string, and a part of a list that the list
-;;; has not got, which SUBSEQ here lets pass and SBCL's REDUCE does.
+;;; functions here refuse and SBCL takes: a type for MAP, MERGE,
+;;; MAKE-SEQUENCE or CONCATENATE to make that names a kind of sequence in
+;;; another way than those four know, as (SIMPLE-ARRAY CHARACTER (*)) does,
+;;; and a part of a list that the list has not got, which SUBSEQ here lets
+;;; pass and SBCL's REDUCE does.
 
 (defpackage "CLARA.SEQUENCE-TESTS"
   (:use "COMMON-LISP")
@@ -337,13 +347,16 @@
            "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT"
            "SUBSTITUTE" "SUBSTITUTE-IF" "SUBSTITUTE-IF-NOT" "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT"
            "REMOVE-DUPLICATES" "DELETE-DUPLICATES"
-           "EVERY" "SOME" "REDUCE" "MAP" "MAP-INTO" "SORT" "STABLE-SORT" "MERGE" "MAKE-SEQUENCE" "SUBSEQ"))
+           "EVERY" "SOME" "NOTANY" "NOTEVERY" "REDUCE" "MAP" "MAP-INTO" "SORT" "STABLE-SORT" "MERGE"
+           "MAKE-SEQUENCE" "CONCATENATE" "SUBSEQ"))
 
 (defun clara.sequence-tests::%make-string (length element) (make-string length :initial-element element))
 (defun clara.sequence-tests::%make-vector (length element) (make-array length :initial-element element))
 (defun clara.sequence-tests::%set-aref (vector index value) (setf (aref vector index) value))
 (defun clara.sequence-tests::%set-car (cons value) (rplaca cons value) value)
 (defun clara.sequence-tests::%substring (string start end) (subseq string start end))
+(defun clara.sequence-tests::%string-append (&rest strings)
+  (with-output-to-string (out) (dolist (string strings) (write-string string out))))
 (defun clara.sequence-tests::%type-error (datum expected control &rest arguments) ; of boot.lisp, from before this part
   (error 'simple-type-error :datum datum :expected-type expected :format-control control :format-arguments arguments))
 
@@ -412,7 +425,8 @@
 ;; list of them, in which a sequence is to be copied for each side.
 (defun call-at-random (state &aux (kind (pick state 'seek 'seek 'seek 'search 'mismatch 'remove 'remove
                                                     'substitute 'substitute 'once 'ask 'reduce 'reduce 'map 'map
-                                                    'turn 'sort 'merge 'make 'place 'copy 'fill 'replace 'part)))
+                                                    'turn 'sort 'merge 'make 'join 'join 'place 'copy 'fill 'replace
+                                                    'part)))
   (ecase kind
     (seek
      (multiple-value-bind (sequence elements)
@@ -567,6 +581,25 @@
        (when (and (eq type 'cons) (every (lambda (sequence) (and (typep sequence 'sequence) (= (length sequence) 0))) sequences))
          (setq type 'list))
        (list* 'merge type (first sequences) (second sequences) predicate (and key (list :key key)))))
+    (join
+     ;; CONCATENATE: up to three sequences of one kind of element, of any of the kinds, and a kind for
+     ;; what is made of them, which now and then cannot hold them, is of another length, or is none.
+     (let* ((elements (pick state 'numbers 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (sequences (loop repeat (random 4 state)
+                             collect (sequence-at-random state :kind (nth (random (length kinds) state) kinds)
+                                                               :elements elements :longest 3)))
+            (type (if (eq elements 'letters)
+                      (pick state 'list 'vector 'string 'string 'simple-string '(vector character) '(string 2)
+                            '(simple-string *) 'bit-vector)
+                      (pick state 'list 'list 'vector 'vector 'simple-vector '(vector t) 'cons 'null '(vector * 3)
+                            '(simple-vector 2) 'string 'bit-vector 'simple-bit-vector 'fixnum))))
+       (when (and sequences (= (random 100 state) 0))
+         (setf (car sequences) (pick state 5 'a)))
+       ;; (What SBCL makes of CONS and nothing to put together is its own affair.)
+       (when (and (eq type 'cons) (every (lambda (sequence) (and (typep sequence 'sequence) (= (length sequence) 0))) sequences))
+         (setq type 'list))
+       (list* 'concatenate type sequences)))
     (make
      (let* ((type (pick state 'list 'list 'vector 'vector 'string 'string 'simple-vector 'simple-string 'null 'cons
                         '(vector t) '(vector * 3) '(vector * *) '(vector t 2) '(simple-vector 2) '(simple-vector *)
@@ -610,12 +643,23 @@
               (append (and (typep into 'sequence) (part-at-random state (length into) :start1 :end1))
                       (and (typep from 'sequence) (part-at-random state (length from) :start2 :end2))))))
     (ask
-     (multiple-value-bind (sequence elements) (sequence-at-random state)
-       (list (pick state 'every 'some)
-             (if (< (random 100 state) 30)
-                 (let ((item (item-at-random state elements))) (lambda (x) (if (eql x item) x)))
-                 (predicate-at-random state elements))
-             sequence)))
+     ;; EVERY, SOME, NOTANY and NOTEVERY: one sequence, or two or three of one kind of element, of any of
+     ;; the kinds and lengths, for a predicate that takes as many elements as there are sequences.
+     (let* ((elements (pick state 'numbers 'letters))
+            (kinds (if (eq elements 'letters) '(list vector string) '(list vector)))
+            (sequences (loop repeat (pick state 1 1 1 2 3)
+                             collect (sequence-at-random state :kind (nth (random (length kinds) state) kinds)
+                                                               :elements elements)))
+            (predicate (cond ((cdr sequences)
+                              (if (eq elements 'numbers)
+                                  (pick state #'= #'< #'<= (lambda (&rest all) (if (apply #'/= all) all)))
+                                  (pick state #'char= #'char< (lambda (&rest all) (if (apply #'char/= all) all)))))
+                             ((< (random 100 state) 30)
+                              (let ((item (item-at-random state elements))) (lambda (x) (if (eql x item) x))))
+                             (t (predicate-at-random state elements)))))
+       (when (= (random 100 state) 0)
+         (setf (car sequences) (pick state 5 'a)))
+       (list* (pick state 'every 'some 'notany 'notevery) predicate sequences)))
     (reduce
      (multiple-value-bind (sequence elements) (sequence-at-random state)
        (list* 'reduce (pick state #'list #'list #'+ #'max #'cons (lambda (a b) (list b a)) #'*) sequence
@@ -649,7 +693,8 @@
        (when (= (random 100 state) 0)
          (setf (car sequences) (pick state 5 'a)))
        (if (< (random 100 state) 60)
-           (list* 'map (pick state 'list 'list 'vector 'vector 'string 'simple-vector 'simple-string nil 'fixnum)
+           (list* 'map (pick state 'list 'list 'vector 'vector 'string 'simple-vector 'simple-string nil 'fixnum
+                             'bit-vector '(vector * 2) '(vector t) 'null)
                   function sequences)
            (let ((into (sequence-at-random state :kind (nth (random (length kinds) state) kinds) :elements elements)))
              (when (= (random 5 state) 0)
@@ -726,7 +771,7 @@
             (length apart) rounds (first (last apart))))
   ;; Chance has to come to what is refused as well, and not to that alone; and to every function.
   (check t (< (floor rounds 20) refused (floor rounds 4)))
-  (check 42 (length asked)))
+  (check 45 (length asked)))
 ;; REPLACE of a sequence onto itself: what it copies is as it was before,
 ;; whichever way the two parts lie, which chance does not come to, since
 ;; it gives every argument a sequence of its own.
@@ -1156,6 +1201,9 @@
               until (eq form in)
               do (eval form))))))
 
+;; (What the definition says when it refuses is made with the printer's variables as the standard has
+;; them: the macro for that is boot.lisp's too.)
+(read-from-boot "CLARA.PARSE-TESTS" "(defmacro %plainly " "(defmacro %plainly ")
 (read-from-boot "CLARA.PARSE-TESTS" "(defun %part-end " "(defun %part-end ")
 (read-from-boot "CLARA.PARSE-TESTS" "(defun %past-blanks " "(defun parse-integer ")
 
@@ -1378,6 +1426,34 @@
                    (setq answer (if (clara.question-tests::y-or-n-p "Go on?") 'yes 'no))))
                answer
                (get-output-stream-string written))))
+;; What was typed before a question and not read is no answer to it: the
+;; question waits for the next line.
+(check (list #\x 'yes "Go on? (y or n) ")
+       (let* ((written (make-string-output-stream)) (lines (list "xyz" "y"))
+              (*query-io* (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                             :read-line (lambda () (pop lines)))))
+         (list (read-char *query-io*)
+               (if (clara.question-tests::y-or-n-p "Go on?") 'yes 'no)
+               (get-output-stream-string written))))
+
+;;; A stream of two functions gives characters as well, here as on ClaraOS:
+;;; a line that was asked for by a reader of characters is the stream's
+;;; text until it is read, with the new line that ended it.
+(let* ((lines (list "ab" "second" "third"))
+       (stream (clara:make-stream :read-line (lambda () (pop lines)))))
+  (check (list nil #\a nil t #\a #\b #\Newline nil nil "second" #\t "hird" :end)
+         (list (listen stream) (read-char stream) (unread-char #\a stream) (and (listen stream) t) (read-char stream)
+               (read-char stream) (read-char stream) (listen stream) (read-char-no-hang stream) (read-line stream)
+               (read-char stream) (read-line stream) (read-char stream nil :end))))
+(let* ((lines (list "typed ahead" "(a" " b) c" "next"))
+       (stream (clara:make-stream :read-line (lambda () (pop lines)))))
+  (check (list #\t nil '(a b) #\c "" "next" :end)
+         (list (read-char stream) (clear-input stream) (read stream) (read-char stream) (read-line stream)
+               (read-line stream) (read-line stream nil :end))))
+(let ((stream (clara:make-stream :read-line (lambda () "again and again"))))
+  (read-char stream)
+  (close stream)
+  (check :closed (read-char stream nil :closed)))
 
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
@@ -1821,6 +1897,11 @@
   (check '("error: #<FUNCTION CAR> is not a generic function") (ours "(no-next-method #'car nil 1)"))
   (check '("(T NIL)")
          (ours "(let ((text (clara.clos::plain-text *g*))) (list (stringp text) (search \"STANDARD-GENERIC\" text)))"))
+  ;; The function that a SETF generic function is has a name of its symbol's own letters, whatever
+  ;; *PRINT-CASE* holds where the function is defined.
+  (check '("\"(SETF LEVEL)\"")
+         (ours "(let ((*print-case* :downcase))
+                  (symbol-name (car (car (second (third (clara.clos::maker-form '(setf level))))))))"))
   ;; A class that cannot be defined again as it is asked stays what it was, with the classes below it:
   ;; A would be a kind of D, which is a kind of it. SBCL leaves such a class half done.
   (check '("REFUSED" "((B C) (D B C A STANDARD-OBJECT T) (X))")
@@ -2415,9 +2496,10 @@
   (check "FORMAT does not know the directive #\\/ in \"~/pprint-linear/\"" (ours "~/pprint-linear/" '(1 2)))
   (check "FORMAT has no pretty printer, which the ~:T in \"a~8:tb\" is for" (ours "a~8:tb"))
   (check "FORMAT has no pretty printer, which the ~< to ~:> in \"~<~a ~a~:>\" is for" (ours "~<~a ~a~:>" '(1 2)))
-  ;; What is no integer is written by ~X as by ~A. SBCL writes the integers inside it in that radix.
-  (check "(255 TEN) (255 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))
-  (check "(FF TEN)" (format nil "~x" '(255 ten)))
+  ;; What is no integer is written by ~X as by ~A, with the radix in *PRINT-BASE*: the integers inside
+  ;; it are in that radix, as SBCL writes them (issue #203).
+  (check "(FF TEN) (11111111 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))
+  (check "(FF TEN) (11111111 TEN)" (format nil "~x ~2r" '(255 ten) '(255 ten)))
   ;; An argument that is to be gone through is looked at before the first time through, and has to be
   ;; a list. SBCL does not look at one that it never takes anything from.
   (check "FORMAT wants a list to go through for the ~{ in \"~0{~a~}\", and 5 is not one" (ours "~0{~a~}" 5))
@@ -2906,13 +2988,17 @@
 ;;; same way, with the texts of its self-test (kernel/lisp/lisp.c).
 
 ;; The instructions are the kernel's, by their numbers, and the special
-;; forms the evaluator's, each with as many parts.
+;; forms the evaluator's, each with as many parts. A second name (above)
+;; is in the compiler's list only where the substrate has made its symbol,
+;; which is not here: it has to take as many parts as its first name.
 (check (table-names "kernel/lisp/vm.c")
        (mapcar (lambda (row) (symbol-name (car row))) clara.compiler::*operations*))
 (dolist (line (lines (file-text "kernel/lisp/eval.c")))
   (when (starts-with "    { \"" line)
     (let* ((parts (words (substitute #\Space #\, line)))
-           (known (assoc (second parts) clara.compiler::*special-forms* :test #'string=)))
+           (known (or (assoc (second parts) clara.compiler::*special-forms* :test #'string=)
+                      (and (starts-with "%" (second parts))
+                           (assoc (subseq (second parts) 1) clara.compiler::*special-forms* :test #'string=)))))
       (incf *checks*)
       (cond ((string= (second parts) "QUASIQUOTE"))     ; the reader's own, which SBCL reads another way
             ((null known)
@@ -3981,7 +4067,7 @@
 ;; Start and stop: the console takes the serial port and the screen from
 ;; where the substrate says they are, and hands the screen back.
 (new-machine)
-(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*query-io* *query-io*))
+(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*terminal-io* *terminal-io*))
   (setq *pixels* (clara.unsafe:allocate-memory 8))
   (clara.host:set-serial-device :pl011 #x9000000)
   (attach-pl011 #x9000000)
@@ -3995,9 +4081,10 @@
   (check nil (fresh-line))
   (clara.host:type-bytes '(111 107 10))
   (check "ok" (read-line))
-  ;; A question is asked on the console and answered there (*QUERY-IO*), wherever the other two
-  ;; have been made to lead: what is written there is sent, and what is typed is read and echoed.
-  (check '(t t) (list (eq *query-io* *standard-output*) (eq *query-io* *standard-input*)))
+  ;; A question is asked on the console and answered there (*QUERY-IO*, which stands for
+  ;; *TERMINAL-IO*), wherever the other two have been made to lead: what is written there is sent,
+  ;; and what is typed is read and echoed.
+  (check '(t t) (list (eq *terminal-io* *standard-output*) (eq *terminal-io* *standard-input*)))
   (sent)
   (clara.host:type-bytes '(121 101 115 10))
   (check '("yes" "Sure? yes")
@@ -4013,7 +4100,7 @@
 ;; screen, the cursor and the keys that it had when the world was saved:
 ;; that was another machine, and this one has no screen.
 (clara.host:reset-machine)
-(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*query-io* *query-io*))
+(let ((*standard-output* *standard-output*) (*standard-input* *standard-input*) (*terminal-io* *terminal-io*))
   (setq *sent* nil
         clara.console::*screen* #x7fff0000
         clara.console::*lent* t
@@ -7576,7 +7663,9 @@
 
 ;;; The debugger, on strings. A listener that is to have one is a listener
 ;;; with CLARA.LISTENER:*DEBUGGER* true, and the terminal that the debugger
-;;; speaks on, *QUERY-IO*, is the same two strings here. Nothing echoes
+;;; speaks on, *DEBUG-IO*, which stands for *TERMINAL-IO*, is the same two
+;;; strings here; SBCL's own *DEBUG-IO* is a stream of its own when it runs
+;;; a script, so the tests make it the synonym stream that a machine has. Nothing echoes
 ;;; what is typed, so a prompt has what is said next behind it, on its
 ;;; line. What the debugger indents it indents by one space, and no line
 ;;; of its own begins with two: such a line is one that was typed, in a
@@ -7587,7 +7676,8 @@
 (defun debugged (text &key (debugger t))
   (with-output-to-string (out)
     (with-input-from-string (in text)
-      (let ((*standard-output* out) (*standard-input* in) (*query-io* (make-two-way-stream in out))
+      (let ((*standard-output* out) (*standard-input* in) (*terminal-io* (make-two-way-stream in out))
+            (*debug-io* (make-synonym-stream '*terminal-io*))
             (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* debugger))
         (clara.listener:answer-lines)))))
 
@@ -7651,6 +7741,23 @@
                     "0] " (as-lines "" "11") "0] " (as-lines "" "(11 (+ 5 6))") "0] " (as-lines "")
                     "> " (as-lines "" "((11 (+ 5 6)) (ERROR \"deep\") (LIST * +))" "> "))
        (debugged (format nil "(error \"deep\")~%(+ 5 6)~%(list * +)~%abort~%(list * + ++)~%")))
+;; The debugger's own lines are written as the standard has the printer's
+;; variables, whatever they hold where the form stopped: a printer that
+;; refuses what has no text to read back does not keep the debugger from
+;; naming its thread, and the condition's type is in capitals. What is
+;; typed there is printed by the variables as they are: 255 in sixteens.
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "boom 255" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "FF") "0] " (as-lines "" "> "))
+       (debugged (format nil "(let ((*print-readably* t) (*print-base* 16) (*print-case* :downcase) (*print-level* 0)) ~
+                              (error \"boom ~~D\" 255))~%255~%0~%")))
+;; So is what a type of condition says with a function of its own (:REPORT), which writes when it is
+;; asked: the debugger asks it as the standard has the variables.
+(define-condition told (error) ((n :initarg :n :reader told-n))
+  (:report (lambda (condition stream)
+             (format stream "it holds ~S and ~S" (told-n condition) :word))))
+(check (concatenate 'string "> " (entered "a TOLD" "it holds 255 and :WORD" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(let ((*print-base* 16) (*print-case* :downcase)) (error 'told :n 255))~%0~%")))
 ;; A form that is typed there is evaluated where the first one stopped:
 ;; what that one bound is bound. Its values are written as a listener
 ;; writes them, it can be more lines than one, and a number that is no
@@ -7785,7 +7892,8 @@
                                                           (if (eq line :interrupt)
                                                               (error 'clara:keyboard-interrupt)
                                                               line)))))
-                (*standard-output* stream) (*standard-input* stream) (*query-io* stream)
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
                 (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
            (clara.listener:answer-lines)
            (get-output-stream-string written))))
@@ -7802,7 +7910,34 @@
                                                           (if (eq line :interrupt)
                                                               (error 'clara:keyboard-interrupt)
                                                               line)))))
-                (*standard-output* stream) (*standard-input* stream) (*query-io* stream)
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
+                (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+;; A form that reads takes the next line that is typed, a character of it,
+;; a form or all of it, and what it leaves of that line is forgotten at the
+;; prompt: the line after it is the next to be read as a form. So it is at
+;; the debugger's prompt, and where a command of the debugger asks.
+(let ((lines (list "(list (read-char) (read-char))" "abc" "(read)" "(1 2) left over" "(read-line)" "a line" "(+ 1 2)"))
+      (written (make-string-output-stream)))
+  (check (as-lines "> " "(#\\a #\\b)" "> " "(1 2)" "> " "\"a line\"" "NIL" "> " "3" "> ")
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda () (pop lines))))
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+(let ((lines (list "(error \"x\")" "(read-char)" "abc" "(read-char) restart" "def" "0"))
+      (written (make-string-output-stream)))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      "0] " (as-lines "" "#\\a") "0] "
+                      (as-lines "" "#\\d" "restarts (invokable by number or by possibly-abbreviated name):"
+                                (format nil " 0: [ABORT] ~A" *given-up*))
+                      "restart: " (as-lines "" "> "))
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda () (pop lines))))
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
                 (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
            (clara.listener:answer-lines)
            (get-output-stream-string written))))
@@ -12980,11 +13115,12 @@
                                                 (cell-shows-p face 5 3 #\Space)))))
            (check '(("'(2))" "(list 1" "(setq *in-a-window* 8)" "(loop)" "(defvar *in-a-window* 7)" "(+ 1 2)") 0)
                   (list (clara.terminal:history) (wrong-pixels)))
-           ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: the stream is the
-           ;; window's for the listener that is in it, as the other two are. (Without that it is SBCL's
-           ;; own terminal here, which nothing is to be read from: so the line is read only when it is so.)
+           ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: *TERMINAL-IO*,
+           ;; which that one stands for, is the window's stream for the listener that is in it, as the other
+           ;; two are. (Without that it is SBCL's own terminal here, which nothing is to be read from: so
+           ;; the line is read only when it is so.)
            ;; The line that answers is the form's and not the prompt's, and is not remembered.
-           (type-text (format nil "(eq *query-io* *standard-output*)~%"))
+           (type-text (format nil "(eq *terminal-io* *standard-output*)~%"))
            (let ((own (eventually (lambda () (and (row-shows-p face 4 "T ") (row-shows-p face 5 "> ")
                                                   (bar-at-p face 5 2 +ink+))))))
              (check t own)
@@ -12994,7 +13130,7 @@
                                       (and (equal "seven" (symbol-value (find-symbol "*IN-A-WINDOW*" "COMMON-LISP-USER")))
                                            (row-shows-p face 3 "seven ") (row-shows-p face 4 "\"seven\" ")
                                            (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)))))
-               (check '(("(setq *in-a-window* (read-line *query-io*))" "(eq *query-io* *standard-output*)") 0)
+               (check '(("(setq *in-a-window* (read-line *query-io*))" "(eq *terminal-io* *standard-output*)") 0)
                       (list (subseq (clara.terminal:history) 0 2) (wrong-pixels)))))
            ;; A form that fails here stops in the debugger, which the listener of a window is to have and
            ;; the console's is not: its prompt is where the listener's was, the number of the restart that
@@ -17592,6 +17728,23 @@ second
                (equal (key "(defmethod area ((s square) (n (eql 1))) 1)") (key "(defmethod area ((s square) (n (eql 2))) 1)"))
                (equal (key "(defmethod area ((s square)) 1)") (key "(defmethod area ((s square) n) 1)"))
                (equal (key "(defmethod area (s) 1)") (key "(defmethod area ((s t)) 1)")))))
+;; What a form defines is the same text whatever the printer's variables hold where somebody asks: two
+;; methods stay two under a *PRINT-LEVEL* that writes both as (# #), and a name keeps its letters. So does
+;; what a form takes back, which is held against those texts.
+(flet ((key (text)
+         (clara.system::key-of (read-from-string text) *package*)))
+  (let ((square (key "(defmethod area ((s square) (n (eql 255))) 1)"))
+        (circle (key "(defmethod area ((s circle) (n (eql 255))) 1)"))
+        (taken (clara.system::taken-back '(fmakunbound 'area))))
+    (check '(t t nil t ("DEFUN AREA" "DEFMACRO AREA" "DEFGENERIC AREA" ("DEFMETHOD AREA ")))
+           (let ((*print-level* 1) (*print-length* 1) (*print-case* :downcase) (*print-base* 16) (*print-radix* t)
+                 (*print-readably* t) (*print-escape* nil))
+             (list (equal square (key "(defmethod area ((shape square) (n (eql 255))) 2)"))
+                   (equal circle (key "(defmethod area ((shape circle) (n (eql 255))) 2)"))
+                   (equal (key "(defmethod area ((s square) (n (eql 255))) 1)")
+                          (key "(defmethod area ((s circle) (n (eql 255))) 1)"))
+                   (equal taken (clara.system::taken-back '(fmakunbound 'area)))
+                   (clara.system::taken-back '(fmakunbound 'area)))))))
 ;; A function (SETF name) that DEFUN makes is a definition of its own,
 ;; beside the function of the name alone and a method of that name.
 (flet ((key (text)
@@ -18046,8 +18199,15 @@ second
 (check '(t nil nil) (list (and (clara.system::as-text (make-list 5000 :initial-element 'cl-user::item)) t)
                           (clara.system::as-text (make-list 15000 :initial-element 'cl-user::item))
                           (clara.system::as-text (make-list 100 :initial-element (make-string 1000 :initial-element #\x)))))
-;; Nothing is text on trust: what does not read back as it was is none. (Here a number, to a reader that counts in sixteens.)
-(check '("17" nil) (list (clara.system::as-text 17) (let ((*read-base* 16)) (clara.system::as-text 17))))
+;; The text is for another world, which reads it as the standard has the reader. So it is written that way,
+;; and held against what such a reader makes of it, whatever this world's printer and reader hold: a 17 that
+;; is written in sixteens and read back in sixteens would be an 11 over there.
+(check '("17" "17" "17" "FOUR" "(1 (2 (3)))")
+       (list (clara.system::as-text 17)
+             (let ((*read-base* 16)) (clara.system::as-text 17))
+             (let ((*read-base* 16) (*print-base* 16) (*print-radix* t)) (clara.system::as-text 17))
+             (let ((*print-case* :downcase)) (clara.system::as-text 'cl-user::four))
+             (let ((*print-level* 1) (*print-length* 1)) (clara.system::as-text '(1 (2 (3)))))))
 ;; Names in lines that fit, and a line that says there are more than were said.
 (check '(() ("one") ("one, two")) (mapcar #'clara.system::name-lines '(() ("one") ("one" "two"))))
 (let ((lines (clara.system::name-lines (loop for i below 40 collect (format nil "A-NAME-OF-SOME-LENGTH-~D" i)))))
@@ -18257,6 +18417,13 @@ second
 (check '("the world that was made again" nil nil t t)
        (list (on-disk *machine-disk* "/clara/clara.image") (on-disk *machine-disk* "/clara/carried")
              (on-disk *machine-disk* "/clara/starts") (in-order-p *machine-disk*) clara.system::*follows*))
+;; The account is read as it was written, in tens, whatever the reader holds in the world that reads it.
+(let ((clara.fat:*volume* clara.system::*boot-volume*))
+  (clara.system::write-text "/clara/carried"
+                            (format nil "(:carried \"0.0.0-host\" \"0.0.1-new\")~%(:later \"in tens\" 10)~%"))
+  (check '((:carried "0.0.0-host" "0.0.1-new") (:later "in tens" 10))
+         (let ((*read-base* 16)) (clara.system::read-carried)))
+  (clara.fat:remove-file "/clara/carried"))
 ;; An account that was written for another system is not this one's, and
 ;; one that says nothing of the old world's names says that all are here.
 (trial-disk (format nil "(:carried \"0.0.0-host\" \"0.0.9-another\")~%(:name \"COMMON-LISP-USER\" \"NEVER-DEFINED-HERE\" :function)~%"))
@@ -18514,6 +18681,16 @@ second
                 (search (format nil "home:   (defun lost () 1)~%home:     its package, NO-SUCH-PACKAGE-ANYWHERE, is not there~%") said)
                 t)))
 (check '(:in-the-right-one) *order*)
+;; The package is named in the letters that it has, whatever *PRINT-CASE* holds where the file is loaded:
+;; it is the name that FIND-PACKAGE is asked for when the form is tried again. The file is loaded in a
+;; thread of its own, which sees what a SETQ at a prompt left, and not what a LET binds around the start.
+(one-disk (home-tree (list "defined.lisp" (format nil "(cl:in-package #:no-such-package-anywhere)~%(defun lost () 1)~%"))))
+(clara.host:set-start-state)
+(let ((said (unwind-protect (progn (setf (sb-ext:symbol-global-value '*print-case*) :downcase)
+                                   (said-by-all #'clara.system:start))
+              (setf (sb-ext:symbol-global-value '*print-case*) :upcase))))
+  (check t (and (search (format nil "home:   (defun lost () 1)~%home:     its package, NO-SUCH-PACKAGE-ANYWHERE, is not there~%") said)
+                t)))
 
 ;; A saved world that did not come to its prompt is passed over by the
 ;; handoff, and a world is made in its place. The first time the saved one

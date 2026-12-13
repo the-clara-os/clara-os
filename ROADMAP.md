@@ -2441,7 +2441,8 @@ Infrastructure, done:
   know its column (issue #202). `~B ~O ~X` and `~R` write what is no
   integer as `~A` does, with the integers inside it in tens, where
   Common Lisp writes those in the radix, because the printer has no
-  `*print-base*` (issue #203). A control string is a string: no function,
+  `*print-base*` (issue #203; they are in the radix since 0.0.155, "The
+  printer goes by its variables" below). A control string is a string: no function,
   and no FORMATTER to make one (issue #204; both are there since
   0.0.126, "A function where a control string goes, and FORMATTER"
   below). And `~(` knows the letters
@@ -4222,7 +4223,8 @@ Infrastructure, done:
   to be read back, and the evaluator on the Mac said so before a boot
   did.
   What it left: a method of PRINT-OBJECT is not told whether it writes
-  for a person or to be read back (#301); what a report says is made
+  for a person or to be read back (#301; `*PRINT-ESCAPE*` tells it since
+  0.0.155); what a report says is made
   when the condition is made and not when it is written (#302);
   DEFINE-CONDITION takes no `:default-initargs` (#303); and a method
   for FUNCTION is written `#<STANDARD-METHOD PRINT-OBJECT #'T>`, since
@@ -4583,7 +4585,8 @@ Infrastructure, done:
   The keyword arguments are what they were: `:test` for REMOVE (issue
   #329), `:initial-value` for REDUCE (issue #293, whose other keywords
   are there since 0.0.106), `:key` for SORT,
-  and EVERY and SOME take one sequence (issue #328).
+  and EVERY and SOME take one sequence (issue #328; several since
+  0.0.151).
 
 - **COUNT, SEARCH and the -IF-NOT functions** (2026-11-29, version
   0.0.82). FIND-IF-NOT, POSITION-IF-NOT, COUNT, COUNT-IF, COUNT-IF-NOT
@@ -4715,9 +4718,11 @@ Infrastructure, done:
   defines one of the six new names.
   On Julio's own keyboard nothing was typed.
   What it left is in the issues: #328, EVERY and SOME take one
-  sequence, and NOTANY and NOTEVERY are not there; #329, the keyword
+  sequence, and NOTANY and NOTEVERY are not there (settled with 0.0.151,
+  below); #329, the keyword
   arguments of REMOVE; #330, SUBSEQ of a list past its end; #331,
-  what CONCATENATE makes of a vector among lists; #332, ELT, COPY-SEQ and
+  what CONCATENATE makes of a vector among lists (settled with 0.0.146,
+  below); #332, ELT, COPY-SEQ and
   the other functions on sequences that are not there; #333, Emma's own
   loop where SEARCH would do; #334, DIGIT-CHAR-P and its kin, which
   Julio's calculator asks for (settled with 0.0.90, below); #335, a list that ends in something
@@ -5485,7 +5490,8 @@ Infrastructure, done:
   its terminal, as it has it for its output (issue #391).
   It holds the terminal's stream and is no stream of a kind of its own:
   Common Lisp has it lead to `*TERMINAL-IO*` through a stream that
-  stands for a variable, and neither is here (issue #389;
+  stands for a variable, and neither is here (issue #389, settled with
+  0.0.153, below: both are here now;
   DESIGN.md, "Questions, and the integer in a string", has the other way
   that was looked at, one stream that follows the other two, and why a
   question would be lost in a string with it). So it and
@@ -5557,7 +5563,8 @@ Infrastructure, done:
   `(y-or-n-p "Ripped [y/n]: ")`, as Practical Common Lisp writes it,
   shows `Ripped [y/n]:  (y or n) ` here as it does there. An answer is a
   line, where SBCL's Y-OR-N-P reads a character and lets go of the rest
-  of its line (issue #390): the first character of the line
+  of its line (issue #390; a stream gives characters since 0.0.152, and
+  a question still takes a line): the first character of the line
   decides. There is no bell before YES-OR-NO-P (issue #392). At the
   end of what there is to read a question is END-OF-FILE, which says no
   more than its name (issue #393), and Ctrl-C gives it up.
@@ -5643,9 +5650,10 @@ Infrastructure, done:
   meanwhile, so the count of a boot says nothing of fourteen texts, and
   the seconds do.
   What it left is in the issues: #389, `*TERMINAL-IO*`,
-  `*ERROR-OUTPUT*` and the other streams that Common Lisp names;
+  `*ERROR-OUTPUT*` and the other streams that Common Lisp names
+  (0.0.153, below);
   #390, the characters that a stream does not give, READ-CHAR and
-  its relations; #391, a thread that is no listener's asks on
+  its relations (0.0.152, below); #391, a thread that is no listener's asks on
   the console; #392, no bell before YES-OR-NO-P; #393,
   END-OF-FILE says its name and nothing more; and a line on #382, the
   digits of other scripts in PARSE-INTEGER.
@@ -5794,7 +5802,7 @@ Infrastructure, done:
   fraction of a second; #410, DOTIMES and NTH take a float for a count;
   #411, a name that could be a number is written without bars, which
   was so before; #412, REALP, SIGNUM, GCD and other functions for
-  numbers that are not there; #413, SBCL is asked of the C by hand and
+  numbers that are not there (there since 0.0.148, below); #413, SBCL is asked of the C by hand and
   not at every run; and lines on #281, where a power with a float in it
   waits, on #304 and on #306.
 - **Roots, powers and angles** (2026-12-04, version 0.0.95). The
@@ -6972,7 +6980,9 @@ Infrastructure, done:
   standard's way whatever is bound, but for one: an object that cannot
   be read back is written as `#<...>`, where the standard's printer
   refuses it there, `*PRINT-READABLY*` being true. The nineteen are
-  #468, and are bound in the macro as they come.
+  #468, and are bound in the macro as they come. (Fourteen of the
+  twenty-one are here since 0.0.155, and the printer refuses such an
+  object there.)
   What it brings. The ANSI suite has the macro around every test of
   FORMAT and around a good part of the printer's and the reader's:
   6,790 of its 21,953 tests pass where 6,063 did, 727 more, and none
@@ -7765,13 +7775,431 @@ Infrastructure, done:
   - **What I left.**
     - CONCATENATE makes a string of strings or a list of lists (#474,
       #331). 147 tests stop there now, where 80 did. 22 of them want a
-      vector of bits.
-    - MAP takes no `(bit-vector 6)` (#474), and a vector of the element
-      type NIL is no string.
+      vector of bits. (Settled with 0.0.146 and 0.0.147, below.)
+    - MAP takes no `(bit-vector 6)` (#474; it does since 0.0.147), and a
+      vector of the element type NIL is no string.
     - #486 stays open for UNUSE-PACKAGE, USE-PACKAGE and
-      PACKAGE-USE-LIST. 114 tests stop at one of them.
+      PACKAGE-USE-LIST. 114 tests stop at one of them. (They are there
+      since 0.0.150, below.)
     - #496 is new: a vector of bits takes a word for each bit.
   - DESIGN.md says what an array is and what I chose, and why.
+- **CONCATENATE joins sequences of any kind** (2026-12-12, version
+  0.0.146). `(concatenate 'list '(1) (vector 2))` is `(1 2)` (issue
+  #331). It was `(1 . #(2))`: CONCATENATE handed its sequences to
+  APPEND, and a vector became the end of a dotted list.
+  - CONCATENATE takes lists, strings, vectors and vectors of bits
+    together, and makes a list, a vector, a string or a vector of bits.
+  - `(concatenate 'string "a" '(#\b))` is `"ab"`. Strings alone still go
+    to `%string-append`, which copies each of them whole.
+  - CONCATENATE is in the sequences part of lisp/boot.lisp now, where
+    the host tests hold it against SBCL's own.
+- **MAKE-SEQUENCE, MERGE, MAP and CONCATENATE take the same types**
+  (2026-12-12, version 0.0.147). One function, `%kind`, says for all
+  four what a type makes (issue #474, the first of its four ways).
+  - MAP and CONCATENATE take NULL, CONS, `(string 2)`, `(bit-vector 6)`
+    and `(vector * 3)` now, and hold a length in the type against what
+    they make.
+  - `(map '(vector character) ...)` makes a string, as MAKE-SEQUENCE
+    does. It made a vector of characters.
+  - MAP refuses a type before it calls its function. It called first.
+  - All four still refuse `(array t (*))`, a class and an `(or ...)`.
+    That is #474's second way, and #501 has it.
+- **The integer functions that were missing** (2026-12-12, version
+  0.0.148). `(gcd 12 18)` is 6, and `(logbitp 3 10)` is T (issue #412).
+  - REALP, RATIONALP, COMPLEXP, SIGNUM, GCD, LCM, INTEGER-LENGTH,
+    LOGCOUNT, LOGBITP and LOGTEST are new.
+  - So are LOGANDC1, LOGANDC2, LOGORC1, LOGORC2, LOGNAND, LOGNOR and
+    LOGEQV, and BOOLE with its sixteen constants.
+  - NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a
+    float, as the issue asked.
+  - All are Lisp, in lisp/boot.lisp.
+  - An answer past the 63 bits is an ARITHMETIC-ERROR: `(gcd
+    most-negative-fixnum)` and `(lcm most-positive-fixnum 2)`.
+  - GCD met a bug: `(rem most-negative-fixnum -1)` is an error and
+    should be 0 (#499). GCD steps around it.
+  - BYTE, LDB, DPB and their five relations are #497.
+- **MACRO-FUNCTION** (2026-12-12, version 0.0.149). `(macro-function
+  'when)` is a function of a form and an environment, and
+  `(macro-function 'car)` is NIL (issue #485).
+  - `(setf (macro-function name) function)` makes a macro of a function.
+  - A macro function refuses a wrong number of arguments with a
+    PROGRAM-ERROR. 105 tests of the suite ask that.
+  - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+    MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE are special
+    operators here, and macros in the standard. Each has a macro
+    function now. `(lambda ...)` expands to `(function (lambda ...))`,
+    and a form of the other eight to itself under a second name,
+    `%DEFUN` for DEFUN, which is a special operator of its own.
+  - MACROEXPAND-1 expands those nine now. It left them as they were.
+  - MACRO-FUNCTION makes a new function at each call for a macro of
+    DEFMACRO's, and takes an environment that it does not use (#438).
+  - SPECIAL-OPERATOR-P is still missing (#500).
+- **A package can use another after it is made** (2026-12-12, version
+  0.0.150). `(use-package "PLAY" "GAMES")` gives GAMES the external
+  symbols of PLAY, and `(unuse-package "PLAY" "GAMES")` takes them away
+  (issue #486).
+  - USE-PACKAGE, UNUSE-PACKAGE and PACKAGE-USE-LIST are new, in C beside
+    PACKAGE-USED-BY-LIST.
+  - PACKAGE-ERROR is a condition, with PACKAGE-ERROR-PACKAGE. A name
+    that finds no package signals it, and so does deleting a package
+    that another one uses. Both were plain errors.
+  - USE-PACKAGE refuses a package whose external names would mean two
+    symbols in the using package. It offers no restart, and takes a list
+    one package at a time.
+  - IMPORT, SHADOW, UNINTERN and nine more are #498.
+- **EVERY and SOME over several sequences, NOTANY and NOTEVERY**
+  (2026-12-12, version 0.0.151). `(every #'< '(1 2) (vector 2 3))` is T
+  (issue #328). A second sequence was an argument too many.
+  - The four take any number of sequences, of any kinds together, and
+    stop at the end of the shortest.
+  - NOTANY and NOTEVERY are new.
+  - **What the six cost together.** 0.0.146 to 0.0.151 are one commit.
+    - lisp/boot.lisp has 459 functions and macros, where main has 431.
+      The heap holds 903 KiB after it, where main's holds 849: 27,531
+      conses for 26,052.
+    - The AArch64 kernel is 775,680 bytes, 9,728 more than main's.
+    - 768 functions are translated for the processor, 580 KiB of code,
+      where main has 739 and 563.
+    - The GC stress boot, emulated, two of each build at once: 582 and
+      580 s against main's 547 and 546. It makes 100,025 collections in
+      the evaluator's 735 texts, where main makes 94,801 in its 727.
+    - `make test` took 810 s.
+  - **What the ANSI suite says.** 14,876 of its 21,953 tests pass in
+    CI's container on the Mac, where main counts 14,121: 755 more, and
+    none that passed stopped passing.
+    - The chapters that gained most: sequences 174,
+      data-and-control-flow 147, numbers 126, misc 104 and packages 97.
+    - The chapter on packages passes 216 of its 500 tests, where it
+      passed 119.
+    - What stands in the way of the most tests now: COPY-READTABLE
+      (335), `&environment` (308, #438), an integer past 63 bits (246),
+      and the suite's own lists of objects, `*MINI-UNIVERSE*` and
+      `*UNIVERSE*` (418 together).
+  - **How I checked the six together.**
+    - tools/language.txt has 11 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The host tests have 134,150 checks under SBCL 2.6.10, and 134,142
+      in CI's container. Chance calls 45 sequence functions 30,000
+      times, in SBCL's version and in lisp/boot.lisp's. CONCATENATE,
+      NOTANY and NOTEVERY are among the 45 now, EVERY and SOME get one
+      to three sequences, and MAP gets types of bits and types with a
+      length.
+    - The kernel's self-test has eight texts more for the evaluator, 735
+      in all, and one more for the compiler. `make sanitize` runs them
+      under the sanitizers.
+    - I planted 38 mistakes, one at a time, each in a copy of the tree.
+      The checks noticed 36. Two hid behind a self-test text that
+      answered the same either way. The text asks more now, and all 38
+      are noticed.
+  - **What I left.**
+    - #497: BYTE, LDB, DPB and their five relations. 80 tests stop at
+      one of them.
+    - #498: IMPORT, SHADOW, UNINTERN and nine more package functions.
+      166 tests stop at one of them, 67 at PACKAGE-NICKNAMES alone.
+    - #499: `(rem most-negative-fixnum -1)` is an error.
+    - #500: SPECIAL-OPERATOR-P. Nine tests.
+    - #501: the four functions that make a sequence refuse a class and
+      an `(or ...)`. 12 tests.
+  - DESIGN.md says what I chose for each of the six, and why.
+- **A stream gives characters and forms** (2026-12-13, version 0.0.152).
+  `(with-input-from-string (in "12 (a b) the rest") (list (read in)
+  (read in) (read-line in)))` is `(12 (A B) "the rest")` (issue #390). A
+  stream gave lines and nothing smaller.
+  - READ-CHAR, UNREAD-CHAR, PEEK-CHAR, READ-CHAR-NO-HANG, LISTEN and
+    CLEAR-INPUT are new. So are READ, READ-PRESERVING-WHITESPACE,
+    WITH-INPUT-FROM-STRING and WITH-OPEN-STREAM.
+  - They read any stream: a string's, a file's, the console's, a
+    window's and a connection's.
+  - MAKE-STRING-INPUT-STREAM takes a start and an end. WRITE-STRING and
+    WRITE-LINE take `:start` and `:end`. WITH-OUTPUT-TO-STRING writes to
+    a string of the program's that has a fill pointer.
+  - READ hands the reader 512 characters at a time and on to the end of
+    their line, and twice as many when the form goes on. The reader in C
+    turns its whole string into UTF-8 at every call, so a long text read
+    whole for each form would cost its length times its forms.
+  - READ passes over a form that cannot be read. The next READ reads
+    what follows it.
+  - A form that reads at the prompt waits for the next line. The prompt
+    forgets what the form left unread of it, and so do the debugger and
+    a question.
+  - STREAM-ERROR-STREAM gives the stream of an END-OF-FILE or a
+    READER-ERROR. For a string that READ-FROM-STRING read, it is a
+    stream of the rest of that string.
+- **`*TERMINAL-IO*`, and four streams that lead to it** (2026-12-13,
+  version 0.0.153). `(with-output-to-string (*standard-output*) (warn
+  "low fuel") (princ "kept"))` is `"kept"`, and the warning goes to the
+  terminal (issue #389). The warning was in the string.
+  - `*TERMINAL-IO*`, `*DEBUG-IO*`, `*ERROR-OUTPUT*` and `*TRACE-OUTPUT*`
+    are new. `*TERMINAL-IO*` holds the terminal's stream, which
+    `*QUERY-IO*` held. `*QUERY-IO*` and the other three are synonym
+    streams for it.
+  - WARN writes to `*ERROR-OUTPUT*`, the debugger speaks on
+    `*DEBUG-IO*`, and TIME writes to `*TRACE-OUTPUT*`.
+  - T for a stream names `*TERMINAL-IO*`. It named `*STANDARD-OUTPUT*`.
+    The T of FORMAT is `*STANDARD-OUTPUT*` as before.
+  - MAKE-SYNONYM-STREAM, MAKE-TWO-WAY-STREAM and MAKE-BROADCAST-STREAM
+    are new, with their accessors. So are OPEN-STREAM-P, INPUT-STREAM-P,
+    OUTPUT-STREAM-P, INTERACTIVE-STREAM-P, STREAM-ELEMENT-TYPE and
+    CLEAR-OUTPUT.
+  - STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM and
+    BROADCAST-STREAM are types, and classes below STREAM.
+  - A stream prints as `#<STRING-STREAM {...}>`. It printed as a
+    structure, with all its text.
+  - Writing to a closed stream is an error. It wrote.
+  - **What the two cost together.** 0.0.152 and 0.0.153 are one commit.
+    - lisp/boot.lisp has 497 functions and macros, where 0.0.151 has
+      459. The heap holds 966 KiB after it, where 0.0.151's holds 903:
+      29,600 conses for 27,531.
+    - The AArch64 kernel is 785,920 bytes, 10,240 more than 0.0.151's.
+    - 818 functions are translated for the processor, 615 KiB of code,
+      where 0.0.151 has 768 and 580.
+    - `make test` took 813 s.
+  - **What the GC stress boot pays, and what I did about it.**
+    - With the streams' texts in the evaluator's table, the evaluator's
+      pass made 113,453 collections, where 0.0.151 makes 100,025 and
+      main 94,801.
+    - A text of that table costs a collection for every call in the
+      evaluator's pass. The two passes for compiled code stop at 200 and
+      at 50 collections a text, and a text of the compiler's table
+      (`compilations`, kernel/lisp/lisp.c) runs in those alone. Eleven
+      of the thirteen new texts are in the compiler's table, and so are
+      four texts of 0.0.146 to 0.0.151: they call functions of
+      lisp/boot.lisp and ask nothing new of the evaluator.
+    - FORMAT called `eq` once for every string that it made, 600
+      collections in one text. It asks with `if` now. `%output`,
+      WRITE-STRING, WRITE-LINE and PRINT lost a call each the same way.
+    - The pass makes 97,046 collections in 733 texts now.
+    - Emulated, two of each build at once: 568 and 570 s against main's
+      524 and 526.
+    - **The sanitized kernel's stress boot is near its limit on CI.** It
+      has 2,700 s. It took 2,126 s on main (0.0.145) and 2,411 s with
+      0.0.151, both on 2026-12-12 on slow runners, and 1,232 s on a fast
+      one. By collections and heap, 0.0.153 costs that boot 4% more than
+      0.0.151: about 2,500 s on a runner that slow.
+    - What that boot costs is the collections times the heap that
+      lisp/boot.lisp leaves. The heap grows with every definition in
+      that file: it is 966 KiB now and was 849 on main. Moving texts
+      does not change that. The limit is Julio's to change (DESIGN.md,
+      "Twenty-five minutes for the boot that collects at every safe
+      point").
+  - **What the ANSI suite says.** 15,236 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.151 counts 14,876: 360 more,
+    and none that passed stopped passing.
+    - The chapters that gained most: streams 230, reader 86, symbols 28,
+      environment 8 and printer 5.
+    - The chapter on streams passes 295 of its 803 tests, where it
+      passed 65. The reader's passes 445 of its 673, where it passed
+      359.
+    - What stands in the way of the most tests of the chapter on streams
+      now: the suite's own DEF-OPEN-TEST and DEF-OPEN-PROBE-TEST, which
+      have a pathname in their lambda lists (145, #423), READ-SEQUENCE
+      and WRITE-SEQUENCE (102), concatenated and echo streams (67), `#P`
+      (61) and a file of bytes (26).
+  - **How I checked the two together.**
+    - tools/language.txt has 21 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The host tests have 134,253 checks under SBCL 2.6.10, and 134,245
+      in CI's container. They run the listener and the debugger with
+      forms that read, and a question with text typed ahead of it.
+    - The kernel's self-test has thirteen texts more: two for the
+      evaluator, 733 in all, and eleven in the compiler's table. `make
+      sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new section at a kernel, with a
+      line typed in answer to `(list (read) (read-line))`.
+    - I planted 60 mistakes, one at a time, each in a copy of the tree.
+      The checks noticed 58. Two passed: a part of READ that did not
+      grow, and a question that kept what was typed ahead of it. A list
+      of 300 lines and an `n` typed ahead of an answer notice them now,
+      and all 60 are noticed.
+  - **What I left.**
+    - #503: concatenated and echo streams. 70 tests stop there, 67 of
+      them in the chapter on streams.
+    - #504: READ-SEQUENCE and WRITE-SEQUENCE. 102 tests.
+    - #505: FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE
+      and WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened
+      for bytes. 55 tests.
+    - #463: `(declare (special ...))`. 11 tests of the chapter on
+      streams stop there.
+    - READ-DELIMITED-LIST goes with the readtable (#460). Eight tests.
+    - #506: the time that the sanitized stress boot has on CI.
+  - DESIGN.md says what I chose for the two, and why.
+- **A readtable says what becomes of a name's letters** (2026-12-13,
+  version 0.0.154). `(let ((*readtable* (copy-readtable))) (setf
+  (readtable-case *readtable*) :preserve) (read-from-string "Zebra"))`
+  is `|Zebra|` (issue #460). There were no readtables.
+  - `*READTABLE*`, COPY-READTABLE, READTABLEP, READTABLE-CASE with its
+    SETF and the type READTABLE are new. So is READ-DELIMITED-LIST.
+  - A readtable says one thing: `:UPCASE`, `:DOWNCASE`, `:PRESERVE` or
+    `:INVERT`. The reader asks it for every symbol. The printer writes a
+    symbol so that the same readtable reads it back.
+  - Every character still means what the reader in C takes it to mean.
+    That is the second of the issue's two ways, the object first.
+  - WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to the standard
+    readtable, which nothing changes. LOAD binds `*READTABLE*` as it
+    binds `*PACKAGE*`.
+  - **What it cost.**
+    - lisp/boot.lisp has 503 functions and macros, where 0.0.153 has
+      497. The heap holds 978 KiB after it, where 0.0.153's holds 966.
+    - The AArch64 kernel is 792,576 bytes, 6,656 more than 0.0.153's.
+    - `make test` took 809 s.
+    - The GC stress boot's first pass, emulated, makes 96,964
+      collections in 733 texts, where 0.0.153 makes 96,962: the three
+      new texts are in the compiler's table.
+    - Two emulated boots of each build at once take 584 and 584 s,
+      against main's 532 and 532. For 0.0.153 it was 568 and 570 against
+      524 and 526. By that, and by the heap, this version costs the boot
+      1% more than 0.0.153.
+    - CI gave 0.0.153's sanitized stress boot a fast runner: 1,095 s of
+      its 2,700. #506 has what a slow one takes.
+  - **What the ANSI suite says.** 15,340 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.153 counts 15,236: 104 more,
+    and none that passed stopped passing.
+    - The chapters that gained most: the printer's 58 (1,438 of its
+      2,446 tests pass), the reader's 40 (485 of 673) and 6 of the
+      symbols'.
+    - Of the 484 tests that stopped at a readtable in 0.0.153, 98 pass.
+      124 run to their end and print otherwise than the test wants: they
+      bind `*PRINT-BASE*`, `*PRINT-RADIX*`, `*PRINT-CASE*` or
+      `*PRINT-LENGTH*` (#468). 90 stop at the class PATHNAME, 51 at the
+      pretty printer's functions, 30 at the six functions of #507 and 18
+      at a keyword of WRITE-TO-STRING (#468).
+  - **How I checked it.**
+    - tools/language.txt has 14 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The kernel's self-test has three texts more, all in the compiler's
+      table. `make sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+    - The host tests make 134,282 checks under SBCL 2.6.10 and 134,274
+      under SBCL 2.6.0 in CI's container, and none fails. They ask SBCL
+      the transcript from a package of their own, where one new entry
+      printed a symbol with its package. That entry prints keywords now.
+    - A session of the new entries at a kernel found one whose line
+      broke inside a string. A kernel is typed a new line there, and the
+      string had a comment in it. The string has no blank now.
+    - I planted 26 mistakes, one at a time, each in a copy of the tree.
+      The self-test noticed 23 and the transcript one. Two passed: a
+      `(copy-readtable nil)` that copied the current readtable, and a
+      `*READTABLE*` that was the standard readtable itself. The
+      self-test's third text asks for both now, and notices all 26.
+  - **What I left.**
+    - #507: SET-MACRO-CHARACTER, GET-MACRO-CHARACTER, the three
+      functions for what a `#` begins, and SET-SYNTAX-FROM-CHAR. 33
+      tests stop at one of them.
+    - #468: `*PRINT-CASE*` and the other variables of the printer. The
+      printer writes a name as `*PRINT-CASE*` would at `:UPCASE`.
+  - DESIGN.md says what I chose for readtables, and why.
+- **Seventy-five minutes for the sanitized boot that collects at every
+  safe point** (2026-12-13, issue #506; the system is as it was). Julio
+  chose more time over a smaller world for the evaluator.
+  - The boot's line in the Makefile has `TIMEOUT=1500` for both kernels.
+    The kernel that checks itself had 900 there. With the three times
+    that its boots are given (`PATIENCE`) that is 4,500 s, for 2,700.
+  - The sanitizers' job has ninety minutes, for sixty.
+  - Why: the boot took 2,411 s of its 2,700 on a slow runner at
+    0.0.151, and 2,126 s on main the same day. By collections and heap
+    it takes about 2,530 s at 0.0.154 on such a runner. Fast runners
+    take half: 909 s at 0.0.154.
+  - DESIGN.md has what was decided, and what was not built.
+- **The printer goes by its variables, and the reader by `*READ-BASE*`**
+  (2026-12-13, version 0.0.155). `(let ((*print-base* 16) (*print-radix*
+  t)) (prin1-to-string '(255 face)))` is `"(#xFF |FACE|)"` (issue #468).
+  The printer had no variables. It wrote every object as the standard's
+  values of them ask.
+  - Ten variables are new: `*PRINT-ESCAPE*`, `*PRINT-READABLY*`,
+    `*PRINT-BASE*`, `*PRINT-RADIX*`, `*PRINT-CASE*`, `*PRINT-GENSYM*`,
+    `*PRINT-ARRAY*`, `*PRINT-LEVEL*`, `*PRINT-LENGTH*` and
+    `*READ-BASE*`. So are the condition PRINT-NOT-READABLE and
+    PRINT-NOT-READABLE-OBJECT.
+  - Each variable came with the code that reads it. That is the first of
+    the issue's three ways.
+  - WRITE and WRITE-TO-STRING take a keyword for each of the nine.
+    PRIN1, PRINC, PRINT, FORMAT and the prompt write by the variables
+    too.
+  - `~X`, `~O`, `~B` and `~nR` write the integers inside a list in their
+    own base: `(format nil "~X" '(255 ten))` is `"(FF TEN)"` (#203).
+    `~W` writes as WRITE does.
+  - The printer calls a method of PRINT-OBJECT with the nine bound to
+    how it wrote at that object. `*PRINT-ESCAPE*` tells the method
+    whether it writes for a person (#301).
+  - WITH-STANDARD-IO-SYNTAX binds fourteen of the standard's twenty-one
+    variables. `*PRINT-READABLY*` is true inside it, as the standard
+    says. So `(with-standard-io-syntax (prin1-to-string #'car))` signals
+    PRINT-NOT-READABLE, where it gave `"#<FUNCTION CAR>"`.
+  - Printing a structure that holds itself no longer overflows the
+    kernel's stack (#508). The printer writes `#` for a structure that
+    lies 64 deep.
+  - **Three things keep the standard's values**, whatever a program
+    sets.
+    - The words of a condition. The system makes them when it makes the
+      condition.
+    - The debugger's own lines. A form that you type there prints by the
+      variables.
+    - The keys of saved definitions and the account for the next system
+      (lisp/system.lisp).
+  - **What it cost.**
+    - lisp/boot.lisp has 506 functions and macros, where 0.0.154 has
+      503. The heap holds 1,001 KiB after it, where 0.0.154's holds 978.
+    - The AArch64 kernel is 818,176 bytes, 25,600 more than 0.0.154's.
+    - `make test` took 816 s.
+    - The GC stress boot's first pass, emulated, makes 97,043
+      collections in 733 texts, where 0.0.154 makes 96,964: the sixteen
+      new texts are in the compiler's table.
+    - Two emulated boots of each build at once take 562 and 557 s,
+      against main's 501 and 504. For 0.0.154 it was 584 and 584 against
+      532 and 532. That is 11% more than main, where 0.0.154 took 10%
+      more. CI's sanitized boot has 4,500 s since #506.
+  - **What the ANSI suite says.** 15,649 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.154 counts 15,340: 309 more.
+    None that passed stopped passing.
+    - The chapters that gained most: the printer's 284 (1,722 of its
+      2,446 tests pass), 12 of the symbols' and the reader's 10 (495 of
+      673).
+    - Of the 166 tests of the printer's chapter that ran to their end in
+      0.0.154 and printed otherwise than the test wants, 136 pass. Of
+      the 148 that stopped at a keyword of WRITE or WRITE-TO-STRING, 139
+      pass. 724 of the chapter's tests still do not pass: 326 stop at
+      the pretty printer (#201), 132 at an integer past a fixnum, 69 at
+      a ratio, and 54 at the suite's list of every kind of object, which
+      it cannot make here.
+  - **How I checked it.**
+    - tools/language.txt has 20 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The kernel's self-test has sixteen texts more, all in the
+      compiler's table. `make sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+      tools/session.txt enters the debugger while `*PRINT-READABLY*` is
+      true and the base is 16.
+    - The host tests make 134,353 checks under SBCL 2.6.10 and 134,345
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - I planted 71 mistakes, one at a time, each in a copy of the tree.
+      The checks noticed 62. Nine passed, and DESIGN.md names them. The
+      checks ask more now, and notice all 71.
+  - **Where it differs from SBCL.**
+    - A variable takes any value, and the printer counts a wrong one as
+      the standard's. SBCL refuses the binding. WRITE's keywords refuse
+      a wrong value here too.
+    - The printer refuses a text before it writes any of it. SBCL writes
+      the part before the object.
+    - A condition's words keep the standard's values. SBCL makes them
+      when it prints the condition, by the values of that moment.
+    - A name that could be a number in base ten gets bars in every base:
+      `|7|` under base 2, where SBCL writes `7`.
+    - Under base 16 a name of hex digits and one more letter gets bars:
+      `|DEEP|`. SBCL writes `DEEP` without them and `|BEG|` with them.
+    - An array below the last level is `#`, as the standard says. SBCL
+      writes `#2A#`.
+    - Under `*PRINT-READABLY*` the printer refuses a hash table. SBCL
+      writes `#.(MAKE-HASH-TABLE)`.
+  - **What I left.**
+    - #509: the system writes a definition down as you typed it. One
+      that you type while `*READ-BASE*` is 8 means something else after
+      a restart.
+    - #510: a `setq` of `*READ-BASE*` at a prompt reaches the files that
+      the system loads for itself. Jaid fails to start then.
+    - `*PRINT-CIRCLE*` is #439, `*READ-DEFAULT-FLOAT-FORMAT*` is #408,
+      and the pretty printer's five variables are #201. The suite has
+      170 tests that name one of the seven and do not pass.
+  - DESIGN.md says what I chose for the printer's variables, and why.
 
 Infrastructure, for sessions with budget left over:
 
@@ -9851,8 +10279,9 @@ M20a, M20b and M20c, objects, what they left:
   for STRUCTURE-OBJECT or for T was not asked for a structure: the mark
   is on the name of a type, and was put there only by a method for that
   type's own class. That was #73, and all three are there since 0.0.77
-  ("What the printer asks about", above). A method is still not told
-  whether it writes for a person or to be read back: #301.
+  ("What the printer asks about", above). A method was not told
+  whether it writes for a person or to be read back: #301, and
+  `*PRINT-ESCAPE*` tells it since 0.0.155.
 - Types. TYPEP knew the classes, ATOM, KEYWORD and BOOLEAN, and
   OR, AND, NOT, MEMBER, EQL and SATISFIES. Not `(integer 0 9)`, not
   `(unsigned-byte 8)`, not `(vector ...)`, and there was no SUBTYPEP,
@@ -10281,8 +10710,9 @@ No milestone yet, to be picked up when they start to matter:
   make what they always made, so a macro is one of two things, a lambda
   list with a body or a function of a form, and `expand` in eval.c looks
   which. A macro of MACROLET cannot use the variables of the function it
-  is written in, where the evaluator let it. There is no `macro-function`,
-  so nothing lists the instructions of a macro. The boot with a collection
+  is written in, where the evaluator let it. MACRO-FUNCTION is there since
+  0.0.149 and gives a function that calls the macro, not the macro's own
+  code, so nothing lists the instructions of a macro. The boot with a collection
   at every safe point now compiles each form that tools/stress.txt types
   under the collector, compiler and all, which nothing did before, and is
   quicker all the same: emulated on the Mac it takes 61 s, where it took
@@ -10675,6 +11105,8 @@ No milestone yet, to be picked up when they start to matter:
   `read-char`, no `read` from a stream and no `with-input-from-string`
   (issue #390), no `*error-output*` or `*terminal-io*` (issue
   #389), and `write-string` takes no `:start` and `:end`.
+  (All of these are here since 0.0.152 and 0.0.153: "A stream gives
+  characters and forms" above.)
   `*query-io*` is there since 0.0.91 ("Where a question is asked"
   above), as the stream of the terminal itself. Everything that prints
   makes a string first, and
@@ -10697,8 +11129,8 @@ No milestone yet, to be picked up when they start to matter:
   list or a vector (#421; the others are there since 0.0.100, and the
   type of a slot is read and not held, #420). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is
-  simply not there: `macro-function` and
-  `progv`; pathnames, where a file's name is a string (#423); and the
+  simply not there: `progv` (`macro-function` is there since 0.0.149);
+  pathnames, where a file's name is a string (#423); and the
   functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
@@ -10730,9 +11162,9 @@ No milestone yet, to be picked up when they start to matter:
   above), of the digits of ASCII (issue #382), and Y-OR-N-P and
   YES-OR-NO-P since 0.0.93 ("Questions" above).
   The functions on sequences take a list, a string or a vector since
-  0.0.81 ("Strings and vectors where a list went" above), but
-  CONCATENATE, which makes a string of strings or a list of lists (issue
-  #331). FIND, POSITION and COUNT, each with its -IF and its
+  0.0.81 ("Strings and vectors where a list went" above), and
+  CONCATENATE joins any of them since 0.0.146 ("CONCATENATE joins
+  sequences of any kind" above). FIND, POSITION and COUNT, each with its -IF and its
   -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82,
   REDUCE all five since 0.0.106, and REMOVE with its two since 0.0.127,
   which brought the functions that were not there, each with all of
@@ -10740,8 +11172,8 @@ No milestone yet, to be picked up when they start to matter:
   DELETEs, REMOVE-DUPLICATES, STABLE-SORT and MERGE ("The functions on
   sequences that were not there" above). MAKE-SEQUENCE is there since
   0.0.128 and MAKE-LIST since 0.0.129. MEMBER, ASSOC and ADJOIN take
-  `:test` and `:key`, and EVERY and SOME take one sequence (issue #328,
-  with NOTANY and NOTEVERY, which are not there). MAP and MAP-INTO are
+  `:test` and `:key`, and EVERY and SOME take several sequences since
+  0.0.151, with NOTANY and NOTEVERY. MAP and MAP-INTO are
   there since 0.0.102. SUBSEQ of a list gives what the list has of
   a part that it has not all of (issue #330). SETF knows the places
   that boot.lisp lists with DEFSETF, the ones DEFSTRUCT adds, and
@@ -10756,8 +11188,9 @@ No milestone yet, to be picked up when they start to matter:
   the items of a `#3(`, the colons in the name of a `#:`, a dot and a
   comma with no backquote around it. A `#<` is refused there, as in
   SBCL.
-- Packages can be made, used at their making, and exported from. There is
-  no `import`, `unintern`, `shadow`, `use-package` or `delete-package`;
+- Packages can be made, used, exported from and deleted. USE-PACKAGE and
+  UNUSE-PACKAGE are there since 0.0.150. There is no `import`,
+  `unintern` or `shadow` (#498);
   `export` does not look whether the name is taken in a package that uses
   this one; and nothing stops `(defun car ...)` from replacing CAR.
 - Letters fold to upper case in the reader, and the printer tells the two
@@ -10825,8 +11258,9 @@ No milestone yet, to be picked up when they start to matter:
   since 0.0.96; the arcs and the hyperbolic functions (#415), ROUND and
   CEILING (#405), what takes a
   float apart (#406), the constants (#407),
-  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), SLEEP (#409), and the other
-  functions for numbers that are not there (#412). FORMAT writes a
+  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), SLEEP (#409), and a field of an
+  integer's bits (#497). The other functions for numbers that #412
+  listed are there since 0.0.148. FORMAT writes a
   number with a fraction since 0.0.108.
 - The evaluator's limits. A function can call itself about 2700 deep on
   x86_64 and 3460 on AArch64, on the Lisp thread's megabyte of stack,
@@ -10837,8 +11271,10 @@ No milestone yet, to be picked up when they start to matter:
   the text of an error. Lists still nest 64 deep at most for the reader
   and the printer (`LISP_DEPTH`).
 - The printer stops after 65536 objects, with three dots, which is what
-  ends a list that leads back into itself. There is no `*print-circle*`,
-  and none of the other printer variables.
+  ends a list that leads back into itself. There is no `*print-circle*`
+  (#439). Nine of the other printer variables are here since 0.0.155
+  ("The printer goes by its variables" above); the pretty printer's
+  five are not (#201).
 - The reader refuses `#.`, `#nR`, `#*`, `#C`, `#P`, `#S` and `#n=`, and a
   vector inside a backquote.
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,

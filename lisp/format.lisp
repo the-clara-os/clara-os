@@ -305,26 +305,17 @@
 
 ;;; Numbers
 
-(defun string-of (chars)
-  (let ((text (make-string (length chars))) (i 0))
-    (dolist (c chars)
-      (setf (char text i) c)
-      (incf i))
-    text))
+;; What is written with *PRINT-BASE* bound to a radix, and with nothing
+;; that names the radix: the way ~D ~B ~O ~X and ~R write what they are
+;; given, whatever the two variables are around the FORMAT (CLHS 22.3.2).
+(defun in-radix (object radix)
+  (let ((*print-base* radix) (*print-radix* nil))
+    (princ-to-string object)))
 
 ;; The digits of NUMBER in a radix, without its sign.
 (defun digits (number radix)
-  (if (= radix 10)
-      (let ((text (princ-to-string number)))
-        (if (minusp number) (subseq text 1) text))
-      (let ((digits nil) (left number))
-        (loop
-          (let ((digit (rem left radix)))
-            (push (char "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" (if (minusp digit) (- digit) digit)) digits))
-          (setq left (truncate left radix))
-          (when (zerop left)
-            (return)))
-        (string-of digits))))
+  (let ((text (in-radix number radix)))
+    (if (minusp number) (subseq text 1) text)))
 
 ;; DIGITS with COMMA between every INTERVAL of them, counted from the right.
 (defun grouped (digits comma interval)
@@ -347,7 +338,7 @@
 
 ;; ~D ~B ~O ~X, and ~R with a radix: an integer in a field, with a sign for
 ;; an at-sign and with commas for a colon. Anything else is written as ~A
-;; writes it.
+;; writes it, and the integers in it in that radix: (255) is (FF) to a ~X.
 (defun whole-number (job directive radix settled)
   (unless (and (integerp radix) (< 1 radix 37))
     (error "FORMAT writes numbers in a radix from 2 to 36, and ~S asks for ~S" (job-control job) radix))
@@ -361,7 +352,7 @@
           (cond ((minusp number) (setq text (concatenate 'string "-" text)))
                 ((directive-at directive) (setq text (concatenate 'string "+" text))))
           (field job text (first settled) 1 0 (second settled) t))
-        (emit job (princ-to-string number)))))
+        (emit job (in-radix number radix)))))
 
 ;;; Numbers in words
 
@@ -1103,11 +1094,12 @@
                                    ((directive-at directive) (roman number nil))
                                    ((directive-colon directive) (ordinal number))
                                    (t (cardinal number))))))))
-      ((#\F #\E #\G #\$) (with-fraction job directive))
+      ((#\F #\E #\G #\$) (let ((*print-base* 10) (*print-radix* nil)) ; a power of ten is written in tens
+                           (with-fraction job directive)))
       (#\? (indirect job directive))
       (#\< (justify job directive))
       (#\W (settle job directive '())
-           (emit job (prin1-to-string (next job))))
+           (emit job (write-to-string (next job)))) ; as the variables of the printer say, *PRINT-ESCAPE* among them
       (#\| (repeated job directive (code-char 12)))
       (t (error "FORMAT does not know the directive ~S in ~S" letter (job-control job))))))
 

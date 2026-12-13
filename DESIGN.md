@@ -2677,6 +2677,8 @@ architectures (kernel/vm.c).
   to what it asks. So a method writes one text for `~A` and `~S`, as an
   instance's always did, and a condition's method that hands on gets
   the words that are read back, its type and what it says (#301).
+  (Since 0.0.155 `*PRINT-ESCAPE*` tells the method: "The printer's
+  variables and `*READ-BASE*`" below.)
 - What a type of condition says for itself (`:report` of
   DEFINE-CONDITION, the same issue) is made when the condition is made,
   like what FORMAT makes of the control string of a SIMPLE-CONDITION,
@@ -4134,7 +4136,9 @@ architectures (kernel/vm.c).
   number has to be one, also when it is not used; and what is no integer
   is written by `~B ~O ~X` and `~R` as `~A` writes it, with the integers
   in it in tens, because the printer has no radix to be told
-  (`*print-base*`).
+  (`*print-base*`). (Since 0.0.155 the integers in it are in the
+  directive's radix, as SBCL writes them. Two things are left that it
+  does on purpose.)
 - The words of an error are the system's: what was found, where, and
   what would have been right, with the control string. The function that
   words them uses the five and nothing else, so that it never needs
@@ -4709,12 +4713,12 @@ program is, and it takes two ways, because this C is a kernel.
   there, in a list too, as in SBCL.
 - What stays as it was. REMOVE takes `:test` and no other keyword
   argument, REMOVE-IF and REMOVE-IF-NOT none (issue #329), and EVERY and
-  SOME one sequence (issue #328). REDUCE has its other keywords since
+  SOME one sequence (issue #328; several since 0.0.151). REDUCE has its other keywords since
   0.0.106, and MAP and MAP-INTO are there since 0.0.102 ("What a small
   language model asked for", below). MAPCAR and its kin, MEMBER and
   ASSOC take lists, as they do in
   any Common Lisp. CONCATENATE makes a string of strings or a list of
-  lists (issue #331), and of the functions on sequences that are
+  lists (issue #331; any kind of sequence since 0.0.146), and of the functions on sequences that are
   not there the manual names ELT and COPY-SEQ (issue #332). (REMOVE and
   its two have their keywords since 0.0.127, and the functions that
   were not there are there: "The other functions on sequences", below.
@@ -4960,7 +4964,9 @@ line from it, `prompt-for-cd` makes a rating of that line with
   (issue #389). What a program sees of it is the same: what is
   written there is asked at the terminal and what is read there was typed
   at it, whatever `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*` are bound to
-  meanwhile.
+  meanwhile. (Since 0.0.153 both are here: `*TERMINAL-IO*` holds the
+  terminal's stream, and `*QUERY-IO*` is a synonym stream for it. See
+  "Streams that give characters and forms" below.)
 - The other way was one stream for everybody, which writes to whatever
   `*STANDARD-OUTPUT*` is at the moment and reads from `*STANDARD-INPUT*`:
   nothing but lisp/boot.lisp would have changed. But a form that leads its
@@ -4968,7 +4974,9 @@ line from it, `prompt-for-cd` makes a rating of that line with
   sits at the terminal would wait for a question that never shows: that
   is the one thing the variable is there to prevent.
 - So `*QUERY-IO*` and `*STANDARD-OUTPUT*` are one stream at a prompt, where
-  SBCL has two. Nothing should lean on that.
+  SBCL has two. Nothing should lean on that. (Since 0.0.153 it is
+  `*TERMINAL-IO*` that is the same stream as `*STANDARD-OUTPUT*` at a
+  prompt, and `*QUERY-IO*` leads to it.)
 - A thread that is neither the console's listener nor a window's has the
   console for its terminal, as it has it for its output: a thread that a
   form made, an application, a command of the launcher. What such a
@@ -4992,7 +5000,9 @@ line from it, `prompt-for-cd` makes a rating of that line with
   here: `yes` is a yes, and a line with nothing in it, or one that begins
   with a blank, is asked again, as there. YES-OR-NO-P takes the line
   without the spaces around it, and it is spaces alone that SBCL takes
-  off as well.
+  off as well. (Since 0.0.152 a stream gives characters too. A question
+  still takes a line, and forgets first what a form left unread of a
+  line before.)
 - The question is made before anything is written, so a control string
   that FORMAT refuses writes nothing, not half a question.
 - At the end of what there is to read, Ctrl-D at a terminal, a question
@@ -5682,7 +5692,8 @@ came with them.
   CONTINUE, STORE-VALUE and USE-VALUE do nothing when there is none.
 - **WARN writes the warning on standard output**, after "warning: ",
   when no handler took it and none muffled it. There is no stream for
-  errors apart from that one.
+  errors apart from that one. (Since 0.0.153 there is: WARN writes to
+  `*ERROR-OUTPUT*`, which leads to the terminal.)
 - **ASSERT with places, and the STORE-VALUE of CHECK-TYPE, ask on the
   terminal.** A handler that invokes ASSERT's CONTINUE is asked on
   `*QUERY-IO*`, for each place, whether it is to have another value, and
@@ -5697,7 +5708,8 @@ came with them.
   debugger", below, since 0.0.120), which stops for it inside a
   listener that was told to. Where it does not stop, what was decided
   before there was one holds: with a restart ABORT in force, the
-  condition is said on `*QUERY-IO*` and the innermost ABORT is invoked,
+  condition is said on `*QUERY-IO*` (on `*DEBUG-IO*` since 0.0.153) and
+  the innermost ABORT is invoked,
   a program's own when it has one. Without one the condition goes to
   the top level of its thread as one that nothing handled, which is
   where every such condition went before. A listener offers ABORT
@@ -5908,6 +5920,9 @@ it ran for. Two were bugs of the system and two were limits.
   would have been 4,500 s there, more than the hour of its job, so that
   a boot which stands still would end as `cancel` and not with its own
   report. It takes 1,763 to 1,778 s of them on the slowest runners.
+  (Since 2026-12-13 the line has 1,500 for both kernels, and the
+  sanitizers' job ninety minutes: #506, "Seventy-five minutes for the
+  sanitized boot that collects at every safe point" below.)
 
 - **Twenty seconds for a form of the ANSI suite** (#430). A form had
   ten (`*limit*` in tools/ansi/rt.lisp), and one test, SUBTRACT.4, takes
@@ -6194,7 +6209,8 @@ The rest was left to choose, and the pull request names each choice.
   INVOKE-RESTART-INTERACTIVELY invokes it, so one that asks for what it
   takes asks on the terminal.
 - **Its lines are a listener's lines.** The debugger writes and reads on
-  `*QUERY-IO*`, and what the form itself writes stays on standard
+  `*QUERY-IO*` (on `*DEBUG-IO*` since 0.0.153, which leads to the same
+  terminal), and what the form itself writes stays on standard
   output. It reads a line at a time with `*BEGUN*` bound to what was
   typed of the form before, which is how a REPL window knows a line of a
   listener's: the line is edited, comes back with the arrows, and has
@@ -6420,7 +6436,8 @@ into it. Which of them was taken, and why not the other, is here.
 - **What it left.** A clause of HANDLER-CASE for a type that only TYPEP
   knows (#464), and a clause without a lambda list, which is
   taken and should not be (#465). READ, READ-CHAR and
-  WITH-INPUT-FROM-STRING are #390, as they were.
+  WITH-INPUT-FROM-STRING are #390, as they were. (They are here since
+  0.0.152.)
 
 ## Checks that wait for what they look at, a function for a control string, and WITH-STANDARD-IO-SYNTAX (decided for issues #360, #363, #336, #195, #204 and #395, 2026-12-08)
 
@@ -6531,7 +6548,11 @@ taken, and why not the other, is here.
   them is told that it has no value. They come with the printer that
   reads them (#468). (`*READ-SUPPRESS*` came with a reader that asks
   it, in 0.0.131, and is bound here to NIL: three of the twenty-one,
-  and eighteen that are not here.)
+  and eighteen that are not here. `*READTABLE*` came with readtables,
+  in 0.0.154, and is bound here to the standard readtable: four, and
+  seventeen that are not here. Ten more came with the printer that
+  reads them, in 0.0.155: fourteen, and seven that are not here. Since
+  then the macro refuses an object that cannot be read back.)
 - **How it is held.** For each of the four checks the second of its two
   things was made late, in a copy of main's tree and in a copy of this
   one: main's tests fail in the checks of the issues, and this tree's
@@ -6659,7 +6680,7 @@ taken, and why not the others, is here.
   in Common Lisp and to COERCE, are refused by MAKE-SEQUENCE and MERGE
   with every type that is none of the seven names, in an error that
   says so. MAP and CONCATENATE have lists of names of their own, which
-  are shorter (#474). A list is of NILs, a vector of zeros as
+  are shorter (#474; they ask the same function since 0.0.147). A list is of NILs, a vector of zeros as
   MAKE-ARRAY's is, and a string of the character of code 0 as
   MAKE-STRING's, unless `:initial-element` says otherwise.
 - **MAKE-LIST** (#447) stands beside COPY-LIST. What is no count is
@@ -6725,6 +6746,8 @@ taken, and why not the others, is here.
   SBCL.
 - **WITH-STANDARD-IO-SYNTAX binds it** to NIL, so three of the
   standard's twenty-one are here now, and #468 has eighteen left.
+  (Four since 0.0.154, which brought `*READTABLE*`, and fourteen since
+  0.0.155.)
 - **What was passed over is tried again when the rest of the file has
   been loaded** (#269, the second of the issue's three ways), in the
   order of the file, each form read in its own package, round after
@@ -6812,12 +6835,14 @@ taken, and why not the others, is here.
     application's package (#472).
   - MAKE-SEQUENCE with MERGE, MAP and CONCATENATE each keep a list of
     their own for the names of sequence types. The standard asks
-    SUBTYPEP (#474).
+    SUBTYPEP (#474; one function for the four since 0.0.147, and
+    SUBTYPEP is #501).
   - The loader evaluates a form of /home a second time when it fails
     with forms after it (#475).
   - Every sequence function refuses a wrong bound with a plain error
     (#488).
-  - The printer and the reader have eighteen variables to go (#468).
+  - The printer and the reader have eighteen variables to go (#468;
+    seven since 0.0.155).
 
   It also left three things that the next section settles: the older
   sequence functions' refusal of a non-sequence (#473), the expected
@@ -6843,7 +6868,7 @@ this section says why. The other three name one thing to add.
   looked at these two. A call that asks for base 16 would then print in
   base 10 and say nothing. The third way waits for the printer's
   variables (#468). When they arrive, each keyword comes with its
-  variable.
+  variable. (Nine arrived in 0.0.155, and their keywords with them.)
 - **Why the suite needs it.** Its `signals-error` calls `printable-p`
   on every condition it catches, and `printable-p` calls
   `(write-to-string object)`. Without the function no test of an error
@@ -7083,7 +7108,8 @@ leave room.
   leaves undefined.
 - **What I left.** LIST-LENGTH has an issue of its own (#428), and
   thirteen of the chapter's tests wait for it. `(setf (getf plist
-  indicator) value)` is no place yet (#494). REALP is not there (#412).
+  indicator) value)` is no place yet (#494). REALP is not there (#412;
+  there since 0.0.148).
 
 ### How I checked it
 
@@ -7305,7 +7331,8 @@ answers name an array type.
   on main and would have stopped.
 - **What I took.** The first of #486's four ways: PACKAGE-USED-BY-LIST
   alone, in C beside DELETE-PACKAGE. The issue stays open for
-  UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST.
+  UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST. (They are there
+  since 0.0.150.)
 
 ### The ANSI harness compares arrays
 
@@ -7322,7 +7349,8 @@ answers name an array type.
   MAKE-ARRAY before come as far as CONCATENATE. 22 of them want a vector
   of bits.
 - MAP takes the names BIT-VECTOR and SIMPLE-BIT-VECTOR, and not
-  `(bit-vector 6)` (#474). Four tests.
+  `(bit-vector 6)` (#474). Four tests. (Both are settled since 0.0.146
+  and 0.0.147.)
 - A vector of the element type NIL is no string here. The suite marks
   the 73 tests that expect one with a note of their own,
   `:nil-vectors-are-strings`. Ten of them pass.
@@ -7330,7 +7358,7 @@ answers name an array type.
   (#309): MAKE-ARRAY.ERROR.4 and ADJUST-ARRAY.ERROR.5.
 - UNUSE-PACKAGE, USE-PACKAGE and PACKAGE-USE-LIST are still missing
   (#486). 114 tests stop at one of them, where 142 stopped at
-  PACKAGE-USED-BY-LIST.
+  PACKAGE-USED-BY-LIST. (They are there since 0.0.150.)
 - A bit takes a word of memory (#496).
 
 ### How I checked it
@@ -7357,6 +7385,787 @@ answers name an array type.
   simple. Each has a check now. I planted eleven more for the code that
   came later, and one of those needed a new host check. All 77 are
   noticed.
+
+## CONCATENATE, the integer functions, MACRO-FUNCTION and packages that use packages (decided for issues #331, #474, #412, #485, #486 and #328, 2026-12-12)
+
+Six issues, each a gap in the language that the ANSI suite stops at.
+Each has a version of its own, 0.0.146 to 0.0.151, and they are one
+commit.
+
+### CONCATENATE and MAP make any kind of sequence (#331, #474)
+
+- **What changed.** `(concatenate 'list '(1) (vector 2))` is `(1 2)`. It
+  was `(1 . #(2))`, because CONCATENATE handed its sequences to APPEND.
+  It takes lists, strings, vectors and vectors of bits together now, and
+  makes any of the four.
+- **One function says what a type makes.** That is `%kind` in
+  lisp/boot.lisp, which MAKE-SEQUENCE and MERGE asked already. MAP and
+  CONCATENATE ask it now. So the four take the same types: LIST, NULL
+  and CONS, the names of the vectors, the strings and the vectors of
+  bits, and a list that begins with one of those names, such as
+  `(vector * 3)` or `(string 2)`. `(vector character)` is a string for
+  all four.
+- **I took the first of #474's four ways.** The four refuse `(array t
+  (*))`, `(simple-array character (*))`, a class and an `(or ...)`, all
+  in the same words. The second way asks SUBTYPEP about a type that
+  `%kind` does not know. SUBTYPEP is in lisp/clos.lisp, which loads
+  after lisp/boot.lisp. #501 holds that way, with the 12 tests that
+  need it.
+- **A length in the type counts.** `(concatenate '(vector * 3) "ab")` is
+  a TYPE-ERROR, and so is `(map '(vector * 2) #'identity '(1 2 3))`, as
+  in SBCL. `%kind` holds the length against NULL and CONS too.
+- **MAP asks before it calls.** `(map 'fixnum #'print '(1 2))` printed
+  both elements and then refused the type. It refuses first now.
+- **Strings stay quick.** When the type is STRING and every argument is
+  a string, CONCATENATE calls `%string-append`, as before.
+- **CONCATENATE moved** into the sequences part of lisp/boot.lisp. The
+  host tests read that part and run it under SBCL, so chance now holds
+  CONCATENATE against SBCL's own.
+
+### EVERY, SOME, NOTANY and NOTEVERY (#328)
+
+- EVERY and SOME take several sequences, of any kinds together, and stop
+  at the end of the shortest. NOTANY and NOTEVERY are new.
+- `%asked` in lisp/boot.lisp is the walk for all four. A call with one
+  sequence is the common one, so `%asked` writes that walk out, once for
+  a list and once for a vector or a string. Several sequences go through
+  `%map`, which MAP uses.
+
+### The integer functions (#412)
+
+- **New.** REALP, RATIONALP, COMPLEXP, SIGNUM, GCD, LCM, INTEGER-LENGTH,
+  LOGCOUNT, LOGBITP, LOGTEST, LOGANDC1, LOGANDC2, LOGORC1, LOGORC2,
+  LOGNAND, LOGNOR, LOGEQV, BOOLE with its sixteen constants, NUMERATOR,
+  DENOMINATOR and CONJUGATE.
+- **All are Lisp**, in lisp/boot.lisp, on LOGAND, LOGIOR, LOGXOR, LOGNOT,
+  ASH and REM. None needed C.
+- **An integer has 63 bits and a sign that goes on.** `(logbitp 100 -1)`
+  is T and `(logbitp 100 5)` is NIL, as for an integer of any length.
+- **An answer past the 63 bits is an ARITHMETIC-ERROR.** SBCL answers
+  4611686018427387904 to `(gcd most-negative-fixnum)`, and a larger
+  integer still to `(lcm most-positive-fixnum 2)`. ClaraOS has no such
+  integers, and refuses both as it refuses `(abs most-negative-fixnum)`.
+- **BOOLE's constants are SBCL's numbers**, 0 for BOOLE-CLR to 15 for
+  BOOLE-ORC2. The standard leaves the numbers open. A number that names
+  none of the sixteen is a TYPE-ERROR.
+- **Until there are ratios and complex numbers** (#282, #437), RATIONALP
+  is true of an integer alone, COMPLEXP is false of everything, and
+  NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a float
+  as #412 asked.
+- **GCD found a bug that was there.** `(rem most-negative-fixnum -1)`
+  is an ARITHMETIC-ERROR on main, and 0 in SBCL. GCD steps around it.
+  #499 has the bug.
+
+### MACRO-FUNCTION (#485)
+
+- **What a macro is here.** A macro is an object of its own kind,
+  `LISP_MACRO`. It holds a lambda list with a body, which the evaluator
+  walks, or a function of the whole form, which the compiler made.
+  Neither is a function of a form and an environment, which is what
+  MACRO-FUNCTION has to give.
+- **MACRO-FUNCTION makes that function.** For a macro of DEFMACRO's it
+  gives a new closure that takes a form and an environment and calls the
+  macro. It is new at every call, so two calls for one macro are not EQ.
+  The standard does not ask that they be, and no test of the suite does.
+- **Why it keeps none.** I first kept the closure on the symbol's
+  property list. The kernel's self-test then left nine closures that the
+  evaluator walks in a world that must hold none, and the kernel
+  stopped, as it should.
+- **SETF of MACRO-FUNCTION** stores the function itself as the macro's
+  code. `expand` in eval.c calls such a macro with the form and NIL, and
+  MACRO-FUNCTION gives that same function back. The macro's environment
+  slot holds T to tell the two kinds of code apart.
+- **The other way** makes every compiled macro a function of a form and
+  an environment, and MACRO-FUNCTION returns it as it is. That changes
+  what the compiler makes of DEFMACRO and MACROLET, the machine in
+  vm.c, and the format of a saved world. I did not take it: it is a
+  larger change than #485 asks for, and `&environment` (#438) is where
+  it belongs.
+- **The environment is read and not used**, until #438.
+
+### Nine standard macros are special operators here (#485)
+
+- DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+  MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE are special
+  operators in ClaraOS. The standard calls them macros, and says that a
+  macro may be a special operator as long as it has a macro definition
+  too.
+- **Each has one now.** `(macroexpand-1 '(lambda (x) x))` is `(FUNCTION
+  (LAMBDA (X) X))`, as in SBCL. A form of the other eight expands to the
+  same form under a second name: `(defun f ())` to `(common-lisp::%defun
+  f ())`.
+- **The second name is a special operator of its own**, a row in
+  `specials[]` of eval.c that runs the same C function. My first try
+  gave the second name the first name's function object, and
+  MACROEXPAND expanded `(%defun ...)` into itself for ever.
+- **The compiler knows the second names** too: lisp/compiler.lisp adds
+  them to `*special-forms*` when the kernel has them. Under SBCL it
+  finds none, and adds none.
+- **MACROEXPAND-1 changed.** It answered `(DEFUN F ()) NIL` for such a
+  form, and answers `(COMMON-LISP::%DEFUN F ()) T` now. A program that
+  walks code sees a name that it does not know. The other way gives the
+  nine no macro function: then the suite's tests of them stop, and
+  MACROEXPAND-1 stays as it was.
+
+### Packages that use packages (#486)
+
+- **New.** USE-PACKAGE, UNUSE-PACKAGE and PACKAGE-USE-LIST, in C beside
+  PACKAGE-USED-BY-LIST. PACKAGE-ERROR is a condition now, with
+  PACKAGE-ERROR-PACKAGE.
+- **USE-PACKAGE refuses a name that would mean two symbols.** It looks
+  at every external symbol of the package to be used. When the using
+  package finds another symbol by that name, USE-PACKAGE signals a
+  PACKAGE-ERROR and does not use the package.
+- **It offers no restart.** SBCL offers to take either symbol. That
+  needs SHADOWING-IMPORT and UNINTERN, which are not there (#498).
+- **A list is used one package at a time.** The ones before a package
+  that is refused stay used. SBCL looks at the whole list first.
+- **The package KEYWORD is refused** as a package to use, with a
+  PACKAGE-ERROR. SBCL signals a plain error there.
+- **Three older refusals are PACKAGE-ERRORs now**: a name that finds no
+  package, deleting a package that another one uses, and the new
+  conflict. They were plain errors. The suite's tests handle
+  PACKAGE-ERROR by name.
+
+### What I left
+
+- BYTE, LDB, DPB, LDB-TEST, MASK-FIELD, DEPOSIT-FIELD, BYTE-SIZE and
+  BYTE-POSITION (#497). 80 tests stop at one of them.
+- IMPORT, SHADOW, UNINTERN, UNEXPORT, SHADOWING-IMPORT, RENAME-PACKAGE,
+  PACKAGE-NICKNAMES, PACKAGE-SHADOWING-SYMBOLS, FIND-ALL-SYMBOLS,
+  DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR
+  (#498). 166 tests stop at one of them.
+- SPECIAL-OPERATOR-P is not there (#500).
+- `&environment` (#438): 308 tests stop there, more than at anything
+  else but the readtable.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 11 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **Against SBCL, by chance.** The host tests call 45 sequence
+  functions 30,000 times with arguments that chance makes, in SBCL's
+  version and in lisp/boot.lisp's, and hold the answers together.
+  CONCATENATE, NOTANY and NOTEVERY are among the 45 now, EVERY and SOME
+  get one to three sequences, and MAP gets types of bits and types with
+  a length.
+- **The kernel's self-test** has eight texts more for the evaluator and
+  one for the compiler, which compiles a form of each second name.
+- **The ANSI suite.** 14,876 of its 21,953 tests pass, where main
+  counts 14,121. None that passed stopped passing.
+- **Mistakes planted on purpose.** 38 mistakes, one at a time, each in a
+  copy of the tree. The checks noticed 36. The other two hid behind a
+  self-test text that answered the same either way. One was a refusal
+  that C makes too, in other words. The other was the package KEYWORD,
+  which a package that uses COMMON-LISP refuses anyway, for a name that
+  would mean two symbols. The text asks for the words now and uses an
+  empty package, and all 38 are noticed.
+
+## Streams that give characters and forms, and the seven stream variables (decided for issues #390 and #389, 2026-12-12)
+
+Two issues, with a version each, 0.0.152 and 0.0.153, in one commit. A
+stream gave lines and nothing smaller. It gives characters and forms
+now. `*QUERY-IO*` was the terminal's stream itself. `*TERMINAL-IO*` is
+that now, and four variables lead to it.
+
+### A stream's text (#390)
+
+- **One text for every way of reading.** A stream that is read has a
+  text, a place in it and an end: `text`, `at` and `end` of `%STREAM`
+  (lisp/boot.lisp). READ-CHAR, PEEK-CHAR, UNREAD-CHAR, READ-LINE and
+  READ all move `at`. So a program reads a form, a character and a line
+  from one stream in any order.
+- **A string stream's text is its string.** A simple string is not
+  copied. A string with a fill pointer is, because the stream reads it
+  with CHAR up to an end of its own.
+- **A stream that gives lines fills the text a line at a time.** The
+  console, a terminal window and a connection give lines
+  (`clara:make-stream`). When a reader of characters has used the text
+  up, `%more` asks for the next line and puts it there with its newline.
+  READ-LINE with nothing left asks for the line itself, as before, so a
+  line costs what it cost.
+- **READ hands the reader a part of the text.** The reader is in C
+  (`%READ-FROM-STRING`) and turns its whole string into UTF-8 at every
+  call. A long file that is read form by form would be turned once for
+  each form. So `%read` hands over 512 characters and on to the end of
+  their line. When the form goes on behind the part, the part doubles.
+- **A sixth argument says "the text stops short".** With it,
+  `%READ-FROM-STRING` gives NIL and that argument where it signaled
+  END-OF-FILE in the middle of a form. `%read` then takes a longer part,
+  or asks the stream for its next line. A stream that has no more is at
+  its end in the middle of a form, which is END-OF-FILE whatever
+  `eof-error-p` says, as in SBCL.
+- **Nothing is evaluated twice.** The reader evaluates a form after `#.`
+  only when the whole form is there (kernel/lisp/read.c), so a part that
+  stops short has run nothing.
+- **A form that cannot be read is passed over.** READ signals the
+  reader's error with the stream behind that form: `%pass-over` reads it
+  once more under `*READ-SUPPRESS*`, and passes one character where that
+  fails too. So the next READ does not meet the same error, and a loop
+  that reads to the end of a stream comes to the end. SBCL stops where
+  the error is and reads on inside the broken form.
+- **READ takes the blank behind a form**, one character, as SBCL's does.
+  READ-PRESERVING-WHITESPACE leaves it.
+- **A READER-ERROR counts its line and column from where its form
+  began**, not from the beginning of the stream.
+- **WITH-INPUT-FROM-STRING evaluates `:start` and `:end` in the order
+  written.** SBCL evaluates `:start` first. The string and the options
+  are evaluated outside the reach of the body's declarations.
+- **LISTEN and READ-CHAR-NO-HANG answer from the text.** They do not ask
+  for a line, so they never wait. A key that is pressed and is no line
+  yet is unknown to them: the console hands over whole lines.
+- **CLEAR-INPUT forgets the rest of a line that was typed**, and leaves
+  the characters of a string.
+
+### The prompt forgets what a form left (#390)
+
+- **The choice.** `(read-char)` at the prompt takes a line, uses one
+  character and leaves the rest in the stream. SBCL's REPL reads its
+  next form from that rest. Here the listener calls CLEAR-INPUT before
+  it reads a line, and so do the debugger and `%ask`. The rest is
+  forgotten.
+- **Why.** The listener reads lines and makes forms of them itself
+  (`clara:read-typed`), so that a window colours and edits what is
+  typed. A rest that came to the listener as a line would run as a form
+  that nobody typed as one, and a question would take text that was
+  typed before it for its answer.
+- **A form that reads takes the next line.** What stands behind it on
+  its own line is the listener's next form: the listener had the whole
+  line before the form ran.
+
+### Streams that stand for others (#389)
+
+- **`kind` and `of`.** A `%STREAM` has a kind: STRING-STREAM,
+  FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM, BROADCAST-STREAM, or NIL
+  for a stream of the system's own, such as the console's. `of` holds
+  what a stream stands for: a symbol, a pair of streams, or a list of
+  streams.
+- **Every function finds the last stream first.** `%output` and `%input`
+  follow synonym and two-way streams to the stream that writes or reads
+  (`%leads-to`). After 64 steps that is an error, so a synonym of itself
+  does not hang the machine. Whether a line has begun (`fresh`) is kept
+  on that last stream, so FRESH-LINE is right through any number of
+  synonyms.
+- **A stream that needs no step pays none.** `%output` and `%input`
+  first ask whether the stream writes or reads by itself, which is one
+  test for the console and for a string.
+- **A broadcast stream is a stream with a function** that writes to each
+  of its streams. With none it swallows the text.
+- **Not here:** concatenated and echo streams (#503).
+
+### The seven variables (#389)
+
+- **`*TERMINAL-IO*` holds the terminal's stream.** `clara.console:start`
+  sets it and a REPL window binds it, where they set and bound
+  `*QUERY-IO*` before. Until the console starts, it is a two-way stream
+  of the first `*STANDARD-INPUT*` and `*STANDARD-OUTPUT*`.
+- **`*QUERY-IO*`, `*DEBUG-IO*`, `*ERROR-OUTPUT*` and `*TRACE-OUTPUT*`
+  are synonym streams for it**, as in SBCL. A program that binds one of
+  them changes that one alone.
+- **`*STANDARD-INPUT*` and `*STANDARD-OUTPUT*` stay the streams
+  themselves.** SBCL has synonym streams there too. Here every FORMAT
+  and every line of the prompt goes through them, and a synonym would
+  cost each a step. `(eq *terminal-io* *standard-output*)` is T at a
+  prompt, where SBCL says NIL. Nothing should lean on that.
+- **Who writes where.** WARN writes to `*ERROR-OUTPUT*`. The debugger,
+  and `%give-up` where no debugger stops, use `*DEBUG-IO*`. TIME writes
+  to `*TRACE-OUTPUT*`. A thread that fails says so on `*ERROR-OUTPUT*`.
+  So a form that binds `*STANDARD-OUTPUT*` to a string gets its own text
+  in the string and no warning.
+- **T names `*TERMINAL-IO*`, and NIL the standard stream.** That is the
+  standard's rule for a stream designator. T named `*STANDARD-OUTPUT*`
+  before. FORMAT keeps its own rule, which is the standard's too: T is
+  `*STANDARD-OUTPUT*` and NIL a string.
+
+### What a stream is to the rest of the language
+
+- **STREAM-ERROR keeps its stream** (STREAM-ERROR-STREAM). An
+  END-OF-FILE that Lisp makes says "nothing is left to read from the
+  stream".
+- **So does a condition of the reader.** READ names its stream to
+  `%READ-FROM-STRING` in a seventh argument, and the READER-ERROR or
+  END-OF-FILE keeps it. READ-FROM-STRING has no stream. Its condition
+  keeps the string and how far the reader came, and STREAM-ERROR-STREAM
+  makes a stream of the rest of that string for the first who asks, the
+  same one for whoever asks again. SBCL has a stream for the string from
+  the start. The ANSI suite asks every such condition for its stream.
+- **The printer writes `#<KIND {address}>`.** It wrote the structure,
+  `#S(COMMON-LISP::%STREAM ...)`, with the stream's functions and all
+  its text. kernel/lisp/print.c knows the structure by its name and its
+  eleven slots, and reads the ninth and the tenth. The two change
+  together. No object changed in memory, so `FORMAT` in image.c stays.
+- **The five kinds are classes below STREAM** (lisp/clos.lisp). CLASS-OF
+  gives the class of the kind, so TYPEP, SUBTYPEP and a method know
+  them.
+- **A TYPE-ERROR for the wrong direction** carries `(and stream
+  (satisfies input-stream-p))`, or the same with OUTPUT-STREAM-P.
+- **A closed stream.** Writing to one is an error. Reading from a closed
+  string or file stream finds its end, as it did. The standard leaves
+  that undefined, and SBCL signals an error. A closed stream that stood
+  for others refuses both.
+- **WITH-OUTPUT-TO-STRING writes to a string of the program's** when one
+  stands behind the variable. That string has a fill pointer.
+  WRITE-STRING and WRITE-LINE take `:start` and `:end`.
+
+### What the GC stress boot pays
+
+- **The texts about streams are in the compiler's table.** The self-test
+  has two tables (kernel/lisp/lisp.c). The evaluator runs `evaluations`
+  in a world that has lisp/boot.lisp alone, and compiled code runs them
+  again. `compilations` waits for the compiler. In the boot that
+  collects at every safe point, a text of the first table costs a
+  collection for every call in the evaluator's pass. The two passes for
+  compiled code stop at 200 and at 50 collections a text, and a text of
+  the second table runs in those alone.
+- **Why.** With all of the streams' texts in the first table, the
+  evaluator's pass made 113,453 collections, where 0.0.151 makes 100,025
+  and main 94,801. The sanitized kernel's stress boot took 2,411 s of
+  its 2,700 on CI with 0.0.151. It would not have fit.
+- **What moved.** Eleven of the thirteen new texts, and four texts of
+  0.0.146 to 0.0.151: EVERY and SOME, CONCATENATE, BOOLE, and GCD. All
+  of them call functions of lisp/boot.lisp and ask nothing of the
+  evaluator that its other texts do not ask. The texts of 0.0.146 to
+  0.0.151 about MACRO-FUNCTION and the packages stay: C answers those.
+- **What stays for the evaluator.** Two small texts: T and a synonym
+  stream as places to write to, and a string read by characters and
+  forms. The warning's text asks about `*ERROR-OUTPUT*` alone.
+- **Four functions lost a call.** FORMAT called `eq` to tell T from NIL
+  for every string that it made, which was 600 collections in one text.
+  It asks with `if` now, and so do `%output` and `%input`. WRITE-STRING
+  tells a whole string from a part without a call.
+- **What I could not move.** The cost of that boot is the collections
+  times the heap that lisp/boot.lisp leaves, since every collection goes
+  through all of it. The heap grows with every definition in the file:
+  849 KiB on main, 903 with 0.0.151, 966 now. The pass makes 97,046
+  collections now, 2% more than main's, in a heap that is 14% larger.
+- **The limit is Julio's.** He chose more time over a cheaper boot once
+  ("Twenty-five minutes for the boot that collects at every safe point"
+  above). The sanitized kernel's boot is where the choice comes up
+  again. The ways I see: more time for that boot and its job; or new
+  parts of the language in a file that loads after the compiler, as
+  lisp/format.lisp and lisp/loop.lisp do, so that the evaluator's world
+  stays as small as it is.
+
+### What I left
+
+- Concatenated and echo streams (#503).
+- READ-SEQUENCE and WRITE-SEQUENCE (#504).
+- FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE and
+  WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened for
+  bytes (#505).
+- READ-DELIMITED-LIST belongs to the readtable (#460).
+- `(declare (special ...))`, which the evaluator refuses (#463). 11
+  tests of the suite's chapter on streams stop there.
+- A condition that LOAD's reader makes is a plain ERROR, and has no
+  stream.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 21 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The host tests** run the listener and the debugger under SBCL with
+  forms that read: `(read-char)`, `(read)` and `(read-line)` at the
+  prompt, and a restart that asks. They hold the stream of
+  lisp/host/clara.lisp, which stands in for a terminal's there, to the
+  same answers. Under `sbcl --script`, `*DEBUG-IO*` is SBCL's own stream
+  of standard input and standard error, so those tests bind it.
+- **The kernel's self-test** has thirteen texts more, two for the
+  evaluator and eleven in the compiler's table. They read a stream of
+  lines by characters, forms and lines, pass over forms that cannot be
+  read, read 40 forms in parts, and ask a question with typed-ahead text
+  in the stream.
+- **A session at a kernel.** The manual's new section is typed at one by
+  `make test`, with a line typed in answer to `(list (read)
+  (read-line))`.
+- **The ANSI suite.** 15,236 of its 21,953 tests pass, where the commit
+  before counts 14,876. None that passed stopped passing.
+- **Mistakes planted on purpose.** 60, one at a time, each in a copy of
+  the tree. The checks noticed 58. Two passed: a part of READ that did
+  not grow, and a question that kept what was typed ahead of it. A list
+  of 300 lines and an `n` typed ahead of an answer notice them now, and
+  all 60 are noticed.
+
+## Readtables: the object first, and the case of a name's letters (decided for issue #460, 2026-12-13)
+
+Issue #460 offers two ways: a table that the reader asks at every
+character, or the object first, with every character as it is today.
+This is the second.
+
+### What a readtable is
+
+- **A structure with one slot**, which holds `:UPCASE`, `:DOWNCASE`,
+  `:PRESERVE` or `:INVERT` (lisp/boot.lisp, "Readtables"). read.c and
+  print.c know it by its name and that slot, so the three change
+  together. No object changed in memory, so `FORMAT` in image.c stays.
+- **Two readtables are there when the system starts.** `*READTABLE*`
+  holds one that a program may change. The standard readtable is
+  another: `(copy-readtable nil)` copies it, and
+  WITH-STANDARD-IO-SYNTAX binds it.
+- **Nothing changes the standard readtable.** The SETF of
+  READTABLE-CASE refuses it, and so does COPY-READTABLE when it is the
+  second argument. The standard leaves that undefined. SBCL refuses it
+  too.
+- **Its class is a structure's**, as HASH-TABLE's is here, so `(typep
+  table 'structure-object)` is T. SBCL says the same.
+- **The printer writes `#<READTABLE {address}>`.**
+
+### Who asks for the case
+
+- **The reader, once for each form.** `lisp_read` asks `*READTABLE*` as
+  it begins a form (`lisp_letters`, read.c). A form that changes the
+  case changes it for the forms after it, and not for itself. SBCL asks
+  at every name: after a `#.` that changes the case, it reads the rest
+  of the same form by the new one.
+- **A token keeps how its letters were written.** `read_token` makes
+  capitals as before, which is what a number is read by under any
+  readtable. It notes each letter that nothing escaped, and its case,
+  in two rows of bits. A symbol's name gets its letters as the readtable
+  wants them just before the symbol is made (`letters_as_asked`). A
+  number, a character after `#\` and the digits after `#x` do not ask.
+- **The whole token is one name for `:INVERT`**, the package before a
+  colon too, as the standard says. `cl:car` reads as `CL:CAR` there.
+  Under `:PRESERVE` it names a package `cl`, which is not there.
+- **The printer, once for each object that it writes**, and only when
+  it comes to a name (`print_name`). It writes a name so that the
+  readtable in `*READTABLE*` reads the same name back (CLHS
+  22.1.3.3.2): bars around a name with letters that the reader would
+  change; capitals for small letters under `:DOWNCASE`; and every
+  letter of a name of one case turned around under `:INVERT`.
+- **`*PRINT-CASE*` came one version later**, in 0.0.155. It has its
+  say where the readtable makes one case of both ("The printer's
+  variables and `*READ-BASE*`" below).
+- **Every name that is written hears the readtable**: the type in
+  `#<BROADCAST-STREAM {...}>`, a slot in `#S(...)`, a symbol in an
+  error's message. Under `:INVERT` a missing function is `zzz`. SBCL
+  does the same.
+
+### What reads through a readtable
+
+- **LOAD binds `*READTABLE*`**, in C beside `*PACKAGE*`
+  (`lisp_load_text`), once the variable has a value. A file that sets
+  it to a readtable of its own is read by that one, and nothing after
+  the file is. A file that changes the readtable it was given changes
+  it for everyone, as in any Common Lisp.
+- **The prompt reads by `*READTABLE*`** like everything else. After
+  `(setf (readtable-case *readtable*) :preserve)` at a prompt, the next
+  form has to be typed in capitals. `*READ-SUPPRESS*` is not asked at
+  the prompt, because nothing could be typed to set it back. Here
+  something can.
+- **The system's own files are read by it too.** A window that loads a
+  file while `*READTABLE*` says `:PRESERVE` reads `defun` as a name in
+  small letters, and fails. I left that as the standard has it. The
+  other way binds the standard readtable around every text that the
+  system reads for itself.
+
+### READ-DELIMITED-LIST
+
+- **It is Lisp, on top of PEEK-CHAR and READ.** It looks for the
+  character where a form could begin. A character that does not end a
+  name, as `]` does not, has to stand after a blank: `3]` is one name.
+  The standard says the same, and tells a program to make such a
+  character a macro character, which cannot be done here yet.
+- **A comment before the character is passed over**, of a line or
+  between `#|` and `|#`. READ would pass over the comment and take the
+  character for the start of a name.
+
+### What I left
+
+- SET-MACRO-CHARACTER, GET-MACRO-CHARACTER, the three functions for what
+  a `#` begins, and SET-SYNTAX-FROM-CHAR (#507). They need the first way
+  of #460: a reader that asks a table at every character.
+- `*PRINT-CASE*` and the other variables of the printer (#468), which
+  the next section brings.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 14 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The kernel's self-test** has three texts more, all in the
+  compiler's table: five spellings of a name under the four cases, what
+  the printer writes under each and that it reads back, and the object
+  with its refusals, LOAD's binding and READ-DELIMITED-LIST. The
+  transcript has the nine spellings of the ANSI suite's own table.
+- **A session at a kernel.** The manual's new session is typed at one
+  by `make test`.
+- **The ANSI suite.** 15,340 of its 21,953 tests pass in CI's container,
+  where 0.0.153 passes 15,236: 104 more, and none that passed stopped
+  passing.
+- **Mistakes planted on purpose.** I planted 26, one at a time, each in
+  a copy of the tree. The self-test noticed 23 and the transcript one.
+  Two passed: a `(copy-readtable nil)` that copied the current
+  readtable, and a `*READTABLE*` that was the standard readtable itself.
+  The self-test's third text asks for both now, and notices all 26.
+
+## Seventy-five minutes for the sanitized boot that collects at every safe point (decided for issue #506, 2026-12-13)
+
+- **What happened.** The kernel that checks itself gave that boot 900 s
+  three times over, 2,700 s (`TIMEOUT` in its line of the Makefile, and
+  `PATIENCE`). On a slow runner the boot took 2,126 s on main at
+  0.0.145 and 2,411 s at 0.0.151. On a fast one the same trees take
+  half of that: 1,232 s, and 909 s at 0.0.154.
+- **Why it grows.** The boot's first pass collects at every call of the
+  evaluator's self-test, and every collection goes through the heap
+  that lisp/boot.lisp leaves. Both grow with the language. By
+  collections and heap, 0.0.154 costs the boot 5% more than 0.0.151:
+  about 2,530 s on a slow runner.
+- **Julio chose more time**, as for the other kernel in #359, over a
+  smaller world for the evaluator. The line has `TIMEOUT=1500` for both
+  kernels now. Three times over that is 4,500 s, seventy-five minutes.
+- **The job has ninety minutes**, for sixty
+  (.github/workflows/sanitizers.yml). Its other steps take three to
+  five minutes, so a boot that stands still ends with its own report
+  after eighty, and not as `cancel`.
+- **What it costs.** A boot that hangs takes seventy-five minutes to
+  say so, where it took forty-five.
+- **Not built.** Parts of the language that load after the compiler, as
+  lisp/format.lisp and lisp/loop.lisp do, so that the evaluator's world
+  stops growing. Lighter texts: two of them make 19% of that pass on
+  main. #506 has both.
+
+## The printer's variables and `*READ-BASE*` (decided for issues #468, #301 and #203, 2026-12-13)
+
+Issue #468 offers three ways: each variable comes with the code that
+reads it; all of them are defined first and read later; or
+`*PRINT-READABLY*` comes first and alone. This is the first way, for
+ten of the seventeen variables that were missing.
+
+### Which variables are here
+
+- **Ten are new.** The printer asks `*PRINT-ESCAPE*`,
+  `*PRINT-READABLY*`, `*PRINT-BASE*`, `*PRINT-RADIX*`, `*PRINT-CASE*`,
+  `*PRINT-GENSYM*`, `*PRINT-ARRAY*`, `*PRINT-LEVEL*` and
+  `*PRINT-LENGTH*`. The reader asks `*READ-BASE*`.
+- **Seven are not defined.** A program that asks for one hears that it
+  has no value: `*PRINT-CIRCLE*` (#439), `*READ-DEFAULT-FLOAT-FORMAT*`
+  (#408), and the pretty printer's `*PRINT-PRETTY*`, `*PRINT-LINES*`,
+  `*PRINT-MISER-WIDTH*`, `*PRINT-RIGHT-MARGIN*` and
+  `*PRINT-PPRINT-DISPATCH*` (#201). Nothing would read them, and a
+  variable that nothing reads is not defined here (#395).
+- **WITH-STANDARD-IO-SYNTAX binds fourteen** of the standard's
+  twenty-one. `*PRINT-READABLY*` is T inside it, as the standard says.
+  `(with-standard-io-syntax (prin1-to-string #'car))` gave `"#<FUNCTION
+  CAR>"` and signals PRINT-NOT-READABLE now.
+
+### Who asks the variables
+
+- **The caller of the printer asks once for each piece of writing**
+  (`lisp_print_how`, print.c). The printer goes through an object up to
+  three times, and Lisp runs in between. All three rounds go by the same
+  answers (`struct lisp_print_how`, lisp.h).
+- **The substrate's own words ask no variable.** `lisp_print`,
+  `lisp_princ`, an error that C words and the self-test write as the
+  standard's values say (`lisp_print_plainly`).
+- **PRIN1 turns escape on. PRINC turns escape and readably off.** Both
+  are in C, since every FORMAT uses them. WRITE and `~W` take all nine
+  as they are.
+- **The reader asks `*READ-BASE*` at the start of every form**
+  (`read_base`, read.c), where it asks the readtable. Digits of the base
+  make an integer before the reader looks for a float: `1E2` is 482 in
+  base sixteen. A number with a point is in base ten.
+
+### A wrong value
+
+- **A variable takes any value, and the printer counts a wrong one as
+  the standard's.** After `(setq *print-base* 40)` it writes integers in
+  tens. The printer tells every error. One that refused its own
+  variables could not print the answer to the form that puts them right.
+  SBCL refuses the binding instead.
+- **The reader counts a wrong `*READ-BASE*` as ten**, for the same
+  reason: the prompt has to read the form that puts it right.
+- **WRITE and WRITE-TO-STRING refuse a wrong keyword value** with a
+  TYPE-ERROR that names the type: `(INTEGER 2 36)`, `(MEMBER :UPCASE
+  :DOWNCASE :CAPITALIZE)` or `(OR NULL (INTEGER 0))`. The call names the
+  value itself, so the mistake is the call's. A value that the variable
+  holds already passes, so a call without the keyword never fails for
+  the variable.
+- **Five keywords take NIL and nothing else**: `:PRETTY`, `:LINES`,
+  `:MISER-WIDTH`, `:RIGHT-MARGIN` and `:CIRCLE`. NIL is how this printer
+  writes. Any other value asks for a pretty printer or for
+  `*PRINT-CIRCLE*`, and silence would print something else than the call
+  asked for. `:PPRINT-DISPATCH` is no keyword here: its value is a table
+  of the pretty printer's, and there is none to give.
+
+### `*PRINT-READABLY*`
+
+- **It counts as escape, gensym and array on, and as no level and no
+  length.** The four variables keep their values: a method of
+  PRINT-OBJECT sees `*PRINT-GENSYM*` as the program set it. SBCL does
+  the same.
+- **The printer notes the first object that has no text which reads
+  back**, and its caller signals PRINT-NOT-READABLE with it
+  (`not_readable`, builtin.c). Such an object is a function, a package,
+  a stream, a hash table, a readtable, a restart, a condition, a thread,
+  a lock, an event, a list or a structure that lies deeper than the
+  printer goes, or the three dots after 65,536 objects.
+- **The printer refuses a text before it writes any of it.** Everything
+  that prints makes a string first. SBCL writes the part before the
+  object and then signals.
+- **PRINC and `~A` turn it off**, as the standard says of them. `~A`
+  writes an error's message, so the message never fails for the
+  variable.
+- **PRINT-UNREADABLE-OBJECT signals too.** That refuses an instance: the
+  method for STANDARD-OBJECT calls it (lisp/clos.lisp).
+- **Two texts differ from SBCL's.** The printer refuses a hash table,
+  where SBCL writes `#.(MAKE-HASH-TABLE)`. It writes the character
+  `#\3`, where SBCL writes `#\DIGIT_THREE`.
+
+### What a method of PRINT-OBJECT sees (#301)
+
+- **The nine, bound to how the printer wrote at that object**
+  (`ask_for_texts`, builtin.c). The printer notes escape, readably,
+  base, radix and the depth with each object that it leaves to Lisp
+  (`LISP_FOUND_...`, lisp.h). So `~A` of a list of instances calls each
+  method with `*PRINT-ESCAPE*` NIL, and `~X` calls it with
+  `*PRINT-BASE*` 16.
+- **`*PRINT-LEVEL*` holds the levels that are left below the object.** A
+  list that the method writes stops at the depth where the printer would
+  stop. The text is SBCL's. The variable's value is not: SBCL keeps the
+  value and counts the depth elsewhere.
+- **CALL-NEXT-METHOD gives what the printer would write**, by the same
+  variables (`plain-text`, lisp/clos.lisp). A condition's method that
+  hands on gets the condition's words under `~A`, and its type with them
+  under `~S`. That closes #301.
+- **The words of a class, a generic function, a method and a slot follow
+  `*PRINT-CASE*`**, like the printer's own words in C:
+  `#<standard-generic-function who (2)>` under `:DOWNCASE`. Their
+  methods write each word as `~A` writes a symbol.
+
+### FORMAT (#203)
+
+- **`~S` turns escape on. `~A` turns escape and readably off. `~D` also
+  writes in base ten without a radix.** The three are in C (`format`,
+  builtin.c).
+- **`~B`, `~O`, `~X` and `~nR` bind `*PRINT-BASE*` and write as `~A`
+  does**, also what is no integer: `(format nil "~X" '(255 ten))` is
+  `"(FF TEN)"` (`in-radix`, lisp/format.lisp). That closes #203.
+- **`~W` writes by the variables as they are**, as WRITE does.
+- **`~F`, `~E`, `~G` and `~$` bind base ten** around the integers that
+  they write.
+
+### Names, bars and words
+
+- **A name that could be a number gets bars** when it could be one in
+  base ten or in `*PRINT-BASE*`: `|FACE|` under base 16 (CLHS 22.1.3.3).
+  SBCL looks at the base that it writes in only. Under base 2 it writes
+  the symbols `|7|` and `|1.5|` without bars, and a reader in base ten
+  takes them for numbers.
+- **One letter after digits makes a name that could be a number, also
+  after a digit that is a letter**: `|AG|` and `|DEEP|` under base 16.
+  SBCL goes by how many such digits come before the letter. It writes
+  `AG` and `DEEP` without bars, after one and after three, and `|AAG|`
+  and `|BEG|` with them, after two. In base ten the two agree on every
+  name of up to four characters that I tried.
+- **`*PRINT-CASE*` has its say where the readtable makes one case of
+  both.** Under `:UPCASE` it says how the printer writes a capital.
+  Under `:DOWNCASE` it says how the printer writes a small letter. Under
+  `:PRESERVE` and `:INVERT` it has no say. SBCL does the same.
+- **The printer's own words follow it**: `#<function car>`, `#<package
+  "COMMON-LISP">` and `#<hash-table ...>` under `:DOWNCASE`, as in SBCL.
+  The name of a character does not, and neither do the digits above
+  nine: `#\Space`, `FF`.
+
+### Levels, lengths and arrays
+
+- **`*PRINT-LEVEL*` and `*PRINT-LENGTH*` count lists, vectors, arrays
+  and structures written as `#S(`.** The printer writes a string and a
+  vector of bits whole.
+- **An array below the last level is `#`**, as the standard says. SBCL
+  writes `#2A#`.
+- **With `*PRINT-ARRAY*` NIL an array is `#<` and the type that TYPE-OF
+  gives it**, then its address: `#<(SIMPLE-VECTOR 2) {...}>`, as in
+  SBCL. The printer still writes a string as a string.
+- **A structure that lies 64 deep is `#`**, like a list (`LISP_DEPTH`).
+  The printer counted lists and vectors and no structures: printing a
+  structure that held itself overflowed the kernel's stack, on main too
+  (#508). The structure of #508, with its one slot, is 961 characters
+  now, and `*PRINT-READABLY*` refuses it.
+
+### What keeps the standard's values
+
+- **The words of a condition.** The system makes them when it makes the
+  condition, by the standard's values of the nine (`%plainly`,
+  lisp/boot.lisp; `condition_of`, builtin.c). Somebody reads them later:
+  at a prompt, in a log, in another thread. SBCL makes them when it
+  prints the condition, by the values of that moment.
+- **The debugger's own lines** (`plainly`, lisp/listener.lisp): its
+  first lines, the restarts and the calls. A program that fails under
+  `*PRINT-READABLY*` or under `*PRINT-LEVEL*` 0 still gets a debugger
+  that you can read. A form that you type there prints by the variables.
+- **The texts that the system keeps and compares** (lisp/system.lisp).
+  `standard-text` makes the key of a saved definition and a package's
+  name in the loader. `as-text` writes a variable's value into the
+  account for the next system, and `read-carried` reads it there. All
+  three work inside WITH-STANDARD-IO-SYNTAX. `as-text` turns
+  `*PRINT-READABLY*` off, because it tests for itself that the text
+  reads back.
+- **The name of a SETF function** (`maker-form`, lisp/clos.lisp). It is
+  made of the symbol's name, and not by FORMAT.
+
+### What I left as the standard has it
+
+- **A `setq` at a prompt sets a variable for every thread.** A REPL
+  window binds `*PACKAGE*` and the streams, and no variable of the
+  printer or the reader.
+- **LOAD binds `*READTABLE*` and `*PACKAGE*`, and not `*READ-BASE*`.** A
+  file that is loaded while `*READ-BASE*` is 8 has its `10` read as 8.
+  SBCL does the same.
+- **The system's own loads go by the prompt's variables** (#510).
+  `loaded-function` (lisp/windows.lisp) loads an application's file with
+  LOAD. After `(setq *read-base* 8)` at a prompt, Jaid fails to start:
+  its `48` is no number then. The first way of #510 binds base ten and a
+  copy of the standard readtable there.
+- **The system writes a definition down as you typed it** (#509). One
+  that you type while `*READ-BASE*` is 8 answers 8 for its `10` in this
+  world and 10 after a restart. defined.lisp says the package of a form
+  and nothing of the base or the case.
+- **Why I left them.** Each is a choice about what a prompt's `setq`
+  means, with more than one good answer. #509 and #510 have the ways.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 20 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The kernel's self-test** has sixteen texts more, all in the
+  compiler's table. They hold what SBCL answers otherwise: a wrong value
+  in a variable, the bars under base 2, an array at the last level, the
+  words of a condition, the seven variables that are not defined, and a
+  structure that holds itself.
+- **Sessions at a kernel.** `make test` types the manual's new session
+  at one. tools/session.txt enters the debugger while `*PRINT-READABLY*`
+  is true and the base is 16: the debugger names its thread all the
+  same, and prints a value that is typed there in sixteens.
+  tools/objects.txt has an entry for the words of a generic function
+  under `:DOWNCASE`.
+- **The host tests** hold the debugger's lines, the keys of saved
+  definitions, the account and the loader's package name under variables
+  that are set otherwise. They make 134,353 checks under SBCL 2.6.10 and
+  134,345 under SBCL 2.6.0 in CI's container, and none fails.
+- **Two things only a kernel shows, or only a `setq`.** The host's
+  thread writes itself by a method of its own, so the host tests cannot
+  tell whether the debugger's first line keeps the standard's values:
+  the session does. The system loads a file of /home in a thread of its
+  own, and a LET around the start does not reach that thread: the host
+  test sets the variable itself, as a `setq` at a prompt does.
+- **The ANSI suite.** 15,649 of its 21,953 tests pass in CI's container,
+  where 0.0.154 passes 15,340: 309 more, and none that passed stopped
+  passing.
+- **Mistakes planted on purpose.** I planted 71, one at a time, each in
+  a copy of the tree. The self-test noticed 49, the transcript four and
+  the host tests five. Three did not build, and one overflowed the
+  stack. Nine passed. Four were in the kernel: the printer kept the last
+  object that cannot be read back and not the first, it wrote a string
+  with a fill pointer as `#<` under `*PRINT-ARRAY*` NIL, a method heard
+  the wrong base under `~D`, and a TYPE-ERROR that Lisp makes had its
+  words by the variables. Five were in the system's Lisp: the loader's
+  package name, the reading of the account, the debugger's first line,
+  the words of a `:report` function in the debugger, and the name of a
+  SETF function. A transcript entry, two longer texts of the self-test,
+  four host tests and the debugger in tools/session.txt notice all nine
+  now.
 
 ## Conventions
 

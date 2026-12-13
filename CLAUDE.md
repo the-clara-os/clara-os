@@ -388,6 +388,31 @@ Rules:
   with `destructure-bindings`, which is told who is doing it, for what an
   error says: the words are the ones of `bind` in eval.c, and the texts of
   `evaluations` about macros hold the two to one answer.
+- MACRO-FUNCTION (lisp/boot.lisp) gives a function of a form and an
+  environment, which no macro here is. For a macro of DEFMACRO's it
+  makes a closure that calls `%expand`, a new one at every call. Do not
+  keep that closure where a world holds on to it, on a property list or
+  in a table: the self-test makes macros while the evaluator still walks
+  functions, and `new_world` panics over a walked function that is left.
+  `(setf (macro-function name) function)` stores the function itself as
+  the macro's code, with T where the environment goes (`lisp_make_macro`
+  in eval.c). `expand` calls such a macro with the form and NIL, and
+  MACRO-FUNCTION gives the same function back (`lisp_macro_function`).
+- Nine names that the standard calls macros are special forms here:
+  DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
+  MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE. The standard
+  wants a macro definition for each, so the last field of a row of
+  `specials` says what MACROEXPAND-1 makes of a form: `AS_ITSELF`
+  nothing, `AS_FUNCTION` `(function form)`, which is LAMBDA's, and
+  `AS_TWIN` the same form under a second name, the name after a `%`,
+  internal in COMMON-LISP. The second name has a row of its own at the
+  end of the table, with the same C function and `AS_ITSELF`: give it
+  the first name's function object, and MACROEXPAND never ends.
+  lisp/compiler.lisp adds the second names to `*special-forms*` where
+  the substrate made their symbols, and the host tests hold a second
+  name's row against its first name's. A new special form that the
+  standard calls a macro gets `AS_TWIN`, a second row, and its name in
+  the compiler's list of eight.
 - The machine's instructions are a table in vm.c, with the enum above it
   in the same order, and a list in lisp/compiler.lisp, `*operations*`,
   which says for each what it does to the depth of the stack and what its
@@ -1327,7 +1352,10 @@ Rules:
   the type for every argument. In the GC stress boot that costs some
   470 collections for each refusal that a text of the self-test asks
   for, and `%type-error` costs a twentieth of that. One place, `%kind`,
-  says which types name a kind of sequence for MAKE-SEQUENCE and MERGE.
+  says which types name a kind of sequence for MAKE-SEQUENCE, MERGE, MAP
+  and CONCATENATE; a size of NIL asks it about the type alone, before
+  the size is known, which is how MAP refuses a type before it calls
+  its function.
   A list is never asked for its length where a
   walk will do: that it has not got a part shows when the walk comes to
   its end first, so `%part-end`, which measures, is for strings and
@@ -1339,7 +1367,7 @@ Rules:
   "Sequences"). So a function on sequences belongs in that part of the
   file; a new one goes into the `:shadow` list there and into
   `call-at-random`, the test says how many functions were asked
-  (`(check 42 (length asked))`), and a function of the substrate that
+  (`(check 45 (length asked))`), and a function of the substrate that
   the part calls gets a stand-in beside the five that are there;
   `%type-error`, which is this file's own from before that part, has
   one too. What
@@ -1825,16 +1853,18 @@ Rules:
     TRUENAME give strings. Nothing in the world's files may count on a
     pathname as an object (#423).
 - Questions, and the integer in a string (Julio's issues #222, #233 and
-  #234; DESIGN.md has what was decided). `*QUERY-IO*` holds the stream of
-  the terminal that a thread is at, and is where a question is written
-  and its answer read: lisp/console.lisp puts its stream there in
-  `start`, beside `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`, and the
-  REPL of lisp/terminal.lisp binds it to its window's stream beside
-  those two. Whatever comes to run a listener somewhere of its own does
-  the same, or what a form asks there is asked on the console; and under
-  SBCL a file of the world that reads from it reads SBCL's own terminal
-  unless it is bound, so a test binds it wherever it binds the other
-  two. Y-OR-N-P and YES-OR-NO-P are one function, `%ask`, in
+  #234; DESIGN.md has what was decided). `*TERMINAL-IO*` holds the stream
+  of the terminal that a thread is at (since 0.0.153; `*QUERY-IO*` held
+  it before), and `*QUERY-IO*` is a synonym stream for it, where a
+  question is written and its answer read: lisp/console.lisp puts its
+  stream into `*TERMINAL-IO*` in `start`, beside `*STANDARD-OUTPUT*` and
+  `*STANDARD-INPUT*`, and the REPL of lisp/terminal.lisp binds it to its
+  window's stream beside those two. Whatever comes to run a listener
+  somewhere of its own does the same, or what a form asks there is asked
+  on the console; and under SBCL a file of the world that reads from it
+  reads SBCL's own terminal unless it is bound, so a test binds
+  `*TERMINAL-IO*` wherever it binds the other two. Y-OR-N-P and
+  YES-OR-NO-P are one function, `%ask`, in
   lisp/boot.lisp under "Streams", and PARSE-INTEGER stands under
   "Characters, strings and vectors" with `%past-blanks`. SBCL's own are
   the second opinion on all three at every run: the host tests read the
@@ -1862,6 +1892,108 @@ Rules:
   END-OF-FILE alone, which is why no text has one.
   A session answers a question with `^A`, and the manual with
   `<kbd class="answer">` (below).
+- Streams (Julio's issues #390 and #389; DESIGN.md has what was decided,
+  "Streams that give characters and forms").
+  - `%STREAM` (lisp/boot.lisp, "Streams") has eleven slots.
+    kernel/lisp/print.c reads the ninth and the tenth, `kind` and `of`,
+    and writes a stream as `#<KIND {address}>`. A slot more, or one that
+    moves, changes both files.
+  - Every function that reads or writes begins with `%input` or
+    `%output`. They follow synonym and two-way streams to the stream
+    that reads or writes (`%leads-to`). A new function for streams
+    begins the same way.
+  - `%output`, `%input`, WRITE-STRING and FORMAT are what every written
+    string goes through. A call more in one of them is a collection more
+    for each string in the GC stress boot: one `eq` in FORMAT was 600
+    collections in one text. Tell NIL from T there with `if`.
+  - READ hands the reader a part of the stream's text (`%read`, which
+    stands behind HANDLER-BIND in lisp/boot.lisp because it binds a
+    handler). `%READ-FROM-STRING` takes a sixth argument for it: with
+    one, a text that stops short gives NIL and that argument, and
+    signals nothing. A seventh names the stream, which the reader's
+    condition keeps (STREAM-ERROR-STREAM). `%part-end` is
+    PARSE-INTEGER's, and the host tests read it, so READ's is
+    `%text-part-end`.
+  - The listener, the debugger and `%ask` call CLEAR-INPUT before they
+    read a line. Whatever else reads a line for itself at a terminal
+    does the same, or it takes what a form left unread.
+  - The host tests run under `sbcl --script`. There `*DEBUG-IO*` is a
+    two-way stream of SBCL's standard input and standard error, and
+    `*ERROR-OUTPUT*` is standard error: neither leads to `*TERMINAL-IO*`
+    as at an SBCL prompt. A host test of the debugger binds `*DEBUG-IO*`
+    to `(make-synonym-stream '*terminal-io*)` beside the other three,
+    and one that calls `clara.console:start` binds `*TERMINAL-IO*`,
+    which `start` sets.
+  - The evaluator's world has lisp/boot.lisp alone, where STREAM and
+    SATISFIES are not exported. A text of `evaluations` that prints one
+    of them prints `COMMON-LISP::STREAM` there and `STREAM` once
+    lisp/clos.lisp is loaded. Such a text asks for the datum instead, or
+    goes into `compilations`.
+  - The texts about streams are in `compilations` (kernel/lisp/lisp.c),
+    with four texts of 0.0.146 to 0.0.151, and a comment there says why.
+    A text of `evaluations` costs the GC stress boot a collection for
+    every call, some thousand for a text of that size. A text of
+    `compilations` runs in the two compiled passes alone, which stop at
+    200 and at 50 collections a text. A new text that only calls
+    functions of lisp/boot.lisp goes there. Count before a text goes
+    into `evaluations` (the program of `make sanitize` with a line in
+    `eval_texts` that writes each text's collections): the sanitized
+    kernel's stress boot took 2,411 s of the 2,700 that it had on CI
+    with 0.0.151 (4,500 since #506), and 2,126 s on main the same day.
+    What that boot costs is the
+    collections times the heap that lisp/boot.lisp leaves, and the heap
+    grows with every definition in the file.
+- Readtables (Julio's issue #460; DESIGN.md has what was decided,
+  "Readtables: the object first").
+  - READTABLE is a structure of one slot (lisp/boot.lisp, "Readtables").
+    kernel/lisp/read.c (`lisp_letters`) and kernel/lisp/print.c
+    (`print_structure`) know it by its name and that slot. A slot more
+    changes the three.
+  - The reader asks `*READTABLE*` once for each form (`lisp_read`), and
+    the printer once for each object that has a name in it
+    (`print_name`). Whatever else makes a symbol of a token calls
+    `letters_as_asked` first, and whatever else writes a name goes
+    through `print_name`.
+  - WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to
+    `%standard-readtable`. READTABLE-CASE's SETF and COPY-READTABLE
+    refuse to change that one.
+  - A text of the self-test, an entry of tools/language.txt or a test
+    that changes a readtable's case binds `*READTABLE*` to a copy first.
+    Every form that is read after it would be read by the change.
+- The printer's variables and `*READ-BASE*` (Julio's issue #468;
+  DESIGN.md has what was decided, "The printer's variables and
+  `*READ-BASE*`").
+  - Whatever prints asks the nine once, with `lisp_print_how`
+    (kernel/lisp/print.c), and gives every round of the printer the same
+    `struct lisp_print_how`. The substrate's own words go through
+    `lisp_print` and `lisp_princ`, which ask no variable.
+  - A tenth variable of the printer changes all of these together: the
+    structure in kernel/lisp/lisp.h, `lisp_print_plainly`,
+    `lisp_print_how` and `lisp_print_bind` in print.c, `%plainly` and
+    `%written` in lisp/boot.lisp, `plainly` in lisp/listener.lisp, and
+    WITH-STANDARD-IO-SYNTAX. A method of PRINT-OBJECT sees it when
+    `left_to_lisp` notes it too (`LISP_FOUND_...`).
+  - Lisp that makes the words of a condition wraps the FORMAT in
+    `%plainly`. The words keep the standard's values of the nine.
+  - lisp/system.lisp makes every text that it keeps or compares with
+    `standard-text` or `as-text`, never with a bare `format nil`. A
+    `*PRINT-LEVEL*` of 1 makes one key of two methods.
+  - The debugger writes its own lines inside `plainly`. A form that is
+    typed there prints by the variables.
+  - A text of the self-test, an entry of tools/language.txt or a test
+    binds a variable of the printer or `*READ-BASE*` with LET, and never
+    sets it. Every form after a `setq` would be read or printed by it.
+    The manual's session sets `*print-base*` and sets it back two lines
+    later, to show what a prompt does.
+  - A LET in a host test does not reach another thread. The system
+    loads a file of /home in a thread of its own: a test of what that
+    thread writes sets the variable with
+    `(setf (sb-ext:symbol-global-value ...))` and sets it back, as a
+    `setq` at a prompt does.
+  - The host's thread object writes itself by a method of its own
+    (lisp/host/clara.lisp). So only a kernel shows whether the debugger
+    names its thread while `*PRINT-READABLY*` is true: tools/session.txt
+    enters the debugger that way.
 - Floats (Julio's issue #280; DESIGN.md has what was decided). A float
   is a single one, 32 bits in the upper half of an immediate word
   (`LISP_SINGLE`, lisp.h), or a double one, an object of the type
@@ -2122,12 +2254,12 @@ Rules:
   calls no function of FORMATTER's, which has nothing to work with
   until the file is loaded.
 - WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
-  variables of the reader and the printer that there are, `*PACKAGE*`,
-  `*READ-EVAL*` and `*READ-SUPPRESS*` so far. A variable of either that
-  is added, a
-  `*PRINT-BASE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound there to
-  the value that the standard gives it, in the same change, with a form
-  in tools/language.txt that binds it otherwise around the macro.
+  variables of the reader and the printer that there are: fourteen of
+  the standard's twenty-one since 0.0.155. A variable of either that is
+  added, a `*PRINT-CIRCLE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound
+  there to the value that the standard gives it, in the same change,
+  with a form in tools/language.txt that binds it otherwise around the
+  macro.
 - An instance follows its class at two places and no others: a look at a
   slot (`current`) and a call of a generic function with it
   (`class-in-call`, from `dispatch` and `applicable`). CLASS-OF changes
@@ -3978,6 +4110,21 @@ Rules:
   `lisp_roots` are refused, and so is one that another package uses. An
   object of a deleted package is still a package, so whatever has one in a
   variable, a thread whose `*package*` it is, goes on as before.
+- A package uses another after it is made (`use-package`,
+  `unuse-package`, builtin.c). USE-PACKAGE refuses a package that offers
+  a name which the using package has for another symbol, before it
+  changes anything. It offers no restart, takes a list one package at a
+  time, and refuses KEYWORD. What is wrong with a package is a
+  PACKAGE-ERROR, from C with `lisp_fail_as("PACKAGE-ERROR", "PACKAGE",
+  package, ...)` and from Lisp with `%package` in lisp/boot.lisp: the
+  ANSI suite handles it by name.
+- GCD, LCM and the functions on an integer's bits are Lisp in
+  lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH and
+  REM. `%integer` refuses an argument that is no integer in the name of
+  the function that got it. An answer past the 63 bits is an
+  ARITHMETIC-ERROR, never a wrong number. Where the least integer can
+  come in, walk on numbers that are not above zero, as `%gcd` does: the
+  least integer has no twin above zero.
 - A new special form is a function `sf_name(args, env)` in eval.c and a
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in
@@ -4267,11 +4414,14 @@ Rules:
   two forms of its session to go and with one, and once through in 889.
   It has 1,500 s since (issue #359, `TIMEOUT=` in its line of the
   Makefile), and grows with every piece of the language that is
-  written in Lisp. With the kernel that checks itself the line keeps
-  900, three times over, 2,700 s, of which the boot took 1,763 to 1,778
-  on the slowest runners of 2026-12-06: a `TIMEOUT` there times
-  `PATIENCE` has to stay under the hour of the sanitizers' job, or a
-  boot that stands still ends as `cancel`. What
+  written in Lisp. The kernel that checks itself has the same 1,500
+  three times over, 4,500 s, since issue #506 (Julio's choice of more
+  time, 2026-12-13). It had 900 three times over, and the boot took
+  2,411 of those 2,700 s on a slow runner with 0.0.151. A `TIMEOUT`
+  there times `PATIENCE` has to stay under the ninety minutes of the
+  sanitizers' job (`timeout-minutes` in sanitizers.yml), with five
+  minutes for the job's other steps, or a boot that stands still ends
+  as `cancel`. What
   kind a runner was is in that
   boot's own log, in the line `the compiler compiled itself and
   boot.lisp in`: 1,830 to 3,110 ms on nine of fourteen runs, where the

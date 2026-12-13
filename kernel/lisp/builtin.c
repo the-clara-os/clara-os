@@ -1880,7 +1880,9 @@ PRIMITIVE(p_gensym)
 }
 
 /* Packages. Where a package is wanted its name will do, as a string or a
- * symbol. */
+ * symbol. A name that finds none is a PACKAGE-ERROR, which keeps what was
+ * given: so is every other refusal here that is about a package and not
+ * about the kind of thing an argument is. */
 static lisp package_of(lisp x)
 {
     lisp name, package;
@@ -1891,7 +1893,7 @@ static lisp package_of(lisp x)
         return 0;
     package = lisp_find_package(lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header));
     if (!package)
-        lisp_fail("there is no package named ~A", name);
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", x, "there is no package named ~A", name);
     return package;
 }
 
@@ -1983,8 +1985,9 @@ PRIMITIVE(p_delete_package)
     for (lisp all = lisp_roots.packages; all != NIL; all = lisp_as_cons(all)->cdr)
         for (lisp uses = lisp_as_package(lisp_as_cons(all)->car)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr)
             if (lisp_as_cons(uses)->car == package)
-                return lisp_fail("the package ~A is used by the package ~A, and is not deleted before that one",
-                                 lisp_as_package(package)->name, lisp_as_package(lisp_as_cons(all)->car)->name);
+                return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                                    "the package ~A is used by the package ~A, and is not deleted before that one",
+                                    lisp_as_package(package)->name, lisp_as_package(lisp_as_cons(all)->car)->name);
     for (lisp *link = &lisp_roots.packages; *link != NIL; link = &lisp_as_cons(*link)->cdr)
         if (lisp_as_cons(*link)->car == package) {
             *link = lisp_as_cons(*link)->cdr;
@@ -2008,6 +2011,106 @@ PRIMITIVE(p_package_used_by_list)
                 break;
             }
     return list;
+}
+
+/* The packages that a package uses, in a list of the caller's own. */
+PRIMITIVE(p_package_use_list)
+{
+    lisp package = package_of(argv[0]), list = NIL, *tail = &list;
+
+    if (!package)
+        return NIL;
+    for (lisp uses = lisp_as_package(package)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr) {
+        *tail = lisp_cons(lisp_as_cons(uses)->car, NIL);
+        tail = &lisp_as_cons(*tail)->cdr;
+    }
+    return list;
+}
+
+/* One package comes to use another: the external symbols of the other can
+ * be had in it by their names from then on. A name must go on standing for
+ * one symbol there, so the other package is refused when it offers a name
+ * that the package has for another symbol, its own or one that it takes
+ * from a package it uses already. Nothing has changed then. Says 0 after
+ * failing. */
+static int use_package(lisp used, lisp package)
+{
+    struct lisp_package *p = lisp_as_package(package);
+    const struct lisp_vector *offered = lisp_as_vector(lisp_as_package(used)->external);
+    uint64_t slots = lisp_length(offered->header) - 1;
+    lisp *link, cell;
+
+    if (used == package)
+        return 1;
+    for (link = &p->uses; *link != NIL; link = &lisp_as_cons(*link)->cdr)
+        if (lisp_as_cons(*link)->car == used)
+            return 1;
+    if (used == lisp_roots.keyword) {
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                     "the package KEYWORD is not one to use: a keyword is written with its colon in every package");
+        return 0;
+    }
+    for (uint64_t i = 1; i <= slots; i++)
+        if (offered->items[i]) {
+            lisp name = lisp_as_symbol(offered->items[i])->name, other;
+
+            if (lisp_find_symbol(package, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header),
+                                 &other) != LISP_ABSENT &&
+                other != offered->items[i]) {
+                lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                             "the package ~A cannot use the package ~A: ~A would name two symbols there, ~S and ~S",
+                             p->name, lisp_as_package(used)->name, name, other, offered->items[i]);
+                return 0;
+            }
+        }
+    cell = lisp_cons(used, NIL);
+    for (link = &p->uses; *link != NIL; link = &lisp_as_cons(*link)->cdr)
+        ;
+    *link = cell;
+    return 1;
+}
+
+/* And lets go of it: the symbols that were read while it was used stay
+ * the symbols they are. */
+static int unuse_package(lisp used, lisp package)
+{
+    for (lisp *link = &lisp_as_package(package)->uses; *link != NIL; link = &lisp_as_cons(*link)->cdr)
+        if (lisp_as_cons(*link)->car == used) {
+            *link = lisp_as_cons(*link)->cdr;
+            break;
+        }
+    return 1;
+}
+
+/* USE-PACKAGE and UNUSE-PACKAGE take a package or a list of packages, each
+ * as itself or by its name, and then the package that is to use them or
+ * to let go of them, which is the current one when nothing says. A list
+ * is gone through in its order, and what was done before a refusal stays
+ * done. */
+static lisp for_each_package(unsigned argc, lisp *argv, int (*each)(lisp used, lisp package))
+{
+    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), names = argv[0];
+
+    if (!package)
+        return NIL;
+    while (names != NIL) {
+        lisp used = package_of(lisp_is_cons(names) ? lisp_as_cons(names)->car : names);
+
+        if (!used || !each(used, package))
+            return NIL;
+        names = lisp_is_cons(names) ? lisp_as_cons(names)->cdr : NIL;
+    }
+    return T;
+}
+
+PRIMITIVE(p_use_package)
+{
+    return for_each_package(argc, argv, use_package);
+}
+
+PRIMITIVE(p_unuse_package)
+{
+    return for_each_package(argc, argv, unuse_package);
 }
 
 /* Every package there is, the oldest first, in a list of the caller's own. */
@@ -2800,6 +2903,42 @@ PRIMITIVE(p_eval)
     return lisp_unwinding() ? NIL : lisp_eval_form(form);
 }
 
+/* For MACRO-FUNCTION (lisp/boot.lisp). (%expands object): whether the
+ * object makes another form of a form, as a macro does, and the nine
+ * special forms that the standard calls macros (eval.c). (%expand object
+ * form): what it makes of that form. (%macro name function): a macro of
+ * that name which the function expands, given a form and an environment.
+ * (%expander object): the function that such a macro was made of, or NIL. */
+PRIMITIVE(p_expands)
+{
+    return boolean(lisp_expands(argv[0]));
+}
+
+PRIMITIVE(p_expand)
+{
+    lisp form;
+
+    if (!lisp_expands(argv[0]))
+        return lisp_wants("a macro", NULL, argv[0]);
+    form = lisp_expand(argv[0], argv[1]);
+    lisp_values.count = 1;
+    return lisp_unwinding() ? NIL : form;
+}
+
+PRIMITIVE(p_macro)
+{
+    SYMBOL(argv[0]);
+    if (!lisp_is(argv[1], LISP_FUNCTION) || lisp_expands(argv[1]) ||
+        lisp_function_kind(argv[1]) == LISP_SPECIAL_OPERATOR)
+        return lisp_wants("a function", "FUNCTION", argv[1]);
+    return lisp_make_macro(argv[0], argv[1]);
+}
+
+PRIMITIVE(p_expander)
+{
+    return lisp_expands(argv[0]) ? lisp_macro_function(argv[0]) : NIL;
+}
+
 PRIMITIVE(p_macroexpand_1)
 {
     int expanded;
@@ -2876,7 +3015,14 @@ static void sink_put(void *to, char c)
  * This is the asking, in the order in which the printer came to them: a
  * method of PRINT-OBJECT may do more than write, and the first one that
  * fails is the one that is heard of. 0 after failing: something went wrong
- * in Lisp, and an exit is under way. */
+ * in Lisp, and an exit is under way.
+ *
+ * Each is asked with the printer's variables bound to how the printer was
+ * writing when it came to the object, which the number before the object
+ * says where it differs from HOW (print.c): so a method hears whether it
+ * writes for a person, by *PRINT-ESCAPE*, and what it writes in turn goes
+ * by the same base and the same limits. *PRINT-LEVEL* is bound to the
+ * levels that are left below the object. */
 static lisp turned(lisp list) /* a list back to front, in its own conses */
 {
     lisp done = NIL;
@@ -2891,14 +3037,17 @@ static lisp turned(lisp list) /* a list back to front, in its own conses */
     return done;
 }
 
-static int ask_for_texts(lisp *base)
+static int ask_for_texts(lisp *base, const struct lisp_print_how *how)
 {
     lisp object = lisp_symbol_in(lisp_roots.common_lisp, "%OBJECT-TEXT", 0);
     lisp restart = lisp_symbol_in(lisp_roots.common_lisp, "%RESTART-TEXT", 0);
 
-    base[0] = turned(base[0]);
+    base[0] = turned(base[0]); /* each object, and behind it the number that the printer noted with it */
     while (base[0] != NIL) {
         lisp *argv = lisp_stack(), text = NIL, item = lisp_as_cons(base[0])->car, symbol = object;
+        uint64_t found = (uint64_t)lisp_fixnum_value(lisp_as_cons(lisp_as_cons(base[0])->cdr)->car);
+        struct lisp_print_how there = *how;
+        unsigned bound = lisp_bound();
 
         if (lisp_is_cons(item)) { /* a restart, to say for itself what it does (print.c) */
             item = lisp_as_cons(item)->car;
@@ -2906,9 +3055,16 @@ static int ask_for_texts(lisp *base)
         }
         if (!lisp_push(item))
             return 0;
-        base[0] = lisp_as_cons(base[0])->cdr;
-        if (lisp_as_symbol(symbol)->function != LISP_UNBOUND)
+        base[0] = lisp_as_cons(lisp_as_cons(base[0])->cdr)->cdr;
+        there.escape = (found & LISP_FOUND_ESCAPE) != 0;
+        there.readably = (found & LISP_FOUND_READABLY) != 0;
+        there.radix = (found & LISP_FOUND_RADIX) != 0;
+        there.base = LISP_FOUND_BASE(found);
+        if (there.level >= 0)
+            there.level = there.level > (int64_t)LISP_FOUND_LEVEL(found) ? there.level - LISP_FOUND_LEVEL(found) : 0;
+        if (lisp_print_bind(&there) && lisp_as_symbol(symbol)->function != LISP_UNBOUND)
             text = lisp_apply(lisp_as_symbol(symbol)->function, 1, argv);
+        lisp_unbind(bound);
         lisp_stack_drop(argv);
         if (lisp_unwinding())
             return 0;
@@ -2918,12 +3074,27 @@ static int ask_for_texts(lisp *base)
     return 1;
 }
 
+/* *PRINT-READABLY* asked for a text that the reader makes the same object
+ * of, and the printer came to an object that has none: the condition
+ * PRINT-NOT-READABLE, which keeps the object. */
+static lisp not_readable(lisp object)
+{
+    return lisp_fail_as("PRINT-NOT-READABLE", "OBJECT", object,
+                        "~S has no text that reads back as the same object, which *PRINT-READABLY* asks for", object);
+}
+
 /* Says 0 after failing, and 2 when the control string has something in it
  * that is not one of the five: nothing has failed then, *beyond is the
  * character that stands there after the tilde, and what was written means
- * nothing. */
+ * nothing. HOW is what the printer's variables say. A ~S writes what
+ * reads back, whatever *PRINT-ESCAPE* is; a ~A writes for a person, and
+ * a ~D does that in base ten with nothing that names the base, whatever
+ * *PRINT-BASE* and *PRINT-RADIX* are: neither is asked for what reads
+ * back (CLHS 22.3.4.1, 22.3.2.2). *refused is the first object that
+ * *PRINT-READABLY* shut out, as lisp_print_as says it, when it was 0
+ * before. */
 static int format(void (*put)(void *to, char c), void *to, lisp control, unsigned argc, const lisp *argv,
-                  struct lisp_printing *ask, uint32_t *beyond)
+                  struct lisp_printing *ask, const struct lisp_print_how *how, uint32_t *beyond, lisp *refused)
 {
     const struct lisp_string *s = lisp_as_string(control);
     uint64_t length = lisp_length(s->header);
@@ -2949,8 +3120,21 @@ static int format(void (*put)(void *to, char c), void *to, lisp control, unsigne
         } else if (used == argc) {
             lisp_fail("FORMAT has no argument left for a directive of ~S", control);
             return 0;
-        } else
-            lisp_print_asking(argv[used++], c == 'S', put, to, ask);
+        } else {
+            struct lisp_print_how as = *how;
+            lisp none;
+
+            as.escape = c == 'S';
+            if (c != 'S')
+                as.readably = 0;
+            if (c == 'D') {
+                as.base = 10;
+                as.radix = 0;
+            }
+            none = lisp_print_as(argv[used++], &as, put, to, ask);
+            if (none && !*refused)
+                *refused = none;
+        }
     }
     return 1;
 }
@@ -2964,28 +3148,34 @@ static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
     struct lisp_printing ask = { NULL, NULL };
-    lisp *base = lisp_stack(), string = 0;
+    struct lisp_print_how how;
+    lisp *base = lisp_stack(), string = 0, refused = 0;
     uint32_t c = 0;
 
     *beyond = 0;
     if (!lisp_push(NIL) || !lisp_push(NIL) || !lisp_push(NIL))
         return 0;
+    lisp_print_how(&how); /* once: every round goes by the same answers, whatever Lisp does in between */
     ask.found = &base[0];
-    switch (format(sink_put, &sink, *control, argc, argv, &ask, &c)) {
+    switch (format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused)) {
     case 0:
         goto out;
     case 2:
         *beyond = lisp_character(c);
         goto out;
     }
+    if (refused) {
+        not_readable(refused);
+        goto out;
+    }
     ask.found = NULL;
     ask.texts = &base[2];
     if (base[0] != NIL) {
-        if (!ask_for_texts(base))
+        if (!ask_for_texts(base, &how))
             goto out;
         base[2] = base[1];
         sink.length = 0;
-        format(sink_put, &sink, *control, argc, argv, &ask, &c);
+        format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused);
     }
     if (!lisp_heap_room(1 + (sink.length + 1) / 2)) {
         no_room();
@@ -2996,7 +3186,7 @@ static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *
     sink.room = sink.length;
     sink.length = 0;
     base[2] = base[1];
-    format(sink_put, &sink, *control, argc, argv, &ask, &c);
+    format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused);
 out:
     lisp_stack_drop(base);
     return string;
@@ -3047,25 +3237,32 @@ static lisp format_in_lisp(unsigned argc, const lisp *argv, lisp beyond)
 }
 
 /* What the printer makes of an object, in a new string; 0 after failing.
- * The object is on the value stack, like the arguments of FORMAT. */
-static lisp print_string(lisp *x, int escape)
+ * The object is on the value stack, like the arguments of FORMAT. HOW is
+ * how it is written. With *PRINT-READABLY*, an object that the printer has
+ * no text for which reads back fails the whole, before Lisp is asked for
+ * anything. */
+static lisp print_string(lisp *x, const struct lisp_print_how *how)
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
     struct lisp_printing ask = { NULL, NULL };
-    lisp *base = lisp_stack(), string = 0;
+    lisp *base = lisp_stack(), string = 0, refused;
 
     if (!lisp_push(NIL) || !lisp_push(NIL) || !lisp_push(NIL))
         return 0;
     ask.found = &base[0];
-    lisp_print_asking(*x, escape, sink_put, &sink, &ask);
+    refused = lisp_print_as(*x, how, sink_put, &sink, &ask);
+    if (refused) {
+        not_readable(refused);
+        goto out;
+    }
     ask.found = NULL;
     ask.texts = &base[2];
     if (base[0] != NIL) {
-        if (!ask_for_texts(base))
+        if (!ask_for_texts(base, how))
             goto out;
         base[2] = base[1];
         sink.length = 0;
-        lisp_print_asking(*x, escape, sink_put, &sink, &ask);
+        lisp_print_as(*x, how, sink_put, &sink, &ask);
     }
     if (!lisp_heap_room(1 + (sink.length + 1) / 2)) {
         no_room();
@@ -3076,42 +3273,59 @@ static lisp print_string(lisp *x, int escape)
     sink.room = sink.length;
     sink.length = 0;
     base[2] = base[1];
-    lisp_print_asking(*x, escape, sink_put, &sink, &ask);
+    lisp_print_as(*x, how, sink_put, &sink, &ask);
 out:
     lisp_stack_drop(base);
     return string;
 }
 
+/* PRIN1-TO-STRING writes what reads back, whatever *PRINT-ESCAPE* is, and
+ * PRINC-TO-STRING writes for a person, whatever it and *PRINT-READABLY*
+ * are (CLHS, WRITE). The other variables of the printer are heard by
+ * both. */
 PRIMITIVE(p_prin1_to_string)
 {
-    lisp string = print_string(&argv[0], 1);
+    struct lisp_print_how how;
+    lisp string;
 
+    lisp_print_how(&how);
+    how.escape = 1;
+    string = print_string(&argv[0], &how);
     return string ? string : NIL;
 }
 
 PRIMITIVE(p_princ_to_string)
 {
-    lisp string = print_string(&argv[0], 0);
+    struct lisp_print_how how;
+    lisp string;
 
+    lisp_print_how(&how);
+    how.escape = how.readably = 0;
+    string = print_string(&argv[0], &how);
     return string ? string : NIL;
 }
 
 /* (%plain object): the object as the printer writes it when it asks nobody, in a new string. It is what the
  * method of PRINT-OBJECT for everything says of a condition and of a function (lisp/clos.lisp), which the
- * printer would hand straight back to it. */
+ * printer would hand straight back to it. The variables say how, *PRINT-ESCAPE* among them: the printer bound
+ * them for the method that asks (ask_for_texts). */
 PRIMITIVE(p_plain)
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
-    lisp string;
+    struct lisp_print_how how;
+    lisp string, refused;
 
-    lisp_print(argv[0], sink_put, &sink);
+    lisp_print_how(&how);
+    refused = lisp_print_as(argv[0], &how, sink_put, &sink, NULL);
+    if (refused)
+        return not_readable(refused);
     if (!lisp_heap_room(1 + (sink.length + 1) / 2))
         return no_room();
     string = lisp_make_string(NULL, sink.length);
     sink.chars = lisp_as_string(string)->chars;
     sink.room = sink.length;
     sink.length = 0;
-    lisp_print(argv[0], sink_put, &sink);
+    lisp_print_as(argv[0], &how, sink_put, &sink, NULL);
     return string;
 }
 
@@ -3160,6 +3374,12 @@ PRIMITIVE(p_substring)
  * longer (CLARA:READ-TYPED; again, read.c). Two arguments are all that a
  * world has for it which an older kernel saved.
  *
+ * A sixth argument is for READ, which reads a stream a part at a time
+ * and can get more of the text (lisp/boot.lisp): when it is not NIL, a
+ * text that stops in the middle of a form is no condition, and the two
+ * values are NIL and that argument. A seventh is the stream that READ has
+ * the text from, for the condition to keep.
+ *
  * While *READ-SUPPRESS* is true, READ-FROM-STRING passes over the form
  * and makes nothing of it (r->passing, read.c): the first value is NIL
  * then, and the second is where the form ends. The other two do not ask:
@@ -3171,9 +3391,12 @@ PRIMITIVE(p_substring)
  *
  * A text that stops in the middle of a form is the condition END-OF-FILE,
  * and one that the reader refuses is READER-ERROR, which says where: the
- * line and the column in the string. The reader wants its text in UTF-8,
- * so the string is written out in page frames that are given back at the
- * end. */
+ * line and the column in the string. Either keeps its stream, as a
+ * STREAM-ERROR does: the one that READ named, or else the string and how
+ * many of its characters the reader had read, which STREAM-ERROR-STREAM
+ * makes a stream of when somebody asks for it (lisp/boot.lisp). The
+ * reader wants its text in UTF-8, so the string is written out in page
+ * frames that are given back at the end. */
 struct bytes {
     uint8_t *at; /* NULL: only count */
     uint64_t length;
@@ -3196,6 +3419,18 @@ static const uint8_t *past(const uint8_t *at, const uint8_t *end, uint64_t n)
         for (at++; at < end && (*at & 0xc0) == 0x80; at++)
             ;
     return at;
+}
+
+/* What a condition of the reader keeps in its slot STREAM. */
+static lisp read_from(const struct lisp_reader *r, lisp string, lisp stream)
+{
+    uint64_t position = 0;
+
+    if (stream != NIL)
+        return stream;
+    for (const uint8_t *p = r->text; p < r->at; p++)
+        position += (*p & 0xc0) != 0x80;
+    return lisp_cons(string, lisp_fixnum((int64_t)position));
 }
 
 PRIMITIVE(p_read_from_string)
@@ -3262,12 +3497,18 @@ PRIMITIVE(p_read_from_string)
         lisp_values.value[0] = lisp_values.value[1] = NIL;
         break;
     case LISP_READ_SHORT:
-        lisp_fail_as("END-OF-FILE", NULL, 0, "~Z", r.error);
+        if (argc > 5 && argv[5] != NIL) { /* whoever asked can get more of the text, and says so */
+            lisp_values.count = 2;
+            lisp_values.value[0] = NIL;
+            lisp_values.value[1] = argv[5];
+            break;
+        }
+        lisp_fail_as("END-OF-FILE", "STREAM", read_from(&r, argv[0], argc > 6 ? argv[6] : NIL), "~Z", r.error);
         break;
     default:
         lisp_reader_where(&r, &line, &column);
-        lisp_fail_as("READER-ERROR", NULL, 0, "~Z, at line ~A, column ~A", r.error, lisp_fixnum(line),
-                     lisp_fixnum(column));
+        lisp_fail_as("READER-ERROR", "STREAM", read_from(&r, argv[0], argc > 6 ? argv[6] : NIL),
+                     "~Z, at line ~A, column ~A", r.error, lisp_fixnum(line), lisp_fixnum(column));
     }
     pmm_free(memory, pages);
     return form;
@@ -3334,8 +3575,18 @@ static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
     if (lisp_is(datum, LISP_CONDITION) && argc == 1)
         return datum;
     if (lisp_is(datum, LISP_STRING)) {
-        if (!(said = format_string(&argv[0], argc - 1, argv + 1, &beyond))
-            && !(beyond && (said = format_in_lisp(argc, argv, beyond))))
+        struct lisp_print_how plain;
+        unsigned bound = lisp_bound();
+
+        /* What a condition says is for a person, and is read wherever the condition ends up: it is written
+         * as the standard's values of the printer's variables have it, whatever they are bound to here. */
+        lisp_print_plainly(&plain, 1);
+        if (!lisp_print_bind(&plain))
+            return 0;
+        if (!(said = format_string(&argv[0], argc - 1, argv + 1, &beyond)) && beyond)
+            said = format_in_lisp(argc, argv, beyond);
+        lisp_unbind(bound);
+        if (!said)
             return 0;
         while (--argc)
             arguments = lisp_cons(argv[argc], arguments);
@@ -3618,6 +3869,9 @@ const struct lisp_primitive lisp_primitives[] = {
     { "DELETE-PACKAGE", p_delete_package, 1, 1 },
     { "LIST-ALL-PACKAGES", p_list_all_packages, 0, 0 },
     { "PACKAGE-USED-BY-LIST", p_package_used_by_list, 1, 1 },
+    { "PACKAGE-USE-LIST", p_package_use_list, 1, 1 },
+    { "USE-PACKAGE", p_use_package, 1, 2 },
+    { "UNUSE-PACKAGE", p_unuse_package, 1, 2 },
     { "%PACKAGE-SYMBOLS", p_package_symbols, 1, 1 },
     { "%MAKE-PACKAGE", p_make_package, 3, 3 },
     { "INTERN", p_intern, 1, 2 },
@@ -3647,6 +3901,10 @@ const struct lisp_primitive lisp_primitives[] = {
     { "VALUES-LIST", p_values_list, 1, 1 },
     { "EVAL", p_eval, 1, 1 },
     { "MACROEXPAND-1", p_macroexpand_1, 1, 1 },
+    { "%EXPANDS", p_expands, 1, 1 },
+    { "%EXPAND", p_expand, 2, 2 },
+    { "%MACRO", p_macro, 2, 2 },
+    { "%EXPANDER", p_expander, 1, 1 },
     { "LOAD", p_load, 1, 1 },
     { "%LOAD", p_load, 1, 1 },
     { "%LOAD-TEXT", p_load_text, 2, 2 },
@@ -3656,7 +3914,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },
-    { "%READ-FROM-STRING", p_read_from_string, 2, 5 },
+    { "%READ-FROM-STRING", p_read_from_string, 2, 7 },
     { "ERROR", p_error, 1, LISP_MANY },
     { "SIGNAL", p_signal, 1, LISP_MANY },
     { "%HANDLER-DEPTH", p_handler_depth, 0, 0 },

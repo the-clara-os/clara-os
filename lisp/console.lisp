@@ -476,7 +476,9 @@
 
 ;; Take the machine's console over from the substrate: from here on,
 ;; *STANDARD-OUTPUT* and *STANDARD-INPUT* are this file's, and so is
-;; *QUERY-IO*, where a question is asked and answered. What this file
+;; *TERMINAL-IO*, which *QUERY-IO*, *DEBUG-IO*, *ERROR-OUTPUT* and
+;; *TRACE-OUTPUT* stand for: a question is asked and answered here, and a
+;; warning is written here. What this file
 ;; knew of a screen, of a cursor on it and of keys that were typed is
 ;; forgotten first: in a world that was saved and has started again, that
 ;; was another machine's.
@@ -498,7 +500,7 @@
   (make-console-stream)
   (setq *standard-output* *stream*
         *standard-input* *stream*
-        *query-io* *stream*)
+        *terminal-io* *stream*)
   *stream*)
 
 ;; The screen goes to whoever asks, to draw on all of it, and this console

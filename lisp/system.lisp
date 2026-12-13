@@ -513,6 +513,18 @@
       (setq specializers (cons (if (consp parameter) (car (cdr parameter)) t) specializers)))
     (list (reverse words) (reverse specializers))))
 
+;; A text that is held against other texts, by FORMAT: the printer writes
+;; it as the standard has its variables, whatever they hold in this world
+;; (WITH-STANDARD-IO-SYNTAX, lisp/boot.lisp), in the package that *PACKAGE*
+;; holds here, and refuses nothing for having no text that reads back. A
+;; *PRINT-LEVEL* of 1 would make one text of two methods, (# #), and
+;; *PRINT-CASE* another name of a package.
+(defun standard-text (control &rest arguments)
+  (let ((package *package*))
+    (with-standard-io-syntax
+      (let ((*package* package) (*print-readably* nil))
+        (apply #'format nil control arguments)))))
+
 ;; What a form defines, as a text that two forms have in common when the
 ;; one is to take the other's place: its first word and what follows it,
 ;; as they print in the package that the form was read in. The methods of
@@ -522,8 +534,8 @@
   (and (consp form) (symbolp (car form))
        (let ((*package* package))
          (if (and (eq (car form) 'defmethod) (consp (cdr form)))
-             (format nil "DEFMETHOD ~S ~S" (car (cdr form)) (method-key (cdr (cdr form))))
-             (format nil "~A ~S" (symbol-name (car form)) (car (cdr form)))))))
+             (standard-text "DEFMETHOD ~S ~S" (car (cdr form)) (method-key (cdr (cdr form))))
+             (standard-text "~A ~S" (symbol-name (car form)) (car (cdr form)))))))
 
 ;; Where the form ends that begins at START in a text and cannot be read,
 ;; or NIL when that cannot be told either, in a text that stops in the
@@ -669,15 +681,15 @@
 (defun taken-back (form)
   (and (consp form)
        (cond ((eq (car form) 'clara.windows:remove-application)
-              (list (format nil "DEFINE-APPLICATION ~S" (car (cdr form)))
-                    (format nil "INSTALL-APPLICATION ~S" (car (cdr form)))))
+              (list (standard-text "DEFINE-APPLICATION ~S" (car (cdr form)))
+                    (standard-text "INSTALL-APPLICATION ~S" (car (cdr form)))))
              ((eq (car form) 'clara.windows:remove-command)
-              (list (format nil "DEFINE-COMMAND ~S" (car (cdr form)))))
+              (list (standard-text "DEFINE-COMMAND ~S" (car (cdr form)))))
              ((and (eq (car form) 'fmakunbound) (consp (cdr form))
                    (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
               (let ((name (car (cdr (car (cdr form))))))
-                (list (format nil "DEFUN ~S" name) (format nil "DEFMACRO ~S" name) (format nil "DEFGENERIC ~S" name)
-                      (list (format nil "DEFMETHOD ~S " name))))))))
+                (list (standard-text "DEFUN ~S" name) (standard-text "DEFMACRO ~S" name) (standard-text "DEFGENERIC ~S" name)
+                      (list (standard-text "DEFMETHOD ~S " name))))))))
 
 ;; Whether a form that defines what KEY says is one that KEYS take back.
 (defun taken-p (key keys)
@@ -860,7 +872,8 @@
                        (unless had
                          (setq count (1+ count))))
                    (serious-condition (condition)
-                     (setq missing (format nil "~A" (car (cdr form)))
+                     ;; the name as FIND-PACKAGE takes it, and not in the letters of *PRINT-CASE*
+                     (setq missing (standard-text "~A" (car (cdr form)))
                            reason condition))))
                 (old nil)
                 (missing
@@ -1060,15 +1073,23 @@
                (return nil)))))))
 
 ;; A value as a text that COMMON-LISP-USER reads back as the same value,
-;; or NIL when there is no such text of a reasonable length.
+;; or NIL when there is no such text of a reasonable length. The world
+;; that reads it is another one, which has the reader's variables as the
+;; standard has them: so the text is written that way and read back that
+;; way (WITH-STANDARD-IO-SYNTAX), whatever *PRINT-BASE* and *READ-BASE*
+;; and the others hold in this world. A 17 that this world writes in
+;; sixteens, and reads back in sixteens, would be an 11 over there.
 (defun as-text (value)
   (and (plain-p value)
        (handler-case
-           (let* ((*package* (find-package "COMMON-LISP-USER"))
-                  (text (prin1-to-string value)))
-             (and (<= (length text) 64000)
-                  (equal value (read-from-string text))
-                  text))
+           (with-standard-io-syntax
+             ;; (Not as *PRINT-READABLY* asks, though: what does not read back is found here, by
+             ;; reading it, and under SBCL that variable has a character written by its name.)
+             (let* ((*print-readably* nil)
+                    (text (prin1-to-string value)))
+               (and (<= (length text) 64000)
+                    (equal value (read-from-string text))
+                    text)))
          (error () nil))))
 
 ;; The system that /clara/next says is to be tried at the next start, or
@@ -1137,12 +1158,12 @@
   (let ((text (ignore-errors
                 (on-volume (*boot-volume*)
                   (and (there-p "/clara/" "carried") (clara.fat:file-text "/clara/carried")))))
-        (forms nil) (start 0)
-        (*package* (find-package "COMMON-LISP-USER")))
+        (forms nil) (start 0))
     (when text
       (loop
         (multiple-value-bind (form position)
-            (handler-case (read-from-string text nil *nothing* :start start)
+            ;; as the account was written (AS-TEXT): in COMMON-LISP-USER, and in tens
+            (handler-case (with-standard-io-syntax (read-from-string text nil *nothing* :start start))
               (error ()
                 (return)))
           (when (eq form *nothing*)
@@ -1214,8 +1235,7 @@
           (when package
             (handler-case
                 (let ((symbol (intern (third form) package))
-                      (value (let ((*package* (find-package "COMMON-LISP-USER")))
-                               (read-from-string (fourth form)))))
+                      (value (with-standard-io-syntax (read-from-string (fourth form)))))
                   (unless (and (boundp symbol) (equal (symbol-value symbol) value))
                     (set symbol value)
                     (setq put (cons (written (second form) (third form)) put))))

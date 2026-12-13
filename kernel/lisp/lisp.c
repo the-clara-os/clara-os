@@ -1940,9 +1940,9 @@ static const struct {
        that BREAK offers */
     { "(progn (defun hooked (c hook) (throw 'out (list (princ-to-string c) *debugger-hook* (eq hook #'hooked))))"
       " (let ((*debugger-hook* #'hooked)) (list (catch 'out (error \"nobody took ~A\" 'this)) (catch 'out (car 'x))"
-      " (with-output-to-string (*query-io*) (restart-case (break \"now at ~A\" 1) (abort () nil)))"
-      " (with-output-to-string (*query-io*)"
-      " (restart-bind ((abort (lambda () (continue)))) (princ (list (break) 'went-on) *query-io*))))))",
+      " (with-output-to-string (*debug-io*) (restart-case (break \"now at ~A\" 1) (abort () nil)))"
+      " (with-output-to-string (*debug-io*)"
+      " (restart-bind ((abort (lambda () (continue)))) (princ (list (break) 'went-on) *debug-io*))))))",
       "((\"nobody took THIS\" NIL T) (\"CAR wants a list, and X is not one\" NIL T) \"break: now at 1\""
       " \"break: BREAK was called(NIL WENT-ON)\")" },
     /* with no function there, INVOKE-DEBUGGER says the condition on the terminal and takes the innermost ABORT
@@ -1951,9 +1951,9 @@ static const struct {
     { "(let ((one (make-condition 'simple-error :format-control \"one\"))"
       " (two (make-condition 'simple-error :format-control \"two\")))"
       " (list (continue) (use-value 1) (store-value 2)"
-      " (with-output-to-string (*query-io*) (princ (restart-case (car 5) (abort () 'gave-up)) *query-io*))"
-      " (with-output-to-string (*query-io*) (princ (restart-case (restart-case (with-condition-restarts one"
-      " (list (find-restart 'abort)) (invoke-debugger two)) (abort () 'inner)) (abort () 'outer)) *query-io*))))",
+      " (with-output-to-string (*debug-io*) (princ (restart-case (car 5) (abort () 'gave-up)) *debug-io*))"
+      " (with-output-to-string (*debug-io*) (princ (restart-case (restart-case (with-condition-restarts one"
+      " (list (find-restart 'abort)) (invoke-debugger two)) (abort () 'inner)) (abort () 'outer)) *debug-io*))))",
       "(NIL NIL NIL \"error: CAR wants a list, and 5 is not oneGAVE-UP\" \"error: twoOUTER\")" },
     /* and with no ABORT in force the condition goes to the top level, as one that nothing handled */
     { "(progn (invoke-debugger (make-condition 'simple-error :format-control \"to the top\")) 'came-back)",
@@ -2103,11 +2103,23 @@ static const struct {
       " (package-name *package*) *read-eval*))",
       "((\"COMMON-LISP-USER\" T 3) \"KEYWORD\" NIL)" },
     { "(list (with-standard-io-syntax) (multiple-value-list (with-standard-io-syntax 1 (values 2 3))))", "(NIL (2 3))" },
-    { "(with-output-to-string (*standard-output*) (warn \"~A is low\" 'fuel))", "\"warning: FUEL is low\n\"" },
+    /* a warning is written to *ERROR-OUTPUT* */
+    { "(with-output-to-string (e) (let ((*error-output* e)) (warn \"~A is low\" 'fuel)))",
+      "\"warning: FUEL is low\n\"" },
     { "(let ((s (make-string-input-stream (format nil \"one~%two~%~%four\"))))"
       " (list (read-line s) (read-line s) (read-line s) (read-line s) (read-line s nil 'end)))",
       "(\"one\" \"two\" \"\" \"four\" END)" },
-    { "(read-line (make-string-input-stream \"\"))", "error: #<END-OF-FILE>" },
+    { "(read-line (make-string-input-stream \"\"))",
+      "error: nothing is left to read from the stream" },
+    /* T for a stream is *TERMINAL-IO*, which *QUERY-IO* stands for, and NIL is *STANDARD-OUTPUT*, as the T of FORMAT is */
+    { "(with-output-to-string (o) (let ((*terminal-io* o) (*standard-output* (make-broadcast-stream)))"
+      " (write-string \"t\" t) (write-string \"q\" *query-io*) (write-string \"lost\" nil) (format t \"lost too\")))",
+      "\"tq\"" },
+    /* a stream gives characters and forms as well as lines, and READ takes the blank behind a form along. (The
+       other texts about streams are with the compiler's, below: they ask nothing else of the evaluator.) */
+    { "(with-input-from-string (s \"ab (c) d\") (list (read-char s) (peek-char nil s) (read s) (read s) (read-char s)"
+      " (read-char s nil :end)))",
+      "(#\\a #\\b B (C) #\\d :END)" },
     /* a question is asked on *QUERY-IO* and answered there: here that is a stream which keeps what is asked
      * and gives the lines of a list. A line that begins with a y or an n answers, in either case, and any
      * other is told what to type */
@@ -2499,8 +2511,8 @@ static const struct {
     { "(list (map 'list #'+ '(1 2) #(10 20 30)) (map 'vector #'1+ '(1 2)) (map 'string #'char-upcase \"ab\")"
       " (map nil #'list '(1)) (map-into (list 0 0 0) #'1+ #(1 2)) (map-into (vector 0 0) #'list \"abc\")"
       " (handler-case (map 'fixnum #'1+ '(1)) (error (c) (princ-to-string c))))",
-      "((11 22) #(2 3) \"AB\" NIL (2 3 0) #((#\\a) (#\\b)) \"MAP makes a LIST, a VECTOR or a STRING, or"
-      " nothing for NIL, and not a FIXNUM\")" },
+      "((11 22) #(2 3) \"AB\" NIL (2 3 0) #((#\\a) (#\\b)) \"MAP makes a list, a vector or a string, and the"
+      " type FIXNUM names none of them\")" },
     /* DECLAIM and PROCLAIM: SPECIAL makes a variable special, with no value, and the other declarations are
        passed over */
     { "(progn (declaim (optimize (speed 3)) (special *declaimed*) (ftype function f)) (proclaim '(inline f))"
@@ -2712,6 +2724,52 @@ static const struct {
       " () 'refused)) (handler-case (clara:float-to-digits 1.0 401) (error () 'refused)) (handler-case"
       " (clara:float-to-digits 1 2) (error () 'refused)))",
       "((1 \"15\") (1 \"267\") (2 \"9996\") (0 \"0\") (24 \"1\") 1 REFUSED REFUSED REFUSED)" },
+    /* MACRO-FUNCTION gives the function that expands a macro, and SETF makes a macro of a function, which
+       MACRO-FUNCTION then gives back. Nine special forms have one too, as the standard asks (issue #485) */
+    { "(progn (defmacro twice-text (form) (list 'progn form form)) (let ((f (macro-function 'twice-text)) (g"
+      " (lambda (form environment) (declare (ignore environment)) (list 'quote (cdr form))))) (setf"
+      " (macro-function 'quoted-text) g) (list (funcall f '(twice-text (f)) nil) (functionp f)"
+      " (macro-function 'car) (macro-function 'if) (eq g (macro-function 'quoted-text)) (eval"
+      " '(quoted-text 1 2)) (handler-case (funcall f '(twice-text (f))) (program-error () :refused))"
+      " (macroexpand-1 '(lambda (x) x)) (eval (macroexpand-1 '(multiple-value-bind (q r) (floor 7 2) (list q"
+      " r)))) (mapcar (lambda (name) (functionp (macro-function name))) '(defun defmacro defvar defparameter"
+      " defconstant lambda multiple-value-bind destructuring-bind handler-case)))))",
+      "((PROGN (F) (F)) T NIL NIL T (1 2) :REFUSED #'(LAMBDA (X) X) (3 1) (T T T T T T T T T))" },
+    /* what those nine expand to: LAMBDA to (FUNCTION ...), the others to the same form under a second name, which is
+       no macro and means the same */
+    { "(list (symbol-name (car (macroexpand '(defvar *v* 1)))) (symbol-package (car (macroexpand '(defun f"
+      " ())))) (macro-function (car (macroexpand '(defun f ())))) (progn (eval (macroexpand-1 '(defun twin-text"
+      " (x) (* 2 x)))) (funcall 'twin-text 4)) (eval (macroexpand-1 '(handler-case (error \"x\") (error ()"
+      " :caught)))))",
+      "(\"%DEFVAR\" #<PACKAGE \"COMMON-LISP\"> NIL 8 :CAUGHT)" },
+    /* USE-PACKAGE, UNUSE-PACKAGE and PACKAGE-USE-LIST (issue #486). A name that would come to stand for two symbols
+       is refused with a PACKAGE-ERROR, and so are a package that is still used and a name that finds none */
+    { "(let* ((a (make-package \"BASE-TEXT\" :use nil)) (b (make-package \"LEANS-TEXT\" :use nil)) (c"
+      " (make-package \"THIRD-TEXT\" :use nil))) (export (intern \"THING\" a) a) (export (intern \"THING\" c) c)"
+      " (prog1 (list (package-use-list b) (use-package a b) (mapcar #'package-name (package-use-list b))"
+      " (nth-value 1 (find-symbol \"THING\" b)) (handler-case (use-package c b) (package-error (e) (list"
+      " (package-name (package-error-package e)) (princ-to-string e)))) (handler-case (delete-package a)"
+      " (package-error (e) (package-name (package-error-package e)))) (handler-case (use-package"
+      " \"NOWHERE-TEXT\" b) (package-error (e) (package-error-package e))) (unuse-package (list a c) b)"
+      " (package-use-list b) (find-symbol \"THING\" b) (use-package (list \"THIRD-TEXT\") b) (mapcar"
+      " #'package-name (package-used-by-list c))) (delete-package b) (delete-package a) (delete-package c)))",
+      "(NIL T (\"BASE-TEXT\") :INHERITED (\"LEANS-TEXT\" \"the package LEANS-TEXT cannot use the package"
+      " THIRD-TEXT: THING would name two symbols there, BASE-TEXT:THING and THIRD-TEXT:THING\") \"BASE-TEXT\""
+      " \"NOWHERE-TEXT\" T NIL NIL T (\"LEANS-TEXT\"))" },
+    /* the edges of those: the least integer and a remainder by -1, the bit that is the sign, a type that MAP refuses
+       before it calls anything, a macro function that is none, a package that is not there for the functions in
+       Lisp, a package that is used twice, a list of packages, and the one package that none uses */
+    { "(list (gcd most-negative-fixnum 1) (logbitp 62 -1) (logbitp 62 1) (logbitp 61 most-positive-fixnum) (let"
+      " ((n 0)) (list (handler-case (map 'fixnum (lambda (x) (setq n (1+ n)) x) '(1 2)) (type-error ()"
+      " :refused)) n)) (handler-case (setf (macro-function 'bad-text) 5) (type-error (c) (list (type-error-datum"
+      " c) (princ-to-string c)))) (handler-case (in-package \"NOWHERE-TEXT\") (package-error (c)"
+      " (package-error-package c))) (let ((b (make-package \"TWICE-TEXT\" :use nil)) (c (make-package"
+      " \"ONCE-TEXT\" :use nil))) (use-package \"COMMON-LISP\" b) (use-package (list \"COMMON-LISP\" c) b)"
+      " (prog1 (list (length (package-use-list b)) (handler-case (use-package \"KEYWORD\" c) (package-error (e)"
+      " (package-name (package-error-package e)))) (unuse-package (list c \"COMMON-LISP\") b) (package-use-list"
+      " b)) (delete-package b) (delete-package c))))",
+      "(1 T NIL T (:REFUSED 0) (5 \"a macro is expanded by a function, and 5 is not one\") \"NOWHERE-TEXT\" (2"
+      " \"ONCE-TEXT\" T NIL))" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -2743,6 +2801,10 @@ static const struct {
       "(1 2 3)" },
     { "(compile nil (compile nil '(lambda () 1)))",
       "#<FUNCTION (LAMBDA NIL)>" },
+    /* the second names of eight special forms mean the same to the compiler (MACRO-FUNCTION, lisp/boot.lisp) */
+    { "(funcall (compile nil (list 'lambda '(n) (macroexpand-1 '(multiple-value-bind (q r) (floor n 2) (handler-case"
+      " (error \"x\") (error () (list q r))))))) 7)",
+      "(3 1)" },
     { "(compile nil 5)",
       "error: COMPILE takes a function or a LAMBDA form, and 5 is neither" },
     { "(compile 5)",
@@ -2919,7 +2981,7 @@ static const struct {
     { "(list (peek (vector 3)) (eq #'svref *svref*) (handler-case (peek 5) (error (c) (princ-to-string c))))",
       "(3 T \"SVREF wants a vector, and 5 is not one\")" },
     /* how long a form took goes to where things are written, and its values come back */
-    { "(let* ((values nil) (said (with-output-to-string (*standard-output*) (setq values (multiple-value-list (time (floor 7 2))))))) (list values (subseq said (- (length said) 14))))",
+    { "(let* ((values nil) (said (with-output-to-string (*trace-output*) (setq values (multiple-value-list (time (floor 7 2))))))) (list values (subseq said (- (length said) 14))))",
       "((3 1) \" milliseconds\n\")" },
     /* whatever a form does, it leaves the stack of its function as deep as it found it: what it took for
        a record, for the values of a form or for arguments that were never used is given back, whichever way
@@ -2959,6 +3021,298 @@ static const struct {
       " (funcall (compile nil '(lambda () (let ((*kept* 1)) (list (keyed 5) (keyed 5 2 :z 3) *kept*"
       " (handler-case (keyed 5 2 :w 3) (error () 'refused)) (handler-case (keyed) (error () 'refused)) *kept*)))))",
       "((5 1 NIL 1) (5 2 3 1) 1 REFUSED REFUSED 1)" },
+    /* The texts from here on are in this table for what they cost and not for what they need. They ask nothing
+       of the evaluator that the texts of its own table do not ask, and call functions of lisp/boot.lisp, which
+       are compiled here like any other. In the boot that collects at every safe point a text of the evaluator's
+       is a collection for every call that it comes to, some thousand for each of these, and a text of this
+       table is two hundred at most. */
+    /* EVERY, SOME, NOTANY and NOTEVERY ask about the elements of several sequences, of any kinds together, as far as
+       the shortest goes (issue #328) */
+    { "(list (every #'< '(1 2) #(3 4)) (every #'< '(1 5) #(3 4)) (every #'char= \"ab\" '(#\\a #\\b #\\c)) (some"
+      " #'eql \"ab\" '(1)) (some (lambda (a b) (if (char= a b) (list a b))) \"abc\" '(#\\x #\\b)) (notany"
+      " #'evenp '(1 3)) (notany #'> '(1 2) #(0 3 9)) (notevery #'evenp #(2 3)) (notevery #'char= \"ab\" \"abc\")"
+      " (handler-case (notany #'evenp 5) (type-error (c) (type-error-datum c))) (handler-case (every #'= '(1)"
+      " 'a) (type-error (c) (type-error-datum c))))",
+      "(T NIL T NIL (#\\b #\\b) T NIL T NIL 5 A)" },
+    /* CONCATENATE takes sequences of any kinds and makes any kind that MAKE-SEQUENCE makes, and so does MAP (issues
+       #331 and #474) */
+    { "(list (concatenate 'list \"ab\" #(1) '(c)) (concatenate 'vector \"ab\" '(1)) (concatenate"
+      " 'vector) (concatenate 'string '(#\\a) #(#\\b) \"c\") (concatenate 'bit-vector #*10 '(1))"
+      " (concatenate '(vector * 3) '(1) #(2 3)) (map 'bit-vector #'logxor #*1100 '(1 0 1 0)) (handler-case"
+      " (concatenate '(vector * 3) '(1)) (type-error (c) (type-error-datum c))) (handler-case (concatenate"
+      " 'fixnum '(1)) (type-error (c) (type-error-datum c))) (handler-case (concatenate 'list '(1) 5)"
+      " (type-error (c) (type-error-datum c))))",
+      "((#\\a #\\b 1 C) #(#\\a #\\b 1) #() \"abc\" #*101 #(1 2 3) #*0110 1 FIXNUM 5)" },
+    /* BOOLE with its sixteen operations, the six that have a function of their own, and the questions about the bits
+       of an integer (issue #412) */
+    { "(list (mapcar (lambda (op) (boole op 12 10)) (list boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2"
+      " boole-and boole-ior boole-xor boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1"
+      " boole-orc2)) (list (logandc1 12 10) (logandc2 12 10) (logorc1 12 10) (logorc2 12 10) (lognand 12 10)"
+      " (lognor 12 10) (logeqv 12 10) (logeqv)) (list (logbitp 3 10) (logbitp 2 10) (logbitp 99 -1) (logtest 12"
+      " 3) (logtest 12 4) (logcount 13) (logcount -13) (integer-length 255) (integer-length -256)"
+      " (integer-length most-negative-fixnum)))",
+      "((0 -1 12 10 -13 -11 8 14 6 -7 -9 -15 2 4 -5 -3) (2 4 -5 -3 -9 -15 -7 -1) (T NIL T NIL T 3 2 8 8 62))" },
+    /* GCD and LCM, SIGNUM, and what an integer and a float are to the kinds of number that are not here (issue #412) */
+    { "(list (gcd) (gcd 12 -18) (gcd 0 5) (gcd most-negative-fixnum 6) (lcm) (lcm 4 -6) (lcm 3 0) (signum -7)"
+      " (signum 2.5) (signum -0.0) (signum -3d0) (numerator -3) (denominator -3) (conjugate 1.5) (realp 1.5)"
+      " (rationalp 1.5) (rationalp 2) (complexp 2) (handler-case (gcd 1.5) (type-error (c) (type-error-datum"
+      " c))) (handler-case (logbitp -1 1) (type-error (c) (type-error-datum c))) (handler-case (boole 16 1 1)"
+      " (type-error (c) (type-error-datum c))))",
+      "(0 6 5 2 1 12 0 -1 1.0 -0.0 -1.0d0 -3 1 1.5 T NIL T NIL 1.5 -1 16)" },
+    /* a warning is written to *ERROR-OUTPUT* and what TIME says to *TRACE-OUTPUT*, and neither to *STANDARD-OUTPUT* */
+    { "(list (with-output-to-string (*standard-output*) (let ((*error-output* (make-broadcast-stream))) (warn \"unseen\")))"
+      " (with-output-to-string (e) (let ((*error-output* e)) (warn \"~A is low\" 'fuel)))"
+      " (let* ((said nil) (told (with-output-to-string (o) (let ((*trace-output* o))"
+      " (setq said (with-output-to-string (*standard-output*) (time (+ 1 2))))))))"
+      " (list said (not (null (search \"milliseconds\" told))))))",
+      "(\"\" \"warning: FUEL is low\n\" (\"\" T))" },
+    /* T for a stream is *TERMINAL-IO*, which *QUERY-IO* and *DEBUG-IO* stand for; NIL is *STANDARD-OUTPUT*, and so is the T of FORMAT */
+    { "(with-output-to-string (o) (with-input-from-string (i \"typed\") (let ((*terminal-io* (make-two-way-stream i o)))"
+      " (write-string \"t:\" t) (write-string (read-line t) t) (write-string \"/q\" *query-io*) (write-string \"/d\" *debug-io*)"
+      " (let ((*standard-output* (make-broadcast-stream))) (write-string \"lost\" nil) (format t \"lost too\") (write-char #\\. t)))))",
+      "\"t:typed/q/d.\"" },
+    /* a stream that gives lines gives characters and forms: a form goes on over as many lines as it takes, what is left of a line is the next to be read, CLEAR-INPUT forgets it, and nothing waits for a line that READ-CHAR-NO-HANG and LISTEN would have to wait for */
+    { "(let* ((lines (list \"(a\" \" b) c\" \"rest of it\" \"x\" \"typed and forgotten\" \"(1 2\"))"
+      " (s (clara:make-stream :read-line (lambda () (pop lines)))))"
+      " (list (read s) (read-char s) (listen s) (read-line s) (listen s) (read-line s) (read-char s) (read-char-no-hang s)"
+      " (read-char-no-hang s) (progn (peek-char nil s) (clear-input s))"
+      " (handler-case (read s) (end-of-file (c) (princ-to-string c))) (read s nil :end) (interactive-stream-p s)))",
+      "((A B) #\\c T \"\" NIL \"rest of it\" #\\x #\\Newline NIL NIL \"the text ends inside a list\" :END T)" },
+    /* WITH-INPUT-FROM-STRING evaluates what stands behind the string in the order in which it is written, tells the place of :INDEX how far the reading came when the forms end by themselves, and closes the stream */
+    { "(let ((order nil) (i :unset) (j :unset) (kept nil))"
+      " (list (with-input-from-string (s \"abcdef\" :end (progn (push :end order) 4) :index i :start (progn (push :start order) 1))"
+      " (setq kept s) (list (read-char s) (read-char s)))"
+      " (reverse order) i (catch 'out (with-input-from-string (s \"abc\" :index j) (read-char s) (throw 'out :thrown)))"
+      " j (open-stream-p kept) (read-char kept nil :closed)))",
+      "((#\\b #\\c) (:END :START) 3 :THROWN :UNSET NIL :CLOSED)" },
+    /* a stream that is closed, a synonym stream that leads to itself, a stream that is asked for what it has not, and a character that is put back and was not the last one read */
+    { "(let ((o (make-string-output-stream)) (w (make-string-output-stream))"
+      " (two (make-two-way-stream (make-string-input-stream \"x\") (make-string-output-stream))))"
+      " (close o) (close two) (set 'looping (make-synonym-stream 'looping))"
+      " (list (handler-case (write-char #\\a o) (error (c) (princ-to-string c)))"
+      " (handler-case (read-char two) (error (c) (princ-to-string c)))"
+      " (handler-case (write-char #\\a (symbol-value 'looping)) (error (c) (princ-to-string c)))"
+      " (handler-case (read-char w) (type-error (c) (eq (type-error-datum c) w)))"
+      " (handler-case (read-char 5) (type-error (c) (princ-to-string c)))"
+      " (handler-case (with-input-from-string (s \"ab\") (read-char s) (unread-char #\\z s)) (error (c) (princ-to-string c)))))",
+      "(\"a stream that is closed takes nothing more\" \"a stream that is closed gives nothing more\" \"a synonym stream that leads back to itself is no stream to write to or to read from\" T \"5 is not a stream that can be read from\" \"UNREAD-CHAR puts back the character that was read last, and #\\\\z is not that\")" },
+    /* READ passes over a form that cannot be read, and takes the blank behind a form along, which READ-PRESERVING-WHITESPACE leaves; the reader says so in a value when the text stops short and whoever asks can get more of it */
+    { "(list (with-input-from-string (s \"nopackage:sym next\") (list (handler-case (read s) (error () :refused)) (read s)))"
+      " (with-input-from-string (s \") next\") (list (handler-case (read s) (reader-error () :refused)) (read s)))"
+      " (with-input-from-string (s \"(a #.(car 5) b) next\") (list (handler-case (read s) (error () :refused)) (read s)))"
+      " (with-input-from-string (s \"a b\") (list (read-preserving-whitespace s) (read-char s) (read s) (read s nil :end)))"
+      " (multiple-value-list (cl::%read-from-string \"(a\" 0 nil nil nil :short)))",
+      "((:REFUSED NEXT) (:REFUSED NEXT) (:REFUSED NEXT) (A #\\Space B :END) (NIL :SHORT))" },
+    /* READ hands the reader a part of a long text, and a longer one when the form goes on behind it: a list of 300 lines, which is longer than two parts, and a part that ends behind a new line that a backslash made a character of a name */
+    { "(let ((n 0) (last nil))"
+      " (with-input-from-string (s (with-output-to-string (o) (dotimes (i 40) (format o \"(~D \\\"a~%b\\\" |c~%d|)~%\" i))))"
+      " (loop (let ((form (read s nil :end))) (when (eq form :end) (return)) (setq last form n (1+ n)))))"
+      " (list n (car last) (length (cadr last)) (length (symbol-name (caddr last)))"
+      " (with-input-from-string (s (concatenate 'string (make-string 510 :initial-element #\\Space) \"ab\\\\\" (string #\\Newline) \"cd rest\"))"
+      " (let ((name (symbol-name (read s)))) (list (length name) (char name 2) (read s))))"
+      " (with-input-from-string (s (with-output-to-string (o) (write-string \"(\" o) (dotimes (i 300) (print i o))"
+      " (write-string \") after\" o))) (list (length (read s)) (read s)))))",
+      "(40 39 3 3 (5 #\\Newline REST) (300 AFTER))" },
+    /* a question is asked at the terminal that *TERMINAL-IO* is, and what was typed before it and not read is no answer to it: the n that is left of the first line would be one */
+    { "(let* ((lines (list \"xn\" \"y\")) (heard nil)"
+      " (*terminal-io* (clara:make-stream :write-string (lambda (text) (setq heard (cons text heard)))"
+      " :read-line (lambda () (pop lines)))))"
+      " (list (read-char *query-io*) (y-or-n-p \"Go on?\") (cl::%join (reverse heard))))",
+      "(#\\x T \"Go on? (y or n) \")" },
+    /* the printer writes a stream as its kind and its address, and END-OF-FILE keeps the stream */
+    { "(let* ((in (make-string-input-stream \"\"))"
+      " (texts (mapcar #'prin1-to-string (list in *query-io* *standard-output* (make-broadcast-stream)))))"
+      " (list (mapcar (lambda (text) (subseq text 0 (1+ (position #\\{ text)))) texts)"
+      " (handler-case (read-char in) (stream-error (c) (list (eq (stream-error-stream c) in) (princ-to-string c))))"
+      " (synonym-stream-symbol *query-io*)"
+      " (handler-case (synonym-stream-symbol in) (type-error (c) (type-error-expected-type c)))))",
+      "((\"#<STRING-STREAM {\" \"#<SYNONYM-STREAM *TERMINAL-IO* {\" \"#<STREAM {\" \"#<BROADCAST-STREAM {\") (T \"nothing is left to read from the stream\") *TERMINAL-IO* SYNONYM-STREAM)" },
+    /* a condition of the reader keeps its stream: the one that READ had the text from, or a stream that reads the rest of the string that was read by itself, the same one each time it is asked for */
+    { "(list (with-input-from-string (s \") x\") (handler-case (read s) (reader-error (c) (list (eq (stream-error-stream c) s) (read s)))))"
+      " (with-input-from-string (s \"(a\") (handler-case (read s) (end-of-file (c) (eq (stream-error-stream c) s))))"
+      " (handler-case (read-from-string \") rest\") (reader-error (c) (let ((s (stream-error-stream c)))"
+      " (list (eq s (stream-error-stream c)) (read s)))))"
+      " (handler-case (read-from-string \"(a\") (end-of-file (c) (read-char (stream-error-stream c) nil :end)))"
+      " (handler-case (stream-error-stream (make-condition 'stream-error)) (error (c) (princ-to-string c))))",
+      "((T X) T (T REST) :END \"the slot STREAM of #<STREAM-ERROR> has no value\")" },
+    /* a two-way stream and a broadcast stream, :START and :END of what is written, a string with a fill pointer that is written to, and WITH-OPEN-STREAM */
+    { "(let ((a (make-string-output-stream)) (b (make-string-output-stream))"
+      " (filled (make-array 16 :element-type 'character :fill-pointer 0)))"
+      " (list (with-input-from-string (i \"xyz\") (let ((two (make-two-way-stream i (make-broadcast-stream a b))))"
+      " (write-char (read-char two) two) (write-string (read-line two) two :start 1) (write-line \"0123\" two :end 2)"
+      " (list (input-stream-p two) (output-stream-p two) (eq (two-way-stream-input-stream two) i)"
+      " (length (broadcast-stream-streams (two-way-stream-output-stream two))))))"
+      " (get-output-stream-string a) (get-output-stream-string b)"
+      " (multiple-value-list (with-output-to-string (o filled) (write-string \"filled up\" o) (values 1 2))) filled"
+      " (let ((kept nil)) (list (with-open-stream (s (make-string-input-stream \"abc\")) (setq kept s) (read-char s))"
+      " (open-stream-p kept)))))",
+      "((T T T 2) \"xz01\n\" \"xz01\n\" (1 2) \"filled up\" (#\\a NIL))" },
+    /* a readtable says what becomes of the letters of a name that nothing escaped (READTABLE-CASE): the reader asks for every symbol, and not for a number, a character or the letters of a #x */
+    { "(list (mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how)"
+      " (mapcar (lambda (x) (symbol-name (read-from-string x))) '(\"zebra\" \"Zebra\" \"ZEBRA\" \"zebr\\\\a\" \"Zebr\\\\A\"))))"
+      " '(:upcase :downcase :preserve :invert))"
+      " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :invert)"
+      " (list (read-from-string \"1e2\") (read-from-string \"#xff\") (symbol-name (read-from-string \"#:abC\"))"
+      " (eq (read-from-string \"cl:car\") 'car) (read-from-string \"#\\\\a\")"
+      " (with-input-from-string (in \"(setf (readtable-case *readtable*) :preserve) Abc\")"
+      " (eval (read in)) (symbol-name (read in))))))",
+      "(((\"ZEBRA\" \"ZEBRA\" \"ZEBRA\" \"ZEBRa\" \"ZEBRA\") (\"zebra\" \"zebra\" \"zebra\" \"zebra\" \"zebrA\") (\"zebra\" \"Zebra\" \"ZEBRA\" \"zebra\" \"ZebrA\") (\"ZEBRA\" \"Zebra\" \"zebra\" \"ZEBRa\" \"ZebrA\")) (100.0 255 \"abC\" T #\\a \"Abc\"))" },
+    /* the printer writes a name so that the readtable reads the same name back: bars around the letters that the reader would change, capitals for small letters under :DOWNCASE, and every letter of a name of one case turned around under :INVERT */
+    { "(mapcar (lambda (how) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) how)"
+      " (list (mapcar (lambda (name) (list (prin1-to-string (make-symbol name)) (princ-to-string (make-symbol name))))"
+      " '(\"ZEBRA\" \"zebra\" \"Zebra\" \"a b\"))"
+      " (every (lambda (name) (let ((symbol (intern name \"KEYWORD\"))) (eq symbol (read-from-string (prin1-to-string symbol)))))"
+      " '(\"ZEBRA\" \"zebra\" \"Zebra\" \"a b\" \"1E5\" \"x:y\")))))"
+      " '(:upcase :downcase :preserve :invert))",
+      "((((\"#:ZEBRA\" \"ZEBRA\") (\"#:|zebra|\" \"zebra\") (\"#:|Zebra|\" \"Zebra\") (\"#:|a b|\" \"a b\")) T) (((\"#:|ZEBRA|\" \"ZEBRA\") (\"#:ZEBRA\" \"ZEBRA\") (\"#:|Zebra|\" \"ZEBRA\") (\"#:|a b|\" \"A B\")) T) (((\"#:ZEBRA\" \"ZEBRA\") (\"#:zebra\" \"zebra\") (\"#:Zebra\" \"Zebra\") (\"#:|a b|\" \"a b\")) T) (((\"#:zebra\" \"zebra\") (\"#:ZEBRA\" \"ZEBRA\") (\"#:Zebra\" \"Zebra\") (\"#:|a b|\" \"A B\")) T))" },
+    /* a readtable as an object: COPY-READTABLE makes one or makes one like another, READTABLE-CASE refuses what is no readtable and what is no case, the standard readtable is not changed and WITH-STANDARD-IO-SYNTAX binds it, the printer writes its address, LOAD binds *READTABLE*, READ-DELIMITED-LIST reads up to a character and passes over a comment before it, and the readtable that a program may change is not the standard one, which (copy-readtable nil) copies whatever the current one says */
+    { "(let ((rt (copy-readtable)))"
+      " (list (readtablep rt) (readtablep 5) (eq rt *readtable*) (setf (readtable-case rt) :invert) (readtable-case (copy-readtable rt))"
+      " (readtable-case (copy-readtable nil)) (eq (copy-readtable nil rt) rt) (readtable-case rt)"
+      " (let ((text (prin1-to-string rt))) (subseq text 0 (1+ (position #\\{ text))))"
+      " (handler-case (readtable-case 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (setf (readtable-case rt) :up) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (copy-readtable nil 5) (type-error (c) (type-error-datum c)))"
+      " (handler-case (with-standard-io-syntax (setf (readtable-case *readtable*) :invert)) (error (c) (princ-to-string c)))"
+      " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :downcase)"
+      " (list (with-standard-io-syntax (symbol-name (read-from-string \"abc\"))) (symbol-name (read-from-string \"ABC\"))))"
+      " (let ((*readtable* (copy-readtable)))"
+      " (cl::%load-text \"(setq *readtable* (copy-readtable nil)) (setf (readtable-case *readtable*) :preserve)\" \"a text\")"
+      " (readtable-case *readtable*))"
+      " (with-input-from-string (in \"1 (2 a) ; a note\n #| b #| c |# |# \\\"x\\\" #(3) ; the end\n]y\") (list (read-delimited-list #\\] in) (read-char in)))"
+      " (with-input-from-string (in \"1 2\") (handler-case (read-delimited-list #\\) in) (end-of-file () :end)))"
+      " (eq *readtable* (with-standard-io-syntax *readtable*))"
+      " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :invert)"
+      " (list (readtable-case (copy-readtable nil)) (readtable-case (copy-readtable))))))",
+      "(T NIL NIL :INVERT :INVERT :UPCASE T :UPCASE \"#<READTABLE {\" (5 READTABLE) (:UP (MEMBER :UPCASE :DOWNCASE :PRESERVE :INVERT)) 5 \"the standard readtable is not to be changed: COPY-READTABLE makes one that can be\" (\"ABC\" \"abc\") :UPCASE ((1 (2 A) \"x\" #(3)) #\\y) :END NIL (:UPCASE :INVERT))" },
+    /* the printer writes an integer in the base that *PRINT-BASE* holds, and with *PRINT-RADIX* it says which: a point after one in tens, #b, #o, #x or #NNr before another; a float is in tens always */
+    { "(list (let ((*print-base* 16)) (prin1-to-string '(255 -255 \"10\" #\\a 1.5 0))) (let ((*print-radix* t)) (mapcar"
+      " (lambda (base) (let ((*print-base* base)) (prin1-to-string '(10 -10 1.5)))) '(2 8 10 16 3 36))) (let"
+      " ((*print-base* 16) (*print-radix* t)) (princ-to-string 255)))",
+      "(\"(FF -FF \\\"10\\\" #\\\\a 1.5 0)\" (\"(#b1010 #b-1010 1.5)\" \"(#o12 #o-12 1.5)\" \"(10. -10. 1.5)\" \"(#xA #x-A 1.5)\" \"(#3r101 #3r-101 1.5)\" \"(#36rA #36r-A 1.5)\") \"#xFF\")" },
+    /* *PRINT-CASE* turns the capitals of a name, and of the printer's own words; *PRINT-GENSYM* leaves the #: off a symbol that is in no package; *PRINT-ESCAPE* is what PRIN1 and PRINC bind, and what WRITE asks */
+    { "(list (let ((*print-case* :downcase)) (list (prin1-to-string '(abc |Abc| :key nil t #\\Newline \"ABC\" car))"
+      " (princ-to-string '|Abc|) (prin1-to-string #'car))) (let ((*print-case* :capitalize)) (prin1-to-string"
+      " '(foo-bar foo1bar |a| :key one-2three))) (let ((*print-gensym* nil)) (list (prin1-to-string (make-symbol \"G\"))"
+      " (prin1-to-string :k))) (let ((*print-escape* nil)) (list (write-to-string '(\"a b\" #\\a |a b| :k))"
+      " (prin1-to-string \"a\") (princ-to-string \"a\"))) (let ((*print-escape* t)) (list (princ-to-string \"a\")"
+      " (write-to-string \"a\"))))",
+      "((\"(abc |Abc| :key nil t #\\\\Newline \\\"ABC\\\" car)\" \"abc\" \"#<function car>\") \"(Foo-Bar Foo1bar |a| :Key One-2three)\" (\"G\" \":K\") (\"(a b a a b K)\" \"\\\"a\\\"\" \"a\") (\"a\" \"\\\"a\\\"\"))" },
+    /* a name that could be read as a number has bars: one that is a number in tens, and one that is a number in the base that the printer writes in */
+    { "(mapcar (lambda (base) (let ((*print-base* base)) (prin1-to-string '(|101| face |1F| |7| zz |+1| |1.5|"
+      " |1E5|)))) '(2 10 16 36))",
+      "(\"(|101| FACE |1F| |7| ZZ |+1| |1.5| |1E5|)\" \"(|101| FACE |1F| |7| ZZ |+1| |1.5| |1E5|)\" \"(|101| |FACE| |1F| |7| ZZ |+1| |1.5| |1E5|)\" \"(|101| |FACE| |1F| |7| |ZZ| |+1| |1.5| |1E5|)\")" },
+    /* *PRINT-LEVEL*: a list or a vector that lies deeper than that is a #, and nothing else is */
+    { "(list (let ((*print-level* 1)) (prin1-to-string '(1 (2 (3)) #(4 (5)) \"s\" . 6))) (let ((*print-level* 0))"
+      " (mapcar #'prin1-to-string '((1) 1 \"s\" #(1) nil a))) (let ((*print-level* 2)) (prin1-to-string '(1 (2 (3 (4)))"
+      " #(5 #(6 #(7)))))))",
+      "(\"(1 # # \\\"s\\\" . 6)\" (\"#\" \"1\" \"\\\"s\\\"\" \"#\" \"NIL\" \"A\") \"(1 (2 #) #(5 #))\")" },
+    /* *PRINT-LENGTH*: what a list, a vector or a row of an array has beyond that many is three points, a string and a vector of bits are written whole, and each dimension of an array is a level */
+    { "(list (let ((*print-length* 2)) (mapcar #'prin1-to-string '((1 2 3) (1 2) (1 2 . 3) (1 . 2) #(1 2 3) #(1 2)"
+      " \"abc\" #*101))) (let ((*print-length* 0)) (mapcar #'prin1-to-string '((1) nil #() #(1) (1 . 2)))) (let"
+      " ((*print-level* 1) (*print-length* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4)))))"
+      " (let ((*print-length* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (let"
+      " ((*print-level* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (let"
+      " ((*print-level* 0)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))))",
+      "((\"(1 2 ...)\" \"(1 2)\" \"(1 2 . 3)\" \"(1 . 2)\" \"#(1 2 ...)\" \"#(1 2)\" \"\\\"abc\\\"\" \"#*101\") (\"(...)\" \"NIL\" \"#()\" \"#(...)\" \"(...)\") \"#2A(# ...)\" \"#2A((1 ...) ...)\" \"#2A(# #)\" \"#\")" },
+    /* *PRINT-ARRAY*: without it an array is its type, as TYPE-OF says it, and its address; a string is written all the same */
+    { "(let ((*print-array* nil)) (mapcar (lambda (x) (let ((text (prin1-to-string x))) (subseq text 0 (1+ (or"
+      " (position #\\{ text) (1- (length text))))))) (list #(1 2) \"str\" (make-array '(2 2)) #*101 (make-array 2"
+      " :fill-pointer 1) (make-array 3 :element-type 'bit :fill-pointer 2) (make-array '(2 2) :adjustable t)"
+      " (make-array nil) (list 1 #(2)))))",
+      "(\"#<(SIMPLE-VECTOR 2) {\" \"\\\"str\\\"\" \"#<(SIMPLE-ARRAY T (2 2)) {\" \"#<(SIMPLE-BIT-VECTOR 3) {\" \"#<(VECTOR T 2) {\" \"#<(BIT-VECTOR 3) {\" \"#<(ARRAY T (2 2)) {\" \"#<(SIMPLE-ARRAY T NIL) {\" \"(1 #<(SIMPLE-VECTOR 1) {\")" },
+    /* *PRINT-READABLY*: everything is written to be read back, whatever the other variables say, and what has no such text is refused with a PRINT-NOT-READABLE that holds it, before anything is written; PRINC and ~A ask for no such thing, and neither does what a condition says */
+    { "(let ((*print-readably* t)) (list (prin1-to-string \"a\") (princ-to-string \"a\") (write-to-string '(1 #\\a |x y|"
+      " \"s\") :escape nil) (let ((*print-gensym* nil)) (prin1-to-string (make-symbol \"G\"))) (let ((*print-level* 0)"
+      " (*print-length* 0) (*print-array* nil)) (prin1-to-string '(1 #(2 (3))))) (format nil \"~A\" #'car)"
+      " (princ-to-string #'car) (handler-case (prin1-to-string #'car) (print-not-readable (c) (eq"
+      " (print-not-readable-object c) #'car))) (handler-case (format nil \"~S\" (list 1 (make-hash-table)))"
+      " (print-not-readable (c) (hash-table-p (print-not-readable-object c)))) (handler-case (print #'car)"
+      " (print-not-readable () :refused)) (handler-case (error \"~S\" #'car) (error (c) (princ-to-string c)))))",
+      "(\"\\\"a\\\"\" \"a\" \"(1 #\\\\a |x y| \\\"s\\\")\" \"#:G\" \"(1 #(2 (3)))\" \"#<FUNCTION CAR>\" \"#<FUNCTION CAR>\" T T :REFUSED \"#<FUNCTION CAR>\")" },
+    /* PRINT-NOT-READABLE keeps the object, wherever it stood in what was to be written, and says so in words */
+    { "(list (handler-case (write-to-string #'car :readably t) (print-not-readable (c) (list (eq"
+      " (print-not-readable-object c) #'car) (princ-to-string c)))) (handler-case (write-to-string (list (find-package"
+      " \"COMMON-LISP\")) :readably t) (print-not-readable (c) (packagep (print-not-readable-object c)))) (handler-case"
+      " (error 'print-not-readable :object 5) (error (c) (print-not-readable-object c))))",
+      "((T \"#<FUNCTION CAR> has no text that reads back as the same object, which *PRINT-READABLY* asks for\") T 5)" },
+    /* WRITE and WRITE-TO-STRING bind the variables that their keywords name, and no others */
+    { "(list (write-to-string 255 :base 16 :radix t) (write-to-string 'abc :case :downcase) (write-to-string \"a\""
+      " :escape nil) (write-to-string '(1 (2 (3)) 4) :level 1 :length 2) (write-to-string (make-symbol \"G\") :gensym"
+      " nil) (let ((text (write-to-string #(1) :array nil))) (subseq text 0 18)) (with-output-to-string (s) (write 10"
+      " :stream s :base 2) (write 'a :stream s :escape nil :case :downcase)) (write-to-string 1 :pretty nil :circle"
+      " nil :lines nil :miser-width nil :right-margin nil) (let ((*print-base* 16)) (write-to-string 255 :base 10"
+      " :radix nil)) (let ((*print-level* 0)) (write-to-string '(1) :level nil)))",
+      "(\"#xFF\" \"abc\" \"a\" \"(1 # ...)\" \"G\" \"#<(SIMPLE-VECTOR 1\" \"1010a\" \"1\" \"255\" \"(1)\")" },
+    /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR, and the five that ask for what is not here are taken when they ask for nothing */
+    { "(list (handler-case (write-to-string 1 :base 1) (type-error (c) (list (type-error-datum c)"
+      " (type-error-expected-type c)))) (handler-case (write-to-string 1 :case :up) (type-error (c) (list"
+      " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1) (type-error"
+      " (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :length 'x)"
+      " (type-error (c) (type-error-datum c))) (handler-case (write-to-string 1 :pretty t) (error (c) (princ-to-string"
+      " c))) (handler-case (write-to-string 1 :circle t) (error (c) (princ-to-string c))) (handler-case"
+      " (write-to-string 1 :bogus t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :base) (error"
+      " (c) (princ-to-string c))))",
+      "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"WRITE-TO-STRING has no pretty printer, which :PRETTY T is for\" \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd number of keyword arguments\")" },
+    /* a variable that holds what it cannot hold counts as what the standard gives it: the printer refuses nothing, since every error is said with it; and a keyword of WRITE may say again what its variable holds */
+    { "(let ((*print-base* 99) (*print-case* :up) (*print-level* -1) (*print-length* 'x) (*print-radix* 5)"
+      " (*print-escape* 0)) (list (prin1-to-string '(10 abc (1 (2)))) (write-to-string '(10 \"s\")) (write-to-string 10"
+      " :base 99 :case :up :level -1 :length 'x)))",
+      "(\"(10. ABC (1. (2.)))\" \"(10. \\\"s\\\")\" \"10.\")" },
+    /* what a condition says is made when the condition is made, as the standard has the variables: an error reads the same wherever it comes up, and GENSYM counts in tens */
+    { "(let ((*print-base* 16) (*print-radix* t) (*print-case* :downcase) (*print-level* 0) (*print-length* 0)"
+      " (*print-escape* nil)) (list (handler-case (error \"~S and ~A in ~D\" '(a \"b\" 255) 255 255) (error (c)"
+      " (princ-to-string c))) (handler-case (car 255) (error (c) (princ-to-string c))) (handler-case (symbol-value"
+      " 'no-such-variable-here) (error (c) (princ-to-string c))) (handler-case (parse-integer \"ff\") (error (c)"
+      " (princ-to-string c))) (handler-case (the-function-that-is-not) (error (c) (princ-to-string c)))"
+      " (handler-case (nthcdr -255 nil) (error (c) (princ-to-string c))) (let"
+      " ((*gensym-counter* 255)) (symbol-name (gensym \"G\"))) (format nil \"~D ~A ~S\" 255 255 255)))",
+      "(\"(A \\\"b\\\" 255) and 255 in 255\" \"CAR wants a list, and 255 is not one\" \"the variable NO-SUCH-VARIABLE-HERE has no value\" \"PARSE-INTEGER found no integer in \\\"ff\\\"\" \"the function THE-FUNCTION-THAT-IS-NOT is not defined\" \"NTHCDR takes a count, an integer that is not negative, and -255 is not one\" \"G255\" \"255 #xFF #xFF\")" },
+    /* *READ-BASE*: the digits of the base make an integer, before a float is looked for; a point makes the number one in tens; a name is whatever is neither; and the reader asks at every form */
+    { "(list (let ((*read-base* 16)) (mapcar #'read-from-string '(\"ff\" \"10\" \"1e2\" \"10.\" \"1.5\" \"-a\" \"+f\" \"#b11\""
+      " \"#10r12\" \"#xff\" \"1e2.\"))) (let ((*read-base* 16)) (mapcar (lambda (text) (symbolp (read-from-string text)))"
+      " '(\"g1\" \"1g\" \"f.f\" \"ff\" \"\\\\ff\" \"|ff|\"))) (let ((*read-base* 8)) (list (read-from-string \"17\") (symbolp"
+      " (read-from-string \"18\")) (read-from-string \"18.\") (read-from-string \"1.8\"))) (let ((*read-base* 2)) (list"
+      " (read-from-string \"101\") (symbolp (read-from-string \"102\")) (read-from-string \"(10 11)\"))) (let ((*read-base*"
+      " 36)) (list (read-from-string \"z\") (read-from-string \"10\") (symbolp (read-from-string \"z-z\")))) (let"
+      " ((*read-base* 99)) (read-from-string \"10\")) (let ((*read-base* nil)) (read-from-string \"10\")) (let"
+      " ((*read-base* 16) (*print-base* 16)) (equal (read-from-string (prin1-to-string '(255 face |FACE| 1.5 \"10\""
+      " -16))) '(255 face |FACE| 1.5 \"10\" -16))) (let ((*read-base* 16)) (with-input-from-string (in"
+      " \"10 (setq *read-base* 8) 10 10\") (list (read in) (eval (read in)) (read in) (read in)))))",
+      "((255 16 482 10 1.5 -10 15 3 12 255 |1E2.|) (T T T NIL T T) (15 T 18 1.8) (5 T (2 3)) (35 36 T) 10 10 T (16 8 8 8))" },
+    /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the seven that nothing here reads are not there */
+    { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*"
+      " *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let ((*print-base* 2)"
+      " (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil)"
+      " (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2)) (with-standard-io-syntax (list"
+      " (prin1-to-string (list 10 'car \"s\" #(1) (make-symbol \"G\"))) (read-from-string \"10\")))) (list *print-base*"
+      " *print-radix* *print-case* *print-escape* *print-gensym* *print-array* *print-level* *print-length*"
+      " *print-readably* *read-base*) (mapcar #'boundp '(*print-circle* *print-pretty* *print-lines*"
+      " *print-miser-width* *print-right-margin* *print-pprint-dispatch* *read-default-float-format*)))",
+      "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL NIL 10) (NIL NIL NIL NIL NIL NIL NIL))" },
+    /* a function that writes an object for the printer is called with the variables as the printer had them where it came to the object: the escape of ~A or of ~S, the tens of ~D whatever *PRINT-BASE* holds, a base that WRITE named, and of *PRINT-LEVEL* what is left below the object */
+    { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
+      " (symbol-function 'cl::%object-text) #'not)) (m (make-marked))) (unwind-protect (progn"
+      " (cl::%set-symbol-function 'cl::%object-text (lambda (object) (let ((seen (list *print-escape* *print-readably*"
+      " *print-base* *print-radix* *print-case* *print-gensym* *print-array* *print-level* *print-length*)))"
+      " (with-standard-io-syntax (princ-to-string seen))))) (list (prin1-to-string m) (princ-to-string m) (let"
+      " ((*print-base* 16) (*print-radix* t) (*print-case* :downcase) (*print-gensym* nil) (*print-array* nil)"
+      " (*print-level* 3) (*print-length* 5)) (prin1-to-string (list 1 (list m)))) (format nil \"~A ~S ~D\" m m m) (let"
+      " ((*print-base* 16) (*print-radix* t)) (format nil \"~D\" m)) (let"
+      " ((*print-readably* t) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil) (*print-level* 1)"
+      " (*print-length* 1)) (prin1-to-string (list m))) (let ((*print-level* 1)) (list (prin1-to-string (list m))"
+      " (prin1-to-string (list (list m))) (prin1-to-string (vector m)))) (write-to-string m :escape nil :base 2 :level"
+      " 4) (list *print-escape* *print-base* *print-level*))) (cl::%set-symbol-function 'cl::%object-text old))))",
+      "(\"(T NIL 10 NIL UPCASE T T NIL NIL)\" \"(NIL NIL 10 NIL UPCASE T T NIL NIL)\" \"(#x1 ((T NIL 16 T DOWNCASE NIL NIL 1 5)))\" \"(NIL NIL 10 NIL UPCASE T T NIL NIL) (T NIL 10 NIL UPCASE T T NIL NIL) (NIL NIL 10 NIL UPCASE T T NIL NIL)\" \"(NIL NIL 10 NIL UPCASE T T NIL NIL)\" \"((T T 10 NIL UPCASE NIL NIL 0 1))\" (\"((T NIL 10 NIL UPCASE T T 0 NIL))\" \"(#)\" \"#((T NIL 10 NIL UPCASE T T 0 NIL))\") \"(NIL NIL 2 NIL UPCASE T T 4 NIL)\" (T 10 NIL))" },
+    /* a structure is written like a list, with a # below the level and three points beyond the length; one that holds itself ends in a # where the printer goes no deeper, and is refused when it is to be read back */
+    { "(progn (defstruct spot x (y 2) z) (let ((s (make-spot :x '(1 (2)) :z \"z\")) (ring (make-spot))) (setf (spot-x"
+      " ring) ring) (list (let ((*print-level* 1)) (prin1-to-string s)) (let ((*print-level* 0)) (prin1-to-string s))"
+      " (let ((*print-length* 2)) (prin1-to-string s)) (let ((*print-length* 0)) (prin1-to-string s)) (let"
+      " ((*print-case* :downcase) (*print-base* 2)) (prin1-to-string s)) (let ((*print-level* 1)) (prin1-to-string"
+      " (list s))) (length (prin1-to-string ring)) (let ((*print-level* 2)) (prin1-to-string ring)) (handler-case"
+      " (write-to-string ring :readably t) (print-not-readable (c) (eq (print-not-readable-object c) ring))) (let"
+      " ((*print-readably* t)) (prin1-to-string s)))))",
+      "(\"#S(SPOT :X # :Y 2 :Z \\\"z\\\")\" \"#\" \"#S(SPOT :X (1 (2)) :Y 2 ...)\" \"#S(SPOT ...)\" \"#S(spot :x (1 (10)) :y 10 :z \\\"z\\\")\" \"(#)\" 1537 \"#S(SPOT :X #S(SPOT :X # :Y 2 :Z NIL) :Y 2 :Z NIL)\" T \"#S(SPOT :X (1 (2)) :Y 2 :Z \\\"z\\\")\")" },
 };
 
 /* The texts of the table above that give something else when what is

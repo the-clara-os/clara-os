@@ -833,6 +833,15 @@
             (list '%call 1 nil 'c-call) (list '%fail 2 2 'c-fail) (list '%raise 1 1 'c-raise)))
 (when *quasiquote*
   (push (list *quasiquote* 1 1 'c-quasiquote) *special-forms*))
+;; Eight of them have a second name, their own after a %, which is what
+;; MACRO-FUNCTION makes of their forms (lisp/boot.lisp, kernel/lisp/eval.c):
+;; the same special form to the evaluator, and the same here. The
+;; substrate has made the symbols; where this file is read by another
+;; Lisp there are none, and nothing to add.
+(dolist (name '(defun defmacro defvar defparameter defconstant multiple-value-bind destructuring-bind handler-case))
+  (let ((twin (find-symbol (concatenate 'string "%" (symbol-name name)) "COMMON-LISP")))
+    (when twin
+      (push (cons twin (cdr (assoc name *special-forms*))) *special-forms*))))
 
 ;;; The second pass
 ;;;

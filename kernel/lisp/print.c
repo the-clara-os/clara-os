@@ -17,7 +17,7 @@
  * that a method of PRINT-OBJECT was written for (lisp/clos.lisp), and what
  * it looks like is for Lisp to say. The printer cannot call Lisp in the
  * middle of its work, which is done twice over, once to count and once to
- * store. So lisp_print_asking is told how far things have come: with
+ * store. So lisp_print_as is told how far things have come: with
  * `found` it leaves such a structure out and notes it there; with `texts`
  * it writes the next text of that list in its place, which is what Lisp
  * said when the caller asked (kernel/lisp/builtin.c). With neither, as
@@ -42,9 +42,31 @@
  * always were.
  *
  * Lists nest by recursion in C here too: below LISP_DEPTH a list is
- * printed as #. Nothing looks out for a list that leads back into itself,
- * which RPLACD can make; the printer stops after LIMIT objects with three
- * dots, so it ends whatever it is given. */
+ * printed as #, and so is a structure that is written slot by slot.
+ * Nothing looks out for a list that leads back into itself, which RPLACD
+ * can make; the printer stops after LIMIT objects with three dots, so it
+ * ends whatever it is given.
+ *
+ * How an object is written is what nine variables say (struct
+ * lisp_print_how, lisp.h; CLHS 22.1.1.1). *PRINT-ESCAPE* tells the text
+ * that reads back from the one for a person. *PRINT-BASE* is the base of
+ * an integer, and with *PRINT-RADIX* the integer says which base that is.
+ * *PRINT-CASE* is the case of the letters of a name that the reader would
+ * make capitals of anyway. *PRINT-GENSYM* is the #: of a symbol in no
+ * package, and *PRINT-ARRAY* the elements of a vector or an array that is
+ * no string. *PRINT-LEVEL* is how deep lists, vectors, arrays and
+ * structures are written, with a # for one that lies deeper, and
+ * *PRINT-LENGTH* how many elements of each, with three dots for the rest.
+ * *PRINT-READABLY* asks for a text that reads back and nothing else: it
+ * counts as *PRINT-ESCAPE*, *PRINT-GENSYM* and *PRINT-ARRAY*, takes the
+ * two limits away, and an object that has no such text is one that the
+ * caller hears of, to refuse it: the printer fails nothing.
+ *
+ * The variables are asked once for a piece of writing, by the caller
+ * (lisp_print_how), and not here: the printer goes through an object more
+ * than once, and Lisp runs in between. lisp_print and lisp_princ ask none:
+ * they are the substrate's own words, which are written as the standard's
+ * values of the nine have it. */
 #include "lisp.h"
 
 enum { LIMIT = 65536 };
@@ -52,12 +74,17 @@ enum { LIMIT = 65536 };
 struct printer {
     void (*put)(void *to, char c);
     void *to;
-    int escape;    /* lisp_print: write what reads back */
+    int escape;    /* write what reads back: *PRINT-ESCAPE*, or *PRINT-READABLY* in its place */
     unsigned depth;
     unsigned left; /* objects it may still print */
     struct lisp_printing *ask; /* what to do about a structure that Lisp writes, or NULL */
     lisp printed;  /* the symbol %PRINTED, once it has been looked for, */
     lisp condition; /* and %CONDITION */
+    int letters;   /* what the readtable does with the letters of a name (lisp_letters), or -1 before a name asked */
+    struct lisp_print_how how; /* what the caller said, */
+    int gensym, array;         /* and *PRINT-GENSYM*, *PRINT-ARRAY*, */
+    int64_t level, length;     /* *PRINT-LEVEL* and *PRINT-LENGTH* as *PRINT-READABLY* leaves the four */
+    lisp unreadable; /* with *PRINT-READABLY*: the first object that had no text which reads back, or 0 */
 };
 
 static void print_object(struct printer *p, lisp x);
@@ -84,25 +111,82 @@ static void put_text(struct printer *p, const char *s)
 
 static void put_number(struct printer *p, uint64_t n, unsigned base)
 {
-    char digits[24];
+    char digits[64]; /* as many as a word has in base two */
     int i = 0;
 
     do
-        digits[i++] = "0123456789ABCDEF"[n % base];
+        digits[i++] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[n % base];
     while (n /= base);
     while (i--)
         put_char(p, (uint8_t)digits[i]);
 }
 
-/* The list, the vector or the array, one level further in. */
-static void print_nested(struct printer *p, lisp x)
+/* An integer in the base that *PRINT-BASE* names. With *PRINT-RADIX* it
+ * says which base that is: by a point behind it in base ten, and by #b,
+ * #o, #x or #nr before it in any other, the sign after that. */
+static void print_integer(struct printer *p, int64_t n)
+{
+    unsigned base = p->how.base;
+
+    if (p->how.radix && base != 10) {
+        put_char(p, '#');
+        if (base == 2 || base == 8 || base == 16)
+            put_char(p, base == 2 ? 'b' : base == 8 ? 'o' : 'x');
+        else {
+            put_number(p, base, 10);
+            put_char(p, 'r');
+        }
+    }
+    if (n < 0)
+        put_char(p, '-');
+    put_number(p, n < 0 ? -(uint64_t)n : (uint64_t)n, base);
+    if (p->how.radix && base == 10)
+        put_char(p, '.');
+}
+
+/* An object that has no text which reads back. With *PRINT-READABLY* the
+ * first of them is kept for the caller, who refuses the whole piece of
+ * writing (builtin.c). The printer writes on as it would without, so that
+ * its rounds agree. */
+static void unreadable(struct printer *p, lisp x)
+{
+    if (p->how.readably && !p->unreadable)
+        p->unreadable = x;
+}
+
+/* Is it written element by element: a list, a vector, or an array that is
+ * no string and no vector of bits? Those are what *PRINT-LEVEL* counts,
+ * with the structures that are written slot by slot (print_structure). */
+static int nests(lisp x)
 {
     struct lisp_array a;
 
-    if (p->depth == LISP_DEPTH &&
-        (lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) || (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)))) {
-        put_char(p, '#');
-        return;
+    return lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) ||
+           (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) &&
+            !(a.rank == 1 && (a.kind == LISP_ARRAY_CHARACTER || a.kind == LISP_ARRAY_BIT)));
+}
+
+/* Is the object that is being written at a level that *PRINT-LEVEL* shuts
+ * out? Its level is how many of p->depth were counted before it. */
+static int too_deep(const struct printer *p, unsigned depth)
+{
+    return p->level >= 0 && (int64_t)depth >= p->level;
+}
+
+/* An object one level further in. A list, a vector or an array that lies
+ * deeper than *PRINT-LEVEL* allows is a #, and so is one that lies deeper
+ * than the printer goes at all, which is no text to read back. An array
+ * whose elements *PRINT-ARRAY* leaves out has no level to be too deep
+ * at. */
+static void print_nested(struct printer *p, lisp x)
+{
+    if (nests(x) && (p->array || lisp_is_cons(x))) {
+        if (p->depth == LISP_DEPTH)
+            unreadable(p, x);
+        if (p->depth == LISP_DEPTH || too_deep(p, p->depth)) {
+            put_char(p, '#');
+            return;
+        }
     }
     p->depth++;
     print_object(p, x);
@@ -120,43 +204,116 @@ static int is_one_of(uint32_t c, const char *these)
 /* Would the reader make something else of this name: another name, a
  * number, or more than one thing? Or might another Lisp's reader take it
  * for a number, which is every name that could be one, 1E or 1/2/3 as
- * much as 1.5? */
-static int needs_bars(const uint32_t *s, uint64_t length)
+ * much as 1.5? The letters that the reader would change are the small
+ * ones under a readtable that makes capitals, the capitals under one that
+ * makes small letters, and none under the other two (CLHS 22.1.3.3.2).
+ * A number is one in base ten, where a number with a point is always
+ * read, or in the base that integers are being written in: FACE is 64206
+ * to a reader that counts in sixteens, as the one must that reads what
+ * *PRINT-BASE* 16 wrote (CLHS 22.1.3.3). */
+static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters letters, unsigned base)
 {
     uint64_t dots = 0;
 
     if (!length || s[0] == '#')
         return 1;
     for (uint64_t i = 0; i < length; i++) {
-        if (s[i] <= ' ' || s[i] == 0x7f || (s[i] >= 'a' && s[i] <= 'z') || is_one_of(s[i], "()'\";`,|\\:"))
+        if (s[i] <= ' ' || s[i] == 0x7f || is_one_of(s[i], "()'\";`,|\\:") ||
+            (letters == LISP_UPCASE && s[i] >= 'a' && s[i] <= 'z') ||
+            (letters == LISP_DOWNCASE && s[i] >= 'A' && s[i] <= 'Z'))
             return 1;
         dots += s[i] == '.';
     }
-    return dots == length || lisp_potential_number(s, length);
+    return dots == length || lisp_potential_number(s, length, 10) ||
+           (base > 10 && lisp_potential_number(s, length, base));
 }
 
-/* The name of a symbol or of a package, between bars when it needs them. */
+static enum lisp_letters letters_of(struct printer *p)
+{
+    if (p->letters < 0)
+        p->letters = (int)lisp_letters();
+    return (enum lisp_letters)p->letters;
+}
+
+/* The characters of a name that stands between no bars, so that the
+ * readtable in *READTABLE* reads the same name back (CLHS 22.1.3.3.2).
+ * Under :UPCASE the reader makes a capital of a letter in either case, so
+ * *PRINT-CASE* says how a capital is written: as it is, small, or small
+ * but for the first letter of each word, a word being letters and digits
+ * in a row; a small letter is written as it is. Under :DOWNCASE it is the
+ * other way around, and *PRINT-CASE* is asked about the small letters.
+ * Under :PRESERVE every letter is written as it is, and under :INVERT
+ * every letter is turned around when all of them are of one case:
+ * *PRINT-CASE* has no say under those two. */
+static void put_letters(struct printer *p, const uint32_t *s, uint64_t length)
+{
+    enum lisp_letters letters = letters_of(p);
+    int capitals = 0, smalls = 0, inside = 0;
+
+    if (letters == LISP_INVERT)
+        for (uint64_t i = 0; i < length; i++) {
+            capitals |= s[i] >= 'A' && s[i] <= 'Z';
+            smalls |= s[i] >= 'a' && s[i] <= 'z';
+        }
+    for (uint64_t i = 0; i < length; i++) {
+        uint32_t c = s[i];
+        int capital = c >= 'A' && c <= 'Z', small = c >= 'a' && c <= 'z';
+
+        if (letters == LISP_INVERT) {
+            if (small && !capitals)
+                c -= 'a' - 'A';
+            else if (capital && !smalls)
+                c += 'a' - 'A';
+        } else if ((letters == LISP_UPCASE && capital) || (letters == LISP_DOWNCASE && small)) {
+            if (p->how.letters == LISP_PRINT_UPCASE || (p->how.letters == LISP_PRINT_CAPITALIZE && !inside))
+                c = small ? c - ('a' - 'A') : c;
+            else
+                c = capital ? c + ('a' - 'A') : c;
+        }
+        inside = capital || small || (c >= '0' && c <= '9');
+        put_char(p, c);
+    }
+}
+
+/* A word of the printer's own, FUNCTION in #<FUNCTION CAR>: written as
+ * the symbol of that name is for a person. */
+static void put_word(struct printer *p, const char *word)
+{
+    uint32_t wide[32];
+    uint64_t length = 0;
+
+    while (word[length] && length < 32) {
+        wide[length] = (uint8_t)word[length];
+        length++;
+    }
+    put_letters(p, wide, length);
+}
+
+/* The name of a symbol or of a package, between bars when it needs them.
+ * Between bars it is written as it is. */
 static void print_name(struct printer *p, lisp string)
 {
     const struct lisp_string *s = lisp_as_string(string);
     uint64_t length = lisp_length(s->header);
-    int bars = p->escape && needs_bars(s->chars, length);
 
-    if (bars)
-        put_char(p, '|');
+    if (!p->escape || !needs_bars(s->chars, length, letters_of(p), p->how.base)) {
+        put_letters(p, s->chars, length);
+        return;
+    }
+    put_char(p, '|');
     for (uint64_t i = 0; i < length; i++) {
-        if (bars && (s->chars[i] == '|' || s->chars[i] == '\\'))
+        if (s->chars[i] == '|' || s->chars[i] == '\\')
             put_char(p, '\\');
         put_char(p, s->chars[i]);
     }
-    if (bars)
-        put_char(p, '|');
+    put_char(p, '|');
 }
 
 /* A symbol that its name finds from the current package is printed as the
  * name alone. Otherwise its package comes first, with one colon when the
  * symbol is external there and two when it is not. A keyword has the
- * colon and no package, and a symbol in no package has #: instead. */
+ * colon and no package, and a symbol in no package has #: instead, unless
+ * *PRINT-GENSYM* takes that away. */
 static void print_symbol(struct printer *p, lisp x)
 {
     const struct lisp_symbol *symbol = lisp_as_symbol(x);
@@ -169,7 +326,7 @@ static void print_symbol(struct printer *p, lisp x)
     else if (symbol->package == lisp_roots.keyword)
         put_char(p, ':');
     else if (symbol->package == LISP_NIL)
-        put_text(p, "#:");
+        put_text(p, p->gensym ? "#:" : "");
     else if (lisp_find_symbol(lisp_current_package(), name->chars, length, &found) == LISP_ABSENT || found != x) {
         print_name(p, lisp_as_package(symbol->package)->name);
         put_text(p, lisp_find_symbol(symbol->package, name->chars, length, &found) == LISP_EXTERNAL ? ":" : "::");
@@ -225,7 +382,11 @@ static void print_list(struct printer *p, lisp x)
         return;
     }
     put_char(p, '(');
-    for (;;) {
+    for (int64_t written = 0;; written++) {
+        if (p->length >= 0 && written >= p->length) { /* as many as *PRINT-LENGTH* allows, and there are more */
+            put_text(p, "...)");
+            return;
+        }
         print_nested(p, c->car);
         /* (a . ,b) is the list (a unquote b), and is printed the way it was written. */
         if (!lisp_is_cons(c->cdr) || !p->left ||
@@ -237,7 +398,7 @@ static void print_list(struct printer *p, lisp x)
     }
     if (c->cdr != LISP_NIL && p->left) {
         put_text(p, " . ");
-        print_object(p, c->cdr);
+        print_nested(p, c->cdr); /* as deep as the elements are */
     }
     put_char(p, ')');
 }
@@ -307,13 +468,24 @@ static int condition_written_by_lisp(struct printer *p, lisp type, unsigned dept
 /* An object that Lisp writes: with `found` it is noted and nothing of it
  * is written this time, and with `texts` what Lisp said of it is written
  * in its place. Says 0 when it is still the printer's to write, in words
- * of its own: nobody was asked, or nothing was said. */
+ * of its own: nobody was asked, or nothing was said.
+ *
+ * What is noted with the object is how the printer was writing when it
+ * came to it (LISP_FOUND_..., lisp.h): the caller binds the variables to
+ * that around the method, which is how a method of PRINT-OBJECT hears
+ * whether it writes for a person, and how what it writes in turn is as
+ * deep as the object is. The object is one level in from whatever it is
+ * part of, and p->depth has counted that level already. */
 static int left_to_lisp(struct printer *p, lisp x)
 {
     lisp text = LISP_NIL;
 
     if (p->ask && p->ask->found) {
-        *p->ask->found = lisp_cons(x, *p->ask->found); /* to be asked for */
+        uint64_t how = (p->how.escape ? LISP_FOUND_ESCAPE : 0) | (p->how.readably ? LISP_FOUND_READABLY : 0) |
+                       (p->how.radix ? LISP_FOUND_RADIX : 0) | (uint64_t)p->how.base << 3 |
+                       (uint64_t)(p->depth ? p->depth - 1 : 0) << 9;
+
+        *p->ask->found = lisp_cons(lisp_fixnum((int64_t)how), lisp_cons(x, *p->ask->found)); /* to be asked for */
         return 1;
     }
     if (p->ask && p->ask->texts && lisp_is_cons(*p->ask->texts)) {
@@ -342,13 +514,16 @@ static void print_function(struct printer *p, lisp x)
          all_written_by_lisp(p, "FUNCTION")) &&
         left_to_lisp(p, x))
         return;
+    unreadable(p, x);
     put_text(p, "#<");
-    put_text(p, kinds[lisp_function_kind(x)]);
+    put_word(p, kinds[lisp_function_kind(x)]);
     put_char(p, ' ');
     if (f->name != LISP_NIL)
         print_object(p, f->name);
     else {
-        put_text(p, "(LAMBDA ");
+        put_char(p, '(');
+        put_word(p, "LAMBDA");
+        put_char(p, ' ');
         print_nested(p, lisp_is_cons(f->code)                     ? lisp_as_cons(f->code)->car
                         : lisp_function_kind(x) == LISP_COMPILED ? lisp_as_vector(f->code)->items[LISP_CODE_LAMBDA_LIST]
                                                                  : LISP_NIL);
@@ -357,7 +532,12 @@ static void print_function(struct printer *p, lisp x)
     put_char(p, '>');
 }
 
-/* #S(NAME :SLOT value ...): the names come from the structure's type. */
+/* #S(NAME :SLOT value ...): the names come from the structure's type.
+ * Such a structure is written slot by slot, so *PRINT-LEVEL* and
+ * *PRINT-LENGTH* count it as they count a list: it is a # when it lies
+ * too deep, by the variable or for the printer, and three dots stand for
+ * the slots beyond the length. The others have a text of their own
+ * between #< and >, which nothing reads back. */
 static void print_structure(struct printer *p, lisp x)
 {
     const struct lisp_structure *s = lisp_as_structure(x);
@@ -365,6 +545,7 @@ static void print_structure(struct printer *p, lisp x)
 
     if (lisp_is_cons(names) && written_by_lisp(p, lisp_as_cons(names)->car)) {
         if (!left_to_lisp(p, x)) { /* its type, and its address as %ADDRESS gives it */
+            unreadable(p, x);
             put_text(p, "#<");
             print_name(p, lisp_as_symbol(lisp_as_cons(names)->car)->name);
             put_text(p, " {");
@@ -377,9 +558,16 @@ static void print_structure(struct printer *p, lisp x)
         return;
     if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "HASH-TABLE", 1) &&
         lisp_length(s->header) == 3) { /* a hash table: its test, how many keys it has, and its address */
-        put_text(p, "#<HASH-TABLE :TEST ");
+        unreadable(p, x);
+        put_text(p, "#<");
+        put_word(p, "HASH-TABLE");
+        put_text(p, " :");
+        put_word(p, "TEST");
+        put_char(p, ' ');
         print_nested(p, s->slots[0]);
-        put_text(p, " :COUNT ");
+        put_text(p, " :");
+        put_word(p, "COUNT");
+        put_char(p, ' ');
         print_nested(p, s->slots[1]);
         put_text(p, " {");
         put_number(p, x & ~LISP_TAG_MASK, 16);
@@ -399,16 +587,58 @@ static void print_structure(struct printer *p, lisp x)
          * (builtin.c): nothing else is noted in one. */
         if (!p->escape && report != LISP_NIL && p->ask && left_to_lisp(p, p->ask->found ? lisp_cons(x, LISP_NIL) : x))
             return;
-        put_text(p, "#<RESTART ");
+        unreadable(p, x);
+        put_text(p, "#<");
+        put_word(p, "RESTART");
+        put_char(p, ' ');
         print_nested(p, s->slots[0]);
         put_text(p, " {");
         put_number(p, x & ~LISP_TAG_MASK, 16);
         put_text(p, "}>");
         return;
     }
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "%STREAM", 0) &&
+        lisp_length(s->header) == 11) { /* a stream (lisp/boot.lisp): its kind, the variable of a synonym stream, and its address */
+        lisp kind = s->slots[8], of = s->slots[9];
+
+        unreadable(p, x);
+        put_text(p, "#<");
+        if (lisp_is_symbol(kind) && kind != LISP_NIL)
+            print_name(p, lisp_as_symbol(kind)->name);
+        else
+            put_word(p, "STREAM");
+        if (lisp_is_symbol(of) && of != LISP_NIL) {
+            put_char(p, ' ');
+            print_nested(p, of);
+        }
+        put_text(p, " {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "READTABLE", 1) &&
+        lisp_length(s->header) == 1) { /* a readtable (lisp/boot.lisp): its address, as the standard's printers have it */
+        unreadable(p, x);
+        put_text(p, "#<");
+        put_word(p, "READTABLE");
+        put_text(p, " {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
+    if (p->depth > LISP_DEPTH) /* structures in structures, deeper than the printer goes: one may hold itself */
+        unreadable(p, x);
+    if (p->depth > LISP_DEPTH || too_deep(p, p->depth - 1)) {
+        put_char(p, '#');
+        return;
+    }
     put_text(p, "#S(");
     print_object(p, lisp_as_cons(names)->car);
     for (uint64_t i = 0; i < lisp_length(s->header) && p->left; i++) {
+        if (p->length >= 0 && (int64_t)i >= p->length) {
+            put_text(p, " ...");
+            break;
+        }
         names = lisp_is_cons(names) ? lisp_as_cons(names)->cdr : LISP_NIL;
         put_text(p, " :");
         if (lisp_is_cons(names) && lisp_is_symbol(lisp_as_cons(names)->car))
@@ -433,6 +663,7 @@ static void print_condition(struct printer *p, lisp x)
         print_object(p, c->message);
         return;
     }
+    unreadable(p, x);
     put_text(p, "#<");
     print_object(p, c->type);
     if (c->message != LISP_NIL) {
@@ -451,10 +682,11 @@ static void print_condition(struct printer *p, lisp x)
 }
 
 /* A thread, a lock or an event: what it is, and its name if it has one. */
-static void print_named(struct printer *p, const char *type, lisp name)
+static void print_named(struct printer *p, lisp x, const char *type, lisp name)
 {
+    unreadable(p, x);
     put_text(p, "#<");
-    put_text(p, type);
+    put_word(p, type);
     if (name != LISP_NIL) {
         put_char(p, ' ');
         p->escape++;
@@ -467,7 +699,9 @@ static void print_named(struct printer *p, const char *type, lisp name)
 /* An array that is no simple vector and no simple string (builtin.c). A vector is written as far as its fill
  * pointer goes: a string as a string, a vector of bits as #* and its bits, any other as #( and its elements.
  * An array of another shape is written as #nA and its elements in lists, one inside the other for each
- * dimension, whatever the elements are: SBCL writes a row of characters as a list of them too. */
+ * dimension, whatever the elements are: SBCL writes a row of characters as a list of them too. Each of those
+ * lists is a level further in for *PRINT-LEVEL*, and *PRINT-LENGTH* counts the elements of each; the
+ * characters of a string and the bits of a vector of bits are neither counted nor cut short. */
 enum row { ROW_LIST, ROW_BITS, ROW_STRING };
 
 static void print_row(struct printer *p, const struct lisp_array *a, uint64_t from, uint64_t count, enum row as)
@@ -496,6 +730,10 @@ static void print_row(struct printer *p, const struct lisp_array *a, uint64_t fr
         for (uint64_t i = 0; i < count && p->left; i++) {
             if (i)
                 put_char(p, ' ');
+            if (p->length >= 0 && (int64_t)i >= p->length) {
+                put_text(p, "...");
+                break;
+            }
             print_nested(p, lisp_array_element(a, from + i));
         }
         put_char(p, ')');
@@ -522,9 +760,69 @@ static void print_part(struct printer *p, const struct lisp_array *a, lisp dimen
     for (uint64_t i = 0; i < count && p->left; i++) {
         if (i)
             put_char(p, ' ');
-        print_part(p, a, lisp_as_cons(dimensions)->cdr, from + i * each, each);
+        if (p->length >= 0 && (int64_t)i >= p->length) {
+            put_text(p, "...");
+            break;
+        }
+        if (too_deep(p, p->depth))
+            put_char(p, '#');
+        else {
+            p->depth++;
+            print_part(p, a, lisp_as_cons(dimensions)->cdr, from + i * each, each);
+            p->depth--;
+        }
     }
     put_char(p, ')');
+}
+
+/* An array whose elements *PRINT-ARRAY* leaves out: the type that TYPE-OF
+ * says it is of (lisp/clos.lisp), as SBCL writes one, and its address,
+ * which tells it from the others. A is NULL for a simple vector. A string
+ * is never written so. */
+static void print_array_briefly(struct printer *p, lisp x, const struct lisp_array *a)
+{
+    static const char *const kinds[] = { "T", "CHARACTER", "BIT", "NIL" };
+
+    put_text(p, "#<(");
+    if (!a || (a->rank == 1 && a->kind != LISP_ARRAY_CHARACTER)) {
+        /* a vector, with its one dimension, which a fill pointer does not shorten */
+        uint64_t length = !a                            ? lisp_length(lisp_as_vector(x)->header)
+                          : lisp_is_cons(a->dimensions) ? (uint64_t)lisp_fixnum_value(lisp_as_cons(a->dimensions)->car)
+                                                        : a->total;
+
+        if (a && a->kind == LISP_ARRAY_BIT)
+            put_word(p, a->simple ? "SIMPLE-BIT-VECTOR" : "BIT-VECTOR");
+        else if (!a || (a->simple && a->kind == LISP_ARRAY_T))
+            put_word(p, "SIMPLE-VECTOR");
+        else {
+            put_word(p, "VECTOR");
+            put_char(p, ' ');
+            put_word(p, kinds[a->kind]);
+        }
+        put_char(p, ' ');
+        put_number(p, length, 10);
+    } else {
+        put_word(p, a->simple ? "SIMPLE-ARRAY" : "ARRAY");
+        put_char(p, ' ');
+        put_word(p, kinds[a->kind]);
+        put_char(p, ' ');
+        if (!a->rank)
+            put_word(p, "NIL");
+        else {
+            put_char(p, '(');
+            if (!lisp_is_cons(a->dimensions))
+                put_number(p, a->total, 10);
+            for (lisp d = a->dimensions; lisp_is_cons(d); d = lisp_as_cons(d)->cdr) {
+                put_number(p, (uint64_t)lisp_fixnum_value(lisp_as_cons(d)->car), 10);
+                if (lisp_is_cons(lisp_as_cons(d)->cdr))
+                    put_char(p, ' ');
+            }
+            put_char(p, ')');
+        }
+    }
+    put_text(p, ") {");
+    put_number(p, x & ~LISP_TAG_MASK, 16);
+    put_text(p, "}>");
 }
 
 static void print_array(struct printer *p, const struct lisp_array *a)
@@ -552,16 +850,13 @@ static void print_object(struct printer *p, lisp x)
     if (!p->left)
         return;
     if (!--p->left) {
+        unreadable(p, x);
         put_text(p, "...");
         return;
     }
-    if (lisp_is_fixnum(x)) {
-        int64_t n = lisp_fixnum_value(x);
-
-        if (n < 0)
-            put_char(p, '-');
-        put_number(p, n < 0 ? -(uint64_t)n : (uint64_t)n, 10);
-    } else if (lisp_is_character(x)) {
+    if (lisp_is_fixnum(x))
+        print_integer(p, lisp_fixnum_value(x));
+    else if (lisp_is_character(x)) {
         if (p->escape)
             print_character(p, lisp_character_code(x));
         else
@@ -584,20 +879,32 @@ static void print_object(struct printer *p, lisp x)
         }
         if (p->escape)
             put_char(p, '"');
-    } else if (lisp_is(x, LISP_VECTOR)) {
+    } else if (lisp_is(x, LISP_VECTOR) && !p->array)
+        print_array_briefly(p, x, NULL);
+    else if (lisp_is(x, LISP_VECTOR)) {
         const struct lisp_vector *v = lisp_as_vector(x);
 
         put_text(p, "#(");
         for (uint64_t i = 0; i < lisp_length(v->header) && p->left; i++) {
             if (i)
                 put_char(p, ' ');
+            if (p->length >= 0 && (int64_t)i >= p->length) {
+                put_text(p, "...");
+                break;
+            }
             print_nested(p, v->items[i]);
         }
         put_char(p, ')');
     } else if (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)) {
-        print_array(p, &a);
+        if (p->array || (a.rank == 1 && a.kind == LISP_ARRAY_CHARACTER))
+            print_array(p, &a);
+        else
+            print_array_briefly(p, x, &a);
     } else if (lisp_is(x, LISP_PACKAGE)) {
-        put_text(p, "#<PACKAGE ");
+        unreadable(p, x);
+        put_text(p, "#<");
+        put_word(p, "PACKAGE");
+        put_char(p, ' ');
         p->escape++;
         print_object(p, lisp_as_package(x)->name);
         p->escape--;
@@ -609,40 +916,173 @@ static void print_object(struct printer *p, lisp x)
     else if (lisp_is(x, LISP_CONDITION))
         print_condition(p, x);
     else if (lisp_is(x, LISP_THREAD))
-        print_named(p, "THREAD", lisp_as_thread(x)->name);
+        print_named(p, x, "THREAD", lisp_as_thread(x)->name);
     else if (lisp_is(x, LISP_LOCK))
-        print_named(p, "LOCK", lisp_as_lock(x)->name);
+        print_named(p, x, "LOCK", lisp_as_lock(x)->name);
     else if (lisp_is(x, LISP_EVENT))
-        print_named(p, "EVENT", lisp_as_event(x)->name);
+        print_named(p, x, "EVENT", lisp_as_event(x)->name);
     else if (lisp_is(x, LISP_DOUBLE))
         print_float(p, 1, lisp_as_double(x)->bits);
     else if (lisp_is(x, LISP_NATIVE)) {
+        unreadable(p, x);
         put_text(p, "#<CODE of ");
         put_number(p, (uint64_t)lisp_fixnum_value(lisp_as_native(x)->bytes), 10);
         put_text(p, " bytes for the processor>");
     }
-    else if (x == LISP_UNBOUND)
+    else if (x == LISP_UNBOUND) {
+        unreadable(p, x);
         put_text(p, "#<unbound>");
-    else {
+    } else {
+        unreadable(p, x);
         put_text(p, "#<unknown ");
         put_number(p, x, 16);
         put_char(p, '>');
     }
 }
 
-void lisp_print_asking(lisp x, int escape, void (*put)(void *to, char c), void *to, struct lisp_printing *ask)
+lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
+                   struct lisp_printing *ask)
 {
-    struct printer p = { put, to, escape, 0, LIMIT, ask, 0, 0 };
+    struct printer p = { put, to, how->escape, 0, LIMIT, ask, 0, 0, -1, *how, how->gensym, how->array,
+                         how->level, how->length, 0 };
 
+    if (how->readably) { /* as if the three were true and the two were NIL (CLHS, *PRINT-READABLY*) */
+        p.escape = p.gensym = p.array = 1;
+        p.level = p.length = -1;
+    }
     print_nested(&p, x);
+    return p.unreadable;
+}
+
+void lisp_print_plainly(struct lisp_print_how *how, int escape)
+{
+    how->escape = escape;
+    how->readably = 0;
+    how->base = 10;
+    how->radix = 0;
+    how->letters = LISP_PRINT_UPCASE;
+    how->gensym = how->array = 1;
+    how->level = how->length = -1;
 }
 
 void lisp_print(lisp x, void (*put)(void *to, char c), void *to)
 {
-    lisp_print_asking(x, 1, put, to, NULL);
+    struct lisp_print_how how;
+
+    lisp_print_plainly(&how, 1);
+    lisp_print_as(x, &how, put, to, NULL);
 }
 
 void lisp_princ(lisp x, void (*put)(void *to, char c), void *to)
 {
-    lisp_print_asking(x, 0, put, to, NULL);
+    struct lisp_print_how how;
+
+    lisp_print_plainly(&how, 0);
+    lisp_print_as(x, &how, put, to, NULL);
+}
+
+/* The nine variables and the three values of *PRINT-CASE*: found once in
+ * a boot, symbols of COMMON-LISP and of KEYWORD, which stay. They are made
+ * here when lisp/boot.lisp has not come to them yet, and a variable that
+ * has no value yet says what the standard begins it with. */
+static struct {
+    lisp escape, readably, base, radix, letters, gensym, array, level, length;
+    lisp upcase, downcase, capitalize;
+} V;
+
+static void variables(void)
+{
+    if (V.escape)
+        return;
+    V.readably = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-READABLY*", 1);
+    V.base = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-BASE*", 1);
+    V.radix = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-RADIX*", 1);
+    V.letters = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-CASE*", 1);
+    V.gensym = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-GENSYM*", 1);
+    V.array = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-ARRAY*", 1);
+    V.level = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-LEVEL*", 1);
+    V.length = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-LENGTH*", 1);
+    V.upcase = lisp_symbol_in(lisp_roots.keyword, "UPCASE", 1);
+    V.downcase = lisp_symbol_in(lisp_roots.keyword, "DOWNCASE", 1);
+    V.capitalize = lisp_symbol_in(lisp_roots.keyword, "CAPITALIZE", 1);
+    V.escape = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-ESCAPE*", 1);
+}
+
+/* What a variable says when it stands for yes or no, and STANDARD while
+ * it has no value. */
+static int said(lisp variable, int standard)
+{
+    lisp value = lisp_as_symbol(variable)->value;
+
+    return value == LISP_UNBOUND ? standard : value != LISP_NIL;
+}
+
+/* What a variable says when it is a number of things, from LEAST on and
+ * up to MOST: -1 for anything else, NIL among it. */
+static int64_t counted(lisp variable, int64_t least, int64_t most)
+{
+    lisp value = lisp_as_symbol(variable)->value;
+
+    return lisp_is_fixnum(value) && lisp_fixnum_value(value) >= least && lisp_fixnum_value(value) <= most
+               ? lisp_fixnum_value(value)
+               : -1;
+}
+
+/* What the variables say now. A value that is none of its variable's, a
+ * base of 40 or a level of -1, is not refused here: it counts as the
+ * value that the standard begins the variable with. The printer is what
+ * every error is told by, and a variable that was set to something else
+ * by mistake is put right by typing a form, which the listener answers in
+ * print. */
+void lisp_print_how(struct lisp_print_how *how)
+{
+    lisp letters;
+    int64_t base;
+
+    variables();
+    lisp_print_plainly(how, said(V.escape, 1));
+    how->readably = said(V.readably, 0);
+    base = counted(V.base, 2, 36);
+    how->base = base < 0 ? 10 : (unsigned)base;
+    how->radix = said(V.radix, 0);
+    letters = lisp_as_symbol(V.letters)->value;
+    how->letters = letters == V.downcase ? LISP_PRINT_DOWNCASE
+                   : letters == V.capitalize ? LISP_PRINT_CAPITALIZE
+                                             : LISP_PRINT_UPCASE;
+    how->gensym = said(V.gensym, 1);
+    how->array = said(V.array, 1);
+    how->level = counted(V.level, 0, LISP_FIXNUM_MAX);
+    how->length = counted(V.length, 0, LISP_FIXNUM_MAX);
+}
+
+/* The nine, bound to what HOW says, for Lisp that runs in the middle of
+ * a piece of writing: a method of PRINT-OBJECT, which the printer asks
+ * between two of its rounds, and the text of a condition, which is made
+ * when the condition is (builtin.c). The caller undoes the bindings
+ * (lisp_unbind). 0 when there were too many bindings, which has failed. */
+int lisp_print_bind(const struct lisp_print_how *how)
+{
+    const lisp t = (variables(), lisp_roots.t);
+    const struct {
+        lisp variable, value;
+    } all[] = {
+        { V.escape, how->escape ? t : LISP_NIL },
+        { V.readably, how->readably ? t : LISP_NIL },
+        { V.base, lisp_fixnum(how->base) },
+        { V.radix, how->radix ? t : LISP_NIL },
+        { V.letters, how->letters == LISP_PRINT_DOWNCASE     ? V.downcase
+                     : how->letters == LISP_PRINT_CAPITALIZE ? V.capitalize
+                                                             : V.upcase },
+        { V.gensym, how->gensym ? t : LISP_NIL },
+        { V.array, how->array ? t : LISP_NIL },
+        { V.level, how->level < 0 ? LISP_NIL : lisp_fixnum(how->level) },
+        { V.length, how->length < 0 ? LISP_NIL : lisp_fixnum(how->length) },
+    };
+
+    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
+        lisp_bind(all[i].variable, all[i].value);
+        if (lisp_unwinding())
+            return 0;
+    }
+    return 1;
 }
