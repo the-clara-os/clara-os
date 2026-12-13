@@ -1201,6 +1201,9 @@
               until (eq form in)
               do (eval form))))))
 
+;; (What the definition says when it refuses is made with the printer's variables as the standard has
+;; them: the macro for that is boot.lisp's too.)
+(read-from-boot "CLARA.PARSE-TESTS" "(defmacro %plainly " "(defmacro %plainly ")
 (read-from-boot "CLARA.PARSE-TESTS" "(defun %part-end " "(defun %part-end ")
 (read-from-boot "CLARA.PARSE-TESTS" "(defun %past-blanks " "(defun parse-integer ")
 
@@ -1894,6 +1897,11 @@
   (check '("error: #<FUNCTION CAR> is not a generic function") (ours "(no-next-method #'car nil 1)"))
   (check '("(T NIL)")
          (ours "(let ((text (clara.clos::plain-text *g*))) (list (stringp text) (search \"STANDARD-GENERIC\" text)))"))
+  ;; The function that a SETF generic function is has a name of its symbol's own letters, whatever
+  ;; *PRINT-CASE* holds where the function is defined.
+  (check '("\"(SETF LEVEL)\"")
+         (ours "(let ((*print-case* :downcase))
+                  (symbol-name (car (car (second (third (clara.clos::maker-form '(setf level))))))))"))
   ;; A class that cannot be defined again as it is asked stays what it was, with the classes below it:
   ;; A would be a kind of D, which is a kind of it. SBCL leaves such a class half done.
   (check '("REFUSED" "((B C) (D B C A STANDARD-OBJECT T) (X))")
@@ -2488,9 +2496,10 @@
   (check "FORMAT does not know the directive #\\/ in \"~/pprint-linear/\"" (ours "~/pprint-linear/" '(1 2)))
   (check "FORMAT has no pretty printer, which the ~:T in \"a~8:tb\" is for" (ours "a~8:tb"))
   (check "FORMAT has no pretty printer, which the ~< to ~:> in \"~<~a ~a~:>\" is for" (ours "~<~a ~a~:>" '(1 2)))
-  ;; What is no integer is written by ~X as by ~A. SBCL writes the integers inside it in that radix.
-  (check "(255 TEN) (255 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))
-  (check "(FF TEN)" (format nil "~x" '(255 ten)))
+  ;; What is no integer is written by ~X as by ~A, with the radix in *PRINT-BASE*: the integers inside
+  ;; it are in that radix, as SBCL writes them (issue #203).
+  (check "(FF TEN) (11111111 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))
+  (check "(FF TEN) (11111111 TEN)" (format nil "~x ~2r" '(255 ten) '(255 ten)))
   ;; An argument that is to be gone through is looked at before the first time through, and has to be
   ;; a list. SBCL does not look at one that it never takes anything from.
   (check "FORMAT wants a list to go through for the ~{ in \"~0{~a~}\", and 5 is not one" (ours "~0{~a~}" 5))
@@ -7732,6 +7741,23 @@
                     "0] " (as-lines "" "11") "0] " (as-lines "" "(11 (+ 5 6))") "0] " (as-lines "")
                     "> " (as-lines "" "((11 (+ 5 6)) (ERROR \"deep\") (LIST * +))" "> "))
        (debugged (format nil "(error \"deep\")~%(+ 5 6)~%(list * +)~%abort~%(list * + ++)~%")))
+;; The debugger's own lines are written as the standard has the printer's
+;; variables, whatever they hold where the form stopped: a printer that
+;; refuses what has no text to read back does not keep the debugger from
+;; naming its thread, and the condition's type is in capitals. What is
+;; typed there is printed by the variables as they are: 255 in sixteens.
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "boom 255" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "FF") "0] " (as-lines "" "> "))
+       (debugged (format nil "(let ((*print-readably* t) (*print-base* 16) (*print-case* :downcase) (*print-level* 0)) ~
+                              (error \"boom ~~D\" 255))~%255~%0~%")))
+;; So is what a type of condition says with a function of its own (:REPORT), which writes when it is
+;; asked: the debugger asks it as the standard has the variables.
+(define-condition told (error) ((n :initarg :n :reader told-n))
+  (:report (lambda (condition stream)
+             (format stream "it holds ~S and ~S" (told-n condition) :word))))
+(check (concatenate 'string "> " (entered "a TOLD" "it holds 255 and :WORD" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(let ((*print-base* 16) (*print-case* :downcase)) (error 'told :n 255))~%0~%")))
 ;; A form that is typed there is evaluated where the first one stopped:
 ;; what that one bound is bound. Its values are written as a listener
 ;; writes them, it can be more lines than one, and a number that is no
@@ -17702,6 +17728,23 @@ second
                (equal (key "(defmethod area ((s square) (n (eql 1))) 1)") (key "(defmethod area ((s square) (n (eql 2))) 1)"))
                (equal (key "(defmethod area ((s square)) 1)") (key "(defmethod area ((s square) n) 1)"))
                (equal (key "(defmethod area (s) 1)") (key "(defmethod area ((s t)) 1)")))))
+;; What a form defines is the same text whatever the printer's variables hold where somebody asks: two
+;; methods stay two under a *PRINT-LEVEL* that writes both as (# #), and a name keeps its letters. So does
+;; what a form takes back, which is held against those texts.
+(flet ((key (text)
+         (clara.system::key-of (read-from-string text) *package*)))
+  (let ((square (key "(defmethod area ((s square) (n (eql 255))) 1)"))
+        (circle (key "(defmethod area ((s circle) (n (eql 255))) 1)"))
+        (taken (clara.system::taken-back '(fmakunbound 'area))))
+    (check '(t t nil t ("DEFUN AREA" "DEFMACRO AREA" "DEFGENERIC AREA" ("DEFMETHOD AREA ")))
+           (let ((*print-level* 1) (*print-length* 1) (*print-case* :downcase) (*print-base* 16) (*print-radix* t)
+                 (*print-readably* t) (*print-escape* nil))
+             (list (equal square (key "(defmethod area ((shape square) (n (eql 255))) 2)"))
+                   (equal circle (key "(defmethod area ((shape circle) (n (eql 255))) 2)"))
+                   (equal (key "(defmethod area ((s square) (n (eql 255))) 1)")
+                          (key "(defmethod area ((s circle) (n (eql 255))) 1)"))
+                   (equal taken (clara.system::taken-back '(fmakunbound 'area)))
+                   (clara.system::taken-back '(fmakunbound 'area)))))))
 ;; A function (SETF name) that DEFUN makes is a definition of its own,
 ;; beside the function of the name alone and a method of that name.
 (flet ((key (text)
@@ -18156,8 +18199,15 @@ second
 (check '(t nil nil) (list (and (clara.system::as-text (make-list 5000 :initial-element 'cl-user::item)) t)
                           (clara.system::as-text (make-list 15000 :initial-element 'cl-user::item))
                           (clara.system::as-text (make-list 100 :initial-element (make-string 1000 :initial-element #\x)))))
-;; Nothing is text on trust: what does not read back as it was is none. (Here a number, to a reader that counts in sixteens.)
-(check '("17" nil) (list (clara.system::as-text 17) (let ((*read-base* 16)) (clara.system::as-text 17))))
+;; The text is for another world, which reads it as the standard has the reader. So it is written that way,
+;; and held against what such a reader makes of it, whatever this world's printer and reader hold: a 17 that
+;; is written in sixteens and read back in sixteens would be an 11 over there.
+(check '("17" "17" "17" "FOUR" "(1 (2 (3)))")
+       (list (clara.system::as-text 17)
+             (let ((*read-base* 16)) (clara.system::as-text 17))
+             (let ((*read-base* 16) (*print-base* 16) (*print-radix* t)) (clara.system::as-text 17))
+             (let ((*print-case* :downcase)) (clara.system::as-text 'cl-user::four))
+             (let ((*print-level* 1) (*print-length* 1)) (clara.system::as-text '(1 (2 (3)))))))
 ;; Names in lines that fit, and a line that says there are more than were said.
 (check '(() ("one") ("one, two")) (mapcar #'clara.system::name-lines '(() ("one") ("one" "two"))))
 (let ((lines (clara.system::name-lines (loop for i below 40 collect (format nil "A-NAME-OF-SOME-LENGTH-~D" i)))))
@@ -18367,6 +18417,13 @@ second
 (check '("the world that was made again" nil nil t t)
        (list (on-disk *machine-disk* "/clara/clara.image") (on-disk *machine-disk* "/clara/carried")
              (on-disk *machine-disk* "/clara/starts") (in-order-p *machine-disk*) clara.system::*follows*))
+;; The account is read as it was written, in tens, whatever the reader holds in the world that reads it.
+(let ((clara.fat:*volume* clara.system::*boot-volume*))
+  (clara.system::write-text "/clara/carried"
+                            (format nil "(:carried \"0.0.0-host\" \"0.0.1-new\")~%(:later \"in tens\" 10)~%"))
+  (check '((:carried "0.0.0-host" "0.0.1-new") (:later "in tens" 10))
+         (let ((*read-base* 16)) (clara.system::read-carried)))
+  (clara.fat:remove-file "/clara/carried"))
 ;; An account that was written for another system is not this one's, and
 ;; one that says nothing of the old world's names says that all are here.
 (trial-disk (format nil "(:carried \"0.0.0-host\" \"0.0.9-another\")~%(:name \"COMMON-LISP-USER\" \"NEVER-DEFINED-HERE\" :function)~%"))
@@ -18624,6 +18681,16 @@ second
                 (search (format nil "home:   (defun lost () 1)~%home:     its package, NO-SUCH-PACKAGE-ANYWHERE, is not there~%") said)
                 t)))
 (check '(:in-the-right-one) *order*)
+;; The package is named in the letters that it has, whatever *PRINT-CASE* holds where the file is loaded:
+;; it is the name that FIND-PACKAGE is asked for when the form is tried again. The file is loaded in a
+;; thread of its own, which sees what a SETQ at a prompt left, and not what a LET binds around the start.
+(one-disk (home-tree (list "defined.lisp" (format nil "(cl:in-package #:no-such-package-anywhere)~%(defun lost () 1)~%"))))
+(clara.host:set-start-state)
+(let ((said (unwind-protect (progn (setf (sb-ext:symbol-global-value '*print-case*) :downcase)
+                                   (said-by-all #'clara.system:start))
+              (setf (sb-ext:symbol-global-value '*print-case*) :upcase))))
+  (check t (and (search (format nil "home:   (defun lost () 1)~%home:     its package, NO-SUCH-PACKAGE-ANYWHERE, is not there~%") said)
+                t)))
 
 ;; A saved world that did not come to its prompt is passed over by the
 ;; handoff, and a world is made in its place. The first time the saved one

@@ -1960,6 +1960,40 @@ Rules:
   - A text of the self-test, an entry of tools/language.txt or a test
     that changes a readtable's case binds `*READTABLE*` to a copy first.
     Every form that is read after it would be read by the change.
+- The printer's variables and `*READ-BASE*` (Julio's issue #468;
+  DESIGN.md has what was decided, "The printer's variables and
+  `*READ-BASE*`").
+  - Whatever prints asks the nine once, with `lisp_print_how`
+    (kernel/lisp/print.c), and gives every round of the printer the same
+    `struct lisp_print_how`. The substrate's own words go through
+    `lisp_print` and `lisp_princ`, which ask no variable.
+  - A tenth variable of the printer changes all of these together: the
+    structure in kernel/lisp/lisp.h, `lisp_print_plainly`,
+    `lisp_print_how` and `lisp_print_bind` in print.c, `%plainly` and
+    `%written` in lisp/boot.lisp, `plainly` in lisp/listener.lisp, and
+    WITH-STANDARD-IO-SYNTAX. A method of PRINT-OBJECT sees it when
+    `left_to_lisp` notes it too (`LISP_FOUND_...`).
+  - Lisp that makes the words of a condition wraps the FORMAT in
+    `%plainly`. The words keep the standard's values of the nine.
+  - lisp/system.lisp makes every text that it keeps or compares with
+    `standard-text` or `as-text`, never with a bare `format nil`. A
+    `*PRINT-LEVEL*` of 1 makes one key of two methods.
+  - The debugger writes its own lines inside `plainly`. A form that is
+    typed there prints by the variables.
+  - A text of the self-test, an entry of tools/language.txt or a test
+    binds a variable of the printer or `*READ-BASE*` with LET, and never
+    sets it. Every form after a `setq` would be read or printed by it.
+    The manual's session sets `*print-base*` and sets it back two lines
+    later, to show what a prompt does.
+  - A LET in a host test does not reach another thread. The system
+    loads a file of /home in a thread of its own: a test of what that
+    thread writes sets the variable with
+    `(setf (sb-ext:symbol-global-value ...))` and sets it back, as a
+    `setq` at a prompt does.
+  - The host's thread object writes itself by a method of its own
+    (lisp/host/clara.lisp). So only a kernel shows whether the debugger
+    names its thread while `*PRINT-READABLY*` is true: tools/session.txt
+    enters the debugger that way.
 - Floats (Julio's issue #280; DESIGN.md has what was decided). A float
   is a single one, 32 bits in the upper half of an immediate word
   (`LISP_SINGLE`, lisp.h), or a double one, an object of the type
@@ -2220,13 +2254,12 @@ Rules:
   calls no function of FORMATTER's, which has nothing to work with
   until the file is loaded.
 - WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
-  variables of the reader and the printer that there are, `*PACKAGE*`,
-  `*READ-EVAL*`, `*READ-SUPPRESS*` and `*READTABLE*` so far. A variable
-  of either that
-  is added, a
-  `*PRINT-BASE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound there to
-  the value that the standard gives it, in the same change, with a form
-  in tools/language.txt that binds it otherwise around the macro.
+  variables of the reader and the printer that there are: fourteen of
+  the standard's twenty-one since 0.0.155. A variable of either that is
+  added, a `*PRINT-CIRCLE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound
+  there to the value that the standard gives it, in the same change,
+  with a form in tools/language.txt that binds it otherwise around the
+  macro.
 - An instance follows its class at two places and no others: a look at a
   slot (`current`) and a call of a generic function with it
   (`class-in-call`, from `dispatch` and `applicable`). CLASS-OF changes

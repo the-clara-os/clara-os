@@ -399,6 +399,29 @@ Backtrace for: #<THREAD "listener">
 1: ((LAMBDA NIL))
 ^A top
 0] top
+> (define-condition too-deep (error) ((depth :initarg :depth :reader depth-of)) ; the debugger writes its own lines by the
+    (:report (lambda (c stream) (format stream "~S is too ~S" (depth-of c) :deep)))) ; standard's values of the printer's
+TOO-DEEP
+> (let ((*print-readably* t) (*print-base* 16) (*print-case* :downcase)) (error 'too-deep :depth 255)) ; variables, and a value as they are
+
+debugger invoked on a TOO-DEEP in thread #<THREAD "listener">:
+ 255 is too :DEEP
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+^A (list 255 'word)
+0] (list 255 'word)
+(FF word)
+^A backtrace 1
+0] backtrace 1
+Backtrace for: #<THREAD "listener">
+0: ((LAMBDA NIL))
+^A top
+0] top
 > (setq clara.listener:*debugger* nil)                                   ; and without it a form that fails is given up
 NIL
 > (car 7)

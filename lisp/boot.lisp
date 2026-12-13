@@ -84,10 +84,12 @@
           make-broadcast-stream broadcast-stream-streams
           write-string write-char write-line terpri fresh-line
           prin1 princ print write write-to-string format formatter finish-output force-output clear-output
+          *print-escape* *print-readably* *print-base* *print-radix* *print-case* *print-gensym* *print-array*
+          *print-level* *print-length* print-not-readable print-not-readable-object
           make-string-output-stream get-output-stream-string with-output-to-string
           make-string-input-stream with-input-from-string with-open-stream
           read-char unread-char peek-char read-char-no-hang listen clear-input read-line
-          read read-preserving-whitespace read-from-string *read-eval* *read-suppress*
+          read read-preserving-whitespace read-from-string *read-eval* *read-suppress* *read-base*
           read-delimited-list *readtable* readtable readtablep copy-readtable readtable-case
           with-standard-io-syntax
           y-or-n-p yes-or-no-p
@@ -341,6 +343,50 @@
 
 (defun endp (list) (null list))
 
+;;; The variables of the printer, and the base of the reader
+;;;
+;;; How an object is written is what nine variables say, as Common Lisp
+;;; has them. The printer is in C and asks them once for each piece of
+;;; writing (kernel/lisp/print.c, which says what each one does). They are
+;;; here, this early in the file, because the functions below bind them.
+;;; A variable that holds what is no value of its own, a base of 40, counts
+;;; as the value it has here: the printer refuses nothing, since every
+;;; error is told by it.
+;;;
+;;; The other seven variables of the standard's printer are not here, and
+;;; say so when they are asked for: *PRINT-CIRCLE* (issue #439), and
+;;; *PRINT-PRETTY*, *PRINT-LINES*, *PRINT-MISER-WIDTH*, *PRINT-RIGHT-MARGIN*
+;;; and *PRINT-PPRINT-DISPATCH*, which are a pretty printer's (issue #201).
+(defvar *print-escape* t)     ; for the reader, with quotes, bars and packages; NIL writes for a person
+(defvar *print-readably* nil) ; only what reads back as the same object: anything else is PRINT-NOT-READABLE
+(defvar *print-base* 10)      ; the base that an integer is written in, from 2 to 36
+(defvar *print-radix* nil)    ; an integer says which base it is in: 10. #b101 #o17 #xFF #3r102
+(defvar *print-case* :upcase) ; the letters of a name: :UPCASE, :DOWNCASE or :CAPITALIZE
+(defvar *print-gensym* t)     ; #: before a symbol that is in no package
+(defvar *print-array* t)      ; the elements of a vector or an array that is no string; NIL writes #< and a type
+(defvar *print-level* nil)    ; how deep lists, vectors, arrays and structures are written: # stands for a deeper one
+(defvar *print-length* nil)   ; how many elements of each are written: ... stands for the rest
+
+;; The base that the reader takes an integer to be written in, from 2 to
+;; 36: with 16 here, FF is 255 and 1E2 is 482. A number with a point is in
+;; base ten whatever this says, 10. as much as 1.5, and so is what follows
+;; #b, #o, #x and #nr in its own base. The reader asks at the start of
+;; every form (kernel/lisp/read.c).
+(defvar *read-base* 10)
+
+;; What a condition says is for a person, and is read wherever the
+;; condition ends up: at a prompt, in a log, in another thread. It is made
+;; when the condition is made, so it is written as the standard's values
+;; of the nine have it, whatever a program has bound them to there: a
+;; number in tens, and an object that has no text which reads back as
+;; itself. ERROR, SIGNAL and WARN do the same for a control string of
+;; theirs (kernel/lisp/builtin.c), and so does what the substrate says in
+;; words of its own.
+(defmacro %plainly (&body body)
+  `(let ((*print-escape* t) (*print-readably* nil) (*print-base* 10) (*print-radix* nil) (*print-case* :upcase)
+         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil))
+     ,@body))
+
 ;; A TYPE-ERROR that says in words what was wrong: what was given, the type
 ;; that was wanted, and a control string with its arguments. The condition
 ;; is the one that (error 'simple-type-error :datum ... :expected-type ...
@@ -349,7 +395,7 @@
 ;; every argument: where the evaluator walks this file, that way is some
 ;; 470 collections for one refusal.
 (defun %type-error (datum expected control &rest arguments)
-  (error (%make-condition 'simple-type-error (apply #'format nil control arguments)
+  (error (%make-condition 'simple-type-error (%plainly (apply #'format nil control arguments))
                           (list 'format-control control 'format-arguments arguments
                                 'datum datum 'expected-type expected))))
 
@@ -1893,10 +1939,10 @@
       (setq index (%past-blanks string index end))
       (unless (and integer (= index end))
         (error (%make-condition 'parse-error
-                                (format nil (if integer
-                                                "PARSE-INTEGER found more than an integer in ~S"
-                                                "PARSE-INTEGER found no integer in ~S")
-                                        string)
+                                (%plainly (format nil (if integer
+                                                          "PARSE-INTEGER found more than an integer in ~S"
+                                                          "PARSE-INTEGER found no integer in ~S")
+                                                  string))
                                 nil))))
     (values integer index)))
 
@@ -2701,7 +2747,7 @@
     (tagbody
      next
        (setq %gentemp-counter (1+ %gentemp-counter))
-       (let ((name (%string-append prefix (princ-to-string %gentemp-counter))))
+       (let ((name (%string-append prefix (%format "~D" %gentemp-counter)))) ; in tens, whatever *PRINT-BASE* is
          (unless (nth-value 1 (find-symbol name package))
            (return (values (intern name package)))))
        (go next))))
@@ -2886,10 +2932,11 @@
           ((eq report '%said)
            (let ((control (getf values 'format-control)))
              (if (stringp control)
-                 (apply #'format nil control (getf values 'format-arguments)))))
+                 (%plainly (apply #'format nil control (getf values 'format-arguments))))))
           (t (let ((condition (%make-condition type nil values)))
-               (with-output-to-string (stream)
-                 (funcall report condition stream)))))))
+               (%plainly
+                 (with-output-to-string (stream)
+                   (funcall report condition stream))))))))
 
 (defun make-condition (type &rest arguments)
   (let ((slots (%slots type)) (values nil))
@@ -3002,6 +3049,16 @@
     (cadr found)))
 (define-condition end-of-file (stream-error) ())
 (define-condition parse-error (error) ())
+
+;; *PRINT-READABLY* asked for a text that reads back as the same object,
+;; and the printer came to an object that has none: a function, a package,
+;; a stream, an instance of a class. The condition keeps the object. The
+;; printer in C makes it with these words too (kernel/lisp/builtin.c).
+(define-condition print-not-readable (error)
+  ((object :initarg :object :reader print-not-readable-object))
+  (:report (lambda (condition stream)
+             (format stream "~S has no text that reads back as the same object, which *PRINT-READABLY* asks for"
+                     (print-not-readable-object condition)))))
 (define-condition reader-error (parse-error stream-error) ())
 
 (defmacro ignore-errors (&body body)
@@ -3216,17 +3273,72 @@
   object)
 
 ;; WRITE and WRITE-TO-STRING say how an object is written with keyword
-;; arguments. :ESCAPE tells PRIN1's text, which the reader takes back, from
-;; PRINC's, which is for a person. It is true where it is not given: no
-;; variable of the printer is here yet (issue #468), and that is the value
-;; the standard begins *PRINT-ESCAPE* with. The other keyword arguments
-;; that Common Lisp gives the two wait for their variables, and are refused
-;; until then.
-(defun write-to-string (object &key (escape t))
-  (if escape (prin1-to-string object) (princ-to-string object)))
+;; arguments, one for each of the nine variables of the printer: the
+;; variable is bound to its argument while the object is written, and
+;; stays as it is without one. PRIN1 and PRINT bind *PRINT-ESCAPE* to T in
+;; that way, and PRINC binds it and *PRINT-READABLY* to NIL (in C, since
+;; they are in every FORMAT). An argument that is no value of its variable
+;; is refused here with a TYPE-ERROR, where the variable itself would be
+;; taken for the standard's value.
+;;
+;; Five more arguments of the standard's speak to what is not here:
+;; :PRETTY, :LINES, :MISER-WIDTH and :RIGHT-MARGIN to a pretty printer
+;; (issue #201), and :CIRCLE to a printer that looks for what it meets
+;; twice (issue #439). NIL is how this printer writes, so NIL is taken and
+;; anything else is refused. The sixteenth, :PPRINT-DISPATCH, wants a table
+;; of the pretty printer's, and there is none to give.
+(defun %unwritten (who keyword value words)
+  (if value
+      (error "~A ~A, which ~S ~S is for" who words keyword value)))
 
-(defun write (object &key stream (escape t))
-  (write-string (write-to-string object :escape escape) stream)
+(defun %written (object array base letters circle escape gensym length level lines miser-width pretty radix readably
+                 right-margin who)
+  (or (eql base *print-base*)
+      (and (integerp base) (<= 2 base 36))
+      (%type-error base '(integer 2 36)
+                   "~A writes integers in a base from 2 to 36, and ~S is not one" who base))
+  (or (eq letters *print-case*)
+      (member letters '(:upcase :downcase :capitalize))
+      (%type-error letters '(member :upcase :downcase :capitalize)
+                   "~A writes the letters of a name by :UPCASE, :DOWNCASE or :CAPITALIZE, and ~S is none of them"
+                   who letters))
+  (or (eql length *print-length*)
+      (null length)
+      (and (integerp length) (>= length 0))
+      (%type-error length '(or null (integer 0))
+                   "~A writes as many elements as an integer from 0 on says, or all of them for NIL, and ~S is neither"
+                   who length))
+  (or (eql level *print-level*)
+      (null level)
+      (and (integerp level) (>= level 0))
+      (%type-error level '(or null (integer 0))
+                   "~A writes as deep as an integer from 0 on says, or all the way for NIL, and ~S is neither"
+                   who level))
+  (%unwritten who :pretty pretty "has no pretty printer")
+  (%unwritten who :lines lines "has no pretty printer")
+  (%unwritten who :miser-width miser-width "has no pretty printer")
+  (%unwritten who :right-margin right-margin "has no pretty printer")
+  (%unwritten who :circle circle "does not look for what an object holds twice")
+  (let ((*print-array* array) (*print-base* base) (*print-case* letters) (*print-escape* escape)
+        (*print-gensym* gensym) (*print-length* length) (*print-level* level) (*print-radix* radix)
+        (*print-readably* readably))
+    ;; *PRINT-READABLY* counts as *PRINT-ESCAPE*, and PRINC-TO-STRING would bind it to NIL.
+    (if (or escape readably) (prin1-to-string object) (princ-to-string object))))
+
+(defun write-to-string (object &key (array *print-array*) (base *print-base*) (case *print-case*) circle
+                                    (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
+                                    (level *print-level*) lines miser-width pretty (radix *print-radix*)
+                                    (readably *print-readably*) right-margin)
+  (%written object array base case circle escape gensym length level lines miser-width pretty radix readably
+            right-margin 'write-to-string))
+
+(defun write (object &key stream (array *print-array*) (base *print-base*) (case *print-case*) circle
+                          (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
+                          (level *print-level*) lines miser-width pretty (radix *print-radix*)
+                          (readably *print-readably*) right-margin)
+  (write-string (%written object array base case circle escape gensym length level lines miser-width pretty radix
+                          readably right-margin 'write)
+                stream)
   object)
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded
@@ -3655,16 +3767,30 @@
 
 ;; The variables that say how the reader reads and the printer writes, as
 ;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; four here: *PACKAGE*, which is COMMON-LISP-USER while the forms of the
-;; body run, *READ-EVAL*, which is T, *READ-SUPPRESS*, which is NIL, and
-;; *READTABLE*, which is the standard readtable.
-;; What the others would say, the base of a number, the case of a name,
-;; how deep into a list, this printer and this reader do in the standard's
-;; way whatever is bound, but for one: with *PRINT-READABLY* the standard's
-;; printer refuses what cannot be read back, and this one writes its #< as
-;; always.
+;; fourteen here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
+;; run, *READTABLE* is the standard readtable, *READ-EVAL* is T,
+;; *READ-SUPPRESS* is NIL, and *READ-BASE* and *PRINT-BASE* are 10. The
+;; printer's other eight are as they are when the system starts, but for
+;; one: *PRINT-READABLY* is T, so the body writes what reads back or fails
+;; with PRINT-NOT-READABLE. That is what the macro is for: a text that is
+;; written inside it is read back the same inside it, whatever the program
+;; around it has bound.
+;; What the other seven would say, this printer and this reader do in the
+;; standard's way whatever is bound: nothing is written prettily, nothing
+;; is looked for that an object holds twice, and a float with no letter is
+;; a single one (issues #201, #439 and #408).
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
+         (*print-array* t)
+         (*print-base* 10)
+         (*print-case* :upcase)
+         (*print-escape* t)
+         (*print-gensym* t)
+         (*print-length* nil)
+         (*print-level* nil)
+         (*print-radix* nil)
+         (*print-readably* t)
+         (*read-base* 10)
          (*read-eval* t)
          (*read-suppress* nil)
          (*readtable* %standard-readtable))
@@ -4337,7 +4463,7 @@
   (remove-if-not (lambda (restart) (%restart-for-p restart condition)) %*restarts*))
 
 (defun %control-error (control &rest arguments)
-  (error (%make-condition 'control-error (apply #'format nil control arguments) nil)))
+  (error (%make-condition 'control-error (%plainly (apply #'format nil control arguments)) nil)))
 
 ;; The restart to invoke: one that is given as itself has only to be in
 ;; force still, and a name stands for what FIND-RESTART finds.
@@ -4516,7 +4642,8 @@
   (let ((condition (apply #'%condition 'simple-warning datum arguments)))
     (unless (%of-type (%condition-type condition) 'warning)
       (error (%make-condition 'type-error
-                              (format nil "WARN wants a warning, and ~S is a condition of another type" condition)
+                              (%plainly (format nil "WARN wants a warning, and ~S is a condition of another type"
+                                                condition))
                               (list 'datum condition 'expected-type 'warning))))
     (restart-case (signal condition)
       (muffle-warning () :report "Skip the warning." (return-from warn nil)))

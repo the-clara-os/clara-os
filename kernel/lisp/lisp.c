@@ -3185,6 +3185,134 @@ static const struct {
       " (let ((*readtable* (copy-readtable))) (setf (readtable-case *readtable*) :invert)"
       " (list (readtable-case (copy-readtable nil)) (readtable-case (copy-readtable))))))",
       "(T NIL NIL :INVERT :INVERT :UPCASE T :UPCASE \"#<READTABLE {\" (5 READTABLE) (:UP (MEMBER :UPCASE :DOWNCASE :PRESERVE :INVERT)) 5 \"the standard readtable is not to be changed: COPY-READTABLE makes one that can be\" (\"ABC\" \"abc\") :UPCASE ((1 (2 A) \"x\" #(3)) #\\y) :END NIL (:UPCASE :INVERT))" },
+    /* the printer writes an integer in the base that *PRINT-BASE* holds, and with *PRINT-RADIX* it says which: a point after one in tens, #b, #o, #x or #NNr before another; a float is in tens always */
+    { "(list (let ((*print-base* 16)) (prin1-to-string '(255 -255 \"10\" #\\a 1.5 0))) (let ((*print-radix* t)) (mapcar"
+      " (lambda (base) (let ((*print-base* base)) (prin1-to-string '(10 -10 1.5)))) '(2 8 10 16 3 36))) (let"
+      " ((*print-base* 16) (*print-radix* t)) (princ-to-string 255)))",
+      "(\"(FF -FF \\\"10\\\" #\\\\a 1.5 0)\" (\"(#b1010 #b-1010 1.5)\" \"(#o12 #o-12 1.5)\" \"(10. -10. 1.5)\" \"(#xA #x-A 1.5)\" \"(#3r101 #3r-101 1.5)\" \"(#36rA #36r-A 1.5)\") \"#xFF\")" },
+    /* *PRINT-CASE* turns the capitals of a name, and of the printer's own words; *PRINT-GENSYM* leaves the #: off a symbol that is in no package; *PRINT-ESCAPE* is what PRIN1 and PRINC bind, and what WRITE asks */
+    { "(list (let ((*print-case* :downcase)) (list (prin1-to-string '(abc |Abc| :key nil t #\\Newline \"ABC\" car))"
+      " (princ-to-string '|Abc|) (prin1-to-string #'car))) (let ((*print-case* :capitalize)) (prin1-to-string"
+      " '(foo-bar foo1bar |a| :key one-2three))) (let ((*print-gensym* nil)) (list (prin1-to-string (make-symbol \"G\"))"
+      " (prin1-to-string :k))) (let ((*print-escape* nil)) (list (write-to-string '(\"a b\" #\\a |a b| :k))"
+      " (prin1-to-string \"a\") (princ-to-string \"a\"))) (let ((*print-escape* t)) (list (princ-to-string \"a\")"
+      " (write-to-string \"a\"))))",
+      "((\"(abc |Abc| :key nil t #\\\\Newline \\\"ABC\\\" car)\" \"abc\" \"#<function car>\") \"(Foo-Bar Foo1bar |a| :Key One-2three)\" (\"G\" \":K\") (\"(a b a a b K)\" \"\\\"a\\\"\" \"a\") (\"a\" \"\\\"a\\\"\"))" },
+    /* a name that could be read as a number has bars: one that is a number in tens, and one that is a number in the base that the printer writes in */
+    { "(mapcar (lambda (base) (let ((*print-base* base)) (prin1-to-string '(|101| face |1F| |7| zz |+1| |1.5|"
+      " |1E5|)))) '(2 10 16 36))",
+      "(\"(|101| FACE |1F| |7| ZZ |+1| |1.5| |1E5|)\" \"(|101| FACE |1F| |7| ZZ |+1| |1.5| |1E5|)\" \"(|101| |FACE| |1F| |7| ZZ |+1| |1.5| |1E5|)\" \"(|101| |FACE| |1F| |7| |ZZ| |+1| |1.5| |1E5|)\")" },
+    /* *PRINT-LEVEL*: a list or a vector that lies deeper than that is a #, and nothing else is */
+    { "(list (let ((*print-level* 1)) (prin1-to-string '(1 (2 (3)) #(4 (5)) \"s\" . 6))) (let ((*print-level* 0))"
+      " (mapcar #'prin1-to-string '((1) 1 \"s\" #(1) nil a))) (let ((*print-level* 2)) (prin1-to-string '(1 (2 (3 (4)))"
+      " #(5 #(6 #(7)))))))",
+      "(\"(1 # # \\\"s\\\" . 6)\" (\"#\" \"1\" \"\\\"s\\\"\" \"#\" \"NIL\" \"A\") \"(1 (2 #) #(5 #))\")" },
+    /* *PRINT-LENGTH*: what a list, a vector or a row of an array has beyond that many is three points, a string and a vector of bits are written whole, and each dimension of an array is a level */
+    { "(list (let ((*print-length* 2)) (mapcar #'prin1-to-string '((1 2 3) (1 2) (1 2 . 3) (1 . 2) #(1 2 3) #(1 2)"
+      " \"abc\" #*101))) (let ((*print-length* 0)) (mapcar #'prin1-to-string '((1) nil #() #(1) (1 . 2)))) (let"
+      " ((*print-level* 1) (*print-length* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4)))))"
+      " (let ((*print-length* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (let"
+      " ((*print-level* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (let"
+      " ((*print-level* 0)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))))",
+      "((\"(1 2 ...)\" \"(1 2)\" \"(1 2 . 3)\" \"(1 . 2)\" \"#(1 2 ...)\" \"#(1 2)\" \"\\\"abc\\\"\" \"#*101\") (\"(...)\" \"NIL\" \"#()\" \"#(...)\" \"(...)\") \"#2A(# ...)\" \"#2A((1 ...) ...)\" \"#2A(# #)\" \"#\")" },
+    /* *PRINT-ARRAY*: without it an array is its type, as TYPE-OF says it, and its address; a string is written all the same */
+    { "(let ((*print-array* nil)) (mapcar (lambda (x) (let ((text (prin1-to-string x))) (subseq text 0 (1+ (or"
+      " (position #\\{ text) (1- (length text))))))) (list #(1 2) \"str\" (make-array '(2 2)) #*101 (make-array 2"
+      " :fill-pointer 1) (make-array 3 :element-type 'bit :fill-pointer 2) (make-array '(2 2) :adjustable t)"
+      " (make-array nil) (list 1 #(2)))))",
+      "(\"#<(SIMPLE-VECTOR 2) {\" \"\\\"str\\\"\" \"#<(SIMPLE-ARRAY T (2 2)) {\" \"#<(SIMPLE-BIT-VECTOR 3) {\" \"#<(VECTOR T 2) {\" \"#<(BIT-VECTOR 3) {\" \"#<(ARRAY T (2 2)) {\" \"#<(SIMPLE-ARRAY T NIL) {\" \"(1 #<(SIMPLE-VECTOR 1) {\")" },
+    /* *PRINT-READABLY*: everything is written to be read back, whatever the other variables say, and what has no such text is refused with a PRINT-NOT-READABLE that holds it, before anything is written; PRINC and ~A ask for no such thing, and neither does what a condition says */
+    { "(let ((*print-readably* t)) (list (prin1-to-string \"a\") (princ-to-string \"a\") (write-to-string '(1 #\\a |x y|"
+      " \"s\") :escape nil) (let ((*print-gensym* nil)) (prin1-to-string (make-symbol \"G\"))) (let ((*print-level* 0)"
+      " (*print-length* 0) (*print-array* nil)) (prin1-to-string '(1 #(2 (3))))) (format nil \"~A\" #'car)"
+      " (princ-to-string #'car) (handler-case (prin1-to-string #'car) (print-not-readable (c) (eq"
+      " (print-not-readable-object c) #'car))) (handler-case (format nil \"~S\" (list 1 (make-hash-table)))"
+      " (print-not-readable (c) (hash-table-p (print-not-readable-object c)))) (handler-case (print #'car)"
+      " (print-not-readable () :refused)) (handler-case (error \"~S\" #'car) (error (c) (princ-to-string c)))))",
+      "(\"\\\"a\\\"\" \"a\" \"(1 #\\\\a |x y| \\\"s\\\")\" \"#:G\" \"(1 #(2 (3)))\" \"#<FUNCTION CAR>\" \"#<FUNCTION CAR>\" T T :REFUSED \"#<FUNCTION CAR>\")" },
+    /* PRINT-NOT-READABLE keeps the object, wherever it stood in what was to be written, and says so in words */
+    { "(list (handler-case (write-to-string #'car :readably t) (print-not-readable (c) (list (eq"
+      " (print-not-readable-object c) #'car) (princ-to-string c)))) (handler-case (write-to-string (list (find-package"
+      " \"COMMON-LISP\")) :readably t) (print-not-readable (c) (packagep (print-not-readable-object c)))) (handler-case"
+      " (error 'print-not-readable :object 5) (error (c) (print-not-readable-object c))))",
+      "((T \"#<FUNCTION CAR> has no text that reads back as the same object, which *PRINT-READABLY* asks for\") T 5)" },
+    /* WRITE and WRITE-TO-STRING bind the variables that their keywords name, and no others */
+    { "(list (write-to-string 255 :base 16 :radix t) (write-to-string 'abc :case :downcase) (write-to-string \"a\""
+      " :escape nil) (write-to-string '(1 (2 (3)) 4) :level 1 :length 2) (write-to-string (make-symbol \"G\") :gensym"
+      " nil) (let ((text (write-to-string #(1) :array nil))) (subseq text 0 18)) (with-output-to-string (s) (write 10"
+      " :stream s :base 2) (write 'a :stream s :escape nil :case :downcase)) (write-to-string 1 :pretty nil :circle"
+      " nil :lines nil :miser-width nil :right-margin nil) (let ((*print-base* 16)) (write-to-string 255 :base 10"
+      " :radix nil)) (let ((*print-level* 0)) (write-to-string '(1) :level nil)))",
+      "(\"#xFF\" \"abc\" \"a\" \"(1 # ...)\" \"G\" \"#<(SIMPLE-VECTOR 1\" \"1010a\" \"1\" \"255\" \"(1)\")" },
+    /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR, and the five that ask for what is not here are taken when they ask for nothing */
+    { "(list (handler-case (write-to-string 1 :base 1) (type-error (c) (list (type-error-datum c)"
+      " (type-error-expected-type c)))) (handler-case (write-to-string 1 :case :up) (type-error (c) (list"
+      " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1) (type-error"
+      " (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :length 'x)"
+      " (type-error (c) (type-error-datum c))) (handler-case (write-to-string 1 :pretty t) (error (c) (princ-to-string"
+      " c))) (handler-case (write-to-string 1 :circle t) (error (c) (princ-to-string c))) (handler-case"
+      " (write-to-string 1 :bogus t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :base) (error"
+      " (c) (princ-to-string c))))",
+      "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"WRITE-TO-STRING has no pretty printer, which :PRETTY T is for\" \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd number of keyword arguments\")" },
+    /* a variable that holds what it cannot hold counts as what the standard gives it: the printer refuses nothing, since every error is said with it; and a keyword of WRITE may say again what its variable holds */
+    { "(let ((*print-base* 99) (*print-case* :up) (*print-level* -1) (*print-length* 'x) (*print-radix* 5)"
+      " (*print-escape* 0)) (list (prin1-to-string '(10 abc (1 (2)))) (write-to-string '(10 \"s\")) (write-to-string 10"
+      " :base 99 :case :up :level -1 :length 'x)))",
+      "(\"(10. ABC (1. (2.)))\" \"(10. \\\"s\\\")\" \"10.\")" },
+    /* what a condition says is made when the condition is made, as the standard has the variables: an error reads the same wherever it comes up, and GENSYM counts in tens */
+    { "(let ((*print-base* 16) (*print-radix* t) (*print-case* :downcase) (*print-level* 0) (*print-length* 0)"
+      " (*print-escape* nil)) (list (handler-case (error \"~S and ~A in ~D\" '(a \"b\" 255) 255 255) (error (c)"
+      " (princ-to-string c))) (handler-case (car 255) (error (c) (princ-to-string c))) (handler-case (symbol-value"
+      " 'no-such-variable-here) (error (c) (princ-to-string c))) (handler-case (parse-integer \"ff\") (error (c)"
+      " (princ-to-string c))) (handler-case (the-function-that-is-not) (error (c) (princ-to-string c)))"
+      " (handler-case (nthcdr -255 nil) (error (c) (princ-to-string c))) (let"
+      " ((*gensym-counter* 255)) (symbol-name (gensym \"G\"))) (format nil \"~D ~A ~S\" 255 255 255)))",
+      "(\"(A \\\"b\\\" 255) and 255 in 255\" \"CAR wants a list, and 255 is not one\" \"the variable NO-SUCH-VARIABLE-HERE has no value\" \"PARSE-INTEGER found no integer in \\\"ff\\\"\" \"the function THE-FUNCTION-THAT-IS-NOT is not defined\" \"NTHCDR takes a count, an integer that is not negative, and -255 is not one\" \"G255\" \"255 #xFF #xFF\")" },
+    /* *READ-BASE*: the digits of the base make an integer, before a float is looked for; a point makes the number one in tens; a name is whatever is neither; and the reader asks at every form */
+    { "(list (let ((*read-base* 16)) (mapcar #'read-from-string '(\"ff\" \"10\" \"1e2\" \"10.\" \"1.5\" \"-a\" \"+f\" \"#b11\""
+      " \"#10r12\" \"#xff\" \"1e2.\"))) (let ((*read-base* 16)) (mapcar (lambda (text) (symbolp (read-from-string text)))"
+      " '(\"g1\" \"1g\" \"f.f\" \"ff\" \"\\\\ff\" \"|ff|\"))) (let ((*read-base* 8)) (list (read-from-string \"17\") (symbolp"
+      " (read-from-string \"18\")) (read-from-string \"18.\") (read-from-string \"1.8\"))) (let ((*read-base* 2)) (list"
+      " (read-from-string \"101\") (symbolp (read-from-string \"102\")) (read-from-string \"(10 11)\"))) (let ((*read-base*"
+      " 36)) (list (read-from-string \"z\") (read-from-string \"10\") (symbolp (read-from-string \"z-z\")))) (let"
+      " ((*read-base* 99)) (read-from-string \"10\")) (let ((*read-base* nil)) (read-from-string \"10\")) (let"
+      " ((*read-base* 16) (*print-base* 16)) (equal (read-from-string (prin1-to-string '(255 face |FACE| 1.5 \"10\""
+      " -16))) '(255 face |FACE| 1.5 \"10\" -16))) (let ((*read-base* 16)) (with-input-from-string (in"
+      " \"10 (setq *read-base* 8) 10 10\") (list (read in) (eval (read in)) (read in) (read in)))))",
+      "((255 16 482 10 1.5 -10 15 3 12 255 |1E2.|) (T T T NIL T T) (15 T 18 1.8) (5 T (2 3)) (35 36 T) 10 10 T (16 8 8 8))" },
+    /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the seven that nothing here reads are not there */
+    { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*"
+      " *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let ((*print-base* 2)"
+      " (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil)"
+      " (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2)) (with-standard-io-syntax (list"
+      " (prin1-to-string (list 10 'car \"s\" #(1) (make-symbol \"G\"))) (read-from-string \"10\")))) (list *print-base*"
+      " *print-radix* *print-case* *print-escape* *print-gensym* *print-array* *print-level* *print-length*"
+      " *print-readably* *read-base*) (mapcar #'boundp '(*print-circle* *print-pretty* *print-lines*"
+      " *print-miser-width* *print-right-margin* *print-pprint-dispatch* *read-default-float-format*)))",
+      "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL NIL 10) (NIL NIL NIL NIL NIL NIL NIL))" },
+    /* a function that writes an object for the printer is called with the variables as the printer had them where it came to the object: the escape of ~A or of ~S, the tens of ~D whatever *PRINT-BASE* holds, a base that WRITE named, and of *PRINT-LEVEL* what is left below the object */
+    { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
+      " (symbol-function 'cl::%object-text) #'not)) (m (make-marked))) (unwind-protect (progn"
+      " (cl::%set-symbol-function 'cl::%object-text (lambda (object) (let ((seen (list *print-escape* *print-readably*"
+      " *print-base* *print-radix* *print-case* *print-gensym* *print-array* *print-level* *print-length*)))"
+      " (with-standard-io-syntax (princ-to-string seen))))) (list (prin1-to-string m) (princ-to-string m) (let"
+      " ((*print-base* 16) (*print-radix* t) (*print-case* :downcase) (*print-gensym* nil) (*print-array* nil)"
+      " (*print-level* 3) (*print-length* 5)) (prin1-to-string (list 1 (list m)))) (format nil \"~A ~S ~D\" m m m) (let"
+      " ((*print-base* 16) (*print-radix* t)) (format nil \"~D\" m)) (let"
+      " ((*print-readably* t) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil) (*print-level* 1)"
+      " (*print-length* 1)) (prin1-to-string (list m))) (let ((*print-level* 1)) (list (prin1-to-string (list m))"
+      " (prin1-to-string (list (list m))) (prin1-to-string (vector m)))) (write-to-string m :escape nil :base 2 :level"
+      " 4) (list *print-escape* *print-base* *print-level*))) (cl::%set-symbol-function 'cl::%object-text old))))",
+      "(\"(T NIL 10 NIL UPCASE T T NIL NIL)\" \"(NIL NIL 10 NIL UPCASE T T NIL NIL)\" \"(#x1 ((T NIL 16 T DOWNCASE NIL NIL 1 5)))\" \"(NIL NIL 10 NIL UPCASE T T NIL NIL) (T NIL 10 NIL UPCASE T T NIL NIL) (NIL NIL 10 NIL UPCASE T T NIL NIL)\" \"(NIL NIL 10 NIL UPCASE T T NIL NIL)\" \"((T T 10 NIL UPCASE NIL NIL 0 1))\" (\"((T NIL 10 NIL UPCASE T T 0 NIL))\" \"(#)\" \"#((T NIL 10 NIL UPCASE T T 0 NIL))\") \"(NIL NIL 2 NIL UPCASE T T 4 NIL)\" (T 10 NIL))" },
+    /* a structure is written like a list, with a # below the level and three points beyond the length; one that holds itself ends in a # where the printer goes no deeper, and is refused when it is to be read back */
+    { "(progn (defstruct spot x (y 2) z) (let ((s (make-spot :x '(1 (2)) :z \"z\")) (ring (make-spot))) (setf (spot-x"
+      " ring) ring) (list (let ((*print-level* 1)) (prin1-to-string s)) (let ((*print-level* 0)) (prin1-to-string s))"
+      " (let ((*print-length* 2)) (prin1-to-string s)) (let ((*print-length* 0)) (prin1-to-string s)) (let"
+      " ((*print-case* :downcase) (*print-base* 2)) (prin1-to-string s)) (let ((*print-level* 1)) (prin1-to-string"
+      " (list s))) (length (prin1-to-string ring)) (let ((*print-level* 2)) (prin1-to-string ring)) (handler-case"
+      " (write-to-string ring :readably t) (print-not-readable (c) (eq (print-not-readable-object c) ring))) (let"
+      " ((*print-readably* t)) (prin1-to-string s)))))",
+      "(\"#S(SPOT :X # :Y 2 :Z \\\"z\\\")\" \"#\" \"#S(SPOT :X (1 (2)) :Y 2 ...)\" \"#S(SPOT ...)\" \"#S(spot :x (1 (10)) :y 10 :z \\\"z\\\")\" \"(#)\" 1537 \"#S(SPOT :X #S(SPOT :X # :Y 2 :Z NIL) :Y 2 :Z NIL)\" T \"#S(SPOT :X (1 (2)) :Y 2 :Z \\\"z\\\")\")" },
 };
 
 /* The texts of the table above that give something else when what is

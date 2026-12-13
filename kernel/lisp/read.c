@@ -316,27 +316,92 @@ static int is_letter(uint32_t c)
 }
 
 /* Whether a name could be a number to another Lisp, or to this one some
- * day: what Common Lisp calls a potential number (CLHS 2.3.1.1), in base
- * ten. It is made of digits, signs, points, slashes, ^ and _, and of
- * letters that stand alone, as the one before an exponent does; it has a
- * digit; it begins with a digit, a sign, a point, ^ or _; and it does not
- * end with a sign. Whatever lisp_number_syntax calls a number is one of
- * them. The letters are the ones that have two cases here, which are
- * those of ASCII (issue #205). */
-int lisp_potential_number(const uint32_t *s, uint64_t length)
+ * day: what Common Lisp calls a potential number (CLHS 2.3.1.1), where
+ * integers are read in a base. It is made of digits, signs, points,
+ * slashes, ^ and _, and of letters that stand alone, as the one before an
+ * exponent does; it has a digit; it begins with a digit, a sign, a point,
+ * ^ or _; and it does not end with a sign. Whatever lisp_number_syntax
+ * calls a number is one of them. The letters are the ones that have two
+ * cases here, which are those of ASCII (issue #205), and they are capitals
+ * by now. In a base above ten the letters below the base are digits,
+ * unless the name has a point in it: a number with a point is read in
+ * base ten whatever the base. */
+int lisp_potential_number(const uint32_t *s, uint64_t length, unsigned base)
 {
-    int digits = 0;
+    int digits = 0, point = 0;
 
-    if (!length || is_letter(s[0]) || s[0] == '/' || s[length - 1] == '+' || s[length - 1] == '-')
+    for (uint64_t i = 0; i < length; i++)
+        point |= s[i] == '.';
+    if (point || base < 10)
+        base = 10;
+#define DIGIT(c) (is_digit(c) || ((c) >= 'A' && (c) < 'A' + base - 10) || ((c) >= 'a' && (c) < 'a' + base - 10))
+    if (!length || (is_letter(s[0]) && !DIGIT(s[0])) || s[0] == '/' || s[length - 1] == '+' || s[length - 1] == '-')
         return 0;
     for (uint64_t i = 0; i < length; i++) {
-        if (is_digit(s[i]))
+        if (DIGIT(s[i]))
             digits = 1;
-        else if (is_letter(s[i]) ? i + 1 < length && is_letter(s[i + 1])
+        else if (is_letter(s[i]) ? i + 1 < length && is_letter(s[i + 1]) && !DIGIT(s[i + 1])
                                  : s[i] != '+' && s[i] != '-' && s[i] != '.' && s[i] != '/' && s[i] != '^' && s[i] != '_')
             return 0;
     }
+#undef DIGIT
     return digits;
+}
+
+/* The base that an integer is read in: what *READ-BASE* says, from 2 to
+ * 36, and ten before the variable has a value or with anything else in
+ * it. The symbol is found once in a boot: it is one of COMMON-LISP, which
+ * stays. */
+static unsigned read_base(void)
+{
+    static lisp variable;
+    lisp value;
+
+    if (!variable)
+        variable = lisp_symbol_in(lisp_roots.common_lisp, "*READ-BASE*", 1);
+    value = lisp_as_symbol(variable)->value;
+    return lisp_is_fixnum(value) && lisp_fixnum_value(value) >= 2 && lisp_fixnum_value(value) <= 36
+               ? (unsigned)lisp_fixnum_value(value)
+               : 10;
+}
+
+/* Digits of a base and nothing else, with a sign before them or without:
+ * an integer where integers are read in that base. */
+static int digits_in(const uint32_t *s, uint64_t length, unsigned base)
+{
+    uint64_t i = length && (s[0] == '+' || s[0] == '-');
+
+    if (i == length)
+        return 0;
+    for (; i < length; i++)
+        if (!(is_digit(s[i]) ? s[i] - '0' < base : s[i] >= 'A' && s[i] <= 'Z' && s[i] - 'A' + 10 < base))
+            return 0;
+    return 1;
+}
+
+/* What a token spells where integers are read in a base (*READ-BASE*,
+ * CLHS 2.3.1.1 and 2.3.2). Digits of the base are an integer in it, and
+ * two rows of them with a slash between are a ratio: 1E2 is 482 in base
+ * sixteen. A number with a point is in base ten in any base: 10. is ten,
+ * and 1.5 is a float. Digits of base ten that are not all digits of the
+ * base are no number, and so a name: 18 in base eight. */
+static enum lisp_number number_syntax_in(const uint32_t *s, uint64_t length, unsigned base)
+{
+    enum lisp_number tens = lisp_number_syntax(s, length);
+    uint64_t slash = 0;
+
+    if (base == 10)
+        return tens;
+    if (digits_in(s, length, base)) /* before a float is looked for: the E of 1E2 is a digit in base sixteen */
+        return LISP_INTEGER;
+    if (tens == LISP_FLOAT || (tens == LISP_INTEGER && s[length - 1] == '.'))
+        return tens;
+    while (slash < length && s[slash] != '/')
+        slash++;
+    if (slash < length && digits_in(s, slash, base) && slash + 1 < length && s[slash + 1] != '+' &&
+        s[slash + 1] != '-' && digits_in(s + slash + 1, length - slash - 1, base))
+        return LISP_RATIO;
+    return LISP_NOT_A_NUMBER;
 }
 
 /* The integer that s spells in a base up to 36: digits, with a sign before
@@ -494,10 +559,12 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
         if (dots == 1)
             return DOT;
         fail(r, start, "a name of nothing but dots");
-    } else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) == LISP_FLOAT)
+    } else if (!t.escaped && !t.colons && number_syntax_in(r->token, t.length, r->base) == LISP_FLOAT)
         *form = read_float(r, start, r->token, t.length);
-    else if (!t.escaped && !t.colons && lisp_number_syntax(r->token, t.length) != LISP_NOT_A_NUMBER) {
-        if (!read_integer(r, start, r->token, t.length - (r->token[t.length - 1] == '.'), 10, form))
+    else if (!t.escaped && !t.colons && number_syntax_in(r->token, t.length, r->base) != LISP_NOT_A_NUMBER) {
+        int point = r->token[t.length - 1] == '.'; /* an integer with a point behind it is one in base ten */
+
+        if (!read_integer(r, start, r->token, t.length - point, point ? 10 : r->base, form))
             fail(r, start, "a ratio, which this Lisp does not have yet");
     } else {
         letters_as_asked(r, &t);
@@ -1386,6 +1453,7 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->depth = 0;
     r->suppress = r->passing = 0;
     r->letters = LISP_UPCASE;
+    r->base = 10;
     r->lists = r->open = r->handing = 0;
     r->dry = r->whole = 0;
     r->passed = 0;
@@ -1404,7 +1472,8 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->depth = 0;
     r->backquotes = 0;
     r->suppress = r->passing;
-    r->letters = lisp_letters(); /* a form can change the readtable for the forms after it */
+    r->letters = lisp_letters(); /* a form can change the readtable for the forms after it, */
+    r->base = read_base();       /* and the base that integers are read in */
     r->lists = r->open = r->handing = 0;
     r->whole = 0;
     r->passed = 0;

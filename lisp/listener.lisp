@@ -252,17 +252,30 @@
 ;; was more: what an argument holds can be most of the world.
 (defvar *width* 160)
 
+;; The debugger's own lines are written as the standard has the printer's
+;; variables, whatever they hold where it was entered: it is there to say
+;; what went wrong, and that may be a printer that was told to refuse what
+;; has no text to read back (*PRINT-READABLY*), or to stop at the first
+;; level, or to count in sixteens. A thread has no such text, and the first
+;; line names one. What is typed at the debugger is evaluated with the
+;; variables as they are, and its values are printed by them, as at any
+;; prompt.
+(defmacro plainly (&body body)
+  `(let ((*print-escape* t) (*print-readably* nil) (*print-base* 10) (*print-radix* nil) (*print-case* :upcase)
+         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil))
+     ,@body))
+
 ;; What an object says for itself, as it is written for a person. It is
 ;; the debugger that asks, where a second failure helps nobody: so a
 ;; report that fails is no report.
 (defun said (object)
-  (handler-case (princ-to-string object)
+  (handler-case (plainly (princ-to-string object))
     (error () "(what this says for itself could not be written)")))
 
 ;; What an object is written as for somebody to read back, with the same
 ;; care.
 (defun written (object)
-  (handler-case (prin1-to-string object)
+  (handler-case (plainly (prin1-to-string object))
     (error () "(this could not be written)")))
 
 ;; A text, each of its lines behind a space. (One, where SBCL has two: a
@@ -305,11 +318,12 @@
 
 ;; What the debugger says when it is entered.
 (defun announce (condition restarts stream)
-  (let ((type (prin1-to-string (type-of condition))))
+  (let ((type (written (type-of condition))))
     (fresh-line stream)
     (terpri stream)
-    (format stream "debugger invoked on ~A ~A in thread ~S:~%"
-            (if (find (char type 0) "AEIOU") "an" "a") type (clara:current-thread))
+    (plainly
+      (format stream "debugger invoked on ~A ~A in thread ~S:~%"
+              (if (find (char type 0) "AEIOU") "an" "a") type (clara:current-thread)))
     (write-indented (said condition) stream)
     (terpri stream)
     (write-line "Type HELP for debugger help." stream)
@@ -354,7 +368,7 @@
     (cond (name
            (written name))
           ((and (> (length text) 12)
-                (string= (subseq text 0 11) "#<FUNCTION ")
+                (string-equal (subseq text 0 11) "#<FUNCTION ") ; in small letters under a readtable that inverts
                 (char= (char text (1- (length text))) #\>))
            (subseq text 11 (1- (length text))))
           (t
@@ -390,7 +404,7 @@
 ;; The calls, each behind its number, the innermost first: COUNT of them,
 ;; or all of them.
 (defun say-calls (count stream)
-  (format stream "Backtrace for: ~S~%" (clara:current-thread))
+  (plainly (format stream "Backtrace for: ~S~%" (clara:current-thread)))
   (let ((number 0))
     (dolist (call *frames*)
       (when (and count (>= number count))
@@ -541,7 +555,7 @@
                              (setq well t))
                             ((consp what)
                              (fresh-line stream)
-                             (format stream "Your command, ~S, is ambiguous:~%" form)
+                             (plainly (format stream "Your command, ~S, is ambiguous:~%" form))
                              (dolist (name what)
                                (format stream " ~A~%" name)))
                             ((stringp what)

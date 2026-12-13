@@ -3015,7 +3015,14 @@ static void sink_put(void *to, char c)
  * This is the asking, in the order in which the printer came to them: a
  * method of PRINT-OBJECT may do more than write, and the first one that
  * fails is the one that is heard of. 0 after failing: something went wrong
- * in Lisp, and an exit is under way. */
+ * in Lisp, and an exit is under way.
+ *
+ * Each is asked with the printer's variables bound to how the printer was
+ * writing when it came to the object, which the number before the object
+ * says where it differs from HOW (print.c): so a method hears whether it
+ * writes for a person, by *PRINT-ESCAPE*, and what it writes in turn goes
+ * by the same base and the same limits. *PRINT-LEVEL* is bound to the
+ * levels that are left below the object. */
 static lisp turned(lisp list) /* a list back to front, in its own conses */
 {
     lisp done = NIL;
@@ -3030,14 +3037,17 @@ static lisp turned(lisp list) /* a list back to front, in its own conses */
     return done;
 }
 
-static int ask_for_texts(lisp *base)
+static int ask_for_texts(lisp *base, const struct lisp_print_how *how)
 {
     lisp object = lisp_symbol_in(lisp_roots.common_lisp, "%OBJECT-TEXT", 0);
     lisp restart = lisp_symbol_in(lisp_roots.common_lisp, "%RESTART-TEXT", 0);
 
-    base[0] = turned(base[0]);
+    base[0] = turned(base[0]); /* each object, and behind it the number that the printer noted with it */
     while (base[0] != NIL) {
         lisp *argv = lisp_stack(), text = NIL, item = lisp_as_cons(base[0])->car, symbol = object;
+        uint64_t found = (uint64_t)lisp_fixnum_value(lisp_as_cons(lisp_as_cons(base[0])->cdr)->car);
+        struct lisp_print_how there = *how;
+        unsigned bound = lisp_bound();
 
         if (lisp_is_cons(item)) { /* a restart, to say for itself what it does (print.c) */
             item = lisp_as_cons(item)->car;
@@ -3045,9 +3055,16 @@ static int ask_for_texts(lisp *base)
         }
         if (!lisp_push(item))
             return 0;
-        base[0] = lisp_as_cons(base[0])->cdr;
-        if (lisp_as_symbol(symbol)->function != LISP_UNBOUND)
+        base[0] = lisp_as_cons(lisp_as_cons(base[0])->cdr)->cdr;
+        there.escape = (found & LISP_FOUND_ESCAPE) != 0;
+        there.readably = (found & LISP_FOUND_READABLY) != 0;
+        there.radix = (found & LISP_FOUND_RADIX) != 0;
+        there.base = LISP_FOUND_BASE(found);
+        if (there.level >= 0)
+            there.level = there.level > (int64_t)LISP_FOUND_LEVEL(found) ? there.level - LISP_FOUND_LEVEL(found) : 0;
+        if (lisp_print_bind(&there) && lisp_as_symbol(symbol)->function != LISP_UNBOUND)
             text = lisp_apply(lisp_as_symbol(symbol)->function, 1, argv);
+        lisp_unbind(bound);
         lisp_stack_drop(argv);
         if (lisp_unwinding())
             return 0;
@@ -3057,12 +3074,27 @@ static int ask_for_texts(lisp *base)
     return 1;
 }
 
+/* *PRINT-READABLY* asked for a text that the reader makes the same object
+ * of, and the printer came to an object that has none: the condition
+ * PRINT-NOT-READABLE, which keeps the object. */
+static lisp not_readable(lisp object)
+{
+    return lisp_fail_as("PRINT-NOT-READABLE", "OBJECT", object,
+                        "~S has no text that reads back as the same object, which *PRINT-READABLY* asks for", object);
+}
+
 /* Says 0 after failing, and 2 when the control string has something in it
  * that is not one of the five: nothing has failed then, *beyond is the
  * character that stands there after the tilde, and what was written means
- * nothing. */
+ * nothing. HOW is what the printer's variables say. A ~S writes what
+ * reads back, whatever *PRINT-ESCAPE* is; a ~A writes for a person, and
+ * a ~D does that in base ten with nothing that names the base, whatever
+ * *PRINT-BASE* and *PRINT-RADIX* are: neither is asked for what reads
+ * back (CLHS 22.3.4.1, 22.3.2.2). *refused is the first object that
+ * *PRINT-READABLY* shut out, as lisp_print_as says it, when it was 0
+ * before. */
 static int format(void (*put)(void *to, char c), void *to, lisp control, unsigned argc, const lisp *argv,
-                  struct lisp_printing *ask, uint32_t *beyond)
+                  struct lisp_printing *ask, const struct lisp_print_how *how, uint32_t *beyond, lisp *refused)
 {
     const struct lisp_string *s = lisp_as_string(control);
     uint64_t length = lisp_length(s->header);
@@ -3088,8 +3120,21 @@ static int format(void (*put)(void *to, char c), void *to, lisp control, unsigne
         } else if (used == argc) {
             lisp_fail("FORMAT has no argument left for a directive of ~S", control);
             return 0;
-        } else
-            lisp_print_asking(argv[used++], c == 'S', put, to, ask);
+        } else {
+            struct lisp_print_how as = *how;
+            lisp none;
+
+            as.escape = c == 'S';
+            if (c != 'S')
+                as.readably = 0;
+            if (c == 'D') {
+                as.base = 10;
+                as.radix = 0;
+            }
+            none = lisp_print_as(argv[used++], &as, put, to, ask);
+            if (none && !*refused)
+                *refused = none;
+        }
     }
     return 1;
 }
@@ -3103,28 +3148,34 @@ static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
     struct lisp_printing ask = { NULL, NULL };
-    lisp *base = lisp_stack(), string = 0;
+    struct lisp_print_how how;
+    lisp *base = lisp_stack(), string = 0, refused = 0;
     uint32_t c = 0;
 
     *beyond = 0;
     if (!lisp_push(NIL) || !lisp_push(NIL) || !lisp_push(NIL))
         return 0;
+    lisp_print_how(&how); /* once: every round goes by the same answers, whatever Lisp does in between */
     ask.found = &base[0];
-    switch (format(sink_put, &sink, *control, argc, argv, &ask, &c)) {
+    switch (format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused)) {
     case 0:
         goto out;
     case 2:
         *beyond = lisp_character(c);
         goto out;
     }
+    if (refused) {
+        not_readable(refused);
+        goto out;
+    }
     ask.found = NULL;
     ask.texts = &base[2];
     if (base[0] != NIL) {
-        if (!ask_for_texts(base))
+        if (!ask_for_texts(base, &how))
             goto out;
         base[2] = base[1];
         sink.length = 0;
-        format(sink_put, &sink, *control, argc, argv, &ask, &c);
+        format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused);
     }
     if (!lisp_heap_room(1 + (sink.length + 1) / 2)) {
         no_room();
@@ -3135,7 +3186,7 @@ static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *
     sink.room = sink.length;
     sink.length = 0;
     base[2] = base[1];
-    format(sink_put, &sink, *control, argc, argv, &ask, &c);
+    format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused);
 out:
     lisp_stack_drop(base);
     return string;
@@ -3186,25 +3237,32 @@ static lisp format_in_lisp(unsigned argc, const lisp *argv, lisp beyond)
 }
 
 /* What the printer makes of an object, in a new string; 0 after failing.
- * The object is on the value stack, like the arguments of FORMAT. */
-static lisp print_string(lisp *x, int escape)
+ * The object is on the value stack, like the arguments of FORMAT. HOW is
+ * how it is written. With *PRINT-READABLY*, an object that the printer has
+ * no text for which reads back fails the whole, before Lisp is asked for
+ * anything. */
+static lisp print_string(lisp *x, const struct lisp_print_how *how)
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
     struct lisp_printing ask = { NULL, NULL };
-    lisp *base = lisp_stack(), string = 0;
+    lisp *base = lisp_stack(), string = 0, refused;
 
     if (!lisp_push(NIL) || !lisp_push(NIL) || !lisp_push(NIL))
         return 0;
     ask.found = &base[0];
-    lisp_print_asking(*x, escape, sink_put, &sink, &ask);
+    refused = lisp_print_as(*x, how, sink_put, &sink, &ask);
+    if (refused) {
+        not_readable(refused);
+        goto out;
+    }
     ask.found = NULL;
     ask.texts = &base[2];
     if (base[0] != NIL) {
-        if (!ask_for_texts(base))
+        if (!ask_for_texts(base, how))
             goto out;
         base[2] = base[1];
         sink.length = 0;
-        lisp_print_asking(*x, escape, sink_put, &sink, &ask);
+        lisp_print_as(*x, how, sink_put, &sink, &ask);
     }
     if (!lisp_heap_room(1 + (sink.length + 1) / 2)) {
         no_room();
@@ -3215,42 +3273,59 @@ static lisp print_string(lisp *x, int escape)
     sink.room = sink.length;
     sink.length = 0;
     base[2] = base[1];
-    lisp_print_asking(*x, escape, sink_put, &sink, &ask);
+    lisp_print_as(*x, how, sink_put, &sink, &ask);
 out:
     lisp_stack_drop(base);
     return string;
 }
 
+/* PRIN1-TO-STRING writes what reads back, whatever *PRINT-ESCAPE* is, and
+ * PRINC-TO-STRING writes for a person, whatever it and *PRINT-READABLY*
+ * are (CLHS, WRITE). The other variables of the printer are heard by
+ * both. */
 PRIMITIVE(p_prin1_to_string)
 {
-    lisp string = print_string(&argv[0], 1);
+    struct lisp_print_how how;
+    lisp string;
 
+    lisp_print_how(&how);
+    how.escape = 1;
+    string = print_string(&argv[0], &how);
     return string ? string : NIL;
 }
 
 PRIMITIVE(p_princ_to_string)
 {
-    lisp string = print_string(&argv[0], 0);
+    struct lisp_print_how how;
+    lisp string;
 
+    lisp_print_how(&how);
+    how.escape = how.readably = 0;
+    string = print_string(&argv[0], &how);
     return string ? string : NIL;
 }
 
 /* (%plain object): the object as the printer writes it when it asks nobody, in a new string. It is what the
  * method of PRINT-OBJECT for everything says of a condition and of a function (lisp/clos.lisp), which the
- * printer would hand straight back to it. */
+ * printer would hand straight back to it. The variables say how, *PRINT-ESCAPE* among them: the printer bound
+ * them for the method that asks (ask_for_texts). */
 PRIMITIVE(p_plain)
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
-    lisp string;
+    struct lisp_print_how how;
+    lisp string, refused;
 
-    lisp_print(argv[0], sink_put, &sink);
+    lisp_print_how(&how);
+    refused = lisp_print_as(argv[0], &how, sink_put, &sink, NULL);
+    if (refused)
+        return not_readable(refused);
     if (!lisp_heap_room(1 + (sink.length + 1) / 2))
         return no_room();
     string = lisp_make_string(NULL, sink.length);
     sink.chars = lisp_as_string(string)->chars;
     sink.room = sink.length;
     sink.length = 0;
-    lisp_print(argv[0], sink_put, &sink);
+    lisp_print_as(argv[0], &how, sink_put, &sink, NULL);
     return string;
 }
 
@@ -3500,8 +3575,18 @@ static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
     if (lisp_is(datum, LISP_CONDITION) && argc == 1)
         return datum;
     if (lisp_is(datum, LISP_STRING)) {
-        if (!(said = format_string(&argv[0], argc - 1, argv + 1, &beyond))
-            && !(beyond && (said = format_in_lisp(argc, argv, beyond))))
+        struct lisp_print_how plain;
+        unsigned bound = lisp_bound();
+
+        /* What a condition says is for a person, and is read wherever the condition ends up: it is written
+         * as the standard's values of the printer's variables have it, whatever they are bound to here. */
+        lisp_print_plainly(&plain, 1);
+        if (!lisp_print_bind(&plain))
+            return 0;
+        if (!(said = format_string(&argv[0], argc - 1, argv + 1, &beyond)) && beyond)
+            said = format_in_lisp(argc, argv, beyond);
+        lisp_unbind(bound);
+        if (!said)
             return 0;
         while (--argc)
             arguments = lisp_cons(argv[argc], arguments);

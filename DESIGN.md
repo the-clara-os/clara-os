@@ -2677,6 +2677,8 @@ architectures (kernel/vm.c).
   to what it asks. So a method writes one text for `~A` and `~S`, as an
   instance's always did, and a condition's method that hands on gets
   the words that are read back, its type and what it says (#301).
+  (Since 0.0.155 `*PRINT-ESCAPE*` tells the method: "The printer's
+  variables and `*READ-BASE*`" below.)
 - What a type of condition says for itself (`:report` of
   DEFINE-CONDITION, the same issue) is made when the condition is made,
   like what FORMAT makes of the control string of a SIMPLE-CONDITION,
@@ -4134,7 +4136,9 @@ architectures (kernel/vm.c).
   number has to be one, also when it is not used; and what is no integer
   is written by `~B ~O ~X` and `~R` as `~A` writes it, with the integers
   in it in tens, because the printer has no radix to be told
-  (`*print-base*`).
+  (`*print-base*`). (Since 0.0.155 the integers in it are in the
+  directive's radix, as SBCL writes them. Two things are left that it
+  does on purpose.)
 - The words of an error are the system's: what was found, where, and
   what would have been right, with the control string. The function that
   words them uses the five and nothing else, so that it never needs
@@ -6546,7 +6550,9 @@ taken, and why not the other, is here.
   it, in 0.0.131, and is bound here to NIL: three of the twenty-one,
   and eighteen that are not here. `*READTABLE*` came with readtables,
   in 0.0.154, and is bound here to the standard readtable: four, and
-  seventeen that are not here.)
+  seventeen that are not here. Ten more came with the printer that
+  reads them, in 0.0.155: fourteen, and seven that are not here. Since
+  then the macro refuses an object that cannot be read back.)
 - **How it is held.** For each of the four checks the second of its two
   things was made late, in a copy of main's tree and in a copy of this
   one: main's tests fail in the checks of the issues, and this tree's
@@ -6740,7 +6746,8 @@ taken, and why not the others, is here.
   SBCL.
 - **WITH-STANDARD-IO-SYNTAX binds it** to NIL, so three of the
   standard's twenty-one are here now, and #468 has eighteen left.
-  (Four since 0.0.154, which brought `*READTABLE*`.)
+  (Four since 0.0.154, which brought `*READTABLE*`, and fourteen since
+  0.0.155.)
 - **What was passed over is tried again when the rest of the file has
   been loaded** (#269, the second of the issue's three ways), in the
   order of the file, each form read in its own package, round after
@@ -6834,7 +6841,8 @@ taken, and why not the others, is here.
     with forms after it (#475).
   - Every sequence function refuses a wrong bound with a plain error
     (#488).
-  - The printer and the reader have eighteen variables to go (#468).
+  - The printer and the reader have eighteen variables to go (#468;
+    seven since 0.0.155).
 
   It also left three things that the next section settles: the older
   sequence functions' refusal of a non-sequence (#473), the expected
@@ -6860,7 +6868,7 @@ this section says why. The other three name one thing to add.
   looked at these two. A call that asks for base 16 would then print in
   base 10 and say nothing. The third way waits for the printer's
   variables (#468). When they arrive, each keyword comes with its
-  variable.
+  variable. (Nine arrived in 0.0.155, and their keywords with them.)
 - **Why the suite needs it.** Its `signals-error` calls `printable-p`
   on every condition it catches, and `printable-p` calls
   `(write-to-string object)`. Without the function no test of an error
@@ -7825,8 +7833,9 @@ This is the second.
   22.1.3.3.2): bars around a name with letters that the reader would
   change; capitals for small letters under `:DOWNCASE`; and every
   letter of a name of one case turned around under `:INVERT`.
-- **`*PRINT-CASE*` is not here** (#468). The printer writes what the
-  standard's value for it, `:UPCASE`, asks for.
+- **`*PRINT-CASE*` came one version later**, in 0.0.155. It has its
+  say where the readtable makes one case of both ("The printer's
+  variables and `*READ-BASE*`" below).
 - **Every name that is written hears the readtable**: the type in
   `#<BROADCAST-STREAM {...}>`, a slot in `#S(...)`, a symbol in an
   error's message. Under `:INVERT` a missing function is `zzz`. SBCL
@@ -7866,7 +7875,8 @@ This is the second.
 - SET-MACRO-CHARACTER, GET-MACRO-CHARACTER, the three functions for what
   a `#` begins, and SET-SYNTAX-FROM-CHAR (#507). They need the first way
   of #460: a reader that asks a table at every character.
-- `*PRINT-CASE*` and the other variables of the printer (#468).
+- `*PRINT-CASE*` and the other variables of the printer (#468), which
+  the next section brings.
 
 ### How I checked it
 
@@ -7914,6 +7924,248 @@ This is the second.
   lisp/format.lisp and lisp/loop.lisp do, so that the evaluator's world
   stops growing. Lighter texts: two of them make 19% of that pass on
   main. #506 has both.
+
+## The printer's variables and `*READ-BASE*` (decided for issues #468, #301 and #203, 2026-12-13)
+
+Issue #468 offers three ways: each variable comes with the code that
+reads it; all of them are defined first and read later; or
+`*PRINT-READABLY*` comes first and alone. This is the first way, for
+ten of the seventeen variables that were missing.
+
+### Which variables are here
+
+- **Ten are new.** The printer asks `*PRINT-ESCAPE*`,
+  `*PRINT-READABLY*`, `*PRINT-BASE*`, `*PRINT-RADIX*`, `*PRINT-CASE*`,
+  `*PRINT-GENSYM*`, `*PRINT-ARRAY*`, `*PRINT-LEVEL*` and
+  `*PRINT-LENGTH*`. The reader asks `*READ-BASE*`.
+- **Seven are not defined.** A program that asks for one hears that it
+  has no value: `*PRINT-CIRCLE*` (#439), `*READ-DEFAULT-FLOAT-FORMAT*`
+  (#408), and the pretty printer's `*PRINT-PRETTY*`, `*PRINT-LINES*`,
+  `*PRINT-MISER-WIDTH*`, `*PRINT-RIGHT-MARGIN*` and
+  `*PRINT-PPRINT-DISPATCH*` (#201). Nothing would read them, and a
+  variable that nothing reads is not defined here (#395).
+- **WITH-STANDARD-IO-SYNTAX binds fourteen** of the standard's
+  twenty-one. `*PRINT-READABLY*` is T inside it, as the standard says.
+  `(with-standard-io-syntax (prin1-to-string #'car))` gave `"#<FUNCTION
+  CAR>"` and signals PRINT-NOT-READABLE now.
+
+### Who asks the variables
+
+- **The caller of the printer asks once for each piece of writing**
+  (`lisp_print_how`, print.c). The printer goes through an object up to
+  three times, and Lisp runs in between. All three rounds go by the same
+  answers (`struct lisp_print_how`, lisp.h).
+- **The substrate's own words ask no variable.** `lisp_print`,
+  `lisp_princ`, an error that C words and the self-test write as the
+  standard's values say (`lisp_print_plainly`).
+- **PRIN1 turns escape on. PRINC turns escape and readably off.** Both
+  are in C, since every FORMAT uses them. WRITE and `~W` take all nine
+  as they are.
+- **The reader asks `*READ-BASE*` at the start of every form**
+  (`read_base`, read.c), where it asks the readtable. Digits of the base
+  make an integer before the reader looks for a float: `1E2` is 482 in
+  base sixteen. A number with a point is in base ten.
+
+### A wrong value
+
+- **A variable takes any value, and the printer counts a wrong one as
+  the standard's.** After `(setq *print-base* 40)` it writes integers in
+  tens. The printer tells every error. One that refused its own
+  variables could not print the answer to the form that puts them right.
+  SBCL refuses the binding instead.
+- **The reader counts a wrong `*READ-BASE*` as ten**, for the same
+  reason: the prompt has to read the form that puts it right.
+- **WRITE and WRITE-TO-STRING refuse a wrong keyword value** with a
+  TYPE-ERROR that names the type: `(INTEGER 2 36)`, `(MEMBER :UPCASE
+  :DOWNCASE :CAPITALIZE)` or `(OR NULL (INTEGER 0))`. The call names the
+  value itself, so the mistake is the call's. A value that the variable
+  holds already passes, so a call without the keyword never fails for
+  the variable.
+- **Five keywords take NIL and nothing else**: `:PRETTY`, `:LINES`,
+  `:MISER-WIDTH`, `:RIGHT-MARGIN` and `:CIRCLE`. NIL is how this printer
+  writes. Any other value asks for a pretty printer or for
+  `*PRINT-CIRCLE*`, and silence would print something else than the call
+  asked for. `:PPRINT-DISPATCH` is no keyword here: its value is a table
+  of the pretty printer's, and there is none to give.
+
+### `*PRINT-READABLY*`
+
+- **It counts as escape, gensym and array on, and as no level and no
+  length.** The four variables keep their values: a method of
+  PRINT-OBJECT sees `*PRINT-GENSYM*` as the program set it. SBCL does
+  the same.
+- **The printer notes the first object that has no text which reads
+  back**, and its caller signals PRINT-NOT-READABLE with it
+  (`not_readable`, builtin.c). Such an object is a function, a package,
+  a stream, a hash table, a readtable, a restart, a condition, a thread,
+  a lock, an event, a list or a structure that lies deeper than the
+  printer goes, or the three dots after 65,536 objects.
+- **The printer refuses a text before it writes any of it.** Everything
+  that prints makes a string first. SBCL writes the part before the
+  object and then signals.
+- **PRINC and `~A` turn it off**, as the standard says of them. `~A`
+  writes an error's message, so the message never fails for the
+  variable.
+- **PRINT-UNREADABLE-OBJECT signals too.** That refuses an instance: the
+  method for STANDARD-OBJECT calls it (lisp/clos.lisp).
+- **Two texts differ from SBCL's.** The printer refuses a hash table,
+  where SBCL writes `#.(MAKE-HASH-TABLE)`. It writes the character
+  `#\3`, where SBCL writes `#\DIGIT_THREE`.
+
+### What a method of PRINT-OBJECT sees (#301)
+
+- **The nine, bound to how the printer wrote at that object**
+  (`ask_for_texts`, builtin.c). The printer notes escape, readably,
+  base, radix and the depth with each object that it leaves to Lisp
+  (`LISP_FOUND_...`, lisp.h). So `~A` of a list of instances calls each
+  method with `*PRINT-ESCAPE*` NIL, and `~X` calls it with
+  `*PRINT-BASE*` 16.
+- **`*PRINT-LEVEL*` holds the levels that are left below the object.** A
+  list that the method writes stops at the depth where the printer would
+  stop. The text is SBCL's. The variable's value is not: SBCL keeps the
+  value and counts the depth elsewhere.
+- **CALL-NEXT-METHOD gives what the printer would write**, by the same
+  variables (`plain-text`, lisp/clos.lisp). A condition's method that
+  hands on gets the condition's words under `~A`, and its type with them
+  under `~S`. That closes #301.
+- **The words of a class, a generic function, a method and a slot follow
+  `*PRINT-CASE*`**, like the printer's own words in C:
+  `#<standard-generic-function who (2)>` under `:DOWNCASE`. Their
+  methods write each word as `~A` writes a symbol.
+
+### FORMAT (#203)
+
+- **`~S` turns escape on. `~A` turns escape and readably off. `~D` also
+  writes in base ten without a radix.** The three are in C (`format`,
+  builtin.c).
+- **`~B`, `~O`, `~X` and `~nR` bind `*PRINT-BASE*` and write as `~A`
+  does**, also what is no integer: `(format nil "~X" '(255 ten))` is
+  `"(FF TEN)"` (`in-radix`, lisp/format.lisp). That closes #203.
+- **`~W` writes by the variables as they are**, as WRITE does.
+- **`~F`, `~E`, `~G` and `~$` bind base ten** around the integers that
+  they write.
+
+### Names, bars and words
+
+- **A name that could be a number gets bars** when it could be one in
+  base ten or in `*PRINT-BASE*`: `|FACE|` under base 16 (CLHS 22.1.3.3).
+  SBCL looks at the base that it writes in only. Under base 2 it writes
+  the symbols `|7|` and `|1.5|` without bars, and a reader in base ten
+  takes them for numbers.
+- **One letter after digits makes a name that could be a number, also
+  after a digit that is a letter**: `|AG|` and `|DEEP|` under base 16.
+  SBCL goes by how many such digits come before the letter. It writes
+  `AG` and `DEEP` without bars, after one and after three, and `|AAG|`
+  and `|BEG|` with them, after two. In base ten the two agree on every
+  name of up to four characters that I tried.
+- **`*PRINT-CASE*` has its say where the readtable makes one case of
+  both.** Under `:UPCASE` it says how the printer writes a capital.
+  Under `:DOWNCASE` it says how the printer writes a small letter. Under
+  `:PRESERVE` and `:INVERT` it has no say. SBCL does the same.
+- **The printer's own words follow it**: `#<function car>`, `#<package
+  "COMMON-LISP">` and `#<hash-table ...>` under `:DOWNCASE`, as in SBCL.
+  The name of a character does not, and neither do the digits above
+  nine: `#\Space`, `FF`.
+
+### Levels, lengths and arrays
+
+- **`*PRINT-LEVEL*` and `*PRINT-LENGTH*` count lists, vectors, arrays
+  and structures written as `#S(`.** The printer writes a string and a
+  vector of bits whole.
+- **An array below the last level is `#`**, as the standard says. SBCL
+  writes `#2A#`.
+- **With `*PRINT-ARRAY*` NIL an array is `#<` and the type that TYPE-OF
+  gives it**, then its address: `#<(SIMPLE-VECTOR 2) {...}>`, as in
+  SBCL. The printer still writes a string as a string.
+- **A structure that lies 64 deep is `#`**, like a list (`LISP_DEPTH`).
+  The printer counted lists and vectors and no structures: printing a
+  structure that held itself overflowed the kernel's stack, on main too
+  (#508). The structure of #508, with its one slot, is 961 characters
+  now, and `*PRINT-READABLY*` refuses it.
+
+### What keeps the standard's values
+
+- **The words of a condition.** The system makes them when it makes the
+  condition, by the standard's values of the nine (`%plainly`,
+  lisp/boot.lisp; `condition_of`, builtin.c). Somebody reads them later:
+  at a prompt, in a log, in another thread. SBCL makes them when it
+  prints the condition, by the values of that moment.
+- **The debugger's own lines** (`plainly`, lisp/listener.lisp): its
+  first lines, the restarts and the calls. A program that fails under
+  `*PRINT-READABLY*` or under `*PRINT-LEVEL*` 0 still gets a debugger
+  that you can read. A form that you type there prints by the variables.
+- **The texts that the system keeps and compares** (lisp/system.lisp).
+  `standard-text` makes the key of a saved definition and a package's
+  name in the loader. `as-text` writes a variable's value into the
+  account for the next system, and `read-carried` reads it there. All
+  three work inside WITH-STANDARD-IO-SYNTAX. `as-text` turns
+  `*PRINT-READABLY*` off, because it tests for itself that the text
+  reads back.
+- **The name of a SETF function** (`maker-form`, lisp/clos.lisp). It is
+  made of the symbol's name, and not by FORMAT.
+
+### What I left as the standard has it
+
+- **A `setq` at a prompt sets a variable for every thread.** A REPL
+  window binds `*PACKAGE*` and the streams, and no variable of the
+  printer or the reader.
+- **LOAD binds `*READTABLE*` and `*PACKAGE*`, and not `*READ-BASE*`.** A
+  file that is loaded while `*READ-BASE*` is 8 has its `10` read as 8.
+  SBCL does the same.
+- **The system's own loads go by the prompt's variables** (#510).
+  `loaded-function` (lisp/windows.lisp) loads an application's file with
+  LOAD. After `(setq *read-base* 8)` at a prompt, Jaid fails to start:
+  its `48` is no number then. The first way of #510 binds base ten and a
+  copy of the standard readtable there.
+- **The system writes a definition down as you typed it** (#509). One
+  that you type while `*READ-BASE*` is 8 answers 8 for its `10` in this
+  world and 10 after a restart. defined.lisp says the package of a form
+  and nothing of the base or the case.
+- **Why I left them.** Each is a choice about what a prompt's `setq`
+  means, with more than one good answer. #509 and #510 have the ways.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 20 entries
+  more. SBCL 2.6.10 on the Mac, SBCL 2.6.0 in CI's container and a
+  kernel answer each of them the same.
+- **The kernel's self-test** has sixteen texts more, all in the
+  compiler's table. They hold what SBCL answers otherwise: a wrong value
+  in a variable, the bars under base 2, an array at the last level, the
+  words of a condition, the seven variables that are not defined, and a
+  structure that holds itself.
+- **Sessions at a kernel.** `make test` types the manual's new session
+  at one. tools/session.txt enters the debugger while `*PRINT-READABLY*`
+  is true and the base is 16: the debugger names its thread all the
+  same, and prints a value that is typed there in sixteens.
+  tools/objects.txt has an entry for the words of a generic function
+  under `:DOWNCASE`.
+- **The host tests** hold the debugger's lines, the keys of saved
+  definitions, the account and the loader's package name under variables
+  that are set otherwise. They make 134,353 checks under SBCL 2.6.10 and
+  134,345 under SBCL 2.6.0 in CI's container, and none fails.
+- **Two things only a kernel shows, or only a `setq`.** The host's
+  thread writes itself by a method of its own, so the host tests cannot
+  tell whether the debugger's first line keeps the standard's values:
+  the session does. The system loads a file of /home in a thread of its
+  own, and a LET around the start does not reach that thread: the host
+  test sets the variable itself, as a `setq` at a prompt does.
+- **The ANSI suite.** 15,649 of its 21,953 tests pass in CI's container,
+  where 0.0.154 passes 15,340: 309 more, and none that passed stopped
+  passing.
+- **Mistakes planted on purpose.** I planted 71, one at a time, each in
+  a copy of the tree. The self-test noticed 49, the transcript four and
+  the host tests five. Three did not build, and one overflowed the
+  stack. Nine passed. Four were in the kernel: the printer kept the last
+  object that cannot be read back and not the first, it wrote a string
+  with a fill pointer as `#<` under `*PRINT-ARRAY*` NIL, a method heard
+  the wrong base under `~D`, and a TYPE-ERROR that Lisp makes had its
+  words by the variables. Five were in the system's Lisp: the loader's
+  package name, the reading of the account, the debugger's first line,
+  the words of a `:report` function in the debugger, and the name of a
+  SETF function. A transcript entry, two longer texts of the self-test,
+  four host tests and the debugger in tools/session.txt notice all nine
+  now.
 
 ## Conventions
 

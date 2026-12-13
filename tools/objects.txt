@@ -147,6 +147,8 @@ REFUSED
 NO-ORDER
 > (defgeneric who (thing) (:method ((thing a)) (list 'a)) (:method ((thing b)) (cons 'b (call-next-method))))
 #<STANDARD-GENERIC-FUNCTION WHO (2)>
+> (let ((*print-case* :downcase)) (prin1-to-string #'who))
+"#<standard-generic-function who (2)>"
 > (defmethod who ((thing c)) (cons 'c (call-next-method)))
 #<STANDARD-METHOD WHO (C)>
 > (defmethod who ((thing d)) (cons 'd (call-next-method)))

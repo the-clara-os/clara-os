@@ -1600,3 +1600,131 @@ T
   (copy-readtable)))) (with-input-from-string (in (format nil "1 (2 a) ;note~%#|b #|c|# |# #(3) ;end~%]y"))
   (list (read-delimited-list #\] in) (read-char in))))
 (NIL (:UPCASE :INVERT) ((1 (2 A) #(3)) #\y))
+> (list (let ((*print-base* 16)) (prin1-to-string '(255 -255 "10" #\a 1.5 0))) (let ((*print-radix* t)) (mapcar
+  (lambda (base) (let ((*print-base* base)) (prin1-to-string '(10 -10 1.5)))) '(2 8 10 16 3 36))) (let
+  ((*print-base* 16) (*print-radix* t)) (list (princ-to-string 255) (format nil "~D ~A ~S ~X ~O ~B ~3R" 10 10 10
+  10 10 10 10))))
+("(FF -FF \"10\" #\\a 1.5 0)" ("(#b1010 #b-1010 1.5)" "(#o12 #o-12 1.5)" "(10. -10. 1.5)" "(#xA #x-A 1.5)" "(#3r101 #3r-101 1.5)" "(#36rA #36r-A 1.5)") ("#xFF" "10 #xA #xA A 12 1010 101"))
+> (list (let ((*print-case* :downcase)) (list (prin1-to-string '(abc |Abc| :key nil t #\Newline "ABC" car))
+  (princ-to-string '|Abc|) (prin1-to-string #'car))) (let ((*print-case* :capitalize)) (prin1-to-string
+  '(foo-bar foo1bar |a| :key one-2three))) (let ((*print-gensym* nil)) (list (prin1-to-string (make-symbol "G"))
+  (prin1-to-string :k))) (let ((*print-escape* nil)) (list (write-to-string '("a-b" #\a |a-B| :k))
+  (prin1-to-string "a") (princ-to-string "a"))) (let ((*print-escape* t)) (list (princ-to-string "a")
+  (write-to-string "a"))))
+(("(abc |Abc| :key nil t #\\Newline \"ABC\" car)" "abc" "#<function car>") "(Foo-Bar Foo1bar |a| :Key One-2three)" ("G" ":K") ("(a-b a a-B K)" "\"a\"" "a") ("a" "\"a\""))
+> (mapcar (lambda (base) (let ((*print-base* base)) (prin1-to-string '(|101| face |1F| |7| zz |+1| |1.5|
+  |1E5|)))) '(10 16 36))
+("(|101| FACE |1F| |7| ZZ |+1| |1.5| |1E5|)" "(|101| |FACE| |1F| |7| ZZ |+1| |1.5| |1E5|)" "(|101| |FACE| |1F| |7| |ZZ| |+1| |1.5| |1E5|)")
+> (list (let ((*print-level* 1)) (prin1-to-string '(1 (2 (3)) #(4 (5)) "s" . 6))) (let ((*print-level* 0))
+  (mapcar #'prin1-to-string '((1) 1 "s" #(1) nil a))) (let ((*print-level* 2)) (prin1-to-string '(1 (2 (3 (4)))
+  #(5 #(6 #(7)))))))
+("(1 # # \"s\" . 6)" ("#" "1" "\"s\"" "#" "NIL" "A") "(1 (2 #) #(5 #))")
+> (list (let ((*print-length* 2)) (mapcar #'prin1-to-string '((1 2 3) (1 2) (1 2 . 3) (1 . 2) #(1 2 3) #(1 2)
+  "abc" #*101))) (let ((*print-length* 0)) (mapcar #'prin1-to-string '((1) nil #() #(1) (1 . 2)))) (let
+  ((*print-level* 1) (*print-length* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4)))))
+  (let ((*print-length* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))) (let
+  ((*print-level* 1)) (prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))))
+(("(1 2 ...)" "(1 2)" "(1 2 . 3)" "(1 . 2)" "#(1 2 ...)" "#(1 2)" "\"abc\"" "#*101") ("(...)" "NIL" "#()" "#(...)" "(...)") "#2A(# ...)" "#2A((1 ...) ...)" "#2A(# #)")
+> (let ((*print-array* nil)) (mapcar (lambda (x) (let ((text (prin1-to-string x))) (subseq text 0 (1+ (or
+  (position #\{ text) (1- (length text))))))) (list #(1 2) "str" (make-array '(2 2)) #*101 (make-array 2
+  :fill-pointer 1) (make-array 3 :element-type 'bit :fill-pointer 2) (make-array '(2 2) :adjustable t)
+  (make-array nil) (list 1 #(2)))))
+("#<(SIMPLE-VECTOR 2) {" "\"str\"" "#<(SIMPLE-ARRAY T (2 2)) {" "#<(SIMPLE-BIT-VECTOR 3) {" "#<(VECTOR T 2) {" "#<(BIT-VECTOR 3) {" "#<(ARRAY T (2 2)) {" "#<(SIMPLE-ARRAY T NIL) {" "(1 #<(SIMPLE-VECTOR 1) {")
+> (let ((*print-readably* t)) (list (prin1-to-string "a") (princ-to-string "a") (let ((*print-gensym* nil)
+  (*print-escape* nil)) (write-to-string (list (make-symbol "G") "s" '|a-B|))) (let ((*print-level* 0)
+  (*print-length* 0) (*print-array* nil)) (prin1-to-string '(1 #(2 (3))))) (format nil "~A" #'car)
+  (princ-to-string #'car) (handler-case (prin1-to-string #'car) (print-not-readable (c) (eq
+  (print-not-readable-object c) #'car))) (handler-case (format nil "~S" (list 1 *standard-output*))
+  (print-not-readable (c) (streamp (print-not-readable-object c))))))
+("\"a\"" "a" "(#:G \"s\" |a-B|)" "(1 #(2 (3)))" "#<FUNCTION CAR>" "#<FUNCTION CAR>" T T)
+> (list (handler-case (write-to-string #'car :readably t) (print-not-readable (c) (eq (print-not-readable-object
+  c) #'car))) (handler-case (write-to-string (list 1 (list (find-package "COMMON-LISP"))) :readably t :escape
+  nil) (print-not-readable (c) (packagep (print-not-readable-object c)))) (handler-case (error
+  'print-not-readable :object 5) (error (c) (print-not-readable-object c))) (and (subtypep 'print-not-readable
+  'error) t) (write-to-string '(1 "s" a) :readably t))
+(T T 5 T "(1 \"s\" A)")
+> (list (write-to-string 255 :base 16 :radix t) (write-to-string 'abc :case :downcase) (write-to-string "a"
+  :escape nil) (write-to-string '(1 (2 (3)) 4) :level 1 :length 2) (write-to-string (make-symbol "G") :gensym
+  nil) (let ((text (write-to-string #(1) :array nil))) (subseq text 0 18)) (with-output-to-string (s) (write 10
+  :stream s :base 2) (write 'a :stream s :escape nil :case :downcase)) (write-to-string 1 :pretty nil :circle
+  nil :lines nil :miser-width nil :right-margin nil) (let ((*print-base* 16)) (write-to-string 255 :base 10
+  :radix nil)) (let ((*print-level* 0)) (write-to-string '(1) :level nil)) (write-to-string 255 :base 16 :base
+  2))
+("#xFF" "abc" "a" "(1 # ...)" "G" "#<(SIMPLE-VECTOR 1" "1010a" "1" "255" "(1)" "FF")
+> (list (handler-case (write-to-string 1 :base 1) (type-error (c) (type-error-datum c))) (handler-case
+  (write-to-string 1 :case :up) (type-error (c) (type-error-datum c))) (handler-case (write-to-string 1 :level
+  -1) (type-error (c) (type-error-datum c))) (handler-case (write-to-string 1 :length 'x) (type-error (c)
+  (type-error-datum c))) (handler-case (write 1 :base 37 :stream (make-broadcast-stream)) (type-error (c)
+  (type-error-datum c))) (handler-case (write-to-string 1 :bogus t) (error () :refused)) (handler-case
+  (write-to-string 1 :base) (error () :refused)) (multiple-value-list (write 5 :stream
+  (make-broadcast-stream))))
+(1 :UP -1 X 37 :REFUSED :REFUSED (5))
+> (list (format nil "~X ~B ~2R ~D ~O" '(255 10) "text" '(5) '(12 a) '(8 (9))) (let ((*print-escape* nil))
+  (format nil "~S ~W ~A" "a" "a" "a")) (let ((*print-escape* t)) (format nil "~A ~W" "a" "a")) (let
+  ((*print-base* 16) (*print-radix* t)) (format nil "~F ~E ~$ ~D ~A" 10.5 10.5 10.5 10.5 10.5)) (let
+  ((*print-case* :downcase)) (format nil "~A ~S ~(~A~) ~:(~A~)" 'abc 'abc 'ABC 'abc)) (let ((*print-level* 1)
+  (*print-length* 1)) (format nil "~A ~S ~{~A~^,~}" '(1 (2) 3) '(1 (2) 3) '(1 (2) 3))))
+("(FF A) text (101) (12 A) (10 (11))" "\"a\" a a" "a \"a\"" "10.5 1.05e+1 10.50 10.5 10.5" "abc abc abc Abc" "(1 ...) (1 ...) 1,(2),3")
+> (list (let ((*read-base* 16)) (mapcar #'read-from-string '("ff" "10" "1e2" "10." "1.5" "-a" "+f" "#b11"
+  "#10r12" "#xff" "1e2." "1d2" "1f" "1s0" "1e" ".5" "5."))) (let ((*read-base* 16)) (mapcar (lambda (text)
+  (symbolp (read-from-string text))) '("g1" "1g" "f.f" "ff" "\\ff" "|ff|" "+a+" "a." "+" "-"))) (let
+  ((*read-base* 8)) (list (read-from-string "17") (symbolp (read-from-string "18")) (read-from-string "18.")
+  (read-from-string "1.8"))) (let ((*read-base* 2)) (list (read-from-string "101") (symbolp (read-from-string
+  "102")) (read-from-string "(10 11)"))) (let ((*read-base* 36)) (list (read-from-string "z") (read-from-string
+  "10") (symbolp (read-from-string "z-z")))) (let ((*read-base* 16) (*print-base* 16)) (equal (read-from-string
+  (prin1-to-string '(255 face |FACE| 1.5 "10" -16))) '(255 face |FACE| 1.5 "10" -16))) (let ((*read-base* 16))
+  (with-input-from-string (in "10 (setq *read-base* 8) 10 10") (list (read in) (eval (read in)) (read in) (read
+  in)))) *read-base*)
+((255 16 482 10 1.5 -10 15 3 12 255 |1E2.| 466 31 1.0 30 0.5 5) (T T T NIL T T T T T T) (15 T 18 1.8) (5 T (2 3)) (35 36 T) T (16 8 8 8) 10)
+> (list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*
+  *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let ((*print-base* 2)
+  (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil)
+  (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2)) (with-standard-io-syntax (list
+  (prin1-to-string (list 10 'car "s" #(1) (make-symbol "G"))) (read-from-string "10")))) (list *print-base*
+  *print-radix* *print-case* *print-escape* *print-gensym* *print-array* *print-level* *print-length*
+  *print-readably* *read-base*))
+((10 NIL :UPCASE T T T NIL NIL T 10) ("(10 CAR \"s\" #(1) #:G)" 10) (10 NIL :UPCASE T T T NIL NIL NIL 10))
+> (progn (defstruct pb-point x (y 2) z) (let ((s (make-pb-point :x '(1 (2)) :z "z"))) (list (let ((*print-level*
+  1)) (prin1-to-string s)) (let ((*print-level* 0)) (prin1-to-string s)) (let ((*print-length* 2))
+  (prin1-to-string s)) (let ((*print-length* 0)) (prin1-to-string s)) (let ((*print-case* :downcase)
+  (*print-base* 2)) (prin1-to-string s)) (let ((*print-level* 1)) (prin1-to-string (list s))) (let
+  ((*print-readably* t)) (prin1-to-string s)) (write-to-string (make-pb-point :x 10 :y 'a) :base 16 :radix t)
+  (write-to-string (list (make-pb-point :x '(1) :y 2)) :level 2))))
+("#S(PB-POINT :X # :Y 2 :Z \"z\")" "#" "#S(PB-POINT :X (1 (2)) :Y 2 ...)" "#S(PB-POINT ...)" "#S(pb-point :x (1 (10)) :y 10 :z \"z\")" "(#)" "#S(PB-POINT :X (1 (2)) :Y 2 :Z \"z\")" "#S(PB-POINT :X #xA :Y |A| :Z NIL)" "(#S(PB-POINT :X # :Y 2 :Z NIL))")
+> (progn (defstruct pb-ring next) (let ((ring (make-pb-ring))) (setf (pb-ring-next ring) ring) (list (let
+  ((*print-level* 3)) (prin1-to-string ring)) (let ((*print-level* 0)) (prin1-to-string ring)) (let
+  ((*print-level* 1) (*print-length* 0)) (prin1-to-string (list ring))))))
+("#S(PB-RING :NEXT #S(PB-RING :NEXT #S(PB-RING :NEXT #)))" "#" "(...)")
+> (progn (defclass pb-told () ()) (defmethod print-object ((x pb-told) stream) (let ((seen (list *print-escape*
+  *print-readably* *print-base* *print-radix* *print-case* *print-gensym* *print-array* *print-length*)))
+  (write-string (with-standard-io-syntax (princ-to-string seen)) stream))) (let ((told (make-instance
+  'pb-told))) (list (prin1-to-string told) (princ-to-string told) (format nil "~A|~S|~D|~X" told told told told)
+  (write-to-string told :base 2 :radix t :case :downcase :gensym nil :array nil :length 3) (let
+  ((*print-readably* t) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil)) (prin1-to-string (list
+  told))) (let ((*print-base* 16)) (prin1-to-string (list 255 told (vector told 255)))))))
+("(T NIL 10 NIL UPCASE T T NIL)" "(NIL NIL 10 NIL UPCASE T T NIL)" "(NIL NIL 10 NIL UPCASE T T NIL)|(T NIL 10 NIL UPCASE T T NIL)|(NIL NIL 10 NIL UPCASE T T NIL)|(NIL NIL 16 NIL UPCASE T T NIL)" "(T NIL 2 T DOWNCASE NIL NIL 3)" "((T T 10 NIL UPCASE NIL NIL NIL))" "(FF (T NIL 16 NIL UPCASE T T NIL) #((T NIL 16 NIL UPCASE T T NIL) FF))")
+> (progn (defclass pb-deep () ()) (defmethod print-object ((x pb-deep) stream) (write-string "<" stream) (prin1
+  '(1 (2 (3))) stream) (write-string ">" stream)) (let ((deep (make-instance 'pb-deep))) (list (prin1-to-string
+  deep) (write-to-string deep :level 1) (write-to-string deep :level 2) (write-to-string deep :level 0)
+  (write-to-string (list deep) :level 1) (write-to-string (list deep) :level 2) (write-to-string (list (list
+  deep)) :level 2) (write-to-string (list (list deep)) :level 3) (write-to-string (vector 1 deep) :level 2
+  :length 3))))
+("<(1 (2 (3)))>" "<(1 #)>" "<(1 (2 #))>" "<#>" "(<#>)" "(<(1 #)>)" "((<#>))" "((<(1 #)>))" "#(1 <(1 #)>)")
+> (progn (define-condition pb-worded (error) () (:report "in its own words")) (defmethod print-object ((c
+  pb-worded) stream) (write-string "<" stream) (call-next-method) (write-string ">" stream)) (let ((c
+  (make-condition 'pb-worded))) (list (princ-to-string c) (format nil "~A" c) (subseq (prin1-to-string c) 0 12)
+  (let ((*print-escape* nil)) (write-to-string c)))))
+("<in its own words>" "<in its own words>" "<#<PB-WORDED" "<in its own words>")
+> (progn (defclass pb-plain () ()) (list (handler-case (write-to-string (make-instance 'pb-plain) :readably t)
+  (print-not-readable (c) (typep (print-not-readable-object c) 'pb-plain))) (handler-case (let
+  ((*print-readably* t)) (with-output-to-string (s) (print-unreadable-object (5 s) (princ "x" s))))
+  (print-not-readable (c) (print-not-readable-object c))) (with-output-to-string (s) (print-unreadable-object (5
+  s) (princ "x" s))) (let ((*print-case* :downcase)) (with-output-to-string (s) (print-unreadable-object ('sym s
+  :type t) (princ "x" s))))))
+(T 5 "#<x>" "#<symbol x>")
+> (progn (defclass pb-based () ()) (defmethod print-object ((x pb-based) stream) (format stream "<~S ~S>"
+  *print-base* *print-radix*)) (list (handler-case (write-to-string (list #'car #'cdr) :readably t)
+  (print-not-readable (c) (eq (print-not-readable-object c) #'car))) (let ((*print-array* nil)) (prin1-to-string
+  (make-array 3 :element-type 'character :initial-contents "abc" :fill-pointer 2))) (let ((*print-base* 16)
+  (*print-radix* t)) (format nil "~D ~S" (list (make-instance 'pb-based)) (make-instance 'pb-based)))))
+(T "\"ab\"" "(<10 NIL>) <#x10 T>")

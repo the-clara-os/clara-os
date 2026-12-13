@@ -965,6 +965,24 @@ void unbind(unsigned to)
     }
 }
 
+/* The same for the rest of the runtime, which has lisp.h and not the
+ * stack of bindings: the printer binds its variables around the Lisp that
+ * it asks (builtin.c). */
+unsigned lisp_bound(void)
+{
+    return g_bound;
+}
+
+void lisp_bind(lisp symbol, lisp value)
+{
+    bind_special(symbol, value);
+}
+
+void lisp_unbind(unsigned to)
+{
+    unbind(to);
+}
+
 /* Environments. */
 static lisp make_frame(lisp parent, int kind, uint64_t pairs)
 {

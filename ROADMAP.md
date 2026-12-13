@@ -2441,7 +2441,8 @@ Infrastructure, done:
   know its column (issue #202). `~B ~O ~X` and `~R` write what is no
   integer as `~A` does, with the integers inside it in tens, where
   Common Lisp writes those in the radix, because the printer has no
-  `*print-base*` (issue #203). A control string is a string: no function,
+  `*print-base*` (issue #203; they are in the radix since 0.0.155, "The
+  printer goes by its variables" below). A control string is a string: no function,
   and no FORMATTER to make one (issue #204; both are there since
   0.0.126, "A function where a control string goes, and FORMATTER"
   below). And `~(` knows the letters
@@ -4222,7 +4223,8 @@ Infrastructure, done:
   to be read back, and the evaluator on the Mac said so before a boot
   did.
   What it left: a method of PRINT-OBJECT is not told whether it writes
-  for a person or to be read back (#301); what a report says is made
+  for a person or to be read back (#301; `*PRINT-ESCAPE*` tells it since
+  0.0.155); what a report says is made
   when the condition is made and not when it is written (#302);
   DEFINE-CONDITION takes no `:default-initargs` (#303); and a method
   for FUNCTION is written `#<STANDARD-METHOD PRINT-OBJECT #'T>`, since
@@ -6978,7 +6980,9 @@ Infrastructure, done:
   standard's way whatever is bound, but for one: an object that cannot
   be read back is written as `#<...>`, where the standard's printer
   refuses it there, `*PRINT-READABLY*` being true. The nineteen are
-  #468, and are bound in the macro as they come.
+  #468, and are bound in the macro as they come. (Fourteen of the
+  twenty-one are here since 0.0.155, and the printer refuses such an
+  object there.)
   What it brings. The ANSI suite has the macro around every test of
   FORMAT and around a good part of the printer's and the reader's:
   6,790 of its 21,953 tests pass where 6,063 did, 727 more, and none
@@ -8096,6 +8100,106 @@ Infrastructure, done:
     it takes about 2,530 s at 0.0.154 on such a runner. Fast runners
     take half: 909 s at 0.0.154.
   - DESIGN.md has what was decided, and what was not built.
+- **The printer goes by its variables, and the reader by `*READ-BASE*`**
+  (2026-12-13, version 0.0.155). `(let ((*print-base* 16) (*print-radix*
+  t)) (prin1-to-string '(255 face)))` is `"(#xFF |FACE|)"` (issue #468).
+  The printer had no variables. It wrote every object as the standard's
+  values of them ask.
+  - Ten variables are new: `*PRINT-ESCAPE*`, `*PRINT-READABLY*`,
+    `*PRINT-BASE*`, `*PRINT-RADIX*`, `*PRINT-CASE*`, `*PRINT-GENSYM*`,
+    `*PRINT-ARRAY*`, `*PRINT-LEVEL*`, `*PRINT-LENGTH*` and
+    `*READ-BASE*`. So are the condition PRINT-NOT-READABLE and
+    PRINT-NOT-READABLE-OBJECT.
+  - Each variable came with the code that reads it. That is the first of
+    the issue's three ways.
+  - WRITE and WRITE-TO-STRING take a keyword for each of the nine.
+    PRIN1, PRINC, PRINT, FORMAT and the prompt write by the variables
+    too.
+  - `~X`, `~O`, `~B` and `~nR` write the integers inside a list in their
+    own base: `(format nil "~X" '(255 ten))` is `"(FF TEN)"` (#203).
+    `~W` writes as WRITE does.
+  - The printer calls a method of PRINT-OBJECT with the nine bound to
+    how it wrote at that object. `*PRINT-ESCAPE*` tells the method
+    whether it writes for a person (#301).
+  - WITH-STANDARD-IO-SYNTAX binds fourteen of the standard's twenty-one
+    variables. `*PRINT-READABLY*` is true inside it, as the standard
+    says. So `(with-standard-io-syntax (prin1-to-string #'car))` signals
+    PRINT-NOT-READABLE, where it gave `"#<FUNCTION CAR>"`.
+  - Printing a structure that holds itself no longer overflows the
+    kernel's stack (#508). The printer writes `#` for a structure that
+    lies 64 deep.
+  - **Three things keep the standard's values**, whatever a program
+    sets.
+    - The words of a condition. The system makes them when it makes the
+      condition.
+    - The debugger's own lines. A form that you type there prints by the
+      variables.
+    - The keys of saved definitions and the account for the next system
+      (lisp/system.lisp).
+  - **What it cost.**
+    - lisp/boot.lisp has 506 functions and macros, where 0.0.154 has
+      503. The heap holds 1,001 KiB after it, where 0.0.154's holds 978.
+    - The AArch64 kernel is 818,176 bytes, 25,600 more than 0.0.154's.
+    - `make test` took 816 s.
+    - The GC stress boot's first pass, emulated, makes 97,043
+      collections in 733 texts, where 0.0.154 makes 96,964: the sixteen
+      new texts are in the compiler's table.
+    - Two emulated boots of each build at once take 562 and 557 s,
+      against main's 501 and 504. For 0.0.154 it was 584 and 584 against
+      532 and 532. That is 11% more than main, where 0.0.154 took 10%
+      more. CI's sanitized boot has 4,500 s since #506.
+  - **What the ANSI suite says.** 15,649 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.154 counts 15,340: 309 more.
+    None that passed stopped passing.
+    - The chapters that gained most: the printer's 284 (1,722 of its
+      2,446 tests pass), 12 of the symbols' and the reader's 10 (495 of
+      673).
+    - Of the 166 tests of the printer's chapter that ran to their end in
+      0.0.154 and printed otherwise than the test wants, 136 pass. Of
+      the 148 that stopped at a keyword of WRITE or WRITE-TO-STRING, 139
+      pass. 724 of the chapter's tests still do not pass: 326 stop at
+      the pretty printer (#201), 132 at an integer past a fixnum, 69 at
+      a ratio, and 54 at the suite's list of every kind of object, which
+      it cannot make here.
+  - **How I checked it.**
+    - tools/language.txt has 20 entries more. SBCL on the Mac, the older
+      SBCL in CI's container and a kernel answer each the same.
+    - The kernel's self-test has sixteen texts more, all in the
+      compiler's table. `make sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+      tools/session.txt enters the debugger while `*PRINT-READABLY*` is
+      true and the base is 16.
+    - The host tests make 134,353 checks under SBCL 2.6.10 and 134,345
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - I planted 71 mistakes, one at a time, each in a copy of the tree.
+      The checks noticed 62. Nine passed, and DESIGN.md names them. The
+      checks ask more now, and notice all 71.
+  - **Where it differs from SBCL.**
+    - A variable takes any value, and the printer counts a wrong one as
+      the standard's. SBCL refuses the binding. WRITE's keywords refuse
+      a wrong value here too.
+    - The printer refuses a text before it writes any of it. SBCL writes
+      the part before the object.
+    - A condition's words keep the standard's values. SBCL makes them
+      when it prints the condition, by the values of that moment.
+    - A name that could be a number in base ten gets bars in every base:
+      `|7|` under base 2, where SBCL writes `7`.
+    - Under base 16 a name of hex digits and one more letter gets bars:
+      `|DEEP|`. SBCL writes `DEEP` without them and `|BEG|` with them.
+    - An array below the last level is `#`, as the standard says. SBCL
+      writes `#2A#`.
+    - Under `*PRINT-READABLY*` the printer refuses a hash table. SBCL
+      writes `#.(MAKE-HASH-TABLE)`.
+  - **What I left.**
+    - #509: the system writes a definition down as you typed it. One
+      that you type while `*READ-BASE*` is 8 means something else after
+      a restart.
+    - #510: a `setq` of `*READ-BASE*` at a prompt reaches the files that
+      the system loads for itself. Jaid fails to start then.
+    - `*PRINT-CIRCLE*` is #439, `*READ-DEFAULT-FLOAT-FORMAT*` is #408,
+      and the pretty printer's five variables are #201. The suite has
+      170 tests that name one of the seven and do not pass.
+  - DESIGN.md says what I chose for the printer's variables, and why.
 
 Infrastructure, for sessions with budget left over:
 
@@ -10175,8 +10279,9 @@ M20a, M20b and M20c, objects, what they left:
   for STRUCTURE-OBJECT or for T was not asked for a structure: the mark
   is on the name of a type, and was put there only by a method for that
   type's own class. That was #73, and all three are there since 0.0.77
-  ("What the printer asks about", above). A method is still not told
-  whether it writes for a person or to be read back: #301.
+  ("What the printer asks about", above). A method was not told
+  whether it writes for a person or to be read back: #301, and
+  `*PRINT-ESCAPE*` tells it since 0.0.155.
 - Types. TYPEP knew the classes, ATOM, KEYWORD and BOOLEAN, and
   OR, AND, NOT, MEMBER, EQL and SATISFIES. Not `(integer 0 9)`, not
   `(unsigned-byte 8)`, not `(vector ...)`, and there was no SUBTYPEP,
@@ -11166,8 +11271,10 @@ No milestone yet, to be picked up when they start to matter:
   the text of an error. Lists still nest 64 deep at most for the reader
   and the printer (`LISP_DEPTH`).
 - The printer stops after 65536 objects, with three dots, which is what
-  ends a list that leads back into itself. There is no `*print-circle*`,
-  and none of the other printer variables.
+  ends a list that leads back into itself. There is no `*print-circle*`
+  (#439). Nine of the other printer variables are here since 0.0.155
+  ("The printer goes by its variables" above); the pretty printer's
+  five are not (#201).
 - The reader refuses `#.`, `#nR`, `#*`, `#C`, `#P`, `#S` and `#n=`, and a
   vector inside a backquote.
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
