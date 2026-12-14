@@ -382,22 +382,57 @@ Rules:
   in `g_unwind`: the collector looks there, and a clause that stayed held
   on to its function and to all that the function's symbols lead to.
 - A macro that compiled code makes is a function of the kind LISP_MACRO
-  whose code is a compiled function of the whole form (`convert-expander`
-  in lisp/compiler.lisp, `expand` in eval.c); the evaluator's own has a
+  whose code is a compiled function of the whole form and of the
+  environment that the form stands in (`convert-expander` in
+  lisp/compiler.lisp, `expand` in eval.c); the evaluator's own has a
   lambda list and a body there. The compiled one takes its form apart
   with `destructure-bindings`, which is told who is doing it, for what an
   error says: the words are the ones of `bind` in eval.c, and the texts of
   `evaluations` about macros hold the two to one answer.
 - MACRO-FUNCTION (lisp/boot.lisp) gives a function of a form and an
-  environment, which no macro here is. For a macro of DEFMACRO's it
-  makes a closure that calls `%expand`, a new one at every call. Do not
-  keep that closure where a world holds on to it, on a property list or
-  in a table: the self-test makes macros while the evaluator still walks
+  environment. A macro that compiled code made is one, and so is one
+  that `(setf (macro-function name) function)` made: the function is the
+  macro's code, with T where the evaluator's own macro has its
+  environment (`lisp_make_macro` in eval.c, `OP_DEFMACRO` in vm.c).
+  `expand` calls such a macro with the form and the environment of the
+  form, and MACRO-FUNCTION gives the same function back
+  (`lisp_macro_function`). For a macro that the evaluator made it makes
+  a closure that calls `%expand`, a new one at every call. Do not keep
+  that closure where a world holds on to it, on a property list or in a
+  table: the self-test makes macros while the evaluator still walks
   functions, and `new_world` panics over a walked function that is left.
-  `(setf (macro-function name) function)` stores the function itself as
-  the macro's code, with T where the environment goes (`lisp_make_macro`
-  in eval.c). `expand` calls such a macro with the form and NIL, and
-  MACRO-FUNCTION gives the same function back (`lisp_macro_function`).
+- An environment, what a macro gets after `&ENVIRONMENT`, is a structure
+  of two lists in the shape that the compiler keeps them
+  (`lisp_make_environment` in eval.c, `environment` in
+  lisp/compiler.lisp): the functions, `(name :MACRO . function)` or a
+  function of FLET's, and the variables, `(name :SYMBOL-MACRO . form)`
+  or a variable. `lisp_macroexpand_1`, `lisp_macro_in` and
+  `lisp_environment` read those lists, so a change to what the compiler
+  keeps in `env-functions` or `env-variables` changes the three with
+  it. A walked macro finds its environment under its arguments: `expand`
+  puts it there and `bind` reads `argv[-1]`, so a new caller of
+  `apply_closure` for a macro puts one there too. SETF and RESTART-CASE
+  ask for their environment: a macro in lisp/boot.lisp that expands a
+  form of its caller's hands MACROEXPAND the environment. What SETF
+  knows of a name (`%writer`, `%inside`) holds only where no function
+  of FLET or LABELS and no macro of MACROLET has the name: ask `%known`
+  and not the property list.
+- `(declare (special name))` is in the evaluator an entry of a frame of
+  variables whose value is `LISP_UNBOUND`: `lookup_variable` gives NULL
+  for it, and the caller goes to the symbol. A special form that binds
+  asks `special_declarations` of its body once and hands that to
+  `bind_variable`; one that only has a body calls `declarations(body,
+  &env)`. A new form that binds does both. In the compiler it is
+  `(name . :special)` among `env-variables`, and `bind-name` takes the
+  names of `body-specials`. A macro in lisp/boot.lisp that binds a
+  variable around a body puts the body's declarations at the binding
+  (`%split-body`), as DOLIST, DOTIMES and DO do: the suite asks that a
+  declaration there is about the loop's variable.
+- `bind` in eval.c takes eight arguments, which is what the registers of
+  AArch64 hold. With a ninth the frame of `apply_closure` was 112 bytes
+  for 96, and a walked function called itself 3272 deep where it had
+  3454 (0.0.157). What `bind` can work out itself, as the list that a
+  macro's arguments were spread from, it is not handed.
 - Nine names that the standard calls macros are special forms here:
   DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
   MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and HANDLER-CASE. The standard
@@ -601,8 +636,10 @@ Rules:
   a tag and a record.
 - compiler.lisp is in the world, so it is written in what the evaluator
   has, loads under SBCL as it stands, and names nothing of the substrate's
-  that begins with a %, but for `cl::%setf-name` in `known-as`, under
-  `#+clara` (below, under a function that SETF writes with): what
+  that begins with a %, but for `cl::%setf-name` in `known-as` and
+  `cl::%environment` in `environment`, under `#+clara` (below, under a
+  function that SETF writes with; an environment is the substrate's to
+  make): what
   compiled code needs done is an instruction, or a function of the
   compiler's own package (`key-tail`). What the
   compiler has to write into a form that it rewrites are three forms of
@@ -1407,8 +1444,9 @@ Rules:
     (lisp/host/tests.lisp), and the check at the end counts the
     functions: 72.
   - The part borrows `%passes`, `%test` and `%size` from Sequences and
-    `%place` from Places. The host tests read those four by name. Tell
-    them when the part needs another.
+    `%known` and `%place` from Places. The host tests read those five by
+    name, and make `%local-in` themselves. Tell them when the part needs
+    another.
   - A set function's answer is held as a set, because Common Lisp
     promises no order. Give chance only tests that are equivalences
     there (EQL, EQUAL, `=`).

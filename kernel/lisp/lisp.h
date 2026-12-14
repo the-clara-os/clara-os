@@ -805,11 +805,16 @@ lisp lisp_unhandled(lisp condition);        /* a condition that nobody took: to 
 lisp lisp_to_top_level(lisp condition);     /* and that last way alone. Returns NIL */
 unsigned lisp_handler_depth(void);          /* how many HANDLER-CASEs are in force */
 void lisp_eval_roots(void);                 /* for the collector: lisp_reach for everything the evaluator holds */
-lisp lisp_macroexpand_1(lisp form, int *expanded);
+lisp lisp_macroexpand_1(lisp form, lisp env, int *expanded); /* env: an environment, or NIL */
 int lisp_expands(lisp f);
-lisp lisp_expand(lisp f, lisp form);
+lisp lisp_expand(lisp f, lisp form, lisp env);
 lisp lisp_make_macro(lisp name, lisp function);
 lisp lisp_macro_function(lisp macro);
+lisp lisp_make_environment(lisp functions, lisp variables); /* what a macro gets after &ENVIRONMENT (eval.c) */
+int lisp_is_environment(lisp x);
+lisp lisp_environment(lisp env);            /* the environment that a frame of the evaluator's comes to */
+lisp lisp_macro_in(lisp name, lisp env);    /* the macro that a symbol names there, or NIL */
+int lisp_local_in(lisp name, lisp env);     /* has a function or a macro of FLET, LABELS or MACROLET the name there? */
 lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function (SETF name) lives, for a name
                                                that is such a list: made if there is none yet and `make` says so,
                                                NIL if not; 0 when the name is no such list */

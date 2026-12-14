@@ -821,14 +821,15 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
             g_sp[-1] = symbol;
             break;
         case OP_DEFMACRO: /* function -> the symbol a, a macro from now on: the function is given a form that calls
-                             the macro, whole, and makes the form to evaluate in its place */
+                             the macro, whole, and the environment that the form stands in, and makes the form to
+                             evaluate in its place */
             symbol = constants[a];
             value = lisp_as_symbol(symbol)->function;
             if (value != LISP_UNBOUND && lisp_function_kind(value) == LISP_SPECIAL_OPERATOR) {
                 lisp_fail("~S is a special operator, and stays one", symbol);
                 goto unwind;
             }
-            lisp_set_function(symbol, make_function(LISP_MACRO, symbol, g_sp[-1], LISP_NIL));
+            lisp_set_function(symbol, lisp_make_macro(symbol, g_sp[-1]));
             g_sp[-1] = symbol;
             break;
         case OP_DEFVAR: /* -> T when the symbol a has no value yet; it is a special variable from here on */

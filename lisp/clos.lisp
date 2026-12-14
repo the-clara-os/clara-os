@@ -367,7 +367,10 @@
            (define-class name 'built-in-class (if parents (mapcar #'find-class parents) (list (find-class 't)))))
           (t nil))))
 
-(defun find-class (name &optional (errorp t))
+;; The third argument is an environment, what a macro gets after
+;; &ENVIRONMENT: a class has its name in every one, so nothing looks at it.
+(defun find-class (name &optional (errorp t) environment)
+  (declare (ignore environment))
   (or (and (symbolp name)
            (or (get name 'class) (implied-class name)))
       (if errorp
@@ -665,7 +668,8 @@
              (unless (or (eq (car wanted) '*) (eql (car wanted) (car sizes)))
                (return nil))))))
 
-(defun typep (object type)
+(defun typep (object type &optional environment)
+  (declare (ignore environment))
   (cond ((class-p type) (subclass-p (class-of object) type))
         ((and type (symbolp type) (get type 'class)) (subclass-p (class-of object) (get type 'class)))
         (t (holds-p object (canonical type)))))

@@ -344,8 +344,10 @@ architectures (kernel/vm.c).
   the float that SBCL's gives ("Floats", below).
 - The same goes for the language: what the evaluator does not know it
   refuses, with an error that says so, where taking it for something
-  else would change what a program means. `(declare (special ...))` is
-  one, `&environment` another.
+  else would change what a program means. A `declare` where a form has
+  to be is one, a LOOP through the symbols of a package another.
+  `(declare (special ...))` and `&environment` were two until 0.0.157
+  ("Environments and special declarations", below).
 - The language is in two parts. In C is what has to be, the special
   forms and the functions that reach inside an object, and what the rest
   is built from. The rest is Lisp, lisp/boot.lisp: the macros, the
@@ -5685,7 +5687,8 @@ came with them.
   WARN, the condition is made first and the restarts are said to be for
   that one, so that whoever asks for the restarts of another condition
   is not shown them; WITH-CONDITION-RESTARTS says the same of any list.
-  That look at the form does not see a macro of MACROLET's (#438).
+  That look at the form sees a macro of MACROLET's since 0.0.156: the
+  macro takes the environment of its form (#438).
   A restart that is invoked after its RESTART-CASE or RESTART-BIND was
   left is a CONTROL-ERROR, and so is a name that no restart in force
   has. ABORT and MUFFLE-WARNING are for a restart that has to be there;
@@ -6962,8 +6965,8 @@ this section says why. The other three name one thing to add.
   with the mark (T, NIL, a keyword, what DEFCONSTANT defined) and for
   `(quote object)`. It answers NIL for every other form, which the
   standard allows.
-- The second argument is an environment. Only NIL is taken until there
-  are environments (#438).
+- The second argument is an environment. It changes nothing: no form is
+  constant in one place and not in another (0.0.156, #438).
 
 ### The ends of the integers (#266)
 
@@ -7480,8 +7483,9 @@ commit.
   what the compiler makes of DEFMACRO and MACROLET, the machine in
   vm.c, and the format of a saved world. I did not take it: it is a
   larger change than #485 asks for, and `&environment` (#438) is where
-  it belongs.
-- **The environment is read and not used**, until #438.
+  it belongs. 0.0.156 took it ("Environments and special declarations",
+  below).
+- **The environment is read and not used**, until #438 (0.0.156).
 
 ### Nine standard macros are special operators here (#485)
 
@@ -8166,6 +8170,177 @@ ten of the seventeen variables that were missing.
   SETF function. A transcript entry, two longer texts of the self-test,
   four host tests and the debugger in tools/session.txt notice all nine
   now.
+
+## Environments and special declarations (decided for issues #438 and #463, 2026-12-13)
+
+Two things that the evaluator refused by name are here: a macro that
+asks where its form stands, and a declaration that makes a name special
+for one body.
+
+### What an environment is (#438)
+
+- A macro asks with `&environment name`, at the top of its lambda list.
+  MACROEXPAND-1, MACROEXPAND and MACRO-FUNCTION take what it gets as
+  their last argument.
+- An environment is a structure of two lists, the functions and the
+  variables that are in sight, in the shape that the compiler keeps them
+  (kernel/lisp/eval.c, `lisp_make_environment`):
+  - `(name :MACRO . function)` is a macro of MACROLET, and any other
+    entry of the first list a function of FLET or LABELS.
+  - `(name :SYMBOL-MACRO . form)` is a name of SYMBOL-MACROLET, and any
+    other entry of the second list a variable.
+  - The first entry with a name is the one in sight, so a function hides
+    a macro of the same name and a variable hides a symbol macro.
+- **Three ways to make one.**
+  - Hand a macro what each side has: the evaluator's frames, the
+    compiler's ENV. Then two kinds of object are environments, and
+    everything that takes one knows both.
+  - Make the structure wherever a MACROLET or a SYMBOL-MACROLET begins.
+    Every such form pays, and nearly none of them has a macro that asks.
+  - Make one kind of object, when a macro asks. I took this one. The
+    evaluator turns its frames into the two lists when it binds a
+    parameter after `&environment` (`lisp_environment`). The compiler
+    hands its two lists over with every macro that it expands
+    (`environment`, lisp/compiler.lisp), which costs a structure of two
+    words for each.
+- **Every compiled macro is a function of a form and an environment.**
+  That is the other way of #485, taken here. DEFMACRO in compiled code
+  makes the macro of such a function (`OP_DEFMACRO`, vm.c), MACROLET's
+  expanders take the two, and MACRO-FUNCTION gives the function itself,
+  the same one each time. A world that an older system saved holds
+  expanders of one argument, so `FORMAT` in image.c is 11.
+- **A macro that the evaluator made** is a closure whose lambda list the
+  evaluator binds. `expand` puts the environment under the arguments,
+  and `bind` reads it there when a parameter asks.
+- **What an environment knows**: the macros, the symbol macros, and what
+  hides them. It knows nothing of a variable's type or of any other
+  declaration. Nothing in Lisp reads its two slots, and the printer
+  writes it as `#<ENVIRONMENT {...}>`: the compiler's lists hold
+  structures that lead back into themselves.
+- **Who else takes one.** SETF and RESTART-CASE ask for theirs. So a
+  place that is a call of a local macro is the place it expands to, and
+  INCF, PUSH and the others get that through SETF. RESTART-CASE sees
+  that a local macro comes to a call of ERROR. CONSTANTP, TYPEP,
+  SUBTYPEP, FIND-CLASS and UPGRADED-ARRAY-ELEMENT-TYPE take one and do
+  not look at it.
+- **A macro of MACROLET in compiled code** sees the macros and the
+  symbol macros around it, as the standard says, and no variable or
+  function, which have no values while the compiler runs. A walked one
+  sees all of them, since the evaluator is running the forms around it.
+  The standard leaves that undefined.
+- **The parameter is bound before the others**, wherever it stands in
+  the lambda list. A default that stands before it can use it, which is
+  what SBCL does and what the ANSI suite asks for (MACROLET.38). The
+  evaluator looks for it before it binds anything (`bind`, eval.c), and
+  the compiler puts its binding first (`destructure-bindings`).
+- **A place that is a macro call** is the place that it expands to. SETF
+  expands it once, with the environment, before it takes the place apart
+  (`%place`, lisp/boot.lisp), and so do INCF, DECF, PUSH, PUSHNEW, POP,
+  PSETF, ROTATEF, SHIFTF and REMF. A name that SETF knows a writer for
+  is not expanded, even when it is a macro: the writer wins.
+- **A local function or macro hides what SETF knows of its name.** What
+  DEFSETF said of a name, and the places that SETF knows inside another,
+  are about the function that the name has everywhere. Where a macro of
+  MACROLET has the name, the place is the macro's call, and SETF expands
+  it. Where a function of FLET or LABELS has it, the function
+  `(setf name)` writes the place. SETF asks the environment for that
+  (`%local-in`, a function in C over the environment's first list), and
+  SBCL does the same. Without it, a local macro that shares its name
+  with a structure's accessor was written as the structure's slot: the
+  transcript showed that, where an entry far above had made an accessor
+  called `a`.
+- **What is refused**: `&environment` anywhere but the top of a macro's
+  lambda list, and a second one. Both are errors when the macro is
+  called, as a wrong lambda list is.
+- **What it costs a call.** `bind` takes eight arguments, which is as
+  many as AArch64 passes in registers. With a ninth, `apply_closure`
+  kept 16 bytes more of the stack for each call, and the walked
+  evaluator went 3,272 calls deep where it had gone 3,454. So the form
+  that `&whole` gives is worked out inside `bind` and not handed to it.
+
+### A name that is special in one body (#463)
+
+- `(declare (special name...))` does two things. With a binding of the
+  form that the body belongs to, that binding is dynamic. Without one,
+  the name means the dynamic variable in the body, whatever is bound
+  around it.
+- **The evaluator** keeps no new kind of frame. A declared name is an
+  entry of a frame of variables whose value is the mark for "no value"
+  (`LISP_UNBOUND`). `lookup_variable` finds the entry as it finds any
+  other and then goes to the symbol. A name that is not declared pays
+  one comparison when it is found.
+- **A binding** asks the body's declarations once (`special_declarations`)
+  and binds a declared name as a DEFVAR's is bound, then leaves the
+  mark, so that the defaults after it and the body see the dynamic
+  variable. The forms that a LET takes its values from are outside the
+  declaration, as the standard says.
+- **The compiler** keeps `(name . :SPECIAL)` among its variables.
+  `bind-name` gives the symbol itself for such a name, which is how the
+  generator knows a dynamic binding.
+- **SYMBOL-MACROLET** refuses a name that its own body declares special,
+  with a PROGRAM-ERROR, as the standard says. Its older refusal, of a
+  name that is special everywhere, is a PROGRAM-ERROR now too.
+- **The loops.** DOLIST, DOTIMES, DO and DO* put the declarations of
+  their bodies where they bind (`%split-body`, lisp/boot.lisp). A
+  declaration about the loop's variable is about that binding, and one
+  about another name reaches the body and the result form and not the
+  form that the list or the count comes from.
+- **A tag in a loop's body.** The body of DOLIST and DOTIMES is a
+  TAGBODY, as the standard says, when a symbol or an integer stands
+  among its forms (`%tagged`). A body without one stays the forms that
+  it is, so the loops of the system compile to what they did.
+- **PROGV** is a macro over a function in C, `%PROGV`, which binds the
+  symbols and calls a function of no arguments that the macro makes of
+  the body. A special form would need a case in the evaluator, one in
+  the compiler and an instruction in the machine. This way costs a
+  closure for each PROGV, and nothing else knows of it.
+
+### What I left
+
+- DEFINE-SYMBOL-MACRO is #511, `*MACROEXPAND-HOOK*` #512, the SETF
+  expanders with DEFINE-MODIFY-MACRO and the long DEFSETF #513, and
+  compiler macros #514. Each takes or makes an environment.
+- PROG and PROG* are #515, and `()` as a pattern in a lambda list that
+  takes a list apart is #516. The suite's tests about environments and
+  special declarations stop at those two, and at CCASE (#435).
+- At the top level a macro gets NIL for its environment. SBCL hands it
+  an object there too. Both mean the same to MACROEXPAND.
+- A declaration other than SPECIAL changes nothing, as before.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 50 entries
+  more. SBCL 2.6.10 answers each as a kernel does, compiled and walked.
+- **The kernel's self-test** has five texts more: four that run walked,
+  compiled and as code for the processor, and one where a walked macro
+  and a compiled one ask each other's environments.
+- **The host tests** make 134,476 checks under SBCL 2.6.10, and none
+  fails. They hold the compiler's side: the environment parameter in
+  each place, the refusals, and the special declarations.
+- **The ANSI suite.** 16,110 of its 21,953 tests pass in CI's container,
+  where 0.0.155 passes 15,649: 461 more, and none that passed stopped
+  passing.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,454, 5,645 and 16,379 calls deep, as on
+  0.0.155.
+- **Planted mistakes.** I put 100 mistakes into the new code, one at a
+  time: a declaration that is not read, a parameter that stays lexical,
+  an environment that is dropped on the way. Each went against the
+  self-test, the transcripts and the host tests.
+  - The first round passed 27: nine in the evaluator's special
+    declarations, three in what an environment shows, four in what C
+    refuses, six in the compiler and five in lisp/boot.lisp. The fifth
+    text of the self-test and 18 entries of the transcript are for
+    those, and a second round found each of the 100 noticed.
+  - A text that asks `(symbol-value 'b)` passes by luck when a text
+    before it left a value in `b`. Two mistakes hid behind that. The
+    fifth text binds names that no other text gives a value.
+  - `make test` types the transcript at a kernel, which compiles what it
+    is given. A mistake in the evaluator needs a text of the self-test,
+    which runs walked as well.
+  - One new entry failed because an entry far above it had made an
+    accessor called `a`. That is how I found that a local macro has to
+    hide what SETF knows of its name.
 
 ## Conventions
 

@@ -52,7 +52,7 @@
           random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
-          concatenate make-string make-array macroexpand macro-function
+          concatenate make-string make-array macroexpand macro-function progv
           fill-pointer vector-push vector-push-extend vector-pop adjust-array
           array-has-fill-pointer-p adjustable-array-p
           array-dimension array-in-bounds-p array-row-major-index row-major-aref array-displacement
@@ -193,18 +193,47 @@
 
 ;;; Loops
 
+;; The declarations that a body begins with, and the forms behind them. A
+;; macro that binds a variable around a body puts the declarations where
+;; the binding is, so that one which makes the variable special is about
+;; that binding, and one about another name reaches as far as the standard
+;; says: the forms of the body and the form for the result, and not the
+;; forms that the variable gets its values from.
+(defun %split-body (body)
+  (if (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
+      (multiple-value-bind (declarations forms) (%split-body (cdr body))
+        (values (cons (car body) declarations) forms))
+      (values nil body)))
+
+;; The forms of a loop's body are those of a TAGBODY: a symbol or an
+;; integer among them is a tag that GO goes to. Nearly no body has one,
+;; and a body without one is left as its forms, which costs the evaluator
+;; nothing.
+(defun %tagged (forms)
+  (if (consp forms)
+      (if (or (symbolp (car forms)) (integerp (car forms)))
+          t
+          (%tagged (cdr forms)))
+      nil))
+
+(defun %loop-forms (forms)
+  (if (%tagged forms)
+      (list (cons 'tagbody forms))
+      forms))
+
 (defmacro dolist ((variable list &optional result) &body body)
   (let ((rest (gensym)) (next (gensym)))
-    `(block nil
-       (let ((,rest ,list))
-         (tagbody
-          ,next
-            (if ,rest
-                (progn
-                  (let ((,variable (car ,rest))) ,@body)
-                  (setq ,rest (cdr ,rest))
-                  (go ,next)))))
-       ,@(if result `((let ((,variable nil)) ,result))))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(block nil
+         (let ((,rest ,list))
+           (tagbody
+            ,next
+              (if ,rest
+                  (progn
+                    (let ((,variable (car ,rest))) ,@declarations ,@(%loop-forms forms))
+                    (setq ,rest (cdr ,rest))
+                    (go ,next)))))
+         ,@(if result `((let ((,variable nil)) ,@declarations ,result)))))))
 
 ;; DO-SYMBOLS: the body with the variable bound in turn to every symbol
 ;; that can be had by its name in a package, its own and the external ones
@@ -221,16 +250,18 @@
 ;; every loop of the world pays for what stands here.
 (defmacro dotimes ((variable count &optional result) &body body)
   (let ((limit (gensym)) (next (gensym)))
-    `(block nil
-       (let ((,limit ,(if (integerp count) count `(%times ,count))) (,variable 0))
-         (tagbody
-          ,next
-            (if (< ,variable ,limit)
-                (progn
-                  (locally ,@body)
-                  (setq ,variable (1+ ,variable))
-                  (go ,next))))
-         ,result))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(block nil
+         (let ((,limit ,(if (integerp count) count `(%times ,count))) (,variable 0))
+           ,@declarations
+           (tagbody
+            ,next
+              (if (< ,variable ,limit)
+                  (progn
+                    ,@(%loop-forms forms)
+                    (setq ,variable (1+ ,variable))
+                    (go ,next))))
+           ,result)))))
 
 ;; DO and DO* differ in how the variables get their values: all at once, or
 ;; one after the other.
@@ -239,18 +270,20 @@
     (dolist (binding bindings)
       (if (and (consp binding) (cddr binding))
           (setq steps (append steps (list (car binding) (caddr binding))))))
-    `(block nil
-       (,let ,(mapcar (lambda (binding)
-                        (if (consp binding)
-                            (list (car binding) (cadr binding))
-                            binding))
-                      bindings)
-         (tagbody
-          ,next
-            (if ,(car end) (return (progn ,@(cdr end))))
-            (tagbody ,@body)
-            (,setq ,@steps)
-            (go ,next))))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(block nil
+         (,let ,(mapcar (lambda (binding)
+                          (if (consp binding)
+                              (list (car binding) (cadr binding))
+                              binding))
+                        bindings)
+           ,@declarations
+           (tagbody
+            ,next
+              (if ,(car end) (return (progn ,@(cdr end))))
+              (tagbody ,@forms)
+              (,setq ,@steps)
+              (go ,next)))))))
 
 (defmacro do (bindings end &body body)
   (%do bindings end body 'let 'psetq))
@@ -842,8 +875,8 @@
       (rplacd rest (cdddr rest))
       (return t))))
 
-(defmacro remf (place indicator)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro remf (place indicator &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((name (gensym)) (plist (gensym)))
       `(let* (,@bindings (,name ,indicator) (,plist ,read))
          (cond ((null ,plist) nil)
@@ -2393,66 +2426,88 @@
         (symbol-function symbol)
         (error "SETF does not know the place ~S" place))))
 
-(defun %setf (place value)
+;; What SETF knows of a name, the writer that DEFSETF gave it or the place
+;; inside it, is about the function that the name has everywhere. Where a
+;; function of FLET or LABELS or a macro of MACROLET has the name, SETF
+;; knows nothing of it: the macro's call is expanded, and the function's
+;; place is written by (SETF name).
+(defun %known (name environment how)
+  (and (not (%local-in name environment)) (get name how)))
+
+(defun %setf (place value environment)
   (cond ((symbolp place) `(setq ,place ,value))
         ((atom place) (error "SETF cannot store into ~S" place))
         ((not (symbolp (car place))) (error "SETF does not know the place ~S" place))
-        ((get (car place) '%writer)
+        ((%known (car place) environment '%writer)
          `(,(get (car place) '%writer) ,@(cdr place) ,value))
-        ((get (car place) '%inside)
+        ((%known (car place) environment '%inside)
          (let ((inside (get (car place) '%inside)))
            `(,(car inside) (,(cdr inside) ,@(cdr place)) ,value)))
-        (t (multiple-value-bind (expansion expanded) (macroexpand-1 place)
+        (t (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
              (if expanded
-                 (%setf expansion value)
-                 (multiple-value-bind (bindings read) (%place place)
+                 (%setf expansion value environment)
+                 (multiple-value-bind (bindings read) (%place-parts place)
                    (let ((symbol (get (car place) '%setf)))
                      `(let* ,bindings
                         ,(if symbol
                              `(,symbol ,value ,@(cdr read))
                              `(funcall (%setf-function ',(car place) ',place) ,value ,@(cdr read)))))))))))
 
-(defmacro setf (&rest pairs)
+;; A place that is a call of a macro is the place that the call expands
+;; to, where the SETF stands: a macro of a MACROLET around it is one too.
+(defmacro setf (&rest pairs &environment environment)
   (cond ((null pairs) nil)
-        ((null (cddr pairs)) (%setf (car pairs) (cadr pairs)))
+        ((null (cddr pairs)) (%setf (car pairs) (cadr pairs) environment))
         (t `(progn (setf ,(car pairs) ,(cadr pairs))
                    (setf ,@(cddr pairs))))))
 
 ;; The forms inside a place are evaluated once, in order, even when the
 ;; place is read and then written: these are the bindings that do it, and
 ;; the place written with their variables.
-(defun %place (place)
-  (if (atom place)
-      (values nil place)
-      (let ((names (mapcar (lambda (form) (declare (ignore form)) (gensym))
-                           (cdr place))))
-        (values (mapcar #'list names (cdr place))
-                (cons (car place) names)))))
+(defun %place-parts (place)
+  (let ((names (mapcar (lambda (form) (declare (ignore form)) (gensym))
+                       (cdr place))))
+    (values (mapcar #'list names (cdr place))
+            (cons (car place) names))))
 
-(defmacro incf (place &optional (delta 1))
-  (multiple-value-bind (bindings read) (%place place)
+;; A place that is a call of a macro, or a name of SYMBOL-MACROLET's, is
+;; the place that it expands to where it stands: it is expanded before it
+;; is taken apart, so that the macro sees the forms that were written and
+;; not the variables that stand for them. A place that SETF knows by its
+;; name is left as it is, as SETF leaves it.
+(defun %place (place environment)
+  (if (and (consp place) (symbolp (car place))
+           (or (%known (car place) environment '%writer) (%known (car place) environment '%inside)))
+      (%place-parts place)
+      (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
+        (cond (expanded (%place expansion environment))
+              ((atom place) (values nil place))
+              (t (%place-parts place))))))
+
+(defmacro incf (place &optional (delta 1) &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     `(let* ,bindings (setf ,read (+ ,read ,delta)))))
 
-(defmacro decf (place &optional (delta 1))
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro decf (place &optional (delta 1) &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     `(let* ,bindings (setf ,read (- ,read ,delta)))))
 
-(defmacro push (item place)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro push (item place &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((value (gensym)))
       `(let* ((,value ,item) ,@bindings)
          (setf ,read (cons ,value ,read))))))
 
 ;; PUSHNEW is PUSH for an item that the list has not got yet, as ADJOIN
 ;; sees it, which takes the keywords.
-(defmacro pushnew (item place &rest keys)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro pushnew (item place &rest keys &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((value (gensym)))
       `(let* ((,value ,item) ,@bindings)
          (setf ,read (adjoin ,value ,read ,@keys))))))
 
-(defmacro pop (place)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro pop (place &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((list (gensym)))
       `(let* (,@bindings (,list ,read))
          (setf ,read (cdr ,list))
@@ -2462,10 +2517,10 @@
 ;; first, once and in order, then every place is read, and only then is
 ;; any of them written: these are the bindings for the first, and the
 ;; places written with their variables.
-(defun %places (places)
+(defun %places (places environment)
   (let ((bindings nil) (reads nil))
     (dolist (place places)
-      (multiple-value-bind (more read) (%place place)
+      (multiple-value-bind (more read) (%place place environment)
         (setq bindings (append bindings more)
               reads (append reads (list read)))))
     (values bindings reads)))
@@ -2474,14 +2529,14 @@
   (mapcar (lambda (item) (declare (ignore item)) (gensym)) list))
 
 ;; PSETF is SETF with every value made before any place is written.
-(defmacro psetf (&rest pairs)
+(defmacro psetf (&rest pairs &environment environment)
   (let ((places nil) (forms nil))
     (do ((rest pairs (cddr rest))) ((null rest))
       (if (null (cdr rest))
           (error "PSETF takes a place and a value for it, and ~S has no value" (car rest)))
       (setq places (append places (list (car rest)))
             forms (append forms (list (cadr rest)))))
-    (multiple-value-bind (bindings reads) (%places places)
+    (multiple-value-bind (bindings reads) (%places places environment)
       (let ((values (%gensyms forms)))
         `(let* (,@bindings ,@(mapcar #'list values forms))
            ,@(mapcar (lambda (read value) `(setf ,read ,value)) reads values)
@@ -2489,8 +2544,8 @@
 
 ;; ROTATEF gives every place the value of the one after it, and the last
 ;; the value of the first.
-(defmacro rotatef (&rest places)
-  (multiple-value-bind (bindings reads) (%places places)
+(defmacro rotatef (&rest places &environment environment)
+  (multiple-value-bind (bindings reads) (%places places environment)
     (let ((values (%gensyms reads)))
       `(let* (,@bindings ,@(mapcar #'list values reads))
          ,@(mapcar (lambda (read value) `(setf ,read ,value))
@@ -2499,11 +2554,11 @@
 
 ;; SHIFTF does the same but for the last place, which gets a new value,
 ;; the last of the forms, and gives what the first place held.
-(defmacro shiftf (place &rest more)
+(defmacro shiftf (place &rest more &environment environment)
   (let ((places (cons place (reverse (cdr (reverse more))))) (new (gensym)))
     (if (null more)
         (error "SHIFTF takes a place and a new value, and ~S has none" place))
-    (multiple-value-bind (bindings reads) (%places places)
+    (multiple-value-bind (bindings reads) (%places places environment)
       (let ((values (%gensyms reads)))
         `(let* (,@bindings ,@(mapcar #'list values reads) (,new ,(car (last more))))
            ,@(mapcar (lambda (read value) `(setf ,read ,value))
@@ -2569,19 +2624,30 @@
                  (fourth %set-car . cdddr)))
   (%put (car place) '%inside (cdr place)))
 
-(defun macroexpand (form)
-  (loop
-    (multiple-value-bind (expansion expanded) (macroexpand-1 form)
-      (unless expanded (return form))
-      (setq form expansion))))
+;; MACROEXPAND makes of a form what MACROEXPAND-1 makes of it, again and
+;; again until the form is no call of a macro and no name of
+;; SYMBOL-MACROLET's. An environment says where the form stands: what a
+;; macro gets after &ENVIRONMENT, in which the macros of the MACROLETs and
+;; the names of the SYMBOL-MACROLETs around the macro's own form are in
+;; sight, and the functions and variables that hide them. NIL, or none, is
+;; where nothing is around the form. The second value says whether the
+;; form was expanded at all.
+(defun macroexpand (form &optional environment)
+  (let ((any nil))
+    (loop
+      (multiple-value-bind (expansion expanded) (macroexpand-1 form environment)
+        (unless expanded (return (values form any)))
+        (setq form expansion
+              any t)))))
 
 ;; MACRO-FUNCTION gives the function that expands the macro a symbol
-;; names, or NIL when the symbol names none. The function takes a form and
-;; an environment, as the standard has it, and makes of the form what
-;; MACROEXPAND-1 makes of it; the environment is taken and not looked at,
-;; there being none yet. A macro that DEFMACRO made gives a new function
-;; each time it is asked, which goes on expanding as that macro did when
-;; the name comes to mean another.
+;; names, or NIL when the symbol names none: where the environment says,
+;; which is a macro of MACROLET's there, or nothing when a function of FLET
+;; or LABELS has the name. The function takes a form and an environment,
+;; as the standard has it, and makes of the form what MACROEXPAND-1 makes
+;; of it. A macro that DEFMACRO made in a form that the evaluator walked
+;; gives a new function each time it is asked, which goes on expanding as
+;; that macro did when the name comes to mean another.
 ;;
 ;; Nine names that the standard calls macros are special operators here:
 ;; DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
@@ -2591,13 +2657,12 @@
 ;; LAMBDA becomes (FUNCTION form), and a form of one of the others the
 ;; same form under the operator's second name, %DEFUN for DEFUN.
 (defun macro-function (symbol &optional environment)
-  (declare (ignore environment))
-  (let ((macro (if (fboundp symbol) (symbol-function symbol))))
-    (if (%expands macro)
-        (or (%expander macro)
-            (lambda (form environment)
-              (declare (ignore environment))
-              (%expand macro form))))))
+  (let ((macro (%macro-in symbol environment)))
+    (cond ((null macro) nil)
+          ((not (%expands macro)) macro) ; the function of a macro that MACROLET made in compiled code
+          ((%expander macro))
+          (t (lambda (form environment)
+               (%expand macro form environment))))))
 
 ;; (SETF (MACRO-FUNCTION symbol) function) makes the symbol a macro that
 ;; the function expands, and MACRO-FUNCTION gives that very function back
@@ -2656,10 +2721,13 @@
 ;;;
 ;;; A declaration says something about a program that changes nothing of
 ;;; what it means, how quick it should be or what a variable holds, and one
-;;; thing that does: SPECIAL, that every binding of a variable is dynamic.
+;;; thing that does: SPECIAL, that a binding of a variable is dynamic and
+;;; that its name means the dynamic variable. (DECLARE (SPECIAL name...))
+;;; says it for the forms of one body and for the bindings of the form
+;;; that the body belongs to (kernel/lisp/eval.c, lisp/compiler.lisp).
 ;;; PROCLAIM takes a declaration for the whole world and DECLAIM is the
 ;;; macro for it, which does not evaluate what it is given. Both make a
-;;; variable special, as DEFVAR does, and pass over the rest.
+;;; variable special everywhere, as DEFVAR does, and pass over the rest.
 (defun proclaim (declaration)
   (unless (and (consp declaration) (symbolp (car declaration)))
     (error "PROCLAIM takes a declaration, a list that begins with its name, and ~S is none" declaration))
@@ -2672,6 +2740,13 @@
 
 (defmacro declaim (&rest declarations)
   `(progn ,@(mapcar (lambda (declaration) `(proclaim ',declaration)) declarations)))
+
+;; PROGV binds variables that are known only as the program runs: the
+;; symbols of one list, dynamically, to the values of another, for as long
+;; as the forms take. A symbol that the values do not reach is bound and
+;; has no value (%PROGV, kernel/lisp/builtin.c).
+(defmacro progv (symbols values &body body)
+  `(%progv ,symbols ,values (lambda () ,@body)))
 
 ;;; Packages
 
@@ -3421,16 +3496,6 @@
   (let ((parts (reverse (%stream-parts stream))))
     (setf (%stream-parts stream) nil)
     (%join parts)))
-
-;; The declarations that a body begins with, and the forms behind them.
-(defun %split-body (body)
-  (let ((declarations nil))
-    (loop
-      (unless (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
-        (return))
-      (setq declarations (cons (car body) declarations)
-            body (cdr body)))
-    (values (reverse declarations) body)))
 
 ;; A stream whose characters go to the end of STRING, which has a fill
 ;; pointer.
@@ -4499,8 +4564,8 @@
 ;; (cerror ...) or (warn ...), written out or what a macro call comes to.
 ;; The condition is made first, so that the restarts can be said to be for
 ;; that one and no other.
-(defun %restartable (form restarts)
-  (let* ((signals (macroexpand form))
+(defun %restartable (form restarts environment)
+  (let* ((signals (macroexpand form environment))
          (name (if (consp signals) (car signals)))
          (cerror (eq name 'cerror))
          (operands (if (member name '(signal error cerror warn)) (if cerror (cddr signals) (cdr signals)))))
@@ -4527,7 +4592,7 @@
 ;; restarts is invoked meanwhile. Then control leaves the form for that
 ;; clause, and the values are those of its forms, with the arguments that
 ;; the restart was invoked with.
-(defmacro restart-case (form &rest clauses)
+(defmacro restart-case (form &rest clauses &environment environment)
   (let ((block (gensym)) (arguments (gensym)) (restarts (gensym)) (made nil) (taken nil))
     (dolist (clause clauses)
       (let ((rest (cddr clause)) (tag (gensym)) (report nil) (interactive nil) (test nil))
@@ -4549,7 +4614,7 @@
              (tagbody
                (let* ((,restarts (list ,@(reverse made)))
                       (%*restarts* (append ,restarts %*restarts*)))
-                 (return-from ,block ,(%restartable form restarts)))
+                 (return-from ,block ,(%restartable form restarts environment)))
                ,@taken)))
         form)))
 

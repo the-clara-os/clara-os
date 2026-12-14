@@ -900,8 +900,7 @@ static const struct {
     { "(setq)", "NIL" },
     { "(setq t 1)", "error: T cannot be set: it is not a variable" },
     { "(let ((x 1)) (declare (ignorable x)) \"not documentation\")", "\"not documentation\"" },
-    { "(let ((x 1)) (declare (special x)) x)",
-      "error: (DECLARE (SPECIAL ...)), which the evaluator does not know yet: DEFVAR makes a variable special" },
+    { "(let ((x 1)) (declare (special x)) (list x (symbol-value 'x)))", "(1 1)" },
     /* functions and closures */
     { "(defun add (a b) \"The sum.\" (+ a b))", "ADD" },
     { "(add 1 2)", "3" },
@@ -2770,6 +2769,115 @@ static const struct {
       " b)) (delete-package b) (delete-package c))))",
       "(1 T NIL T (:REFUSED 0) (5 \"a macro is expanded by a function, and 5 is not one\") \"NOWHERE-TEXT\" (2"
       " \"ONCE-TEXT\" T NIL))" },
+    /* (DECLARE (SPECIAL name...)): a name that means the dynamic variable in one body, whatever is bound around it;
+       a binding of the body's own form that is dynamic, of LET, of a parameter and of the default after it, of LET*,
+       MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and a clause of HANDLER-CASE; LOCALLY; and the loops, where the
+       declaration is about the variable of the loop, and where a tag in the body is one that GO goes to */
+    { "(progn (defun depth-text () (declare (special *depth-text*)) *depth-text*) (defun bound-text (x"
+      " &optional (y (symbol-value 'x))) (declare (special x)) (list x y (depth-text))) (list (let"
+      " ((*depth-text* 2)) (declare (special *depth-text*)) (list (depth-text) (boundp '*depth-text*))) (boundp"
+      " '*depth-text*) (let ((x 1)) (declare (special x)) (let ((x 2)) (list x (locally (declare (special x)) x)"
+      " (symbol-value 'x)))) (let ((*depth-text* 0)) (declare (special *depth-text*)) (bound-text 5)) (let* ((x"
+      " 1) (y (symbol-value 'x))) (declare (special x)) (setq x (+ x y)) (symbol-value 'x)) (multiple-value-bind"
+      " (a b) (values 1 2) (declare (special a)) (list (symbol-value 'a) b)) (destructuring-bind (a (b)) '(1"
+      " (2)) (declare (special b)) (list a (symbol-value 'b))) (handler-case (error \"x\") (error (c) (declare"
+      " (special c)) (eq c (symbol-value 'c)))) (let ((i 0) (seen nil)) (declare (special i)) (flet ((i () i))"
+      " (dotimes (i 2) (declare (special i)) (push (i) seen)) (dotimes (i 2) (push (i) seen)) (dolist (i '(7)"
+      " seen) (declare (special i)) (push (i) seen)))) (do ((i 0 (1+ i)) (seen nil)) ((= i 2) seen) (declare"
+      " (special i)) (push (symbol-value 'i) seen)) (let ((n 0)) (dolist (x '(1 2 3) n) (when (oddp x) (go"
+      " skip)) (incf n 10) skip (incf n))) (let ((n 0)) (dotimes (i 4 n) (when (oddp i) (go skip)) (incf n 10)"
+      " skip (incf n)))))",
+      "((2 T) NIL (2 1 1) (5 5 0) 2 (1 2) (1 2) T (7 0 0 1 0) (1 0) 13 24)" },
+    /* PROGV: the symbols of a list bound dynamically to the values of another, one without a value where the values
+       run out, and nothing left bound afterwards; and what is refused: a constant, what is no symbol, a declaration
+       of what is no variable, and a name that is a symbol macro and special in one body */
+    { "(let ((names '(pa-text pb-text))) (list (progv names '(1) (list (symbol-value 'pa-text) (boundp"
+      " 'pb-text))) (progv names '(1 2 3) (progv (cdr names) '(4) (mapcar #'symbol-value names))) (progv nil"
+      " '(1) (boundp 'pa-text)) (handler-case (progv '(t) '(1) 1) (error (c) (princ-to-string c))) (handler-case"
+      " (progv '(5) '(1) 1) (type-error (c) (type-error-datum c))) (handler-case (eval '(let ((x 1)) (declare"
+      " (special 5)) x)) (error (c) (princ-to-string c))) (handler-case (eval '(symbol-macrolet ((x 5)) (declare"
+      " (special x)) x)) (program-error (c) (princ-to-string c)))))",
+      "((1 NIL) (1 4) NIL \"PROGV cannot bind T: it is a constant\" 5 \"5 cannot be the name of a variable\""
+      " \"X cannot be the name of a symbol macro and a special variable of the same body\")" },
+    /* &ENVIRONMENT: a macro asks where its form stands, and MACROEXPAND, MACROEXPAND-1 and MACRO-FUNCTION see there
+       the macros of MACROLET, the names of SYMBOL-MACROLET and what hides them; a place of SETF and the form of
+       RESTART-CASE are expanded where they stand; a macro of MACROLET sees the symbol macros and the macros around
+       it; a default that stands before the parameter can ask the environment; INCF, PUSH, POP and ROTATEF expand a
+       place that is a macro's call before they take it apart, and a symbol macro's form is evaluated once; and what
+       is refused */
+    { "(progn (defmacro meaning-text (form &environment e) `',(multiple-value-list (macroexpand form e)))"
+      " (defmacro macro-text-p (&environment e name) (if (macro-function name e) t nil)) (list (macrolet ((two"
+      " () 2)) (meaning-text (two))) (meaning-text (two)) (multiple-value-list (macroexpand-1 '(meaning-text"
+      " (two)) nil)) (symbol-macrolet ((s (car x))) (list (meaning-text s) (let ((s 1)) (meaning-text s))))"
+      " (macrolet ((m () 1)) (list (macro-text-p m) (flet ((m () 2)) (macro-text-p m)) (macro-text-p"
+      " meaning-text) (macro-text-p car))) (macrolet ((meaning-text (&rest x) `',x)) (list (meaning-text 1 2)"
+      " (macrolet ((f (&environment e) (funcall (macro-function 'meaning-text e) '(meaning-text 3) e))) (f))))"
+      " (let ((l (list 1 2))) (macrolet ((first-of (x) `(car ,x))) (setf (first-of l) 5) (incf (first-of l)) l))"
+      " (macrolet ((fail () '(error \"this\"))) (let ((other (make-condition 'simple-error :format-control"
+      " \"other\"))) (handler-bind ((error (lambda (c) (throw 'out (and (find-restart 'mine other) t))))) (catch"
+      " 'out (restart-case (fail) (mine () 1)))))) (macrolet ((in (&environment e) (list 'quote (list (subseq"
+      " (prin1-to-string e) 0 14) (constantp 1 e) (constantp 'x e))))) (in)) (symbol-macrolet ((s 5)) (macrolet"
+      " ((m () s)) (m))) (macrolet ((a () 1)) (macrolet ((b () (a))) (b))) (macrolet ((foo () 1)) (macrolet ((f"
+      " (&optional (x (macroexpand '(foo) env)) &environment env) x)) (f))) (macrolet ((written (form"
+      " &environment e) (macroexpand form e)) (m (z) z)) (let ((x nil) (y 1) (l (list 1 2))) (list (push 1"
+      " (written (m x))) (incf (written (m y))) (pop (written (m l))) (rotatef (written (m x)) (written (m y)))"
+      " x y l))) (let ((l (list (list 1 2)))) (symbol-macrolet ((s (car (pop l)))) (list (incf s) l)))"
+      " (handler-case (eval '(destructuring-bind (a &environment e) '(1) a)) (error (c) (princ-to-string c)))"
+      " (handler-case (eval '(macrolet ((m (&environment e &environment f) 1)) (m))) (error (c) (princ-to-string"
+      " c))) (handler-case (macroexpand-1 '(when a) 5) (error (c) (princ-to-string c)))))",
+      "((2 T) ((TWO) NIL) ('((TWO) NIL) T) (((CAR X) T) (S NIL)) (T NIL T NIL) ((1 2) (3)) (6 2) NIL"
+      " (\"#<ENVIRONMENT \" T NIL) 5 1 1 ((1) 2 1 NIL 2 (1) (2)) (2 NIL) \"&ENVIRONMENT belongs at the top of a"
+      " macro's lambda list, and this is another place\" \"&ENVIRONMENT twice in a macro's lambda list\""
+      " \"MACROEXPAND-1 wants an environment, which a macro gets after &ENVIRONMENT, or NIL, and 5 is not one\")" },
+    /* The same two, where a mistake hides most easily: SPECIAL as the second specifier of a DECLARE and in a second
+       DECLARE; a name bound dynamically that the next binding of the same form reads; each kind of parameter, the
+       variable that says whether an argument came, the rest of a dotted pattern and &WHOLE; a declaration at the
+       head of FLET, LABELS, MACROLET, SYMBOL-MACROLET and LOCALLY, which is about the body and ends with it; a local
+       function that hides a global macro from MACROEXPAND and MACRO-FUNCTION; a local macro that gets the
+       environment that MACROEXPAND-1 was given; a tag that is an integer; the function of a macro called with an
+       environment, and what it refuses; a place whose macro expands to another macro's call; a macro's name that
+       SETF has a writer for; PUSHNEW to a place that only the environment explains; and a local macro and a local
+       function, each of which hides the writer that SETF knows for its name, and a local macro that hides a place
+       which SETF knows inside another; and two names in one specifier, and the variables of DESTRUCTURING-BIND,
+       under names that no other text gives a value */
+    { "(progn (defmacro global-text () 1) (defmacro peek-text (x) `(car ,x)) (defun poke-text (x v) (setf (cdr"
+      " x) (list v v)) v) (defsetf peek-text poke-text) (defun under-text (x) (car x)) (defsetf under-text"
+      " poke-text) (defun (setf under-text) (v x) (setf (cdr x) v)) (list (let ((x 1) (y 2)) (declare (ignorable"
+      " y) (special x)) (list (symbol-value 'x) y)) (let ((x 1) (y 2)) (declare (ignorable y)) (declare (special"
+      " x)) (list (symbol-value 'x) y)) (let ((x :lexical)) (list (let* ((x 1) (y x)) (declare (special x))"
+      " (list x y)) (funcall (lambda (x &optional (y x)) (declare (special x)) (list x y)) 2) x)) (list (funcall"
+      " (lambda (&optional (a 1 a-p)) (declare (special a-p)) (list a (symbol-value 'a-p)))) (funcall (lambda"
+      " (&key (k 1 k-p)) (declare (special k-p)) (list k (symbol-value 'k-p))) :k 2) (funcall (lambda (&rest r)"
+      " (declare (special r)) (symbol-value 'r)) 1 2) (funcall (lambda (&key k) (declare (special k))"
+      " (symbol-value 'k)) :k 3) (funcall (lambda (&optional (o 5)) (declare (special o)) (symbol-value 'o)))"
+      " (funcall (lambda (&aux (v 7)) (declare (special v)) (symbol-value 'v)))) (list (macrolet ((m (a . r)"
+      " (declare (special r)) (list 'quote (list a (symbol-value 'r))))) (m 1 2 3)) (macrolet ((m (&whole w a)"
+      " (declare (special w)) (list 'quote (list a (symbol-value 'w))))) (m 1))) (let ((x 1)) (declare (special"
+      " x)) (let ((x 2)) (list (flet ((f () x)) (declare (special x)) (list x (f))) (labels ((f () x)) (declare"
+      " (special x)) (list x (f))) (macrolet ((m () 'x)) (declare (special x)) (list x (m))) (symbol-macrolet"
+      " ((y x)) (declare (special x)) (list x y)) (list (locally (declare (special x)) x) x)))) (flet"
+      " ((global-text () 2)) (list (meaning-text (global-text)) (macro-text-p global-text) (global-text)))"
+      " (macrolet ((inner () 1) (ask (&environment e) (list 'quote (macroexpand-1 '(inner) e)))) (macrolet"
+      " ((outer (&environment e) (macroexpand-1 '(ask) e))) (outer))) (let ((n 0)) (dolist (x '(1 2 3) n) (when"
+      " (oddp x) (go 10)) (incf n 10) 10 (incf n))) (macrolet ((two () 2)) (macrolet ((f (&environment e)"
+      " (funcall (macro-function 'meaning-text) '(meaning-text (two)) e))) (f))) (handler-case (macro-function"
+      " 'when 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case"
+      " (funcall (macro-function 'meaning-text) '(meaning-text 1) (vector 1 2)) (type-error (c)"
+      " (type-error-datum c))) (macrolet ((a (x) `(b :first ,x)) (b (which x) (if (eq which :first) `(car ,x)"
+      " `(cdr ,x)))) (let ((l (list 1 2))) (list (incf (a l)) l))) (let ((l (list 1 2))) (list (incf (peek-text"
+      " l)) l)) (macrolet ((written (form &environment e) (macroexpand form e)) (m (z) z)) (let ((x (list 1)))"
+      " (list (pushnew 2 (written (m x))) x))) (let ((l (list 1 2))) (macrolet ((peek-text (x) `(cadr ,x)))"
+      " (list (incf (peek-text l)) (push 0 (peek-text l)) l))) (let ((m (list 1 2)) (n (list 1 2))) (flet"
+      " ((under-text (x) (cdr x))) (setf (under-text m) 7)) (setf (under-text n) 7) (list m n)) (macrolet ((cddr"
+      " (x) `(car ,x))) (let ((l (list 1 2 3)) (m (list 1 2 3))) (setf (cddr l) 9) (incf (cddr m)) (list l m)))"
+      " (handler-case (funcall (macro-function 'incf) '(incf (car x)) 5) (type-error (c) (type-error-datum c)))"
+      " (let ((first-text 1) (second-text 2)) (declare (special first-text second-text)) (list (symbol-value"
+      " 'first-text) (symbol-value 'second-text))) (destructuring-bind (apart-text (inner-text)) '(1 (2))"
+      " (declare (special apart-text inner-text)) (list (symbol-value 'apart-text) (symbol-value"
+      " 'inner-text)))))",
+      "((1 2) (1 2) ((1 1) (2 2) :LEXICAL) ((1 NIL) (2 T) (1 2) 3 5 7) ((1 (2 3)) (1 (M 1))) ((1 2) (1 2) (1 1)"
+      " (1 1) (1 2)) (((GLOBAL-TEXT) NIL) NIL 2) 1 13 (2 T) (5 (OR NULL COMMON-LISP::%ENVIRONMENT)) #(1 2) (2 (2"
+      " 2)) (2 (1 2 2)) ((2 1) (2 1)) (3 (0 . 3) (1 (0 . 3))) ((1 . 7) (1 7 7)) ((9 2 3) (2 2 3)) 5 (1 2) (1 2))" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -2937,6 +3045,14 @@ static const struct {
     { "(defmacro walked-twice (x) (list '* 2 x)) (eval '(defmacro compiled-twice (x) (list '* 2 x)))"
       " (list (funcall (compile nil '(lambda (n) (walked-twice n))) 4) (compiled-twice 5) (macroexpand-1 '(compiled-twice y)))",
       "(8 10 (* 2 Y))" },
+    /* and the environment that each side makes is one that a macro of the other side can ask */
+    { "(defmacro walked-meaning (form &environment e) (list 'quote (macroexpand form e))) (eval '(defmacro"
+      " compiled-meaning (form &environment e) (list 'quote (macroexpand form e)))) (list (funcall (compile nil"
+      " '(lambda () (macrolet ((two () 2)) (symbol-macrolet ((s 3)) (list (walked-meaning (two)) (walked-meaning"
+      " s) (compiled-meaning (two)) (compiled-meaning s))))))) (macrolet ((two () 2)) (symbol-macrolet ((s 3))"
+      " (list (walked-meaning (two)) (walked-meaning s) (compiled-meaning (two)) (compiled-meaning s))))"
+      " (macrolet ((two () 2)) (funcall (macro-function 'compiled-meaning) '(compiled-meaning (two)) nil)))",
+      "((2 3 2 3) (2 3 2 3) '(TWO))" },
     /* a function that the machine has an instruction for is defined again, in each of the ways there are,
      * and is the one that compiled code calls, with arguments that the instruction would have taken for
      * itself; put back, it is the function in C again */

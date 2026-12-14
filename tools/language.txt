@@ -1728,3 +1728,162 @@ T
   (make-array 3 :element-type 'character :initial-contents "abc" :fill-pointer 2))) (let ((*print-base* 16)
   (*print-radix* t)) (format nil "~D ~S" (list (make-instance 'pb-based)) (make-instance 'pb-based)))))
 (T "\"ab\"" "(<10 NIL>) <#x10 T>")
+> (progn (defun sp-depth () (declare (special *sp-depth*)) *sp-depth*) (list (let ((*sp-depth* 2)) (declare
+  (special *sp-depth*)) (list (sp-depth) (boundp '*sp-depth*))) (boundp '*sp-depth*)))
+((2 T) NIL)
+> (let ((x 1)) (declare (special x)) (let ((x 2)) (list x (locally (declare (special x)) x) (symbol-value 'x))))
+(2 1 1)
+> (progn (defun sp-bound (x &optional (y (symbol-value 'x)) &key (z (symbol-value 'y))) (declare (special x y))
+  (list x y z)) (list (sp-bound 1) (sp-bound 1 2) (sp-bound 1 2 :z 3)))
+((1 1 1) (1 2 2) (1 2 3))
+> (let ((x :outer)) (declare (special x)) (list (let* ((x 1) (y (symbol-value 'x))) (declare (special x)) (setq
+  x (+ x y)) (symbol-value 'x)) (let ((x 1) (y (symbol-value 'x))) (declare (special x)) (list x y)) x))
+(2 (1 :OUTER) :OUTER)
+> (list (multiple-value-bind (a b) (values 1 2) (declare (special a)) (list (symbol-value 'a) b))
+  (destructuring-bind (a (b)) '(1 (2)) (declare (special b)) (list a (symbol-value 'b))) (handler-case (error
+  "x") (error (c) (declare (special c)) (eq c (symbol-value 'c)))) (funcall (lambda (x &aux (y (symbol-value
+  'x))) (declare (special x)) (list x y)) 4))
+((1 2) (1 2) T (4 4))
+> (let ((x 1)) (declare (special x)) (let ((x 2)) (flet ((free () (declare (special x)) x)) (labels ((bound (x)
+  (declare (special x)) (free))) (list x (free) (bound 3))))))
+(2 1 3)
+> (let ((i 0) (y nil)) (declare (special i)) (flet ((%f () i)) (dotimes (i 4) (push (%f) y))) y)
+(0 0 0 0)
+> (let ((i 0) (y nil)) (declare (special i)) (flet ((%f () i)) (dotimes (i 4) (declare (special i)) (push (%f)
+  y))) y)
+(3 2 1 0)
+> (block done (let ((x :bad)) (declare (special x)) (let ((x :good)) (dotimes (i (return-from done x)) (declare
+  (special x))))))
+:GOOD
+> (let ((x :good)) (declare (special x)) (let ((x :bad)) (dotimes (i 10 x) (declare (special x)))))
+:GOOD
+> (let ((e 0) (seen nil)) (declare (special e)) (flet ((%f () e)) (dolist (e '(1 2)) (declare (special e)) (push
+  (%f) seen)) (dolist (e '(1 2)) (push (%f) seen))) seen)
+(0 0 2 1)
+> (let ((x :good)) (declare (special x)) (let ((x :bad)) (list (dolist (e nil x) (declare (special x))) (do ((i
+  0 (1+ i))) ((= i 2) x) (declare (special x))) (do* ((i 0 (1+ i))) ((= i 2) x) (declare (special x))))))
+(:GOOD :GOOD :GOOD)
+> (list (do ((i 0 (1+ i)) (seen nil)) ((= i 2) seen) (declare (special i)) (push (symbol-value 'i) seen)) (do*
+  ((i 0 (1+ i)) (j (symbol-value 'i) (1+ j)) (seen nil)) ((= i 2) seen) (declare (special i)) (push (list
+  (symbol-value 'i) j) seen)))
+((1 0) ((1 1) (0 0)))
+> (list (progv '(sp-a sp-b) '(1) (list (symbol-value 'sp-a) (boundp 'sp-b))) (boundp 'sp-a) (let ((names '(sp-a
+  sp-b))) (progv names '(1 2 3) (progv (cdr names) '(4) (mapcar #'symbol-value names)))) (multiple-value-list
+  (progv '(sp-a) '(1) (values (symbol-value 'sp-a) 2))) (progv nil nil 1 2) (let ((x 3)) (progv '(x) '(4) (list
+  x (symbol-value 'x)))))
+((1 NIL) NIL (1 4) (1 2) 2 (3 4))
+> (progn (defun sp-seen () (declare (special sp-v)) sp-v) (list (progv '(sp-v) '(1) (sp-seen)) (progv (list
+  'sp-v) (list (+ 1 1)) (progv '(sp-v) '(5) (setq sp-v 6)) (sp-seen)) (handler-case (progv '(sp-v) nil
+  (sp-seen)) (unbound-variable (c) (cell-error-name c)))))
+(1 2 SP-V)
+> (handler-case (eval '(symbol-macrolet ((x 5)) (declare (special x)) x)) (program-error () :refused))
+:REFUSED
+> (progn (defmacro ev-meaning (form &environment e) `',(multiple-value-list (macroexpand form e))) (list
+  (macrolet ((two () 2)) (ev-meaning (two))) (ev-meaning (two)) (multiple-value-list (macroexpand '(two) nil))
+  (multiple-value-list (macroexpand-1 '(two) nil))))
+((2 T) ((TWO) NIL) ((TWO) NIL) ((TWO) NIL))
+> (symbol-macrolet ((s (car x))) (list (ev-meaning s) (let ((s 1)) (list s (ev-meaning s)))))
+(((CAR X) T) (1 (S NIL)))
+> (progn (defmacro ev-macro-p (name &environment e) (if (macro-function name e) t nil)) (macrolet ((m () 1))
+  (list (ev-macro-p m) (flet ((m () 2)) (ev-macro-p m)) (ev-macro-p ev-meaning) (ev-macro-p car) (flet ((m ()
+  2)) (ev-meaning (m))))))
+(T NIL T NIL ((M) NIL))
+> (let ((l (list 1 2))) (macrolet ((first-of (x) `(car ,x))) (setf (first-of l) 5) (incf (first-of l)) (list l
+  (macrolet ((second-of (x) `(first-of (cdr ,x)))) (setf (second-of l) 7) (decf (second-of l)) l))))
+((6 6) (6 6))
+> (macrolet ((fail () '(error "this"))) (let ((other (make-condition 'simple-error :format-control "other")))
+  (handler-bind ((error (lambda (c) (throw 'out (and (find-restart 'mine other) t))))) (catch 'out (restart-case
+  (fail) (mine () 1))))))
+NIL
+> (progn (defmacro ev-where (a &environment e &optional (b 2)) e (list '+ a b)) (defmacro ev-last (a &rest more
+  &environment e) e (list 'quote (cons a more))) (defmacro ev-first (&whole w &environment e a) e (list 'quote
+  (list w a))) (list (ev-where 1) (ev-where 1 3) (ev-last 1 2 3) (ev-first 4)))
+(3 4 (1 2 3) ((EV-FIRST 4) 4))
+> (macrolet ((in (&environment e) (list 'quote (list (constantp 1 e) (constantp 'x e) (typep 1 'integer e)
+  (subtypep 'fixnum 'integer e) (class-name (find-class 'integer t e)))))) (in))
+(T NIL T T INTEGER)
+> (macrolet ((m () 1)) (macrolet ((f (&environment e) (funcall (macro-function 'm e) '(m) e))) (list (f)
+  (functionp (macro-function 'ev-meaning)) (macro-function 'car) (macro-function 'f))))
+(1 T NIL NIL)
+> (progn (defmacro ev-expand (form &environment e) (macroexpand form e)) (macrolet ((%m (z) z)) (list (ev-expand
+  (%m 1)) (car (ev-expand (%m '(a b)))) (symbol-macrolet ((s (%m 3))) (ev-expand s)))))
+(1 A 3)
+> (list (symbol-macrolet ((s 5)) (macrolet ((m () s)) (m))) (macrolet ((a () 1)) (macrolet ((b () (a))) (b)))
+  (macrolet ((a () 1)) (macrolet ((a () 2) (b () (a))) (b))))
+(5 1 1)
+> (list (multiple-value-list (macroexpand '(ev-where 1))) (multiple-value-list (macroexpand 'x))
+  (multiple-value-list (macroexpand-1 '(car x))) (funcall (macro-function 'ev-where) '(ev-where 7 8) nil))
+(((+ 1 2) T) (X NIL) ((CAR X) NIL) (+ 7 8))
+> (macrolet ((foo () 1)) (macrolet ((%f (&optional (x (macroexpand '(foo) env)) &environment env) x)) (%f)))
+1
+> (macrolet ((%m (z) z)) (let ((x nil) (y 1) (l (list 1 2))) (list (push 1 (ev-expand (%m x))) (pushnew 2
+  (ev-expand (%m x))) (incf (ev-expand (%m y))) (decf (ev-expand (%m y)) 5) (pop (ev-expand (%m l))) x y l)))
+((1) (2 1) 2 -3 1 (2 1) -3 (2))
+> (macrolet ((%m (z) z)) (let ((x 1) (y 2) (z 3) (p (list :a 1 :b 2))) (list (rotatef (ev-expand (%m x)) y
+  (ev-expand (%m z))) (shiftf (ev-expand (%m x)) (ev-expand (%m y)) 9) (psetf (ev-expand (%m y)) 5 (ev-expand
+  (%m z)) y) (remf (ev-expand (%m p)) :a) x y z p)))
+(NIL 2 NIL T 3 5 9 (:B 2))
+> (list (let ((l (list (list 1 2)))) (symbol-macrolet ((s (car (pop l)))) (list (incf s) l))) (let ((v (vector 1
+  2)) (i 0)) (list (incf (aref v (incf i)) 10) v i)))
+((2 NIL) (12 #(1 12) 1))
+> (list (let ((n 0)) (dolist (x '(1 2 3) n) (when (oddp x) (go skip)) (incf n 10) skip (incf n))) (let ((n 0))
+  (dotimes (i 4 n) (when (oddp i) (go skip)) (incf n 10) skip (incf n))))
+(13 24)
+> (progn (defmacro ev-macro-p (name &environment e) (if (macro-function name e) t nil)) (list (ev-macro-p when)
+  (ev-macro-p car) (macrolet ((ev-local () 1)) (ev-macro-p ev-local)) (ev-macro-p ev-local)))
+(T NIL T NIL)
+> (list (let ((x 1) (y 2)) (declare (ignorable y) (special x)) (list (symbol-value 'x) y)) (let ((x 1) (y 2))
+  (declare (ignorable y)) (declare (special x)) (list (symbol-value 'x) y)))
+((1 2) (1 2))
+> (let ((x :lexical)) (list (let* ((x 1) (y x)) (declare (special x)) (list x y)) (funcall (lambda (x &optional
+  (y x)) (declare (special x)) (list x y)) 2) x))
+((1 1) (2 2) :LEXICAL)
+> (list (funcall (lambda (&optional (a 1 a-p)) (declare (special a-p)) (list a (symbol-value 'a-p)))) (funcall
+  (lambda (&key (k 1 k-p)) (declare (special k-p)) (list k (symbol-value 'k-p))) :k 2) (funcall (lambda (&rest
+  r) (declare (special r)) (symbol-value 'r)) 1 2) (funcall (lambda (&key k) (declare (special k)) (symbol-value
+  'k)) :k 3) (funcall (lambda (&optional (o 5)) (declare (special o)) (symbol-value 'o))) (funcall (lambda (&aux
+  (v 7)) (declare (special v)) (symbol-value 'v))))
+((1 NIL) (2 T) (1 2) 3 5 7)
+> (list (macrolet ((m (a . r) (declare (special r)) (list 'quote (list a (symbol-value 'r))))) (m 1 2 3))
+  (macrolet ((m (&whole w a) (declare (special w)) (list 'quote (list a (symbol-value 'w))))) (m 1)))
+((1 (2 3)) (1 (M 1)))
+> (let ((x 1)) (declare (special x)) (let ((x 2)) (list (flet ((f () x)) (declare (special x)) (list x (f)))
+  (labels ((f () x)) (declare (special x)) (list x (f))) (macrolet ((m () 'x)) (declare (special x)) (list x
+  (m))) (symbol-macrolet ((y x)) (declare (special x)) (list x y)))))
+((1 2) (1 2) (1 1) (1 1))
+> (progn (defmacro ev-global () 1) (flet ((ev-global () 2)) (list (ev-meaning (ev-global)) (ev-macro-p
+  ev-global) (ev-global))))
+(((EV-GLOBAL) NIL) NIL 2)
+> (macrolet ((inner () 1) (ask (&environment e) (list 'quote (macroexpand-1 '(inner) e)))) (macrolet ((outer
+  (&environment e) (macroexpand-1 '(ask) e))) (outer)))
+1
+> (let ((x 1)) (declare (special x)) (let ((x 2)) (list (locally (declare (special x)) x) x)))
+(1 2)
+> (list (let ((n 0)) (dolist (x '(1 2 3) n) (when (oddp x) (go 10)) (incf n 10) 10 (incf n))) (let ((n 0))
+  (dotimes (i 4 n) (when (oddp i) (go 10)) (incf n 10) 10 (incf n))))
+(13 24)
+> (macrolet ((two () 2)) (macrolet ((f (&environment e) (funcall (macro-function 'ev-meaning) '(ev-meaning
+  (two)) e))) (f)))
+(2 T)
+> (macrolet ((a (x) `(b :first ,x)) (b (which x) (if (eq which :first) `(car ,x) `(cdr ,x)))) (let ((l (list 1
+  2))) (list (incf (a l)) l)))
+(2 (2 2))
+> (progn (defmacro ev-peek (x) `(car ,x)) (defun ev-poke (x v) (setf (cdr x) (list v v)) v) (defsetf ev-peek
+  ev-poke) (let ((l (list 1 2))) (list (incf (ev-peek l)) l)))
+(2 (1 2 2))
+> (progn (defstruct (ev-c3 (:conc-name nil)) ev-slot) (macrolet ((ev-slot (x) `(car ,x))) (let ((l (list 1 2)))
+  (list (incf (ev-slot l)) (setf (ev-slot l) 7) (push 0 (ev-slot l)) l))))
+(2 7 (0 . 7) ((0 . 7) 2))
+> (let ((s (make-ev-c3 :ev-slot 1)) (l (list 1 2 3))) (list (incf (ev-slot s)) (macrolet ((ev-slot (x) `(cadr
+  ,x))) (list (incf (ev-slot l) 10) (rotatef (ev-slot l) (car l)) l)) (ev-slot s)))
+(2 (12 NIL (12 1 3)) 2)
+> (progn (defun ev-get (x) (car x)) (defun ev-put (x v) (setf (car x) v)) (defsetf ev-get ev-put) (defun (setf
+  ev-get) (v x) (setf (cdr x) v)) (let ((l (list 1 2)) (m (list 1 2))) (setf (ev-get l) 9) (flet ((ev-get (x)
+  (cdr x))) (setf (ev-get m) 9)) (list l m)))
+((9 2) (1 . 9))
+> (let ((m (list 1 2)) (n (list 1 2))) (flet ((ev-get (x) (cdr x))) (incf (car (ev-get m))) (push 5 (ev-get m)))
+  (labels ((ev-get (x) (cdr x))) (setf (ev-get n) 7)) (list m n))
+((1 5 3) (1 . 7))
+> (let ((l (list 1 2))) (macrolet ((ev-get (x) `(cdr ,x))) (list (setf (ev-get l) (list 3)) (pop (ev-get l))
+  (shiftf (ev-get l) (list 4)) (psetf (ev-get l) 5) l)))
+((3) 3 NIL NIL (1 . 5))

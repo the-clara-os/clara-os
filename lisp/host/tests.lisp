@@ -787,7 +787,7 @@
 ;;; and SBCL's own are the second opinion on them in the same way. The
 ;;; part of the file from the heading Lists to the heading Sequences is
 ;;; read into a package where every name that it defines is another
-;;; symbol, with two macros, a function and the one that SETF's macros
+;;; symbol, with two macros, a function and the two that SETF's macros
 ;;; share from further down. Chance then makes calls of 72 functions:
 ;;; short lists of few different elements, trees of them, association
 ;;; lists, tests and keys, and now and then something that is no list.
@@ -813,7 +813,7 @@
                          (let ((at (search (format nil "~%~A" head) text)))
                            (check t (and at t))
                            (subseq text at (search (format nil "~%~%") text :start2 (1+ at)))))
-                       '("(defmacro %passes " "(defmacro %test " "(defun %size " "(defun %place "))))
+                       '("(defmacro %passes " "(defmacro %test " "(defun %size " "(defun %known " "(defun %place "))))
   (check t (and end t))
   ;; Every name that the part defines is a symbol of this package first.
   (let ((part (subseq text start end)) (from 0))
@@ -835,7 +835,11 @@
   (defun clara.list-tests::%type-error (datum expected control &rest arguments)
     (error 'simple-type-error :datum datum :expected-type expected :format-control control :format-arguments arguments))
   (defun clara.list-tests::%set-symbol-plist (symbol plist)
-    (setf (symbol-plist symbol) plist)))
+    (setf (symbol-plist symbol) plist))
+  ;; no function of FLET's and no macro of MACROLET's has a name of the part's where the tests use its places
+  (defun clara.list-tests::%local-in (name environment)
+    (declare (ignore name environment))
+    nil))
 
 ;; A list that chance makes of up to LONGEST elements: small integers, or
 ;; lists of one. Once in thirty times it ends in something other than NIL.
@@ -3401,9 +3405,66 @@
 (check "#<MACRO CM-TAKEN> got too many arguments" (failing '(cm-taken (1 2 3))))
 (check "#<MACRO CM-KEYED> does not take the keyword argument :C" (failing '(cm-keyed :c 1)))
 (check "#<MACRO CM-KEYED> got an odd number of keyword arguments" (failing '(cm-keyed :a)))
-(check "&ENVIRONMENT in a lambda list, which the evaluator does not know yet"
-       (progn (clara.compiler:evaluate '(defmacro cm-environment (&environment e) e))
-              (failing '(cm-environment))))
+;; A macro can ask where its form stands, at the top of its lambda list
+;; and nowhere else. SBCL expands the macros of this file, so what the
+;; macro gets is SBCL's own environment or none.
+(check '(1 2)
+       (progn (clara.compiler:evaluate '(defmacro cm-environment (a &environment e b) e (list 'quote (list a b))))
+              (clara.compiler:evaluate '(cm-environment 1 2))))
+(check '(3 4)
+       (clara.compiler:evaluate '(macrolet ((local (&environment e a &optional (b 4)) e (list 'quote (list a b))))
+                                  (local 3))))
+(check "&ENVIRONMENT belongs at the top of a macro's lambda list, and this is another place"
+       (progn (clara.compiler:evaluate '(defmacro cm-nested ((a &environment e)) e a))
+              (failing '(cm-nested (1)))))
+(check "&ENVIRONMENT belongs at the top of a macro's lambda list, and this is another place"
+       (failing '(funcall (lambda (&environment e) e) 1)))
+;; A second one is refused, and so is one where a list is taken apart.
+(check "&ENVIRONMENT twice in a macro's lambda list"
+       (failing '(macrolet ((twice (&environment e &environment f) e f 1)) (twice))))
+(check "&ENVIRONMENT belongs at the top of a macro's lambda list, and this is another place"
+       (failing '(destructuring-bind (a &environment e) '(1) e a)))
+;; The parameter is bound before the others: a default that stands before
+;; it can ask the environment.
+(check 1
+       (clara.compiler:evaluate
+        '(macrolet ((foo () 1))
+          (macrolet ((early (&optional (x (macroexpand '(foo) env)) &environment env) x))
+            (early)))))
+;; A macro of MACROLET sees the symbol macros around it, and the macros.
+(check '(5 1)
+       (clara.compiler:evaluate '(list (symbol-macrolet ((cs-s 5)) (macrolet ((m () cs-s)) (m)))
+                                  (macrolet ((a () 1)) (macrolet ((b () (a))) (b))))))
+
+;; (DECLARE (SPECIAL name...)): the binding of the form that the body
+;; belongs to is a dynamic one, and the name means the dynamic variable in
+;; the body, whatever is bound around it.
+(check '(2 1 1)
+       (clara.compiler:evaluate
+        '(let ((cs-x 1))
+          (declare (special cs-x))
+          (let ((cs-x 2))
+            (list cs-x (locally (declare (special cs-x)) cs-x) (symbol-value 'cs-x))))))
+(check '((1 1 0) (5 6 0))
+       (progn (clara.compiler:evaluate
+               '(defun cs-bound (cs-x &optional (y (symbol-value 'cs-x)))
+                 (declare (special cs-x cs-free))
+                 (list cs-x y cs-free)))
+              (clara.compiler:evaluate
+               '(let ((cs-free 0)) (declare (special cs-free)) (list (cs-bound 1) (cs-bound 5 6))))))
+(check '(3 (1 2) (1 2) 4)
+       (clara.compiler:evaluate
+        '(list (let* ((cs-x 1) (y (symbol-value 'cs-x))) (declare (special cs-x)) (setq cs-x (+ cs-x y 1)) (symbol-value 'cs-x))
+          (multiple-value-bind (cs-a b) (values 1 2) (declare (special cs-a)) (list (symbol-value 'cs-a) b))
+          (destructuring-bind (a (cs-b)) '(1 (2)) (declare (special cs-b)) (list a (symbol-value 'cs-b)))
+          (let ((cs-x 4)) (declare (special cs-x)) (let ((cs-x 5)) (flet ((free () (declare (special cs-x)) cs-x)) (free)))))))
+(check nil (boundp 'cs-x))
+(check "5 cannot be the name of a variable" (failing '(let ((x 1)) (declare (special 5)) x)))
+(check "NIL cannot be the name of a variable" (failing '(locally (declare (special nil)) 1)))
+(check "CS-S cannot be the name of a symbol macro and a special variable of the same body"
+       (failing '(symbol-macrolet ((cs-s 5)) (declare (special cs-s)) cs-s)))
+(check-condition program-error
+                 (clara.compiler:evaluate '(symbol-macrolet ((cs-s 5)) (declare (special cs-s)) cs-s)))
 ;; So does a macro of MACROLET, and the error is of the type that it was.
 (check 'a-program-error
        (clara.compiler:evaluate '(handler-case (macrolet ((needs-one (a) a)) (needs-one))

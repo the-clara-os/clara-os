@@ -626,6 +626,15 @@ static void print_structure(struct printer *p, lisp x)
         put_text(p, "}>");
         return;
     }
+    if (lisp_is_environment(x)) { /* what a macro gets after &ENVIRONMENT (eval.c): its address, and nothing of what is in sight there */
+        unreadable(p, x);
+        put_text(p, "#<");
+        put_word(p, "ENVIRONMENT");
+        put_text(p, " {");
+        put_number(p, x & ~LISP_TAG_MASK, 16);
+        put_text(p, "}>");
+        return;
+    }
     if (p->depth > LISP_DEPTH) /* structures in structures, deeper than the printer goes: one may hold itself */
         unreadable(p, x);
     if (p->depth > LISP_DEPTH || too_deep(p, p->depth - 1)) {

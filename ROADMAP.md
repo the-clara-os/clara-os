@@ -8200,6 +8200,89 @@ Infrastructure, done:
       and the pretty printer's five variables are #201. The suite has
       170 tests that name one of the seven and do not pass.
   - DESIGN.md says what I chose for the printer's variables, and why.
+- **A macro can ask where its form stands** (2026-12-13, version
+  0.0.156). `(defmacro meaning (form &environment e) `'(,(macroexpand-1
+  form e)))` sees the macros of a MACROLET around its call (issue
+  #438). The evaluator refused `&environment` by name.
+  - A macro asks with `&environment` at the top of its lambda list.
+    MACROEXPAND-1, MACROEXPAND and MACRO-FUNCTION take what it gets.
+  - A macro's function takes a form and an environment, as the
+    standard says. `(funcall (macro-function 'when) form nil)` works.
+  - SETF, INCF, DECF, PUSH, PUSHNEW, POP, PSETF, ROTATEF, SHIFTF and
+    REMF take a place that is a call of a local macro or a name of
+    SYMBOL-MACROLET, and write the place that it expands to (#278).
+  - A function or a macro of FLET, LABELS or MACROLET hides the writer
+    that SETF knows for its name. SETF expands the macro's call, and
+    writes the function's place with `(setf name)`.
+  - RESTART-CASE sees a local macro that comes to a call of ERROR, and
+    offers its restarts to that condition.
+  - A macro of MACROLET in compiled code sees the macros and the symbol
+    macros around it.
+  - CONSTANTP, TYPEP and FIND-CLASS take an environment and do not look
+    at it. Anything else in that place is a TYPE-ERROR.
+- **A declaration can make a name special** (2026-12-13, version
+  0.0.157). `(let ((*level* 2)) (declare (special *level*)) (level))`
+  binds `*level*` dynamically for the body, where `level` reads it
+  (issue #463). The evaluator refused the declaration by name.
+  - `(declare (special name))` in a LET, a LAMBDA, a DEFUN, LOCALLY and
+    every other body binds the name dynamically there, or makes the
+    name mean the dynamic variable.
+  - PROGV binds a list of symbols that is worked out when it runs.
+  - DOLIST, DOTIMES, DO and DO* take a declaration about their
+    variables. A tag in the body of DOLIST or DOTIMES is one to GO to.
+  - SYMBOL-MACROLET refuses a name that its body declares special, with
+    a PROGRAM-ERROR.
+  - **What the two cost.**
+    - lisp/boot.lisp has 560 functions and macros, where 0.0.155 has
+      555. The heap holds 1,008 KiB after it, where 0.0.155's holds
+      1,001.
+    - The AArch64 kernel is 834,048 bytes, 15,872 more than 0.0.155's.
+    - `make test` took 824 s.
+    - A function still calls itself 3,454 deep walked, 5,645 compiled
+      and 16,379 as code for the processor.
+    - The GC stress boot's first pass, emulated, makes 103,299
+      collections in 737 texts, where 0.0.155 makes 97,040 in 733.
+    - Two emulated boots of each build at once take 638 s each,
+      against main's 614 and 616: 4% more, where 0.0.155 took 11% more.
+      CI's sanitized boot has 4,500 s since #506.
+  - **What the ANSI suite says.** 16,110 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.155 counts 15,649: 461 more.
+    None that passed stopped passing.
+    - What still stops the tests that name an environment or a special
+      declaration is an operator that is not there: PROG, CCASE,
+      DEFINE-SETF-EXPANDER, DEFINE-MODIFY-MACRO, DEFINE-COMPILER-MACRO.
+    - The suite's largest causes now: 278 tests stop at an integer past
+      a fixnum, 196 at a ratio and 186 at a complex number.
+  - **How I checked the two together.**
+    - tools/language.txt has 50 entries more. SBCL and a kernel answer
+      each the same, compiled and walked.
+    - The kernel's self-test has five texts more. `make sanitize` runs
+      them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+    - The host tests make 134,476 checks under SBCL 2.6.10 and 134,468
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - I planted 100 mistakes in the new code, one at a time, and ran
+      the self-test, the transcripts and the host tests on each. The
+      first round passed 27 of them: nine in the evaluator's special
+      declarations, three in what an environment shows, four in what C
+      refuses, six in the compiler and five in lisp/boot.lisp. The
+      fifth text and 18 of the entries are for those. A second round
+      found each of the 100 noticed by what the repository runs.
+  - **Where the two differ from SBCL.**
+    - At the top level a macro gets NIL for its environment. SBCL hands
+      it an object there.
+    - A walked macro of MACROLET sees the variables and functions
+      around it. The standard leaves that undefined.
+  - **What I left.**
+    - #511: DEFINE-SYMBOL-MACRO (four tests of the suite).
+    - #512: `*MACROEXPAND-HOOK*` (one test).
+    - #513: DEFINE-SETF-EXPANDER, GET-SETF-EXPANSION,
+      DEFINE-MODIFY-MACRO and the long form of DEFSETF (32 tests).
+    - #514: compiler macros (18 tests).
+    - #515: PROG and PROG* (28 tests).
+    - #516: `()` is refused where a lambda list takes a list apart.
+    - CCASE and CTYPECASE are #435 already.
+  - DESIGN.md says what I chose for the two, and why.
 
 Infrastructure, for sessions with budget left over:
 
@@ -11123,13 +11206,16 @@ No milestone yet, to be picked up when they start to matter:
   likely to tell apart have Common Lisp's types; Ctrl-C is
   CLARA:KEYBOARD-INTERRUPT; every other is a plain ERROR.
 - What the language does not have yet, and refuses where it could be
-  misread: `(declare (special ...))`, `&environment`, a LOOP through
+  misread: a LOOP through
   the symbols of a package (issue #422; LOOP has its other keywords
   since 0.0.99), and the options of DEFSTRUCT that make a structure a
   list or a vector (#421; the others are there since 0.0.100, and the
-  type of a slot is read and not held, #420). Hash tables are there
+  type of a slot is read and not held, #420). `&environment` is there
+  since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
+  can ask where its form stands" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is
-  simply not there: `progv` (`macro-function` is there since 0.0.149);
+  simply not there (`macro-function` is there since 0.0.149 and `progv`
+  since 0.0.157):
   pathnames, where a file's name is a string (#423); and the
   functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
@@ -11280,8 +11366,6 @@ No milestone yet, to be picked up when they start to matter:
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
   MULTIPLE-VALUE-BIND and HANDLER-CASE are special forms here and macros
   in Common Lisp, so MACROEXPAND-1 leaves them as they are.
-  MACROEXPAND-1 does not see the macros of a MACROLET, so SETF does not
-  see one in a place (#278).
 - The collector goes through the whole heap every time, and no Lisp
   thread runs meanwhile, so its time grows with what is in use; nothing
   has measured it.

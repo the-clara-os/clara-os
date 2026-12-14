@@ -26,6 +26,19 @@
             return lisp_wants("a symbol", "SYMBOL", x); \
     } while (0)
 
+/* What stands where an environment is taken: an environment or NIL, and
+ * anything else is a TYPE-ERROR. who is the function that a program
+ * called, which is not always the primitive. */
+static lisp no_environment(const char *who, lisp x)
+{
+    lisp type = lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "OR", 1),
+                          lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "NULL", 1),
+                                    lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "%ENVIRONMENT", 0), LISP_NIL)));
+
+    return lisp_type_error(x, type, "~Z wants an environment, which a macro gets after &ENVIRONMENT, or NIL, and ~S is not one",
+                           who, x);
+}
+
 static lisp boolean(int x)
 {
     return x ? T : NIL;
@@ -250,14 +263,15 @@ PREDICATE(p_packagep, lisp_is(x, LISP_PACKAGE))
  * everything but a symbol and a cons; of a symbol whose value cannot be
  * changed, as T, NIL, a keyword and what DEFCONSTANT defined; and of
  * (QUOTE object). Of any other form it says NIL, which the standard
- * leaves it free to say. The second argument is an environment, and NIL
- * is the only one there is (issue #438). */
+ * leaves it free to say. The second argument is an environment, what a
+ * macro gets after &ENVIRONMENT, or NIL: it changes nothing here, where
+ * no form is constant in one place and not in another. */
 PRIMITIVE(p_constantp)
 {
     lisp form = argv[0], rest;
 
-    if (argc > 1 && argv[1] != NIL)
-        return lisp_wants("NIL for an environment", "NULL", argv[1]);
+    if (argc > 1 && argv[1] != NIL && !lisp_is_environment(argv[1]))
+        return no_environment("CONSTANTP", argv[1]);
     if (lisp_is_symbol(form))
         return boolean(lisp_symbol_flags(form) & LISP_CONSTANT);
     if (!lisp_is_cons(form))
@@ -2906,23 +2920,54 @@ PRIMITIVE(p_eval)
 /* For MACRO-FUNCTION (lisp/boot.lisp). (%expands object): whether the
  * object makes another form of a form, as a macro does, and the nine
  * special forms that the standard calls macros (eval.c). (%expand object
- * form): what it makes of that form. (%macro name function): a macro of
- * that name which the function expands, given a form and an environment.
- * (%expander object): the function that such a macro was made of, or NIL. */
+ * form [environment]): what it makes of that form, which stands where the
+ * environment says. (%macro name function): a macro of that name which
+ * the function expands, given a form and an environment. (%expander
+ * object): the function that such a macro was made of, or NIL. (%macro-in
+ * name environment): the macro that the name stands for there, or NIL.
+ * (%local-in name environment): whether a function of FLET or LABELS or a
+ * macro of MACROLET has the name there, which SETF asks before it takes
+ * a place for one that it knows by its name. (%environment functions
+ * variables): an environment of those two lists, which is how the
+ * compiler says what is in sight (eval.c). */
 PRIMITIVE(p_expands)
 {
     return boolean(lisp_expands(argv[0]));
 }
 
+
 PRIMITIVE(p_expand)
 {
-    lisp form;
+    lisp form, env = argc > 2 ? argv[2] : NIL;
 
     if (!lisp_expands(argv[0]))
         return lisp_wants("a macro", NULL, argv[0]);
-    form = lisp_expand(argv[0], argv[1]);
+    if (env != NIL && !lisp_is_environment(env))
+        return no_environment("the function of a macro", env);
+    form = lisp_expand(argv[0], argv[1], env);
     lisp_values.count = 1;
     return lisp_unwinding() ? NIL : form;
+}
+
+PRIMITIVE(p_macro_in)
+{
+    SYMBOL(argv[0]);
+    if (argv[1] != NIL && !lisp_is_environment(argv[1]))
+        return no_environment("MACRO-FUNCTION", argv[1]);
+    return lisp_macro_in(argv[0], argv[1]);
+}
+
+PRIMITIVE(p_local_in)
+{
+    SYMBOL(argv[0]);
+    if (argv[1] != NIL && !lisp_is_environment(argv[1]))
+        return no_environment("a macro that takes a place", argv[1]);
+    return boolean(lisp_local_in(argv[0], argv[1]));
+}
+
+PRIMITIVE(p_environment)
+{
+    return lisp_make_environment(argv[0], argv[1]);
 }
 
 PRIMITIVE(p_macro)
@@ -2942,7 +2987,11 @@ PRIMITIVE(p_expander)
 PRIMITIVE(p_macroexpand_1)
 {
     int expanded;
-    lisp form = lisp_macroexpand_1(argv[0], &expanded);
+    lisp form, env = argc > 1 ? argv[1] : NIL;
+
+    if (env != NIL && !lisp_is_environment(env))
+        return no_environment("MACROEXPAND-1", env);
+    form = lisp_macroexpand_1(argv[0], env, &expanded);
 
     if (lisp_unwinding())
         return NIL;
@@ -2955,6 +3004,38 @@ PRIMITIVE(p_macroexpand_1)
 PRIMITIVE(p_load)
 {
     return lisp_load(argv[0]);
+}
+
+/* (%progv symbols values function), for PROGV (lisp/boot.lisp): every
+ * symbol is bound dynamically to its value while the function runs, and a
+ * symbol that the values do not reach is bound and has no value. The
+ * values of the function come back as they are. */
+PRIMITIVE(p_progv)
+{
+    unsigned bound = lisp_bound();
+    lisp values = argv[1], value = NIL;
+
+    for (lisp s = argv[0]; lisp_is_cons(s); s = lisp_as_cons(s)->cdr) {
+        lisp symbol = lisp_as_cons(s)->car;
+
+        if (!lisp_is_symbol(symbol)) {
+            lisp_wants("a symbol", "SYMBOL", symbol);
+            goto out;
+        }
+        if (lisp_symbol_flags(symbol) & LISP_CONSTANT) {
+            lisp_fail("PROGV cannot bind ~S: it is a constant", symbol);
+            goto out;
+        }
+        lisp_bind(symbol, lisp_is_cons(values) ? lisp_as_cons(values)->car : LISP_UNBOUND);
+        if (lisp_unwinding())
+            goto out;
+        if (lisp_is_cons(values))
+            values = lisp_as_cons(values)->cdr;
+    }
+    value = lisp_apply(argv[2], 0, argv + 3);
+out:
+    lisp_unbind(bound);
+    return value;
 }
 
 /* Writing. What is written goes to a stream, and streams are Lisp
@@ -3900,9 +3981,13 @@ const struct lisp_primitive lisp_primitives[] = {
     { "VALUES", p_values, 0, LISP_MANY },
     { "VALUES-LIST", p_values_list, 1, 1 },
     { "EVAL", p_eval, 1, 1 },
-    { "MACROEXPAND-1", p_macroexpand_1, 1, 1 },
+    { "%PROGV", p_progv, 3, 3 },
+    { "MACROEXPAND-1", p_macroexpand_1, 1, 2 },
     { "%EXPANDS", p_expands, 1, 1 },
-    { "%EXPAND", p_expand, 2, 2 },
+    { "%EXPAND", p_expand, 2, 3 },
+    { "%MACRO-IN", p_macro_in, 2, 2 },
+    { "%LOCAL-IN", p_local_in, 2, 2 },
+    { "%ENVIRONMENT", p_environment, 2, 2 },
     { "%MACRO", p_macro, 2, 2 },
     { "%EXPANDER", p_expander, 1, 1 },
     { "LOAD", p_load, 1, 1 },
