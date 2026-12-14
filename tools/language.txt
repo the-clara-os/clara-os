@@ -686,7 +686,7 @@ error: CAR wants a list, and B is not one
 > (list #3r102 #36rZZ #2r-101 #16R+ff (read-from-string "#8r17"))
 (11 1295 -5 255 15)
 > (read-from-string "#3r3")
-error: not an integer in the base that the # asks for, at line 1, column 1
+error: not an integer or a ratio in the base that the # asks for, at line 1, column 1
 > (read-from-string "#37r1")
 error: #R with a base that is not from 2 to 36, at line 1, column 1
 > (list #3(a) #3(a b) #0() #1A(a (b)) #1a"ab" (length #5(1)))
@@ -2099,6 +2099,549 @@ error: the heap is full: there is no room for an integer that large
   1)) (substitute 0 big (list big 1)) (subst 0 big (list big (list big)))))
 ((1180591620717411303424 1180591620717411303424) 1 1180591620717411303424 2 (1 2) (1180591620717411303424 . X) (-1180591620717411303424 0 1 1180591620717411303424) 2361183241434822606848 1180591620717411303424 (X . 1180591620717411303424) (1180591620717411303424) (1180591620717411303424) (1180591620717411303424 1) (0 1) (0 (0)))
 > (let ((big (expt 2 70))) (list (handler-case (expt 3 big) (serious-condition () 'no-room)) (handler-case (expt
-  2 (- big)) (error () 'refused)) (expt 1.0 big) (expt big 0) (expt big 1) (expt big 2) (handler-case (ash 1 big)
-  (serious-condition () 'no-room)) (ash 1 (- big)) (ash -1 (- big))))
+  2 (- big)) (serious-condition () 'refused)) (expt 1.0 big) (expt big 0) (expt big 1) (expt big 2)
+  (handler-case (ash 1 big) (serious-condition () 'no-room)) (ash 1 (- big)) (ash -1 (- big))))
 (NO-ROOM REFUSED 1.0 1 1180591620717411303424 1393796574908163946345982392040522594123776 NO-ROOM 0 -1)
+> (list 1/2 -3/6 +4/8 4/2 0/5 -0/5 10/5 6/4)
+(1/2 -1/2 1/2 2 0 0 2 3/2)
+> (list #x10/20 #b101/10 #o17/5 #3r12/20 #36rZ/10 #x-A/14 #xFF/100)
+(1/2 5/2 3 5/6 35/36 -1/2 255/256)
+> (multiple-value-list (read-from-string "1/2"))
+(1/2 3)
+> (handler-case (read-from-string "1/0") (reader-error () :reader-error) (error (c) (list :error (type-of c))))
+:READER-ERROR
+> (handler-case (read-from-string "#x1/0") (reader-error () :reader-error) (error (c) (list :error (type-of
+  c))))
+:READER-ERROR
+> (handler-case (read-from-string "#x1.5") (reader-error () :reader-error) (error (c) (list :error (type-of
+  c))))
+:READER-ERROR
+> (handler-case (read-from-string "#x1/-2") (reader-error () :reader-error) (error (c) (list :error (type-of
+  c))))
+:READER-ERROR
+> (mapcar #'symbolp (list (read-from-string "1/-2") (read-from-string "1/2/3") (read-from-string "/2")
+  (read-from-string "1/") (read-from-string "1/+2") (read-from-string "1/2.")))
+(T T T T T T)
+> (multiple-value-list (let ((*read-base* 16)) (read-from-string "a/b")))
+(10/11 3)
+> (let ((*read-base* 16)) (list (read-from-string "10/a") (symbolp (read-from-string "g/a"))))
+(8/5 T)
+> (let ((*print-base* 16)) (prin1-to-string 10/11))
+"A/B"
+> (let ((*print-base* 2) (*print-radix* t)) (prin1-to-string 5/3))
+"#b101/11"
+> (let ((*print-radix* t)) (prin1-to-string 5/3))
+"#10r5/3"
+> (let ((*print-radix* t) (*print-base* 8)) (prin1-to-string -9/8))
+"#o-11/10"
+> (let ((*print-radix* t) (*print-base* 3)) (prin1-to-string -9/8))
+"#3r-100/22"
+> (multiple-value-list (let ((*print-radix* t)) (read-from-string (prin1-to-string 5/3))))
+(5/3 7)
+> (prin1-to-string '|1/2|)
+"|1/2|"
+> (symbol-name (read-from-string "\\1/2"))
+"1/2"
+> (princ-to-string -7/3)
+"-7/3"
+> (format nil "~A ~S ~D ~X ~B ~O ~5D|" 1/2 -1/2 3/4 255/256 5/3 9/8 1/3)
+"1/2 -1/2 3/4 FF/100 101/11 11/10 1/3|"
+> (format nil "~F ~5,2F ~E ~G ~$" 1/3 2/3 1/3 1/3 2/3)
+"0.33333334  0.67 3.3333334e-1 0.33333334     0.67"
+> (format nil "~10R ~3R ~:D ~@D" 1/2 5/3 1/2 1/2)
+"1/2 12/10 1/2 1/2"
+> (handler-case (format nil "~R" 1/2) (error () :error))
+:ERROR
+> (list (+ 1/2 1/3) (- 1/2 1/3) (* 2/3 3/4) (/ 2/3 4/9) (+ 1/2 1/2) (- 1/2 1/2) (* 2/3 3/2) (/ 1/2 1/2) (+ 1/6
+  1/3) (+ 1/6 1/6) (- 1/6 2/3) (* 0 1/2) (* 1/2 0) (+ 1/2 -1/2))
+(5/6 1/6 1/2 3/2 1 0 1 1 1/2 1/3 -1/2 0 0 0)
+> (list (/ 6 3) (/ 1 3) (/ -1 3) (/ 1 -3) (/ 3) (/ -3) (/ 1/3) (/ -1/3) (/ 0 5) (/ 6 4) (/ 1 2 3) (/ 12 2 3) (/
+  2/3 2) (/ 2 2/3) (/ -2/3 -4/9))
+(2 1/3 -1/3 -1/3 1/3 -1/3 3 -3 0 3/2 1/6 2 1/3 3 3/2)
+> (handler-case (/ 1 0) (division-by-zero () :zero))
+:ZERO
+> (handler-case (/ 1/2 0) (division-by-zero () :zero))
+:ZERO
+> (handler-case (/ 0) (division-by-zero () :zero))
+:ZERO
+> (list (+ 1/2 0.5) (* 1/3 3.0) (- 1/2 0.25d0) (/ 1/2 2.0) (+ 0.5 1/2) (/ 1.0 1/3) (+ 1/3 0.1d0) (* 1/3 1d0))
+(1.0 1.0 0.25d0 0.25 1.0 3.0 0.43333333333333335d0 0.3333333333333333d0)
+> (list (1+ 1/2) (1- 1/2) (- 1/2) (- -1/2) (abs -1/2) (abs 1/2) (signum -1/2) (signum 1/2))
+(3/2 -1/2 -1/2 1/2 1/2 1/2 -1 1)
+> (list (= 1/2 0.5) (= 1/3 0.33333334) (< 1/3 0.33333334) (> 1/3 0.33333334) (= 1/2 2/4) (/= 1/2 1/3) (< 1/3
+  1/2) (<= 1/2 1/2) (> 1/2 1/3 1/4) (>= 1/2 1/2 1/3) (/= 1/2 1/3 1/2))
+(T NIL T NIL T T T T T T NIL)
+> (list (< 1/3 1) (< 0 1/3) (< -1/3 0) (> 5/2 2) (< 5/2 3) (= 4/2 2) (max 1/2 1/3) (min 1/2 0.3) (max 1/2 0.3)
+  (max 1 3/2) (min -1/2 -1/3))
+(T T T T T T 1/2 0.3 1/2 3/2 -1/2)
+> (list (< 1/3 0.33333334d0) (= 1/4 0.25d0) (< 1/10 0.1) (> 1/10 0.1d0) (= 1/10 0.1) (= 1/2 0.5d0) (< -1/2 -0.4)
+  (< 1/3 (expt 10 30)) (> 1/3 (- (expt 10 30))) (< (/ (expt 10 30) 3) 1e30) (< (/ (expt 10 30) 3) 1e29))
+(T T T NIL NIL T T T T T NIL)
+> (list (zerop 1/2) (plusp 1/2) (minusp -1/2) (minusp 1/2) (plusp -1/2))
+(NIL T T NIL NIL)
+> (multiple-value-list (floor 7/2))
+(3 1/2)
+> (multiple-value-list (floor -7/2))
+(-4 1/2)
+> (multiple-value-list (truncate -7/2))
+(-3 -1/2)
+> (multiple-value-list (truncate 7/2))
+(3 1/2)
+> (multiple-value-list (floor 7/2 2/3))
+(5 1/6)
+> (multiple-value-list (truncate 7/2 -2/3))
+(-5 1/6)
+> (multiple-value-list (floor 7 2/3))
+(10 1/3)
+> (multiple-value-list (floor 7/2 2))
+(1 3/2)
+> (multiple-value-list (floor -7/2 2))
+(-2 1/2)
+> (multiple-value-list (floor 1/2 0.3))
+(1 0.19999999)
+> (multiple-value-list (truncate 2.5 1/2))
+(5 0.0)
+> (multiple-value-list (floor 1/2 1/2))
+(1 0)
+> (handler-case (floor 1/2 0) (division-by-zero () :zero))
+:ZERO
+> (list (mod 7/2 2) (rem -7/2 2) (mod -7/2 2) (mod 1/2 1/3) (rem 7 2/3) (mod 7 -2/3) (mod 1/2 1))
+(3/2 -3/2 1/2 1/6 1/3 -1/3 1/2)
+> (list (numerator 6/4) (denominator 6/4) (numerator -6/4) (denominator -6/4) (numerator 5) (denominator 5)
+  (numerator 0) (denominator 0))
+(3 2 -3 2 5 1 0 1)
+> (handler-case (numerator 0.5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(0.5 RATIONAL)
+> (handler-case (denominator 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A RATIONAL)
+> (list (rational 0.5) (rational 0.1) (rational -0.75) (rational 3.0) (rational 0.1d0) (rational 1/3) (rational
+  7) (rational 1e20) (rational 1e-10) (rational 0.0) (rational -0.0))
+(1/2 13421773/134217728 -3/4 3 3602879701896397/36028797018963968 1/3 7 100000002004087734272 14411519/144115188075855872 0 0)
+> (list (rationalize 0.5) (rationalize 0.1) (rationalize -0.75) (rationalize 3.0) (rationalize 0.1d0)
+  (rationalize 1/3) (rationalize 7) (rationalize 3.14159) (rationalize pi) (rationalize 1e-10) (rationalize
+  1e20) (rationalize 0.0) (rationalize -0.0))
+(1/2 1/10 -3/4 3 1/10 1/3 7 9563/3044 245850922/78256779 1/9999999520 100000002004087734272 0 0)
+> (list (rationalize 0.33333334) (rationalize 0.3333333333333333d0) (rationalize 1.1) (rationalize -2.5)
+  (rationalize 123.456) (rationalize 0.001) (rationalize 16777216.0) (rationalize 8388608.5) (rationalize
+  1.0000001))
+(1/3 1/3 11/10 -5/2 15432/125 1/1000 16777216 8388608 5592407/5592406)
+> (handler-case (rational 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A REAL)
+> (list (float 1/3) (float 1/3 1d0) (float -2/3) (float 1/10) (float 1/10 1d0) (coerce 1/3 'float) (coerce 1/3
+  'double-float) (coerce 1/3 'single-float) (float 1/3 1.0))
+(0.33333334 0.3333333333333333d0 -0.6666667 0.1 0.1d0 0.33333334 0.3333333333333333d0 0.33333334 0.33333334)
+> (list (expt 2 -1) (expt 2/3 3) (expt 2/3 -3) (expt -1/2 3) (expt 1/2 0) (expt 2 -10) (expt 10 -3) (expt -2 -3)
+  (expt 1 -5) (expt -1 -5))
+(1/2 8/27 27/8 -1/8 1 1/1024 1/1000 -1/8 1 -1)
+> (handler-case (expt 0 -1) (division-by-zero () :zero))
+:ZERO
+> (list (expt 4 1/2) (expt 2 1/2) (expt 8 1/3) (expt 1/4 1/2) (expt 2.0 1/2) (expt 1/2 2.0) (expt 27 2/3) (expt
+  0 1/2) (expt 2/3 1/2) (expt 1/2 -1/2))
+(2.0 1.4142135 2.0 0.5 1.4142135 0.25 9.0 0.0 0.8164966 1.4142135)
+> (list (sqrt 1/4) (sqrt 2/3) (sqrt 1/3) (exp 1/2) (sin 1/2) (cos 1/3) (tan 1/4) (sqrt 9/4) (exp -1/3))
+(0.5 0.8164966 0.57735026 1.6487212 0.47942555 0.94495696 0.25534192 1.5 0.7165313)
+> (list (log 1/2) (log 2/3) (log 1/3) (log 3/2) (log 100/3) (log 1000001/1000000) (log 999999/1000000) (log
+  1/1000000) (log 7/8) (log 9/8) (log 15/8) (log 17/16))
+(-0.6931472 -0.4054651 -1.0986123 0.4054651 3.506558 9.999995e-7 -1.0000005e-6 -13.815511 -0.13353139 0.11778303 0.62860864 0.06062462)
+> (list (log 1/2 2) (log 8 1/2) (log 1/8 1/2) (log 1/3 10) (log 1/3 2.0) (log 2.0 1/3) (log 10 1/3) (log 1/3
+  1/2))
+(-1.0 -3.0 3.0 -0.47712126 -1.5849625 -0.63092977 -2.0959032 1.5849625)
+> (list (rationalp 1/2) (rationalp 1) (rationalp 0.5) (rationalp 'a) (realp 1/2) (numberp 1/2) (integerp 1/2)
+  (floatp 1/2) (complexp 1/2) (atom 1/2) (constantp 1/2))
+(T T NIL NIL T T NIL NIL NIL T T)
+> (list (eql 1/2 1/2) (equal 1/2 1/2) (equalp 1/2 0.5) (equalp 1/3 0.33333334) (eql 1/2 0.5) (equal 1/2 2/4)
+  (eql 2/4 1/2) (eql 1/2 -1/2) (equalp 1/2 0.5d0) (equalp 1/2 1/2))
+(T T T NIL NIL T T NIL T T)
+> (list (type-of 1/2) (class-name (class-of 1/2)) (typep 1/2 'ratio) (typep 1/2 'rational) (typep 1/2 'real)
+  (typep 1/2 'number) (typep 1/2 'integer) (typep 1/2 'float) (typep 2 'ratio) (typep 0.5 'ratio) (typep 0.5
+  'rational))
+(RATIO RATIO T T T T NIL NIL NIL NIL NIL)
+> (list (typep 1/2 '(rational 0 1)) (typep 1/2 '(rational 1/2)) (typep 1/2 '(rational (1/2))) (typep 1/2 '(real
+  0 1)) (typep 1/2 '(real 0.6)) (typep 3/2 '(rational * 1)) (typep 1/2 '(or integer ratio)) (typep 1/2 '(not
+  integer)) (typep 1/2 '(float 0 1)) (typep 1 '(rational 1/2 3/2)) (typep 2 '(rational 1/2 3/2)) (typep 1 '(real
+  (1/2) (3/2))) (typep 0.5 '(rational 0 1)) (typep 0.5 '(real 1/3 2/3)))
+(T T NIL T NIL NIL T T NIL T NIL T NIL T)
+> (list (multiple-value-list (subtypep 'ratio 'rational)) (multiple-value-list (subtypep 'rational 'ratio))
+  (multiple-value-list (subtypep 'rational '(or integer ratio))) (multiple-value-list (subtypep '(or integer
+  ratio) 'rational)) (multiple-value-list (subtypep 'ratio 'real)) (multiple-value-list (subtypep 'ratio
+  'integer)) (multiple-value-list (subtypep 'integer 'ratio)) (multiple-value-list (subtypep 'ratio 'float)))
+((T T) (NIL T) (T T) (T T) (T T) (NIL T) (NIL T) (NIL T))
+> (list (multiple-value-list (subtypep '(and rational (not integer)) 'ratio)) (multiple-value-list (subtypep
+  'real '(or rational float))) (multiple-value-list (subtypep '(or rational float) 'real)) (multiple-value-list
+  (subtypep '(rational 0 1) 'rational)) (multiple-value-list (subtypep 'ratio 'number)) (multiple-value-list
+  (subtypep 'number 'real)) (multiple-value-list (subtypep 'rational 'integer)) (multiple-value-list (subtypep
+  'ratio '(not integer))) (multiple-value-list (subtypep '(integer 0 5) '(rational 0 10))))
+((T T) (T T) (T T) (T T) (T T) (NIL T) (NIL T) (T T) (T T))
+> (let ((h (make-hash-table))) (setf (gethash 1/2 h) :half) (list (gethash 2/4 h) (gethash 1/2 h) (gethash 0.5
+  h)))
+(:HALF :HALF NIL)
+> (let ((h (make-hash-table :test 'equal))) (setf (gethash (list 1/2 1/3) h) :pair) (gethash (list 2/4 2/6) h))
+:PAIR
+T
+> (let ((h (make-hash-table :test 'equalp))) (setf (gethash 1/2 h) :half (gethash 1/3 h) :third) (list (gethash
+  0.5 h) (gethash 0.5d0 h) (gethash 0.33333334 h) (gethash 2/6 h) (hash-table-count h)))
+(:HALF :HALF NIL :THIRD 2)
+> (let ((h (make-hash-table :test 'equalp))) (setf (gethash 0.5 h) :half (gethash 0.75d0 h) :three) (list
+  (gethash 1/2 h) (gethash 1/3 h) (gethash 3/4 h)))
+(:HALF NIL :THREE)
+> (= (sxhash 1/2) (sxhash 2/4))
+T
+> (case 1/2 (1/3 :third) (1/2 :half) (t :other))
+:HALF
+> (member 1/2 '(1 1/2 2))
+(1/2 2)
+> (assoc 2/4 '((1/3 . a) (1/2 . b)))
+(1/2 . B)
+> (position 1/2 #(1 1/2))
+1
+> (progn (defgeneric rk-kind (x) (:method ((x ratio)) :ratio) (:method ((x integer)) :integer) (:method ((x
+  rational)) :rational) (:method ((x float)) :float)) (list (rk-kind 1/2) (rk-kind 2) (rk-kind 0.5)))
+(:RATIO :INTEGER :FLOAT)
+> (progn (defgeneric rk-kind2 (x) (:method ((x rational)) (list :rational x)) (:method ((x real)) (list :real
+  x))) (list (rk-kind2 3/4) (rk-kind2 0.75)))
+((:RATIONAL 3/4) (:REAL 0.75))
+> (progn (defgeneric rk-kind3 (x) (:method ((x (eql 1/2))) :the-half) (:method (x) :other)) (list (rk-kind3 2/4)
+  (rk-kind3 1/3)))
+(:THE-HALF :OTHER)
+> (let ((sum 0)) (dotimes (i 10) (incf sum (/ 1 (1+ i)))) sum)
+7381/2520
+> (reduce #'+ (mapcar #'/ '(1 2 3 4 5 6 7 8 9 10)))
+7381/2520
+> (loop for i from 1 to 5 sum (/ i 2))
+15/2
+> (loop for x from 0 to 1 by 1/4 collect x)
+(0 1/4 1/2 3/4 1)
+> (let ((steps 1000)) (list (- 1 (/ 1 steps)) (* 0.01 (- 1 (/ 1 steps)))))
+(999/1000 0.00999)
+> (sort (list 1/2 0.3 1/3 2 -1/2) #'<)
+(-1/2 0.3 1/3 1/2 2)
+> (list (handler-case (evenp 1/2) (type-error () :type-error)) (handler-case (gcd 1/2 2) (type-error ()
+  :type-error)) (handler-case (isqrt 1/4) (type-error () :type-error)) (handler-case (ash 1/2 1) (type-error ()
+  :type-error)) (handler-case (logand 1/2 1) (type-error () :type-error)) (handler-case (integer-length 1/2)
+  (type-error () :type-error)))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (handler-case (random 1/2) (type-error () :type-error))
+:TYPE-ERROR
+> (list (coerce 1/2 'rational) (coerce 1/2 'real) (coerce 1/2 'number) (coerce 1/2 t) (coerce 1/2 'ratio))
+(1/2 1/2 1/2 1/2 1/2)
+> (handler-case (coerce 1/2 'integer) (error () :error))
+:ERROR
+> (handler-case (coerce 0.5 'rational) (error () :error))
+:ERROR
+> (handler-case (coerce 0.5 'ratio) (error () :error))
+:ERROR
+> (with-output-to-string (s) (print 1/2 s) (prin1 -1/2 s) (princ 3/4 s) (write 5/6 :stream s :base 2) (write 5/6
+  :stream s :radix t))
+"
+1/2 -1/23/4101/110#10r5/6"
+> (write-to-string 255/256 :base 16 :radix t)
+"#xFF/100"
+> (let ((r (/ (expt 3 400) (expt 2 500)))) (list (eql r (read-from-string (prin1-to-string r))) (length
+  (prin1-to-string r))))
+(T 343)
+> (let ((r (/ (1+ (expt 10 300)) 3))) (list (eql r (read-from-string (prin1-to-string r))) (length
+  (prin1-to-string r)) (integerp r)))
+(T 303 NIL)
+> (let ((r (/ (1+ (expt 10 300)) 7))) (list (eql r (read-from-string (prin1-to-string r))) (length
+  (prin1-to-string r)) (typep r 'ratio) (eql r (read-from-string (format nil "#x~X" r)))))
+(T 303 T T)
+> (float (/ (expt 10 400) (1+ (expt 10 390))))
+1.0e10
+> (float (/ 1 (expt 10 50)))
+0.0
+> (float (/ 1 (expt 10 50)) 1d0)
+1.0d-50
+> (list (float 16777217/16777216) (float 16777219/16777216) (float 33554437/2) (float 1/3) (float 2/3) (float
+  9007199254740993/2 1d0) (float 9007199254740995/2 1d0))
+(1.0 1.0000002 1.6777218e7 0.33333334 0.6666667 4.503599627370496d15 4.503599627370498d15)
+> (list (numerator (/ (expt 2 100) (expt 6 50))) (denominator (/ (expt 2 100) (expt 6 50))))
+(1125899906842624 717897987691852588770249)
+> (list (* (/ (expt 2 100) 3) 3) (- (/ (expt 10 30) 7) (/ (expt 10 30) 7)) (+ (/ most-positive-fixnum 2) (/
+  most-positive-fixnum 2)) (/ most-negative-fixnum -1) (/ most-negative-fixnum 2) (/ (1+ most-positive-fixnum)
+  (expt 2 70)) (/ (expt 2 70) (1+ most-positive-fixnum)))
+(1267650600228229401496703205376 0 4611686018427387903 4611686018427387904 -2305843009213693952 1/256 256)
+> (list (+ (/ 1 (expt 10 30)) (/ 1 (expt 10 31))) (* (/ (expt 10 30) 3) (/ 9 (expt 10 29))) (/ (/ (expt 10 30)
+  3) (/ (expt 10 29) 9)) (- (/ 1 3) (/ (expt 10 30) 7)))
+(11/10000000000000000000000000000000 30 30 -2999999999999999999999999999993/21)
+> (let ((x 1/2)) (list (incf x 1/3) (decf x 1/6) x))
+(5/6 2/3 2/3)
+> (list (typep 1/2 'atom) (typep 1/2 'fixnum) (typep 1/2 '(or float rational)) (typep 1/2 '(and real (not
+  float))) (typep 1/2 '(member 1/2)) (typep 2/4 '(eql 1/2)) (typep 1/2 '(satisfies rationalp)))
+(T NIL T T T T T)
+> (list (float 1/2 1.0d0) (float 3/4) (* 1.5 2/3) (+ 1/4 0.75) (symbolp '1/3.0))
+(0.5d0 0.75 1.0 1.0 T)
+> (list (truncate 10 4) (floor 10 4) (/ 10 4) (/ 10 5) (* 10 1/4) (/ 10 4.0))
+(2 2 5/2 2 5/2 2.5)
+> (multiple-value-list (floor 0.5 1/3))
+(1 0.16666666)
+> (multiple-value-list (truncate -0.5 1/3))
+(-1 -0.16666666)
+> (multiple-value-list (floor 7/2 0.5d0))
+(7 0.0d0)
+> (list (mod 1/2 0.3) (rem 1/2 -0.3) (mod -1/2 0.3d0))
+(0.19999999 0.19999999 0.09999999999999998d0)
+> (list (= 1/3 1/3 1/3) (< 1/4 1/3 1/2 1) (/= 1/2 0.5) (= 0.5 1/2) (= 1/2 1/2 0.5 0.5d0) (< 1/3 0.5 2/3 0.7d0
+  1))
+(T T NIL T T T)
+> (let ((a (/ 1 3))) (list (* a 3) (+ a a a) (- a) (integerp (* a 3)) (* a a) (/ a a) (- a a)))
+(1 1 -1/3 T 1/9 1 0)
+> (list (+ 1/2 (expt 2 70)) (* 1/2 (expt 2 70)) (/ (expt 2 70) 3) (- (expt 2 70) 1/3) (/ (expt 2 70) (expt 2
+  71)) (/ (- (expt 2 70)) (expt 2 72)))
+(2361183241434822606849/2 590295810358705651712 1180591620717411303424/3 3541774862152233910271/3 1/2 -1/4)
+> (format nil "~A|~S|~10A|~10@A|~10S|" (/ 1 3) (/ -1 3) 1/3 1/3 -1/3)
+"1/3|-1/3|1/3       |       1/3|-1/3      |"
+> (format nil "~8,2F|~,3F|~8,3,,'*F|~F|" 1/3 2/3 -1/3 5/2)
+"    0.33|0.667|  -0.333|2.5|"
+> (format nil "~D ~D ~R ~:R ~P ~P" 4/2 -6/3 4/2 6/2 1/2 2/2)
+"2 -2 two third s "
+> (format nil "~:D|~@D|~8D|~8,'0D|~,,'.:D" 1000000/3 1/2 1/3 1/3 10000000/3)
+"1000000/3|1/2|1/3|1/3|10000000/3"
+> (format nil "~X|~O|~B|~8X|~3R|~16R" 255/256 9/8 5/3 10/11 5/3 255/256)
+"FF/100|11/10|101/11|A/B|12/10|FF/100"
+> (format nil "~E|~G|~$|~10,3F|~5,1F" 1/3 1/3 2/3 1/3 -7/2)
+"3.3333334e-1|0.33333334    |0.67|     0.333| -3.5"
+> (multiple-value-list (parse-integer "1/2" :junk-allowed t))
+(1 1)
+> (with-input-from-string (s "1/2 3/4 5/10 -0/3") (list (read s) (read s) (read s) (read s)))
+(1/2 3/4 1/2 0)
+> (list '1/2 (quote -1/2) (list 1/2) (vector 1/2 -2/4) (cons 1/2 1/3))
+(1/2 -1/2 (1/2) #(1/2 -1/2) (1/2 . 1/3))
+> (let ((v (vector 1/2 1/3))) (list (aref v 1) (length v) (find 1/3 v) (position 2/6 v) (count 1/2 v)))
+(1/3 2 1/3 1 1)
+> (list (upgraded-array-element-type 'ratio) (upgraded-array-element-type 'rational) (array-element-type
+  (make-array 2 :element-type 'ratio :initial-element 1/2)))
+(T T T)
+> (let ((x 1/2)) (declare (type ratio x)) (list x (the ratio x) (the rational x)))
+(1/2 1/2 1/2)
+> (let ((x 1/2)) (check-type x rational) x)
+1/2
+> (handler-case (let ((x 0.5)) (check-type x rational) x) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c))))
+(0.5 RATIONAL)
+> (list (typecase 1/2 (integer :i) (ratio :r) (float :f)) (etypecase 1/2 (float :f) (rational :q)) (typecase 2
+  (ratio :r) (rational :q)) (typecase 0.5 (rational :q) (t :other)))
+(:R :Q :Q :OTHER)
+> (list (equal (list 1/2) (list 2/4)) (equalp (vector 1/2) (vector 0.5)) (equal (vector 1/2) (vector 1/2))
+  (tree-equal '(1/2 (1/3)) '(2/4 (2/6))) (eql 1/2 1/2) (equal 1/2 0.5))
+(T T NIL T T NIL)
+> (list (sort (list 3/2 1/2 5/4 -1/3) #'<) (sort (list 3/2 1/2 5/4) #'> :key #'denominator) (reduce #'max '(1/2
+  1/3 3/4)) (apply #'+ '(1/2 1/3 1/6)) (reduce #'* '(1/2 2/3 3/4 4/5)))
+((-1/3 1/2 5/4 3/2) (5/4 3/2 1/2) 3/4 1 1/5)
+> (list (1+ -1/2) (zerop (- 1/2 1/2)) (evenp (* 2 3/2)) (ash (numerator 3/4) 2) (1- 3/2) (abs (- 1/3 1/2)))
+(1/2 T NIL 12 1/2 1/6)
+> (list (write-to-string 1/3 :base 3) (write-to-string -5/8 :base 2) (write-to-string 35/36 :base 36)
+  (write-to-string 1/3 :radix t :base 10) (write-to-string 7/2 :radix t :base 36))
+("1/10" "-101/1000" "Z/10" "#10r1/3" "#36r7/2")
+> (handler-case (make-list 1/2) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (nth 1/2 '(1 2)) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (aref (vector 1 2) 1/2) (type-error () :type-error) (error () :error))
+:TYPE-ERROR
+> (handler-case (code-char 1/2) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (char "abc" 1/2) (type-error () :type-error) (error () :error))
+:TYPE-ERROR
+> (handler-case (logbitp 1/2 1) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (expt 2 (- (expt 2 70))) (serious-condition () :refused))
+:REFUSED
+> (handler-case (expt 0 (- (expt 2 70))) (division-by-zero () :zero) (serious-condition () :refused))
+:ZERO
+> (list (expt 1 (- (expt 2 70))) (expt -1 (- (expt 2 70))) (expt -1 (- 1 (expt 2 70))) (expt 1/2 0) (expt 0 0)
+  (expt 3/2 1) (expt -2/3 2) (expt 2/3 -1))
+(1 1 -1 1 1 3/2 4/9 3/2)
+> (list (expt 1/2 10) (expt 2/3 20) (expt -1/3 5) (expt 10/3 -4))
+(1/1024 1048576/3486784401 -1/243 81/10000)
+> (list (expt 0.5 2) (expt 1/2 2.0) (expt 4 0.5) (expt 4 -1/2) (expt 1/4 -1/2) (expt 8 -1/3) (expt 9/4 3/2))
+(0.25 0.25 2.0 0.5 2.0 0.5 3.375)
+> (list (log 1/2 0) (log 1/2 0.0) (log 1/2 0d0))
+(0.0 0.0 0.0d0)
+> (list (sqrt 1/4) (sqrt 4/9) (sqrt 2/9) (sqrt 1/1000000) (sqrt (/ (expt 10 40) 9)) (sqrt (/ 1 (expt 10 40))))
+(0.5 0.6666667 0.47140452 0.001 3.3333333e19 1.0e-20)
+> (list (exp 1/2) (exp -1/2) (exp 0/5) (sin 1/2) (cos 1/2) (tan 1/2) (sin -1/3) (cos 22/7) (tan 355/113) (exp
+  1/1000))
+(1.6487212 0.60653067 1.0 0.47942555 0.87758255 0.5463025 -0.32719472 -0.9999992 3.2584137e-7 1.0010005)
+> (list (sin (/ (expt 10 30) 3)) (exp (/ 1 (expt 10 30))) (cos (/ 1 (expt 10 30))) (sqrt (/ (expt 10 30) 3)))
+(-0.6764717 1.0 1.0 5.7735024e14)
+> (list (log (/ (expt 10 30) 3)) (log (/ 1 (expt 10 30))) (log (/ (expt 10 400) 3)) (log (/ 3 (expt 10 400)))
+  (log (/ (1+ (expt 10 30)) (expt 10 30))) (log (/ (1- (expt 10 30)) (expt 10 30))))
+(67.97894 -69.07755 919.9354 -919.9354 1.0e-30 -1.0e-30)
+> (list (log 3/2 2) (log 2 3/2) (log 3/2 4/3) (log 3/2 1.5) (log 1.5 3/2) (log 100 1/10) (log 1/100 10))
+(0.5849625 1.7095113 1.4094208 1.0 1.0 -2.0 -2.0)
+> (list (rational 3.4028235e38) (rational -1.5d300) (rational 1.1754944e-38))
+(340282346638528859811704183484516925440 -1500000000000000078757140382806630373056702871662238732373781173267703686983362293679557062620671796065556665749325817265413784853040645863467188277180060474272580801389863705606745350692182135089053429852456199917621678558451461320111979114170213741868888183230085264257173504208294580298189100810240 1/85070591730234615865843651857942052864)
+> (list (rationalize 3.4028235e38) (rationalize 1.1754944e-38) (rationalize 0.1) (rationalize 0.2d0)
+  (rationalize 0.30000000000000004d0) (rationalize 1.5) (rationalize -1e10) (rationalize 2.7182817) (rationalize
+  2.718281828459045d0))
+(340282346638528859811704183484516925440 1/85070586659632517184362935130987167681 1/10 1/5 415716888680356/1385722962267853 3/2 -10000000000 2721/1001 268876667/98914198)
+> (list (rationalize 2.2250738585072014d-308) (rationalize 1.7976931348623157d308) (rationalize 0.9999999)
+  (rationalize 0.99999994) (rationalize 1.0000001) (rationalize 1.0000000000000002d0))
+(1/44942328371557892703631855932926643156483921992721106722910109724650635357288238528693004049622907769264713152082652509518741522866922259437372659025468910883913212015918974142150354951798206851978865601220229715002486975030623383403542057198946725231576739165494628061906253051009157224240331719237716377601 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368 6710886/6710887 11184810/11184811 5592407/5592406 3002399751580332/3002399751580331)
+> (list (= (float (rationalize 0.1)) 0.1) (= (float (rational 0.1)) 0.1) (= (rational 0.1) 0.1) (= (rationalize
+  0.1) 0.1) (< (rationalize 0.1) 0.1))
+(T T T NIL T)
+> (list (float 1/3 1.0) (float 1/3 1d0) (float -1/3) (float 22/7) (float 355/113 1d0) (float 1/1000000) (float
+  123456789/1000) (float 123456789/1000 1d0))
+(0.33333334 0.3333333333333333d0 -0.33333334 3.142857 3.1415929203539825d0 1.0e-6 123456.79 123456.789d0)
+> (list (float 4611686018427387905/2) (float 4611686018427387905/2 1d0) (float (/ (1+ (expt 2 70)) 3)) (float (/
+  (1+ (expt 2 70)) 3) 1d0) (float (/ 3 (1+ (expt 2 70)))) (float (/ 3 (1+ (expt 2 70))) 1d0))
+(2.305843e18 2.305843009213694d18 3.9353055e20 3.935305402391371d20 2.5410988e-21 2.541098841762901d-21)
+> (list (+ 1/3 1.0) (+ 1/3 1d0) (- 1/3 1.0) (* 1/3 1.0) (/ 1/3 1.0) (/ 1.0 1/3) (- 1.0 1/3) (+ 1d0 2/3) (* 2/3
+  1.5d0))
+(1.3333334 1.3333333333333333d0 -0.6666666 0.33333334 0.33333334 3.0 0.6666666 1.6666666666666665d0 1.0d0)
+> (list (< 1/3 0.33333334) (< 0.33333334 1/3) (< 1/3 0.3333333333333333d0) (> 1/3 0.3333333333333333d0) (= 3/4
+  0.75) (= 0.75 3/4) (<= 1/2 0.5) (>= 0.5 1/2) (> 1/10 0.1) (< 1/10 0.1d0))
+(T NIL NIL T T T T T NIL T)
+> (list (< (/ 1 (expt 10 400)) 1d-300) (> (/ (expt 10 400) 3) 1d300) (< (/ -1 (expt 10 400)) 0.0) (> (/ (expt 10
+  400) 3) 3.4028235e38) (< (/ (expt 10 400) -3) -1.7976931348623157d308))
+(T T T T T)
+> (list (max 1/2 1/3 0.25) (min 1/2 1/3 0.4) (max 1/3 0.3 1/4) (min 0.6 1/2 2/3) (max 1/2 1) (min 1/2 0) (max
+  -1/2 -0.6) (min -1/2 -0.4))
+(1/2 1/3 1/3 1/2 1 0 -1/2 -1/2)
+> (let ((h (make-hash-table :test 'eql))) (dotimes (i 50) (setf (gethash (/ i 7) h) i)) (list (hash-table-count
+  h) (gethash 3/7 h) (gethash 6/14 h) (gethash 7/7 h) (gethash 1 h) (gethash 49/7 h)))
+(50 3 3 7 7 49)
+> (let ((h (make-hash-table :test 'equalp))) (dotimes (i 20) (setf (gethash (/ i 4) h) i)) (list
+  (hash-table-count h) (gethash 0.25 h) (gethash 0.5d0 h) (gethash 1.0 h) (gethash 2 h) (gethash 4.75 h)
+  (gethash 0.3 h)))
+(20 1 2 4 8 19 NIL)
+> (let ((h (make-hash-table :test 'equal))) (setf (gethash 1/2 h) :half) (list (gethash 2/4 h) (gethash 0.5 h)
+  (gethash (/ (expt 2 70) (expt 2 71)) h)))
+(:HALF NIL :HALF)
+> (list (= (sxhash 1/2) (sxhash (/ 2 4))) (= (sxhash (/ (expt 10 30) 3)) (sxhash (/ (* 2 (expt 10 30)) 6)))
+  (integerp (sxhash 1/2)))
+(T T T)
+> (list (find 1/2 '(0.5 1/2 2/4)) (find 0.5 '(1/2) :test #'=) (remove 1/2 '(1/2 0.5 1 2/4)) (remove-duplicates
+  '(1/2 2/4 0.5 1/3)) (count 1/2 '(1/2 2/4 0.5)) (position 0.5 '(1/2) :test #'equalp) (assoc 1/2 '((0.5 . a)
+  (1/2 . b))) (assoc 1/2 '((0.5 . a) (1/2 . b)) :test #'=))
+(1/2 1/2 (0.5 1) (1/2 0.5 1/3) 2 0 (1/2 . B) (0.5 . A))
+> (list (multiple-value-list (subtypep 'ratio '(not float))) (multiple-value-list (subtypep '(and rational (not
+  ratio)) 'integer)) (multiple-value-list (subtypep 'rational '(or ratio fixnum bignum))) (multiple-value-list
+  (subtypep '(or ratio float) 'real)) (multiple-value-list (subtypep 'real '(or ratio float)))
+  (multiple-value-list (subtypep '(and real (not rational)) 'float)) (multiple-value-list (subtypep '(and number
+  (not real)) 'nil)) (multiple-value-list (subtypep '(and ratio integer) nil)) (multiple-value-list (subtypep
+  '(member 1/2) 'ratio)) (multiple-value-list (subtypep '(eql 1/2) 'rational)))
+((T T) (T T) (T T) (T T) (NIL T) (T T) (NIL T) (T T) (T T) (T T))
+> (list (typep 1/2 '(rational 1/3 2/3)) (typep 1/3 '(rational 1/3 2/3)) (typep 1/3 '(rational (1/3) 2/3)) (typep
+  2/3 '(rational 1/3 (2/3))) (typep 1/2 '(float 1/3 2/3)) (typep 0.5 '(float 1/3 2/3)) (typep 0.5 '(real 1/3
+  2/3)) (typep 1 '(rational 1/2)) (typep 0 '(rational * 1/2)) (typep 1 '(rational (1/2) (3/2))))
+(T T NIL NIL NIL T T T T T)
+> (handler-case (typep 0.5 '(float 1/3 2/3)) (error () :error))
+T
+> (handler-case (typep 0.5 '(real 1/3 0.7)) (error () :error))
+T
+> (handler-case (typep 1/2 '(rational 0.5 1)) (error () :error))
+:ERROR
+> (handler-case (typep 1/2 '(integer 1/3 2)) (error () :error))
+:ERROR
+> (handler-case (typep 1/2 '(ratio 0 1)) (error () :error))
+:ERROR
+> (list (typep 1/2 '(mod 2)) (typep 1/2 'unsigned-byte) (typep 1/2 '(integer 0 1)) (typep 1/2 'bit) (typep 1/2
+  'fixnum) (typep 1/2 'bignum) (typep 1/2 'atom) (typep 1/2 't) (typep 1/2 'nil) (typep 1/2 '(and rational (not
+  integer))) (typep 1/2 '(or ratio string)))
+(NIL NIL NIL NIL NIL NIL T T NIL T T)
+> (list (type-of 1/2) (type-of -1/2) (type-of (/ (expt 10 30) 3)) (subtypep (type-of 1/2) 'ratio))
+(RATIO RATIO RATIO T)
+> (list (coerce 1/2 'float) (coerce 1/2 'single-float) (coerce 1/2 'double-float) (coerce 1/2 'short-float)
+  (coerce 1/2 'long-float) (coerce 1/3 '(float 0 1)) (coerce 2 'rational) (coerce 1/2 '(rational 0 1)))
+(0.5 0.5 0.5d0 0.5 0.5d0 0.33333334 2 1/2)
+> (progn (defgeneric rk-where (x) (:method ((x number)) (list :number x)) (:method ((x rational)) (list*
+  :rational (call-next-method))) (:method ((x ratio)) (list* :ratio (call-next-method))) (:method ((x integer))
+  (list* :integer (call-next-method)))) (list (rk-where 1/2) (rk-where 2) (rk-where 0.5)))
+((:RATIO :RATIONAL :NUMBER 1/2) (:INTEGER :RATIONAL :NUMBER 2) (:NUMBER 0.5))
+> (progn (defstruct rk-point (x 1/2 :type rational) (y 0)) (let ((p (make-rk-point :y 3/4))) (list (rk-point-x
+  p) (rk-point-y p) (equalp p (make-rk-point :x 2/4 :y 0.75)) (equalp p (make-rk-point :y 3/4)))))
+(1/2 3/4 T T)
+> (let ((s (make-string-output-stream))) (prin1 (list 1/2 #(-1/3) "1/2" '|1/2| :1/2) s)
+  (get-output-stream-string s))
+"(1/2 #(-1/3) \"1/2\" |1/2| :|1/2|)"
+> (list (read-from-string "(1/2 . 3/4)") (read-from-string "#(1/2 2/4)") (read-from-string "#.(/ 1 2)")
+  (read-from-string "1/2;half") (read-from-string "1/2(a)") (read-from-string "+1/2") (read-from-string "-1/2"))
+((1/2 . 3/4) #(1/2 1/2) 1/2 1/2 1/2 1/2 -1/2)
+> (mapcar (lambda (text) (let ((x (read-from-string text))) (if (symbolp x) (list :symbol (symbol-name x)) x)))
+  '("1/2e3" "1e3/2" "1./2" "1/2/" "//2" "1//2" "+/2" "1/2+" "-1/-2" "1/ 2" ".5/2" "1/.5" "0/0x" "00/1" "0/1"
+  "-0/7" "007/014"))
+((:SYMBOL "1/2E3") (:SYMBOL "1E3/2") (:SYMBOL "1./2") (:SYMBOL "1/2/") (:SYMBOL "//2") (:SYMBOL "1//2") (:SYMBOL "+/2") (:SYMBOL "1/2+") (:SYMBOL "-1/-2") (:SYMBOL "1/") (:SYMBOL ".5/2") (:SYMBOL "1/.5") (:SYMBOL "0/0X") 0 0 0 1/2)
+> (handler-case (read-from-string "-5/0") (reader-error () :reader-error) (error (c) (list :error (type-of c))))
+:READER-ERROR
+> (handler-case (read-from-string "#b1/2") (reader-error () :reader-error) (error (c) (list :error (type-of
+  c))))
+:READER-ERROR
+> (handler-case (read-from-string "#o8/7") (reader-error () :reader-error) (error (c) (list :error (type-of
+  c))))
+:READER-ERROR
+> (handler-case (read-from-string "#3r1/3") (reader-error () :reader-error) (error (c) (list :error (type-of
+  c))))
+:READER-ERROR
+> (list (read-from-string "#b101/11") (read-from-string "#o-7/10") (read-from-string "#xa/B") (read-from-string
+  "#36rz/Z0") (read-from-string "#2r+1/10") (read-from-string "#16R-ff/100"))
+(5/3 -7/8 10/11 1/36 1/2 -255/256)
+> (let ((*read-base* 2)) (list (read-from-string "101/11") (symbolp (read-from-string "1/2")) (read-from-string
+  "10.") (read-from-string "1/10")))
+(5/3 T 10 1/2)
+> (let ((*read-base* 36)) (list (read-from-string "z/10") (read-from-string "10/z") (symbolp (read-from-string
+  "z/-1"))))
+(35/36 36/35 T)
+> (let ((*read-default-float-format* 'double-float)) (list (float 1/3) (float 1/3 1.0) (rational 0.1)
+  (rationalize 0.1)))
+(0.33333334 0.33333334 13421773/134217728 1/10)
+> (let ((*print-base* 16) (*print-radix* t)) (list (prin1-to-string 255/256) (prin1-to-string -1/16)
+  (princ-to-string 10/17) (prin1-to-string 16/1)))
+("#xFF/100" "#x-1/10" "#xA/11" "#x10")
+> (let ((*print-base* 10) (*print-radix* t)) (list (prin1-to-string 1/2) (prin1-to-string -10/3)
+  (princ-to-string 5) (read-from-string (prin1-to-string 22/7))))
+("#10r1/2" "#10r-10/3" "5." 22/7)
+> (let ((*print-base* 7) (*print-radix* t)) (list (prin1-to-string 1/7) (read-from-string (prin1-to-string
+  -48/49))))
+("#7r1/10" -48/49)
+> (let ((*print-readably* t)) (prin1-to-string 1/2))
+"1/2"
+> (let ((*print-pretty* t)) (prin1-to-string (list 1/2 -3/4)))
+"(1/2 -3/4)"
+> (with-standard-io-syntax (list (prin1-to-string 1/3) (read-from-string "2/6")))
+("1/3" 1/3)
+> (list (incf (car (list 1/2))) (let ((x 1)) (decf x 1/3) x) (let ((x 2/3)) (setf x (* x x)) x))
+(3/2 2/3 4/9)
+> (loop for i from 1 to 4 collect (/ i (1+ i)))
+(1/2 2/3 3/4 4/5)
+> (loop for x from 1/2 to 5/2 by 1/2 collect x)
+(1/2 1 3/2 2 5/2)
+> (loop for x from 1 downto 0 by 1/3 collect x)
+(1 2/3 1/3 0)
+> (loop for i from 1 to 6 sum (/ 1 i) into total finally (return (list total (float total))))
+(49/20 2.45)
+> (loop for x in '(1/2 1/3 1/6) maximize x into big minimize x into small finally (return (list big small)))
+(1/2 1/6)
+> (let ((sum 0)) (dolist (x '(1/2 1/4 1/8 1/16) sum) (incf sum x)))
+15/16
+> (do ((x 0 (+ x 1/3)) (n 0 (1+ n))) ((>= x 2) (list x n)))
+(2 6)
+> (list (numerator (/ 4 -6)) (denominator (/ 4 -6)) (numerator (/ -4 -6)) (denominator (/ 0 -6)) (numerator (/
+  (expt 10 30) (expt 10 31))) (denominator (/ (expt 10 30) (expt 10 31))))
+(-2 3 2 1 1 10)
+> (handler-case (numerator "1/2") (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+("1/2" RATIONAL)
+> (handler-case (rationalize 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A REAL)
+> (handler-case (float 1/2 1/2) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(1/2 FLOAT)
+> (handler-case (+ 1/2 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (handler-case (mod 1/2 0) (division-by-zero () :zero) (error (c) (type-of c)))
+:ZERO
+> (handler-case (/ 1/2 0/5) (division-by-zero () :zero) (error (c) (type-of c)))
+:ZERO
+> (funcall (compile nil '(lambda (a b) (list (+ a b) (- a b) (* a b) (/ a b) (< a b) (= a b) (max a b) (floor a
+  b) (1+ a) (- a) (zerop a) (float b)))) 1/2 1/3)
+(5/6 1/6 1/6 3/2 NIL NIL 1/2 1 3/2 -1/2 NIL 0.33333334)
+> (funcall (compile nil '(lambda (a) (list (+ a 1) (+ 1 a) (- a 1) (- 1 a) (* a 2) (/ a 2) (/ 2 a) (< a 1) (> a
+  1) (= a 1) (= a 1/2) (1- a) (+ a a) (- a a)))) 1/2)
+(3/2 3/2 -1/2 1/2 1 1/4 4 T NIL NIL T -1/2 1 0)
+> (funcall (compile nil '(lambda (n) (let ((sum 0)) (dotimes (i n sum) (setq sum (+ sum (/ 1 (1+ i)))))))) 20)
+55835135/15519504
+> (funcall (compile nil '(lambda () (list 1/2 '-3/4 (eql 1/2 2/4) (case 1/2 (1/2 :half) (t :other)) (+ 1/2 1/2)
+  #x1/10))))
+(1/2 -3/4 T :HALF 1 1/16)
+> (list (equalp 1/2 0.25) (equalp 3/4 0.5d0) (equalp 0.25 1/2) (equalp 1/4 0.25) (equalp 0.25d0 1/4))
+(NIL NIL NIL T T)

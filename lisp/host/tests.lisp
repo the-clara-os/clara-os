@@ -1729,6 +1729,26 @@
     (check '("((INTEGER 0 4611686018427387903) BIT BIT (INTEGER 0 4611686018427387903) FIXNUM (INTEGER 4611686018427387904) BIGNUM BIGNUM T NIL NIL)")
            (ours text))
     (check (ours text) (answer-of text *theirs*)))
+  ;; RATIO is the class of a rational that is no integer, below RATIONAL and beside INTEGER (Julio's
+  ;; issue #282). TYPE-OF says RATIO, a range of RATIONAL or REAL takes a ratio for an end, and
+  ;; SUBTYPEP knows that the rationals are the integers and the ratios.
+  (check '("(RATIO RATIO FIXNUM)")
+         (ours "(mapcar (lambda (x) (class-name (class-of x))) (list 1/2 -7/3 4/2))"))
+  (check '("((RATIO RATIONAL REAL NUMBER T) (RATIONAL REAL NUMBER T))")
+         (ours "(mapcar (lambda (name) (mapcar #'class-name (clara.clos::class-precedence-list (find-class name))))
+                        '(ratio rational))"))
+  (let ((text "(list (type-of 1/2) (type-of -7/3) (class-name (find-class 'ratio)) (typep 1/2 'ratio) (typep 2 'ratio)
+                     (typep 0.5 'ratio) (typep 1/2 'rational) (typep 1/2 '(rational 1/3 2/3)) (typep 1/3 '(rational (1/3) 2/3))
+                     (typep 2/3 '(rational 1/3 (2/3))) (typep 1/2 '(real 0 1)) (typep 0.5 '(real 1/3 2/3)) (typep 1/2 '(real 0.6))
+                     (typep 1/2 '(or integer float)) (typep 1/2 '(and rational (not integer))) (typep 1/2 '(integer 0 1))
+                     (multiple-value-list (subtypep 'ratio 'rational)) (multiple-value-list (subtypep 'rational 'ratio))
+                     (multiple-value-list (subtypep 'rational '(or integer ratio)))
+                     (multiple-value-list (subtypep '(and rational (not integer)) 'ratio))
+                     (multiple-value-list (subtypep 'ratio 'integer)) (multiple-value-list (subtypep '(and ratio integer) nil))
+                     (multiple-value-list (subtypep 'ratio '(not float))) (multiple-value-list (subtypep 'real '(or rational float))))"))
+    (check '("(RATIO RATIO RATIO T NIL NIL T T NIL NIL T T NIL NIL T NIL (T T) (NIL T) (T T) (T T) (NIL T) (T T) (T T) (T T))")
+           (ours text))
+    (check (ours text) (answer-of text *theirs*)))
   ;; TYPE-OF of an array, a symbol, a character and a function, and what is a simple array and what
   ;; is not: lisp/clos.lisp and SBCL answer alike.
   (let ((text "(list (type-of \"abc\") (type-of (vector 1 2)) (type-of #*101) (type-of (make-array '(2 2) :initial-element 0))

@@ -1075,26 +1075,12 @@ static int great_exp(const struct great *to, struct great *result)
     return 1;
 }
 
-/* The natural logarithm of a double float above zero, in two parts: so
- * many times ln 2, and a rest. The float is m * 2^e with m from the root
- * of a half to the root of 2, and ln m is twice the series z + z^3 / 3 +
- * z^5 / 5 ... of z = (m - 1) / (m + 1), which is 0.172 at the most. */
-static void logarithm(uint64_t bits, int *e, struct great *rest)
+/* Twice the series z + z^3 / 3 + z^5 / 5 ..., for a z of a third at the
+ * most either way: that is the natural logarithm of (1 + z) / (1 - z). */
+static struct great logarithm_series(const struct great *z)
 {
-    struct parts p = unpack(1, bits);
-    struct great m = great_of_parts(p), one = great_of_integer(1, 0), less = great_of_integer(1, 1), z, square, term, sum;
+    struct great square = great_multiply(z, z), term = *z, sum = *z;
 
-    *e = p.exponent + 64;
-    m.exponent -= *e; /* m is from a half to 1 */
-    if (p.fraction < 0xb504f333f9de6484ULL) { /* below the root of a half */
-        m.exponent++;
-        --*e;
-    }
-    less = great_add(&m, &less);
-    one = great_add(&m, &one);
-    z = great_divide(&less, &one);
-    square = great_multiply(&z, &z);
-    term = sum = z;
     for (uint32_t n = 3; n < 400; n += 2) {
         struct great part;
 
@@ -1106,7 +1092,28 @@ static void logarithm(uint64_t bits, int *e, struct great *rest)
     }
     if (!great_zero(&sum))
         sum.exponent++;
-    *rest = sum;
+    return sum;
+}
+
+/* The natural logarithm of a number above zero, in two parts: so many
+ * times ln 2, and a rest. The number is m * 2^e with m from the root of a
+ * half to the root of 2, and ln m is the series above of
+ * z = (m - 1) / (m + 1), which is 0.172 at the most. */
+static void logarithm(const struct great *x, int *e, struct great *rest)
+{
+    struct great m = *x, one = great_of_integer(1, 0), less = great_of_integer(1, 1), z;
+
+    *e = m.exponent + WIDTH;
+    m.exponent = -WIDTH; /* m is from a half to 1 */
+    m.negative = 0;      /* a float below zero stands for its size here: its power is worked out of that */
+    if (m.limb[LIMBS - 1] < 0xb504f333f9de6484ULL) { /* below the root of a half */
+        m.exponent++;
+        --*e;
+    }
+    less = great_add(&m, &less);
+    one = great_add(&m, &one);
+    z = great_divide(&less, &one);
+    *rest = logarithm_series(&z);
 }
 
 /* The 64 bits of a whole number of `count` words, lowest first, whose
@@ -1254,8 +1261,9 @@ static uint64_t root(uint64_t bits)
 }
 
 /* One of those functions of a double float, as the nearest double float.
- * The root and the two logarithms are of a float that is not below zero:
- * whoever calls has seen to that. */
+ * The root and the two logarithms are of a float that is not below zero,
+ * and the logarithm of 1 + x is of an x that is not below -1: whoever
+ * calls has seen to that. */
 enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result)
 {
     uint64_t sign = a & 1ULL << 63, size = a ^ sign;
@@ -1275,13 +1283,40 @@ enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64
     case LISP_FLOAT_LOG2:
         if (!size)
             return LISP_FLOAT_DIVISION_BY_ZERO; /* as the processor says it for SBCL: the answer would be endlessly far below zero */
-        logarithm(size, &e, &rest);
+        logarithm(&x, &e, &rest);
         value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
         if (which == LISP_FLOAT_LOG)
             value = great_multiply(&value, &LN2);
         else
             rest = great_multiply(&rest, &LOG2_E);
         value = great_add(&value, &rest);
+        break;
+    case LISP_FLOAT_LOG1P:
+        /* The natural logarithm of 1 + x, which keeps the digits of an x close to zero, where 1 + x as a float
+           has lost them. Of an x above a half below zero and below 1 it is the series of z = x / (2 + x), which
+           is a third at the most either way; of any other, 1 + x is exact in 192 bits, and its logarithm is
+           worked out as any other. */
+        if (!size) {
+            *result = a; /* the logarithm of 1 and a zero more is that zero */
+            return LISP_FLOAT_FINE;
+        }
+        if (a == 0xbff0000000000000ULL)
+            return LISP_FLOAT_DIVISION_BY_ZERO; /* of -1: the logarithm of zero */
+        if (size < 0x3fe0000000000000ULL || (!sign && size < 0x3ff0000000000000ULL)) {
+            struct great two = great_of_integer(2, 0), z;
+
+            two = great_add(&x, &two);
+            z = great_divide(&x, &two);
+            value = logarithm_series(&z);
+        } else {
+            struct great one = great_of_integer(1, 0);
+
+            one = great_add(&x, &one);
+            logarithm(&one, &e, &rest);
+            value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
+            value = great_multiply(&value, &LN2);
+            value = great_add(&value, &rest);
+        }
         break;
     default:
         if (!size) { /* the sine and the tangent of a zero are that zero */
@@ -1320,7 +1355,7 @@ static int odd(struct parts p)
 enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result)
 {
     struct parts px = unpack(1, x), py = unpack(1, y);
-    struct great rest, value, power = great_of_parts(py);
+    struct great rest, value, power = great_of_parts(py), size = great_of_parts(px);
     int e, negative = px.negative && odd(py);
 
     if (!py.fraction) {
@@ -1331,7 +1366,7 @@ enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result)
         *result = (uint64_t)negative << 63;
         return py.negative ? LISP_FLOAT_DIVISION_BY_ZERO : LISP_FLOAT_FINE;
     }
-    logarithm(x & ~(1ULL << 63), &e, &rest);
+    logarithm(&size, &e, &rest);
     value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
     value = great_multiply(&value, &LN2);
     value = great_add(&value, &rest);

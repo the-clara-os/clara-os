@@ -132,6 +132,46 @@ void lisp_heap_empty(void)
     g_since = 0;
 }
 
+/* How long an object of each type is: so many words, and for the types
+ * whose objects are as long as their headers say, a share of that length
+ * as well. A header's lowest byte is its type, and a byte that is no type
+ * has zeroes here.
+ *
+ * This is a table and no switch. A switch over the types is a jump through
+ * a table of addresses once it has enough cases, and an emulator looks
+ * every such jump up where it follows any other from one piece of code to
+ * the next. The sixteenth type, the ratio, made the collector's look into
+ * an object one of those: 300 collections of a world took 1,870 ms
+ * emulated where they had taken 1,430, and no longer on a processor that
+ * runs the code itself. */
+struct extent {
+    uint32_t words; /* that every object of the type has, the header included */
+    uint8_t length; /* 1 where the length counts as well: */
+    uint8_t skip;   /* without its lowest bits, this many, */
+    uint8_t pairs;  /* and two to a word where this is 1, the last one alone in a word of its own */
+};
+
+#define WORDS_OF(type) { sizeof(struct type) / sizeof(lisp), 0, 0, 0 }
+static const struct extent g_extent[256] = {
+    [LISP_CONS] = WORDS_OF(lisp_cons),
+    [LISP_SYMBOL] = WORDS_OF(lisp_symbol),
+    [LISP_STRING] = { 1, 1, 0, 1 }, /* two characters to a word */
+    [LISP_VECTOR] = { 1, 1, 0, 0 },
+    [LISP_PACKAGE] = WORDS_OF(lisp_package),
+    [LISP_FUNCTION] = WORDS_OF(lisp_function),
+    [LISP_STRUCTURE] = { 2, 1, 0, 0 },
+    [LISP_CONDITION] = WORDS_OF(lisp_condition),
+    [LISP_THREAD] = WORDS_OF(lisp_thread),
+    [LISP_LOCK] = WORDS_OF(lisp_lock),
+    [LISP_EVENT] = WORDS_OF(lisp_event),
+    [LISP_NATIVE] = WORDS_OF(lisp_native),
+    [LISP_DOUBLE] = WORDS_OF(lisp_double),
+    [LISP_BIGNUM] = { 1, 1, 1, 1 }, /* the length's lowest bit is the sign, and two pieces go in a word */
+    [LISP_RATIO] = WORDS_OF(lisp_ratio),
+    [LISP_FREE] = { 0, 1, 0, 0 },
+};
+#undef WORDS_OF
+
 /* How many words the object under this header takes, the header included,
  * or 0 when it is no header at all. The one place that knows, for making
  * objects and for walking past them.
@@ -149,41 +189,10 @@ void lisp_heap_empty(void)
  * every safe point with it. */
 static inline __attribute__((always_inline)) uint64_t words_of(lisp header)
 {
-    uint64_t length = lisp_length(header);
+    const struct extent *e = &g_extent[header & 0xff];
+    uint64_t counted = lisp_length(header) >> e->skip;
 
-    switch (header & 0xff) {
-    case LISP_CONS:
-        return sizeof(struct lisp_cons) / sizeof(lisp);
-    case LISP_SYMBOL:
-        return sizeof(struct lisp_symbol) / sizeof(lisp);
-    case LISP_STRING:
-        return 1 + (length + 1) / 2;
-    case LISP_VECTOR:
-        return 1 + length;
-    case LISP_PACKAGE:
-        return sizeof(struct lisp_package) / sizeof(lisp);
-    case LISP_FUNCTION:
-        return sizeof(struct lisp_function) / sizeof(lisp);
-    case LISP_STRUCTURE:
-        return 2 + length;
-    case LISP_CONDITION:
-        return sizeof(struct lisp_condition) / sizeof(lisp);
-    case LISP_THREAD:
-        return sizeof(struct lisp_thread) / sizeof(lisp);
-    case LISP_LOCK:
-        return sizeof(struct lisp_lock) / sizeof(lisp);
-    case LISP_EVENT:
-        return sizeof(struct lisp_event) / sizeof(lisp);
-    case LISP_NATIVE:
-        return sizeof(struct lisp_native) / sizeof(lisp);
-    case LISP_DOUBLE:
-        return sizeof(struct lisp_double) / sizeof(lisp);
-    case LISP_BIGNUM:
-        return 1 + ((length >> 1) + 1) / 2;
-    case LISP_FREE:
-        return length;
-    }
-    return 0;
+    return e->words + e->length * ((counted + e->pairs) >> e->pairs);
 }
 
 uint64_t lisp_object_words(lisp header)
@@ -436,7 +445,7 @@ static lisp *object_of(lisp x)
         [LISP_VECTOR] = LISP_TAG_OBJECT,    [LISP_PACKAGE] = LISP_TAG_OBJECT,  [LISP_FUNCTION] = LISP_TAG_OBJECT,
         [LISP_STRUCTURE] = LISP_TAG_OBJECT, [LISP_CONDITION] = LISP_TAG_OBJECT, [LISP_THREAD] = LISP_TAG_OBJECT,
         [LISP_LOCK] = LISP_TAG_OBJECT,      [LISP_EVENT] = LISP_TAG_OBJECT,    [LISP_NATIVE] = LISP_TAG_OBJECT,
-        [LISP_DOUBLE] = LISP_TAG_OBJECT,    [LISP_BIGNUM] = LISP_TAG_OBJECT,
+        [LISP_DOUBLE] = LISP_TAG_OBJECT,    [LISP_BIGNUM] = LISP_TAG_OBJECT,   [LISP_RATIO] = LISP_TAG_OBJECT,
     };
     lisp *object = lisp_object(x);
     uint64_t type;

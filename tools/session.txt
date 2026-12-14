@@ -108,12 +108,12 @@ POINT
 *DEPTH*
 > (defun depth () *depth*)
 DEPTH
-> (car '(a . b)) 'hello "world" #\! (values) (list 1/2)
+> (car '(a . b)) 'hello "world" #\! (values) (list 1/0)
 A
 HELLO
 "world"
 #\!
-error: a ratio, which this Lisp does not have yet, at line 1, column 50
+error: a ratio whose denominator is zero, at line 1, column 50
 > (defun forever (n) (+ 1 (forever n)))
 FOREVER
 > (forever 1)

@@ -202,6 +202,25 @@ static const struct {
       "611541520" },
     { "(#+nope " DIGITS_256 " #+nope -" DIGITS_256 ". #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 " #+nope #3r" DIGITS_256 " a)",
       "(A)" },
+    /* ratios (issue #282): two integers with a slash between, written in their lowest terms with the sign above
+       the line, and as the integer when 1 stands below it; in a base that is said; with more digits than a token
+       holds on either side of the slash; and where a #+ leaves one out */
+    { "1/2", "1/2" },
+    { "-1/2", "-1/2" },
+    { "+2/4", "1/2" },
+    { "-6/4", "-3/2" },
+    { "4/2", "2" },
+    { "0/5", "0" },
+    { "#x10/20", "1/2" },
+    { "#b-101/10", "-5/2" },
+    { "#o17/5", "3" },
+    { "#3r12/20", "5/6" },
+    { "#36rz/10", "35/36" },
+    { "(1/2 . #(-3/4 6/3))", "(1/2 . #(-3/4 2))" },
+    { DIGITS_256 "/" DIGITS_256, "1" },
+    { "-1/" DIGITS_256, "-1/" DIGITS_256 },
+    { DIGITS_256 "0/10", DIGITS_256 },
+    { "(#+nope " DIGITS_256 "/3 #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 "/" HEX_64 " a)", "(A)" },
     /* a name of as many characters as a token holds */
     { NAME_64 NAME_64 NAME_64 NAME_63, NAME_64 NAME_64 NAME_64 NAME_63 },
     /* floats: single ones, and double ones with a D or an L before the exponent; what comes back is the fewest
@@ -262,6 +281,8 @@ static const struct {
     { "1/", "|1/|" },
     { "+.e2", "|+.E2|" },
     { "1/2/3", "|1/2/3|" },
+    { "1/-2", "|1/-2|" },
+    { "1/2.", "|1/2.|" },
     { "1_000", "|1_000|" },
     { "^2", "|^2|" },
     { "1e5x", "|1E5X|" },
@@ -393,7 +414,14 @@ static const struct {
     { "(a . b . c)", LISP_READ_ERROR },
     { "')", LISP_READ_ERROR },
     { "(a ' . b)", LISP_READ_ERROR },
-    { "-1/2", LISP_READ_ERROR },
+    { "1/0", LISP_READ_ERROR }, /* a ratio: nothing can stand over zero */
+    { "-3/000", LISP_READ_ERROR },
+    { "#x1/0", LISP_READ_ERROR },
+    { "#x1/-2", LISP_READ_ERROR },
+    { "#x1/2/3", LISP_READ_ERROR },
+    { "#b1/2", LISP_READ_ERROR },
+    { DIGITS_256 "/0", LISP_READ_ERROR },
+    { "#x" HEX_64 HEX_64 HEX_64 HEX_64 "/g", LISP_READ_ERROR },
     /* more characters than a token holds, in anything but an integer: a name, digits with a letter behind them
        (a name too), a float, and digits that are not all digits of the base */
     { NAME_64 NAME_64 NAME_64 NAME_64, LISP_READ_ERROR },
@@ -908,6 +936,235 @@ static unsigned integer_selftest(void)
     return EDGES * EDGES + PAIRS + PAIRS / 2 + (unsigned)(sizeof taken_back / sizeof taken_back[0]);
 }
 
+/* Ratios (rational.c), in the same way: chance makes two rational numbers
+ * of four integers, and each sum on them is held against the others by a
+ * rule that holds for any two rationals. What a sum comes to has to be in
+ * the one form that a rational has: an integer, or a ratio of two integers
+ * that share no divisor, the lower one 2 or more. */
+static lisp came_out(lisp x)
+{
+    if (lisp_is(x, LISP_RATIO)) {
+        lisp top = came_to(lisp_as_ratio(x)->numerator), bottom = came_to(lisp_as_ratio(x)->denominator);
+
+        if (lisp_integer_compare(bottom, lisp_fixnum(1)) <= 0 || lisp_integer_gcd(top, bottom) != lisp_fixnum(1))
+            panic("lisp self-test: a sum on rationals came to a ratio that is not in a ratio's one form");
+        return x;
+    }
+    return came_to(x);
+}
+
+static lisp top_of(lisp x)
+{
+    return lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->numerator : x;
+}
+
+static lisp bottom_of(lisp x)
+{
+    return lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->denominator : lisp_fixnum(1);
+}
+
+static lisp ratio_sum(lisp x, lisp y)
+{
+    return came_out(lisp_rational_add(x, y));
+}
+
+static lisp ratio_less(lisp x, lisp y)
+{
+    return came_out(lisp_rational_subtract(x, y));
+}
+
+static lisp ratio_product(lisp x, lisp y)
+{
+    return came_out(lisp_rational_multiply(x, y));
+}
+
+static lisp ratio_quotient(lisp x, lisp y)
+{
+    return came_out(lisp_rational_divide(x, y));
+}
+
+static lisp ratio_size(lisp x)
+{
+    return lisp_integer_sign(top_of(x)) < 0 ? ratio_less(lisp_fixnum(0), x) : x;
+}
+
+static void rational_broken(const char *rule, lisp a, lisp b)
+{
+    struct text x = { .length = 0 }, y = { .length = 0 };
+
+    lisp_print(a, text_put, &x);
+    lisp_print(b, text_put, &y);
+    panic("lisp self-test: ratios: %s, with a = %s and b = %s", rule, x.chars, y.chars);
+}
+
+#define RULE(holds, rule)                \
+    do {                                 \
+        if (!(holds))                    \
+            rational_broken(rule, a, b); \
+    } while (0)
+
+/* The rules, for one pair. */
+static void rational_rules(lisp a, lisp b)
+{
+    lisp zero = lisp_fixnum(0), one = lisp_fixnum(1), sum = ratio_sum(a, b), less = ratio_less(a, b);
+    lisp product = ratio_product(a, b), quotient, rest, only, nearest, away, by = chance_integer(1 + (unsigned)chance(2));
+    int order = lisp_rational_compare(a, b);
+    uint64_t bits = 0, other = 0;
+
+    /* Sums, and which of the two is the larger. */
+    RULE(lisp_eql(ratio_less(sum, b), a) && lisp_eql(ratio_less(sum, a), b) && lisp_eql(ratio_sum(b, a), sum),
+         "(a + b) - b is not a, or a + b is not b + a");
+    RULE(lisp_eql(ratio_sum(less, b), a) && lisp_eql(ratio_less(b, a), ratio_less(zero, less)),
+         "(a - b) + b is not a, or b - a is not -(a - b)");
+    RULE(ratio_less(a, a) == zero && lisp_eql(ratio_less(zero, ratio_less(zero, a)), a), "a - a is not 0, or -(-a) is not a");
+    RULE(sign_of(order) == lisp_integer_sign(top_of(less)) && sign_of(lisp_rational_compare(b, a)) == -sign_of(order) &&
+             !lisp_rational_compare(a, a) && !lisp_eql(a, b) == !!order &&
+             lisp_integer_sign(top_of(a)) == sign_of(lisp_rational_compare(a, zero)),
+         "a is not to b as a - b is to 0");
+    RULE(lisp_ratio_hash(ratio_less(sum, b)) == lisp_ratio_hash(a), "a has another hash when it is made another way");
+
+    /* Products and quotients. */
+    RULE(lisp_eql(ratio_product(b, a), product) && lisp_eql(ratio_product(a, ratio_sum(b, one)), ratio_sum(product, a)) &&
+             lisp_integer_sign(top_of(product)) == lisp_integer_sign(top_of(a)) * lisp_integer_sign(top_of(b)),
+         "a * b is not b * a, or a * (b + 1) is not a * b + a");
+    if (b != zero) {
+        quotient = ratio_quotient(a, b);
+        RULE(lisp_eql(ratio_quotient(product, b), a) && lisp_eql(ratio_product(quotient, b), a),
+             "(a * b) / b is not a, or (a / b) * b is not");
+        RULE(a == zero || lisp_eql(ratio_quotient(b, a), ratio_quotient(one, quotient)), "b / a is not 1 / (a / b)");
+        /* FLOOR and TRUNCATE: an integer, and what is left over. */
+        for (int down = 0; down < 2; down++) {
+            if (!lisp_rational_divide_whole(a, b, down, &quotient, &rest))
+                rational_broken("a division of a by b to an integer failed", a, b);
+            came_to(quotient);
+            came_out(rest);
+            RULE(lisp_eql(ratio_sum(ratio_product(quotient, b), rest), a),
+                 "the integer that a / b comes to, times b, and what the division left over are not a");
+            RULE(lisp_rational_compare(ratio_size(rest), ratio_size(b)) < 0 &&
+                     (rest == zero || lisp_integer_sign(top_of(rest)) == lisp_integer_sign(top_of(down ? b : a))),
+                 "what a / b leaves over is not smaller than b, or has the wrong sign");
+            RULE(lisp_rational_divide_whole(a, b, down, &only, NULL) && lisp_eql(only, quotient) &&
+                     lisp_rational_divide_whole(a, b, down, NULL, &only) && lisp_eql(only, rest),
+                 "a / b is another when only the half of it is asked for");
+        }
+    }
+
+    /* The two integers of a, and a made of two others that are to each other as those. */
+    RULE(lisp_eql(came_out(lisp_rational(top_of(a), bottom_of(a))), a) &&
+             (by == zero || lisp_eql(came_out(lisp_rational(times(top_of(a), by), times(bottom_of(a), by))), a)),
+         "a is not its upper integer over its lower one, or is not when both are multiplied by the same integer");
+
+    /* Floats. The float of a is the nearest of its kind: neither of the two floats beside it is nearer, and
+     * where one is as near, the last bit of a's is 0. A float is the next one when its bits are one more. */
+    for (int wide = 0; wide < 2; wide++) {
+        int most = wide ? 1024 : 128, places = wide ? 53 : 24;
+        uint64_t sign = 1ULL << (wide ? 63 : 31), all = wide ? 0x7ffULL << 52 : 0xffULL << 23, size;
+        lisp half = minus(moved(one, most), moved(one, most - places - 1));
+
+        if (!lisp_ratio_float(wide, a, &bits)) {
+            RULE(lisp_rational_compare(ratio_size(a), half) >= 0, "a has no float, and is not too large for one");
+            continue;
+        }
+        size = bits & (sign - 1);
+        nearest = came_out(lisp_rational_of_float(wide, bits));
+        away = ratio_size(ratio_less(a, nearest));
+        RULE(lisp_rational_compare(ratio_size(a), half) < 0 && size < all &&
+                 !(bits & sign) == (lisp_integer_sign(top_of(a)) >= 0),
+             "a has a float and is too large for one, or the float is on the other side of zero");
+        for (int up = 0; up < 2; up++) {
+            int how;
+
+            if (up ? size + 1 >= all : !size)
+                continue;
+            other = up ? bits + 1 : bits - 1;
+            how = lisp_rational_compare(away, ratio_size(ratio_less(a, came_out(lisp_rational_of_float(wide, other)))));
+            RULE(how < 0 || (!how && !(bits & 1)),
+                 "the float of a is not the nearest float to it, or of two that are as near not the one whose last bit is 0");
+        }
+        RULE(lisp_ratio_float(wide, nearest, &other) && (other == bits || !size),
+             "the rational that the float of a is does not have that float");
+        if (wide && lisp_is(a, LISP_RATIO))
+            RULE(lisp_ratio_double(a, &other) ? other == bits && away == zero : away != zero,
+                 "a is the same number as a double float, and its float is another; or is not, and its float is a");
+        /* RATIONALIZE: the simplest rational that the float stands for has that float, and its lower integer
+         * is no larger than that of the rational which the float is. */
+        only = came_out(lisp_rational_simplest(wide, bits));
+        RULE(lisp_ratio_float(wide, only, &other) && (other == bits || !size) &&
+                 lisp_integer_compare(bottom_of(only), bottom_of(nearest)) <= 0 &&
+                 lisp_integer_sign(top_of(only)) == lisp_integer_sign(top_of(nearest)),
+             "the simplest rational of a's float does not have that float, or is not simpler than the float");
+    }
+}
+#undef RULE
+
+/* A rational that chance makes: two times in three of integers that fit a
+ * word or two, and otherwise of longer ones. */
+static lisp chance_rational(void)
+{
+    lisp top = chance_integer(chance(3) ? (unsigned)chance(3) : chance_pieces()), bottom;
+
+    do
+        bottom = chance_integer(chance(3) ? 1 + (unsigned)chance(2) : chance_pieces());
+    while (bottom == lisp_fixnum(0));
+    return came_out(lisp_rational(top, bottom));
+}
+
+static unsigned rational_selftest(void)
+{
+    enum { PAIRS = 120 };
+    /* Where a ratio's integers stop being fixnums, where a float's fraction ends, and the plainest ones: an
+     * upper and a lower integer each, in base sixteen. */
+    static const char *const edges[][2] = {
+        { "0", "1" },
+        { "1", "1" },
+        { "-1", "2" },
+        { "1", "3" },
+        { "-2", "3" },
+        { "3fffffffffffffff", "2" },
+        { "-4000000000000001", "2" },
+        { "1", "4000000000000000" },
+        { "ffffffffffffffff", "100000001" },
+        { "ffffff", "1000000" },             /* the single float below 1 */
+        { "1ffffff", "2000000" },            /* halfway from it to 1 */
+        { "1000001", "1000000" },            /* halfway from 1 to the single float above it */
+        { "-1fffffffffffff", "20000000000000" }, /* the double float above -1 */
+        { "20000000000001", "20000000000000" },  /* halfway from 1 to the double float above it */
+        { "1", "a" },
+    };
+    enum { EDGES = sizeof edges / sizeof edges[0] };
+    lisp edge[EDGES];
+
+    /* The sums of a pair leave tens of kilobytes behind: a greatest common divisor makes an integer at every
+     * step. Nothing here is a safe point, so nothing collects by itself, and the heap would grow by twelve
+     * megabytes, which a world that is saved then keeps. So this collects wherever it holds on to nothing. */
+    lisp_collect();
+    g_chance = 0x9e3779b97f4a7c15ULL;
+    for (unsigned i = 0; i < EDGES; i++) {
+        int below = edges[i][0][0] == '-';
+
+        edge[i] = came_out(lisp_rational(
+            came_to(lisp_integer_read((const uint8_t *)edges[i][0] + below, strlen(edges[i][0]) - (size_t)below, 16, below)),
+            came_to(lisp_integer_read((const uint8_t *)edges[i][1], strlen(edges[i][1]), 16, 0))));
+    }
+    for (unsigned i = 0; i < EDGES; i++)
+        for (unsigned j = 0; j < EDGES; j++)
+            rational_rules(edge[i], edge[j]);
+    for (unsigned pair = 0; pair < PAIRS; pair++) {
+        lisp a, b;
+
+        if (pair % 8 == 0)
+            lisp_collect(); /* the edges are done with, and so is every pair before this one */
+        a = chance_rational();
+        b = chance_rational();
+        rational_rules(a, b);
+        if (pair % 4 == 0) /* a ratio and an integer, either way round */
+            rational_rules(a, chance_integer(chance_pieces()));
+        if (pair % 4 == 2)
+            rational_rules(chance_integer(chance_pieces()), b);
+    }
+    return EDGES * EDGES + PAIRS + PAIRS / 2;
+}
+
 /* The reader and the printer, in a world that this boot has made. One
  * that came from an image is somebody's, with whatever they made of it,
  * and is not the place to try what a new world has to be like: the
@@ -1038,6 +1295,8 @@ void lisp_selftest(void)
             (unsigned)(sizeof forms / sizeof forms[0]), (unsigned)(sizeof refused / sizeof refused[0]), LISP_DEPTH);
     kprintf("lisp: the integers passed: %u pairs of them, of up to %u bits, each sum held against the others\n",
             integer_selftest(), 2 * 32 * INTEGER_PIECES);
+    kprintf("lisp: the ratios passed: %u pairs of them, each sum held against the others and each float against its neighbours\n",
+            rational_selftest());
 }
 
 /* What the evaluator makes of a text: the forms in it are evaluated one
@@ -1137,8 +1396,28 @@ static const struct {
     { "(- 5)", "-5" },
     { "(* 2 3 4)", "24" },
     { "(/ 12 3 2)", "2" },
-    { "(/ 7 2)", "error: 7 divided by 2 is not an integer, and there are no ratios yet" },
+    { "(/ 7 2)", "7/2" },
     { "(/ 1 0)", "error: division by zero" },
+    /* ratios (issue #282): what a division of integers gives that does not come out even, in lowest terms, and
+       the integer where it does; the four sums on them, which are exact; and the two integers of one */
+    { "(list 1/2 (/ 6 4) (/ 6 3) (/ 3) (+ 1/2 1/3) (- 1/2 1/3) (* 2/3 3/2) (/ 2/3 4/9) (- 1/2) (abs -1/2) (1+ 1/2)"
+      " (expt 2/3 -3) (expt 2 -3) (numerator 6/4) (denominator 6/4) (denominator 5) (cl::%type-of 1/2))",
+      "(1/2 3/2 2 1/3 5/6 1/6 1 3/2 -1/2 1/2 3/2 27/8 1/8 3 2 1 RATIO)" },
+    /* a ratio is compared as the number that it is, with a float too, and nothing is rounded for that; in a sum
+       with a float it is made a float; FLOOR and TRUNCATE leave a rational over; and a float as a rational */
+    { "(list (< 1/3 1/2) (= 1/2 2/4) (= 1/2 0.5) (eql 1/2 0.5) (equalp 1/2 0.5) (equalp 1/2 0.25) (equalp 0.5d0 3/4)"
+      " (< 1/3 0.33333334) (max 1/2 1/3) (min 1/2 0.7) (multiple-value-list (floor 7/2))"
+      " (multiple-value-list (truncate -7/2 2/3)) (mod 1/2 1/3) (float 1/3) (float 1/3 1d0) (+ 1/2 0.5)"
+      " (rational 0.75) (rationalize 0.1) (rational 0.1))",
+      "(T T T NIL T NIL NIL T 1/2 1/2 (3 1/2) (-5 -1/6) 1/6 0.33333334 0.3333333333333333d0 1.0 3/4 1/10"
+      " 13421773/134217728)" },
+    /* how one is written in another base, what is refused, and the functions that go by a float */
+    { "(list (rationalp 1/2) (integerp 1/2) (let ((*print-base* 16) (*print-radix* t)) (prin1-to-string -10/11))"
+      " (let ((*print-radix* t)) (prin1-to-string 1/2)) (read-from-string \"#x10/20\")"
+      " (handler-case (/ 1/2 0) (division-by-zero () 'by-zero))"
+      " (handler-case (read-from-string \"1/0\") (reader-error () 'unread))"
+      " (handler-case (evenp 1/2) (type-error (c) (type-error-datum c))) (sqrt 1/4) (log 8 1/2) (expt 1/4 1/2))",
+      "(T NIL \"#x-A/B\" \"#10r1/2\" 1/2 BY-ZERO UNREAD 1/2 0.5 -3.0 0.5)" },
     { "(+ 4611686018427387903 1)", "4611686018427387904" },
     { "(1+ 4611686018427387903)", "4611686018427387904" },
     { "(- -4611686018427387904 1)", "-4611686018427387905" },
@@ -3915,6 +4194,50 @@ static const struct {
       "(1.8446744e19 1.0d30 (1000000000000000019884624838656 0.0d0) (-100000000000000000000 0.0d0) T T NIL"
       " 1.8446744073709552d19 1.0000000000000002d0 OVER OVER 1.0e20 100.0 T T (4999999990253223936 0.0) 1.6777216e7"
       " 9.007199254740996d15 1.8446744073709552d19 9.223372e18)" },
+    /* Ratios (issue #282), in compiled code: the sums and the comparisons of its own instructions, which hand a
+       ratio to the primitive; a ratio as a constant and as a key; ratios of long integers; the float nearest to
+       one, at the ends of the floats; and the functions that go by a float. */
+    { "(funcall (compile nil '(lambda (a b) (list (+ a b) (- a b) (* a b) (/ a b) (< a b) (> a b) (= a b) (<= a b)"
+      " (1+ a) (1- a) (- a) (+ a 1) (- 1 a) (* a 2) (/ a 2) (= a 1/2) (eql a 1/2) (zerop (- a a)) (max a b) (min a b)"
+      " (floor a b) (float b)))) 1/2 1/3)",
+      "(5/6 1/6 1/6 3/2 NIL T NIL NIL 3/2 -1/2 -1/2 3/2 1/2 1 1/4 T T T 1/2 1/3 1 0.33333334)" },
+    { "(funcall (compile nil '(lambda (n) (let ((sum 0) (h (make-hash-table)) (e (make-hash-table :test 'equalp)))"
+      " (dotimes (i n) (setq sum (+ sum (/ 1 (1+ i))))) (setf (gethash 1/2 h) 'half (gethash 3/4 e) 'three) (list sum"
+      " 1/2 '-3/4 (case (/ 2 4) (1/2 'half) (t 'other)) (gethash (/ 3 6) h) (gethash 0.5 h) (gethash 0.75 e) (gethash"
+      " 0.75d0 e) (member 2/4 '(1 1/2)) (equal (list 1/2) (list (/ 2 4))) (equalp 3/4 0.75) (= (sxhash 1/2) (sxhash (/"
+      " 2 4))))))) 10)",
+      "(7381/2520 1/2 -3/4 HALF HALF NIL THREE THREE (1/2) T T T)" },
+    { "(funcall (compile nil '(lambda (big) (list (/ big 3) (/ 3 big) (* (/ big 3) 3) (- (/ big 3) (/ big 3))"
+      " (numerator (/ (* 2 big) 6)) (denominator (/ big (* 3 big))) (< (/ 1 big) (/ 2 big)) (float (/ big 3)) (float"
+      " (/ 3 big) 1d0) (eql (/ big 7) (read-from-string (prin1-to-string (/ big 7)))) (let ((*print-base* 36))"
+      " (prin1-to-string (/ 35 big))) (multiple-value-list (floor (/ big 3) 1/2)) (expt (/ 3 big) 2)))) (expt 2 70))",
+      "(1180591620717411303424/3 3/1180591620717411303424 1180591620717411303424 0 1180591620717411303424 3 T"
+      " 3.9353055e20 2.541098841762901d-21 T \"Z/6X5KXTVUWILUKG\" (787061080478274202282 1/3)"
+      " 9/1393796574908163946345982392040522594123776)" },
+    { "(funcall (compile nil '(lambda (ten) (list (float 16777217/16777216) (float 16777219/16777216) (float"
+      " 33554435/2) (float 9007199254740993/2 1d0) (float 9007199254740995/2 1d0) (float (/ 1 (expt 2 150))) (float"
+      " (/ 3 (expt 2 150))) (float (/ -1 (expt ten 400)) 1d0) (handler-case (float (/ (expt ten 400) 3))"
+      " (floating-point-overflow () 'over)) (handler-case (+ 1d0 (/ (expt ten 400) 3)) (floating-point-overflow ()"
+      " 'over)) (< (/ 1 (expt ten 400)) 1d-300) (= (/ 1 (expt 2 1074)) 4.9d-324) (rational 1e-45) (rationalize"
+      " 1e-45) (rationalize 3.14159) (rational 0.1d0) (rationalize 0.1d0)))) 10)",
+      "(1.0 1.0000002 1.6777218e7 4.503599627370496d15 4.503599627370498d15 0.0 3.0e-45 -0.0d0 OVER OVER T T"
+      " 1/713623846352979940529142984724747568191373312 1/713623803817686610712884392543280002697789472 9563/3044"
+      " 3602879701896397/36028797018963968 1/10)" },
+    { "(funcall (compile nil '(lambda (ten) (list (log 1/2) (log 1000001/1000000) (log 4/3) (log 1/3 2d0) (log 2d0"
+      " 1/3) (log 3/2 2) (log (/ (expt ten 400) 3)) (log (/ 3 (expt ten 400)) 10) (sqrt 4/9) (sqrt (/ 1 (expt ten"
+      " 40))) (exp 1/2) (sin 1/2) (cos 1/3) (tan 1/4) (expt 2 1/2) (expt 9/4 3/2) (expt 1/2 2.0) (expt 2d0 1/2)"
+      " (handler-case (log 1/2 1) (division-by-zero () 'by-zero))))) 10)",
+      "(-0.6931472 9.999995e-7 0.2876821 -1.5849625007211563d0 -0.6309297535714574d0 0.5849625 919.9354 -399.5229"
+      " 0.6666667 1.0e-20 1.6487212 0.47942555 0.94495696 0.25534192 1.4142135 3.375 0.25 1.4142135623730951d0"
+      " BY-ZERO)" },
+    /* a ratio close to 1, whose logarithm is close to nothing: with a base it is the logarithm of 1 and a little
+       more when the ratio lies between a half and two, and without one when it lies from 3/4 to 5/4; the little
+       can be less than a sum of 192 bits keeps beside the 1 */
+    { "(funcall (compile nil '(lambda (ten) (list (log 1000001/1000000 2d0) (log 999999/1000000 2d0)"
+      " (log (/ (1+ (expt ten 15)) (expt ten 15))) (log (/ (1+ (expt 2 200)) (expt 2 200)) 2d0) (log 5/4 2d0)"
+      " (log 3/4 2d0)))) 10)",
+      "(1.4426943195419239d-6 -1.442695762236965d-6 1.0e-15 8.977913280746524d-61 0.32192809488736235d0"
+      " -0.4150374992788438d0)" },
 };
 
 /* The texts of the table above that give something else when what is
@@ -4095,8 +4418,9 @@ static void heap_report(void)
     kprintf("lisp:   %llu vectors, %llu packages, %llu functions, %llu structures, %llu conditions,\n",
             count[LISP_VECTOR], count[LISP_PACKAGE], count[LISP_FUNCTION], count[LISP_STRUCTURE],
             count[LISP_CONDITION]);
-    kprintf("lisp:   %llu threads, %llu locks, %llu events, %llu double floats and %llu bignums\n", count[LISP_THREAD],
-            count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE], count[LISP_BIGNUM]);
+    kprintf("lisp:   %llu threads, %llu locks, %llu events, %llu double floats, %llu bignums and %llu ratios\n",
+            count[LISP_THREAD], count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE], count[LISP_BIGNUM],
+            count[LISP_RATIO]);
     lisp_heap_functions(&functions);
     kprintf("lisp:   of the functions %llu are in C, %llu are compiled, %llu of them macros, and %llu are walked\n",
             functions.in_c, functions.compiled + functions.macros, functions.macros, functions.walked);

@@ -1644,8 +1644,8 @@
 
 ;;; Numbers
 ;;;
-;;; The sums are in C (kernel/lisp/builtin.c), for an integer and for a
-;;; float, and ABS with them, which has a zero to put right. What is even
+;;; The sums are in C (kernel/lisp/builtin.c), for an integer, a ratio and
+;;; a float, and ABS with them, which has a zero to put right. What is even
 ;;; is an integer: LOGAND refuses a float, where REM would take one.
 
 (defun zerop (n) (= n 0))
@@ -1673,42 +1673,44 @@
 (defconstant most-positive-fixnum 4611686018427387903)
 (defconstant most-negative-fixnum -4611686018427387904)
 
-;; A power of integers is made of squares: the base is squared once for
-;; every bit of the power, and the squares that stand where the power has
-;; a 1 are multiplied. A power that no fixnum holds leaves 0, 1 and -1
+;; A power of a rational to an integer is made of squares: the base is
+;; squared once for every bit of the power, and the squares that stand
+;; where the power has a 1 are multiplied. To a power below zero it is 1
+;; divided by the power above zero, a ratio or an integer, and a division
+;; by zero for the base 0. A power that no fixnum holds leaves 0, 1 and -1
 ;; what they are, and of any other base the result has more bits than any
 ;; memory: it is refused before the first square, where the squares would
-;; go on for hours until the heap is full. A power of a float, or to one,
-;; is e to the power times the logarithm, which the substrate works out as
-;; SBCL has the C library do it: multiplying a float by itself so many
-;; times comes to another last digit.
+;; go on for hours until the heap is full. A power of a float, or to a
+;; float or a ratio, is e to the power times the logarithm, which the
+;; substrate works out as SBCL has the C library do it: multiplying a
+;; float by itself so many times comes to another last digit.
 (defun expt (base power)
-  (if (or (floatp base) (floatp power))
-      (%power base power)
-      (progn
-        (if (< power 0)
-            (error "~S to the power ~S is not an integer, and there are no ratios yet" base power))
-        (if (%fixnump power)
-            (let ((result 1))
-              (do () ((= power 0) result)
-                (if (oddp power) (setq result (* result base)))
-                (setq power (ash power -1))
-                (if (> power 0) (setq base (* base base)))))
-            (if (< -2 base 2)
-                (if (if (= base -1) (evenp power)) 1 base)
-                (error (%make-condition 'storage-condition
-                                        "the heap is full: there is no room for an integer that large" nil)))))))
+  (cond ((or (floatp base) (not (integerp power)))
+         (%power base power))
+        ((< power 0)
+         (/ (expt base (- power))))
+        ((%fixnump power)
+         (let ((result 1))
+           (do () ((= power 0) result)
+             (if (oddp power) (setq result (* result base)))
+             (setq power (ash power -1))
+             (if (> power 0) (setq base (* base base))))))
+        ((eql base 0) 0)
+        ((eql base 1) 1)
+        ((eql base -1) (if (evenp power) 1 -1))
+        (t (error (%make-condition 'storage-condition
+                                   (if (integerp base)
+                                       "the heap is full: there is no room for an integer that large"
+                                       "the heap is full: there is no room for a ratio that large")
+                                   nil)))))
 
-;; A number here is an integer or a float. So every number is real, every
-;; integer is rational and nothing else is, and no object is complex: the
-;; three questions below are those of other kinds of number, which are not
-;; here yet, and they answer for the numbers that are. An integer is its
-;; own numerator over 1, and a real number is its own conjugate.
+;; A number here is an integer, a ratio or a float. So every number is
+;; real, and no object is complex: the two questions below are those of a
+;; kind of number that is not here yet, and they answer for the numbers
+;; that are. RATIONALP, NUMERATOR and DENOMINATOR are the substrate's
+;; (kernel/lisp/builtin.c). A real number is its own conjugate.
 (defun realp (object)
   (numberp object))
-
-(defun rationalp (object)
-  (integerp object))
 
 (defun complexp (object)
   (declare (ignore object))
@@ -1721,26 +1723,16 @@
       integer
       (%type-error integer 'integer "~A takes an integer, and ~S is not one" name integer)))
 
-(defun numerator (rational)
-  (if (integerp rational)
-      rational
-      (%type-error rational 'rational "NUMERATOR takes an integer, there being no ratios yet, and ~S is not one" rational)))
-
-(defun denominator (rational)
-  (if (integerp rational)
-      1
-      (%type-error rational 'rational "DENOMINATOR takes an integer, there being no ratios yet, and ~S is not one" rational)))
-
 (defun conjugate (number)
   (if (numberp number)
       number
       (%type-error number 'number "CONJUGATE takes a number, and ~S is not one" number)))
 
 ;; SIGNUM says which side of zero a number is on: -1, 0 or 1 for an
-;; integer, and for a float the same as a float of its kind, where a zero
-;; is given back as it came, with its sign.
+;; integer or a ratio, and for a float the same as a float of its kind,
+;; where a zero is given back as it came, with its sign.
 (defun signum (number)
-  (cond ((integerp number)
+  (cond ((rationalp number)
          (cond ((> number 0) 1) ((< number 0) -1) (t 0)))
         ((floatp number)
          (cond ((> number 0) (float 1 number)) ((< number 0) (float -1 number)) (t number)))
@@ -2023,7 +2015,7 @@
   (if (consp type)
       (and (member (car type) '(unsigned-byte signed-byte))
            (consp (cdr type)) (integerp (cadr type)) (> (cadr type) 1) (null (cddr type)))
-      (member type '(fixnum bignum integer float single-float double-float number real rational))))
+      (member type '(fixnum bignum integer ratio float single-float double-float number real rational))))
 
 ;; What the elements of an array can be, for the type that :ELEMENT-TYPE
 ;; names. There are four kinds: T for anything, CHARACTER for a string,

@@ -247,10 +247,12 @@ architectures (kernel/vm.c).
   at 32 bits each, so that the n-th one is found at once, as Common Lisp
   expects. Text on its way in or out, the serial port and files, is
   UTF-8. The reader refuses text that is not well-formed UTF-8.
-- Integers are fixnums until there are larger ones. What the reader has no
-  object for, a ratio, an integer too large, and until 0.0.94 a float, it
-  refuses with an error; it does not read it as a symbol, because the
-  same text must not mean one thing here and another under SBCL.
+- An integer is a fixnum or, since 0.0.158, a bignum, and a ratio is two
+  integers since 0.0.159. What the reader has no object for it refuses
+  with an error: a float until 0.0.94, a longer integer until 0.0.158, a
+  ratio until 0.0.159, and `#C` still. It does not read it as a symbol,
+  because the same text must not mean one thing here and another under
+  SBCL.
 - Packages work as in Common Lisp: a symbol is internal or external in the
   package that holds it, and a package that uses another finds the other's
   external symbols by name. The tables are vectors in the heap, so a saved
@@ -337,11 +339,13 @@ architectures (kernel/vm.c).
   page it stops with an error, "the stack is full", like any other
   error: a function that calls itself without end is a mistake in a
   program, not a fault of the machine.
-- Arithmetic gives the right integer or an error. A sum that leaves 63
-  bits is refused, and so is a division that does not come out even,
-  for the reason the reader refuses a ratio: the same text must not mean
-  one thing here and another under SBCL. A sum with a float in it gives
-  the float that SBCL's gives ("Floats", below).
+- Arithmetic gives the right number or an error. Until 0.0.158 a sum that
+  left 63 bits was refused, and until 0.0.159 a division that does not
+  come out even, for the reason the reader refused a ratio: the same
+  text must not mean one thing here and another under SBCL. Now the one
+  is a bignum and the other a ratio ("Integers of any length" and
+  "Ratios", below). A sum with a float in it gives the float that SBCL's
+  gives ("Floats", below).
 - The same goes for the language: what the evaluator does not know it
   refuses, with an error that says so, where taking it for something
   else would change what a program means. A `declare` where a form has
@@ -2848,8 +2852,8 @@ architectures (kernel/vm.c).
   a float; SUBTYPEP still says that INTEGER is not inside FIXNUM, VECTOR
   not inside SIMPLE-VECTOR, and REAL not inside the integers and the
   floats, as SBCL does. A program that asks is asking about the
-  language, and the answers stay true on the day there are larger
-  integers, ratios or arrays that grow. What is the system's own shows in two places: a string is a
+  language, and the answers stayed true when the arrays that grow, the
+  larger integers and the ratios came. What is the system's own shows in two places: a string is a
   vector of characters and nothing else, where SBCL has more kinds of
   string, and the elements of an array are characters or anything,
   since no vector here is made for one kind of number.
@@ -4212,8 +4216,9 @@ architectures (kernel/vm.c).
 - `decode-universal-time` and `get-decoded-time` are Common Lisp's, in
   lisp/boot.lisp: the arithmetic of kernel/timer.c the other way round,
   with the day of the week from the fact that 1900 began on a Monday. A
-  time zone is a whole number of hours there, since the language has no
-  ratios, and daylight saving time is never in force, since nothing knows
+  time zone is a whole number of hours there, since the language had no
+  ratios until 0.0.159 (#209 asks for the half hours), and daylight
+  saving time is never in force, since nothing knows
   when it is: both are what the standard's ninth and eighth value are for,
   and both are left as they are until the language can say more. There is
   no `encode-universal-time`, which no clock needs. lisp/tls.lisp keeps
@@ -5607,8 +5612,8 @@ the third was seen beside them.
   here takes for a number. `1E`, `1/` and `+.E2` are no numbers here.
   They are what the standard calls potential numbers (2.3.1.1 of the
   HyperSpec): tokens that it keeps for the numbers that a Lisp may have
-  beyond its own, which another Lisp may read as a number or refuse,
-  and which this one would read as a ratio the day it has ratios. SBCL
+  beyond its own, which another Lisp may read as a number or refuse.
+  Those of a ratio's form, `1/2`, are ratios here since 0.0.159. SBCL
   writes each between bars, and so does the printer now. The rule is the
   standard's, in base ten: nothing but digits, signs, points, slashes,
   `^`, `_` and letters of which no two stand side by side; a digit
@@ -7455,10 +7460,10 @@ commit.
 - **BOOLE's constants are SBCL's numbers**, 0 for BOOLE-CLR to 15 for
   BOOLE-ORC2. The standard leaves the numbers open. A number that names
   none of the sixteen is a TYPE-ERROR.
-- **Until there are ratios and complex numbers** (#282, #437), RATIONALP
-  is true of an integer alone, COMPLEXP is false of everything, and
-  NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a float
-  as #412 asked.
+- **Until there are complex numbers** (#437), COMPLEXP is false of
+  everything and CONJUGATE gives its number back, as #412 asked.
+  RATIONALP, NUMERATOR and DENOMINATOR answered for an integer alone
+  until the ratios of 0.0.159, and are primitives since.
 - **GCD found a bug that was there.** `(rem most-negative-fixnum -1)`
   was an ARITHMETIC-ERROR, and is 0 in SBCL. GCD stepped around it.
   #499 had the bug, and 0.0.158 closed it.
@@ -8408,7 +8413,8 @@ error. Now an integer is as long as it needs to be.
   the words that it had for the largest fixnum (`INTEGER`, builtin.c).
   NTH and NTHCDR walk to the end of the list and give NIL for a count of
   any length.
-- **`/` gives an integer or refuses**, as before. Ratios are #282.
+- **`/` gave an integer or refused**, as before, until the ratios of
+  0.0.159 ("Ratios", below).
 - **A float and a bignum.** FLOAT gives the nearest float, and of two
   that are as near the one whose last bit is 0. An integer past the
   largest float of the kind is a FLOATING-POINT-OVERFLOW. A comparison
@@ -8496,8 +8502,8 @@ error. Now an integer is as long as it needs to be.
 - #520: a name or a float of more than 255 characters is refused.
 - #521: `#*` with more than 255 bits is printed and not read back.
   That was so before.
-- Ratios are #282 and complex numbers #437, which come next. ROUND and
-  CEILING are #405, and what takes a float apart is #406.
+- Ratios were #282, which 0.0.159 closed, and complex numbers are #437.
+  ROUND and CEILING are #405, and what takes a float apart is #406.
 
 ### How I checked it
 
@@ -8562,6 +8568,260 @@ error. Now an integer is as long as it needs to be.
   asks its monitor for, and tools/boottest.sh waited for it without a
   limit. The kernel has no part in that, and the same boot passed in the
   runs before and after. #522 has what I saw.
+
+## Ratios (decided for issue #282, 2026-12-14)
+
+A division of two integers that does not come out even was an error, and
+the reader refused `1/2`. Now both give a ratio. #282 had two ways: ratios,
+or no ratios and a float for whoever wants a fraction. Julio asked for
+#282, and its first way is the standard's.
+
+### What a ratio is
+
+- **Two integers, and one form for each number.** A ratio is an object in
+  the heap (`LISP_RATIO`, kernel/lisp/rational.c) that holds a numerator
+  and a denominator, integers of any length. The two share no divisor,
+  the denominator is 2 or more, and the sign is the numerator's. What
+  comes out with 1 under the line is the integer. So two rationals are
+  the same number exactly when EQL says so, as two integers are.
+- **Two ways to keep a ratio.**
+  - In lowest terms always. Every sum pays for a greatest common divisor.
+    I took this one: EQL, the hash tables and the printer need no work of
+    their own, and the numbers stay as short as they can be.
+  - As it came out, and in lowest terms when somebody looks. A long sum
+    is faster, and its numbers grow with every step.
+- **Two places for the sums.**
+  - In C, over the integers of integer.c. I took this one. `+` and its
+    kin are primitives that look at the kind of each number, and the
+    reader makes a ratio before any Lisp is loaded.
+  - In lisp/boot.lisp, over the integer primitives. The collector could
+    then run during a sum, and every sum would be a call from C into
+    Lisp.
+- **The sums are those of school**: a common denominator for a sum, tops
+  and bottoms multiplied for a product. What the parts share is taken
+  out before a product is made, where that keeps the numbers short
+  (Knuth, volume 2, 4.5.1).
+- **What a sum leaves behind.** Every step of a greatest common divisor
+  makes an integer, so a sum of two long ratios leaves tens of kilobytes
+  for the collector. Nothing in rational.c reaches a safe point: it
+  holds on to nothing, and nothing else runs meanwhile, as in integer.c
+  (#518).
+- **After failing** a function of rational.c returns NIL, which no number
+  is, with the error under way: a DIVISION-BY-ZERO, or the
+  STORAGE-CONDITION of an integer that the heap has no room for.
+
+### Who knows ratios
+
+- **`/` gives the rational that the division comes to**: `(/ 7 2)` is
+  7/2, `(/ 6 3)` is 2, and `(/ 2)` is 1/2. `+`, `-`, `*`, `1+`, `1-`,
+  ABS, SIGNUM, the comparisons, MAX, MIN, ZEROP, PLUSP and MINUSP take a
+  ratio. MAX and MIN give the argument as it is, as SBCL does: `(max 1/2
+  0.3)` is 1/2.
+- **FLOOR, TRUNCATE, MOD and REM** take rationals. The quotient is an
+  integer, and what is left over is a rational: `(floor 7/2)` is 3 and
+  1/2.
+- **NUMERATOR, DENOMINATOR and RATIONALP** are primitives. An integer is
+  itself over 1.
+- **A ratio that meets a float** in a sum is made a float of that kind
+  first, the nearest one. A ratio too large for the kind is a
+  FLOATING-POINT-OVERFLOW, and one too small is the nearest float, zero
+  in the end.
+- **A comparison rounds nothing.** A float is the rational that it is
+  for it: `(= 1/3 0.33333334)` is NIL and `(< 1/3 0.33333334)` is T, as
+  in SBCL and in the standard.
+- **FLOAT gives the nearest float**, and of two that are as near the one
+  whose last bit is 0. The top or the bottom is moved up until the
+  quotient has 63 or 64 bits, and float.c rounds those once, with a mark
+  for what the division left over.
+- **RATIONAL gives the rational that a float is, exactly**: `(rational
+  0.1)` is 13421773/134217728.
+- **RATIONALIZE gives the simplest rational that a float stands for**:
+  the one with the smallest denominator among the numbers that are
+  nearer to the float than to its neighbours. `(rationalize 0.1)` is
+  1/10. I followed SBCL's steps (src/code/target-float.lisp), so the
+  answers are its answers. SBCL takes a float smaller than the usual
+  ones as if it had all the bits of its kind, and so does this.
+- **EXPT** of a rational to an integer is exact, and a ratio when the
+  power is below zero: `(expt 2 -3)` is 1/8. A power that is a ratio
+  gives a float: `(expt 4 1/2)` is 2.0, as in SBCL.
+- **SQRT, EXP, SIN, COS and TAN** take a ratio as they take an integer:
+  the nearest double float first, and a single float in the end.
+- **LOG goes by SBCL's steps** (LOG in src/code/irrat.lisp of SBCL
+  2.6.10), so that a single float comes out as SBCL's does.
+  - Of a rational it is the logarithm to the base 2 of the nearest
+    double float. A rational that is too large or too small for a double
+    float is brought to between a half and two by a power of two first.
+  - A ratio between a half and two is 1 + y, and its logarithm is that
+    of 1 + y for the double float nearest to y. That keeps the digits of
+    a ratio close to 1. float.c has that logarithm now
+    (`LISP_FLOAT_LOG1P`), to the nearest float.
+  - With one argument, a ratio from 3/4 to 5/4 goes that way, and any
+    other is the difference of the two integers' logarithms.
+  - 0.0.158 took the highest 53 bits of a long integer for LOG, cut and
+    not rounded. `(log 5134327459162675120 2d0)` ended in 79 where SBCL
+    has 795. It goes by SBCL's steps now and ends as SBCL's does.
+- **EQL, EQUAL and EQUALP.** Two ratios are EQL when their integers are.
+  EQUALP says that 1/2 and 0.5 are the same number, so a table of EQUALP
+  finds the one by the other: a ratio that is a double float exactly
+  hashes as that float (`lisp_ratio_double`).
+- **The class RATIO** is below RATIONAL, beside INTEGER. TYPE-OF says
+  RATIO. A method takes it, and an EQL specializer can be a ratio.
+- **The types.** `ratio` is a type. A range of `rational` or `real` takes
+  a ratio for an end: `(rational 1/3 2/3)`. TYPEP holds a number against
+  the ends as the numbers that they are. SUBTYPEP knows that the
+  rationals are the integers and the ratios. It does not count out the
+  ratios of a range, as it does not count out the floats (#304).
+- **COERCE** makes a float of a ratio, and leaves a ratio a ratio for
+  `rational`, `real`, `number` and T.
+- **Where an integer is wanted**, a count, an index or a code, a ratio is
+  a TYPE-ERROR, and so it is for EVENP, GCD, ISQRT, ASH and the functions
+  of bits. RANDOM refuses a ratio, as SBCL does.
+- **FORMAT.** `~D`, `~B`, `~O` and `~X` write a ratio in their base, and
+  `~F`, `~E`, `~G` and `~$` write the float of it, as in SBCL. `~R` of a
+  ratio is an error, there and here.
+- **Compiled code** adds, subtracts and compares fixnums itself and calls
+  the primitive for anything else, so kernel/lisp/vm.c and
+  lisp/native.lisp did not change.
+- **A saved world** can hold ratios, so `FORMAT` in image.c is 13.
+- **The collector reads how long an object is from a table** (`g_extent`,
+  kernel/lisp/heap.c), where it had a switch over the types. RATIO is
+  the sixteenth type. With it the compiler wrote the switch in the
+  collector's look into an object as a jump through a table of
+  addresses. A processor loses nothing by that. QEMU's emulator looks
+  every such jump up, so 300 collections took 1,870 ms emulated where
+  0.0.158 takes 1,430, and the boot that collects at every safe point a
+  quarter longer than main's. I chose between:
+  - *An attribute or a flag that forbids the compiler such jumps.* It
+    holds for the code as it is compiled today, and says nothing to
+    whoever reads the function.
+  - *A table*, which I took: the words that every object of a type has,
+    and what share of its length counts as well. No function of heap.c
+    has such a jump left, where six had one on main, the one that makes
+    an object among them. 300 collections take 1,260 to 1,310 ms
+    emulated, where main's take 1,440 to 1,460.
+
+### The reader and the printer
+
+- **A ratio is a sign or none, digits, a slash and digits**, in the base
+  that integers are read in: `*READ-BASE*`, `#x1/A`, `#b`, `#o` and
+  `#nR`. It is read in lowest terms: `2/4` is 1/2 and `4/2` is 2.
+- **Nothing stands over zero.** `1/0` fails the read with "a ratio whose
+  denominator is zero", a READER-ERROR, as in SBCL 2.6.10.
+- **What is no ratio is a symbol**, as in SBCL: `1/-2`, `1/2/3`, `1/`,
+  `/2` and `1/2.`. The printer writes each between bars, and a symbol
+  whose name is `1/2` as `|1/2|`.
+- **A ratio of more than 255 characters** is read from the text itself,
+  as a long integer is (`read_long_number`, read.c).
+- **The printer** writes the two integers with a slash between them, in
+  `*PRINT-BASE*`. With `*PRINT-RADIX*` a ratio says its base in front:
+  `#x-A/B`, and `#10r1/2` in base ten, where an integer has a point
+  behind it. A point there would make a float of what stands under the
+  line.
+
+### Where it differs from SBCL
+
+- `(sqrt -1/4)`, `(log -1/2)` and `(expt -8 1/3)` are errors here. They
+  are complex numbers in SBCL, and #437 comes next.
+- SUBTYPEP says "not known" of two ranges of rationals: `(subtypep
+  '(rational 0 1) '(rational 0 2))` is NIL and NIL here, T and T there
+  (#304). It is never certain of a wrong answer.
+- `(typep 0.5 '(single-float 1/3))` is T here. SBCL refuses a rational as
+  the end of a range of SINGLE-FLOAT or DOUBLE-FLOAT. That was so for an
+  integer before (#524).
+- The expected type of a TYPE-ERROR is NUMBER here where SBCL says REAL,
+  for `(< 1/2 "x")` and `(floor 1/2 'a)`. Every number here is real
+  until #437.
+- `(subseq "abc" 1/2)` is an error that is no TYPE-ERROR. That was so
+  for a float before.
+- ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS are not there
+  (#523).
+- A double float of LOG can differ from SBCL's in its last digit, since
+  SBCL has what the C library of its computer says ("Floats", above).
+- The words of an error are this system's own.
+
+### What I left
+
+- #523: ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS.
+- #524: a range of SINGLE-FLOAT or DOUBLE-FLOAT takes an end that
+  SBCL refuses.
+- #304 has what SUBTYPEP does not know of a range.
+- #409: SLEEP takes whole seconds, and #209: a time zone is a whole
+  number of hours. A ratio can say both now.
+- Complex numbers are #437, which comes next. ROUND and CEILING are
+  #405, what takes a float apart is #406, and ATAN is #415.
+
+### How I checked it
+
+- **A self-test in C for rational.c** (`rational_selftest`,
+  kernel/lisp/lisp.c). It holds 405 pairs of rationals against rules
+  that hold for any two: `(a + b) - b` is `a`, `(a / b) * b` is `a`, the
+  integer that `a / b` comes to, times `b`, and what is left over are
+  `a`, `a` is its two integers whatever both are multiplied by, the
+  float of `a` is no further from it than the floats on either side, and
+  the simplest rational of that float has that float. 225 pairs are of
+  fifteen edges: where a ratio's integers stop being fixnums and where a
+  float's fraction ends. 180 are made by a generator that begins the
+  same at every boot, of integers of up to 1,536 bits. It runs at every
+  boot, in the ANSI program and under the sanitizers.
+- **The self-test collects as it goes.** Its sums leave twelve megabytes
+  behind, and nothing in C is a safe point. The first run of the first
+  session failed for that: the heap had grown to 15 MiB, and the world
+  that the session saves did not fit its disk. Now the heap is 1,514 KiB
+  after the self-tests, where 0.0.158 has 3,006.
+- **Planted mistakes.** I planted 68 mistakes, one at a time: in
+  rational.c, in what builtin.c, read.c, print.c and float.c do for a
+  ratio, and in EXPT. The self-tests at the start of a boot stop 40, and
+  the evaluator's and the compiler's texts stop 25. Three change no
+  answer: a sum whose top is zero comes out 0 either way, and two are in
+  RATIONALIZE, where a model of its steps in Python gave the same
+  rational for 145,520 floats with either one. The first round let four
+  more through: EQUALP of a ratio and a float that is another number,
+  and three in LOG of a ratio close to 1. The texts ask for both now,
+  the LOG in double floats as well.
+- **Against Python.** A scratch tool of mine asked a build 14,000
+  questions that chance wrote, walked and compiled, and compared each
+  answer with Python's fractions. None differed.
+- **Against SBCL, by transcript.** tools/language.txt has 215 entries
+  more. SBCL 2.6.10 on the Mac and SBCL 2.6.0 in CI's container answer
+  each as a kernel does, compiled and walked.
+- **What the two SBCLs do not agree on** is not in the transcript, and
+  the evaluator's and the compiler's texts ask it instead, where the
+  answer is this Lisp's own and SBCL 2.6.10's:
+  - SBCL 2.6.0 reads `0/0` as 0, and says 0 for `(/ 0 1/2 0)`.
+  - `(float 33554435/2)` is 1.6777216e7 there, which is not the nearest
+    float.
+  - A float smaller than the usual ones is read and written another way
+    there: `1e-45` is read as 0.
+  - A LOG or a power that is a double float can differ in its last
+    digit, by the C library.
+- **The kernel's self-test** has 18 texts more for the reader and the
+  printer and seven more that the reader refuses, three more for the
+  evaluator, which run walked, compiled and as code for the processor,
+  and six more for the compiler alone.
+- **The host tests** make 134,756 checks under SBCL 2.6.10 and 134,748
+  under SBCL 2.6.0 in CI's container, and none fails. They ask
+  lisp/clos.lisp and SBCL for the class and the type of a ratio, and for
+  the ranges that end at one.
+- **The ANSI suite.** 16,611 of its 21,953 tests pass in CI's container,
+  where 0.0.158 passes 16,365. 246 pass that did not: 92 in the chapter
+  on numbers, 53 in the one on objects, 24 in the one on types and
+  classes, and the rest in nine others. None that passed on 0.0.158
+  stopped. BIGNUM-AND-RATIO-ARE-DISJOINT passes again, so CI's ANSI job
+  has nothing to hold against this commit.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,453, 5,645 and 16,379 calls deep. The first
+  went 3,454 deep on 0.0.158, and the other two are as they were.
+- **The GC stress boot.** Its first pass, emulated, makes 104,079
+  collections in 748 texts, where 0.0.158 makes 103,874 in 745. Two
+  boots of this build and two of main ran at once, with small jobs of
+  mine beside all four: 723 s and 724 s against main's 794 and 794, 9%
+  less.
+  The same four took 962 s and 962 s against 774 and 777 before the
+  collector read an object's length from a table: that is how I came
+  upon the jump (Who knows ratios, above). Where the Mac runs the
+  machine itself, one boot at a time, the build took 79 s and 80 s
+  before the table, 0.0.158 took 81 and 82, and main 75 and 76.
+- **`make test`** passes in 868 s, and `make sanitize` in 96 s.
 
 ## Conventions
 

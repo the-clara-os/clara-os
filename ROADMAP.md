@@ -8384,6 +8384,107 @@ Infrastructure, done:
       Main has that too.
     - Ratios are #282 and complex numbers #437.
   - DESIGN.md says what I chose, and why.
+- **A division that does not come out even gives a ratio** (2026-12-14,
+  version 0.0.159). `(/ 7 2)` is 7/2, `1/2` is read and written, and
+  `(expt 2 -3)` is 1/8. All three were errors. Julio's issue #282, which
+  the microGPT of #280 came upon: `(- 1 (/ step steps))` is 999/1000 now.
+  - A ratio is two integers of any length with no divisor in common, an
+    object in the heap. `+`, `-`, `*`, `/`, the comparisons, MAX, MIN,
+    ABS, SIGNUM, FLOOR, TRUNCATE, MOD and REM take one, and a sum of
+    rationals is exact.
+  - NUMERATOR, DENOMINATOR and RATIONALP know it. RATIONAL gives the
+    rational that a float is, and RATIONALIZE the simplest one that the
+    float stands for: `(rational 0.1)` is 13421773/134217728 and
+    `(rationalize 0.1)` is 1/10.
+  - A ratio that meets a float in a sum is made the nearest float of
+    that kind. A comparison rounds nothing: a third is not 0.33333334.
+  - EXPT of a rational to an integer is exact. SQRT, EXP, LOG, SIN, COS
+    and TAN take a ratio, and so does a power: `(expt 4 1/2)` is 2.0.
+  - The reader takes a ratio in any base, `#x1/A`, and of any number of
+    digits. `1/0` fails the read. The printer writes one in
+    `*PRINT-BASE*`, and with `*PRINT-RADIX*` as `#x1/A` or `#10r1/2`.
+  - EQL, EQUAL, CASE and the hash tables compare two ratios as numbers.
+    EQUALP says that 1/2 and 0.5 are the same.
+  - RATIO is a class below RATIONAL, beside INTEGER, and a type. A range
+    takes a ratio for an end: `(rational 1/3 2/3)`.
+  - LOG of an integer or a ratio goes by the steps of SBCL 2.6.10 now.
+    `(log 5134327459162675120 2d0)` ended in 79 on 0.0.158, where SBCL
+    has 795.
+  - **What it costs.**
+    - boot.lisp has 555 functions and macros, where 0.0.158's has 558:
+      RATIONALP, NUMERATOR and DENOMINATOR are primitives now. The heap
+      holds 1,006 KiB after it, where 0.0.158's holds 1,007.
+    - The AArch64 kernel is 939,008 bytes, 36,352 more than 0.0.158's.
+    - `make test` took 868 s, where 0.0.158's took 852.
+    - A function calls itself 3,453 deep walked, where it went 3,454,
+      and 5,645 deep compiled and 16,379 as code for the processor, as
+      it did.
+    - The GC stress boot's first pass, emulated, makes 104,079
+      collections in 748 texts, where 0.0.158 makes 103,874 in 745.
+    - A collection took 30% longer where the machine is emulated, until
+      I found why. RATIO is the sixteenth type of object, and with it
+      the compiler wrote the collector's switch over the types as a
+      jump through a table of addresses, which QEMU's emulator looks up
+      every time. The GC stress boot took 962 s emulated, against
+      main's 774 and 777. Where the Mac runs the machine itself it took
+      79 and 80 s, against main's 75 and 76, so nothing showed there.
+    - The collector reads how long an object is from a table now
+      (kernel/lisp/heap.c). 300 collections take 1,260 to 1,310 ms
+      emulated, where main's take 1,440 to 1,460.
+    - Two emulated boots of each build at once take 723 s and 724 s
+      now, against main's 794 and 794: 9% less, with 8% more
+      collections to make. CI's sanitized boot has 4,500 s since #506.
+  - **What the ANSI suite says.** 16,611 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.158 counts 16,365.
+    - 246 tests pass that did not: 92 in the chapter on numbers, 53 in
+      the one on objects, 24 in the one on types and classes, and the
+      rest in nine others.
+    - None that passed on 0.0.158 stopped.
+      BIGNUM-AND-RATIO-ARE-DISJOINT passes again, so CI's ANSI job has
+      nothing to hold against this commit.
+    - Of the numbers, the suite's largest causes now are the complex
+      ones: 122 tests stop at `#C`, 117 at the function COMPLEX and 50
+      at the class COMPLEX (#437).
+  - **How I checked it.**
+    - The kernel has a self-test in C for the rationals. It holds 405
+      pairs against rules: `(a + b) - b` is `a`, `(a / b) * b` is `a`,
+      the float of `a` is no further from it than the floats on either
+      side. It runs at every boot and under the sanitizers.
+    - I planted 68 mistakes in the code for ratios, one at a time. The
+      self-tests at the start of a boot stop 40, and the evaluator's
+      and the compiler's texts stop 25. Three change no answer. Four
+      passed at first, in EQUALP and in LOG close to 1, and the texts
+      ask for those now.
+    - A scratch tool asked a build 14,000 questions that chance wrote
+      and compared the answers with Python's fractions. None differed.
+    - tools/language.txt has 215 entries more. SBCL 2.6.10, SBCL 2.6.0
+      and a kernel answer each the same, compiled and walked.
+    - The kernel's self-test has 18 texts more for the reader and the
+      printer and seven more that the reader refuses, three more for
+      the evaluator and six more for the compiler alone. `make sanitize`
+      runs them under the sanitizers.
+    - `make test` types the manual's session at a kernel, where the
+      text that the reader refuses is `1/0` now.
+    - The host tests make 134,756 checks under SBCL 2.6.10 and 134,748
+      under SBCL 2.6.0 in CI's container, and none fails.
+  - **Where it differs from SBCL.**
+    - `(sqrt -1/4)`, `(log -1/2)` and `(expt -8 1/3)` are errors here
+      and complex numbers there (#437).
+    - SUBTYPEP says "not known" of two ranges of rationals, where SBCL
+      is certain (#304).
+    - `(typep 0.5 '(single-float 1/3))` is T here. SBCL refuses that
+      end (#524).
+    - ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS are not
+      there (#523).
+  - **What I left.**
+    - #523: ARITHMETIC-ERROR-OPERATION and
+      ARITHMETIC-ERROR-OPERANDS.
+    - #524: a range of SINGLE-FLOAT or DOUBLE-FLOAT takes an end
+      that SBCL refuses.
+    - #409 and #209: SLEEP takes whole seconds, and a time zone is a
+      whole number of hours. A ratio can say both now.
+    - Complex numbers are #437.
+  - DESIGN.md says what I chose, and why ("Ratios").
 
 Infrastructure, for sessions with budget left over:
 
@@ -11440,7 +11541,8 @@ No milestone yet, to be picked up when they start to matter:
 - An integer is as long as it needs to be since 0.0.158 ("An integer is
   as long as it needs to be" above): a fixnum of 63 bits, or a bignum
   in the heap. A division of two integers that does not come out even
-  is an error: there are no ratios (issue #282). Floats are
+  is a ratio since 0.0.159 ("A division that does not come out even
+  gives a ratio" above). Floats are
   there since 0.0.94 ("Floats" above), with the four sums, the
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,

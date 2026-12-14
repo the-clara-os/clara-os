@@ -772,6 +772,19 @@ int lisp_integer_same(lisp a, lisp b)
     return length == lisp_length(y->header) && !memcmp(x->piece, y->piece, (length >> 1) * sizeof x->piece[0]);
 }
 
+/* How many times 2 divides an integer that is not zero: the zeroes at its
+ * low end. */
+uint64_t lisp_integer_twos(lisp a)
+{
+    struct whole w;
+    uint64_t i = 0;
+
+    whole_of(a, &w);
+    while (i < w.used && !w.piece[i])
+        i++;
+    return i < w.used ? i * 32 + (uint64_t)__builtin_ctz(w.piece[i]) : 0;
+}
+
 /* An integer as the 64 bits of a word: one from 0 as it stands, and one
  * below zero as its two's complement. Says 0 for one that is longer. */
 int lisp_integer_word(lisp a, uint64_t *word)

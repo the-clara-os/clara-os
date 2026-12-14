@@ -63,6 +63,7 @@ enum lisp_type {
     LISP_NATIVE, /* code for the processor, which lies outside the heap: this is what holds on to it (native.c) */
     LISP_DOUBLE, /* a double float */
     LISP_BIGNUM, /* an integer that is no fixnum */
+    LISP_RATIO,  /* one integer over another */
     LISP_FREE, /* no object: memory that the collector found unused, as long as its length says */
     LISP_TYPES
 };
@@ -238,6 +239,14 @@ struct lisp_bignum {
     uint32_t piece[]; /* two to a word */
 };
 
+/* A ratio: a numerator over a denominator, two integers that have no
+ * divisor in common. The denominator is 2 or more and the sign is the
+ * numerator's, so a rational number has one form only (rational.c). */
+struct lisp_ratio {
+    lisp header;
+    lisp numerator, denominator;
+};
+
 static inline lisp lisp_header(enum lisp_type type, uint64_t length)
 {
     return length << 16 | type;
@@ -386,6 +395,11 @@ static inline struct lisp_bignum *lisp_as_bignum(lisp x)
     return lisp_object(x);
 }
 
+static inline struct lisp_ratio *lisp_as_ratio(lisp x)
+{
+    return lisp_object(x);
+}
+
 static inline int lisp_is_float(lisp x)
 {
     return lisp_is_single(x) || lisp_is(x, LISP_DOUBLE);
@@ -396,14 +410,22 @@ static inline int lisp_is_integer(lisp x)
     return lisp_is_fixnum(x) || lisp_is(x, LISP_BIGNUM);
 }
 
+/* A rational number: an integer or a ratio. */
+static inline int lisp_is_rational(lisp x)
+{
+    return lisp_is_integer(x) || lisp_is(x, LISP_RATIO);
+}
+
 int lisp_integer_same(lisp a, lisp b); /* integer.c: are two bignums the same integer? */
+int lisp_ratio_same(lisp a, lisp b);   /* rational.c: are two ratios the same number? */
 
 /* EQL: the same object, or two numbers of one kind that are the same number and are two objects: two double
- * floats of the same bits, two bignums of the same pieces. */
+ * floats of the same bits, two bignums of the same pieces, two ratios of the same parts. */
 static inline int lisp_eql(lisp a, lisp b)
 {
     return a == b || (lisp_is(a, LISP_DOUBLE) && lisp_is(b, LISP_DOUBLE) && lisp_as_double(a)->bits == lisp_as_double(b)->bits) ||
-           (lisp_is(a, LISP_BIGNUM) && lisp_is(b, LISP_BIGNUM) && lisp_integer_same(a, b));
+           (lisp_is(a, LISP_BIGNUM) && lisp_is(b, LISP_BIGNUM) && lisp_integer_same(a, b)) ||
+           (lisp_is(a, LISP_RATIO) && lisp_is(b, LISP_RATIO) && lisp_ratio_same(a, b));
 }
 
 static inline unsigned lisp_symbol_flags(lisp symbol)
@@ -594,7 +616,7 @@ size_t lisp_utf8_length(const void *text, size_t size);   /* which is this many 
  * (CLHS 2.3.1), and whether they could spell a number to another Lisp
  * (CLHS 2.3.1.1), which is what the printer asks: a symbol whose name
  * looks like a number, or nearly, has to be printed between bars. */
-enum lisp_number { LISP_NOT_A_NUMBER, LISP_INTEGER, LISP_RATIO, LISP_FLOAT };
+enum lisp_number { LISP_NO_NUMBER, LISP_AN_INTEGER, LISP_A_RATIO, LISP_A_FLOAT };
 enum lisp_number lisp_number_syntax(const uint32_t *s, uint64_t length);
 int lisp_potential_number(const uint32_t *s, uint64_t length, unsigned base); /* where the letters below the base
                                                                                  are digits (*READ-BASE*) */
@@ -636,6 +658,7 @@ enum lisp_float_function {
     LISP_FLOAT_EXP,  /* e to that power */
     LISP_FLOAT_LOG,  /* the natural logarithm, and the one to the base 2: of a float that is not below zero */
     LISP_FLOAT_LOG2,
+    LISP_FLOAT_LOG1P, /* the natural logarithm of 1 + x, of an x that is not below -1 */
     LISP_FLOAT_SINE,
     LISP_FLOAT_COSINE,
     LISP_FLOAT_TANGENT
@@ -675,6 +698,23 @@ lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, in
 lisp lisp_integer_digits(lisp a, unsigned base); /* the digits of its size, as a string */
 uint64_t lisp_integer_hash(lisp a);              /* a number that is the same for the same integer */
 int  lisp_integer_word(lisp a, uint64_t *word);  /* as 64 bits, a negative one as its two's complement; 0 when longer */
+uint64_t lisp_integer_twos(lisp a);              /* how many times 2 divides an integer that is not zero */
+
+/* rational.c: ratios. Each takes rationals, integers or ratios, and gives the rational that the sum comes to, an
+ * integer where it is one; after failing it gives NIL, and the error is under way. */
+lisp lisp_rational(lisp numerator, lisp denominator); /* one integer over another that is not zero */
+lisp lisp_rational_add(lisp a, lisp b);
+lisp lisp_rational_subtract(lisp a, lisp b);
+lisp lisp_rational_multiply(lisp a, lisp b);
+lisp lisp_rational_divide(lisp a, lisp b);       /* a division by zero is the error that it is */
+int  lisp_rational_compare(lisp a, lisp b);      /* below zero, zero or above it, as a is to b; 0 after failing */
+int  lisp_rational_divide_whole(lisp a, lisp b, int down, lisp *quotient, lisp *remainder); /* FLOOR and TRUNCATE:
+                                                    an integer and a rational; either may be NULL; 0 after failing */
+int  lisp_ratio_float(int wide, lisp a, uint64_t *bits); /* the nearest float; 0 when it is too large for one */
+int  lisp_ratio_double(lisp a, uint64_t *bits);  /* the double float that is the same number; 0 when there is none */
+lisp lisp_rational_of_float(int wide, uint64_t bits); /* RATIONAL: the rational that a float is */
+lisp lisp_rational_simplest(int wide, uint64_t bits); /* RATIONALIZE: the simplest one that it stands for */
+uint64_t lisp_ratio_hash(lisp a);                /* a number that is the same for the same ratio */
 
 /* The characters that have names, for #\Space and the like. The printer
  * uses the first name a code has, the reader takes any, in either case.

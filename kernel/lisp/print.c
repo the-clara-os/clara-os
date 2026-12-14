@@ -50,7 +50,8 @@
  * How an object is written is what nine variables say (struct
  * lisp_print_how, lisp.h; CLHS 22.1.1.1). *PRINT-ESCAPE* tells the text
  * that reads back from the one for a person. *PRINT-BASE* is the base of
- * an integer, and with *PRINT-RADIX* the integer says which base that is.
+ * an integer or a ratio, and with *PRINT-RADIX* the number says which
+ * base that is.
  * *PRINT-CASE* is the case of the letters of a name that the reader would
  * make capitals of anyway. *PRINT-GENSYM* is the #: of a symbol in no
  * package, and *PRINT-ARRAY* the elements of a vector or an array that is
@@ -121,24 +122,12 @@ static void put_number(struct printer *p, uint64_t n, unsigned base)
         put_char(p, (uint8_t)digits[i]);
 }
 
-/* An integer in the base that *PRINT-BASE* names. With *PRINT-RADIX* it
- * says which base that is: by a point behind it in base ten, and by #b,
- * #o, #x or #nr before it in any other, the sign after that. The digits
- * of a bignum are worked out into a string first (integer.c). */
-static void print_integer(struct printer *p, lisp x)
+/* The digits of an integer in a base, with its sign before them. Those of
+ * a bignum are worked out into a string first (integer.c). */
+static void put_integer(struct printer *p, lisp x, unsigned base)
 {
-    unsigned base = p->how.base;
     int64_t n = lisp_is_fixnum(x) ? lisp_fixnum_value(x) : lisp_integer_sign(x);
 
-    if (p->how.radix && base != 10) {
-        put_char(p, '#');
-        if (base == 2 || base == 8 || base == 16)
-            put_char(p, base == 2 ? 'b' : base == 8 ? 'o' : 'x');
-        else {
-            put_number(p, base, 10);
-            put_char(p, 'r');
-        }
-    }
     if (n < 0)
         put_char(p, '-');
     if (lisp_is_fixnum(x))
@@ -149,7 +138,33 @@ static void print_integer(struct printer *p, lisp x)
         for (uint64_t i = 0; digits != LISP_NIL && i < lisp_length(lisp_as_string(digits)->header); i++)
             put_char(p, (uint8_t)lisp_as_string(digits)->chars[i]);
     }
-    if (p->how.radix && base == 10)
+}
+
+/* An integer or a ratio in the base that *PRINT-BASE* names: a ratio is
+ * its two integers with a slash between. With *PRINT-RADIX* the number
+ * says which base that is: by #b, #o, #x or #nr before it, the sign after
+ * that; in base ten an integer says it by a point behind it, and a ratio
+ * by #10r, since a point there would make a float of what stands under
+ * the line. */
+static void print_rational(struct printer *p, lisp x)
+{
+    unsigned base = p->how.base;
+    int ratio = lisp_is(x, LISP_RATIO);
+
+    if (p->how.radix && (base != 10 || ratio)) {
+        put_char(p, '#');
+        if (base == 2 || base == 8 || base == 16)
+            put_char(p, base == 2 ? 'b' : base == 8 ? 'o' : 'x');
+        else {
+            put_number(p, base, 10);
+            put_char(p, 'r');
+        }
+    }
+    put_integer(p, ratio ? lisp_as_ratio(x)->numerator : x, base);
+    if (ratio) {
+        put_char(p, '/');
+        put_integer(p, lisp_as_ratio(x)->denominator, base);
+    } else if (p->how.radix && base == 10)
         put_char(p, '.');
 }
 
@@ -872,8 +887,8 @@ static void print_object(struct printer *p, lisp x)
         put_text(p, "...");
         return;
     }
-    if (lisp_is_integer(x))
-        print_integer(p, x);
+    if (lisp_is_rational(x))
+        print_rational(p, x);
     else if (lisp_is_character(x)) {
         if (p->escape)
             print_character(p, lisp_character_code(x));

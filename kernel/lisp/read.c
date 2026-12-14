@@ -4,10 +4,11 @@
  *   lists, with a dot before the last item if it is to be the tail
  *   symbols: letters fold to upper case; \ and | | keep a character as it
  *     is; package:name, package::name, :keyword, #:in-no-package
- *   integers that fit a fixnum, and #x #o #b for other bases
+ *   integers of any length, ratios of two of them, and floats of two
+ *     kinds; #x #o #b for an integer or a ratio in another base
  *   "strings", #\a and #\Space characters, #(vectors), and #3(a) and
  *     #1A(a b) for two more of them
- *   #36rZZ: an integer in the base that is named, from 2 to 36
+ *   #36rZZ: an integer or a ratio in the base that is named, from 2 to 36
  *   'form and #'form
  *   `form, and inside it ,form and ,@form: lists for the evaluator, which
  *     knows what a backquote stands for (eval.c)
@@ -22,12 +23,10 @@
  *     again where the number comes back; inside the object too, which
  *     is how a text says a list that leads back into itself
  *
- * A token that Common Lisp would read as a float or a ratio is refused,
- * not taken for a symbol: the same text must not mean one thing here and
- * another under SBCL. What the # syntax has besides is refused, each with
- * the name of what is not there yet: bit vectors (#*), arrays of more
- * dimensions than one (#2A), pathnames (#P) and complex numbers (#C). So
- * is a vector inside a backquote.
+ * What the # syntax has besides is refused, each with the name of what is
+ * not there yet, and not taken for something else: the same text must not
+ * mean one thing here and another under SBCL. Those are pathnames (#P)
+ * and complex numbers (#C). So is a vector inside a backquote.
  *
  * The text is all in memory, so the reader never waits. Where the text
  * ends in the middle of a form it says LISP_READ_SHORT, and whoever can
@@ -286,28 +285,28 @@ enum lisp_number lisp_number_syntax(const uint32_t *s, uint64_t length)
     for (; i < length && is_digit(s[i]); i++)
         whole++;
     if (i == length)
-        return whole ? LISP_INTEGER : LISP_NOT_A_NUMBER;
+        return whole ? LISP_AN_INTEGER : LISP_NO_NUMBER;
     if (s[i] == '/') {
         for (i++; i < length && is_digit(s[i]); i++)
             fraction++;
-        return whole && fraction && i == length ? LISP_RATIO : LISP_NOT_A_NUMBER;
+        return whole && fraction && i == length ? LISP_A_RATIO : LISP_NO_NUMBER;
     }
     if (s[i] == '.') {
         for (i++; i < length && is_digit(s[i]); i++)
             fraction++;
         if (i == length)
-            return fraction ? LISP_FLOAT : whole ? LISP_INTEGER : LISP_NOT_A_NUMBER;
+            return fraction ? LISP_A_FLOAT : whole ? LISP_AN_INTEGER : LISP_NO_NUMBER;
     }
     if (!whole && !fraction)
-        return LISP_NOT_A_NUMBER;
+        return LISP_NO_NUMBER;
     if (s[i] != 'E' && s[i] != 'S' && s[i] != 'F' && s[i] != 'D' && s[i] != 'L')
-        return LISP_NOT_A_NUMBER;
+        return LISP_NO_NUMBER;
     i++;
     if (i < length && (s[i] == '+' || s[i] == '-'))
         i++;
     for (; i < length && is_digit(s[i]); i++)
         exponent++;
-    return exponent && i == length ? LISP_FLOAT : LISP_NOT_A_NUMBER;
+    return exponent && i == length ? LISP_A_FLOAT : LISP_NO_NUMBER;
 }
 
 static int is_letter(uint32_t c)
@@ -393,15 +392,15 @@ static enum lisp_number number_syntax_in(const uint32_t *s, uint64_t length, uns
     if (base == 10)
         return tens;
     if (digits_in(s, length, base)) /* before a float is looked for: the E of 1E2 is a digit in base sixteen */
-        return LISP_INTEGER;
-    if (tens == LISP_FLOAT || (tens == LISP_INTEGER && s[length - 1] == '.'))
+        return LISP_AN_INTEGER;
+    if (tens == LISP_A_FLOAT || (tens == LISP_AN_INTEGER && s[length - 1] == '.'))
         return tens;
     while (slash < length && s[slash] != '/')
         slash++;
     if (slash < length && digits_in(s, slash, base) && slash + 1 < length && s[slash + 1] != '+' &&
         s[slash + 1] != '-' && digits_in(s + slash + 1, length - slash - 1, base))
-        return LISP_RATIO;
-    return LISP_NOT_A_NUMBER;
+        return LISP_A_RATIO;
+    return LISP_NO_NUMBER;
 }
 
 /* The integer that s spells in a base up to 36: digits, with a sign before
@@ -439,19 +438,46 @@ static int read_integer(struct lisp_reader *r, const uint8_t *where, const uint3
     return 1;
 }
 
-/* An integer of more characters than a token holds (LISP_TOKEN_MAX). The
- * printer writes one, (fact 1000) has 2,568 digits, and what the printer
- * writes of a number has to read back. Digits are ASCII, a byte each, and
- * all of the text is in memory: such an integer is read straight from the
- * text, with no token in between. It is a sign or none, digits of the base
- * and nothing else, and where `point` says so a point behind digits of
- * base ten, up to where a token ends. Says whether that is what stands at
+/* The ratio that s spells in a base: two rows of digits with a slash
+ * between, and a sign before the first or none. Says whether it is one.
+ * Its two integers are read as any other, and what they share is taken
+ * out (rational.c): 2/4 is 1/2, and 4/2 is the integer 2. Nothing can
+ * stand over zero. */
+static int read_ratio(struct lisp_reader *r, const uint8_t *where, const uint32_t *s, uint64_t length, unsigned base,
+                      lisp *value)
+{
+    uint64_t slash = 0;
+    lisp top, bottom;
+
+    while (slash < length && s[slash] != '/')
+        slash++;
+    if (slash + 1 >= length || s[slash + 1] == '+' || s[slash + 1] == '-' || !read_integer(r, where, s, slash, base, &top) ||
+        !read_integer(r, where, s + slash + 1, length - slash - 1, base, &bottom))
+        return 0;
+    *value = LISP_NIL;
+    if (failed(r))
+        return 1;
+    if (bottom == lisp_fixnum(0))
+        fail(r, where, "a ratio whose denominator is zero");
+    else if ((*value = lisp_rational(top, bottom)) == LISP_NIL)
+        fail(r, where, "a ratio that the heap has no room for");
+    return 1;
+}
+
+/* An integer or a ratio of more characters than a token holds
+ * (LISP_TOKEN_MAX). The printer writes one, (fact 1000) has 2,568 digits,
+ * and what the printer writes of a number has to read back. Digits are
+ * ASCII, a byte each, and all of the text is in memory: such a number is
+ * read straight from the text, with no token in between. It is a sign or
+ * none and digits of the base; then nothing else, or a slash and more
+ * digits of the base, or where `point` says so a point behind digits of
+ * base ten; up to where a token ends. Says whether that is what stands at
  * r->at, and has passed it then: in a form that is left out or passed over
  * that is all, and nothing is made of the digits. A float and a name of
  * that many characters are refused as ever (read_token). */
-static int read_long_integer(struct lisp_reader *r, unsigned base, int point, lisp *value)
+static int read_long_number(struct lisp_reader *r, unsigned base, int point, lisp *value)
 {
-    const uint8_t *start = r->at, *s = start, *digits;
+    const uint8_t *start = r->at, *s = start, *digits, *lower = NULL;
     int negative, tens = 1, based = 1, dot;
 
     if (failed(r) || (uint64_t)(r->end - s) <= LISP_TOKEN_MAX)
@@ -462,24 +488,37 @@ static int read_long_integer(struct lisp_reader *r, unsigned base, int point, li
     for (digits = s; s != r->end; s++) {
         unsigned c = *s, digit = c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'z' ? (c | 0x20) - 'a' + 10 : 36;
 
-        if (digit == 36)
-            break;
+        if (digit == 36) {
+            if (c != '/' || lower || s == digits)
+                break;
+            lower = s + 1; /* one slash behind a digit: the digits under the line begin here */
+            continue;
+        }
         if (digit >= 10)
             tens = 0;
         if (digit >= base)
             based = 0;
     }
-    dot = point && s != r->end && *s == '.';
-    if ((uint64_t)(s - start) + (unsigned)dot <= LISP_TOKEN_MAX || !(dot ? tens : based) ||
+    dot = point && !lower && s != r->end && *s == '.';
+    if ((uint64_t)(s - start) + (unsigned)dot <= LISP_TOKEN_MAX || !(dot ? tens : based) || lower == s ||
         (s + dot != r->end && !ends_token(s[dot])))
         return 0; /* a token like any other, or a name, which may not be that long */
     r->at = s + dot;
     if (r->suppress)
         *value = LISP_NIL;
-    else {
+    else if (!lower) {
         *value = lisp_integer_read(digits, (uint64_t)(s - digits), dot ? 10 : base, negative);
         if (*value == LISP_NIL)
             fail(r, start, "an integer that the heap has no room for");
+    } else {
+        lisp top = lisp_integer_read(digits, (uint64_t)(lower - 1 - digits), base, negative);
+        lisp bottom = top == LISP_NIL ? LISP_NIL : lisp_integer_read(lower, (uint64_t)(s - lower), base, 0);
+
+        *value = LISP_NIL;
+        if (bottom == lisp_fixnum(0))
+            fail(r, start, "a ratio whose denominator is zero");
+        else if ((*value = lisp_rational(top, bottom)) == LISP_NIL)
+            fail(r, start, "a ratio that the heap has no room for");
     }
     return 1;
 }
@@ -599,27 +638,30 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
     const uint8_t *start = r->at;
     struct token t;
     uint64_t dots = 0;
+    enum lisp_number spells;
 
-    if (read_long_integer(r, r->base, 1, form))
+    if (read_long_number(r, r->base, 1, form))
         return FORM;
     read_token(r, &t);
     if (failed(r))
         return FORM;
     while (dots < t.length && r->token[dots] == '.')
         dots++;
+    spells = t.escaped || t.colons ? LISP_NO_NUMBER : number_syntax_in(r->token, t.length, r->base);
     if (r->suppress)
         *form = LISP_NIL;
     else if (!t.escaped && dots == t.length) {
         if (dots == 1)
             return DOT;
         fail(r, start, "a name of nothing but dots");
-    } else if (!t.escaped && !t.colons && number_syntax_in(r->token, t.length, r->base) == LISP_FLOAT)
+    } else if (spells == LISP_A_FLOAT)
         *form = read_float(r, start, r->token, t.length);
-    else if (!t.escaped && !t.colons && number_syntax_in(r->token, t.length, r->base) != LISP_NOT_A_NUMBER) {
+    else if (spells == LISP_A_RATIO)
+        read_ratio(r, start, r->token, t.length, r->base, form);
+    else if (spells == LISP_AN_INTEGER) {
         int point = r->token[t.length - 1] == '.'; /* an integer with a point behind it is one in base ten */
 
-        if (!read_integer(r, start, r->token, t.length - point, point ? 10 : r->base, form))
-            fail(r, start, "a ratio, which this Lisp does not have yet");
+        read_integer(r, start, r->token, t.length - point, point ? 10 : r->base, form);
     } else {
         letters_as_asked(r, &t);
         *form = read_symbol(r, &t, start);
@@ -1284,15 +1326,16 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (c != 'R')
             number = c == 'X' ? 16 : c == 'O' ? 8 : 2;
         /* Where it is left out or passed over, the number before an R was not read: digits of any base will do. */
-        if ((r->suppress || (number >= 2 && number <= 36)) && read_long_integer(r, r->suppress ? 36 : (unsigned)number, 0, &form))
+        if ((r->suppress || (number >= 2 && number <= 36)) && read_long_number(r, r->suppress ? 36 : (unsigned)number, 0, &form))
             return form;
         read_token(r, &t);
         if (failed(r) || r->suppress)
             return LISP_NIL;
         if (number < 2 || number > 36)
             return fail(r, start, "#R with a base that is not from 2 to 36");
-        if (t.escaped || !read_integer(r, start, r->token, t.length, (unsigned)number, &form))
-            return fail(r, start, "not an integer in the base that the # asks for");
+        if (t.escaped || (!read_integer(r, start, r->token, t.length, (unsigned)number, &form) &&
+                          !read_ratio(r, start, r->token, t.length, (unsigned)number, &form)))
+            return fail(r, start, "not an integer or a ratio in the base that the # asks for");
         return form;
     case '.':
         base = lisp_stack();

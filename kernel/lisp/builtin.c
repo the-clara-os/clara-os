@@ -235,7 +235,8 @@ PREDICATE(p_keywordp, lisp_is_symbol(x) && lisp_as_symbol(x)->package == lisp_ro
 PREDICATE(p_integerp, lisp_is_integer(x))
 PREDICATE(p_fixnump, lisp_is_fixnum(x)) /* an integer that is a word by itself: of two such, EQL is EQ */
 PREDICATE(p_floatp, lisp_is_float(x))
-PREDICATE(p_numberp, lisp_is_integer(x) || lisp_is_float(x))
+PREDICATE(p_rationalp, lisp_is_rational(x))
+PREDICATE(p_numberp, lisp_is_rational(x) || lisp_is_float(x))
 PREDICATE(p_characterp, lisp_is_character(x))
 
 /* Is it a vector that is no simple vector and no simple string: one with a header (below)? Of that kind of
@@ -296,16 +297,21 @@ PRIMITIVE(p_constantp)
  * the integers leave 63: that is tried first, here and in the machine that
  * runs compiled code, and whatever it does not settle goes to integer.c.
  *
+ * A ratio is one integer over another (Julio's issue #282, rational.c): it
+ * is what a division of integers gives that does not come out even. The
+ * integers and the ratios are the rational numbers, and a sum of those is
+ * the rational that it comes to, an integer where it is one.
+ *
  * A float is a single one or a double one, and float.c does their sums.
- * Where a float meets an integer in a sum, the integer is made a float of
- * its kind first, the nearest one, which fails for an integer that is too
+ * Where a float meets a rational in a sum, the rational is made a float of
+ * its kind first, the nearest one, which fails for a rational that is too
  * large for the kind; where a single float meets a double one it is made a
  * double one, which changes nothing of it. Then the sum is done in that
  * kind and gives one of it. A comparison is of the numbers themselves: no
- * integer is rounded to be compared. */
+ * rational is rounded to be compared. */
 static int is_number(lisp x)
 {
-    return lisp_is_integer(x) || lisp_is_float(x);
+    return lisp_is_rational(x) || lisp_is_float(x);
 }
 
 #define NUMBER(x) \
@@ -340,7 +346,7 @@ static uint64_t own_bits(lisp x)
 }
 
 /* A number as the bits of a float: a double one's when `wide` says so.
- * Says 0 after failing, which an integer does that is further from zero
+ * Says 0 after failing, which a rational does that is further from zero
  * than any float of the kind. */
 static int float_bits(lisp x, int wide, uint64_t *bits)
 {
@@ -349,6 +355,14 @@ static int float_bits(lisp x, int wide, uint64_t *bits)
             return 1;
         lisp_fail_as("FLOATING-POINT-OVERFLOW", NULL, 0, "an integer of ~S bits is too large for a ~Z float",
                      lisp_fixnum((int64_t)lisp_integer_length(x)), wide ? "double" : "single");
+        return 0;
+    }
+    if (lisp_is(x, LISP_RATIO)) {
+        if (lisp_ratio_float(wide, x, bits))
+            return 1;
+        lisp_fail_as("FLOATING-POINT-OVERFLOW", NULL, 0, "a ratio of ~S bits over ~S is too large for a ~Z float",
+                     lisp_fixnum((int64_t)lisp_integer_length(lisp_as_ratio(x)->numerator)),
+                     lisp_fixnum((int64_t)lisp_integer_length(lisp_as_ratio(x)->denominator)), wide ? "double" : "single");
         return 0;
     }
     *bits = lisp_is_single(x) && wide ? lisp_float_widen(lisp_single_bits(x)) : own_bits(x);
@@ -392,6 +406,10 @@ static lisp sum_of(char which, lisp a, lisp b)
         return which == '+'   ? lisp_integer_add(a, b)
                : which == '-' ? lisp_integer_subtract(a, b)
                               : lisp_integer_multiply(a, b);
+    if (lisp_is_rational(a) && lisp_is_rational(b))
+        return which == '+'   ? lisp_rational_add(a, b)
+               : which == '-' ? lisp_rational_subtract(a, b)
+                              : lisp_rational_multiply(a, b);
     return float_sum(which, a, b, &sum) ? sum : NIL;
 }
 
@@ -424,6 +442,8 @@ PRIMITIVE(p_subtract)
     if (argc == 1) {
         if (lisp_is_integer(difference))
             return lisp_integer_negate(difference);
+        if (lisp_is(difference, LISP_RATIO))
+            return lisp_rational_subtract(lisp_fixnum(0), difference);
         return lisp_is_single(difference) ? lisp_single(lisp_single_bits(difference) ^ 0x80000000u)
                                           : lisp_double(lisp_as_double(difference)->bits ^ 1ULL << 63);
     }
@@ -499,7 +519,9 @@ static int float_divide(lisp n, lisp d, int down, lisp *quotient, lisp *remainde
 
 /* FLOOR and TRUNCATE, and MOD and REM, which are what those leave over:
  * a number divided by another, or by 1, with the quotient rounded down or
- * toward zero. */
+ * toward zero. The quotient is an integer, and what is left over is a
+ * number of the kind that the two make together: a rational of two
+ * rationals. */
 static lisp quotient_and_remainder(unsigned argc, lisp *argv, int down, unsigned which)
 {
     lisp divisor = argc > 1 ? argv[1] : lisp_fixnum(1), quotient = lisp_fixnum(0), remainder;
@@ -508,6 +530,9 @@ static lisp quotient_and_remainder(unsigned argc, lisp *argv, int down, unsigned
     NUMBER(divisor);
     if (lisp_is_integer(argv[0]) && lisp_is_integer(divisor)) {
         if (!lisp_integer_divide(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
+            return NIL;
+    } else if (lisp_is_rational(argv[0]) && lisp_is_rational(divisor)) {
+        if (!lisp_rational_divide_whole(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
             return NIL;
     } else if (!float_divide(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
         return NIL;
@@ -539,8 +564,9 @@ PRIMITIVE(p_rem)
     return quotient_and_remainder(argc, argv, 0, 1);
 }
 
-/* / of two integers gives an integer or nothing: there are no ratios to
- * give instead. */
+/* / of two integers gives an integer when the division comes out even,
+ * and the ratio of the two when it does not. By itself a number is 1
+ * divided by it. */
 PRIMITIVE(p_divide)
 {
     lisp n = argc == 1 ? lisp_fixnum(1) : argv[0], quotient, remainder;
@@ -548,16 +574,16 @@ PRIMITIVE(p_divide)
     NUMBER(argv[0]);
     for (unsigned i = argc > 1; i < argc; i++) {
         NUMBER(argv[i]);
-        if (!lisp_is_integer(n) || !lisp_is_integer(argv[i])) {
-            if (!float_sum('/', n, argv[i], &n))
+        if (lisp_is_integer(n) && lisp_is_integer(argv[i])) {
+            if (!lisp_integer_divide(n, argv[i], 0, &quotient, &remainder))
                 return NIL;
-            continue;
-        }
-        if (!lisp_integer_divide(n, argv[i], 0, &quotient, &remainder))
+            n = remainder == lisp_fixnum(0) ? quotient : lisp_rational(n, argv[i]);
+        } else if (lisp_is_rational(n) && lisp_is_rational(argv[i]))
+            n = lisp_rational_divide(n, argv[i]);
+        else if (!float_sum('/', n, argv[i], &n))
             return NIL;
-        if (remainder != lisp_fixnum(0))
-            return lisp_fail("~S divided by ~S is not an integer, and there are no ratios yet", n, argv[i]);
-        n = quotient;
+        if (n == NIL)
+            return NIL;
     }
     return n;
 }
@@ -590,6 +616,8 @@ PRIMITIVE(p_abs)
 
     if (lisp_is_integer(x))
         return lisp_integer_sign(x) < 0 ? lisp_integer_negate(x) : x;
+    if (lisp_is(x, LISP_RATIO))
+        return lisp_integer_sign(lisp_as_ratio(x)->numerator) < 0 ? lisp_rational_subtract(lisp_fixnum(0), x) : x;
     if (lisp_is_single(x))
         return lisp_single(lisp_single_bits(x) & 0x7fffffffu);
     if (lisp_is(x, LISP_DOUBLE))
@@ -597,7 +625,7 @@ PRIMITIVE(p_abs)
     return lisp_wants("a number", "NUMBER", x);
 }
 
-/* (float number [float]): a float as it is, and an integer as the single
+/* (float number [float]): a float as it is, and a rational as the single
  * float nearest to it; with a second float, either as a float of that
  * one's kind. A double float that is made a single one is the nearest. */
 PRIMITIVE(p_float)
@@ -661,7 +689,11 @@ PRIMITIVE(p_float_to_digits)
 }
 
 /* How a is to b, two numbers: below zero when it is the smaller, zero when
- * they are the same number, above when it is the larger. */
+ * they are the same number, above when it is the larger. A ratio is held
+ * against a float as the rational that the float is, and against a
+ * rational as the products that the two are over one denominator: those
+ * are made in the heap, and after failing this says 0, and the error is
+ * under way. */
 static int order(lisp a, lisp b)
 {
     int wide = lisp_is(a, LISP_DOUBLE) || lisp_is(b, LISP_DOUBLE);
@@ -669,6 +701,13 @@ static int order(lisp a, lisp b)
 
     if (lisp_is_integer(a) && lisp_is_integer(b))
         return lisp_integer_compare(a, b);
+    if (lisp_is(a, LISP_RATIO) || lisp_is(b, LISP_RATIO)) {
+        if (lisp_is_float(a))
+            a = lisp_rational_of_float(lisp_is(a, LISP_DOUBLE), own_bits(a));
+        if (lisp_is_float(b))
+            b = lisp_rational_of_float(lisp_is(b, LISP_DOUBLE), own_bits(b));
+        return a == NIL || b == NIL ? 0 : lisp_rational_compare(a, b);
+    }
     if (lisp_is_integer(b))
         return -lisp_integer_compare_float(b, lisp_is(a, LISP_DOUBLE), own_bits(a));
     if (lisp_is_integer(a))
@@ -680,7 +719,7 @@ static int order(lisp a, lisp b)
 
 /* The functions whose answer is no fraction (Julio's issue #281), which
  * float.c works out for a double float. The steps around that are SBCL's
- * (its src/code/irrat.lisp), so that the answers are: an integer and a
+ * (its src/code/irrat.lisp), so that the answers are: a rational and a
  * single float are made double floats, the function is asked, and the
  * answer is made a single float again, the nearest one, unless a double
  * float was given. Where SBCL would answer with a complex number, the root
@@ -709,7 +748,7 @@ static lisp float_made(int wide, enum lisp_float_error error, uint64_t bits)
     return error ? float_failed(error) : float_of(wide, bits);
 }
 
-/* One of those functions of a number. An integer is made a double float
+/* One of those functions of a number. A rational is made a double float
  * for the root, and for the others a single float first, the nearest one,
  * which is SBCL's way: (sin 16777217) is the sine of 16777216.0. */
 static lisp float_function(enum lisp_float_function which, lisp x)
@@ -718,7 +757,7 @@ static lisp float_function(enum lisp_float_function which, lisp x)
     enum lisp_float_error error;
 
     NUMBER(x);
-    if (lisp_is_integer(x) && which != LISP_FLOAT_ROOT) {
+    if (lisp_is_rational(x) && which != LISP_FLOAT_ROOT) {
         if (!float_bits(x, 0, &of))
             return NIL;
         x = lisp_single((uint32_t)of);
@@ -755,14 +794,65 @@ PRIMITIVE(p_tan)
     return float_function(LISP_FLOAT_TANGENT, argv[0]);
 }
 
-/* A logarithm of a number, as a double float. Says 0 after failing.
- *
- * The logarithm to the base 2 of an integer of fifty-three bits or more
- * is worked out as SBCL does it (LOG2 in its src/code/irrat.lisp), so
- * that no integer is too large to have one: the integer is its first
- * fifty-three bits, a number from a half up to one, times two to the
- * power of its length, and the logarithm is that of the first plus the
- * length. */
+/* The logarithm to the base 2 of a rational that is not below zero, as a
+ * double float. The steps are SBCL's (LOG2/NONNEGATIVE-RATIONAL in its
+ * src/code/irrat.lisp), so that the answers are its answers. An integer
+ * that fits a word of 64 bits is made a double float, the nearest, and the
+ * logarithm is that float's. A ratio between a half and two is 1 + y: its
+ * logarithm is that of 1 + y for the double float nearest to y, which
+ * keeps the digits of a ratio close to 1, whose logarithm is close to
+ * nothing. Any other rational is made a double float where it is neither
+ * too large for one nor too small. Where it is, a power of two brings it
+ * to between a half and two first, and that power is added to the
+ * logarithm of what is left: no rational is too large to have one. Says 0
+ * after failing. */
+#define LOG2_OF_E  0x3ff71547652b82feULL /* 1.4426950408889634d0 */
+#define LOG_OF_2   0x3fe62e42fefa39efULL /* 0.6931471805599453d0 */
+
+static int rational_log2(lisp x, uint64_t *bits)
+{
+    lisp top = lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->numerator : x;
+    lisp bottom = lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->denominator : lisp_fixnum(1), twice;
+    int64_t e = (int64_t)lisp_integer_length(top) - (int64_t)lisp_integer_length(bottom);
+    enum lisp_float_error error;
+    uint64_t of;
+    int near = 0;
+
+    if (lisp_is(x, LISP_RATIO) && e >= -1 && e <= 1) { /* between a half and two? Two integers as long always are */
+        twice = lisp_integer_shift(e > 0 ? bottom : top, 1);
+        if (twice == NIL)
+            return 0;
+        near = !e || (e > 0 ? lisp_integer_compare(top, twice) < 0 : lisp_integer_compare(twice, bottom) > 0);
+    }
+    if (near) {
+        lisp more = lisp_rational_subtract(x, lisp_fixnum(1));
+
+        if (more == NIL || !float_bits(more, 1, &of))
+            return 0;
+        error = lisp_float_function(LISP_FLOAT_LOG1P, of, &of);
+        if (!error)
+            error = lisp_float_divide(1, of, LOG_OF_2, bits);
+    } else if ((lisp_is_integer(x) && lisp_integer_length(x) < 64) || (e >= -1020 && e <= 1020)) {
+        if (!float_bits(x, 1, &of))
+            return 0;
+        error = lisp_float_function(LISP_FLOAT_LOG2, of, bits);
+    } else {
+        lisp scaled = e > 0 ? lisp_rational(top, lisp_integer_shift(bottom, e)) : lisp_rational(lisp_integer_shift(top, -e), bottom);
+
+        if (scaled == NIL || !float_bits(scaled, 1, &of))
+            return 0;
+        error = lisp_float_function(LISP_FLOAT_LOG2, of, &of);
+        if (!error)
+            error = lisp_float_add(1, lisp_float_of_integer(1, e), of, bits);
+    }
+    if (error)
+        float_failed(error);
+    return !error;
+}
+
+/* A logarithm of a number that is not below zero, as a double float: of a
+ * rational the one to the base 2, above, and of a float the one that is
+ * asked for. Says 0 after failing. */
 static int logarithm_of(enum lisp_float_function which, lisp x, uint64_t *bits)
 {
     enum lisp_float_error error;
@@ -772,31 +862,79 @@ static int logarithm_of(enum lisp_float_function which, lisp x, uint64_t *bits)
         complex_number("logarithm", x);
         return 0;
     }
-    if (lisp_is_integer(x) && which == LISP_FLOAT_LOG2 && lisp_integer_length(x) >= 53) {
-        int64_t length = (int64_t)lisp_integer_length(x);
-        lisp first = lisp_integer_shift(x, 53 - length);
-
-        if (first == NIL)
-            return 0;
-        of = 0x3feULL << 52 | ((uint64_t)lisp_fixnum_value(first) & ((1ULL << 52) - 1));
-        error = lisp_float_function(which, of, &of);
-        if (!error)
-            error = lisp_float_add(1, of, lisp_float_of_integer(1, length), bits);
-    } else {
-        if (!float_bits(x, 1, &of))
-            return 0;
-        error = lisp_float_function(which, of, bits);
-    }
+    if (lisp_is_rational(x))
+        return rational_log2(x, bits);
+    if (!float_bits(x, 1, &of))
+        return 0;
+    error = lisp_float_function(which, of, bits);
     if (error)
         float_failed(error);
     return !error;
 }
 
-/* (log number [base]). SBCL's steps, each of them rounded: of an integer
- * it is the logarithm to the base 2 divided by that of e, as double floats,
- * and then a single float; of a float, the natural logarithm. With a base
- * it is one logarithm divided by the other: those to the base 2 when
- * either number is an integer, the natural ones otherwise, as double
+/* Is a ratio from three quarters to five quarters? Says -1 after failing. */
+static int close_to_one(lisp x)
+{
+    lisp top = lisp_as_ratio(x)->numerator, bottom = lisp_as_ratio(x)->denominator, four, three, five;
+    int64_t e = (int64_t)lisp_integer_length(top) - (int64_t)lisp_integer_length(bottom);
+
+    if (e < -1 || e > 1)
+        return 0;
+    four = lisp_integer_shift(top, 2);
+    three = lisp_integer_multiply(bottom, lisp_fixnum(3));
+    five = lisp_integer_multiply(bottom, lisp_fixnum(5));
+    if (four == NIL || three == NIL || five == NIL)
+        return -1;
+    return lisp_integer_compare(three, four) <= 0 && lisp_integer_compare(four, five) <= 0;
+}
+
+/* The natural logarithm of one number, in SBCL's steps (LOG in the same
+ * file), each of them rounded. Of a float it is the natural logarithm, a
+ * float of its kind. Of an integer it is the logarithm to the base 2
+ * divided by that of e, as double floats, and then a single float. Of a
+ * ratio from three quarters to five quarters it is the logarithm of 1 + y
+ * for the double float nearest to the y that the ratio is more than 1; of
+ * any other ratio it is the difference of its two integers' logarithms to
+ * the base 2, divided by that of e. Both are a single float in the end. */
+static lisp natural_logarithm(lisp x)
+{
+    enum lisp_float_error error;
+    uint64_t a = 0, b = 0, bits = 0;
+    int close;
+
+    if (lisp_is_float(x))
+        return logarithm_of(LISP_FLOAT_LOG, x, &a) ? float_made(lisp_is(x, LISP_DOUBLE), LISP_FLOAT_FINE, a) : NIL;
+    if (below_zero(x))
+        return complex_number("logarithm", x);
+    if (!lisp_is(x, LISP_RATIO)) {
+        if (!rational_log2(x, &a))
+            return NIL;
+        error = lisp_float_divide(1, a, LOG2_OF_E, &bits);
+        return float_made(0, error, bits);
+    }
+    close = close_to_one(x);
+    if (close < 0)
+        return NIL;
+    if (close) {
+        lisp more = lisp_rational_subtract(x, lisp_fixnum(1));
+
+        if (more == NIL || !float_bits(more, 1, &a))
+            return NIL;
+        error = lisp_float_function(LISP_FLOAT_LOG1P, a, &bits);
+        return float_made(0, error, bits);
+    }
+    if (!rational_log2(lisp_as_ratio(x)->numerator, &a) || !rational_log2(lisp_as_ratio(x)->denominator, &b))
+        return NIL;
+    error = lisp_float_subtract(1, a, b, &bits);
+    if (!error)
+        error = lisp_float_divide(1, bits, LOG2_OF_E, &bits);
+    return float_made(0, error, bits);
+}
+
+/* (log number [base]). With a base it is one logarithm divided by the
+ * other, in SBCL's steps: those to the base 2 when either number is
+ * rational, as double floats, and the answer is a single float unless the
+ * other number is a double one; of two floats the natural ones, as double
  * floats, and as single ones when both numbers are single floats. To the
  * base zero it is zero. */
 PRIMITIVE(p_log)
@@ -809,18 +947,12 @@ PRIMITIVE(p_log)
     uint32_t s, t;
 
     NUMBER(x);
-    if (argc == 1) {
-        if (!lisp_is_integer(x))
-            return logarithm_of(LISP_FLOAT_LOG, x, &a) ? float_made(wide, LISP_FLOAT_FINE, a) : NIL;
-        if (!logarithm_of(LISP_FLOAT_LOG2, x, &a))
-            return NIL;
-        error = lisp_float_divide(1, a, 0x3ff71547652b82feULL, &bits); /* 1.4426950408889634d0 */
-        return float_made(0, error, bits);
-    }
+    if (argc == 1)
+        return natural_logarithm(x);
     NUMBER(base);
     if (!order(base, lisp_fixnum(0)))
         return float_of(wide, 0);
-    if (lisp_is_integer(x) || lisp_is_integer(base))
+    if (lisp_is_rational(x) || lisp_is_rational(base))
         which = LISP_FLOAT_LOG2;
     if (!logarithm_of(which, x, &a) || !logarithm_of(which, base, &b))
         return NIL;
@@ -834,8 +966,8 @@ PRIMITIVE(p_log)
     return float_made(wide, error, bits);
 }
 
-/* (%power base power), of which one is a float at the least: EXPT has seen
- * to that (lisp/boot.lisp). Both are made double floats, as SBCL makes
+/* (%power base power), of which one is a float or the power a ratio: EXPT
+ * has seen to that (lisp/boot.lisp). Both are made double floats, as SBCL makes
  * them for the C library's `pow`, and the answer is a single float unless
  * one of them was a double one. A number below zero has such a power only
  * when the power is a whole number. */
@@ -872,6 +1004,50 @@ PRIMITIVE(p_integer_length)
 {
     ANY_INTEGER(argv[0]);
     return lisp_fixnum((int64_t)lisp_integer_length(argv[0]));
+}
+
+/* (numerator rational) and (denominator rational): the two integers of a
+ * ratio, of which the first has the sign, and of an integer itself and 1. */
+PRIMITIVE(p_numerator)
+{
+    if (!lisp_is_rational(argv[0]))
+        return lisp_wants("a rational number", "RATIONAL", argv[0]);
+    return lisp_is(argv[0], LISP_RATIO) ? lisp_as_ratio(argv[0])->numerator : argv[0];
+}
+
+PRIMITIVE(p_denominator)
+{
+    if (!lisp_is_rational(argv[0]))
+        return lisp_wants("a rational number", "RATIONAL", argv[0]);
+    return lisp_is(argv[0], LISP_RATIO) ? lisp_as_ratio(argv[0])->denominator : lisp_fixnum(1);
+}
+
+/* (rational number): a rational as it is, and of a float the rational
+ * that it is, exactly: every float is an integer times a power of two.
+ * (rationalize number) is the simplest rational that a float stands for,
+ * the one with the smallest denominator among the numbers that are nearer
+ * to this float than to any other: a tenth for 0.1, where RATIONAL gives
+ * 13421773/134217728. */
+PRIMITIVE(p_rational)
+{
+    lisp x = argv[0];
+
+    if (lisp_is_rational(x))
+        return x;
+    if (!lisp_is_float(x))
+        return lisp_wants("a real number", "REAL", x);
+    return lisp_rational_of_float(lisp_is(x, LISP_DOUBLE), own_bits(x));
+}
+
+PRIMITIVE(p_rationalize)
+{
+    lisp x = argv[0];
+
+    if (lisp_is_rational(x))
+        return x;
+    if (!lisp_is_float(x))
+        return lisp_wants("a real number", "REAL", x);
+    return lisp_rational_simplest(lisp_is(x, LISP_DOUBLE), own_bits(x));
 }
 
 /* (%gcd a b): the greatest integer that divides both, which is never
@@ -2335,6 +2511,24 @@ static int same_shape(const struct lisp_array *a, const struct lisp_array *b)
     return a->total == b->total;
 }
 
+/* Are two numbers the same number, as = asks? Nothing is made in the
+ * heap for the answer, and so nothing fails: a hash table asks it in the
+ * middle of its own work. Two rationals are the same number exactly when
+ * they are EQL, and a ratio is a float when it is the double float that
+ * rational.c finds for it. */
+static int same_number(lisp a, lisp b)
+{
+    uint64_t bits, other;
+
+    if (lisp_is_rational(a) && lisp_is_rational(b))
+        return lisp_eql(a, b);
+    if (lisp_is(a, LISP_RATIO) || lisp_is(b, LISP_RATIO)) {
+        float_bits(lisp_is(a, LISP_RATIO) ? b : a, 1, &other); /* a float, which is a double float as it stands */
+        return lisp_ratio_double(lisp_is(a, LISP_RATIO) ? a : b, &bits) && bits == other;
+    }
+    return !order(a, b);
+}
+
 static int equalp(lisp a, lisp b)
 {
     struct lisp_array v, w;
@@ -2343,7 +2537,7 @@ static int equalp(lisp a, lisp b)
         if (a == b)
             return 1;
         if (is_number(a) || is_number(b))
-            return is_number(a) && is_number(b) && !order(a, b);
+            return is_number(a) && is_number(b) && same_number(a, b);
         if (lisp_is_character(a) || lisp_is_character(b))
             return lisp_is_character(a) && lisp_is_character(b) &&
                    lower(lisp_character_code(a)) == lower(lisp_character_code(b));
@@ -2400,7 +2594,7 @@ PRIMITIVE(p_equalp)
  * it keeps for as long as it is there, since nothing in the heap moves
  * and a world that was saved comes back with every object where it was
  * (%ADDRESS, below). A double float is its bits, of which two objects can
- * hold the same, and a bignum its pieces. For EQUAL it is made of the characters of a string and of
+ * hold the same, a bignum its pieces, and a ratio its two integers. For EQUAL it is made of the characters of a string and of
  * the first elements of a list, and for EQUALP of those without the case
  * of their letters, of the elements of a vector, and of a number's worth,
  * since 1 and 1.0 are one key there. */
@@ -2418,7 +2612,9 @@ static uint64_t mixed(uint64_t x)
 
 /* The number of a number for EQUALP: of the integer that a float is the
  * worth of, when it is the worth of one, and otherwise of its bits as a
- * double float, which every single float has exactly. */
+ * double float, which every single float has exactly. A ratio that is
+ * the worth of a double float has that one's number, and any other has
+ * the number of its two integers. */
 static uint64_t number_hash(lisp x)
 {
     uint64_t bits;
@@ -2429,6 +2625,8 @@ static uint64_t number_hash(lisp x)
     if (lisp_is(x, LISP_BIGNUM)) /* a double float that is the same number, when there is one, has its bits as its number */
         return lisp_integer_float(1, x, &bits) && !lisp_integer_compare_float(x, 1, bits) ? mixed(bits)
                                                                                            : mixed(lisp_integer_hash(x));
+    if (lisp_is(x, LISP_RATIO))
+        return mixed(lisp_ratio_double(x, &bits) ? bits : lisp_ratio_hash(x));
     float_bits(x, 1, &bits);
     if (!(bits << 1))
         return mixed(0);
@@ -2481,6 +2679,8 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
         return mixed(lisp_as_double(x)->bits);
     if (lisp_is(x, LISP_BIGNUM))
         return mixed(lisp_integer_hash(x));
+    if (lisp_is(x, LISP_RATIO))
+        return mixed(lisp_ratio_hash(x));
     return mixed(x);
 }
 
@@ -2734,7 +2934,7 @@ PRIMITIVE(p_random)
     uint64_t s[4], n, bits = 0, limit_bits;
     int wide = lisp_is(limit, LISP_DOUBLE);
 
-    if (!is_number(limit) || order(limit, lisp_fixnum(0)) <= 0)
+    if (!(lisp_is_integer(limit) || lisp_is_float(limit)) || order(limit, lisp_fixnum(0)) <= 0)
         return lisp_type_error(limit, lisp_type("(OR (INTEGER 1) (FLOAT (0)))"),
                                "RANDOM wants an integer or a float above zero, and ~S is not one", limit);
     if (!random_state(argv[1], argv[2], s))
@@ -2815,14 +3015,14 @@ PRIMITIVE(p_random_seed)
  * generic function is a STANDARD-GENERIC-FUNCTION and no plain FUNCTION.
  * An array is a STRING, a BIT-VECTOR or a VECTOR when it has one
  * dimension, by what it holds, and an ARRAY otherwise.
- * A float is a SINGLE-FLOAT or a DOUBLE-FLOAT, and an integer an INTEGER
- * when it is a fixnum and a BIGNUM when it is none. What has no class of
+ * A float is a SINGLE-FLOAT or a DOUBLE-FLOAT, an integer an INTEGER
+ * when it is a fixnum and a BIGNUM when it is none, and a ratio a RATIO. What has no class of
  * its own is a T: a thread, a lock, an event. */
 PRIMITIVE(p_type_of)
 {
     static const char *const names[] = { "INTEGER", "CHARACTER", "NULL",    "SYMBOL",       "CONS",         "STRING",
                                          "VECTOR",  "FUNCTION",  "PACKAGE", "SINGLE-FLOAT", "DOUBLE-FLOAT", "T",
-                                         "BIT-VECTOR", "ARRAY", "BIGNUM" };
+                                         "BIT-VECTOR", "ARRAY", "BIGNUM", "RATIO" };
     static lisp symbols[sizeof names / sizeof names[0]]; /* found once in a boot: symbols of COMMON-LISP, which stay */
     lisp x = lisp_carried(argv[0]) ? lisp_carried(argv[0]) : argv[0];
     struct lisp_array a;
@@ -2846,6 +3046,7 @@ PRIMITIVE(p_type_of)
         : lisp_is_single(x)           ? 9
         : lisp_is(x, LISP_DOUBLE)     ? 10
         : lisp_is(x, LISP_BIGNUM)     ? 14
+        : lisp_is(x, LISP_RATIO)      ? 15
                                       : 11;
     if (!symbols[i])
         symbols[i] = lisp_symbol_in(lisp_roots.common_lisp, names[i], 1);
@@ -3915,6 +4116,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "INTEGERP", p_integerp, 1, 1 },
     { "%FIXNUMP", p_fixnump, 1, 1 },
     { "NUMBERP", p_numberp, 1, 1 },
+    { "RATIONALP", p_rationalp, 1, 1 },
     { "FLOATP", p_floatp, 1, 1 },
     { "CHARACTERP", p_characterp, 1, 1 },
     { "STRINGP", p_stringp, 1, 1 },
@@ -3944,6 +4146,10 @@ const struct lisp_primitive lisp_primitives[] = {
     { "ISQRT", p_isqrt, 1, 1 },
     { "INTEGER-LENGTH", p_integer_length, 1, 1 },
     { "%GCD", p_gcd, 2, 2 },
+    { "NUMERATOR", p_numerator, 1, 1 },
+    { "DENOMINATOR", p_denominator, 1, 1 },
+    { "RATIONAL", p_rational, 1, 1 },
+    { "RATIONALIZE", p_rationalize, 1, 1 },
     { "%TIMES", p_times, 1, 1 },
     { "EXP", p_exp, 1, 1 },
     { "LOG", p_log, 1, 2 },

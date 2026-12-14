@@ -54,7 +54,7 @@
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
-          number real rational integer fixnum bignum character symbol keyword boolean
+          number real integer fixnum bignum ratio character symbol keyword boolean
           single-float double-float short-float long-float
           sequence array package stream satisfies))
 
@@ -401,6 +401,7 @@
 (define-class 'standard-object 'standard-class (list (find-class 't)))
 (dolist (row '((structure-object t)
                (number t) (real number) (rational real) (integer rational) (fixnum integer) (bignum integer)
+               (ratio rational)
                (float real) (single-float float) (double-float float)
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
@@ -452,7 +453,7 @@
 ;;;              for what is no vector;
 ;;;   VAGUE      and a class and a range as it was written, for the numbers
 ;;;              of that class in the range that are no integers: the
-;;;              floats of it. There are no other such numbers here.
+;;;              ratios and the floats of it.
 ;;;
 ;;; Two forms that are EQUAL are one type, so what cannot be said in full
 ;;; stays in the form as it was written.
@@ -465,29 +466,34 @@
 ;; An end of a range of numbers as it is written: * or nothing for none,
 ;; an integer, or (integer) for one that is itself outside. What comes
 ;; back is the last integer inside, or NIL. A range of numbers that are
-;; not all integers can end at a float as well: FLOATS says so.
-(defun bound (written low &optional floats)
-  (cond ((or (null written) (eq written '*)) nil)
-        ((integerp written) written)
-        ((and (consp written) (integerp (car written)) (null (cdr written)))
-         (if low (1+ (car written)) (1- (car written))))
-        ((and floats (floatp written)) (whole-bound written low nil))
-        ((and floats (consp written) (floatp (car written)) (null (cdr written)))
-         (whole-bound (car written) low t))
-        (floats (error "~S is not where a range of numbers ends: a number is, (number), and *" written))
-        (t (error "~S is not where a range of numbers ends: an integer is, (integer), and *" written))))
+;; not all integers can end at a number that is no integer: KIND says
+;; which, RATIONAL for a ratio and REAL for a ratio or a float.
+(defun bound (written low &optional kind)
+  (flet ((of-kind (number)
+           (if (eq kind 'rational) (rationalp number) (and kind (realp number)))))
+    (cond ((or (null written) (eq written '*)) nil)
+          ((integerp written) written)
+          ((and (consp written) (integerp (car written)) (null (cdr written)))
+           (if low (1+ (car written)) (1- (car written))))
+          ((of-kind written) (whole-bound written low nil))
+          ((and (consp written) (of-kind (car written)) (null (cdr written)))
+           (whole-bound (car written) low t))
+          ((eq kind 'rational)
+           (error "~S is not where a range of rational numbers ends: an integer or a ratio is, (number), and *" written))
+          (kind (error "~S is not where a range of numbers ends: a number is, (number), and *" written))
+          (t (error "~S is not where a range of numbers ends: an integer is, (integer), and *" written)))))
 
-;; The last integer inside a range that ends at a float: the float itself
-;; when it is a whole number and counts, and the next integer inward when
-;; it does not.
-(defun whole-bound (float low outside)
-  (let* ((whole (floor float)) (rest (- float whole)))
+;; The last integer inside a range that ends at a number which is no
+;; integer, or at a float: the number itself when it is a whole number and
+;; counts, and the next integer inward when it does not.
+(defun whole-bound (number low outside)
+  (let* ((whole (floor number)) (rest (- number whole)))
     (cond (low (if (and (= rest 0) (not outside)) whole (1+ whole)))
           ((and (= rest 0) outside) (1- whole))
           (t whole))))
 
 ;; Whether a number is in a range as it is written: nothing is rounded,
-;; a float and an integer are compared as the numbers that they are.
+;; a float and a rational are compared as the numbers that they are.
 (defun within-p (number low high)
   (and (cond ((or (null low) (eq low '*)) t)
              ((consp low) (> number (car low)))
@@ -498,11 +504,12 @@
 
 ;; Where a range of numbers can end, as it is written.
 (defun end-p (written)
-  (or (null written) (eq written '*) (numberp written)
-      (and (consp written) (numberp (car written)) (null (cdr written)))))
+  (or (null written) (eq written '*) (realp written)
+      (and (consp written) (realp (car written)) (null (cdr written)))))
 
 ;; A type of numbers that are not all integers, with a range or without:
-;; the integers of the range, for a type that has any, and its floats.
+;; the integers of the range, for a type that has any, and its ratios and
+;; floats.
 ;; SHORT-FLOAT is SINGLE-FLOAT and LONG-FLOAT is DOUBLE-FLOAT, as SBCL
 ;; has them.
 (defun number-type (name arguments)
@@ -511,9 +518,9 @@
     (cond ((and (member low '(nil *)) (member high '(nil *)))
            (list 'class class))
           ((eq name 'rational)
-           (list 'or (list 'integer (bound low t) (bound high nil)) (list 'vague class low high)))
+           (list 'or (list 'integer (bound low t 'rational) (bound high nil 'rational)) (list 'vague class low high)))
           ((eq name 'real)
-           (list 'or (list 'integer (bound low t t) (bound high nil t)) (list 'vague class low high)))
+           (list 'or (list 'integer (bound low t 'real) (bound high nil 'real)) (list 'vague class low high)))
           ((and (end-p low) (end-p high))
            (list 'vague class low high))
           (t (error "~S is not where a range of numbers ends: a number is, (number), and *"
@@ -536,7 +543,7 @@
   (if (consp written)
       (and (member (car written) '(unsigned-byte signed-byte))
            (consp (cdr written)) (integerp (cadr written)) (> (cadr written) 1) (null (cddr written)))
-      (member written '(fixnum bignum integer float single-float double-float number real rational))))
+      (member written '(fixnum bignum integer ratio float single-float double-float number real rational))))
 
 ;; What is said of the elements of an array, as the kind of array that
 ;; holds them: CHARACTER for a type of characters, which is a string, BIT
@@ -631,7 +638,7 @@
                            (or (not (integerp (cadr form))) (>= object (cadr form)))
                            (or (not (integerp (caddr form))) (<= object (caddr form)))))
              (keyword (keywordp object))
-             (vague (and (floatp object)
+             (vague (and (realp object) (not (integerp object))
                          (subclass-p (class-of object) (cadr form))
                          (within-p object (caddr form) (cadddr form))))
              (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
@@ -740,10 +747,9 @@
 ;;;     standing for the objects that are of every class of IN and of
 ;;;     none of OUT.
 ;;;
-;;; What is no vector, an array that is not simple and a number that is
-;;; neither an integer nor a float are not to be had here, and are in the
-;;; sets all the same: a type means what it means in Common Lisp, so
-;;; RATIONAL is not inside INTEGER, and VECTOR not inside SIMPLE-VECTOR.
+;;; A number that is neither rational nor a float is not to be had here,
+;;; and is in the sets all the same: a type means what it means in Common
+;;; Lisp, so NUMBER is not inside REAL.
 ;;;
 ;;; Some types have no set. What a function of SATISFIES says is not
 ;;; known, a MEMBER of something that is no integer, character or symbol
@@ -963,17 +969,19 @@
                                       (cons (cons nil nil) (cons nil nil))))
                                 '(character character t t bit bit))))
            (others () (put set 6 (list (cons (list class) nil))))
-           ;; The floats are the single ones and the double ones and no others, and the numbers that are
-           ;; REAL are those and the rational ones: said here, since no list of classes says that two
-           ;; classes are all there is of a third.
+           ;; The floats are the single ones and the double ones and no others, the rational numbers are
+           ;; the integers and the ratios, and the numbers that are REAL are those and the floats: said
+           ;; here, since no list of classes says that two classes are all there is of a third.
+           (ratios () (put set 6 (append (nth 6 set) (list (cons (list (find-class 'ratio)) nil)))))
            (floats () (put set 6 (append (nth 6 set)
                                          (list (cons (list (find-class 'single-float)) nil)
                                                (cons (list (find-class 'double-float)) nil))))))
       (if (eq (get name 'class) class)
           (case name
             ((t) (setq set (set-not set)))
-            ((number rational) (integers) (others))
-            (real (integers) (put set 6 (list (cons (list (find-class 'rational)) nil))) (floats))
+            (number (integers) (others))
+            (rational (integers) (ratios))
+            (real (integers) (ratios) (floats))
             (float (floats))
             (integer (integers))
             (fixnum (put set 0 (list (cons *least* *most*))))
@@ -1106,7 +1114,7 @@
            (float object 1.0))
           ((and (numberp object) (subtypep type 'double-float))
            (float object 1.0d0))
-          ((and (integerp object) (subtypep type 'float))
+          ((and (rationalp object) (subtypep type 'float))
            (float object))
           (t (error "~S cannot be made into the type ~S" object type)))))
 

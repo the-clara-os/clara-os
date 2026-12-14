@@ -44,6 +44,7 @@
   (cl:typecase object
     (cl:fixnum 'integer) ; SBCL's fixnums are the kernel's: 62 bits and a sign
     (cl:integer 'bignum)
+    (cl:ratio 'ratio)
     (cl:single-float 'single-float)
     (cl:double-float 'double-float)
     (cl:character 'character)

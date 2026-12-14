@@ -1532,6 +1532,20 @@ Rules:
     and SBCL answers with an infinity: `(sqrt (expt 10 100))` and `(expt
     2.0 (expt 2 70))` did. Such a form goes into the evaluator's texts
     (kernel/lisp/lisp.c), where the answer is this Lisp's own.
+  - The same goes for what the two SBCLs answer differently, the Mac's
+    2.6.10 and the container's 2.6.0. I found these with the ratios:
+    - a float divided by zero, `(/ 1/2 0.0)`, which does not stop the
+      processor there either;
+    - a float smaller than the usual ones: SBCL 2.6.0 reads `1e-45` as 0
+      and writes such a float another way;
+    - a LOG or a power that is a double float, whose last digit is the C
+      library's: `(log 1/3 2d0)` differs between the two;
+    - `0/0`, which SBCL 2.6.0 reads as 0, and `(/ 0 1/2 0)`, which is 0
+      there;
+    - `(float 33554435/2)`, which SBCL 2.6.0 rounds the wrong way.
+    Ask both SBCLs for a new entry before it goes in, and the kernel
+    compiled and walked. An entry's answer has one line for each value,
+    and a string with a line break in it has two.
 - Counts (lisp/boot.lisp; Julio's issue #410; DESIGN.md has what was
   decided). DOTIMES hands a count that is not written out as an integer
   through %TIMES when the loop begins, a function in C (builtin.c) that
@@ -2067,7 +2081,7 @@ Rules:
   tokens of many digits, and every kind of error by its type, with and
   without a collection at every safe point and with the sanitizers:
   ROADMAP.md says how it was done and what counts as agreeing, since
-  SBCL has integers and ratios that are not here (issue #413 is
+  SBCL had integers and ratios that were not here then (issue #413 is
   about having that done at every run). The evaluator's texts hold the
   edges on both processors at every boot, and are few on purpose; the
   reader's and the printer's texts have the forms of a float;
@@ -2079,7 +2093,8 @@ Rules:
   power with a float in it to the substrate (below). In lisp/clos.lisp the
   floats of a type are the form `vague`, a class and a range as it was
   written, and `class-set` says that REAL is RATIONAL and the two kinds
-  of float and that FLOAT is those two, which no list of classes says;
+  of float, that FLOAT is those two and that RATIONAL is the integers
+  and the ratios, which no list of classes says;
   the names of the float types are among what chance writes for
   SUBTYPEP and TYPEP in the host tests, and a MEMBER of a float is not,
   being one object of endlessly many alike to a set.
@@ -2479,9 +2494,8 @@ Rules:
   `(:arguments ...)` that can be left out, for an argument that the
   generic function has no parameter for, which is what it says itself
   here and in the standard, and NIL in SBCL when the generic function
-  takes more arguments after it. A form of the transcript has no
-  ratio, which the kernel does not read;
-  and a DEFGENERIC that is evaluated again there has no `:method` in the
+  takes more arguments after it.
+  A DEFGENERIC that is evaluated again there has no `:method` in the
   earlier one, since SBCL takes the methods of an earlier DEFGENERIC
   away and this file leaves them (issue #268). The
   name of a generic function in the transcript is held against the whole
@@ -2738,7 +2752,16 @@ Rules:
   `texts once more in`: until 0.0.117 a boot could stop collecting
   after the text that breaks a loop from the keyboard, and was shorter
   by what it was spared (issue #443), so a kernel older than that is
-  held against a newer one by boots whose lines agree.
+  held against a newer one by boots whose lines agree. It came a third
+  time with 0.0.159, and no page had anything to do with it: the
+  sixteenth type of object made the compiler write the collector's
+  switch over the types as a jump through a table of addresses, and the
+  emulator looks every such jump up. 300 collections took 1,870 ms
+  where they had taken 1,430, and the boot a quarter longer, with
+  nothing of that where the Mac runs the machine itself. How long an
+  object is comes from a table since (`g_extent`, heap.c). After a new
+  type, or a change to that file, `llvm-objdump -d` on the kernel must
+  show no `br` between `lisp_heap_init` and `lisp_cons`.
 - The other files in lisp/ are the world, and each has to load under
   SBCL as it stands: the subset of Common Lisp that the evaluator has,
   no name of Common Lisp's given a new meaning (LISTEN is one), and the
@@ -4207,10 +4230,10 @@ Rules:
     nothing of the two kinds. `word-of` in lisp/native.lisp takes
     integers of up to 60 bits.
   - The reader takes an integer of any number of digits from the text
-    itself (`read_long_integer` in read.c), since a token holds 255
+    itself (`read_long_number` in read.c), since a token holds 255
     characters (`LISP_TOKEN_MAX`): a name, a float and a number with a
-    letter in it stay inside a token. Ratios and complex numbers, when
-    they come, are read from there too.
+    letter in it stay inside a token. A ratio that long is read there
+    too, and complex numbers, when they come, go the same way.
   - The printer asks `lisp_integer_digits` for the digits and writes the
     sign itself. FORMAT's `~D`, `~B`, `~O`, `~X` and `~R` go through
     the printer, so they take any integer.
@@ -4225,6 +4248,67 @@ Rules:
     forms at a kernel, with answers that are SBCL's. A new function of
     integer.c gets a rule in `integer_rules`: I planted 55 mistakes in
     integer.c and the rules noticed the 53 that change an answer.
+- Ratios (issue #282; DESIGN.md has what I decided, "Ratios").
+  - A ratio is an object of the type `LISP_RATIO` that holds two
+    integers: no divisor in common, the lower one 2 or more, the sign on
+    the upper one. What comes out with 1 below is the integer, so no
+    rational has two forms, and EQL, EQUAL, the hash tables and CASE
+    rely on that. `lisp_rational(top, bottom)` makes a rational of any
+    two integers, the lower one not zero. Nothing else outside
+    kernel/lisp/rational.c makes a ratio.
+  - `lisp_is_rational` takes integers and ratios, `lisp_is_integer`
+    integers alone. Code that takes whatever is no float for an integer
+    is wrong since 0.0.159. The reader's `lisp_number_syntax` says
+    which of `enum lisp_number` a token is: no number, an integer, a
+    ratio or a float.
+  - A function of rational.c takes rationals of either kind and returns
+    NIL after failing, with the error under way.
+    `lisp_rational_compare` says 0 then, and
+    `lisp_rational_divide_whole` and `lisp_ratio_float` say 0. Check
+    every result before the next step.
+  - Nothing in rational.c reaches a safe point. A greatest common
+    divisor makes an integer at every step, so a sum of long ratios
+    leaves tens of kilobytes behind. A loop in C over many of them has
+    to collect where it holds on to nothing, as `rational_selftest`
+    does: without that the self-test grew the heap to 15 MiB, and the
+    first session's saved world no longer fit its disk.
+  - A ratio and a float: `float_bits` makes the nearest float, and
+    `order` compares the two as the rationals that they are. EQUALP and
+    its hash go by `lisp_ratio_double`, which says whether a ratio is a
+    double float exactly and makes nothing in the heap.
+  - LOG and RATIONALIZE follow SBCL's steps, so that the answers are
+    SBCL's: LOG in src/code/irrat.lisp and RATIONALIZE in
+    src/code/target-float.lisp of SBCL 2.6.10. The source is on the Mac
+    under /opt/homebrew/Cellar/sbcl. Read it before changing either: I
+    followed an older LOG from memory first, and it differed in the last
+    digit of a double float. float.c has `LISP_FLOAT_LOG1P` for LOG.
+  - The reader makes a ratio of a token in `read_ratio`, and of a longer
+    one in `read_long_number`. A sign under the line, a second slash
+    and a point make a symbol, as in SBCL, and the printer writes such a
+    name between bars. `print_rational` writes both kinds of rational.
+  - In lisp/clos.lisp RATIO is a row of the classes, `class-set` knows
+    the ratios as a set of their own, and `bound` takes a ratio for the
+    end of a range of RATIONAL, REAL or FLOAT. `rational` is not among
+    the names that the file exports: the kernel has the function, and
+    the host tests refuse a name that is exported twice.
+  - An image (kernel/lisp/image.c) knows the type: `FORMAT` is 13.
+  - Where the tests are: kernel/lisp/lisp.c has `rational_selftest`,
+    405 pairs held against `rational_rules`, at every boot, in the ANSI
+    program and under the sanitizers; rows of `forms` and `refused`;
+    three rows of `evaluations` and six of `compilations`.
+    tools/language.txt types 215 forms at a kernel. The ANSI program
+    runs the reader's rows and the two self-tests in C, and not
+    `evaluations` or `compilations`: `make sanitize` and a boot run
+    those. `chance_integer` takes `INTEGER_PIECES` pieces at the most:
+    one more wrote past its buffer, and only the stack protector of the
+    host program said so.
+  - Planted mistakes: 68, one at a time, with a scratch tool. The
+    self-tests at the start stop 40, `evaluations` and `compilations`
+    25, and three change no answer. The first round let four through,
+    which says where the rows were thin: EQUALP of a ratio and a float
+    that are not the same number, and LOG of a ratio close to 1. A row
+    that asks for a LOG or a power asks in double floats too: a single
+    float hides a lost digit.
 - A new special form is a function `sf_name(args, env)` in eval.c and a
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in
