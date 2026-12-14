@@ -9062,6 +9062,111 @@ CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
 - **`make test`** passes in 864 s, and `make sanitize` in
   104 s.
 
+## Default initargs of a condition, and a DEFTYPE that takes a list apart (decided for issues #303 and #307, 2026-12-14)
+
+Two refusals went: `(:default-initargs ...)` in DEFINE-CONDITION, and a
+list among the parameters of DEFTYPE.
+
+### `:DEFAULT-INITARGS` in DEFINE-CONDITION (#303, 0.0.161)
+
+- **What it does.** `(:default-initargs :left 0)` gives the key `:left`
+  a value for when MAKE-CONDITION is not given it. ERROR, SIGNAL, WARN
+  and CERROR make a condition of a type's name through MAKE-CONDITION,
+  so they have it too.
+- **The form is kept as a function** and called each time a condition
+  is made without the key, as an `:initform` is: `(:default-initargs
+  :n (incf *count*))` counts those conditions. It sees the variables
+  around the DEFINE-CONDITION.
+- **The nearest type says it.** A type's own defaults come first, then
+  those of the types above it, in the order that the slots are gathered
+  in (`%default-initargs`, lisp/boot.lisp). A key that a nearer type
+  gave counts as given, so the form of a type further up is not
+  evaluated. SBCL answers the same.
+- **A default comes before an `:initform`**, as in DEFCLASS: the slot
+  has the default's value.
+- **A key that fills no slot is refused** when a condition is made, in
+  the words that MAKE-CONDITION has for such a key when it is given.
+  Two ways:
+  - Refuse it. I took this one: MAKE-CONDITION refuses such a key here
+    already, and a default that can reach no slot is a mistake in the
+    definition.
+  - Pass over it, as SBCL does. SBCL passes over such a key when it is
+    given, too.
+- **A key without a form**, `(:default-initargs :n)`, is refused when
+  the definition is expanded. SBCL refuses it too.
+- **The same key twice in one option**: the first counts here and the
+  last in SBCL. The standard says nothing of it for conditions, and
+  calls it an error for DEFCLASS. No test asks for it.
+
+### The parameters of DEFTYPE are a macro's (#307, 0.0.162)
+
+- **What it does.** A parameter of DEFTYPE can be a list, which takes
+  an argument apart: after `(deftype pair-of ((first second)) (list
+  'cons first second))`, a `(pair-of (integer string))` is a cons of an
+  integer and a string. `&key` inside such a list, a dotted list,
+  `&aux`, `&body`, `&whole` and `&environment` work as in SBCL.
+- **Through DESTRUCTURING-BIND.** The function that DEFTYPE keeps takes
+  the arguments as a list and binds the parameters with
+  DESTRUCTURING-BIND, which the evaluator and the compiler have. Two
+  ways:
+  - That one, taken: one place knows a macro's parameters.
+  - A walk of the parameters in lisp/clos.lisp that writes a LAMBDA,
+    as before, with a LET for each list. It would know the parameters
+    a second time.
+- **`*` for what is left out**, inside a list as well, as in SBCL:
+  `(deftype in-list ((a &optional b)) ...)` has `*` for `b` in
+  `(in-list (1))`. `starred-parameters` in lisp/clos.lisp writes `'*`
+  after each name that can be left out and says nothing else.
+- **`&whole`** is the type as it was written, the name with its
+  arguments. DESTRUCTURING-BIND would give the arguments alone, so
+  DEFTYPE takes `&whole` off the front and binds it itself.
+- **`&environment`** is NIL: TYPEP takes an environment and does not
+  look at it. DEFTYPE takes the parameter out and binds it itself.
+- **A documentation string** stays where a function has it, before the
+  DESTRUCTURING-BIND, so a declaration can come after it.
+- **The wrong number of arguments** is DESTRUCTURING-BIND's error:
+  `(typep 1 '(pair-of (integer)))` says "DESTRUCTURING-BIND got too few
+  arguments". SBCL signals an error too, in other words.
+
+### How I checked them
+
+- **The evaluator's self-test** has three texts more for the defaults:
+  what a condition has that is made with a key and without, by ERROR
+  and by SIGNAL, below a type that says a default and below one that
+  says another; a key without a form; and a key that fills no slot.
+  The text that expected the refusal of `:default-initargs` expects
+  that of `:metaclass` now.
+- **tools/language.txt** has 41 entries more: ten for the defaults and
+  31 for DEFTYPE. Three are refusals, which SBCL refuses too. SBCL 2.6.10, SBCL
+  2.6.0 and a kernel, compiled and walked, answer each the same.
+- **The host tests** make 134,848 checks under SBCL 2.6.10 and
+  134,840 under SBCL 2.6.0 in CI's container, and none fails. Eleven
+  are new, for DEFTYPE in lisp/clos.lisp: ten held against SBCL's
+  answers and one against the answers written out. There lisp/clos.lisp
+  runs in SBCL, so the wrong number of arguments has SBCL's words, and
+  tools/language.txt asks a kernel for this system's.
+- **Planted mistakes.** I planted 14, one at a time: six in the defaults
+  and eight in DEFTYPE. The evaluator's self-test stopped the six, and
+  tools/language.txt six of DEFTYPE's. Two passed. One was in a key of
+  `&key` whose name is a list with a part that can be left out, and an
+  entry asks for that now. The other changes no answer: without the
+  documentation string taken out, DESTRUCTURING-BIND here takes a
+  declaration after a string all the same.
+- **The ANSI suite.** 16,953 of its 21,953 tests pass in CI's container,
+  where 0.0.160 passes 16,903. The 50 that pass now are in the chapter on
+  conditions: the suite defines three of its conditions with
+  `:default-initargs`, and every test of those three stopped there. None
+  that passed on 0.0.159 stopped.
+- **`make test`** passes in 869 s, and `make sanitize` in
+  107 s. Two emulated GC stress boots of this build and two of
+  main ran at once: 847 s and 862 s against main's 878 and 881, 3% less.
+  0.0.160 was 7% less than main. The first pass makes 120,913 collections
+  in 770 texts, where 0.0.160 makes 105,696 in 767. That pass walks the
+  code and makes a collection at every step, and MAKE-CONDITION now asks
+  the types above a condition's own for their defaults each time. I did
+  not measure how the 15,217 more divide between the three new texts
+  and the texts that were there and make a condition.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

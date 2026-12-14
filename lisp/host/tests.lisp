@@ -2475,6 +2475,21 @@
   ;; a name that is a class cannot be given another meaning as a type, nor can what is no name
   (check '("error: PARCEL is a class, and cannot be defined as a type as well") (ours "(deftype parcel () 'cons)"))
   (check '("error: 5 cannot be the name of a type") (ours "(deftype 5 () 'cons)"))
+  ;; the parameters of DEFTYPE are a macro's: a list takes an argument apart, and one that can be left
+  ;; out is * when it is, inside such a list too (Julio's issue #307)
+  (dolist (text '("(deftype pair-of ((first second)) (list 'cons first second))"
+                  "(list (typep '(1 . \"one\") '(pair-of (integer string))) (typep '(1 . 2) '(pair-of (integer string))))"
+                  "(deftype in-list ((a &optional b)) (declare (ignore a)) (if (eq b '*) 'integer 'string))"
+                  "(list (typep 1 '(in-list (1))) (typep 1 '(in-list (1 2))))"
+                  "(deftype ranged (&key low (high 9)) `(integer ,low ,high))"
+                  "(list (typep 5 'ranged) (typep 5 '(ranged :low 6)) (typep 5 '(ranged :high 4)) (typep 5 '(ranged :low 0 :high 5)))"
+                  "(deftype nested-key ((&key (a 'integer) b)) (if (eq b '*) a 'string))"
+                  "(list (typep 1 '(nested-key ())) (typep 1 '(nested-key (:b 1))))"
+                  "(deftype whole-of (&whole w a) (declare (ignore a)) `(eql ,(length w)))"
+                  "(typep 2 '(whole-of 5))"))
+    (check (ours text) (answer-of text *theirs*)))
+  (check '("((T NIL) (T NIL) (T NIL NIL T) (T NIL) T)")
+         (ours "(list (list (typep '(1 . \"one\") '(pair-of (integer string))) (typep '(1 . 2) '(pair-of (integer string)))) (list (typep 1 '(in-list (1))) (typep 1 '(in-list (1 2)))) (list (typep 5 'ranged) (typep 5 '(ranged :low 6)) (typep 5 '(ranged :high 4)) (typep 5 '(ranged :low 0 :high 5))) (list (typep 1 '(nested-key ())) (typep 1 '(nested-key (:b 1)))) (typep 2 '(whole-of 5)))"))
   (check '("error: \"vector\" is not a type") (ours "(typep 5 \"vector\")"))
   (check '("error: -1 is not a number of bits") (ours "(typep 5 '(unsigned-byte -1))"))
   (check '("error: (MOD 0) is not a type: MOD takes an integer above 0") (ours "(typep 5 '(mod 0))"))

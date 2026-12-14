@@ -717,8 +717,10 @@
 
 ;; (deftype name (parameter...) form...): the name is a type from then on,
 ;; the one that the forms give, and with arguments, (name argument...),
-;; when it has parameters. One that can be left out is * when it is, as
-;; in the types of the language's own.
+;; when it has parameters. The parameters are a macro's: one can be a
+;; list, which takes an argument apart (Julio's issue #307). One that can
+;; be left out is * when it is, as in the types of the language's own,
+;; inside such a list as well.
 (defun define-type (name function)
   (cond ((not (and name (symbolp name)))
          (error "~S cannot be the name of a type" name))
@@ -729,16 +731,55 @@
   (setf (get name 'deftype) function)
   name)
 
-(defmacro deftype (name lambda-list &body body)
+;; The parameters of a DEFTYPE with * written out for each that can be
+;; left out and says nothing else: a name after &OPTIONAL or &KEY, or a
+;; list of a name alone. A parameter that is a list where a name could
+;; stand takes an argument apart, and is gone through the same way.
+(defun starred-parameters (lambda-list)
   (let ((parameters nil) (stage 0))
-    (dolist (parameter lambda-list)
-      (cond ((member parameter '(&optional &key)) (setq stage 1))
-            ((member parameter '(&rest &body &aux &allow-other-keys)) (setq stage 2)))
-      (push (if (and (= stage 1) (symbolp parameter) (not (member parameter '(&optional &key))))
-                (list parameter ''*)
-                parameter)
-            parameters))
-    `(define-type ',name (lambda ,(reverse parameters) ,@body))))
+    (do ((rest lambda-list (cdr rest))) ((atom rest) (nconc (nreverse parameters) rest))
+      (let ((parameter (car rest)))
+        (cond ((member parameter '(&optional &key)) (setq stage 1))
+              ((member parameter '(&rest &body &aux &allow-other-keys &whole &environment)) (setq stage 2)))
+        (push (cond ((member parameter '(&optional &key &rest &body &aux &allow-other-keys &whole &environment))
+                     parameter)
+                    ((= stage 0) (if (consp parameter) (starred-parameters parameter) parameter))
+                    ((= stage 2) parameter)
+                    ((symbolp parameter) (list parameter ''*))
+                    ((null (cdr parameter)) (list (starred-name (car parameter)) ''*))
+                    (t (cons (starred-name (car parameter)) (cdr parameter))))
+              parameters)))))
+
+;; The name of a parameter that can be left out: a name, a list that takes
+;; the argument apart, or after &KEY (keyword name), where the name can be
+;; such a list.
+(defun starred-name (name)
+  (cond ((atom name) name)
+        ((and (keywordp (car name)) (consp (cdr name)) (null (cddr name)))
+         (list (car name) (if (consp (cadr name)) (starred-parameters (cadr name)) (cadr name))))
+        (t (starred-parameters name))))
+
+(defmacro deftype (name lambda-list &body body)
+  (let ((arguments (gensym)) (outside nil)
+        (documentation (if (and (stringp (car body)) (cdr body)) (list (car body)))))
+    ;; &WHOLE, at the front, is the type as it was written, the name with its arguments, and
+    ;; &ENVIRONMENT is NIL: DESTRUCTURING-BIND has neither of the two that way
+    (when (and (consp lambda-list) (eq (car lambda-list) '&whole))
+      (push (list (cadr lambda-list) `(cons ',name ,arguments)) outside)
+      (setq lambda-list (cddr lambda-list)))
+    (do ((rest lambda-list (cdr rest)) (kept nil))
+        ((atom rest) (setq lambda-list (nconc (nreverse kept) rest)))
+      (cond ((eq (car rest) '&environment)
+             (push (list (cadr rest) nil) outside)
+             (setq rest (cdr rest)))
+            (t (push (car rest) kept))))
+    (when documentation
+      (setq body (cdr body)))
+    `(define-type ',name
+       (lambda (&rest ,arguments)
+         ,@documentation
+         (let ,outside
+           (destructuring-bind ,(starred-parameters lambda-list) ,arguments ,@body))))))
 
 ;; (check-type place type): nothing when the value of the place is of the
 ;; type, and an error that says what it is and what it should be when it

@@ -3067,8 +3067,22 @@
                  (with-output-to-string (stream)
                    (funcall report condition stream))))))))
 
+;; What (:DEFAULT-INITARGS key form ...) says for a type of condition and
+;; for the types above it, the type's own first: a list of (key function),
+;; where the function gives the value of the form.
+(defun %default-initargs (type)
+  (append (get type '%default-initargs)
+          (mapcan #'%default-initargs (car (get type '%condition)))))
+
+;; A key that MAKE-CONDITION was not given has the value of its form in
+;; :DEFAULT-INITARGS, which is evaluated each time, and that of the type
+;; nearest to the condition's own when several say one: the forms of the
+;; others are not evaluated then.
 (defun make-condition (type &rest arguments)
   (let ((slots (%slots type)) (values nil))
+    (dolist (default (%default-initargs type))
+      (unless (%supplied arguments (car default))
+        (setq arguments (append arguments (list (car default) (funcall (cadr default)))))))
     (do ((rest arguments (cddr rest))) ((null rest))
       (unless (some (lambda (slot) (eq (cadr slot) (car rest))) slots)
         (error "a condition of the type ~S has no slot that ~S is the argument for"
@@ -3110,18 +3124,26 @@
                               readers))))))
 
 (defmacro define-condition (name parents slots &rest options)
-  (let ((report nil))
+  (let ((report nil) (defaults nil))
     (dolist (option options)
       (cond ((eq (car option) :report)
              (setq report (if (or (stringp (cadr option)) (symbolp (cadr option)))
                               `',(cadr option)
                               `(function ,(cadr option)))))
+            ((eq (car option) :default-initargs)
+             (do ((rest (cdr option) (cddr rest))) ((null rest))
+               (unless (consp (cdr rest))
+                 (error "DEFINE-CONDITION wants a form after each key of :DEFAULT-INITARGS, and ~S has none"
+                        (car rest)))
+               (setq defaults
+                     (append defaults (list `(list ',(car rest) (lambda () ,(cadr rest))))))))
             ((not (eq (car option) :documentation))
              (error "DEFINE-CONDITION with ~S, which is not here yet" (car option)))))
     `(progn
        (%put ',name '%condition
              (list ',(or parents '(condition)) ,@(mapcar #'%slot-form slots)))
        (%put ',name '%report ,report)
+       (%put ',name '%default-initargs (list ,@defaults))
        ,@(mapcan #'%slot-readers slots)
        ',name)))
 

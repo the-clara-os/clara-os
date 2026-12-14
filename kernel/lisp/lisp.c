@@ -2735,8 +2735,27 @@ static const struct {
       " :format-control \"x ~D\" :format-arguments '(1))) (princ-to-string (make-condition"
       " 'own-words :format-control \"x\")) (princ-to-string (make-condition 'spilt))))",
       "(\"by a name\" \"x 1\" \"its own\" \"#<SPILT>\")" },
-    { "(define-condition odd () () (:default-initargs :n 1))",
-      "error: DEFINE-CONDITION with :DEFAULT-INITARGS, which is not here yet" },
+    /* :DEFAULT-INITARGS (Julio's issue #303): a key that MAKE-CONDITION is not given has the value of its
+     * form, which is evaluated each time; the type nearest to the condition's own says it, and the forms of
+     * the others are not evaluated; a key that fills no slot is refused as one that is given is. */
+    { "(define-condition odd () () (:metaclass x))",
+      "error: DEFINE-CONDITION with :METACLASS, which is not here yet" },
+    { "(progn (defvar *born* 0) (define-condition defaulted (error) ((n :initarg :n :reader"
+      " defaulted-n) (m :initarg :m :initform 7 :reader defaulted-m)) (:default-initargs :n (incf"
+      " *born*))) (define-condition more-so (defaulted) () (:default-initargs :m 2)) (define-condition"
+      " over-it (defaulted) () (:default-initargs :n 100)) (list (defaulted-n (make-condition"
+      " 'defaulted)) (defaulted-n (make-condition 'defaulted :n 10)) (let ((c (make-condition"
+      " 'more-so))) (list (defaulted-n c) (defaulted-m c))) (let ((c (make-condition 'over-it))) (list"
+      " (defaulted-n c) (defaulted-m c))) *born* (handler-case (error 'over-it) (defaulted (c)"
+      " (defaulted-n c))) (handler-case (signal 'over-it :n 5) (defaulted (c) (defaulted-n c))) (let"
+      " ((x 5)) (define-condition closed-over (error) ((n :initarg :n :reader closed-n))"
+      " (:default-initargs :n (* x 2))) (closed-n (make-condition 'closed-over)))))",
+      "(1 10 (2 2) (100 7) 2 100 5 10)" },
+    { "(define-condition odd () () (:default-initargs :n))",
+      "error: DEFINE-CONDITION wants a form after each key of :DEFAULT-INITARGS, and :N has none" },
+    { "(progn (define-condition stray (error) ((n :initarg :n)) (:default-initargs :zzz 1))"
+      " (make-condition 'stray))",
+      "error: a condition of the type STRAY has no slot that :ZZZ is the argument for" },
     { "(handler-case (load \"self-test.lisp\") (type-error (c) (list (type-error-datum c) (package-name *package*))))",
       "(CLARA.LOADED::NOT-A-LIST \"CLARA.SELF-TEST\")" },
     { "(type-error-expected-type (make-condition 'type-error :datum 1))",

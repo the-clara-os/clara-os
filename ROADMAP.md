@@ -8575,6 +8575,67 @@ Infrastructure, done:
   - MAX and MIN refuse a lone argument that is no real number. `(max
     'a)` was A.
   - DESIGN.md says what I chose, and why ("Complex numbers").
+- **A type of condition says what a key is when none is given**
+  (2026-12-14, version 0.0.161). `(define-condition low-ink (error)
+  ((left :initarg :left)) (:default-initargs :left 0))` was refused.
+  Julio's issue #303.
+  - A `low-ink` that is made without `:left` has 0. MAKE-CONDITION,
+    ERROR, SIGNAL, WARN and CERROR all give it.
+  - The form is evaluated each time such a condition is made. A type
+    below can say another, and then the form above is not evaluated.
+  - A key that fills no slot is refused when a condition is made, as
+    MAKE-CONDITION refuses one that is given. SBCL passes over both.
+  - The evaluator's self-test has three texts more, and
+    tools/language.txt ten entries more that SBCL answers the same.
+  - DESIGN.md says what I chose, and why ("Default initargs of a
+    condition").
+- **A parameter of DEFTYPE can take a list apart** (2026-12-14, version
+  0.0.162). `(deftype pair-of ((first second)) (list 'cons first
+  second))` was an error, and `(pair-of (integer string))` is a cons of
+  an integer and a string now. Julio's issue #307.
+  - The parameters of DEFTYPE are a macro's: a list among them takes
+    an argument apart, and `&key`, `&aux`, `&body`, `&whole` and
+    `&environment` are taken.
+  - A parameter that can be left out is `*` when it is, inside a list
+    as well, as in SBCL.
+  - DEFTYPE binds them with DESTRUCTURING-BIND, so the wrong number of
+    arguments is that form's error.
+  - **What the two cost.** boot.lisp has 557 functions and macros, where
+    0.0.160's has 556, and the heap holds 1,023 KiB after it, where
+    0.0.160's holds 1,017. The AArch64 kernel is 961,024 bytes, 1,536
+    more. `make test` took 869 s, where 0.0.160's took 864. A function
+    calls itself as deep as it did.
+    - MAKE-CONDITION asks the types above a condition's own for their
+      defaults each time one is made. The GC stress boot's first pass
+      walks the code and makes a collection at every step: 120,913
+      collections in 770 texts, where 0.0.160 makes 105,696 in 767. I
+      did not measure how the 15,217 more divide between the three new
+      texts and the texts that were there and make a condition.
+    - Two emulated boots of each build at once take 847 s and 862 s,
+      against main's 878 and 881: 3% less than main, where 0.0.160 was
+      7% less.
+  - **What the ANSI suite says.** 16,953 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.160 counts 16,903. The 50 that
+    pass now are in the chapter on conditions: the suite defines three
+    of its conditions with `:default-initargs`. None that passed on
+    0.0.159 stopped.
+  - **How I checked them.**
+    - The evaluator's self-test has three texts more, for the
+      defaults. `make sanitize` runs them under the sanitizers.
+    - tools/language.txt has 41 entries more: ten for the defaults and
+      31 for DEFTYPE. SBCL 2.6.10, SBCL 2.6.0 and a kernel answer each
+      the same, compiled and walked.
+    - The host tests make 134,848 checks under SBCL 2.6.10 and 134,840
+      under SBCL 2.6.0 in CI's container, and none fails. Eleven are
+      new, for DEFTYPE.
+    - I planted 14 mistakes, one at a time. The self-test stopped six
+      and tools/language.txt six. Two passed: an entry asks for one
+      now, and the other changes no answer.
+    - `make test` failed once. An entry of mine in tools/language.txt
+      used `*tally*`, which tools/session.txt has as a hash table in
+      the world that the session of the transcripts starts from. The
+      entry says `*inked*` now.
+  - DESIGN.md says what I chose, and why.
 
 Infrastructure, for sessions with budget left over:
 

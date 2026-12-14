@@ -4371,6 +4371,34 @@ Rules:
     float beside a double one, and double floats near 1d300 and
     1d-200, whose squares are too large or too small. Five rows ask
     for those now. Three change no answer.
+- Conditions and types of one's own (issues #303 and #307; DESIGN.md,
+  "Default initargs of a condition").
+  - DEFINE-CONDITION keeps what `:default-initargs` says on the type's
+    name, as `%default-initargs`: a list of (key function).
+    MAKE-CONDITION asks `%default-initargs` for the type's own and
+    those above it, the nearest first, and adds each key that it was
+    not given before it looks at the slots. A change to how a
+    condition is made goes through MAKE-CONDITION: ERROR, SIGNAL, WARN
+    and CERROR call it.
+  - DEFTYPE keeps a function of `&rest` that binds the parameters with
+    DESTRUCTURING-BIND. `starred-parameters` in lisp/clos.lisp writes
+    `'*` after a parameter that can be left out, in a list inside the
+    parameters too. `&whole` and `&environment` are taken out first
+    and bound by DEFTYPE itself.
+  - The evaluator's rows in lisp.c run before lisp/clos.lisp is
+    loaded: a row for DEFTYPE goes into tools/language.txt and
+    lisp/host/tests.lisp.
+  - A name in a new entry of tools/language.txt must not be one that
+    tools/session.txt defines. `make test` types the transcripts at a
+    kernel that starts from the world saved after that session, where
+    `*tally*` is a hash table: `(defvar *tally* 0)` changed nothing
+    there, and `make test` failed. Keep the names of a row in lisp.c
+    apart from the sessions' as well: tools/stress.txt defines `*made*`
+    with DEFVAR. Search every tools/*.txt for a new name first.
+  - In the host tests lisp/clos.lisp runs inside SBCL, so an error of
+    DESTRUCTURING-BIND has SBCL's words there. An entry of
+    tools/language.txt that is an error has to be an error in SBCL, in
+    any words, and a kernel is held to this system's.
 - A new special form is a function `sf_name(args, env)` in eval.c and a
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in

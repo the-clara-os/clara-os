@@ -2825,3 +2825,91 @@ T
   1e-30)) (phase #C(1.5 2.5)) (phase #C(-2.5 0.001)) (cis 0) (cis 0.0) (cis 1/2) (cis -1) (cis 3.1415927) (cis
   1e10) (cis -0.5))
 (0.0 0.0 3.1415927 0.0 3.1415927 0.0 3.1415927 0.0 3.1415927 0.0d0 3.141592653589793d0 0.7853982 2.3561945 -2.3561945 -0.7853982 1.5707964 -1.5707964 3.1415927 -3.1415927 0.0 0.0 3.1415927 -3.1415927 0.9272952 0.5880026 0.7853982 0.7853982 1.0303768 3.1411927 #C(1.0 0.0) #C(1.0 0.0) #C(0.87758255 0.47942555) #C(0.5403023 -0.84147096) #C(-1.0 -8.742278e-8) #C(0.87311965 -0.48750603) #C(0.87758255 -0.47942555))
+> (defvar *inked* 0)
+*INKED*
+> (define-condition low-ink (error) ((left :initarg :left :reader ink-left) (pen :initarg :pen :initform 'blue
+  :reader ink-pen)) (:default-initargs :left (incf *inked*)))
+LOW-INK
+> (list (ink-left (make-condition 'low-ink)) (ink-left (make-condition 'low-ink)) (ink-left (make-condition
+  'low-ink :left 10)) *inked*)
+(1 2 10 2)
+> (define-condition low-red-ink (low-ink) () (:default-initargs :pen 'red))
+LOW-RED-INK
+> (let ((c (make-condition 'low-red-ink))) (list (ink-left c) (ink-pen c)))
+(3 RED)
+> (define-condition no-ink (low-ink) () (:default-initargs :left 0))
+NO-INK
+> (let ((c (make-condition 'no-ink))) (list (ink-left c) (ink-pen c) *inked*))
+(0 BLUE 3)
+> (list (handler-case (error 'no-ink) (low-ink (c) (ink-left c))) (handler-case (signal 'no-ink :left 5)
+  (low-ink (c) (ink-left c))))
+(0 5)
+> (let ((x 5)) (define-condition dry-well (error) ((depth :initarg :depth :reader well-depth))
+  (:default-initargs :depth (* x 2))) (well-depth (make-condition 'dry-well)))
+10
+> (deftype pair-of ((first second)) (list 'cons first second))
+PAIR-OF
+> (list (typep '(1 . "one") '(pair-of (integer string))) (typep '(1 . 2) '(pair-of (integer string))))
+(T NIL)
+> (deftype in-list ((a &optional b)) (declare (ignore a)) (if (eq b '*) 'integer 'string))
+IN-LIST
+> (list (typep 1 '(in-list (1))) (typep 1 '(in-list (1 2))))
+(T NIL)
+> (deftype opt-of (&optional (a 'integer) b) (if (eq b '*) a 'string))
+OPT-OF
+> (list (typep 1 'opt-of) (typep 1 '(opt-of)) (typep 1.5 '(opt-of float)) (typep 1 '(opt-of integer 3)))
+(T T T NIL)
+> (deftype ranged (&key low (high 9)) `(integer ,low ,high))
+RANGED
+> (list (typep 5 'ranged) (typep 5 '(ranged :low 6)) (typep 5 '(ranged :high 4)) (typep 5 '(ranged :low 0 :high
+  5)))
+(T NIL NIL T)
+> (deftype doc-first (n) "a docstring" (declare (ignorable n)) `(integer 0 ,n))
+DOC-FIRST
+> (list (typep 3 '(doc-first 5)) (typep 7 '(doc-first 5)))
+(T NIL)
+> (deftype rest-of (first &rest others) `(member ,first ,@others))
+REST-OF
+> (list (typep 2 '(rest-of 1 2 3)) (typep 4 '(rest-of 1 2 3)))
+(T NIL)
+> (deftype whole-of (&whole w a) (declare (ignore a)) `(eql ,(length w)))
+WHOLE-OF
+> (typep 2 '(whole-of 5))
+T
+> (deftype dotted (a . b) (declare (ignore a)) `(member ,@b))
+DOTTED
+> (typep 2 '(dotted 1 2 3))
+T
+> (deftype nested-key ((&key (a 'integer) b)) (if (eq b '*) a 'string))
+NESTED-KEY
+> (list (typep 1 '(nested-key ())) (typep 1 '(nested-key (:b 1))))
+(T NIL)
+> (list (subtypep '(pair-of (integer string)) 'cons) (subtypep '(ranged :low 0) 'integer))
+(T T)
+> (deftype env-of (&environment e) (declare (ignore e)) 'integer)
+ENV-OF
+> (list (typep 1 'env-of) (typep 1 '(env-of)))
+(T T)
+> (deftype aux-of (a &aux (b (list 'integer 0 a))) b)
+AUX-OF
+> (list (typep 3 '(aux-of 5)) (typep 7 '(aux-of 5)))
+(T NIL)
+> (deftype key-list (&key ((:low (lo hi)) '(0 9))) `(integer ,lo ,hi))
+KEY-LIST
+> (list (typep 5 'key-list) (typep 5 '(key-list :low (6 7))))
+(T NIL)
+> (typep 1 '(pair-of (integer)))
+error: DESTRUCTURING-BIND got too few arguments
+> (typep 1 '(pair-of (integer string) extra))
+error: DESTRUCTURING-BIND got too many arguments
+> (define-condition odd-ink (error) () (:default-initargs :left))
+error: DEFINE-CONDITION wants a form after each key of :DEFAULT-INITARGS, and :LEFT has none
+> (deftype one-of (&optional (b)) (if (eq b '*) 'integer 'string))
+ONE-OF
+> (list (typep 1 'one-of) (typep 1 '(one-of 2)))
+(T NIL)
+> (deftype key-opt (&key ((:low (lo &optional hi)) '(0))) (declare (ignore lo)) (if (eq hi '*) 'integer
+  'string))
+KEY-OPT
+> (list (typep 5 'key-opt) (typep 5 '(key-opt :low (6))) (typep 5 '(key-opt :low (0 4))))
+(T T NIL)
