@@ -1033,7 +1033,7 @@
               ((not (characterp parameter))
                (error "FORMAT wants a character for a parameter of the ~~~A in ~S, and ~S is not one"
                       letter (job-control job) parameter)))))
-    (cond ((not (numberp number))
+    (cond ((not (realp number)) ; a complex number is written as ~D writes what is no integer
            (if (char= letter #\$)
                (field job (princ-to-string number) (third settled) 1 0 #\Space t)
                (field job (princ-to-string number) (or (first settled) 0) 1 0

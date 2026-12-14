@@ -889,7 +889,13 @@ static void print_object(struct printer *p, lisp x)
     }
     if (lisp_is_rational(x))
         print_rational(p, x);
-    else if (lisp_is_character(x)) {
+    else if (lisp_is(x, LISP_COMPLEX)) { /* #C(real imaginary), each part as it is written by itself */
+        put_text(p, "#C(");
+        print_object(p, lisp_as_complex(x)->real);
+        put_char(p, ' ');
+        print_object(p, lisp_as_complex(x)->imaginary);
+        put_char(p, ')');
+    } else if (lisp_is_character(x)) {
         if (p->escape)
             print_character(p, lisp_character_code(x));
         else

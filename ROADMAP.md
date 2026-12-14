@@ -8485,6 +8485,96 @@ Infrastructure, done:
       whole number of hours. A ratio can say both now.
     - Complex numbers are #437.
   - DESIGN.md says what I chose, and why ("Ratios").
+- **The square root of -4 is a complex number** (2026-12-14, version
+  0.0.160). `(sqrt -4)` is `#C(0.0 2.0)`, `#C(1 2)` is read and written,
+  and `(* #C(0 1) #C(0 1))` is -1. All three were errors. Julio's issue
+  #437.
+  - A complex number is a real part and an imaginary one: two rationals,
+    two single floats or two double floats, an object in the heap.
+    `(complex 1 2)` makes one, and of two rationals with nothing
+    imaginary it gives the rational itself: `(complex 1 0)` is 1.
+  - `+`, `-`, `*`, `/`, `=` and ZEROP take one, and a sum of complex
+    numbers with rational parts is exact. What puts numbers in an order
+    wants a real number: `<`, MAX, FLOOR and FLOAT refuse one.
+  - REALPART, IMAGPART, CONJUGATE, PHASE, CIS, COMPLEXP and REALP know
+    it. ABS says how far one is from zero, and SIGNUM gives the number
+    at its angle that is 1 away from zero.
+  - SQRT, LOG, EXP and EXPT take complex numbers and give them: `(log
+    -1)` is `#C(0.0 3.1415927)` and `(expt -8 1/3)` is `#C(1.0
+    1.7320508)`. A complex number with rational parts to an integer is
+    exact: `(expt #C(0 1) 2)` is -1.
+  - The steps are those of SBCL 2.6.10, so a single float comes out as
+    SBCL's does.
+  - EQL and EQUAL compare two complex numbers part by part. EQUALP says
+    that `#C(1 2)` and `#C(1.0 2.0)` are the same number.
+  - COMPLEX is a class below NUMBER, beside REAL, and `(complex
+    single-float)` is a type. TYPE-OF says `(COMPLEX RATIONAL)` of
+    `#C(1 2)`. UPGRADED-COMPLEX-PART-TYPE is new, and COERCE makes a
+    complex number.
+  - **What it costs.**
+    - boot.lisp has 556 functions and macros, where 0.0.159's has 555.
+      The heap holds 1,017 KiB after it, where 0.0.159's holds 1,006.
+    - The AArch64 kernel is 959,488 bytes, 20,480 more than 0.0.159's.
+    - `make test` took 864 s, where 0.0.159's took 868.
+    - A function calls itself 3,453 deep walked, 5,645 deep compiled
+      and 16,379 as code for the processor, as it did.
+    - COMPLEX is the seventeenth type of object. The collector reads
+      its length from the table that 0.0.159 brought, and has no jump
+      through a table of addresses.
+    - The GC stress boot's first pass, emulated, makes 105,696
+      collections in 767 texts, where 0.0.159 makes 104,079 in 748.
+      Two emulated boots of each build at once take 769 s and 777 s,
+      against main's 828 and 829: 7% less, with 9% more collections
+      to make.
+  - **What the ANSI suite says.**
+    - 16,903 of its 21,953 tests pass in CI's container on the Mac,
+      where 0.0.159 counts 16,611.
+    - 292 tests pass that did not: 162 in the chapter on numbers, 38 in
+      `misc`, 24 in the one on objects, 16 each in those on sequences
+      and on types and classes, and the rest in seven others. None that
+      passed on 0.0.159 stopped.
+    - Of the numbers, the suite's largest causes now are the limits of
+      the floats (107 tests stop at five constants, #407), what takes a
+      float apart (68 at FLOAT-RADIX, #406), BYTE (45, #497), ROUND and
+      CEILING (35, #405) and ATAN and ASIN (30, #415).
+  - **How I checked it.**
+    - The kernel's self-test has 20 texts more for the evaluator, 12
+      for the reader and the printer, and seven that the reader
+      refuses. `make sanitize` runs them under the sanitizers.
+    - I planted 76 mistakes in the code for complex numbers, one at a
+      time. The self-test stopped 50 and tools/language.txt 12. 14
+      passed at first, in EQUALP and its table, the sign of a zero, and
+      numbers too large or too small for their squares. Five texts ask
+      for those now and stop 11. Three change no answer.
+    - A scratch tool wrote 8,000 questions and SBCL 2.6.10 answered
+      them. All 4,000 with rational parts or single floats agree. Of
+      the 4,000 with double floats 39 differ, each in the last digit of
+      a double float.
+    - tools/language.txt has 20 entries more. SBCL 2.6.10, SBCL 2.6.0
+      and a kernel answer each the same, compiled and walked.
+    - The host tests make 134,795 checks under SBCL 2.6.10 and 134,787
+      under SBCL 2.6.0 in CI's container, and none fails.
+  - **Where it differs from SBCL.**
+    - SIN, COS and TAN refuse a complex number (#525). SBCL has them,
+      by the hyperbolic functions, which are #415.
+    - The class of `#C(1.0 2.0)` is COMPLEX here. SBCL has classes of
+      its own below COMPLEX for the two kinds of floats.
+    - SUBTYPEP says "not known" of `(subtypep 'complex '(member #C(1
+      2)))`, where SBCL is certain that it is not. It is never certain
+      of a wrong answer.
+    - A double float of SQRT, LOG, EXP, EXPT, ABS, CIS or PHASE can
+      differ from SBCL's in its last digit, since SBCL has what the C
+      library of its computer says.
+    - `#2C(1 2)` is refused. SBCL reads it as `#C(1 2)`.
+  - **What I left.**
+    - #525: SIN, COS and TAN of a complex number.
+    - ASIN, ACOS, ATAN and the hyperbolic functions are #415. float.c
+      has the arc tangent of two numbers now, for PHASE.
+    - ROUND and CEILING are #405, and `*READ-DEFAULT-FLOAT-FORMAT*`
+      is #408.
+  - MAX and MIN refuse a lone argument that is no real number. `(max
+    'a)` was A.
+  - DESIGN.md says what I chose, and why ("Complex numbers").
 
 Infrastructure, for sessions with budget left over:
 

@@ -4233,7 +4233,7 @@ Rules:
     itself (`read_long_number` in read.c), since a token holds 255
     characters (`LISP_TOKEN_MAX`): a name, a float and a number with a
     letter in it stay inside a token. A ratio that long is read there
-    too, and complex numbers, when they come, go the same way.
+    too, and each part of a complex number is read as any other number.
   - The printer asks `lisp_integer_digits` for the digits and writes the
     sign itself. FORMAT's `~D`, `~B`, `~O`, `~X` and `~R` go through
     the printer, so they take any integer.
@@ -4309,6 +4309,68 @@ Rules:
     that are not the same number, and LOG of a ratio close to 1. A row
     that asks for a LOG or a power asks in double floats too: a single
     float hides a lost digit.
+- Complex numbers (issue #437; DESIGN.md has what I decided, "Complex
+  numbers").
+  - A complex number is an object of the type `LISP_COMPLEX` that holds
+    two real numbers of a kind: two rationals, two single floats or two
+    double floats. `lisp_complex(real, imaginary)` in builtin.c makes one
+    of any two real numbers, by COMPLEX's rule, and gives the rational
+    itself for two rationals with nothing imaginary. Nothing else makes
+    one, so no complex number is a rational, and EQL, EQUAL, the hash
+    tables and CASE rely on that. It returns NIL when a part is NIL, so
+    the steps before it need no check of their own.
+  - `lisp_is_real` takes integers, ratios and floats, and `is_number` in
+    builtin.c those and complex numbers. `NUMBER(x)` lets a complex
+    number in and `REAL(x)` does not: a function that puts numbers in an
+    order, or takes one apart, wants `REAL`. A function that used
+    `NUMBER` and then took its argument for a float or a rational is
+    wrong since 0.0.160.
+  - `sum_of` sends a sum with a complex number in it to `complex_sum`,
+    whose steps are SBCL's (TWO-ARG-+, -, * and / in src/code/numbers.lisp
+    of SBCL 2.6.10). `sum_after` is `sum_of` for numbers that a step
+    before may have failed to make. Do not use it, or
+    `float_function_after`, on an argument that Lisp handed in: NIL would
+    pass without an error.
+  - SQRT, LOG, EXP, ABS, PHASE and a power follow SBCL's steps in
+    src/code/irrat.lisp (COMPLEX-SQRT, COMPLEX-LOG, CSSQS, REAL-EXPT, and
+    the cases of EXPT, which are in lisp/boot.lisp as `%complex-power`).
+    Read the source before changing one: which case a pair of numbers
+    takes decides the last digit of a float.
+  - float.c has the arc tangent of two numbers
+    (`lisp_float_arctangent`) and the root of a sum of two squares
+    (`lisp_float_hypotenuse`), each to the nearest double float. ATAN is
+    not a function yet (issue #415).
+  - The reader makes a complex number of `#C` and a list of two real
+    numbers (`read_sharp` in read.c), and the printer writes each part
+    through `print_object`.
+  - In lisp/clos.lisp COMPLEX is a row of the classes. A set of types
+    has an eighth part for the complex numbers, three bits: 1 for
+    rational parts, 2 for single floats, 4 for double ones.
+    `complex-kinds` makes those bits of the type of the parts, and the
+    form `(complex bits)` is the type. `complex` is not among the names
+    that the file exports: the kernel has the function.
+  - An image (kernel/lisp/image.c) knows the type: `FORMAT` is 14.
+  - The tests: 20 rows of `evaluations` in lisp.c, 12 rows of the
+    reader's and seven that it refuses, 20 entries of
+    tools/language.txt and ten checks in lisp/host/tests.lisp.
+    - A row's answer is under 511 characters (`struct text`, lisp.c).
+    - A row of `evaluations` runs before lisp/clos.lisp is loaded,
+      where the name of a type that C made prints with its package:
+      ask for `(symbol-name (type-error-expected-type c))`.
+    - tools/language.txt asks for no double float of ABS, EXP, LOG,
+      EXPT, CIS or PHASE: SBCL has the C library's answer there, and
+      the last digit can differ. It does not ask for `(imagpart
+      -0.0)`, which SBCL 2.6.0 and 2.6.10 answer differently.
+    - An entry's answer is one line. A newline in a printed string
+      breaks the tool's count of answers.
+  - Planting: 76 mistakes, one at a time. The self-test stopped 50 and
+    tools/language.txt 12, all of lisp/clos.lisp's among them, since
+    the rows of `evaluations` run before that file is loaded. 14
+    passed at first, which says where the rows were thin: EQUALP of
+    two complex numbers and its table, the sign of a zero, a single
+    float beside a double one, and double floats near 1d300 and
+    1d-200, whose squares are too large or too small. Five rows ask
+    for those now. Three change no answer.
 - A new special form is a function `sf_name(args, env)` in eval.c and a
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in

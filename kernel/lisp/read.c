@@ -23,10 +23,13 @@
  *     again where the number comes back; inside the object too, which
  *     is how a text says a list that leads back into itself
  *
+ *   #C(real imaginary): the complex number of two real numbers, as
+ *     COMPLEX makes it (Julio's issue #437)
+ *
  * What the # syntax has besides is refused, each with the name of what is
  * not there yet, and not taken for something else: the same text must not
- * mean one thing here and another under SBCL. Those are pathnames (#P)
- * and complex numbers (#C). So is a vector inside a backquote.
+ * mean one thing here and another under SBCL. Those are pathnames (#P).
+ * So is a vector inside a backquote.
  *
  * The text is all in memory, so the reader never waits. Where the text
  * ends in the middle of a form it says LISP_READ_SHORT, and whoever can
@@ -1388,11 +1391,24 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (failed(r) || r->suppress)
             return LISP_NIL;
         return read_bits(r, start, &t, numbered, number);
-    case 'P': case 'C':
+    case 'P':
         if (!read_after(r, start, &form) || r->suppress)
             return LISP_NIL;
-        return fail(r, start, c == 'P' ? "#P begins a pathname, the name of a file as an object, and there are none yet"
-                                       : "#C begins a complex number, and there are none yet");
+        return fail(r, start, "#P begins a pathname, the name of a file as an object, and there are none yet");
+    case 'C': { /* a list of two real numbers: the complex number that COMPLEX makes of them */
+        lisp rest;
+
+        if (!read_after(r, start, &form) || r->suppress)
+            return LISP_NIL;
+        rest = lisp_is_cons(form) ? lisp_as_cons(form)->cdr : LISP_NIL;
+        if (!lisp_is_cons(rest) || lisp_as_cons(rest)->cdr != LISP_NIL || !lisp_is_real(lisp_as_cons(form)->car) ||
+            !lisp_is_real(lisp_as_cons(rest)->car))
+            return fail(r, start, "#C wants a list of two real numbers after it");
+        form = lisp_complex(lisp_as_cons(form)->car, lisp_as_cons(rest)->car);
+        if (form == LISP_NIL)
+            return fail(r, start, "a part of a complex number that is too large for a float of the other part's kind");
+        return form;
+    }
     case '<':
         return fail(r, start, "#< begins the print of an object that cannot be read back");
     }

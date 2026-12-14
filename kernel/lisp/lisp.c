@@ -220,6 +220,20 @@ static const struct {
     { DIGITS_256 "/" DIGITS_256, "1" },
     { "-1/" DIGITS_256, "-1/" DIGITS_256 },
     { DIGITS_256 "0/10", DIGITS_256 },
+    /* complex numbers (issue #437): #C and a list of two real numbers, which are made floats of a kind where one
+       of them is a float; of two rationals with nothing imaginary it is the rational */
+    { "#C(1 2)", "#C(1 2)" },
+    { "#c(1.5 2)", "#C(1.5 2.0)" },
+    { "#C(1 0)", "1" },
+    { "#C(1/2 -3/4)", "#C(1/2 -3/4)" },
+    { "#C(1 2.0d0)", "#C(1.0d0 2.0d0)" },
+    { "#C(0.0 0)", "#C(0.0 0.0)" },
+    { "#C(-0.0 1)", "#C(-0.0 1.0)" },
+    { "#C (3 4)", "#C(3 4)" },
+    { "#C(#x10 #b11)", "#C(16 3)" },
+    { "(#C(1 2) . #(#C(4/2 1) #C(5 0.0)))", "(#C(1 2) . #(#C(2 1) #C(5.0 0.0)))" },
+    { "#C(" DIGITS_256 " -1)", "#C(" DIGITS_256 " -1)" },
+    { "(#+nope #C(1 2) #-nope #C(3 4) #+nope #C(a b c))", "(#C(3 4))" },
     { "(#+nope " DIGITS_256 "/3 #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 "/" HEX_64 " a)", "(A)" },
     /* a name of as many characters as a token holds */
     { NAME_64 NAME_64 NAME_64 NAME_63, NAME_64 NAME_64 NAME_64 NAME_63 },
@@ -462,7 +476,13 @@ static const struct {
     { "#2A(1 2)", LISP_READ_ERROR },   /* with something that has no rows, and with more dimensions than there are */
     { "#8A()", LISP_READ_ERROR },
     { "#p\"file\"", LISP_READ_ERROR }, /* what there are no objects for yet */
-    { "#C(1 2)", LISP_READ_ERROR },
+    { "#C(1)", LISP_READ_ERROR }, /* a complex number: two real numbers in a list, no more and no fewer */
+    { "#C(1 2 3)", LISP_READ_ERROR },
+    { "#C(a b)", LISP_READ_ERROR },
+    { "#C 5", LISP_READ_ERROR },
+    { "#C()", LISP_READ_ERROR },
+    { "#C(1 . 2)", LISP_READ_ERROR },
+    { "#C(1 #C(1 2))", LISP_READ_ERROR },
     { "#1A5", LISP_READ_ERROR },
     { "#r10", LISP_READ_ERROR }, /* a base that is not said, or is none, and a digit that the base has not got */
     { "#1r0", LISP_READ_ERROR },
@@ -1540,11 +1560,131 @@ static const struct {
     { "(list (handler-case (log 0) (division-by-zero () 'zero)) (handler-case (exp 89) (floating-point-overflow () 'over))"
       " (handler-case (expt 0 -1.5) (division-by-zero () 'zero))"
       " (handler-case (log 1 1) (floating-point-invalid-operation () 'invalid))"
-      " (handler-case (sqrt -1) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
+      " (handler-case (sin #C(1 2)) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
       "(ZERO OVER ZERO INVALID COMPLEX TYPE)" },
-    { "(sqrt -1)", "error: the square root of -1 is a complex number, and there are no complex numbers yet" },
-    { "(log 8 -2)", "error: the logarithm of -2 is a complex number, and there are no complex numbers yet" },
-    { "(expt -8.0 0.5)", "error: -8.0 to the power 0.5 is a complex number, and there are no complex numbers yet" },
+    /* what leaves the real numbers is a complex number (Julio's issue #437) */
+    { "(list (sqrt -1) (log 8 -2) (expt -8.0 0.5) (log -1) (expt -8 1/3))",
+      "(#C(0.0 1.0) #C(0.13926098 -0.6311809) #C(1.7319121e-16 2.828427) #C(0.0 3.1415927) #C(1.0 1.7320508))" },
+    { "(sin #C(1 2))", "error: SIN, COS and TAN do not take a complex number yet, and #C(1 2) is one" },
+    /* A complex number is two real numbers of one kind (Julio's issue #437): two rationals, or two floats of the
+       kind that the wider of the two is. One whose parts are rational and whose imaginary part is zero is the
+       rational, and a real number has the parts of one. */
+    { "(list (complex 1 2) (complex 1 0) (complex 1.5 0) (complex 1 2.5) (complex 1/2 2d0) (complex 3) (complex"
+      " 2.5) (realpart #C(1 2)) (imagpart #C(1 2)) (realpart 5) (imagpart 5) (imagpart 1.5) (imagpart 1.5d0)"
+      " (complexp #C(1 2)) (complexp 1) (realp #C(1 2)) (realp 1/2) (numberp #C(1 2)) (rationalp #C(1 2))"
+      " (conjugate #C(1 2)) (conjugate #C(1.5 -2.5)) (conjugate 7))",
+      "(#C(1 2) 1 #C(1.5 0.0) #C(1.0 2.5) #C(0.5d0 2.0d0) 3 #C(2.5 0.0) 1 2 5 0 0.0 0.0d0 T NIL NIL T T NIL"
+      " #C(1 -2) #C(1.5 2.5) 7)" },
+    /* The sums take one, and give a rational where the imaginary part comes to nothing. */
+    { "(list (+ #C(1 2) #C(3 4)) (+ #C(1 2) #C(1 -2)) (- #C(1 2)) (- #C(1 2) 1) (- 1 #C(1 2)) (* #C(1 2) #C(3"
+      " 4)) (* #C(0 1) #C(0 1)) (/ #C(1 2) #C(3 4)) (/ #C(1 2)) (/ 1 #C(0 1)) (/ #C(4 6) 2) (* 2 #C(1/2 1/3)) (+"
+      " 1/2 #C(1/2 1)) (1+ #C(1 2)) (1- #C(1 2)) (* 0 #C(1.0 2.0)) (+ #C(1 2) 1.5) (* #C(1 2) 0.5d0) (/ #C(1.0"
+      " 2.0) #C(3.0 4.0)) (/ 5.0 #C(3 4)) (/ #C(1 2) #C(4 3)) (- #C(1.5 2.5) #C(1.5 2.5)) (+ 1 2 #C(0 1) 3.5) (*"
+      " #C(1 1) #C(1 -1) 2))",
+      "(#C(4 6) 2 #C(-1 -2) #C(0 2) #C(0 -2) #C(-5 10) -1 #C(11/25 2/25) #C(1/5 -2/5) #C(0 -1) #C(2 3) #C(1"
+      " 2/3) #C(1 1) #C(2 2) #C(0 2) #C(0.0 0.0) #C(2.5 2.0) #C(0.5d0 1.0d0) #C(0.44 0.08) #C(0.6 -0.8) #C(2/5"
+      " 1/5) #C(0.0 0.0) #C(6.5 1.0) 4)" },
+    /* = compares the numbers and EQL the parts as well, the tables go by those, and what puts numbers in an order
+       refuses one. */
+    { "(list (= #C(1 2) #C(1 2)) (= #C(1 2) #C(1.0 2.0)) (= #C(1.0 0.0) 1) (= 1 #C(1.0 0.0)) (/= #C(1 2) #C(1"
+      " 3)) (= #C(1 2) 1) (eql #C(1 2) #C(1 2)) (eql #C(1 2) #C(1.0 2.0)) (eql #C(1.0 2.0) #C(1.0 2.0)) (equal"
+      " #C(1 2) #C(1 2)) (equalp #C(1 2) #C(1.0 2.0)) (equalp #C(1.0 0.0) 1) (zerop #C(0.0 0.0)) (zerop #C(0 1))"
+      " (let ((table (make-hash-table))) (setf (gethash #C(1 2) table) 'eql) (gethash (complex 1 2) table)) (let"
+      " ((table (make-hash-table :test 'equalp))) (setf (gethash #C(1 2) table) 'equalp) (list (gethash #C(1.0"
+      " 2.0) table) (gethash #C(1 2) table))) (= (sxhash #C(1 2)) (sxhash (complex 1 2))) (case #C(1 2) (#C(1 2)"
+      " 'found) (t 'missed)) (handler-case (< #C(1 2) 3) (type-error (c) (list (type-error-datum c) (symbol-name"
+      " (type-error-expected-type c))))) (handler-case (max 1 #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (floor #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (float #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (complex 'a) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (+ 'a #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (cis #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (realpart 'a) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))))",
+      "(T T T T T NIL T NIL T T T T T NIL EQL (EQUALP EQUALP) T FOUND (#C(1 2) \"REAL\") \"REAL\" \"REAL\""
+      " \"REAL\" \"REAL\" \"NUMBER\" \"REAL\" \"NUMBER\")" },
+    /* How far from zero and in which direction: ABS, SIGNUM, PHASE and CIS. */
+    { "(list (abs #C(3 4)) (abs #C(1/2 1/3)) (abs #C(3.0 4.0)) (abs #C(3d0 -4d0)) (abs #C(1e30 1e30)) (signum"
+      " #C(3 4)) (signum #C(0.0 0.0)) (signum #C(-5 12)) (phase 1) (phase -1) (phase -0.0) (phase -2d0) (phase"
+      " 0) (phase #C(0 1)) (phase #C(-2 1)) (phase #C(1.0 -1.0)) (phase #C(-1d0 -0d0)) (phase #C(3 4)) (cis 0)"
+      " (cis 1) (cis 1.5d0) (cis 1/2))",
+      "(5.0 0.6009252 5.0 5.0d0 1.4142135e30 #C(0.6 0.8) #C(0.0 0.0) #C(-0.3846154 0.9230769) 0.0 3.1415927"
+      " 3.1415927 3.141592653589793d0 0.0 1.5707964 2.6779451 -0.7853982 -3.141592653589793d0 0.9272952 #C(1.0"
+      " 0.0) #C(0.5403023 0.84147096) #C(0.0707372016677029d0 0.9974949866040544d0) #C(0.87758255 0.47942555))" },
+    /* The square root of a number below zero, and of a complex number, and e to the power of one. */
+    { "(list (sqrt -4) (sqrt -2.0) (sqrt -1/4) (sqrt -4d0) (sqrt #C(3 4)) (sqrt #C(-1.0 -0.0)) (sqrt #C(0 2))"
+      " (sqrt #C(1e30 1e30)) (sqrt #C(-3d0 4d0)) (sqrt #C(1 1)) (sqrt #C(-1 0.0)) (sqrt #C(1/4 -1/3)) (exp #C(0"
+      " 1)) (exp #C(0.0 3.1415927)) (exp #C(1d0 1d0)) (exp #C(1 1)))",
+      "(#C(0.0 2.0) #C(0.0 1.4142135) #C(0.0 0.5) #C(0.0d0 2.0d0) #C(2.0 1.0) #C(0.0 -1.0) #C(1.0 1.0)"
+      " #C(1.0986841e15 4.5508987e14) #C(1.0d0 2.0d0) #C(1.0986841 0.45508987) #C(0.0 1.0) #C(0.57735026"
+      " -0.28867513) #C(0.5403023 0.84147096) #C(-1.0 -8.742278e-8) #C(1.4686939399158851d0"
+      " 2.2873552871788423d0) #C(1.4686939 2.2873552))" },
+    /* The logarithm of a number below zero, of a complex number, and to a base that is either. */
+    { "(list (log -1) (log -2.5) (log -1d0) (log -1/2) (log #C(0 1)) (log #C(0.6 0.8)) (log #C(3d0 4d0)) (log"
+      " #C(1 1)) (log #C(1e30 1e30)) (log #C(1e-30 1e-30)) (log -8 2) (log 8 -2) (log -1 0) (log #C(1 2) 2) (log"
+      " 2 #C(1 2)) (log #C(1 1) 10d0) (log -8 2d0) (log -8.0 2) (log #C(1.0 2.0) #C(3.0 4.0)) (log -1/8 -2))",
+      "(#C(0.0 3.1415927) #C(0.91629076 3.1415927) #C(0.0d0 3.141592653589793d0) #C(-0.6931472 3.1415927)"
+      " #C(0.0 1.5707964) #C(2.3841858e-8 0.9272952) #C(1.6094379124341003d0 0.9272952180016122d0) #C(0.3465736"
+      " 0.7853982) #C(69.424126 0.7853982) #C(-68.73098 0.7853982) #C(3.0 4.53236) #C(0.13926098 -0.6311809) 0.0"
+      " #C(1.160964 1.597278) #C(0.29774916 -0.40964934) #C(0.15051499783199057d0 0.3410940884604603d0) #C(3.0d0"
+      " 4.532360141827194d0) #C(3.0 4.53236) #C(0.67295265 0.30018118) #C(0.8143187 0.8415745))" },
+    /* A power: exact where the base is rational and the power an integer, and by the distance and the direction or
+       by the logarithm elsewhere, as SBCL has it. */
+    { "(list (expt #C(0 1) 2) (expt #C(1 2) 0) (expt #C(1 2) 3) (expt #C(0 1) -3) (expt #C(1/2 1/3) 3) (expt"
+      " #C(1.0 2.0) 0) (expt #C(1.0 1.0) 2) (expt -8 1/3) (expt -1 1/2) (expt -8.0 0.5) (expt -27 2/3) (expt -8"
+      " 0.5d0) (expt -2 1.5) (expt -8.0 2.0))",
+      "(-1 1 #C(-11 -2) #C(0 1) #C(-1/24 23/108) #C(1.0 0.0) #C(-8.742277e-8 1.9999999) #C(1.0 1.7320508)"
+      " #C(6.123234e-17 1.0) #C(1.7319121e-16 2.828427) #C(-4.5 7.7942286) #C(1.7319121124709868d-16"
+      " 2.8284271247461903d0) #C(-5.195736e-16 -2.828427) 64.0)" },
+    { "(list (expt -8.0d0 1/3) (expt -8 -1/3) (expt #C(1 1) 1/2) (expt #C(1 1) 0.5) (expt #C(1 1) #C(1 1))"
+      " (expt 2 #C(1 1)) (expt 2d0 #C(1 1)) (expt 0 #C(1 1)) (expt 0.0 #C(1 1)) (expt #C(1 2) #C(0.0 0.0)) (expt"
+      " #C(1 1) 0.5d0) (expt #C(1.0 1.0) 1/2) (expt 2 #C(1.5d0 0.5d0)) (expt #C(0.0 0.0) 2.5))",
+      "(#C(1.0000000000000002d0 1.7320508075688772d0) #C(0.25 -0.4330127) #C(1.0986841 0.45508987) #C(1.0986841"
+      " 0.45508987) #C(0.2739572 0.5837008) #C(1.5384778 1.2779225) #C(1.5384778027279442d0"
+      " 1.2779225526272695d0) 0 #C(0.0 0.0) #C(1.0 0.0) #C(1.0986841134678098d0 0.45508986056222733d0)"
+      " #C(1.0986841 0.45508987) #C(2.6602548008519573d0 0.9607519942961925d0) #C(0.0 0.0))" },
+    /* It is written as #C and its two parts, and read back. */
+    { "(list (prin1-to-string #C(1 2)) (princ-to-string #C(1.5 -2.5)) (let ((*print-base* 16) (*print-radix*"
+      " t)) (prin1-to-string #C(255 16))) (let ((*print-radix* t)) (prin1-to-string #C(1 2))) (let"
+      " ((*print-base* 2)) (prin1-to-string #C(5 1/2))) (read-from-string \"#C(1 2)\") (read-from-string"
+      " \"#c(1.5 2)\") (read-from-string \"#C(1 0)\") (read-from-string \"#C(1/2 0.5d0)\") (read-from-string"
+      " \"#C (3 4)\") (handler-case (read-from-string \"#C(1)\") (error () 'refused)) (handler-case"
+      " (read-from-string \"#C(a b)\") (error () 'refused)) (handler-case (read-from-string \"#C 5\") (error ()"
+      " 'refused)) (handler-case (read-from-string \"#C(1 2 3)\") (error () 'refused)) (let ((*read-suppress*"
+      " t)) (read-from-string \"#C(a b c)\")))",
+      "(\"#C(1 2)\" \"#C(1.5 -2.5)\" \"#C(#xFF #x10)\" \"#C(1. 2.)\" \"#C(101 1/10)\" #C(1 2) #C(1.5 2.0) 1"
+      " #C(0.5d0 0.5d0) #C(3 4) REFUSED REFUSED REFUSED REFUSED NIL)" },
+    /* What is refused, in the words of the one that refuses. */
+    { "(< #C(1 2) 3)",
+      "error: < wants a real number, and #C(1 2) is not one" },
+    { "(max #C(1 2))",
+      "error: MAX takes real numbers, and #C(1 2) is not one" },
+    { "(complex 1 'a)",
+      "error: COMPLEX wants a real number, and A is not one" },
+    { "(expt #C(0 1) (expt 2 70))",
+      "error: EXPT does not raise the complex number #C(0 1) to a power as large as 1180591620717411303424" },
+    { "(/ #C(1 2) 0)",
+      "error: division by zero" },
+    { "(read-from-string \"#C(1 2 3)\")",
+      "error: #C wants a list of two real numbers after it, at line 1, column 1" },
+    /* What the first planted mistakes passed: a float made a double one beside a double one, EQUALP and its
+     * table, the sign of a zero, and numbers too large and too small for their squares. */
+    { "(list (complex 1.5d0 2.5) (complex 2.5 1.5d0) (equalp #C(1 2) #C(1 3)) (equalp #C(1 2) #C(1.0"
+      " 2.0)) (equalp #C(1.0 2.0) 1.0) (equalp #C(1.5 0.0) 1.5))",
+      "(#C(1.5d0 2.5d0) #C(2.5d0 1.5d0) NIL T NIL T)" },
+    { "(let ((h (make-hash-table :test 'equalp))) (setf (gethash #C(1.5 0.0) h) 'a) (setf (gethash #C(1"
+      " 2) h) 'b) (list (gethash 1.5 h) (gethash #C(1.0 2.0) h) (gethash 1 h)))",
+      "(A B NIL)" },
+    { "(list (phase #C(16777217 1)) (phase #C(1.0 -0.0)) (imagpart (log #C(1.0 -0.0))) (phase #C(-1.0"
+      " -0.0)))",
+      "(5.9604645e-8 -0.0 -0.0 -3.1415927)" },
+    { "(list (sqrt #C(1d300 1d10)) (sqrt #C(1d-200 1d-200)) (sqrt #C(1d-160 2d-160)) (abs #C(10d0"
+      " 185d0)) (abs #C(15d0 113d0)))",
+      "(#C(1.0d150 5.0d-141) #C(1.09868411346781d-100 4.550898605622273d-101) #C(1.2720196495140688d-80"
+      " 7.861513777574234d-81) 185.27007313648906d0 113.99122773266372d0)" },
+    { "(list (log #C(1d0 1d-9)) (log #C(1d200 1d200)) (log #C(1d-160 2d-160)) (log #C(1d-200 1d-200)))",
+      "(#C(5.0d-19 1.0d-9) #C(460.8635921890891d0 0.7853981633974483d0) #C(-367.60889592283024d0"
+      " 1.1071487177940904d0) #C(-460.17044500852916d0 0.7853981633974483d0))" },
     { "(sqrt 'a)", "error: SQRT wants a number, and A is not one" },
     /* numbers by chance: xoshiro256** from the state that SplitMix64 makes of 1, and a copy of a state draws
        the same numbers */
@@ -3159,7 +3299,7 @@ static const struct {
       " (lambda () (>= 1 \"2\")) (lambda () (= 1 'a)) (lambda () (1+ nil)) (lambda () (1- 'a))))",
       "(\"CDR wants a list, and 5 is not one\" \"+ wants a number, and A is not one\""
       " \"- wants a number, and A is not one\" \"* wants a number, and NIL is not one\""
-      " \"< wants a number, and A is not one\" \">= wants a number, and \\\"2\\\" is not one\""
+      " \"< wants a real number, and A is not one\" \">= wants a real number, and \\\"2\\\" is not one\""
       " \"= wants a number, and A is not one\" \"1+ wants a number, and NIL is not one\""
       " \"1- wants a number, and A is not one\")" },
     { "(mapcar (lambda (f) (handler-case (funcall f) (error (c) (princ-to-string c))))"
@@ -4418,9 +4558,10 @@ static void heap_report(void)
     kprintf("lisp:   %llu vectors, %llu packages, %llu functions, %llu structures, %llu conditions,\n",
             count[LISP_VECTOR], count[LISP_PACKAGE], count[LISP_FUNCTION], count[LISP_STRUCTURE],
             count[LISP_CONDITION]);
-    kprintf("lisp:   %llu threads, %llu locks, %llu events, %llu double floats, %llu bignums and %llu ratios\n",
+    kprintf("lisp:   %llu threads, %llu locks, %llu events, %llu double floats, %llu bignums, %llu ratios and\n",
             count[LISP_THREAD], count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE], count[LISP_BIGNUM],
             count[LISP_RATIO]);
+    kprintf("lisp:   %llu complex numbers\n", count[LISP_COMPLEX]);
     lisp_heap_functions(&functions);
     kprintf("lisp:   of the functions %llu are in C, %llu are compiled, %llu of them macros, and %llu are walked\n",
             functions.in_c, functions.compiled + functions.macros, functions.macros, functions.walked);

@@ -44,7 +44,7 @@
           elt copy-seq fill replace make-sequence
           every some notany notevery reduce sort stable-sort merge getf get
           zerop plusp minusp evenp oddp max min expt pi
-          realp rationalp complexp signum gcd lcm integer-length numerator denominator conjugate
+          realp rationalp complexp signum gcd lcm integer-length numerator denominator conjugate cis
           logbitp logtest logcount logandc1 logandc2 logeqv lognand lognor logorc1 logorc2
           boole boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2 boole-and boole-ior boole-xor
           boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1 boole-orc2
@@ -1654,11 +1654,17 @@
 (defun evenp (n) (= (logand n 1) 0))
 (defun oddp (n) (not (evenp n)))
 
+;; The largest and the smallest are of real numbers: the comparison refuses
+;; anything else, and so does the one number that comes alone.
 (defun max (n &rest more)
+  (unless (realp n)
+    (%type-error n 'real "MAX takes real numbers, and ~S is not one" n))
   (dolist (other more n)
     (if (> other n) (setq n other))))
 
 (defun min (n &rest more)
+  (unless (realp n)
+    (%type-error n 'real "MIN takes real numbers, and ~S is not one" n))
   (dolist (other more n)
     (if (< other n) (setq n other))))
 
@@ -1683,9 +1689,18 @@
 ;; go on for hours until the heap is full. A power of a float, or to a
 ;; float or a ratio, is e to the power times the logarithm, which the
 ;; substrate works out as SBCL has the C library do it: multiplying a
-;; float by itself so many times comes to another last digit.
+;; float by itself so many times comes to another last digit. A number
+;; below zero to a power that is no whole number is a complex number,
+;; which the substrate makes as well (%POWER, kernel/lisp/builtin.c).
+;;
+;; A complex number with rational parts to an integer is made of squares
+;; too, and is exact: #C(0 1) to the power 2 is -1. Every other power
+;; where one of the two is complex is %COMPLEX-POWER's, below.
 (defun expt (base power)
-  (cond ((or (floatp base) (not (integerp power)))
+  (cond ((and (or (complexp base) (complexp power))
+              (not (and (integerp power) (rationalp (realpart base)))))
+         (%complex-power base power))
+        ((or (floatp base) (not (integerp power)))
          (%power base power))
         ((< power 0)
          (/ (expt base (- power))))
@@ -1698,23 +1713,55 @@
         ((eql base 0) 0)
         ((eql base 1) 1)
         ((eql base -1) (if (evenp power) 1 -1))
+        ((complexp base)
+         (error "EXPT does not raise the complex number ~S to a power as large as ~S" base power))
         (t (error (%make-condition 'storage-condition
                                    (if (integerp base)
                                        "the heap is full: there is no room for an integer that large"
                                        "the heap is full: there is no room for a ratio that large")
                                    nil)))))
 
-;; A number here is an integer, a ratio or a float. So every number is
-;; real, and no object is complex: the two questions below are those of a
-;; kind of number that is not here yet, and they answer for the numbers
-;; that are. RATIONALP, NUMERATOR and DENOMINATOR are the substrate's
-;; (kernel/lisp/builtin.c). A real number is its own conjugate.
-(defun realp (object)
-  (numberp object))
+;; A power where the base or the power is a complex number, by the steps
+;; of SBCL 2.6.10 (EXPT in its src/code/irrat.lisp), so that the floats
+;; come out as its floats:
+;;
+;;   a complex base to a rational power is the power of how far the base
+;;   is from zero, turned by the power times the base's angle, and a base
+;;   of floats to the power 0 is 1 as a complex number of its kind;
+;;
+;;   any other is e to the power times the logarithm of the base, where
+;;   the power is not zero and the base is not: a power of zero gives 1,
+;;   in the kind that the two make together, and a base of zero gives
+;;   zero when the power's real part is above zero;
+;;
+;;   and where the power holds double floats, the base is made double
+;;   floats before its logarithm is taken.
+(defun %complex-power (base power)
+  (unless (numberp base)
+    (%type-error base 'number "EXPT takes a number, and ~S is not one" base))
+  (unless (numberp power)
+    (%type-error power 'number "EXPT takes a number, and ~S is not one" power))
+  (cond ((rationalp power)
+         (if (and (= power 0) (floatp (realpart base)))
+             (1+ (* base 0))
+             (* (expt (abs base) power) (cis (* power (phase base))))))
+        (t
+         (when (and (%double-float-p (realpart power)) (not (%double-float-p (realpart base))))
+           (setq base (if (complexp base)
+                          (complex (float (realpart base) 1d0) (float (imagpart base) 1d0))
+                          (float base 1d0))))
+         (cond ((= power 0) (1+ (* base power)))
+               ((and (= base 0) (> (realpart power) 0)) (* base power))
+               (t (exp (* power (log base))))))))
 
-(defun complexp (object)
-  (declare (ignore object))
-  nil)
+;; Whether a number is a double float.
+(defun %double-float-p (number)
+  (and (floatp number) (eql number (float number 1d0))))
+
+;; A number here is an integer, a ratio, a float or a complex number, which
+;; is two of those (kernel/lisp/builtin.c, Julio's issue #437). REALP,
+;; COMPLEXP, RATIONALP, NUMERATOR, DENOMINATOR, COMPLEX, REALPART, IMAGPART
+;; and PHASE are the substrate's.
 
 ;; The integer that a function was given, which it refuses in its own
 ;; name when it is none.
@@ -1723,19 +1770,32 @@
       integer
       (%type-error integer 'integer "~A takes an integer, and ~S is not one" name integer)))
 
+;; The conjugate of a complex number has the other sign before its
+;; imaginary part. A real number is its own.
 (defun conjugate (number)
-  (if (numberp number)
-      number
-      (%type-error number 'number "CONJUGATE takes a number, and ~S is not one" number)))
+  (cond ((complexp number) (complex (realpart number) (- (imagpart number))))
+        ((numberp number) number)
+        (t (%type-error number 'number "CONJUGATE takes a number, and ~S is not one" number))))
+
+;; The complex number that is 1 away from zero at an angle: its real part
+;; is the cosine of the angle and its imaginary part the sine.
+(defun cis (angle)
+  (if (realp angle)
+      (complex (cos angle) (sin angle))
+      (%type-error angle 'real "CIS takes a real number, and ~S is not one" angle)))
 
 ;; SIGNUM says which side of zero a number is on: -1, 0 or 1 for an
 ;; integer or a ratio, and for a float the same as a float of its kind,
-;; where a zero is given back as it came, with its sign.
+;; where a zero is given back as it came, with its sign. Of a complex
+;; number it is the number that lies the same way from zero and 1 away
+;; from it, and a zero is given back as it came.
 (defun signum (number)
   (cond ((rationalp number)
          (cond ((> number 0) 1) ((< number 0) -1) (t 0)))
         ((floatp number)
          (cond ((> number 0) (float 1 number)) ((< number 0) (float -1 number)) (t number)))
+        ((complexp number)
+         (if (= number 0) number (/ number (abs number))))
         (t (%type-error number 'number "SIGNUM takes a number, and ~S is not one" number))))
 
 ;; GCD is the greatest integer that divides every one of its arguments,
@@ -2015,7 +2075,7 @@
   (if (consp type)
       (and (member (car type) '(unsigned-byte signed-byte))
            (consp (cdr type)) (integerp (cadr type)) (> (cadr type) 1) (null (cddr type)))
-      (member type '(fixnum bignum integer ratio float single-float double-float number real rational))))
+      (member type '(fixnum bignum integer ratio float single-float double-float number real rational complex))))
 
 ;; What the elements of an array can be, for the type that :ELEMENT-TYPE
 ;; names. There are four kinds: T for anything, CHARACTER for a string,

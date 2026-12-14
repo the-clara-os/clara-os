@@ -5323,7 +5323,8 @@ chose the digit, with a list of the exceptions.
   floating point).
 - **No complex numbers.** The root or the logarithm of a number below
   zero, and a power of one that is no whole number, are complex numbers
-  in SBCL and an ARITHMETIC-ERROR here that says so.
+  in SBCL and an ARITHMETIC-ERROR here that says so. Since 0.0.160
+  they are complex numbers here too ("Complex numbers", below).
 - **DEFCONSTANT compares with EQL.** `pi` is a double float, an object,
   and lisp/boot.lisp is loaded twice: the second DEFCONSTANT met another
   object of the same bits and refused it. The standard says EQL, and the
@@ -5773,7 +5774,8 @@ came with them.
   one (#424). `#1A` is a vector, and is read. Each is read past under a
   `#+` or `#-` that leaves it out, which is where a file for several
   Lisps has them. Since 0.0.144 `#*` and `#nA` are read, and only `#C`
-  and `#P` are refused.
+  and `#P` are refused. Since 0.0.160 `#C` is read, and only `#P` is
+  refused.
 - **What the system keeps of what was typed is its text**, and it reads
   that text again when it looks for the definition that a new one
   replaces. A form after `#.` in such a text was evaluated again then
@@ -5791,7 +5793,8 @@ came with them.
 - **What it left** is in the issues: #433 (bit vectors and `#*`), #434
   (a stack or a heap that is full, and HANDLER-BIND), #435 (CCASE,
   CTYPECASE and `*BREAK-ON-SIGNALS*`), #436 (a clause of HANDLER-CASE
-  for a type put together of several), #437 (complex numbers and `#C`),
+  for a type put together of several), #437 (complex numbers and `#C`,
+  which 0.0.160 brought),
   #438 (`&ENVIRONMENT`), #439 (`*PRINT-CIRCLE*`), #440 (a form after
   `#.` that is evaluated more than once) and #441 (the second value of
   READ-FROM-STRING, which is older than this), with lines on #339, #354,
@@ -7461,7 +7464,9 @@ commit.
   BOOLE-ORC2. The standard leaves the numbers open. A number that names
   none of the sixteen is a TYPE-ERROR.
 - **Until there are complex numbers** (#437), COMPLEXP is false of
-  everything and CONJUGATE gives its number back, as #412 asked.
+  everything and CONJUGATE gives its number back, as #412 asked. They
+  came with 0.0.160: COMPLEXP is a primitive since, and CONJUGATE turns
+  the sign of an imaginary part.
   RATIONALP, NUMERATOR and DENOMINATOR answered for an integer alone
   until the ratios of 0.0.159, and are primitives since.
 - **GCD found a bug that was there.** `(rem most-negative-fixnum -1)`
@@ -8502,7 +8507,8 @@ error. Now an integer is as long as it needs to be.
 - #520: a name or a float of more than 255 characters is refused.
 - #521: `#*` with more than 255 bits is printed and not read back.
   That was so before.
-- Ratios were #282, which 0.0.159 closed, and complex numbers are #437.
+- Ratios were #282, which 0.0.159 closed, and complex numbers #437,
+  which 0.0.160 closed.
   ROUND and CEILING are #405, and what takes a float apart is #406.
 
 ### How I checked it
@@ -8721,7 +8727,8 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
 ### Where it differs from SBCL
 
 - `(sqrt -1/4)`, `(log -1/2)` and `(expt -8 1/3)` are errors here. They
-  are complex numbers in SBCL, and #437 comes next.
+  are complex numbers in SBCL, and #437 comes next. Since 0.0.160 they
+  are complex numbers here.
 - SUBTYPEP says "not known" of two ranges of rationals: `(subtypep
   '(rational 0 1) '(rational 0 2))` is NIL and NIL here, T and T there
   (#304). It is never certain of a wrong answer.
@@ -8730,7 +8737,7 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   integer before (#524).
 - The expected type of a TYPE-ERROR is NUMBER here where SBCL says REAL,
   for `(< 1/2 "x")` and `(floor 1/2 'a)`. Every number here is real
-  until #437.
+  until #437. Since 0.0.160 it is REAL here too.
 - `(subseq "abc" 1/2)` is an error that is no TYPE-ERROR. That was so
   for a float before.
 - ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS are not there
@@ -8747,7 +8754,7 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
 - #304 has what SUBTYPEP does not know of a range.
 - #409: SLEEP takes whole seconds, and #209: a time zone is a whole
   number of hours. A ratio can say both now.
-- Complex numbers are #437, which comes next. ROUND and CEILING are
+- Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING are
   #405, what takes a float apart is #406, and ATAN is #415.
 
 ### How I checked it
@@ -8822,6 +8829,238 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   machine itself, one boot at a time, the build took 79 s and 80 s
   before the table, 0.0.158 took 81 and 82, and main 75 and 76.
 - **`make test`** passes in 868 s, and `make sanitize` in 96 s.
+
+## Complex numbers (decided for issue #437, 2026-12-14)
+
+The square root of a number below zero was an error, and the reader
+refused `#C(1 2)` by name. Now there are complex numbers. #437 named what
+was missing: `#C`, COMPLEX, COMPLEXP, REALPART, IMAGPART, CONJUGATE, PHASE,
+CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
+
+### What a complex number is
+
+- **Two real numbers of a kind.** A complex number is an object in the
+  heap (`LISP_COMPLEX`, kernel/lisp/lisp.h) that holds a real part and an
+  imaginary one: two rationals, two single floats or two double floats.
+  COMPLEX makes one of any two real numbers. Where one is a float, the
+  other is made a float of its kind, a double one where either is.
+- **One form for each number.** Two rationals of which the imaginary one
+  is 0 give the real one itself: `(complex 1 0)` is 1, and `#C(1 0)` is
+  read as 1. So no complex number is the same number as a rational, and
+  EQL says what `=` says of two exact numbers. A float beside a zero that
+  is a float stays complex: `#C(1.5 0.0)`. That is the standard's rule
+  and SBCL's.
+- **Two places for the sums.**
+  - In C, in kernel/lisp/builtin.c, beside the sums of real numbers. I
+    took this one: `+`, `-`, `*` and `/` are primitives that look at the
+    kind of each number already, and each part of a complex sum is a sum
+    of real numbers, which the same file does.
+  - In lisp/boot.lisp, over the real primitives. Each `+` of two
+    fixnums in walked code would pay for a look at whether one of them
+    is complex, in Lisp.
+- **The sums are SBCL's, step by step** (TWO-ARG-+, -, * and / in its
+  src/code/numbers.lisp), so that a float comes out as SBCL's to the last
+  digit:
+  - a complex number and a real one are added part by part, the real one
+    beside the integer 0: `(+ #C(1 2) 1.5)` is `#C(2.5 2.0)`;
+  - they are multiplied by multiplying each part: `(* 0 #C(1.0 2.0))` is
+    `#C(0.0 0.0)`;
+  - anything is divided by a complex number in Smith's way, by the larger
+    of the divisor's two parts first, which keeps the squares of large
+    parts out of the sum.
+- **A sum of complex numbers with rational parts is exact**, and gives a
+  rational where nothing imaginary is left: `(* #C(0 1) #C(0 1))` is -1.
+- **After failing** a step returns NIL with the error under way, as the
+  sums of real numbers do, and the steps after it do nothing.
+
+### Who knows complex numbers
+
+- **`+`, `-`, `*`, `/`, `1+`, `1-`, `=`, `/=` and ZEROP** take one.
+- **What puts numbers in an order refuses one** with a TYPE-ERROR whose
+  expected type is REAL: `<`, `>`, `<=`, `>=`, MAX, MIN, PLUSP, MINUSP,
+  FLOOR, TRUNCATE, MOD, REM, FLOAT, RATIONAL and RATIONALIZE. They said
+  NUMBER until now, when every number was real, and SBCL says REAL.
+- **MAX and MIN look at a number that comes alone.** They gave it back
+  whatever it was: `(max 'a)` was A, and `(max #C(1 2))` would be the
+  complex number. Both are a TYPE-ERROR now, as in SBCL.
+- **REALPART and IMAGPART** give the two parts. Of a real number they
+  give itself and a zero of its kind: 0, 0.0 or 0.0d0.
+- **ABS** says how far a complex number is from zero: of rational parts
+  the root of the sum of their squares, a single float, and of floats the
+  nearest float to that root, of the parts' kind. float.c has that
+  (`lisp_float_hypotenuse`): the two squares are exact in 192 bits, so a
+  part as large as 1e30 does not overflow on the way.
+- **PHASE** is the angle. Of a real number it is 0, or pi for one below
+  zero, a float of the number's kind and a single float for a rational.
+  `(phase -0.0)` is pi, as in SBCL. Of a complex number it is the angle
+  of the point that its parts are (`lisp_float_arctangent`, float.c: the
+  arc tangent of two numbers, to the nearest float).
+- **SIGNUM** of a complex number is the number at the same angle that is
+  1 away from zero, and a zero is given back as it came. **CONJUGATE**
+  turns the sign of the imaginary part. **CIS** is the cosine and the
+  sine of an angle as a complex number.
+- **SQRT** of a real number below zero is the root of the number without
+  its sign, as the imaginary part beside a zero: `(sqrt -4)` is `#C(0.0
+  2.0)`. Of a complex number it is the principal root, in Kahan's way as
+  SBCL has it (COMPLEX-SQRT in its src/code/irrat.lisp).
+- **LOG** of a real number below zero is the logarithm of the number
+  without its sign beside pi: `(log -1)` is `#C(0.0 3.1415927)`. Of a
+  complex number it is the logarithm of its size beside its angle
+  (COMPLEX-LOG there). With a base, the steps are SBCL's too: `(log -8
+  2)` is `#C(3.0 4.53236)`.
+- **EXP** of a complex number is e to the real part, times the cosine and
+  the sine of the imaginary part.
+- **EXPT** follows SBCL's cases (EXPT in its src/code/irrat.lisp):
+  - a complex number with rational parts to an integer is exact, made of
+    squares as a rational's power is: `(expt #C(0 1) 2)` is -1;
+  - a real number below zero to a power that is no whole number is the
+    power of the number without its sign, turned by the power times pi:
+    `(expt -8 1/3)` is `#C(1.0 1.7320508)`;
+  - a complex number to a rational power is the power of its size, turned
+    by the power times its angle;
+  - any other is e to the power times the logarithm of the base.
+- **EQL and EQUAL** say yes of two complex numbers whose parts are EQL.
+  **EQUALP** compares them as `=` does, so `#C(1 2)` and `#C(1.0 2.0)`
+  are the same there, and a table of EQUALP finds the one by the other:
+  a complex number hashes by its two parts, and one whose imaginary part
+  is a zero as its real part.
+- **The class COMPLEX** is below NUMBER, beside REAL. A method takes it.
+- **The types.** `complex` is a type, and `(complex part)` the type of the
+  complex numbers whose parts are of the kind that the part's type is
+  upgraded to. SBCL upgrades to the kinds of real numbers that the type
+  takes anything of, the rationals, the single floats and the double
+  floats, so `#C(1/2 2)` is a `(complex integer)` there and here.
+  UPGRADED-COMPLEX-PART-TYPE says which: RATIONAL, SINGLE-FLOAT,
+  DOUBLE-FLOAT, FLOAT, REAL, or an OR of two of them. A type of parts that
+  is not known to hold real numbers only is an error, as in SBCL.
+- **TYPE-OF** says `(COMPLEX RATIONAL)`, `(COMPLEX SINGLE-FLOAT)` or
+  `(COMPLEX DOUBLE-FLOAT)`, as SBCL does.
+- **SUBTYPEP** knows that the numbers are the real ones and the complex
+  ones, and that the three kinds of complex numbers are apart. A set of
+  types has a part for them, three bits (lisp/clos.lisp).
+- **COERCE** makes a complex number of a real one for a type of complex
+  numbers, with floats for parts where the type asks for floats.
+  `(coerce 1 'complex)` is 1, since no complex number is a rational.
+- **FORMAT.** `~D`, `~F`, `~E`, `~G` and `~$` write a complex number as
+  `~A` does, as the standard says for what is no real number.
+- **The reader** takes `#C` and a list of two real numbers. Anything else
+  after it fails the read. Where `#+` or `#-` leaves it out, and with
+  `*READ-SUPPRESS*`, it is read past, as before.
+- **The printer** writes `#C(real imaginary)`, each part as it is written
+  by itself: with `*PRINT-RADIX*` an integer part has its point,
+  `#C(1. 2.)`.
+- **Compiled code** adds, subtracts and compares fixnums itself and calls
+  the primitive for anything else, so kernel/lisp/vm.c and
+  lisp/native.lisp did not change.
+- **A saved world** can hold complex numbers, so `FORMAT` in image.c is
+  14.
+
+### Where it differs from SBCL
+
+- **SIN, COS and TAN refuse a complex number** (#525). SBCL makes them
+  of the hyperbolic functions, which are #415.
+- **A double float can differ in its last digit.** For a double float
+  SBCL has what the C library of its computer says: `hypot` for ABS,
+  `atan2` for PHASE, `cos` and `sin` for CIS and EXP, `log` and `pow`.
+  Here each is the nearest double float, or SBCL's steps over such
+  ones. A single float is made of the double one, and comes out as
+  SBCL's.
+- **`(imagpart -0.0)`** is 0.0 here and in SBCL 2.6.10, and -0.0 in
+  SBCL 2.6.0, which CI has.
+- **`#2C(1 2)` is refused**, as any number is between `#` and a letter
+  that takes none. SBCL reads it as `#C(1 2)`.
+- **The class of `#C(1.0 2.0)` is COMPLEX.** SBCL has classes of its own
+  below COMPLEX for the two kinds of floats.
+- **SUBTYPEP says "not known"** of `(subtypep 'complex '(member #C(1
+  2)))`, where SBCL is certain that it is not. It is never certain of a
+  wrong answer.
+- **`(isqrt #C(4 1))`** is a TYPE-ERROR whose expected type is
+  `(INTEGER 0)`, where SBCL says UNSIGNED-BYTE. That was so before.
+- The words of an error are this system's own.
+
+### What I left
+
+- #525: SIN, COS and TAN of a complex number.
+- #415: ASIN, ACOS, ATAN and the hyperbolic functions. float.c has the
+  arc tangent of two numbers now (`lisp_float_arctangent`), for PHASE
+  and LOG.
+- #405: ROUND and CEILING. #408: `*READ-DEFAULT-FLOAT-FORMAT*`.
+- #306 asked for names of types. The manual still said that there is no
+  standard-char, base-char or compiled-function. They have been there
+  for a while, and its sentence names the two kinds of type that are
+  refused now: `(function ...)` and `(values ...)`.
+
+### How I checked it
+
+- **The evaluator's self-test** (kernel/lisp/lisp.c) has 20 texts more:
+  making a complex number and its parts, the sums, the comparisons and
+  the tables, ABS, SIGNUM, PHASE and CIS, SQRT and EXP, LOG, EXPT in two
+  texts, the printer and the reader, six refusals, and the five that
+  the planted mistakes asked for (below). The reader's has
+  12 more that are read and printed back, and seven that are refused.
+  `make sanitize` runs them under the sanitizers.
+- **Two limits of a text failed me first.** Its answer has to be under
+  511 characters, the room that the self-test prints into. And the
+  evaluator's texts run before lisp/clos.lisp is loaded, where the name
+  of a type that C made prints with its package: a text asks for the
+  SYMBOL-NAME of an expected type.
+- **tools/language.txt** has 20 entries more. SBCL 2.6.10, SBCL 2.6.0
+  and a kernel, compiled and walked, answer each the same. None asks for
+  a double float of ABS, EXP, LOG, EXPT, CIS or PHASE, where the C
+  libraries differ. An entry's answer is one line: a newline in a
+  printed string hid a difference from my comparison until I saw it.
+- **The host tests** make 134,795 checks under SBCL 2.6.10 and
+  134,787 under SBCL 2.6.0 in CI's container, and none fails. Ten are
+  new: the class of a complex number, the types `complex` and `(complex
+  part)`, UPGRADED-COMPLEX-PART-TYPE, SUBTYPEP and COERCE, each held
+  against the expected answer and against SBCL's.
+- **Chance.** A scratch tool wrote 8,000 questions and SBCL 2.6.10
+  answered them on the Mac. All 4,000 with rational parts or single
+  floats agree. Of the 4,000 with double floats, or with parts of
+  several kinds, 39 differ, each in the last digit of a double float:
+  15 of ABS, 7 of EXPT, 6 of EXP, 6 of CIS, 4 of SIGNUM and 1 of LOG. I
+  held ten of ABS against exact arithmetic: this system's float is the
+  nearest in each, and the Mac's `hypot` is one place off.
+- **Planted mistakes.** I planted 76 in the code for complex numbers,
+  one at a time: 45 in builtin.c, 6 in float.c, 4 in the reader, the
+  printer and EQL, 10 in lisp/boot.lisp and 11 in lisp/clos.lisp.
+  - The kernel's self-test stopped 50, and tools/language.txt 12, all
+    of lisp/clos.lisp's among them: the evaluator's texts run before
+    that file is loaded.
+  - 14 passed. They were in a float beside a double one, EQUALP and
+    its table, the sign of a zero, the nearest single floats that PHASE
+    takes of two rationals, and numbers too large or too small for
+    their squares. Five new texts ask for those, with SBCL's answers,
+    and stop 11.
+  - Three change no answer that I could find. The root of a real number
+    below zero takes the number with its sign or without: the root's
+    function does not look at the sign. The root of a complex number
+    asks whether its real part is below zero, and for the zero that is
+    negative both ways come to the same two parts. And a bit that the
+    root of two squares shifts out for an odd power of two counts only
+    where that root lies halfway between two floats: I found no two
+    floats whose squares do that.
+  - My tool held the first 24 that passed the self-test against a list
+    of entries to pass over that was older than the bignums, so each
+    looked noticed. I made the list anew and ran them again.
+- **The ANSI suite.** 16,903 of its 21,953 tests pass in CI's container,
+  where 0.0.159 passes 16,611. 292 pass that did not: 162 in the chapter
+  on numbers, 38 in `misc`, 24 in the one on objects, 16 each in those
+  on sequences and on types and classes, and the rest in seven others.
+  None that passed on 0.0.159 stopped.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,453, 5,645 and 16,379 calls deep, as on
+  0.0.159.
+- **No jump in the collector.** `llvm-objdump -d` on the kernel shows
+  no `br` between `lisp_heap_init` and `lisp_cons`: the seventeenth type
+  is a row of the table (`g_extent`, kernel/lisp/heap.c).
+- **The GC stress boot.** Its first pass, emulated, makes 105,696
+  collections in 767 texts, where 0.0.159 makes 104,079 in 748. Two
+  boots of this build and two of main ran at once: 769 s and 777 s
+  against main's 828 and 829, 7% less, with 9% more collections to
+  make.
+- **`make test`** passes in 864 s, and `make sanitize` in
+  104 s.
 
 ## Conventions
 

@@ -168,6 +168,7 @@ static const struct extent g_extent[256] = {
     [LISP_DOUBLE] = WORDS_OF(lisp_double),
     [LISP_BIGNUM] = { 1, 1, 1, 1 }, /* the length's lowest bit is the sign, and two pieces go in a word */
     [LISP_RATIO] = WORDS_OF(lisp_ratio),
+    [LISP_COMPLEX] = WORDS_OF(lisp_complex),
     [LISP_FREE] = { 0, 1, 0, 0 },
 };
 #undef WORDS_OF
@@ -446,6 +447,7 @@ static lisp *object_of(lisp x)
         [LISP_STRUCTURE] = LISP_TAG_OBJECT, [LISP_CONDITION] = LISP_TAG_OBJECT, [LISP_THREAD] = LISP_TAG_OBJECT,
         [LISP_LOCK] = LISP_TAG_OBJECT,      [LISP_EVENT] = LISP_TAG_OBJECT,    [LISP_NATIVE] = LISP_TAG_OBJECT,
         [LISP_DOUBLE] = LISP_TAG_OBJECT,    [LISP_BIGNUM] = LISP_TAG_OBJECT,   [LISP_RATIO] = LISP_TAG_OBJECT,
+        [LISP_COMPLEX] = LISP_TAG_OBJECT,
     };
     lisp *object = lisp_object(x);
     uint64_t type;

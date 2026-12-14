@@ -64,6 +64,7 @@ enum lisp_type {
     LISP_DOUBLE, /* a double float */
     LISP_BIGNUM, /* an integer that is no fixnum */
     LISP_RATIO,  /* one integer over another */
+    LISP_COMPLEX, /* a number with a real part and an imaginary one */
     LISP_FREE, /* no object: memory that the collector found unused, as long as its length says */
     LISP_TYPES
 };
@@ -247,6 +248,15 @@ struct lisp_ratio {
     lisp numerator, denominator;
 };
 
+/* A complex number: a real part and an imaginary one, two real numbers of
+ * one kind. They are two rationals, of which the imaginary one is not
+ * zero, since such a number is the rational that its real part is; or two
+ * single floats; or two double ones (builtin.c, Complex numbers). */
+struct lisp_complex {
+    lisp header;
+    lisp real, imaginary;
+};
+
 static inline lisp lisp_header(enum lisp_type type, uint64_t length)
 {
     return length << 16 | type;
@@ -400,6 +410,11 @@ static inline struct lisp_ratio *lisp_as_ratio(lisp x)
     return lisp_object(x);
 }
 
+static inline struct lisp_complex *lisp_as_complex(lisp x)
+{
+    return lisp_object(x);
+}
+
 static inline int lisp_is_float(lisp x)
 {
     return lisp_is_single(x) || lisp_is(x, LISP_DOUBLE);
@@ -416,16 +431,25 @@ static inline int lisp_is_rational(lisp x)
     return lisp_is_integer(x) || lisp_is(x, LISP_RATIO);
 }
 
+/* A real number: a rational or a float. A number is one of those or a complex number. */
+static inline int lisp_is_real(lisp x)
+{
+    return lisp_is_rational(x) || lisp_is_float(x);
+}
+
 int lisp_integer_same(lisp a, lisp b); /* integer.c: are two bignums the same integer? */
 int lisp_ratio_same(lisp a, lisp b);   /* rational.c: are two ratios the same number? */
+int lisp_complex_same(lisp a, lisp b); /* builtin.c: are the parts of two complex numbers EQL, each to each? */
 
 /* EQL: the same object, or two numbers of one kind that are the same number and are two objects: two double
- * floats of the same bits, two bignums of the same pieces, two ratios of the same parts. */
+ * floats of the same bits, two bignums of the same pieces, two ratios of the same parts, two complex numbers
+ * of parts that are EQL. */
 static inline int lisp_eql(lisp a, lisp b)
 {
     return a == b || (lisp_is(a, LISP_DOUBLE) && lisp_is(b, LISP_DOUBLE) && lisp_as_double(a)->bits == lisp_as_double(b)->bits) ||
            (lisp_is(a, LISP_BIGNUM) && lisp_is(b, LISP_BIGNUM) && lisp_integer_same(a, b)) ||
-           (lisp_is(a, LISP_RATIO) && lisp_is(b, LISP_RATIO) && lisp_ratio_same(a, b));
+           (lisp_is(a, LISP_RATIO) && lisp_is(b, LISP_RATIO) && lisp_ratio_same(a, b)) ||
+           (lisp_is(a, LISP_COMPLEX) && lisp_is(b, LISP_COMPLEX) && lisp_complex_same(a, b));
 }
 
 static inline unsigned lisp_symbol_flags(lisp symbol)
@@ -665,6 +689,9 @@ enum lisp_float_function {
 };
 enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result);
 enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result); /* x to the power y, two double floats */
+enum lisp_float_error lisp_float_arctangent(uint64_t y, uint64_t x, uint64_t *result); /* the angle of the point
+                                                    (x, y), two double floats, as `atan2` of C has it */
+enum lisp_float_error lisp_float_hypotenuse(uint64_t x, uint64_t y, uint64_t *result); /* the root of x^2 + y^2 */
 
 /* A float put together and taken apart, for whoever has a number that is no float and no fixnum (integer.c):
  * the float nearest to fraction * 2^exponent, where the lowest bit of the fraction is set when any bit below
@@ -715,6 +742,11 @@ int  lisp_ratio_double(lisp a, uint64_t *bits);  /* the double float that is the
 lisp lisp_rational_of_float(int wide, uint64_t bits); /* RATIONAL: the rational that a float is */
 lisp lisp_rational_simplest(int wide, uint64_t bits); /* RATIONALIZE: the simplest one that it stands for */
 uint64_t lisp_ratio_hash(lisp a);                /* a number that is the same for the same ratio */
+
+/* builtin.c: the complex number of two real numbers, as COMPLEX makes it: the rational that the first is when
+ * both are rational and the second is zero; NIL after failing, which a rational does that is too large for the
+ * kind of float that the other part is. */
+lisp lisp_complex(lisp real, lisp imaginary);
 
 /* The characters that have names, for #\Space and the like. The printer
  * uses the first name a code has, the reader takes any, in either case.

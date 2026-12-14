@@ -2645,3 +2645,183 @@ T
 (1/2 -3/4 T :HALF 1 1/16)
 > (list (equalp 1/2 0.25) (equalp 3/4 0.5d0) (equalp 0.25 1/2) (equalp 1/4 0.25) (equalp 0.25d0 1/4))
 (NIL NIL NIL T T)
+> (list (complex 1 2) (complex 1 0) (complex 1.5 0) (complex 1 2.5) (complex 1/2 2d0) (complex 3) (complex 2.5)
+  (realpart #C(1 2)) (imagpart #C(1 2)) (realpart 5) (imagpart 5) (imagpart 1.5) (imagpart 1.5d0) (complexp #C(1
+  2)) (complexp 1) (realp #C(1 2)) (realp 1/2) (numberp #C(1 2)) (rationalp #C(1 2)) (conjugate #C(1 2))
+  (conjugate #C(1.5 -2.5)) (conjugate 7))
+(#C(1 2) 1 #C(1.5 0.0) #C(1.0 2.5) #C(0.5d0 2.0d0) 3 #C(2.5 0.0) 1 2 5 0 0.0 0.0d0 T NIL NIL T T NIL #C(1 -2) #C(1.5 2.5) 7)
+> (list (+ #C(1 2) #C(3 4)) (+ #C(1 2) #C(1 -2)) (- #C(1 2)) (- #C(1 2) 1) (- 1 #C(1 2)) (* #C(1 2) #C(3 4)) (*
+  #C(0 1) #C(0 1)) (/ #C(1 2) #C(3 4)) (/ #C(1 2)) (/ 1 #C(0 1)) (/ #C(4 6) 2) (* 2 #C(1/2 1/3)) (+ 1/2 #C(1/2
+  1)) (1+ #C(1 2)) (1- #C(1 2)) (* 0 #C(1.0 2.0)) (+ #C(1 2) 1.5) (* #C(1 2) 0.5d0) (/ #C(1.0 2.0) #C(3.0 4.0))
+  (/ 5.0 #C(3 4)) (/ #C(1 2) #C(4 3)) (- #C(1.5 2.5) #C(1.5 2.5)) (+ 1 2 #C(0 1) 3.5) (* #C(1 1) #C(1 -1) 2))
+(#C(4 6) 2 #C(-1 -2) #C(0 2) #C(0 -2) #C(-5 10) -1 #C(11/25 2/25) #C(1/5 -2/5) #C(0 -1) #C(2 3) #C(1 2/3) #C(1 1) #C(2 2) #C(0 2) #C(0.0 0.0) #C(2.5 2.0) #C(0.5d0 1.0d0) #C(0.44 0.08) #C(0.6 -0.8) #C(2/5 1/5) #C(0.0 0.0) #C(6.5 1.0) 4)
+> (list (= #C(1 2) #C(1 2)) (= #C(1 2) #C(1.0 2.0)) (= #C(1.0 0.0) 1) (= 1 #C(1.0 0.0)) (/= #C(1 2) #C(1 3)) (=
+  #C(1 2) 1) (eql #C(1 2) #C(1 2)) (eql #C(1 2) #C(1.0 2.0)) (eql #C(1.0 2.0) #C(1.0 2.0)) (equal #C(1 2) #C(1
+  2)) (equalp #C(1 2) #C(1.0 2.0)) (equalp #C(1.0 0.0) 1) (zerop #C(0.0 0.0)) (zerop #C(0 1)) (let ((table
+  (make-hash-table))) (setf (gethash #C(1 2) table) 'eql) (gethash (complex 1 2) table)) (let ((table
+  (make-hash-table :test 'equalp))) (setf (gethash #C(1 2) table) 'equalp) (list (gethash #C(1.0 2.0) table)
+  (gethash #C(1 2) table))) (= (sxhash #C(1 2)) (sxhash (complex 1 2))) (case #C(1 2) (#C(1 2) 'found) (t
+  'missed)) (handler-case (< #C(1 2) 3) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (max 1 #C(1 2)) (type-error (c) (type-error-expected-type c))) (handler-case (floor #C(1
+  2)) (type-error (c) (type-error-expected-type c))) (handler-case (float #C(1 2)) (type-error (c)
+  (type-error-expected-type c))) (handler-case (complex 'a) (type-error (c) (type-error-expected-type c)))
+  (handler-case (+ 'a #C(1 2)) (type-error (c) (type-error-expected-type c))) (handler-case (cis #C(1 2))
+  (type-error (c) (type-error-expected-type c))) (handler-case (realpart 'a) (type-error (c)
+  (type-error-expected-type c))))
+(T T T T T NIL T NIL T T T T T NIL EQL (EQUALP EQUALP) T FOUND (#C(1 2) REAL) REAL REAL REAL REAL NUMBER REAL NUMBER)
+> (list (abs #C(3 4)) (abs #C(1/2 1/3)) (abs #C(3.0 4.0)) (abs #C(3d0 -4d0)) (abs #C(1e30 1e30)) (signum #C(3
+  4)) (signum #C(0.0 0.0)) (signum #C(-5 12)) (phase 1) (phase -1) (phase -0.0) (phase -2d0) (phase 0) (phase
+  #C(0 1)) (phase #C(-2 1)) (phase #C(1.0 -1.0)) (phase #C(-1d0 -0d0)) (phase #C(3 4)) (cis 0) (cis 1) (cis
+  1/2))
+(5.0 0.6009252 5.0 5.0d0 1.4142135e30 #C(0.6 0.8) #C(0.0 0.0) #C(-0.3846154 0.9230769) 0.0 3.1415927 3.1415927 3.141592653589793d0 0.0 1.5707964 2.6779451 -0.7853982 -3.141592653589793d0 0.9272952 #C(1.0 0.0) #C(0.5403023 0.84147096) #C(0.87758255 0.47942555))
+> (list (sqrt -4) (sqrt -2.0) (sqrt -1/4) (sqrt -4d0) (sqrt #C(3 4)) (sqrt #C(-1.0 -0.0)) (sqrt #C(0 2)) (sqrt
+  #C(1e30 1e30)) (sqrt #C(-3d0 4d0)) (sqrt #C(1 1)) (sqrt #C(-1 0.0)) (sqrt #C(1/4 -1/3)) (exp #C(0 1)) (exp
+  #C(0.0 3.1415927)) (exp #C(1 1)))
+(#C(0.0 2.0) #C(0.0 1.4142135) #C(0.0 0.5) #C(0.0d0 2.0d0) #C(2.0 1.0) #C(0.0 -1.0) #C(1.0 1.0) #C(1.0986841e15 4.5508987e14) #C(1.0d0 2.0d0) #C(1.0986841 0.45508987) #C(0.0 1.0) #C(0.57735026 -0.28867513) #C(0.5403023 0.84147096) #C(-1.0 -8.742278e-8) #C(1.4686939 2.2873552))
+> (list (log -1) (log -2.5) (log -1d0) (log -1/2) (log #C(0 1)) (log #C(0.6 0.8)) (log #C(1 1)) (log #C(1e30
+  1e30)) (log #C(1e-30 1e-30)) (log -8 2) (log 8 -2) (log -1 0) (log #C(1 2) 2) (log 2 #C(1 2)) (log -8.0 2)
+  (log #C(1.0 2.0) #C(3.0 4.0)) (log -1/8 -2))
+(#C(0.0 3.1415927) #C(0.91629076 3.1415927) #C(0.0d0 3.141592653589793d0) #C(-0.6931472 3.1415927) #C(0.0 1.5707964) #C(2.3841858e-8 0.9272952) #C(0.3465736 0.7853982) #C(69.424126 0.7853982) #C(-68.73098 0.7853982) #C(3.0 4.53236) #C(0.13926098 -0.6311809) 0.0 #C(1.160964 1.597278) #C(0.29774916 -0.40964934) #C(3.0 4.53236) #C(0.67295265 0.30018118) #C(0.8143187 0.8415745))
+> (list (expt #C(0 1) 2) (expt #C(1 2) 0) (expt #C(1 2) 3) (expt #C(0 1) -3) (expt #C(1/2 1/3) 3) (expt #C(1.0
+  2.0) 0) (expt #C(1.0 1.0) 2) (expt -8 1/3) (expt -1 1/2) (expt -8.0 0.5) (expt -27 2/3) (expt -2 1.5) (expt
+  -8.0 2.0) (expt -8 -1/3) (expt #C(1 1) 1/2) (expt #C(1 1) 0.5) (expt #C(1 1) #C(1 1)) (expt 2 #C(1 1)) (expt 0
+  #C(1 1)) (expt 0.0 #C(1 1)) (expt #C(1 2) #C(0.0 0.0)) (expt #C(1.0 1.0) 1/2) (expt #C(0.0 0.0) 2.5))
+(-1 1 #C(-11 -2) #C(0 1) #C(-1/24 23/108) #C(1.0 0.0) #C(-8.742277e-8 1.9999999) #C(1.0 1.7320508) #C(6.123234e-17 1.0) #C(1.7319121e-16 2.828427) #C(-4.5 7.7942286) #C(-5.195736e-16 -2.828427) 64.0 #C(0.25 -0.4330127) #C(1.0986841 0.45508987) #C(1.0986841 0.45508987) #C(0.2739572 0.5837008) #C(1.5384778 1.2779225) 0 #C(0.0 0.0) #C(1.0 0.0) #C(1.0986841 0.45508987) #C(0.0 0.0))
+> (list (prin1-to-string #C(1 2)) (princ-to-string #C(1.5 -2.5)) (let ((*print-base* 16) (*print-radix* t))
+  (prin1-to-string #C(255 16))) (let ((*print-radix* t)) (prin1-to-string #C(1 2))) (let ((*print-base* 2))
+  (prin1-to-string #C(5 1/2))) (read-from-string "#C(1 2)") (read-from-string "#c(1.5 2)") (read-from-string
+  "#C(1 0)") (read-from-string "#C(1/2 0.5d0)") (read-from-string "#C (3 4)") (handler-case (read-from-string
+  "#C(1)") (error () 'refused)) (handler-case (read-from-string "#C(a b)") (error () 'refused)) (handler-case
+  (read-from-string "#C 5") (error () 'refused)) (handler-case (read-from-string "#C(1 2 3)") (error ()
+  'refused)) (let ((*read-suppress* t)) (read-from-string "#C(a b c)")) (format nil "~A ~S ~D ~F ~E" #C(1 2)
+  #C(1 2) #C(1 2) #C(1 2) #C(1.5 2.5)) (format nil "~5D|~8A|" #C(1 2) #C(1 2)))
+("#C(1 2)" "#C(1.5 -2.5)" "#C(#xFF #x10)" "#C(1. 2.)" "#C(101 1/10)" #C(1 2) #C(1.5 2.0) 1 #C(0.5d0 0.5d0) #C(3 4) REFUSED REFUSED REFUSED REFUSED NIL "#C(1 2) #C(1 2) #C(1 2) #C(1 2) #C(1.5 2.5)" "#C(1 2)|#C(1 2) |")
+> (list (type-of #C(1 2)) (type-of #C(1.0 2.0)) (type-of #C(1d0 2d0)) (class-name (class-of #C(1 2))) (typep
+  #C(1 2) 'complex) (typep #C(1 2) 'number) (typep #C(1 2) 'real) (typep 1 'complex) (typep #C(1/2 2) '(complex
+  integer)) (typep #C(1 2) '(complex float)) (typep #C(1.0 2.0) '(complex single-float)) (typep #C(1.0 2.0)
+  '(complex double-float)) (typep #C(1d0 2d0) '(complex float)) (typep #C(1 2) '(complex)) (typep #C(1 2)
+  '(complex *)) (typep #C(1 2) '(or real (complex rational))) (typecase #C(1 2) (real 'real) (complex 'complex)
+  (t 'other)) (typecase #C(1.0 2.0) ((complex rational) 'rational) ((complex single-float) 'single) (t 'other)))
+((COMPLEX RATIONAL) (COMPLEX SINGLE-FLOAT) (COMPLEX DOUBLE-FLOAT) COMPLEX T T NIL NIL T NIL T NIL T T T T COMPLEX SINGLE)
+> (list (upgraded-complex-part-type 'integer) (upgraded-complex-part-type 'rational) (upgraded-complex-part-type
+  'ratio) (upgraded-complex-part-type 'bit) (upgraded-complex-part-type '(integer 0 10))
+  (upgraded-complex-part-type '(member 1 2)) (upgraded-complex-part-type 'single-float)
+  (upgraded-complex-part-type 'short-float) (upgraded-complex-part-type 'double-float)
+  (upgraded-complex-part-type 'long-float) (upgraded-complex-part-type 'float) (upgraded-complex-part-type
+  'real) (upgraded-complex-part-type nil) (upgraded-complex-part-type '(or integer single-float))
+  (upgraded-complex-part-type '(or integer double-float)) (upgraded-complex-part-type '(single-float 0.0 1.0))
+  (upgraded-complex-part-type '(member 1.5)) (handler-case (upgraded-complex-part-type t) (error () 'refused))
+  (handler-case (upgraded-complex-part-type 'number) (error () 'refused)) (handler-case
+  (upgraded-complex-part-type 'symbol) (error () 'refused)))
+(RATIONAL RATIONAL RATIONAL RATIONAL RATIONAL RATIONAL SINGLE-FLOAT SINGLE-FLOAT DOUBLE-FLOAT DOUBLE-FLOAT FLOAT REAL NIL (OR SINGLE-FLOAT RATIONAL) (OR DOUBLE-FLOAT RATIONAL) SINGLE-FLOAT SINGLE-FLOAT REFUSED REFUSED REFUSED)
+> (mapcar (lambda (pair) (multiple-value-list (subtypep (car pair) (cadr pair)))) '((complex number) (number
+  complex) ((complex single-float) complex) (complex (complex single-float)) ((complex rational) (complex
+  single-float)) ((complex integer) (complex rational)) (real (not complex)) (number (or real complex)) ((or
+  real complex) number) ((complex float) complex) ((complex float) (or (complex single-float) (complex
+  double-float))) ((complex real) complex) (complex (complex real)) ((complex single-float) (not (complex
+  double-float))) ((and number (not real)) complex) (complex (not real)) ((member #C(1 2)) complex) (complex
+  real) (ratio complex) (complex t) (nil complex) ((complex (integer 5 6)) (complex ratio))))
+((T T) (NIL T) (T T) (NIL T) (NIL T) (T T) (T T) (T T) (T T) (T T) (T T) (T T) (T T) (T T) (T T) (T T) (T T) (NIL T) (NIL T) (T T) (T T) (T T))
+> (list (coerce 1 'complex) (coerce 1.5 'complex) (coerce 1 '(complex single-float)) (coerce 3/2 '(complex
+  rational)) (coerce 1 '(complex float)) (coerce #C(1 2) '(complex float)) (coerce 1.5d0 '(complex
+  single-float)) (coerce #C(1 2) 'complex) (coerce 1/2 '(complex double-float)) (coerce #C(1 2) '(complex
+  double-float)) (coerce #C(1.5 2.5) '(complex double-float)) (coerce #C(1.5d0 2.5d0) '(complex single-float))
+  (coerce #C(1.5d0 2.5d0) '(complex float)) (coerce 2 '(complex integer)) (coerce #C(1 2) 'number) (coerce
+  #C(1.0 2.0) 't) (handler-case (coerce #C(1 2) 'single-float) (error () 'refused)) (handler-case (coerce #C(1.0
+  0.0) 'real) (error () 'refused)) (handler-case (coerce 1.5 '(complex rational)) (error () 'refused))
+  (handler-case (coerce #C(1.5 2.5) '(complex rational)) (error () 'refused)))
+(1 #C(1.5 0.0) #C(1.0 0.0) 3/2 #C(1.0 0.0) #C(1.0 2.0) #C(1.5 0.0) #C(1 2) #C(0.5d0 0.0d0) #C(1.0d0 2.0d0) #C(1.5d0 2.5d0) #C(1.5 2.5) #C(1.5d0 2.5d0) 2 #C(1 2) #C(1.0 2.0) REFUSED REFUSED REFUSED REFUSED)
+> (list (handler-case (max #C(1 2)) (type-error (c) (type-error-expected-type c))) (handler-case (min 1 #C(1 2))
+  (type-error (c) (type-error-expected-type c))) (handler-case (plusp #C(1 2)) (type-error (c)
+  (type-error-expected-type c))) (handler-case (minusp #C(1 2)) (type-error (c) (type-error-expected-type c)))
+  (handler-case (truncate #C(1 2)) (type-error (c) (type-error-expected-type c))) (handler-case (mod #C(1 2) 2)
+  (type-error (c) (type-error-expected-type c))) (handler-case (rational #C(1 2)) (type-error (c)
+  (type-error-expected-type c))) (handler-case (rationalize #C(1.0 2.0)) (type-error (c)
+  (type-error-expected-type c))) (handler-case (complex 1 'a) (type-error (c) (type-error-expected-type c)))
+  (handler-case (complex #C(1 2) 1) (type-error (c) (type-error-expected-type c))) (handler-case (imagpart "a")
+  (type-error (c) (type-error-expected-type c))) (handler-case (conjugate 'a) (type-error (c)
+  (type-error-expected-type c))) (handler-case (phase 'a) (type-error (c) (type-error-expected-type c)))
+  (handler-case (evenp #C(2 0.0)) (type-error (c) (type-error-expected-type c))) (handler-case (ash #C(1 2) 1)
+  (type-error (c) (type-error-expected-type c))) (handler-case (gcd #C(4 2) 2) (type-error (c)
+  (type-error-expected-type c))) (handler-case (numerator #C(1 2)) (type-error (c) (type-error-expected-type
+  c))) (handler-case (floor #C(1 2) 2) (type-error (c) (type-error-expected-type c))) (handler-case (<= 1 #C(1
+  2)) (type-error (c) (type-error-expected-type c))) (handler-case (= #C(1 2) 'a) (type-error (c)
+  (type-error-expected-type c))) (handler-case (signum 'a) (type-error (c) (type-error-expected-type c)))
+  (handler-case (abs 'a) (type-error (c) (type-error-expected-type c))) (handler-case (sqrt 'a) (type-error (c)
+  (type-error-expected-type c))) (handler-case (exp 'a) (type-error (c) (type-error-expected-type c)))
+  (handler-case (log 'a) (type-error (c) (type-error-expected-type c))) (handler-case (expt 'a 2) (type-error
+  (c) (type-error-expected-type c))) (handler-case (expt 2 'a) (type-error (c) (type-error-expected-type c)))
+  (handler-case (expt #C(1 2) 'a) (type-error (c) (type-error-expected-type c))) (handler-case (cis 'a)
+  (type-error (c) (type-error-expected-type c))))
+(REAL REAL REAL REAL REAL REAL REAL REAL REAL REAL NUMBER NUMBER NUMBER INTEGER INTEGER INTEGER RATIONAL REAL REAL NUMBER NUMBER NUMBER NUMBER NUMBER NUMBER NUMBER NUMBER NUMBER REAL)
+> (list (handler-case (/ #C(1 2) 0) (division-by-zero () 'zero)) (handler-case (/ #C(1 2) #C(0 0)) (error ()
+  'zero)) (handler-case (/ 0 #C(1 2)) (error () 'zero)) (handler-case (expt #C(0 1) (expt 2 70)) (error ()
+  'refused)) (handler-case (expt #C(1 2) (expt 2 70)) (error () 'refused)) (handler-case (expt 0 #C(-1 1))
+  (error () 'refused)) (handler-case (log #C(0 0)) (error () 'refused)) (expt #C(0 1) 0) (expt #C(0.0 1.0) 0)
+  (expt 0 #C(1 0.0)) (sqrt 0) (sqrt #C(0 0.0)) (abs #C(0 0.0)) (* #C(1 2) 0) (+ #C(1 2) #C(-1 -2)) (- #C(1.0
+  2.0) #C(1.0 2.0)) (complex 1.0 0) (complex 1 0.0) (complex 1/2 0) (complex 0 0) (= 0 #C(0.0 0.0)) (eql 0
+  #C(0.0 0.0)) (equal #C(1.0 2.0) #C(1.0 2.0)) (equalp #C(1 2) #C(1 2)) (numberp #C(1.0 2.0)) (zerop #C(0.0
+  -0.0)) (zerop #C(-0.0 0.0)) (handler-case (expt #C(0 1) 4611686018427387904) (error () 'refused)) (expt #C(1
+  0.0) 3) (expt #C(2 0.0) 1/2))
+(ZERO ZERO 0 REFUSED REFUSED REFUSED REFUSED 1 #C(1.0 0.0) #C(0.0 0.0) 0.0 #C(0.0 0.0) 0.0 0 0 #C(0.0 0.0) #C(1.0 0.0) #C(1.0 0.0) 1/2 0 T NIL T T T T T REFUSED #C(1.0 0.0) #C(1.4142135 0.0))
+> (list (constantp #C(1 2)) (eval #C(1 2)) (funcall (lambda () #C(1 2))) (funcall (compile nil '(lambda (x) (+ x
+  #C(1 2)))) 1) (atom #C(1 2)) (typep #C(1 2) 'atom) (eq (type-of #C(1 2)) 'complex) (equal (list #C(1 2)) (list
+  #C(1 2))) (member #C(1 2) (list 1 #C(1 2) 3)) (assoc #C(1 2) (list (cons #C(1 2) 'found))) (position #C(1.0
+  2.0) (vector 1 #C(1.0 2.0))) (find #C(1 2) (list #C(1.0 2.0)) :test #'=) (remove-duplicates (list #C(1 2) #C(1
+  2) #C(1.0 2.0))) (sort (list #C(3 1) #C(1 2) #C(2 0.5)) #'< :key #'realpart) (reduce #'+ (list #C(1 2) #C(3 4)
+  5)) (apply #'* (list #C(0 1) #C(0 1) #C(0 1) #C(0 1))) (let ((x #C(1 2))) (incf x) (decf x #C(0 1)) x) (let
+  ((table (make-hash-table :test 'equal))) (setf (gethash #C(1 2) table) 1) (setf (gethash #C(1.0 2.0) table) 2)
+  (list (gethash #C(1 2) table) (gethash #C(1.0 2.0) table) (hash-table-count table))) (let ((table
+  (make-hash-table :test 'equalp))) (setf (gethash #C(1 2) table) 1) (setf (gethash #C(1.0 2.0) table) 2) (list
+  (gethash #C(1 2) table) (hash-table-count table))) (multiple-value-list (values #C(1 2) #C(3 4))) (copy-tree
+  (list #C(1 2))) (subst #C(9 9) #C(1 2) (list #C(1 2) 3)) (make-array 2 :initial-element #C(1 2)) (vector #C(1
+  2) #C(1.5 2.5)) (stringp #C(1 2)) (symbolp #C(1 2)) (functionp #C(1 2)) (characterp #C(1 2)) (arrayp #C(1 2)))
+(T #C(1 2) #C(1 2) #C(2 2) T T NIL T (#C(1 2) 3) (#C(1 2) . FOUND) 1 #C(1.0 2.0) (#C(1 2) #C(1.0 2.0)) (#C(1 2) #C(2.0 0.5) #C(3 1)) #C(9 6) 1 #C(2 1) (1 2 2) (2 1) (#C(1 2) #C(3 4)) (#C(1 2)) (#C(9 9) 3) #(#C(1 2) #C(1 2)) #(#C(1 2) #C(1.5 2.5)) NIL NIL NIL NIL NIL)
+> (list (write-to-string #C(1 2)) (write-to-string #C(1.0 -0.0)) (write-to-string #C(-1/2 3)) (write-to-string
+  #C(1d0 2d0)) (write-to-string (list #C(1 2) (vector #C(3 4)))) (let ((*print-base* 16)) (write-to-string
+  #C(255 -16))) (let ((*print-radix* t) (*print-base* 2)) (write-to-string #C(5 1/2))) (let ((*print-escape*
+  nil)) (write-to-string #C(1 2))) (let ((*print-readably* t)) (write-to-string #C(1 2))) (with-output-to-string
+  (out) (prin1 #C(1 2) out) (princ #C(3 4) out) (prin1 #C(5 6) out)) (multiple-value-list (read-from-string
+  "#C(1 2) rest")) (read-from-string "(#C(1 2) . #C(3 4))") (read-from-string "#(#C(1 2))") (read-from-string
+  "#C(#b101 #o17)") (read-from-string "#C(1e2 2)") (read-from-string "#C(-0.0 0)") (read-from-string
+  "#C(1/2 2/4)") (read-from-string "#C(1 2.)") (read-from-string "#c(1 +2)") (handler-case (read-from-string
+  "#C(1 . 2)") (error () 'refused)) (handler-case (read-from-string "#C(1 #C(1 2))") (error () 'refused))
+  (handler-case (read-from-string "#C()") (error () 'refused)) (handler-case (read-from-string "#C(1 2") (error
+  () 'refused)) (let ((*read-base* 16)) (read-from-string "#C(ff 10)")) (format nil "~S ~A ~W" #C(1 2) #C(1 2)
+  #C(1 2)) (format nil "~B ~O ~X ~10R" #C(5 6) #C(8 9) #C(255 16) #C(1 2)) (format nil "~10A|~10@A|~10S|" #C(1
+  2) #C(1 2) #C(1 2)) (format nil "~F ~E ~G ~$" #C(1 2) #C(1 2) #C(1 2) #C(1 2)) (format nil "~5F ~8,2F" #C(1.5
+  2.5) #C(1.5 2.5)))
+("#C(1 2)" "#C(1.0 -0.0)" "#C(-1/2 3)" "#C(1.0d0 2.0d0)" "(#C(1 2) #(#C(3 4)))" "#C(FF -10)" "#C(#b101 #b1/10)" "#C(1 2)" "#C(1 2)" "#C(1 2)#C(3 4)#C(5 6)" (#C(1 2) 8) (#C(1 2) . #C(3 4)) #(#C(1 2)) #C(5 15) #C(100.0 2.0) #C(-0.0 0.0) #C(1/2 1/2) #C(1 2) #C(1 2) REFUSED REFUSED REFUSED REFUSED #C(255 16) "#C(1 2) #C(1 2) #C(1 2)" "#C(101 110) #C(10 11) #C(FF 10) #C(1 2)" "#C(1 2)   |   #C(1 2)|#C(1 2)   |" "#C(1 2) #C(1 2) #C(1 2) #C(1 2)" "#C(1.5 2.5) #C(1.5 2.5)")
+> (list (+ #C(1 2)) (- #C(1.5 2.5)) (* #C(1 2)) (/ #C(0 1)) (+) (*) (+ #C(1 2) 3 #C(0 -2)) (* #C(1 2) #C(1 -2))
+  (* #C(1.0 2.0) #C(1.0 -2.0)) (/ #C(1 2) #C(1 2)) (/ #C(1.0 2.0) #C(1.0 2.0)) (/ #C(3 4) 5) (/ 5 #C(3 4)) (/
+  #C(3.0 4.0) 5) (/ 5 #C(3.0 4.0)) (/ #C(1 2) #C(3.0 4.0)) (/ #C(1d0 2d0) #C(3 4)) (- #C(1 2) #C(1 2)) (- 5 #C(5
+  0.0)) (+ 1/2 #C(1/2 1/3)) (* 1/2 #C(4 6)) (* #C(1 2) 1.5) (* 1.5d0 #C(1 2)) (+ #C(1.5 2.5) #C(1d0 2d0)) (1+
+  #C(1.5 2.5)) (1- #C(1/2 1/2)) (abs #C(-3 -4)) (abs #C(5 12)) (abs #C(1 1)) (abs #C(3/5 4/5)) (signum #C(0 5))
+  (signum #C(0 -2.5)) (signum #C(3 4)) (signum #C(0 0.0)) (conjugate #C(0 1)) (conjugate #C(1.5d0 -0d0))
+  (realpart #C(1.5 2)) (imagpart #C(1 2.5d0)) (realpart 1/2) (imagpart 1/2))
+(#C(1 2) #C(-1.5 -2.5) #C(1 2) #C(0 -1) 0 1 4 5 #C(5.0 0.0) 1 #C(1.0 0.0) #C(3/5 4/5) #C(3/5 -4/5) #C(0.6 0.8) #C(0.6 -0.8) #C(0.44 0.08) #C(0.44d0 0.08d0) 0 #C(0.0 0.0) #C(1 1/3) #C(2 3) #C(1.5 3.0) #C(1.5d0 3.0d0) #C(2.5d0 4.5d0) #C(2.5 2.5) #C(-1/2 1/2) 5.0 13.0 1.4142135 1.0 #C(0.0 1.0) #C(0.0 -1.0) #C(0.6 0.8) #C(0.0 0.0) #C(0 -1) #C(1.5d0 0.0d0) 1.5 2.5d0 1/2 0)
+> (list (sqrt 4) (sqrt -9) (sqrt 2) (sqrt -2) (sqrt 1/4) (sqrt -1/9) (sqrt 16.0) (sqrt -16.0) (sqrt -0.0) (sqrt
+  #C(0 1)) (sqrt #C(0 -1)) (sqrt #C(-1 0.0)) (sqrt #C(-1 -0.0)) (sqrt #C(3 -4)) (sqrt #C(-3 4)) (sqrt #C(-3 -4))
+  (sqrt #C(5 12)) (sqrt #C(1e-30 1e-30)) (sqrt #C(0.0 0.0)) (sqrt #C(4.0 0.0)) (sqrt #C(1/2 1/2)) (exp #C(0 0))
+  (exp #C(1 0.0)) (exp #C(0 3.1415927)) (exp #C(1/2 1/2)) (exp #C(-1.5 2.5)) (exp #C(0.0 0.0)) (exp #C(2 1))
+  (log #C(1 0.0)) (log #C(0 1)) (log #C(0 -1)) (log #C(-1 0.0)) (log #C(-1 -0.0)) (log #C(1 1)) (log #C(3 4))
+  (log #C(1/2 1/2)) (log #C(1e10 1e10)) (log -8) (log -8.0) (log -1/8) (log 8 #C(0 2)) (log #C(0 2) 8) (log #C(1
+  1) #C(1 1)) (log -2 -2) (log 2 -2) (log -2 2) (log 100 -10) (log 0.5 -2.0) (log -8 2.0) (log 8 -2.0))
+(2.0 #C(0.0 3.0) 1.4142135 #C(0.0 1.4142135) 0.5 #C(0.0 0.33333334) 4.0 #C(0.0 4.0) -0.0 #C(0.70710677 0.70710677) #C(0.70710677 -0.70710677) #C(0.0 1.0) #C(0.0 -1.0) #C(2.0 -1.0) #C(1.0 2.0) #C(1.0 -2.0) #C(3.0 2.0) #C(1.0986841e-15 4.5508984e-16) #C(0.0 0.0) #C(2.0 0.0) #C(0.776887 0.32179713) 1.0 #C(2.7182817 0.0) #C(-1.0 -8.742278e-8) #C(1.4468889 0.79043907) #C(-0.1787593 0.13353719) #C(1.0 0.0) #C(3.9923239 6.217676) #C(0.0 0.0) #C(0.0 1.5707964) #C(0.0 -1.5707964) #C(0.0 3.1415927) #C(0.0 -3.1415927) #C(0.3465736 0.7853982) #C(1.609438 0.9272952) #C(-0.3465736 0.7853982) #C(23.372425 0.7853982) #C(2.0794415 3.1415927) #C(2.0794415 3.1415927) #C(-2.0794415 3.1415927) #C(0.48895195 -1.1080532) #C(0.33333334 0.7553934) #C(1.0 0.0) #C(1.0 0.0) #C(0.046420325 -0.21039362) #C(1.0 4.53236) #C(0.69892853 -0.9536016) #C(-0.04642032 0.21039362) #C(3.0 4.53236) #C(0.13926098 -0.6311809))
+> (list (expt #C(0 1) 0) (expt #C(0 1) 1) (expt #C(0 1) 2) (expt #C(0 1) 3) (expt #C(0 1) 4) (expt #C(0 1) -1)
+  (expt #C(1 1) 10) (expt #C(1 1) -10) (expt #C(2 3) 5) (expt #C(1/2 1/2) 4) (expt #C(1.5 0.5) 2) (expt #C(1.5
+  0.5) -2) (expt #C(1.5 0.5) 0) (expt #C(1.0 1.0) 3) (expt #C(0 1) 1/2) (expt #C(0 1) 0.5) (expt #C(0 1) #C(0
+  1)) (expt #C(3 4) 1/2) (expt #C(3 4) 0.5) (expt #C(1 2) 1.5) (expt #C(1 2) #C(2 0.0)) (expt 2 #C(0 1)) (expt
+  2.0 #C(0 1)) (expt 2 #C(1.0 0.0)) (expt -1 0.5) (expt -1 1/3) (expt -8 1/3) (expt -8 2/3) (expt -8 -1/3) (expt
+  -4 1/2) (expt -4 0.5) (expt -4.0 1/2) (expt -1/4 1/2) (expt -2 2.0) (expt -2 3.0) (expt -2.5 2) (expt -2.5 -2)
+  (expt -2 -2.5) (expt 0 #C(2 1)) (expt 0.0 #C(2 1)) (expt #C(0.0 0.0) 2) (expt #C(0.0 0.0) #C(1 1)) (expt 1
+  #C(1 1)) (expt #C(1 1) 1) (expt #C(1 1) #C(1 0.0)) (expt 2 #C(2 0.0)) (expt 0 0.0) (expt 0.0 0) (expt #C(2 1)
+  2/2))
+(1 #C(0 1) -1 #C(0 -1) 1 #C(0 -1) #C(0 32) #C(0 -1/32) #C(122 -597) -1/4 #C(2.0 1.5) #C(0.32 -0.24) #C(1.0 0.0) #C(-1.9999999 1.9999999) #C(0.70710677 0.70710677) #C(0.70710677 0.70710677) #C(0.20787957 0.0) #C(2.0 1.0) #C(2.0 1.0) #C(-0.30028355 3.3301907) #C(-3.0000005 3.9999998) #C(0.7692389 0.63896126) #C(0.7692389 0.63896126) #C(2.0 0.0) #C(6.123234e-17 1.0) #C(0.5 0.8660254) #C(1.0 1.7320508) #C(-2.0 3.4641016) #C(0.25 -0.4330127) #C(1.2246469e-16 2.0) #C(1.2246469e-16 2.0) #C(1.2246469e-16 2.0) #C(3.061617e-17 0.5) 4.0 -8.0 6.25 0.16 #C(5.4122252e-17 -0.17677669) 0 #C(0.0 0.0) #C(0.0 0.0) #C(0.0 0.0) #C(1.0 0.0) #C(1 1) #C(0.99999994 0.99999994) #C(4.0 0.0) 1.0 1.0 #C(2 1))
+> (list (phase 0) (phase 0.0) (phase -0.0) (phase 1) (phase -1) (phase 1/2) (phase -1/2) (phase 2.5) (phase
+  -2.5) (phase 1d0) (phase -1d0) (phase #C(1 1)) (phase #C(-1 1)) (phase #C(-1 -1)) (phase #C(1 -1)) (phase #C(0
+  1)) (phase #C(0 -1)) (phase #C(-1 0.0)) (phase #C(-1 -0.0)) (phase #C(1.0 0.0)) (phase #C(0.0 0.0)) (phase
+  #C(-0.0 0.0)) (phase #C(-0.0 -0.0)) (phase #C(3 4)) (phase #C(1/2 1/3)) (phase #C(1e30 1e30)) (phase #C(1e-30
+  1e-30)) (phase #C(1.5 2.5)) (phase #C(-2.5 0.001)) (cis 0) (cis 0.0) (cis 1/2) (cis -1) (cis 3.1415927) (cis
+  1e10) (cis -0.5))
+(0.0 0.0 3.1415927 0.0 3.1415927 0.0 3.1415927 0.0 3.1415927 0.0d0 3.141592653589793d0 0.7853982 2.3561945 -2.3561945 -0.7853982 1.5707964 -1.5707964 3.1415927 -3.1415927 0.0 0.0 3.1415927 -3.1415927 0.9272952 0.5880026 0.7853982 0.7853982 1.0303768 3.1411927 #C(1.0 0.0) #C(1.0 0.0) #C(0.87758255 0.47942555) #C(0.5403023 -0.84147096) #C(-1.0 -8.742278e-8) #C(0.87311965 -0.48750603) #C(0.87758255 -0.47942555))

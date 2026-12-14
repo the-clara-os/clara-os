@@ -1339,6 +1339,136 @@ enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64
     return great_pack(&value, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
 }
 
+/* The arc tangent of a number from 0 to 1. Of a z of 53/128 at the most
+ * it is the series z - z^3 / 3 + z^5 / 5 ..., and a larger one is brought
+ * there first: the arc tangent of z is a quarter of pi less that of
+ * (1 - z) / (1 + z), which is 0.4144 at the most. */
+static struct great arctangent(const struct great *z)
+{
+    struct great x = *z, one = great_of_integer(1, 0), limit = great_of_integer(53, 1), over, under, square, term, sum;
+    int folded;
+
+    limit.exponent -= 7;
+    limit = great_add(&x, &limit);
+    folded = !limit.negative && !great_zero(&limit);
+    if (folded) {
+        over = x;
+        over.negative = 1;
+        over = great_add(&one, &over);
+        under = great_add(&one, &x);
+        x = great_divide(&over, &under);
+    }
+    square = great_multiply(&x, &x);
+    term = sum = x;
+    for (uint32_t n = 3; n < 400; n += 2) {
+        struct great part;
+
+        term = great_multiply(&term, &square);
+        part = great_divide_by(&term, n);
+        part.negative = n >> 1 & 1; /* the third power is taken away, the fifth is added */
+        if (!counts(&part, &sum))
+            break;
+        sum = great_add(&sum, &part);
+    }
+    if (folded) {
+        struct great quarter = HALF_PI;
+
+        quarter.exponent--;
+        sum.negative = !sum.negative;
+        sum = great_add(&quarter, &sum);
+    }
+    return sum;
+}
+
+/* The angle that the point (x, y) stands at, seen from where the two axes
+ * cross and counted from the x axis: the nearest double float to it,
+ * between pi below zero and pi above, as `atan2` of C has it and SBCL has
+ * it from there for PHASE and for the logarithm of a complex number. Of a
+ * y that is a zero it is that zero when x is not negative, and pi with
+ * the sign of y when it is; of an x that is a zero it is half of pi with
+ * the sign of y. The smaller of the two is divided by the larger, so the
+ * arc tangent is of a number from 0 to 1, and it is taken from half of pi
+ * when y was the larger, and from pi when x is below zero. */
+enum lisp_float_error lisp_float_arctangent(uint64_t y, uint64_t x, uint64_t *result)
+{
+    struct parts py = unpack(1, y), px = unpack(1, x);
+    struct great up = great_of_parts(py), along = great_of_parts(px), half = HALF_PI, pi = HALF_PI, more, angle;
+
+    pi.exponent++;
+    if (!py.fraction) {
+        if (!px.negative) {
+            *result = y;
+            return LISP_FLOAT_FINE;
+        }
+        angle = pi;
+    } else if (!px.fraction)
+        angle = half;
+    else {
+        up.negative = 0;
+        along.negative = 1;
+        more = great_add(&up, &along); /* above zero when y is the larger */
+        along.negative = 0;
+        if (!more.negative && !great_zero(&more)) {
+            angle = great_divide(&along, &up);
+            angle = arctangent(&angle);
+            angle.negative = !angle.negative;
+            angle = great_add(&half, &angle);
+        } else {
+            angle = great_divide(&up, &along);
+            angle = arctangent(&angle);
+        }
+        if (px.negative) {
+            angle.negative = !angle.negative;
+            angle = great_add(&pi, &angle);
+        }
+    }
+    angle.negative = py.negative;
+    return great_pack(&angle, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
+}
+
+/* The root of x * x + y * y, two double floats, as the nearest double
+ * float: how far the point (x, y) is from where the axes cross, which is
+ * the size of a complex number. The two squares are exact in 192 bits, and
+ * so is their sum unless one is so much the smaller that it cannot change
+ * the answer. The root is that of the sum's upper 128 bits, found a bit at
+ * a time as the root of a float is, with a bit set below it when anything
+ * was left over. */
+enum lisp_float_error lisp_float_hypotenuse(uint64_t x, uint64_t y, uint64_t *result)
+{
+    struct great a = great_of_parts(unpack(1, x)), b = great_of_parts(unpack(1, y)), sum;
+    struct parts q = { 0, 0, 0 };
+    uint64_t high, low, under;
+    int exponent, left; /* is anything of the sum below its upper 128 bits? */
+
+    a = great_multiply(&a, &a);
+    b = great_multiply(&b, &b);
+    sum = great_add(&a, &b);
+    if (great_zero(&sum)) {
+        *result = 0;
+        return LISP_FLOAT_FINE;
+    }
+    high = sum.limb[2];
+    low = sum.limb[1];
+    left = sum.limb[0] != 0;
+    exponent = sum.exponent + 64;
+    if (exponent & 1) { /* the root is of a whole number times an even power of two */
+        left |= (int)(low & 1);
+        low = low >> 1 | high << 63;
+        high >>= 1;
+        exponent++;
+    }
+    for (unsigned bit = 64; bit-- > 0;) {
+        uint64_t with = q.fraction | 1ULL << bit, over = times(with, with, &under);
+
+        if (over < high || (over == high && under <= low))
+            q.fraction = with;
+    }
+    if (times(q.fraction, q.fraction, &under) != high || under != low || left)
+        q.fraction |= 1;
+    q.exponent = exponent / 2;
+    return pack(1, q, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
+}
+
 /* Is a number that was taken apart a whole number, and an odd one? */
 static int odd(struct parts p)
 {
