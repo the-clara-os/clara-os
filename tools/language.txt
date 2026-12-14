@@ -1887,3 +1887,218 @@ NIL
 > (let ((l (list 1 2))) (macrolet ((ev-get (x) `(cdr ,x))) (list (setf (ev-get l) (list 3)) (pop (ev-get l))
   (shiftf (ev-get l) (list 4)) (psetf (ev-get l) 5) l)))
 ((3) 3 NIL NIL (1 . 5))
+> (list (+ 4611686018427387903 1) (1+ most-positive-fixnum) (- most-negative-fixnum 1) (- most-negative-fixnum)
+  (* 4611686018427387903 2) (abs most-negative-fixnum) (1- most-negative-fixnum))
+(4611686018427387904 4611686018427387904 -4611686018427387905 4611686018427387904 9223372036854775806 4611686018427387904 -4611686018427387905)
+> (list (ash 1 62) (ash 1 100) (ash (expt 2 100) -98) (ash -1 100) (ash (- (expt 2 100)) -99) (ash (- (1+ (expt
+  2 100))) -99) (ash (expt 2 100) -200) (ash (- (expt 2 100)) -200))
+(4611686018427387904 1267650600228229401496703205376 4 -1267650600228229401496703205376 -2 -3 0 -1)
+> (list (expt 2 100) (expt -3 81) (expt 10 30) (* 99999999999 99999999999) (- (expt 2 64) (expt 2 64)) (- (expt
+  2 64) (1- (expt 2 64))) (+ (expt 2 62) (- (expt 2 62))))
+(1267650600228229401496703205376 -443426488243037769948249630619149892803 1000000000000000000000000000000 9999999999800000000001 0 1 0)
+> (list (rem most-negative-fixnum -1) (mod most-negative-fixnum -1) (multiple-value-list (truncate
+  most-negative-fixnum -1)) (multiple-value-list (floor most-negative-fixnum -1)))
+(0 0 (4611686018427387904 0) (4611686018427387904 0))
+> (list (multiple-value-list (floor (expt 10 30) 7)) (multiple-value-list (floor (- (expt 10 30)) 7))
+  (multiple-value-list (truncate (- (expt 10 30)) 7)) (multiple-value-list (floor (expt 10 30) -7))
+  (multiple-value-list (truncate (expt 10 30) (expt 10 20))) (multiple-value-list (floor (- (expt 10 30)) (1+
+  (expt 10 20)))) (mod (expt 10 30) (expt 2 64)) (rem (- (expt 10 30)) (expt 2 64)) (mod (- (expt 10 30)) (expt
+  2 64)))
+((142857142857142857142857142857 1) (-142857142857142857142857142858 6) (-142857142857142857142857142857 -1) (-142857142857142857142857142858 -6) (10000000000 0) (-10000000000 10000000000) 5076944270305263616 -5076944270305263616 13369799803404288000)
+> (list (gcd (expt 2 100) (expt 6 50)) (gcd (expt 10 30) 0) (gcd (- (expt 10 30)) (expt 10 20)) (lcm (expt 2 70)
+  12) (gcd most-negative-fixnum most-negative-fixnum) (lcm most-negative-fixnum 1))
+(1125899906842624 1000000000000000000000000000000 100000000000000000000 3541774862152233910272 4611686018427387904 4611686018427387904)
+> (list (logand (expt 2 100) -1) (logand (1- (expt 2 100)) (- (expt 2 70))) (logior (- (expt 2 80)) 1) (logxor
+  (expt 2 64) (1- (expt 2 64))) (lognot (expt 2 70)) (lognot (- (expt 2 70))) (logand (- (expt 2 70)) (- (expt 2
+  80))) (logior (expt 2 70) (expt 2 80)) (logxor (- (expt 2 70)) (expt 2 70)) (logand most-negative-fixnum (expt
+  2 62)))
+(1267650600228229401496703205376 1267650599047637780779291901952 -1208925819614629174706175 36893488147419103231 -1180591620717411303425 1180591620717411303423 -1208925819614629174706176 1210106411235346586009600 -2361183241434822606848 4611686018427387904)
+> (list (integer-length (expt 2 100)) (integer-length (- (expt 2 100))) (integer-length (1- (expt 2 100)))
+  (integer-length (- (1+ (expt 2 100)))) (integer-length most-negative-fixnum) (logbitp 100 (expt 2 100))
+  (logbitp 99 (expt 2 100)) (logbitp 200 -1) (logbitp 200 (- (expt 2 100))) (logcount (1- (expt 2 100)))
+  (logcount (- (expt 2 100))) (logtest (expt 2 100) (expt 2 100)))
+(101 100 100 101 62 T NIL T T 100 100 T)
+> (list (evenp (expt 2 100)) (oddp (1+ (expt 2 100))) (zerop (- (expt 2 100) (expt 2 100))) (plusp (expt 2 100))
+  (minusp (- (expt 2 100))) (signum (- (expt 2 70))) (max (expt 2 70) 1) (min (- (expt 2 70)) 1))
+(T T T T T -1 1180591620717411303424 -1180591620717411303424)
+> (list (isqrt (expt 10 100)) (isqrt (1- (expt 10 100))) (isqrt (expt 2 62)) (isqrt (1+ (expt 2 126))) (isqrt
+  4611686018427387903))
+(100000000000000000000000000000000000000000000000000 99999999999999999999999999999999999999999999999999 2147483648 9223372036854775808 2147483647)
+> (list (= (expt 2 62) (float (expt 2 62))) (< (expt 2 62) 4.611686e18) (= (1+ (expt 2 62))
+  4.611686018427388d18) (< (1+ (expt 2 62)) 4.611686018427388d18) (> (1+ (expt 2 62)) 4.611686018427388d18) (<
+  1d300 (expt 10 301)) (> 1d300 (expt 10 299)) (= (expt 2 100) (expt 2d0 100)) (/= (1+ (expt 2 100)) (expt 2d0
+  100)) (< (- (expt 10 30)) -1e30) (< -1e30 (- (expt 10 30))))
+(T NIL NIL NIL T T T T T NIL T)
+> (list (eql (expt 2 62) (expt 2 62)) (equal (expt 2 70) (expt 2 70)) (equalp (expt 2 62) (float (expt 2 62)
+  1d0)) (eql (expt 2 70) (1+ (expt 2 70))) (= (expt 2 70) (expt 2 70) (expt 2 70)))
+(T T T NIL T)
+> (list (float (expt 10 30)) (float (expt 10 30) 1d0) (float (1+ (expt 2 62))) (float (1+ (expt 2 62)) 1d0)
+  (float (- (expt 2 64))) (coerce (expt 2 70) 'single-float) (coerce (expt 2 70) 'double-float) (float (+ (expt
+  2 100) (expt 2 46))  1d0) (float (+ (expt 2 100) (expt 2 47)) 1d0) (float (+ (expt 2 100) (expt 2 47) 1) 1d0)
+  (float (+ (expt 2 100) (expt 2 76)) 1.0) (float (+ (expt 2 100) (expt 2 76) 1) 1.0))
+(1.0e30 1.0d30 4.611686e18 4.611686018427388d18 -1.8446744e19 1.1805916e21 1.1805916207174113d21 1.2676506002282294d30 1.2676506002282294d30 1.2676506002282297d30 1.2676506e30 1.2676508e30)
+> (float (expt 10 400) 1d0)
+error: an integer of 1329 bits is too large for a double float
+> (float (expt 10 40))
+error: an integer of 133 bits is too large for a single float
+> (+ 1.0 (expt 10 100))
+error: an integer of 333 bits is too large for a single float
+> (* 2d0 (expt 10 400))
+error: an integer of 1329 bits is too large for a double float
+> (list (log (expt 10 400)) (log (expt 2 100) 2) (log (expt 10 30)) (log (expt 10 30) 10) (log (expt 10 400)
+  10d0) (log 4611686018427387903) (log 9007199254740993) (log (expt 2 62) 2))
+(921.03406 100.0 69.07755 30.0 400.00000000000006d0 42.975124 36.7368 62.0)
+> (list (sqrt (expt 10 60)) (sqrt (expt 2 62)) (sqrt (expt 2 100)))
+(1.0e30 2.1474836e9 1.1258999e15)
+> (sin (expt 10 100))
+error: an integer of 333 bits is too large for a single float
+> (list (multiple-value-list (truncate 1e30)) (multiple-value-list (floor -1e30)) (multiple-value-list (floor
+  1d300 1d280)) (multiple-value-list (floor 5e18)) (multiple-value-list (truncate 1d19 3)) (multiple-value-list
+  (floor (expt 10 30) 1e10)))
+((1000000015047466219876688855040 0.0) (-1000000015047466219876688855040 0.0) (100000000000000000000 0.0d0) (4999999990253223936 0.0) (3333333333333333504 0.0d0) (100000002004087734272 0.0))
+> (list (type-of (expt 2 62)) (type-of (- (expt 2 62))) (type-of (- (1+ (expt 2 62)))) (type-of (expt 2 100))
+  (class-name (class-of (expt 2 62))) (class-name (class-of (- (expt 2 70)))))
+((INTEGER 4611686018427387904) FIXNUM BIGNUM (INTEGER 4611686018427387904) BIGNUM BIGNUM)
+> (list (typep (expt 2 62) 'fixnum) (typep (expt 2 62) 'bignum) (typep (expt 2 62) 'integer) (typep 1 'bignum)
+  (typep (expt 2 63) '(unsigned-byte 64)) (typep (expt 2 64) '(unsigned-byte 64)) (typep (- (expt 2 63))
+  '(signed-byte 64)) (typep (expt 2 63) '(signed-byte 64)) (typep (expt 2 70) '(integer 0)) (typep (expt 2 70)
+  '(integer * 0)) (typep (expt 2 70) '(mod 1180591620717411303425)) (typep (expt 2 70) 'unsigned-byte) (typep
+  (expt 2 70) '(real 0 1e30)) (typep (expt 2 70) 'rational))
+(NIL T T NIL T NIL T NIL T NIL T T T T)
+> (list (multiple-value-list (subtypep 'bignum 'integer)) (multiple-value-list (subtypep 'integer '(or fixnum
+  bignum))) (multiple-value-list (subtypep '(integer 0) 'fixnum)) (multiple-value-list (subtypep '(and integer
+  (not fixnum)) 'bignum)) (multiple-value-list (subtypep 'bignum '(or (integer * -1) (integer 1))))
+  (multiple-value-list (subtypep '(unsigned-byte 64) '(integer 0 18446744073709551615))) (multiple-value-list
+  (subtypep '(signed-byte 64) 'fixnum)) (multiple-value-list (subtypep 'fixnum '(signed-byte 63)))
+  (multiple-value-list (subtypep '(signed-byte 63) 'fixnum)) (multiple-value-list (subtypep '(signed-byte 62)
+  'fixnum)) (multiple-value-list (subtypep '(integer 4611686018427387904) 'bignum)) (multiple-value-list
+  (subtypep '(integer 4611686018427387903) 'bignum)) (multiple-value-list (subtypep 'bignum 'fixnum))
+  (multiple-value-list (subtypep '(and bignum fixnum) nil)) (multiple-value-list (subtypep '(integer 0
+  1180591620717411303424) '(integer 0 1180591620717411303425))) (multiple-value-list (subtypep '(mod
+  1180591620717411303424) 'unsigned-byte)))
+((T T) (T T) (NIL T) (T T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (NIL T) (NIL T) (T T) (T T) (T T))
+> (list (parse-integer "123456789012345678901234567890") (read-from-string "123456789012345678901234567890")
+  (read-from-string "-123456789012345678901234567890") (read-from-string "#x10000000000000000")
+  (read-from-string "#b10000000000000000000000000000000000000000000000000000000000000000") (read-from-string
+  "4611686018427387904") (read-from-string "-4611686018427387905") (parse-integer "zzzzzzzzzzzzzzzzzzzz" :radix
+  36))
+(123456789012345678901234567890 123456789012345678901234567890 -123456789012345678901234567890 18446744073709551616 18446744073709551616 4611686018427387904 -4611686018427387905 13367494538843734067838845976575)
+> (list (format nil "~D ~X ~B ~O" (expt 10 20) (expt 2 64) (expt 2 64) (expt 2 64)) (format nil "~:D" (expt 10
+  20)) (format nil "~30D|~30,'0D" (expt 10 20) (- (expt 10 20))) (format nil "~36R" (expt 36 20))
+  (prin1-to-string (- (expt 2 64))) (let ((*print-base* 16) (*print-radix* t)) (prin1-to-string (expt 2 64)))
+  (let ((*print-base* 2)) (prin1-to-string (- (expt 2 64)))) (let ((*print-radix* t)) (prin1-to-string (expt 10
+  20))) (princ-to-string (expt 10 20)) (let ((*print-base* 36)) (prin1-to-string (expt 36 20))) (let
+  ((*print-base* 3) (*print-radix* t)) (prin1-to-string (expt 3 50))))
+("100000000000000000000 10000000000000000 10000000000000000000000000000000000000000000000000000000000000000 2000000000000000000000" "100,000,000,000,000,000,000" "         100000000000000000000|00000000-100000000000000000000" "100000000000000000000" "-18446744073709551616" "#x10000000000000000" "-10000000000000000000000000000000000000000000000000000000000000000" "100000000000000000000." "100000000000000000000" "100000000000000000000" "#3r100000000000000000000000000000000000000000000000000")
+> (list (format nil "~R" (expt 10 20)) (format nil "~:R" 1000000000000000000000) (format nil "~@R" 3999))
+("one hundred quintillion" "one sextillionth" "MMMCMXCIX")
+> (let ((r (random (expt 2 100)))) (list (integerp r) (<= 0 r) (< r (expt 2 100))))
+(T T T)
+> (list (let ((h (make-hash-table))) (setf (gethash (expt 2 70) h) 1) (gethash (expt 2 70) h)) (let ((h
+  (make-hash-table :test 'equal))) (setf (gethash (list (expt 2 70)) h) 2) (gethash (list (expt 2 70)) h)) (let
+  ((h (make-hash-table :test 'equalp))) (setf (gethash (expt 2 70) h) 3) (gethash (float (expt 2 70) 1d0) h))
+  (case (expt 2 70) (1180591620717411303424 :yes) (t :no)) (member (expt 2 70) (list 1 (expt 2 70))) (position
+  (expt 2 70) (vector 1 (expt 2 70))) (= (sxhash (expt 2 70)) (sxhash (expt 2 70))) (assoc (expt 2 70) (list
+  (cons (expt 2 70) :found))))
+(1 2 3 :YES (1180591620717411303424) 1 T (1180591620717411303424 . :FOUND))
+> (list (dotimes (i (expt 2 62)) (return i)) (nth (expt 2 70) '(1 2)) (nthcdr (expt 2 70) '(1 2)) (digit-char
+  (expt 2 70)) (let ((n 0)) (dotimes (i 3) (incf n (expt 2 62))) n) (loop for i from
+  (expt 2 62) to (+ (expt 2 62) 2) collect (- i (expt 2 62))) (reduce #'+ (list (expt 2 62) (expt 2 62) 1))
+  (apply #'max (list 1 (expt 2 70) 3)))
+(0 NIL NIL NIL 13835058055282163712 (0 1 2) 9223372036854775809 1180591620717411303424)
+> (make-array (expt 2 70))
+error: %MAKE-VECTOR wants an index that is inside what it is given, and 1180591620717411303424 is not one
+> (aref (vector 1 2) (expt 2 70))
+error: AREF wants an index that is inside what it is given, and 1180591620717411303424 is not one
+> (elt '(1 2) (expt 2 70))
+error: (1 2) has no element 1180591620717411303424
+> (subseq "abc" 0 (expt 2 70))
+error: "abc" has no part from 0 to 1180591620717411303424
+> (char "abc" (expt 2 70))
+error: CHAR wants an index that is inside what it is given, and 1180591620717411303424 is not one
+> (make-string (expt 2 70))
+error: %MAKE-STRING wants an index that is inside what it is given, and 1180591620717411303424 is not one
+> (list (numberp (expt 2 70)) (integerp (expt 2 70)) (rationalp (expt 2 70)) (realp (expt 2 70)) (floatp (expt 2
+  70)) (atom (expt 2 70)) (constantp (expt 2 70)) (eval (expt 2 70)) (functionp (expt 2 70)))
+(T T T T NIL T T 1180591620717411303424 NIL)
+> (list (1+ (expt 2 70)) (1- (expt 2 70)) (1- (expt 2 62)) (1+ (- (1+ (expt 2 62)))) (- (expt 2 70)) (- (- (expt
+  2 70))) (* (expt 2 70) 0) (* (expt 2 70) -1) (* (expt 2 35) (expt 2 35)) (* (- (expt 2 31)) (expt 2 31)) (+
+  (expt 2 70) 0.5) (- (expt 2 70) 0.5d0) (* (expt 2 70) 2.0) (/ (expt 2 70) 2.0) (/ (expt 2 70) (expt 2 68)) (/
+  (expt 2 70) -4))
+(1180591620717411303425 1180591620717411303423 4611686018427387903 -4611686018427387904 -1180591620717411303424 1180591620717411303424 0 -1180591620717411303424 1180591620717411303424 -4611686018427387904 1.1805916e21 1.1805916207174113d21 2.3611832e21 5.902958e20 4 -295147905179352825856)
+> (defun ev-fact (n) (if (< n 2) 1 (* n (ev-fact (1- n)))))
+EV-FACT
+> (let ((s (prin1-to-string (ev-fact 1000)))) (list (length s) (= (read-from-string s) (ev-fact 1000))
+  (integer-length (ev-fact 1000))))
+(2568 T 8530)
+> (= (ev-fact 300) (read-from-string (let ((*print-base* 16) (*print-radix* t)) (prin1-to-string (ev-fact
+  300)))) (let ((*read-base* 36) (*print-base* 36)) (read-from-string (prin1-to-string (ev-fact 300)))))
+T
+> (list (expt 0 (expt 2 70)) (expt 1 (expt 2 70)) (expt -1 (expt 2 70)) (expt -1 (1+ (expt 2 70))))
+(0 1 1 -1)
+> (expt 3 (expt 2 70))
+error: the heap is full: there is no room for an integer that large
+> (let ((*gensym-counter* most-positive-fixnum)) (list (symbol-name (gensym)) *gensym-counter*))
+("G4611686018427387903" 4611686018427387904)
+> (let ((big (expt 2 70))) (list (case big (1180591620717411303424 'found) (t 'missed)) (let ((way nil))
+  (tagbody (go 1180591620717411303424) 1180591620717411303423 (setq way 'wrong) 1180591620717411303424 (setq way
+  (list way 'right))) way)))
+(FOUND (NIL RIGHT))
+> (let ((big (expt 2 70))) (defgeneric ev-size-class (x) (:method ((x fixnum)) 'small) (:method ((x bignum))
+  'large) (:method ((x integer)) 'any) (:method ((x (eql 18446744073709551616))) 'that-one) (:method ((x float))
+  'float)) (list (ev-size-class 1) (ev-size-class big) (ev-size-class (- big)) (ev-size-class (expt 2 64))
+  (ev-size-class (* 4294967296 4294967296)) (ev-size-class 1.0) (class-name (class-of big)) (class-name
+  (class-of 5))))
+(SMALL LARGE LARGE THAT-ONE THAT-ONE FLOAT BIGNUM FIXNUM)
+> (progn (defgeneric ev-only-integer (x) (:method ((x integer)) (list 'integer x))) (defmethod ev-only-integer
+  ((x (eql 4611686018427387904))) (list 'first-bignum (call-next-method))) (list (ev-only-integer (1+
+  most-positive-fixnum)) (ev-only-integer (1- most-negative-fixnum)) (ev-only-integer 7)))
+((FIRST-BIGNUM (INTEGER 4611686018427387904)) (INTEGER -4611686018427387905) (INTEGER 7))
+> (progn (defclass ev-sized () ((n :initarg :n :type integer :accessor ev-sized-n))) (let ((s (make-instance
+  'ev-sized :n (expt 2 70)))) (list (ev-sized-n s) (incf (ev-sized-n s)) (typep (ev-sized-n s) 'bignum))))
+(1180591620717411303424 1180591620717411303425 T)
+> (progn (defstruct ev-wide (n 0 :type integer)) (let ((w (make-ev-wide :n (expt 2 70)))) (list (ev-wide-n w)
+  (equalp w (make-ev-wide :n (* (expt 2 35) (expt 2 35)))) (equalp w (make-ev-wide :n 1)) (prin1-to-string w)
+  (ev-wide-n (read-from-string (prin1-to-string w))))))
+(1180591620717411303424 T NIL "#S(EV-WIDE :N 1180591620717411303424)" 1180591620717411303424)
+> (let ((big (expt 2 70))) (list (typep big 'fixnum) (typep big '(integer * 5)) (typep big '(mod 10)) (typep big
+  '(integer 0 *)) (typep (- big) '(integer * 0)) (typep big '(or fixnum bignum)) (typep big '(and integer (not
+  fixnum))) (typep big '(member 1180591620717411303424)) (typep big '(eql 1180591620717411303424)) (typep big
+  'rational) (typep big 'atom) (typep big 'float) (typep big '(satisfies evenp)) (typep big '(real 0)) (typep
+  big '(integer 1180591620717411303424 1180591620717411303424)) (typep big '(integer
+  (1180591620717411303424)))))
+(NIL NIL NIL T T T T T T T T NIL T T T NIL)
+> (list (multiple-value-list (subtypep 'bignum 'integer)) (multiple-value-list (subtypep 'fixnum 'bignum))
+  (multiple-value-list (subtypep '(integer 0 10) 'fixnum)) (multiple-value-list (subtypep 'integer '(or fixnum
+  bignum))) (multiple-value-list (subtypep '(integer 4611686018427387904) 'bignum)) (multiple-value-list
+  (subtypep '(integer 4611686018427387903) 'bignum)) (multiple-value-list (subtypep 'bignum '(integer
+  4611686018427387904))) (multiple-value-list (subtypep '(integer * -4611686018427387905) 'bignum))
+  (multiple-value-list (subtypep 'bignum 'fixnum)) (multiple-value-list (subtypep '(and integer (not fixnum))
+  'bignum)) (multiple-value-list (subtypep 'unsigned-byte 'integer)) (multiple-value-list (subtypep
+  '(unsigned-byte 64) '(integer 0 18446744073709551615))) (multiple-value-list (subtypep '(signed-byte 64)
+  'fixnum)) (multiple-value-list (subtypep '(signed-byte 63) 'fixnum)) (multiple-value-list (subtypep 'bit
+  'fixnum)))
+((T T) (NIL T) (T T) (T T) (T T) (NIL T) (NIL T) (T T) (NIL T) (T T) (T T) (T T) (NIL T) (T T) (T T))
+> (let ((big (expt 2 70))) (list (numerator big) (denominator big) (conjugate big) (boole boole-and big (1- (* 2
+  big))) (boole boole-xor big -1) (logandc1 big -1) (logandc2 -1 big) (lognand big big) (lognor big 0) (logorc1
+  big 0) (logorc2 0 big) (logeqv big big) (logeqv big 0) (realp big) (rationalp big) (signum big) (isqrt big)
+  (1+ big) (1- (- big)) (abs (- big)) (gcd big (* 3 big)) (lcm big 3)))
+(1180591620717411303424 1 1180591620717411303424 1180591620717411303424 -1180591620717411303425 -1180591620717411303425 -1180591620717411303425 -1180591620717411303425 -1180591620717411303425 -1180591620717411303425 -1180591620717411303425 -1 -1180591620717411303425 T T 1 34359738368 1180591620717411303425 -1180591620717411303425 1180591620717411303424 1180591620717411303424 3541774862152233910272)
+> (let ((big (expt 2 70))) (list (format nil "~@D ~10D ~30D|" big 5 big) (format nil "~36R" big) (format nil
+  "~A ~S" (- big) (list big)) (handler-case (format nil "~R" (expt 10 70)) (error () 'refused)) (handler-case
+  (format nil "~@R" big) (error () 'refused)) (format nil "~:R" big)))
+("+1180591620717411303424          5         1180591620717411303424|" "6X5KXTVUWILUKG" "-1180591620717411303424 (1180591620717411303424)" REFUSED REFUSED "one sextillion one hundred eighty quintillion five hundred ninety-one quadrillion six hundred twenty trillion seven hundred seventeen billion four hundred eleven million three hundred three thousand four hundred twenty-fourth")
+> (let ((big (expt 2 70))) (list (loop repeat big do (return 1)) (loop for i from big to (+ big 2) collect i)
+  (loop for i from big downto (- big 2) collect i) (loop for i below 3 sum big) (loop for i from (- big) by big
+  to big collect i) (let ((n 0)) (dotimes (i 3 n) (setq n (+ n big))))))
+(1 (1180591620717411303424 1180591620717411303425 1180591620717411303426) (1180591620717411303424 1180591620717411303423 1180591620717411303422) 3541774862152233910272 (-1180591620717411303424 0 1180591620717411303424) 3541774862152233910272)
+> (let ((big (expt 2 70))) (list (make-list 2 :initial-element big) (position big (list 1 big)) (find big (list
+  1 big)) (count big (list big big 1)) (remove big (list 1 big 2)) (assoc big (list (cons big 'x))) (sort (list
+  big 1 (- big) 0) #'<) (reduce #'+ (list big big)) (apply #'max (list 1 big 2)) (rassoc big (list (cons 'x
+  big))) (adjoin big (list big)) (union (list big) (list big)) (remove-duplicates (list big (* 2 (expt 2 69))
+  1)) (substitute 0 big (list big 1)) (subst 0 big (list big (list big)))))
+((1180591620717411303424 1180591620717411303424) 1 1180591620717411303424 2 (1 2) (1180591620717411303424 . X) (-1180591620717411303424 0 1 1180591620717411303424) 2361183241434822606848 1180591620717411303424 (X . 1180591620717411303424) (1180591620717411303424) (1180591620717411303424) (1180591620717411303424 1) (0 1) (0 (0)))
+> (let ((big (expt 2 70))) (list (handler-case (expt 3 big) (serious-condition () 'no-room)) (handler-case (expt
+  2 (- big)) (error () 'refused)) (expt 1.0 big) (expt big 0) (expt big 1) (expt big 2) (handler-case (ash 1 big)
+  (serious-condition () 'no-room)) (ash 1 (- big)) (ash -1 (- big))))
+(NO-ROOM REFUSED 1.0 1 1180591620717411303424 1393796574908163946345982392040522594123776 NO-ROOM 0 -1)

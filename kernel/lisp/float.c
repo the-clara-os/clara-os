@@ -119,6 +119,25 @@ static int pack(int wide, struct parts p, uint64_t *bits)
     return 1;
 }
 
+/* The same two for a number that is neither a float nor a fixnum: an
+ * integer of any length or a ratio, whose first sixty-four bits are the
+ * fraction and whose other bits are the mark in its lowest (integer.c). */
+int lisp_float_pack(int wide, int negative, uint64_t fraction, int exponent, uint64_t *bits)
+{
+    struct parts p = { negative, exponent, fraction };
+
+    return pack(wide, p, bits);
+}
+
+void lisp_float_unpack(int wide, uint64_t bits, int *negative, uint64_t *fraction, int *exponent)
+{
+    struct parts p = unpack(wide, bits);
+
+    *negative = p.negative;
+    *fraction = p.fraction;
+    *exponent = p.exponent;
+}
+
 uint64_t lisp_float_of_integer(int wide, int64_t n)
 {
     struct parts p = { n < 0, 0, n < 0 ? -(uint64_t)n : (uint64_t)n };

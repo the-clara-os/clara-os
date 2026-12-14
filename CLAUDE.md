@@ -1525,6 +1525,13 @@ Rules:
   - Ask both SBCLs before a form goes into tools/language.txt: the one
     on the Mac and the one in CI's container. They answered three forms
     of UNION differently (issue #459), and each was right.
+  - No form of tools/language.txt may come to a float that is too large
+    for its kind. SBCL signals a FLOATING-POINT-OVERFLOW where the
+    processor stops for one, on the Mac and on CI's runners. CI's
+    container on a Mac is ARM Linux, where the processor does not stop,
+    and SBCL answers with an infinity: `(sqrt (expt 10 100))` and `(expt
+    2.0 (expt 2 70))` did. Such a form goes into the evaluator's texts
+    (kernel/lisp/lisp.c), where the answer is this Lisp's own.
 - Counts (lisp/boot.lisp; Julio's issue #410; DESIGN.md has what was
   decided). DOTIMES hands a count that is not written out as an integer
   through %TIMES when the loop begins, a function in C (builtin.c) that
@@ -1913,10 +1920,10 @@ Rules:
   chance makes (lisp/host/tests.lisp, "The integer in a string" and
   "Questions"). So the definitions of a group stay together in that
   order, and a function of the substrate that one of them comes to call
-  gets a stand-in there, as `%make-condition` has. The integers of that
-  package are the kernel's, of 63 bits: `+`, `*` and `-` are other
-  functions there, which refuse a result that has more, so a sum that
-  leaves the kernel's integers on its way to one is noticed. What the
+  gets a stand-in there, as `%make-condition` has. An integer is as long
+  as its digits make it on both sides, so the package shadows
+  PARSE-INTEGER alone, and chance has to come to an integer that no
+  fixnum holds at every run. What the
   two questions write is SBCL's to the character, the bell before
   YES-OR-NO-P apart, so a word that is changed there is changed against
   SBCL; the terminal of SBCL's side gives a character at a time and lets
@@ -2389,24 +2396,28 @@ Rules:
   lies: `address-of` there hands out numbers of its own, which an object
   keeps. A self-test text (kernel/lisp/lisp.c) that shows a marked
   structure cuts the address out of what it compares.
-- The class of an integer is FIXNUM, below INTEGER (Julio's issue #67;
-  DESIGN.md has what was decided). The substrate says INTEGER of every
-  integer (`%TYPE-OF`), and `class-of-kind` makes the class FIXNUM of
-  that, for CLASS-OF and for a call alike (`class-in-call`): a class
-  that the language begins with and that the substrate has no name for
-  is a row of the table in lisp/clos.lisp and a line there. TYPEP has no
-  line of its own for FIXNUM, which is a class like any other to it.
-  There is no class BIGNUM: the day there are larger integers the
-  substrate has to say which an integer is, and the class comes with
-  them. SBCL says FIXNUM of the class too, so tools/objects.txt asks
-  both systems for it, and for a method for FIXNUM beside one for
-  INTEGER. The class BIGNUM, which SBCL has, stays out of that file:
-  the host tests ask lisp/clos.lisp alone for it, with SBCL's answer
-  beside it.
+- The class of an integer is FIXNUM or BIGNUM, both below INTEGER
+  (Julio's issues #67 and #265; DESIGN.md has what was decided). The
+  substrate says INTEGER of an integer that fits a word and BIGNUM of a
+  longer one (`%TYPE-OF`), and `class-of-kind` makes the class FIXNUM of
+  the first, for CLASS-OF and for a call alike (`class-in-call`): a
+  class that the language begins with and that the substrate has no name
+  for is a row of the table in lisp/clos.lisp and a line there. TYPEP
+  has no line of its own for either, which are classes like any other to
+  it. SBCL says FIXNUM and BIGNUM of the two classes as well:
+  tools/objects.txt asks both systems for FIXNUM and for a method for it
+  beside one for INTEGER, the host tests ask both for BIGNUM
+  (lisp/host/tests.lisp, where SBCL's fixnums are the kernel's, 62 bits
+  and a sign, so `kind-of` in lisp/host/objects.lisp tells the two
+  apart as the substrate does), and tools/language.txt asks a kernel
+  for methods for FIXNUM, BIGNUM, INTEGER and an EQL specializer that
+  is a bignum.
 - TYPE-OF answers as SBCL does (Julio's issue #325; DESIGN.md has what
   I decided). It is no longer the name of the class for everything:
   - An integer is `(INTEGER 0 4611686018427387903)`, BIT for a 0 or a 1,
-    and FIXNUM below zero. T is BOOLEAN and a keyword KEYWORD.
+    and FIXNUM below zero. One that is too long for a word is
+    `(INTEGER 4611686018427387904)` above zero and BIGNUM below. T is
+    BOOLEAN and a keyword KEYWORD.
   - An array says what it holds and how long each dimension is:
     `(SIMPLE-ARRAY CHARACTER (3))`, `(SIMPLE-VECTOR 2)`, `(VECTOR T 3)`,
     `(SIMPLE-BIT-VECTOR 3)`, `(SIMPLE-ARRAY T (2 2))`. A fill pointer
@@ -2672,8 +2683,9 @@ Rules:
   has and the host tests therefore do not miss; type the new forms at a
   kernel. A set that is too large or too small stands for a type
   without one (`over`), the other way round under a NOT. The integers
-  are ranges inside the fixnums and two flags, since nothing here can
-  add 1 to the largest. tools/objects.txt asks both systems; the host
+  of a set are ranges, `(low . high)` in order and apart, where NIL is
+  an end that a range does not have: `((NIL))` is every integer, FIXNUM
+  is one range and BIGNUM the two on either side of it. tools/objects.txt asks both systems; the host
   tests give both SUBTYPEPs 2000 pairs of types that chance writes
   (`any-type`) and both TYPEPs 300 types with objects of every kind:
   where both are certain they agree, and lisp/clos.lisp is never the
@@ -4157,12 +4169,62 @@ Rules:
   package, ...)` and from Lisp with `%package` in lisp/boot.lisp: the
   ANSI suite handles it by name.
 - GCD, LCM and the functions on an integer's bits are Lisp in
-  lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH and
-  REM. `%integer` refuses an argument that is no integer in the name of
-  the function that got it. An answer past the 63 bits is an
-  ARITHMETIC-ERROR, never a wrong number. Where the least integer can
-  come in, walk on numbers that are not above zero, as `%gcd` does: the
-  least integer has no twin above zero.
+  lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH,
+  REM and two primitives, `%GCD` of two integers and INTEGER-LENGTH
+  (kernel/lisp/integer.c). `%integer` refuses an argument that is no
+  integer in the name of the function that got it. No answer is too
+  large for an integer: one that no fixnum holds is a bignum.
+- Integers of any length (no issue; Julio asked for bignums on
+  2026-12-13; DESIGN.md has what I decided, "Integers of any length").
+  - An integer is a fixnum when 62 bits and a sign hold it, and
+    otherwise a bignum, an object of the type `LISP_BIGNUM`: never both.
+    Everything in kernel/lisp/integer.c gives its answer in that one
+    form (`made`), and EQL, EQUAL, EQUALP, the hash tables and CASE rely
+    on it. Two bignums that are the same number are two objects: EQL
+    says they are the same (`lisp_eql`), EQ does not. Code that asks
+    `==` of two integers is right for fixnums only.
+  - `lisp_is_integer` takes both kinds and `lisp_is_fixnum` one.
+    `lisp_fixnum_value` is for a word that was seen to be a fixnum. In
+    builtin.c `INTEGER(x)` takes fixnums only and refuses the rest
+    (`no_fixnum`): it is for a count, an index, a code, where no object
+    is that large. `ANY_INTEGER(x)` takes every integer, and is what a
+    function of numbers wants.
+  - A function of integer.c takes integers of either kind and returns
+    NIL after failing, with the error under way: DIVISION-BY-ZERO, or
+    the STORAGE-CONDITION of an integer that the heap has no room for
+    (`room_for`). `lisp_integer_divide` says 0 instead. Check every
+    result before the next step, as `sum_of` in builtin.c does.
+  - A result is made as long as it can come out and cut with
+    `lisp_shorten`. Nothing in integer.c reaches a safe point, so it
+    holds on to nothing, and nothing else runs meanwhile: a product of
+    two integers of a million digits each holds the machine for seconds
+    (issue #518 has the ways out). Keep a safe point out of that file
+    unless every pointer in it is made safe first.
+  - The instructions of kernel/lisp/vm.c and the code for the processor
+    (lisp/native.lisp) add, subtract and compare fixnums themselves and
+    call the primitive for anything else, an overflow included. The
+    compiler folds no constants and rewrites no EQL into EQ, so it knows
+    nothing of the two kinds. `word-of` in lisp/native.lisp takes
+    integers of up to 60 bits.
+  - The reader takes an integer of any number of digits from the text
+    itself (`read_long_integer` in read.c), since a token holds 255
+    characters (`LISP_TOKEN_MAX`): a name, a float and a number with a
+    letter in it stay inside a token. Ratios and complex numbers, when
+    they come, are read from there too.
+  - The printer asks `lisp_integer_digits` for the digits and writes the
+    sign itself. FORMAT's `~D`, `~B`, `~O`, `~X` and `~R` go through
+    the printer, so they take any integer.
+  - An image (kernel/lisp/image.c) knows the type: a new type of object
+    is a new `FORMAT` there.
+  - Where the tests are: kernel/lisp/lisp.c has `integer_selftest`,
+    which makes 470 pairs of integers by a fixed chance and holds every
+    sum on them against the others by rules (`integer_rules`), at every
+    boot, in the ANSI program and under the sanitizers; rows of `forms`
+    and `refused` for the reader; rows of `evaluations` at the ends of
+    the fixnums, and six of `compilations`. tools/language.txt types 56
+    forms at a kernel, with answers that are SBCL's. A new function of
+    integer.c gets a rule in `integer_rules`: I planted 55 mistakes in
+    integer.c and the rules noticed the 53 that change an answer.
 - A new special form is a function `sf_name(args, env)` in eval.c and a
   row in `specials`: how many subforms it takes, and whether it passes on
   the values of a form inside it. A new function in C is a `PRIMITIVE` in

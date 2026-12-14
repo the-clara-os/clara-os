@@ -8283,6 +8283,107 @@ Infrastructure, done:
     - #516: `()` is refused where a lambda list takes a list apart.
     - CCASE and CTYPECASE are #435 already.
   - DESIGN.md says what I chose for the two, and why.
+- **An integer is as long as it needs to be** (2026-12-14, version
+  0.0.158). `(expt 2 100)` is 1267650600228229401496703205376, and
+  `(fact 21)` is 51090942171709440000. Both were an ARITHMETIC-ERROR:
+  an integer had 62 bits and a sign. Julio asked for bignums, without
+  an issue.
+  - An integer that fits a word is a fixnum, as before. A longer one is
+    a bignum, an object in the heap. `+`, `-`, `*`, FLOOR, TRUNCATE,
+    MOD, REM, the comparisons, ABS, ASH, the LOG functions, GCD, LCM,
+    ISQRT, INTEGER-LENGTH and EXPT take both, and give whichever the
+    answer is.
+  - The reader takes an integer of any number of digits, in any base,
+    and the printer writes one. A name and a float keep the reader's
+    255 characters. #242 asked for a test of that limit, and the
+    self-test has five rows for it.
+  - EQL, EQUAL, EQUALP, CASE and the hash tables compare two bignums as
+    numbers. EQ does not: they are two objects.
+  - FLOAT gives the nearest float to a bignum. A comparison of an
+    integer with a float rounds nothing. FLOOR and TRUNCATE of a float
+    give an integer of any length.
+  - BIGNUM is a class below INTEGER, beside FIXNUM (#265). TYPE-OF says
+    `(INTEGER 4611686018427387904)` of a bignum above zero and BIGNUM
+    of one below, as SBCL does. `(integer 0)` and `(unsigned-byte 64)`
+    are exact types.
+  - `(rem most-negative-fixnum -1)` is 0 (#499), `(abs
+    most-negative-fixnum)` is 4611686018427387904, and GCD and LCM
+    answer past the fixnums.
+  - PARSE-INTEGER, FORMAT's `~D`, `~B`, `~O`, `~X` and `~R`, RANDOM and
+    GENSYM's counter take an integer of any length.
+  - `clara.unsafe:memory-64` reads and writes all 64 bits.
+  - **What it costs.**
+    - lisp/boot.lisp has 558 functions and macros, where 0.0.157 has
+      560: INTEGER-LENGTH and the loop of GCD are in C now. The heap
+      holds 1,007 KiB after it, where 0.0.157's holds 1,008.
+    - The AArch64 kernel is 902,656 bytes, 68,608 more than 0.0.157's.
+    - `make test` took 852 s, where 0.0.157's took 824.
+    - A function still calls itself 3,454 deep walked, 5,645 compiled
+      and 16,379 as code for the processor.
+    - The self-test in C leaves 2.7 MiB for the first collection of
+      every boot.
+    - The GC stress boot's first pass, emulated, makes 103,874
+      collections in 745 texts, where 0.0.157 makes 103,299 in 737.
+    - Two emulated boots of each build at once take 651 s and 652 s,
+      against main's 622 and 629: 4% more, as 0.0.157 took. Small jobs
+      of mine ran beside all four. CI's sanitized boot has 4,500 s
+      since #506.
+  - **What the ANSI suite says.** 16,365 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.157 counts 16,110.
+    - 256 tests pass that did not: 121 in the chapter on the printer,
+      88 in the one on numbers, and the rest in ten others.
+    - One test that passed does not: BIGNUM-AND-RATIO-ARE-DISJOINT. The
+      suite asks SUBTYPEP there only when one of the two names is a
+      class. Neither was, so the test passed without a question. BIGNUM
+      is a class now, the suite asks, and RATIO is none until #282.
+    - CI's ANSI job holds a run against main's last one, so it fails
+      on this commit for that one test. The ratios come next in the
+      same pull request.
+    - The suite's largest causes now: 196 tests stop at a ratio, 100 at
+      the function COMPLEX and 97 at `#C`.
+  - **How I checked it.**
+    - The kernel has a self-test in C for the new integers. It makes
+      470 pairs of them by a chance that is the same at every boot, and
+      holds each sum against the others by rules: `(a + b) - b` is `a`,
+      a quotient times its divisor and what is left over are the
+      dividend, the digits of `a` spell `a`. It runs at every boot and
+      under the sanitizers.
+    - I planted 55 mistakes in kernel/lisp/integer.c, one at a time.
+      The self-test stops the boot at 53. The other two change no
+      answer.
+    - A scratch tool asked a build 12,000 questions that chance wrote
+      and compared the answers with Python's integers. None differed.
+    - tools/language.txt has 56 entries more. SBCL and a kernel answer
+      each the same, compiled and walked.
+    - The kernel's self-test has 15 texts more for the reader and the
+      printer, eight more for the evaluator and six more for the
+      compiler alone. `make sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+    - The host tests make 134,535 checks under SBCL 2.6.10 and 134,527
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - One run of `make test` hung in the boot `aarch64-trial`: QEMU did
+      not come back from a reset, and tools/boottest.sh waited for it
+      without a limit (#522). The kernel has no part in that. The
+      runs before and after passed.
+  - **Where it differs from SBCL.**
+    - `(expt 3 (expt 2 70))` and `(ash 1 (expt 2 70))` are a
+      STORAGE-CONDITION here, at once. SBCL signals a SIMPLE-ERROR.
+    - `(code-char (expt 2 70))` and `(ash 0 (expt 2 70))` are NIL and 0
+      here. SBCL refuses both.
+    - A bignum where a count or an index goes gets the answer that the
+      largest fixnum gets, which is NIL in places where SBCL signals a
+      TYPE-ERROR.
+  - **What I left.**
+    - #518: a sum on very long integers holds the machine, and Ctrl-C
+      does not stop it. A product of two integers of a million digits
+      takes 7 seconds.
+    - #519: a million digits take seconds to multiply and most of a
+      minute to print. SBCL takes a fifth of that, or less.
+    - #520: a name or a float of more than 255 characters is refused.
+    - #521: `#*` with more than 255 bits is printed and not read back.
+      Main has that too.
+    - Ratios are #282 and complex numbers #437.
+  - DESIGN.md says what I chose, and why.
 
 Infrastructure, for sessions with budget left over:
 
@@ -10379,8 +10480,9 @@ M20a, M20b and M20c, objects, what they left:
   above. The class of 5 was INTEGER, and there was no class FIXNUM to
   write a method for. That was #67, and since 0.0.70 the class of an
   integer is FIXNUM, below INTEGER, as in SBCL ("The class of an
-  integer", above). The class BIGNUM beside it is not there, as nothing
-  is one yet: #265. And a DEFMETHOD made a generic function of
+  integer", above). The class BIGNUM beside it is there since 0.0.158,
+  with the integers that are of it ("An integer is as long as it needs
+  to be", above): that was #265. And a DEFMETHOD made a generic function of
   an ordinary function of the user's own without a word, where the
   standard has it refused, and only a function of the system's was
   refused here. That was #75, and since 0.0.74 the method is refused
@@ -11119,9 +11221,10 @@ No milestone yet, to be picked up when they start to matter:
   been read.
 - CLARA.UNSAFE. A write to memory that is mapped read-only is a fault
   that stops the machine; only an address where nothing is mapped is
-  caught and made an error. `memory-64` gives an error for a value that
-  does not fit in a fixnum, 62 bits and a sign: a driver reads such a
-  register as two halves. `map-memory` maps a device where it is, so one
+  caught and made an error. `memory-64` reads and writes all 64 bits
+  since 0.0.158; before, it gave an error for a value that does not fit
+  in a fixnum, 62 bits and a sign, and a driver read such a register as
+  two halves. `map-memory` maps a device where it is, so one
   whose registers lie at 64 TiB or above cannot be mapped: those are the
   heap's addresses, and on x86_64 the lower half of the address space
   ends at 128 TiB anyway. The firmware puts 64-bit registers that high
@@ -11334,9 +11437,10 @@ No milestone yet, to be picked up when they start to matter:
 - lisp/font.lisp and kernel/font.c hold the same glyphs, one for each
   console, from the one generator.
 
-- Integers are fixnums, 63 bits. A result that does not fit is an error,
-  and so is a division of two integers that does not come out even:
-  there are no larger integers and no ratios (issue #282). Floats are
+- An integer is as long as it needs to be since 0.0.158 ("An integer is
+  as long as it needs to be" above): a fixnum of 63 bits, or a bignum
+  in the heap. A division of two integers that does not come out even
+  is an error: there are no ratios (issue #282). Floats are
   there since 0.0.94 ("Floats" above), with the four sums, the
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,

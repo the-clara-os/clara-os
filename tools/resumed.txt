@@ -149,8 +149,8 @@ error: the function NO-SUCH-FUNCTION is not defined
 > two) forms
 error: the variable TWO has no value
 error: a closing parenthesis that closes nothing, at line 1, column 4
-> (list (handler-case (fact 21) (error () 'too-large)) (handler-case (fact 'one) (type-error () 'not-a-number)))
-(TOO-LARGE NOT-A-NUMBER)
+> (list (fact 21) (fact 30) (handler-case (fact 'one) (type-error () 'not-a-number)))
+(51090942171709440000 265252859812191058636308480000000 NOT-A-NUMBER)
 > (setq clara.native:*translate* nil)
 NIL
 > (defun (setf third-of) (value list) (setf (car (cddr list)) value))

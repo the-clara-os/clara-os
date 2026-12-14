@@ -54,7 +54,7 @@
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
-          number real rational integer fixnum character symbol keyword boolean
+          number real rational integer fixnum bignum character symbol keyword boolean
           single-float double-float short-float long-float
           sequence array package stream satisfies))
 
@@ -377,9 +377,9 @@
           (error "there is no class named ~S" name))))
 
 ;; The class of what is no instance of a class that DEFCLASS defined,
-;; from what the substrate says it is. An integer is a FIXNUM: the
-;; substrate says INTEGER of every one, and there are no larger integers
-;; yet, which would be of another class below INTEGER.
+;; from what the substrate says it is. It says INTEGER of an integer that
+;; fits a word, which is a FIXNUM, and BIGNUM of a longer one: the two
+;; classes below INTEGER, and every integer is of one of them.
 (defun class-of-kind (kind object)
   (cond ((eq kind 'class) (find-class (class-kind object)))
         ((eq kind 'integer) (get 'fixnum 'class))
@@ -400,7 +400,7 @@
 (define-class 't 'built-in-class nil)
 (define-class 'standard-object 'standard-class (list (find-class 't)))
 (dolist (row '((structure-object t)
-               (number t) (real number) (rational real) (integer rational) (fixnum integer)
+               (number t) (real number) (rational real) (integer rational) (fixnum integer) (bignum integer)
                (float real) (single-float float) (double-float float)
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
@@ -443,8 +443,7 @@
 ;;;   MEMBER     and the objects;
 ;;;   SATISFIES  and the name of the function;
 ;;;   INTEGER    and the lowest and the highest that is of it, NIL for
-;;;              none, and (:HUGE bits) for one that is past every integer
-;;;              here;
+;;;              none;
 ;;;   KEYWORD    for the keywords;
 ;;;   CONS       and a form for the CAR and one for the CDR;
 ;;;   ARRAY      and what it holds, CHARACTER, T, BIT, or NIL for any of
@@ -458,7 +457,8 @@
 ;;; Two forms that are EQUAL are one type, so what cannot be said in full
 ;;; stays in the form as it was written.
 
-;; The integers that there are, which are the type FIXNUM.
+;; The integers that fit a word, which are the type FIXNUM. A longer one
+;; is a BIGNUM.
 (defvar *least* -4611686018427387904)
 (defvar *most* 4611686018427387903)
 
@@ -479,12 +479,8 @@
 
 ;; The last integer inside a range that ends at a float: the float itself
 ;; when it is a whole number and counts, and the next integer inward when
-;; it does not. A float that is past every integer here is refused: the
-;; integers of such a range are ones that are not here, and no form of a
-;; type says so.
+;; it does not.
 (defun whole-bound (float low outside)
-  (if (or (> float *most*) (< float *least*))
-      (error "TYPEP does not know a range of numbers that ends at ~S yet: it is past every integer here" float))
   (let* ((whole (floor float)) (rest (- float whole)))
     (cond (low (if (and (= rest 0) (not outside)) whole (1+ whole)))
           ((and (= rest 0) outside) (1- whole))
@@ -529,12 +525,8 @@
     (cond ((null bits) (list 'integer (if signed nil 0) nil))
           ((not (and (integerp bits) (> bits 0)))
            (error "~S is not a number of bits" written))
-          (signed (cond ((< bits 63) (list 'integer (- (expt 2 (1- bits))) (1- (expt 2 (1- bits)))))
-                        ((= bits 63) (list 'integer *least* *most*))
-                        (t (list 'integer (list :huge bits) (list :huge bits)))))
-          ((< bits 62) (list 'integer 0 (1- (expt 2 bits))))
-          ((= bits 62) (list 'integer 0 *most*))
-          (t (list 'integer 0 (list :huge bits))))))
+          (signed (list 'integer (- (ash 1 (1- bits))) (1- (ash 1 (1- bits)))))
+          (t (list 'integer 0 (1- (ash 1 bits)))))))
 
 ;; The types of numbers that a program names most often for the elements
 ;; of an array, by name, as lisp/boot.lisp knows them (%NUMBER-TYPE-P).
@@ -544,7 +536,7 @@
   (if (consp written)
       (and (member (car written) '(unsigned-byte signed-byte))
            (consp (cdr written)) (integerp (cadr written)) (> (cadr written) 1) (null (cddr written)))
-      (member written '(fixnum integer float single-float double-float number real rational))))
+      (member written '(fixnum bignum integer float single-float double-float number real rational))))
 
 ;; What is said of the elements of an array, as the kind of array that
 ;; holds them: CHARACTER for a type of characters, which is a string, BIT
@@ -735,10 +727,9 @@
 ;;; A set has seven parts, since there are seven kinds of object that a
 ;;; type can tell apart one by one or range by range:
 ;;;
-;;;   the integers, as (below ranges above): the ranges of the integers
-;;;     that there are, (low . high) in order and apart, and whether the
-;;;     integers below and above them all are in it, which Common Lisp has
-;;;     and this system has not yet;
+;;;   the integers, as ranges, (low . high) in order and apart: NIL is
+;;;     the low end of one that has none, and the high end likewise, so
+;;;     ((NIL)) is every integer;
 ;;;   the characters, the keywords and the other symbols, each as the ones
 ;;;     that are in it, (NIL . in), or the ones that are not, (T . out);
 ;;;   the conses, as products: (car . cdr), each a set, or T for all;
@@ -749,17 +740,15 @@
 ;;;     standing for the objects that are of every class of IN and of
 ;;;     none of OUT.
 ;;;
-;;; What is no vector, an array that is not simple, a number that is
-;;; neither an integer nor a float and an integer that is no fixnum are
-;;; not to be had here, and are in the sets all the same: a type means
-;;; what it means in Common Lisp, so INTEGER is not inside FIXNUM, and
-;;; VECTOR not inside SIMPLE-VECTOR.
+;;; What is no vector, an array that is not simple and a number that is
+;;; neither an integer nor a float are not to be had here, and are in the
+;;; sets all the same: a type means what it means in Common Lisp, so
+;;; RATIONAL is not inside INTEGER, and VECTOR not inside SIMPLE-VECTOR.
 ;;;
 ;;; Some types have no set. What a function of SATISFIES says is not
 ;;; known, a MEMBER of something that is no integer, character or symbol
-;;; is one object of endlessly many alike, a range that ends past the
-;;; integers that are here cannot be written down, and the floats of a
-;;; range are not counted out: a set has the floats of a class or none.
+;;; is one object of endlessly many alike, and the floats of a range are
+;;; not counted out: a set has the floats of a class or none.
 ;;; Such a type is given a set that is too large, or one that is too
 ;;; small, as the question needs it (OVER): the first is inside the second
 ;;; for certain when even the too large first is inside the too small
@@ -784,36 +773,42 @@
 (defun fc-empty-p (set)
   (and (null (car set)) (null (cdr set))))
 
-;; Ranges of integers, two lists of them as one: in order, and apart.
+;; Ranges of integers, two lists of them as one: in order, and apart. A
+;; range that has no low end comes before every other, and one that has
+;; no high end takes in all that begin after it does.
 (defun merged (some others)
   (let ((result nil))
-    (dolist (range (sort (append (copy-list some) (copy-list others)) (lambda (one other) (< (car one) (car other)))))
+    (dolist (range (sort (append (copy-list some) (copy-list others))
+                         (lambda (one other)
+                           (and (car other) (or (null (car one)) (< (car one) (car other)))))))
       (let ((last (car result)))
-        (cond ((and last (or (= (cdr last) *most*) (<= (car range) (1+ (cdr last)))))
-               (when (> (cdr range) (cdr last))
+        (cond ((and last (or (null (cdr last)) (null (car range)) (<= (car range) (1+ (cdr last)))))
+               (when (and (cdr last) (or (null (cdr range)) (> (cdr range) (cdr last))))
                  (setq result (cons (cons (car last) (cdr range)) (cdr result)))))
               (t (push range result)))))
     (reverse result)))
 
-;; The integers that there are and that are in none of the ranges.
+;; The integers that are in none of the ranges, which are in order and
+;; apart. FROM is the first integer that no range has been seen to hold,
+;; and :NONE where there is none: before the first range, and after one
+;; that has no high end.
 (defun gaps (ranges)
-  (let ((result nil) (from *least*) (done nil))
+  (let ((result nil) (from nil) (first t))
     (dolist (range ranges)
-      (when (> (car range) from)
+      (when (car range)
         (push (cons from (1- (car range))) result))
-      (if (= (cdr range) *most*)
-          (setq done t)
-          (setq from (1+ (cdr range)))))
-    (unless done
-      (push (cons from *most*) result))
-    (reverse result)))
+      (setq from (if (cdr range) (1+ (cdr range)) :none)
+            first nil))
+    (cond (first (list (cons nil nil)))
+          ((eq from :none) (reverse result))
+          (t (reverse (cons (cons from nil) result))))))
 
 ;; A part of a set is given another value.
 (defun put (set place value)
   (rplaca (nthcdr place set) value))
 
 (defun nothing ()
-  (list (list nil nil nil) (cons nil nil) (cons nil nil) (cons nil nil) nil
+  (list nil (cons nil nil) (cons nil nil) (cons nil nil) nil
         (list (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
               (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
               (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil)))
@@ -870,10 +865,10 @@
     result))
 
 (defun integers-not (integers)
-  (list (not (car integers)) (gaps (cadr integers)) (not (caddr integers))))
+  (gaps integers))
 
 (defun integers-or (some others)
-  (list (or (car some) (car others)) (merged (cadr some) (cadr others)) (or (caddr some) (caddr others))))
+  (merged some others))
 
 ;; The arrays of a set are six kinds: strings, vectors of anything and
 ;; vectors of bits, each simple or not. A kind is two sets of numbers:
@@ -938,8 +933,8 @@
     (if unknown :unknown :not-empty)))
 
 (defun set-empty (set)
-  (let ((integers (car set)) (unknown nil))
-    (when (or (car integers) (cadr integers) (caddr integers)
+  (let ((unknown nil))
+    (when (or (car set)
               (not (fc-empty-p (cadr set))) (not (fc-empty-p (caddr set))) (not (fc-empty-p (cadddr set)))
               (some (lambda (kind) (not (and (fc-empty-p (car kind)) (fc-empty-p (cdr kind))))) (nth 5 set)))
       (return-from set-empty :not-empty))
@@ -958,7 +953,7 @@
 ;; spread over the parts; any other is a class among the rest.
 (defun class-set (class)
   (let ((set (nothing)) (name (class-name class)) (all (cons t nil)))
-    (flet ((integers () (put set 0 (list t (list (cons *least* *most*)) t)))
+    (flet ((integers () (put set 0 (list (cons nil nil))))
            (symbols (keys rest) (put set 2 keys) (put set 3 rest))
            (conses () (put set 4 (list (cons t t))))
            (arrays (elements many)
@@ -981,7 +976,8 @@
             (real (integers) (put set 6 (list (cons (list (find-class 'rational)) nil))) (floats))
             (float (floats))
             (integer (integers))
-            (fixnum (put set 0 (list nil (list (cons *least* *most*)) nil)))
+            (fixnum (put set 0 (list (cons *least* *most*))))
+            (bignum (put set 0 (list (cons nil (1- *least*)) (cons (1+ *most*) nil))))
             (character (put set 1 all))
             (symbol (symbols all all))
             (null (symbols (cons nil nil) (cons nil (list nil))))
@@ -1013,17 +1009,14 @@
              (member (let ((set (nothing)))
                        (dolist (object (cdr form) set)
                          (cond ((integerp object)
-                                (put set 0 (list nil (merged (cadr (car set)) (list (cons object object))) nil)))
+                                (put set 0 (merged (car set) (list (cons object object)))))
                                ((characterp object) (put set 1 (fc-or (cadr set) (cons nil (list object)))))
                                ((keywordp object) (put set 2 (fc-or (caddr set) (cons nil (list object)))))
                                ((symbolp object) (put set 3 (fc-or (cadddr set) (cons nil (list object)))))
                                (over (setq set (set-or set (class-set (class-of object)))))))))
              (integer (let ((set (nothing)) (low (cadr form)) (high (caddr form)))
-                        (put set 0 (list (or (null low) (and over (consp low)))
-                                         (let ((from (if (integerp low) low *least*))
-                                               (to (if (integerp high) high *most*)))
-                                           (if (<= from to) (list (cons from to))))
-                                         (or (null high) (and over (consp high)))))
+                        (unless (and low high (> low high))
+                          (put set 0 (list (cons low high))))
                         set))
              (keyword (let ((set (nothing)))
                         (put set 2 (cons t nil))
@@ -1046,7 +1039,7 @@
                       set))
              (vague (if over
                         (let ((set (class-set (cadr form))))
-                          (put set 0 (list nil nil nil))
+                          (put set 0 nil)
                           set)
                         (nothing)))
              (t (if over (set-not (nothing)) (nothing)))))))
@@ -1127,7 +1120,9 @@
 
 ;; TYPE-OF answers as SBCL does (Julio's issue #325). An integer that is
 ;; not negative is of (INTEGER 0 4611686018427387903), and a 0 or a 1 of
-;; BIT; one below zero is a FIXNUM. An array says what it holds and how
+;; BIT; one below zero is a FIXNUM. One that is too long for a word is of
+;; (INTEGER 4611686018427387904) when it is above zero, and a BIGNUM
+;; below. An array says what it holds and how
 ;; long each dimension is: a fill pointer does not shorten one. T is a
 ;; BOOLEAN and a keyword a KEYWORD. A character that every Common Lisp
 ;; has is a STANDARD-CHAR, any other of ASCII's a BASE-CHAR, and the rest
@@ -1141,6 +1136,8 @@
            (cond ((or (eql object 0) (eql object 1)) 'bit)
                  ((> object 0) (list 'integer 0 *most*))
                  (t 'fixnum)))
+          ((eq kind 'bignum)
+           (if (> object 0) (list 'integer (1+ *most*)) 'bignum))
           ((eq kind 'symbol)
            (cond ((eq object t) 'boolean)
                  ((keywordp object) 'keyword)

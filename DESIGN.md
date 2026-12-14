@@ -2588,13 +2588,13 @@ architectures (kernel/vm.c).
   that were asked, SBCL, CCL, ECL and ABCL, and a program with a method
   for FIXNUM was refused here where each of them takes it. A method for
   INTEGER fits every integer as before, and is still the one that the
-  standard promises. Every integer is a FIXNUM because there are no
-  larger ones: the substrate says INTEGER of each, and CLASS-OF and a
-  call make the class FIXNUM of that (`class-of-kind`, lisp/clos.lisp).
-  The day there are larger integers they are of another class below
-  INTEGER, BIGNUM in those four, and the substrate has to say which an
-  integer is; until then there is no class BIGNUM, which nothing would
-  be of. TYPEP takes FIXNUM as it takes any class. TYPE-OF was the name
+  standard promises. Until 0.0.158 every integer was a FIXNUM, because
+  there were no larger ones: the substrate says INTEGER of each, and
+  CLASS-OF and a call make the class FIXNUM of that (`class-of-kind`,
+  lisp/clos.lisp). Since then a longer integer is of another class below
+  INTEGER, BIGNUM in those four, and the substrate says which an integer
+  is ("Integers of any length", below). TYPEP takes FIXNUM as it takes
+  any class. TYPE-OF was the name
   of the class, so the type of 5 was FIXNUM, where the four say four
   things, `(INTEGER 0 4611686018427387903)` in SBCL: a type in a list,
   which TYPEP knows here since 0.0.78 (below) and TYPE-OF did not
@@ -5028,9 +5028,10 @@ line from it, `prompt-for-cd` makes a rating of that line with
 - The digits are added up with the sign, below zero for a number that
   begins with a minus, so the least integer that there is can be read:
   it lies one further from zero than the greatest, and a sum that went up
-  first and changed its sign at the end would stop one short of it. A
-  number that is too large for an integer of 63 bits is the error of the
-  arithmetic that came to it, as everywhere: never the wrong number.
+  first and changed its sign at the end would stop one short of it.
+  Until 0.0.158 a number that was too large for an integer of 63 bits
+  was the error of the arithmetic that came to it; since then it is a
+  bignum, as everywhere ("Integers of any length", below).
 - With `:junk-allowed` the look stops behind the last digit and gives
   that place, also when blanks follow; without it the blanks after the
   number are passed over and the place is the end. Both are SBCL's.
@@ -7444,10 +7445,13 @@ commit.
   ASH and REM. None needed C.
 - **An integer has 63 bits and a sign that goes on.** `(logbitp 100 -1)`
   is T and `(logbitp 100 5)` is NIL, as for an integer of any length.
-- **An answer past the 63 bits is an ARITHMETIC-ERROR.** SBCL answers
-  4611686018427387904 to `(gcd most-negative-fixnum)`, and a larger
-  integer still to `(lcm most-positive-fixnum 2)`. ClaraOS has no such
-  integers, and refuses both as it refuses `(abs most-negative-fixnum)`.
+- **An answer past the 63 bits was an ARITHMETIC-ERROR**, until 0.0.158.
+  SBCL answers 4611686018427387904 to `(gcd most-negative-fixnum)`, and
+  a larger integer still to `(lcm most-positive-fixnum 2)`. ClaraOS had
+  no such integers, and refused both as it refused `(abs
+  most-negative-fixnum)`. It answers all three as SBCL does now
+  ("Integers of any length", below), with Euclid's way and
+  INTEGER-LENGTH in C.
 - **BOOLE's constants are SBCL's numbers**, 0 for BOOLE-CLR to 15 for
   BOOLE-ORC2. The standard leaves the numbers open. A number that names
   none of the sixteen is a TYPE-ERROR.
@@ -7456,8 +7460,8 @@ commit.
   NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a float
   as #412 asked.
 - **GCD found a bug that was there.** `(rem most-negative-fixnum -1)`
-  is an ARITHMETIC-ERROR on main, and 0 in SBCL. GCD steps around it.
-  #499 has the bug.
+  was an ARITHMETIC-ERROR, and is 0 in SBCL. GCD stepped around it.
+  #499 had the bug, and 0.0.158 closed it.
 
 ### MACRO-FUNCTION (#485)
 
@@ -8341,6 +8345,223 @@ for one body.
   - One new entry failed because an entry far above it had made an
     accessor called `a`. That is how I found that a local macro has to
     hide what SETF knows of its name.
+
+## Integers of any length (decided for bignums, which Julio asked for on 2026-12-13 without an issue, and for issues #265, #499 and #242, 2026-12-14)
+
+An integer had 62 bits and a sign, and a sum that passed them was an
+error. Now an integer is as long as it needs to be.
+
+### What an integer is
+
+- **Two kinds, and one form for each integer.** An integer that 62 bits
+  and a sign hold is a fixnum, a word by itself, as before. Any other is
+  a bignum, an object in the heap (`LISP_BIGNUM`,
+  kernel/lisp/integer.c). What fits a fixnum is one, so no integer is
+  both, and two integers are the same number exactly when EQL says so.
+- **Three ways to keep a long integer.**
+  - Two's complement in words of 64 bits, as SBCL keeps it. LOGAND and
+    its kin read the words as they are. The long division then divides
+    128 bits by 64, which C does with a function of the compiler's
+    library on both machines (`__udivti3`), and the kernel does not
+    link that library.
+  - A sign and a size in words of 64 bits. It needs the same division.
+  - A sign and a size in pieces of 32 bits. A product of two pieces
+    with a carry fits a word of 64 bits, and so does a dividend of two
+    pieces: plain C on both machines. I took this one. It takes twice
+    the steps of 64-bit words, and the bit functions work out a two's
+    complement as they go.
+- **The header** holds twice the count of pieces, and the sign in the
+  lowest bit. The pieces follow, the lowest first, two to a word. The
+  highest piece is never zero.
+- **The sums are those of school.** Addition and subtraction carry from
+  piece to piece. A product costs the two lengths multiplied. A division
+  is Knuth's algorithm D. GCD is Euclid's way and ISQRT is Newton's. The
+  printer divides by the largest power of the base that a piece holds,
+  again and again, and the reader multiplies by it.
+- **What that costs.** I measured on this Mac, with the C as a program.
+  3 to the power 2,000,000 has 954,243 digits. Making it takes 2.8
+  seconds, squaring it 7, printing it 36 and its ISQRT 38. 3 to the
+  power 400,000 prints and reads back in under 2 seconds. An integer of
+  a few thousand digits costs nothing that a person notices. There is no
+  Karatsuba and no faster printing (#519).
+- **A result is made as long as it can come out** and cut to what it
+  came to (`lisp_shorten`, heap.c). The words that it gives up are a
+  free block where they lie, which the next collection finds. Making an
+  object never collects, so integer.c holds on to nothing.
+- **Nothing else runs during a sum.** integer.c has no safe point, and
+  the threads take turns at safe points. A product of two integers of a
+  million digits holds the machine for seconds, and Ctrl-C waits with
+  everything else (#518).
+- **An integer that the heap has no room for** is a STORAGE-CONDITION,
+  the error of any object that is too large. Every function of
+  integer.c returns NIL after failing, which no integer is, and
+  `lisp_integer_divide` says 0.
+
+### Who knows the two kinds
+
+- **The functions of numbers take every integer**: `+`, `-`, `*`, `/`,
+  FLOOR, TRUNCATE, MOD, REM, the comparisons, ABS, ASH, the LOG
+  functions, ISQRT, GCD, LCM, INTEGER-LENGTH and EXPT. Two fixnums
+  whose sum is a fixnum are added in a word, as before.
+- **A count, an index and a code stay fixnums.** No string is longer
+  than a fixnum says. A function that takes one refuses a bignum with
+  the words that it had for the largest fixnum (`INTEGER`, builtin.c).
+  NTH and NTHCDR walk to the end of the list and give NIL for a count of
+  any length.
+- **`/` gives an integer or refuses**, as before. Ratios are #282.
+- **A float and a bignum.** FLOAT gives the nearest float, and of two
+  that are as near the one whose last bit is 0. An integer past the
+  largest float of the kind is a FLOATING-POINT-OVERFLOW. A comparison
+  rounds nothing: `(= (1+ (expt 2 70)) (float (expt 2 70)))` is NIL.
+  FLOOR and TRUNCATE of a float give an integer of any length. LOG takes
+  an integer that is too large for a double float, by its bits.
+- **EXPT squares**, once for every bit of the power. A power that no
+  fixnum holds leaves 0, 1 and -1 what they are. Of any other base it is
+  a STORAGE-CONDITION at once: the answer has more bits than any memory,
+  and the squares would run for hours before the heap is full. SBCL says
+  "Exponent too large to fit into memory".
+- **Compiled code** adds, subtracts and compares fixnums in its own
+  instructions (kernel/lisp/vm.c) and calls the primitive when an answer
+  is no fixnum. Code for the processor does the same
+  (lisp/native.lisp). The compiler folds no constants and turns no EQL
+  into an EQ, so it did not change.
+- **EQL, EQUAL and EQUALP** compare two bignums as numbers, and so do
+  CASE and the hash tables of those three. EQ asks whether two objects
+  are one: `(eq (expt 2 70) (expt 2 70))` is NIL, as in SBCL.
+- **The classes.** BIGNUM is a class below INTEGER, beside FIXNUM
+  (#265). The substrate says which an integer is (`%TYPE-OF`). A method
+  takes either, and an EQL specializer can be a bignum.
+- **TYPE-OF** says `(INTEGER 4611686018427387904)` of a bignum above
+  zero and BIGNUM of one below, as SBCL does.
+- **The types.** A set of integers in lisp/clos.lisp is a list of
+  ranges, where NIL is an end that a range does not have. `(integer 0)`,
+  `(unsigned-byte 64)` and `(signed-byte 128)` are exact, and SUBTYPEP
+  is certain of them. The stand-in `(:HUGE bits)` is gone, and so is the
+  refusal of a range that ends at a float past the fixnums.
+- **`(rem most-negative-fixnum -1)` is 0** (#499). The quotient is a
+  bignum, and nothing overflows.
+- **`clara.unsafe:memory-64`** reads and writes all 64 bits. It refused
+  a word above the largest fixnum, and a driver read two halves. An
+  address, a count and a port stay fixnums.
+- **GENSYM's counter** goes past the fixnums.
+- **A saved world** can hold bignums, so `FORMAT` in image.c is 12.
+
+### The reader and the printer
+
+- **A token holds 255 characters**, and an integer can have more digits
+  than that. Three ways:
+  - A token that grows in the heap. The reader would make an object
+    while it reads a name, where it makes none now.
+  - A longer token on the stack. Any length is too short for some
+    integer.
+  - Read a long integer from the text itself. I took this one.
+    `read_long_integer` (read.c) looks at a token of more than 255
+    characters before it is copied. When it is a sign and digits of the
+    base, with a point after them at the most, the digits go to
+    `lisp_integer_read` as they stand in the text.
+- **Everything else keeps the limit.** A name, a float and a number with
+  a letter in it have 255 characters at the most. #242 asked for a test
+  of that refusal, and the self-test has five rows for it now.
+- **`#x`, `#o`, `#b` and `#nR`** take a long integer the same way, and
+  `*READ-BASE*` counts. Under `#+` with a feature that is not there, a
+  long integer is passed over like any other token.
+- **The printer** asks `lisp_integer_digits` for a string of the digits
+  and writes the sign and the base itself. `*PRINT-BASE*` and
+  `*PRINT-RADIX*` count, and FORMAT's `~D`, `~B`, `~O`, `~X` and `~R`
+  write through the printer. `~R` has words for a number of up to 66
+  digits, as SBCL has.
+- **PARSE-INTEGER** takes as many digits as the string holds.
+
+### Where it differs from SBCL
+
+- `(expt 3 (expt 2 70))` and `(ash 1 (expt 2 70))` are a
+  STORAGE-CONDITION here and a SIMPLE-ERROR there. Neither makes the
+  number.
+- `(code-char (expt 2 70))` is NIL here, as `(code-char 1114112)` is.
+  SBCL says a TYPE-ERROR. The standard has NIL.
+- `(ash 0 (expt 2 70))` is 0 here. SBCL refuses a count that long.
+- A bignum where a count or an index goes gets the answer that the
+  largest fixnum gets: `(nth-value (expt 2 70) (floor 7 2))` is NIL, and
+  `(subseq '(1 2) (expt 2 70))` is NIL. SBCL signals a TYPE-ERROR for
+  some of these. They were so before.
+- `(the fixnum (expt 2 70))` is the integer. THE checks nothing here.
+- The words of an error are this system's own.
+
+### What I left
+
+- #518: a sum on very long integers holds the machine, and Ctrl-C
+  does not stop it.
+- #519: a million digits take seconds to multiply and most of a
+  minute to print.
+- #520: a name or a float of more than 255 characters is refused.
+- #521: `#*` with more than 255 bits is printed and not read back.
+  That was so before.
+- Ratios are #282 and complex numbers #437, which come next. ROUND and
+  CEILING are #405, and what takes a float apart is #406.
+
+### How I checked it
+
+- **A self-test in C for integer.c** (`integer_selftest`,
+  kernel/lisp/lisp.c). A generator that begins the same at every boot
+  makes 470 pairs of integers, of up to 1,536 bits. Half of the pieces
+  are all zeros, all ones or a single bit. Every pair of fifteen edges
+  is among them: where a fixnum ends, where a piece ends and where a
+  word ends. No answer is written down. Each sum is held against the
+  others by a rule that holds for any two integers: `(a + b) - b` is
+  `a`, the quotient times the divisor and what is left over are the
+  dividend, the digits of `a` in a base spell `a`, the float of `a` is
+  the nearest. It runs at every boot, in the ANSI program and under the
+  sanitizers, and leaves 2.7 MiB for the first collection.
+- **Planted mistakes in integer.c.** I planted 55, one at a time: a
+  carry that is dropped, a sign that is wrong, a guess of the long
+  division that is not taken back, an edge of the fixnums that is one
+  off. The first version of the self-test let eight through. Four were at an
+  exact edge, which is why the fifteen edges are there. Two were about a
+  float of another integer and about two bignums that differ in one high
+  bit, and each has a rule now. The last two change no answer: the long
+  division takes back a guess of 2^32 either way, and a product with
+  zero comes out zero without its shortcut. The 53 others stop the boot.
+- **Against Python.** A scratch tool of mine asked a build 12,000
+  questions that chance wrote, walked and compiled, about every function
+  above, and compared each answer with Python's integers. None differed.
+- **Against SBCL, by transcript.** tools/language.txt has 56 entries
+  more. SBCL 2.6.10 answers each as a kernel does, compiled and walked.
+  Two more asked for a float that is too large, `(sqrt (expt 10 100))`
+  and `(expt 2.0 (expt 2 70))`. SBCL 2.6.0 in CI's container on the Mac
+  answers those with an infinity, since the processor of that Linux does
+  not stop for an overflow, so the evaluator's texts ask them instead.
+- **The kernel's self-test** has 15 texts more for the reader and the
+  printer and one more that the reader refuses, eight more for the
+  evaluator, which run walked, compiled and as code for the processor,
+  and six more for the compiler alone. The texts that expected an
+  ARITHMETIC-ERROR past the fixnums expect the integer now.
+- **The host tests** make 134,535 checks under SBCL 2.6.10 and 134,527
+  under SBCL 2.6.0 in CI's container, and none fails. They ask
+  lisp/clos.lisp and SBCL for the class and the type of a bignum, and
+  PARSE-INTEGER for integers past the fixnums.
+- **The ANSI suite.** 16,365 of its 21,953 tests pass in CI's container,
+  where 0.0.157 passes 16,110. 256 pass that did not: 121 in the chapter
+  on the printer, 88 in the one on numbers, and the rest in ten others.
+  - One test that passed does not: BIGNUM-AND-RATIO-ARE-DISJOINT. The
+    suite asks SUBTYPEP there only when one of the two names is a
+    class. Neither was, so the test passed without a question. BIGNUM
+    is a class now, the suite asks, and RATIO is none until #282.
+  - CI's ANSI job holds a run against main's last one, so it fails on
+    this commit for that one test. The ratios come next in the same
+    pull request.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,454, 5,645 and 16,379 calls deep, as on
+  0.0.157.
+- **The GC stress boot.** Its first pass, emulated, makes 103,874
+  collections in 745 texts, where 0.0.157 makes 103,299 in 737. Two
+  boots of this build and two of main ran at once, with small jobs of
+  mine beside all four: 651 s and 652 s against main's 622 and 629, 4%
+  more.
+- **`make test`** passes in 852 s. One run before it hung in the boot
+  `aarch64-trial`: QEMU did not come back from a reset that the session
+  asks its monitor for, and tools/boottest.sh waited for it without a
+  limit. The kernel has no part in that, and the same boot passed in the
+  runs before and after. #522 has what I saw.
 
 ## Conventions
 

@@ -149,6 +149,16 @@ static lisp own_form(const char *text)
     return form;
 }
 
+/* Digits and letters by the row, for a text of as many characters as a
+ * token holds and of one more (LISP_TOKEN_MAX): 255 are three rows of 64
+ * and one of 63, and 256 are four of 64. */
+#define DIGITS_64  "1234567890123456789012345678901234567890123456789012345678901234"
+#define DIGITS_63  "123456789012345678901234567890123456789012345678901234567890123"
+#define DIGITS_256 DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_64
+#define HEX_64     "fedcba9876543210FEDCBA9876543210fedcba9876543210FEDCBA9876543210"
+#define NAME_64    "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL"
+#define NAME_63    "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK"
+
 /* What the reader makes of a text, shown by what the printer makes of the
  * result. The texts are read in a package of the self-test's own, so that
  * the symbols it invents do not stay behind in COMMON-LISP-USER. */
@@ -169,6 +179,31 @@ static const struct {
     { "#b101", "5" },
     { "#o17", "15" },
     { "#X3fffffffffffffff", "4611686018427387903" },
+    /* integers that no fixnum holds: the first on either side, and longer ones in each way of writing one */
+    { "4611686018427387904", "4611686018427387904" },
+    { "-4611686018427387905", "-4611686018427387905" },
+    { "#x4000000000000000", "4611686018427387904" },
+    { "123456789012345678901234567890", "123456789012345678901234567890" },
+    { "-123456789012345678901234567890.", "-123456789012345678901234567890" },
+    { "#x-FFFFFFFFFFFFFFFFFFFFFFFF", "-79228162514264337593543950335" },
+    { "#b10000000000000000000000000000000000000000000000000000000000000000", "18446744073709551616" },
+    { "#36rClaraOSIsALispMachine", "168318604747903522400866754497706" },
+    { "+000000000000000000000000000000000000000000007", "7" },
+    /* and ones of more characters than a token holds, which the reader takes straight from the text: 255 digits
+       are a token still and 256 are not; with a sign and a point; in a base that is said, in letters large and
+       small; and where a #+ leaves them out */
+    { DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_63, DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_63 },
+    { DIGITS_256, DIGITS_256 },
+    { "-" DIGITS_256 DIGITS_64 ".", "-" DIGITS_256 DIGITS_64 },
+    { "#x" HEX_64 HEX_64 HEX_64 HEX_64,
+      "1789703387596261170465569406062673502775746079505345425910669667132236407250420878319675995675385336"
+      "6617541673107148907361361502707507308857708250259707521817573963146800772195261153552079347960028003"
+      "7953974674727627325572655874762829161994710318641781991919305402165822082206400214772351350175808584"
+      "611541520" },
+    { "(#+nope " DIGITS_256 " #+nope -" DIGITS_256 ". #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 " #+nope #3r" DIGITS_256 " a)",
+      "(A)" },
+    /* a name of as many characters as a token holds */
+    { NAME_64 NAME_64 NAME_64 NAME_63, NAME_64 NAME_64 NAME_64 NAME_63 },
     /* floats: single ones, and double ones with a D or an L before the exponent; what comes back is the fewest
        digits that read as the same float, as SBCL writes them */
     { "1.5", "1.5" },
@@ -359,14 +394,17 @@ static const struct {
     { "')", LISP_READ_ERROR },
     { "(a ' . b)", LISP_READ_ERROR },
     { "-1/2", LISP_READ_ERROR },
+    /* more characters than a token holds, in anything but an integer: a name, digits with a letter behind them
+       (a name too), a float, and digits that are not all digits of the base */
+    { NAME_64 NAME_64 NAME_64 NAME_64, LISP_READ_ERROR },
+    { DIGITS_256 "x", LISP_READ_ERROR },
+    { DIGITS_256 ".5", LISP_READ_ERROR },
+    { "#b" DIGITS_256, LISP_READ_ERROR },
+    { "#8r" DIGITS_256, LISP_READ_ERROR },
     { "3.4028236e38", LISP_READ_ERROR }, /* a float further from zero than its kind goes */
     { "1d309", LISP_READ_ERROR },
     { "1e99999999999999999999", LISP_READ_ERROR },
     { "1e800", LISP_READ_ERROR },
-    { "4611686018427387904", LISP_READ_ERROR },
-    { "-4611686018427387905", LISP_READ_ERROR },
-    { "123456789012345678901234567890", LISP_READ_ERROR },
-    { "#x4000000000000000", LISP_READ_ERROR },
     { "#b102", LISP_READ_ERROR },
     { "#xyz", LISP_READ_ERROR },
     { "#x", LISP_READ_ERROR },
@@ -538,6 +576,338 @@ static void heap_selftest(void)
         panic("lisp self-test: a vector of %u items took %llu page frames", ITEMS, frames - pmm_free_frames());
 }
 
+/* Integers of any length (integer.c). No answer is written down here: a
+ * generator that begins the same at every boot makes the integers, and each
+ * sum on them is held against the others by a rule that holds for any two
+ * integers, so that a mistake in one shows unless another makes the same
+ * one. An integer is up to twenty-four pieces long, and every other piece
+ * of it is all zeros, all ones or a single bit: that is where a carry runs
+ * furthest, and where the long division guesses a piece of its quotient
+ * one too large. */
+enum { INTEGER_PIECES = 24 };
+
+static uint64_t g_chance;
+
+static uint64_t chance(uint64_t below)
+{
+    g_chance ^= g_chance << 13;
+    g_chance ^= g_chance >> 7;
+    g_chance ^= g_chance << 17;
+    return (g_chance >> 20) % below;
+}
+
+/* What a sum came to: an integer, and in its one form. A bignum that a
+ * fixnum would hold, or whose highest piece is zero, is not the same
+ * object as its equal to EQL, to a hash table or to the printer. */
+static lisp came_to(lisp x)
+{
+    if (lisp_is(x, LISP_BIGNUM)) {
+        const struct lisp_bignum *b = lisp_as_bignum(x);
+        uint64_t used = lisp_length(b->header) >> 1, negative = lisp_length(b->header) & 1;
+
+        if (used < 2 || !b->piece[used - 1] ||
+            (used == 2 && (b->piece[0] | (uint64_t)b->piece[1] << 32) <= (uint64_t)LISP_FIXNUM_MAX + negative))
+            panic("lisp self-test: a sum on integers came to a bignum of %llu pieces that is no integer's one form", used);
+    } else if (!lisp_is_fixnum(x))
+        panic("lisp self-test: a sum on integers failed, or came to what is no integer");
+    return x;
+}
+
+static lisp plus(lisp x, lisp y)
+{
+    return came_to(lisp_integer_add(x, y));
+}
+
+static lisp minus(lisp x, lisp y)
+{
+    return came_to(lisp_integer_subtract(x, y));
+}
+
+static lisp times(lisp x, lisp y)
+{
+    return came_to(lisp_integer_multiply(x, y));
+}
+
+static lisp negated(lisp x)
+{
+    return came_to(lisp_integer_negate(x));
+}
+
+static lisp moved(lisp x, int64_t by)
+{
+    return came_to(lisp_integer_shift(x, by));
+}
+
+static lisp bits_of(char how, lisp x, lisp y)
+{
+    return came_to(lisp_integer_bits(how, x, y));
+}
+
+static lisp size_of(lisp x)
+{
+    return lisp_integer_sign(x) < 0 ? negated(x) : x;
+}
+
+static void divided(lisp x, lisp y, int down, lisp *quotient, lisp *rest)
+{
+    if (!lisp_integer_divide(x, y, down, quotient, rest))
+        panic("lisp self-test: a division of integers failed");
+    came_to(*quotient);
+    came_to(*rest);
+}
+
+static int sign_of(int n)
+{
+    return (n > 0) - (n < 0);
+}
+
+/* An integer of so many pieces, read as eight digits of base sixteen for
+ * each, the highest first. */
+static lisp chance_integer(unsigned pieces)
+{
+    static const uint32_t edges[] = { 0, 0xffffffffu, 0x80000000u, 1, 0x7fffffffu };
+    uint8_t digits[8 * INTEGER_PIECES];
+
+    for (unsigned i = 0; i < pieces; i++) {
+        uint32_t piece = chance(2) ? (uint32_t)chance(1ULL << 32) : edges[chance(sizeof edges / sizeof edges[0])];
+
+        for (unsigned d = 0; d < 8; d++)
+            digits[8 * i + d] = (uint8_t)"0123456789abcdef"[piece >> (28 - 4 * d) & 15];
+    }
+    return came_to(lisp_integer_read(digits, 8 * pieces, 16, (int)chance(2)));
+}
+
+/* How long the next one is: half of them are around where a fixnum ends. */
+static unsigned chance_pieces(void)
+{
+    uint64_t kind = chance(4);
+
+    return (unsigned)(kind < 2 ? chance(4) : kind == 2 ? 4 + chance(5) : 9 + chance(INTEGER_PIECES - 8));
+}
+
+static void integer_broken(const char *rule, lisp a, lisp b)
+{
+    struct text x = { .length = 0 }, y = { .length = 0 };
+
+    lisp_print(a, text_put, &x);
+    lisp_print(b, text_put, &y);
+    panic("lisp self-test: integers: %s, with a = %s and b = %s", rule, x.chars, y.chars);
+}
+
+#define RULE(holds, rule)                \
+    do {                                 \
+        if (!(holds))                    \
+            integer_broken(rule, a, b);  \
+    } while (0)
+
+/* The rules, for one pair. */
+static void integer_rules(lisp a, lisp b)
+{
+    static uint8_t digits[2 * 32 * INTEGER_PIECES + 64]; /* those of the longest, in base two */
+    lisp zero = lisp_fixnum(0), one = lisp_fixnum(1), sum = plus(a, b), less = minus(a, b), product = times(a, b);
+    lisp both = bits_of('&', a, b), either = bits_of('|', a, b), one_of = bits_of('^', a, b), size = size_of(a);
+    lisp quotient, rest, only, common, root, power, text, nearest;
+    uint64_t length = lisp_integer_length(a), by = chance(length + 70), count, word = 0, bits = 0;
+    unsigned base = 2 + (unsigned)chance(35);
+    int order = lisp_integer_compare(a, b), fits, spelled = 1;
+
+    /* Sums, and which of the two is the larger. */
+    RULE(lisp_eql(minus(sum, b), a) && lisp_eql(minus(sum, a), b) && lisp_eql(plus(b, a), sum),
+         "(a + b) - b is not a, or a + b is not b + a");
+    RULE(lisp_eql(plus(less, b), a) && lisp_eql(minus(b, a), negated(less)), "(a - b) + b is not a, or b - a is not -(a - b)");
+    RULE(minus(a, a) == zero && plus(a, negated(a)) == zero && lisp_eql(negated(negated(a)), a),
+         "a - a is not 0, or -(-a) is not a");
+    RULE(sign_of(order) == lisp_integer_sign(less) && sign_of(lisp_integer_compare(b, a)) == -sign_of(order) &&
+             !lisp_integer_compare(a, a) && !lisp_eql(a, b) == !!order &&
+             lisp_integer_sign(a) == sign_of(lisp_integer_compare(a, zero)),
+         "a is not to b as a - b is to 0");
+    RULE(lisp_integer_hash(minus(sum, b)) == lisp_integer_hash(a), "a has another hash when it is made another way");
+    if (length > 1) {
+        only = bits_of('^', a, moved(one, (int64_t)length - 2)); /* a with one of its high bits turned over */
+        RULE(!lisp_eql(a, only) && lisp_integer_compare(a, only), "a is the same integer as one that differs from it in a bit");
+    }
+
+    /* Products. */
+    RULE(lisp_eql(times(b, a), product) && lisp_eql(times(a, plus(b, one)), plus(product, a)) &&
+             lisp_eql(times(negated(a), b), negated(product)) &&
+             lisp_integer_sign(product) == lisp_integer_sign(a) * lisp_integer_sign(b),
+         "a * b is not b * a, or a * (b + 1) is not a * b + a");
+    RULE(lisp_eql(times(sum, sum), plus(plus(times(a, a), moved(product, 1)), times(b, b))),
+         "(a + b) squared is not a squared, twice a * b and b squared");
+
+    /* Divisions, toward zero and down. */
+    if (b != zero)
+        for (int down = 0; down < 2; down++) {
+            divided(a, b, down, &quotient, &rest);
+            RULE(lisp_eql(plus(times(quotient, b), rest), a), "(a / b) * b and what the division left over are not a");
+            RULE(lisp_integer_compare(size_of(rest), size_of(b)) < 0 &&
+                     (rest == zero || lisp_integer_sign(rest) == lisp_integer_sign(down ? b : a)),
+                 "what a / b leaves over is not smaller than b, or has the wrong sign");
+            RULE(lisp_integer_divide(a, b, down, &only, NULL) && lisp_eql(only, quotient) &&
+                     lisp_integer_divide(a, b, down, NULL, &only) && lisp_eql(only, rest),
+                 "a / b is another when only the half of it is asked for");
+            divided(product, b, down, &quotient, &rest);
+            RULE(lisp_eql(quotient, a) && rest == zero, "(a * b) / b is not a with nothing left over");
+        }
+    common = came_to(lisp_integer_gcd(a, b));
+    if (common == zero)
+        RULE(a == zero && b == zero, "nothing divides both a and b");
+    else {
+        divided(a, common, 0, &quotient, &rest);
+        RULE(rest == zero && lisp_integer_sign(common) > 0, "the greatest divisor of a and b does not divide a");
+        divided(b, common, 0, &only, &rest);
+        RULE(rest == zero && lisp_integer_gcd(quotient, only) == one,
+             "the greatest divisor of a and b does not divide b, or a greater one divides both");
+    }
+    RULE(lisp_eql(lisp_integer_gcd(product, b), size_of(b)), "the greatest divisor of a * b and b is not the size of b");
+    root = came_to(lisp_integer_root(size));
+    RULE(lisp_integer_sign(root) >= 0 && lisp_integer_compare(times(root, root), size) <= 0 &&
+             lisp_integer_compare(times(plus(root, one), plus(root, one)), size) > 0,
+         "the root of the size of a is not the largest integer whose square is no more than it");
+
+    /* Bits. */
+    power = moved(one, (int64_t)by);
+    RULE(lisp_eql(moved(moved(a, (int64_t)by), -(int64_t)by), a) && lisp_eql(moved(a, (int64_t)by), times(a, power)),
+         "a moved up by some bits is not a times that power of two, or does not move down to a again");
+    divided(a, power, 1, &quotient, &rest);
+    RULE(lisp_eql(moved(a, -(int64_t)by), quotient),
+         "a moved down by some bits is not a divided by that power of two and rounded down");
+    RULE(moved(a, -(int64_t)length) == lisp_fixnum(lisp_integer_sign(a) < 0 ? -1 : 0) &&
+             (!length || moved(a, 1 - (int64_t)length) == lisp_fixnum(lisp_integer_sign(a) < 0 ? -2 : 1)),
+         "a does not take as many bits as its length says");
+    RULE(lisp_eql(plus(both, either), sum) && lisp_eql(bits_of('^', one_of, b), a) &&
+             lisp_eql(bits_of('|', both, one_of), either) && lisp_eql(bits_of('^', both, either), one_of),
+         "the bits that a and b both have, that either has and that one of them has do not add up");
+    RULE(lisp_eql(bits_of('^', a, lisp_fixnum(-1)), minus(negated(a), one)) && lisp_eql(bits_of('&', a, a), a) &&
+             lisp_eql(bits_of('|', a, a), a) && bits_of('^', a, a) == zero,
+         "the bits of a turned over are not -a - 1, or a with its own bits is not a");
+    fits = lisp_integer_word(a, &word);
+    RULE(fits == (lisp_integer_compare(a, came_to(lisp_integer_unsigned(~0ULL))) <= 0 &&
+                  lisp_integer_compare(a, came_to(lisp_integer(-0x7fffffffffffffffLL - 1))) >= 0) &&
+             (!fits || lisp_eql(lisp_integer_sign(a) < 0 ? lisp_integer((int64_t)word) : lisp_integer_unsigned(word), a)),
+         "a is not the 64 bits that it is as a word, or is one that is too long for a word");
+
+    /* Digits, in a base that chance picks, and the floats. */
+    text = lisp_integer_digits(a, base);
+    RULE(lisp_is(text, LISP_STRING), "a has no digits");
+    count = lisp_length(lisp_as_string(text)->header);
+    RULE(count && count <= sizeof digits, "a has no digits, or more than an integer that long can have");
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t c = lisp_as_string(text)->chars[i];
+
+        spelled &= c >= '0' && c <= 'Z' && (c <= '9' || c >= 'A') && (c <= '9' ? c - '0' : c - 'A' + 10) < base;
+        digits[i] = (uint8_t)c;
+    }
+    RULE(spelled && (count == 1 || digits[0] != '0') &&
+             lisp_eql(lisp_integer_read(digits, count, base, lisp_integer_sign(a) < 0), a),
+         "the digits of a do not spell a");
+    for (int wide = 0; wide < 2; wide++) {
+        RULE(sign_of(lisp_integer_compare_float(a, wide, 0)) == lisp_integer_sign(a), "a is not to the float 0.0 as it is to 0");
+        if (lisp_integer_float(wide, b, &bits)) /* another number as a rule, and as often as not on the other side of zero */
+            RULE(sign_of(lisp_integer_compare_float(a, wide, bits)) ==
+                     sign_of(lisp_integer_compare(a, came_to(lisp_integer_of_float(wide, bits)))),
+                 "a is not to the float of b as it is to the integer that the float is");
+        if (!lisp_integer_float(wide, a, &bits)) {
+            RULE(length >= (wide ? 1024 : 128), "a has no float, and is not too large for one");
+            continue;
+        }
+        nearest = came_to(lisp_integer_of_float(wide, bits));
+        RULE(length <= (wide ? 1024 : 128) &&
+                 lisp_integer_compare(moved(size_of(minus(a, nearest)), wide ? 53 : 24), size_of(nearest)) <= 0,
+             "the float of a is not the nearest float to it");
+        RULE(sign_of(lisp_integer_compare_float(a, wide, bits)) == sign_of(lisp_integer_compare(a, nearest)) &&
+                 !lisp_integer_compare_float(nearest, wide, bits),
+             "a is not to its float as it is to the integer that the float is");
+    }
+    RULE(a == zero || !lisp_integer_float(1, moved(a, 1100), &bits),
+         "a moved up by more bits than a double float has room for has one all the same");
+}
+#undef RULE
+
+static unsigned integer_selftest(void)
+{
+    enum { PAIRS = 160 };
+    /* Dividends and divisors that make the long division take back a guess: from the tests of divmnu in
+     * Hacker's Delight (Henry S. Warren, 9-2). */
+    static const char *const taken_back[][2] = {
+        { "800000000000000000000003", "200000000000000000000001" },
+        { "000080000000000000000003", "000020000000000000000001" },
+        { "00007fff000080000000000000000000", "000080000000000000000001" },
+        { "8000000000000000fffffffe00000000", "80000000000000000000ffff" },
+        { "8000000000000000fffffffe00000000", "8000000000000000ffffffff" },
+    };
+    /* Where a fixnum ends, where a piece does and where a word does, each with every other: in base sixteen. */
+    static const char *const edges[] = { "0",
+                                         "1",
+                                         "-1",
+                                         "ffffffff",
+                                         "100000000",
+                                         "-100000000",
+                                         "3fffffffffffffff",
+                                         "4000000000000000",
+                                         "-4000000000000000",
+                                         "-4000000000000001",
+                                         "8000000000000000",
+                                         "-8000000000000000",
+                                         "ffffffffffffffff",
+                                         "10000000000000000",
+                                         "-10000000000000000" };
+    enum { EDGES = sizeof edges / sizeof edges[0] };
+    lisp one = lisp_fixnum(1), a, b;
+    uint64_t bits = 0;
+
+    g_chance = 0x9e3779b97f4a7c15ULL;
+    for (unsigned i = 0; i < EDGES; i++)
+        for (unsigned j = 0; j < EDGES; j++) {
+            int below = edges[i][0] == '-', under = edges[j][0] == '-';
+
+            integer_rules(came_to(lisp_integer_read((const uint8_t *)edges[i] + below, strlen(edges[i]) - (size_t)below, 16, below)),
+                          came_to(lisp_integer_read((const uint8_t *)edges[j] + under, strlen(edges[j]) - (size_t)under, 16, under)));
+        }
+    for (unsigned pair = 0; pair < PAIRS; pair++) {
+        a = chance_integer(chance_pieces());
+        b = chance_integer(chance_pieces());
+        integer_rules(a, b);
+        /* A dividend that the divisor all but divides, and one just short of the divisor moved up by whole
+         * pieces: what is left over is as small or as large as it gets. */
+        if (pair % 4 == 0)
+            integer_rules(plus(times(b, chance_integer(chance_pieces())), lisp_fixnum((int64_t)chance(3) - 1)), b);
+        if (pair % 4 == 2)
+            integer_rules(minus(moved(b, 32 * (int64_t)chance(4)), lisp_fixnum((int64_t)chance(3))), b);
+    }
+    for (unsigned i = 0; i < sizeof taken_back / sizeof taken_back[0]; i++)
+        integer_rules(came_to(lisp_integer_read((const uint8_t *)taken_back[i][0], strlen(taken_back[i][0]), 16, 0)),
+                      came_to(lisp_integer_read((const uint8_t *)taken_back[i][1], strlen(taken_back[i][1]), 16, (int)(i & 1))));
+
+    /* Where the floats end: the largest of a kind is the nearest to every integer up to halfway from it to the
+     * next power of two, and the integer halfway has none. And an integer halfway between two floats goes to
+     * the one whose last bit is 0. */
+    for (int wide = 0; wide < 2; wide++) {
+        int most = wide ? 1024 : 128, places = wide ? 53 : 24;
+        lisp top = moved(one, most), half = minus(top, moved(one, most - places - 1));
+        lisp largest = minus(top, moved(one, most - places));
+
+        if (lisp_integer_float(wide, half, &bits) || lisp_integer_float(wide, negated(half), &bits) ||
+            lisp_integer_float(wide, top, &bits) || !lisp_integer_float(wide, minus(half, one), &bits) ||
+            !lisp_eql(lisp_integer_of_float(wide, bits), largest) ||
+            !lisp_integer_float(wide, plus(negated(half), one), &bits) ||
+            !lisp_eql(lisp_integer_of_float(wide, bits), negated(largest)))
+            panic("lisp self-test: the largest %s float is not the float of the integers up to halfway past it, "
+                  "or an integer further out has a float",
+                  wide ? "double" : "single");
+    }
+    a = moved(one, 70);
+    if (!lisp_integer_float(1, plus(a, moved(one, 17)), &bits) || !lisp_eql(lisp_integer_of_float(1, bits), a) ||
+        !lisp_integer_float(1, plus(a, plus(moved(one, 17), one)), &bits) ||
+        !lisp_eql(lisp_integer_of_float(1, bits), plus(a, moved(one, 18))) ||
+        !lisp_integer_float(1, plus(a, moved(lisp_fixnum(3), 17)), &bits) ||
+        !lisp_eql(lisp_integer_of_float(1, bits), plus(a, moved(one, 19))))
+        panic("lisp self-test: an integer halfway between two double floats does not go to the one whose last bit is 0");
+    if (lisp_integer_float(1, moved(one, 3000), &bits))
+        panic("lisp self-test: an integer of three thousand bits has a double float");
+    return EDGES * EDGES + PAIRS + PAIRS / 2 + (unsigned)(sizeof taken_back / sizeof taken_back[0]);
+}
+
 /* The reader and the printer, in a world that this boot has made. One
  * that came from an image is somebody's, with whatever they made of it,
  * and is not the place to try what a new world has to be like: the
@@ -549,6 +919,7 @@ void lisp_selftest(void)
     struct text printed, again;
     struct lisp_reader r;
     unsigned line = 0, column = 0;
+    uint64_t word;
 
     if (g_resumed)
         return;
@@ -567,6 +938,24 @@ void lisp_selftest(void)
         !lisp_is(lisp_double(1), LISP_DOUBLE) || lisp_as_double(lisp_double(~0ULL))->bits != ~0ULL ||
         lisp_is_single(lisp_double(0)) || !lisp_is_float(lisp_double(0)) || lisp_is_float(lisp_fixnum(0)))
         panic("lisp self-test: a float is not told apart from the other words, or does not keep its bits");
+    /* An integer is a fixnum for as long as a word holds it, and a bignum from there on: never both, and two
+     * bignums that are the same integer are two objects. */
+    if (lisp_integer(LISP_FIXNUM_MAX) != lisp_fixnum(LISP_FIXNUM_MAX) ||
+        lisp_integer(-LISP_FIXNUM_MAX - 1) != lisp_fixnum(-LISP_FIXNUM_MAX - 1) ||
+        !lisp_is(lisp_integer(LISP_FIXNUM_MAX + 1), LISP_BIGNUM) || !lisp_is(lisp_integer(-LISP_FIXNUM_MAX - 2), LISP_BIGNUM) ||
+        !lisp_is(lisp_integer_unsigned(~0ULL), LISP_BIGNUM) || lisp_is_fixnum(lisp_integer(LISP_FIXNUM_MAX + 1)) ||
+        !lisp_is_integer(lisp_integer(LISP_FIXNUM_MAX + 1)) || !lisp_is_integer(lisp_fixnum(0)) ||
+        lisp_is_integer(lisp_double(0)) || lisp_is_float(lisp_integer(LISP_FIXNUM_MAX + 1)) ||
+        lisp_integer(LISP_FIXNUM_MAX + 1) == lisp_integer(LISP_FIXNUM_MAX + 1) ||
+        !lisp_eql(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_integer(LISP_FIXNUM_MAX + 1)) ||
+        lisp_eql(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_integer(-LISP_FIXNUM_MAX - 2)) ||
+        lisp_eql(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_integer(LISP_FIXNUM_MAX + 2)) ||
+        lisp_integer_subtract(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_fixnum(1)) != lisp_fixnum(LISP_FIXNUM_MAX) ||
+        lisp_integer_add(lisp_integer(-LISP_FIXNUM_MAX - 2), lisp_fixnum(1)) != lisp_fixnum(-LISP_FIXNUM_MAX - 1) ||
+        !lisp_integer_word(lisp_integer_unsigned(~0ULL), &word) || word != ~0ULL ||
+        !lisp_integer_word(lisp_integer(-LISP_FIXNUM_MAX - 2), &word) || word != (uint64_t)(-LISP_FIXNUM_MAX - 2) ||
+        lisp_integer_word(lisp_integer_add(lisp_integer_unsigned(~0ULL), lisp_fixnum(1)), &word))
+        panic("lisp self-test: an integer is not a fixnum for as long as a word holds it, and a bignum from there on");
     if (!lisp_is_symbol(LISP_NIL) || lisp_is_cons(LISP_NIL) || lisp_is_fixnum(LISP_NIL) ||
         !lisp_is_cons(lisp_cons(LISP_NIL, LISP_NIL)) || !lisp_is(lisp_make_vector(0), LISP_VECTOR) ||
         lisp_is(lisp_make_vector(0), LISP_STRING) || lisp_is(lisp_fixnum(5), LISP_VECTOR))
@@ -647,6 +1036,8 @@ void lisp_selftest(void)
 
     kprintf("lisp: the reader and the printer passed: %u texts read and printed back, %u refused, lists %u deep\n",
             (unsigned)(sizeof forms / sizeof forms[0]), (unsigned)(sizeof refused / sizeof refused[0]), LISP_DEPTH);
+    kprintf("lisp: the integers passed: %u pairs of them, of up to %u bits, each sum held against the others\n",
+            integer_selftest(), 2 * 32 * INTEGER_PIECES);
 }
 
 /* What the evaluator makes of a text: the forms in it are evaluated one
@@ -685,7 +1076,6 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
         panic("lisp self-test: %s was not read", source);
 }
 
-#define TOO_LARGE  "error: the result is an integer too large for a fixnum, and there are no larger integers yet"
 #define STACK_FULL "error: the stack is full: the forms are nested too deep, or a function calls itself without end"
 
 /* Two texts about the calls that a thread is in the middle of
@@ -749,11 +1139,11 @@ static const struct {
     { "(/ 12 3 2)", "2" },
     { "(/ 7 2)", "error: 7 divided by 2 is not an integer, and there are no ratios yet" },
     { "(/ 1 0)", "error: division by zero" },
-    { "(+ 4611686018427387903 1)", TOO_LARGE },
-    { "(1+ 4611686018427387903)", TOO_LARGE },
-    { "(- -4611686018427387904 1)", TOO_LARGE },
-    { "(- -4611686018427387904)", TOO_LARGE },
-    { "(* 4611686018427387903 2)", TOO_LARGE },
+    { "(+ 4611686018427387903 1)", "4611686018427387904" },
+    { "(1+ 4611686018427387903)", "4611686018427387904" },
+    { "(- -4611686018427387904 1)", "-4611686018427387905" },
+    { "(- -4611686018427387904)", "4611686018427387904" },
+    { "(* 4611686018427387903 2)", "9223372036854775806" },
     { "(* -2305843009213693952 2)", "-4611686018427387904" },
     { "(floor 7 2)", "3 1" },
     { "(floor -7 2)", "-4 1" },
@@ -767,8 +1157,21 @@ static const struct {
     { "(>= 3 3 2)", "T" },
     { "(ash 1 10)", "1024" },
     { "(ash -1024 -3)", "-128" },
-    { "(ash 1 62)", TOO_LARGE },
+    { "(ash 1 62)", "4611686018427387904" },
     { "(list (logand 12 10) (logior 12 10) (logxor 12 10) (lognot 0))", "(8 14 6 -1)" },
+    /* integers that no fixnum holds, where the evaluator itself has to tell them apart: a tag of a TAGBODY is
+       found by EQL, and so is one of two that are written the same. With them, the functions that are written
+       in C, each once: the table of the compiler has the rest, and costs the boot that collects at every safe
+       point nothing */
+    { "(let ((way nil) (big 18446744073709551616)) (tagbody (go 18446744073709551616) 18446744073709551615 (setq"
+      " way 'wrong) 18446744073709551616 (setq way (list way 'right))) (list way (eql big 18446744073709551616)"
+      " (eql big 18446744073709551617) (= big 1.8446744073709552d19) (+ big -18446744073709551616) (-"
+      " 4611686018427387904 1) (* big big) (multiple-value-list (truncate -340282366920938463463374607431768211457"
+      " big)) (multiple-value-list (floor -18446744073709551617 4294967296)) (ash big -60) (logand -1 big) (lognot"
+      " big) (integer-length (- big)) (< -4611686018427387905 4611686018427387903 big) (integerp big) (max 1.5"
+      " big)))",
+      "((NIL RIGHT) T NIL T 0 4611686018427387903 340282366920938463463374607431768211456 (-18446744073709551616"
+      " -1) (-4294967297 4294967295) 16 18446744073709551616 -18446744073709551617 64 T T 18446744073709551616)" },
     { "(+ 1 \"2\")", "error: + wants a number, and \"2\" is not one" },
     /* floats: what SBCL answers, to the digit. The sums are done in integers (float.c), so both processors and
        the computer that builds the kernel come to the same bits */
@@ -820,7 +1223,12 @@ static const struct {
     { "(/ 0.0 0.0)", "error: zero divided by zero is no number" },
     { "(* 1e30 1e30)", "error: the result is too large for a float of its kind" },
     { "(float 1d300 1.0)", "error: the result is too large for a float of its kind" },
-    { "(floor 5e18)", TOO_LARGE },
+    /* a root and a power that are too large, of an integer: SBCL answers these with an infinity on a processor
+       that does not stop for a float that is too large, so they are asked here and not in tools/language.txt */
+    { "(list (handler-case (sqrt (expt 10 100)) (floating-point-overflow () 'over))"
+      " (handler-case (expt 2.0 (expt 2 70)) (floating-point-overflow () 'over)))",
+      "(OVER OVER)" },
+    { "(floor 5e18)", "4999999990253223936 0.0" },
     { "(+ 1.5 'a)", "error: + wants a number, and A is not one" },
     { "(float 1 2)", "error: FLOAT wants a float, and 2 is not one" },
     { "(evenp 2.0)", "error: LOGAND wants an integer, and 2.0 is not one" },
@@ -933,7 +1341,8 @@ static const struct {
       "T" },
     { "(defun fact (n) (if (< n 2) 1 (* n (fact (- n 1)))))", "FACT" },
     { "(fact 20)", "2432902008176640000" },
-    { "(fact 21)", TOO_LARGE },
+    { "(fact 21)", "51090942171709440000" },
+    { "(fact 30)", "265252859812191058636308480000000" },
     { "(car 1)", "error: CAR wants a list, and 1 is not one" },
     { "(car)", "error: the number of arguments CAR takes is 1, not 0" },
     { "(cons 1)", "error: the number of arguments CONS takes is 2, not 1" },
@@ -1432,6 +1841,7 @@ static const struct {
     { "(mapcar #'cl::%type-of (list 1 #\\a nil 'a '(1) \"s\" (vector) #'car (find-package \"KEYWORD\")"
       " (clara:current-thread)))",
       "(INTEGER CHARACTER NULL SYMBOL CONS STRING VECTOR FUNCTION PACKAGE T)" },
+    { "(mapcar #'cl::%type-of (list 1 (ash 1 62) (- (ash 1 62)) (- -1 (ash 1 62))))", "(INTEGER BIGNUM INTEGER BIGNUM)" },
     { "(progn (defstruct ty a) (list (cl::%type-of (make-ty)) (get 'ty 'cl::%structure)"
       " (cl::%type-of (make-condition 'simple-error :format-control \"x\"))))",
       "(TY (TY A) SIMPLE-ERROR)" },
@@ -1761,8 +2171,11 @@ static const struct {
       "(NIL #\\T \"ROW\" T T)" },
     { "(let ((*gensym-counter* 'x)) (handler-case (gensym) (type-error (c) (list (princ-to-string c)"
       " (type-error-expected-type c)))))",
-      "(\"*GENSYM-COUNTER* is X, and GENSYM counts with an integer that is not negative\""
-      " (INTEGER 0 4611686018427387902))" },
+      "(\"*GENSYM-COUNTER* is X, and GENSYM counts with an integer that is not negative\" (INTEGER 0))" },
+    /* and it counts on past the last fixnum */
+    { "(let ((*gensym-counter* 4611686018427387903)) (list (symbol-name (gensym)) *gensym-counter*"
+      " (symbol-name (gensym 18446744073709551616)) (symbol-name (gensym \"ROW\"))))",
+      "(\"G4611686018427387903\" 4611686018427387904 \"G18446744073709551616\" \"ROW4611686018427387904\")" },
     /* memory as text */
     { "(let ((page (clara.unsafe:allocate-memory 1)))"
       " (setf (clara.unsafe:memory-32 page) #x21bbce68)"
@@ -2312,9 +2725,19 @@ static const struct {
     { "(progn (setf (clara.unsafe:memory-8 (+ *page* 8)) -1 (clara.unsafe:memory-16 (+ *page* 10)) #xffff)"
       " (clara.unsafe:memory-32 (+ *page* 8)))",
       "4294902015" },
-    { "(progn (setf (clara.unsafe:memory-64 (+ *page* 16)) -1)"
-      " (handler-case (clara.unsafe:memory-64 (+ *page* 16)) (arithmetic-error () 'too-large)))",
-      "TOO-LARGE" },
+    /* a word of 64 bits is an integer of up to 64 bits, a bignum from 2^62 on; one below zero is written as
+       its two's complement, and one of more bits is refused */
+    { "(progn (setf (clara.unsafe:memory-64 (+ *page* 16)) -1 (clara.unsafe:memory-64 (+ *page* 24)) (ash 1 63)"
+      " (clara.unsafe:memory-64 (+ *page* 32)) (- (ash 1 63)) (clara.unsafe:memory-64 (+ *page* 40)) (1- (ash 1 64)))"
+      " (mapcar (lambda (at) (clara.unsafe:memory-64 (+ *page* at))) '(16 24 32 40)))",
+      "(18446744073709551615 9223372036854775808 9223372036854775808 18446744073709551615)" },
+    { "(setf (clara.unsafe:memory-64 (+ *page* 16)) (ash 1 64))",
+      "error: 18446744073709551616 is not an integer that fits in 64 bits" },
+    { "(setf (clara.unsafe:memory-64 (+ *page* 16)) (- -1 (ash 1 63)))",
+      "error: -9223372036854775809 is not an integer that fits in 64 bits" },
+    { "(clara.unsafe:memory-64 (ash 1 62))",
+      "error: CLARA.UNSAFE:MEMORY-64 wants an address, a count or a port of 62 bits at the most, and"
+      " 4611686018427387904 is not one" },
     { "(progn (clara.unsafe:fill-memory-32 *page* 1024 #xabcd) (list (clara.unsafe:memory-32 *page*)"
       " (clara.unsafe:memory-32 (+ *page* 4092)) (clara.unsafe:memory-32 (+ *page* 4096))))",
       "(43981 43981 0)" },
@@ -2445,10 +2868,12 @@ static const struct {
       " (1+ 4611686018427387902) (1- -4611686018427387903) (< -4611686018427387904 4611686018427387903))",
       "(4611686018427387903 -4611686018427387904 4611686018427387902 -4611686018427387904 4611686018427387903"
       " -4611686018427387904 T)" },
-    { "(mapcar (lambda (f) (handler-case (funcall f) (arithmetic-error () 'too-large)))"
+    /* and past them, where the integer is an object in the heap: the instruction sees that the two words do not
+       add up to a word, and the function is asked */
+    { "(mapcar #'funcall"
       " (list (lambda () (+ 4611686018427387903 1)) (lambda () (- -4611686018427387904 1))"
       " (lambda () (* 4611686018427387903 2)) (lambda () (1+ 4611686018427387903)) (lambda () (1- -4611686018427387904))))",
-      "(TOO-LARGE TOO-LARGE TOO-LARGE TOO-LARGE TOO-LARGE)" },
+      "(4611686018427387904 -4611686018427387905 9223372036854775806 4611686018427387904 -4611686018427387905)" },
     /* with arguments that they do not take, in the words of the function, */
     { "(mapcar (lambda (f) (handler-case (funcall f) (error (c) (princ-to-string c))))"
       " (list (lambda () (cdr 5)) (lambda () (+ 1 'a)) (lambda () (- 'a 1)) (lambda () (* nil 1)) (lambda () (< 'a 1))"
@@ -3429,6 +3854,67 @@ static const struct {
       " (write-to-string ring :readably t) (print-not-readable (c) (eq (print-not-readable-object c) ring))) (let"
       " ((*print-readably* t)) (prin1-to-string s)))))",
       "(\"#S(SPOT :X # :Y 2 :Z \\\"z\\\")\" \"#\" \"#S(SPOT :X (1 (2)) :Y 2 ...)\" \"#S(SPOT ...)\" \"#S(spot :x (1 (10)) :y 10 :z \\\"z\\\")\" \"(#)\" 1537 \"#S(SPOT :X #S(SPOT :X # :Y 2 :Z NIL) :Y 2 :Z NIL)\" T \"#S(SPOT :X (1 (2)) :Y 2 :Z \\\"z\\\")\")" },
+    /* integers that no fixnum holds, in compiled code and in code for the processor: a sum, a difference and a
+       product of fixnums that is none (the instructions hand those to the functions in C), division, the bits,
+       comparing and hashing, a CASE and a TAGBODY with such keys and tags, reading and writing, in every base
+       and with more digits than a token holds, and floats. The answers are SBCL's */
+    { "(funcall (compile nil '(lambda (n) (list (+ n 1) (1+ n) (- (- n) 2) (1- (- (- n) 1)) (* n n) (- (- n) 1 1)"
+      " (- (+ n 1) 1) (* (+ n 1) 0) (+ (- (+ n 1)) n) (- (- (- n) 1)) (* (- (- n) 1) -1) (abs (- (- n) 1)) (*"
+      " 3037000500 3037000500) (* -3037000500 3037000500) (+ n n 2) (let ((i n) (steps 0)) (dotimes (k 3) (setq i"
+      " (+ i 1) steps (1+ steps))) (list i steps))))) 4611686018427387903)",
+      "(4611686018427387904 4611686018427387904 -4611686018427387905 -4611686018427387905"
+      " 21267647932558653957237540927630737409 -4611686018427387905 4611686018427387903 0 -1 4611686018427387904"
+      " 4611686018427387904 4611686018427387904 9223372037000250000 -9223372037000250000 9223372036854775808"
+      " (4611686018427387906 3))" },
+    { "(funcall (compile nil '(lambda (ten two) (list (multiple-value-list (floor (expt ten 30) 7))"
+      " (multiple-value-list (floor (- (expt ten 30)) 7)) (multiple-value-list (truncate (- (expt ten 30)) 7)) (mod"
+      " (- (expt ten 30)) (expt ten 20)) (rem (- (expt ten 30)) 7) (multiple-value-list (floor (expt two 200) (1+"
+      " (expt two 100)))) (rem most-negative-fixnum -1) (multiple-value-list (truncate most-negative-fixnum -1))"
+      " (gcd (expt two 100) (expt 6 50)) (gcd most-negative-fixnum 0) (lcm (expt two 70) 6) (isqrt (expt ten 40))"
+      " (expt 7 40) (expt -2 63) (handler-case (floor (expt two 70) 0) (division-by-zero () 'by-zero))))) 10 2)",
+      "((142857142857142857142857142857 1) (-142857142857142857142857142858 6) (-142857142857142857142857142857"
+      " -1) 0 -1 (1267650600228229401496703205375 1) 0 (4611686018427387904 0) 1125899906842624 4611686018427387904"
+      " 3541774862152233910272 100000000000000000000 6366805760909027985741435139224001 -9223372036854775808"
+      " BY-ZERO)" },
+    { "(funcall (compile nil '(lambda (big) (list (ash 1 100) (ash (ash 1 100) -98) (ash -1 64) (ash (- big) -69)"
+      " (ash (- big 1) -70) (ash -5 -200) (logand big (1- (* 2 big))) (logand -1 big) (logior big 1) (logxor big"
+      " big) (logxor -1 big) (lognot big) (integer-length big) (integer-length (- big)) (logbitp 70 big) (logbitp"
+      " 500 -1) (logcount (1- big)) (logtest big (* 2 big)) (ash big -70) (ash 3 62)))) (expt 2 70))",
+      "(1267650600228229401496703205376 4 -18446744073709551616 -2 0 -1 1180591620717411303424"
+      " 1180591620717411303424 1180591620717411303425 0 -1180591620717411303425 -1180591620717411303425 71 70 T T"
+      " 70 NIL 1 13835058055282163712)" },
+    { "(funcall (compile nil '(lambda (big) (list (< most-positive-fixnum (expt 2 62) (expt 2 63)) (= (expt 2 62)"
+      " (1+ most-positive-fixnum)) (> (- (expt 2 62)) (- (expt 2 63))) (eql big (expt 2 70)) (eql big (1+ big))"
+      " (equal (list big) (list (expt 2 70))) (= (sxhash big) (sxhash (* (expt 2 35) (expt 2 35)))) (let ((h"
+      " (make-hash-table))) (setf (gethash big h) 'big) (gethash (* (expt 2 35) (expt 2 35)) h)) (max 1 big 2.0)"
+      " (min (- big) 0) (evenp big) (oddp (1+ big)) (plusp big) (minusp (- big)) (zerop (- big big)) (signum (-"
+      " big)) (abs (- big)) (member big (list 1 (expt 2 70))) (case big (1180591620717411303424 'found) (t"
+      " 'missed)) (let ((way nil)) (tagbody (go 1180591620717411303424) 1180591620717411303423 (setq way 'wrong)"
+      " 1180591620717411303424 (setq way (list way 'right))) way)))) (expt 2 70))",
+      "(T T T T NIL T T BIG 1180591620717411303424 -1180591620717411303424 T T T T T -1 1180591620717411303424"
+      " (1180591620717411303424) FOUND (NIL RIGHT))" },
+    { "(funcall (compile nil '(lambda (big) (list 123456789012345678901234567890 -123456789012345678901234567890"
+      " #xFFFFFFFFFFFFFFFFFFFF #b-10000000000000000000000000000000000000000000000000000000000000000"
+      " #36rCLARAOSISALISPMACHINE (let ((*print-base* 16)) (prin1-to-string (expt 2 100))) (let ((*print-base* 2)"
+      " (*print-radix* t)) (prin1-to-string (- (expt 2 64)))) (parse-integer \"-123456789012345678901234567890\")"
+      " (parse-integer \"zzzzzzzzzzzzzzzz\" :radix 36) (read-from-string \"4611686018427387904\") (princ-to-string"
+      " (- (expt 10 25))) (length (prin1-to-string big)) (= big (read-from-string (prin1-to-string big))) (= (-"
+      " big) (let ((*read-base* 36) (*print-base* 36)) (read-from-string (prin1-to-string (- big)))))))) (expt 7"
+      " 400))",
+      "(123456789012345678901234567890 -123456789012345678901234567890 1208925819614629174706175"
+      " -18446744073709551616 168318604747903522400866754497706 \"10000000000000000000000000\""
+      " \"#b-10000000000000000000000000000000000000000000000000000000000000000\" -123456789012345678901234567890"
+      " 7958661109946400884391935 4611686018427387904 \"-10000000000000000000000000\" 339 T T)" },
+    { "(funcall (compile nil '(lambda (big) (list (float big) (float (expt 10 30) 1d0) (multiple-value-list"
+      " (truncate 1d30)) (multiple-value-list (floor -1d20)) (< (expt 10 30) 1d30) (= big (float big 1d0)) (= (1+"
+      " big) (float big 1d0)) (+ big 0.5d0) (* (expt 10 25) 1d-25) (handler-case (float (expt 10 400) 1d0)"
+      " (floating-point-overflow () 'over)) (handler-case (+ 1.0 (expt 10 100)) (floating-point-overflow () 'over))"
+      " (sqrt (expt 10 40)) (log (expt 2 100) 2) (< 1d300 (expt 10 301)) (> -1d300 (- (expt 10 301)))"
+      " (multiple-value-list (floor 5e18)) (float (1+ (expt 2 24))) (float (+ 3 (expt 2 53)) 1d0) (- big 1.5d0) (/"
+      " big 2.0)))) (expt 2 64))",
+      "(1.8446744e19 1.0d30 (1000000000000000019884624838656 0.0d0) (-100000000000000000000 0.0d0) T T NIL"
+      " 1.8446744073709552d19 1.0000000000000002d0 OVER OVER 1.0e20 100.0 T T (4999999990253223936 0.0) 1.6777216e7"
+      " 9.007199254740996d15 1.8446744073709552d19 9.223372e18)" },
 };
 
 /* The texts of the table above that give something else when what is
@@ -3609,8 +4095,8 @@ static void heap_report(void)
     kprintf("lisp:   %llu vectors, %llu packages, %llu functions, %llu structures, %llu conditions,\n",
             count[LISP_VECTOR], count[LISP_PACKAGE], count[LISP_FUNCTION], count[LISP_STRUCTURE],
             count[LISP_CONDITION]);
-    kprintf("lisp:   %llu threads, %llu locks, %llu events and %llu double floats\n", count[LISP_THREAD],
-            count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE]);
+    kprintf("lisp:   %llu threads, %llu locks, %llu events, %llu double floats and %llu bignums\n", count[LISP_THREAD],
+            count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE], count[LISP_BIGNUM]);
     lisp_heap_functions(&functions);
     kprintf("lisp:   of the functions %llu are in C, %llu are compiled, %llu of them macros, and %llu are walked\n",
             functions.in_c, functions.compiled + functions.macros, functions.macros, functions.walked);

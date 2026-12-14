@@ -1826,7 +1826,7 @@ static lisp sf_go(lisp args, lisp env)
         if (v->items[1] != lisp_fixnum(TAGS))
             continue;
         for (lisp at = v->items[2]; lisp_is_cons(at); at = lisp_as_cons(at)->cdr)
-            if (lisp_as_cons(at)->car == tag && !lisp_is_cons(tag)) {
+            if (lisp_eql(lisp_as_cons(at)->car, tag) && !lisp_is_cons(tag)) { /* EQL: a tag can be a long integer */
                 if (v->items[3] == LISP_NIL)
                     return control_error("GO to ~S, in a TAGBODY that has been left already", tag);
                 g_unwind.to = env;

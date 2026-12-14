@@ -256,7 +256,7 @@ static void read_token(struct lisp_reader *r, struct token *t)
             }
         }
         if (t->length == LISP_TOKEN_MAX) {
-            fail(r, before, "a name or a number of more than 255 characters");
+            fail(r, before, "more than 255 characters in a name, or in a number that is no integer");
             return;
         }
         r->token[t->length++] = (uint32_t)c;
@@ -406,12 +406,12 @@ static enum lisp_number number_syntax_in(const uint32_t *s, uint64_t length, uns
 
 /* The integer that s spells in a base up to 36: digits, with a sign before
  * them or without. Says whether it is one. An integer that is too large
- * for a fixnum is one, and fails the read: there are no larger ones yet. */
+ * for a fixnum is a bignum, which integer.c makes of the digits. */
 static int read_integer(struct lisp_reader *r, const uint8_t *where, const uint32_t *s, uint64_t length,
                         unsigned base, lisp *value)
 {
     const uint64_t limit = (uint64_t)LISP_FIXNUM_MAX + 1; /* how far below zero fixnums reach */
-    uint64_t magnitude = 0, i = length && (s[0] == '+' || s[0] == '-');
+    uint64_t magnitude = 0, i = length && (s[0] == '+' || s[0] == '-'), first = i;
     int negative = length && s[0] == '-', fits = 1;
 
     if (i == length)
@@ -426,9 +426,61 @@ static int read_integer(struct lisp_reader *r, const uint8_t *where, const uint3
         else
             magnitude = magnitude * base + digit;
     }
-    if (!fits || (magnitude == limit && !negative))
-        fail(r, where, "an integer too large for a fixnum, and there are no larger integers yet");
-    *value = lisp_fixnum(negative ? -(int64_t)magnitude : (int64_t)magnitude);
+    if (!fits || (magnitude == limit && !negative)) {
+        uint8_t digits[LISP_TOKEN_MAX]; /* as bytes, which is how integer.c takes them */
+
+        for (i = first; i < length; i++)
+            digits[i - first] = (uint8_t)s[i];
+        *value = lisp_integer_read(digits, length - first, base, negative);
+        if (*value == LISP_NIL)
+            fail(r, where, "an integer that the heap has no room for");
+    } else
+        *value = lisp_fixnum(negative ? -(int64_t)magnitude : (int64_t)magnitude);
+    return 1;
+}
+
+/* An integer of more characters than a token holds (LISP_TOKEN_MAX). The
+ * printer writes one, (fact 1000) has 2,568 digits, and what the printer
+ * writes of a number has to read back. Digits are ASCII, a byte each, and
+ * all of the text is in memory: such an integer is read straight from the
+ * text, with no token in between. It is a sign or none, digits of the base
+ * and nothing else, and where `point` says so a point behind digits of
+ * base ten, up to where a token ends. Says whether that is what stands at
+ * r->at, and has passed it then: in a form that is left out or passed over
+ * that is all, and nothing is made of the digits. A float and a name of
+ * that many characters are refused as ever (read_token). */
+static int read_long_integer(struct lisp_reader *r, unsigned base, int point, lisp *value)
+{
+    const uint8_t *start = r->at, *s = start, *digits;
+    int negative, tens = 1, based = 1, dot;
+
+    if (failed(r) || (uint64_t)(r->end - s) <= LISP_TOKEN_MAX)
+        return 0;
+    negative = *s == '-';
+    if (*s == '+' || *s == '-')
+        s++;
+    for (digits = s; s != r->end; s++) {
+        unsigned c = *s, digit = c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'z' ? (c | 0x20) - 'a' + 10 : 36;
+
+        if (digit == 36)
+            break;
+        if (digit >= 10)
+            tens = 0;
+        if (digit >= base)
+            based = 0;
+    }
+    dot = point && s != r->end && *s == '.';
+    if ((uint64_t)(s - start) + (unsigned)dot <= LISP_TOKEN_MAX || !(dot ? tens : based) ||
+        (s + dot != r->end && !ends_token(s[dot])))
+        return 0; /* a token like any other, or a name, which may not be that long */
+    r->at = s + dot;
+    if (r->suppress)
+        *value = LISP_NIL;
+    else {
+        *value = lisp_integer_read(digits, (uint64_t)(s - digits), dot ? 10 : base, negative);
+        if (*value == LISP_NIL)
+            fail(r, start, "an integer that the heap has no room for");
+    }
     return 1;
 }
 
@@ -548,6 +600,8 @@ static enum item read_atom(struct lisp_reader *r, lisp *form)
     struct token t;
     uint64_t dots = 0;
 
+    if (read_long_integer(r, r->base, 1, form))
+        return FORM;
     read_token(r, &t);
     if (failed(r))
         return FORM;
@@ -704,7 +758,7 @@ static lisp read_character(struct lisp_reader *r, const uint8_t *start)
     if (first == 'U' && r->token[0] == '+') {
         lisp code;
 
-        if (read_integer(r, start, r->token + 1, t.length - 1, 16, &code) && !failed(r) &&
+        if (read_integer(r, start, r->token + 1, t.length - 1, 16, &code) && !failed(r) && lisp_is_fixnum(code) &&
             lisp_fixnum_value(code) >= 0 && lisp_fixnum_value(code) < LISP_CODE_LIMIT &&
             (lisp_fixnum_value(code) & ~0x7ffLL) != 0xd800)
             return lisp_character((uint32_t)lisp_fixnum_value(code));
@@ -1227,11 +1281,14 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         letters_as_asked(r, &t);
         return lisp_make_symbol(r->token, t.length);
     case 'X': case 'O': case 'B': case 'R':
+        if (c != 'R')
+            number = c == 'X' ? 16 : c == 'O' ? 8 : 2;
+        /* Where it is left out or passed over, the number before an R was not read: digits of any base will do. */
+        if ((r->suppress || (number >= 2 && number <= 36)) && read_long_integer(r, r->suppress ? 36 : (unsigned)number, 0, &form))
+            return form;
         read_token(r, &t);
         if (failed(r) || r->suppress)
             return LISP_NIL;
-        if (c != 'R')
-            number = c == 'X' ? 16 : c == 'O' ? 8 : 2;
         if (number < 2 || number > 36)
             return fail(r, start, "#R with a base that is not from 2 to 36");
         if (t.escaped || !read_integer(r, start, r->token, t.length, (unsigned)number, &form))

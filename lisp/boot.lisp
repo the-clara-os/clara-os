@@ -154,13 +154,14 @@
     `(let ,(reverse bindings) (setq ,@settings) nil)))
 
 ;; The keys of a clause of CASE are compared with EQL. For a symbol and for
-;; an integer that is EQ, which compiled code does without a call, and those
-;; are the keys that nearly every CASE has: a clause with such keys is
-;; written as so many EQs, and any other as it reads.
+;; an integer that fits a word that is EQ, which compiled code does without
+;; a call, and those are the keys that nearly every CASE has: a clause with
+;; such keys is written as so many EQs, and any other as it reads. A longer
+;; integer is an object, and two that are the same number are EQL only.
 (defun %plain-keys (keys)
   (if (null keys)
       t
-      (if (if (symbolp (car keys)) t (integerp (car keys)))
+      (if (if (symbolp (car keys)) t (%fixnump (car keys)))
           (%plain-keys (cdr keys))
           nil)))
 
@@ -435,13 +436,15 @@
 ;; How far along a list NTHCDR and NTH go is a count, an integer that is
 ;; not negative: a float would be counted up to, and a number below zero
 ;; would be no step at all. %NTHCDR is the walk of both, and of the place
-;; that SETF writes, each under its own name. It is written with a TAGBODY
-;; and no macro: the evaluator works a macro out again at every call.
+;; that SETF writes, each under its own name. The walk ends where the list
+;; does: a count of any length past that is NIL, and is not counted down.
+;; It is written with a TAGBODY and no macro: the evaluator works a macro
+;; out again at every call.
 (defun %nthcdr (name n list)
   (if (if (integerp n) (>= n 0))
       (tagbody
        next
-         (if (= n 0)
+         (if (if (= n 0) t (null list))
              nil
              (progn
                (setq list (cdr list) n (1- n))
@@ -1664,12 +1667,18 @@
 ;; (kernel/lisp/float.c, builtin.c). PI is the double float nearest to it.
 (defconstant pi 3.141592653589793d0)
 
-;; How far an integer goes either way: 62 bits and a sign. A sum that would
-;; pass one of the two is refused, for there are no larger integers yet.
+;; How far a fixnum goes either way: 62 bits and a sign. An integer past
+;; one of the two is a bignum, an object in the heap that is as long as
+;; the integer needs (kernel/lisp/integer.c).
 (defconstant most-positive-fixnum 4611686018427387903)
 (defconstant most-negative-fixnum -4611686018427387904)
 
-;; A power of integers is so many products. A power of a float, or to one,
+;; A power of integers is made of squares: the base is squared once for
+;; every bit of the power, and the squares that stand where the power has
+;; a 1 are multiplied. A power that no fixnum holds leaves 0, 1 and -1
+;; what they are, and of any other base the result has more bits than any
+;; memory: it is refused before the first square, where the squares would
+;; go on for hours until the heap is full. A power of a float, or to one,
 ;; is e to the power times the logarithm, which the substrate works out as
 ;; SBCL has the C library do it: multiplying a float by itself so many
 ;; times comes to another last digit.
@@ -1679,9 +1688,16 @@
       (progn
         (if (< power 0)
             (error "~S to the power ~S is not an integer, and there are no ratios yet" base power))
-        (let ((result 1))
-          (dotimes (i power result)
-            (setq result (* result base)))))))
+        (if (%fixnump power)
+            (let ((result 1))
+              (do () ((= power 0) result)
+                (if (oddp power) (setq result (* result base)))
+                (setq power (ash power -1))
+                (if (> power 0) (setq base (* base base)))))
+            (if (< -2 base 2)
+                (if (if (= base -1) (evenp power)) 1 base)
+                (error (%make-condition 'storage-condition
+                                        "the heap is full: there is no room for an integer that large" nil)))))))
 
 ;; A number here is an integer or a float. So every number is real, every
 ;; integer is rational and nothing else is, and no object is complex: the
@@ -1732,21 +1748,12 @@
 
 ;; GCD is the greatest integer that divides every one of its arguments,
 ;; and 0 for none; LCM the least that every one of them divides, and 1 for
-;; none. Neither answer is below zero. Euclid's way is walked on numbers
-;; that are not above zero, because the least integer has no twin above
-;; it: the answer is turned round at the end, and is refused there, as
-;; every sum is, when it is too large for an integer. (A remainder by -1
-;; is 0, and is not asked of REM, which would work out the quotient.)
-(defun %gcd (a b)
-  (do () ((= b 0) a)
-    (psetq a b
-           b (if (= b -1) 0 (rem a b)))))
-
+;; none. Neither answer is below zero. Euclid's way is in C, for two
+;; integers (%GCD, kernel/lisp/integer.c).
 (defun gcd (&rest integers)
   (let ((divisor 0))
-    (dolist (integer integers)
-      (setq divisor (%gcd divisor (if (> (%integer 'gcd integer) 0) (- integer) integer))))
-    (- divisor)))
+    (dolist (integer integers divisor)
+      (setq divisor (%gcd divisor (%integer 'gcd integer))))))
 
 (defun lcm (&rest integers)
   (let ((multiple 1))
@@ -1758,17 +1765,12 @@
 ;; The bits of an integer. An integer below zero is the ones' complement
 ;; of one that is not, with a 1 in every place above its last 0: LOGNOT
 ;; turns it into the other, and the two have the same length.
-;; INTEGER-LENGTH is how many bits an integer takes without its sign, and
+;; INTEGER-LENGTH is how many bits an integer takes without its sign,
+;; which the substrate counts (kernel/lisp/integer.c), and
 ;; LOGCOUNT how many of them are 1, or 0 in an integer below zero. LOGBITP
 ;; says whether the bit in a place is 1, where place 0 is the lowest, and
 ;; a place above them all holds the sign. LOGTEST says whether two
 ;; integers have a 1 in the same place.
-(defun integer-length (integer)
-  (let ((bits (%integer 'integer-length integer)) (length 0))
-    (if (< bits 0) (setq bits (lognot bits)))
-    (do () ((= bits 0) length)
-      (setq bits (ash bits -1) length (1+ length)))))
-
 (defun logcount (integer)
   (let ((bits (%integer 'logcount integer)) (count 0))
     (if (< bits 0) (setq bits (lognot bits)))
@@ -1779,7 +1781,7 @@
   (%integer 'logbitp integer)
   (unless (if (integerp index) (>= index 0))
     (%type-error index 'unsigned-byte "LOGBITP takes the place of a bit, an integer that is not negative, and ~S is not one" index))
-  (if (>= index 62)
+  (if (>= index (integer-length integer))
       (< integer 0)
       (/= (logand integer (ash 1 index)) 0)))
 
@@ -1950,8 +1952,8 @@
 ;; stopped. The string has to hold that and blanks after it, and nothing
 ;; else, or it is a PARSE-ERROR; with JUNK-ALLOWED it may go on with
 ;; anything, the look stops behind the last digit, and a string that does
-;; not begin with an integer gives NIL. The digits are taken with the sign,
-;; so the least integer that there is can be read.
+;; not begin with an integer gives NIL. The digits may be as many as the
+;; string holds: an integer that no fixnum holds comes out a bignum.
 (defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
   (unless (stringp string)
     (error "PARSE-INTEGER takes a string, and ~S is not one" string))
@@ -2021,7 +2023,7 @@
   (if (consp type)
       (and (member (car type) '(unsigned-byte signed-byte))
            (consp (cdr type)) (integerp (cadr type)) (> (cadr type) 1) (null (cddr type)))
-      (member type '(fixnum integer float single-float double-float number real rational))))
+      (member type '(fixnum bignum integer float single-float double-float number real rational))))
 
 ;; What the elements of an array can be, for the type that :ELEMENT-TYPE
 ;; names. There are four kinds: T for anything, CHARACTER for a string,

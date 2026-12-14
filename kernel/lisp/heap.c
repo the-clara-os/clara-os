@@ -178,6 +178,8 @@ static inline __attribute__((always_inline)) uint64_t words_of(lisp header)
         return sizeof(struct lisp_native) / sizeof(lisp);
     case LISP_DOUBLE:
         return sizeof(struct lisp_double) / sizeof(lisp);
+    case LISP_BIGNUM:
+        return 1 + ((length >> 1) + 1) / 2;
     case LISP_FREE:
         return length;
     }
@@ -285,6 +287,26 @@ void *lisp_alloc(enum lisp_type type, uint64_t length)
     memset(object, 0, bytes);
     object[0] = header;
     return object;
+}
+
+/* An object that was made a moment ago, with room for the most that it
+ * could come to, is as long as `length` says after all: an integer whose
+ * highest pieces came out zero, a string of digits that needed fewer. The
+ * words that it gives up are a free block where they lie, in no list: the
+ * next collection finds it there, as it finds every other, and makes one
+ * run of it and whatever is free beside it. */
+void lisp_shorten(void *object, uint64_t length)
+{
+    lisp *words = object, header = lisp_header((enum lisp_type)(*words & 0xff), length);
+    uint64_t had = words_of(*words), keeps = words_of(header);
+
+    if (keeps > had)
+        panic("lisp: an object of %llu words was to be made shorter, to %llu", had, keeps);
+    *words = header;
+    for (uint64_t i = keeps; i < had; i++)
+        words[i] = LISP_FREED;
+    if (keeps < had)
+        words[keeps] = lisp_header(LISP_FREE, had - keeps);
 }
 
 /* The memory that an object of any length could still be made in, in
@@ -414,7 +436,7 @@ static lisp *object_of(lisp x)
         [LISP_VECTOR] = LISP_TAG_OBJECT,    [LISP_PACKAGE] = LISP_TAG_OBJECT,  [LISP_FUNCTION] = LISP_TAG_OBJECT,
         [LISP_STRUCTURE] = LISP_TAG_OBJECT, [LISP_CONDITION] = LISP_TAG_OBJECT, [LISP_THREAD] = LISP_TAG_OBJECT,
         [LISP_LOCK] = LISP_TAG_OBJECT,      [LISP_EVENT] = LISP_TAG_OBJECT,    [LISP_NATIVE] = LISP_TAG_OBJECT,
-        [LISP_DOUBLE] = LISP_TAG_OBJECT,
+        [LISP_DOUBLE] = LISP_TAG_OBJECT,    [LISP_BIGNUM] = LISP_TAG_OBJECT,
     };
     lisp *object = lisp_object(x);
     uint64_t type;
@@ -455,7 +477,7 @@ void lisp_reach(lisp x)
 
 /* Look into every object that waits: whatever it holds is in use too.
  * Every word after the header of an object is a value, except in a
- * string and in a double float, which hold none. The last value of an
+ * string, a double float and a bignum, which hold none. The last value of an
  * object is followed at once, without waiting: that is the CDR of a cons,
  * so a list of any length takes one place in g_marks, and the collector
  * never calls itself.
@@ -477,7 +499,8 @@ __attribute__((aligned(1024))) static void look_into_the_waiting(void)
 
         while (object) {
             lisp header = *object;
-            uint64_t type = header & 0xff, words = type == LISP_STRING || type == LISP_DOUBLE ? 1 : words_of(header);
+            uint64_t type = header & 0xff;
+            uint64_t words = type == LISP_STRING || type == LISP_DOUBLE || type == LISP_BIGNUM ? 1 : words_of(header);
 
             *object = (header & ~MARK_MASK) | SCANNED;
             for (uint64_t i = 1; i + 1 < words; i++)

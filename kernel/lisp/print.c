@@ -123,10 +123,12 @@ static void put_number(struct printer *p, uint64_t n, unsigned base)
 
 /* An integer in the base that *PRINT-BASE* names. With *PRINT-RADIX* it
  * says which base that is: by a point behind it in base ten, and by #b,
- * #o, #x or #nr before it in any other, the sign after that. */
-static void print_integer(struct printer *p, int64_t n)
+ * #o, #x or #nr before it in any other, the sign after that. The digits
+ * of a bignum are worked out into a string first (integer.c). */
+static void print_integer(struct printer *p, lisp x)
 {
     unsigned base = p->how.base;
+    int64_t n = lisp_is_fixnum(x) ? lisp_fixnum_value(x) : lisp_integer_sign(x);
 
     if (p->how.radix && base != 10) {
         put_char(p, '#');
@@ -139,7 +141,14 @@ static void print_integer(struct printer *p, int64_t n)
     }
     if (n < 0)
         put_char(p, '-');
-    put_number(p, n < 0 ? -(uint64_t)n : (uint64_t)n, base);
+    if (lisp_is_fixnum(x))
+        put_number(p, n < 0 ? -(uint64_t)n : (uint64_t)n, base);
+    else {
+        lisp digits = lisp_integer_digits(x, base);
+
+        for (uint64_t i = 0; digits != LISP_NIL && i < lisp_length(lisp_as_string(digits)->header); i++)
+            put_char(p, (uint8_t)lisp_as_string(digits)->chars[i]);
+    }
     if (p->how.radix && base == 10)
         put_char(p, '.');
 }
@@ -863,8 +872,8 @@ static void print_object(struct printer *p, lisp x)
         put_text(p, "...");
         return;
     }
-    if (lisp_is_fixnum(x))
-        print_integer(p, lisp_fixnum_value(x));
+    if (lisp_is_integer(x))
+        print_integer(p, x);
     else if (lisp_is_character(x)) {
         if (p->escape)
             print_character(p, lisp_character_code(x));

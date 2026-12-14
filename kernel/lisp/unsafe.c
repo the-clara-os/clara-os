@@ -55,9 +55,14 @@ static int between(void)
 }
 
 /* An address, a count or a port from Lisp: an integer that is not
- * negative. Says 0 after failing. */
+ * negative, and that fits a fixnum, which is more than any of the three
+ * comes to. Says 0 after failing. */
 static int number(lisp x, uint64_t *n)
 {
+    if (lisp_is(x, LISP_BIGNUM)) {
+        lisp_wants("an address, a count or a port of 62 bits at the most", "(UNSIGNED-BYTE 62)", x);
+        return 0;
+    }
     if (!lisp_is_fixnum(x) || lisp_fixnum_value(x) < 0) {
         lisp_wants("an integer that is not negative", "(INTEGER 0)", x);
         return 0;
@@ -101,7 +106,7 @@ static int place(lisp x, unsigned size, uint64_t *addr)
 }
 
 /* Raw memory, read. What is there is taken for an integer that is not
- * negative; 64 bits that do not fit in a fixnum are an error. */
+ * negative: 64 bits can be one that no fixnum holds. */
 static lisp peek(lisp x, unsigned size)
 {
     uint64_t addr, value;
@@ -121,10 +126,7 @@ static lisp peek(lisp x, unsigned size)
     default:
         value = *(volatile uint64_t *)(uintptr_t)addr;
     }
-    if (value > (uint64_t)LISP_FIXNUM_MAX)
-        return lisp_fail_as("ARITHMETIC-ERROR", NULL, 0,
-                            "the 64 bits at ~X are an integer too large for a fixnum: read them as two halves", x);
-    return lisp_fixnum((int64_t)value);
+    return lisp_integer_unsigned(value);
 }
 
 /* An integer that fits in that many bytes, as it stands or as the two's
@@ -133,6 +135,8 @@ static int fits(lisp x, unsigned size, uint64_t *value)
 {
     int64_t n = lisp_fixnum_value(x);
 
+    if (size == 8 && lisp_is(x, LISP_BIGNUM) && lisp_integer_word(x, value))
+        return 1;
     if (!lisp_is_fixnum(x) || (size < 8 && (n >= (int64_t)1 << (8 * size) || n < -((int64_t)1 << (8 * size - 1))))) {
         lisp_fail("~S is not an integer that fits in ~A bits", x, lisp_fixnum(8 * size));
         return 0;

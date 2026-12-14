@@ -34,7 +34,7 @@ FACT
 > (fact 20)
 2432902008176640000
 > (fact 21)
-error: the result is an integer too large for a fixnum, and there are no larger integers yet
+51090942171709440000
 > (list (compiled-function-p #'fact) (compiled-function-p (eval '(lambda (n) n))) (compile 'fact) (fact 20))
 (T T FACT 2432902008176640000)
 > (disassemble 'fact)
@@ -55,7 +55,7 @@ FACT: 1 local variable, 4 words of stack, translated for the processor
 13  RETURN
 NIL
 > (fact 21)
-error: the result is an integer too large for a fixnum, and there are no larger integers yet
+51090942171709440000
 > (list (clara.native:translated-p 'fact) (clara.native:translated-p 'mapcar) clara.native:*translate* (fact 20))
 (T T T 2432902008176640000)
 > (setq clara.native:*translate* nil)

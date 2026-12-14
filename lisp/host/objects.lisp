@@ -42,7 +42,8 @@
 ;; the kernel, and a function that carries one under that structure's.
 (defun kind-of (object)
   (cl:typecase object
-    (cl:integer 'integer)
+    (cl:fixnum 'integer) ; SBCL's fixnums are the kernel's: 62 bits and a sign
+    (cl:integer 'bignum)
     (cl:single-float 'single-float)
     (cl:double-float 'double-float)
     (cl:character 'character)

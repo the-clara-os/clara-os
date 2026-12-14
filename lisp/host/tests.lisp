@@ -1155,31 +1155,12 @@
 ;;; no place in a string. Two answers are the same when both give the same
 ;;; integer, or NIL, and the same place where the look stopped, or when
 ;;; both refuse. The digits are ASCII's: SBCL takes those of other scripts
-;;; too (issue #382). And the integers are the kernel's, of 63 bits: the
-;;; three functions that the definition reckons with are others in that
-;;; package, which refuse a result that has more, as the substrate's do, and
-;;; an integer of SBCL's that has more counts as refused. So the sum is
-;;; held to stay an integer of the kernel's on its way to one.
+;;; too (issue #382). An integer is as long as its digits make it, here
+;;; and there: chance comes to ones that no fixnum holds as well.
 
 (defpackage "CLARA.PARSE-TESTS"
   (:use "COMMON-LISP")
-  (:shadow "PARSE-INTEGER" "+" "*" "-"))
-
-(macrolet ((of-the-kernel (name)
-             `(defun ,(intern (string name) "CLARA.PARSE-TESTS") (&rest numbers)
-                (let ((result (apply #',name numbers)))
-                  (if (typep result '(signed-byte 63))
-                      result
-                      (error "the result is an integer too large for a fixnum, and there are no larger integers yet"))))))
-  (of-the-kernel +)
-  (of-the-kernel *)
-  (of-the-kernel -))
-
-;; What SBCL answered, as the kernel can answer it.
-(defun of-63-bits (answer)
-  (if (and (consp (first answer)) (integerp (first (first answer))) (not (typep (first (first answer)) '(signed-byte 63))))
-      (list 'refused nil (third answer))
-      answer))
+  (:shadow "PARSE-INTEGER"))
 
 (define-condition clara.parse-tests::said (parse-error)
   ((said :initarg :said))
@@ -1250,10 +1231,9 @@
   (dotimes (round rounds)
     (let* ((arguments (parse-at-random state))
            (here (answer-of 'clara.parse-tests::parse-integer arguments))
-           (theirs (answer-of 'parse-integer arguments))
-           (there (of-63-bits theirs))
+           (there (answer-of 'parse-integer arguments))
            (values (first here)))
-      (unless (eq there theirs)
+      (when (and (consp values) (integerp (first values)) (not (typep (first values) 'fixnum)))
         (incf large))
       (cond ((eq values 'refused) (incf refused))
             ((null (first values)) (incf none))
@@ -1265,7 +1245,7 @@
   (when apart
     (failed "~D of ~D calls of PARSE-INTEGER gave another answer than SBCL's, the first of them ~S"
             (length apart) rounds (first (last apart))))
-  ;; Chance has to come to what is refused, to an integer that the kernel has not, to a string that has
+  ;; Chance has to come to what is refused, to an integer that is no fixnum, to a string that has
   ;; no integer at its start when junk is allowed, to a look that stops before the end of the string,
   ;; and to an integer below zero, and to none of them alone.
   (check t (and (< (floor rounds 10) refused (floor rounds 2))
@@ -1299,10 +1279,9 @@
 (check '((nil 1) (nil 1) (nil 2) (5 2) (-5 2))
        (mapcar (lambda (string) (first (answer-of 'clara.parse-tests::parse-integer (list string :junk-allowed t))))
                '("--5" "+-5" " -" "+5" "-5")))
-;; The digits are taken with the sign: the least integer that there is can
-;; be read, which is one further from zero than the greatest, and neither
-;; has a neighbour beyond it.
-(check '((-4611686018427387904 20) (4611686018427387903 19) refused refused)
+;; The two ends of the fixnums, and the integers next to them, which are
+;; read as any other is.
+(check '((-4611686018427387904 20) (4611686018427387903 19) (-4611686018427387905 20) (4611686018427387904 19))
        (mapcar (lambda (string) (first (answer-of 'clara.parse-tests::parse-integer (list string))))
                '("-4611686018427387904" "4611686018427387903" "-4611686018427387905" "4611686018427387904")))
 
@@ -1729,24 +1708,27 @@
 ;; of an object of the language's own is the standard's, where SBCL has
 ;; classes of its own below those: a string is a STRING here, and of a
 ;; class below STRING there. The one such class that is here too is
-;; FIXNUM, the class of every integer, which the transcript asks both
-;; for. What is left of it for here alone: there is no class BIGNUM for
-;; the integers that are not here yet. TYPE-OF answers an integer as
-;; SBCL does since Julio's issue #325: (INTEGER 0 4611686018427387903)
-;; for a 5, BIT for a 0 or a 1, and FIXNUM for one below zero.
+;; FIXNUM, the class of an integer that fits a word, which the transcript
+;; asks both for, and BIGNUM beside it, the class of a longer one. TYPE-OF
+;; answers an integer as SBCL does since Julio's issue #325: (INTEGER 0
+;; 4611686018427387903) for a 5, BIT for a 0 or a 1, FIXNUM for one below
+;; zero, (INTEGER 4611686018427387904) for one past the fixnums, and
+;; BIGNUM for one below them.
 (flet ((ours (text)
          (answer-of text *ours*)))
-  (check '("(FIXNUM CHARACTER SYMBOL NULL CONS STRING VECTOR FUNCTION PACKAGE)")
+  (check '("(FIXNUM BIGNUM BIGNUM CHARACTER SYMBOL NULL CONS STRING VECTOR FUNCTION PACKAGE)")
          (ours "(mapcar (lambda (x) (class-name (class-of x)))
-                        (list 5 #\\a 'a nil '(1) \"s\" (vector 1) #'car (find-package \"KEYWORD\")))"))
-  (check '("((NULL SYMBOL LIST SEQUENCE T) (STRING VECTOR ARRAY SEQUENCE T) (INTEGER RATIONAL REAL NUMBER T) (FIXNUM INTEGER RATIONAL REAL NUMBER T) (CONS LIST SEQUENCE T))")
+                        (list 5 4611686018427387904 -4611686018427387905 #\\a 'a nil '(1) \"s\" (vector 1) #'car
+                              (find-package \"KEYWORD\")))"))
+  (check '("((NULL SYMBOL LIST SEQUENCE T) (STRING VECTOR ARRAY SEQUENCE T) (INTEGER RATIONAL REAL NUMBER T) (FIXNUM INTEGER RATIONAL REAL NUMBER T) (BIGNUM INTEGER RATIONAL REAL NUMBER T) (CONS LIST SEQUENCE T))")
          (ours "(mapcar (lambda (name) (mapcar #'class-name (clara.clos::class-precedence-list (find-class name))))
-                        '(null string integer fixnum cons))"))
-  (check '("((INTEGER 0 4611686018427387903) BIT BIT (INTEGER 0 4611686018427387903) FIXNUM NIL \"no BIGNUM\")")
-         (ours "(list (type-of 5) (type-of 1) (type-of 0) (type-of 4611686018427387903) (type-of -5)
-                      (find-class 'bignum nil) (handler-case (find-class 'bignum) (error () \"no BIGNUM\")))"))
-  (check '("(BIT (INTEGER 0 4611686018427387903) FIXNUM BIGNUM)")
-         (answer-of "(list (type-of 1) (type-of 5) (type-of -5) (class-name (find-class 'bignum)))" *theirs*))
+                        '(null string integer fixnum bignum cons))"))
+  (let ((text "(list (type-of 5) (type-of 1) (type-of 0) (type-of 4611686018427387903) (type-of -5)
+                     (type-of 4611686018427387904) (type-of -4611686018427387905) (class-name (find-class 'bignum))
+                     (typep 4611686018427387904 'bignum) (typep 5 'bignum) (typep 4611686018427387904 'fixnum))"))
+    (check '("((INTEGER 0 4611686018427387903) BIT BIT (INTEGER 0 4611686018427387903) FIXNUM (INTEGER 4611686018427387904) BIGNUM BIGNUM T NIL NIL)")
+           (ours text))
+    (check (ours text) (answer-of text *theirs*)))
   ;; TYPE-OF of an array, a symbol, a character and a function, and what is a simple array and what
   ;; is not: lisp/clos.lisp and SBCL answer alike.
   (let ((text "(list (type-of \"abc\") (type-of (vector 1 2)) (type-of #*101) (type-of (make-array '(2 2) :initial-element 0))
@@ -2392,10 +2374,15 @@
   (check '("((NIL T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T))")
          (theirs "(list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) 'real) (sub '(array t 2) '(array t 3)) (sub '(array t 2) 'array)
                         (sub '(array t (2 2)) 'vector) (sub 'vector '(array t (2 2))) (sub '(real 0 9) '(real 0 20)))"))
-  (check '("(T T (T T) (NIL T) (NIL NIL) (T T) (NIL NIL) (T T))")
+  ;; a range of integers has no end that is too far out: every one is exact, and SBCL says the same
+  (check '("(T T (T T) (NIL T) (NIL T) (T T) (NIL T) (T T))")
          (ours "(list (typep 5 '(unsigned-byte 64)) (typep -5 '(signed-byte 64)) (sub '(unsigned-byte 64) 'integer)
                       (sub '(unsigned-byte 64) '(unsigned-byte 8)) (sub '(integer 0) '(unsigned-byte 64)) (sub '(signed-byte 63) 'fixnum)
                       (sub '(integer * 0) '(signed-byte 70)) (sub '(signed-byte 70) 'integer))"))
+  (check '("(T T (T T) (NIL T) (NIL T) (T T) (NIL T) (T T))")
+         (theirs "(list (typep 5 '(unsigned-byte 64)) (typep -5 '(signed-byte 64)) (sub '(unsigned-byte 64) 'integer)
+                        (sub '(unsigned-byte 64) '(unsigned-byte 8)) (sub '(integer 0) '(unsigned-byte 64)) (sub '(signed-byte 63) 'fixnum)
+                        (sub '(integer * 0) '(signed-byte 70)) (sub '(signed-byte 70) 'integer))"))
   (check '("(-1 (INTEGER 0))")
          (ours "(handler-case (half-of -1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"))
   (check '("(-1 UNSIGNED-BYTE)")
@@ -2414,7 +2401,7 @@
            "error: -1 is not the length of a vector")
          (append (ours "(typep 5 '(array t five))") (ours "(typep 5 '(vector t -1))")))
   ;; two types that cannot be said in full are not one type for being written alike in part
-  (check '("((NIL NIL) (NIL NIL) (NIL NIL) (T T) (T T) (T T))")
+  (check '("((NIL T) (NIL NIL) (NIL NIL) (T T) (T T) (T T))")
          (ours "(list (sub '(unsigned-byte 65) '(unsigned-byte 64)) (sub '(real (0) (3)) '(real 1 2)) (sub '(array t (2 2)) '(array t (3 3)))
                       (sub '(unsigned-byte 64) '(unsigned-byte 64)) (sub '(real 1 2) '(real 1 2)) (sub '(array t (2 2)) '(array t (2 2))))")))
 

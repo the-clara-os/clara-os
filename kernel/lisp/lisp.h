@@ -10,10 +10,12 @@
  *   .111   an immediate: a character, a single float, or a marker
  *
  * The three in the middle are addresses in the heap (heap.c), which are
- * multiples of 8, with the tag added. A number is a fixnum or a float. A
- * single float is the 32 bits that IEEE 754 gives it, in the upper half of
- * its word, and lies nowhere, like a character; a double float has 64 and
- * is an object in the heap (float.c does the sums of both). Every object in the heap begins with
+ * multiples of 8, with the tag added. A number is an integer or a float. An
+ * integer that 63 bits do not hold is an object in the heap, a bignum, as
+ * long as it has to be (integer.c). A single float is the 32 bits that
+ * IEEE 754 gives it, in the upper half of its word, and lies nowhere, like
+ * a character; a double float has 64 and is an object in the heap (float.c
+ * does the sums of both). Every object in the heap begins with
  * a header word, conses included: its type in the lowest byte, a byte that
  * the collector marks in, and a length in the other 48 bits, the characters
  * of a string or the items of a vector. With a header on everything the
@@ -60,6 +62,7 @@ enum lisp_type {
     LISP_EVENT,
     LISP_NATIVE, /* code for the processor, which lies outside the heap: this is what holds on to it (native.c) */
     LISP_DOUBLE, /* a double float */
+    LISP_BIGNUM, /* an integer that is no fixnum */
     LISP_FREE, /* no object: memory that the collector found unused, as long as its length says */
     LISP_TYPES
 };
@@ -225,6 +228,16 @@ struct lisp_double {
     uint64_t bits;
 };
 
+/* An integer that is no fixnum: its size, which is the integer without its
+ * sign, as pieces of thirty-two bits, the lowest first. Like the bits of a
+ * double float they are no Lisp values, and the collector does not look at
+ * them. The highest piece is not zero, and the size is one that no fixnum
+ * has: an integer has one form only (integer.c). */
+struct lisp_bignum {
+    lisp header;      /* the length is twice the count of the pieces, and one more for an integer below zero */
+    uint32_t piece[]; /* two to a word */
+};
+
 static inline lisp lisp_header(enum lisp_type type, uint64_t length)
 {
     return length << 16 | type;
@@ -368,15 +381,29 @@ static inline struct lisp_double *lisp_as_double(lisp x)
     return lisp_object(x);
 }
 
+static inline struct lisp_bignum *lisp_as_bignum(lisp x)
+{
+    return lisp_object(x);
+}
+
 static inline int lisp_is_float(lisp x)
 {
     return lisp_is_single(x) || lisp_is(x, LISP_DOUBLE);
 }
 
-/* EQL: the same object, or two double floats of the same bits, which are two objects. */
+static inline int lisp_is_integer(lisp x)
+{
+    return lisp_is_fixnum(x) || lisp_is(x, LISP_BIGNUM);
+}
+
+int lisp_integer_same(lisp a, lisp b); /* integer.c: are two bignums the same integer? */
+
+/* EQL: the same object, or two numbers of one kind that are the same number and are two objects: two double
+ * floats of the same bits, two bignums of the same pieces. */
 static inline int lisp_eql(lisp a, lisp b)
 {
-    return a == b || (lisp_is(a, LISP_DOUBLE) && lisp_is(b, LISP_DOUBLE) && lisp_as_double(a)->bits == lisp_as_double(b)->bits);
+    return a == b || (lisp_is(a, LISP_DOUBLE) && lisp_is(b, LISP_DOUBLE) && lisp_as_double(a)->bits == lisp_as_double(b)->bits) ||
+           (lisp_is(a, LISP_BIGNUM) && lisp_is(b, LISP_BIGNUM) && lisp_integer_same(a, b));
 }
 
 static inline unsigned lisp_symbol_flags(lisp symbol)
@@ -457,6 +484,8 @@ uint64_t lisp_collect_every(uint64_t n);                   /* at every nth safe 
 int      lisp_heap_restore(const void *from, uint64_t bytes); /* for an image: an empty heap becomes a copy of those bytes */
 void     lisp_heap_empty(void);                            /* and empty again */
 lisp     lisp_cons(lisp car, lisp cdr);
+void     lisp_shorten(void *object, uint64_t length);      /* an object that was just made is that long after all:
+                                                              what it gives up is free at the next collection */
 lisp     lisp_make_string(const uint32_t *chars, uint64_t length); /* chars may be NULL, to fill it in later */
 lisp     lisp_make_vector(uint64_t length);                /* of fixnum zeroes */
 
@@ -501,7 +530,7 @@ lisp lisp_current_package(void);
 /* read.c: text into objects. The text is UTF-8 and all of it is in memory:
  * the reader never waits for more, it says that the text stopped short. */
 #define LISP_DEPTH     64  /* how deep lists may nest for the reader to read them and the printer to print them */
-#define LISP_TOKEN_MAX 255 /* characters in a number or in a symbol's name with its package */
+#define LISP_TOKEN_MAX 255 /* characters in a symbol's name with its package, and in a number that is no integer */
 
 /* What a readtable does with the letters of a name that nothing escaped
  * (READTABLE-CASE): the reader as it makes a symbol of a token, and the
@@ -613,6 +642,39 @@ enum lisp_float_function {
 };
 enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result);
 enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result); /* x to the power y, two double floats */
+
+/* A float put together and taken apart, for whoever has a number that is no float and no fixnum (integer.c):
+ * the float nearest to fraction * 2^exponent, where the lowest bit of the fraction is set when any bit below
+ * it went missing, and 0 when that is too large for the kind; and the fraction of a float, with its highest
+ * bit set, or 0 for a zero, and the power of two that its lowest bit is worth. */
+int  lisp_float_pack(int wide, int negative, uint64_t fraction, int exponent, uint64_t *bits);
+void lisp_float_unpack(int wide, uint64_t bits, int *negative, uint64_t *fraction, int *exponent);
+
+/* integer.c: integers of any length. Each takes integers, fixnums or bignums, and gives the integer that the
+ * sum comes to, a fixnum where it is one; after failing it gives NIL, which is no integer, and the error is
+ * under way. */
+lisp lisp_integer(int64_t n);                    /* the integer that a word holds with a sign, */
+lisp lisp_integer_unsigned(uint64_t n);          /* and without one */
+int  lisp_integer_sign(lisp a);                  /* -1, 0 or 1 */
+int  lisp_integer_compare(lisp a, lisp b);       /* below zero, zero or above it, as a is to b */
+lisp lisp_integer_add(lisp a, lisp b);
+lisp lisp_integer_subtract(lisp a, lisp b);
+lisp lisp_integer_negate(lisp a);
+lisp lisp_integer_multiply(lisp a, lisp b);
+int  lisp_integer_divide(lisp a, lisp b, int down, lisp *quotient, lisp *remainder); /* toward zero, or down as
+                                                    FLOOR does; either may be NULL; 0 after failing */
+lisp lisp_integer_gcd(lisp a, lisp b);           /* the greatest integer that divides both */
+lisp lisp_integer_shift(lisp a, int64_t by);     /* ASH */
+lisp lisp_integer_bits(char how, lisp a, lisp b); /* LOGAND, LOGIOR and LOGXOR: '&', '|' and '^' */
+uint64_t lisp_integer_length(lisp a);            /* INTEGER-LENGTH */
+lisp lisp_integer_root(lisp a);                  /* ISQRT, of an integer that is not below zero */
+int  lisp_integer_float(int wide, lisp a, uint64_t *bits); /* the nearest float; 0 when it is too large for one */
+lisp lisp_integer_of_float(int wide, uint64_t bits); /* the integer that a float is which is a whole number */
+int  lisp_integer_compare_float(lisp a, int wide, uint64_t bits); /* as the numbers that they are */
+lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, int negative); /* what digits spell */
+lisp lisp_integer_digits(lisp a, unsigned base); /* the digits of its size, as a string */
+uint64_t lisp_integer_hash(lisp a);              /* a number that is the same for the same integer */
+int  lisp_integer_word(lisp a, uint64_t *word);  /* as 64 bits, a negative one as its two's complement; 0 when longer */
 
 /* The characters that have names, for #\Space and the like. The printer
  * uses the first name a code has, the reader takes any, in either case.

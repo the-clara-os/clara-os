@@ -18,7 +18,7 @@
 #define INTEGER(x) \
     do { \
         if (!lisp_is_fixnum(x)) \
-            return lisp_wants("an integer", "INTEGER", x); \
+            return no_fixnum(x); \
     } while (0)
 #define SYMBOL(x) \
     do { \
@@ -37,6 +37,14 @@ static lisp no_environment(const char *who, lisp x)
 
     return lisp_type_error(x, type, "~Z wants an environment, which a macro gets after &ENVIRONMENT, or NIL, and ~S is not one",
                            who, x);
+}
+
+/* What stands where a function counts with an integer, and is none that
+ * it can count with: no integer at all, or one that is no fixnum. */
+static lisp no_fixnum(lisp x)
+{
+    return lisp_is(x, LISP_BIGNUM) ? lisp_wants("an integer that fits in 63 bits", "FIXNUM", x)
+                                   : lisp_wants("an integer", "INTEGER", x);
 }
 
 static lisp boolean(int x)
@@ -224,9 +232,10 @@ PREDICATE(p_atom, !lisp_is_cons(x))
 PREDICATE(p_listp, lisp_is_cons(x) || x == NIL)
 PREDICATE(p_symbolp, lisp_is_symbol(x))
 PREDICATE(p_keywordp, lisp_is_symbol(x) && lisp_as_symbol(x)->package == lisp_roots.keyword)
-PREDICATE(p_integerp, lisp_is_fixnum(x))
+PREDICATE(p_integerp, lisp_is_integer(x))
+PREDICATE(p_fixnump, lisp_is_fixnum(x)) /* an integer that is a word by itself: of two such, EQL is EQ */
 PREDICATE(p_floatp, lisp_is_float(x))
-PREDICATE(p_numberp, lisp_is_fixnum(x) || lisp_is_float(x))
+PREDICATE(p_numberp, lisp_is_integer(x) || lisp_is_float(x))
 PREDICATE(p_characterp, lisp_is_character(x))
 
 /* Is it a vector that is no simple vector and no simple string: one with a header (below)? Of that kind of
@@ -280,42 +289,35 @@ PRIMITIVE(p_constantp)
     return boolean(lisp_as_cons(form)->car == lisp_roots.quote && lisp_is_cons(rest) && lisp_as_cons(rest)->cdr == NIL);
 }
 
-/* Numbers. An integer is a fixnum, and a result that is not one is an
- * error: never the wrong number. Two fixnums can be added as the words
- * they are, and the sum leaves 64 bits exactly when the integers leave 63.
+/* Numbers. An integer is a fixnum or, when 63 bits do not hold it, a
+ * bignum, as long as it has to be (integer.c): no sum of integers is
+ * refused for its size, and none gives the wrong number. Two fixnums can
+ * be added as the words they are, and the sum leaves 64 bits exactly when
+ * the integers leave 63: that is tried first, here and in the machine that
+ * runs compiled code, and whatever it does not settle goes to integer.c.
  *
  * A float is a single one or a double one, and float.c does their sums.
  * Where a float meets an integer in a sum, the integer is made a float of
- * its kind first, the nearest one; where a single float meets a double one
- * it is made a double one, which changes nothing of it. Then the sum is
- * done in that kind and gives one of it. A comparison is of the numbers
- * themselves: no integer is rounded to be compared. */
+ * its kind first, the nearest one, which fails for an integer that is too
+ * large for the kind; where a single float meets a double one it is made a
+ * double one, which changes nothing of it. Then the sum is done in that
+ * kind and gives one of it. A comparison is of the numbers themselves: no
+ * integer is rounded to be compared. */
+static int is_number(lisp x)
+{
+    return lisp_is_integer(x) || lisp_is_float(x);
+}
+
 #define NUMBER(x) \
     do { \
-        if (!lisp_is_fixnum(x) && !lisp_is_float(x)) \
+        if (!is_number(x)) \
             return lisp_wants("a number", "NUMBER", x); \
     } while (0)
-
-static lisp too_large(void)
-{
-    return lisp_fail_as("ARITHMETIC-ERROR", NULL, 0,
-                        "the result is an integer too large for a fixnum, and there are no larger integers yet");
-}
-
-/* A number as the bits of a float: a double one's when `wide` says so. */
-static uint64_t float_bits(lisp x, int wide)
-{
-    if (lisp_is_fixnum(x))
-        return lisp_float_of_integer(wide, lisp_fixnum_value(x));
-    if (lisp_is_single(x))
-        return wide ? lisp_float_widen(lisp_single_bits(x)) : lisp_single_bits(x);
-    return lisp_as_double(x)->bits;
-}
-
-static lisp float_of(int wide, uint64_t bits)
-{
-    return wide ? lisp_double(bits) : lisp_single((uint32_t)bits);
-}
+#define ANY_INTEGER(x) \
+    do { \
+        if (!lisp_is_integer(x)) \
+            return lisp_wants("an integer", "INTEGER", x); \
+    } while (0)
 
 /* What went wrong with a sum of floats, as the error that SBCL makes of
  * it, where the processor stops at these three. */
@@ -331,23 +333,66 @@ static lisp float_failed(enum lisp_float_error error)
     }
 }
 
+/* The bits of a float, in the kind that it is of. */
+static uint64_t own_bits(lisp x)
+{
+    return lisp_is_single(x) ? lisp_single_bits(x) : lisp_as_double(x)->bits;
+}
+
+/* A number as the bits of a float: a double one's when `wide` says so.
+ * Says 0 after failing, which an integer does that is further from zero
+ * than any float of the kind. */
+static int float_bits(lisp x, int wide, uint64_t *bits)
+{
+    if (lisp_is_integer(x)) {
+        if (lisp_integer_float(wide, x, bits))
+            return 1;
+        lisp_fail_as("FLOATING-POINT-OVERFLOW", NULL, 0, "an integer of ~S bits is too large for a ~Z float",
+                     lisp_fixnum((int64_t)lisp_integer_length(x)), wide ? "double" : "single");
+        return 0;
+    }
+    *bits = lisp_is_single(x) && wide ? lisp_float_widen(lisp_single_bits(x)) : own_bits(x);
+    return 1;
+}
+
+static lisp float_of(int wide, uint64_t bits)
+{
+    return wide ? lisp_double(bits) : lisp_single((uint32_t)bits);
+}
+
 /* One step of a sum, a difference, a product or a quotient, a and b, of
  * which one at least is a float. Says 0 after failing. */
 static int float_sum(char which, lisp a, lisp b, lisp *to)
 {
     int wide = lisp_is(a, LISP_DOUBLE) || lisp_is(b, LISP_DOUBLE);
-    uint64_t x = float_bits(a, wide), y = float_bits(b, wide), bits;
-    enum lisp_float_error error = which == '+'   ? lisp_float_add(wide, x, y, &bits)
-                                  : which == '-' ? lisp_float_subtract(wide, x, y, &bits)
-                                  : which == '*' ? lisp_float_multiply(wide, x, y, &bits)
-                                                 : lisp_float_divide(wide, x, y, &bits);
+    enum lisp_float_error error;
+    uint64_t x, y, bits;
 
+    if (!float_bits(a, wide, &x) || !float_bits(b, wide, &y))
+        return 0;
+    error = which == '+'   ? lisp_float_add(wide, x, y, &bits)
+            : which == '-' ? lisp_float_subtract(wide, x, y, &bits)
+            : which == '*' ? lisp_float_multiply(wide, x, y, &bits)
+                           : lisp_float_divide(wide, x, y, &bits);
     if (error) {
         float_failed(error);
         return 0;
     }
     *to = float_of(wide, bits);
     return 1;
+}
+
+/* a and b added, the one taken from the other, or multiplied: `which` is
+ * '+', '-' or '*'. NIL after failing. */
+static lisp sum_of(char which, lisp a, lisp b)
+{
+    lisp sum;
+
+    if (lisp_is_integer(a) && lisp_is_integer(b))
+        return which == '+'   ? lisp_integer_add(a, b)
+               : which == '-' ? lisp_integer_subtract(a, b)
+                              : lisp_integer_multiply(a, b);
+    return float_sum(which, a, b, &sum) ? sum : NIL;
 }
 
 PRIMITIVE(p_add)
@@ -358,16 +403,13 @@ PRIMITIVE(p_add)
     for (unsigned i = 0; i < argc; i++) {
         lisp x = argv[i];
 
-        if (lisp_is_fixnum(sum) && lisp_is_fixnum(x)) {
-            if (__builtin_add_overflow((int64_t)sum, (int64_t)x, &n))
-                return too_large();
+        if (lisp_is_fixnum(sum) && lisp_is_fixnum(x) && !__builtin_add_overflow((int64_t)sum, (int64_t)x, &n)) {
             sum = (lisp)n;
             continue;
         }
         NUMBER(x);
-        if (!i)
-            sum = x; /* a float by itself is the float that it is: nothing is added to it */
-        else if (!float_sum('+', sum, x, &sum))
+        sum = i ? sum_of('+', sum, x) : x; /* a float by itself is the float that it is: nothing is added to it */
+        if (sum == NIL)
             return NIL;
     }
     return sum;
@@ -380,22 +422,22 @@ PRIMITIVE(p_subtract)
 
     NUMBER(difference);
     if (argc == 1) {
-        if (lisp_is_fixnum(difference))
-            return __builtin_sub_overflow((int64_t)0, (int64_t)difference, &n) ? too_large() : (lisp)n;
+        if (lisp_is_integer(difference))
+            return lisp_integer_negate(difference);
         return lisp_is_single(difference) ? lisp_single(lisp_single_bits(difference) ^ 0x80000000u)
                                           : lisp_double(lisp_as_double(difference)->bits ^ 1ULL << 63);
     }
     for (unsigned i = 1; i < argc; i++) {
         lisp x = argv[i];
 
-        if (lisp_is_fixnum(difference) && lisp_is_fixnum(x)) {
-            if (__builtin_sub_overflow((int64_t)difference, (int64_t)x, &n))
-                return too_large();
+        if (lisp_is_fixnum(difference) && lisp_is_fixnum(x) &&
+            !__builtin_sub_overflow((int64_t)difference, (int64_t)x, &n)) {
             difference = (lisp)n;
             continue;
         }
         NUMBER(x);
-        if (!float_sum('-', difference, x, &difference))
+        difference = sum_of('-', difference, x);
+        if (difference == NIL)
             return NIL;
     }
     return difference;
@@ -409,64 +451,40 @@ PRIMITIVE(p_multiply)
     for (unsigned i = 0; i < argc; i++) {
         lisp x = argv[i];
 
-        if (lisp_is_fixnum(product) && lisp_is_fixnum(x)) {
-            if (__builtin_mul_overflow((int64_t)product, lisp_fixnum_value(x), &n))
-                return too_large();
+        if (lisp_is_fixnum(product) && lisp_is_fixnum(x) &&
+            !__builtin_mul_overflow((int64_t)product, lisp_fixnum_value(x), &n)) {
             product = (lisp)n;
             continue;
         }
         NUMBER(x);
-        if (!i)
-            product = x;
-        else if (!float_sum('*', product, x, &product))
+        product = i ? sum_of('*', product, x) : x;
+        if (product == NIL)
             return NIL;
     }
     return product;
 }
 
-/* n divided by d, two integers: the quotient, rounded down or toward
- * zero, and what is left over. Says 0 after failing. */
-static int divide(lisp n, lisp d, int down, int64_t *quotient, int64_t *remainder)
-{
-    int64_t a = lisp_fixnum_value(n), b = lisp_fixnum_value(d);
-
-    if (!b) {
-        lisp_fail_as("DIVISION-BY-ZERO", NULL, 0, "division by zero");
-        return 0;
-    }
-    *quotient = a / b;
-    *remainder = a % b;
-    if (down && *remainder && (*remainder < 0) != (b < 0)) {
-        --*quotient;
-        *remainder += b;
-    }
-    if (*quotient > LISP_FIXNUM_MAX) {
-        too_large();
-        return 0;
-    }
-    return 1;
-}
-
-/* The same where one of the two is a float. Both are made floats of one
- * kind and divided as floats are, rounded; the quotient is that without
- * what follows its point; and what is left over is the number less the
- * divisor times the quotient, each of the two steps rounded as any sum of
- * floats is. So the two do not always add up to the number: a third of a
- * float, three times, need not be the float. It is what SBCL does, and
- * what it answers. The quotient has to be a fixnum when it is asked for,
- * and may be any whole number when only what is left over is. */
-static int float_divide(lisp n, lisp d, int down, int64_t *quotient, lisp *remainder)
+/* n divided by d where one of the two is a float. Both are made floats of
+ * one kind and divided as floats are, rounded; the quotient is that
+ * without what follows its point, as an integer of whatever length; and
+ * what is left over is the number less the divisor times the quotient,
+ * each of the two steps rounded as any sum of floats is. So the two do not
+ * always add up to the number: a third of a float, three times, need not
+ * be the float. It is what SBCL does, and what it answers. The quotient
+ * may be NULL, for a caller that wants only what is left over. */
+static int float_divide(lisp n, lisp d, int down, lisp *quotient, lisp *remainder)
 {
     int wide = lisp_is(n, LISP_DOUBLE) || lisp_is(d, LISP_DOUBLE);
-    uint64_t x = float_bits(n, wide), y = float_bits(d, wide), bits;
-    enum lisp_float_error error = lisp_float_divide(wide, x, y, &bits);
+    enum lisp_float_error error;
+    uint64_t x, y, bits;
 
+    if (!float_bits(n, wide, &x) || !float_bits(d, wide, &y))
+        return 0;
+    error = lisp_float_divide(wide, x, y, &bits);
     if (!error) {
         bits = lisp_float_whole(wide, bits, down ? LISP_ROUND_DOWN : LISP_ROUND_TO_ZERO);
-        if (quotient && !lisp_float_integer(wide, bits, quotient)) {
-            too_large();
+        if (quotient && (*quotient = lisp_integer_of_float(wide, bits)) == NIL)
             return 0;
-        }
         error = lisp_float_multiply(wide, y, bits, &bits);
     }
     if (!error)
@@ -479,23 +497,24 @@ static int float_divide(lisp n, lisp d, int down, int64_t *quotient, lisp *remai
     return 1;
 }
 
+/* FLOOR and TRUNCATE, and MOD and REM, which are what those leave over:
+ * a number divided by another, or by 1, with the quotient rounded down or
+ * toward zero. */
 static lisp quotient_and_remainder(unsigned argc, lisp *argv, int down, unsigned which)
 {
-    lisp divisor = argc > 1 ? argv[1] : lisp_fixnum(1), remainder;
-    int64_t quotient = 0, left;
+    lisp divisor = argc > 1 ? argv[1] : lisp_fixnum(1), quotient = lisp_fixnum(0), remainder;
 
     NUMBER(argv[0]);
     NUMBER(divisor);
-    if (lisp_is_fixnum(argv[0]) && lisp_is_fixnum(divisor)) {
-        if (!divide(argv[0], divisor, down, &quotient, &left))
+    if (lisp_is_integer(argv[0]) && lisp_is_integer(divisor)) {
+        if (!lisp_integer_divide(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
             return NIL;
-        remainder = lisp_fixnum(left);
     } else if (!float_divide(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
         return NIL;
     if (which)
         return remainder;
     lisp_values.count = 2;
-    lisp_values.value[0] = lisp_fixnum(quotient);
+    lisp_values.value[0] = quotient;
     lisp_values.value[1] = remainder;
     return lisp_values.value[0];
 }
@@ -524,46 +543,43 @@ PRIMITIVE(p_rem)
  * give instead. */
 PRIMITIVE(p_divide)
 {
-    lisp n = argc == 1 ? lisp_fixnum(1) : argv[0];
-    int64_t quotient, remainder;
+    lisp n = argc == 1 ? lisp_fixnum(1) : argv[0], quotient, remainder;
 
     NUMBER(argv[0]);
     for (unsigned i = argc > 1; i < argc; i++) {
         NUMBER(argv[i]);
-        if (!lisp_is_fixnum(n) || !lisp_is_fixnum(argv[i])) {
+        if (!lisp_is_integer(n) || !lisp_is_integer(argv[i])) {
             if (!float_sum('/', n, argv[i], &n))
                 return NIL;
             continue;
         }
-        if (!divide(n, argv[i], 0, &quotient, &remainder))
+        if (!lisp_integer_divide(n, argv[i], 0, &quotient, &remainder))
             return NIL;
-        if (remainder)
+        if (remainder != lisp_fixnum(0))
             return lisp_fail("~S divided by ~S is not an integer, and there are no ratios yet", n, argv[i]);
-        n = lisp_fixnum(quotient);
+        n = quotient;
     }
     return n;
 }
 
 PRIMITIVE(p_add_one)
 {
-    lisp sum;
     int64_t n;
 
-    if (lisp_is_fixnum(argv[0]))
-        return __builtin_add_overflow((int64_t)argv[0], (int64_t)lisp_fixnum(1), &n) ? too_large() : (lisp)n;
+    if (lisp_is_fixnum(argv[0]) && !__builtin_add_overflow((int64_t)argv[0], (int64_t)lisp_fixnum(1), &n))
+        return (lisp)n;
     NUMBER(argv[0]);
-    return float_sum('+', argv[0], lisp_fixnum(1), &sum) ? sum : NIL;
+    return sum_of('+', argv[0], lisp_fixnum(1));
 }
 
 PRIMITIVE(p_subtract_one)
 {
-    lisp difference;
     int64_t n;
 
-    if (lisp_is_fixnum(argv[0]))
-        return __builtin_sub_overflow((int64_t)argv[0], (int64_t)lisp_fixnum(1), &n) ? too_large() : (lisp)n;
+    if (lisp_is_fixnum(argv[0]) && !__builtin_sub_overflow((int64_t)argv[0], (int64_t)lisp_fixnum(1), &n))
+        return (lisp)n;
     NUMBER(argv[0]);
-    return float_sum('-', argv[0], lisp_fixnum(1), &difference) ? difference : NIL;
+    return sum_of('-', argv[0], lisp_fixnum(1));
 }
 
 /* A number without its sign. Of the zero that is negative it is the zero
@@ -571,10 +587,9 @@ PRIMITIVE(p_subtract_one)
 PRIMITIVE(p_abs)
 {
     lisp x = argv[0];
-    int64_t n;
 
-    if (lisp_is_fixnum(x))
-        return (int64_t)x >= 0 ? x : __builtin_sub_overflow((int64_t)0, (int64_t)x, &n) ? too_large() : (lisp)n;
+    if (lisp_is_integer(x))
+        return lisp_integer_sign(x) < 0 ? lisp_integer_negate(x) : x;
     if (lisp_is_single(x))
         return lisp_single(lisp_single_bits(x) & 0x7fffffffu);
     if (lisp_is(x, LISP_DOUBLE))
@@ -590,6 +605,7 @@ PRIMITIVE(p_float)
     lisp x = argv[0];
     int wide = lisp_is(argc > 1 ? argv[1] : x, LISP_DOUBLE);
     enum lisp_float_error error;
+    uint64_t bits;
     uint32_t single;
 
     NUMBER(x);
@@ -598,7 +614,7 @@ PRIMITIVE(p_float)
     if (lisp_is_float(x) && wide == lisp_is(x, LISP_DOUBLE))
         return x;
     if (wide || !lisp_is(x, LISP_DOUBLE))
-        return float_of(wide, float_bits(x, wide));
+        return float_bits(x, wide, &bits) ? float_of(wide, bits) : NIL;
     error = lisp_float_narrow(lisp_as_double(x)->bits, &single);
     return error ? float_failed(error) : lisp_single(single);
 }
@@ -623,7 +639,7 @@ PRIMITIVE(p_float_to_digits)
 
     if (!lisp_is_float(x))
         return lisp_wants("a float", "FLOAT", x);
-    bits = float_bits(x, wide);
+    bits = own_bits(x);
     if (bits >> (wide ? 63 : 31))
         return lisp_wants("a float that is not below zero", NULL, x);
     if (cut) {
@@ -649,14 +665,17 @@ PRIMITIVE(p_float_to_digits)
 static int order(lisp a, lisp b)
 {
     int wide = lisp_is(a, LISP_DOUBLE) || lisp_is(b, LISP_DOUBLE);
+    uint64_t x, y;
 
-    if (lisp_is_fixnum(a) && lisp_is_fixnum(b))
-        return (int64_t)a < (int64_t)b ? -1 : a != b;
-    if (lisp_is_fixnum(b))
-        return lisp_float_compare_integer(wide, float_bits(a, wide), lisp_fixnum_value(b));
-    if (lisp_is_fixnum(a))
-        return -lisp_float_compare_integer(wide, float_bits(b, wide), lisp_fixnum_value(a));
-    return lisp_float_compare(wide, float_bits(a, wide), float_bits(b, wide));
+    if (lisp_is_integer(a) && lisp_is_integer(b))
+        return lisp_integer_compare(a, b);
+    if (lisp_is_integer(b))
+        return -lisp_integer_compare_float(b, lisp_is(a, LISP_DOUBLE), own_bits(a));
+    if (lisp_is_integer(a))
+        return lisp_integer_compare_float(a, lisp_is(b, LISP_DOUBLE), own_bits(b));
+    float_bits(a, wide, &x);
+    float_bits(b, wide, &y);
+    return lisp_float_compare(wide, x, y);
 }
 
 /* The functions whose answer is no fraction (Julio's issue #281), which
@@ -669,7 +688,7 @@ static int order(lisp a, lisp b)
  * are no such numbers here yet. */
 static int below_zero(lisp x)
 {
-    return lisp_is_fixnum(x) ? lisp_fixnum_value(x) < 0 : order(x, lisp_fixnum(0)) < 0;
+    return lisp_is_integer(x) ? lisp_integer_sign(x) < 0 : order(x, lisp_fixnum(0)) < 0;
 }
 
 static lisp complex_number(const char *what, lisp x)
@@ -695,13 +714,18 @@ static lisp float_made(int wide, enum lisp_float_error error, uint64_t bits)
  * which is SBCL's way: (sin 16777217) is the sine of 16777216.0. */
 static lisp float_function(enum lisp_float_function which, lisp x)
 {
-    uint64_t bits = 0;
+    uint64_t bits = 0, of;
     enum lisp_float_error error;
 
     NUMBER(x);
-    if (lisp_is_fixnum(x) && which != LISP_FLOAT_ROOT)
-        x = lisp_single((uint32_t)lisp_float_of_integer(0, lisp_fixnum_value(x)));
-    error = lisp_float_function(which, float_bits(x, 1), &bits);
+    if (lisp_is_integer(x) && which != LISP_FLOAT_ROOT) {
+        if (!float_bits(x, 0, &of))
+            return NIL;
+        x = lisp_single((uint32_t)of);
+    }
+    if (!float_bits(x, 1, &of))
+        return NIL;
+    error = lisp_float_function(which, of, &bits);
     return float_made(lisp_is(x, LISP_DOUBLE), error, bits);
 }
 
@@ -731,16 +755,38 @@ PRIMITIVE(p_tan)
     return float_function(LISP_FLOAT_TANGENT, argv[0]);
 }
 
-/* A logarithm of a number, as a double float. Says 0 after failing. */
+/* A logarithm of a number, as a double float. Says 0 after failing.
+ *
+ * The logarithm to the base 2 of an integer of fifty-three bits or more
+ * is worked out as SBCL does it (LOG2 in its src/code/irrat.lisp), so
+ * that no integer is too large to have one: the integer is its first
+ * fifty-three bits, a number from a half up to one, times two to the
+ * power of its length, and the logarithm is that of the first plus the
+ * length. */
 static int logarithm_of(enum lisp_float_function which, lisp x, uint64_t *bits)
 {
     enum lisp_float_error error;
+    uint64_t of;
 
     if (below_zero(x)) {
         complex_number("logarithm", x);
         return 0;
     }
-    error = lisp_float_function(which, float_bits(x, 1), bits);
+    if (lisp_is_integer(x) && which == LISP_FLOAT_LOG2 && lisp_integer_length(x) >= 53) {
+        int64_t length = (int64_t)lisp_integer_length(x);
+        lisp first = lisp_integer_shift(x, 53 - length);
+
+        if (first == NIL)
+            return 0;
+        of = 0x3feULL << 52 | ((uint64_t)lisp_fixnum_value(first) & ((1ULL << 52) - 1));
+        error = lisp_float_function(which, of, &of);
+        if (!error)
+            error = lisp_float_add(1, of, lisp_float_of_integer(1, length), bits);
+    } else {
+        if (!float_bits(x, 1, &of))
+            return 0;
+        error = lisp_float_function(which, of, bits);
+    }
     if (error)
         float_failed(error);
     return !error;
@@ -764,7 +810,7 @@ PRIMITIVE(p_log)
 
     NUMBER(x);
     if (argc == 1) {
-        if (!lisp_is_fixnum(x))
+        if (!lisp_is_integer(x))
             return logarithm_of(LISP_FLOAT_LOG, x, &a) ? float_made(wide, LISP_FLOAT_FINE, a) : NIL;
         if (!logarithm_of(LISP_FLOAT_LOG2, x, &a))
             return NIL;
@@ -774,7 +820,7 @@ PRIMITIVE(p_log)
     NUMBER(base);
     if (!order(base, lisp_fixnum(0)))
         return float_of(wide, 0);
-    if (lisp_is_fixnum(x) || lisp_is_fixnum(base))
+    if (lisp_is_integer(x) || lisp_is_integer(base))
         which = LISP_FLOAT_LOG2;
     if (!logarithm_of(which, x, &a) || !logarithm_of(which, base, &b))
         return NIL;
@@ -802,8 +848,8 @@ PRIMITIVE(p_power)
 
     NUMBER(base);
     NUMBER(power);
-    x = float_bits(base, 1);
-    y = float_bits(power, 1);
+    if (!float_bits(base, 1, &x) || !float_bits(power, 1, &y))
+        return NIL;
     if (below_zero(base) && y << 1 && lisp_float_whole(1, y, LISP_ROUND_TO_ZERO) != y)
         return lisp_fail_as("ARITHMETIC-ERROR", NULL, 0,
                             "~S to the power ~S is a complex number, and there are no complex numbers yet", base, power);
@@ -814,18 +860,27 @@ PRIMITIVE(p_power)
 /* (isqrt integer): the largest whole number whose square is no more. */
 PRIMITIVE(p_isqrt)
 {
-    uint64_t n, root = 0;
-
-    if (!lisp_is_fixnum(argv[0]) || lisp_fixnum_value(argv[0]) < 0)
+    if (!lisp_is_integer(argv[0]) || lisp_integer_sign(argv[0]) < 0)
         return lisp_wants("an integer that is not below zero", "(INTEGER 0)", argv[0]);
-    n = (uint64_t)lisp_fixnum_value(argv[0]);
-    for (unsigned bit = 32; bit-- > 0;) {
-        uint64_t with = root | 1ULL << bit;
+    return lisp_integer_root(argv[0]);
+}
 
-        if (with * with <= n)
-            root = with;
-    }
-    return lisp_fixnum((int64_t)root);
+/* (integer-length integer): how many bits an integer takes without its
+ * sign. An integer below zero is the ones' complement of one that is not,
+ * and the two are as long. */
+PRIMITIVE(p_integer_length)
+{
+    ANY_INTEGER(argv[0]);
+    return lisp_fixnum((int64_t)lisp_integer_length(argv[0]));
+}
+
+/* (%gcd a b): the greatest integer that divides both, which is never
+ * below zero. GCD is made of it (lisp/boot.lisp). */
+PRIMITIVE(p_gcd)
+{
+    ANY_INTEGER(argv[0]);
+    ANY_INTEGER(argv[1]);
+    return lisp_integer_gcd(argv[0], argv[1]);
 }
 
 /* (%times count): the count, when it is an integer. DOTIMES hands its
@@ -837,7 +892,7 @@ PRIMITIVE(p_isqrt)
  * every start, and the same look written out into the loop four forms. */
 PRIMITIVE(p_times)
 {
-    if (!lisp_is_fixnum(argv[0]))
+    if (!lisp_is_integer(argv[0]))
         return lisp_type_error(argv[0], lisp_type("INTEGER"), "DOTIMES counts up to an integer, and ~S is not one",
                                argv[0]);
     return argv[0];
@@ -893,65 +948,52 @@ PRIMITIVE(p_different)
     return T;
 }
 
-/* The bits of two fixnums can be combined as the words they are: the tag
- * bit is 0 in both, and stays 0. */
-PRIMITIVE(p_logand)
+/* The bits of integers, combined place by place. Those of two fixnums can
+ * be combined as the words they are: the tag bit is 0 in both, and stays
+ * 0. An integer below zero has a 1 in every place above its size, however
+ * long it is (integer.c). */
+static lisp combined(char how, lisp bits, unsigned argc, lisp *argv)
 {
-    lisp bits = lisp_fixnum(-1);
-
-    for (unsigned i = 0; i < argc; i++) {
-        INTEGER(argv[i]);
-        bits &= argv[i];
+    for (unsigned i = 0; i < argc && bits != NIL; i++) {
+        ANY_INTEGER(argv[i]);
+        bits = lisp_integer_bits(how, bits, argv[i]);
     }
     return bits;
+}
+
+PRIMITIVE(p_logand)
+{
+    return combined('&', lisp_fixnum(-1), argc, argv);
 }
 
 PRIMITIVE(p_logior)
 {
-    lisp bits = 0;
-
-    for (unsigned i = 0; i < argc; i++) {
-        INTEGER(argv[i]);
-        bits |= argv[i];
-    }
-    return bits;
+    return combined('|', lisp_fixnum(0), argc, argv);
 }
 
 PRIMITIVE(p_logxor)
 {
-    lisp bits = 0;
-
-    for (unsigned i = 0; i < argc; i++) {
-        INTEGER(argv[i]);
-        bits ^= argv[i];
-    }
-    return bits;
+    return combined('^', lisp_fixnum(0), argc, argv);
 }
 
 PRIMITIVE(p_lognot)
 {
-    INTEGER(argv[0]);
-    return ~argv[0] & ~1ULL;
+    ANY_INTEGER(argv[0]);
+    return lisp_is_fixnum(argv[0]) ? ~argv[0] & ~1ULL : lisp_integer_subtract(lisp_fixnum(-1), argv[0]);
 }
 
+/* (ash integer count): the integer moved up by so many bits, or down by
+ * so many when the count is below zero. A count that is no fixnum moves
+ * every bit out at the low end, or is more than the heap has room for. */
 PRIMITIVE(p_ash)
 {
-    int64_t n, count, shifted;
-
-    INTEGER(argv[0]);
-    INTEGER(argv[1]);
-    n = lisp_fixnum_value(argv[0]);
-    count = lisp_fixnum_value(argv[1]);
-    if (count <= 0)
-        return lisp_fixnum(count < -62 ? -(n < 0) : n >> -count);
-    if (!n)
-        return argv[0];
-    if (count > 62)
-        return too_large();
-    shifted = (int64_t)((uint64_t)n << count);
-    if (shifted >> count != n || shifted > LISP_FIXNUM_MAX || shifted < -LISP_FIXNUM_MAX - 1)
-        return too_large();
-    return lisp_fixnum(shifted);
+    ANY_INTEGER(argv[0]);
+    ANY_INTEGER(argv[1]);
+    if (lisp_is_fixnum(argv[1]))
+        return lisp_integer_shift(argv[0], lisp_fixnum_value(argv[1]));
+    if (lisp_integer_sign(argv[1]) < 0 || argv[0] == lisp_fixnum(0))
+        return lisp_fixnum(lisp_integer_sign(argv[0]) < 0 ? -1 : 0);
+    return lisp_fail_as("STORAGE-CONDITION", NULL, 0, "the heap is full: there is no room for an integer that large");
 }
 
 /* Characters, strings and vectors. */
@@ -966,6 +1008,8 @@ PRIMITIVE(p_code_char)
 {
     int64_t code;
 
+    if (lisp_is(argv[0], LISP_BIGNUM)) /* past every code, as a fixnum above the limit is */
+        return NIL;
     INTEGER(argv[0]);
     code = lisp_fixnum_value(argv[0]);
     if (code < 0 || code >= LISP_CODE_LIMIT || (code & ~0x7ffLL) == 0xd800)
@@ -1299,12 +1343,12 @@ PRIMITIVE(p_digit_char)
     int64_t weight;
     int radix;
 
-    if (!lisp_is_fixnum(argv[0]) || lisp_fixnum_value(argv[0]) < 0)
+    if (!lisp_is_integer(argv[0]) || lisp_integer_sign(argv[0]) < 0)
         return lisp_wants("an integer that is not negative", "(INTEGER 0)", argv[0]);
     radix = radix_of(argc, argv);
     if (!radix)
         return NIL;
-    weight = lisp_fixnum_value(argv[0]);
+    weight = lisp_is_fixnum(argv[0]) ? lisp_fixnum_value(argv[0]) : radix;
     if (weight >= radix)
         return NIL;
     return lisp_character((uint32_t)(weight < 10 ? '0' + weight : 'A' + weight - 10));
@@ -1862,34 +1906,47 @@ PRIMITIVE(p_gensym)
 {
     struct lisp_symbol *counter = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*GENSYM-COUNTER*", 1));
     int counted = !argc || lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING); /* the counter's number, which goes up */
-    lisp number = counted ? counter->value : argv[0];
-    uint32_t name[24] = { 'G' }, *chars = name;
-    uint64_t before = 1;
-    char digits[20];
-    unsigned n = 0;
+    lisp number = counted ? counter->value : argv[0], next;
+    uint32_t name[24] = { 'G' }, own[20], *chars = name;
+    const uint32_t *digits = own; /* of the number, the highest first */
+    uint64_t before = 1, n = 0;
 
-    if (!counted && (!lisp_is_fixnum(number) || lisp_fixnum_value(number) < 0))
-        return lisp_wants("a string or an integer that is not negative", "(OR STRING (INTEGER 0))", number);
-    if (counted &&
-        (!lisp_is_fixnum(number) || lisp_fixnum_value(number) < 0 || lisp_fixnum_value(number) == LISP_FIXNUM_MAX))
-        return lisp_type_error(number, lisp_type("(INTEGER 0 #)", (int64_t)LISP_FIXNUM_MAX - 1),
-                               "*GENSYM-COUNTER* is ~S, and GENSYM counts with an integer that is not negative",
-                               number);
-    for (uint64_t c = (uint64_t)lisp_fixnum_value(number); c || !n; c /= 10)
-        digits[n++] = (char)('0' + c % 10);
-    if (argc && counted) { /* a string: the name is as long as the two together */
-        const struct lisp_string *prefix = lisp_as_string(argv[0]);
+    if (!lisp_is_integer(number) || lisp_integer_sign(number) < 0)
+        return counted ? lisp_type_error(number, lisp_type("(INTEGER 0)"),
+                                         "*GENSYM-COUNTER* is ~S, and GENSYM counts with an integer that is not negative",
+                                         number)
+                       : lisp_wants("a string or an integer that is not negative", "(OR STRING (INTEGER 0))", number);
+    if (lisp_is_fixnum(number)) {
+        for (uint64_t c = (uint64_t)lisp_fixnum_value(number); c || !n; c /= 10)
+            own[19 - n++] = (uint32_t)('0' + c % 10);
+        digits = own + 20 - n;
+    } else {
+        lisp text = lisp_integer_digits(number, 10);
 
-        before = lisp_length(prefix->header);
+        if (text == NIL)
+            return NIL;
+        digits = lisp_as_string(text)->chars;
+        n = lisp_length(lisp_as_string(text)->header);
+    }
+    if ((argc && counted) || n > 23) { /* a string, or a number of many digits: the name is as long as the two together */
+        const struct lisp_string *prefix = argc && counted ? lisp_as_string(argv[0]) : NULL;
+
+        before = prefix ? lisp_length(prefix->header) : 1;
         if (!lisp_heap_room(2 * (1 + (before + n + 1) / 2)))
             return no_room();
         chars = lisp_as_string(lisp_make_string(NULL, before + n))->chars;
-        memcpy(chars, prefix->chars, before * sizeof chars[0]);
+        if (prefix)
+            memcpy(chars, prefix->chars, before * sizeof chars[0]);
+        else
+            chars[0] = 'G';
     }
-    for (unsigned i = 0; i < n; i++)
-        chars[before + i] = (uint8_t)digits[n - 1 - i];
-    if (counted)
-        counter->value += lisp_fixnum(1);
+    memcpy(chars + before, digits, n * sizeof chars[0]);
+    if (counted) {
+        next = lisp_integer_add(number, lisp_fixnum(1));
+        if (next == NIL)
+            return NIL;
+        counter->value = next;
+    }
     return lisp_make_symbol(chars, before + n);
 }
 
@@ -2278,11 +2335,6 @@ static int same_shape(const struct lisp_array *a, const struct lisp_array *b)
     return a->total == b->total;
 }
 
-static int is_number(lisp x)
-{
-    return lisp_is_fixnum(x) || lisp_is_float(x);
-}
-
 static int equalp(lisp a, lisp b)
 {
     struct lisp_array v, w;
@@ -2348,7 +2400,7 @@ PRIMITIVE(p_equalp)
  * it keeps for as long as it is there, since nothing in the heap moves
  * and a world that was saved comes back with every object where it was
  * (%ADDRESS, below). A double float is its bits, of which two objects can
- * hold the same. For EQUAL it is made of the characters of a string and of
+ * hold the same, and a bignum its pieces. For EQUAL it is made of the characters of a string and of
  * the first elements of a list, and for EQUALP of those without the case
  * of their letters, of the elements of a vector, and of a number's worth,
  * since 1 and 1.0 are one key there. */
@@ -2369,23 +2421,20 @@ static uint64_t mixed(uint64_t x)
  * double float, which every single float has exactly. */
 static uint64_t number_hash(lisp x)
 {
-    uint64_t bits, whole;
-    int exponent;
+    uint64_t bits;
+    int64_t whole;
 
     if (lisp_is_fixnum(x))
         return mixed((uint64_t)lisp_fixnum_value(x));
-    bits = float_bits(x, 1);
+    if (lisp_is(x, LISP_BIGNUM)) /* a double float that is the same number, when there is one, has its bits as its number */
+        return lisp_integer_float(1, x, &bits) && !lisp_integer_compare_float(x, 1, bits) ? mixed(bits)
+                                                                                           : mixed(lisp_integer_hash(x));
+    float_bits(x, 1, &bits);
     if (!(bits << 1))
         return mixed(0);
-    exponent = (int)((bits >> 52) & 0x7ff) - 1075;
-    whole = (bits & ((1ULL << 52) - 1)) | (1ULL << 52);
-    if (exponent >= 0 && exponent <= 9)
-        whole <<= exponent;
-    else if (exponent < 0 && exponent >= -52 && !(whole & ((1ULL << -exponent) - 1)))
-        whole >>= -exponent;
-    else
-        return mixed(bits);
-    return mixed(bits >> 63 ? (uint64_t) - (int64_t)whole : whole);
+    if (lisp_float_whole(1, bits, LISP_ROUND_TO_ZERO) == bits && lisp_float_integer(1, bits, &whole))
+        return mixed((uint64_t)whole);
+    return mixed(bits);
 }
 
 static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
@@ -2430,6 +2479,8 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
         return mixed(lisp_as_cons(lisp_as_structure(x)->type)->car);
     if (lisp_is(x, LISP_DOUBLE))
         return mixed(lisp_as_double(x)->bits);
+    if (lisp_is(x, LISP_BIGNUM))
+        return mixed(lisp_integer_hash(x));
     return mixed(x);
 }
 
@@ -2671,17 +2722,19 @@ static void random_keep(lisp state, const uint64_t *s)
  * limit itself not among them, each as likely as any other. Below an
  * integer it is what is left of a number of 64 bits after dividing by the
  * limit, and a number from the uneven stretch at the low end is thrown
- * away for another. Below a float it is the limit times one of the 2^24
+ * away for another. Below an integer that is no fixnum it is as many
+ * bits as the limit has, thirty-two at a time, and a number that is not
+ * below the limit is thrown away. Below a float it is the limit times one of the 2^24
  * fractions from 0 to 1 that are as far from one another, 2^53 of them for
  * a double float, and a product that was rounded up to the limit itself
  * is thrown away. */
 PRIMITIVE(p_random)
 {
     lisp limit = argv[0];
-    uint64_t s[4], n, bits = 0;
+    uint64_t s[4], n, bits = 0, limit_bits;
     int wide = lisp_is(limit, LISP_DOUBLE);
 
-    if ((!lisp_is_fixnum(limit) && !lisp_is_float(limit)) || order(limit, lisp_fixnum(0)) <= 0)
+    if (!is_number(limit) || order(limit, lisp_fixnum(0)) <= 0)
         return lisp_type_error(limit, lisp_type("(OR (INTEGER 1) (FLOAT (0)))"),
                                "RANDOM wants an integer or a float above zero, and ~S is not one", limit);
     if (!random_state(argv[1], argv[2], s))
@@ -2695,12 +2748,32 @@ PRIMITIVE(p_random)
         random_keep(argv[1], s);
         return lisp_fixnum((int64_t)(bits % n));
     }
+    if (lisp_is(limit, LISP_BIGNUM)) {
+        lisp number;
+
+        n = lisp_integer_length(limit);
+        do {
+            number = lisp_fixnum(0);
+            for (uint64_t left = n; left && number != NIL; left -= left < 32 ? left : 32) {
+                unsigned take = left < 32 ? (unsigned)left : 32;
+
+                number = lisp_integer_shift(number, take);
+                if (number != NIL)
+                    number = lisp_integer_add(number, lisp_fixnum((int64_t)(random_next(s) >> (64 - take))));
+            }
+            if (number == NIL)
+                return NIL;
+        } while (lisp_integer_compare(number, limit) >= 0);
+        random_keep(argv[1], s);
+        return number;
+    }
+    limit_bits = own_bits(limit);
     do {
         n = random_next(s) >> (wide ? 11 : 40);
         if (n) /* the fraction: the integer as a float, moved down by 24 places or by 53 */
             n = lisp_float_of_integer(wide, (int64_t)n) - (wide ? 53ULL << 52 : 24ULL << 23);
-        lisp_float_multiply(wide, float_bits(limit, wide), n, &bits);
-    } while (lisp_float_compare(wide, bits, float_bits(limit, wide)) >= 0);
+        lisp_float_multiply(wide, limit_bits, n, &bits);
+    } while (lisp_float_compare(wide, bits, limit_bits) >= 0);
     random_keep(argv[1], s);
     return float_of(wide, bits);
 }
@@ -2742,13 +2815,14 @@ PRIMITIVE(p_random_seed)
  * generic function is a STANDARD-GENERIC-FUNCTION and no plain FUNCTION.
  * An array is a STRING, a BIT-VECTOR or a VECTOR when it has one
  * dimension, by what it holds, and an ARRAY otherwise.
- * A float is a SINGLE-FLOAT or a DOUBLE-FLOAT. What has no class of its
- * own is a T: a thread, a lock, an event. */
+ * A float is a SINGLE-FLOAT or a DOUBLE-FLOAT, and an integer an INTEGER
+ * when it is a fixnum and a BIGNUM when it is none. What has no class of
+ * its own is a T: a thread, a lock, an event. */
 PRIMITIVE(p_type_of)
 {
     static const char *const names[] = { "INTEGER", "CHARACTER", "NULL",    "SYMBOL",       "CONS",         "STRING",
                                          "VECTOR",  "FUNCTION",  "PACKAGE", "SINGLE-FLOAT", "DOUBLE-FLOAT", "T",
-                                         "BIT-VECTOR", "ARRAY" };
+                                         "BIT-VECTOR", "ARRAY", "BIGNUM" };
     static lisp symbols[sizeof names / sizeof names[0]]; /* found once in a boot: symbols of COMMON-LISP, which stay */
     lisp x = lisp_carried(argv[0]) ? lisp_carried(argv[0]) : argv[0];
     struct lisp_array a;
@@ -2771,6 +2845,7 @@ PRIMITIVE(p_type_of)
         : lisp_is(x, LISP_PACKAGE)    ? 8
         : lisp_is_single(x)           ? 9
         : lisp_is(x, LISP_DOUBLE)     ? 10
+        : lisp_is(x, LISP_BIGNUM)     ? 14
                                       : 11;
     if (!symbols[i])
         symbols[i] = lisp_symbol_in(lisp_roots.common_lisp, names[i], 1);
@@ -3838,6 +3913,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "KEYWORDP", p_keywordp, 1, 1 },
     { "CONSTANTP", p_constantp, 1, 2 },
     { "INTEGERP", p_integerp, 1, 1 },
+    { "%FIXNUMP", p_fixnump, 1, 1 },
     { "NUMBERP", p_numberp, 1, 1 },
     { "FLOATP", p_floatp, 1, 1 },
     { "CHARACTERP", p_characterp, 1, 1 },
@@ -3866,6 +3942,8 @@ const struct lisp_primitive lisp_primitives[] = {
     { "FLOAT", p_float, 1, 2 },
     { "SQRT", p_sqrt, 1, 1 },
     { "ISQRT", p_isqrt, 1, 1 },
+    { "INTEGER-LENGTH", p_integer_length, 1, 1 },
+    { "%GCD", p_gcd, 2, 2 },
     { "%TIMES", p_times, 1, 1 },
     { "EXP", p_exp, 1, 1 },
     { "LOG", p_log, 1, 2 },
