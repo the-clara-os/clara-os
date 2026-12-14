@@ -9160,12 +9160,18 @@ list among the parameters of DEFTYPE.
 - **`make test`** passes in 869 s, and `make sanitize` in
   107 s. Two emulated GC stress boots of this build and two of
   main ran at once: 847 s and 862 s against main's 878 and 881, 3% less.
-  0.0.160 was 7% less than main. The first pass makes 120,913 collections
-  in 770 texts, where 0.0.160 makes 105,696 in 767. That pass walks the
-  code and makes a collection at every step, and MAKE-CONDITION now asks
-  the types above a condition's own for their defaults each time. I did
-  not measure how the 15,217 more divide between the three new texts
-  and the texts that were there and make a condition.
+  0.0.160 was 7% less than main. The first pass, which walks the code
+  with a collection at every safe point, makes 120,913 collections in
+  770 texts, where 0.0.160 makes 105,696 in 767. Native boots of three
+  variants say where the 15,217 come from:
+  - The three new texts make 5,961.
+  - The three lines that give MAKE-CONDITION its defaults make 7,099 in
+    the 767 texts that were there. They ask every type above a
+    condition's own, for every condition that is made.
+  - The other 2,150 are DEFINE-CONDITION's longer expansion.
+  - Two cheaper ways to ask did not help. A type that keeps what it
+    found until the next definition saves 938. A loop that only a type
+    with defaults reaches saves none.
 
 ## Conventions
 

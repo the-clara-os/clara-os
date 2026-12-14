@@ -8605,12 +8605,13 @@ Infrastructure, done:
     0.0.160's holds 1,017. The AArch64 kernel is 961,024 bytes, 1,536
     more. `make test` took 869 s, where 0.0.160's took 864. A function
     calls itself as deep as it did.
-    - MAKE-CONDITION asks the types above a condition's own for their
-      defaults each time one is made. The GC stress boot's first pass
-      walks the code and makes a collection at every step: 120,913
-      collections in 770 texts, where 0.0.160 makes 105,696 in 767. I
-      did not measure how the 15,217 more divide between the three new
-      texts and the texts that were there and make a condition.
+    - The GC stress boot's first pass makes 120,913 collections in 770
+      texts, where 0.0.160 makes 105,696 in 767. Of the 15,217 more,
+      the three new texts make 5,961. MAKE-CONDITION makes 7,099 in the
+      texts that were there: it asks the types above a condition's own
+      for their defaults each time one is made. DEFINE-CONDITION's
+      longer expansion makes the other 2,150. DESIGN.md says what I
+      tried against the 7,099.
     - Two emulated boots of each build at once take 847 s and 862 s,
       against main's 878 and 881: 3% less than main, where 0.0.160 was
       7% less.
