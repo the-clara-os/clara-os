@@ -8711,6 +8711,58 @@ Infrastructure, done:
     - What a loaded file prints goes to the serial port (issue #391).
   - DESIGN.md says what I chose, and why ("Jaid loads a file, and a
     file gets another name").
+- **The bar has the title of every window** (2026-12-14, version
+  0.0.165). The bar had the titles of the windows that were minimized.
+  It has the title of every window now, and a click on one brings its
+  window to the top, however many windows lie over it. Julio's issue
+  #419.
+  - The titles stand in the order in which the windows were opened. A
+    title stays where it is while the windows come to the top and leave
+    it.
+  - The title of the window that has the focus stands on the lit ground
+    of its band, and in its letters. The titles of the other windows on
+    the screen stand on the dim ground, and the title of a window that
+    was minimized on the bar's own.
+  - A click on the title of a window that was minimized brings it back,
+    as before. A click on the title of the window that is on top
+    changes nothing.
+  - **What it cost.** lisp/windows.lisp has 111 functions, where
+    0.0.164's has 110. The kernel is as large as it was, and the heap
+    holds 1,027 KiB after boot.lisp, as before. `make test` took 895 s,
+    where 0.0.164's took 883. The GC stress boot's first pass makes
+    120,917 collections, where two runs of 0.0.164 make 120,905 and
+    120,929.
+  - **How I checked it.**
+    - The host tests hold every pixel of the screen against a rule
+      after each thing that they do. The rule has the bar's titles in
+      their order and each on its ground now (`bar-places`,
+      `bar-rule`). They make 135,008 checks under SBCL 2.6.10 and
+      135,000 under SBCL 2.6.0 in CI's container, and none fails. 18
+      are new.
+    - The walk of random steps over the desk clicks titles in the bar,
+      and counts the clicks that bring a window to the top. It is 200
+      steps long now, from a seed with which it comes to every kind of
+      step. I tried 25 seeds at that length: no pixel was wrong at
+      any of the 2,500 looks.
+    - tools/session.txt has six entries more. The three machines of
+      `make test` click a title of a window that lies under another,
+      and the title of one that was minimized, and look at the ground
+      of each title on the screen.
+    - `make test` passes in 895 s, and `make sanitize` in 113 s.
+    - I planted 19 mistakes in lisp/windows.lisp, one at a time. The
+      host tests stopped 18. One passed: a place of 7 to 12 pixels got
+      a ground. The test of narrow places has places of 10 pixels now,
+      and stops it.
+    - That test failed in CI's container the first time. SBCL's name
+      is longer there, and left the bar less room. The bar says a name
+      of the tests' own in that test now, as it does for the walk.
+  - **What I left.**
+    - With many windows the titles share the bar's room and are cut
+      short, and a narrow screen has none (issue #368). Every window
+      has a title there now, so that comes sooner.
+    - No key goes through the titles (issue #365).
+  - DESIGN.md says what I chose, and why ("The bar has the title of
+    every window").
 
 Infrastructure, for sessions with budget left over:
 

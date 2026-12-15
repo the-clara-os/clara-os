@@ -4767,7 +4767,9 @@ minimized, and resized."
   A screen so narrow that the system's name leaves no room has no titles,
   and `raise-window` brings a window back there; nothing else was done
   for it, since the name is twenty letters and such a screen is the
-  tests' (issue #368).
+  tests' (issue #368). Since 0.0.165 the bar has the title of every
+  window, in the order in which the windows were opened (issue #419:
+  "The bar has the title of every window", below).
 - Alt with Tab goes through the windows on the screen and leaves the
   minimized ones where they are. A key that brought them back in their
   turn would bring back with the second press what the first had put
@@ -9298,6 +9300,80 @@ key in Jaid, and the second needed something of the language first.
   thread that MAKE-THREAD had listed and not started yet. A test that
   waits for the thread of a file found one so, once. Such a thread is
   alive now.
+
+## The bar has the title of every window (decided for issue #419, 2026-12-14)
+
+Julio's issue: "Keeps track of open windows in the window manager bar,
+even if the window is not minimized." And: "Clicking on a window on the
+bar will bring that window to the foreground and into focus."
+
+- **Every window has a place in the bar**, on the screen or not. The
+  places are the ones that the minimized windows had (issue #99):
+  between the button and what the right-hand end says, 144 pixels each
+  at the most, and narrower when there are more windows than the bar
+  has room for at that.
+- **The titles stand in the order in which the windows were opened.**
+  The titles of the minimized windows stood in the order in which they
+  left the screen, which says nothing of a window that never left.
+  From the top down, every click would move every title. As opened, a
+  title stays where it is until a window that was opened before its own
+  closes, so it is found where it was. `*made*` has that order already,
+  the newest first, and the bar reads it (`bar-windows`): there is no
+  second list to keep in step.
+- **The ground says where the window is.** The title of the window that
+  has the focus stands on the lit ground of its band, in the band's
+  letters. The others on the screen stand on the dim ground of theirs.
+  A window that was minimized has no band, and its title stands on the
+  bar's own ground, as it did. So the bar says which window is typed
+  into, and which windows a click brings back to the screen.
+- **A click on a title brings its window to the top**, where it has the
+  focus: `raise` for a window on the screen, `come-back` for one that
+  was minimized.
+- **A click on the title of the window that is on top changes
+  nothing.** Other systems minimize the window then. Here the `-` of
+  the band does that, and a second click by mistake would put away what
+  the first brought up.
+- **`minimized-windows` keeps its order**, the window that has been away
+  longest first. That was the order of the titles, and the manual said
+  so. It says what the order is now.
+- **The bar is drawn again when the focus moves.** `raise`, `unlink`
+  and `open-window` say `bar-damaged`, as whatever changed a title did.
+- **A place of 12 pixels or less has its line and nothing else**, as
+  before. It is still clicked.
+
+### What I left
+
+- With many windows the titles share the bar's room and are cut short,
+  and a screen that leaves no room has none (issue #368). Every window
+  has a title there now, so that comes sooner than it did.
+- No key goes through the titles, or brings a window back (issue #365).
+
+### How I checked it
+
+- The host tests hold every pixel of the screen against a rule after
+  each thing that they do (`wrong-pixels`). The rule's `bar-places` gives
+  each title its place and its ground, and `bar-rule` the pixels of the
+  bar. New tests open, minimize, raise, rename and close windows, click
+  their titles, and look at the order and the grounds after each.
+  135,008 checks under SBCL 2.6.10 and 135,000 under SBCL 2.6.0, none
+  failed.
+- The walk of random steps clicks in the bar. Its count of clicks that
+  brought a window back fell under what the test asks, since most
+  titles are of windows on the screen now.
+  The walk counts the clicks that bring a window to the top as well, is
+  200 steps long, and begins from a seed with which it comes to all of
+  it. With 25 seeds at that length no pixel was wrong at any of the
+  2,500 looks.
+- tools/session.txt clicks titles at a kernel, on the three machines of
+  `make test`: the title of a window under another, and of one that was
+  minimized. It reads the ground of each title from the screen.
+- I planted 19 mistakes in lisp/windows.lisp, one at a time. The host
+  tests stopped 18. A ground in a place of 7 to 12 pixels passed, and
+  the test of narrow places has such places now.
+- That test failed in CI's container the first time: SBCL's name is
+  longer there, and left the bar less room. The bar says a name of the
+  tests' own in that test now, as it does for the walk.
+- `make test` passes in 895 s and `make sanitize` in 113 s.
 
 ## Conventions
 

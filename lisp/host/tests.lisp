@@ -8523,33 +8523,47 @@
             (push (cons words at) says)
             (setq end (- at 16))))))))
 
-;; The windows that were minimized have their titles in the bar, between
-;; the button and what the right-hand end says, each in a place of its own:
-;; 144 pixels wide, or as many as there are for each when that is fewer.
-;; How wide such a place is, and after that each title with where its place
-;; begins; NIL when there is no such window, or no room.
+;; The windows have their titles in the bar, between the button and what
+;; the right-hand end says, in the order in which they were opened, each in
+;; a place of its own: 144 pixels wide, or as many as there are for each
+;; when that is fewer. How wide such a place is, and after that for each
+;; window its title, where its place begins, and the ground that the title
+;; stands on: the lit one for the window that has the focus, the dim one
+;; for another that is on the screen, and the bar's own for one that was
+;; minimized. NIL when there is no window, or no room.
 (defun bar-places (says)
-  (let* ((windows (clara.windows:minimized-windows))
+  (let* ((on-screen (clara.windows:windows)) (away (clara.windows:minimized-windows))
+         (windows (remove-if-not (lambda (window) (or (member window on-screen) (member window away)))
+                                 (reverse clara.windows::*made*)))
          (end (if says (- (reduce #'min (mapcar #'cdr says)) 16) (- *desk-width* 8)))
          (wide (if windows (min 144 (floor (- end 112) (length windows))) 0)))
     (and (plusp wide)
          (cons wide (loop for window in windows
                           for left from 112 by wide
-                          collect (cons (clara.windows:window-title window) left))))))
+                          collect (list (clara.windows:window-title window) left
+                                        (cond ((eq window (first on-screen)) +lit+)
+                                              ((member window on-screen) +dim+)
+                                              (t +paper+))))))))
 
 ;; What the bar puts at a place: its button's word, what its right-hand end
-;; says, and for each window that was minimized a line of twelve pixels
-;; where its place begins, and its title 8 pixels on, cut 4 short of the
-;; next place.
+;; says, and for each window a line of twelve pixels where its place
+;; begins, its ground from 4 pixels on to 2 short of the next place, in all
+;; rows of the bar but the two at the top and the two at the bottom, and
+;; its title 8 pixels on, cut 4 short of the next place: in the colour of
+;; paper on the lit ground, and in ink on the others.
 (defun bar-rule (x y says &optional places)
   (cond ((>= y 20) nil)
         ((label-rule "Applications" (- x 8) y 20 +ink+ +paper+))
         ((loop for (words . at) in says
                thereis (label-rule words (- x at) y 20 +ink+ +paper+)))
-        ((loop for (title . left) in (cdr places)
+        ((loop for (title left ground) in (cdr places)
                thereis (cond ((= x left) (and (<= 4 y 15) +dim+))
-                             ((and (> (car places) 12) (<= (+ left 8) x) (< x (+ left (car places) -4)))
-                              (label-rule title (- x left 8) y 20 +ink+ +paper+)))))
+                             ((<= (car places) 12) nil)
+                             ((and (<= (+ left 8) x) (< x (+ left (car places) -4))
+                                   (label-rule title (- x left 8) y 20 (if (= ground +lit+) +paper+ +ink+)
+                                               (if (<= 2 y 17) ground +paper+))))
+                             ((and (<= (+ left 4) x) (< x (+ left (car places) -2)) (<= 2 y 17))
+                              ground))))
         (t +paper+)))
 
 ;; The launcher's list, when it is open: its names, the applications and
@@ -9510,61 +9524,96 @@
   (clara.windows:pointer-moved x y 1)
   (clara.windows:pointer-moved x y 0))
 
-;; What the bar calls the windows that were minimized, from the left.
+;; What the bar calls the windows, from the left, and the ground that each
+;; title stands on.
 (defun bar-titles ()
-  (mapcar #'car (cdr (bar-places (bar-says)))))
+  (mapcar #'first (cdr (bar-places (bar-says)))))
 
-;; The bar has the titles of the windows that were minimized, in the order
-;; in which they left the screen, each in a place of its own, and a click
-;; on one brings its window back, on top. What is typed meanwhile is for
-;; the window that is on top, and nobody's when none is on the screen.
+(defun bar-grounds ()
+  (mapcar #'third (cdr (bar-places (bar-says)))))
+
+;; Where the place of the window of that number begins in the bar, counted
+;; from 0.
+(defun bar-left (number)
+  (second (nth number (cdr (bar-places (bar-says))))))
+
+;; The bar has the titles of the windows, in the order in which they were
+;; opened, each in a place of its own: on the lit ground for the window
+;; that has the focus, on the dim one for the others on the screen, and on
+;; the bar's own for one that was minimized. A click on a title brings its
+;; window to the top: from under the others, or back onto the screen. What
+;; is typed meanwhile is for the window that is on top, and nobody's when
+;; none is on the screen.
 (new-desk :width 480 :height 110)
+(check nil (bar-titles))
 (let* ((typed nil) (long "The third, whose title is longer than its place")
        (one (clara.windows:open-window "One" 100 30 :x 20 :y 50 :close #'list))
+       (alone (list (bar-titles) (bar-grounds) (car (bar-places (bar-says))) (wrong-pixels)))
        (two (clara.windows:open-window "Two" 100 30 :x 60 :y 60 :key (lambda (code) (push code typed))))
        (three (clara.windows:open-window long 100 30 :x 100 :y 70)))
-  (check nil (bar-titles))
+  (check (list '("One") (list +lit+) 144 0) alone)   ; a place is 144 pixels wide while the bar has room
+  (check (list (list "One" "Two" long) (list +dim+ +dim+ +lit+) 0) (list (bar-titles) (bar-grounds) (wrong-pixels)))
+  (check t (< 12 (car (bar-places (bar-says))) 144)) ; three places share what room the bar has
   (clara.windows:minimize-window three)
-  (check (list (list long) 144 (list two one) (list three) 0)
-         (list (bar-titles) (car (bar-places (bar-says))) (clara.windows:windows) (clara.windows:minimized-windows)
-               (wrong-pixels)))
+  (check (list (list "One" "Two" long) (list +dim+ +lit+ +paper+) (list two one) (list three) 0)
+         (list (bar-titles) (bar-grounds) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
   (clara.windows:key-typed 97)                   ; for the one that is on top now
   (clara.windows:minimize-window one)            ; one that others lie over
-  (check (list (list long "One") (list two)) (list (bar-titles) (clara.windows:windows)))
+  (check (list (list "One" "Two" long) (list +paper+ +lit+ +paper+) (list two))
+         (list (bar-titles) (bar-grounds) (clara.windows:windows)))
   (clara.windows:minimize-window two)
-  (check (list (list long "One" "Two") nil (list three one two) 0)
-         (list (bar-titles) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
-  (check t (< (car (bar-places (bar-says))) 144)) ; three places share what room the bar has
+  (check (list (list "One" "Two" long) (list +paper+ +paper+ +paper+) nil (list three one two) 0)
+         (list (bar-titles) (bar-grounds) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
   (clara.windows:key-typed 98)                   ; nobody has the focus
   (clara.windows:key-typed (+ clara.input:+alt+ 9)) ; and Alt with Tab has no window to bring up
   (check '((97) nil) (list typed (clara.windows:windows)))
-  (click-at (+ (cdr (second (cdr (bar-places (bar-says))))) 20) 10) ; the second title
-  (check (list (list long "Two") (list one) 0) (list (bar-titles) (clara.windows:windows) (wrong-pixels)))
+  (click-at (+ (bar-left 1) 20) 10)              ; the second title
+  (check (list (list +paper+ +lit+ +paper+) (list two) 0) (list (bar-grounds) (clara.windows:windows) (wrong-pixels)))
   (click-at 112 0)                               ; the first pixel of the first place
-  (check (list (list "Two") (list three one)) (list (bar-titles) (clara.windows:windows)))
-  (click-at (+ 112 144) 19)                      ; behind the one place that is left: the bar
+  (check (list (list +lit+ +dim+ +paper+) (list one two)) (list (bar-grounds) (clara.windows:windows)))
+  (click-at (+ 112 (* 3 (car (bar-places (bar-says))))) 19) ; behind the last place: the bar
   (click-at 300 30)                              ; and under the bar: the desk
-  (check (list (list "Two") (list three one)) (list (bar-titles) (clara.windows:windows)))
-  (click-at (+ 112 143) 19)                      ; the last pixel of that place, in the last row of the bar
-  (check (list nil (list two three one) 0) (list (bar-titles) (clara.windows:windows) (wrong-pixels)))
+  (check (list (list +lit+ +dim+ +paper+) (list one two)) (list (bar-grounds) (clara.windows:windows)))
+  (click-at (+ 111 (* 3 (car (bar-places (bar-says))))) 19) ; the last pixel of the last place, in the last row of the bar
+  (check (list (list +dim+ +dim+ +lit+) (list three one two) 0)
+         (list (bar-grounds) (clara.windows:windows) (wrong-pixels)))
+  ;; The title of a window that the others lie over: the window comes to the
+  ;; top, and what is typed is for it. A click on the title of the window
+  ;; that is on top changes nothing.
+  (click-at (+ (bar-left 1) 5) 3)
+  (check (list (list "One" "Two" long) (list +dim+ +lit+ +dim+) (list two three one) nil 0)
+         (list (bar-titles) (bar-grounds) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
   (clara.windows:key-typed 99)
   (check '(99 97) typed)
-  ;; A window that is renamed while it is away has the new title in the bar,
-  ;; one that is drawn on shows that when it is back, and one that is closed
-  ;; leaves the bar.
+  (click-at (+ (bar-left 1) 5) 3)
+  (check (list (list +dim+ +lit+ +dim+) (list two three one) 0)
+         (list (bar-grounds) (clara.windows:windows) (wrong-pixels)))
+  ;; RAISE-WINDOW and Alt with Tab move the lit ground as a click does.
+  (clara.windows:raise-window one)
+  (check (list (list +lit+ +dim+ +dim+) (list one two three) 0)
+         (list (bar-grounds) (clara.windows:windows) (wrong-pixels)))
+  (clara.windows:key-typed (+ clara.input:+alt+ 9))
+  (check (list (list +dim+ +dim+ +lit+) (list three one two) 0)
+         (list (bar-grounds) (clara.windows:windows) (wrong-pixels)))
+  ;; A window that is renamed has the new title in the bar, on the screen
+  ;; and away; one that is drawn on while it is away shows that when it is
+  ;; back; and one that is closed leaves the bar, and the titles behind its
+  ;; own move up.
+  (clara.windows:rename-window one "First")
+  (check '(("First" "Two" "The third, whose title is longer than its place") 0) (list (bar-titles) (wrong-pixels)))
   (clara.windows:minimize-window three)
   (clara.windows:rename-window three "Third")
-  (check '(("Third") 0) (list (bar-titles) (wrong-pixels)))
+  (check '(("First" "Two" "Third") 0) (list (bar-titles) (wrong-pixels)))
   (clara.draw:fill-rectangle (clara.windows:window-surface three) 0 0 100 30 #x335577)
   (check nil (clara.windows:show three))
-  (click-at 120 10)
-  (check (list nil (list three two one) #x335577 0)
-         (list (bar-titles) (clara.windows:windows) (pixel-at 150 90) (wrong-pixels)))
+  (click-at (+ (bar-left 2) 8) 10)
+  (check (list (list +dim+ +dim+ +lit+) (list three one two) #x335577 0)
+         (list (bar-grounds) (clara.windows:windows) (pixel-at 150 90) (wrong-pixels)))
   (clara.windows:minimize-window three)
   (clara.windows:minimize-window two)
   (let ((pages (clara.host:allocated-pages)))
-    (check (list nil '("Two") (list one) 0 nil 3)
-           (list (clara.windows:close-window three) (bar-titles) (clara.windows:windows) (wrong-pixels)
+    (check (list nil '("First" "Two") (list +lit+ +paper+) (list one) 0 nil 3)
+           (list (clara.windows:close-window three) (bar-titles) (bar-grounds) (clara.windows:windows) (wrong-pixels)
                  (clara.windows:window-surface three) (- pages (clara.host:allocated-pages)))))
   (check-condition error (clara.windows:minimize-window three))
   (check-condition error (clara.windows:raise-window three))
@@ -9573,16 +9622,48 @@
   ;; Alt with Tab goes through the windows that are on the screen, and
   ;; leaves the ones that are away where they are.
   (let ((four (clara.windows:open-window "Four" 60 30 :x 300 :y 60)))
+    (check (list '("First" "Two" "Four") (list +dim+ +paper+ +lit+) 0) (list (bar-titles) (bar-grounds) (wrong-pixels)))
     (clara.windows:key-typed (+ clara.input:+alt+ 9))
-    (check (list (list one four) (list two) 0)
-           (list (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
+    (check (list (list one four) (list two) (list +lit+ +paper+ +dim+) 0)
+           (list (clara.windows:windows) (clara.windows:minimized-windows) (bar-grounds) (wrong-pixels)))
+    ;; A window that is closed while it is on the screen leaves the bar too.
+    (check (list nil '("Two" "Four") (list +paper+ +lit+) (list four) 0)
+           (list (clara.windows:close-window one) (bar-titles) (bar-grounds) (clara.windows:windows) (wrong-pixels)))
     ;; The window manager stops: no window is on the screen or in the bar
     ;; any more, and each is still its thread's to close.
-    (check '(t nil nil) (list (clara.windows:stop) (clara.windows:windows) (clara.windows:minimized-windows)))
+    (check '(t nil nil nil) (list (clara.windows:stop) (clara.windows:windows) (clara.windows:minimized-windows)
+                                  (clara.windows::bar-windows)))
     (check-condition error (clara.windows:raise-window two))
-    (check-condition error (clara.windows:minimize-window one))
-    (mapc #'clara.windows:close-window (list one two four))
+    (check-condition error (clara.windows:minimize-window four))
+    (mapc #'clara.windows:close-window (list two four))
     (check nil clara.windows::*made*)))
+
+;; More windows than the bar has room for at a width that shows a title: a
+;; place of 12 pixels or less has its line and nothing else, at 10 pixels
+;; and with 20 windows more, at fewer than 7. Each is still clicked. The
+;; bar says a name of the tests' own, so that the room which the name
+;; leaves is the same under any SBCL.
+(new-desk :width 300 :height 100)
+(setq *bar-name* "Sys 1"
+      clara.windows::*name* *bar-name*)
+(clara.windows:redraw)
+(let* ((says (bar-says))
+       (room (- (if says (- (reduce #'min (mapcar #'cdr says)) 16) (- *desk-width* 8)) 112))
+       (some (floor room 10)) (most (+ some 20))
+       (windows nil))
+  (flet ((opened (count)
+           (loop while (< (length windows) count)
+                 do (push (clara.windows:open-window (format nil "~D" (length windows)) 40 20
+                                                     :x (* 10 (length windows)) :y 50)
+                          windows))
+           (list (car (bar-places (bar-says))) (wrong-pixels))))
+    (check '(t t) (list (<= 10 (floor room some) 12) (<= 1 (floor room most) 6)))
+    (check (list (floor room some) 0) (opened some))
+    (check (list (floor room most) 0) (opened most))
+    (click-at (+ 112 (* 4 (floor room most))) 10)  ; the fifth place
+    (check (list (nth (- most 5) windows) 0) (list (first (clara.windows:windows)) (wrong-pixels))))
+  (mapc #'clara.windows:close-window windows))
+(setq *bar-name* nil)
 
 ;; What a program has not finished is asked of the windows that are away as
 ;; of the ones on the screen, those after these.
@@ -9597,11 +9678,12 @@
   (mapc #'clara.windows:close-window (list busy other))
   (check '(nil nil 0) (list (clara.windows:unfinished) (clara.windows:minimized-windows) (wrong-pixels))))
 
-;; A desk whose bar has no room beside its button: a window that is
-;; minimized there has no title anywhere, and comes back when somebody
-;; says so.
+;; A desk whose bar has no room beside its button: a window has no title
+;; anywhere there, on the screen or minimized, and one that was minimized
+;; comes back when somebody says so.
 (new-desk :width 118 :height 90)
 (let ((window (clara.windows:open-window "nowhere" 60 30 :x 10 :y 50)))
+  (check (list nil 0) (list (bar-places (bar-says)) (wrong-pixels)))
   (clara.windows:minimize-window window)
   (check (list nil (list window) 0) (list (bar-places (bar-says)) (clara.windows:minimized-windows) (wrong-pixels)))
   (click-at 115 10)
@@ -9892,9 +9974,10 @@
 
 ;; Whatever is done, and in whatever order, the screen is what the rule
 ;; says: windows of both kinds opened, moved, minimized and brought back,
-;; wished as large as the screen and back, given sizes by programs that
-;; answer at once, later, or with a size of their own, and the pointer
-;; taken across them and across the bar with its button down and up. The
+;; brought to the top by their titles in the bar, wished as large as the
+;; screen and back, given sizes by programs that answer at once, later, or
+;; with a size of their own, and the pointer taken across them and across
+;; the bar with its button down and up. The
 ;; bar says a name of the tests' own, since the places of the titles take
 ;; the room that the name leaves, and a click has to come to the same
 ;; under any SBCL, whatever its version is called. The screen is looked at
@@ -9903,9 +9986,10 @@
 (setq *bar-name* "Sys 1"
       clara.windows::*name* *bar-name*)
 (clara.windows:redraw)
-(let ((state (sb-ext:seed-random-state 42)) (wrong 0) (steps 0) (owed nil) (wishes 0) (sizes 0) (away 0) (back 0))
+(let ((state (sb-ext:seed-random-state 4)) (wrong 0) (steps 0) (owed nil) (wishes 0) (sizes 0) (away 0) (back 0)
+      (raised 0))
   (flet ((any (windows) (nth (random (length windows) state) windows)))
-    (dotimes (step 100)
+    (dotimes (step 200)
       (let* ((windows (clara.windows:windows)) (minimized (clara.windows:minimized-windows))
              (all (append windows minimized)))
         (case (if (null all) 0 (random 17 state))
@@ -9954,8 +10038,10 @@
                 (when (clara.windows::window-resize window)
                   (clara.windows:resize-window window (+ 24 (random 200 state)) (+ 1 (random 80 state))))))
           (10 (click-at (+ 112 (random 110 state)) (random 20 state))                     ; the bar
-              (when (< (length (clara.windows:minimized-windows)) (length minimized))
-                (incf back)))
+              (cond ((< (length (clara.windows:minimized-windows)) (length minimized))
+                     (incf back))
+                    ((not (eq (first (clara.windows:windows)) (first windows)))
+                     (incf raised))))
           ((11 13 14) (when windows                     ; the edges of a window, and the boxes of its band
                         (let ((window (any windows)))
                           (multiple-value-bind (x y) (clara.windows:window-position window)
@@ -9969,9 +10055,9 @@
       (incf steps)
       (unless (or (evenp step) (eql (wrong-pixels) 0))
         (incf wrong))))
-  (check '(100 0) (list steps wrong))
+  (check '(200 0) (list steps wrong))
   ;; The walk did come to all of it.
-  (check '(t t t t) (list (> wishes 8) (> sizes 7) (> away 3) (> back 2))))
+  (check '(t t t t t) (list (> wishes 8) (> sizes 7) (> away 3) (> back 2) (> raised 2))))
 (dolist (window (append (clara.windows:windows) (clara.windows:minimized-windows)))
   (clara.windows:close-window window))
 (clara.windows:stop)

@@ -17,11 +17,16 @@
 ;;;; the pointer takes hold of in one window can be let go in another: a
 ;;;; text again, which the program of the first says (CARRY) and the program
 ;;;; of the second is told.
+;;;; The bar has the title of every window, in the order in which the
+;;;; windows were opened, each on the ground that the band of its window has:
+;;;; lit for the one that has the focus, dim for the others on the screen. A
+;;;; click on a title brings its window to the top, where it has the focus,
+;;;; however many windows lie over it.
 ;;;; A window can be put away and brought back, and be given another size.
 ;;;; Its band has a box for each beside the one that closes it: one that
 ;;;; minimizes the window, which leaves the screen while its program goes
-;;;; on, and whose title stands in the bar from then on, where a click
-;;;; brings it back; and one that maximizes it, as large as the screen
+;;;; on, and whose title stands on the bar's own ground from then on, where
+;;;; a click brings it back; and one that maximizes it, as large as the screen
 ;;;; under the bar, and gives it the size that it had when it is clicked
 ;;;; again. The right and the lower edge of a frame, and the corner
 ;;;; between them, are taken hold of like the band, and what moves with the
@@ -112,7 +117,7 @@
 (defconstant +item+ 20)     ; and so is a line of its list
 (defconstant +button+ 112)  ; the bar's button, at its left-hand end, is this wide
 (defconstant +gap+ 16)      ; between two things that the bar's right-hand end says
-(defconstant +slot+ 144)    ; the title of a window that was minimized has a place in the bar that is this wide at the most
+(defconstant +slot+ 144)    ; the title of a window has a place in the bar that is this wide at the most
 (defconstant +band+ 21)     ; from the top of a window's frame to its inside
 (defconstant +box+ 16)      ; a box of the band is this wide, and as high as the band
 (defconstant +hold+ 24)     ; so much of a band is left beside the boxes, to take the window by
@@ -126,8 +131,9 @@
 (defvar *running* nil)      ; the window manager has the screen; in a world that was saved: it had
 (defvar *back* nil)         ; the surface that the screen is put together on
 (defvar *windows* nil)      ; the windows on the screen, the topmost first: that one has the focus
-(defvar *minimized* nil)    ; the windows that were minimized, the one that has been away longest first: the bar has their titles
-(defvar *made* nil)         ; every window that was opened and not closed, on the screen or not
+(defvar *minimized* nil)    ; the windows that were minimized, the one that has been away longest first
+(defvar *made* nil)         ; every window that was opened and not closed, on the screen or not, the newest first:
+                            ;   the bar has their titles the other way round
 (defvar *dirty* nil)        ; rectangles of the screen that are to be put together again, none over another
 (defvar *applications* nil) ; the applications there are, in the order of the launcher's list
 (defvar *commands* nil)     ; and under them the commands, each (name . function), in that order
@@ -267,8 +273,8 @@
     (declare (ignore fill))
     (damaged (- *pointer-x* dx) (- *pointer-y* dy) (+ (- *pointer-x* dx) width) (+ (- *pointer-y* dy) (length edge)))))
 
-;; The bar, from its button on: what the windows that were minimized are
-;; called, and what its right-hand end says.
+;; The bar, from its button on: what the windows are called, and what its
+;; right-hand end says.
 (defun bar-damaged ()
   (damaged +button+ 0 (clara.draw:surface-width *back*) +bar+))
 
@@ -341,24 +347,34 @@
             (setq found (cons (cons x words) found)
                   end (- x +gap+))))))))
 
-;; The windows that were minimized have their titles in the bar, between
-;; its button and what its right-hand end says, in the order in which they
-;; left the screen: each in a place of its own, which a click brings the
-;; window back from. The places are as wide as one another, +SLOT+ pixels,
-;; or less when there are more windows than the bar has room for at that.
-;; This is how wide: 0 when there is no such window, or no room at all.
-(defun slot-width ()
-  (if *minimized*
+;; The windows whose titles the bar has: every one that is on the screen
+;; or was minimized, in the order in which they were opened. A title keeps
+;; its place while other windows come to the top and leave it, and moves to
+;; the left when a window that was opened before its own is closed.
+(defun bar-windows ()
+  (let ((found nil))
+    (dolist (window *made* found)
+      (when (or (window-open window) (member window *minimized*))
+        (setq found (cons window found))))))
+
+;; The windows have their titles in the bar, between its button and what
+;; its right-hand end says: each in a place of its own, which a click
+;; brings the window to the top from. The places are as wide as one
+;; another, +SLOT+ pixels, or less when there are more windows than the bar
+;; has room for at that. This is how wide a place is among COUNT of them: 0
+;; when there is no window, or no room at all.
+(defun slot-width (count)
+  (if (plusp count)
       (let* ((words (bar-words))
              (end (if words (- (car (car words)) +gap+) (- (clara.draw:surface-width *back*) 8))))
-        (max 0 (min +slot+ (floor (- end +button+) (length *minimized*)))))
+        (max 0 (min +slot+ (floor (- end +button+) count))))
       0))
 
 ;; The window whose title the bar has at X, or NIL.
 (defun slot-at (x)
-  (let ((wide (slot-width)))
+  (let* ((windows (bar-windows)) (wide (slot-width (length windows))))
     (and (plusp wide) (>= x +button+)
-         (nth (floor (- x +button+) wide) *minimized*))))
+         (nth (floor (- x +button+) wide) windows))))
 
 (defun paint-desk ()
   (let ((width (clara.draw:surface-width *back*)))
@@ -367,15 +383,21 @@
     (label 8 0 +bar+ "Applications" *ink*)
     (dolist (words (bar-words))
       (label (car words) 0 +bar+ (cdr words) *ink*))
-    ;; A line before the title of each window that was minimized, and the
-    ;; title, cut short where the next place begins.
-    (let ((wide (slot-width)) (x +button+))
+    ;; A line before the title of each window, and the title, cut short
+    ;; where the next place begins. The title of a window that is on the
+    ;; screen stands on the ground that the band of the window has, lit or
+    ;; dim, and in the band's letters; one that was minimized has no band,
+    ;; and its title stands on the bar's own ground.
+    (let* ((windows (bar-windows)) (wide (slot-width (length windows))) (x +button+))
       (when (plusp wide)
-        (dolist (window *minimized*)
-          (clara.draw:fill-rectangle *back* x 4 1 (- +bar+ 8) *dim*)
-          (when (> wide 12)
-            (clara.draw:with-clip (*back* (+ x 8) 0 (- wide 12) +bar+)
-              (label (+ x 8) 0 +bar+ (window-title window) *ink*)))
+        (dolist (window windows)
+          (let ((lit (eq window (car *windows*))) (open (window-open window)))
+            (clara.draw:fill-rectangle *back* x 4 1 (- +bar+ 8) *dim*)
+            (when (> wide 12)
+              (when open
+                (clara.draw:fill-rectangle *back* (+ x 4) 2 (- wide 6) (- +bar+ 4) (if lit *lit* *dim*)))
+              (clara.draw:with-clip (*back* (+ x 8) 0 (- wide 12) +bar+)
+                (label (+ x 8) 0 +bar+ (window-title window) (if lit *paper* *ink*)))))
           (setq x (+ x wide)))))))
 
 ;; The boxes that the band of WINDOW has, from the right: the one that
@@ -520,12 +542,14 @@
     (error "the window ~S is not on the screen" (window-title window)))
   window)
 
-;; It comes to the top, and has the focus.
+;; It comes to the top, and has the focus: its title in the bar is the one
+;; that is lit from now on.
 (defun raise (window)
   (unless (eq window (car *windows*))
     (window-damaged (car *windows*))
     (setq *windows* (cons window (remove window *windows*)))
-    (window-damaged window)))
+    (window-damaged window)
+    (bar-damaged)))
 
 ;; It leaves the screen, and the one below it has the focus.
 (defun unlink (window)
@@ -542,6 +566,7 @@
       (setq *sizing* nil))
     (when *running*
       (window-damaged window)
+      (bar-damaged)
       (when (and top *windows*)
         (window-damaged (car *windows*)))
       (settle))))
@@ -612,6 +637,7 @@
                  *made* (cons window *made*)
                  opened t)
            (window-damaged window)
+           (bar-damaged)
            (settle))
       (unless opened
         (clara.draw:free-surface surface)))
@@ -733,10 +759,9 @@
     (setf (window-title window) title)
     (when (and *running* (window-open window))
       (damaged (1- (window-x window)) (- (window-y window) +band+)
-               (+ (window-x window) (window-width window) 1) (window-y window))
-      (settle))
-    ;; The bar has the title of a window that was minimized.
-    (when (and *running* (member window *minimized*))
+               (+ (window-x window) (window-width window) 1) (window-y window)))
+    ;; The bar has the title too, and has it of a window that was minimized.
+    (when (and *running* (or (window-open window) (member window *minimized*)))
       (bar-damaged)
       (settle)))
   title)
@@ -784,7 +809,7 @@
     (copy-list *windows*)))
 
 ;; The windows that were minimized, the one that has been away longest
-;; first: the order of their titles in the bar.
+;; first.
 (defun minimized-windows ()
   (clara:with-lock-held (*lock*)
     (copy-list *minimized*)))
@@ -804,12 +829,13 @@
 ;;;
 ;;; A window that is minimized leaves the screen and nothing else: its
 ;;; program goes on, draws on its surface as before, and is told nothing.
-;;; What is typed is for the window that is on top then. Its title stands
-;;; in the bar, behind the titles of the ones that left before it, and a
+;;; What is typed is for the window that is on top then. Its title stays
+;;; where it is in the bar, on the bar's own ground from then on, and a
 ;;; click there brings the window back, on top of the others and as its
 ;;; program has drawn it by then; so does RAISE-WINDOW.
 
-;; The window leaves the screen and its title joins the bar. The lock is held.
+;; The window leaves the screen, and its title in the bar loses its ground.
+;; The lock is held.
 (defun minimize (window)
   (setq *minimized* (append *minimized* (list window)))
   (bar-damaged)
@@ -834,9 +860,9 @@
     (error "the window ~S is not on the screen" (window-title window)))
   window)
 
-;; The window leaves the screen, and its title stands in the bar from now
-;; on, where a click brings the window back, as RAISE-WINDOW and
-;; RESTORE-WINDOW do. Its program goes on.
+;; The window leaves the screen. A click on its title in the bar brings
+;; the window back, as RAISE-WINDOW and RESTORE-WINDOW do. Its program goes
+;; on.
 (defun minimize-window (window)
   (clara:with-lock-held (*lock*)
     (when (window-open (present window))
@@ -1049,8 +1075,9 @@
 
 ;; The left button went down at that place. With the launcher's list open
 ;; it picks an application, or none; on the bar's button it opens the list,
-;; and on the title of a window that was minimized it brings that window
-;; back; on a window it brings the window to the top, and then closes it,
+;; and on the title of a window it brings that window to the top, back onto
+;; the screen first when it was minimized; on a window it brings the window
+;; to the top, and then closes it,
 ;; minimizes it, wishes it as large as the screen or as it was, takes hold
 ;; of it or of the size that it has, or is its program's to know about.
 ;; What is to be done about it when the lock is free is returned, as a
@@ -1074,8 +1101,9 @@
                (setq *menu* t)
                (menu-damaged))
              (let ((window (slot-at x)))
-               (when window
-                 (come-back window))))
+               (cond ((null window))
+                     ((window-open window) (raise window))
+                     (t (come-back window)))))
          nil)
         (t
          (multiple-value-bind (window part) (window-at x y)

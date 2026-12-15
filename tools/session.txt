@@ -1075,22 +1075,53 @@ OK
 > (pointer-at (- (clara.draw:surface-width (clara.draw:screen)) 425) 30 0)
 ^M mouse_move -24 -270
 OK
+> (defun bar-is (&rest places)                                           ; the bar has the title of every window, in
+    (let ((screen (clara.draw:screen)))                                  ; places of 144 pixels from its button on: the
+      (until (equal places                                               ; ground of each, from the left
+                    (loop for place in places
+                          for x from 117 by 144
+                          collect (let ((pixel (clara.draw:pixel screen x 3)))
+                                    (cond ((= pixel (clara.draw:color 255 184 108)) 'lit)
+                                          ((= pixel (clara.draw:color 74 68 102)) 'dim)
+                                          ((= pixel (clara.draw:color 30 27 46)) 'bar))))))))
+BAR-IS
+> (list (mapcar #'clara.windows:window-title (clara.windows:windows))    ; the window that was opened last has the focus,
+        (bar-is 'dim 'lit))                                              ; and its title is the one that is lit
+(("Wide" "REPL") OK)
 > (list 'minimized (until (equal (mapcar #'clara.windows:window-title (clara.windows:minimized-windows)) '("Wide")))
         (mapcar #'clara.windows:window-title (clara.windows:windows))   ; the box before that one: it is off the screen,
-        (= (clara.draw:pixel (clara.draw:screen) 112 10) (clara.draw:color 74 68 102))) ; and the bar has a place for it
+        (bar-is 'lit 'bar)                                               ; its title stays, on the bar's own ground,
+        (= (clara.draw:pixel (clara.draw:screen) 256 10) (clara.draw:color 74 68 102))) ; in the place that it has
 ^M mouse_button 1
-(MINIMIZED OK ("REPL") T)
-> (pointer-at 130 10 0)
+(MINIMIZED OK ("REPL") OK T)
+> (pointer-at 274 10 0)
 ^M mouse_button 0
 ^M mouse_move -2000 -20
-^M mouse_move 130 0
+^M mouse_move 274 0
 OK
 > (list 'back (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("Wide" "REPL")))
-        (equal (size) (wide 402)))                                       ; its title in the bar: back, as it was
+        (equal (size) (wide 402)) (bar-is 'dim 'lit))                    ; its title in the bar: back, as it was
 ^M mouse_button 1
-(BACK OK T)
+(BACK OK T OK)
+> (pointer-at 130 10 0)                                                  ; the title of the REPL, which lies under it
+^M mouse_button 0
+^M mouse_move -144 0
+OK
+> (list 'on-top (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("REPL" "Wide")))
+        (bar-is 'lit 'dim)                                               ; a click there brings the REPL to the top,
+        (mapcar #'clara.windows:window-title (clara.windows:minimized-windows))) ; and takes no window off the screen
+^M mouse_button 1
+(ON-TOP OK OK NIL)
+> (pointer-at 274 10 0)                                                  ; and a click on the other title brings that
+^M mouse_button 0
+^M mouse_move 144 0
+OK
+> (list 'under (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("Wide" "REPL")))
+        (bar-is 'dim 'lit))                                              ; window to the top again
+^M mouse_button 1
+(UNDER OK OK)
 > (let ((window (clara.terminal:terminal-window *wide*)))                ; and by its name: the size that it had
-    (list (pointer-at 130 10 0) (clara.windows:window-p (clara.windows:resize-window window 320 64)) (size)
+    (list (pointer-at 274 10 0) (clara.windows:window-p (clara.windows:resize-window window 320 64)) (size)
           (until (and (shows 0 (subseq *digits* 40 80)) (shows 3 (subseq *digits* 160))))
           (clara.windows:close-window window) (mapcar #'clara.windows:window-title (clara.windows:windows))))
 ^M mouse_button 0

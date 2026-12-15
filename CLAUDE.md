@@ -3186,8 +3186,8 @@ Rules:
   (`new-desk`, `wrong-pixels`), and a walk of random steps does it 160
   times. What is the same for every pixel of one look, the windows that
   there are, what the launcher's list has (`menu-facts`) and what the
-  bar says (`bar-says`), where the titles of the minimized windows stand
-  (`bar-places`) and which picture the pointer is (`pointer-picture`),
+  bar says (`bar-says`), where the titles of the windows stand and on
+  which ground (`bar-places`) and which picture the pointer is (`pointer-picture`),
   `wrong-pixels` asks for once and hands to the
   rules: asked for each pixel, it was more than a second of every run. START is for a user and RESUME for the boot: `lisp_main` calls
   RESUME, having looked for the package, and RESUME starts the window
@@ -3221,9 +3221,19 @@ Rules:
   windows there are and means all of them goes through both (`unfinished`
   does, `close-window`, `rename-window`, `stop`), and `present` is the
   check for a function that takes either, where `on-screen` is for one
-  that needs the window on the screen. The bar has their titles
-  (`bar-words`, `slot-width`, `slot-at`, in `paint-desk` and in `press`),
-  and what changes a title or the list says `bar-damaged`. The boxes of a
+  that needs the window on the screen. The bar has the title of every
+  window, on the screen or minimized (Julio's issue #419; DESIGN.md has
+  what was decided): `bar-windows` reads them from `*made*`, in the order
+  in which they were opened, and `slot-width`, `slot-at`, `paint-desk`
+  and `press` go by that list, in the room that `bar-words` leaves. The
+  title of the window that has the
+  focus is lit there, so what changes a title, the list or the window
+  on top says `bar-damaged` (`raise`, `unlink`, `open-window`, `minimize`,
+  `come-back`, `rename-window`, `close-window`). The tests' `bar-places`
+  gives each title its place and its ground, and `bar-rule` holds the
+  bar's pixels against them. A session that clicks a title counts the
+  places from the first window that was opened (tools/session.txt,
+  `bar-is`). The boxes of a
   band are `window-boxes`, worked out by `boxes` when the window is opened
   and whenever it has another width, and `paint-window` and `part-at` go
   by that list alone, so a new box is a line of `boxes`, of `sign` and of
