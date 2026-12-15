@@ -1025,8 +1025,13 @@ static lisp *lookup_variable(lisp env, lisp name)
         if (kind != lisp_fixnum(VARIABLES) && kind != lisp_fixnum(SYMBOL_MACROS))
             continue;
         for (uint64_t i = 2; i < lisp_length(frame->header); i += 2)
-            if (frame->items[i] == name)
+            if (frame->items[i] == name) {
+                /* A name that a declaration made special here has no value in the frame: it
+                 * means the dynamic variable, as a name that no frame has does. */
+                if (frame->items[i + 1] == LISP_UNBOUND)
+                    return NULL;
                 return (lisp *)((uintptr_t)&frame->items[i + 1] | (kind == lisp_fixnum(SYMBOL_MACROS)));
+            }
     }
     return NULL;
 }
@@ -1041,16 +1046,65 @@ static inline lisp form_cell(const lisp *found)
     return *(const lisp *)((uintptr_t)found & ~(uintptr_t)1);
 }
 
-/* A variable gets its value. A special one is bound there and then. Any
- * other waits on the value stack, name and value, for flush to put it in
- * a frame with the ones around it. */
-static void bind_variable(lisp symbol, lisp value)
+/* (DECLARE (SPECIAL name...)) at the start of a body makes each name a
+ * dynamic variable for that body. The form that the body belongs to binds
+ * such a name dynamically, and the body's forms read and set the dynamic
+ * variable, whatever is bound around them.
+ *
+ * special_declarations gives the body back when its declarations say
+ * SPECIAL of anything, and 0 when they do not, which is nearly always: a
+ * form that binds asks once, and hands the answer to bind_variable. */
+static lisp special_declarations(lisp body)
+{
+    for (lisp b = body; lisp_is_cons(b); b = lisp_as_cons(b)->cdr) {
+        lisp form = lisp_as_cons(b)->car;
+
+        if (lisp_is(form, LISP_STRING) && lisp_is_cons(lisp_as_cons(b)->cdr))
+            continue;
+        if (car(form) != S.declare || !lisp_is_cons(form))
+            return 0;
+        for (lisp d = lisp_as_cons(form)->cdr; lisp_is_cons(d); d = lisp_as_cons(d)->cdr)
+            if (car(lisp_as_cons(d)->car) == S.special)
+                return body;
+    }
+    return 0;
+}
+
+static int declared_special(lisp body, lisp symbol)
+{
+    for (; lisp_is_cons(body); body = lisp_as_cons(body)->cdr) {
+        lisp form = lisp_as_cons(body)->car;
+
+        if (lisp_is(form, LISP_STRING) && lisp_is_cons(lisp_as_cons(body)->cdr))
+            continue;
+        if (car(form) != S.declare || !lisp_is_cons(form))
+            return 0;
+        for (lisp d = lisp_as_cons(form)->cdr; lisp_is_cons(d); d = lisp_as_cons(d)->cdr)
+            if (car(lisp_as_cons(d)->car) == S.special)
+                for (lisp n = cdr(lisp_as_cons(d)->car); lisp_is_cons(n); n = lisp_as_cons(n)->cdr)
+                    if (lisp_as_cons(n)->car == symbol)
+                        return 1;
+    }
+    return 0;
+}
+
+/* A variable gets its value. A special one is bound there and then, and
+ * so is one that the declarations of the body say SPECIAL of (declared:
+ * what special_declarations gave), which leaves its name on the value
+ * stack with no value, so that the forms after it take the name for the
+ * dynamic variable (lookup_variable). Any other waits on the value stack,
+ * name and value, for flush to put it in a frame with the ones around it. */
+static void bind_variable(lisp symbol, lisp value, lisp declared)
 {
     if (!lisp_is_symbol(symbol) || constant(symbol))
         lisp_fail("~S cannot be the name of a variable", symbol);
     else if (special(symbol))
         bind_special(symbol, value);
-    else if (lisp_push(symbol))
+    else if (declared && declared_special(declared, symbol)) {
+        bind_special(symbol, value);
+        if (!g_unwind.to && lisp_push(symbol))
+            lisp_push(LISP_UNBOUND);
+    } else if (lisp_push(symbol))
         lisp_push(value);
 }
 
@@ -1091,14 +1145,31 @@ lisp make_function(enum lisp_function_kind kind, lisp name, lisp code, lisp env)
  *
  * and in a macro's lambda list also &whole name, a list in the place of a
  * name, for an argument that is a list and is taken apart in the same
- * way, and a dot before the last name instead of &rest.
+ * way, and a dot before the last name instead of &rest. At the top of a
+ * macro's lambda list, and nowhere else, &environment name takes the
+ * environment that the macro's form stands in.
  *
- * The arguments are argc words at argv, on the value stack; source is the
- * list they were spread from, for a macro, or 0. A default is evaluated
+ * The arguments are argc words at argv, on the value stack; whole is the
+ * form of a macro's call, the list that is taken apart, or NIL for a
+ * function, and the list that the arguments were spread from is made of
+ * it here: one argument fewer keeps the nine of this function in the
+ * registers, and the frame of apply_closure sixteen bytes smaller, which
+ * every call of a walked function has on the stack. A default is evaluated
  * where the parameters before it can be seen: the ones that wait become a
  * frame first. So do they when a list is taken apart, which uses the top
- * of the stack for its own arguments. */
-static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp source, lisp *e, int macro, lisp whole);
+ * of the stack for its own arguments.
+ *
+ * macro says what kind of list it is: a function's (PLAIN), a list that is
+ * taken apart (APART), or the top of a macro's lambda list (MACRO), where
+ * argv[-1] is the environment of the macro's form (expand). A parameter
+ * after &ENVIRONMENT is bound before the others, wherever it stands, so
+ * that a default before it can ask the environment: the list is ASKED
+ * then, and BOUND once the loop has passed that parameter, after which
+ * another is refused. declared is what special_declarations made of the
+ * body that the variables are for. */
+enum { PLAIN, APART, MACRO, ASKED, BOUND };
+
+static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp *e, int macro, lisp whole, lisp declared);
 
 static lisp nthcdr(lisp list, unsigned n)
 {
@@ -1107,13 +1178,13 @@ static lisp nthcdr(lisp list, unsigned n)
     return list;
 }
 
-static void bind_parameter(lisp f, lisp parameter, lisp value, lisp *e, lisp *pairs, int macro)
+static void bind_parameter(lisp f, lisp parameter, lisp value, lisp *e, lisp *pairs, int macro, lisp declared)
 {
     lisp *argv;
     unsigned argc = 0;
 
     if (!macro || lisp_is_symbol(parameter)) {
-        bind_variable(parameter, value);
+        bind_variable(parameter, value, declared);
         return;
     }
     flush(e, pairs);
@@ -1123,18 +1194,26 @@ static void bind_parameter(lisp f, lisp parameter, lisp value, lisp *e, lisp *pa
     for (lisp v = value; lisp_is_cons(v); v = lisp_as_cons(v)->cdr, argc++)
         if (!lisp_push(lisp_as_cons(v)->car))
             return;
-    bind(f, parameter, argc, argv, value, e, 1, value);
+    bind(f, parameter, argc, argv, e, APART, value, declared);
     g_sp = pairs;
 }
 
-static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp source, lisp *e, int macro, lisp whole)
+static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp *e, int macro, lisp whole, lisp declared)
 {
     enum { REQUIRED, OPTIONAL, REST, KEY, AUX } mode = REQUIRED;
     lisp *pairs = g_sp, parameter, variable, value, supplied, keyword;
+    lisp source = macro == APART ? whole : whole == LISP_NIL ? 0 : cdr(whole);
     unsigned i = 0, first = 0, k;
     uint64_t known = 0; /* the keyword arguments that some parameter asked for: a bit for each */
     int rest = 0, keys = 0, allow = 0;
 
+    if (macro == MACRO)
+        for (lisp l = list; lisp_is_cons(l); l = lisp_as_cons(l)->cdr)
+            if (lisp_as_cons(l)->car == S.environment) {
+                bind_variable(car(lisp_as_cons(l)->cdr), lisp_environment(argv[-1]), declared);
+                macro = ASKED;
+                break;
+            }
     for (; lisp_is_cons(list) && !g_unwind.to; list = lisp_as_cons(list)->cdr) {
         parameter = lisp_as_cons(list)->car;
         if (parameter == S.optional)
@@ -1158,9 +1237,13 @@ static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp source, lisp
             mode = AUX;
         else if (parameter == S.whole && macro) {
             list = lisp_as_cons(list)->cdr;
-            bind_variable(car(list), whole);
+            bind_variable(car(list), whole, declared);
+        } else if (parameter == S.environment && macro == ASKED) {
+            macro = BOUND;
+            list = lisp_as_cons(list)->cdr;
         } else if (parameter == S.environment)
-            lisp_fail("&ENVIRONMENT in a lambda list, which the evaluator does not know yet");
+            lisp_fail(macro == BOUND ? "&ENVIRONMENT twice in a macro's lambda list"
+                                     : "&ENVIRONMENT belongs at the top of a macro's lambda list, and this is another place");
         else {
             variable = mode != REQUIRED && mode != REST && lisp_is_cons(parameter) ? lisp_as_cons(parameter)->car
                                                                                     : parameter;
@@ -1221,9 +1304,9 @@ static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp source, lisp
                         return;
                 }
             }
-            bind_parameter(f, variable, value, e, pairs, macro);
+            bind_parameter(f, variable, value, e, pairs, macro, declared);
             if ((mode == OPTIONAL || mode == KEY) && car(cdr(cdr(parameter))) != LISP_NIL)
-                bind_variable(car(cdr(cdr(parameter))), supplied);
+                bind_variable(car(cdr(cdr(parameter))), supplied, declared);
         }
     }
     if (g_unwind.to)
@@ -1233,7 +1316,7 @@ static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp source, lisp
             lisp_fail("the lambda list of ~S ends in ~S", f, list);
             return;
         }
-        bind_variable(list, nthcdr(source, i));
+        bind_variable(list, nthcdr(source, i), declared);
         rest = 1;
     }
     if (!rest && !keys && i < argc)
@@ -1250,22 +1333,41 @@ static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp source, lisp
 /* What a body begins with and is not a form: declarations, which are
  * looked at and passed over, and a string before them or before the rest
  * of the body, which is documentation. One declaration changes what the
- * forms mean, SPECIAL, and it is refused until it is done properly. */
-static lisp declarations(lisp body)
+ * forms mean, SPECIAL: every name that it gives goes into a frame on top
+ * of the environment in *e, a slot of the stack, with no value, and the
+ * body's forms take such a name for the dynamic variable. What comes back
+ * is the body from its first form on. */
+static lisp declarations(lisp body, lisp *e)
 {
+    lisp *pairs = g_sp;
+
     for (;; body = lisp_as_cons(body)->cdr) {
         lisp form = car(body);
 
         if (lisp_is(form, LISP_STRING) && lisp_is_cons(cdr(body)))
             continue;
         if (car(form) != S.declare || !lisp_is_cons(form))
-            return body;
-        for (lisp d = cdr(form); lisp_is_cons(d); d = lisp_as_cons(d)->cdr)
-            if (car(lisp_as_cons(d)->car) == S.special) {
-                lisp_fail("(DECLARE (SPECIAL ...)), which the evaluator does not know yet: DEFVAR makes a variable special");
-                return LISP_NIL;
+            break;
+        for (lisp d = cdr(form); lisp_is_cons(d); d = lisp_as_cons(d)->cdr) {
+            if (car(lisp_as_cons(d)->car) != S.special)
+                continue;
+            for (lisp n = cdr(lisp_as_cons(d)->car); lisp_is_cons(n); n = lisp_as_cons(n)->cdr) {
+                lisp name = lisp_as_cons(n)->car;
+
+                if (!lisp_is_symbol(name) || constant(name)) {
+                    lisp_fail("~S cannot be the name of a variable", name);
+                    g_sp = pairs;
+                    return LISP_NIL;
+                }
+                if (!special(name) && (!lisp_push(name) || !lisp_push(LISP_UNBOUND))) {
+                    g_sp = pairs;
+                    return LISP_NIL;
+                }
             }
+        }
     }
+    flush(e, pairs);
+    return body;
 }
 
 /* The forms of a body with a name that RETURN-FROM can leave them by. */
@@ -1299,10 +1401,10 @@ static lisp apply_closure(lisp f, unsigned argc, lisp *argv, lisp whole)
 
     *g_sp++ = f;       /* in use for as long as its body is evaluated, whatever its name comes to mean meanwhile */
     *g_sp++ = fn->env; /* base[1]: the environment of the body, once the parameters have a frame on top of it */
-    bind(f, car(fn->code), argc, argv, whole == LISP_NIL ? 0 : cdr(whole), base + 1,
-         lisp_function_kind(f) == LISP_MACRO, whole);
+    bind(f, car(fn->code), argc, argv, base + 1, lisp_function_kind(f) == LISP_MACRO ? MACRO : PLAIN, whole,
+         special_declarations(cdr(fn->code)));
     if (!g_unwind.to) {
-        body = declarations(cdr(fn->code));
+        body = declarations(cdr(fn->code), base + 1);
         if (!g_unwind.to)
             value = fn->name == LISP_NIL ? progn(body, base[1])
                                          : block(lisp_is_cons(fn->name) ? car(cdr(fn->name)) : fn->name, body,
@@ -1313,50 +1415,195 @@ static lisp apply_closure(lisp f, unsigned argc, lisp *argv, lisp whole)
     return value;
 }
 
+/* Environments as Lisp sees them. A macro can ask where its form stands
+ * (&ENVIRONMENT), and hand that on to MACROEXPAND-1, MACROEXPAND and
+ * MACRO-FUNCTION, which then see the macros of MACROLET and the names of
+ * SYMBOL-MACROLET around the form. What it gets is an environment: a
+ * structure of two lists, as the compiler keeps them (lisp/compiler.lisp).
+ *
+ *   functions  (name :MACRO . function) for a macro of MACROLET, and
+ *              (name . anything else) for a function of FLET or LABELS
+ *   variables  (name :SYMBOL-MACRO . form) for a name of SYMBOL-MACROLET,
+ *              and (name . anything else) for a variable
+ *
+ * The first entry with a name is the one in sight. The function of a
+ * macro is one of a form and an environment, or a macro that the evaluator
+ * made. Lisp cannot change an environment: nothing reads or writes the two
+ * slots but this file. */
+static lisp environment_type(void)
+{
+    lisp name = S.an_environment, key = S.structure, type = property(name, key);
+
+    if (!lisp_is_cons(type)) { /* the first environment of this world: DEFSTRUCT's own list for it comes later */
+        type = lisp_cons(name, lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "FUNCTIONS", 0),
+                                         lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "VARIABLES", 0), LISP_NIL)));
+        lisp_as_symbol(name)->plist = lisp_cons(key, lisp_cons(type, lisp_as_symbol(name)->plist));
+    }
+    return type;
+}
+
+lisp lisp_make_environment(lisp functions, lisp variables)
+{
+    lisp type = environment_type();
+    struct lisp_structure *s = lisp_alloc(LISP_STRUCTURE, 2);
+
+    s->type = type;
+    s->slots[0] = functions;
+    s->slots[1] = variables;
+    return (lisp)(uintptr_t)s | LISP_TAG_OBJECT;
+}
+
+int lisp_is_environment(lisp x)
+{
+    return lisp_is(x, LISP_STRUCTURE) && lisp_length(lisp_as_structure(x)->header) == 2 &&
+           car(lisp_as_structure(x)->type) == S.an_environment;
+}
+
+/* The environment that the evaluator's own frames come to: what a macro
+ * of a walked form is given. NIL is the environment with nothing in it,
+ * and an environment is given back as it is. */
+lisp lisp_environment(lisp env)
+{
+    lisp functions = LISP_NIL, variables = LISP_NIL, *function = &functions, *variable = &variables;
+
+    if (!lisp_is(env, LISP_VECTOR))
+        return env;
+    for (; lisp_is(env, LISP_VECTOR); env = lisp_as_vector(env)->items[0]) {
+        const struct lisp_vector *frame = lisp_as_vector(env);
+        lisp kind = frame->items[1], **to, held;
+
+        if (kind == lisp_fixnum(FUNCTIONS))
+            to = &function;
+        else if (kind == lisp_fixnum(VARIABLES) || kind == lisp_fixnum(SYMBOL_MACROS))
+            to = &variable;
+        else
+            continue;
+        for (uint64_t i = 2; i < lisp_length(frame->header); i += 2) {
+            if (!lisp_is_symbol(frame->items[i])) /* the place that a special variable of a LET left empty */
+                continue;
+            held = frame->items[i + 1];
+            if (kind == lisp_fixnum(SYMBOL_MACROS))
+                held = lisp_cons(S.symbol_macro, car(held));
+            else if (kind == lisp_fixnum(FUNCTIONS) && lisp_is(held, LISP_FUNCTION) && lisp_function_kind(held) == LISP_MACRO)
+                held = lisp_cons(S.macro, held);
+            else
+                held = lisp_roots.t;
+            **to = lisp_cons(lisp_cons(frame->items[i], held), LISP_NIL);
+            *to = &lisp_as_cons(**to)->cdr;
+        }
+    }
+    return lisp_make_environment(functions, variables);
+}
+
+/* What a name has in a list of an environment: the CDR of its first entry
+ * there, or 0 when the list has none. */
+static lisp in_sight(lisp list, lisp name)
+{
+    for (; lisp_is_cons(list); list = lisp_as_cons(list)->cdr)
+        if (car(lisp_as_cons(list)->car) == name && lisp_is_cons(lisp_as_cons(list)->car))
+            return lisp_as_cons(lisp_as_cons(list)->car)->cdr;
+    return 0;
+}
+
 /* What a macro makes of a form: its function, called with the subforms of
- * the form as they stand. */
-static lisp expand(lisp macro, lisp form)
+ * the form as they stand. env is where the form stands: a frame of the
+ * evaluator's, an environment, or NIL. */
+static lisp expand(lisp macro, lisp form, lisp env)
 {
     lisp *base = g_sp, value = LISP_NIL;
     unsigned argc = 0;
 
     *g_sp++ = macro;
     if (lisp_is(lisp_as_function(macro)->code, LISP_FUNCTION)) {
-        /* A macro that the compiler made (DEFMACRO, vm.c): its code is a function of the whole form,
-         * which takes the form apart for itself. One that (SETF MACRO-FUNCTION) made of a function
-         * (lisp_make_macro) has T where the other has no environment: its function takes the form and
-         * an environment, as the standard has it, and there is no environment to give it but NIL. */
+        /* A macro whose code is a function. One that (SETF MACRO-FUNCTION) made of a function
+         * (lisp_make_macro), which every macro of the compiler's is (DEFMACRO, vm.c), has T where
+         * the other has no environment: its function takes the form and an environment, as the
+         * standard has it. One that a compiler before 0.0.156 made, in a world that was saved,
+         * takes the whole form and nothing else. */
         *g_sp++ = form;
         *g_sp++ = LISP_NIL;
-        value = lisp_apply(lisp_as_function(macro)->code, lisp_as_function(macro)->env == lisp_roots.t ? 2 : 1,
-                           base + 1);
+        if (lisp_as_function(macro)->env == lisp_roots.t) {
+            g_sp[-1] = lisp_environment(env);
+            value = lisp_apply(lisp_as_function(macro)->code, 2, base + 1);
+        } else
+            value = lisp_apply(lisp_as_function(macro)->code, 1, base + 1);
         goto out;
     }
+    *g_sp++ = env; /* base[1]: for a parameter after &ENVIRONMENT (bind) */
     for (lisp a = cdr(form); lisp_is_cons(a); a = lisp_as_cons(a)->cdr, argc++)
         if (!lisp_push(lisp_as_cons(a)->car))
             goto out;
-    value = apply_closure(macro, argc, base + 1, form);
+    value = apply_closure(macro, argc, base + 2, form);
 out:
     g_sp = base;
     return value;
 }
 
-/* MACROEXPAND-1, for macros that DEFMACRO made and for the special forms
- * that the standard calls macros (lisp_expand, below the table of them): a
- * form is looked at outside every MACROLET, there being no environment to
- * pass. */
-lisp lisp_macroexpand_1(lisp form, int *expanded)
+/* MACROEXPAND-1: what the macro that a form calls makes of it, or the form
+ * that a name of SYMBOL-MACROLET stands for. env is an environment, or NIL
+ * for a form that stands outside every MACROLET and SYMBOL-MACROLET. The
+ * nine special forms that the standard calls macros expand too
+ * (lisp_expand, below the table of them). */
+lisp lisp_macroexpand_1(lisp form, lisp env, int *expanded)
 {
-    lisp f;
+    const struct lisp_structure *e = lisp_is_environment(env) ? lisp_as_structure(env) : NULL;
+    lisp f, local;
 
     *expanded = 0;
+    if (lisp_is_symbol(form)) {
+        local = e ? in_sight(e->slots[1], form) : 0;
+        if (!local || car(local) != S.symbol_macro || !lisp_is_cons(local))
+            return form;
+        *expanded = 1;
+        return lisp_as_cons(local)->cdr;
+    }
     if (!lisp_is_symbol(car(form)) || !lisp_is_cons(form))
         return form;
-    f = lisp_as_symbol(car(form))->function;
+    local = e ? in_sight(e->slots[0], lisp_as_cons(form)->car) : 0;
+    if (local) {
+        lisp *base = g_sp, value;
+
+        if (car(local) != S.macro || !lisp_is_cons(local))
+            return form; /* a function of FLET or LABELS */
+        f = lisp_as_cons(local)->cdr;
+        *expanded = 1;
+        if (lisp_is(f, LISP_FUNCTION) && lisp_function_kind(f) == LISP_MACRO)
+            return expand(f, form, env);
+        *g_sp++ = f;
+        *g_sp++ = form;
+        *g_sp++ = env;
+        value = lisp_apply(f, 2, base + 1);
+        g_sp = base;
+        return value;
+    }
+    f = lisp_as_symbol(lisp_as_cons(form)->car)->function;
     if (!lisp_expands(f))
         return form;
     *expanded = 1;
-    return lisp_expand(f, form);
+    return lisp_expand(f, form, env);
+}
+
+/* The macro that a name stands for where env says, for MACRO-FUNCTION: a
+ * macro, a special form that expands, the function of a macro of
+ * MACROLET's that the compiler made, or NIL. */
+lisp lisp_macro_in(lisp name, lisp env)
+{
+    lisp local = lisp_is_environment(env) ? in_sight(lisp_as_structure(env)->slots[0], name) : 0, f;
+
+    if (local)
+        return car(local) == S.macro && lisp_is_cons(local)
+                   ? lisp_as_cons(local)->cdr
+                   : LISP_NIL;
+    f = lisp_as_symbol(name)->function;
+    return lisp_expands(f) ? f : LISP_NIL;
+}
+
+/* Whether a function of FLET or LABELS, or a macro of MACROLET, has the
+ * name where env says. What SETF knows of a name is about the function
+ * that the name has everywhere, and a local one hides that. */
+int lisp_local_in(lisp name, lisp env)
+{
+    return lisp_is_environment(env) && in_sight(lisp_as_structure(env)->slots[0], name) != 0;
 }
 
 /* The forms of a body, one after the other: the values of the last. */
@@ -1424,7 +1671,7 @@ static lisp sf_if(lisp args, lisp env)
  * frame of its own. */
 static lisp let(lisp args, lisp env, int in_turn)
 {
-    lisp *base = g_sp, value = LISP_NIL, body;
+    lisp *base = g_sp, value = LISP_NIL, body, declared = special_declarations(cdr(args));
     unsigned bound = g_bound;
 
     *g_sp++ = env;
@@ -1439,21 +1686,25 @@ static lisp let(lisp args, lisp env, int in_turn)
         if (g_unwind.to)
             goto out;
         if (in_turn) {
-            bind_variable(variable, value);
+            bind_variable(variable, value, declared);
             flush(base, base + 1);
         } else if (!lisp_push(variable) || !lisp_push(value))
             goto out;
     }
     if (!in_turn) {
-        /* Now the special ones are bound, and leave their places in the frame empty. */
+        /* Now the special ones are bound, and leave their places in the frame empty. One that
+         * the body's declarations made special keeps its name there, with no value. */
         for (lisp *p = base + 1; p < g_sp; p += 2)
             if (special(p[0])) {
                 bind_special(p[0], p[1]);
                 p[0] = p[1] = 0;
+            } else if (declared && declared_special(declared, p[0])) {
+                bind_special(p[0], p[1]);
+                p[1] = LISP_UNBOUND;
             }
         flush(base, base + 1);
     }
-    body = declarations(cdr(args));
+    body = declarations(cdr(args), base);
     if (!g_unwind.to)
         value = progn(body, *base);
 out:
@@ -1575,7 +1826,7 @@ static lisp sf_go(lisp args, lisp env)
         if (v->items[1] != lisp_fixnum(TAGS))
             continue;
         for (lisp at = v->items[2]; lisp_is_cons(at); at = lisp_as_cons(at)->cdr)
-            if (lisp_as_cons(at)->car == tag && !lisp_is_cons(tag)) {
+            if (lisp_eql(lisp_as_cons(at)->car, tag) && !lisp_is_cons(tag)) { /* EQL: a tag can be a long integer */
                 if (v->items[3] == LISP_NIL)
                     return control_error("GO to ~S, in a TAGBODY that has been left already", tag);
                 g_unwind.to = env;
@@ -1652,9 +1903,9 @@ static lisp local_functions(lisp args, lisp env, enum lisp_function_kind kind, i
         lisp_as_vector(frame)->items[i] = symbol;
         lisp_as_vector(frame)->items[i + 1] = make_function(kind, name, cdr(definition), inside ? frame : env);
     }
-    body = declarations(cdr(args));
+    body = declarations(cdr(args), g_sp - 1);
     if (!g_unwind.to)
-        value = progn(body, frame);
+        value = progn(body, g_sp[-1]);
 out:
     g_sp--;
     return value;
@@ -1692,15 +1943,19 @@ static lisp sf_symbol_macrolet(lisp args, lisp env)
         lisp definition = lisp_as_cons(d)->car, name = car(definition);
 
         if (!lisp_is_symbol(name) || constant(name) || special(name)) {
-            lisp_fail("~S cannot be the name of a symbol macro", name);
+            program_error("~S cannot be the name of a symbol macro", name);
+            goto out;
+        }
+        if (declared_special(cdr(args), name)) {
+            program_error("~S cannot be the name of a symbol macro and a special variable of the same body", name);
             goto out;
         }
         lisp_as_vector(frame)->items[i] = name;
         lisp_as_vector(frame)->items[i + 1] = lisp_cons(car(cdr(definition)), LISP_NIL);
     }
-    body = declarations(cdr(args));
+    body = declarations(cdr(args), g_sp - 1);
     if (!g_unwind.to)
-        value = progn(body, frame);
+        value = progn(body, g_sp[-1]);
 out:
     g_sp--;
     return value;
@@ -1754,7 +2009,7 @@ static lisp sf_multiple_value_prog1(lisp args, lisp env)
 /* (multiple-value-bind (variable...) form body...) */
 static lisp sf_multiple_value_bind(lisp args, lisp env)
 {
-    lisp *base = g_sp, value, body;
+    lisp *base = g_sp, value, body, declared = special_declarations(cdr(cdr(args)));
     unsigned bound = g_bound, i = 0;
 
     *g_sp++ = env;
@@ -1763,9 +2018,9 @@ static lisp sf_multiple_value_bind(lisp args, lisp env)
         goto out;
     settle(value);
     for (lisp v = car(args); lisp_is_cons(v) && !g_unwind.to; v = lisp_as_cons(v)->cdr, i++)
-        bind_variable(lisp_as_cons(v)->car, i < lisp_values.count ? lisp_values.value[i] : LISP_NIL);
+        bind_variable(lisp_as_cons(v)->car, i < lisp_values.count ? lisp_values.value[i] : LISP_NIL, declared);
     flush(base, base + 1);
-    body = declarations(cdr(cdr(args)));
+    body = declarations(cdr(cdr(args)), base);
     if (!g_unwind.to)
         value = progn(body, *base);
 out:
@@ -1789,10 +2044,10 @@ static lisp sf_destructuring_bind(lisp args, lisp env)
     for (lisp v = value; lisp_is_cons(v); v = lisp_as_cons(v)->cdr, argc++)
         if (!lisp_push(lisp_as_cons(v)->car))
             goto out;
-    bind(S.destructuring_bind, car(args), argc, base + 2, base[1], base, 1, base[1]);
+    bind(S.destructuring_bind, car(args), argc, base + 2, base, APART, base[1], special_declarations(cdr(cdr(args))));
     value = LISP_NIL;
     if (!g_unwind.to) {
-        body = declarations(cdr(cdr(args)));
+        body = declarations(cdr(cdr(args)), base);
         if (!g_unwind.to)
             value = progn(body, *base);
     }
@@ -1815,9 +2070,14 @@ static lisp sf_eval_when(lisp args, lisp env)
 
 static lisp sf_locally(lisp args, lisp env)
 {
-    lisp body = declarations(args);
+    lisp body, value = LISP_NIL;
 
-    return g_unwind.to ? LISP_NIL : progn(body, env);
+    *g_sp++ = env; /* where the names that the declarations make special get a frame */
+    body = declarations(args, g_sp - 1);
+    if (!g_unwind.to)
+        value = progn(body, g_sp[-1]);
+    g_sp--;
+    return value;
 }
 
 static lisp sf_the(lisp args, lisp env)
@@ -2048,10 +2308,10 @@ static lisp sf_handler_case(lisp args, lisp env)
         g_unwind.handler = NULL;
         *g_sp++ = env;
         if (lisp_is_cons(car(cdr(clause)))) {
-            bind_variable(car(car(cdr(clause))), condition);
+            bind_variable(car(car(cdr(clause))), condition, special_declarations(cdr(cdr(clause))));
             flush(base, base + 1);
         }
-        body = declarations(cdr(cdr(clause)));
+        body = declarations(cdr(cdr(clause)), base);
         value = g_unwind.to ? LISP_NIL : progn(body, *base);
         unbind(bound);
     } else if (!g_unwind.to && no_error != LISP_NIL) {
@@ -2154,12 +2414,12 @@ int lisp_expands(lisp f)
 
 /* What such a function makes of a form, which is what MACROEXPAND-1 gives
  * and what the function of MACRO-FUNCTION does (lisp/boot.lisp). */
-lisp lisp_expand(lisp f, lisp form)
+lisp lisp_expand(lisp f, lisp form, lisp env)
 {
     const struct special *s;
 
     if (lisp_function_kind(f) == LISP_MACRO)
-        return expand(f, form);
+        return expand(f, form, env);
     s = &specials[lisp_fixnum_value(lisp_as_function(f)->code)];
     if (s->macro == AS_FUNCTION)
         return lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, "FUNCTION", 1), lisp_cons(form, LISP_NIL));
@@ -2292,7 +2552,7 @@ static lisp eval_car(lisp cell, lisp env)
          * expansion in the cell, nothing else holds the call, and its address is what the cell
          * is held against below. */
         *g_sp++ = form;
-        f = expand(f, form);
+        f = expand(f, form, env);
         g_sp--;
         if (g_unwind.to)
             return left(LISP_NIL);
@@ -2672,6 +2932,10 @@ void lisp_eval_init(const struct boot_file *files)
     S.execute = lisp_symbol_in(lisp_roots.keyword, "EXECUTE", 1);
     S.allow = lisp_symbol_in(lisp_roots.keyword, "ALLOW-OTHER-KEYS", 1);
     S.no_error = lisp_symbol_in(lisp_roots.keyword, "NO-ERROR", 1);
+    S.macro = lisp_symbol_in(lisp_roots.keyword, "MACRO", 1);
+    S.symbol_macro = lisp_symbol_in(lisp_roots.keyword, "SYMBOL-MACRO", 1);
+    S.an_environment = lisp_symbol_in(cl, "%ENVIRONMENT", 0);
+    S.structure = lisp_symbol_in(cl, "%STRUCTURE", 0);
     S.or = lisp_symbol_in(cl, "OR", 1);
     S.and = lisp_symbol_in(cl, "AND", 1);
     S.not = lisp_symbol_in(cl, "NOT", 1);

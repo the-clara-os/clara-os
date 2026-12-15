@@ -44,7 +44,7 @@
           elt copy-seq fill replace make-sequence
           every some notany notevery reduce sort stable-sort merge getf get
           zerop plusp minusp evenp oddp max min expt pi
-          realp rationalp complexp signum gcd lcm integer-length numerator denominator conjugate
+          realp rationalp complexp signum gcd lcm integer-length numerator denominator conjugate cis
           logbitp logtest logcount logandc1 logandc2 logeqv lognand lognor logorc1 logorc2
           boole boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2 boole-and boole-ior boole-xor
           boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1 boole-orc2
@@ -52,7 +52,7 @@
           random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
-          concatenate make-string make-array macroexpand macro-function
+          concatenate make-string make-array macroexpand macro-function progv
           fill-pointer vector-push vector-push-extend vector-pop adjust-array
           array-has-fill-pointer-p adjustable-array-p
           array-dimension array-in-bounds-p array-row-major-index row-major-aref array-displacement
@@ -93,7 +93,7 @@
           read-delimited-list *readtable* readtable readtablep copy-readtable readtable-case
           with-standard-io-syntax
           y-or-n-p yes-or-no-p
-          open close with-open-file probe-file directory delete-file
+          open close with-open-file probe-file directory delete-file rename-file
           load *load-pathname* *load-truename* *default-pathname-defaults*
           merge-pathnames namestring truename declaim proclaim
           compile disassemble fmakunbound time))
@@ -154,13 +154,14 @@
     `(let ,(reverse bindings) (setq ,@settings) nil)))
 
 ;; The keys of a clause of CASE are compared with EQL. For a symbol and for
-;; an integer that is EQ, which compiled code does without a call, and those
-;; are the keys that nearly every CASE has: a clause with such keys is
-;; written as so many EQs, and any other as it reads.
+;; an integer that fits a word that is EQ, which compiled code does without
+;; a call, and those are the keys that nearly every CASE has: a clause with
+;; such keys is written as so many EQs, and any other as it reads. A longer
+;; integer is an object, and two that are the same number are EQL only.
 (defun %plain-keys (keys)
   (if (null keys)
       t
-      (if (if (symbolp (car keys)) t (integerp (car keys)))
+      (if (if (symbolp (car keys)) t (%fixnump (car keys)))
           (%plain-keys (cdr keys))
           nil)))
 
@@ -193,18 +194,47 @@
 
 ;;; Loops
 
+;; The declarations that a body begins with, and the forms behind them. A
+;; macro that binds a variable around a body puts the declarations where
+;; the binding is, so that one which makes the variable special is about
+;; that binding, and one about another name reaches as far as the standard
+;; says: the forms of the body and the form for the result, and not the
+;; forms that the variable gets its values from.
+(defun %split-body (body)
+  (if (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
+      (multiple-value-bind (declarations forms) (%split-body (cdr body))
+        (values (cons (car body) declarations) forms))
+      (values nil body)))
+
+;; The forms of a loop's body are those of a TAGBODY: a symbol or an
+;; integer among them is a tag that GO goes to. Nearly no body has one,
+;; and a body without one is left as its forms, which costs the evaluator
+;; nothing.
+(defun %tagged (forms)
+  (if (consp forms)
+      (if (or (symbolp (car forms)) (integerp (car forms)))
+          t
+          (%tagged (cdr forms)))
+      nil))
+
+(defun %loop-forms (forms)
+  (if (%tagged forms)
+      (list (cons 'tagbody forms))
+      forms))
+
 (defmacro dolist ((variable list &optional result) &body body)
   (let ((rest (gensym)) (next (gensym)))
-    `(block nil
-       (let ((,rest ,list))
-         (tagbody
-          ,next
-            (if ,rest
-                (progn
-                  (let ((,variable (car ,rest))) ,@body)
-                  (setq ,rest (cdr ,rest))
-                  (go ,next)))))
-       ,@(if result `((let ((,variable nil)) ,result))))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(block nil
+         (let ((,rest ,list))
+           (tagbody
+            ,next
+              (if ,rest
+                  (progn
+                    (let ((,variable (car ,rest))) ,@declarations ,@(%loop-forms forms))
+                    (setq ,rest (cdr ,rest))
+                    (go ,next)))))
+         ,@(if result `((let ((,variable nil)) ,@declarations ,result)))))))
 
 ;; DO-SYMBOLS: the body with the variable bound in turn to every symbol
 ;; that can be had by its name in a package, its own and the external ones
@@ -221,16 +251,18 @@
 ;; every loop of the world pays for what stands here.
 (defmacro dotimes ((variable count &optional result) &body body)
   (let ((limit (gensym)) (next (gensym)))
-    `(block nil
-       (let ((,limit ,(if (integerp count) count `(%times ,count))) (,variable 0))
-         (tagbody
-          ,next
-            (if (< ,variable ,limit)
-                (progn
-                  (locally ,@body)
-                  (setq ,variable (1+ ,variable))
-                  (go ,next))))
-         ,result))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(block nil
+         (let ((,limit ,(if (integerp count) count `(%times ,count))) (,variable 0))
+           ,@declarations
+           (tagbody
+            ,next
+              (if (< ,variable ,limit)
+                  (progn
+                    ,@(%loop-forms forms)
+                    (setq ,variable (1+ ,variable))
+                    (go ,next))))
+           ,result)))))
 
 ;; DO and DO* differ in how the variables get their values: all at once, or
 ;; one after the other.
@@ -239,18 +271,20 @@
     (dolist (binding bindings)
       (if (and (consp binding) (cddr binding))
           (setq steps (append steps (list (car binding) (caddr binding))))))
-    `(block nil
-       (,let ,(mapcar (lambda (binding)
-                        (if (consp binding)
-                            (list (car binding) (cadr binding))
-                            binding))
-                      bindings)
-         (tagbody
-          ,next
-            (if ,(car end) (return (progn ,@(cdr end))))
-            (tagbody ,@body)
-            (,setq ,@steps)
-            (go ,next))))))
+    (multiple-value-bind (declarations forms) (%split-body body)
+      `(block nil
+         (,let ,(mapcar (lambda (binding)
+                          (if (consp binding)
+                              (list (car binding) (cadr binding))
+                              binding))
+                        bindings)
+           ,@declarations
+           (tagbody
+            ,next
+              (if ,(car end) (return (progn ,@(cdr end))))
+              (tagbody ,@forms)
+              (,setq ,@steps)
+              (go ,next)))))))
 
 (defmacro do (bindings end &body body)
   (%do bindings end body 'let 'psetq))
@@ -402,13 +436,15 @@
 ;; How far along a list NTHCDR and NTH go is a count, an integer that is
 ;; not negative: a float would be counted up to, and a number below zero
 ;; would be no step at all. %NTHCDR is the walk of both, and of the place
-;; that SETF writes, each under its own name. It is written with a TAGBODY
-;; and no macro: the evaluator works a macro out again at every call.
+;; that SETF writes, each under its own name. The walk ends where the list
+;; does: a count of any length past that is NIL, and is not counted down.
+;; It is written with a TAGBODY and no macro: the evaluator works a macro
+;; out again at every call.
 (defun %nthcdr (name n list)
   (if (if (integerp n) (>= n 0))
       (tagbody
        next
-         (if (= n 0)
+         (if (if (= n 0) t (null list))
              nil
              (progn
                (setq list (cdr list) n (1- n))
@@ -842,8 +878,8 @@
       (rplacd rest (cdddr rest))
       (return t))))
 
-(defmacro remf (place indicator)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro remf (place indicator &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((name (gensym)) (plist (gensym)))
       `(let* (,@bindings (,name ,indicator) (,plist ,read))
          (cond ((null ,plist) nil)
@@ -1608,8 +1644,8 @@
 
 ;;; Numbers
 ;;;
-;;; The sums are in C (kernel/lisp/builtin.c), for an integer and for a
-;;; float, and ABS with them, which has a zero to put right. What is even
+;;; The sums are in C (kernel/lisp/builtin.c), for an integer, a ratio and
+;;; a float, and ABS with them, which has a zero to put right. What is even
 ;;; is an integer: LOGAND refuses a float, where REM would take one.
 
 (defun zerop (n) (= n 0))
@@ -1618,11 +1654,17 @@
 (defun evenp (n) (= (logand n 1) 0))
 (defun oddp (n) (not (evenp n)))
 
+;; The largest and the smallest are of real numbers: the comparison refuses
+;; anything else, and so does the one number that comes alone.
 (defun max (n &rest more)
+  (unless (realp n)
+    (%type-error n 'real "MAX takes real numbers, and ~S is not one" n))
   (dolist (other more n)
     (if (> other n) (setq n other))))
 
 (defun min (n &rest more)
+  (unless (realp n)
+    (%type-error n 'real "MIN takes real numbers, and ~S is not one" n))
   (dolist (other more n)
     (if (< other n) (setq n other))))
 
@@ -1631,39 +1673,95 @@
 ;; (kernel/lisp/float.c, builtin.c). PI is the double float nearest to it.
 (defconstant pi 3.141592653589793d0)
 
-;; How far an integer goes either way: 62 bits and a sign. A sum that would
-;; pass one of the two is refused, for there are no larger integers yet.
+;; How far a fixnum goes either way: 62 bits and a sign. An integer past
+;; one of the two is a bignum, an object in the heap that is as long as
+;; the integer needs (kernel/lisp/integer.c).
 (defconstant most-positive-fixnum 4611686018427387903)
 (defconstant most-negative-fixnum -4611686018427387904)
 
-;; A power of integers is so many products. A power of a float, or to one,
-;; is e to the power times the logarithm, which the substrate works out as
-;; SBCL has the C library do it: multiplying a float by itself so many
-;; times comes to another last digit.
+;; A power of a rational to an integer is made of squares: the base is
+;; squared once for every bit of the power, and the squares that stand
+;; where the power has a 1 are multiplied. To a power below zero it is 1
+;; divided by the power above zero, a ratio or an integer, and a division
+;; by zero for the base 0. A power that no fixnum holds leaves 0, 1 and -1
+;; what they are, and of any other base the result has more bits than any
+;; memory: it is refused before the first square, where the squares would
+;; go on for hours until the heap is full. A power of a float, or to a
+;; float or a ratio, is e to the power times the logarithm, which the
+;; substrate works out as SBCL has the C library do it: multiplying a
+;; float by itself so many times comes to another last digit. A number
+;; below zero to a power that is no whole number is a complex number,
+;; which the substrate makes as well (%POWER, kernel/lisp/builtin.c).
+;;
+;; A complex number with rational parts to an integer is made of squares
+;; too, and is exact: #C(0 1) to the power 2 is -1. Every other power
+;; where one of the two is complex is %COMPLEX-POWER's, below.
 (defun expt (base power)
-  (if (or (floatp base) (floatp power))
-      (%power base power)
-      (progn
-        (if (< power 0)
-            (error "~S to the power ~S is not an integer, and there are no ratios yet" base power))
-        (let ((result 1))
-          (dotimes (i power result)
-            (setq result (* result base)))))))
+  (cond ((and (or (complexp base) (complexp power))
+              (not (and (integerp power) (rationalp (realpart base)))))
+         (%complex-power base power))
+        ((or (floatp base) (not (integerp power)))
+         (%power base power))
+        ((< power 0)
+         (/ (expt base (- power))))
+        ((%fixnump power)
+         (let ((result 1))
+           (do () ((= power 0) result)
+             (if (oddp power) (setq result (* result base)))
+             (setq power (ash power -1))
+             (if (> power 0) (setq base (* base base))))))
+        ((eql base 0) 0)
+        ((eql base 1) 1)
+        ((eql base -1) (if (evenp power) 1 -1))
+        ((complexp base)
+         (error "EXPT does not raise the complex number ~S to a power as large as ~S" base power))
+        (t (error (%make-condition 'storage-condition
+                                   (if (integerp base)
+                                       "the heap is full: there is no room for an integer that large"
+                                       "the heap is full: there is no room for a ratio that large")
+                                   nil)))))
 
-;; A number here is an integer or a float. So every number is real, every
-;; integer is rational and nothing else is, and no object is complex: the
-;; three questions below are those of other kinds of number, which are not
-;; here yet, and they answer for the numbers that are. An integer is its
-;; own numerator over 1, and a real number is its own conjugate.
-(defun realp (object)
-  (numberp object))
+;; A power where the base or the power is a complex number, by the steps
+;; of SBCL 2.6.10 (EXPT in its src/code/irrat.lisp), so that the floats
+;; come out as its floats:
+;;
+;;   a complex base to a rational power is the power of how far the base
+;;   is from zero, turned by the power times the base's angle, and a base
+;;   of floats to the power 0 is 1 as a complex number of its kind;
+;;
+;;   any other is e to the power times the logarithm of the base, where
+;;   the power is not zero and the base is not: a power of zero gives 1,
+;;   in the kind that the two make together, and a base of zero gives
+;;   zero when the power's real part is above zero;
+;;
+;;   and where the power holds double floats, the base is made double
+;;   floats before its logarithm is taken.
+(defun %complex-power (base power)
+  (unless (numberp base)
+    (%type-error base 'number "EXPT takes a number, and ~S is not one" base))
+  (unless (numberp power)
+    (%type-error power 'number "EXPT takes a number, and ~S is not one" power))
+  (cond ((rationalp power)
+         (if (and (= power 0) (floatp (realpart base)))
+             (1+ (* base 0))
+             (* (expt (abs base) power) (cis (* power (phase base))))))
+        (t
+         (when (and (%double-float-p (realpart power)) (not (%double-float-p (realpart base))))
+           (setq base (if (complexp base)
+                          (complex (float (realpart base) 1d0) (float (imagpart base) 1d0))
+                          (float base 1d0))))
+         (cond ((= power 0) (1+ (* base power)))
+               ((and (= base 0) (> (realpart power) 0)) (* base power))
+               (t (exp (* power (log base))))))))
 
-(defun rationalp (object)
-  (integerp object))
+;; Whether a number is a double float.
+(defun %double-float-p (number)
+  (and (floatp number) (eql number (float number 1d0))))
 
-(defun complexp (object)
-  (declare (ignore object))
-  nil)
+;; A number here is an integer, a ratio, a float or a complex number, which
+;; is two of those (kernel/lisp/builtin.c, Julio's issue #437). REALP,
+;; COMPLEXP, RATIONALP, NUMERATOR, DENOMINATOR, COMPLEX, REALPART, IMAGPART
+;; and PHASE are the substrate's.
 
 ;; The integer that a function was given, which it refuses in its own
 ;; name when it is none.
@@ -1672,48 +1770,42 @@
       integer
       (%type-error integer 'integer "~A takes an integer, and ~S is not one" name integer)))
 
-(defun numerator (rational)
-  (if (integerp rational)
-      rational
-      (%type-error rational 'rational "NUMERATOR takes an integer, there being no ratios yet, and ~S is not one" rational)))
-
-(defun denominator (rational)
-  (if (integerp rational)
-      1
-      (%type-error rational 'rational "DENOMINATOR takes an integer, there being no ratios yet, and ~S is not one" rational)))
-
+;; The conjugate of a complex number has the other sign before its
+;; imaginary part. A real number is its own.
 (defun conjugate (number)
-  (if (numberp number)
-      number
-      (%type-error number 'number "CONJUGATE takes a number, and ~S is not one" number)))
+  (cond ((complexp number) (complex (realpart number) (- (imagpart number))))
+        ((numberp number) number)
+        (t (%type-error number 'number "CONJUGATE takes a number, and ~S is not one" number))))
+
+;; The complex number that is 1 away from zero at an angle: its real part
+;; is the cosine of the angle and its imaginary part the sine.
+(defun cis (angle)
+  (if (realp angle)
+      (complex (cos angle) (sin angle))
+      (%type-error angle 'real "CIS takes a real number, and ~S is not one" angle)))
 
 ;; SIGNUM says which side of zero a number is on: -1, 0 or 1 for an
-;; integer, and for a float the same as a float of its kind, where a zero
-;; is given back as it came, with its sign.
+;; integer or a ratio, and for a float the same as a float of its kind,
+;; where a zero is given back as it came, with its sign. Of a complex
+;; number it is the number that lies the same way from zero and 1 away
+;; from it, and a zero is given back as it came.
 (defun signum (number)
-  (cond ((integerp number)
+  (cond ((rationalp number)
          (cond ((> number 0) 1) ((< number 0) -1) (t 0)))
         ((floatp number)
          (cond ((> number 0) (float 1 number)) ((< number 0) (float -1 number)) (t number)))
+        ((complexp number)
+         (if (= number 0) number (/ number (abs number))))
         (t (%type-error number 'number "SIGNUM takes a number, and ~S is not one" number))))
 
 ;; GCD is the greatest integer that divides every one of its arguments,
 ;; and 0 for none; LCM the least that every one of them divides, and 1 for
-;; none. Neither answer is below zero. Euclid's way is walked on numbers
-;; that are not above zero, because the least integer has no twin above
-;; it: the answer is turned round at the end, and is refused there, as
-;; every sum is, when it is too large for an integer. (A remainder by -1
-;; is 0, and is not asked of REM, which would work out the quotient.)
-(defun %gcd (a b)
-  (do () ((= b 0) a)
-    (psetq a b
-           b (if (= b -1) 0 (rem a b)))))
-
+;; none. Neither answer is below zero. Euclid's way is in C, for two
+;; integers (%GCD, kernel/lisp/integer.c).
 (defun gcd (&rest integers)
   (let ((divisor 0))
-    (dolist (integer integers)
-      (setq divisor (%gcd divisor (if (> (%integer 'gcd integer) 0) (- integer) integer))))
-    (- divisor)))
+    (dolist (integer integers divisor)
+      (setq divisor (%gcd divisor (%integer 'gcd integer))))))
 
 (defun lcm (&rest integers)
   (let ((multiple 1))
@@ -1725,17 +1817,12 @@
 ;; The bits of an integer. An integer below zero is the ones' complement
 ;; of one that is not, with a 1 in every place above its last 0: LOGNOT
 ;; turns it into the other, and the two have the same length.
-;; INTEGER-LENGTH is how many bits an integer takes without its sign, and
+;; INTEGER-LENGTH is how many bits an integer takes without its sign,
+;; which the substrate counts (kernel/lisp/integer.c), and
 ;; LOGCOUNT how many of them are 1, or 0 in an integer below zero. LOGBITP
 ;; says whether the bit in a place is 1, where place 0 is the lowest, and
 ;; a place above them all holds the sign. LOGTEST says whether two
 ;; integers have a 1 in the same place.
-(defun integer-length (integer)
-  (let ((bits (%integer 'integer-length integer)) (length 0))
-    (if (< bits 0) (setq bits (lognot bits)))
-    (do () ((= bits 0) length)
-      (setq bits (ash bits -1) length (1+ length)))))
-
 (defun logcount (integer)
   (let ((bits (%integer 'logcount integer)) (count 0))
     (if (< bits 0) (setq bits (lognot bits)))
@@ -1746,7 +1833,7 @@
   (%integer 'logbitp integer)
   (unless (if (integerp index) (>= index 0))
     (%type-error index 'unsigned-byte "LOGBITP takes the place of a bit, an integer that is not negative, and ~S is not one" index))
-  (if (>= index 62)
+  (if (>= index (integer-length integer))
       (< integer 0)
       (/= (logand integer (ash 1 index)) 0)))
 
@@ -1917,8 +2004,8 @@
 ;; stopped. The string has to hold that and blanks after it, and nothing
 ;; else, or it is a PARSE-ERROR; with JUNK-ALLOWED it may go on with
 ;; anything, the look stops behind the last digit, and a string that does
-;; not begin with an integer gives NIL. The digits are taken with the sign,
-;; so the least integer that there is can be read.
+;; not begin with an integer gives NIL. The digits may be as many as the
+;; string holds: an integer that no fixnum holds comes out a bignum.
 (defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
   (unless (stringp string)
     (error "PARSE-INTEGER takes a string, and ~S is not one" string))
@@ -1988,7 +2075,7 @@
   (if (consp type)
       (and (member (car type) '(unsigned-byte signed-byte))
            (consp (cdr type)) (integerp (cadr type)) (> (cadr type) 1) (null (cddr type)))
-      (member type '(fixnum integer float single-float double-float number real rational))))
+      (member type '(fixnum bignum integer ratio float single-float double-float number real rational complex))))
 
 ;; What the elements of an array can be, for the type that :ELEMENT-TYPE
 ;; names. There are four kinds: T for anything, CHARACTER for a string,
@@ -2393,66 +2480,88 @@
         (symbol-function symbol)
         (error "SETF does not know the place ~S" place))))
 
-(defun %setf (place value)
+;; What SETF knows of a name, the writer that DEFSETF gave it or the place
+;; inside it, is about the function that the name has everywhere. Where a
+;; function of FLET or LABELS or a macro of MACROLET has the name, SETF
+;; knows nothing of it: the macro's call is expanded, and the function's
+;; place is written by (SETF name).
+(defun %known (name environment how)
+  (and (not (%local-in name environment)) (get name how)))
+
+(defun %setf (place value environment)
   (cond ((symbolp place) `(setq ,place ,value))
         ((atom place) (error "SETF cannot store into ~S" place))
         ((not (symbolp (car place))) (error "SETF does not know the place ~S" place))
-        ((get (car place) '%writer)
+        ((%known (car place) environment '%writer)
          `(,(get (car place) '%writer) ,@(cdr place) ,value))
-        ((get (car place) '%inside)
+        ((%known (car place) environment '%inside)
          (let ((inside (get (car place) '%inside)))
            `(,(car inside) (,(cdr inside) ,@(cdr place)) ,value)))
-        (t (multiple-value-bind (expansion expanded) (macroexpand-1 place)
+        (t (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
              (if expanded
-                 (%setf expansion value)
-                 (multiple-value-bind (bindings read) (%place place)
+                 (%setf expansion value environment)
+                 (multiple-value-bind (bindings read) (%place-parts place)
                    (let ((symbol (get (car place) '%setf)))
                      `(let* ,bindings
                         ,(if symbol
                              `(,symbol ,value ,@(cdr read))
                              `(funcall (%setf-function ',(car place) ',place) ,value ,@(cdr read)))))))))))
 
-(defmacro setf (&rest pairs)
+;; A place that is a call of a macro is the place that the call expands
+;; to, where the SETF stands: a macro of a MACROLET around it is one too.
+(defmacro setf (&rest pairs &environment environment)
   (cond ((null pairs) nil)
-        ((null (cddr pairs)) (%setf (car pairs) (cadr pairs)))
+        ((null (cddr pairs)) (%setf (car pairs) (cadr pairs) environment))
         (t `(progn (setf ,(car pairs) ,(cadr pairs))
                    (setf ,@(cddr pairs))))))
 
 ;; The forms inside a place are evaluated once, in order, even when the
 ;; place is read and then written: these are the bindings that do it, and
 ;; the place written with their variables.
-(defun %place (place)
-  (if (atom place)
-      (values nil place)
-      (let ((names (mapcar (lambda (form) (declare (ignore form)) (gensym))
-                           (cdr place))))
-        (values (mapcar #'list names (cdr place))
-                (cons (car place) names)))))
+(defun %place-parts (place)
+  (let ((names (mapcar (lambda (form) (declare (ignore form)) (gensym))
+                       (cdr place))))
+    (values (mapcar #'list names (cdr place))
+            (cons (car place) names))))
 
-(defmacro incf (place &optional (delta 1))
-  (multiple-value-bind (bindings read) (%place place)
+;; A place that is a call of a macro, or a name of SYMBOL-MACROLET's, is
+;; the place that it expands to where it stands: it is expanded before it
+;; is taken apart, so that the macro sees the forms that were written and
+;; not the variables that stand for them. A place that SETF knows by its
+;; name is left as it is, as SETF leaves it.
+(defun %place (place environment)
+  (if (and (consp place) (symbolp (car place))
+           (or (%known (car place) environment '%writer) (%known (car place) environment '%inside)))
+      (%place-parts place)
+      (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
+        (cond (expanded (%place expansion environment))
+              ((atom place) (values nil place))
+              (t (%place-parts place))))))
+
+(defmacro incf (place &optional (delta 1) &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     `(let* ,bindings (setf ,read (+ ,read ,delta)))))
 
-(defmacro decf (place &optional (delta 1))
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro decf (place &optional (delta 1) &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     `(let* ,bindings (setf ,read (- ,read ,delta)))))
 
-(defmacro push (item place)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro push (item place &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((value (gensym)))
       `(let* ((,value ,item) ,@bindings)
          (setf ,read (cons ,value ,read))))))
 
 ;; PUSHNEW is PUSH for an item that the list has not got yet, as ADJOIN
 ;; sees it, which takes the keywords.
-(defmacro pushnew (item place &rest keys)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro pushnew (item place &rest keys &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((value (gensym)))
       `(let* ((,value ,item) ,@bindings)
          (setf ,read (adjoin ,value ,read ,@keys))))))
 
-(defmacro pop (place)
-  (multiple-value-bind (bindings read) (%place place)
+(defmacro pop (place &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
     (let ((list (gensym)))
       `(let* (,@bindings (,list ,read))
          (setf ,read (cdr ,list))
@@ -2462,10 +2571,10 @@
 ;; first, once and in order, then every place is read, and only then is
 ;; any of them written: these are the bindings for the first, and the
 ;; places written with their variables.
-(defun %places (places)
+(defun %places (places environment)
   (let ((bindings nil) (reads nil))
     (dolist (place places)
-      (multiple-value-bind (more read) (%place place)
+      (multiple-value-bind (more read) (%place place environment)
         (setq bindings (append bindings more)
               reads (append reads (list read)))))
     (values bindings reads)))
@@ -2474,14 +2583,14 @@
   (mapcar (lambda (item) (declare (ignore item)) (gensym)) list))
 
 ;; PSETF is SETF with every value made before any place is written.
-(defmacro psetf (&rest pairs)
+(defmacro psetf (&rest pairs &environment environment)
   (let ((places nil) (forms nil))
     (do ((rest pairs (cddr rest))) ((null rest))
       (if (null (cdr rest))
           (error "PSETF takes a place and a value for it, and ~S has no value" (car rest)))
       (setq places (append places (list (car rest)))
             forms (append forms (list (cadr rest)))))
-    (multiple-value-bind (bindings reads) (%places places)
+    (multiple-value-bind (bindings reads) (%places places environment)
       (let ((values (%gensyms forms)))
         `(let* (,@bindings ,@(mapcar #'list values forms))
            ,@(mapcar (lambda (read value) `(setf ,read ,value)) reads values)
@@ -2489,8 +2598,8 @@
 
 ;; ROTATEF gives every place the value of the one after it, and the last
 ;; the value of the first.
-(defmacro rotatef (&rest places)
-  (multiple-value-bind (bindings reads) (%places places)
+(defmacro rotatef (&rest places &environment environment)
+  (multiple-value-bind (bindings reads) (%places places environment)
     (let ((values (%gensyms reads)))
       `(let* (,@bindings ,@(mapcar #'list values reads))
          ,@(mapcar (lambda (read value) `(setf ,read ,value))
@@ -2499,11 +2608,11 @@
 
 ;; SHIFTF does the same but for the last place, which gets a new value,
 ;; the last of the forms, and gives what the first place held.
-(defmacro shiftf (place &rest more)
+(defmacro shiftf (place &rest more &environment environment)
   (let ((places (cons place (reverse (cdr (reverse more))))) (new (gensym)))
     (if (null more)
         (error "SHIFTF takes a place and a new value, and ~S has none" place))
-    (multiple-value-bind (bindings reads) (%places places)
+    (multiple-value-bind (bindings reads) (%places places environment)
       (let ((values (%gensyms reads)))
         `(let* (,@bindings ,@(mapcar #'list values reads) (,new ,(car (last more))))
            ,@(mapcar (lambda (read value) `(setf ,read ,value))
@@ -2569,19 +2678,30 @@
                  (fourth %set-car . cdddr)))
   (%put (car place) '%inside (cdr place)))
 
-(defun macroexpand (form)
-  (loop
-    (multiple-value-bind (expansion expanded) (macroexpand-1 form)
-      (unless expanded (return form))
-      (setq form expansion))))
+;; MACROEXPAND makes of a form what MACROEXPAND-1 makes of it, again and
+;; again until the form is no call of a macro and no name of
+;; SYMBOL-MACROLET's. An environment says where the form stands: what a
+;; macro gets after &ENVIRONMENT, in which the macros of the MACROLETs and
+;; the names of the SYMBOL-MACROLETs around the macro's own form are in
+;; sight, and the functions and variables that hide them. NIL, or none, is
+;; where nothing is around the form. The second value says whether the
+;; form was expanded at all.
+(defun macroexpand (form &optional environment)
+  (let ((any nil))
+    (loop
+      (multiple-value-bind (expansion expanded) (macroexpand-1 form environment)
+        (unless expanded (return (values form any)))
+        (setq form expansion
+              any t)))))
 
 ;; MACRO-FUNCTION gives the function that expands the macro a symbol
-;; names, or NIL when the symbol names none. The function takes a form and
-;; an environment, as the standard has it, and makes of the form what
-;; MACROEXPAND-1 makes of it; the environment is taken and not looked at,
-;; there being none yet. A macro that DEFMACRO made gives a new function
-;; each time it is asked, which goes on expanding as that macro did when
-;; the name comes to mean another.
+;; names, or NIL when the symbol names none: where the environment says,
+;; which is a macro of MACROLET's there, or nothing when a function of FLET
+;; or LABELS has the name. The function takes a form and an environment,
+;; as the standard has it, and makes of the form what MACROEXPAND-1 makes
+;; of it. A macro that DEFMACRO made in a form that the evaluator walked
+;; gives a new function each time it is asked, which goes on expanding as
+;; that macro did when the name comes to mean another.
 ;;
 ;; Nine names that the standard calls macros are special operators here:
 ;; DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
@@ -2591,13 +2711,12 @@
 ;; LAMBDA becomes (FUNCTION form), and a form of one of the others the
 ;; same form under the operator's second name, %DEFUN for DEFUN.
 (defun macro-function (symbol &optional environment)
-  (declare (ignore environment))
-  (let ((macro (if (fboundp symbol) (symbol-function symbol))))
-    (if (%expands macro)
-        (or (%expander macro)
-            (lambda (form environment)
-              (declare (ignore environment))
-              (%expand macro form))))))
+  (let ((macro (%macro-in symbol environment)))
+    (cond ((null macro) nil)
+          ((not (%expands macro)) macro) ; the function of a macro that MACROLET made in compiled code
+          ((%expander macro))
+          (t (lambda (form environment)
+               (%expand macro form environment))))))
 
 ;; (SETF (MACRO-FUNCTION symbol) function) makes the symbol a macro that
 ;; the function expands, and MACRO-FUNCTION gives that very function back
@@ -2656,10 +2775,13 @@
 ;;;
 ;;; A declaration says something about a program that changes nothing of
 ;;; what it means, how quick it should be or what a variable holds, and one
-;;; thing that does: SPECIAL, that every binding of a variable is dynamic.
+;;; thing that does: SPECIAL, that a binding of a variable is dynamic and
+;;; that its name means the dynamic variable. (DECLARE (SPECIAL name...))
+;;; says it for the forms of one body and for the bindings of the form
+;;; that the body belongs to (kernel/lisp/eval.c, lisp/compiler.lisp).
 ;;; PROCLAIM takes a declaration for the whole world and DECLAIM is the
 ;;; macro for it, which does not evaluate what it is given. Both make a
-;;; variable special, as DEFVAR does, and pass over the rest.
+;;; variable special everywhere, as DEFVAR does, and pass over the rest.
 (defun proclaim (declaration)
   (unless (and (consp declaration) (symbolp (car declaration)))
     (error "PROCLAIM takes a declaration, a list that begins with its name, and ~S is none" declaration))
@@ -2672,6 +2794,13 @@
 
 (defmacro declaim (&rest declarations)
   `(progn ,@(mapcar (lambda (declaration) `(proclaim ',declaration)) declarations)))
+
+;; PROGV binds variables that are known only as the program runs: the
+;; symbols of one list, dynamically, to the values of another, for as long
+;; as the forms take. A symbol that the values do not reach is bound and
+;; has no value (%PROGV, kernel/lisp/builtin.c).
+(defmacro progv (symbols values &body body)
+  `(%progv ,symbols ,values (lambda () ,@body)))
 
 ;;; Packages
 
@@ -2938,8 +3067,22 @@
                  (with-output-to-string (stream)
                    (funcall report condition stream))))))))
 
+;; What (:DEFAULT-INITARGS key form ...) says for a type of condition and
+;; for the types above it, the type's own first: a list of (key function),
+;; where the function gives the value of the form.
+(defun %default-initargs (type)
+  (append (get type '%default-initargs)
+          (mapcan #'%default-initargs (car (get type '%condition)))))
+
+;; A key that MAKE-CONDITION was not given has the value of its form in
+;; :DEFAULT-INITARGS, which is evaluated each time, and that of the type
+;; nearest to the condition's own when several say one: the forms of the
+;; others are not evaluated then.
 (defun make-condition (type &rest arguments)
   (let ((slots (%slots type)) (values nil))
+    (dolist (default (%default-initargs type))
+      (unless (%supplied arguments (car default))
+        (setq arguments (append arguments (list (car default) (funcall (cadr default)))))))
     (do ((rest arguments (cddr rest))) ((null rest))
       (unless (some (lambda (slot) (eq (cadr slot) (car rest))) slots)
         (error "a condition of the type ~S has no slot that ~S is the argument for"
@@ -2981,18 +3124,26 @@
                               readers))))))
 
 (defmacro define-condition (name parents slots &rest options)
-  (let ((report nil))
+  (let ((report nil) (defaults nil))
     (dolist (option options)
       (cond ((eq (car option) :report)
              (setq report (if (or (stringp (cadr option)) (symbolp (cadr option)))
                               `',(cadr option)
                               `(function ,(cadr option)))))
+            ((eq (car option) :default-initargs)
+             (do ((rest (cdr option) (cddr rest))) ((null rest))
+               (unless (consp (cdr rest))
+                 (error "DEFINE-CONDITION wants a form after each key of :DEFAULT-INITARGS, and ~S has none"
+                        (car rest)))
+               (setq defaults
+                     (append defaults (list `(list ',(car rest) (lambda () ,(cadr rest))))))))
             ((not (eq (car option) :documentation))
              (error "DEFINE-CONDITION with ~S, which is not here yet" (car option)))))
     `(progn
        (%put ',name '%condition
              (list ',(or parents '(condition)) ,@(mapcar #'%slot-form slots)))
        (%put ',name '%report ,report)
+       (%put ',name '%default-initargs (list ,@defaults))
        ,@(mapcan #'%slot-readers slots)
        ',name)))
 
@@ -3422,16 +3573,6 @@
     (setf (%stream-parts stream) nil)
     (%join parts)))
 
-;; The declarations that a body begins with, and the forms behind them.
-(defun %split-body (body)
-  (let ((declarations nil))
-    (loop
-      (unless (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
-        (return))
-      (setq declarations (cons (car body) declarations)
-            body (cdr body)))
-    (values (reverse declarations) body)))
-
 ;; A stream whose characters go to the end of STRING, which has a fill
 ;; pointer.
 (defun %string-output-to (string)
@@ -3860,8 +4001,9 @@
 ;;; a name out of bytes in memory; one that deletes the file of a name;
 ;;; one that makes a file like the third, on the volume that the machine
 ;;; was started from whatever volume the others look on, which is where a
-;;; world is saved; one that makes a file of what another holds; and one
-;;; that says which volumes there are. A machine can have several, and a
+;;; world is saved; one that makes a file of what another holds; one that
+;;; says which volumes there are; and one that gives a file another name.
+;;; A machine can have several volumes, and a
 ;;; name can say which of them it is on, by what the file system puts
 ;;; before a name for that, as in "2:/mine.lisp": nothing here looks at
 ;;; that part of a name, which goes to the file system as it stands, with
@@ -3870,7 +4012,7 @@
 ;;; are no files here, and LOAD finds the ones that the kernel read from
 ;;; the boot volume as it started.
 
-(defvar %files nil) ; the seven functions, in a list, once a file system has said that it is there
+(defvar %files nil) ; the eight functions, in a list, once a file system has said that it is there
 
 (defun %file-name (name)
   (unless (stringp name)
@@ -4057,6 +4199,25 @@
                  "no disk has a file system that is known here")))
     (funcall delete name)
     t))
+
+;; The file of a name has another name from now on, NEW-NAME, which is in
+;; the directory of the old one when it says no directory itself: there
+;; are no pathnames to merge. The three values are the new name, what the
+;; file was found as before, and what it is found as now.
+(defun rename-file (name new-name)
+  (let ((rename (nth 7 %files)) (old (%file-name name)) (new (%file-name new-name)))
+    (unless rename
+      (error "the file ~A cannot be renamed: ~A" old
+             (if %files
+                 "the file system that is here reads files, and renames none"
+                 "no disk has a file system that is known here")))
+    (unless (find #\/ new)
+      (let ((slash (position #\/ old :from-end t)))
+        (if slash
+            (setq new (concatenate 'string (subseq old 0 (+ slash 1)) new)))))
+    (let ((was (probe-file old)))
+      (funcall rename old new)
+      (values new was (probe-file new)))))
 
 ;; LOAD: the file of that name when a file system has it, and otherwise the
 ;; one of that name among the files that the kernel read as it started.
@@ -4499,8 +4660,8 @@
 ;; (cerror ...) or (warn ...), written out or what a macro call comes to.
 ;; The condition is made first, so that the restarts can be said to be for
 ;; that one and no other.
-(defun %restartable (form restarts)
-  (let* ((signals (macroexpand form))
+(defun %restartable (form restarts environment)
+  (let* ((signals (macroexpand form environment))
          (name (if (consp signals) (car signals)))
          (cerror (eq name 'cerror))
          (operands (if (member name '(signal error cerror warn)) (if cerror (cddr signals) (cdr signals)))))
@@ -4527,7 +4688,7 @@
 ;; restarts is invoked meanwhile. Then control leaves the form for that
 ;; clause, and the values are those of its forms, with the arguments that
 ;; the restart was invoked with.
-(defmacro restart-case (form &rest clauses)
+(defmacro restart-case (form &rest clauses &environment environment)
   (let ((block (gensym)) (arguments (gensym)) (restarts (gensym)) (made nil) (taken nil))
     (dolist (clause clauses)
       (let ((rest (cddr clause)) (tag (gensym)) (report nil) (interactive nil) (test nil))
@@ -4549,7 +4710,7 @@
              (tagbody
                (let* ((,restarts (list ,@(reverse made)))
                       (%*restarts* (append ,restarts %*restarts*)))
-                 (return-from ,block ,(%restartable form restarts)))
+                 (return-from ,block ,(%restartable form restarts environment)))
                ,@taken)))
         form)))
 
@@ -4756,10 +4917,11 @@
 ;; a file system that only reads gives the first two. IMAGE is what
 ;; SAVE-IMAGE writes with, and is WRITE when nothing else is said; COPY
 ;; makes a file of a name out of what the file of another name holds, and
-;; VOLUMES says which volumes there are, for COPY-FILE and VOLUMES below.
+;; VOLUMES says which volumes there are, for COPY-FILE and VOLUMES below;
+;; and RENAME gives the file of a name another name, for RENAME-FILE.
 ;; Without them, there is no file system any more.
-(defun provide-files (&key text names write delete image copy volumes)
-  (setq cl::%files (if (and text names) (list text names write delete (or image write) copy volumes)))
+(defun provide-files (&key text names write delete image copy volumes rename)
+  (setq cl::%files (if (and text names) (list text names write delete (or image write) copy volumes rename)))
   nil)
 
 ;; The volumes that the file system has found, in its order: for each a

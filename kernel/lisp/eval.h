@@ -84,6 +84,8 @@ struct known {
     lisp lambda, declare, special, optional, rest, body, key, allow_other_keys, aux, whole, environment;
     lisp execute, eval, allow, no_error, condition, destructuring_bind, compiler, setf, setf_symbol, setf_of;
     lisp handlers, restarts, debugger_hook, invoke_debugger, storage_condition, or, and, not;
+    lisp macro, symbol_macro, an_environment, structure; /* :MACRO, :SYMBOL-MACRO, and the names %ENVIRONMENT and
+                                                            %STRUCTURE: what an environment is made of */
 };
 extern struct known S;
 

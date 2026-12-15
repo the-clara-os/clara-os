@@ -247,10 +247,12 @@ architectures (kernel/vm.c).
   at 32 bits each, so that the n-th one is found at once, as Common Lisp
   expects. Text on its way in or out, the serial port and files, is
   UTF-8. The reader refuses text that is not well-formed UTF-8.
-- Integers are fixnums until there are larger ones. What the reader has no
-  object for, a ratio, an integer too large, and until 0.0.94 a float, it
-  refuses with an error; it does not read it as a symbol, because the
-  same text must not mean one thing here and another under SBCL.
+- An integer is a fixnum or, since 0.0.158, a bignum, and a ratio is two
+  integers since 0.0.159. What the reader has no object for it refuses
+  with an error: a float until 0.0.94, a longer integer until 0.0.158, a
+  ratio until 0.0.159, and `#C` still. It does not read it as a symbol,
+  because the same text must not mean one thing here and another under
+  SBCL.
 - Packages work as in Common Lisp: a symbol is internal or external in the
   package that holds it, and a package that uses another finds the other's
   external symbols by name. The tables are vectors in the heap, so a saved
@@ -337,15 +339,19 @@ architectures (kernel/vm.c).
   page it stops with an error, "the stack is full", like any other
   error: a function that calls itself without end is a mistake in a
   program, not a fault of the machine.
-- Arithmetic gives the right integer or an error. A sum that leaves 63
-  bits is refused, and so is a division that does not come out even,
-  for the reason the reader refuses a ratio: the same text must not mean
-  one thing here and another under SBCL. A sum with a float in it gives
-  the float that SBCL's gives ("Floats", below).
+- Arithmetic gives the right number or an error. Until 0.0.158 a sum that
+  left 63 bits was refused, and until 0.0.159 a division that does not
+  come out even, for the reason the reader refused a ratio: the same
+  text must not mean one thing here and another under SBCL. Now the one
+  is a bignum and the other a ratio ("Integers of any length" and
+  "Ratios", below). A sum with a float in it gives the float that SBCL's
+  gives ("Floats", below).
 - The same goes for the language: what the evaluator does not know it
   refuses, with an error that says so, where taking it for something
-  else would change what a program means. `(declare (special ...))` is
-  one, `&environment` another.
+  else would change what a program means. A `declare` where a form has
+  to be is one, a LOOP through the symbols of a package another.
+  `(declare (special ...))` and `&environment` were two until 0.0.157
+  ("Environments and special declarations", below).
 - The language is in two parts. In C is what has to be, the special
   forms and the functions that reach inside an object, and what the rest
   is built from. The rest is Lisp, lisp/boot.lisp: the macros, the
@@ -2586,13 +2592,13 @@ architectures (kernel/vm.c).
   that were asked, SBCL, CCL, ECL and ABCL, and a program with a method
   for FIXNUM was refused here where each of them takes it. A method for
   INTEGER fits every integer as before, and is still the one that the
-  standard promises. Every integer is a FIXNUM because there are no
-  larger ones: the substrate says INTEGER of each, and CLASS-OF and a
-  call make the class FIXNUM of that (`class-of-kind`, lisp/clos.lisp).
-  The day there are larger integers they are of another class below
-  INTEGER, BIGNUM in those four, and the substrate has to say which an
-  integer is; until then there is no class BIGNUM, which nothing would
-  be of. TYPEP takes FIXNUM as it takes any class. TYPE-OF was the name
+  standard promises. Until 0.0.158 every integer was a FIXNUM, because
+  there were no larger ones: the substrate says INTEGER of each, and
+  CLASS-OF and a call make the class FIXNUM of that (`class-of-kind`,
+  lisp/clos.lisp). Since then a longer integer is of another class below
+  INTEGER, BIGNUM in those four, and the substrate says which an integer
+  is ("Integers of any length", below). TYPEP takes FIXNUM as it takes
+  any class. TYPE-OF was the name
   of the class, so the type of 5 was FIXNUM, where the four say four
   things, `(INTEGER 0 4611686018427387903)` in SBCL: a type in a list,
   which TYPEP knows here since 0.0.78 (below) and TYPE-OF did not
@@ -2846,8 +2852,8 @@ architectures (kernel/vm.c).
   a float; SUBTYPEP still says that INTEGER is not inside FIXNUM, VECTOR
   not inside SIMPLE-VECTOR, and REAL not inside the integers and the
   floats, as SBCL does. A program that asks is asking about the
-  language, and the answers stay true on the day there are larger
-  integers, ratios or arrays that grow. What is the system's own shows in two places: a string is a
+  language, and the answers stayed true when the arrays that grow, the
+  larger integers and the ratios came. What is the system's own shows in two places: a string is a
   vector of characters and nothing else, where SBCL has more kinds of
   string, and the elements of an array are characters or anything,
   since no vector here is made for one kind of number.
@@ -4210,8 +4216,9 @@ architectures (kernel/vm.c).
 - `decode-universal-time` and `get-decoded-time` are Common Lisp's, in
   lisp/boot.lisp: the arithmetic of kernel/timer.c the other way round,
   with the day of the week from the fact that 1900 began on a Monday. A
-  time zone is a whole number of hours there, since the language has no
-  ratios, and daylight saving time is never in force, since nothing knows
+  time zone is a whole number of hours there, since the language had no
+  ratios until 0.0.159 (#209 asks for the half hours), and daylight
+  saving time is never in force, since nothing knows
   when it is: both are what the standard's ninth and eighth value are for,
   and both are left as they are until the language can say more. There is
   no `encode-universal-time`, which no clock needs. lisp/tls.lisp keeps
@@ -4760,7 +4767,9 @@ minimized, and resized."
   A screen so narrow that the system's name leaves no room has no titles,
   and `raise-window` brings a window back there; nothing else was done
   for it, since the name is twenty letters and such a screen is the
-  tests' (issue #368).
+  tests' (issue #368). Since 0.0.165 the bar has the title of every
+  window, in the order in which the windows were opened (issue #419:
+  "The bar has the title of every window", below).
 - Alt with Tab goes through the windows on the screen and leaves the
   minimized ones where they are. A key that brought them back in their
   turn would bring back with the second press what the first had put
@@ -5026,9 +5035,10 @@ line from it, `prompt-for-cd` makes a rating of that line with
 - The digits are added up with the sign, below zero for a number that
   begins with a minus, so the least integer that there is can be read:
   it lies one further from zero than the greatest, and a sum that went up
-  first and changed its sign at the end would stop one short of it. A
-  number that is too large for an integer of 63 bits is the error of the
-  arithmetic that came to it, as everywhere: never the wrong number.
+  first and changed its sign at the end would stop one short of it.
+  Until 0.0.158 a number that was too large for an integer of 63 bits
+  was the error of the arithmetic that came to it; since then it is a
+  bignum, as everywhere ("Integers of any length", below).
 - With `:junk-allowed` the look stops behind the last digit and gives
   that place, also when blanks follow; without it the blanks after the
   number are passed over and the place is the end. Both are SBCL's.
@@ -5315,7 +5325,8 @@ chose the digit, with a list of the exceptions.
   floating point).
 - **No complex numbers.** The root or the logarithm of a number below
   zero, and a power of one that is no whole number, are complex numbers
-  in SBCL and an ARITHMETIC-ERROR here that says so.
+  in SBCL and an ARITHMETIC-ERROR here that says so. Since 0.0.160
+  they are complex numbers here too ("Complex numbers", below).
 - **DEFCONSTANT compares with EQL.** `pi` is a double float, an object,
   and lisp/boot.lisp is loaded twice: the second DEFCONSTANT met another
   object of the same bits and refused it. The standard says EQL, and the
@@ -5604,8 +5615,8 @@ the third was seen beside them.
   here takes for a number. `1E`, `1/` and `+.E2` are no numbers here.
   They are what the standard calls potential numbers (2.3.1.1 of the
   HyperSpec): tokens that it keeps for the numbers that a Lisp may have
-  beyond its own, which another Lisp may read as a number or refuse,
-  and which this one would read as a ratio the day it has ratios. SBCL
+  beyond its own, which another Lisp may read as a number or refuse.
+  Those of a ratio's form, `1/2`, are ratios here since 0.0.159. SBCL
   writes each between bars, and so does the printer now. The rule is the
   standard's, in base ten: nothing but digits, signs, points, slashes,
   `^`, `_` and letters of which no two stand side by side; a digit
@@ -5685,7 +5696,8 @@ came with them.
   WARN, the condition is made first and the restarts are said to be for
   that one, so that whoever asks for the restarts of another condition
   is not shown them; WITH-CONDITION-RESTARTS says the same of any list.
-  That look at the form does not see a macro of MACROLET's (#438).
+  That look at the form sees a macro of MACROLET's since 0.0.156: the
+  macro takes the environment of its form (#438).
   A restart that is invoked after its RESTART-CASE or RESTART-BIND was
   left is a CONTROL-ERROR, and so is a name that no restart in force
   has. ABORT and MUFFLE-WARNING are for a restart that has to be there;
@@ -5764,7 +5776,8 @@ came with them.
   one (#424). `#1A` is a vector, and is read. Each is read past under a
   `#+` or `#-` that leaves it out, which is where a file for several
   Lisps has them. Since 0.0.144 `#*` and `#nA` are read, and only `#C`
-  and `#P` are refused.
+  and `#P` are refused. Since 0.0.160 `#C` is read, and only `#P` is
+  refused.
 - **What the system keeps of what was typed is its text**, and it reads
   that text again when it looks for the definition that a new one
   replaces. A form after `#.` in such a text was evaluated again then
@@ -5782,7 +5795,8 @@ came with them.
 - **What it left** is in the issues: #433 (bit vectors and `#*`), #434
   (a stack or a heap that is full, and HANDLER-BIND), #435 (CCASE,
   CTYPECASE and `*BREAK-ON-SIGNALS*`), #436 (a clause of HANDLER-CASE
-  for a type put together of several), #437 (complex numbers and `#C`),
+  for a type put together of several), #437 (complex numbers and `#C`,
+  which 0.0.160 brought),
   #438 (`&ENVIRONMENT`), #439 (`*PRINT-CIRCLE*`), #440 (a form after
   `#.` that is evaluated more than once) and #441 (the second value of
   READ-FROM-STRING, which is older than this), with lines on #339, #354,
@@ -6962,8 +6976,8 @@ this section says why. The other three name one thing to add.
   with the mark (T, NIL, a keyword, what DEFCONSTANT defined) and for
   `(quote object)`. It answers NIL for every other form, which the
   standard allows.
-- The second argument is an environment. Only NIL is taken until there
-  are environments (#438).
+- The second argument is an environment. It changes nothing: no form is
+  constant in one place and not in another (0.0.156, #438).
 
 ### The ends of the integers (#266)
 
@@ -7441,20 +7455,25 @@ commit.
   ASH and REM. None needed C.
 - **An integer has 63 bits and a sign that goes on.** `(logbitp 100 -1)`
   is T and `(logbitp 100 5)` is NIL, as for an integer of any length.
-- **An answer past the 63 bits is an ARITHMETIC-ERROR.** SBCL answers
-  4611686018427387904 to `(gcd most-negative-fixnum)`, and a larger
-  integer still to `(lcm most-positive-fixnum 2)`. ClaraOS has no such
-  integers, and refuses both as it refuses `(abs most-negative-fixnum)`.
+- **An answer past the 63 bits was an ARITHMETIC-ERROR**, until 0.0.158.
+  SBCL answers 4611686018427387904 to `(gcd most-negative-fixnum)`, and
+  a larger integer still to `(lcm most-positive-fixnum 2)`. ClaraOS had
+  no such integers, and refused both as it refused `(abs
+  most-negative-fixnum)`. It answers all three as SBCL does now
+  ("Integers of any length", below), with Euclid's way and
+  INTEGER-LENGTH in C.
 - **BOOLE's constants are SBCL's numbers**, 0 for BOOLE-CLR to 15 for
   BOOLE-ORC2. The standard leaves the numbers open. A number that names
   none of the sixteen is a TYPE-ERROR.
-- **Until there are ratios and complex numbers** (#282, #437), RATIONALP
-  is true of an integer alone, COMPLEXP is false of everything, and
-  NUMERATOR, DENOMINATOR and CONJUGATE answer for an integer or a float
-  as #412 asked.
+- **Until there are complex numbers** (#437), COMPLEXP is false of
+  everything and CONJUGATE gives its number back, as #412 asked. They
+  came with 0.0.160: COMPLEXP is a primitive since, and CONJUGATE turns
+  the sign of an imaginary part.
+  RATIONALP, NUMERATOR and DENOMINATOR answered for an integer alone
+  until the ratios of 0.0.159, and are primitives since.
 - **GCD found a bug that was there.** `(rem most-negative-fixnum -1)`
-  is an ARITHMETIC-ERROR on main, and 0 in SBCL. GCD steps around it.
-  #499 has the bug.
+  was an ARITHMETIC-ERROR, and is 0 in SBCL. GCD stepped around it.
+  #499 had the bug, and 0.0.158 closed it.
 
 ### MACRO-FUNCTION (#485)
 
@@ -7480,8 +7499,9 @@ commit.
   what the compiler makes of DEFMACRO and MACROLET, the machine in
   vm.c, and the format of a saved world. I did not take it: it is a
   larger change than #485 asks for, and `&environment` (#438) is where
-  it belongs.
-- **The environment is read and not used**, until #438.
+  it belongs. 0.0.156 took it ("Environments and special declarations",
+  below).
+- **The environment is read and not used**, until #438 (0.0.156).
 
 ### Nine standard macros are special operators here (#485)
 
@@ -8166,6 +8186,1323 @@ ten of the seventeen variables that were missing.
   SETF function. A transcript entry, two longer texts of the self-test,
   four host tests and the debugger in tools/session.txt notice all nine
   now.
+
+## Environments and special declarations (decided for issues #438 and #463, 2026-12-13)
+
+Two things that the evaluator refused by name are here: a macro that
+asks where its form stands, and a declaration that makes a name special
+for one body.
+
+### What an environment is (#438)
+
+- A macro asks with `&environment name`, at the top of its lambda list.
+  MACROEXPAND-1, MACROEXPAND and MACRO-FUNCTION take what it gets as
+  their last argument.
+- An environment is a structure of two lists, the functions and the
+  variables that are in sight, in the shape that the compiler keeps them
+  (kernel/lisp/eval.c, `lisp_make_environment`):
+  - `(name :MACRO . function)` is a macro of MACROLET, and any other
+    entry of the first list a function of FLET or LABELS.
+  - `(name :SYMBOL-MACRO . form)` is a name of SYMBOL-MACROLET, and any
+    other entry of the second list a variable.
+  - The first entry with a name is the one in sight, so a function hides
+    a macro of the same name and a variable hides a symbol macro.
+- **Three ways to make one.**
+  - Hand a macro what each side has: the evaluator's frames, the
+    compiler's ENV. Then two kinds of object are environments, and
+    everything that takes one knows both.
+  - Make the structure wherever a MACROLET or a SYMBOL-MACROLET begins.
+    Every such form pays, and nearly none of them has a macro that asks.
+  - Make one kind of object, when a macro asks. I took this one. The
+    evaluator turns its frames into the two lists when it binds a
+    parameter after `&environment` (`lisp_environment`). The compiler
+    hands its two lists over with every macro that it expands
+    (`environment`, lisp/compiler.lisp), which costs a structure of two
+    words for each.
+- **Every compiled macro is a function of a form and an environment.**
+  That is the other way of #485, taken here. DEFMACRO in compiled code
+  makes the macro of such a function (`OP_DEFMACRO`, vm.c), MACROLET's
+  expanders take the two, and MACRO-FUNCTION gives the function itself,
+  the same one each time. A world that an older system saved holds
+  expanders of one argument, so `FORMAT` in image.c is 11.
+- **A macro that the evaluator made** is a closure whose lambda list the
+  evaluator binds. `expand` puts the environment under the arguments,
+  and `bind` reads it there when a parameter asks.
+- **What an environment knows**: the macros, the symbol macros, and what
+  hides them. It knows nothing of a variable's type or of any other
+  declaration. Nothing in Lisp reads its two slots, and the printer
+  writes it as `#<ENVIRONMENT {...}>`: the compiler's lists hold
+  structures that lead back into themselves.
+- **Who else takes one.** SETF and RESTART-CASE ask for theirs. So a
+  place that is a call of a local macro is the place it expands to, and
+  INCF, PUSH and the others get that through SETF. RESTART-CASE sees
+  that a local macro comes to a call of ERROR. CONSTANTP, TYPEP,
+  SUBTYPEP, FIND-CLASS and UPGRADED-ARRAY-ELEMENT-TYPE take one and do
+  not look at it.
+- **A macro of MACROLET in compiled code** sees the macros and the
+  symbol macros around it, as the standard says, and no variable or
+  function, which have no values while the compiler runs. A walked one
+  sees all of them, since the evaluator is running the forms around it.
+  The standard leaves that undefined.
+- **The parameter is bound before the others**, wherever it stands in
+  the lambda list. A default that stands before it can use it, which is
+  what SBCL does and what the ANSI suite asks for (MACROLET.38). The
+  evaluator looks for it before it binds anything (`bind`, eval.c), and
+  the compiler puts its binding first (`destructure-bindings`).
+- **A place that is a macro call** is the place that it expands to. SETF
+  expands it once, with the environment, before it takes the place apart
+  (`%place`, lisp/boot.lisp), and so do INCF, DECF, PUSH, PUSHNEW, POP,
+  PSETF, ROTATEF, SHIFTF and REMF. A name that SETF knows a writer for
+  is not expanded, even when it is a macro: the writer wins.
+- **A local function or macro hides what SETF knows of its name.** What
+  DEFSETF said of a name, and the places that SETF knows inside another,
+  are about the function that the name has everywhere. Where a macro of
+  MACROLET has the name, the place is the macro's call, and SETF expands
+  it. Where a function of FLET or LABELS has it, the function
+  `(setf name)` writes the place. SETF asks the environment for that
+  (`%local-in`, a function in C over the environment's first list), and
+  SBCL does the same. Without it, a local macro that shares its name
+  with a structure's accessor was written as the structure's slot: the
+  transcript showed that, where an entry far above had made an accessor
+  called `a`.
+- **What is refused**: `&environment` anywhere but the top of a macro's
+  lambda list, and a second one. Both are errors when the macro is
+  called, as a wrong lambda list is.
+- **What it costs a call.** `bind` takes eight arguments, which is as
+  many as AArch64 passes in registers. With a ninth, `apply_closure`
+  kept 16 bytes more of the stack for each call, and the walked
+  evaluator went 3,272 calls deep where it had gone 3,454. So the form
+  that `&whole` gives is worked out inside `bind` and not handed to it.
+
+### A name that is special in one body (#463)
+
+- `(declare (special name...))` does two things. With a binding of the
+  form that the body belongs to, that binding is dynamic. Without one,
+  the name means the dynamic variable in the body, whatever is bound
+  around it.
+- **The evaluator** keeps no new kind of frame. A declared name is an
+  entry of a frame of variables whose value is the mark for "no value"
+  (`LISP_UNBOUND`). `lookup_variable` finds the entry as it finds any
+  other and then goes to the symbol. A name that is not declared pays
+  one comparison when it is found.
+- **A binding** asks the body's declarations once (`special_declarations`)
+  and binds a declared name as a DEFVAR's is bound, then leaves the
+  mark, so that the defaults after it and the body see the dynamic
+  variable. The forms that a LET takes its values from are outside the
+  declaration, as the standard says.
+- **The compiler** keeps `(name . :SPECIAL)` among its variables.
+  `bind-name` gives the symbol itself for such a name, which is how the
+  generator knows a dynamic binding.
+- **SYMBOL-MACROLET** refuses a name that its own body declares special,
+  with a PROGRAM-ERROR, as the standard says. Its older refusal, of a
+  name that is special everywhere, is a PROGRAM-ERROR now too.
+- **The loops.** DOLIST, DOTIMES, DO and DO* put the declarations of
+  their bodies where they bind (`%split-body`, lisp/boot.lisp). A
+  declaration about the loop's variable is about that binding, and one
+  about another name reaches the body and the result form and not the
+  form that the list or the count comes from.
+- **A tag in a loop's body.** The body of DOLIST and DOTIMES is a
+  TAGBODY, as the standard says, when a symbol or an integer stands
+  among its forms (`%tagged`). A body without one stays the forms that
+  it is, so the loops of the system compile to what they did.
+- **PROGV** is a macro over a function in C, `%PROGV`, which binds the
+  symbols and calls a function of no arguments that the macro makes of
+  the body. A special form would need a case in the evaluator, one in
+  the compiler and an instruction in the machine. This way costs a
+  closure for each PROGV, and nothing else knows of it.
+
+### What I left
+
+- DEFINE-SYMBOL-MACRO is #511, `*MACROEXPAND-HOOK*` #512, the SETF
+  expanders with DEFINE-MODIFY-MACRO and the long DEFSETF #513, and
+  compiler macros #514. Each takes or makes an environment.
+- PROG and PROG* are #515, and `()` as a pattern in a lambda list that
+  takes a list apart is #516. The suite's tests about environments and
+  special declarations stop at those two, and at CCASE (#435).
+- At the top level a macro gets NIL for its environment. SBCL hands it
+  an object there too. Both mean the same to MACROEXPAND.
+- A declaration other than SPECIAL changes nothing, as before.
+
+### How I checked it
+
+- **Against SBCL, by transcript.** tools/language.txt has 50 entries
+  more. SBCL 2.6.10 answers each as a kernel does, compiled and walked.
+- **The kernel's self-test** has five texts more: four that run walked,
+  compiled and as code for the processor, and one where a walked macro
+  and a compiled one ask each other's environments.
+- **The host tests** make 134,476 checks under SBCL 2.6.10, and none
+  fails. They hold the compiler's side: the environment parameter in
+  each place, the refusals, and the special declarations.
+- **The ANSI suite.** 16,110 of its 21,953 tests pass in CI's container,
+  where 0.0.155 passes 15,649: 461 more, and none that passed stopped
+  passing.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,454, 5,645 and 16,379 calls deep, as on
+  0.0.155.
+- **Planted mistakes.** I put 100 mistakes into the new code, one at a
+  time: a declaration that is not read, a parameter that stays lexical,
+  an environment that is dropped on the way. Each went against the
+  self-test, the transcripts and the host tests.
+  - The first round passed 27: nine in the evaluator's special
+    declarations, three in what an environment shows, four in what C
+    refuses, six in the compiler and five in lisp/boot.lisp. The fifth
+    text of the self-test and 18 entries of the transcript are for
+    those, and a second round found each of the 100 noticed.
+  - A text that asks `(symbol-value 'b)` passes by luck when a text
+    before it left a value in `b`. Two mistakes hid behind that. The
+    fifth text binds names that no other text gives a value.
+  - `make test` types the transcript at a kernel, which compiles what it
+    is given. A mistake in the evaluator needs a text of the self-test,
+    which runs walked as well.
+  - One new entry failed because an entry far above it had made an
+    accessor called `a`. That is how I found that a local macro has to
+    hide what SETF knows of its name.
+
+## Integers of any length (decided for bignums, which Julio asked for on 2026-12-13 without an issue, and for issues #265, #499 and #242, 2026-12-14)
+
+An integer had 62 bits and a sign, and a sum that passed them was an
+error. Now an integer is as long as it needs to be.
+
+### What an integer is
+
+- **Two kinds, and one form for each integer.** An integer that 62 bits
+  and a sign hold is a fixnum, a word by itself, as before. Any other is
+  a bignum, an object in the heap (`LISP_BIGNUM`,
+  kernel/lisp/integer.c). What fits a fixnum is one, so no integer is
+  both, and two integers are the same number exactly when EQL says so.
+- **Three ways to keep a long integer.**
+  - Two's complement in words of 64 bits, as SBCL keeps it. LOGAND and
+    its kin read the words as they are. The long division then divides
+    128 bits by 64, which C does with a function of the compiler's
+    library on both machines (`__udivti3`), and the kernel does not
+    link that library.
+  - A sign and a size in words of 64 bits. It needs the same division.
+  - A sign and a size in pieces of 32 bits. A product of two pieces
+    with a carry fits a word of 64 bits, and so does a dividend of two
+    pieces: plain C on both machines. I took this one. It takes twice
+    the steps of 64-bit words, and the bit functions work out a two's
+    complement as they go.
+- **The header** holds twice the count of pieces, and the sign in the
+  lowest bit. The pieces follow, the lowest first, two to a word. The
+  highest piece is never zero.
+- **The sums are those of school.** Addition and subtraction carry from
+  piece to piece. A product costs the two lengths multiplied. A division
+  is Knuth's algorithm D. GCD is Euclid's way and ISQRT is Newton's. The
+  printer divides by the largest power of the base that a piece holds,
+  again and again, and the reader multiplies by it.
+- **What that costs.** I measured on this Mac, with the C as a program.
+  3 to the power 2,000,000 has 954,243 digits. Making it takes 2.8
+  seconds, squaring it 7, printing it 36 and its ISQRT 38. 3 to the
+  power 400,000 prints and reads back in under 2 seconds. An integer of
+  a few thousand digits costs nothing that a person notices. There is no
+  Karatsuba and no faster printing (#519).
+- **A result is made as long as it can come out** and cut to what it
+  came to (`lisp_shorten`, heap.c). The words that it gives up are a
+  free block where they lie, which the next collection finds. Making an
+  object never collects, so integer.c holds on to nothing.
+- **Nothing else runs during a sum.** integer.c has no safe point, and
+  the threads take turns at safe points. A product of two integers of a
+  million digits holds the machine for seconds, and Ctrl-C waits with
+  everything else (#518).
+- **An integer that the heap has no room for** is a STORAGE-CONDITION,
+  the error of any object that is too large. Every function of
+  integer.c returns NIL after failing, which no integer is, and
+  `lisp_integer_divide` says 0.
+
+### Who knows the two kinds
+
+- **The functions of numbers take every integer**: `+`, `-`, `*`, `/`,
+  FLOOR, TRUNCATE, MOD, REM, the comparisons, ABS, ASH, the LOG
+  functions, ISQRT, GCD, LCM, INTEGER-LENGTH and EXPT. Two fixnums
+  whose sum is a fixnum are added in a word, as before.
+- **A count, an index and a code stay fixnums.** No string is longer
+  than a fixnum says. A function that takes one refuses a bignum with
+  the words that it had for the largest fixnum (`INTEGER`, builtin.c).
+  NTH and NTHCDR walk to the end of the list and give NIL for a count of
+  any length.
+- **`/` gave an integer or refused**, as before, until the ratios of
+  0.0.159 ("Ratios", below).
+- **A float and a bignum.** FLOAT gives the nearest float, and of two
+  that are as near the one whose last bit is 0. An integer past the
+  largest float of the kind is a FLOATING-POINT-OVERFLOW. A comparison
+  rounds nothing: `(= (1+ (expt 2 70)) (float (expt 2 70)))` is NIL.
+  FLOOR and TRUNCATE of a float give an integer of any length. LOG takes
+  an integer that is too large for a double float, by its bits.
+- **EXPT squares**, once for every bit of the power. A power that no
+  fixnum holds leaves 0, 1 and -1 what they are. Of any other base it is
+  a STORAGE-CONDITION at once: the answer has more bits than any memory,
+  and the squares would run for hours before the heap is full. SBCL says
+  "Exponent too large to fit into memory".
+- **Compiled code** adds, subtracts and compares fixnums in its own
+  instructions (kernel/lisp/vm.c) and calls the primitive when an answer
+  is no fixnum. Code for the processor does the same
+  (lisp/native.lisp). The compiler folds no constants and turns no EQL
+  into an EQ, so it did not change.
+- **EQL, EQUAL and EQUALP** compare two bignums as numbers, and so do
+  CASE and the hash tables of those three. EQ asks whether two objects
+  are one: `(eq (expt 2 70) (expt 2 70))` is NIL, as in SBCL.
+- **The classes.** BIGNUM is a class below INTEGER, beside FIXNUM
+  (#265). The substrate says which an integer is (`%TYPE-OF`). A method
+  takes either, and an EQL specializer can be a bignum.
+- **TYPE-OF** says `(INTEGER 4611686018427387904)` of a bignum above
+  zero and BIGNUM of one below, as SBCL does.
+- **The types.** A set of integers in lisp/clos.lisp is a list of
+  ranges, where NIL is an end that a range does not have. `(integer 0)`,
+  `(unsigned-byte 64)` and `(signed-byte 128)` are exact, and SUBTYPEP
+  is certain of them. The stand-in `(:HUGE bits)` is gone, and so is the
+  refusal of a range that ends at a float past the fixnums.
+- **`(rem most-negative-fixnum -1)` is 0** (#499). The quotient is a
+  bignum, and nothing overflows.
+- **`clara.unsafe:memory-64`** reads and writes all 64 bits. It refused
+  a word above the largest fixnum, and a driver read two halves. An
+  address, a count and a port stay fixnums.
+- **GENSYM's counter** goes past the fixnums.
+- **A saved world** can hold bignums, so `FORMAT` in image.c is 12.
+
+### The reader and the printer
+
+- **A token holds 255 characters**, and an integer can have more digits
+  than that. Three ways:
+  - A token that grows in the heap. The reader would make an object
+    while it reads a name, where it makes none now.
+  - A longer token on the stack. Any length is too short for some
+    integer.
+  - Read a long integer from the text itself. I took this one.
+    `read_long_integer` (read.c) looks at a token of more than 255
+    characters before it is copied. When it is a sign and digits of the
+    base, with a point after them at the most, the digits go to
+    `lisp_integer_read` as they stand in the text.
+- **Everything else keeps the limit.** A name, a float and a number with
+  a letter in it have 255 characters at the most. #242 asked for a test
+  of that refusal, and the self-test has five rows for it now.
+- **`#x`, `#o`, `#b` and `#nR`** take a long integer the same way, and
+  `*READ-BASE*` counts. Under `#+` with a feature that is not there, a
+  long integer is passed over like any other token.
+- **The printer** asks `lisp_integer_digits` for a string of the digits
+  and writes the sign and the base itself. `*PRINT-BASE*` and
+  `*PRINT-RADIX*` count, and FORMAT's `~D`, `~B`, `~O`, `~X` and `~R`
+  write through the printer. `~R` has words for a number of up to 66
+  digits, as SBCL has.
+- **PARSE-INTEGER** takes as many digits as the string holds.
+
+### Where it differs from SBCL
+
+- `(expt 3 (expt 2 70))` and `(ash 1 (expt 2 70))` are a
+  STORAGE-CONDITION here and a SIMPLE-ERROR there. Neither makes the
+  number.
+- `(code-char (expt 2 70))` is NIL here, as `(code-char 1114112)` is.
+  SBCL says a TYPE-ERROR. The standard has NIL.
+- `(ash 0 (expt 2 70))` is 0 here. SBCL refuses a count that long.
+- A bignum where a count or an index goes gets the answer that the
+  largest fixnum gets: `(nth-value (expt 2 70) (floor 7 2))` is NIL, and
+  `(subseq '(1 2) (expt 2 70))` is NIL. SBCL signals a TYPE-ERROR for
+  some of these. They were so before.
+- `(the fixnum (expt 2 70))` is the integer. THE checks nothing here.
+- The words of an error are this system's own.
+
+### What I left
+
+- #518: a sum on very long integers holds the machine, and Ctrl-C
+  does not stop it.
+- #519: a million digits take seconds to multiply and most of a
+  minute to print.
+- #520: a name or a float of more than 255 characters is refused.
+- #521: `#*` with more than 255 bits is printed and not read back.
+  That was so before.
+- Ratios were #282, which 0.0.159 closed, and complex numbers #437,
+  which 0.0.160 closed.
+  ROUND and CEILING are #405, and what takes a float apart is #406.
+
+### How I checked it
+
+- **A self-test in C for integer.c** (`integer_selftest`,
+  kernel/lisp/lisp.c). A generator that begins the same at every boot
+  makes 470 pairs of integers, of up to 1,536 bits. Half of the pieces
+  are all zeros, all ones or a single bit. Every pair of fifteen edges
+  is among them: where a fixnum ends, where a piece ends and where a
+  word ends. No answer is written down. Each sum is held against the
+  others by a rule that holds for any two integers: `(a + b) - b` is
+  `a`, the quotient times the divisor and what is left over are the
+  dividend, the digits of `a` in a base spell `a`, the float of `a` is
+  the nearest. It runs at every boot, in the ANSI program and under the
+  sanitizers, and leaves 2.7 MiB for the first collection.
+- **Planted mistakes in integer.c.** I planted 55, one at a time: a
+  carry that is dropped, a sign that is wrong, a guess of the long
+  division that is not taken back, an edge of the fixnums that is one
+  off. The first version of the self-test let eight through. Four were at an
+  exact edge, which is why the fifteen edges are there. Two were about a
+  float of another integer and about two bignums that differ in one high
+  bit, and each has a rule now. The last two change no answer: the long
+  division takes back a guess of 2^32 either way, and a product with
+  zero comes out zero without its shortcut. The 53 others stop the boot.
+- **Against Python.** A scratch tool of mine asked a build 12,000
+  questions that chance wrote, walked and compiled, about every function
+  above, and compared each answer with Python's integers. None differed.
+- **Against SBCL, by transcript.** tools/language.txt has 56 entries
+  more. SBCL 2.6.10 answers each as a kernel does, compiled and walked.
+  Two more asked for a float that is too large, `(sqrt (expt 10 100))`
+  and `(expt 2.0 (expt 2 70))`. SBCL 2.6.0 in CI's container on the Mac
+  answers those with an infinity, since the processor of that Linux does
+  not stop for an overflow, so the evaluator's texts ask them instead.
+- **The kernel's self-test** has 15 texts more for the reader and the
+  printer and one more that the reader refuses, eight more for the
+  evaluator, which run walked, compiled and as code for the processor,
+  and six more for the compiler alone. The texts that expected an
+  ARITHMETIC-ERROR past the fixnums expect the integer now.
+- **The host tests** make 134,535 checks under SBCL 2.6.10 and 134,527
+  under SBCL 2.6.0 in CI's container, and none fails. They ask
+  lisp/clos.lisp and SBCL for the class and the type of a bignum, and
+  PARSE-INTEGER for integers past the fixnums.
+- **The ANSI suite.** 16,365 of its 21,953 tests pass in CI's container,
+  where 0.0.157 passes 16,110. 256 pass that did not: 121 in the chapter
+  on the printer, 88 in the one on numbers, and the rest in ten others.
+  - One test that passed does not: BIGNUM-AND-RATIO-ARE-DISJOINT. The
+    suite asks SUBTYPEP there only when one of the two names is a
+    class. Neither was, so the test passed without a question. BIGNUM
+    is a class now, the suite asks, and RATIO is none until #282.
+  - CI's ANSI job holds a run against main's last one, so it fails on
+    this commit for that one test. The ratios come next in the same
+    pull request.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,454, 5,645 and 16,379 calls deep, as on
+  0.0.157.
+- **The GC stress boot.** Its first pass, emulated, makes 103,874
+  collections in 745 texts, where 0.0.157 makes 103,299 in 737. Two
+  boots of this build and two of main ran at once, with small jobs of
+  mine beside all four: 651 s and 652 s against main's 622 and 629, 4%
+  more.
+- **`make test`** passes in 852 s. One run before it hung in the boot
+  `aarch64-trial`: QEMU did not come back from a reset that the session
+  asks its monitor for, and tools/boottest.sh waited for it without a
+  limit. The kernel has no part in that, and the same boot passed in the
+  runs before and after. #522 has what I saw.
+
+## Ratios (decided for issue #282, 2026-12-14)
+
+A division of two integers that does not come out even was an error, and
+the reader refused `1/2`. Now both give a ratio. #282 had two ways: ratios,
+or no ratios and a float for whoever wants a fraction. Julio asked for
+#282, and its first way is the standard's.
+
+### What a ratio is
+
+- **Two integers, and one form for each number.** A ratio is an object in
+  the heap (`LISP_RATIO`, kernel/lisp/rational.c) that holds a numerator
+  and a denominator, integers of any length. The two share no divisor,
+  the denominator is 2 or more, and the sign is the numerator's. What
+  comes out with 1 under the line is the integer. So two rationals are
+  the same number exactly when EQL says so, as two integers are.
+- **Two ways to keep a ratio.**
+  - In lowest terms always. Every sum pays for a greatest common divisor.
+    I took this one: EQL, the hash tables and the printer need no work of
+    their own, and the numbers stay as short as they can be.
+  - As it came out, and in lowest terms when somebody looks. A long sum
+    is faster, and its numbers grow with every step.
+- **Two places for the sums.**
+  - In C, over the integers of integer.c. I took this one. `+` and its
+    kin are primitives that look at the kind of each number, and the
+    reader makes a ratio before any Lisp is loaded.
+  - In lisp/boot.lisp, over the integer primitives. The collector could
+    then run during a sum, and every sum would be a call from C into
+    Lisp.
+- **The sums are those of school**: a common denominator for a sum, tops
+  and bottoms multiplied for a product. What the parts share is taken
+  out before a product is made, where that keeps the numbers short
+  (Knuth, volume 2, 4.5.1).
+- **What a sum leaves behind.** Every step of a greatest common divisor
+  makes an integer, so a sum of two long ratios leaves tens of kilobytes
+  for the collector. Nothing in rational.c reaches a safe point: it
+  holds on to nothing, and nothing else runs meanwhile, as in integer.c
+  (#518).
+- **After failing** a function of rational.c returns NIL, which no number
+  is, with the error under way: a DIVISION-BY-ZERO, or the
+  STORAGE-CONDITION of an integer that the heap has no room for.
+
+### Who knows ratios
+
+- **`/` gives the rational that the division comes to**: `(/ 7 2)` is
+  7/2, `(/ 6 3)` is 2, and `(/ 2)` is 1/2. `+`, `-`, `*`, `1+`, `1-`,
+  ABS, SIGNUM, the comparisons, MAX, MIN, ZEROP, PLUSP and MINUSP take a
+  ratio. MAX and MIN give the argument as it is, as SBCL does: `(max 1/2
+  0.3)` is 1/2.
+- **FLOOR, TRUNCATE, MOD and REM** take rationals. The quotient is an
+  integer, and what is left over is a rational: `(floor 7/2)` is 3 and
+  1/2.
+- **NUMERATOR, DENOMINATOR and RATIONALP** are primitives. An integer is
+  itself over 1.
+- **A ratio that meets a float** in a sum is made a float of that kind
+  first, the nearest one. A ratio too large for the kind is a
+  FLOATING-POINT-OVERFLOW, and one too small is the nearest float, zero
+  in the end.
+- **A comparison rounds nothing.** A float is the rational that it is
+  for it: `(= 1/3 0.33333334)` is NIL and `(< 1/3 0.33333334)` is T, as
+  in SBCL and in the standard.
+- **FLOAT gives the nearest float**, and of two that are as near the one
+  whose last bit is 0. The top or the bottom is moved up until the
+  quotient has 63 or 64 bits, and float.c rounds those once, with a mark
+  for what the division left over.
+- **RATIONAL gives the rational that a float is, exactly**: `(rational
+  0.1)` is 13421773/134217728.
+- **RATIONALIZE gives the simplest rational that a float stands for**:
+  the one with the smallest denominator among the numbers that are
+  nearer to the float than to its neighbours. `(rationalize 0.1)` is
+  1/10. I followed SBCL's steps (src/code/target-float.lisp), so the
+  answers are its answers. SBCL takes a float smaller than the usual
+  ones as if it had all the bits of its kind, and so does this.
+- **EXPT** of a rational to an integer is exact, and a ratio when the
+  power is below zero: `(expt 2 -3)` is 1/8. A power that is a ratio
+  gives a float: `(expt 4 1/2)` is 2.0, as in SBCL.
+- **SQRT, EXP, SIN, COS and TAN** take a ratio as they take an integer:
+  the nearest double float first, and a single float in the end.
+- **LOG goes by SBCL's steps** (LOG in src/code/irrat.lisp of SBCL
+  2.6.10), so that a single float comes out as SBCL's does.
+  - Of a rational it is the logarithm to the base 2 of the nearest
+    double float. A rational that is too large or too small for a double
+    float is brought to between a half and two by a power of two first.
+  - A ratio between a half and two is 1 + y, and its logarithm is that
+    of 1 + y for the double float nearest to y. That keeps the digits of
+    a ratio close to 1. float.c has that logarithm now
+    (`LISP_FLOAT_LOG1P`), to the nearest float.
+  - With one argument, a ratio from 3/4 to 5/4 goes that way, and any
+    other is the difference of the two integers' logarithms.
+  - 0.0.158 took the highest 53 bits of a long integer for LOG, cut and
+    not rounded. `(log 5134327459162675120 2d0)` ended in 79 where SBCL
+    has 795. It goes by SBCL's steps now and ends as SBCL's does.
+- **EQL, EQUAL and EQUALP.** Two ratios are EQL when their integers are.
+  EQUALP says that 1/2 and 0.5 are the same number, so a table of EQUALP
+  finds the one by the other: a ratio that is a double float exactly
+  hashes as that float (`lisp_ratio_double`).
+- **The class RATIO** is below RATIONAL, beside INTEGER. TYPE-OF says
+  RATIO. A method takes it, and an EQL specializer can be a ratio.
+- **The types.** `ratio` is a type. A range of `rational` or `real` takes
+  a ratio for an end: `(rational 1/3 2/3)`. TYPEP holds a number against
+  the ends as the numbers that they are. SUBTYPEP knows that the
+  rationals are the integers and the ratios. It does not count out the
+  ratios of a range, as it does not count out the floats (#304).
+- **COERCE** makes a float of a ratio, and leaves a ratio a ratio for
+  `rational`, `real`, `number` and T.
+- **Where an integer is wanted**, a count, an index or a code, a ratio is
+  a TYPE-ERROR, and so it is for EVENP, GCD, ISQRT, ASH and the functions
+  of bits. RANDOM refuses a ratio, as SBCL does.
+- **FORMAT.** `~D`, `~B`, `~O` and `~X` write a ratio in their base, and
+  `~F`, `~E`, `~G` and `~$` write the float of it, as in SBCL. `~R` of a
+  ratio is an error, there and here.
+- **Compiled code** adds, subtracts and compares fixnums itself and calls
+  the primitive for anything else, so kernel/lisp/vm.c and
+  lisp/native.lisp did not change.
+- **A saved world** can hold ratios, so `FORMAT` in image.c is 13.
+- **The collector reads how long an object is from a table** (`g_extent`,
+  kernel/lisp/heap.c), where it had a switch over the types. RATIO is
+  the sixteenth type. With it the compiler wrote the switch in the
+  collector's look into an object as a jump through a table of
+  addresses. A processor loses nothing by that. QEMU's emulator looks
+  every such jump up, so 300 collections took 1,870 ms emulated where
+  0.0.158 takes 1,430, and the boot that collects at every safe point a
+  quarter longer than main's. I chose between:
+  - *An attribute or a flag that forbids the compiler such jumps.* It
+    holds for the code as it is compiled today, and says nothing to
+    whoever reads the function.
+  - *A table*, which I took: the words that every object of a type has,
+    and what share of its length counts as well. No function of heap.c
+    has such a jump left, where six had one on main, the one that makes
+    an object among them. 300 collections take 1,260 to 1,310 ms
+    emulated, where main's take 1,440 to 1,460.
+
+### The reader and the printer
+
+- **A ratio is a sign or none, digits, a slash and digits**, in the base
+  that integers are read in: `*READ-BASE*`, `#x1/A`, `#b`, `#o` and
+  `#nR`. It is read in lowest terms: `2/4` is 1/2 and `4/2` is 2.
+- **Nothing stands over zero.** `1/0` fails the read with "a ratio whose
+  denominator is zero", a READER-ERROR, as in SBCL 2.6.10.
+- **What is no ratio is a symbol**, as in SBCL: `1/-2`, `1/2/3`, `1/`,
+  `/2` and `1/2.`. The printer writes each between bars, and a symbol
+  whose name is `1/2` as `|1/2|`.
+- **A ratio of more than 255 characters** is read from the text itself,
+  as a long integer is (`read_long_number`, read.c).
+- **The printer** writes the two integers with a slash between them, in
+  `*PRINT-BASE*`. With `*PRINT-RADIX*` a ratio says its base in front:
+  `#x-A/B`, and `#10r1/2` in base ten, where an integer has a point
+  behind it. A point there would make a float of what stands under the
+  line.
+
+### Where it differs from SBCL
+
+- `(sqrt -1/4)`, `(log -1/2)` and `(expt -8 1/3)` are errors here. They
+  are complex numbers in SBCL, and #437 comes next. Since 0.0.160 they
+  are complex numbers here.
+- SUBTYPEP says "not known" of two ranges of rationals: `(subtypep
+  '(rational 0 1) '(rational 0 2))` is NIL and NIL here, T and T there
+  (#304). It is never certain of a wrong answer.
+- `(typep 0.5 '(single-float 1/3))` is T here. SBCL refuses a rational as
+  the end of a range of SINGLE-FLOAT or DOUBLE-FLOAT. That was so for an
+  integer before (#524).
+- The expected type of a TYPE-ERROR is NUMBER here where SBCL says REAL,
+  for `(< 1/2 "x")` and `(floor 1/2 'a)`. Every number here is real
+  until #437. Since 0.0.160 it is REAL here too.
+- `(subseq "abc" 1/2)` is an error that is no TYPE-ERROR. That was so
+  for a float before.
+- ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS are not there
+  (#523).
+- A double float of LOG can differ from SBCL's in its last digit, since
+  SBCL has what the C library of its computer says ("Floats", above).
+- The words of an error are this system's own.
+
+### What I left
+
+- #523: ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS.
+- #524: a range of SINGLE-FLOAT or DOUBLE-FLOAT takes an end that
+  SBCL refuses.
+- #304 has what SUBTYPEP does not know of a range.
+- #409: SLEEP takes whole seconds, and #209: a time zone is a whole
+  number of hours. A ratio can say both now.
+- Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING are
+  #405, what takes a float apart is #406, and ATAN is #415.
+
+### How I checked it
+
+- **A self-test in C for rational.c** (`rational_selftest`,
+  kernel/lisp/lisp.c). It holds 405 pairs of rationals against rules
+  that hold for any two: `(a + b) - b` is `a`, `(a / b) * b` is `a`, the
+  integer that `a / b` comes to, times `b`, and what is left over are
+  `a`, `a` is its two integers whatever both are multiplied by, the
+  float of `a` is no further from it than the floats on either side, and
+  the simplest rational of that float has that float. 225 pairs are of
+  fifteen edges: where a ratio's integers stop being fixnums and where a
+  float's fraction ends. 180 are made by a generator that begins the
+  same at every boot, of integers of up to 1,536 bits. It runs at every
+  boot, in the ANSI program and under the sanitizers.
+- **The self-test collects as it goes.** Its sums leave twelve megabytes
+  behind, and nothing in C is a safe point. The first run of the first
+  session failed for that: the heap had grown to 15 MiB, and the world
+  that the session saves did not fit its disk. Now the heap is 1,514 KiB
+  after the self-tests, where 0.0.158 has 3,006.
+- **Planted mistakes.** I planted 68 mistakes, one at a time: in
+  rational.c, in what builtin.c, read.c, print.c and float.c do for a
+  ratio, and in EXPT. The self-tests at the start of a boot stop 40, and
+  the evaluator's and the compiler's texts stop 25. Three change no
+  answer: a sum whose top is zero comes out 0 either way, and two are in
+  RATIONALIZE, where a model of its steps in Python gave the same
+  rational for 145,520 floats with either one. The first round let four
+  more through: EQUALP of a ratio and a float that is another number,
+  and three in LOG of a ratio close to 1. The texts ask for both now,
+  the LOG in double floats as well.
+- **Against Python.** A scratch tool of mine asked a build 14,000
+  questions that chance wrote, walked and compiled, and compared each
+  answer with Python's fractions. None differed.
+- **Against SBCL, by transcript.** tools/language.txt has 215 entries
+  more. SBCL 2.6.10 on the Mac and SBCL 2.6.0 in CI's container answer
+  each as a kernel does, compiled and walked.
+- **What the two SBCLs do not agree on** is not in the transcript, and
+  the evaluator's and the compiler's texts ask it instead, where the
+  answer is this Lisp's own and SBCL 2.6.10's:
+  - SBCL 2.6.0 reads `0/0` as 0, and says 0 for `(/ 0 1/2 0)`.
+  - `(float 33554435/2)` is 1.6777216e7 there, which is not the nearest
+    float.
+  - A float smaller than the usual ones is read and written another way
+    there: `1e-45` is read as 0.
+  - A LOG or a power that is a double float can differ in its last
+    digit, by the C library.
+- **The kernel's self-test** has 18 texts more for the reader and the
+  printer and seven more that the reader refuses, three more for the
+  evaluator, which run walked, compiled and as code for the processor,
+  and six more for the compiler alone.
+- **The host tests** make 134,756 checks under SBCL 2.6.10 and 134,748
+  under SBCL 2.6.0 in CI's container, and none fails. They ask
+  lisp/clos.lisp and SBCL for the class and the type of a ratio, and for
+  the ranges that end at one.
+- **The ANSI suite.** 16,611 of its 21,953 tests pass in CI's container,
+  where 0.0.158 passes 16,365. 246 pass that did not: 92 in the chapter
+  on numbers, 53 in the one on objects, 24 in the one on types and
+  classes, and the rest in nine others. None that passed on 0.0.158
+  stopped. BIGNUM-AND-RATIO-ARE-DISJOINT passes again, so CI's ANSI job
+  has nothing to hold against this commit.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,453, 5,645 and 16,379 calls deep. The first
+  went 3,454 deep on 0.0.158, and the other two are as they were.
+- **The GC stress boot.** Its first pass, emulated, makes 104,079
+  collections in 748 texts, where 0.0.158 makes 103,874 in 745. Two
+  boots of this build and two of main ran at once, with small jobs of
+  mine beside all four: 723 s and 724 s against main's 794 and 794, 9%
+  less.
+  The same four took 962 s and 962 s against 774 and 777 before the
+  collector read an object's length from a table: that is how I came
+  upon the jump (Who knows ratios, above). Where the Mac runs the
+  machine itself, one boot at a time, the build took 79 s and 80 s
+  before the table, 0.0.158 took 81 and 82, and main 75 and 76.
+- **`make test`** passes in 868 s, and `make sanitize` in 96 s.
+
+## Complex numbers (decided for issue #437, 2026-12-14)
+
+The square root of a number below zero was an error, and the reader
+refused `#C(1 2)` by name. Now there are complex numbers. #437 named what
+was missing: `#C`, COMPLEX, COMPLEXP, REALPART, IMAGPART, CONJUGATE, PHASE,
+CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
+
+### What a complex number is
+
+- **Two real numbers of a kind.** A complex number is an object in the
+  heap (`LISP_COMPLEX`, kernel/lisp/lisp.h) that holds a real part and an
+  imaginary one: two rationals, two single floats or two double floats.
+  COMPLEX makes one of any two real numbers. Where one is a float, the
+  other is made a float of its kind, a double one where either is.
+- **One form for each number.** Two rationals of which the imaginary one
+  is 0 give the real one itself: `(complex 1 0)` is 1, and `#C(1 0)` is
+  read as 1. So no complex number is the same number as a rational, and
+  EQL says what `=` says of two exact numbers. A float beside a zero that
+  is a float stays complex: `#C(1.5 0.0)`. That is the standard's rule
+  and SBCL's.
+- **Two places for the sums.**
+  - In C, in kernel/lisp/builtin.c, beside the sums of real numbers. I
+    took this one: `+`, `-`, `*` and `/` are primitives that look at the
+    kind of each number already, and each part of a complex sum is a sum
+    of real numbers, which the same file does.
+  - In lisp/boot.lisp, over the real primitives. Each `+` of two
+    fixnums in walked code would pay for a look at whether one of them
+    is complex, in Lisp.
+- **The sums are SBCL's, step by step** (TWO-ARG-+, -, * and / in its
+  src/code/numbers.lisp), so that a float comes out as SBCL's to the last
+  digit:
+  - a complex number and a real one are added part by part, the real one
+    beside the integer 0: `(+ #C(1 2) 1.5)` is `#C(2.5 2.0)`;
+  - they are multiplied by multiplying each part: `(* 0 #C(1.0 2.0))` is
+    `#C(0.0 0.0)`;
+  - anything is divided by a complex number in Smith's way, by the larger
+    of the divisor's two parts first, which keeps the squares of large
+    parts out of the sum.
+- **A sum of complex numbers with rational parts is exact**, and gives a
+  rational where nothing imaginary is left: `(* #C(0 1) #C(0 1))` is -1.
+- **After failing** a step returns NIL with the error under way, as the
+  sums of real numbers do, and the steps after it do nothing.
+
+### Who knows complex numbers
+
+- **`+`, `-`, `*`, `/`, `1+`, `1-`, `=`, `/=` and ZEROP** take one.
+- **What puts numbers in an order refuses one** with a TYPE-ERROR whose
+  expected type is REAL: `<`, `>`, `<=`, `>=`, MAX, MIN, PLUSP, MINUSP,
+  FLOOR, TRUNCATE, MOD, REM, FLOAT, RATIONAL and RATIONALIZE. They said
+  NUMBER until now, when every number was real, and SBCL says REAL.
+- **MAX and MIN look at a number that comes alone.** They gave it back
+  whatever it was: `(max 'a)` was A, and `(max #C(1 2))` would be the
+  complex number. Both are a TYPE-ERROR now, as in SBCL.
+- **REALPART and IMAGPART** give the two parts. Of a real number they
+  give itself and a zero of its kind: 0, 0.0 or 0.0d0.
+- **ABS** says how far a complex number is from zero: of rational parts
+  the root of the sum of their squares, a single float, and of floats the
+  nearest float to that root, of the parts' kind. float.c has that
+  (`lisp_float_hypotenuse`): the two squares are exact in 192 bits, so a
+  part as large as 1e30 does not overflow on the way.
+- **PHASE** is the angle. Of a real number it is 0, or pi for one below
+  zero, a float of the number's kind and a single float for a rational.
+  `(phase -0.0)` is pi, as in SBCL. Of a complex number it is the angle
+  of the point that its parts are (`lisp_float_arctangent`, float.c: the
+  arc tangent of two numbers, to the nearest float).
+- **SIGNUM** of a complex number is the number at the same angle that is
+  1 away from zero, and a zero is given back as it came. **CONJUGATE**
+  turns the sign of the imaginary part. **CIS** is the cosine and the
+  sine of an angle as a complex number.
+- **SQRT** of a real number below zero is the root of the number without
+  its sign, as the imaginary part beside a zero: `(sqrt -4)` is `#C(0.0
+  2.0)`. Of a complex number it is the principal root, in Kahan's way as
+  SBCL has it (COMPLEX-SQRT in its src/code/irrat.lisp).
+- **LOG** of a real number below zero is the logarithm of the number
+  without its sign beside pi: `(log -1)` is `#C(0.0 3.1415927)`. Of a
+  complex number it is the logarithm of its size beside its angle
+  (COMPLEX-LOG there). With a base, the steps are SBCL's too: `(log -8
+  2)` is `#C(3.0 4.53236)`.
+- **EXP** of a complex number is e to the real part, times the cosine and
+  the sine of the imaginary part.
+- **EXPT** follows SBCL's cases (EXPT in its src/code/irrat.lisp):
+  - a complex number with rational parts to an integer is exact, made of
+    squares as a rational's power is: `(expt #C(0 1) 2)` is -1;
+  - a real number below zero to a power that is no whole number is the
+    power of the number without its sign, turned by the power times pi:
+    `(expt -8 1/3)` is `#C(1.0 1.7320508)`;
+  - a complex number to a rational power is the power of its size, turned
+    by the power times its angle;
+  - any other is e to the power times the logarithm of the base.
+- **EQL and EQUAL** say yes of two complex numbers whose parts are EQL.
+  **EQUALP** compares them as `=` does, so `#C(1 2)` and `#C(1.0 2.0)`
+  are the same there, and a table of EQUALP finds the one by the other:
+  a complex number hashes by its two parts, and one whose imaginary part
+  is a zero as its real part.
+- **The class COMPLEX** is below NUMBER, beside REAL. A method takes it.
+- **The types.** `complex` is a type, and `(complex part)` the type of the
+  complex numbers whose parts are of the kind that the part's type is
+  upgraded to. SBCL upgrades to the kinds of real numbers that the type
+  takes anything of, the rationals, the single floats and the double
+  floats, so `#C(1/2 2)` is a `(complex integer)` there and here.
+  UPGRADED-COMPLEX-PART-TYPE says which: RATIONAL, SINGLE-FLOAT,
+  DOUBLE-FLOAT, FLOAT, REAL, or an OR of two of them. A type of parts that
+  is not known to hold real numbers only is an error, as in SBCL.
+- **TYPE-OF** says `(COMPLEX RATIONAL)`, `(COMPLEX SINGLE-FLOAT)` or
+  `(COMPLEX DOUBLE-FLOAT)`, as SBCL does.
+- **SUBTYPEP** knows that the numbers are the real ones and the complex
+  ones, and that the three kinds of complex numbers are apart. A set of
+  types has a part for them, three bits (lisp/clos.lisp).
+- **COERCE** makes a complex number of a real one for a type of complex
+  numbers, with floats for parts where the type asks for floats.
+  `(coerce 1 'complex)` is 1, since no complex number is a rational.
+- **FORMAT.** `~D`, `~F`, `~E`, `~G` and `~$` write a complex number as
+  `~A` does, as the standard says for what is no real number.
+- **The reader** takes `#C` and a list of two real numbers. Anything else
+  after it fails the read. Where `#+` or `#-` leaves it out, and with
+  `*READ-SUPPRESS*`, it is read past, as before.
+- **The printer** writes `#C(real imaginary)`, each part as it is written
+  by itself: with `*PRINT-RADIX*` an integer part has its point,
+  `#C(1. 2.)`.
+- **Compiled code** adds, subtracts and compares fixnums itself and calls
+  the primitive for anything else, so kernel/lisp/vm.c and
+  lisp/native.lisp did not change.
+- **A saved world** can hold complex numbers, so `FORMAT` in image.c is
+  14.
+
+### Where it differs from SBCL
+
+- **SIN, COS and TAN refuse a complex number** (#525). SBCL makes them
+  of the hyperbolic functions, which are #415.
+- **A double float can differ in its last digit.** For a double float
+  SBCL has what the C library of its computer says: `hypot` for ABS,
+  `atan2` for PHASE, `cos` and `sin` for CIS and EXP, `log` and `pow`.
+  Here each is the nearest double float, or SBCL's steps over such
+  ones. A single float is made of the double one, and comes out as
+  SBCL's.
+- **`(imagpart -0.0)`** is 0.0 here and in SBCL 2.6.10, and -0.0 in
+  SBCL 2.6.0, which CI has.
+- **`#2C(1 2)` is refused**, as any number is between `#` and a letter
+  that takes none. SBCL reads it as `#C(1 2)`.
+- **The class of `#C(1.0 2.0)` is COMPLEX.** SBCL has classes of its own
+  below COMPLEX for the two kinds of floats.
+- **SUBTYPEP says "not known"** of `(subtypep 'complex '(member #C(1
+  2)))`, where SBCL is certain that it is not. It is never certain of a
+  wrong answer.
+- **`(isqrt #C(4 1))`** is a TYPE-ERROR whose expected type is
+  `(INTEGER 0)`, where SBCL says UNSIGNED-BYTE. That was so before.
+- The words of an error are this system's own.
+
+### What I left
+
+- #525: SIN, COS and TAN of a complex number.
+- #415: ASIN, ACOS, ATAN and the hyperbolic functions. float.c has the
+  arc tangent of two numbers now (`lisp_float_arctangent`), for PHASE
+  and LOG.
+- #405: ROUND and CEILING. #408: `*READ-DEFAULT-FLOAT-FORMAT*`.
+- #306 asked for names of types. The manual still said that there is no
+  standard-char, base-char or compiled-function. They have been there
+  for a while, and its sentence names the two kinds of type that are
+  refused now: `(function ...)` and `(values ...)`.
+
+### How I checked it
+
+- **The evaluator's self-test** (kernel/lisp/lisp.c) has 20 texts more:
+  making a complex number and its parts, the sums, the comparisons and
+  the tables, ABS, SIGNUM, PHASE and CIS, SQRT and EXP, LOG, EXPT in two
+  texts, the printer and the reader, six refusals, and the five that
+  the planted mistakes asked for (below). The reader's has
+  12 more that are read and printed back, and seven that are refused.
+  `make sanitize` runs them under the sanitizers.
+- **Two limits of a text failed me first.** Its answer has to be under
+  511 characters, the room that the self-test prints into. And the
+  evaluator's texts run before lisp/clos.lisp is loaded, where the name
+  of a type that C made prints with its package: a text asks for the
+  SYMBOL-NAME of an expected type.
+- **tools/language.txt** has 20 entries more. SBCL 2.6.10, SBCL 2.6.0
+  and a kernel, compiled and walked, answer each the same. None asks for
+  a double float of ABS, EXP, LOG, EXPT, CIS or PHASE, where the C
+  libraries differ. An entry's answer is one line: a newline in a
+  printed string hid a difference from my comparison until I saw it.
+- **The host tests** make 134,795 checks under SBCL 2.6.10 and
+  134,787 under SBCL 2.6.0 in CI's container, and none fails. Ten are
+  new: the class of a complex number, the types `complex` and `(complex
+  part)`, UPGRADED-COMPLEX-PART-TYPE, SUBTYPEP and COERCE, each held
+  against the expected answer and against SBCL's.
+- **Chance.** A scratch tool wrote 8,000 questions and SBCL 2.6.10
+  answered them on the Mac. All 4,000 with rational parts or single
+  floats agree. Of the 4,000 with double floats, or with parts of
+  several kinds, 39 differ, each in the last digit of a double float:
+  15 of ABS, 7 of EXPT, 6 of EXP, 6 of CIS, 4 of SIGNUM and 1 of LOG. I
+  held ten of ABS against exact arithmetic: this system's float is the
+  nearest in each, and the Mac's `hypot` is one place off.
+- **Planted mistakes.** I planted 76 in the code for complex numbers,
+  one at a time: 45 in builtin.c, 6 in float.c, 4 in the reader, the
+  printer and EQL, 10 in lisp/boot.lisp and 11 in lisp/clos.lisp.
+  - The kernel's self-test stopped 50, and tools/language.txt 12, all
+    of lisp/clos.lisp's among them: the evaluator's texts run before
+    that file is loaded.
+  - 14 passed. They were in a float beside a double one, EQUALP and
+    its table, the sign of a zero, the nearest single floats that PHASE
+    takes of two rationals, and numbers too large or too small for
+    their squares. Five new texts ask for those, with SBCL's answers,
+    and stop 11.
+  - Three change no answer that I could find. The root of a real number
+    below zero takes the number with its sign or without: the root's
+    function does not look at the sign. The root of a complex number
+    asks whether its real part is below zero, and for the zero that is
+    negative both ways come to the same two parts. And a bit that the
+    root of two squares shifts out for an odd power of two counts only
+    where that root lies halfway between two floats: I found no two
+    floats whose squares do that.
+  - My tool held the first 24 that passed the self-test against a list
+    of entries to pass over that was older than the bignums, so each
+    looked noticed. I made the list anew and ran them again.
+- **The ANSI suite.** 16,903 of its 21,953 tests pass in CI's container,
+  where 0.0.159 passes 16,611. 292 pass that did not: 162 in the chapter
+  on numbers, 38 in `misc`, 24 in the one on objects, 16 each in those
+  on sequences and on types and classes, and the rest in seven others.
+  None that passed on 0.0.159 stopped.
+- **How deep a call goes.** The walked evaluator, the compiler and code
+  for the processor go 3,453, 5,645 and 16,379 calls deep, as on
+  0.0.159.
+- **No jump in the collector.** `llvm-objdump -d` on the kernel shows
+  no `br` between `lisp_heap_init` and `lisp_cons`: the seventeenth type
+  is a row of the table (`g_extent`, kernel/lisp/heap.c).
+- **The GC stress boot.** Its first pass, emulated, makes 105,696
+  collections in 767 texts, where 0.0.159 makes 104,079 in 748. Two
+  boots of this build and two of main ran at once: 769 s and 777 s
+  against main's 828 and 829, 7% less, with 9% more collections to
+  make.
+- **`make test`** passes in 864 s, and `make sanitize` in
+  104 s.
+
+## Default initargs of a condition, and a DEFTYPE that takes a list apart (decided for issues #303 and #307, 2026-12-14)
+
+Two refusals went: `(:default-initargs ...)` in DEFINE-CONDITION, and a
+list among the parameters of DEFTYPE.
+
+### `:DEFAULT-INITARGS` in DEFINE-CONDITION (#303, 0.0.161)
+
+- **What it does.** `(:default-initargs :left 0)` gives the key `:left`
+  a value for when MAKE-CONDITION is not given it. ERROR, SIGNAL, WARN
+  and CERROR make a condition of a type's name through MAKE-CONDITION,
+  so they have it too.
+- **The form is kept as a function** and called each time a condition
+  is made without the key, as an `:initform` is: `(:default-initargs
+  :n (incf *count*))` counts those conditions. It sees the variables
+  around the DEFINE-CONDITION.
+- **The nearest type says it.** A type's own defaults come first, then
+  those of the types above it, in the order that the slots are gathered
+  in (`%default-initargs`, lisp/boot.lisp). A key that a nearer type
+  gave counts as given, so the form of a type further up is not
+  evaluated. SBCL answers the same.
+- **A default comes before an `:initform`**, as in DEFCLASS: the slot
+  has the default's value.
+- **A key that fills no slot is refused** when a condition is made, in
+  the words that MAKE-CONDITION has for such a key when it is given.
+  Two ways:
+  - Refuse it. I took this one: MAKE-CONDITION refuses such a key here
+    already, and a default that can reach no slot is a mistake in the
+    definition.
+  - Pass over it, as SBCL does. SBCL passes over such a key when it is
+    given, too.
+- **A key without a form**, `(:default-initargs :n)`, is refused when
+  the definition is expanded. SBCL refuses it too.
+- **The same key twice in one option**: the first counts here and the
+  last in SBCL. The standard says nothing of it for conditions, and
+  calls it an error for DEFCLASS. No test asks for it.
+
+### The parameters of DEFTYPE are a macro's (#307, 0.0.162)
+
+- **What it does.** A parameter of DEFTYPE can be a list, which takes
+  an argument apart: after `(deftype pair-of ((first second)) (list
+  'cons first second))`, a `(pair-of (integer string))` is a cons of an
+  integer and a string. `&key` inside such a list, a dotted list,
+  `&aux`, `&body`, `&whole` and `&environment` work as in SBCL.
+- **Through DESTRUCTURING-BIND.** The function that DEFTYPE keeps takes
+  the arguments as a list and binds the parameters with
+  DESTRUCTURING-BIND, which the evaluator and the compiler have. Two
+  ways:
+  - That one, taken: one place knows a macro's parameters.
+  - A walk of the parameters in lisp/clos.lisp that writes a LAMBDA,
+    as before, with a LET for each list. It would know the parameters
+    a second time.
+- **`*` for what is left out**, inside a list as well, as in SBCL:
+  `(deftype in-list ((a &optional b)) ...)` has `*` for `b` in
+  `(in-list (1))`. `starred-parameters` in lisp/clos.lisp writes `'*`
+  after each name that can be left out and says nothing else.
+- **`&whole`** is the type as it was written, the name with its
+  arguments. DESTRUCTURING-BIND would give the arguments alone, so
+  DEFTYPE takes `&whole` off the front and binds it itself.
+- **`&environment`** is NIL: TYPEP takes an environment and does not
+  look at it. DEFTYPE takes the parameter out and binds it itself.
+- **A documentation string** stays where a function has it, before the
+  DESTRUCTURING-BIND, so a declaration can come after it.
+- **The wrong number of arguments** is DESTRUCTURING-BIND's error:
+  `(typep 1 '(pair-of (integer)))` says "DESTRUCTURING-BIND got too few
+  arguments". SBCL signals an error too, in other words.
+
+### How I checked them
+
+- **The evaluator's self-test** has three texts more for the defaults:
+  what a condition has that is made with a key and without, by ERROR
+  and by SIGNAL, below a type that says a default and below one that
+  says another; a key without a form; and a key that fills no slot.
+  The text that expected the refusal of `:default-initargs` expects
+  that of `:metaclass` now.
+- **tools/language.txt** has 41 entries more: ten for the defaults and
+  31 for DEFTYPE. Three are refusals, which SBCL refuses too. SBCL 2.6.10, SBCL
+  2.6.0 and a kernel, compiled and walked, answer each the same.
+- **The host tests** make 134,848 checks under SBCL 2.6.10 and
+  134,840 under SBCL 2.6.0 in CI's container, and none fails. Eleven
+  are new, for DEFTYPE in lisp/clos.lisp: ten held against SBCL's
+  answers and one against the answers written out. There lisp/clos.lisp
+  runs in SBCL, so the wrong number of arguments has SBCL's words, and
+  tools/language.txt asks a kernel for this system's.
+- **Planted mistakes.** I planted 14, one at a time: six in the defaults
+  and eight in DEFTYPE. The evaluator's self-test stopped the six, and
+  tools/language.txt six of DEFTYPE's. Two passed. One was in a key of
+  `&key` whose name is a list with a part that can be left out, and an
+  entry asks for that now. The other changes no answer: without the
+  documentation string taken out, DESTRUCTURING-BIND here takes a
+  declaration after a string all the same.
+- **The ANSI suite.** 16,953 of its 21,953 tests pass in CI's container,
+  where 0.0.160 passes 16,903. The 50 that pass now are in the chapter on
+  conditions: the suite defines three of its conditions with
+  `:default-initargs`, and every test of those three stopped there. None
+  that passed on 0.0.159 stopped.
+- **`make test`** passes in 869 s, and `make sanitize` in
+  107 s. Two emulated GC stress boots of this build and two of
+  main ran at once: 847 s and 862 s against main's 878 and 881, 3% less.
+  0.0.160 was 7% less than main. The first pass, which walks the code
+  with a collection at every safe point, makes 120,913 collections in
+  770 texts, where 0.0.160 makes 105,696 in 767. Native boots of three
+  variants say where the 15,217 come from:
+  - The three new texts make 5,961.
+  - The three lines that give MAKE-CONDITION its defaults make 7,099 in
+    the 767 texts that were there. They ask every type above a
+    condition's own, for every condition that is made.
+  - The other 2,150 are DEFINE-CONDITION's longer expansion.
+  - Two cheaper ways to ask did not help. A type that keeps what it
+    found until the next definition saves 938. A loop that only a type
+    with defaults reaches saves none.
+
+## Jaid loads a file, and a file gets another name (decided for issues #247 and #105, 2026-12-14)
+
+Julio asked for both in one message, with nine other things. Each is a
+key in Jaid, and the second needed something of the language first.
+
+### Ctrl-L loads the file that is picked
+
+- **The key is Ctrl-L**, for LOAD. Jaid's other keys are Ctrl and a
+  letter as well. Ares has Ctrl-L for its address, in another window.
+- **A lisp file is one whose name ends in `.lisp`**, in letters of
+  either case. The last row refuses any other file, and says what
+  Ctrl-L wants. The issue says "if it is a lisp file", and a text that
+  is no Lisp gives an error that says less.
+- **LOAD has a thread of its own**, named "loading", as the forms of
+  Emma's Ctrl-E have. Jaid waits for it and hears Ctrl-C, which
+  interrupts it. The close box interrupts it too, and the window closes
+  after. A new size is taken. Emma's loop drops both, and I did not
+  change Emma.
+- **The last row says** "loaded" and the name, or the file's own name
+  and the error's words, or that the file was stopped. What was
+  evaluated before an error stays defined, as with LOAD at a prompt.
+- **What the file prints goes to the console**, like the forms of
+  Ctrl-E. A window for it would be a REPL, which is there already.
+- **The list is not read again** after a file is loaded. A file that
+  writes into the directory shows after Ctrl-R, like anything that
+  another window writes.
+
+### RENAME-FILE
+
+- **The language has RENAME-FILE now.** Until 0.0.163 the manual said
+  "A file cannot be renamed", and Jaid moves a file by copying it and
+  deleting the one before. A rename that copies would refuse a file
+  that the machine has no memory for, would need room for it twice,
+  and could not change a name to itself in other letters. So the file
+  system renames: CLARA:PROVIDE-FILES takes `:rename`, its eighth
+  function.
+- **lisp/fat.lisp calls it MOVE-FILE.** The package uses COMMON-LISP,
+  where RENAME-FILE is the language's. Its REMOVE-FILE is not called
+  DELETE-FILE for the same reason.
+- **A new entry first, then the old one is deleted.** A machine that
+  stops between the two has the file under both names, which a check of
+  the volume says, and never under neither. The other order can lose
+  the file's entry. For a name in other letters the two entries have
+  one short name between the two writes.
+- **A new name without a slash is in the old one's directory.** There
+  are no pathnames here to merge. With a directory before it the file
+  goes there, on the same volume: the entry is all that moves.
+- **A directory is renamed where it is.** It says in itself which
+  directory it is in (`..`). To move it, that has to be written, and a
+  directory that would go into itself has to be refused. Nobody asked
+  for that.
+- **Another volume is refused**, with words that say to copy.
+  COPY-FILE and DELETE-FILE do that, and Jaid's Ctrl-X and Ctrl-V.
+- **Something of the new name is never replaced.** The error says that
+  there is one.
+- **Three values**, as the standard says: the new name, what the file
+  was found as before, and what it is found as now, the last two as
+  PROBE-FILE gives them.
+
+### Ctrl-N renames the file that is picked
+
+- **The key is Ctrl-N**, for name. Other systems have F2, which is two
+  keys on a Mac's keyboard.
+- **The last row asks, and the answer begins as the name that the file
+  has**, since most new names keep a part of the old one. The keys of
+  the answer are those of Emma's questions: a character goes to the
+  end, Backspace and Delete take the last away, Ctrl-V adds the first
+  line of what was copied last, Enter ends it, and Escape and Ctrl-C
+  leave it. A line under the place of the next character stands for
+  the cursor, and an answer that is too long for the row shows its end.
+- **The new name is in the directory that is listed.** A slash in it
+  is refused, with words that name Ctrl-X and Ctrl-V.
+- **A directory is not renamed from Jaid**, as it is not deleted, copied
+  or moved from there. RENAME-FILE at a prompt renames one.
+- **Jaid looks first whether there is something of the new name**, and
+  says so. RENAME-FILE would refuse it here. Under SBCL, where the
+  tests run Jaid, it would replace the file.
+- **Jaid's move still copies**, on one volume as well (issue #526).
+
+### Where it differs from SBCL
+
+- RENAME-FILE merges nothing: `(rename-file "/a/b.txt" "c")` makes
+  `/a/c`, where SBCL makes `/a/c.txt`.
+- It refuses a new name that something has, where SBCL replaces a file.
+
+### What I left
+
+- Jaid still moves a file on its own volume by copying it (issue #526).
+- Jaid renames no directory (issue #527).
+- RENAME-FILE keeps a directory in the directory that it is in (issue
+  #528).
+- Emma loses a click on its close box, and a new size, while Ctrl-E runs
+  forms (issue #529). I tried that at a kernel.
+- What a loaded file prints goes to the serial port, like what the forms
+  of Ctrl-E print (issue #391).
+- Pathnames: seven tests of the ANSI suite for RENAME-FILE want
+  MAKE-PATHNAME or `#P`.
+
+### How I checked it
+
+- The host tests rename a file on volumes of the kinds 12, 16 and 32,
+  and look at the bytes of the volume after each: a short name, a long
+  one, the file's own name in other letters, another directory, and a
+  directory with what is in it. 134,990 checks under SBCL 2.6.10 and
+  134,982 under SBCL 2.6.0, none failed.
+- A disk stops at every request of three renames, one at a time. The
+  file is under one of its two names after each, or under both, and
+  holds what it held.
+- The two keys are typed in a window of Jaid's on the host and at a
+  kernel (tools/session.txt), where the three machines of `make test`
+  have volumes of the three kinds. A file that does not end is stopped
+  with Ctrl-C and with the close box on the host.
+- tools/volumes.txt asks RENAME-FILE across two volumes.
+- `make test` passes in 883 s, `make sanitize` in 108 s,
+  and the ANSI suite passes 16,955 of 21,953 tests, two more than
+  0.0.162.
+- I planted 32 mistakes, one at a time, in lisp/fat.lisp, lisp/boot.lisp
+  and lisp/jaid.lisp. The host tests stopped 28 and the kernel's
+  sessions four. Two passed at first, and a check asks for each now: a
+  window that gets another size while a file loads, and a file that
+  Ctrl-N names as it is named, in other letters.
+- The host's THREAD-ALIVE-P (lisp/host/clara.lisp) was an error for a
+  thread that MAKE-THREAD had listed and not started yet. A test that
+  waits for the thread of a file found one so, once. Such a thread is
+  alive now.
+
+## The bar has the title of every window (decided for issue #419, 2026-12-14)
+
+Julio's issue: "Keeps track of open windows in the window manager bar,
+even if the window is not minimized." And: "Clicking on a window on the
+bar will bring that window to the foreground and into focus."
+
+- **Every window has a place in the bar**, on the screen or not. The
+  places are the ones that the minimized windows had (issue #99):
+  between the button and what the right-hand end says, 144 pixels each
+  at the most, and narrower when there are more windows than the bar
+  has room for at that.
+- **The titles stand in the order in which the windows were opened.**
+  The titles of the minimized windows stood in the order in which they
+  left the screen, which says nothing of a window that never left.
+  From the top down, every click would move every title. As opened, a
+  title stays where it is until a window that was opened before its own
+  closes, so it is found where it was. `*made*` has that order already,
+  the newest first, and the bar reads it (`bar-windows`): there is no
+  second list to keep in step.
+- **The ground says where the window is.** The title of the window that
+  has the focus stands on the lit ground of its band, in the band's
+  letters. The others on the screen stand on the dim ground of theirs.
+  A window that was minimized has no band, and its title stands on the
+  bar's own ground, as it did. So the bar says which window is typed
+  into, and which windows a click brings back to the screen.
+- **A click on a title brings its window to the top**, where it has the
+  focus: `raise` for a window on the screen, `come-back` for one that
+  was minimized.
+- **A click on the title of the window that is on top changes
+  nothing.** Other systems minimize the window then. Here the `-` of
+  the band does that, and a second click by mistake would put away what
+  the first brought up.
+- **`minimized-windows` keeps its order**, the window that has been away
+  longest first. That was the order of the titles, and the manual said
+  so. It says what the order is now.
+- **The bar is drawn again when the focus moves.** `raise`, `unlink`
+  and `open-window` say `bar-damaged`, as whatever changed a title did.
+- **A place of 12 pixels or less has its line and nothing else**, as
+  before. It is still clicked.
+
+### What I left
+
+- With many windows the titles share the bar's room and are cut short,
+  and a screen that leaves no room has none (issue #368). Every window
+  has a title there now, so that comes sooner than it did.
+- No key goes through the titles, or brings a window back (issue #365).
+
+### How I checked it
+
+- The host tests hold every pixel of the screen against a rule after
+  each thing that they do (`wrong-pixels`). The rule's `bar-places` gives
+  each title its place and its ground, and `bar-rule` the pixels of the
+  bar. New tests open, minimize, raise, rename and close windows, click
+  their titles, and look at the order and the grounds after each.
+  135,008 checks under SBCL 2.6.10 and 135,000 under SBCL 2.6.0, none
+  failed.
+- The walk of random steps clicks in the bar. Its count of clicks that
+  brought a window back fell under what the test asks, since most
+  titles are of windows on the screen now.
+  The walk counts the clicks that bring a window to the top as well, is
+  200 steps long, and begins from a seed with which it comes to all of
+  it. With 25 seeds at that length no pixel was wrong at any of the
+  2,500 looks.
+- tools/session.txt clicks titles at a kernel, on the three machines of
+  `make test`: the title of a window under another, and of one that was
+  minimized. It reads the ground of each title from the screen.
+- I planted 19 mistakes in lisp/windows.lisp, one at a time. The host
+  tests stopped 18. A ground in a place of 7 to 12 pixels passed, and
+  the test of narrow places has such places now.
+- That test failed in CI's container the first time: SBCL's name is
+  longer there, and left the bar less room. The bar says a name of the
+  tests' own in that test now, as it does for the walk.
+- `make test` passes in 895 s and `make sanitize` in 113 s.
+
+## A line begins where its form has it, and guides (decided for issue #324, 2026-12-14)
+
+Julio's issue: "The REPL and Emma should automatically know how to indent
+forms according to their types based on convention." And: "Indent guides
+should be drawn to help the user with alignment when working with long
+forms (but always draw indent guides) in a subdued color to not distract
+from the content."
+
+- **The convention is three rules**, by the innermost form that is
+  still open where the line begins (`clara.syntax:indentation`). A form
+  with a body has its body 2 columns in from the parenthesis, and what
+  comes before the body 4. A call of anything else has the line under
+  its first argument when that stands in the line of the name, and
+  under the name when it does not. A list that begins with no name has
+  the line under its first thing.
+- **Which forms have a body is a table**, `clara.syntax:*indents*`: the
+  name, in small letters and without a package, and how many things
+  come before the body. A name that is not in it and begins with `def`,
+  `with-` or `do-` has one thing before its body. So a macro of the
+  user's own is one `push`. I did not ask the macro for its `&body`: a
+  text is laid out before it is evaluated, and the editor lays out what
+  the world has no macro for yet.
+- **`cond` and `loop` have no body.** What follows either in its line
+  is where the next line begins, and with nothing there the next line
+  begins 2 columns in.
+- **A function of `flet`, `labels` or `macrolet`** is laid out like a
+  `defun` without the word: its parameters 4 in, its body 2.
+- **Nothing is read.** The text is gone through as `scan` goes through
+  it, for where the things of a form begin (`things`, `thing-end`). The
+  reader stops at a form that is not finished, which is every form that
+  a line goes on in, and it interns what it reads.
+- **In a REPL window the line is given the blanks**, as if they had
+  been typed (`first-blanks`, and BEGIN of
+  `clara.console:read-edited-line`). They are the line's own: Backspace
+  takes them back, the form is read with them, and the arrow up brings
+  the line back with them. A wider prompt would have kept them out of
+  the text, and a form that the arrows bring back would have lost its
+  shape.
+- **The blanks are counted in the window, not in the text.** The lines
+  of a form stand behind prompts that are not all as wide: `> `, `0] `,
+  and the two blanks before a line that goes on. The terminal knows
+  where it drew each parenthesis, and has the line begin where the
+  convention has it on the screen (`under`).
+- **A row keeps 8 cells.** The line is given no more blanks than leave
+  the row that many: a narrow window would have nothing left to type
+  in.
+- **A line that goes on inside a string is given no blank.** A blank is
+  part of the string there. Emma begins such a line as far in as the
+  line that it comes from, as before.
+- **A line that is pasted keeps its own blanks.** `paste` puts a code
+  of its own before each line that follows another (`+pasted+`), and
+  that line loses the blanks that it was given. Without it a form that
+  was copied out of a file would be indented twice.
+- **Ctrl-D in a line that holds only the blanks it was given** says
+  what it says at the start of a line: no more is coming.
+- **Emma's Enter** begins the new line where the convention has it, and
+  what the cursor stood before goes there without the blanks that it
+  began with. After the line that closes the last open form the new
+  line begins at the margin, where the next form begins. Outside every
+  form it begins as far in as the line that it comes from, as before: a
+  text that is no Lisp keeps what it had.
+- **Tab is what it was**, spaces up to the next multiple of eight. No
+  key lays out a line that is there already.
+- **A guide is a line one pixel wide**, down the left-hand edge of the
+  cell under an opening parenthesis, in each line under it that begins
+  with blanks there, and through a line that has nothing but blanks. It
+  ends with the line that closes the parenthesis. So the guides of a
+  line are the parentheses that are open where the line begins, which
+  `scan` knows already.
+- **The colour is `clara.syntax:*guide*`**, (70 64 100): a little
+  lighter than the paper, (30 27 46), and darker than the hint. NIL
+  does without guides.
+- **"Always draw indent guides."** Emma draws them in every line of an
+  open form, long or short. A REPL window draws them in the lines that
+  it reads, which are the lines of it that are in a form.
+- **In a terminal a guide is a blank that has a colour.** The rows keep
+  the colours of their cells already, through a scroll, Page Up and a
+  window that is drawn again. Nothing else gives a blank a colour, so
+  nothing new is kept.
+- **`indentation` gives the parenthesis as a second value.** The
+  terminal needs it to count in the window.
+- **The serial console and the screen of the first prompt are as they
+  were.** A form that is sent to the serial port, by a terminal's paste
+  or by the sessions of `make test`, has its own blanks, and a serial
+  line cannot tell a paste from typing.
+
+### What I left
+
+- No key of Emma lays out a line that is there already (issue #530).
+- The console of the first prompt and the serial port give a line no
+  blanks (issue #531).
+
+### How I checked it
+
+- The host tests make 135,360 checks under SBCL 2.6.10 and 135,352 under
+  SBCL 2.6.0 in CI's container, and none fails. 352 are new.
+- A table has 110 texts and where the line after each begins
+  (`begins-at`): forms with a body, calls, lists of things, `cond` and
+  `loop`, the functions of `flet`, strings, comments, and forms inside
+  forms.
+- A terminal with room for the blanks reads forms of two and three
+  lines: the blanks that the line is given, its guides, Backspace
+  through the blanks, Ctrl-D, a string, prompts of other widths before
+  the lines, a paste, and no colour for the guides. The tests that typed
+  forms of several lines into the terminal of 10 columns hold the 2
+  blanks that it has room for.
+- Emma's tests press Enter in forms with a body, calls and lists, in the
+  middle of a line, in a string and behind a comment, and look at the
+  guides in a window that shows the text from further right and further
+  down.
+- `editor-guides` asks SBCL's reader where the guides of an editor's
+  window are, and `editor-wrong` holds every cell against that. The
+  second editor of the tests does Enter the slow way, from the start of
+  the text. The walk of 700 random keys has to come by more than 1,200
+  guides and more than 15 lines that Enter began inside a form (on the
+  Mac 2,476 and 34), and the two editors were never apart.
+- tools/session.txt has two entries more. The three machines of `make
+  test` type a form of two lines into the REPL window and into Emma, and
+  look at the blanks, the guide and the history. The machines that start
+  from the image have the two lines in their history, and go past them
+  with the arrow up (tools/resumed.txt).
+- The manual's new examples are typed on a kernel with the rest of it.
+- `make test` passes in 882 s, and `make sanitize` in 106 s.
+- I planted 45 mistakes in lisp/syntax.lisp, lisp/emma.lisp,
+  lisp/terminal.lisp and lisp/console.lisp, one at a time, and the host
+  tests notice each. Two passed at first: a list of things whose next
+  line always began behind its parenthesis, and a first argument that
+  counted whatever line it stood in. The table has texts for both now.
 
 ## Conventions
 

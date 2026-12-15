@@ -8200,6 +8200,634 @@ Infrastructure, done:
       and the pretty printer's five variables are #201. The suite has
       170 tests that name one of the seven and do not pass.
   - DESIGN.md says what I chose for the printer's variables, and why.
+- **A macro can ask where its form stands** (2026-12-13, version
+  0.0.156). `(defmacro meaning (form &environment e) `'(,(macroexpand-1
+  form e)))` sees the macros of a MACROLET around its call (issue
+  #438). The evaluator refused `&environment` by name.
+  - A macro asks with `&environment` at the top of its lambda list.
+    MACROEXPAND-1, MACROEXPAND and MACRO-FUNCTION take what it gets.
+  - A macro's function takes a form and an environment, as the
+    standard says. `(funcall (macro-function 'when) form nil)` works.
+  - SETF, INCF, DECF, PUSH, PUSHNEW, POP, PSETF, ROTATEF, SHIFTF and
+    REMF take a place that is a call of a local macro or a name of
+    SYMBOL-MACROLET, and write the place that it expands to (#278).
+  - A function or a macro of FLET, LABELS or MACROLET hides the writer
+    that SETF knows for its name. SETF expands the macro's call, and
+    writes the function's place with `(setf name)`.
+  - RESTART-CASE sees a local macro that comes to a call of ERROR, and
+    offers its restarts to that condition.
+  - A macro of MACROLET in compiled code sees the macros and the symbol
+    macros around it.
+  - CONSTANTP, TYPEP and FIND-CLASS take an environment and do not look
+    at it. Anything else in that place is a TYPE-ERROR.
+- **A declaration can make a name special** (2026-12-13, version
+  0.0.157). `(let ((*level* 2)) (declare (special *level*)) (level))`
+  binds `*level*` dynamically for the body, where `level` reads it
+  (issue #463). The evaluator refused the declaration by name.
+  - `(declare (special name))` in a LET, a LAMBDA, a DEFUN, LOCALLY and
+    every other body binds the name dynamically there, or makes the
+    name mean the dynamic variable.
+  - PROGV binds a list of symbols that is worked out when it runs.
+  - DOLIST, DOTIMES, DO and DO* take a declaration about their
+    variables. A tag in the body of DOLIST or DOTIMES is one to GO to.
+  - SYMBOL-MACROLET refuses a name that its body declares special, with
+    a PROGRAM-ERROR.
+  - **What the two cost.**
+    - lisp/boot.lisp has 560 functions and macros, where 0.0.155 has
+      555. The heap holds 1,008 KiB after it, where 0.0.155's holds
+      1,001.
+    - The AArch64 kernel is 834,048 bytes, 15,872 more than 0.0.155's.
+    - `make test` took 824 s.
+    - A function still calls itself 3,454 deep walked, 5,645 compiled
+      and 16,379 as code for the processor.
+    - The GC stress boot's first pass, emulated, makes 103,299
+      collections in 737 texts, where 0.0.155 makes 97,040 in 733.
+    - Two emulated boots of each build at once take 638 s each,
+      against main's 614 and 616: 4% more, where 0.0.155 took 11% more.
+      CI's sanitized boot has 4,500 s since #506.
+  - **What the ANSI suite says.** 16,110 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.155 counts 15,649: 461 more.
+    None that passed stopped passing.
+    - What still stops the tests that name an environment or a special
+      declaration is an operator that is not there: PROG, CCASE,
+      DEFINE-SETF-EXPANDER, DEFINE-MODIFY-MACRO, DEFINE-COMPILER-MACRO.
+    - The suite's largest causes now: 278 tests stop at an integer past
+      a fixnum, 196 at a ratio and 186 at a complex number.
+  - **How I checked the two together.**
+    - tools/language.txt has 50 entries more. SBCL and a kernel answer
+      each the same, compiled and walked.
+    - The kernel's self-test has five texts more. `make sanitize` runs
+      them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+    - The host tests make 134,476 checks under SBCL 2.6.10 and 134,468
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - I planted 100 mistakes in the new code, one at a time, and ran
+      the self-test, the transcripts and the host tests on each. The
+      first round passed 27 of them: nine in the evaluator's special
+      declarations, three in what an environment shows, four in what C
+      refuses, six in the compiler and five in lisp/boot.lisp. The
+      fifth text and 18 of the entries are for those. A second round
+      found each of the 100 noticed by what the repository runs.
+  - **Where the two differ from SBCL.**
+    - At the top level a macro gets NIL for its environment. SBCL hands
+      it an object there.
+    - A walked macro of MACROLET sees the variables and functions
+      around it. The standard leaves that undefined.
+  - **What I left.**
+    - #511: DEFINE-SYMBOL-MACRO (four tests of the suite).
+    - #512: `*MACROEXPAND-HOOK*` (one test).
+    - #513: DEFINE-SETF-EXPANDER, GET-SETF-EXPANSION,
+      DEFINE-MODIFY-MACRO and the long form of DEFSETF (32 tests).
+    - #514: compiler macros (18 tests).
+    - #515: PROG and PROG* (28 tests).
+    - #516: `()` is refused where a lambda list takes a list apart.
+    - CCASE and CTYPECASE are #435 already.
+  - DESIGN.md says what I chose for the two, and why.
+- **An integer is as long as it needs to be** (2026-12-14, version
+  0.0.158). `(expt 2 100)` is 1267650600228229401496703205376, and
+  `(fact 21)` is 51090942171709440000. Both were an ARITHMETIC-ERROR:
+  an integer had 62 bits and a sign. Julio asked for bignums, without
+  an issue.
+  - An integer that fits a word is a fixnum, as before. A longer one is
+    a bignum, an object in the heap. `+`, `-`, `*`, FLOOR, TRUNCATE,
+    MOD, REM, the comparisons, ABS, ASH, the LOG functions, GCD, LCM,
+    ISQRT, INTEGER-LENGTH and EXPT take both, and give whichever the
+    answer is.
+  - The reader takes an integer of any number of digits, in any base,
+    and the printer writes one. A name and a float keep the reader's
+    255 characters. #242 asked for a test of that limit, and the
+    self-test has five rows for it.
+  - EQL, EQUAL, EQUALP, CASE and the hash tables compare two bignums as
+    numbers. EQ does not: they are two objects.
+  - FLOAT gives the nearest float to a bignum. A comparison of an
+    integer with a float rounds nothing. FLOOR and TRUNCATE of a float
+    give an integer of any length.
+  - BIGNUM is a class below INTEGER, beside FIXNUM (#265). TYPE-OF says
+    `(INTEGER 4611686018427387904)` of a bignum above zero and BIGNUM
+    of one below, as SBCL does. `(integer 0)` and `(unsigned-byte 64)`
+    are exact types.
+  - `(rem most-negative-fixnum -1)` is 0 (#499), `(abs
+    most-negative-fixnum)` is 4611686018427387904, and GCD and LCM
+    answer past the fixnums.
+  - PARSE-INTEGER, FORMAT's `~D`, `~B`, `~O`, `~X` and `~R`, RANDOM and
+    GENSYM's counter take an integer of any length.
+  - `clara.unsafe:memory-64` reads and writes all 64 bits.
+  - **What it costs.**
+    - lisp/boot.lisp has 558 functions and macros, where 0.0.157 has
+      560: INTEGER-LENGTH and the loop of GCD are in C now. The heap
+      holds 1,007 KiB after it, where 0.0.157's holds 1,008.
+    - The AArch64 kernel is 902,656 bytes, 68,608 more than 0.0.157's.
+    - `make test` took 852 s, where 0.0.157's took 824.
+    - A function still calls itself 3,454 deep walked, 5,645 compiled
+      and 16,379 as code for the processor.
+    - The self-test in C leaves 2.7 MiB for the first collection of
+      every boot.
+    - The GC stress boot's first pass, emulated, makes 103,874
+      collections in 745 texts, where 0.0.157 makes 103,299 in 737.
+    - Two emulated boots of each build at once take 651 s and 652 s,
+      against main's 622 and 629: 4% more, as 0.0.157 took. Small jobs
+      of mine ran beside all four. CI's sanitized boot has 4,500 s
+      since #506.
+  - **What the ANSI suite says.** 16,365 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.157 counts 16,110.
+    - 256 tests pass that did not: 121 in the chapter on the printer,
+      88 in the one on numbers, and the rest in ten others.
+    - One test that passed does not: BIGNUM-AND-RATIO-ARE-DISJOINT. The
+      suite asks SUBTYPEP there only when one of the two names is a
+      class. Neither was, so the test passed without a question. BIGNUM
+      is a class now, the suite asks, and RATIO is none until #282.
+    - CI's ANSI job holds a run against main's last one, so it fails
+      on this commit for that one test. The ratios come next in the
+      same pull request.
+    - The suite's largest causes now: 196 tests stop at a ratio, 100 at
+      the function COMPLEX and 97 at `#C`.
+  - **How I checked it.**
+    - The kernel has a self-test in C for the new integers. It makes
+      470 pairs of them by a chance that is the same at every boot, and
+      holds each sum against the others by rules: `(a + b) - b` is `a`,
+      a quotient times its divisor and what is left over are the
+      dividend, the digits of `a` spell `a`. It runs at every boot and
+      under the sanitizers.
+    - I planted 55 mistakes in kernel/lisp/integer.c, one at a time.
+      The self-test stops the boot at 53. The other two change no
+      answer.
+    - A scratch tool asked a build 12,000 questions that chance wrote
+      and compared the answers with Python's integers. None differed.
+    - tools/language.txt has 56 entries more. SBCL and a kernel answer
+      each the same, compiled and walked.
+    - The kernel's self-test has 15 texts more for the reader and the
+      printer, eight more for the evaluator and six more for the
+      compiler alone. `make sanitize` runs them under the sanitizers.
+    - `make test` types the manual's new session at a kernel.
+    - The host tests make 134,535 checks under SBCL 2.6.10 and 134,527
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - One run of `make test` hung in the boot `aarch64-trial`: QEMU did
+      not come back from a reset, and tools/boottest.sh waited for it
+      without a limit (#522). The kernel has no part in that. The
+      runs before and after passed.
+  - **Where it differs from SBCL.**
+    - `(expt 3 (expt 2 70))` and `(ash 1 (expt 2 70))` are a
+      STORAGE-CONDITION here, at once. SBCL signals a SIMPLE-ERROR.
+    - `(code-char (expt 2 70))` and `(ash 0 (expt 2 70))` are NIL and 0
+      here. SBCL refuses both.
+    - A bignum where a count or an index goes gets the answer that the
+      largest fixnum gets, which is NIL in places where SBCL signals a
+      TYPE-ERROR.
+  - **What I left.**
+    - #518: a sum on very long integers holds the machine, and Ctrl-C
+      does not stop it. A product of two integers of a million digits
+      takes 7 seconds.
+    - #519: a million digits take seconds to multiply and most of a
+      minute to print. SBCL takes a fifth of that, or less.
+    - #520: a name or a float of more than 255 characters is refused.
+    - #521: `#*` with more than 255 bits is printed and not read back.
+      Main has that too.
+    - Ratios are #282 and complex numbers #437.
+  - DESIGN.md says what I chose, and why.
+- **A division that does not come out even gives a ratio** (2026-12-14,
+  version 0.0.159). `(/ 7 2)` is 7/2, `1/2` is read and written, and
+  `(expt 2 -3)` is 1/8. All three were errors. Julio's issue #282, which
+  the microGPT of #280 came upon: `(- 1 (/ step steps))` is 999/1000 now.
+  - A ratio is two integers of any length with no divisor in common, an
+    object in the heap. `+`, `-`, `*`, `/`, the comparisons, MAX, MIN,
+    ABS, SIGNUM, FLOOR, TRUNCATE, MOD and REM take one, and a sum of
+    rationals is exact.
+  - NUMERATOR, DENOMINATOR and RATIONALP know it. RATIONAL gives the
+    rational that a float is, and RATIONALIZE the simplest one that the
+    float stands for: `(rational 0.1)` is 13421773/134217728 and
+    `(rationalize 0.1)` is 1/10.
+  - A ratio that meets a float in a sum is made the nearest float of
+    that kind. A comparison rounds nothing: a third is not 0.33333334.
+  - EXPT of a rational to an integer is exact. SQRT, EXP, LOG, SIN, COS
+    and TAN take a ratio, and so does a power: `(expt 4 1/2)` is 2.0.
+  - The reader takes a ratio in any base, `#x1/A`, and of any number of
+    digits. `1/0` fails the read. The printer writes one in
+    `*PRINT-BASE*`, and with `*PRINT-RADIX*` as `#x1/A` or `#10r1/2`.
+  - EQL, EQUAL, CASE and the hash tables compare two ratios as numbers.
+    EQUALP says that 1/2 and 0.5 are the same.
+  - RATIO is a class below RATIONAL, beside INTEGER, and a type. A range
+    takes a ratio for an end: `(rational 1/3 2/3)`.
+  - LOG of an integer or a ratio goes by the steps of SBCL 2.6.10 now.
+    `(log 5134327459162675120 2d0)` ended in 79 on 0.0.158, where SBCL
+    has 795.
+  - **What it costs.**
+    - boot.lisp has 555 functions and macros, where 0.0.158's has 558:
+      RATIONALP, NUMERATOR and DENOMINATOR are primitives now. The heap
+      holds 1,006 KiB after it, where 0.0.158's holds 1,007.
+    - The AArch64 kernel is 939,008 bytes, 36,352 more than 0.0.158's.
+    - `make test` took 868 s, where 0.0.158's took 852.
+    - A function calls itself 3,453 deep walked, where it went 3,454,
+      and 5,645 deep compiled and 16,379 as code for the processor, as
+      it did.
+    - The GC stress boot's first pass, emulated, makes 104,079
+      collections in 748 texts, where 0.0.158 makes 103,874 in 745.
+    - A collection took 30% longer where the machine is emulated, until
+      I found why. RATIO is the sixteenth type of object, and with it
+      the compiler wrote the collector's switch over the types as a
+      jump through a table of addresses, which QEMU's emulator looks up
+      every time. The GC stress boot took 962 s emulated, against
+      main's 774 and 777. Where the Mac runs the machine itself it took
+      79 and 80 s, against main's 75 and 76, so nothing showed there.
+    - The collector reads how long an object is from a table now
+      (kernel/lisp/heap.c). 300 collections take 1,260 to 1,310 ms
+      emulated, where main's take 1,440 to 1,460.
+    - Two emulated boots of each build at once take 723 s and 724 s
+      now, against main's 794 and 794: 9% less, with 8% more
+      collections to make. CI's sanitized boot has 4,500 s since #506.
+  - **What the ANSI suite says.** 16,611 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.158 counts 16,365.
+    - 246 tests pass that did not: 92 in the chapter on numbers, 53 in
+      the one on objects, 24 in the one on types and classes, and the
+      rest in nine others.
+    - None that passed on 0.0.158 stopped.
+      BIGNUM-AND-RATIO-ARE-DISJOINT passes again, so CI's ANSI job has
+      nothing to hold against this commit.
+    - Of the numbers, the suite's largest causes now are the complex
+      ones: 122 tests stop at `#C`, 117 at the function COMPLEX and 50
+      at the class COMPLEX (#437).
+  - **How I checked it.**
+    - The kernel has a self-test in C for the rationals. It holds 405
+      pairs against rules: `(a + b) - b` is `a`, `(a / b) * b` is `a`,
+      the float of `a` is no further from it than the floats on either
+      side. It runs at every boot and under the sanitizers.
+    - I planted 68 mistakes in the code for ratios, one at a time. The
+      self-tests at the start of a boot stop 40, and the evaluator's
+      and the compiler's texts stop 25. Three change no answer. Four
+      passed at first, in EQUALP and in LOG close to 1, and the texts
+      ask for those now.
+    - A scratch tool asked a build 14,000 questions that chance wrote
+      and compared the answers with Python's fractions. None differed.
+    - tools/language.txt has 215 entries more. SBCL 2.6.10, SBCL 2.6.0
+      and a kernel answer each the same, compiled and walked.
+    - The kernel's self-test has 18 texts more for the reader and the
+      printer and seven more that the reader refuses, three more for
+      the evaluator and six more for the compiler alone. `make sanitize`
+      runs them under the sanitizers.
+    - `make test` types the manual's session at a kernel, where the
+      text that the reader refuses is `1/0` now.
+    - The host tests make 134,756 checks under SBCL 2.6.10 and 134,748
+      under SBCL 2.6.0 in CI's container, and none fails.
+  - **Where it differs from SBCL.**
+    - `(sqrt -1/4)`, `(log -1/2)` and `(expt -8 1/3)` are errors here
+      and complex numbers there (#437).
+    - SUBTYPEP says "not known" of two ranges of rationals, where SBCL
+      is certain (#304).
+    - `(typep 0.5 '(single-float 1/3))` is T here. SBCL refuses that
+      end (#524).
+    - ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS are not
+      there (#523).
+  - **What I left.**
+    - #523: ARITHMETIC-ERROR-OPERATION and
+      ARITHMETIC-ERROR-OPERANDS.
+    - #524: a range of SINGLE-FLOAT or DOUBLE-FLOAT takes an end
+      that SBCL refuses.
+    - #409 and #209: SLEEP takes whole seconds, and a time zone is a
+      whole number of hours. A ratio can say both now.
+    - Complex numbers are #437.
+  - DESIGN.md says what I chose, and why ("Ratios").
+- **The square root of -4 is a complex number** (2026-12-14, version
+  0.0.160). `(sqrt -4)` is `#C(0.0 2.0)`, `#C(1 2)` is read and written,
+  and `(* #C(0 1) #C(0 1))` is -1. All three were errors. Julio's issue
+  #437.
+  - A complex number is a real part and an imaginary one: two rationals,
+    two single floats or two double floats, an object in the heap.
+    `(complex 1 2)` makes one, and of two rationals with nothing
+    imaginary it gives the rational itself: `(complex 1 0)` is 1.
+  - `+`, `-`, `*`, `/`, `=` and ZEROP take one, and a sum of complex
+    numbers with rational parts is exact. What puts numbers in an order
+    wants a real number: `<`, MAX, FLOOR and FLOAT refuse one.
+  - REALPART, IMAGPART, CONJUGATE, PHASE, CIS, COMPLEXP and REALP know
+    it. ABS says how far one is from zero, and SIGNUM gives the number
+    at its angle that is 1 away from zero.
+  - SQRT, LOG, EXP and EXPT take complex numbers and give them: `(log
+    -1)` is `#C(0.0 3.1415927)` and `(expt -8 1/3)` is `#C(1.0
+    1.7320508)`. A complex number with rational parts to an integer is
+    exact: `(expt #C(0 1) 2)` is -1.
+  - The steps are those of SBCL 2.6.10, so a single float comes out as
+    SBCL's does.
+  - EQL and EQUAL compare two complex numbers part by part. EQUALP says
+    that `#C(1 2)` and `#C(1.0 2.0)` are the same number.
+  - COMPLEX is a class below NUMBER, beside REAL, and `(complex
+    single-float)` is a type. TYPE-OF says `(COMPLEX RATIONAL)` of
+    `#C(1 2)`. UPGRADED-COMPLEX-PART-TYPE is new, and COERCE makes a
+    complex number.
+  - **What it costs.**
+    - boot.lisp has 556 functions and macros, where 0.0.159's has 555.
+      The heap holds 1,017 KiB after it, where 0.0.159's holds 1,006.
+    - The AArch64 kernel is 959,488 bytes, 20,480 more than 0.0.159's.
+    - `make test` took 864 s, where 0.0.159's took 868.
+    - A function calls itself 3,453 deep walked, 5,645 deep compiled
+      and 16,379 as code for the processor, as it did.
+    - COMPLEX is the seventeenth type of object. The collector reads
+      its length from the table that 0.0.159 brought, and has no jump
+      through a table of addresses.
+    - The GC stress boot's first pass, emulated, makes 105,696
+      collections in 767 texts, where 0.0.159 makes 104,079 in 748.
+      Two emulated boots of each build at once take 769 s and 777 s,
+      against main's 828 and 829: 7% less, with 9% more collections
+      to make.
+  - **What the ANSI suite says.**
+    - 16,903 of its 21,953 tests pass in CI's container on the Mac,
+      where 0.0.159 counts 16,611.
+    - 292 tests pass that did not: 162 in the chapter on numbers, 38 in
+      `misc`, 24 in the one on objects, 16 each in those on sequences
+      and on types and classes, and the rest in seven others. None that
+      passed on 0.0.159 stopped.
+    - Of the numbers, the suite's largest causes now are the limits of
+      the floats (107 tests stop at five constants, #407), what takes a
+      float apart (68 at FLOAT-RADIX, #406), BYTE (45, #497), ROUND and
+      CEILING (35, #405) and ATAN and ASIN (30, #415).
+  - **How I checked it.**
+    - The kernel's self-test has 20 texts more for the evaluator, 12
+      for the reader and the printer, and seven that the reader
+      refuses. `make sanitize` runs them under the sanitizers.
+    - I planted 76 mistakes in the code for complex numbers, one at a
+      time. The self-test stopped 50 and tools/language.txt 12. 14
+      passed at first, in EQUALP and its table, the sign of a zero, and
+      numbers too large or too small for their squares. Five texts ask
+      for those now and stop 11. Three change no answer.
+    - A scratch tool wrote 8,000 questions and SBCL 2.6.10 answered
+      them. All 4,000 with rational parts or single floats agree. Of
+      the 4,000 with double floats 39 differ, each in the last digit of
+      a double float.
+    - tools/language.txt has 20 entries more. SBCL 2.6.10, SBCL 2.6.0
+      and a kernel answer each the same, compiled and walked.
+    - The host tests make 134,795 checks under SBCL 2.6.10 and 134,787
+      under SBCL 2.6.0 in CI's container, and none fails.
+  - **Where it differs from SBCL.**
+    - SIN, COS and TAN refuse a complex number (#525). SBCL has them,
+      by the hyperbolic functions, which are #415.
+    - The class of `#C(1.0 2.0)` is COMPLEX here. SBCL has classes of
+      its own below COMPLEX for the two kinds of floats.
+    - SUBTYPEP says "not known" of `(subtypep 'complex '(member #C(1
+      2)))`, where SBCL is certain that it is not. It is never certain
+      of a wrong answer.
+    - A double float of SQRT, LOG, EXP, EXPT, ABS, CIS or PHASE can
+      differ from SBCL's in its last digit, since SBCL has what the C
+      library of its computer says.
+    - `#2C(1 2)` is refused. SBCL reads it as `#C(1 2)`.
+  - **What I left.**
+    - #525: SIN, COS and TAN of a complex number.
+    - ASIN, ACOS, ATAN and the hyperbolic functions are #415. float.c
+      has the arc tangent of two numbers now, for PHASE.
+    - ROUND and CEILING are #405, and `*READ-DEFAULT-FLOAT-FORMAT*`
+      is #408.
+  - MAX and MIN refuse a lone argument that is no real number. `(max
+    'a)` was A.
+  - DESIGN.md says what I chose, and why ("Complex numbers").
+- **A type of condition says what a key is when none is given**
+  (2026-12-14, version 0.0.161). `(define-condition low-ink (error)
+  ((left :initarg :left)) (:default-initargs :left 0))` was refused.
+  Julio's issue #303.
+  - A `low-ink` that is made without `:left` has 0. MAKE-CONDITION,
+    ERROR, SIGNAL, WARN and CERROR all give it.
+  - The form is evaluated each time such a condition is made. A type
+    below can say another, and then the form above is not evaluated.
+  - A key that fills no slot is refused when a condition is made, as
+    MAKE-CONDITION refuses one that is given. SBCL passes over both.
+  - The evaluator's self-test has three texts more, and
+    tools/language.txt ten entries more that SBCL answers the same.
+  - DESIGN.md says what I chose, and why ("Default initargs of a
+    condition").
+- **A parameter of DEFTYPE can take a list apart** (2026-12-14, version
+  0.0.162). `(deftype pair-of ((first second)) (list 'cons first
+  second))` was an error, and `(pair-of (integer string))` is a cons of
+  an integer and a string now. Julio's issue #307.
+  - The parameters of DEFTYPE are a macro's: a list among them takes
+    an argument apart, and `&key`, `&aux`, `&body`, `&whole` and
+    `&environment` are taken.
+  - A parameter that can be left out is `*` when it is, inside a list
+    as well, as in SBCL.
+  - DEFTYPE binds them with DESTRUCTURING-BIND, so the wrong number of
+    arguments is that form's error.
+  - **What the two cost.** boot.lisp has 557 functions and macros, where
+    0.0.160's has 556, and the heap holds 1,023 KiB after it, where
+    0.0.160's holds 1,017. The AArch64 kernel is 961,024 bytes, 1,536
+    more. `make test` took 869 s, where 0.0.160's took 864. A function
+    calls itself as deep as it did.
+    - The GC stress boot's first pass makes 120,913 collections in 770
+      texts, where 0.0.160 makes 105,696 in 767. Of the 15,217 more,
+      the three new texts make 5,961. MAKE-CONDITION makes 7,099 in the
+      texts that were there: it asks the types above a condition's own
+      for their defaults each time one is made. DEFINE-CONDITION's
+      longer expansion makes the other 2,150. DESIGN.md says what I
+      tried against the 7,099.
+    - Two emulated boots of each build at once take 847 s and 862 s,
+      against main's 878 and 881: 3% less than main, where 0.0.160 was
+      7% less.
+  - **What the ANSI suite says.** 16,953 of its 21,953 tests pass in
+    CI's container on the Mac, where 0.0.160 counts 16,903. The 50 that
+    pass now are in the chapter on conditions: the suite defines three
+    of its conditions with `:default-initargs`. None that passed on
+    0.0.159 stopped.
+  - **How I checked them.**
+    - The evaluator's self-test has three texts more, for the
+      defaults. `make sanitize` runs them under the sanitizers.
+    - tools/language.txt has 41 entries more: ten for the defaults and
+      31 for DEFTYPE. SBCL 2.6.10, SBCL 2.6.0 and a kernel answer each
+      the same, compiled and walked.
+    - The host tests make 134,848 checks under SBCL 2.6.10 and 134,840
+      under SBCL 2.6.0 in CI's container, and none fails. Eleven are
+      new, for DEFTYPE.
+    - I planted 14 mistakes, one at a time. The self-test stopped six
+      and tools/language.txt six. Two passed: an entry asks for one
+      now, and the other changes no answer.
+    - `make test` failed once. An entry of mine in tools/language.txt
+      used `*tally*`, which tools/session.txt has as a hash table in
+      the world that the session of the transcripts starts from. The
+      entry says `*inked*` now.
+  - DESIGN.md says what I chose, and why.
+- **Jaid loads a Lisp file** (2026-12-14, version 0.0.163). Ctrl-L in
+  Jaid loads the file that is picked, when its name ends in `.lisp`, as
+  `load` at a prompt would. Julio's issue #247.
+  - The last row says that the file is loaded, or what went wrong in
+    it. A directory and a file of another kind are not loaded, and the
+    row says so.
+  - LOAD has a thread of its own, as the forms of Emma's Ctrl-E have.
+    Ctrl-C stops a file that does not end, and so does the close box,
+    after which the window closes. Any other key is dropped meanwhile.
+  - What the file prints goes to the console, as with Ctrl-E.
+- **A file gets another name** (2026-12-14, version 0.0.164).
+  `(rename-file "/notes.txt" "list.txt")` renames a file, and Ctrl-N in
+  Jaid asks for the new name of the file that is picked. The manual
+  said "A file cannot be renamed". Julio's issue #105.
+  - RENAME-FILE is the language's, and lisp/fat.lisp does it
+    (`clara.fat:move-file`): the file gets a new entry for the clusters
+    that it has, and then the old entry is deleted. Nothing is copied,
+    so a file of any size is renamed at once.
+  - A new name without a directory is in the directory of the old one.
+    With one, the file goes into that directory, on the same volume. A
+    directory is renamed where it is.
+  - Where there is something of the new name already, nothing is
+    renamed. The file's own name in other letters is a new name.
+  - In Jaid the last row asks, with the name that the file has to begin
+    with. What is typed goes behind it, Backspace takes the last
+    character away, Ctrl-V adds what was copied last, Enter renames,
+    and Escape leaves the file as it was.
+  - **What the two cost.** boot.lisp has 558 functions and macros,
+    where 0.0.162's has 557, and the heap holds 1,027 KiB after it,
+    where 0.0.162's holds 1,023. The kernel is as large as it was.
+    `make test` took 883 s, where 0.0.162's took 869. The GC
+    stress boot's first pass makes 120,905 collections, where
+    0.0.162's makes 120,906.
+  - **How I checked the two together.**
+    - The host tests make 134,990 checks under SBCL 2.6.10 and
+      134,982 under SBCL 2.6.0 in CI's container, and none fails.
+      142 are new: MOVE-FILE on volumes of the kinds 12, 16 and
+      32, a disk that stops at every request of a rename, and the two
+      keys.
+    - A disk that stops while a file is renamed leaves the file under
+      the old name, under the new one or under both, at each of the
+      requests that the three renames of that test make.
+    - tools/session.txt has 18 entries more. The machines of `make
+      test` type them on volumes of the three kinds: RENAME-FILE at a
+      prompt, and Ctrl-L and Ctrl-N in a window of Jaid's.
+      tools/volumes.txt has two more, for a second volume.
+    - The manual's session renames a file at a kernel.
+    - `make test` passes in 883 s, and `make sanitize` in
+      108 s.
+    - The ANSI suite passes 16,955 of its 21,953 tests in CI's
+      container, two more than 0.0.162: RENAME-FILE.ERROR.1 and
+      SYMBOL-RENAME-FILE. None that passed stopped.
+    - I planted 32 mistakes in lisp/fat.lisp, lisp/boot.lisp and
+      lisp/jaid.lisp, one at a time. The host tests stopped 28 and the
+      kernel's sessions four. Two passed at first: a window that gets
+      another size while a file loads, and a file that Ctrl-N names as
+      it is named, in other letters. A host check and an entry of
+      tools/session.txt ask for those now.
+    - One run of the host tests failed in the stand-in for threads
+      (lisp/host/clara.lisp): MAKE-THREAD puts a thread on the list
+      before SBCL has one for it, and THREAD-ALIVE-P of such a thread
+      was an error. It says that the thread is alive now.
+  - **What I left.**
+    - Jaid still moves a file on its own volume by copying it (issue
+      #526).
+    - Jaid renames no directory (issue #527), and RENAME-FILE
+      keeps a directory in the directory that it is in (issue
+      #528).
+    - Emma loses a click on its close box while Ctrl-E runs forms
+      (issue #529). I found that when I wrote Jaid's loop, which
+      takes the click.
+    - What a loaded file prints goes to the serial port (issue #391).
+  - DESIGN.md says what I chose, and why ("Jaid loads a file, and a
+    file gets another name").
+- **The bar has the title of every window** (2026-12-14, version
+  0.0.165). The bar had the titles of the windows that were minimized.
+  It has the title of every window now, and a click on one brings its
+  window to the top, however many windows lie over it. Julio's issue
+  #419.
+  - The titles stand in the order in which the windows were opened. A
+    title stays where it is while the windows come to the top and leave
+    it.
+  - The title of the window that has the focus stands on the lit ground
+    of its band, and in its letters. The titles of the other windows on
+    the screen stand on the dim ground, and the title of a window that
+    was minimized on the bar's own.
+  - A click on the title of a window that was minimized brings it back,
+    as before. A click on the title of the window that is on top
+    changes nothing.
+  - **What it cost.** lisp/windows.lisp has 111 functions, where
+    0.0.164's has 110. The kernel is as large as it was, and the heap
+    holds 1,027 KiB after boot.lisp, as before. `make test` took 895 s,
+    where 0.0.164's took 883. The GC stress boot's first pass makes
+    120,917 collections, where two runs of 0.0.164 make 120,905 and
+    120,929.
+  - **How I checked it.**
+    - The host tests hold every pixel of the screen against a rule
+      after each thing that they do. The rule has the bar's titles in
+      their order and each on its ground now (`bar-places`,
+      `bar-rule`). They make 135,008 checks under SBCL 2.6.10 and
+      135,000 under SBCL 2.6.0 in CI's container, and none fails. 18
+      are new.
+    - The walk of random steps over the desk clicks titles in the bar,
+      and counts the clicks that bring a window to the top. It is 200
+      steps long now, from a seed with which it comes to every kind of
+      step. I tried 25 seeds at that length: no pixel was wrong at
+      any of the 2,500 looks.
+    - tools/session.txt has six entries more. The three machines of
+      `make test` click a title of a window that lies under another,
+      and the title of one that was minimized, and look at the ground
+      of each title on the screen.
+    - `make test` passes in 895 s, and `make sanitize` in 113 s.
+    - I planted 19 mistakes in lisp/windows.lisp, one at a time. The
+      host tests stopped 18. One passed: a place of 7 to 12 pixels got
+      a ground. The test of narrow places has places of 10 pixels now,
+      and stops it.
+    - That test failed in CI's container the first time. SBCL's name
+      is longer there, and left the bar less room. The bar says a name
+      of the tests' own in that test now, as it does for the walk.
+  - **What I left.**
+    - With many windows the titles share the bar's room and are cut
+      short, and a narrow screen has none (issue #368). Every window
+      has a title there now, so that comes sooner.
+    - No key goes through the titles (issue #365).
+  - DESIGN.md says what I chose, and why ("The bar has the title of
+    every window").
+- **A line begins where its form has it, and guides** (2026-12-14,
+  version 0.0.166). In a REPL window a line that goes on inside a form
+  begins where Lisp's convention has it, and in Emma Enter does the
+  same. A faint line leads down from each parenthesis that is still
+  open, through the blanks under it. Julio's issue #324.
+  - A form with a body has its body 2 columns in, and what comes before
+    the body 4. A call has its next line under its first argument. A
+    list that begins with no name has it under its first thing.
+  - `clara.syntax:*indents*` is the table of the forms with a body, and
+    `clara.syntax:*guide*` the colour of the guides.
+  - The blanks are the line's own: Backspace takes them back, and the
+    form is read with them. A line inside a string gets none, and a
+    line that is pasted keeps its own.
+  - **What it cost.** lisp/syntax.lisp has 21 functions, where 0.0.165's
+    has 5, and is 14 KiB longer. lisp/terminal.lisp is 6 KiB longer and
+    lisp/emma.lisp 3. The files that the loader hands the kernel are 20
+    KiB more, and the kernel is as large as it was. A line that a window
+    reads goes through the text of its form once more, for its first few
+    things, and Emma goes through each row once more when it draws. The
+    GC stress boot's first pass makes 120,908 collections, where
+    0.0.165's makes 120,917, and one run differs from the next by about
+    30. `make test` took 882 s, where 0.0.165's took 895.
+  - **How I checked it.**
+    - The host tests make 135,360 checks under SBCL 2.6.10 and 135,352
+      under SBCL 2.6.0 in CI's container, and none fails. 352 are new.
+    - A table has 110 texts and where the line after each begins
+      (`begins-at`): forms with a body, calls, lists of things, `cond`
+      and `loop`, the functions of `flet`, strings, comments, and forms
+      inside forms.
+    - A terminal with room for the blanks reads forms of two and three
+      lines: the blanks that the line is given, its guides, Backspace
+      through the blanks, Ctrl-D, a string, prompts of other widths
+      before the lines, a paste, and no colour for the guides. The tests
+      that typed forms of several lines into the terminal of 10 columns
+      hold the 2 blanks that it has room for.
+    - Emma's tests press Enter in forms with a body, calls and lists, in
+      the middle of a line, in a string and behind a comment, and look
+      at the guides in a window that shows the text from further right
+      and further down.
+    - `editor-guides` asks SBCL's reader where the guides of an editor's
+      window are, and `editor-wrong` holds every cell against that. The
+      second editor of the tests does Enter the slow way, from the start
+      of the text. The walk of 700 random keys has to come by more than
+      1,200 guides and more than 15 lines that Enter began inside a form
+      (on the Mac 2,476 and 34), and the two editors were never apart.
+    - tools/session.txt has two entries more. The three machines of
+      `make test` type a form of two lines into the REPL window and into
+      Emma, and look at the blanks, the guide and the history. The
+      machines that start from the image have the two lines in their
+      history, and go past them with the arrow up (tools/resumed.txt).
+    - The manual's new examples are typed on a kernel with the rest of
+      it.
+    - `make test` passes in 882 s, and `make sanitize` in 106 s.
+    - I planted 45 mistakes in lisp/syntax.lisp, lisp/emma.lisp,
+      lisp/terminal.lisp and lisp/console.lisp, one at a time, and the
+      host tests notice each. Two passed at first: a list of things
+      whose next line always began behind its parenthesis, and a first
+      argument that counted whatever line it stood in. The table has
+      texts for both now.
+  - **What I left.**
+    - No key of Emma lays out a line that is there already (issue #530).
+    - The console of the first prompt and the serial port give a line no
+      blanks (issue #531).
+  - DESIGN.md says what I chose, and why ("A line begins where its
+    form has it, and guides").
 
 Infrastructure, for sessions with budget left over:
 
@@ -10296,8 +10924,9 @@ M20a, M20b and M20c, objects, what they left:
   above. The class of 5 was INTEGER, and there was no class FIXNUM to
   write a method for. That was #67, and since 0.0.70 the class of an
   integer is FIXNUM, below INTEGER, as in SBCL ("The class of an
-  integer", above). The class BIGNUM beside it is not there, as nothing
-  is one yet: #265. And a DEFMETHOD made a generic function of
+  integer", above). The class BIGNUM beside it is there since 0.0.158,
+  with the integers that are of it ("An integer is as long as it needs
+  to be", above): that was #265. And a DEFMETHOD made a generic function of
   an ordinary function of the user's own without a word, where the
   standard has it refused, and only a function of the system's was
   refused here. That was #75, and since 0.0.74 the method is refused
@@ -11036,9 +11665,10 @@ No milestone yet, to be picked up when they start to matter:
   been read.
 - CLARA.UNSAFE. A write to memory that is mapped read-only is a fault
   that stops the machine; only an address where nothing is mapped is
-  caught and made an error. `memory-64` gives an error for a value that
-  does not fit in a fixnum, 62 bits and a sign: a driver reads such a
-  register as two halves. `map-memory` maps a device where it is, so one
+  caught and made an error. `memory-64` reads and writes all 64 bits
+  since 0.0.158; before, it gave an error for a value that does not fit
+  in a fixnum, 62 bits and a sign, and a driver read such a register as
+  two halves. `map-memory` maps a device where it is, so one
   whose registers lie at 64 TiB or above cannot be mapped: those are the
   heap's addresses, and on x86_64 the lower half of the address space
   ends at 128 TiB anyway. The firmware puts 64-bit registers that high
@@ -11123,13 +11753,16 @@ No milestone yet, to be picked up when they start to matter:
   likely to tell apart have Common Lisp's types; Ctrl-C is
   CLARA:KEYBOARD-INTERRUPT; every other is a plain ERROR.
 - What the language does not have yet, and refuses where it could be
-  misread: `(declare (special ...))`, `&environment`, a LOOP through
+  misread: a LOOP through
   the symbols of a package (issue #422; LOOP has its other keywords
   since 0.0.99), and the options of DEFSTRUCT that make a structure a
   list or a vector (#421; the others are there since 0.0.100, and the
-  type of a slot is read and not held, #420). Hash tables are there
+  type of a slot is read and not held, #420). `&environment` is there
+  since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
+  can ask where its form stands" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is
-  simply not there: `progv` (`macro-function` is there since 0.0.149);
+  simply not there (`macro-function` is there since 0.0.149 and `progv`
+  since 0.0.157):
   pathnames, where a file's name is a string (#423); and the
   functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
@@ -11248,9 +11881,11 @@ No milestone yet, to be picked up when they start to matter:
 - lisp/font.lisp and kernel/font.c hold the same glyphs, one for each
   console, from the one generator.
 
-- Integers are fixnums, 63 bits. A result that does not fit is an error,
-  and so is a division of two integers that does not come out even:
-  there are no larger integers and no ratios (issue #282). Floats are
+- An integer is as long as it needs to be since 0.0.158 ("An integer is
+  as long as it needs to be" above): a fixnum of 63 bits, or a bignum
+  in the heap. A division of two integers that does not come out even
+  is a ratio since 0.0.159 ("A division that does not come out even
+  gives a ratio" above). Floats are
   there since 0.0.94 ("Floats" above), with the four sums, the
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,
@@ -11280,8 +11915,6 @@ No milestone yet, to be picked up when they start to matter:
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
   MULTIPLE-VALUE-BIND and HANDLER-CASE are special forms here and macros
   in Common Lisp, so MACROEXPAND-1 leaves them as they are.
-  MACROEXPAND-1 does not see the macros of a MACROLET, so SETF does not
-  see one in a place (#278).
 - The collector goes through the whole heap every time, and no Lisp
   thread runs meanwhile, so its time grows with what is in use; nothing
   has measured it.

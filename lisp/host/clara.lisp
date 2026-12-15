@@ -119,9 +119,13 @@
            :name name))
     thread))
 
+;; A thread that MAKE-THREAD has put on the list and not started yet is
+;; alive: another thread can find it there (ALL-THREADS) before SBCL has
+;; one for it.
 (defun thread-alive-p (thread)
-  (and (eq (thread-state thread) :running)
-       (sb-thread:thread-alive-p (thread-native thread))))
+  (let ((native (thread-native thread)))
+    (and (eq (thread-state thread) :running)
+         (or (null native) (sb-thread:thread-alive-p native)))))
 
 (defun join-thread (thread)
   (when (eq thread *this-thread*)
@@ -292,8 +296,8 @@
 
 (defvar *files* nil)
 
-(defun provide-files (&key text names write delete image copy volumes)
-  (setq *files* (if (and text names) (list text names write delete (or image write) copy volumes)))
+(defun provide-files (&key text names write delete image copy volumes rename)
+  (setq *files* (if (and text names) (list text names write delete (or image write) copy volumes rename)))
   nil)
 
 ;; VOLUMES as lisp/boot.lisp has it: the volumes that there are, each a

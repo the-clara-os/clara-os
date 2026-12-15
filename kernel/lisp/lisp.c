@@ -149,6 +149,16 @@ static lisp own_form(const char *text)
     return form;
 }
 
+/* Digits and letters by the row, for a text of as many characters as a
+ * token holds and of one more (LISP_TOKEN_MAX): 255 are three rows of 64
+ * and one of 63, and 256 are four of 64. */
+#define DIGITS_64  "1234567890123456789012345678901234567890123456789012345678901234"
+#define DIGITS_63  "123456789012345678901234567890123456789012345678901234567890123"
+#define DIGITS_256 DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_64
+#define HEX_64     "fedcba9876543210FEDCBA9876543210fedcba9876543210FEDCBA9876543210"
+#define NAME_64    "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL"
+#define NAME_63    "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK"
+
 /* What the reader makes of a text, shown by what the printer makes of the
  * result. The texts are read in a package of the self-test's own, so that
  * the symbols it invents do not stay behind in COMMON-LISP-USER. */
@@ -169,6 +179,64 @@ static const struct {
     { "#b101", "5" },
     { "#o17", "15" },
     { "#X3fffffffffffffff", "4611686018427387903" },
+    /* integers that no fixnum holds: the first on either side, and longer ones in each way of writing one */
+    { "4611686018427387904", "4611686018427387904" },
+    { "-4611686018427387905", "-4611686018427387905" },
+    { "#x4000000000000000", "4611686018427387904" },
+    { "123456789012345678901234567890", "123456789012345678901234567890" },
+    { "-123456789012345678901234567890.", "-123456789012345678901234567890" },
+    { "#x-FFFFFFFFFFFFFFFFFFFFFFFF", "-79228162514264337593543950335" },
+    { "#b10000000000000000000000000000000000000000000000000000000000000000", "18446744073709551616" },
+    { "#36rClaraOSIsALispMachine", "168318604747903522400866754497706" },
+    { "+000000000000000000000000000000000000000000007", "7" },
+    /* and ones of more characters than a token holds, which the reader takes straight from the text: 255 digits
+       are a token still and 256 are not; with a sign and a point; in a base that is said, in letters large and
+       small; and where a #+ leaves them out */
+    { DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_63, DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_63 },
+    { DIGITS_256, DIGITS_256 },
+    { "-" DIGITS_256 DIGITS_64 ".", "-" DIGITS_256 DIGITS_64 },
+    { "#x" HEX_64 HEX_64 HEX_64 HEX_64,
+      "1789703387596261170465569406062673502775746079505345425910669667132236407250420878319675995675385336"
+      "6617541673107148907361361502707507308857708250259707521817573963146800772195261153552079347960028003"
+      "7953974674727627325572655874762829161994710318641781991919305402165822082206400214772351350175808584"
+      "611541520" },
+    { "(#+nope " DIGITS_256 " #+nope -" DIGITS_256 ". #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 " #+nope #3r" DIGITS_256 " a)",
+      "(A)" },
+    /* ratios (issue #282): two integers with a slash between, written in their lowest terms with the sign above
+       the line, and as the integer when 1 stands below it; in a base that is said; with more digits than a token
+       holds on either side of the slash; and where a #+ leaves one out */
+    { "1/2", "1/2" },
+    { "-1/2", "-1/2" },
+    { "+2/4", "1/2" },
+    { "-6/4", "-3/2" },
+    { "4/2", "2" },
+    { "0/5", "0" },
+    { "#x10/20", "1/2" },
+    { "#b-101/10", "-5/2" },
+    { "#o17/5", "3" },
+    { "#3r12/20", "5/6" },
+    { "#36rz/10", "35/36" },
+    { "(1/2 . #(-3/4 6/3))", "(1/2 . #(-3/4 2))" },
+    { DIGITS_256 "/" DIGITS_256, "1" },
+    { "-1/" DIGITS_256, "-1/" DIGITS_256 },
+    { DIGITS_256 "0/10", DIGITS_256 },
+    /* complex numbers (issue #437): #C and a list of two real numbers, which are made floats of a kind where one
+       of them is a float; of two rationals with nothing imaginary it is the rational */
+    { "#C(1 2)", "#C(1 2)" },
+    { "#c(1.5 2)", "#C(1.5 2.0)" },
+    { "#C(1 0)", "1" },
+    { "#C(1/2 -3/4)", "#C(1/2 -3/4)" },
+    { "#C(1 2.0d0)", "#C(1.0d0 2.0d0)" },
+    { "#C(0.0 0)", "#C(0.0 0.0)" },
+    { "#C(-0.0 1)", "#C(-0.0 1.0)" },
+    { "#C (3 4)", "#C(3 4)" },
+    { "#C(#x10 #b11)", "#C(16 3)" },
+    { "(#C(1 2) . #(#C(4/2 1) #C(5 0.0)))", "(#C(1 2) . #(#C(2 1) #C(5.0 0.0)))" },
+    { "#C(" DIGITS_256 " -1)", "#C(" DIGITS_256 " -1)" },
+    { "(#+nope #C(1 2) #-nope #C(3 4) #+nope #C(a b c))", "(#C(3 4))" },
+    { "(#+nope " DIGITS_256 "/3 #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 "/" HEX_64 " a)", "(A)" },
+    /* a name of as many characters as a token holds */
+    { NAME_64 NAME_64 NAME_64 NAME_63, NAME_64 NAME_64 NAME_64 NAME_63 },
     /* floats: single ones, and double ones with a D or an L before the exponent; what comes back is the fewest
        digits that read as the same float, as SBCL writes them */
     { "1.5", "1.5" },
@@ -227,6 +295,8 @@ static const struct {
     { "1/", "|1/|" },
     { "+.e2", "|+.E2|" },
     { "1/2/3", "|1/2/3|" },
+    { "1/-2", "|1/-2|" },
+    { "1/2.", "|1/2.|" },
     { "1_000", "|1_000|" },
     { "^2", "|^2|" },
     { "1e5x", "|1E5X|" },
@@ -358,15 +428,25 @@ static const struct {
     { "(a . b . c)", LISP_READ_ERROR },
     { "')", LISP_READ_ERROR },
     { "(a ' . b)", LISP_READ_ERROR },
-    { "-1/2", LISP_READ_ERROR },
+    { "1/0", LISP_READ_ERROR }, /* a ratio: nothing can stand over zero */
+    { "-3/000", LISP_READ_ERROR },
+    { "#x1/0", LISP_READ_ERROR },
+    { "#x1/-2", LISP_READ_ERROR },
+    { "#x1/2/3", LISP_READ_ERROR },
+    { "#b1/2", LISP_READ_ERROR },
+    { DIGITS_256 "/0", LISP_READ_ERROR },
+    { "#x" HEX_64 HEX_64 HEX_64 HEX_64 "/g", LISP_READ_ERROR },
+    /* more characters than a token holds, in anything but an integer: a name, digits with a letter behind them
+       (a name too), a float, and digits that are not all digits of the base */
+    { NAME_64 NAME_64 NAME_64 NAME_64, LISP_READ_ERROR },
+    { DIGITS_256 "x", LISP_READ_ERROR },
+    { DIGITS_256 ".5", LISP_READ_ERROR },
+    { "#b" DIGITS_256, LISP_READ_ERROR },
+    { "#8r" DIGITS_256, LISP_READ_ERROR },
     { "3.4028236e38", LISP_READ_ERROR }, /* a float further from zero than its kind goes */
     { "1d309", LISP_READ_ERROR },
     { "1e99999999999999999999", LISP_READ_ERROR },
     { "1e800", LISP_READ_ERROR },
-    { "4611686018427387904", LISP_READ_ERROR },
-    { "-4611686018427387905", LISP_READ_ERROR },
-    { "123456789012345678901234567890", LISP_READ_ERROR },
-    { "#x4000000000000000", LISP_READ_ERROR },
     { "#b102", LISP_READ_ERROR },
     { "#xyz", LISP_READ_ERROR },
     { "#x", LISP_READ_ERROR },
@@ -396,7 +476,13 @@ static const struct {
     { "#2A(1 2)", LISP_READ_ERROR },   /* with something that has no rows, and with more dimensions than there are */
     { "#8A()", LISP_READ_ERROR },
     { "#p\"file\"", LISP_READ_ERROR }, /* what there are no objects for yet */
-    { "#C(1 2)", LISP_READ_ERROR },
+    { "#C(1)", LISP_READ_ERROR }, /* a complex number: two real numbers in a list, no more and no fewer */
+    { "#C(1 2 3)", LISP_READ_ERROR },
+    { "#C(a b)", LISP_READ_ERROR },
+    { "#C 5", LISP_READ_ERROR },
+    { "#C()", LISP_READ_ERROR },
+    { "#C(1 . 2)", LISP_READ_ERROR },
+    { "#C(1 #C(1 2))", LISP_READ_ERROR },
     { "#1A5", LISP_READ_ERROR },
     { "#r10", LISP_READ_ERROR }, /* a base that is not said, or is none, and a digit that the base has not got */
     { "#1r0", LISP_READ_ERROR },
@@ -538,6 +624,567 @@ static void heap_selftest(void)
         panic("lisp self-test: a vector of %u items took %llu page frames", ITEMS, frames - pmm_free_frames());
 }
 
+/* Integers of any length (integer.c). No answer is written down here: a
+ * generator that begins the same at every boot makes the integers, and each
+ * sum on them is held against the others by a rule that holds for any two
+ * integers, so that a mistake in one shows unless another makes the same
+ * one. An integer is up to twenty-four pieces long, and every other piece
+ * of it is all zeros, all ones or a single bit: that is where a carry runs
+ * furthest, and where the long division guesses a piece of its quotient
+ * one too large. */
+enum { INTEGER_PIECES = 24 };
+
+static uint64_t g_chance;
+
+static uint64_t chance(uint64_t below)
+{
+    g_chance ^= g_chance << 13;
+    g_chance ^= g_chance >> 7;
+    g_chance ^= g_chance << 17;
+    return (g_chance >> 20) % below;
+}
+
+/* What a sum came to: an integer, and in its one form. A bignum that a
+ * fixnum would hold, or whose highest piece is zero, is not the same
+ * object as its equal to EQL, to a hash table or to the printer. */
+static lisp came_to(lisp x)
+{
+    if (lisp_is(x, LISP_BIGNUM)) {
+        const struct lisp_bignum *b = lisp_as_bignum(x);
+        uint64_t used = lisp_length(b->header) >> 1, negative = lisp_length(b->header) & 1;
+
+        if (used < 2 || !b->piece[used - 1] ||
+            (used == 2 && (b->piece[0] | (uint64_t)b->piece[1] << 32) <= (uint64_t)LISP_FIXNUM_MAX + negative))
+            panic("lisp self-test: a sum on integers came to a bignum of %llu pieces that is no integer's one form", used);
+    } else if (!lisp_is_fixnum(x))
+        panic("lisp self-test: a sum on integers failed, or came to what is no integer");
+    return x;
+}
+
+static lisp plus(lisp x, lisp y)
+{
+    return came_to(lisp_integer_add(x, y));
+}
+
+static lisp minus(lisp x, lisp y)
+{
+    return came_to(lisp_integer_subtract(x, y));
+}
+
+static lisp times(lisp x, lisp y)
+{
+    return came_to(lisp_integer_multiply(x, y));
+}
+
+static lisp negated(lisp x)
+{
+    return came_to(lisp_integer_negate(x));
+}
+
+static lisp moved(lisp x, int64_t by)
+{
+    return came_to(lisp_integer_shift(x, by));
+}
+
+static lisp bits_of(char how, lisp x, lisp y)
+{
+    return came_to(lisp_integer_bits(how, x, y));
+}
+
+static lisp size_of(lisp x)
+{
+    return lisp_integer_sign(x) < 0 ? negated(x) : x;
+}
+
+static void divided(lisp x, lisp y, int down, lisp *quotient, lisp *rest)
+{
+    if (!lisp_integer_divide(x, y, down, quotient, rest))
+        panic("lisp self-test: a division of integers failed");
+    came_to(*quotient);
+    came_to(*rest);
+}
+
+static int sign_of(int n)
+{
+    return (n > 0) - (n < 0);
+}
+
+/* An integer of so many pieces, read as eight digits of base sixteen for
+ * each, the highest first. */
+static lisp chance_integer(unsigned pieces)
+{
+    static const uint32_t edges[] = { 0, 0xffffffffu, 0x80000000u, 1, 0x7fffffffu };
+    uint8_t digits[8 * INTEGER_PIECES];
+
+    for (unsigned i = 0; i < pieces; i++) {
+        uint32_t piece = chance(2) ? (uint32_t)chance(1ULL << 32) : edges[chance(sizeof edges / sizeof edges[0])];
+
+        for (unsigned d = 0; d < 8; d++)
+            digits[8 * i + d] = (uint8_t)"0123456789abcdef"[piece >> (28 - 4 * d) & 15];
+    }
+    return came_to(lisp_integer_read(digits, 8 * pieces, 16, (int)chance(2)));
+}
+
+/* How long the next one is: half of them are around where a fixnum ends. */
+static unsigned chance_pieces(void)
+{
+    uint64_t kind = chance(4);
+
+    return (unsigned)(kind < 2 ? chance(4) : kind == 2 ? 4 + chance(5) : 9 + chance(INTEGER_PIECES - 8));
+}
+
+static void integer_broken(const char *rule, lisp a, lisp b)
+{
+    struct text x = { .length = 0 }, y = { .length = 0 };
+
+    lisp_print(a, text_put, &x);
+    lisp_print(b, text_put, &y);
+    panic("lisp self-test: integers: %s, with a = %s and b = %s", rule, x.chars, y.chars);
+}
+
+#define RULE(holds, rule)                \
+    do {                                 \
+        if (!(holds))                    \
+            integer_broken(rule, a, b);  \
+    } while (0)
+
+/* The rules, for one pair. */
+static void integer_rules(lisp a, lisp b)
+{
+    static uint8_t digits[2 * 32 * INTEGER_PIECES + 64]; /* those of the longest, in base two */
+    lisp zero = lisp_fixnum(0), one = lisp_fixnum(1), sum = plus(a, b), less = minus(a, b), product = times(a, b);
+    lisp both = bits_of('&', a, b), either = bits_of('|', a, b), one_of = bits_of('^', a, b), size = size_of(a);
+    lisp quotient, rest, only, common, root, power, text, nearest;
+    uint64_t length = lisp_integer_length(a), by = chance(length + 70), count, word = 0, bits = 0;
+    unsigned base = 2 + (unsigned)chance(35);
+    int order = lisp_integer_compare(a, b), fits, spelled = 1;
+
+    /* Sums, and which of the two is the larger. */
+    RULE(lisp_eql(minus(sum, b), a) && lisp_eql(minus(sum, a), b) && lisp_eql(plus(b, a), sum),
+         "(a + b) - b is not a, or a + b is not b + a");
+    RULE(lisp_eql(plus(less, b), a) && lisp_eql(minus(b, a), negated(less)), "(a - b) + b is not a, or b - a is not -(a - b)");
+    RULE(minus(a, a) == zero && plus(a, negated(a)) == zero && lisp_eql(negated(negated(a)), a),
+         "a - a is not 0, or -(-a) is not a");
+    RULE(sign_of(order) == lisp_integer_sign(less) && sign_of(lisp_integer_compare(b, a)) == -sign_of(order) &&
+             !lisp_integer_compare(a, a) && !lisp_eql(a, b) == !!order &&
+             lisp_integer_sign(a) == sign_of(lisp_integer_compare(a, zero)),
+         "a is not to b as a - b is to 0");
+    RULE(lisp_integer_hash(minus(sum, b)) == lisp_integer_hash(a), "a has another hash when it is made another way");
+    if (length > 1) {
+        only = bits_of('^', a, moved(one, (int64_t)length - 2)); /* a with one of its high bits turned over */
+        RULE(!lisp_eql(a, only) && lisp_integer_compare(a, only), "a is the same integer as one that differs from it in a bit");
+    }
+
+    /* Products. */
+    RULE(lisp_eql(times(b, a), product) && lisp_eql(times(a, plus(b, one)), plus(product, a)) &&
+             lisp_eql(times(negated(a), b), negated(product)) &&
+             lisp_integer_sign(product) == lisp_integer_sign(a) * lisp_integer_sign(b),
+         "a * b is not b * a, or a * (b + 1) is not a * b + a");
+    RULE(lisp_eql(times(sum, sum), plus(plus(times(a, a), moved(product, 1)), times(b, b))),
+         "(a + b) squared is not a squared, twice a * b and b squared");
+
+    /* Divisions, toward zero and down. */
+    if (b != zero)
+        for (int down = 0; down < 2; down++) {
+            divided(a, b, down, &quotient, &rest);
+            RULE(lisp_eql(plus(times(quotient, b), rest), a), "(a / b) * b and what the division left over are not a");
+            RULE(lisp_integer_compare(size_of(rest), size_of(b)) < 0 &&
+                     (rest == zero || lisp_integer_sign(rest) == lisp_integer_sign(down ? b : a)),
+                 "what a / b leaves over is not smaller than b, or has the wrong sign");
+            RULE(lisp_integer_divide(a, b, down, &only, NULL) && lisp_eql(only, quotient) &&
+                     lisp_integer_divide(a, b, down, NULL, &only) && lisp_eql(only, rest),
+                 "a / b is another when only the half of it is asked for");
+            divided(product, b, down, &quotient, &rest);
+            RULE(lisp_eql(quotient, a) && rest == zero, "(a * b) / b is not a with nothing left over");
+        }
+    common = came_to(lisp_integer_gcd(a, b));
+    if (common == zero)
+        RULE(a == zero && b == zero, "nothing divides both a and b");
+    else {
+        divided(a, common, 0, &quotient, &rest);
+        RULE(rest == zero && lisp_integer_sign(common) > 0, "the greatest divisor of a and b does not divide a");
+        divided(b, common, 0, &only, &rest);
+        RULE(rest == zero && lisp_integer_gcd(quotient, only) == one,
+             "the greatest divisor of a and b does not divide b, or a greater one divides both");
+    }
+    RULE(lisp_eql(lisp_integer_gcd(product, b), size_of(b)), "the greatest divisor of a * b and b is not the size of b");
+    root = came_to(lisp_integer_root(size));
+    RULE(lisp_integer_sign(root) >= 0 && lisp_integer_compare(times(root, root), size) <= 0 &&
+             lisp_integer_compare(times(plus(root, one), plus(root, one)), size) > 0,
+         "the root of the size of a is not the largest integer whose square is no more than it");
+
+    /* Bits. */
+    power = moved(one, (int64_t)by);
+    RULE(lisp_eql(moved(moved(a, (int64_t)by), -(int64_t)by), a) && lisp_eql(moved(a, (int64_t)by), times(a, power)),
+         "a moved up by some bits is not a times that power of two, or does not move down to a again");
+    divided(a, power, 1, &quotient, &rest);
+    RULE(lisp_eql(moved(a, -(int64_t)by), quotient),
+         "a moved down by some bits is not a divided by that power of two and rounded down");
+    RULE(moved(a, -(int64_t)length) == lisp_fixnum(lisp_integer_sign(a) < 0 ? -1 : 0) &&
+             (!length || moved(a, 1 - (int64_t)length) == lisp_fixnum(lisp_integer_sign(a) < 0 ? -2 : 1)),
+         "a does not take as many bits as its length says");
+    RULE(lisp_eql(plus(both, either), sum) && lisp_eql(bits_of('^', one_of, b), a) &&
+             lisp_eql(bits_of('|', both, one_of), either) && lisp_eql(bits_of('^', both, either), one_of),
+         "the bits that a and b both have, that either has and that one of them has do not add up");
+    RULE(lisp_eql(bits_of('^', a, lisp_fixnum(-1)), minus(negated(a), one)) && lisp_eql(bits_of('&', a, a), a) &&
+             lisp_eql(bits_of('|', a, a), a) && bits_of('^', a, a) == zero,
+         "the bits of a turned over are not -a - 1, or a with its own bits is not a");
+    fits = lisp_integer_word(a, &word);
+    RULE(fits == (lisp_integer_compare(a, came_to(lisp_integer_unsigned(~0ULL))) <= 0 &&
+                  lisp_integer_compare(a, came_to(lisp_integer(-0x7fffffffffffffffLL - 1))) >= 0) &&
+             (!fits || lisp_eql(lisp_integer_sign(a) < 0 ? lisp_integer((int64_t)word) : lisp_integer_unsigned(word), a)),
+         "a is not the 64 bits that it is as a word, or is one that is too long for a word");
+
+    /* Digits, in a base that chance picks, and the floats. */
+    text = lisp_integer_digits(a, base);
+    RULE(lisp_is(text, LISP_STRING), "a has no digits");
+    count = lisp_length(lisp_as_string(text)->header);
+    RULE(count && count <= sizeof digits, "a has no digits, or more than an integer that long can have");
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t c = lisp_as_string(text)->chars[i];
+
+        spelled &= c >= '0' && c <= 'Z' && (c <= '9' || c >= 'A') && (c <= '9' ? c - '0' : c - 'A' + 10) < base;
+        digits[i] = (uint8_t)c;
+    }
+    RULE(spelled && (count == 1 || digits[0] != '0') &&
+             lisp_eql(lisp_integer_read(digits, count, base, lisp_integer_sign(a) < 0), a),
+         "the digits of a do not spell a");
+    for (int wide = 0; wide < 2; wide++) {
+        RULE(sign_of(lisp_integer_compare_float(a, wide, 0)) == lisp_integer_sign(a), "a is not to the float 0.0 as it is to 0");
+        if (lisp_integer_float(wide, b, &bits)) /* another number as a rule, and as often as not on the other side of zero */
+            RULE(sign_of(lisp_integer_compare_float(a, wide, bits)) ==
+                     sign_of(lisp_integer_compare(a, came_to(lisp_integer_of_float(wide, bits)))),
+                 "a is not to the float of b as it is to the integer that the float is");
+        if (!lisp_integer_float(wide, a, &bits)) {
+            RULE(length >= (wide ? 1024 : 128), "a has no float, and is not too large for one");
+            continue;
+        }
+        nearest = came_to(lisp_integer_of_float(wide, bits));
+        RULE(length <= (wide ? 1024 : 128) &&
+                 lisp_integer_compare(moved(size_of(minus(a, nearest)), wide ? 53 : 24), size_of(nearest)) <= 0,
+             "the float of a is not the nearest float to it");
+        RULE(sign_of(lisp_integer_compare_float(a, wide, bits)) == sign_of(lisp_integer_compare(a, nearest)) &&
+                 !lisp_integer_compare_float(nearest, wide, bits),
+             "a is not to its float as it is to the integer that the float is");
+    }
+    RULE(a == zero || !lisp_integer_float(1, moved(a, 1100), &bits),
+         "a moved up by more bits than a double float has room for has one all the same");
+}
+#undef RULE
+
+static unsigned integer_selftest(void)
+{
+    enum { PAIRS = 160 };
+    /* Dividends and divisors that make the long division take back a guess: from the tests of divmnu in
+     * Hacker's Delight (Henry S. Warren, 9-2). */
+    static const char *const taken_back[][2] = {
+        { "800000000000000000000003", "200000000000000000000001" },
+        { "000080000000000000000003", "000020000000000000000001" },
+        { "00007fff000080000000000000000000", "000080000000000000000001" },
+        { "8000000000000000fffffffe00000000", "80000000000000000000ffff" },
+        { "8000000000000000fffffffe00000000", "8000000000000000ffffffff" },
+    };
+    /* Where a fixnum ends, where a piece does and where a word does, each with every other: in base sixteen. */
+    static const char *const edges[] = { "0",
+                                         "1",
+                                         "-1",
+                                         "ffffffff",
+                                         "100000000",
+                                         "-100000000",
+                                         "3fffffffffffffff",
+                                         "4000000000000000",
+                                         "-4000000000000000",
+                                         "-4000000000000001",
+                                         "8000000000000000",
+                                         "-8000000000000000",
+                                         "ffffffffffffffff",
+                                         "10000000000000000",
+                                         "-10000000000000000" };
+    enum { EDGES = sizeof edges / sizeof edges[0] };
+    lisp one = lisp_fixnum(1), a, b;
+    uint64_t bits = 0;
+
+    g_chance = 0x9e3779b97f4a7c15ULL;
+    for (unsigned i = 0; i < EDGES; i++)
+        for (unsigned j = 0; j < EDGES; j++) {
+            int below = edges[i][0] == '-', under = edges[j][0] == '-';
+
+            integer_rules(came_to(lisp_integer_read((const uint8_t *)edges[i] + below, strlen(edges[i]) - (size_t)below, 16, below)),
+                          came_to(lisp_integer_read((const uint8_t *)edges[j] + under, strlen(edges[j]) - (size_t)under, 16, under)));
+        }
+    for (unsigned pair = 0; pair < PAIRS; pair++) {
+        a = chance_integer(chance_pieces());
+        b = chance_integer(chance_pieces());
+        integer_rules(a, b);
+        /* A dividend that the divisor all but divides, and one just short of the divisor moved up by whole
+         * pieces: what is left over is as small or as large as it gets. */
+        if (pair % 4 == 0)
+            integer_rules(plus(times(b, chance_integer(chance_pieces())), lisp_fixnum((int64_t)chance(3) - 1)), b);
+        if (pair % 4 == 2)
+            integer_rules(minus(moved(b, 32 * (int64_t)chance(4)), lisp_fixnum((int64_t)chance(3))), b);
+    }
+    for (unsigned i = 0; i < sizeof taken_back / sizeof taken_back[0]; i++)
+        integer_rules(came_to(lisp_integer_read((const uint8_t *)taken_back[i][0], strlen(taken_back[i][0]), 16, 0)),
+                      came_to(lisp_integer_read((const uint8_t *)taken_back[i][1], strlen(taken_back[i][1]), 16, (int)(i & 1))));
+
+    /* Where the floats end: the largest of a kind is the nearest to every integer up to halfway from it to the
+     * next power of two, and the integer halfway has none. And an integer halfway between two floats goes to
+     * the one whose last bit is 0. */
+    for (int wide = 0; wide < 2; wide++) {
+        int most = wide ? 1024 : 128, places = wide ? 53 : 24;
+        lisp top = moved(one, most), half = minus(top, moved(one, most - places - 1));
+        lisp largest = minus(top, moved(one, most - places));
+
+        if (lisp_integer_float(wide, half, &bits) || lisp_integer_float(wide, negated(half), &bits) ||
+            lisp_integer_float(wide, top, &bits) || !lisp_integer_float(wide, minus(half, one), &bits) ||
+            !lisp_eql(lisp_integer_of_float(wide, bits), largest) ||
+            !lisp_integer_float(wide, plus(negated(half), one), &bits) ||
+            !lisp_eql(lisp_integer_of_float(wide, bits), negated(largest)))
+            panic("lisp self-test: the largest %s float is not the float of the integers up to halfway past it, "
+                  "or an integer further out has a float",
+                  wide ? "double" : "single");
+    }
+    a = moved(one, 70);
+    if (!lisp_integer_float(1, plus(a, moved(one, 17)), &bits) || !lisp_eql(lisp_integer_of_float(1, bits), a) ||
+        !lisp_integer_float(1, plus(a, plus(moved(one, 17), one)), &bits) ||
+        !lisp_eql(lisp_integer_of_float(1, bits), plus(a, moved(one, 18))) ||
+        !lisp_integer_float(1, plus(a, moved(lisp_fixnum(3), 17)), &bits) ||
+        !lisp_eql(lisp_integer_of_float(1, bits), plus(a, moved(one, 19))))
+        panic("lisp self-test: an integer halfway between two double floats does not go to the one whose last bit is 0");
+    if (lisp_integer_float(1, moved(one, 3000), &bits))
+        panic("lisp self-test: an integer of three thousand bits has a double float");
+    return EDGES * EDGES + PAIRS + PAIRS / 2 + (unsigned)(sizeof taken_back / sizeof taken_back[0]);
+}
+
+/* Ratios (rational.c), in the same way: chance makes two rational numbers
+ * of four integers, and each sum on them is held against the others by a
+ * rule that holds for any two rationals. What a sum comes to has to be in
+ * the one form that a rational has: an integer, or a ratio of two integers
+ * that share no divisor, the lower one 2 or more. */
+static lisp came_out(lisp x)
+{
+    if (lisp_is(x, LISP_RATIO)) {
+        lisp top = came_to(lisp_as_ratio(x)->numerator), bottom = came_to(lisp_as_ratio(x)->denominator);
+
+        if (lisp_integer_compare(bottom, lisp_fixnum(1)) <= 0 || lisp_integer_gcd(top, bottom) != lisp_fixnum(1))
+            panic("lisp self-test: a sum on rationals came to a ratio that is not in a ratio's one form");
+        return x;
+    }
+    return came_to(x);
+}
+
+static lisp top_of(lisp x)
+{
+    return lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->numerator : x;
+}
+
+static lisp bottom_of(lisp x)
+{
+    return lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->denominator : lisp_fixnum(1);
+}
+
+static lisp ratio_sum(lisp x, lisp y)
+{
+    return came_out(lisp_rational_add(x, y));
+}
+
+static lisp ratio_less(lisp x, lisp y)
+{
+    return came_out(lisp_rational_subtract(x, y));
+}
+
+static lisp ratio_product(lisp x, lisp y)
+{
+    return came_out(lisp_rational_multiply(x, y));
+}
+
+static lisp ratio_quotient(lisp x, lisp y)
+{
+    return came_out(lisp_rational_divide(x, y));
+}
+
+static lisp ratio_size(lisp x)
+{
+    return lisp_integer_sign(top_of(x)) < 0 ? ratio_less(lisp_fixnum(0), x) : x;
+}
+
+static void rational_broken(const char *rule, lisp a, lisp b)
+{
+    struct text x = { .length = 0 }, y = { .length = 0 };
+
+    lisp_print(a, text_put, &x);
+    lisp_print(b, text_put, &y);
+    panic("lisp self-test: ratios: %s, with a = %s and b = %s", rule, x.chars, y.chars);
+}
+
+#define RULE(holds, rule)                \
+    do {                                 \
+        if (!(holds))                    \
+            rational_broken(rule, a, b); \
+    } while (0)
+
+/* The rules, for one pair. */
+static void rational_rules(lisp a, lisp b)
+{
+    lisp zero = lisp_fixnum(0), one = lisp_fixnum(1), sum = ratio_sum(a, b), less = ratio_less(a, b);
+    lisp product = ratio_product(a, b), quotient, rest, only, nearest, away, by = chance_integer(1 + (unsigned)chance(2));
+    int order = lisp_rational_compare(a, b);
+    uint64_t bits = 0, other = 0;
+
+    /* Sums, and which of the two is the larger. */
+    RULE(lisp_eql(ratio_less(sum, b), a) && lisp_eql(ratio_less(sum, a), b) && lisp_eql(ratio_sum(b, a), sum),
+         "(a + b) - b is not a, or a + b is not b + a");
+    RULE(lisp_eql(ratio_sum(less, b), a) && lisp_eql(ratio_less(b, a), ratio_less(zero, less)),
+         "(a - b) + b is not a, or b - a is not -(a - b)");
+    RULE(ratio_less(a, a) == zero && lisp_eql(ratio_less(zero, ratio_less(zero, a)), a), "a - a is not 0, or -(-a) is not a");
+    RULE(sign_of(order) == lisp_integer_sign(top_of(less)) && sign_of(lisp_rational_compare(b, a)) == -sign_of(order) &&
+             !lisp_rational_compare(a, a) && !lisp_eql(a, b) == !!order &&
+             lisp_integer_sign(top_of(a)) == sign_of(lisp_rational_compare(a, zero)),
+         "a is not to b as a - b is to 0");
+    RULE(lisp_ratio_hash(ratio_less(sum, b)) == lisp_ratio_hash(a), "a has another hash when it is made another way");
+
+    /* Products and quotients. */
+    RULE(lisp_eql(ratio_product(b, a), product) && lisp_eql(ratio_product(a, ratio_sum(b, one)), ratio_sum(product, a)) &&
+             lisp_integer_sign(top_of(product)) == lisp_integer_sign(top_of(a)) * lisp_integer_sign(top_of(b)),
+         "a * b is not b * a, or a * (b + 1) is not a * b + a");
+    if (b != zero) {
+        quotient = ratio_quotient(a, b);
+        RULE(lisp_eql(ratio_quotient(product, b), a) && lisp_eql(ratio_product(quotient, b), a),
+             "(a * b) / b is not a, or (a / b) * b is not");
+        RULE(a == zero || lisp_eql(ratio_quotient(b, a), ratio_quotient(one, quotient)), "b / a is not 1 / (a / b)");
+        /* FLOOR and TRUNCATE: an integer, and what is left over. */
+        for (int down = 0; down < 2; down++) {
+            if (!lisp_rational_divide_whole(a, b, down, &quotient, &rest))
+                rational_broken("a division of a by b to an integer failed", a, b);
+            came_to(quotient);
+            came_out(rest);
+            RULE(lisp_eql(ratio_sum(ratio_product(quotient, b), rest), a),
+                 "the integer that a / b comes to, times b, and what the division left over are not a");
+            RULE(lisp_rational_compare(ratio_size(rest), ratio_size(b)) < 0 &&
+                     (rest == zero || lisp_integer_sign(top_of(rest)) == lisp_integer_sign(top_of(down ? b : a))),
+                 "what a / b leaves over is not smaller than b, or has the wrong sign");
+            RULE(lisp_rational_divide_whole(a, b, down, &only, NULL) && lisp_eql(only, quotient) &&
+                     lisp_rational_divide_whole(a, b, down, NULL, &only) && lisp_eql(only, rest),
+                 "a / b is another when only the half of it is asked for");
+        }
+    }
+
+    /* The two integers of a, and a made of two others that are to each other as those. */
+    RULE(lisp_eql(came_out(lisp_rational(top_of(a), bottom_of(a))), a) &&
+             (by == zero || lisp_eql(came_out(lisp_rational(times(top_of(a), by), times(bottom_of(a), by))), a)),
+         "a is not its upper integer over its lower one, or is not when both are multiplied by the same integer");
+
+    /* Floats. The float of a is the nearest of its kind: neither of the two floats beside it is nearer, and
+     * where one is as near, the last bit of a's is 0. A float is the next one when its bits are one more. */
+    for (int wide = 0; wide < 2; wide++) {
+        int most = wide ? 1024 : 128, places = wide ? 53 : 24;
+        uint64_t sign = 1ULL << (wide ? 63 : 31), all = wide ? 0x7ffULL << 52 : 0xffULL << 23, size;
+        lisp half = minus(moved(one, most), moved(one, most - places - 1));
+
+        if (!lisp_ratio_float(wide, a, &bits)) {
+            RULE(lisp_rational_compare(ratio_size(a), half) >= 0, "a has no float, and is not too large for one");
+            continue;
+        }
+        size = bits & (sign - 1);
+        nearest = came_out(lisp_rational_of_float(wide, bits));
+        away = ratio_size(ratio_less(a, nearest));
+        RULE(lisp_rational_compare(ratio_size(a), half) < 0 && size < all &&
+                 !(bits & sign) == (lisp_integer_sign(top_of(a)) >= 0),
+             "a has a float and is too large for one, or the float is on the other side of zero");
+        for (int up = 0; up < 2; up++) {
+            int how;
+
+            if (up ? size + 1 >= all : !size)
+                continue;
+            other = up ? bits + 1 : bits - 1;
+            how = lisp_rational_compare(away, ratio_size(ratio_less(a, came_out(lisp_rational_of_float(wide, other)))));
+            RULE(how < 0 || (!how && !(bits & 1)),
+                 "the float of a is not the nearest float to it, or of two that are as near not the one whose last bit is 0");
+        }
+        RULE(lisp_ratio_float(wide, nearest, &other) && (other == bits || !size),
+             "the rational that the float of a is does not have that float");
+        if (wide && lisp_is(a, LISP_RATIO))
+            RULE(lisp_ratio_double(a, &other) ? other == bits && away == zero : away != zero,
+                 "a is the same number as a double float, and its float is another; or is not, and its float is a");
+        /* RATIONALIZE: the simplest rational that the float stands for has that float, and its lower integer
+         * is no larger than that of the rational which the float is. */
+        only = came_out(lisp_rational_simplest(wide, bits));
+        RULE(lisp_ratio_float(wide, only, &other) && (other == bits || !size) &&
+                 lisp_integer_compare(bottom_of(only), bottom_of(nearest)) <= 0 &&
+                 lisp_integer_sign(top_of(only)) == lisp_integer_sign(top_of(nearest)),
+             "the simplest rational of a's float does not have that float, or is not simpler than the float");
+    }
+}
+#undef RULE
+
+/* A rational that chance makes: two times in three of integers that fit a
+ * word or two, and otherwise of longer ones. */
+static lisp chance_rational(void)
+{
+    lisp top = chance_integer(chance(3) ? (unsigned)chance(3) : chance_pieces()), bottom;
+
+    do
+        bottom = chance_integer(chance(3) ? 1 + (unsigned)chance(2) : chance_pieces());
+    while (bottom == lisp_fixnum(0));
+    return came_out(lisp_rational(top, bottom));
+}
+
+static unsigned rational_selftest(void)
+{
+    enum { PAIRS = 120 };
+    /* Where a ratio's integers stop being fixnums, where a float's fraction ends, and the plainest ones: an
+     * upper and a lower integer each, in base sixteen. */
+    static const char *const edges[][2] = {
+        { "0", "1" },
+        { "1", "1" },
+        { "-1", "2" },
+        { "1", "3" },
+        { "-2", "3" },
+        { "3fffffffffffffff", "2" },
+        { "-4000000000000001", "2" },
+        { "1", "4000000000000000" },
+        { "ffffffffffffffff", "100000001" },
+        { "ffffff", "1000000" },             /* the single float below 1 */
+        { "1ffffff", "2000000" },            /* halfway from it to 1 */
+        { "1000001", "1000000" },            /* halfway from 1 to the single float above it */
+        { "-1fffffffffffff", "20000000000000" }, /* the double float above -1 */
+        { "20000000000001", "20000000000000" },  /* halfway from 1 to the double float above it */
+        { "1", "a" },
+    };
+    enum { EDGES = sizeof edges / sizeof edges[0] };
+    lisp edge[EDGES];
+
+    /* The sums of a pair leave tens of kilobytes behind: a greatest common divisor makes an integer at every
+     * step. Nothing here is a safe point, so nothing collects by itself, and the heap would grow by twelve
+     * megabytes, which a world that is saved then keeps. So this collects wherever it holds on to nothing. */
+    lisp_collect();
+    g_chance = 0x9e3779b97f4a7c15ULL;
+    for (unsigned i = 0; i < EDGES; i++) {
+        int below = edges[i][0][0] == '-';
+
+        edge[i] = came_out(lisp_rational(
+            came_to(lisp_integer_read((const uint8_t *)edges[i][0] + below, strlen(edges[i][0]) - (size_t)below, 16, below)),
+            came_to(lisp_integer_read((const uint8_t *)edges[i][1], strlen(edges[i][1]), 16, 0))));
+    }
+    for (unsigned i = 0; i < EDGES; i++)
+        for (unsigned j = 0; j < EDGES; j++)
+            rational_rules(edge[i], edge[j]);
+    for (unsigned pair = 0; pair < PAIRS; pair++) {
+        lisp a, b;
+
+        if (pair % 8 == 0)
+            lisp_collect(); /* the edges are done with, and so is every pair before this one */
+        a = chance_rational();
+        b = chance_rational();
+        rational_rules(a, b);
+        if (pair % 4 == 0) /* a ratio and an integer, either way round */
+            rational_rules(a, chance_integer(chance_pieces()));
+        if (pair % 4 == 2)
+            rational_rules(chance_integer(chance_pieces()), b);
+    }
+    return EDGES * EDGES + PAIRS + PAIRS / 2;
+}
+
 /* The reader and the printer, in a world that this boot has made. One
  * that came from an image is somebody's, with whatever they made of it,
  * and is not the place to try what a new world has to be like: the
@@ -549,6 +1196,7 @@ void lisp_selftest(void)
     struct text printed, again;
     struct lisp_reader r;
     unsigned line = 0, column = 0;
+    uint64_t word;
 
     if (g_resumed)
         return;
@@ -567,6 +1215,24 @@ void lisp_selftest(void)
         !lisp_is(lisp_double(1), LISP_DOUBLE) || lisp_as_double(lisp_double(~0ULL))->bits != ~0ULL ||
         lisp_is_single(lisp_double(0)) || !lisp_is_float(lisp_double(0)) || lisp_is_float(lisp_fixnum(0)))
         panic("lisp self-test: a float is not told apart from the other words, or does not keep its bits");
+    /* An integer is a fixnum for as long as a word holds it, and a bignum from there on: never both, and two
+     * bignums that are the same integer are two objects. */
+    if (lisp_integer(LISP_FIXNUM_MAX) != lisp_fixnum(LISP_FIXNUM_MAX) ||
+        lisp_integer(-LISP_FIXNUM_MAX - 1) != lisp_fixnum(-LISP_FIXNUM_MAX - 1) ||
+        !lisp_is(lisp_integer(LISP_FIXNUM_MAX + 1), LISP_BIGNUM) || !lisp_is(lisp_integer(-LISP_FIXNUM_MAX - 2), LISP_BIGNUM) ||
+        !lisp_is(lisp_integer_unsigned(~0ULL), LISP_BIGNUM) || lisp_is_fixnum(lisp_integer(LISP_FIXNUM_MAX + 1)) ||
+        !lisp_is_integer(lisp_integer(LISP_FIXNUM_MAX + 1)) || !lisp_is_integer(lisp_fixnum(0)) ||
+        lisp_is_integer(lisp_double(0)) || lisp_is_float(lisp_integer(LISP_FIXNUM_MAX + 1)) ||
+        lisp_integer(LISP_FIXNUM_MAX + 1) == lisp_integer(LISP_FIXNUM_MAX + 1) ||
+        !lisp_eql(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_integer(LISP_FIXNUM_MAX + 1)) ||
+        lisp_eql(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_integer(-LISP_FIXNUM_MAX - 2)) ||
+        lisp_eql(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_integer(LISP_FIXNUM_MAX + 2)) ||
+        lisp_integer_subtract(lisp_integer(LISP_FIXNUM_MAX + 1), lisp_fixnum(1)) != lisp_fixnum(LISP_FIXNUM_MAX) ||
+        lisp_integer_add(lisp_integer(-LISP_FIXNUM_MAX - 2), lisp_fixnum(1)) != lisp_fixnum(-LISP_FIXNUM_MAX - 1) ||
+        !lisp_integer_word(lisp_integer_unsigned(~0ULL), &word) || word != ~0ULL ||
+        !lisp_integer_word(lisp_integer(-LISP_FIXNUM_MAX - 2), &word) || word != (uint64_t)(-LISP_FIXNUM_MAX - 2) ||
+        lisp_integer_word(lisp_integer_add(lisp_integer_unsigned(~0ULL), lisp_fixnum(1)), &word))
+        panic("lisp self-test: an integer is not a fixnum for as long as a word holds it, and a bignum from there on");
     if (!lisp_is_symbol(LISP_NIL) || lisp_is_cons(LISP_NIL) || lisp_is_fixnum(LISP_NIL) ||
         !lisp_is_cons(lisp_cons(LISP_NIL, LISP_NIL)) || !lisp_is(lisp_make_vector(0), LISP_VECTOR) ||
         lisp_is(lisp_make_vector(0), LISP_STRING) || lisp_is(lisp_fixnum(5), LISP_VECTOR))
@@ -647,6 +1313,10 @@ void lisp_selftest(void)
 
     kprintf("lisp: the reader and the printer passed: %u texts read and printed back, %u refused, lists %u deep\n",
             (unsigned)(sizeof forms / sizeof forms[0]), (unsigned)(sizeof refused / sizeof refused[0]), LISP_DEPTH);
+    kprintf("lisp: the integers passed: %u pairs of them, of up to %u bits, each sum held against the others\n",
+            integer_selftest(), 2 * 32 * INTEGER_PIECES);
+    kprintf("lisp: the ratios passed: %u pairs of them, each sum held against the others and each float against its neighbours\n",
+            rational_selftest());
 }
 
 /* What the evaluator makes of a text: the forms in it are evaluated one
@@ -685,7 +1355,6 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
         panic("lisp self-test: %s was not read", source);
 }
 
-#define TOO_LARGE  "error: the result is an integer too large for a fixnum, and there are no larger integers yet"
 #define STACK_FULL "error: the stack is full: the forms are nested too deep, or a function calls itself without end"
 
 /* Two texts about the calls that a thread is in the middle of
@@ -747,13 +1416,33 @@ static const struct {
     { "(- 5)", "-5" },
     { "(* 2 3 4)", "24" },
     { "(/ 12 3 2)", "2" },
-    { "(/ 7 2)", "error: 7 divided by 2 is not an integer, and there are no ratios yet" },
+    { "(/ 7 2)", "7/2" },
     { "(/ 1 0)", "error: division by zero" },
-    { "(+ 4611686018427387903 1)", TOO_LARGE },
-    { "(1+ 4611686018427387903)", TOO_LARGE },
-    { "(- -4611686018427387904 1)", TOO_LARGE },
-    { "(- -4611686018427387904)", TOO_LARGE },
-    { "(* 4611686018427387903 2)", TOO_LARGE },
+    /* ratios (issue #282): what a division of integers gives that does not come out even, in lowest terms, and
+       the integer where it does; the four sums on them, which are exact; and the two integers of one */
+    { "(list 1/2 (/ 6 4) (/ 6 3) (/ 3) (+ 1/2 1/3) (- 1/2 1/3) (* 2/3 3/2) (/ 2/3 4/9) (- 1/2) (abs -1/2) (1+ 1/2)"
+      " (expt 2/3 -3) (expt 2 -3) (numerator 6/4) (denominator 6/4) (denominator 5) (cl::%type-of 1/2))",
+      "(1/2 3/2 2 1/3 5/6 1/6 1 3/2 -1/2 1/2 3/2 27/8 1/8 3 2 1 RATIO)" },
+    /* a ratio is compared as the number that it is, with a float too, and nothing is rounded for that; in a sum
+       with a float it is made a float; FLOOR and TRUNCATE leave a rational over; and a float as a rational */
+    { "(list (< 1/3 1/2) (= 1/2 2/4) (= 1/2 0.5) (eql 1/2 0.5) (equalp 1/2 0.5) (equalp 1/2 0.25) (equalp 0.5d0 3/4)"
+      " (< 1/3 0.33333334) (max 1/2 1/3) (min 1/2 0.7) (multiple-value-list (floor 7/2))"
+      " (multiple-value-list (truncate -7/2 2/3)) (mod 1/2 1/3) (float 1/3) (float 1/3 1d0) (+ 1/2 0.5)"
+      " (rational 0.75) (rationalize 0.1) (rational 0.1))",
+      "(T T T NIL T NIL NIL T 1/2 1/2 (3 1/2) (-5 -1/6) 1/6 0.33333334 0.3333333333333333d0 1.0 3/4 1/10"
+      " 13421773/134217728)" },
+    /* how one is written in another base, what is refused, and the functions that go by a float */
+    { "(list (rationalp 1/2) (integerp 1/2) (let ((*print-base* 16) (*print-radix* t)) (prin1-to-string -10/11))"
+      " (let ((*print-radix* t)) (prin1-to-string 1/2)) (read-from-string \"#x10/20\")"
+      " (handler-case (/ 1/2 0) (division-by-zero () 'by-zero))"
+      " (handler-case (read-from-string \"1/0\") (reader-error () 'unread))"
+      " (handler-case (evenp 1/2) (type-error (c) (type-error-datum c))) (sqrt 1/4) (log 8 1/2) (expt 1/4 1/2))",
+      "(T NIL \"#x-A/B\" \"#10r1/2\" 1/2 BY-ZERO UNREAD 1/2 0.5 -3.0 0.5)" },
+    { "(+ 4611686018427387903 1)", "4611686018427387904" },
+    { "(1+ 4611686018427387903)", "4611686018427387904" },
+    { "(- -4611686018427387904 1)", "-4611686018427387905" },
+    { "(- -4611686018427387904)", "4611686018427387904" },
+    { "(* 4611686018427387903 2)", "9223372036854775806" },
     { "(* -2305843009213693952 2)", "-4611686018427387904" },
     { "(floor 7 2)", "3 1" },
     { "(floor -7 2)", "-4 1" },
@@ -767,8 +1456,21 @@ static const struct {
     { "(>= 3 3 2)", "T" },
     { "(ash 1 10)", "1024" },
     { "(ash -1024 -3)", "-128" },
-    { "(ash 1 62)", TOO_LARGE },
+    { "(ash 1 62)", "4611686018427387904" },
     { "(list (logand 12 10) (logior 12 10) (logxor 12 10) (lognot 0))", "(8 14 6 -1)" },
+    /* integers that no fixnum holds, where the evaluator itself has to tell them apart: a tag of a TAGBODY is
+       found by EQL, and so is one of two that are written the same. With them, the functions that are written
+       in C, each once: the table of the compiler has the rest, and costs the boot that collects at every safe
+       point nothing */
+    { "(let ((way nil) (big 18446744073709551616)) (tagbody (go 18446744073709551616) 18446744073709551615 (setq"
+      " way 'wrong) 18446744073709551616 (setq way (list way 'right))) (list way (eql big 18446744073709551616)"
+      " (eql big 18446744073709551617) (= big 1.8446744073709552d19) (+ big -18446744073709551616) (-"
+      " 4611686018427387904 1) (* big big) (multiple-value-list (truncate -340282366920938463463374607431768211457"
+      " big)) (multiple-value-list (floor -18446744073709551617 4294967296)) (ash big -60) (logand -1 big) (lognot"
+      " big) (integer-length (- big)) (< -4611686018427387905 4611686018427387903 big) (integerp big) (max 1.5"
+      " big)))",
+      "((NIL RIGHT) T NIL T 0 4611686018427387903 340282366920938463463374607431768211456 (-18446744073709551616"
+      " -1) (-4294967297 4294967295) 16 18446744073709551616 -18446744073709551617 64 T T 18446744073709551616)" },
     { "(+ 1 \"2\")", "error: + wants a number, and \"2\" is not one" },
     /* floats: what SBCL answers, to the digit. The sums are done in integers (float.c), so both processors and
        the computer that builds the kernel come to the same bits */
@@ -820,7 +1522,12 @@ static const struct {
     { "(/ 0.0 0.0)", "error: zero divided by zero is no number" },
     { "(* 1e30 1e30)", "error: the result is too large for a float of its kind" },
     { "(float 1d300 1.0)", "error: the result is too large for a float of its kind" },
-    { "(floor 5e18)", TOO_LARGE },
+    /* a root and a power that are too large, of an integer: SBCL answers these with an infinity on a processor
+       that does not stop for a float that is too large, so they are asked here and not in tools/language.txt */
+    { "(list (handler-case (sqrt (expt 10 100)) (floating-point-overflow () 'over))"
+      " (handler-case (expt 2.0 (expt 2 70)) (floating-point-overflow () 'over)))",
+      "(OVER OVER)" },
+    { "(floor 5e18)", "4999999990253223936 0.0" },
     { "(+ 1.5 'a)", "error: + wants a number, and A is not one" },
     { "(float 1 2)", "error: FLOAT wants a float, and 2 is not one" },
     { "(evenp 2.0)", "error: LOGAND wants an integer, and 2.0 is not one" },
@@ -853,11 +1560,131 @@ static const struct {
     { "(list (handler-case (log 0) (division-by-zero () 'zero)) (handler-case (exp 89) (floating-point-overflow () 'over))"
       " (handler-case (expt 0 -1.5) (division-by-zero () 'zero))"
       " (handler-case (log 1 1) (floating-point-invalid-operation () 'invalid))"
-      " (handler-case (sqrt -1) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
+      " (handler-case (sin #C(1 2)) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
       "(ZERO OVER ZERO INVALID COMPLEX TYPE)" },
-    { "(sqrt -1)", "error: the square root of -1 is a complex number, and there are no complex numbers yet" },
-    { "(log 8 -2)", "error: the logarithm of -2 is a complex number, and there are no complex numbers yet" },
-    { "(expt -8.0 0.5)", "error: -8.0 to the power 0.5 is a complex number, and there are no complex numbers yet" },
+    /* what leaves the real numbers is a complex number (Julio's issue #437) */
+    { "(list (sqrt -1) (log 8 -2) (expt -8.0 0.5) (log -1) (expt -8 1/3))",
+      "(#C(0.0 1.0) #C(0.13926098 -0.6311809) #C(1.7319121e-16 2.828427) #C(0.0 3.1415927) #C(1.0 1.7320508))" },
+    { "(sin #C(1 2))", "error: SIN, COS and TAN do not take a complex number yet, and #C(1 2) is one" },
+    /* A complex number is two real numbers of one kind (Julio's issue #437): two rationals, or two floats of the
+       kind that the wider of the two is. One whose parts are rational and whose imaginary part is zero is the
+       rational, and a real number has the parts of one. */
+    { "(list (complex 1 2) (complex 1 0) (complex 1.5 0) (complex 1 2.5) (complex 1/2 2d0) (complex 3) (complex"
+      " 2.5) (realpart #C(1 2)) (imagpart #C(1 2)) (realpart 5) (imagpart 5) (imagpart 1.5) (imagpart 1.5d0)"
+      " (complexp #C(1 2)) (complexp 1) (realp #C(1 2)) (realp 1/2) (numberp #C(1 2)) (rationalp #C(1 2))"
+      " (conjugate #C(1 2)) (conjugate #C(1.5 -2.5)) (conjugate 7))",
+      "(#C(1 2) 1 #C(1.5 0.0) #C(1.0 2.5) #C(0.5d0 2.0d0) 3 #C(2.5 0.0) 1 2 5 0 0.0 0.0d0 T NIL NIL T T NIL"
+      " #C(1 -2) #C(1.5 2.5) 7)" },
+    /* The sums take one, and give a rational where the imaginary part comes to nothing. */
+    { "(list (+ #C(1 2) #C(3 4)) (+ #C(1 2) #C(1 -2)) (- #C(1 2)) (- #C(1 2) 1) (- 1 #C(1 2)) (* #C(1 2) #C(3"
+      " 4)) (* #C(0 1) #C(0 1)) (/ #C(1 2) #C(3 4)) (/ #C(1 2)) (/ 1 #C(0 1)) (/ #C(4 6) 2) (* 2 #C(1/2 1/3)) (+"
+      " 1/2 #C(1/2 1)) (1+ #C(1 2)) (1- #C(1 2)) (* 0 #C(1.0 2.0)) (+ #C(1 2) 1.5) (* #C(1 2) 0.5d0) (/ #C(1.0"
+      " 2.0) #C(3.0 4.0)) (/ 5.0 #C(3 4)) (/ #C(1 2) #C(4 3)) (- #C(1.5 2.5) #C(1.5 2.5)) (+ 1 2 #C(0 1) 3.5) (*"
+      " #C(1 1) #C(1 -1) 2))",
+      "(#C(4 6) 2 #C(-1 -2) #C(0 2) #C(0 -2) #C(-5 10) -1 #C(11/25 2/25) #C(1/5 -2/5) #C(0 -1) #C(2 3) #C(1"
+      " 2/3) #C(1 1) #C(2 2) #C(0 2) #C(0.0 0.0) #C(2.5 2.0) #C(0.5d0 1.0d0) #C(0.44 0.08) #C(0.6 -0.8) #C(2/5"
+      " 1/5) #C(0.0 0.0) #C(6.5 1.0) 4)" },
+    /* = compares the numbers and EQL the parts as well, the tables go by those, and what puts numbers in an order
+       refuses one. */
+    { "(list (= #C(1 2) #C(1 2)) (= #C(1 2) #C(1.0 2.0)) (= #C(1.0 0.0) 1) (= 1 #C(1.0 0.0)) (/= #C(1 2) #C(1"
+      " 3)) (= #C(1 2) 1) (eql #C(1 2) #C(1 2)) (eql #C(1 2) #C(1.0 2.0)) (eql #C(1.0 2.0) #C(1.0 2.0)) (equal"
+      " #C(1 2) #C(1 2)) (equalp #C(1 2) #C(1.0 2.0)) (equalp #C(1.0 0.0) 1) (zerop #C(0.0 0.0)) (zerop #C(0 1))"
+      " (let ((table (make-hash-table))) (setf (gethash #C(1 2) table) 'eql) (gethash (complex 1 2) table)) (let"
+      " ((table (make-hash-table :test 'equalp))) (setf (gethash #C(1 2) table) 'equalp) (list (gethash #C(1.0"
+      " 2.0) table) (gethash #C(1 2) table))) (= (sxhash #C(1 2)) (sxhash (complex 1 2))) (case #C(1 2) (#C(1 2)"
+      " 'found) (t 'missed)) (handler-case (< #C(1 2) 3) (type-error (c) (list (type-error-datum c) (symbol-name"
+      " (type-error-expected-type c))))) (handler-case (max 1 #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (floor #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (float #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (complex 'a) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (+ 'a #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (cis #C(1 2)) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))) (handler-case (realpart 'a) (type-error (c) (symbol-name"
+      " (type-error-expected-type c)))))",
+      "(T T T T T NIL T NIL T T T T T NIL EQL (EQUALP EQUALP) T FOUND (#C(1 2) \"REAL\") \"REAL\" \"REAL\""
+      " \"REAL\" \"REAL\" \"NUMBER\" \"REAL\" \"NUMBER\")" },
+    /* How far from zero and in which direction: ABS, SIGNUM, PHASE and CIS. */
+    { "(list (abs #C(3 4)) (abs #C(1/2 1/3)) (abs #C(3.0 4.0)) (abs #C(3d0 -4d0)) (abs #C(1e30 1e30)) (signum"
+      " #C(3 4)) (signum #C(0.0 0.0)) (signum #C(-5 12)) (phase 1) (phase -1) (phase -0.0) (phase -2d0) (phase"
+      " 0) (phase #C(0 1)) (phase #C(-2 1)) (phase #C(1.0 -1.0)) (phase #C(-1d0 -0d0)) (phase #C(3 4)) (cis 0)"
+      " (cis 1) (cis 1.5d0) (cis 1/2))",
+      "(5.0 0.6009252 5.0 5.0d0 1.4142135e30 #C(0.6 0.8) #C(0.0 0.0) #C(-0.3846154 0.9230769) 0.0 3.1415927"
+      " 3.1415927 3.141592653589793d0 0.0 1.5707964 2.6779451 -0.7853982 -3.141592653589793d0 0.9272952 #C(1.0"
+      " 0.0) #C(0.5403023 0.84147096) #C(0.0707372016677029d0 0.9974949866040544d0) #C(0.87758255 0.47942555))" },
+    /* The square root of a number below zero, and of a complex number, and e to the power of one. */
+    { "(list (sqrt -4) (sqrt -2.0) (sqrt -1/4) (sqrt -4d0) (sqrt #C(3 4)) (sqrt #C(-1.0 -0.0)) (sqrt #C(0 2))"
+      " (sqrt #C(1e30 1e30)) (sqrt #C(-3d0 4d0)) (sqrt #C(1 1)) (sqrt #C(-1 0.0)) (sqrt #C(1/4 -1/3)) (exp #C(0"
+      " 1)) (exp #C(0.0 3.1415927)) (exp #C(1d0 1d0)) (exp #C(1 1)))",
+      "(#C(0.0 2.0) #C(0.0 1.4142135) #C(0.0 0.5) #C(0.0d0 2.0d0) #C(2.0 1.0) #C(0.0 -1.0) #C(1.0 1.0)"
+      " #C(1.0986841e15 4.5508987e14) #C(1.0d0 2.0d0) #C(1.0986841 0.45508987) #C(0.0 1.0) #C(0.57735026"
+      " -0.28867513) #C(0.5403023 0.84147096) #C(-1.0 -8.742278e-8) #C(1.4686939399158851d0"
+      " 2.2873552871788423d0) #C(1.4686939 2.2873552))" },
+    /* The logarithm of a number below zero, of a complex number, and to a base that is either. */
+    { "(list (log -1) (log -2.5) (log -1d0) (log -1/2) (log #C(0 1)) (log #C(0.6 0.8)) (log #C(3d0 4d0)) (log"
+      " #C(1 1)) (log #C(1e30 1e30)) (log #C(1e-30 1e-30)) (log -8 2) (log 8 -2) (log -1 0) (log #C(1 2) 2) (log"
+      " 2 #C(1 2)) (log #C(1 1) 10d0) (log -8 2d0) (log -8.0 2) (log #C(1.0 2.0) #C(3.0 4.0)) (log -1/8 -2))",
+      "(#C(0.0 3.1415927) #C(0.91629076 3.1415927) #C(0.0d0 3.141592653589793d0) #C(-0.6931472 3.1415927)"
+      " #C(0.0 1.5707964) #C(2.3841858e-8 0.9272952) #C(1.6094379124341003d0 0.9272952180016122d0) #C(0.3465736"
+      " 0.7853982) #C(69.424126 0.7853982) #C(-68.73098 0.7853982) #C(3.0 4.53236) #C(0.13926098 -0.6311809) 0.0"
+      " #C(1.160964 1.597278) #C(0.29774916 -0.40964934) #C(0.15051499783199057d0 0.3410940884604603d0) #C(3.0d0"
+      " 4.532360141827194d0) #C(3.0 4.53236) #C(0.67295265 0.30018118) #C(0.8143187 0.8415745))" },
+    /* A power: exact where the base is rational and the power an integer, and by the distance and the direction or
+       by the logarithm elsewhere, as SBCL has it. */
+    { "(list (expt #C(0 1) 2) (expt #C(1 2) 0) (expt #C(1 2) 3) (expt #C(0 1) -3) (expt #C(1/2 1/3) 3) (expt"
+      " #C(1.0 2.0) 0) (expt #C(1.0 1.0) 2) (expt -8 1/3) (expt -1 1/2) (expt -8.0 0.5) (expt -27 2/3) (expt -8"
+      " 0.5d0) (expt -2 1.5) (expt -8.0 2.0))",
+      "(-1 1 #C(-11 -2) #C(0 1) #C(-1/24 23/108) #C(1.0 0.0) #C(-8.742277e-8 1.9999999) #C(1.0 1.7320508)"
+      " #C(6.123234e-17 1.0) #C(1.7319121e-16 2.828427) #C(-4.5 7.7942286) #C(1.7319121124709868d-16"
+      " 2.8284271247461903d0) #C(-5.195736e-16 -2.828427) 64.0)" },
+    { "(list (expt -8.0d0 1/3) (expt -8 -1/3) (expt #C(1 1) 1/2) (expt #C(1 1) 0.5) (expt #C(1 1) #C(1 1))"
+      " (expt 2 #C(1 1)) (expt 2d0 #C(1 1)) (expt 0 #C(1 1)) (expt 0.0 #C(1 1)) (expt #C(1 2) #C(0.0 0.0)) (expt"
+      " #C(1 1) 0.5d0) (expt #C(1.0 1.0) 1/2) (expt 2 #C(1.5d0 0.5d0)) (expt #C(0.0 0.0) 2.5))",
+      "(#C(1.0000000000000002d0 1.7320508075688772d0) #C(0.25 -0.4330127) #C(1.0986841 0.45508987) #C(1.0986841"
+      " 0.45508987) #C(0.2739572 0.5837008) #C(1.5384778 1.2779225) #C(1.5384778027279442d0"
+      " 1.2779225526272695d0) 0 #C(0.0 0.0) #C(1.0 0.0) #C(1.0986841134678098d0 0.45508986056222733d0)"
+      " #C(1.0986841 0.45508987) #C(2.6602548008519573d0 0.9607519942961925d0) #C(0.0 0.0))" },
+    /* It is written as #C and its two parts, and read back. */
+    { "(list (prin1-to-string #C(1 2)) (princ-to-string #C(1.5 -2.5)) (let ((*print-base* 16) (*print-radix*"
+      " t)) (prin1-to-string #C(255 16))) (let ((*print-radix* t)) (prin1-to-string #C(1 2))) (let"
+      " ((*print-base* 2)) (prin1-to-string #C(5 1/2))) (read-from-string \"#C(1 2)\") (read-from-string"
+      " \"#c(1.5 2)\") (read-from-string \"#C(1 0)\") (read-from-string \"#C(1/2 0.5d0)\") (read-from-string"
+      " \"#C (3 4)\") (handler-case (read-from-string \"#C(1)\") (error () 'refused)) (handler-case"
+      " (read-from-string \"#C(a b)\") (error () 'refused)) (handler-case (read-from-string \"#C 5\") (error ()"
+      " 'refused)) (handler-case (read-from-string \"#C(1 2 3)\") (error () 'refused)) (let ((*read-suppress*"
+      " t)) (read-from-string \"#C(a b c)\")))",
+      "(\"#C(1 2)\" \"#C(1.5 -2.5)\" \"#C(#xFF #x10)\" \"#C(1. 2.)\" \"#C(101 1/10)\" #C(1 2) #C(1.5 2.0) 1"
+      " #C(0.5d0 0.5d0) #C(3 4) REFUSED REFUSED REFUSED REFUSED NIL)" },
+    /* What is refused, in the words of the one that refuses. */
+    { "(< #C(1 2) 3)",
+      "error: < wants a real number, and #C(1 2) is not one" },
+    { "(max #C(1 2))",
+      "error: MAX takes real numbers, and #C(1 2) is not one" },
+    { "(complex 1 'a)",
+      "error: COMPLEX wants a real number, and A is not one" },
+    { "(expt #C(0 1) (expt 2 70))",
+      "error: EXPT does not raise the complex number #C(0 1) to a power as large as 1180591620717411303424" },
+    { "(/ #C(1 2) 0)",
+      "error: division by zero" },
+    { "(read-from-string \"#C(1 2 3)\")",
+      "error: #C wants a list of two real numbers after it, at line 1, column 1" },
+    /* What the first planted mistakes passed: a float made a double one beside a double one, EQUALP and its
+     * table, the sign of a zero, and numbers too large and too small for their squares. */
+    { "(list (complex 1.5d0 2.5) (complex 2.5 1.5d0) (equalp #C(1 2) #C(1 3)) (equalp #C(1 2) #C(1.0"
+      " 2.0)) (equalp #C(1.0 2.0) 1.0) (equalp #C(1.5 0.0) 1.5))",
+      "(#C(1.5d0 2.5d0) #C(2.5d0 1.5d0) NIL T NIL T)" },
+    { "(let ((h (make-hash-table :test 'equalp))) (setf (gethash #C(1.5 0.0) h) 'a) (setf (gethash #C(1"
+      " 2) h) 'b) (list (gethash 1.5 h) (gethash #C(1.0 2.0) h) (gethash 1 h)))",
+      "(A B NIL)" },
+    { "(list (phase #C(16777217 1)) (phase #C(1.0 -0.0)) (imagpart (log #C(1.0 -0.0))) (phase #C(-1.0"
+      " -0.0)))",
+      "(5.9604645e-8 -0.0 -0.0 -3.1415927)" },
+    { "(list (sqrt #C(1d300 1d10)) (sqrt #C(1d-200 1d-200)) (sqrt #C(1d-160 2d-160)) (abs #C(10d0"
+      " 185d0)) (abs #C(15d0 113d0)))",
+      "(#C(1.0d150 5.0d-141) #C(1.09868411346781d-100 4.550898605622273d-101) #C(1.2720196495140688d-80"
+      " 7.861513777574234d-81) 185.27007313648906d0 113.99122773266372d0)" },
+    { "(list (log #C(1d0 1d-9)) (log #C(1d200 1d200)) (log #C(1d-160 2d-160)) (log #C(1d-200 1d-200)))",
+      "(#C(5.0d-19 1.0d-9) #C(460.8635921890891d0 0.7853981633974483d0) #C(-367.60889592283024d0"
+      " 1.1071487177940904d0) #C(-460.17044500852916d0 0.7853981633974483d0))" },
     { "(sqrt 'a)", "error: SQRT wants a number, and A is not one" },
     /* numbers by chance: xoshiro256** from the state that SplitMix64 makes of 1, and a copy of a state draws
        the same numbers */
@@ -900,8 +1727,7 @@ static const struct {
     { "(setq)", "NIL" },
     { "(setq t 1)", "error: T cannot be set: it is not a variable" },
     { "(let ((x 1)) (declare (ignorable x)) \"not documentation\")", "\"not documentation\"" },
-    { "(let ((x 1)) (declare (special x)) x)",
-      "error: (DECLARE (SPECIAL ...)), which the evaluator does not know yet: DEFVAR makes a variable special" },
+    { "(let ((x 1)) (declare (special x)) (list x (symbol-value 'x)))", "(1 1)" },
     /* functions and closures */
     { "(defun add (a b) \"The sum.\" (+ a b))", "ADD" },
     { "(add 1 2)", "3" },
@@ -934,7 +1760,8 @@ static const struct {
       "T" },
     { "(defun fact (n) (if (< n 2) 1 (* n (fact (- n 1)))))", "FACT" },
     { "(fact 20)", "2432902008176640000" },
-    { "(fact 21)", TOO_LARGE },
+    { "(fact 21)", "51090942171709440000" },
+    { "(fact 30)", "265252859812191058636308480000000" },
     { "(car 1)", "error: CAR wants a list, and 1 is not one" },
     { "(car)", "error: the number of arguments CAR takes is 1, not 0" },
     { "(cons 1)", "error: the number of arguments CONS takes is 2, not 1" },
@@ -1433,6 +2260,7 @@ static const struct {
     { "(mapcar #'cl::%type-of (list 1 #\\a nil 'a '(1) \"s\" (vector) #'car (find-package \"KEYWORD\")"
       " (clara:current-thread)))",
       "(INTEGER CHARACTER NULL SYMBOL CONS STRING VECTOR FUNCTION PACKAGE T)" },
+    { "(mapcar #'cl::%type-of (list 1 (ash 1 62) (- (ash 1 62)) (- -1 (ash 1 62))))", "(INTEGER BIGNUM INTEGER BIGNUM)" },
     { "(progn (defstruct ty a) (list (cl::%type-of (make-ty)) (get 'ty 'cl::%structure)"
       " (cl::%type-of (make-condition 'simple-error :format-control \"x\"))))",
       "(TY (TY A) SIMPLE-ERROR)" },
@@ -1762,8 +2590,11 @@ static const struct {
       "(NIL #\\T \"ROW\" T T)" },
     { "(let ((*gensym-counter* 'x)) (handler-case (gensym) (type-error (c) (list (princ-to-string c)"
       " (type-error-expected-type c)))))",
-      "(\"*GENSYM-COUNTER* is X, and GENSYM counts with an integer that is not negative\""
-      " (INTEGER 0 4611686018427387902))" },
+      "(\"*GENSYM-COUNTER* is X, and GENSYM counts with an integer that is not negative\" (INTEGER 0))" },
+    /* and it counts on past the last fixnum */
+    { "(let ((*gensym-counter* 4611686018427387903)) (list (symbol-name (gensym)) *gensym-counter*"
+      " (symbol-name (gensym 18446744073709551616)) (symbol-name (gensym \"ROW\"))))",
+      "(\"G4611686018427387903\" 4611686018427387904 \"G18446744073709551616\" \"ROW4611686018427387904\")" },
     /* memory as text */
     { "(let ((page (clara.unsafe:allocate-memory 1)))"
       " (setf (clara.unsafe:memory-32 page) #x21bbce68)"
@@ -1904,8 +2735,27 @@ static const struct {
       " :format-control \"x ~D\" :format-arguments '(1))) (princ-to-string (make-condition"
       " 'own-words :format-control \"x\")) (princ-to-string (make-condition 'spilt))))",
       "(\"by a name\" \"x 1\" \"its own\" \"#<SPILT>\")" },
-    { "(define-condition odd () () (:default-initargs :n 1))",
-      "error: DEFINE-CONDITION with :DEFAULT-INITARGS, which is not here yet" },
+    /* :DEFAULT-INITARGS (Julio's issue #303): a key that MAKE-CONDITION is not given has the value of its
+     * form, which is evaluated each time; the type nearest to the condition's own says it, and the forms of
+     * the others are not evaluated; a key that fills no slot is refused as one that is given is. */
+    { "(define-condition odd () () (:metaclass x))",
+      "error: DEFINE-CONDITION with :METACLASS, which is not here yet" },
+    { "(progn (defvar *born* 0) (define-condition defaulted (error) ((n :initarg :n :reader"
+      " defaulted-n) (m :initarg :m :initform 7 :reader defaulted-m)) (:default-initargs :n (incf"
+      " *born*))) (define-condition more-so (defaulted) () (:default-initargs :m 2)) (define-condition"
+      " over-it (defaulted) () (:default-initargs :n 100)) (list (defaulted-n (make-condition"
+      " 'defaulted)) (defaulted-n (make-condition 'defaulted :n 10)) (let ((c (make-condition"
+      " 'more-so))) (list (defaulted-n c) (defaulted-m c))) (let ((c (make-condition 'over-it))) (list"
+      " (defaulted-n c) (defaulted-m c))) *born* (handler-case (error 'over-it) (defaulted (c)"
+      " (defaulted-n c))) (handler-case (signal 'over-it :n 5) (defaulted (c) (defaulted-n c))) (let"
+      " ((x 5)) (define-condition closed-over (error) ((n :initarg :n :reader closed-n))"
+      " (:default-initargs :n (* x 2))) (closed-n (make-condition 'closed-over)))))",
+      "(1 10 (2 2) (100 7) 2 100 5 10)" },
+    { "(define-condition odd () () (:default-initargs :n))",
+      "error: DEFINE-CONDITION wants a form after each key of :DEFAULT-INITARGS, and :N has none" },
+    { "(progn (define-condition stray (error) ((n :initarg :n)) (:default-initargs :zzz 1))"
+      " (make-condition 'stray))",
+      "error: a condition of the type STRAY has no slot that :ZZZ is the argument for" },
     { "(handler-case (load \"self-test.lisp\") (type-error (c) (list (type-error-datum c) (package-name *package*))))",
       "(CLARA.LOADED::NOT-A-LIST \"CLARA.SELF-TEST\")" },
     { "(type-error-expected-type (make-condition 'type-error :datum 1))",
@@ -2313,9 +3163,19 @@ static const struct {
     { "(progn (setf (clara.unsafe:memory-8 (+ *page* 8)) -1 (clara.unsafe:memory-16 (+ *page* 10)) #xffff)"
       " (clara.unsafe:memory-32 (+ *page* 8)))",
       "4294902015" },
-    { "(progn (setf (clara.unsafe:memory-64 (+ *page* 16)) -1)"
-      " (handler-case (clara.unsafe:memory-64 (+ *page* 16)) (arithmetic-error () 'too-large)))",
-      "TOO-LARGE" },
+    /* a word of 64 bits is an integer of up to 64 bits, a bignum from 2^62 on; one below zero is written as
+       its two's complement, and one of more bits is refused */
+    { "(progn (setf (clara.unsafe:memory-64 (+ *page* 16)) -1 (clara.unsafe:memory-64 (+ *page* 24)) (ash 1 63)"
+      " (clara.unsafe:memory-64 (+ *page* 32)) (- (ash 1 63)) (clara.unsafe:memory-64 (+ *page* 40)) (1- (ash 1 64)))"
+      " (mapcar (lambda (at) (clara.unsafe:memory-64 (+ *page* at))) '(16 24 32 40)))",
+      "(18446744073709551615 9223372036854775808 9223372036854775808 18446744073709551615)" },
+    { "(setf (clara.unsafe:memory-64 (+ *page* 16)) (ash 1 64))",
+      "error: 18446744073709551616 is not an integer that fits in 64 bits" },
+    { "(setf (clara.unsafe:memory-64 (+ *page* 16)) (- -1 (ash 1 63)))",
+      "error: -9223372036854775809 is not an integer that fits in 64 bits" },
+    { "(clara.unsafe:memory-64 (ash 1 62))",
+      "error: CLARA.UNSAFE:MEMORY-64 wants an address, a count or a port of 62 bits at the most, and"
+      " 4611686018427387904 is not one" },
     { "(progn (clara.unsafe:fill-memory-32 *page* 1024 #xabcd) (list (clara.unsafe:memory-32 *page*)"
       " (clara.unsafe:memory-32 (+ *page* 4092)) (clara.unsafe:memory-32 (+ *page* 4096))))",
       "(43981 43981 0)" },
@@ -2446,17 +3306,19 @@ static const struct {
       " (1+ 4611686018427387902) (1- -4611686018427387903) (< -4611686018427387904 4611686018427387903))",
       "(4611686018427387903 -4611686018427387904 4611686018427387902 -4611686018427387904 4611686018427387903"
       " -4611686018427387904 T)" },
-    { "(mapcar (lambda (f) (handler-case (funcall f) (arithmetic-error () 'too-large)))"
+    /* and past them, where the integer is an object in the heap: the instruction sees that the two words do not
+       add up to a word, and the function is asked */
+    { "(mapcar #'funcall"
       " (list (lambda () (+ 4611686018427387903 1)) (lambda () (- -4611686018427387904 1))"
       " (lambda () (* 4611686018427387903 2)) (lambda () (1+ 4611686018427387903)) (lambda () (1- -4611686018427387904))))",
-      "(TOO-LARGE TOO-LARGE TOO-LARGE TOO-LARGE TOO-LARGE)" },
+      "(4611686018427387904 -4611686018427387905 9223372036854775806 4611686018427387904 -4611686018427387905)" },
     /* with arguments that they do not take, in the words of the function, */
     { "(mapcar (lambda (f) (handler-case (funcall f) (error (c) (princ-to-string c))))"
       " (list (lambda () (cdr 5)) (lambda () (+ 1 'a)) (lambda () (- 'a 1)) (lambda () (* nil 1)) (lambda () (< 'a 1))"
       " (lambda () (>= 1 \"2\")) (lambda () (= 1 'a)) (lambda () (1+ nil)) (lambda () (1- 'a))))",
       "(\"CDR wants a list, and 5 is not one\" \"+ wants a number, and A is not one\""
       " \"- wants a number, and A is not one\" \"* wants a number, and NIL is not one\""
-      " \"< wants a number, and A is not one\" \">= wants a number, and \\\"2\\\" is not one\""
+      " \"< wants a real number, and A is not one\" \">= wants a real number, and \\\"2\\\" is not one\""
       " \"= wants a number, and A is not one\" \"1+ wants a number, and NIL is not one\""
       " \"1- wants a number, and A is not one\")" },
     { "(mapcar (lambda (f) (handler-case (funcall f) (error (c) (princ-to-string c))))"
@@ -2770,6 +3632,115 @@ static const struct {
       " b)) (delete-package b) (delete-package c))))",
       "(1 T NIL T (:REFUSED 0) (5 \"a macro is expanded by a function, and 5 is not one\") \"NOWHERE-TEXT\" (2"
       " \"ONCE-TEXT\" T NIL))" },
+    /* (DECLARE (SPECIAL name...)): a name that means the dynamic variable in one body, whatever is bound around it;
+       a binding of the body's own form that is dynamic, of LET, of a parameter and of the default after it, of LET*,
+       MULTIPLE-VALUE-BIND, DESTRUCTURING-BIND and a clause of HANDLER-CASE; LOCALLY; and the loops, where the
+       declaration is about the variable of the loop, and where a tag in the body is one that GO goes to */
+    { "(progn (defun depth-text () (declare (special *depth-text*)) *depth-text*) (defun bound-text (x"
+      " &optional (y (symbol-value 'x))) (declare (special x)) (list x y (depth-text))) (list (let"
+      " ((*depth-text* 2)) (declare (special *depth-text*)) (list (depth-text) (boundp '*depth-text*))) (boundp"
+      " '*depth-text*) (let ((x 1)) (declare (special x)) (let ((x 2)) (list x (locally (declare (special x)) x)"
+      " (symbol-value 'x)))) (let ((*depth-text* 0)) (declare (special *depth-text*)) (bound-text 5)) (let* ((x"
+      " 1) (y (symbol-value 'x))) (declare (special x)) (setq x (+ x y)) (symbol-value 'x)) (multiple-value-bind"
+      " (a b) (values 1 2) (declare (special a)) (list (symbol-value 'a) b)) (destructuring-bind (a (b)) '(1"
+      " (2)) (declare (special b)) (list a (symbol-value 'b))) (handler-case (error \"x\") (error (c) (declare"
+      " (special c)) (eq c (symbol-value 'c)))) (let ((i 0) (seen nil)) (declare (special i)) (flet ((i () i))"
+      " (dotimes (i 2) (declare (special i)) (push (i) seen)) (dotimes (i 2) (push (i) seen)) (dolist (i '(7)"
+      " seen) (declare (special i)) (push (i) seen)))) (do ((i 0 (1+ i)) (seen nil)) ((= i 2) seen) (declare"
+      " (special i)) (push (symbol-value 'i) seen)) (let ((n 0)) (dolist (x '(1 2 3) n) (when (oddp x) (go"
+      " skip)) (incf n 10) skip (incf n))) (let ((n 0)) (dotimes (i 4 n) (when (oddp i) (go skip)) (incf n 10)"
+      " skip (incf n)))))",
+      "((2 T) NIL (2 1 1) (5 5 0) 2 (1 2) (1 2) T (7 0 0 1 0) (1 0) 13 24)" },
+    /* PROGV: the symbols of a list bound dynamically to the values of another, one without a value where the values
+       run out, and nothing left bound afterwards; and what is refused: a constant, what is no symbol, a declaration
+       of what is no variable, and a name that is a symbol macro and special in one body */
+    { "(let ((names '(pa-text pb-text))) (list (progv names '(1) (list (symbol-value 'pa-text) (boundp"
+      " 'pb-text))) (progv names '(1 2 3) (progv (cdr names) '(4) (mapcar #'symbol-value names))) (progv nil"
+      " '(1) (boundp 'pa-text)) (handler-case (progv '(t) '(1) 1) (error (c) (princ-to-string c))) (handler-case"
+      " (progv '(5) '(1) 1) (type-error (c) (type-error-datum c))) (handler-case (eval '(let ((x 1)) (declare"
+      " (special 5)) x)) (error (c) (princ-to-string c))) (handler-case (eval '(symbol-macrolet ((x 5)) (declare"
+      " (special x)) x)) (program-error (c) (princ-to-string c)))))",
+      "((1 NIL) (1 4) NIL \"PROGV cannot bind T: it is a constant\" 5 \"5 cannot be the name of a variable\""
+      " \"X cannot be the name of a symbol macro and a special variable of the same body\")" },
+    /* &ENVIRONMENT: a macro asks where its form stands, and MACROEXPAND, MACROEXPAND-1 and MACRO-FUNCTION see there
+       the macros of MACROLET, the names of SYMBOL-MACROLET and what hides them; a place of SETF and the form of
+       RESTART-CASE are expanded where they stand; a macro of MACROLET sees the symbol macros and the macros around
+       it; a default that stands before the parameter can ask the environment; INCF, PUSH, POP and ROTATEF expand a
+       place that is a macro's call before they take it apart, and a symbol macro's form is evaluated once; and what
+       is refused */
+    { "(progn (defmacro meaning-text (form &environment e) `',(multiple-value-list (macroexpand form e)))"
+      " (defmacro macro-text-p (&environment e name) (if (macro-function name e) t nil)) (list (macrolet ((two"
+      " () 2)) (meaning-text (two))) (meaning-text (two)) (multiple-value-list (macroexpand-1 '(meaning-text"
+      " (two)) nil)) (symbol-macrolet ((s (car x))) (list (meaning-text s) (let ((s 1)) (meaning-text s))))"
+      " (macrolet ((m () 1)) (list (macro-text-p m) (flet ((m () 2)) (macro-text-p m)) (macro-text-p"
+      " meaning-text) (macro-text-p car))) (macrolet ((meaning-text (&rest x) `',x)) (list (meaning-text 1 2)"
+      " (macrolet ((f (&environment e) (funcall (macro-function 'meaning-text e) '(meaning-text 3) e))) (f))))"
+      " (let ((l (list 1 2))) (macrolet ((first-of (x) `(car ,x))) (setf (first-of l) 5) (incf (first-of l)) l))"
+      " (macrolet ((fail () '(error \"this\"))) (let ((other (make-condition 'simple-error :format-control"
+      " \"other\"))) (handler-bind ((error (lambda (c) (throw 'out (and (find-restart 'mine other) t))))) (catch"
+      " 'out (restart-case (fail) (mine () 1)))))) (macrolet ((in (&environment e) (list 'quote (list (subseq"
+      " (prin1-to-string e) 0 14) (constantp 1 e) (constantp 'x e))))) (in)) (symbol-macrolet ((s 5)) (macrolet"
+      " ((m () s)) (m))) (macrolet ((a () 1)) (macrolet ((b () (a))) (b))) (macrolet ((foo () 1)) (macrolet ((f"
+      " (&optional (x (macroexpand '(foo) env)) &environment env) x)) (f))) (macrolet ((written (form"
+      " &environment e) (macroexpand form e)) (m (z) z)) (let ((x nil) (y 1) (l (list 1 2))) (list (push 1"
+      " (written (m x))) (incf (written (m y))) (pop (written (m l))) (rotatef (written (m x)) (written (m y)))"
+      " x y l))) (let ((l (list (list 1 2)))) (symbol-macrolet ((s (car (pop l)))) (list (incf s) l)))"
+      " (handler-case (eval '(destructuring-bind (a &environment e) '(1) a)) (error (c) (princ-to-string c)))"
+      " (handler-case (eval '(macrolet ((m (&environment e &environment f) 1)) (m))) (error (c) (princ-to-string"
+      " c))) (handler-case (macroexpand-1 '(when a) 5) (error (c) (princ-to-string c)))))",
+      "((2 T) ((TWO) NIL) ('((TWO) NIL) T) (((CAR X) T) (S NIL)) (T NIL T NIL) ((1 2) (3)) (6 2) NIL"
+      " (\"#<ENVIRONMENT \" T NIL) 5 1 1 ((1) 2 1 NIL 2 (1) (2)) (2 NIL) \"&ENVIRONMENT belongs at the top of a"
+      " macro's lambda list, and this is another place\" \"&ENVIRONMENT twice in a macro's lambda list\""
+      " \"MACROEXPAND-1 wants an environment, which a macro gets after &ENVIRONMENT, or NIL, and 5 is not one\")" },
+    /* The same two, where a mistake hides most easily: SPECIAL as the second specifier of a DECLARE and in a second
+       DECLARE; a name bound dynamically that the next binding of the same form reads; each kind of parameter, the
+       variable that says whether an argument came, the rest of a dotted pattern and &WHOLE; a declaration at the
+       head of FLET, LABELS, MACROLET, SYMBOL-MACROLET and LOCALLY, which is about the body and ends with it; a local
+       function that hides a global macro from MACROEXPAND and MACRO-FUNCTION; a local macro that gets the
+       environment that MACROEXPAND-1 was given; a tag that is an integer; the function of a macro called with an
+       environment, and what it refuses; a place whose macro expands to another macro's call; a macro's name that
+       SETF has a writer for; PUSHNEW to a place that only the environment explains; and a local macro and a local
+       function, each of which hides the writer that SETF knows for its name, and a local macro that hides a place
+       which SETF knows inside another; and two names in one specifier, and the variables of DESTRUCTURING-BIND,
+       under names that no other text gives a value */
+    { "(progn (defmacro global-text () 1) (defmacro peek-text (x) `(car ,x)) (defun poke-text (x v) (setf (cdr"
+      " x) (list v v)) v) (defsetf peek-text poke-text) (defun under-text (x) (car x)) (defsetf under-text"
+      " poke-text) (defun (setf under-text) (v x) (setf (cdr x) v)) (list (let ((x 1) (y 2)) (declare (ignorable"
+      " y) (special x)) (list (symbol-value 'x) y)) (let ((x 1) (y 2)) (declare (ignorable y)) (declare (special"
+      " x)) (list (symbol-value 'x) y)) (let ((x :lexical)) (list (let* ((x 1) (y x)) (declare (special x))"
+      " (list x y)) (funcall (lambda (x &optional (y x)) (declare (special x)) (list x y)) 2) x)) (list (funcall"
+      " (lambda (&optional (a 1 a-p)) (declare (special a-p)) (list a (symbol-value 'a-p)))) (funcall (lambda"
+      " (&key (k 1 k-p)) (declare (special k-p)) (list k (symbol-value 'k-p))) :k 2) (funcall (lambda (&rest r)"
+      " (declare (special r)) (symbol-value 'r)) 1 2) (funcall (lambda (&key k) (declare (special k))"
+      " (symbol-value 'k)) :k 3) (funcall (lambda (&optional (o 5)) (declare (special o)) (symbol-value 'o)))"
+      " (funcall (lambda (&aux (v 7)) (declare (special v)) (symbol-value 'v)))) (list (macrolet ((m (a . r)"
+      " (declare (special r)) (list 'quote (list a (symbol-value 'r))))) (m 1 2 3)) (macrolet ((m (&whole w a)"
+      " (declare (special w)) (list 'quote (list a (symbol-value 'w))))) (m 1))) (let ((x 1)) (declare (special"
+      " x)) (let ((x 2)) (list (flet ((f () x)) (declare (special x)) (list x (f))) (labels ((f () x)) (declare"
+      " (special x)) (list x (f))) (macrolet ((m () 'x)) (declare (special x)) (list x (m))) (symbol-macrolet"
+      " ((y x)) (declare (special x)) (list x y)) (list (locally (declare (special x)) x) x)))) (flet"
+      " ((global-text () 2)) (list (meaning-text (global-text)) (macro-text-p global-text) (global-text)))"
+      " (macrolet ((inner () 1) (ask (&environment e) (list 'quote (macroexpand-1 '(inner) e)))) (macrolet"
+      " ((outer (&environment e) (macroexpand-1 '(ask) e))) (outer))) (let ((n 0)) (dolist (x '(1 2 3) n) (when"
+      " (oddp x) (go 10)) (incf n 10) 10 (incf n))) (macrolet ((two () 2)) (macrolet ((f (&environment e)"
+      " (funcall (macro-function 'meaning-text) '(meaning-text (two)) e))) (f))) (handler-case (macro-function"
+      " 'when 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case"
+      " (funcall (macro-function 'meaning-text) '(meaning-text 1) (vector 1 2)) (type-error (c)"
+      " (type-error-datum c))) (macrolet ((a (x) `(b :first ,x)) (b (which x) (if (eq which :first) `(car ,x)"
+      " `(cdr ,x)))) (let ((l (list 1 2))) (list (incf (a l)) l))) (let ((l (list 1 2))) (list (incf (peek-text"
+      " l)) l)) (macrolet ((written (form &environment e) (macroexpand form e)) (m (z) z)) (let ((x (list 1)))"
+      " (list (pushnew 2 (written (m x))) x))) (let ((l (list 1 2))) (macrolet ((peek-text (x) `(cadr ,x)))"
+      " (list (incf (peek-text l)) (push 0 (peek-text l)) l))) (let ((m (list 1 2)) (n (list 1 2))) (flet"
+      " ((under-text (x) (cdr x))) (setf (under-text m) 7)) (setf (under-text n) 7) (list m n)) (macrolet ((cddr"
+      " (x) `(car ,x))) (let ((l (list 1 2 3)) (m (list 1 2 3))) (setf (cddr l) 9) (incf (cddr m)) (list l m)))"
+      " (handler-case (funcall (macro-function 'incf) '(incf (car x)) 5) (type-error (c) (type-error-datum c)))"
+      " (let ((first-text 1) (second-text 2)) (declare (special first-text second-text)) (list (symbol-value"
+      " 'first-text) (symbol-value 'second-text))) (destructuring-bind (apart-text (inner-text)) '(1 (2))"
+      " (declare (special apart-text inner-text)) (list (symbol-value 'apart-text) (symbol-value"
+      " 'inner-text)))))",
+      "((1 2) (1 2) ((1 1) (2 2) :LEXICAL) ((1 NIL) (2 T) (1 2) 3 5 7) ((1 (2 3)) (1 (M 1))) ((1 2) (1 2) (1 1)"
+      " (1 1) (1 2)) (((GLOBAL-TEXT) NIL) NIL 2) 1 13 (2 T) (5 (OR NULL COMMON-LISP::%ENVIRONMENT)) #(1 2) (2 (2"
+      " 2)) (2 (1 2 2)) ((2 1) (2 1)) (3 (0 . 3) (1 (0 . 3))) ((1 . 7) (1 7 7)) ((9 2 3) (2 2 3)) 5 (1 2) (1 2))" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -2937,6 +3908,14 @@ static const struct {
     { "(defmacro walked-twice (x) (list '* 2 x)) (eval '(defmacro compiled-twice (x) (list '* 2 x)))"
       " (list (funcall (compile nil '(lambda (n) (walked-twice n))) 4) (compiled-twice 5) (macroexpand-1 '(compiled-twice y)))",
       "(8 10 (* 2 Y))" },
+    /* and the environment that each side makes is one that a macro of the other side can ask */
+    { "(defmacro walked-meaning (form &environment e) (list 'quote (macroexpand form e))) (eval '(defmacro"
+      " compiled-meaning (form &environment e) (list 'quote (macroexpand form e)))) (list (funcall (compile nil"
+      " '(lambda () (macrolet ((two () 2)) (symbol-macrolet ((s 3)) (list (walked-meaning (two)) (walked-meaning"
+      " s) (compiled-meaning (two)) (compiled-meaning s))))))) (macrolet ((two () 2)) (symbol-macrolet ((s 3))"
+      " (list (walked-meaning (two)) (walked-meaning s) (compiled-meaning (two)) (compiled-meaning s))))"
+      " (macrolet ((two () 2)) (funcall (macro-function 'compiled-meaning) '(compiled-meaning (two)) nil)))",
+      "((2 3 2 3) (2 3 2 3) '(TWO))" },
     /* a function that the machine has an instruction for is defined again, in each of the ways there are,
      * and is the one that compiled code calls, with arguments that the instruction would have taken for
      * itself; put back, it is the function in C again */
@@ -3313,6 +4292,111 @@ static const struct {
       " (write-to-string ring :readably t) (print-not-readable (c) (eq (print-not-readable-object c) ring))) (let"
       " ((*print-readably* t)) (prin1-to-string s)))))",
       "(\"#S(SPOT :X # :Y 2 :Z \\\"z\\\")\" \"#\" \"#S(SPOT :X (1 (2)) :Y 2 ...)\" \"#S(SPOT ...)\" \"#S(spot :x (1 (10)) :y 10 :z \\\"z\\\")\" \"(#)\" 1537 \"#S(SPOT :X #S(SPOT :X # :Y 2 :Z NIL) :Y 2 :Z NIL)\" T \"#S(SPOT :X (1 (2)) :Y 2 :Z \\\"z\\\")\")" },
+    /* integers that no fixnum holds, in compiled code and in code for the processor: a sum, a difference and a
+       product of fixnums that is none (the instructions hand those to the functions in C), division, the bits,
+       comparing and hashing, a CASE and a TAGBODY with such keys and tags, reading and writing, in every base
+       and with more digits than a token holds, and floats. The answers are SBCL's */
+    { "(funcall (compile nil '(lambda (n) (list (+ n 1) (1+ n) (- (- n) 2) (1- (- (- n) 1)) (* n n) (- (- n) 1 1)"
+      " (- (+ n 1) 1) (* (+ n 1) 0) (+ (- (+ n 1)) n) (- (- (- n) 1)) (* (- (- n) 1) -1) (abs (- (- n) 1)) (*"
+      " 3037000500 3037000500) (* -3037000500 3037000500) (+ n n 2) (let ((i n) (steps 0)) (dotimes (k 3) (setq i"
+      " (+ i 1) steps (1+ steps))) (list i steps))))) 4611686018427387903)",
+      "(4611686018427387904 4611686018427387904 -4611686018427387905 -4611686018427387905"
+      " 21267647932558653957237540927630737409 -4611686018427387905 4611686018427387903 0 -1 4611686018427387904"
+      " 4611686018427387904 4611686018427387904 9223372037000250000 -9223372037000250000 9223372036854775808"
+      " (4611686018427387906 3))" },
+    { "(funcall (compile nil '(lambda (ten two) (list (multiple-value-list (floor (expt ten 30) 7))"
+      " (multiple-value-list (floor (- (expt ten 30)) 7)) (multiple-value-list (truncate (- (expt ten 30)) 7)) (mod"
+      " (- (expt ten 30)) (expt ten 20)) (rem (- (expt ten 30)) 7) (multiple-value-list (floor (expt two 200) (1+"
+      " (expt two 100)))) (rem most-negative-fixnum -1) (multiple-value-list (truncate most-negative-fixnum -1))"
+      " (gcd (expt two 100) (expt 6 50)) (gcd most-negative-fixnum 0) (lcm (expt two 70) 6) (isqrt (expt ten 40))"
+      " (expt 7 40) (expt -2 63) (handler-case (floor (expt two 70) 0) (division-by-zero () 'by-zero))))) 10 2)",
+      "((142857142857142857142857142857 1) (-142857142857142857142857142858 6) (-142857142857142857142857142857"
+      " -1) 0 -1 (1267650600228229401496703205375 1) 0 (4611686018427387904 0) 1125899906842624 4611686018427387904"
+      " 3541774862152233910272 100000000000000000000 6366805760909027985741435139224001 -9223372036854775808"
+      " BY-ZERO)" },
+    { "(funcall (compile nil '(lambda (big) (list (ash 1 100) (ash (ash 1 100) -98) (ash -1 64) (ash (- big) -69)"
+      " (ash (- big 1) -70) (ash -5 -200) (logand big (1- (* 2 big))) (logand -1 big) (logior big 1) (logxor big"
+      " big) (logxor -1 big) (lognot big) (integer-length big) (integer-length (- big)) (logbitp 70 big) (logbitp"
+      " 500 -1) (logcount (1- big)) (logtest big (* 2 big)) (ash big -70) (ash 3 62)))) (expt 2 70))",
+      "(1267650600228229401496703205376 4 -18446744073709551616 -2 0 -1 1180591620717411303424"
+      " 1180591620717411303424 1180591620717411303425 0 -1180591620717411303425 -1180591620717411303425 71 70 T T"
+      " 70 NIL 1 13835058055282163712)" },
+    { "(funcall (compile nil '(lambda (big) (list (< most-positive-fixnum (expt 2 62) (expt 2 63)) (= (expt 2 62)"
+      " (1+ most-positive-fixnum)) (> (- (expt 2 62)) (- (expt 2 63))) (eql big (expt 2 70)) (eql big (1+ big))"
+      " (equal (list big) (list (expt 2 70))) (= (sxhash big) (sxhash (* (expt 2 35) (expt 2 35)))) (let ((h"
+      " (make-hash-table))) (setf (gethash big h) 'big) (gethash (* (expt 2 35) (expt 2 35)) h)) (max 1 big 2.0)"
+      " (min (- big) 0) (evenp big) (oddp (1+ big)) (plusp big) (minusp (- big)) (zerop (- big big)) (signum (-"
+      " big)) (abs (- big)) (member big (list 1 (expt 2 70))) (case big (1180591620717411303424 'found) (t"
+      " 'missed)) (let ((way nil)) (tagbody (go 1180591620717411303424) 1180591620717411303423 (setq way 'wrong)"
+      " 1180591620717411303424 (setq way (list way 'right))) way)))) (expt 2 70))",
+      "(T T T T NIL T T BIG 1180591620717411303424 -1180591620717411303424 T T T T T -1 1180591620717411303424"
+      " (1180591620717411303424) FOUND (NIL RIGHT))" },
+    { "(funcall (compile nil '(lambda (big) (list 123456789012345678901234567890 -123456789012345678901234567890"
+      " #xFFFFFFFFFFFFFFFFFFFF #b-10000000000000000000000000000000000000000000000000000000000000000"
+      " #36rCLARAOSISALISPMACHINE (let ((*print-base* 16)) (prin1-to-string (expt 2 100))) (let ((*print-base* 2)"
+      " (*print-radix* t)) (prin1-to-string (- (expt 2 64)))) (parse-integer \"-123456789012345678901234567890\")"
+      " (parse-integer \"zzzzzzzzzzzzzzzz\" :radix 36) (read-from-string \"4611686018427387904\") (princ-to-string"
+      " (- (expt 10 25))) (length (prin1-to-string big)) (= big (read-from-string (prin1-to-string big))) (= (-"
+      " big) (let ((*read-base* 36) (*print-base* 36)) (read-from-string (prin1-to-string (- big)))))))) (expt 7"
+      " 400))",
+      "(123456789012345678901234567890 -123456789012345678901234567890 1208925819614629174706175"
+      " -18446744073709551616 168318604747903522400866754497706 \"10000000000000000000000000\""
+      " \"#b-10000000000000000000000000000000000000000000000000000000000000000\" -123456789012345678901234567890"
+      " 7958661109946400884391935 4611686018427387904 \"-10000000000000000000000000\" 339 T T)" },
+    { "(funcall (compile nil '(lambda (big) (list (float big) (float (expt 10 30) 1d0) (multiple-value-list"
+      " (truncate 1d30)) (multiple-value-list (floor -1d20)) (< (expt 10 30) 1d30) (= big (float big 1d0)) (= (1+"
+      " big) (float big 1d0)) (+ big 0.5d0) (* (expt 10 25) 1d-25) (handler-case (float (expt 10 400) 1d0)"
+      " (floating-point-overflow () 'over)) (handler-case (+ 1.0 (expt 10 100)) (floating-point-overflow () 'over))"
+      " (sqrt (expt 10 40)) (log (expt 2 100) 2) (< 1d300 (expt 10 301)) (> -1d300 (- (expt 10 301)))"
+      " (multiple-value-list (floor 5e18)) (float (1+ (expt 2 24))) (float (+ 3 (expt 2 53)) 1d0) (- big 1.5d0) (/"
+      " big 2.0)))) (expt 2 64))",
+      "(1.8446744e19 1.0d30 (1000000000000000019884624838656 0.0d0) (-100000000000000000000 0.0d0) T T NIL"
+      " 1.8446744073709552d19 1.0000000000000002d0 OVER OVER 1.0e20 100.0 T T (4999999990253223936 0.0) 1.6777216e7"
+      " 9.007199254740996d15 1.8446744073709552d19 9.223372e18)" },
+    /* Ratios (issue #282), in compiled code: the sums and the comparisons of its own instructions, which hand a
+       ratio to the primitive; a ratio as a constant and as a key; ratios of long integers; the float nearest to
+       one, at the ends of the floats; and the functions that go by a float. */
+    { "(funcall (compile nil '(lambda (a b) (list (+ a b) (- a b) (* a b) (/ a b) (< a b) (> a b) (= a b) (<= a b)"
+      " (1+ a) (1- a) (- a) (+ a 1) (- 1 a) (* a 2) (/ a 2) (= a 1/2) (eql a 1/2) (zerop (- a a)) (max a b) (min a b)"
+      " (floor a b) (float b)))) 1/2 1/3)",
+      "(5/6 1/6 1/6 3/2 NIL T NIL NIL 3/2 -1/2 -1/2 3/2 1/2 1 1/4 T T T 1/2 1/3 1 0.33333334)" },
+    { "(funcall (compile nil '(lambda (n) (let ((sum 0) (h (make-hash-table)) (e (make-hash-table :test 'equalp)))"
+      " (dotimes (i n) (setq sum (+ sum (/ 1 (1+ i))))) (setf (gethash 1/2 h) 'half (gethash 3/4 e) 'three) (list sum"
+      " 1/2 '-3/4 (case (/ 2 4) (1/2 'half) (t 'other)) (gethash (/ 3 6) h) (gethash 0.5 h) (gethash 0.75 e) (gethash"
+      " 0.75d0 e) (member 2/4 '(1 1/2)) (equal (list 1/2) (list (/ 2 4))) (equalp 3/4 0.75) (= (sxhash 1/2) (sxhash (/"
+      " 2 4))))))) 10)",
+      "(7381/2520 1/2 -3/4 HALF HALF NIL THREE THREE (1/2) T T T)" },
+    { "(funcall (compile nil '(lambda (big) (list (/ big 3) (/ 3 big) (* (/ big 3) 3) (- (/ big 3) (/ big 3))"
+      " (numerator (/ (* 2 big) 6)) (denominator (/ big (* 3 big))) (< (/ 1 big) (/ 2 big)) (float (/ big 3)) (float"
+      " (/ 3 big) 1d0) (eql (/ big 7) (read-from-string (prin1-to-string (/ big 7)))) (let ((*print-base* 36))"
+      " (prin1-to-string (/ 35 big))) (multiple-value-list (floor (/ big 3) 1/2)) (expt (/ 3 big) 2)))) (expt 2 70))",
+      "(1180591620717411303424/3 3/1180591620717411303424 1180591620717411303424 0 1180591620717411303424 3 T"
+      " 3.9353055e20 2.541098841762901d-21 T \"Z/6X5KXTVUWILUKG\" (787061080478274202282 1/3)"
+      " 9/1393796574908163946345982392040522594123776)" },
+    { "(funcall (compile nil '(lambda (ten) (list (float 16777217/16777216) (float 16777219/16777216) (float"
+      " 33554435/2) (float 9007199254740993/2 1d0) (float 9007199254740995/2 1d0) (float (/ 1 (expt 2 150))) (float"
+      " (/ 3 (expt 2 150))) (float (/ -1 (expt ten 400)) 1d0) (handler-case (float (/ (expt ten 400) 3))"
+      " (floating-point-overflow () 'over)) (handler-case (+ 1d0 (/ (expt ten 400) 3)) (floating-point-overflow ()"
+      " 'over)) (< (/ 1 (expt ten 400)) 1d-300) (= (/ 1 (expt 2 1074)) 4.9d-324) (rational 1e-45) (rationalize"
+      " 1e-45) (rationalize 3.14159) (rational 0.1d0) (rationalize 0.1d0)))) 10)",
+      "(1.0 1.0000002 1.6777218e7 4.503599627370496d15 4.503599627370498d15 0.0 3.0e-45 -0.0d0 OVER OVER T T"
+      " 1/713623846352979940529142984724747568191373312 1/713623803817686610712884392543280002697789472 9563/3044"
+      " 3602879701896397/36028797018963968 1/10)" },
+    { "(funcall (compile nil '(lambda (ten) (list (log 1/2) (log 1000001/1000000) (log 4/3) (log 1/3 2d0) (log 2d0"
+      " 1/3) (log 3/2 2) (log (/ (expt ten 400) 3)) (log (/ 3 (expt ten 400)) 10) (sqrt 4/9) (sqrt (/ 1 (expt ten"
+      " 40))) (exp 1/2) (sin 1/2) (cos 1/3) (tan 1/4) (expt 2 1/2) (expt 9/4 3/2) (expt 1/2 2.0) (expt 2d0 1/2)"
+      " (handler-case (log 1/2 1) (division-by-zero () 'by-zero))))) 10)",
+      "(-0.6931472 9.999995e-7 0.2876821 -1.5849625007211563d0 -0.6309297535714574d0 0.5849625 919.9354 -399.5229"
+      " 0.6666667 1.0e-20 1.6487212 0.47942555 0.94495696 0.25534192 1.4142135 3.375 0.25 1.4142135623730951d0"
+      " BY-ZERO)" },
+    /* a ratio close to 1, whose logarithm is close to nothing: with a base it is the logarithm of 1 and a little
+       more when the ratio lies between a half and two, and without one when it lies from 3/4 to 5/4; the little
+       can be less than a sum of 192 bits keeps beside the 1 */
+    { "(funcall (compile nil '(lambda (ten) (list (log 1000001/1000000 2d0) (log 999999/1000000 2d0)"
+      " (log (/ (1+ (expt ten 15)) (expt ten 15))) (log (/ (1+ (expt 2 200)) (expt 2 200)) 2d0) (log 5/4 2d0)"
+      " (log 3/4 2d0)))) 10)",
+      "(1.4426943195419239d-6 -1.442695762236965d-6 1.0e-15 8.977913280746524d-61 0.32192809488736235d0"
+      " -0.4150374992788438d0)" },
 };
 
 /* The texts of the table above that give something else when what is
@@ -3493,8 +4577,10 @@ static void heap_report(void)
     kprintf("lisp:   %llu vectors, %llu packages, %llu functions, %llu structures, %llu conditions,\n",
             count[LISP_VECTOR], count[LISP_PACKAGE], count[LISP_FUNCTION], count[LISP_STRUCTURE],
             count[LISP_CONDITION]);
-    kprintf("lisp:   %llu threads, %llu locks, %llu events and %llu double floats\n", count[LISP_THREAD],
-            count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE]);
+    kprintf("lisp:   %llu threads, %llu locks, %llu events, %llu double floats, %llu bignums, %llu ratios and\n",
+            count[LISP_THREAD], count[LISP_LOCK], count[LISP_EVENT], count[LISP_DOUBLE], count[LISP_BIGNUM],
+            count[LISP_RATIO]);
+    kprintf("lisp:   %llu complex numbers\n", count[LISP_COMPLEX]);
     lisp_heap_functions(&functions);
     kprintf("lisp:   of the functions %llu are in C, %llu are compiled, %llu of them macros, and %llu are walked\n",
             functions.in_c, functions.compiled + functions.macros, functions.macros, functions.walked);

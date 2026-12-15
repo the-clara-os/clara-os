@@ -119,6 +119,25 @@ static int pack(int wide, struct parts p, uint64_t *bits)
     return 1;
 }
 
+/* The same two for a number that is neither a float nor a fixnum: an
+ * integer of any length or a ratio, whose first sixty-four bits are the
+ * fraction and whose other bits are the mark in its lowest (integer.c). */
+int lisp_float_pack(int wide, int negative, uint64_t fraction, int exponent, uint64_t *bits)
+{
+    struct parts p = { negative, exponent, fraction };
+
+    return pack(wide, p, bits);
+}
+
+void lisp_float_unpack(int wide, uint64_t bits, int *negative, uint64_t *fraction, int *exponent)
+{
+    struct parts p = unpack(wide, bits);
+
+    *negative = p.negative;
+    *fraction = p.fraction;
+    *exponent = p.exponent;
+}
+
 uint64_t lisp_float_of_integer(int wide, int64_t n)
 {
     struct parts p = { n < 0, 0, n < 0 ? -(uint64_t)n : (uint64_t)n };
@@ -1056,26 +1075,12 @@ static int great_exp(const struct great *to, struct great *result)
     return 1;
 }
 
-/* The natural logarithm of a double float above zero, in two parts: so
- * many times ln 2, and a rest. The float is m * 2^e with m from the root
- * of a half to the root of 2, and ln m is twice the series z + z^3 / 3 +
- * z^5 / 5 ... of z = (m - 1) / (m + 1), which is 0.172 at the most. */
-static void logarithm(uint64_t bits, int *e, struct great *rest)
+/* Twice the series z + z^3 / 3 + z^5 / 5 ..., for a z of a third at the
+ * most either way: that is the natural logarithm of (1 + z) / (1 - z). */
+static struct great logarithm_series(const struct great *z)
 {
-    struct parts p = unpack(1, bits);
-    struct great m = great_of_parts(p), one = great_of_integer(1, 0), less = great_of_integer(1, 1), z, square, term, sum;
+    struct great square = great_multiply(z, z), term = *z, sum = *z;
 
-    *e = p.exponent + 64;
-    m.exponent -= *e; /* m is from a half to 1 */
-    if (p.fraction < 0xb504f333f9de6484ULL) { /* below the root of a half */
-        m.exponent++;
-        --*e;
-    }
-    less = great_add(&m, &less);
-    one = great_add(&m, &one);
-    z = great_divide(&less, &one);
-    square = great_multiply(&z, &z);
-    term = sum = z;
     for (uint32_t n = 3; n < 400; n += 2) {
         struct great part;
 
@@ -1087,7 +1092,28 @@ static void logarithm(uint64_t bits, int *e, struct great *rest)
     }
     if (!great_zero(&sum))
         sum.exponent++;
-    *rest = sum;
+    return sum;
+}
+
+/* The natural logarithm of a number above zero, in two parts: so many
+ * times ln 2, and a rest. The number is m * 2^e with m from the root of a
+ * half to the root of 2, and ln m is the series above of
+ * z = (m - 1) / (m + 1), which is 0.172 at the most. */
+static void logarithm(const struct great *x, int *e, struct great *rest)
+{
+    struct great m = *x, one = great_of_integer(1, 0), less = great_of_integer(1, 1), z;
+
+    *e = m.exponent + WIDTH;
+    m.exponent = -WIDTH; /* m is from a half to 1 */
+    m.negative = 0;      /* a float below zero stands for its size here: its power is worked out of that */
+    if (m.limb[LIMBS - 1] < 0xb504f333f9de6484ULL) { /* below the root of a half */
+        m.exponent++;
+        --*e;
+    }
+    less = great_add(&m, &less);
+    one = great_add(&m, &one);
+    z = great_divide(&less, &one);
+    *rest = logarithm_series(&z);
 }
 
 /* The 64 bits of a whole number of `count` words, lowest first, whose
@@ -1235,8 +1261,9 @@ static uint64_t root(uint64_t bits)
 }
 
 /* One of those functions of a double float, as the nearest double float.
- * The root and the two logarithms are of a float that is not below zero:
- * whoever calls has seen to that. */
+ * The root and the two logarithms are of a float that is not below zero,
+ * and the logarithm of 1 + x is of an x that is not below -1: whoever
+ * calls has seen to that. */
 enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result)
 {
     uint64_t sign = a & 1ULL << 63, size = a ^ sign;
@@ -1256,13 +1283,40 @@ enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64
     case LISP_FLOAT_LOG2:
         if (!size)
             return LISP_FLOAT_DIVISION_BY_ZERO; /* as the processor says it for SBCL: the answer would be endlessly far below zero */
-        logarithm(size, &e, &rest);
+        logarithm(&x, &e, &rest);
         value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
         if (which == LISP_FLOAT_LOG)
             value = great_multiply(&value, &LN2);
         else
             rest = great_multiply(&rest, &LOG2_E);
         value = great_add(&value, &rest);
+        break;
+    case LISP_FLOAT_LOG1P:
+        /* The natural logarithm of 1 + x, which keeps the digits of an x close to zero, where 1 + x as a float
+           has lost them. Of an x above a half below zero and below 1 it is the series of z = x / (2 + x), which
+           is a third at the most either way; of any other, 1 + x is exact in 192 bits, and its logarithm is
+           worked out as any other. */
+        if (!size) {
+            *result = a; /* the logarithm of 1 and a zero more is that zero */
+            return LISP_FLOAT_FINE;
+        }
+        if (a == 0xbff0000000000000ULL)
+            return LISP_FLOAT_DIVISION_BY_ZERO; /* of -1: the logarithm of zero */
+        if (size < 0x3fe0000000000000ULL || (!sign && size < 0x3ff0000000000000ULL)) {
+            struct great two = great_of_integer(2, 0), z;
+
+            two = great_add(&x, &two);
+            z = great_divide(&x, &two);
+            value = logarithm_series(&z);
+        } else {
+            struct great one = great_of_integer(1, 0);
+
+            one = great_add(&x, &one);
+            logarithm(&one, &e, &rest);
+            value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
+            value = great_multiply(&value, &LN2);
+            value = great_add(&value, &rest);
+        }
         break;
     default:
         if (!size) { /* the sine and the tangent of a zero are that zero */
@@ -1285,6 +1339,136 @@ enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64
     return great_pack(&value, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
 }
 
+/* The arc tangent of a number from 0 to 1. Of a z of 53/128 at the most
+ * it is the series z - z^3 / 3 + z^5 / 5 ..., and a larger one is brought
+ * there first: the arc tangent of z is a quarter of pi less that of
+ * (1 - z) / (1 + z), which is 0.4144 at the most. */
+static struct great arctangent(const struct great *z)
+{
+    struct great x = *z, one = great_of_integer(1, 0), limit = great_of_integer(53, 1), over, under, square, term, sum;
+    int folded;
+
+    limit.exponent -= 7;
+    limit = great_add(&x, &limit);
+    folded = !limit.negative && !great_zero(&limit);
+    if (folded) {
+        over = x;
+        over.negative = 1;
+        over = great_add(&one, &over);
+        under = great_add(&one, &x);
+        x = great_divide(&over, &under);
+    }
+    square = great_multiply(&x, &x);
+    term = sum = x;
+    for (uint32_t n = 3; n < 400; n += 2) {
+        struct great part;
+
+        term = great_multiply(&term, &square);
+        part = great_divide_by(&term, n);
+        part.negative = n >> 1 & 1; /* the third power is taken away, the fifth is added */
+        if (!counts(&part, &sum))
+            break;
+        sum = great_add(&sum, &part);
+    }
+    if (folded) {
+        struct great quarter = HALF_PI;
+
+        quarter.exponent--;
+        sum.negative = !sum.negative;
+        sum = great_add(&quarter, &sum);
+    }
+    return sum;
+}
+
+/* The angle that the point (x, y) stands at, seen from where the two axes
+ * cross and counted from the x axis: the nearest double float to it,
+ * between pi below zero and pi above, as `atan2` of C has it and SBCL has
+ * it from there for PHASE and for the logarithm of a complex number. Of a
+ * y that is a zero it is that zero when x is not negative, and pi with
+ * the sign of y when it is; of an x that is a zero it is half of pi with
+ * the sign of y. The smaller of the two is divided by the larger, so the
+ * arc tangent is of a number from 0 to 1, and it is taken from half of pi
+ * when y was the larger, and from pi when x is below zero. */
+enum lisp_float_error lisp_float_arctangent(uint64_t y, uint64_t x, uint64_t *result)
+{
+    struct parts py = unpack(1, y), px = unpack(1, x);
+    struct great up = great_of_parts(py), along = great_of_parts(px), half = HALF_PI, pi = HALF_PI, more, angle;
+
+    pi.exponent++;
+    if (!py.fraction) {
+        if (!px.negative) {
+            *result = y;
+            return LISP_FLOAT_FINE;
+        }
+        angle = pi;
+    } else if (!px.fraction)
+        angle = half;
+    else {
+        up.negative = 0;
+        along.negative = 1;
+        more = great_add(&up, &along); /* above zero when y is the larger */
+        along.negative = 0;
+        if (!more.negative && !great_zero(&more)) {
+            angle = great_divide(&along, &up);
+            angle = arctangent(&angle);
+            angle.negative = !angle.negative;
+            angle = great_add(&half, &angle);
+        } else {
+            angle = great_divide(&up, &along);
+            angle = arctangent(&angle);
+        }
+        if (px.negative) {
+            angle.negative = !angle.negative;
+            angle = great_add(&pi, &angle);
+        }
+    }
+    angle.negative = py.negative;
+    return great_pack(&angle, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
+}
+
+/* The root of x * x + y * y, two double floats, as the nearest double
+ * float: how far the point (x, y) is from where the axes cross, which is
+ * the size of a complex number. The two squares are exact in 192 bits, and
+ * so is their sum unless one is so much the smaller that it cannot change
+ * the answer. The root is that of the sum's upper 128 bits, found a bit at
+ * a time as the root of a float is, with a bit set below it when anything
+ * was left over. */
+enum lisp_float_error lisp_float_hypotenuse(uint64_t x, uint64_t y, uint64_t *result)
+{
+    struct great a = great_of_parts(unpack(1, x)), b = great_of_parts(unpack(1, y)), sum;
+    struct parts q = { 0, 0, 0 };
+    uint64_t high, low, under;
+    int exponent, left; /* is anything of the sum below its upper 128 bits? */
+
+    a = great_multiply(&a, &a);
+    b = great_multiply(&b, &b);
+    sum = great_add(&a, &b);
+    if (great_zero(&sum)) {
+        *result = 0;
+        return LISP_FLOAT_FINE;
+    }
+    high = sum.limb[2];
+    low = sum.limb[1];
+    left = sum.limb[0] != 0;
+    exponent = sum.exponent + 64;
+    if (exponent & 1) { /* the root is of a whole number times an even power of two */
+        left |= (int)(low & 1);
+        low = low >> 1 | high << 63;
+        high >>= 1;
+        exponent++;
+    }
+    for (unsigned bit = 64; bit-- > 0;) {
+        uint64_t with = q.fraction | 1ULL << bit, over = times(with, with, &under);
+
+        if (over < high || (over == high && under <= low))
+            q.fraction = with;
+    }
+    if (times(q.fraction, q.fraction, &under) != high || under != low || left)
+        q.fraction |= 1;
+    q.exponent = exponent / 2;
+    return pack(1, q, result) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
+}
+
 /* Is a number that was taken apart a whole number, and an odd one? */
 static int odd(struct parts p)
 {
@@ -1301,7 +1485,7 @@ static int odd(struct parts p)
 enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result)
 {
     struct parts px = unpack(1, x), py = unpack(1, y);
-    struct great rest, value, power = great_of_parts(py);
+    struct great rest, value, power = great_of_parts(py), size = great_of_parts(px);
     int e, negative = px.negative && odd(py);
 
     if (!py.fraction) {
@@ -1312,7 +1496,7 @@ enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result)
         *result = (uint64_t)negative << 63;
         return py.negative ? LISP_FLOAT_DIVISION_BY_ZERO : LISP_FLOAT_FINE;
     }
-    logarithm(x & ~(1ULL << 63), &e, &rest);
+    logarithm(&size, &e, &rest);
     value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
     value = great_multiply(&value, &LN2);
     value = great_add(&value, &rest);

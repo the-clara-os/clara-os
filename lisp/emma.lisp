@@ -28,7 +28,10 @@
 ;;;; A text is Lisp more often than not, so the window shows which of its
 ;;;; parentheses belong together (lisp/syntax.lisp): each pair in a colour
 ;;;; of its own, and while the cursor stands behind a closing one, a block
-;;;; under the one that opens it.
+;;;; under the one that opens it. Enter inside a form begins the new line
+;;;; where a line of that form begins by convention, and a faint line leads
+;;;; down from each parenthesis that is still open, through the blanks that
+;;;; the lines of its form begin with: the guides.
 ;;;;
 ;;;; This file is not part of the world that the kernel loads. The launcher
 ;;;; loads it when Emma is first picked, and CLARA.WINDOWS:UNLOAD-APPLICATION
@@ -130,11 +133,38 @@
         (return count))
       (setq count (1+ count)))))
 
-;; Enter: a new line, which begins as far in as the one that it comes from.
+;; The text from the start of the line of that NUMBER to the cursor, with
+;; a new line between two lines.
+(defun text-to-cursor (editor number)
+  (let ((lines nil) (above (editor-above editor)))
+    (dotimes (i (- (editor-row editor) number))
+      (setq lines (cons (car above) lines)
+            above (cdr above)))
+    (with-output-to-string (text)
+      (dolist (line lines)
+        (write-string line text)
+        (write-char #\Newline text))
+      (write-string (subseq (editor-line editor) 0 (editor-column editor)) text))))
+
+;; Enter: a new line. Inside a form it begins where a line of that form
+;; begins by convention (CLARA.SYNTAX:INDENTATION), and what the cursor
+;; stood before follows there, without the blanks that it began with.
+;; After a line that closes the last form which was open, it begins at the
+;; margin. Anywhere else, in a text that is no Lisp, in a string and in a
+;; comment of #| |#, it begins as far in as the line that it comes from.
 (defun enter (editor)
-  (let ((indent (indentation (editor-line editor) (editor-column editor))))
+  (let* ((line (editor-line editor)) (column (editor-column editor))
+         (before (car (states editor)))
+         (state (clara.syntax:scan (subseq line 0 column) before (editor-row editor) nil))
+         (inside (clara.syntax:indentation state (lambda (number) (text-to-cursor editor number)))))
     (break-line editor)
-    (insert editor (blank indent))))
+    (cond (inside
+           (let ((rest (editor-line editor)))
+             (setf (editor-line editor) (subseq rest (indentation rest (length rest)))))
+           (insert editor (blank inside)))
+          ((and (plusp (clara.syntax:depth before)) (zerop (clara.syntax:depth state))))
+          (t
+           (insert editor (blank (indentation line column)))))))
 
 ;; The cursor goes a line up, or down, and says whether there was one.
 (defun up (editor)
@@ -653,14 +683,30 @@
             (setq others (cons (list column (if cell (cadr cell) ink) ground) others)))))
       cells))
 
+;; The cells of a row that have a guide in them, for the LINE that the row
+;; shows, where STATE is what is known of the text at the start of that
+;; line: each (column :guide pixel). A guide leads down from an opening
+;; parenthesis that is still open there, in its column, as far as the line
+;; begins with blanks, and through a line that has nothing else.
+(defun guide-cells (editor line state pixel)
+  (let* ((left (editor-left editor)) (columns (editor-columns editor))
+         (blanks (indentation line (length line)))
+         (found nil))
+    (dolist (column (clara.syntax:guides state #'cdr) (reverse found))
+      (when (and (or (< column blanks) (= blanks (length line)))
+                 (>= column left) (< column (+ left columns)))
+        (setq found (cons (list (- column left) :guide pixel) found))))))
+
 ;; The cells of each row of the text that are not ink on paper go into
 ;; PAINTS: the parentheses of the lines in sight that count, what is
-;; highlighted, and the hint.
+;; highlighted, the hint, and the guides: a row's guides come after its
+;; other cells, and are drawn over whatever ground their cells have.
 (defun paint (editor)
   (let* ((rows (editor-rows editor)) (columns (editor-columns editor)) (paints (editor-paints editor))
          (top (editor-top editor)) (left (editor-left editor)) (row (editor-row editor))
          (behind (1- (editor-column editor)))
          (state (nth (- row top) (states editor)))
+         (guide (clara.syntax:guide))
          (lines (lines-in-sight editor)) (number top) (cells nil) (hint nil)
          (seen (lambda (index level open)
                  ;; The parenthesis that the cursor stands behind, and the one that opens it.
@@ -672,9 +718,12 @@
     (multiple-value-bind (from to) (marked editor)
       (dotimes (r rows)
         (setq cells nil)
-        (when lines
-          (setq state (clara.syntax:next-line (clara.syntax:scan (car lines) state number seen))))
-        (setf (svref paints r) (lit-cells editor cells (car lines) number from to))
+        ;; The guides of the row go by what is open where its line begins, and the rest by the line.
+        (let ((guides (and lines guide state (guide-cells editor (car lines) state guide))))
+          (when lines
+            (setq state (clara.syntax:next-line (clara.syntax:scan (car lines) state number seen))))
+          (let ((others (lit-cells editor cells (car lines) number from to)))
+            (setf (svref paints r) (if guides (append others guides) others))))
         (setq lines (cdr lines)
               number (1+ number))))
     (let ((shade (clara.syntax:hint)))
@@ -710,8 +759,11 @@
           (unless (and was (string= (car was) text) (equal (cdr was) cells))
             (clara.draw:draw-cells surface 0 (* r (editor-high editor)) text ink paper font)
             (dolist (cell cells)
-              (clara.draw:draw-cells surface (* (car cell) (editor-wide editor)) (* r (editor-high editor))
-                                     (string (char text (car cell))) (cadr cell) (or (caddr cell) paper) font))
+              (if (eq (cadr cell) :guide)
+                  (clara.draw:fill-rectangle surface (* (car cell) (editor-wide editor)) (* r (editor-high editor))
+                                             1 (editor-high editor) (caddr cell))
+                  (clara.draw:draw-cells surface (* (car cell) (editor-wide editor)) (* r (editor-high editor))
+                                         (string (char text (car cell))) (cadr cell) (or (caddr cell) paper) font)))
             (setf (svref shown r) (cons text cells)))
           (setq lines (cdr lines)))))
     (setf (editor-cursor editor) (- (editor-row editor) (editor-top editor)))

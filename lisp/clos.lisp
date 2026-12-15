@@ -49,12 +49,12 @@
           define-method-combination call-method make-method method-qualifiers
           invalid-method-error method-combination-error method-combination standard
           class-of find-class class-name typep type-of typecase etypecase
-          subtypep deftype check-type coerce
+          subtypep deftype check-type coerce upgraded-complex-part-type
           unsigned-byte signed-byte simple-vector simple-array simple-string
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
-          number real rational integer fixnum character symbol keyword boolean
+          number real integer fixnum bignum ratio character symbol keyword boolean
           single-float double-float short-float long-float
           sequence array package stream satisfies))
 
@@ -367,16 +367,19 @@
            (define-class name 'built-in-class (if parents (mapcar #'find-class parents) (list (find-class 't)))))
           (t nil))))
 
-(defun find-class (name &optional (errorp t))
+;; The third argument is an environment, what a macro gets after
+;; &ENVIRONMENT: a class has its name in every one, so nothing looks at it.
+(defun find-class (name &optional (errorp t) environment)
+  (declare (ignore environment))
   (or (and (symbolp name)
            (or (get name 'class) (implied-class name)))
       (if errorp
           (error "there is no class named ~S" name))))
 
 ;; The class of what is no instance of a class that DEFCLASS defined,
-;; from what the substrate says it is. An integer is a FIXNUM: the
-;; substrate says INTEGER of every one, and there are no larger integers
-;; yet, which would be of another class below INTEGER.
+;; from what the substrate says it is. It says INTEGER of an integer that
+;; fits a word, which is a FIXNUM, and BIGNUM of a longer one: the two
+;; classes below INTEGER, and every integer is of one of them.
 (defun class-of-kind (kind object)
   (cond ((eq kind 'class) (find-class (class-kind object)))
         ((eq kind 'integer) (get 'fixnum 'class))
@@ -397,8 +400,9 @@
 (define-class 't 'built-in-class nil)
 (define-class 'standard-object 'standard-class (list (find-class 't)))
 (dolist (row '((structure-object t)
-               (number t) (real number) (rational real) (integer rational) (fixnum integer)
-               (float real) (single-float float) (double-float float)
+               (number t) (real number) (rational real) (integer rational) (fixnum integer) (bignum integer)
+               (ratio rational)
+               (float real) (complex number) (single-float float) (double-float float)
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
                (array t) (vector array sequence) (string vector) (bit-vector vector)
@@ -440,8 +444,7 @@
 ;;;   MEMBER     and the objects;
 ;;;   SATISFIES  and the name of the function;
 ;;;   INTEGER    and the lowest and the highest that is of it, NIL for
-;;;              none, and (:HUGE bits) for one that is past every integer
-;;;              here;
+;;;              none;
 ;;;   KEYWORD    for the keywords;
 ;;;   CONS       and a form for the CAR and one for the CDR;
 ;;;   ARRAY      and what it holds, CHARACTER, T, BIT, or NIL for any of
@@ -450,45 +453,50 @@
 ;;;              for what is no vector;
 ;;;   VAGUE      and a class and a range as it was written, for the numbers
 ;;;              of that class in the range that are no integers: the
-;;;              floats of it. There are no other such numbers here.
+;;;              ratios and the floats of it;
+;;;   COMPLEX    and the kinds of complex numbers that are of it, as a
+;;;              number of three bits: 1 for those with rational parts, 2
+;;;              for single floats and 4 for double ones.
 ;;;
 ;;; Two forms that are EQUAL are one type, so what cannot be said in full
 ;;; stays in the form as it was written.
 
-;; The integers that there are, which are the type FIXNUM.
+;; The integers that fit a word, which are the type FIXNUM. A longer one
+;; is a BIGNUM.
 (defvar *least* -4611686018427387904)
 (defvar *most* 4611686018427387903)
 
 ;; An end of a range of numbers as it is written: * or nothing for none,
 ;; an integer, or (integer) for one that is itself outside. What comes
 ;; back is the last integer inside, or NIL. A range of numbers that are
-;; not all integers can end at a float as well: FLOATS says so.
-(defun bound (written low &optional floats)
-  (cond ((or (null written) (eq written '*)) nil)
-        ((integerp written) written)
-        ((and (consp written) (integerp (car written)) (null (cdr written)))
-         (if low (1+ (car written)) (1- (car written))))
-        ((and floats (floatp written)) (whole-bound written low nil))
-        ((and floats (consp written) (floatp (car written)) (null (cdr written)))
-         (whole-bound (car written) low t))
-        (floats (error "~S is not where a range of numbers ends: a number is, (number), and *" written))
-        (t (error "~S is not where a range of numbers ends: an integer is, (integer), and *" written))))
+;; not all integers can end at a number that is no integer: KIND says
+;; which, RATIONAL for a ratio and REAL for a ratio or a float.
+(defun bound (written low &optional kind)
+  (flet ((of-kind (number)
+           (if (eq kind 'rational) (rationalp number) (and kind (realp number)))))
+    (cond ((or (null written) (eq written '*)) nil)
+          ((integerp written) written)
+          ((and (consp written) (integerp (car written)) (null (cdr written)))
+           (if low (1+ (car written)) (1- (car written))))
+          ((of-kind written) (whole-bound written low nil))
+          ((and (consp written) (of-kind (car written)) (null (cdr written)))
+           (whole-bound (car written) low t))
+          ((eq kind 'rational)
+           (error "~S is not where a range of rational numbers ends: an integer or a ratio is, (number), and *" written))
+          (kind (error "~S is not where a range of numbers ends: a number is, (number), and *" written))
+          (t (error "~S is not where a range of numbers ends: an integer is, (integer), and *" written)))))
 
-;; The last integer inside a range that ends at a float: the float itself
-;; when it is a whole number and counts, and the next integer inward when
-;; it does not. A float that is past every integer here is refused: the
-;; integers of such a range are ones that are not here, and no form of a
-;; type says so.
-(defun whole-bound (float low outside)
-  (if (or (> float *most*) (< float *least*))
-      (error "TYPEP does not know a range of numbers that ends at ~S yet: it is past every integer here" float))
-  (let* ((whole (floor float)) (rest (- float whole)))
+;; The last integer inside a range that ends at a number which is no
+;; integer, or at a float: the number itself when it is a whole number and
+;; counts, and the next integer inward when it does not.
+(defun whole-bound (number low outside)
+  (let* ((whole (floor number)) (rest (- number whole)))
     (cond (low (if (and (= rest 0) (not outside)) whole (1+ whole)))
           ((and (= rest 0) outside) (1- whole))
           (t whole))))
 
 ;; Whether a number is in a range as it is written: nothing is rounded,
-;; a float and an integer are compared as the numbers that they are.
+;; a float and a rational are compared as the numbers that they are.
 (defun within-p (number low high)
   (and (cond ((or (null low) (eq low '*)) t)
              ((consp low) (> number (car low)))
@@ -499,11 +507,12 @@
 
 ;; Where a range of numbers can end, as it is written.
 (defun end-p (written)
-  (or (null written) (eq written '*) (numberp written)
-      (and (consp written) (numberp (car written)) (null (cdr written)))))
+  (or (null written) (eq written '*) (realp written)
+      (and (consp written) (realp (car written)) (null (cdr written)))))
 
 ;; A type of numbers that are not all integers, with a range or without:
-;; the integers of the range, for a type that has any, and its floats.
+;; the integers of the range, for a type that has any, and its ratios and
+;; floats.
 ;; SHORT-FLOAT is SINGLE-FLOAT and LONG-FLOAT is DOUBLE-FLOAT, as SBCL
 ;; has them.
 (defun number-type (name arguments)
@@ -512,9 +521,9 @@
     (cond ((and (member low '(nil *)) (member high '(nil *)))
            (list 'class class))
           ((eq name 'rational)
-           (list 'or (list 'integer (bound low t) (bound high nil)) (list 'vague class low high)))
+           (list 'or (list 'integer (bound low t 'rational) (bound high nil 'rational)) (list 'vague class low high)))
           ((eq name 'real)
-           (list 'or (list 'integer (bound low t t) (bound high nil t)) (list 'vague class low high)))
+           (list 'or (list 'integer (bound low t 'real) (bound high nil 'real)) (list 'vague class low high)))
           ((and (end-p low) (end-p high))
            (list 'vague class low high))
           (t (error "~S is not where a range of numbers ends: a number is, (number), and *"
@@ -526,12 +535,8 @@
     (cond ((null bits) (list 'integer (if signed nil 0) nil))
           ((not (and (integerp bits) (> bits 0)))
            (error "~S is not a number of bits" written))
-          (signed (cond ((< bits 63) (list 'integer (- (expt 2 (1- bits))) (1- (expt 2 (1- bits)))))
-                        ((= bits 63) (list 'integer *least* *most*))
-                        (t (list 'integer (list :huge bits) (list :huge bits)))))
-          ((< bits 62) (list 'integer 0 (1- (expt 2 bits))))
-          ((= bits 62) (list 'integer 0 *most*))
-          (t (list 'integer 0 (list :huge bits))))))
+          (signed (list 'integer (- (ash 1 (1- bits))) (1- (ash 1 (1- bits)))))
+          (t (list 'integer 0 (1- (ash 1 bits)))))))
 
 ;; The types of numbers that a program names most often for the elements
 ;; of an array, by name, as lisp/boot.lisp knows them (%NUMBER-TYPE-P).
@@ -541,7 +546,41 @@
   (if (consp written)
       (and (member (car written) '(unsigned-byte signed-byte))
            (consp (cdr written)) (integerp (cadr written)) (> (cadr written) 1) (null (cddr written)))
-      (member written '(fixnum integer float single-float double-float number real rational))))
+      (member written '(fixnum bignum integer ratio float single-float double-float number real rational complex))))
+
+;; The kind of a complex number, as the bit that a type has for it: 1 for
+;; rational parts, 2 for single floats and 4 for double ones. The two
+;; parts of one are of a kind (kernel/lisp/builtin.c).
+(defun complex-kind (number)
+  (let ((part (realpart number)))
+    (cond ((rationalp part) 1)
+          ((eq (kind-of part) 'single-float) 2)
+          (t 4))))
+
+;; The kinds of complex numbers that are of the type (COMPLEX part), as
+;; those bits together. Common Lisp has a complex number be of it when its
+;; parts are of the type that the part's type is upgraded to, and SBCL
+;; upgrades to the kinds of real numbers that the type takes anything of:
+;; #C(1/2 2) is a (COMPLEX INTEGER). A type that is not known to hold real
+;; numbers only is refused, as it is there.
+(defun complex-kinds (part)
+  (unless (subtypep part 'real)
+    (error "~S is not a type of real numbers, which the parts of a complex number are" part))
+  (flet ((kind-bit (kind value)
+           (if (subtypep (list 'and part kind) nil) 0 value)))
+    (+ (kind-bit 'rational 1) (kind-bit 'single-float 2) (kind-bit 'double-float 4))))
+
+(defun upgraded-complex-part-type (type &optional environment)
+  (declare (ignore environment))
+  (case (complex-kinds type)
+    (0 nil)
+    (1 'rational)
+    (2 'single-float)
+    (3 '(or single-float rational))
+    (4 'double-float)
+    (5 '(or double-float rational))
+    (6 'float)
+    (t 'real)))
 
 ;; What is said of the elements of an array, as the kind of array that
 ;; holds them: CHARACTER for a type of characters, which is a string, BIT
@@ -594,6 +633,10 @@
     (bit '(integer 0 1))
     (integer (list 'integer (bound (car arguments) t) (bound (cadr arguments) nil)))
     ((rational real float single-float double-float short-float long-float) (number-type name arguments))
+    (complex (let ((kinds (if (or (null arguments) (eq (car arguments) '*)) 7 (complex-kinds (car arguments)))))
+               (if (= kinds 7)
+                   (list 'class (find-class 'complex))
+                   (list 'complex kinds))))
     (mod (if (and (integerp (car arguments)) (> (car arguments) 0))
              (list 'integer 0 (1- (car arguments)))
              (error "~S is not a type: MOD takes an integer above 0" (cons name arguments))))
@@ -636,9 +679,10 @@
                            (or (not (integerp (cadr form))) (>= object (cadr form)))
                            (or (not (integerp (caddr form))) (<= object (caddr form)))))
              (keyword (keywordp object))
-             (vague (and (floatp object)
+             (vague (and (realp object) (not (integerp object))
                          (subclass-p (class-of object) (cadr form))
                          (within-p object (caddr form) (cadddr form))))
+             (complex (and (complexp object) (/= (logand (cadr form) (complex-kind object)) 0)))
              (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
              (array (let ((shape (cadddr form)))
                       (and (arrayp object)
@@ -665,15 +709,18 @@
              (unless (or (eq (car wanted) '*) (eql (car wanted) (car sizes)))
                (return nil))))))
 
-(defun typep (object type)
+(defun typep (object type &optional environment)
+  (declare (ignore environment))
   (cond ((class-p type) (subclass-p (class-of object) type))
         ((and type (symbolp type) (get type 'class)) (subclass-p (class-of object) (get type 'class)))
         (t (holds-p object (canonical type)))))
 
 ;; (deftype name (parameter...) form...): the name is a type from then on,
 ;; the one that the forms give, and with arguments, (name argument...),
-;; when it has parameters. One that can be left out is * when it is, as
-;; in the types of the language's own.
+;; when it has parameters. The parameters are a macro's: one can be a
+;; list, which takes an argument apart (Julio's issue #307). One that can
+;; be left out is * when it is, as in the types of the language's own,
+;; inside such a list as well.
 (defun define-type (name function)
   (cond ((not (and name (symbolp name)))
          (error "~S cannot be the name of a type" name))
@@ -684,16 +731,55 @@
   (setf (get name 'deftype) function)
   name)
 
-(defmacro deftype (name lambda-list &body body)
+;; The parameters of a DEFTYPE with * written out for each that can be
+;; left out and says nothing else: a name after &OPTIONAL or &KEY, or a
+;; list of a name alone. A parameter that is a list where a name could
+;; stand takes an argument apart, and is gone through the same way.
+(defun starred-parameters (lambda-list)
   (let ((parameters nil) (stage 0))
-    (dolist (parameter lambda-list)
-      (cond ((member parameter '(&optional &key)) (setq stage 1))
-            ((member parameter '(&rest &body &aux &allow-other-keys)) (setq stage 2)))
-      (push (if (and (= stage 1) (symbolp parameter) (not (member parameter '(&optional &key))))
-                (list parameter ''*)
-                parameter)
-            parameters))
-    `(define-type ',name (lambda ,(reverse parameters) ,@body))))
+    (do ((rest lambda-list (cdr rest))) ((atom rest) (nconc (nreverse parameters) rest))
+      (let ((parameter (car rest)))
+        (cond ((member parameter '(&optional &key)) (setq stage 1))
+              ((member parameter '(&rest &body &aux &allow-other-keys &whole &environment)) (setq stage 2)))
+        (push (cond ((member parameter '(&optional &key &rest &body &aux &allow-other-keys &whole &environment))
+                     parameter)
+                    ((= stage 0) (if (consp parameter) (starred-parameters parameter) parameter))
+                    ((= stage 2) parameter)
+                    ((symbolp parameter) (list parameter ''*))
+                    ((null (cdr parameter)) (list (starred-name (car parameter)) ''*))
+                    (t (cons (starred-name (car parameter)) (cdr parameter))))
+              parameters)))))
+
+;; The name of a parameter that can be left out: a name, a list that takes
+;; the argument apart, or after &KEY (keyword name), where the name can be
+;; such a list.
+(defun starred-name (name)
+  (cond ((atom name) name)
+        ((and (keywordp (car name)) (consp (cdr name)) (null (cddr name)))
+         (list (car name) (if (consp (cadr name)) (starred-parameters (cadr name)) (cadr name))))
+        (t (starred-parameters name))))
+
+(defmacro deftype (name lambda-list &body body)
+  (let ((arguments (gensym)) (outside nil)
+        (documentation (if (and (stringp (car body)) (cdr body)) (list (car body)))))
+    ;; &WHOLE, at the front, is the type as it was written, the name with its arguments, and
+    ;; &ENVIRONMENT is NIL: DESTRUCTURING-BIND has neither of the two that way
+    (when (and (consp lambda-list) (eq (car lambda-list) '&whole))
+      (push (list (cadr lambda-list) `(cons ',name ,arguments)) outside)
+      (setq lambda-list (cddr lambda-list)))
+    (do ((rest lambda-list (cdr rest)) (kept nil))
+        ((atom rest) (setq lambda-list (nconc (nreverse kept) rest)))
+      (cond ((eq (car rest) '&environment)
+             (push (list (cadr rest) nil) outside)
+             (setq rest (cdr rest)))
+            (t (push (car rest) kept))))
+    (when documentation
+      (setq body (cdr body)))
+    `(define-type ',name
+       (lambda (&rest ,arguments)
+         ,@documentation
+         (let ,outside
+           (destructuring-bind ,(starred-parameters lambda-list) ,arguments ,@body))))))
 
 ;; (check-type place type): nothing when the value of the place is of the
 ;; type, and an error that says what it is and what it should be when it
@@ -731,31 +817,29 @@
 ;;; A set has seven parts, since there are seven kinds of object that a
 ;;; type can tell apart one by one or range by range:
 ;;;
-;;;   the integers, as (below ranges above): the ranges of the integers
-;;;     that there are, (low . high) in order and apart, and whether the
-;;;     integers below and above them all are in it, which Common Lisp has
-;;;     and this system has not yet;
+;;;   the integers, as ranges, (low . high) in order and apart: NIL is
+;;;     the low end of one that has none, and the high end likewise, so
+;;;     ((NIL)) is every integer;
 ;;;   the characters, the keywords and the other symbols, each as the ones
 ;;;     that are in it, (NIL . in), or the ones that are not, (T . out);
 ;;;   the conses, as products: (car . cdr), each a set, or T for all;
 ;;;   the arrays, four kinds of them, strings and others, simple or not,
 ;;;     each as (lengths . many): the lengths of its vectors, in or out
 ;;;     as above, and whether its arrays that are no vectors are in it;
-;;;   and whatever else there is, by classes: a list of (in . out), each
-;;;     standing for the objects that are of every class of IN and of
-;;;     none of OUT.
+;;;   whatever else there is that is no complex number, by classes: a list
+;;;     of (in . out), each standing for the objects that are of every
+;;;     class of IN and of none of OUT;
+;;;   and the complex numbers, three kinds of them, as a number of three
+;;;     bits: 1 for those with rational parts, 2 for single floats and 4
+;;;     for double ones.
 ;;;
-;;; What is no vector, an array that is not simple, a number that is
-;;; neither an integer nor a float and an integer that is no fixnum are
-;;; not to be had here, and are in the sets all the same: a type means
-;;; what it means in Common Lisp, so INTEGER is not inside FIXNUM, and
-;;; VECTOR not inside SIMPLE-VECTOR.
+;;; The numbers are the real ones and the complex ones and no others, so
+;;; NUMBER is REAL and COMPLEX together, and is not inside REAL.
 ;;;
 ;;; Some types have no set. What a function of SATISFIES says is not
 ;;; known, a MEMBER of something that is no integer, character or symbol
-;;; is one object of endlessly many alike, a range that ends past the
-;;; integers that are here cannot be written down, and the floats of a
-;;; range are not counted out: a set has the floats of a class or none.
+;;; is one object of endlessly many alike, and the floats of a range are
+;;; not counted out: a set has the floats of a class or none.
 ;;; Such a type is given a set that is too large, or one that is too
 ;;; small, as the question needs it (OVER): the first is inside the second
 ;;; for certain when even the too large first is inside the too small
@@ -780,40 +864,46 @@
 (defun fc-empty-p (set)
   (and (null (car set)) (null (cdr set))))
 
-;; Ranges of integers, two lists of them as one: in order, and apart.
+;; Ranges of integers, two lists of them as one: in order, and apart. A
+;; range that has no low end comes before every other, and one that has
+;; no high end takes in all that begin after it does.
 (defun merged (some others)
   (let ((result nil))
-    (dolist (range (sort (append (copy-list some) (copy-list others)) (lambda (one other) (< (car one) (car other)))))
+    (dolist (range (sort (append (copy-list some) (copy-list others))
+                         (lambda (one other)
+                           (and (car other) (or (null (car one)) (< (car one) (car other)))))))
       (let ((last (car result)))
-        (cond ((and last (or (= (cdr last) *most*) (<= (car range) (1+ (cdr last)))))
-               (when (> (cdr range) (cdr last))
+        (cond ((and last (or (null (cdr last)) (null (car range)) (<= (car range) (1+ (cdr last)))))
+               (when (and (cdr last) (or (null (cdr range)) (> (cdr range) (cdr last))))
                  (setq result (cons (cons (car last) (cdr range)) (cdr result)))))
               (t (push range result)))))
     (reverse result)))
 
-;; The integers that there are and that are in none of the ranges.
+;; The integers that are in none of the ranges, which are in order and
+;; apart. FROM is the first integer that no range has been seen to hold,
+;; and :NONE where there is none: before the first range, and after one
+;; that has no high end.
 (defun gaps (ranges)
-  (let ((result nil) (from *least*) (done nil))
+  (let ((result nil) (from nil) (first t))
     (dolist (range ranges)
-      (when (> (car range) from)
+      (when (car range)
         (push (cons from (1- (car range))) result))
-      (if (= (cdr range) *most*)
-          (setq done t)
-          (setq from (1+ (cdr range)))))
-    (unless done
-      (push (cons from *most*) result))
-    (reverse result)))
+      (setq from (if (cdr range) (1+ (cdr range)) :none)
+            first nil))
+    (cond (first (list (cons nil nil)))
+          ((eq from :none) (reverse result))
+          (t (reverse (cons (cons from nil) result))))))
 
 ;; A part of a set is given another value.
 (defun put (set place value)
   (rplaca (nthcdr place set) value))
 
 (defun nothing ()
-  (list (list nil nil nil) (cons nil nil) (cons nil nil) (cons nil nil) nil
+  (list nil (cons nil nil) (cons nil nil) (cons nil nil) nil
         (list (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
               (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
               (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil)))
-        nil))
+        nil 0))
 
 ;; A part of a product: a set, or T for everything.
 (defun part-not (part)
@@ -866,10 +956,10 @@
     result))
 
 (defun integers-not (integers)
-  (list (not (car integers)) (gaps (cadr integers)) (not (caddr integers))))
+  (gaps integers))
 
 (defun integers-or (some others)
-  (list (or (car some) (car others)) (merged (cadr some) (cadr others)) (or (caddr some) (caddr others))))
+  (merged some others))
 
 ;; The arrays of a set are six kinds: strings, vectors of anything and
 ;; vectors of bits, each simple or not. A kind is two sets of numbers:
@@ -893,14 +983,15 @@
 
 (defun set-not (set)
   (list (integers-not (car set)) (fc-not (cadr set)) (fc-not (caddr set)) (fc-not (cadddr set))
-        (products-not (nth 4 set)) (arrays-not (nth 5 set)) (classes-not (nth 6 set))))
+        (products-not (nth 4 set)) (arrays-not (nth 5 set)) (classes-not (nth 6 set)) (- 7 (nth 7 set))))
 
 (defun set-or (set other)
   (list (integers-or (car set) (car other))
         (fc-or (cadr set) (cadr other)) (fc-or (caddr set) (caddr other)) (fc-or (cadddr set) (cadddr other))
         (append (nth 4 set) (nth 4 other))
         (arrays-or (nth 5 set) (nth 5 other))
-        (append (nth 6 set) (nth 6 other))))
+        (append (nth 6 set) (nth 6 other))
+        (logior (nth 7 set) (nth 7 other))))
 
 ;; What is in both: the conses and the classes directly, and the other
 ;; parts as what is not outside either.
@@ -909,7 +1000,8 @@
         (fc-and (cadr set) (cadr other)) (fc-and (caddr set) (caddr other)) (fc-and (cadddr set) (cadddr other))
         (products-and (nth 4 set) (nth 4 other))
         (arrays-not (arrays-or (arrays-not (nth 5 set)) (arrays-not (nth 5 other))))
-        (classes-and (nth 6 set) (nth 6 other))))
+        (classes-and (nth 6 set) (nth 6 other))
+        (logand (nth 7 set) (nth 7 other))))
 
 ;; Whether a class can have a class of a program's below it beside
 ;; another: a class that DEFCLASS made can, and a type of condition.
@@ -934,8 +1026,8 @@
     (if unknown :unknown :not-empty)))
 
 (defun set-empty (set)
-  (let ((integers (car set)) (unknown nil))
-    (when (or (car integers) (cadr integers) (caddr integers)
+  (let ((unknown nil))
+    (when (or (car set) (/= (nth 7 set) 0)
               (not (fc-empty-p (cadr set))) (not (fc-empty-p (caddr set))) (not (fc-empty-p (cadddr set)))
               (some (lambda (kind) (not (and (fc-empty-p (car kind)) (fc-empty-p (cdr kind))))) (nth 5 set)))
       (return-from set-empty :not-empty))
@@ -954,7 +1046,7 @@
 ;; spread over the parts; any other is a class among the rest.
 (defun class-set (class)
   (let ((set (nothing)) (name (class-name class)) (all (cons t nil)))
-    (flet ((integers () (put set 0 (list t (list (cons *least* *most*)) t)))
+    (flet ((integers () (put set 0 (list (cons nil nil))))
            (symbols (keys rest) (put set 2 keys) (put set 3 rest))
            (conses () (put set 4 (list (cons t t))))
            (arrays (elements many)
@@ -964,20 +1056,25 @@
                                       (cons (cons nil nil) (cons nil nil))))
                                 '(character character t t bit bit))))
            (others () (put set 6 (list (cons (list class) nil))))
-           ;; The floats are the single ones and the double ones and no others, and the numbers that are
-           ;; REAL are those and the rational ones: said here, since no list of classes says that two
+           ;; The floats are the single ones and the double ones and no others, the rational numbers are
+           ;; the integers and the ratios, the numbers that are REAL are those and the floats, and the
+           ;; numbers are those and the complex ones: said here, since no list of classes says that two
            ;; classes are all there is of a third.
+           (ratios () (put set 6 (append (nth 6 set) (list (cons (list (find-class 'ratio)) nil)))))
            (floats () (put set 6 (append (nth 6 set)
                                          (list (cons (list (find-class 'single-float)) nil)
                                                (cons (list (find-class 'double-float)) nil))))))
       (if (eq (get name 'class) class)
           (case name
             ((t) (setq set (set-not set)))
-            ((number rational) (integers) (others))
-            (real (integers) (put set 6 (list (cons (list (find-class 'rational)) nil))) (floats))
+            (number (integers) (ratios) (floats) (put set 7 7))
+            (complex (put set 7 7))
+            (rational (integers) (ratios))
+            (real (integers) (ratios) (floats))
             (float (floats))
             (integer (integers))
-            (fixnum (put set 0 (list nil (list (cons *least* *most*)) nil)))
+            (fixnum (put set 0 (list (cons *least* *most*))))
+            (bignum (put set 0 (list (cons nil (1- *least*)) (cons (1+ *most*) nil))))
             (character (put set 1 all))
             (symbol (symbols all all))
             (null (symbols (cons nil nil) (cons nil (list nil))))
@@ -1009,17 +1106,14 @@
              (member (let ((set (nothing)))
                        (dolist (object (cdr form) set)
                          (cond ((integerp object)
-                                (put set 0 (list nil (merged (cadr (car set)) (list (cons object object))) nil)))
+                                (put set 0 (merged (car set) (list (cons object object)))))
                                ((characterp object) (put set 1 (fc-or (cadr set) (cons nil (list object)))))
                                ((keywordp object) (put set 2 (fc-or (caddr set) (cons nil (list object)))))
                                ((symbolp object) (put set 3 (fc-or (cadddr set) (cons nil (list object)))))
                                (over (setq set (set-or set (class-set (class-of object)))))))))
              (integer (let ((set (nothing)) (low (cadr form)) (high (caddr form)))
-                        (put set 0 (list (or (null low) (and over (consp low)))
-                                         (let ((from (if (integerp low) low *least*))
-                                               (to (if (integerp high) high *most*)))
-                                           (if (<= from to) (list (cons from to))))
-                                         (or (null high) (and over (consp high)))))
+                        (unless (and low high (> low high))
+                          (put set 0 (list (cons low high))))
                         set))
              (keyword (let ((set (nothing)))
                         (put set 2 (cons t nil))
@@ -1040,9 +1134,12 @@
                                                (cons (cons nil nil) (cons nil nil))))
                                          '(character character t t bit bit)))
                       set))
+             (complex (let ((set (nothing)))
+                        (put set 7 (cadr form))
+                        set))
              (vague (if over
                         (let ((set (class-set (cadr form))))
-                          (put set 0 (list nil nil nil))
+                          (put set 0 nil)
                           set)
                         (nothing)))
              (t (if over (set-not (nothing)) (nothing)))))))
@@ -1066,7 +1163,10 @@
 ;;; otherwise an object of the type that is made of it: a list, a string
 ;;; or a vector with the elements of another sequence, the character that
 ;;; a string or a symbol of one letter stands for, the function of a name
-;;; or of a LAMBDA form, the float that is nearest to a number.
+;;; or of a LAMBDA form, the float that is nearest to a number, the complex
+;;; number that a number is with floats for parts or beside no imaginary
+;;; part. The last is the number itself for a rational: Common Lisp has no
+;;; complex number that is a rational, so (coerce 1 'complex) is 1.
 
 (defun elements (sequence)
   (if (listp sequence)
@@ -1105,38 +1205,51 @@
            (symbol-function object))
           ((and (consp object) (eq (car object) 'lambda) (subtypep type 'function))
            (eval (list 'function object)))
-          ((and (numberp object) (subtypep type 'single-float))
+          ((and (realp object) (subtypep type 'single-float))
            (float object 1.0))
-          ((and (numberp object) (subtypep type 'double-float))
+          ((and (realp object) (subtypep type 'double-float))
            (float object 1.0d0))
-          ((and (integerp object) (subtypep type 'float))
+          ((and (rationalp object) (subtypep type 'float))
            (float object))
+          ((and (numberp object) (subtypep type '(complex single-float)))
+           (complex (float (realpart object) 1.0) (float (imagpart object) 1.0)))
+          ((and (numberp object) (subtypep type '(complex double-float)))
+           (complex (float (realpart object) 1.0d0) (float (imagpart object) 1.0d0)))
+          ((and (numberp object) (subtypep type '(complex float)))
+           (complex (float (realpart object) 1.0) (float (imagpart object) 1.0)))
+          ((and (realp object) (subtypep type 'complex))
+           (complex object))
           (t (error "~S cannot be made into the type ~S" object type)))))
 
 (defun coerce (object type)
   (if (typep object type)
       object
       (let ((made (made-of object type)))
-        (unless (typep made type)
+        (unless (or (typep made type) (and (rationalp object) (eql made object)))
           (error "~S cannot be made into the type ~S" object type))
         made)))
 
 ;; TYPE-OF answers as SBCL does (Julio's issue #325). An integer that is
 ;; not negative is of (INTEGER 0 4611686018427387903), and a 0 or a 1 of
-;; BIT; one below zero is a FIXNUM. An array says what it holds and how
+;; BIT; one below zero is a FIXNUM. One that is too long for a word is of
+;; (INTEGER 4611686018427387904) when it is above zero, and a BIGNUM
+;; below. An array says what it holds and how
 ;; long each dimension is: a fill pointer does not shorten one. T is a
 ;; BOOLEAN and a keyword a KEYWORD. A character that every Common Lisp
 ;; has is a STANDARD-CHAR, any other of ASCII's a BASE-CHAR, and the rest
 ;; are CHARACTERs: SBCL calls those EXTENDED-CHAR, and here there is one
 ;; kind of character. A function that is compiled is a
-;; COMPILED-FUNCTION. Anything else is of the class that it is an
-;; instance of, by that class's name.
+;; COMPILED-FUNCTION. A complex number says what its parts are: (COMPLEX
+;; RATIONAL), (COMPLEX SINGLE-FLOAT) or (COMPLEX DOUBLE-FLOAT). Anything
+;; else is of the class that it is an instance of, by that class's name.
 (defun type-of (object)
   (let ((kind (kind-of object)))
     (cond ((eq kind 'integer)
            (cond ((or (eql object 0) (eql object 1)) 'bit)
                  ((> object 0) (list 'integer 0 *most*))
                  (t 'fixnum)))
+          ((eq kind 'bignum)
+           (if (> object 0) (list 'integer (1+ *most*)) 'bignum))
           ((eq kind 'symbol)
            (cond ((eq object t) 'boolean)
                  ((keywordp object) 'keyword)
@@ -1147,6 +1260,8 @@
                  (t 'character)))
           ((eq kind 'function)
            (if (compiled-function-p object) 'compiled-function 'function))
+          ((eq kind 'complex)
+           (list 'complex (case (complex-kind object) (1 'rational) (2 'single-float) (t 'double-float))))
           ((member kind '(string vector bit-vector array))
            (let ((simple (simple-p object)) (dimensions (array-dimensions object))
                  (elements (element-kind-of object)))

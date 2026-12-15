@@ -34,7 +34,7 @@ FACT
 > (fact 20)
 2432902008176640000
 > (fact 21)
-error: the result is an integer too large for a fixnum, and there are no larger integers yet
+51090942171709440000
 > (list (compiled-function-p #'fact) (compiled-function-p (eval '(lambda (n) n))) (compile 'fact) (fact 20))
 (T T FACT 2432902008176640000)
 > (disassemble 'fact)
@@ -55,7 +55,7 @@ FACT: 1 local variable, 4 words of stack, translated for the processor
 13  RETURN
 NIL
 > (fact 21)
-error: the result is an integer too large for a fixnum, and there are no larger integers yet
+51090942171709440000
 > (list (clara.native:translated-p 'fact) (clara.native:translated-p 'mapcar) clara.native:*translate* (fact 20))
 (T T T 2432902008176640000)
 > (setq clara.native:*translate* nil)
@@ -108,12 +108,12 @@ POINT
 *DEPTH*
 > (defun depth () *depth*)
 DEPTH
-> (car '(a . b)) 'hello "world" #\! (values) (list 1/2)
+> (car '(a . b)) 'hello "world" #\! (values) (list 1/0)
 A
 HELLO
 "world"
 #\!
-error: a ratio, which this Lisp does not have yet, at line 1, column 50
+error: a ratio whose denominator is zero, at line 1, column 50
 > (defun forever (n) (+ 1 (forever n)))
 FOREVER
 > (forever 1)
@@ -606,6 +606,38 @@ NIL
 (T NIL NIL)
 > (delete-file "/notes.txt")
 error: there is no file /notes.txt
+> (list (with-open-file (out "/first.txt" :direction :output) (write-line "what it holds" out))
+        (with-open-file (out "/other.txt" :direction :output) (write-line "another" out)))
+("what it holds" "another")
+> (multiple-value-list (rename-file "/first.txt" "second name.txt"))     ; a file gets another name, in the directory it is in
+("/second name.txt" "/first.txt" "/second name.txt")
+> (list (probe-file "/first.txt")                                        ; its own name in other letters is taken
+        (multiple-value-list (rename-file "/SECOND NAME.TXT" "/Second Name.txt")) (directory "/*.txt"))
+(NIL ("/Second Name.txt" "/second name.txt" "/Second Name.txt") ("/other.txt" "/Second Name.txt"))
+> (list (clara.fat:make-directory "/box") (multiple-value-list (rename-file "/box" "crate"))) ; a directory, where it is
+("/box" ("/crate" "/box/" "/crate/"))
+> (list (multiple-value-list (rename-file "/Second Name.txt" "/crate/third.txt"))  ; and a file goes into another directory
+        (directory "/crate/*") (directory "/*.txt"))                               ; of its volume
+(("/crate/third.txt" "/Second Name.txt" "/crate/third.txt") ("/crate/third.txt") ("/other.txt"))
+> (with-open-file (in "/crate/third.txt") (read-line in))
+"what it holds"
+NIL
+> (list (rename-file "/crate/third.txt" "fourth.txt")                    ; a new name without a directory is in the
+        (rename-file "/crate/FOURTH.TXT" "third.txt"))                   ; directory of the old one
+("/crate/fourth.txt" "/crate/third.txt")
+> (rename-file "/other.txt" "/crate/THIRD.TXT")
+error: there is /crate/THIRD.TXT already
+> (rename-file "/crate" "/clara/crate")
+error: /crate is a directory, and stays in the directory that it is in
+> (rename-file "/nothing.txt" "something.txt")
+error: there is no file /nothing.txt
+> (rename-file "/crate/third.txt" "not: a name")
+error: "not: a name" cannot be the name of a file: it has #\: in it
+> (rename-file 'first "x")
+error: the name of a file is a string, and FIRST is not one
+> (list (delete-file "/crate/third.txt") (delete-file "/other.txt") (clara.fat:remove-directory "/crate")
+        (directory "/*.txt"))
+(T T "/crate" NIL)
 > (with-open-file (out "/clara/kept.lisp" :direction :output)
     (format out "(defvar *from-a-file* ~S)~%(defvar *its-names* (list *load-pathname* *load-truename*))~%"
             "written by ClaraOS"))
@@ -754,11 +786,13 @@ OK
 > (defun shows (row says &rest tints)                                   ; a row of the window on top begins with that,
     (let* ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; a parenthesis of TINTS in the colour
            (width (* 8 (length says))) (scratch (clara.draw:allocate-surface width 16)) (same t) ; of its level: (column
-           (paper (clara.draw:color 30 27 46)))                                  ; level), and a third for the hint
+           (paper (clara.draw:color 30 27 46)))                                  ; level), and a third for the hint;
       (clara.draw:draw-text scratch 0 0 says (clara.draw:color 232 227 244) paper)
-      (dolist (tint tints)
-        (clara.draw:draw-text scratch (* 8 (car tint)) 0 (string (char says (car tint))) (clara.syntax:color (cadr tint))
-                              (if (cddr tint) (clara.syntax:hint) paper)))
+      (dolist (tint tints)                                                       ; (column nil) is a guide in a blank
+        (if (cadr tint)
+            (clara.draw:draw-text scratch (* 8 (car tint)) 0 (string (char says (car tint))) (clara.syntax:color (cadr tint))
+                                  (if (cddr tint) (clara.syntax:hint) paper))
+            (clara.draw:fill-rectangle scratch (* 8 (car tint)) 0 1 16 (clara.syntax:guide))))
       (dotimes (y 16)
         (dotimes (x width)
           (unless (= (clara.draw:pixel scratch x y) (clara.draw:pixel face x (+ (* 16 row) y)))
@@ -871,8 +905,17 @@ OK
 ^T 0
 ^T (k)
 (T OK T T T)
+> (list (until (shows 23 "        " '(2 nil))) (shows 22 "> (list 1" '(2 0)) ; a line that goes on inside a form begins
+        (= (clara.draw:pixel (clara.windows:window-surface (clara.windows:focused-window)) 64 383) ; where the convention
+           (clara.draw:color 232 227 244)))                              ; has it, behind the guide of the parenthesis
+^T (list 1
+(OK T T)
+> (list (clara:wait-event *seen* 60000) (until (bar-p)) (shows 21 "        (k))" '(2 nil) '(8 1) '(10 1) '(11 0))
+        (shows 22 "(1 K) "))                                             ; and the form is read with the blanks in it
+^T (k))
+(T OK T T)
 > (clara.terminal:history)                                               ; what was read in a window, the newest line first
-("(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
+("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
 > (defvar *window* (clara.windows:open-window "A picture" 200 120 :x 500 :y 400))
 *WINDOW*
 > (list (picture (clara.windows:window-surface *window*)) (clara.windows:show *window*) (clara.windows:show *window*)
@@ -938,13 +981,14 @@ OK
 (PUT-BACK OK T)
 > (list 'another (clara:thread-alive-p (clara.windows:launch "Emma")) (fboundp 'hi))
 (ANOTHER T NIL)
-> (list 'begun (cursor-at 0 1))
+> (list 'begun (cursor-at 4 1))                                          ; Enter inside a form: where its next line begins,
 ^T (defun hi
 (BEGUN OK)
-> (list 'ended (cursor-at 0 2))
+> (list 'ended (cursor-at 0 2))                                          ; and after the line that closes it: at the margin
 ^T () 'there)
 (ENDED OK)
-> (list (shows 0 "(defun hi" '(0 0)) (shows 1 "() 'there)" '(0 1) '(1 1) '(9 0))) ; each pair in the colour of its level
+> (list (shows 0 "(defun hi" '(0 0))                                     ; each pair in the colour of its level, and the
+        (shows 1 "    () 'there)" '(0 nil) '(4 1) '(5 1) '(13 0)))       ; guide of the first in the blanks under it
 (T T)
 > (until (shows 0 "(defun hi" '(0 0 t)))                                 ; the cursor behind the last: the hint, under the first
 ^M sendkey up
@@ -967,6 +1011,33 @@ OK
 > (list (clara.windows:unload-application "Emma") (find-package "CLARA.EMMA")
         (mapcar #'clara.windows:window-title (clara.windows:windows)))
 ("Emma" NIL ("Jaid - /" "REPL"))
+> (with-open-file (out "/zz-load.lisp" :direction :output) (write-line "(defun from-jaid () 'loaded)" out))
+"(defun from-jaid () 'loaded)"
+> (list (fboundp 'from-jaid) (until (fboundp 'from-jaid)) (from-jaid))   ; Jaid reads its directory again, and Ctrl-L loads
+^M sendkey ctrl-r
+^M sendkey end
+^M sendkey ctrl-l
+(NIL OK LOADED)
+> (list (until (probe-file "/zz-named.lisp")) (probe-file "/zz-load.lisp")) ; Ctrl-N asks for another name, with the one that
+^M sendkey ctrl-n
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^T named.lisp
+(OK NIL)
+> (until (equal (directory "/zz-*") '("/zz-named.lisP")))                ; the file has there to begin with. Its own name
+^M sendkey ctrl-n
+^M sendkey backspace
+^T P
+OK
+> (list (delete-file "/zz-named.lisP") (fmakunbound 'from-jaid))         ; in other letters is another name
+(T FROM-JAID)
 > (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("REPL" "Jaid - /")))
 ^M sendkey alt-tab
 OK
@@ -1016,22 +1087,53 @@ OK
 > (pointer-at (- (clara.draw:surface-width (clara.draw:screen)) 425) 30 0)
 ^M mouse_move -24 -270
 OK
+> (defun bar-is (&rest places)                                           ; the bar has the title of every window, in
+    (let ((screen (clara.draw:screen)))                                  ; places of 144 pixels from its button on: the
+      (until (equal places                                               ; ground of each, from the left
+                    (loop for place in places
+                          for x from 117 by 144
+                          collect (let ((pixel (clara.draw:pixel screen x 3)))
+                                    (cond ((= pixel (clara.draw:color 255 184 108)) 'lit)
+                                          ((= pixel (clara.draw:color 74 68 102)) 'dim)
+                                          ((= pixel (clara.draw:color 30 27 46)) 'bar))))))))
+BAR-IS
+> (list (mapcar #'clara.windows:window-title (clara.windows:windows))    ; the window that was opened last has the focus,
+        (bar-is 'dim 'lit))                                              ; and its title is the one that is lit
+(("Wide" "REPL") OK)
 > (list 'minimized (until (equal (mapcar #'clara.windows:window-title (clara.windows:minimized-windows)) '("Wide")))
         (mapcar #'clara.windows:window-title (clara.windows:windows))   ; the box before that one: it is off the screen,
-        (= (clara.draw:pixel (clara.draw:screen) 112 10) (clara.draw:color 74 68 102))) ; and the bar has a place for it
+        (bar-is 'lit 'bar)                                               ; its title stays, on the bar's own ground,
+        (= (clara.draw:pixel (clara.draw:screen) 256 10) (clara.draw:color 74 68 102))) ; in the place that it has
 ^M mouse_button 1
-(MINIMIZED OK ("REPL") T)
-> (pointer-at 130 10 0)
+(MINIMIZED OK ("REPL") OK T)
+> (pointer-at 274 10 0)
 ^M mouse_button 0
 ^M mouse_move -2000 -20
-^M mouse_move 130 0
+^M mouse_move 274 0
 OK
 > (list 'back (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("Wide" "REPL")))
-        (equal (size) (wide 402)))                                       ; its title in the bar: back, as it was
+        (equal (size) (wide 402)) (bar-is 'dim 'lit))                    ; its title in the bar: back, as it was
 ^M mouse_button 1
-(BACK OK T)
+(BACK OK T OK)
+> (pointer-at 130 10 0)                                                  ; the title of the REPL, which lies under it
+^M mouse_button 0
+^M mouse_move -144 0
+OK
+> (list 'on-top (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("REPL" "Wide")))
+        (bar-is 'lit 'dim)                                               ; a click there brings the REPL to the top,
+        (mapcar #'clara.windows:window-title (clara.windows:minimized-windows))) ; and takes no window off the screen
+^M mouse_button 1
+(ON-TOP OK OK NIL)
+> (pointer-at 274 10 0)                                                  ; and a click on the other title brings that
+^M mouse_button 0
+^M mouse_move 144 0
+OK
+> (list 'under (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("Wide" "REPL")))
+        (bar-is 'dim 'lit))                                              ; window to the top again
+^M mouse_button 1
+(UNDER OK OK)
 > (let ((window (clara.terminal:terminal-window *wide*)))                ; and by its name: the size that it had
-    (list (pointer-at 130 10 0) (clara.windows:window-p (clara.windows:resize-window window 320 64)) (size)
+    (list (pointer-at 274 10 0) (clara.windows:window-p (clara.windows:resize-window window 320 64)) (size)
           (until (and (shows 0 (subseq *digits* 40 80)) (shows 3 (subseq *digits* 160))))
           (clara.windows:close-window window) (mapcar #'clara.windows:window-title (clara.windows:windows))))
 ^M mouse_button 0

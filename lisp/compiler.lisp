@@ -103,8 +103,9 @@
 
 ;; What is in sight where a form stands: the variables and the functions by
 ;; their names, a variable being (:SYMBOL-MACRO . form) when it is a name of
-;; SYMBOL-MACROLET's, and a function being a variable too or (:MACRO .
-;; function) for one of MACROLET; the blocks; the tags, each as (tag tagbody number); the
+;; SYMBOL-MACROLET's and :SPECIAL when a declaration made the name special
+;; there, and a function being a variable too or (:MACRO . function) for
+;; one of MACROLET; the blocks; the tags, each as (tag tagbody number); the
 ;; function that the form is part of; and the barrier, which is another
 ;; object wherever a jump out would leave something undone.
 (defstruct env (variables nil) (functions nil) (blocks nil) (tags nil) (fn nil) (barrier nil))
@@ -145,20 +146,25 @@
 ;; A name gets a binding. What stands for it from here on: the name itself
 ;; when it is a special variable, and otherwise a new variable in a slot,
 ;; which is in sight in ENV from now on. ENV is the caller's to change.
-(defun bind-name (name env &optional slot)
+;; SPECIALS are the names that the declarations of the body make special
+;; (BODY-SPECIALS): a binding of one of them is a dynamic one, and the name
+;; means the dynamic variable from here on.
+(defun bind-name (name env &optional slot specials)
   (unless (and (symbolp name) (not (eq (clara:variable-kind name) :constant)))
     (problem :error "~S cannot be the name of a variable" name))
-  (if (clara:variable-kind name)
-      name
-      (let ((variable (make-var :name name :fn (env-fn env) :slot (or slot (new-slot (env-fn env))))))
-        (setf (env-variables env) (cons (cons name variable) (env-variables env)))
-        variable)))
+  (cond ((clara:variable-kind name) name)
+        ((member name specials)
+         (setf (env-variables env) (cons (cons name :special) (env-variables env)))
+         name)
+        (t (let ((variable (make-var :name name :fn (env-fn env) :slot (or slot (new-slot (env-fn env))))))
+             (setf (env-variables env) (cons (cons name variable) (env-variables env)))
+             variable))))
 
 (defun convert-variable (name env)
   (cond ((or (null name) (eq name t) (keywordp name)) (list :const name))
         ((clara:variable-kind name) (list :special name))
         (t (let ((found (assoc name (env-variables env))))
-             (cond ((null found) (list :special name))
+             (cond ((or (null found) (eq (cdr found) :special)) (list :special name))
                    ((consp (cdr found)) (convert (cddr found) env)) ; the form that SYMBOL-MACROLET gave the name
                    (t (use (cdr found) env) (list :ref (cdr found))))))))
 
@@ -167,15 +173,26 @@
     (do ((rest list (cdr rest))) ((atom rest) count)
       (setq count (1+ count)))))
 
+;; What a macro gets when it asks where its form stands (&ENVIRONMENT): the
+;; functions and the variables in sight, as ENV has them. MACROEXPAND-1
+;; and MACRO-FUNCTION find the macros of MACROLET and the names of
+;; SYMBOL-MACROLET there, and what hides them (kernel/lisp/eval.c). The
+;; substrate makes the object, which is the second place where this file
+;; names something of the substrate's that begins with a %. Another Lisp
+;; that reads this file expands its own macros, outside every MACROLET.
+(defun environment (env)
+  #+clara (cl::%environment (env-functions env) (env-variables env))
+  #-clara (progn env nil))
+
 ;; What a macro makes of a form. A macro that fails does it when the form
 ;; is evaluated, as it would for the evaluator.
-(defun expand (form)
-  (handler-case (macroexpand-1 form)
+(defun expand (form env)
+  (handler-case (macroexpand-1 form (environment env))
     (error (condition) (values (list '%raise condition) t))))
 
 ;; The same for a macro of MACROLET, which is the function that makes it.
-(defun expand-with (expander form)
-  (handler-case (funcall expander form)
+(defun expand-with (expander form env)
+  (handler-case (funcall expander form (environment env))
     (error (condition) (list '%raise condition))))
 
 (defun convert-all (forms env)
@@ -200,7 +217,7 @@
     (cond ((symbolp operator)
            (let ((local (assoc operator (env-functions env))))
              (cond ((and local (consp (cdr local)))
-                    (convert (expand-with (cddr local) form) env))
+                    (convert (expand-with (cddr local) form env) env))
                    (local
                     (use (cdr local) env)
                     (list :call (list :ref (cdr local)) (convert-all (cdr form) env)))
@@ -214,7 +231,7 @@
                                            (and (caddr special) (> parts (caddr special))))
                                    (problem :program "~S has the wrong number of parts for ~S" form operator)))
                                (funcall (cadddr special) form env))
-                              (t (multiple-value-bind (expansion expanded) (expand form)
+                              (t (multiple-value-bind (expansion expanded) (expand form env)
                                    (if expanded
                                        (convert expansion env)
                                        (convert-call operator (cdr form) env))))))))))
@@ -232,19 +249,48 @@
              (error (condition) (list :fail :error (princ-to-string condition)))))))
 
 ;; The forms of a body, after its declarations and a string that documents
-;; it. One declaration changes what the forms mean, SPECIAL, and is refused
-;; here as the evaluator refuses it.
+;; it.
 (defun body-forms (body)
   (loop
     (let ((form (car body)))
       (cond ((and (stringp form) (consp (cdr body)))
              (setq body (cdr body)))
             ((and (consp form) (eq (car form) 'declare))
-             (dolist (declaration (cdr form))
-               (when (and (consp declaration) (eq (car declaration) 'special))
-                 (problem :error "(DECLARE (SPECIAL ...)), which the evaluator does not know yet: DEFVAR makes a variable special")))
              (setq body (cdr body)))
             (t (return body))))))
+
+;; One declaration changes what the forms of a body mean: (DECLARE (SPECIAL
+;; name...)). These are the names that the declarations of BODY give it.
+;; The form that the body belongs to binds such a name dynamically, and the
+;; body's forms read and set the dynamic variable, whatever is bound around
+;; them.
+(defun body-specials (body)
+  (let ((names nil))
+    (loop
+      (let ((form (car body)))
+        (cond ((and (stringp form) (consp (cdr body))))
+              ((and (consp form) (eq (car form) 'declare))
+               (dolist (declaration (cdr form))
+                 (when (and (consp declaration) (eq (car declaration) 'special))
+                   (dolist (name (cdr declaration))
+                     (unless (and (symbolp name) (not (eq (clara:variable-kind name) :constant)))
+                       (problem :error "~S cannot be the name of a variable" name))
+                     (push name names)))))
+              (t (return names)))
+        (setq body (cdr body))))))
+
+;; Those names mean the dynamic variables in ENV from here on, which is the
+;; caller's to change.
+(defun declare-special (names env)
+  (dolist (name names)
+    (unless (clara:variable-kind name)
+      (setf (env-variables env) (cons (cons name :special) (env-variables env))))))
+
+;; The forms of a body, converted where the names that its declarations
+;; make special are the dynamic variables. ENV is the caller's to change.
+(defun convert-body (body env)
+  (declare-special (body-specials body) env)
+  (convert-progn (body-forms body) env))
 
 ;;; Lambda lists
 
@@ -273,7 +319,7 @@
                 ((eq parameter '&allow-other-keys) (setq allow t))
                 ((eq parameter '&aux) (on 4))
                 ((eq parameter '&environment)
-                 (problem :error "&ENVIRONMENT in a lambda list, which the evaluator does not know yet"))
+                 (problem :error "&ENVIRONMENT belongs at the top of a macro's lambda list, and this is another place"))
                 ((= stage 0) (push parameter required))
                 ((= stage 1)
                  (push (if (consp parameter)
@@ -308,29 +354,34 @@
          (fn (make-fn :name name :lambda-list lambda-list :parent (env-fn env)
                       :required (length required) :optional (length optional) :rest (if rest t nil)
                       :keyed (cadddr parsed) :keys (mapcar #'car keys) :allow (nth 5 parsed)))
-         (inner (copy-env env)) (slot 0) (steps nil))
+         (inner (copy-env env)) (slot 0) (steps nil) (specials (body-specials body)))
     (setf (env-fn inner) fn
           (env-barrier inner) (list nil)
           (fn-slots fn) (+ (length required) (length optional) (if rest 1 0) (length keys)))
     (dolist (parameter required)
-      (push (list :required (bind-name parameter inner slot) slot) steps)
+      (push (list :required (bind-name parameter inner slot specials) slot) steps)
       (setq slot (1+ slot)))
     (dolist (parameter optional)
       (let* ((default (convert (cadr parameter) inner))
-             (variable (bind-name (car parameter) inner slot)))
-        (push (list :optional variable slot default (if (caddr parameter) (bind-name (caddr parameter) inner))) steps)
+             (variable (bind-name (car parameter) inner slot specials)))
+        (push (list :optional variable slot default
+                    (if (caddr parameter) (bind-name (caddr parameter) inner nil specials)))
+              steps)
         (setq slot (1+ slot))))
     (when rest
-      (push (list :rest (bind-name rest inner slot) slot) steps)
+      (push (list :rest (bind-name rest inner slot specials) slot) steps)
       (setq slot (1+ slot)))
     (dolist (parameter keys)
       (let* ((default (convert (caddr parameter) inner))
-             (variable (bind-name (cadr parameter) inner slot)))
-        (push (list :key variable slot default (if (cadddr parameter) (bind-name (cadddr parameter) inner))) steps)
+             (variable (bind-name (cadr parameter) inner slot specials)))
+        (push (list :key variable slot default
+                    (if (cadddr parameter) (bind-name (cadddr parameter) inner nil specials)))
+              steps)
         (setq slot (1+ slot))))
     (dolist (parameter aux)
       (let ((value (convert (cadr parameter) inner)))
-        (push (list :aux (bind-name (car parameter) inner) value) steps)))
+        (push (list :aux (bind-name (car parameter) inner nil specials) value) steps)))
+    (declare-special specials inner)
     (setf (fn-steps fn) (reverse steps)
           (fn-body fn) (if name
                            (convert-block (if (consp name) (cadr name) name) (body-forms body) inner)
@@ -370,17 +421,17 @@
 ;; LET and LET*. In LET the values are all worked out where none of its
 ;; variables is in sight yet; in LET* each variable is there for the next.
 (defun convert-let (form env in-turn)
-  (let ((inner (copy-env env)) (bindings nil))
+  (let ((inner (copy-env env)) (bindings nil) (specials (body-specials (cddr form))))
     (dolist (binding (cadr form))
       (let ((value (convert (if (consp binding) (cadr binding)) (if in-turn inner env))))
         (push (cons (if (consp binding) (car binding) binding) value) bindings)
         (when in-turn
-          (setf (car (car bindings)) (bind-name (car (car bindings)) inner)))))
+          (setf (car (car bindings)) (bind-name (car (car bindings)) inner nil specials)))))
     (setq bindings (reverse bindings))
     (unless in-turn
       (dolist (binding bindings)
-        (setf (car binding) (bind-name (car binding) inner))))
-    (list :let in-turn bindings (convert-progn (body-forms (cddr form)) inner))))
+        (setf (car binding) (bind-name (car binding) inner nil specials))))
+    (list :let in-turn bindings (convert-body (cddr form) inner))))
 
 (defun c-let (form env)
   (convert-let form env nil))
@@ -397,6 +448,8 @@
         (unless (and (symbolp name) (not (eq (clara:variable-kind name) :constant)))
           (problem :error "~S cannot be set: it is not a variable" name))
         (let ((found (if (clara:variable-kind name) nil (assoc name (env-variables env)))))
+          (when (and found (eq (cdr found) :special))
+            (setq found nil))
           (cond ((and found (consp (cdr found)))
                  ;; a name of SYMBOL-MACROLET's: the form that it stands for is the place
                  (push (convert (list 'setf (cddr found) (cadr rest)) env) nodes))
@@ -514,7 +567,7 @@
              (variable (make-var :name name :fn (env-fn env) :slot (new-slot (env-fn env)))))
         (setf (env-functions inner) (cons (cons (known-as name) variable) (env-functions inner)))
         (push (cons variable (list :closure function)) bindings)))
-    (list :let nil (reverse bindings) (convert-progn (body-forms (cddr form)) inner))))
+    (list :let nil (reverse bindings) (convert-body (cddr form) inner))))
 
 (defun c-labels (form env)
   (let ((inner (copy-env env)) (variables nil) (bindings nil))
@@ -529,16 +582,18 @@
                   (list :closure (convert-function (car definition) (cadr definition) (cddr definition) inner)))
             bindings)
       (setq variables (cdr variables)))
-    (list :labels (reverse bindings) (convert-progn (body-forms (cddr form)) inner))))
+    (list :labels (reverse bindings) (convert-body (cddr form) inner))))
 
 ;; MACROLET: each macro is compiled where it stands, as the function of a
 ;; form that a macro is, and a call is expanded by calling it. It runs
 ;; while the forms around it are compiled: of what is in sight there it
-;; sees the macros of the MACROLETs outside and nothing else, no variable
-;; and no function, which have no values yet.
+;; sees the macros of the MACROLETs outside and the names of the
+;; SYMBOL-MACROLETs, and nothing else, no variable and no function, which
+;; have no values yet.
 (defun c-macrolet (form env)
   (let ((inner (copy-env env))
-        (outside (make-env :functions (remove-if-not (lambda (entry) (consp (cdr entry))) (env-functions env)))))
+        (outside (make-env :functions (remove-if-not (lambda (entry) (consp (cdr entry))) (env-functions env))
+                           :variables (remove-if-not (lambda (entry) (consp (cdr entry))) (env-variables env)))))
     (dolist (definition (cadr form))
       (let ((name (function-name definition t)))
         (setf (env-functions inner)
@@ -546,20 +601,22 @@
                            (clara.unsafe:make-compiled-function
                             (generate (convert-expander name (cadr definition) (cddr definition) outside))))
                     (env-functions inner)))))
-    (convert-progn (body-forms (cddr form)) inner)))
+    (convert-body (cddr form) inner)))
 
 ;; SYMBOL-MACROLET: each name stands for its form in the body, where it is
 ;; evaluated and where it is set. Nothing is made for it: the name is in
 ;; sight as a variable that is a form, until something binds it again.
 (defun c-symbol-macrolet (form env)
-  (let ((inner (copy-env env)))
+  (let ((inner (copy-env env)) (specials (body-specials (cddr form))))
     (dolist (binding (cadr form))
       (let ((name (if (consp binding) (car binding) nil)))
         (unless (and (symbolp name) (not (clara:variable-kind name)))
-          (problem :error "~S cannot be the name of a symbol macro" name))
+          (problem :program "~S cannot be the name of a symbol macro" name))
+        (when (member name specials)
+          (problem :program "~S cannot be the name of a symbol macro and a special variable of the same body" name))
         (setf (env-variables inner)
               (cons (list* name :symbol-macro (cadr binding)) (env-variables inner)))))
-    (convert-progn (body-forms (cddr form)) inner)))
+    (convert-body (cddr form) inner)))
 
 ;; Where the stack is as deep as the values of a form are many, no jump
 ;; can leave: the forms there are behind a barrier.
@@ -575,10 +632,11 @@
   (list :values-prog1 (convert (cadr form) env) (convert-progn (cddr form) (behind env))))
 
 (defun c-multiple-value-bind (form env)
-  (let ((value (convert (caddr form) env)) (inner (copy-env env)) (variables nil))
+  (let ((value (convert (caddr form) env)) (inner (copy-env env)) (variables nil)
+        (specials (body-specials (cdddr form))))
     (dolist (name (cadr form))
-      (push (bind-name name inner) variables))
-    (list :values-bind (reverse variables) value (convert-progn (body-forms (cdddr form)) inner))))
+      (push (bind-name name inner nil specials) variables))
+    (list :values-bind (reverse variables) value (convert-body (cdddr form) inner))))
 
 (defun c-unwind-protect (form env)
   (list :unwind-protect (convert (cadr form) (behind env)) (convert-progn (cddr form) (behind env))))
@@ -590,8 +648,9 @@
       (cond ((eq (car clause) :no-error)
              (setq no-error (list :closure (convert-function nil (cadr clause) (cddr clause) env))))
             (t (let* ((inner (copy-env env))
-                      (variable (if (consp (cadr clause)) (bind-name (car (cadr clause)) inner))))
-                 (push (list (car clause) variable (convert-progn (body-forms (cddr clause)) inner)) clauses)))))
+                      (variable (if (consp (cadr clause))
+                                    (bind-name (car (cadr clause)) inner nil (body-specials (cddr clause))))))
+                 (push (list (car clause) variable (convert-body (cddr clause) inner)) clauses)))))
     (list :handler-case (convert (cadr form) env) (reverse clauses) no-error (new-slot (env-fn env)))))
 
 (defun c-eval-when (form env)
@@ -600,7 +659,7 @@
       (list :const nil)))
 
 (defun c-locally (form env)
-  (convert-progn (body-forms (cdr form)) env))
+  (convert-body (cdr form) (copy-env env)))
 
 (defun c-the (form env)
   (convert (caddr form) env))
@@ -619,17 +678,19 @@
         (list :progn (list set (list :const name)))
         set)))
 
-;; A macro is a function of the form that calls it: the form whole, of
-;; which the function takes the subforms apart as the lambda list says, and
-;; what it gives is the form to evaluate instead. A lambda list that cannot
-;; be taken is said when the macro is called, as the evaluator says it.
+;; A macro is a function of the form that calls it and of the environment
+;; that the form stands in: the form whole, of which the function takes the
+;; subforms apart as the lambda list says, and what it gives is the form to
+;; evaluate instead. A parameter after &ENVIRONMENT gets the environment. A
+;; lambda list that cannot be taken is said when the macro is called, as
+;; the evaluator says it.
 (defun convert-expander (name lambda-list body env)
-  (let* ((form (gensym))
+  (let* ((form (gensym)) (environment (gensym))
          (bindings (handler-case (destructure-bindings lambda-list (list '%call 'cdr form) form
-                                                       (format nil "#<MACRO ~S>" name))
+                                                       (format nil "#<MACRO ~S>" name) environment)
                      (problem (condition)
                        (list (list (gensym) (list '%fail (problem-kind condition) (problem-text condition))))))))
-    (convert-function name (list form) (list (list* 'let* bindings body)) env)))
+    (convert-function name (list form environment) (list (list* 'let* bindings body)) env)))
 
 ;; DEFMACRO: the function is made where the form stands, so that it sees
 ;; the variables there, and becomes the macro of the name.
@@ -698,15 +759,19 @@
 ;; of a LET* that give every variable of PATTERN its part of the list that
 ;; the form SOURCE gives. WHOLE is the form for what a variable after
 ;; &WHOLE gets, and WHO is what takes the list apart, as an error names it:
-;; DESTRUCTURING-BIND, or a macro.
+;; DESTRUCTURING-BIND, or a macro. ENVIRONMENT is the form for what a
+;; variable after &ENVIRONMENT gets, at the top of a macro's lambda list,
+;; and NIL anywhere else, where such a variable is refused. That variable
+;; is bound before the others, wherever it stands in the list, so that a
+;; default before it can ask the environment.
 (defun bind-pattern (parameter form bindings who)
   (if (consp parameter)
       (let ((inner (gensym)))
         (append (reverse (destructure-bindings parameter inner inner who)) (cons (list inner form) bindings)))
       (cons (list parameter form) bindings)))
 
-(defun destructure-bindings (pattern source whole who)
-  (let ((rest (gensym)) (stage 0) (bindings nil) (keys nil) (keyed nil) (allow nil) (all nil))
+(defun destructure-bindings (pattern source whole who &optional environment)
+  (let ((rest (gensym)) (stage 0) (bindings nil) (keys nil) (keyed nil) (allow nil) (all nil) (asked nil))
     (push (list rest source) bindings)
     (do ((list pattern (cdr list)))
         ((atom list)
@@ -723,7 +788,12 @@
                (setq list (cdr list))
                (setq bindings (bind-pattern (car list) whole bindings who)))
               ((eq parameter '&environment)
-               (problem :error "&ENVIRONMENT in a lambda list, which the evaluator does not know yet"))
+               (unless (and environment (not asked))
+                 (problem :error (if environment
+                                     "&ENVIRONMENT twice in a macro's lambda list"
+                                     "&ENVIRONMENT belongs at the top of a macro's lambda list, and this is another place")))
+               (setq list (cdr list)
+                     asked (list (car list) environment)))
               ((= stage 0)
                (setq bindings
                      (bind-pattern parameter
@@ -772,7 +842,9 @@
                              (list '%fail :program (format nil "~A got too many arguments" who))
                              nil))
                  bindings)))
-    (reverse bindings)))
+    (if asked
+        (cons asked (reverse bindings))
+        (reverse bindings))))
 
 (defun c-destructuring-bind (form env)
   (let ((whole (gensym)))
