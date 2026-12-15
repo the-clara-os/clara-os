@@ -8637,6 +8637,80 @@ Infrastructure, done:
       the world that the session of the transcripts starts from. The
       entry says `*inked*` now.
   - DESIGN.md says what I chose, and why.
+- **Jaid loads a Lisp file** (2026-12-14, version 0.0.163). Ctrl-L in
+  Jaid loads the file that is picked, when its name ends in `.lisp`, as
+  `load` at a prompt would. Julio's issue #247.
+  - The last row says that the file is loaded, or what went wrong in
+    it. A directory and a file of another kind are not loaded, and the
+    row says so.
+  - LOAD has a thread of its own, as the forms of Emma's Ctrl-E have.
+    Ctrl-C stops a file that does not end, and so does the close box,
+    after which the window closes. Any other key is dropped meanwhile.
+  - What the file prints goes to the console, as with Ctrl-E.
+- **A file gets another name** (2026-12-14, version 0.0.164).
+  `(rename-file "/notes.txt" "list.txt")` renames a file, and Ctrl-N in
+  Jaid asks for the new name of the file that is picked. The manual
+  said "A file cannot be renamed". Julio's issue #105.
+  - RENAME-FILE is the language's, and lisp/fat.lisp does it
+    (`clara.fat:move-file`): the file gets a new entry for the clusters
+    that it has, and then the old entry is deleted. Nothing is copied,
+    so a file of any size is renamed at once.
+  - A new name without a directory is in the directory of the old one.
+    With one, the file goes into that directory, on the same volume. A
+    directory is renamed where it is.
+  - Where there is something of the new name already, nothing is
+    renamed. The file's own name in other letters is a new name.
+  - In Jaid the last row asks, with the name that the file has to begin
+    with. What is typed goes behind it, Backspace takes the last
+    character away, Ctrl-V adds what was copied last, Enter renames,
+    and Escape leaves the file as it was.
+  - **What the two cost.** boot.lisp has 558 functions and macros,
+    where 0.0.162's has 557, and the heap holds 1,027 KiB after it,
+    where 0.0.162's holds 1,023. The kernel is as large as it was.
+    `make test` took 883 s, where 0.0.162's took 869. The GC
+    stress boot's first pass makes 120,905 collections, where
+    0.0.162's makes 120,906.
+  - **How I checked the two together.**
+    - The host tests make 134,990 checks under SBCL 2.6.10 and
+      134,982 under SBCL 2.6.0 in CI's container, and none fails.
+      142 are new: MOVE-FILE on volumes of the kinds 12, 16 and
+      32, a disk that stops at every request of a rename, and the two
+      keys.
+    - A disk that stops while a file is renamed leaves the file under
+      the old name, under the new one or under both, at each of the
+      requests that the three renames of that test make.
+    - tools/session.txt has 18 entries more. The machines of `make
+      test` type them on volumes of the three kinds: RENAME-FILE at a
+      prompt, and Ctrl-L and Ctrl-N in a window of Jaid's.
+      tools/volumes.txt has two more, for a second volume.
+    - The manual's session renames a file at a kernel.
+    - `make test` passes in 883 s, and `make sanitize` in
+      108 s.
+    - The ANSI suite passes 16,955 of its 21,953 tests in CI's
+      container, two more than 0.0.162: RENAME-FILE.ERROR.1 and
+      SYMBOL-RENAME-FILE. None that passed stopped.
+    - I planted 32 mistakes in lisp/fat.lisp, lisp/boot.lisp and
+      lisp/jaid.lisp, one at a time. The host tests stopped 28 and the
+      kernel's sessions four. Two passed at first: a window that gets
+      another size while a file loads, and a file that Ctrl-N names as
+      it is named, in other letters. A host check and an entry of
+      tools/session.txt ask for those now.
+    - One run of the host tests failed in the stand-in for threads
+      (lisp/host/clara.lisp): MAKE-THREAD puts a thread on the list
+      before SBCL has one for it, and THREAD-ALIVE-P of such a thread
+      was an error. It says that the thread is alive now.
+  - **What I left.**
+    - Jaid still moves a file on its own volume by copying it (issue
+      #526).
+    - Jaid renames no directory (issue #527), and RENAME-FILE
+      keeps a directory in the directory that it is in (issue
+      #528).
+    - Emma loses a click on its close box while Ctrl-E runs forms
+      (issue #529). I found that when I wrote Jaid's loop, which
+      takes the click.
+    - What a loaded file prints goes to the serial port (issue #391).
+  - DESIGN.md says what I chose, and why ("Jaid loads a file, and a
+    file gets another name").
 
 Infrastructure, for sessions with budget left over:
 

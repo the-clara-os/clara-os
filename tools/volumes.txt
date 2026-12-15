@@ -63,6 +63,11 @@ OK
            (with-open-file (out name :direction :output) (write-line name out)))
          (directory "/crate/*"))
 ("/crate/a.txt" "/crate/b.txt" "/crate/in/")
+> (rename-file "/crate/a.txt" "2:/a.txt")                                ; a file is renamed on its volume, and no further:
+error: /crate/a.txt and 2:/a.txt are on two volumes: a file is copied to another volume, and not renamed
+> (list (multiple-value-list (rename-file "2:/note.txt" "memo.txt"))     ; on the second as on the first
+        (multiple-value-list (rename-file "2:/memo.txt" "2:/note.txt")))
+(("2:/memo.txt" "2:/note.txt" "2:/memo.txt") ("2:/note.txt" "2:/memo.txt" "2:/note.txt"))
 > (defun says (row text &optional picked)                                ; a row of the window on top begins with that; PICKED:
     (let* ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; with its colours the other way round
            (width (* 8 (length text))) (scratch (clara.draw:allocate-surface width 16)) (same t)

@@ -9173,6 +9173,132 @@ list among the parameters of DEFTYPE.
     found until the next definition saves 938. A loop that only a type
     with defaults reaches saves none.
 
+## Jaid loads a file, and a file gets another name (decided for issues #247 and #105, 2026-12-14)
+
+Julio asked for both in one message, with nine other things. Each is a
+key in Jaid, and the second needed something of the language first.
+
+### Ctrl-L loads the file that is picked
+
+- **The key is Ctrl-L**, for LOAD. Jaid's other keys are Ctrl and a
+  letter as well. Ares has Ctrl-L for its address, in another window.
+- **A lisp file is one whose name ends in `.lisp`**, in letters of
+  either case. The last row refuses any other file, and says what
+  Ctrl-L wants. The issue says "if it is a lisp file", and a text that
+  is no Lisp gives an error that says less.
+- **LOAD has a thread of its own**, named "loading", as the forms of
+  Emma's Ctrl-E have. Jaid waits for it and hears Ctrl-C, which
+  interrupts it. The close box interrupts it too, and the window closes
+  after. A new size is taken. Emma's loop drops both, and I did not
+  change Emma.
+- **The last row says** "loaded" and the name, or the file's own name
+  and the error's words, or that the file was stopped. What was
+  evaluated before an error stays defined, as with LOAD at a prompt.
+- **What the file prints goes to the console**, like the forms of
+  Ctrl-E. A window for it would be a REPL, which is there already.
+- **The list is not read again** after a file is loaded. A file that
+  writes into the directory shows after Ctrl-R, like anything that
+  another window writes.
+
+### RENAME-FILE
+
+- **The language has RENAME-FILE now.** Until 0.0.163 the manual said
+  "A file cannot be renamed", and Jaid moves a file by copying it and
+  deleting the one before. A rename that copies would refuse a file
+  that the machine has no memory for, would need room for it twice,
+  and could not change a name to itself in other letters. So the file
+  system renames: CLARA:PROVIDE-FILES takes `:rename`, its eighth
+  function.
+- **lisp/fat.lisp calls it MOVE-FILE.** The package uses COMMON-LISP,
+  where RENAME-FILE is the language's. Its REMOVE-FILE is not called
+  DELETE-FILE for the same reason.
+- **A new entry first, then the old one is deleted.** A machine that
+  stops between the two has the file under both names, which a check of
+  the volume says, and never under neither. The other order can lose
+  the file's entry. For a name in other letters the two entries have
+  one short name between the two writes.
+- **A new name without a slash is in the old one's directory.** There
+  are no pathnames here to merge. With a directory before it the file
+  goes there, on the same volume: the entry is all that moves.
+- **A directory is renamed where it is.** It says in itself which
+  directory it is in (`..`). To move it, that has to be written, and a
+  directory that would go into itself has to be refused. Nobody asked
+  for that.
+- **Another volume is refused**, with words that say to copy.
+  COPY-FILE and DELETE-FILE do that, and Jaid's Ctrl-X and Ctrl-V.
+- **Something of the new name is never replaced.** The error says that
+  there is one.
+- **Three values**, as the standard says: the new name, what the file
+  was found as before, and what it is found as now, the last two as
+  PROBE-FILE gives them.
+
+### Ctrl-N renames the file that is picked
+
+- **The key is Ctrl-N**, for name. Other systems have F2, which is two
+  keys on a Mac's keyboard.
+- **The last row asks, and the answer begins as the name that the file
+  has**, since most new names keep a part of the old one. The keys of
+  the answer are those of Emma's questions: a character goes to the
+  end, Backspace and Delete take the last away, Ctrl-V adds the first
+  line of what was copied last, Enter ends it, and Escape and Ctrl-C
+  leave it. A line under the place of the next character stands for
+  the cursor, and an answer that is too long for the row shows its end.
+- **The new name is in the directory that is listed.** A slash in it
+  is refused, with words that name Ctrl-X and Ctrl-V.
+- **A directory is not renamed from Jaid**, as it is not deleted, copied
+  or moved from there. RENAME-FILE at a prompt renames one.
+- **Jaid looks first whether there is something of the new name**, and
+  says so. RENAME-FILE would refuse it here. Under SBCL, where the
+  tests run Jaid, it would replace the file.
+- **Jaid's move still copies**, on one volume as well (issue #526).
+
+### Where it differs from SBCL
+
+- RENAME-FILE merges nothing: `(rename-file "/a/b.txt" "c")` makes
+  `/a/c`, where SBCL makes `/a/c.txt`.
+- It refuses a new name that something has, where SBCL replaces a file.
+
+### What I left
+
+- Jaid still moves a file on its own volume by copying it (issue #526).
+- Jaid renames no directory (issue #527).
+- RENAME-FILE keeps a directory in the directory that it is in (issue
+  #528).
+- Emma loses a click on its close box, and a new size, while Ctrl-E runs
+  forms (issue #529). I tried that at a kernel.
+- What a loaded file prints goes to the serial port, like what the forms
+  of Ctrl-E print (issue #391).
+- Pathnames: seven tests of the ANSI suite for RENAME-FILE want
+  MAKE-PATHNAME or `#P`.
+
+### How I checked it
+
+- The host tests rename a file on volumes of the kinds 12, 16 and 32,
+  and look at the bytes of the volume after each: a short name, a long
+  one, the file's own name in other letters, another directory, and a
+  directory with what is in it. 134,990 checks under SBCL 2.6.10 and
+  134,982 under SBCL 2.6.0, none failed.
+- A disk stops at every request of three renames, one at a time. The
+  file is under one of its two names after each, or under both, and
+  holds what it held.
+- The two keys are typed in a window of Jaid's on the host and at a
+  kernel (tools/session.txt), where the three machines of `make test`
+  have volumes of the three kinds. A file that does not end is stopped
+  with Ctrl-C and with the close box on the host.
+- tools/volumes.txt asks RENAME-FILE across two volumes.
+- `make test` passes in 883 s, `make sanitize` in 108 s,
+  and the ANSI suite passes 16,955 of 21,953 tests, two more than
+  0.0.162.
+- I planted 32 mistakes, one at a time, in lisp/fat.lisp, lisp/boot.lisp
+  and lisp/jaid.lisp. The host tests stopped 28 and the kernel's
+  sessions four. Two passed at first, and a check asks for each now: a
+  window that gets another size while a file loads, and a file that
+  Ctrl-N names as it is named, in other letters.
+- The host's THREAD-ALIVE-P (lisp/host/clara.lisp) was an error for a
+  thread that MAKE-THREAD had listed and not started yet. A test that
+  waits for the thread of a file found one so, once. Such a thread is
+  alive now.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

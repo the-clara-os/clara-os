@@ -606,6 +606,38 @@ NIL
 (T NIL NIL)
 > (delete-file "/notes.txt")
 error: there is no file /notes.txt
+> (list (with-open-file (out "/first.txt" :direction :output) (write-line "what it holds" out))
+        (with-open-file (out "/other.txt" :direction :output) (write-line "another" out)))
+("what it holds" "another")
+> (multiple-value-list (rename-file "/first.txt" "second name.txt"))     ; a file gets another name, in the directory it is in
+("/second name.txt" "/first.txt" "/second name.txt")
+> (list (probe-file "/first.txt")                                        ; its own name in other letters is taken
+        (multiple-value-list (rename-file "/SECOND NAME.TXT" "/Second Name.txt")) (directory "/*.txt"))
+(NIL ("/Second Name.txt" "/second name.txt" "/Second Name.txt") ("/other.txt" "/Second Name.txt"))
+> (list (clara.fat:make-directory "/box") (multiple-value-list (rename-file "/box" "crate"))) ; a directory, where it is
+("/box" ("/crate" "/box/" "/crate/"))
+> (list (multiple-value-list (rename-file "/Second Name.txt" "/crate/third.txt"))  ; and a file goes into another directory
+        (directory "/crate/*") (directory "/*.txt"))                               ; of its volume
+(("/crate/third.txt" "/Second Name.txt" "/crate/third.txt") ("/crate/third.txt") ("/other.txt"))
+> (with-open-file (in "/crate/third.txt") (read-line in))
+"what it holds"
+NIL
+> (list (rename-file "/crate/third.txt" "fourth.txt")                    ; a new name without a directory is in the
+        (rename-file "/crate/FOURTH.TXT" "third.txt"))                   ; directory of the old one
+("/crate/fourth.txt" "/crate/third.txt")
+> (rename-file "/other.txt" "/crate/THIRD.TXT")
+error: there is /crate/THIRD.TXT already
+> (rename-file "/crate" "/clara/crate")
+error: /crate is a directory, and stays in the directory that it is in
+> (rename-file "/nothing.txt" "something.txt")
+error: there is no file /nothing.txt
+> (rename-file "/crate/third.txt" "not: a name")
+error: "not: a name" cannot be the name of a file: it has #\: in it
+> (rename-file 'first "x")
+error: the name of a file is a string, and FIRST is not one
+> (list (delete-file "/crate/third.txt") (delete-file "/other.txt") (clara.fat:remove-directory "/crate")
+        (directory "/*.txt"))
+(T T "/crate" NIL)
 > (with-open-file (out "/clara/kept.lisp" :direction :output)
     (format out "(defvar *from-a-file* ~S)~%(defvar *its-names* (list *load-pathname* *load-truename*))~%"
             "written by ClaraOS"))
@@ -967,6 +999,33 @@ OK
 > (list (clara.windows:unload-application "Emma") (find-package "CLARA.EMMA")
         (mapcar #'clara.windows:window-title (clara.windows:windows)))
 ("Emma" NIL ("Jaid - /" "REPL"))
+> (with-open-file (out "/zz-load.lisp" :direction :output) (write-line "(defun from-jaid () 'loaded)" out))
+"(defun from-jaid () 'loaded)"
+> (list (fboundp 'from-jaid) (until (fboundp 'from-jaid)) (from-jaid))   ; Jaid reads its directory again, and Ctrl-L loads
+^M sendkey ctrl-r
+^M sendkey end
+^M sendkey ctrl-l
+(NIL OK LOADED)
+> (list (until (probe-file "/zz-named.lisp")) (probe-file "/zz-load.lisp")) ; Ctrl-N asks for another name, with the one that
+^M sendkey ctrl-n
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^T named.lisp
+(OK NIL)
+> (until (equal (directory "/zz-*") '("/zz-named.lisP")))                ; the file has there to begin with. Its own name
+^M sendkey ctrl-n
+^M sendkey backspace
+^T P
+OK
+> (list (delete-file "/zz-named.lisP") (fmakunbound 'from-jaid))         ; in other letters is another name
+(T FROM-JAID)
 > (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("REPL" "Jaid - /")))
 ^M sendkey alt-tab
 OK

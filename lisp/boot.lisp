@@ -93,7 +93,7 @@
           read-delimited-list *readtable* readtable readtablep copy-readtable readtable-case
           with-standard-io-syntax
           y-or-n-p yes-or-no-p
-          open close with-open-file probe-file directory delete-file
+          open close with-open-file probe-file directory delete-file rename-file
           load *load-pathname* *load-truename* *default-pathname-defaults*
           merge-pathnames namestring truename declaim proclaim
           compile disassemble fmakunbound time))
@@ -4001,8 +4001,9 @@
 ;;; a name out of bytes in memory; one that deletes the file of a name;
 ;;; one that makes a file like the third, on the volume that the machine
 ;;; was started from whatever volume the others look on, which is where a
-;;; world is saved; one that makes a file of what another holds; and one
-;;; that says which volumes there are. A machine can have several, and a
+;;; world is saved; one that makes a file of what another holds; one that
+;;; says which volumes there are; and one that gives a file another name.
+;;; A machine can have several volumes, and a
 ;;; name can say which of them it is on, by what the file system puts
 ;;; before a name for that, as in "2:/mine.lisp": nothing here looks at
 ;;; that part of a name, which goes to the file system as it stands, with
@@ -4011,7 +4012,7 @@
 ;;; are no files here, and LOAD finds the ones that the kernel read from
 ;;; the boot volume as it started.
 
-(defvar %files nil) ; the seven functions, in a list, once a file system has said that it is there
+(defvar %files nil) ; the eight functions, in a list, once a file system has said that it is there
 
 (defun %file-name (name)
   (unless (stringp name)
@@ -4198,6 +4199,25 @@
                  "no disk has a file system that is known here")))
     (funcall delete name)
     t))
+
+;; The file of a name has another name from now on, NEW-NAME, which is in
+;; the directory of the old one when it says no directory itself: there
+;; are no pathnames to merge. The three values are the new name, what the
+;; file was found as before, and what it is found as now.
+(defun rename-file (name new-name)
+  (let ((rename (nth 7 %files)) (old (%file-name name)) (new (%file-name new-name)))
+    (unless rename
+      (error "the file ~A cannot be renamed: ~A" old
+             (if %files
+                 "the file system that is here reads files, and renames none"
+                 "no disk has a file system that is known here")))
+    (unless (find #\/ new)
+      (let ((slash (position #\/ old :from-end t)))
+        (if slash
+            (setq new (concatenate 'string (subseq old 0 (+ slash 1)) new)))))
+    (let ((was (probe-file old)))
+      (funcall rename old new)
+      (values new was (probe-file new)))))
 
 ;; LOAD: the file of that name when a file system has it, and otherwise the
 ;; one of that name among the files that the kernel read as it started.
@@ -4897,10 +4917,11 @@
 ;; a file system that only reads gives the first two. IMAGE is what
 ;; SAVE-IMAGE writes with, and is WRITE when nothing else is said; COPY
 ;; makes a file of a name out of what the file of another name holds, and
-;; VOLUMES says which volumes there are, for COPY-FILE and VOLUMES below.
+;; VOLUMES says which volumes there are, for COPY-FILE and VOLUMES below;
+;; and RENAME gives the file of a name another name, for RENAME-FILE.
 ;; Without them, there is no file system any more.
-(defun provide-files (&key text names write delete image copy volumes)
-  (setq cl::%files (if (and text names) (list text names write delete (or image write) copy volumes)))
+(defun provide-files (&key text names write delete image copy volumes rename)
+  (setq cl::%files (if (and text names) (list text names write delete (or image write) copy volumes rename)))
   nil)
 
 ;; The volumes that the file system has found, in its order: for each a

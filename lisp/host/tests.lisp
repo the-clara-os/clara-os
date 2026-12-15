@@ -7165,6 +7165,62 @@
                                          (nth-value 1 (inspect-volume disk))))
       (check t (equalp (inspect-volume disk) (sort (copy-list (tree-files *clean-tree*)) #'string< :key #'car))))))
 
+;; A file gets another name (MOVE-FILE, which RENAME-FILE asks): on volumes
+;; of every kind, in its directory and in another one, by a name that is
+;; short and by one that is not, and by its own name in other letters. After
+;; each the volume is in order, the file holds what it held, under the new
+;; name and under no other, and as many bytes are free as before, but for
+;; a cluster that the root of the kind 32 takes, which is a file there and
+;; grows for the new entry of a long name before the old one goes. A
+;; directory is renamed where it is, with what is in it.
+(dolist (kind '(12 16 32))
+  (let ((disk (fat-bytes (make-fat-volume kind *clean-tree* :cluster-sectors (if (= kind 32) 1 2) :information t))))
+    (start-files disk)
+    (put-text "/first.txt" "what the file holds")
+    (clara.fat:make-directory "/letters")
+    (let ((free (clara.fat:free-bytes)) (pages (clara.host:allocated-pages)))
+      (flet ((holds (name)
+               (multiple-value-bind (files problems) (inspect-volume disk)
+                 (list problems
+                       (and (equalp (octets "what the file holds") (cdr (assoc name files :test #'string=))) t)
+                       (count (octets "what the file holds") files :key #'cdr :test #'equalp)))))
+        (check "/SECOND.TXT" (clara.fat:move-file "/first.txt" "/SECOND.TXT"))
+        (check '(nil t 1) (holds "/SECOND.TXT"))
+        (check "/a name that is long, yes.text" (clara.fat:move-file "/second.txt" "/a name that is long, yes.text"))
+        (check '(nil t 1) (holds "/a name that is long, yes.text"))
+        ;; Its own name in other letters: a long one, and then a short one.
+        (clara.fat:move-file "/a name that is long, yes.text" "/A Name That Is Long, Yes.text")
+        (check '(nil t 1) (holds "/A Name That Is Long, Yes.text"))
+        (clara.fat:move-file "/A NAME THAT IS LONG, YES.TEXT" "/third.txt")
+        (clara.fat:move-file "/third.txt" "/THIRD.TXT")
+        (check '(nil t 1) (holds "/THIRD.TXT"))
+        ;; Into another directory, where its short name finds it too.
+        (clara.fat:move-file "/THIRD.TXT" "/letters/a file that has moved.txt")
+        (check '(nil t 1) (holds "/letters/a file that has moved.txt"))
+        (check '("what the file holds" ("a file that has moved.txt"))
+               (list (text-of-file "/letters/AFILET~1.TXT") (clara.fat:names "/letters")))
+        ;; A directory, where it is, with what is in it.
+        (check "/mail" (clara.fat:move-file "/letters" "/mail"))
+        (check '(nil t 1) (holds "/mail/a file that has moved.txt"))
+        (check t (clara.fat:entry-directory-p (find "mail" (clara.fat:entries "/") :key #'clara.fat:entry-name
+                                                                                    :test #'string-equal)))
+        ;; What cannot be: no such file, a name that another has, a directory that is to go
+        ;; into another one, a name that is none, and a directory that is not there.
+        (check "there is no file /nothing.txt"
+               (condition-text (lambda () (clara.fat:move-file "/nothing.txt" "/something.txt"))))
+        (check "there is /NOTES.TXT already"
+               (condition-text (lambda () (clara.fat:move-file "/mail/a file that has moved.txt" "/NOTES.TXT"))))
+        (check "there is /clara already"
+               (condition-text (lambda () (clara.fat:move-file "/mail/a file that has moved.txt" "/clara"))))
+        (check "/mail is a directory, and stays in the directory that it is in"
+               (condition-text (lambda () (clara.fat:move-file "/mail" "/clara/mail"))))
+        (check-condition error (clara.fat:move-file "/mail/a file that has moved.txt" "/mail/not: a name"))
+        (check-condition error (clara.fat:move-file "/mail/a file that has moved.txt" "/nowhere/file.txt"))
+        (check-condition error (clara.fat:move-file "/mail/a file that has moved.txt" "/"))
+        (check '(nil t 1) (holds "/mail/a file that has moved.txt"))
+        (check (list (- free (if (= kind 32) 512 0)) pages)
+               (list (clara.fat:free-bytes) (clara.host:allocated-pages)))))))
+
 ;; A directory of the root that is full, on the kinds whose root is no file,
 ;; takes no directory more; and a volume without a cluster to spare none at all.
 (let ((disk (fat-bytes (make-fat-volume 12 '(("only.txt" "x")) :clusters 3))))
@@ -7210,6 +7266,52 @@
                  (failed "a disk that stopped at request ~D of making a directory is left out of order: ~{~A~^; ~}"
                          request (or problems (list "its files are not what they were")))))))
   (check t (> request 4)))
+
+;; A disk that stops while a file gets another name, at every request it
+;; could stop at: the file is under the old name, under the new one or
+;; under both, and never under neither; it holds what it held; and every
+;; other file is as it was. Under both names its clusters are in two
+;; entries, which is all that is out of order then, and which does come
+;; about: the new entry is written first. A rename that ended leaves the
+;; volume in order, with the file under the new name alone. The new name
+;; is in the file's directory, in another one, and its own in other letters.
+(dolist (new '("/a name that takes three entries.txt" "/clara/notes that came from the root.txt" "/Notes.TXT"))
+  (let ((request 0) (stopped t) (both nil)
+        (others (remove "/notes.txt" (sort (copy-list (tree-files *clean-tree*)) #'string< :key #'car)
+                        :key #'car :test #'string=)))
+    (loop while stopped
+          do (incf request)
+             (let* ((disk (fat-bytes (make-fat-volume 16 *clean-tree* :cluster-sectors 2 :stride 3)))
+                    (count 0))
+               (start-files disk)
+               (setf (vdev-watch *disk*)
+                     (lambda ()
+                       (when (= (incf count) request)
+                         (setf (vdev-answer *disk*) 1))))
+               (setq stopped (not (ignore-errors (clara.fat:move-file "/notes.txt" new) t)))
+               (setf (vdev-answer *disk*) 0
+                     (vdev-watch *disk*) nil)
+               (multiple-value-bind (files problems) (inspect-volume disk)
+                 (let ((old-file (assoc "/notes.txt" files :test #'string=))
+                       (new-file (assoc new files :test #'string=)))
+                   (when (and old-file new-file)
+                     (setq both t))
+                   (incf *checks*)
+                   (unless (and (member (octets "at the root") (list (cdr old-file) (cdr new-file)) :test #'equalp)
+                                (equalp others (remove-if (lambda (file) (member (car file) (list "/notes.txt" new) :test #'string=))
+                                                          files))
+                                (if stopped
+                                    (if (and old-file new-file)
+                                        (every (lambda (problem)
+                                                 (or (and (search "the cluster " problem) (search " and in " problem))
+                                                     (search "bytes, and has 0 clusters" problem)
+                                                     (search "has two entries of the name" problem)))
+                                               problems)
+                                        (null problems))
+                                    (and new-file (null old-file) (null problems))))
+                     (failed "a disk that stopped at request ~D of renaming a file to ~A is left out of order: ~{~A~^; ~}"
+                             request new (or problems (list "its files are not what they were"))))))))
+    (check '(t t) (list (> request 4) both))))
 
 ;; The image of the heap goes into a file like any other bytes, and what it
 ;; was in is given back.
@@ -15599,12 +15701,11 @@
 (defun browser-state (browser)
   (list (clara.jaid::browser-names browser) (clara.jaid::browser-picked browser)))
 
-;; The window of a browser against its list, after it was drawn: the names
-;; from the first in the window on, the one that is picked with its colours
-;; the other way round, and the status. TEXTS are what the rows of the
-;; names say when that is more than the names, as it is for the volumes.
-(defun browser-wrong (browser &optional texts)
-  (clara.jaid::render browser)
+;; The window of a browser against its list, as it is: the names from the
+;; first in the window on, the one that is picked with its colours the
+;; other way round, and the status. TEXTS are what the rows of the names
+;; say when that is more than the names, as it is for the volumes.
+(defun browser-shown-wrong (browser &optional texts)
   (let ((names (or texts (clara.jaid::browser-names browser))) (top (clara.jaid::browser-top browser))
         (columns (clara.jaid::browser-columns browser)))
     (wrong-cells (clara.jaid::browser-surface browser)
@@ -15614,9 +15715,16 @@
                                          (if (and name (= (+ top r) (clara.jaid::browser-picked browser))) (list text) text)))
                          (list (list (pad (concatenate 'string " " (clara.jaid::status browser)) columns)))))))
 
+;; And after it was drawn, which is what a key is followed by.
+(defun browser-wrong (browser &optional texts)
+  (clara.jaid::render browser)
+  (browser-shown-wrong browser texts))
+
 (defun browser-keys (browser &rest codes)
   (dolist (code codes)
     (clara.jaid::key browser code)))
+
+(defvar *errors-of-threads* nil) ; SBCL's stream for errors, while a test has another in its place
 
 (check '("/" "/" "/a/" "/clara/") (mapcar #'clara.jaid::parent '("/" "/clara/" "/a/b/" "/clara/apps/")))
 (new-desk :width 300 :height 220)
@@ -15695,6 +15803,81 @@
     (write-scratch "tree/new.txt" "new")
     (check '(("../" "many/" "sub/" "Zed/") 3) (browser-state browser))
     (browser-keys browser 18)
+    (check '((("../" "many/" "sub/" "Zed/" "new.txt") 3) 0) (list (browser-state browser) (browser-wrong browser)))
+    ;; Ctrl-L loads the file that is picked, when its name ends in .lisp in letters of
+    ;; either case, and says so, or says what went wrong in it. A directory is not
+    ;; loaded, nor a file of another kind.
+    (write-scratch "tree/define.lisp" "(defparameter cl-user::*loaded-by-jaid* (list :loaded (package-name *package*)))")
+    (write-scratch "tree/fails.LISP" "(defparameter cl-user::*begun-by-jaid* :begun)" "(error \"no further\")")
+    (write-scratch "tree/endless.lisp" "(loop (sleep 0.01))")
+    (browser-keys browser 18 12)
+    (check '((("../" "many/" "sub/" "Zed/" "define.lisp" "endless.lisp" "fails.LISP" "new.txt") 3)
+             "a directory is not loaded" 0)
+           (list (browser-state browser) (clara.jaid::browser-message browser) (browser-wrong browser)))
+    (browser-keys browser clara.input:+end+ 12)
+    (check '("Ctrl-L loads a file whose name ends in .lisp" 0)
+           (list (clara.jaid::browser-message browser) (browser-wrong browser)))
+    (browser-keys browser clara.input:+home+ clara.input:+down+ clara.input:+down+ clara.input:+down+
+                  clara.input:+down+ 12)
+    (check (list (concatenate 'string "loaded " *shelf* "define.lisp") '(:loaded "COMMON-LISP-USER") 0)
+           (list (clara.jaid::browser-message browser)
+                 (symbol-value (find-symbol "*LOADED-BY-JAID*" "COMMON-LISP-USER")) (browser-wrong browser)))
+    ;; SBCL's LOAD says where in a file an error was, to the stream for errors of the
+    ;; thread that loads: for these files that is nothing to have in the tests' log.
+    (setq *errors-of-threads* (sb-ext:symbol-global-value '*error-output*))
+    (setf (sb-ext:symbol-global-value '*error-output*) (make-broadcast-stream))
+    (browser-keys browser clara.input:+down+ clara.input:+down+ 12)       ; the one that fails, after its first form
+    (check '("fails.LISP: no further" :begun)
+           (list (clara.jaid::browser-message browser) (symbol-value (find-symbol "*BEGUN-BY-JAID*" "COMMON-LISP-USER"))))
+    ;; A file that does not end has a thread of its own, and Ctrl-C stops it; any other
+    ;; key is nothing to it. The close box stops it as well, and the window is to close.
+    (browser-keys browser clara.input:+up+)
+    (let ((loading (concatenate 'string "loading " *shelf* "endless.lisp")) (window (clara.jaid::browser-window browser)))
+      (flet ((loads ()
+               (let ((found (find "loading" (clara:all-threads) :key #'clara:thread-name :test #'equal)))
+                 (and found (clara:thread-alive-p found)
+                      (equal (clara.jaid::browser-message browser) (concatenate 'string loading ": Ctrl-C stops it"))))))
+        (let ((thread (clara:make-thread (lambda () (clara.jaid::key browser 12)))))
+          (check t (eventually #'loads))
+          (clara.windows::post window (list :key 65))
+          (sleep 0.05)
+          (check t (clara:thread-alive-p thread))
+          ;; Another size for the window is taken meanwhile, and the window is drawn at
+          ;; it by the browser itself: nothing but the file's thread and this wish runs.
+          (flet ((sized (width height columns rows)
+                   (clara.windows:resize-window window width height)
+                   (list (eventually (lambda ()
+                                       (and (eql (clara.jaid::browser-rows browser) rows)
+                                            (eql (clara.jaid::browser-columns browser) columns)
+                                            (zerop (browser-shown-wrong browser)))))
+                         (clara.draw:surface-width (clara.jaid::browser-surface browser))
+                         (eq (clara.jaid::browser-surface browser) (clara.windows:window-surface window))
+                         (loads))))
+            (check '(t 200 t t) (sized 200 64 25 3))
+            (check '(t 240 t t) (sized 240 80 30 4)))
+          (clara.windows::post window (list :key 3))
+          (clara:join-thread thread)
+          (check (list (concatenate 'string loading " was stopped") nil)
+                 (list (clara.jaid::browser-message browser) (clara.jaid::browser-done browser))))
+        (let ((thread (clara:make-thread (lambda () (clara.jaid::key browser 12)))))
+          (check t (eventually #'loads))
+          (clara.windows::post window (list :close))
+          (clara:join-thread thread)
+          (check (list (concatenate 'string loading " was stopped") t)
+                 (list (clara.jaid::browser-message browser) (clara.jaid::browser-done browser)))
+          (setf (clara.jaid::browser-done browser) nil))
+        ;; A browser that is stopped while a file loads takes the file with it.
+        (let ((thread (clara:make-thread (lambda () (clara.jaid::key browser 12)))))
+          (check t (eventually #'loads))
+          (clara:destroy-thread thread)
+          (check t (eventually (lambda ()
+                                 (and (not (clara:thread-alive-p thread))
+                                      (null (find "loading" (clara:all-threads) :key #'clara:thread-name
+                                                                                 :test #'equal)))))))))
+    (setf (sb-ext:symbol-global-value '*error-output*) *errors-of-threads*)
+    (dolist (name '("define.lisp" "fails.LISP" "endless.lisp"))
+      (delete-file (concatenate 'string *shelf* name)))
+    (browser-keys browser clara.input:+home+ clara.input:+down+ clara.input:+down+ clara.input:+down+ 18)
     (check '((("../" "many/" "sub/" "Zed/" "new.txt") 3) 0) (list (browser-state browser) (browser-wrong browser)))
     ;; Ctrl-C copies the name that is picked, with its directory, for
     ;; another window, and says so; the way up is no name to copy.
@@ -15893,6 +16076,74 @@
 (clara.host:set-volumes nil)
 (check '("/" nil "/a.txt" t) (list (clara.jaid::above "/") (clara.jaid::volume-of "/a.txt") (clara.jaid::whole-name "/a.txt")
                                    (clara.jaid::same-volume-p "/a.txt" "/home/")))
+
+;; Ctrl-N asks for another name for the file that is picked, and what is typed
+;; from then on is the answer, which begins as the name that the file has: a
+;; character is added, Backspace and Delete take the last away, Ctrl-V adds the
+;; first line of what was copied last, Enter renames the file, and Escape and
+;; Ctrl-C leave it as it is.
+(write-scratch "names/a.txt" "what a holds")
+(write-scratch "names/b.txt" "b")
+(write-scratch "names/sub/inner.txt" "inner")
+(new-desk :width 300 :height 220)
+(let* ((place (scratch "names/")) (browser (clara.jaid::open-browser place :columns 30 :rows 4)))
+  (flet ((typed (&rest keys)
+           (dolist (key keys)
+             (if (stringp key)
+                 (map nil (lambda (character) (clara.jaid::key browser (char-code character))) key)
+                 (clara.jaid::key browser key))))
+         (asks ()
+           (and (clara.jaid::browser-asking browser) (clara.jaid::status browser))))
+    (typed clara.input:+down+ clara.input:+down+ 14)
+    (check '("rename a.txt to: a.txt_" 0) (list (asks) (browser-wrong browser)))
+    (typed 8 127 8 "text")
+    (check '("rename a.txt to: a.text_" 0) (list (asks) (browser-wrong browser)))
+    (typed 27)                                                              ; Escape: nothing is renamed
+    (check '(nil (("../" "sub/" "a.txt" "b.txt") 2) "4 names") (list (asks) (browser-state browser) (clara.jaid::status browser)))
+    (typed 14 "e" 3)                                                        ; and neither by Ctrl-C
+    (check '(nil t) (list (asks) (and (probe-file (concatenate 'string place "a.txt")) t)))
+    (typed 14 8 8 8 "text" 10)                                              ; Enter renames it, and the new name is picked
+    (check (list nil '(("../" "sub/" "a.text" "b.txt") 2) "renamed a.txt to a.text" nil "what a holds" 0)
+           (list (asks) (browser-state browser) (clara.jaid::browser-message browser)
+                 (probe-file (concatenate 'string place "a.txt"))
+                 (with-open-file (in (concatenate 'string place "a.text")) (read-line in))
+                 (browser-wrong browser)))
+    (typed 14 8 8 8 8 8 8 8 13)                                             ; an answer of nothing is no name
+    (check '(nil nil (("../" "sub/" "a.text" "b.txt") 2))
+           (list (asks) (clara.jaid::browser-message browser) (browser-state browser)))
+    (setf (clara.windows:clipboard) (format nil "c.txt~%and more"))         ; Ctrl-V: the first line of what was copied
+    (typed 14 8 8 8 8 8 8 22)
+    (check "rename a.text to: c.txt_" (asks))
+    (typed 13)
+    (check '((("../" "sub/" "b.txt" "c.txt") 3) "renamed a.text to c.txt")
+           (list (browser-state browser) (clara.jaid::browser-message browser)))
+    ;; Its own name is nothing to do. A name that another file has is not taken, nor one
+    ;; with a slash in it; and a directory is not renamed from here.
+    (typed 14 13)
+    (check '(nil nil) (list (asks) (clara.jaid::browser-message browser)))
+    (typed 14 8 8 8 8 8 "b.txt" 13)
+    (check (list (concatenate 'string "there is " place "b.txt already") '(("../" "sub/" "b.txt" "c.txt") 3))
+           (list (clara.jaid::browser-message browser) (browser-state browser)))
+    (typed 14 8 8 8 8 8 "sub/c.txt" 13)
+    (check '("a name has no / in it: Ctrl-X and Ctrl-V move a file to another directory" t)
+           (list (clara.jaid::browser-message browser) (and (probe-file (concatenate 'string place "c.txt")) t)))
+    (typed clara.input:+home+ 14)
+    (check '("a directory is not renamed from here" nil) (list (clara.jaid::browser-message browser) (asks)))
+    (typed clara.input:+down+ 14)
+    (check '("a directory is not renamed from here" nil) (list (clara.jaid::browser-message browser) (asks)))
+    ;; An answer that the row has no room for shows its end.
+    (typed clara.input:+end+ 14 " and a name that is longer")
+    (check '("t and a name that is longer_" 0) (list (asks) (browser-wrong browser)))
+    ;; A button that goes down on a name leaves the question, and so does a file that is let go here.
+    (clara.jaid::point browser 20 1)
+    (clara.jaid::point browser 20 0)
+    (check '(nil 1) (list (asks) (clara.jaid::browser-picked browser)))
+    (typed clara.input:+end+ 14)
+    (clara.jaid::drop browser 200 (concatenate 'string place "nothing.txt"))
+    (check (list nil (concatenate 'string "there is no file " place "nothing.txt"))
+           (list (asks) (clara.jaid::browser-message browser))))
+  (clara.windows:close-window (clara.jaid::browser-window browser)))
+(clara.windows:stop)
 
 (new-desk :width 700 :height 260)
 (setq clara.windows::*applications* *defined-applications*)

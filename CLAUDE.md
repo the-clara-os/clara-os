@@ -3802,6 +3802,37 @@ Rules:
   (`behind-p`), so a program that is behind the pointer cannot give this
   press what an earlier one took hold of. A window that never calls
   `carry` is told nothing new.
+- Jaid's two keys for a file (issues #247 and #105; DESIGN.md has what
+  was decided). Ctrl-L loads the file that is picked when its name ends
+  in `.lisp`, with LOAD in a thread named "loading" (`load-file`), as
+  Emma's Ctrl-E has "evaluating". Ctrl-N asks for its new name
+  (`rename-picked`, `answer-key`, `rename`), and RENAME-FILE renames it.
+  - A question that wants words is `browser-asking` with
+    `browser-answer`, beside `browser-asked`, which wants a y. `status`
+    shows it first. Whatever leaves `asked` leaves `asking` too: a
+    button that goes down on a name, a file that is let go.
+  - The tests of Ctrl-L are in the first browser of
+    lisp/host/tests.lisp, and take their three files away again. SBCL's
+    LOAD writes where in a file an error was to the global
+    `*error-output*`, so the test puts another stream there meanwhile
+    (`*errors-of-threads*`).
+  - The tests of Ctrl-N are in a browser of their own, after
+    `clara.jaid::*found*` is `host-found`: `rename` asks it, and SBCL's
+    PROBE-FILE gives a pathname.
+  - In a session, `^T` types its text and then Enter. A `sendkey ret`
+    after it is one Enter more: mine opened the renamed file in Emma.
+- RENAME-FILE (lisp/boot.lisp) asks the eighth function of
+  CLARA:PROVIDE-FILES, `:rename`, which is `clara.fat:move-file`.
+  - MOVE-FILE writes the new entry before it deletes the old one, so a
+    machine that stops between the two has the file under both names.
+    Keep that order.
+  - A root of the kind 32 is a file. It grows by a cluster when a
+    rename needs more entries than are free, and keeps the cluster: the
+    host test of the free bytes says so.
+  - tools/session.txt asks RENAME-FILE on each machine of `make test`,
+    which have volumes of the kinds 12, 16 and 32, and tools/volumes.txt
+    asks it across two volumes. tools/boottest.sh checks the volume
+    after each session.
 - Jaid and volumes (lisp/jaid.lisp). The directory `""` is the list of
   the volumes, above every first directory: `above` says where the way up
   leads, which is nowhere on a machine with one volume, so nothing that

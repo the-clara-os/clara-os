@@ -8,7 +8,10 @@
 ;;;; launched for it; a click on the name that is picked does the same.
 ;;;; Backspace goes to the directory that this one is in, Delete deletes the
 ;;;; file that is picked, when asked twice, Ctrl-R reads the directory again
-;;;; and Ctrl-Q closes the window, as its close box does.
+;;;; and Ctrl-Q closes the window, as its close box does. Ctrl-L loads the
+;;;; file that is picked, when its name ends in .lisp, as LOAD at a prompt
+;;;; would; and Ctrl-N asks for another name for the file that is picked,
+;;;; which it has from then on (RENAME-FILE).
 ;;;;
 ;;;; A machine can have several volumes, and above the first directory of
 ;;;; each is the list of them, which is how another volume is gone to: the
@@ -59,6 +62,8 @@
   shown           ; what each row of the window shows, as it was drawn: (text . picked), or NIL for a row to draw again
   message         ; words for the status row, until the next key
   asked           ; a question that is open: (words . function), what the status row asks and what is done when y answers
+  asking          ; a question that wants words: (words . function), what the status row asks and what is done with the
+  (answer "")     ;   answer, which is what was typed to it so far, when Enter ends it
   pressed         ; while the left button is down that went down on a name: (number . open), the name, and whether
                   ;   letting go of it there opens it, which it does when the name was the picked one already
   carrying        ; the name of the file that the pointer carries from this window, with its directory, or NIL
@@ -261,11 +266,20 @@
 
 ;;; The window
 
-;; What the status row says: a question; or what the pointer carries from
-;; here; or words about what was done last; or how many names there are,
-;; and which keys to use on them when the row has room for that.
+;; What the status row says: a question, and behind one that wants words
+;; its answer so far, with a line where the next character goes; or what
+;; the pointer carries from here; or words about what was done last; or how
+;; many names there are, and which keys to use on them when the row has
+;; room for that.
 (defun status (browser)
-  (cond ((browser-asked browser) (car (browser-asked browser)))
+  (cond ((browser-asking browser)
+         ;; The end of the answer is what the row shows when it has no room for the whole.
+         (let ((text (concatenate 'string (car (browser-asking browser)) (browser-answer browser) "_"))
+               (room (max 1 (- (browser-columns browser) 2))))
+           (if (> (length text) room)
+               (subseq text (- (length text) room))
+               text)))
+        ((browser-asked browser) (car (browser-asked browser)))
         ((browser-carrying browser) (concatenate 'string "carrying " (browser-carrying browser)))
         ((browser-message browser))
         ((null (browser-names browser)) "nothing here")
@@ -373,12 +387,129 @@
                       nil)
                      (t (transfer browser found to moving))))))))
 
+;;; A file that is loaded
+;;;
+;;; What the file defines is defined in the world, for every window, as
+;;; when LOAD is typed at a prompt. LOAD has a thread of its own meanwhile,
+;;; so that the window still hears Ctrl-C, which stops a file that does not
+;;; end, and its close box.
+
+(defun lisp-name-p (name)
+  (let ((start (- (length name) 5)))
+    (and (> start 0) (string-equal ".lisp" (subseq name start)))))
+
+;; LOAD in a thread of its own, while the window waits for it and for
+;; Ctrl-C: the words for the status row afterwards.
+(defun load-file (browser whole)
+  (let ((words nil) (thread nil))
+    ;; Should the browser itself be stopped meanwhile, the file goes with
+    ;; it: so its thread is made where leaving stops it.
+    (unwind-protect
+         (progn
+           (setq thread (clara:make-thread
+                         (lambda ()
+                           (setq words (handler-case (progn
+                                                       (load whole)
+                                                       (concatenate 'string "loaded " whole))
+                                         (clara:keyboard-interrupt ()
+                                           nil)
+                                         (serious-condition (condition)
+                                           (format nil "~A: ~A" (own-name whole) condition)))))
+                         :name "loading"))
+           (setf (browser-message browser) (concatenate 'string "loading " whole ": Ctrl-C stops it"))
+           (render browser)
+           (loop
+             (unless (clara:thread-alive-p thread)
+               (return))
+             (let ((event (clara.windows:next-event (browser-window browser) 20)))
+               (cond ((equal event '(:key 3))
+                      (clara:interrupt-thread thread))
+                     ((eq (car event) :close)
+                      (setf (browser-done browser) t)
+                      (clara:interrupt-thread thread))
+                     ((eq (car event) :resize)
+                      (happened browser event)
+                      (render browser))))))
+      (when thread
+        (clara:destroy-thread thread)))
+    (or words (concatenate 'string "loading " whole " was stopped"))))
+
+;; The file that is picked is loaded, when it is one of Lisp by its name.
+(defun load-picked (browser)
+  (let ((name (nth (browser-picked browser) (browser-names browser))))
+    (cond ((null name))
+          ((directory-name-p name)
+           (setf (browser-message browser) "a directory is not loaded"))
+          ((not (lisp-name-p name))
+           (setf (browser-message browser) "Ctrl-L loads a file whose name ends in .lisp"))
+          (t
+           (setf (browser-message browser)
+                 (load-file browser (concatenate 'string (browser-directory browser) name)))))))
+
+;;; A file that gets another name
+;;;
+;;; The status row asks for the name, and what is typed from then on is
+;;; the answer, which begins as the name that the file has: until Enter,
+;;; which renames the file, or Escape.
+
+;; The file WHOLE is to be named ANSWER, in the directory that it is in.
+;; Words come back for what cannot be, and for what was done. A name that
+;; spells the old one in other letters is the file's own, and is taken.
+(defun rename (browser whole answer)
+  (let* ((place (browser-directory browser))
+         (to (concatenate 'string place answer))
+         (there (funcall *found* to)))
+    (cond ((find #\/ answer)
+           "a name has no / in it: Ctrl-X and Ctrl-V move a file to another directory")
+          ((string= to whole) nil)
+          ((and there (not (string-equal (whole-name there) (whole-name whole))))
+           (concatenate 'string "there is " there " already"))
+          (t
+           (rename-file whole to)
+           (list-directory browser place answer)
+           (concatenate 'string "renamed " (own-name whole) " to " answer)))))
+
+(defun rename-picked (browser)
+  (let ((name (nth (browser-picked browser) (browser-names browser))))
+    (cond ((null name))
+          ((directory-name-p name)
+           (setf (browser-message browser) "a directory is not renamed from here"))
+          (t
+           (let ((whole (concatenate 'string (browser-directory browser) name)))
+             (setf (browser-asking browser)
+                   (cons (concatenate 'string "rename " name " to: ")
+                         (lambda (answer) (rename browser whole answer)))
+                   (browser-answer browser) name))))))
+
+;; A key while the status row asks for words: a character is one of them,
+;; Backspace takes the last away, and Ctrl-V adds the first line of what
+;; was copied last. Enter hands them to the question's function, and
+;; Escape and Ctrl-C leave the question.
+(defun answer-key (browser code)
+  (let ((answer (browser-answer browser)))
+    (cond ((or (= code 10) (= code 13))
+           (let ((function (cdr (browser-asking browser))))
+             (setf (browser-asking browser) nil)
+             (when (plusp (length answer))
+               (attempt browser (lambda () (funcall function answer))))))
+          ((or (= code 27) (= code 3))
+           (setf (browser-asking browser) nil))
+          ((or (= code 8) (= code 127))
+           (when (plusp (length answer))
+             (setf (browser-answer browser) (subseq answer 0 (1- (length answer))))))
+          ((= code 22)
+           (setf (browser-answer browser)
+                 (concatenate 'string answer (first-line (clara.windows:clipboard)))))
+          ((and (>= code 32) (< code char-code-limit))
+           (setf (browser-answer browser) (concatenate 'string answer (string (code-char code))))))))
+
 ;; The character with this code was typed in the window, or the key with it.
 (defun key (browser code)
   (let ((asked (browser-asked browser)) (picked (browser-picked browser)))
     (setf (browser-message browser) nil
           (browser-asked browser) nil)
-    (cond (asked
+    (cond ((browser-asking browser) (answer-key browser code))
+          (asked
            (when (or (= code 121) (= code 89)) ; y, or Y
              (attempt browser (cdr asked))))
           ((= code clara.input:+up+) (pick browser (1- picked)))
@@ -429,6 +560,8 @@
              (unless (and *cut* (string= *cut* name))
                (setq *cut* nil))
              (attempt browser (lambda () (put browser name (browser-directory browser) (and *cut* t))))))
+          ((= code 12) (load-picked browser))   ; Ctrl-L
+          ((= code 14) (rename-picked browser)) ; Ctrl-N
           ((= code 17)                  ; Ctrl-Q
            (setf (browser-done browser) t)))))
 
@@ -453,6 +586,7 @@
            (when number
              (setf (browser-message browser) nil
                    (browser-asked browser) nil
+                   (browser-asking browser) nil
                    (browser-pressed browser) (cons number (= number (browser-picked browser))))
              (pick browser number)))
           ((and pressed (cdr pressed) number (= number (car pressed)))
@@ -494,7 +628,8 @@
                      (t place)))
          (from (first-line text)))
     (setf (browser-message browser) nil
-          (browser-asked browser) nil)
+          (browser-asked browser) nil
+          (browser-asking browser) nil)
     (clara.windows:raise-window (browser-window browser))
     (attempt browser (lambda () (put browser from into (same-volume-p from into))))))
 

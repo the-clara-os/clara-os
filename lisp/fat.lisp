@@ -53,7 +53,7 @@
   (:use "COMMON-LISP")
   (:export "START" "VOLUMES" "*VOLUME*" "*IMAGE-VOLUME*" "VOLUME-P" "VOLUME-DISK" "VOLUME-KIND" "VOLUME-FIRST"
            "ENTRIES" "ENTRY-P" "ENTRY-NAME" "ENTRY-SHORT" "ENTRY-DIRECTORY-P" "ENTRY-SIZE"
-           "NAMES" "FILE-TEXT" "READ-FILE" "WRITE-FILE" "REMOVE-FILE" "COPY-FILE"
+           "NAMES" "FILE-TEXT" "READ-FILE" "WRITE-FILE" "REMOVE-FILE" "COPY-FILE" "MOVE-FILE"
            "MAKE-DIRECTORY" "REMOVE-DIRECTORY" "FREE-BYTES"))
 (in-package "CLARA.FAT")
 
@@ -1153,6 +1153,37 @@
               (note-free volume (length clusters)))))))
     name))
 
+;; The file of a name is under another name from now on, in its directory
+;; or in another one of its volume; a directory is renamed where it is,
+;; since it says in itself which directory it is in. The file gets a new
+;; entry for the clusters that it has, and then the old entry is deleted:
+;; in that order, so that a machine which stops between the two has the
+;; file under both names, and never under neither. A name that spells the
+;; old one in other letters is the file's own, and is taken. The new name
+;; is returned.
+(defun move-file (name new)
+  (let ((volume (the-volume name)))
+    (unless (eq volume (the-volume new))
+      (error "~A and ~A are on two volumes: a file is copied to another volume, and not renamed" name new))
+    (clara:with-lock-held ((volume-lock volume))
+      (multiple-value-bind (directory own) (place-of volume name)
+        (multiple-value-bind (new-directory new-own) (place-of volume new)
+          (check-name new-own)
+          (let ((entry (find-in volume directory own))
+                (there (find-in volume new-directory new-own))
+                (stays (= (entry-cluster directory) (entry-cluster new-directory))))
+            (cond ((null entry)
+                   (error "there is no file ~A" name))
+                  ((and there (not (and stays (= (entry-at there) (entry-at entry)))))
+                   (error "there is ~A already" new))
+                  ((and (entry-directory-p entry) (not stays))
+                   (error "~A is a directory, and stays in the directory that it is in" name)))
+            (with-table (volume)
+              (add-entry volume new-directory new-own (entry-cluster entry) (entry-size entry)
+                         (if (entry-directory-p entry) #x10 #x20))
+              (remove-entry volume directory entry))))))
+    new))
+
 ;;; Directories that are made
 
 ;; A directory of that name, with nothing in it, where the name says: one
@@ -1298,7 +1329,8 @@
   (cond (*volumes*
          (setq *volume* (car *volumes*))
          (clara:provide-files :text #'file-text :names #'names :write #'write-file :delete #'remove-file
-                              :image #'write-image :copy #'copy-file :volumes #'described)
+                              :image #'write-image :copy #'copy-file :volumes #'described
+                              :rename #'move-file)
          (when (cdr *volumes*)
            (format t "files: names are looked up on the first of these volumes~%")))
         (t
