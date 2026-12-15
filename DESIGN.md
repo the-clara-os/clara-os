@@ -9375,6 +9375,135 @@ bar will bring that window to the foreground and into focus."
   tests' own in that test now, as it does for the walk.
 - `make test` passes in 895 s and `make sanitize` in 113 s.
 
+## A line begins where its form has it, and guides (decided for issue #324, 2026-12-14)
+
+Julio's issue: "The REPL and Emma should automatically know how to indent
+forms according to their types based on convention." And: "Indent guides
+should be drawn to help the user with alignment when working with long
+forms (but always draw indent guides) in a subdued color to not distract
+from the content."
+
+- **The convention is three rules**, by the innermost form that is
+  still open where the line begins (`clara.syntax:indentation`). A form
+  with a body has its body 2 columns in from the parenthesis, and what
+  comes before the body 4. A call of anything else has the line under
+  its first argument when that stands in the line of the name, and
+  under the name when it does not. A list that begins with no name has
+  the line under its first thing.
+- **Which forms have a body is a table**, `clara.syntax:*indents*`: the
+  name, in small letters and without a package, and how many things
+  come before the body. A name that is not in it and begins with `def`,
+  `with-` or `do-` has one thing before its body. So a macro of the
+  user's own is one `push`. I did not ask the macro for its `&body`: a
+  text is laid out before it is evaluated, and the editor lays out what
+  the world has no macro for yet.
+- **`cond` and `loop` have no body.** What follows either in its line
+  is where the next line begins, and with nothing there the next line
+  begins 2 columns in.
+- **A function of `flet`, `labels` or `macrolet`** is laid out like a
+  `defun` without the word: its parameters 4 in, its body 2.
+- **Nothing is read.** The text is gone through as `scan` goes through
+  it, for where the things of a form begin (`things`, `thing-end`). The
+  reader stops at a form that is not finished, which is every form that
+  a line goes on in, and it interns what it reads.
+- **In a REPL window the line is given the blanks**, as if they had
+  been typed (`first-blanks`, and BEGIN of
+  `clara.console:read-edited-line`). They are the line's own: Backspace
+  takes them back, the form is read with them, and the arrow up brings
+  the line back with them. A wider prompt would have kept them out of
+  the text, and a form that the arrows bring back would have lost its
+  shape.
+- **The blanks are counted in the window, not in the text.** The lines
+  of a form stand behind prompts that are not all as wide: `> `, `0] `,
+  and the two blanks before a line that goes on. The terminal knows
+  where it drew each parenthesis, and has the line begin where the
+  convention has it on the screen (`under`).
+- **A row keeps 8 cells.** The line is given no more blanks than leave
+  the row that many: a narrow window would have nothing left to type
+  in.
+- **A line that goes on inside a string is given no blank.** A blank is
+  part of the string there. Emma begins such a line as far in as the
+  line that it comes from, as before.
+- **A line that is pasted keeps its own blanks.** `paste` puts a code
+  of its own before each line that follows another (`+pasted+`), and
+  that line loses the blanks that it was given. Without it a form that
+  was copied out of a file would be indented twice.
+- **Ctrl-D in a line that holds only the blanks it was given** says
+  what it says at the start of a line: no more is coming.
+- **Emma's Enter** begins the new line where the convention has it, and
+  what the cursor stood before goes there without the blanks that it
+  began with. After the line that closes the last open form the new
+  line begins at the margin, where the next form begins. Outside every
+  form it begins as far in as the line that it comes from, as before: a
+  text that is no Lisp keeps what it had.
+- **Tab is what it was**, spaces up to the next multiple of eight. No
+  key lays out a line that is there already.
+- **A guide is a line one pixel wide**, down the left-hand edge of the
+  cell under an opening parenthesis, in each line under it that begins
+  with blanks there, and through a line that has nothing but blanks. It
+  ends with the line that closes the parenthesis. So the guides of a
+  line are the parentheses that are open where the line begins, which
+  `scan` knows already.
+- **The colour is `clara.syntax:*guide*`**, (70 64 100): a little
+  lighter than the paper, (30 27 46), and darker than the hint. NIL
+  does without guides.
+- **"Always draw indent guides."** Emma draws them in every line of an
+  open form, long or short. A REPL window draws them in the lines that
+  it reads, which are the lines of it that are in a form.
+- **In a terminal a guide is a blank that has a colour.** The rows keep
+  the colours of their cells already, through a scroll, Page Up and a
+  window that is drawn again. Nothing else gives a blank a colour, so
+  nothing new is kept.
+- **`indentation` gives the parenthesis as a second value.** The
+  terminal needs it to count in the window.
+- **The serial console and the screen of the first prompt are as they
+  were.** A form that is sent to the serial port, by a terminal's paste
+  or by the sessions of `make test`, has its own blanks, and a serial
+  line cannot tell a paste from typing.
+
+### What I left
+
+- No key of Emma lays out a line that is there already (issue #530).
+- The console of the first prompt and the serial port give a line no
+  blanks (issue #531).
+
+### How I checked it
+
+- The host tests make 135,360 checks under SBCL 2.6.10 and 135,352 under
+  SBCL 2.6.0 in CI's container, and none fails. 352 are new.
+- A table has 110 texts and where the line after each begins
+  (`begins-at`): forms with a body, calls, lists of things, `cond` and
+  `loop`, the functions of `flet`, strings, comments, and forms inside
+  forms.
+- A terminal with room for the blanks reads forms of two and three
+  lines: the blanks that the line is given, its guides, Backspace
+  through the blanks, Ctrl-D, a string, prompts of other widths before
+  the lines, a paste, and no colour for the guides. The tests that typed
+  forms of several lines into the terminal of 10 columns hold the 2
+  blanks that it has room for.
+- Emma's tests press Enter in forms with a body, calls and lists, in the
+  middle of a line, in a string and behind a comment, and look at the
+  guides in a window that shows the text from further right and further
+  down.
+- `editor-guides` asks SBCL's reader where the guides of an editor's
+  window are, and `editor-wrong` holds every cell against that. The
+  second editor of the tests does Enter the slow way, from the start of
+  the text. The walk of 700 random keys has to come by more than 1,200
+  guides and more than 15 lines that Enter began inside a form (on the
+  Mac 2,476 and 34), and the two editors were never apart.
+- tools/session.txt has two entries more. The three machines of `make
+  test` type a form of two lines into the REPL window and into Emma, and
+  look at the blanks, the guide and the history. The machines that start
+  from the image have the two lines in their history, and go past them
+  with the arrow up (tools/resumed.txt).
+- The manual's new examples are typed on a kernel with the rest of it.
+- `make test` passes in 882 s, and `make sanitize` in 106 s.
+- I planted 45 mistakes in lisp/syntax.lisp, lisp/emma.lisp,
+  lisp/terminal.lisp and lisp/console.lisp, one at a time, and the host
+  tests notice each. Two passed at first: a list of things whose next
+  line always began behind its parenthesis, and a first argument that
+  counted whatever line it stood in. The table has texts for both now.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

@@ -8763,6 +8763,71 @@ Infrastructure, done:
     - No key goes through the titles (issue #365).
   - DESIGN.md says what I chose, and why ("The bar has the title of
     every window").
+- **A line begins where its form has it, and guides** (2026-12-14,
+  version 0.0.166). In a REPL window a line that goes on inside a form
+  begins where Lisp's convention has it, and in Emma Enter does the
+  same. A faint line leads down from each parenthesis that is still
+  open, through the blanks under it. Julio's issue #324.
+  - A form with a body has its body 2 columns in, and what comes before
+    the body 4. A call has its next line under its first argument. A
+    list that begins with no name has it under its first thing.
+  - `clara.syntax:*indents*` is the table of the forms with a body, and
+    `clara.syntax:*guide*` the colour of the guides.
+  - The blanks are the line's own: Backspace takes them back, and the
+    form is read with them. A line inside a string gets none, and a
+    line that is pasted keeps its own.
+  - **What it cost.** lisp/syntax.lisp has 21 functions, where 0.0.165's
+    has 5, and is 14 KiB longer. lisp/terminal.lisp is 6 KiB longer and
+    lisp/emma.lisp 3. The files that the loader hands the kernel are 20
+    KiB more, and the kernel is as large as it was. A line that a window
+    reads goes through the text of its form once more, for its first few
+    things, and Emma goes through each row once more when it draws. The
+    GC stress boot's first pass makes 120,908 collections, where
+    0.0.165's makes 120,917, and one run differs from the next by about
+    30. `make test` took 882 s, where 0.0.165's took 895.
+  - **How I checked it.**
+    - The host tests make 135,360 checks under SBCL 2.6.10 and 135,352
+      under SBCL 2.6.0 in CI's container, and none fails. 352 are new.
+    - A table has 110 texts and where the line after each begins
+      (`begins-at`): forms with a body, calls, lists of things, `cond`
+      and `loop`, the functions of `flet`, strings, comments, and forms
+      inside forms.
+    - A terminal with room for the blanks reads forms of two and three
+      lines: the blanks that the line is given, its guides, Backspace
+      through the blanks, Ctrl-D, a string, prompts of other widths
+      before the lines, a paste, and no colour for the guides. The tests
+      that typed forms of several lines into the terminal of 10 columns
+      hold the 2 blanks that it has room for.
+    - Emma's tests press Enter in forms with a body, calls and lists, in
+      the middle of a line, in a string and behind a comment, and look
+      at the guides in a window that shows the text from further right
+      and further down.
+    - `editor-guides` asks SBCL's reader where the guides of an editor's
+      window are, and `editor-wrong` holds every cell against that. The
+      second editor of the tests does Enter the slow way, from the start
+      of the text. The walk of 700 random keys has to come by more than
+      1,200 guides and more than 15 lines that Enter began inside a form
+      (on the Mac 2,476 and 34), and the two editors were never apart.
+    - tools/session.txt has two entries more. The three machines of
+      `make test` type a form of two lines into the REPL window and into
+      Emma, and look at the blanks, the guide and the history. The
+      machines that start from the image have the two lines in their
+      history, and go past them with the arrow up (tools/resumed.txt).
+    - The manual's new examples are typed on a kernel with the rest of
+      it.
+    - `make test` passes in 882 s, and `make sanitize` in 106 s.
+    - I planted 45 mistakes in lisp/syntax.lisp, lisp/emma.lisp,
+      lisp/terminal.lisp and lisp/console.lisp, one at a time, and the
+      host tests notice each. Two passed at first: a list of things
+      whose next line always began behind its parenthesis, and a first
+      argument that counted whatever line it stood in. The table has
+      texts for both now.
+  - **What I left.**
+    - No key of Emma lays out a line that is there already (issue #530).
+    - The console of the first prompt and the serial port give a line no
+      blanks (issue #531).
+  - DESIGN.md says what I chose, and why ("A line begins where its
+    form has it, and guides").
 
 Infrastructure, for sessions with budget left over:
 

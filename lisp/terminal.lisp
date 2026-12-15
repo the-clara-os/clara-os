@@ -31,7 +31,12 @@
 ;;;; each pair in a colour of its own, and while the cursor stands behind a
 ;;;; closing one, a block under the one that opens it, wherever in the
 ;;;; lines of the form that is. The rows keep those colours with what they
-;;;; say.
+;;;; say. A line of the listener's that goes on inside a form begins with
+;;;; the blanks that the convention gives a line of that form, as if they
+;;;; had been typed, and a faint line leads down through those blanks from
+;;;; each parenthesis that is still open: the guides. A guide is a blank in
+;;;; a colour of its own, so the rows keep the guides as they keep the
+;;;; colours.
 ;;;;
 ;;;; The pointer highlights what the rows say, from where its left button
 ;;;; goes down to where it is moved with the button held, and Ctrl-C copies
@@ -94,12 +99,17 @@
   cells       ; where each character of the line was drawn, the last one first: (row . column), the row by its number
   point       ; and of those the cell of the character that the cursor stands before, or NIL at the line's end
   lines       ; the lines of the text that were read before it, the last one first: (line . cells)
+  guides      ; where the guides are in the line that is being read: under the opening parentheses that the text
+              ; before it leaves open, counted in characters of the line, or NIL when there are none
+  (given "")  ; and the blanks that the line was given to begin with
   match       ; where the parenthesis was drawn that opens the one before the cursor, (row . column), or NIL
   hint        ; (column . row) of the hint that is drawn, or NIL when none is
   pressed     ; where the left button of the pointer went down last: (row . column), the row by its number,
   marked)     ; and what is highlighted: (from . to), two such places in the order of the text, or NIL when nothing is
 
 (defconstant +keys-limit+ 1024) ; characters that wait to be read; what is typed past that is dropped
+(defconstant +pasted+ (+ char-code-limit 100)) ; what PASTE puts behind the end of a line that more of it follows: no key
+                                               ; has this code, and the line that comes begins as it was copied
 (defconstant +ring+ 64)         ; rows that a new terminal has room to keep; the room doubles when it is used up
 
 ;; How many rows a terminal keeps of the ones that have left its window, the
@@ -285,10 +295,16 @@
               paper))
         paper)))
 
+;; A guide in the cell at COLUMN of the row ROW of the window: a line of
+;; that PIXEL down the left-hand edge of the cell.
+(defun draw-guide (terminal column row pixel)
+  (clara.draw:fill-rectangle (terminal-surface terminal) (* column (terminal-wide terminal))
+                             (* row (terminal-high terminal)) 1 (terminal-high terminal) pixel))
+
 ;; The cell at COLUMN of the row ROW of the window is drawn again, from what
 ;; the row says there, on PAPER, or on the highlight's ground. A cell of an
 ;; emoji is its half of the picture: the two cells are drawn, and only what
-;; lies in this one is kept.
+;; lies in this one is kept. A blank that has a colour is a guide.
 (defun draw-cell (terminal column row paper)
   (multiple-value-bind (says tints) (shown-row terminal row)
     (let* ((tint (assoc column tints))
@@ -310,7 +326,9 @@
              (clara.draw:with-clip (surface x y wide high)
                (clara.draw:draw-cells surface (* first wide) y (subseq says first (+ first 2)) ink nil font)))
             (t
-             (clara.draw:draw-cells surface x y (string character) ink ground font))))))
+             (clara.draw:draw-cells surface x y (string character) ink ground font)
+             (when (and tint (char= character #\Space))
+               (draw-guide terminal column row ink)))))))
 
 ;; The row ROW of the window is drawn again, from what it says and in the
 ;; colours that it says it in, with what is highlighted of it on that
@@ -378,7 +396,8 @@
 
 ;; The characters of STRING from START to END, which the row has room for,
 ;; where the next character goes: in the terminal's ink, or in INK, which
-;; the row then remembers of those cells. STRING stands in cells
+;; the row then remembers of those cells. A blank in INK is a guide, a line
+;; down the edge of its cell. STRING stands in cells
 ;; (CLARA.DRAW:IN-CELLS), and an emoji of it is here with its second cell.
 ;; Where one cell of an emoji that the row had is written over and the other
 ;; is not, the other is blank from then on: half a picture is none.
@@ -409,6 +428,10 @@
                              (* (terminal-row terminal) (terminal-high terminal))
                              (subseq string start end) (or ink (terminal-ink terminal)) (terminal-paper terminal)
                              (terminal-font terminal))
+      (when ink
+        (dotimes (i (- end start))
+          (when (char= (char string (+ start i)) #\Space)
+            (draw-guide terminal (+ column i) (terminal-row terminal) ink))))
       (dolist (half halves)
         (when half
           (draw-cell terminal half (terminal-row terminal) (terminal-paper terminal))))
@@ -657,12 +680,17 @@
 ;; Ctrl-V: what was copied last is typed, all of it, however long it is:
 ;; its characters, the ends of its lines, and a tab as one. So each line of
 ;; it that is whole is read as it stands, and its last, which has no end,
-;; waits for Enter.
+;; waits for Enter. A line of it that comes after another begins as it was
+;; copied: +PASTED+ before it takes away the blanks that the listener gives
+;; a line which goes on inside a form (FIRST-BLANKS), since the line has its
+;; own.
 (defun paste (terminal)
   (let ((text (clara.windows:clipboard)) (codes nil))
     (dotimes (i (length text))
       (let ((code (char-code (char text i))))
         (when (or (= code 10) (= code 9) (and (>= code 32) (/= code 127)))
+          (when (and codes (= (car codes) 10))
+            (setq codes (cons +pasted+ codes)))
           (setq codes (cons code codes)))))
     (when codes
       (clara:with-lock-held ((terminal-keys-lock terminal))
@@ -789,11 +817,56 @@
 ;;; that changes in its middle is drawn again from there: taken back from
 ;;; its end as far as it has changed, and typed again.
 
+;; How many characters of its line stand before the one at INDEX of TEXT.
+(defun column-in (text index)
+  (let ((at index))
+    (loop
+      (when (or (zerop at) (char= (char text (1- at)) #\Newline))
+        (return (- index at)))
+      (setq at (1- at)))))
+
+;; Where the opening parenthesis OPEN of the text BEGUN stands in the
+;; window, counted in characters of the line that is about to be read: that
+;; line begins where the next character goes, behind whatever its prompt
+;; is, and the line of the parenthesis stood behind a prompt of its own,
+;; which may have been wider, and may have gone on into a second row. Below
+;; nought for a parenthesis that stands before the place where the line
+;; begins. A parenthesis that the terminal has not drawn counts as it
+;; stands in its line.
+(defun under (terminal begun open)
+  (let ((cell (place terminal "" open)))
+    (if cell
+        (- (cdr cell) (terminal-column terminal))
+        (column-in begun (cdr open)))))
+
+;; The blanks that a line begins with which goes on from the text BEGUN,
+;; inside a form of it: as many as have the line begin where the convention
+;; has a line of that form begin (CLARA.SYNTAX:INDENTATION), as the form
+;; stands in the window, and no more than leave the row some room. A string
+;; with nothing in it when the line is the first of something, and when it
+;; begins inside a string.
+(defun first-blanks (terminal begun)
+  (if (and (stringp begun) (plusp (length begun)))
+      (multiple-value-bind (indent open)
+          (clara.syntax:indentation (terminal-start terminal)
+                                    (lambda (tag)
+                                      (declare (ignore tag))
+                                      begun))
+        (if indent
+            (make-string (max 0 (min (+ (- indent (column-in begun (cdr open))) (under terminal begun open))
+                                     (- (terminal-columns terminal) (terminal-column terminal) 8)))
+                         :initial-element #\Space)
+            ""))
+      ""))
+
 ;; A line is about to be read. The text that it goes on from is gone
 ;; through for what its parentheses leave open, and of the lines that were
 ;; read here before, the last ones are remembered, as many as that text is
 ;; made of. A line that goes on from nothing the listener knows of, some
 ;; program's, leaves those lines be: the listener may go on from them yet.
+;; The parentheses that are left open are where the guides of the line
+;; are, each under its parenthesis, and the innermost says how many blanks
+;; the line is given to begin with.
 (defun begin (terminal)
   (let ((begun clara.listener:*begun*) (lines nil))
     (clara:with-lock-held ((terminal-lock terminal))
@@ -810,7 +883,13 @@
             (terminal-echoed terminal) ""
             (terminal-cells terminal) nil
             (terminal-point terminal) nil
-            (terminal-match terminal) nil))))
+            (terminal-match terminal) nil)
+      (setf (terminal-guides terminal) (and (stringp begun)
+                                            (clara.syntax:guides (terminal-start terminal)
+                                                                 (lambda (open)
+                                                                   (let ((column (under terminal begun open)))
+                                                                     (and (>= column 0) column)))))
+            (terminal-given terminal) (first-blanks terminal begun)))))
 
 ;; Where the opening parenthesis was drawn that CLARA.SYNTAX:SCAN remembers
 ;; as OPEN: one of LINE, the line that is being read, or one of the text
@@ -920,6 +999,16 @@
     (hide-cursor terminal)
     (let* ((was (terminal-echoed terminal))
            (same (alike was line))
+           (guides (terminal-guides terminal))
+           (guide (and guides (clara.syntax:guide)))
+           ;; So many blanks the line begins with: its guides are in those.
+           (blanks (if guide
+                       (let ((count 0))
+                         (loop
+                           (unless (and (< count (length line)) (char= (char line count) #\Space))
+                             (return count))
+                           (setq count (1+ count))))
+                       0))
            (inks nil) (open nil) (again nil))
       (clara.syntax:scan line (terminal-start terminal) :line
                          (lambda (at depth opening)
@@ -936,7 +1025,9 @@
         (repaint terminal))
       (do ((at same (1+ at)))
           ((= at (length line)))
-        (let ((ink (and inks (= (car (car inks)) at) (cdr (car inks)))))
+        (let ((ink (if (< at blanks)
+                       (and (member at guides) guide)
+                       (and inks (= (car (car inks)) at) (cdr (car inks))))))
           (when (and inks (= (car (car inks)) at))
             (setq inks (cdr inks)))
           (gain terminal (char line at) ink)))
@@ -1044,11 +1135,16 @@
               (asked nil)   ; an arrow has asked for the lines: they are the ones that there were then
               (older nil)   ; the lines before the one that the window shows, the newest first,
               (newer nil)   ; and the ones after it, the nearest first: what the arrows have left, as it was left
+              (blanks (terminal-given terminal))
               (line (clara.console:read-edited-line
                      (lambda () (next-code terminal)) (terminal-stream terminal)
                      (lambda (line point) (echo terminal line point))
                      (lambda (code typed point)
-                       (cond ((= code clara.input:+left+)
+                       (cond ((= code +pasted+)
+                              ;; The line was pasted: it has its own blanks, and loses the ones that it was given.
+                              (when (and (plusp (length blanks)) (string= typed blanks))
+                                (values "" 0)))
+                             ((= code clara.input:+left+)
                               (let ((at (leftwards typed point)))
                                 (when at
                                   (values typed at))))
@@ -1071,7 +1167,8 @@
                                 (pop older)))
                              ((and (= code clara.input:+down+) newer)
                               (push typed older)
-                              (pop newer)))))))
+                              (pop newer))))
+                     blanks)))
          ;; A line of the listener's is one that the next may go on from, and that the arrows bring back.
          (when (and line listening)
            (clara:with-lock-held ((terminal-lock terminal))

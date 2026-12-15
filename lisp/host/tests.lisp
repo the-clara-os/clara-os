@@ -7717,6 +7717,88 @@
                             (list (clara.syntax::state-mode state)
                                   (clara.syntax::state-mode (clara.syntax:next-line state)))))
 (check nil (clara.syntax:next-line nil))
+;; How far in the next line begins after a text, by the convention for the
+;; form that the text leaves open: NIL where no form is open, and in a
+;; string, a |name| and a #| |# comment, where a blank is part of what is
+;; written.
+(defun begins-at (text)
+  (clara.syntax:indentation (clara.syntax:scan text nil :all nil)
+                            (lambda (tag)
+                              (check :all tag)
+                              text)))
+(dolist (case '((nil "") (nil "(foo)") (nil "(a) (b (c))")
+                ;; A form with a body: what comes before the body 4 in, the body 2.
+                (2 "(defun f (x)") (4 "(defun f") (4 "(defun") (2 "(defmacro m (x) (list x)")
+                (2 "(let ((a 1))") (4 "(let") (2 "(let* ((a 1)) (f a)") (2 "(lambda (x)") (4 "#'(lambda (x)")
+                (2 "(when x") (4 "(when") (2 "(unless (f x) (g)") (2 "(progn (a)") (2 "(progn")
+                (2 "(dolist (x xs)") (2 "(dotimes (i 3) (f i)") (4 "(do ((i 0 (1+ i)))") (2 "(do ((i 0 (1+ i))) ((= i 3))")
+                (2 "(case x") (2 "(ecase (f x) (1 :one)") (2 "(typecase x")
+                (4 "(multiple-value-bind (a b)") (2 "(multiple-value-bind (a b) (values 1 2)")
+                (2 "(ignore-errors") (2 "(ignore-errors (f)") (4 "(defclass point") (2 "(defclass point (shape)")
+                (4 "(define-condition lost") (2 "(define-condition lost (error)") (4 "(with-slots (x y)")
+                (2 "(with-slots (x y) point") (4 "(with-accessors ((x point-x))") (2 "(print-unreadable-object (object stream)")
+                (2 "(prog (a b)") (2 "(prog* ((a 1))")
+                ;; A list of things whose first stands further in than behind the parenthesis: under it.
+                (8 "(let (  (a 1)") (4 "'(  a b")
+                (4 "(destructuring-bind (a b)") (2 "(unwind-protect (foo)") (4 "(unwind-protect")
+                (2 "(handler-case (foo)") (2 "(block nil") (2 "(eval-when (:load-toplevel)")
+                ;; A name that begins with def, with- or do- has one thing before its body.
+                (2 "(defvar *x*") (2 "(defstruct browser") (2 "(define-condition low-ink (error)")
+                (2 "(with-open-file (in \"/x\")") (4 "(with-open-file") (2 "(clara:with-lock-held ((lock))")
+                (2 "(do-symbols (s)")
+                ;; The name of a package and the case of the letters are nothing to it.
+                (2 "(CL:LET ((a 1))") (2 "(cl-user::When x")
+                ;; A call of anything else: under its first argument, or under the name.
+                (6 "(list a") (1 "(list") (4 "(if (foo)") (1 "(if") (8 "(format t \"~A\" x") (6 "(setq a 1")
+                (4 "(1+ x") (8 "(my-def thing") (8 "(my-def thing x") (9 "(funcall #'f")
+                ;; COND and LOOP: under what follows the name, or 2 in.
+                (6 "(cond ((a) b)") (2 "(cond") (6 "(loop for x in y") (2 "(loop")
+                ;; A list that begins with no name: under its first thing.
+                (7 "(cond ((null x)") (6 "(let ((a 1)") (2 "'(a b") (1 "(1 2") (1 "(:a 1") (2 "#(1 2") (1 "(\"a\" b")
+                (1 "((a) b") (7 "(foo '(") (1 "(")
+                ;; The form is the innermost that is open.
+                (10 "(foo (bar baz") (18 "(setq a 1 b (list 2") (3 "`(let ((x ,y))") (10 "(a (b) (c d")
+                ;; A function of FLET, LABELS or MACROLET: its name, its parameters, and a body.
+                (9 "(flet ((helper (x)") (11 "(flet ((helper") (13 "(macrolet ((m (x) `(f ,x)")
+                (2 "(flet ((helper (x) x))") (2 "(flet ((helper (x) x)) (helper 1)")
+                ;; What hides a parenthesis hides it here too.
+                (5 "(foo x ; (a comment") (5 "(foo #\\( x") (5 "(foo \"(\" x") (5 "(foo |(| x") (13 "(foo #| ( |# x")
+                ;; A comment is not one of a form's things.
+                (1 "(foo ; note") (4 "(let ; note") (1 "(foo #| note |#")
+                (nil "(foo \"a string") (nil "(foo #| a comment") (nil "(foo |a name")))
+  (check (first case) (begins-at (second case))))
+;; The line of the parenthesis is what counts, in a text of several.
+(check '(2 3 5 11 8 5 3 11 1 1 2)
+       (mapcar #'begins-at
+               (list (format nil "(multiple-value-bind (a b)~%    (values 1 2)")
+                     (format nil "(defun f (x)~%  (g x~%     y)~%  (h")
+                     (format nil "(defun f (x)~%  (g x")
+                     (format nil "(labels ((a (x) x)~%         (b (y)")
+                     (format nil "(flet ((a (x) x))~%  (list a")
+                     (format nil "(case x~%  (a (foo)")
+                     (format nil "(case x~%  ((1 2) (foo)")
+                     ;; A call in the body of a FLET is a call.
+                     (format nil "(flet ((a (x) x))~%  (list (b c")
+                     ;; A first argument, a first thing and what follows COND in a line of their own
+                     ;; say nothing about the next.
+                     (format nil "(list~%      a") (format nil "(~%   a") (format nil "(cond~%      (a b)"))))
+;; A table of the reader's own names can be changed: a name with how many
+;; things come before its body, and anything else there for a name that is
+;; to be a call like any other.
+(let ((clara.syntax:*indents* (list* '("my-def" . 2) '("when" . nil) clara.syntax:*indents*)))
+  (check '(4 2 6 2) (mapcar #'begins-at '("(my-def thing" "(my-def thing x" "(when x" "(let ((a 1))"))))
+;; How many parentheses a text leaves open, and where their guides are: the
+;; columns of the ones that are still open, the outermost first, each once.
+(check '(0 2 0) (list (clara.syntax:depth nil) (clara.syntax:depth (clara.syntax:scan "((" nil :all nil))
+                      (clara.syntax:depth (clara.syntax:scan "(a)" nil :all nil))))
+(flet ((guides (text)
+         (clara.syntax:guides (clara.syntax:scan text nil :all nil)
+                              (lambda (open) (clara.syntax::column-of text (cdr open))))))
+  (check '(nil (0) (0 13 18) (0 2) (0) nil)
+         (list (guides "") (guides "(defun f (x)") (guides "(defun f (x) (let ((a 1)")
+               (guides (format nil "(a~%  (b~%(c")) (guides "(a \"(") (guides "(a (b))"))))
+(check '(#x464064 nil) (list (clara.syntax:guide) (let ((clara.syntax:*guide* nil)) (clara.syntax:guide))))
+
 ;; Cut in two at every place, a text says what it says in one piece.
 (dolist (text (list "(a (b \"c (\" d) #\\( ;; (e" (format nil "(a ;b~%#| c ( #| d |# ( |# e) f |g (| \\( ,@(h))")
                     "#3(a) #'(b) '(c . d)"))
@@ -11878,16 +11960,29 @@
 (defvar *levels* '(#xff79c6 #x8be9fd #xf1fa8c #xbd93f9 #xffb86c #x50fa7b))
 (defconstant +stray+ #xff5555)
 (defconstant +hint+ #x625a86)
+(defconstant +guide+ #x464064)          ; the line that leads down from a parenthesis which is still open
 (defun level (number)
   (nth (mod number 6) *levels*))
 
+;; A guide in a cell: a line of INK down its left-hand edge, and PAPER
+;; everywhere else.
+(defun guide-shows-p (surface row column ink &optional (paper +paper+))
+  (multiple-value-bind (wide high) (cell-size *cell-font*)
+    (dotimes (y high t)
+      (dotimes (x wide)
+        (unless (= (word-at surface (+ (* column wide) x) (+ (* row high) y)) (if (zerop x) ink paper))
+          (return-from guide-shows-p nil))))))
+
 ;; The cells of a row from its first on show STRING, in ink on paper but
-;; for the ones of TINTS, each (column ink) or (column ink paper).
+;; for the ones of TINTS, each (column ink) or (column ink paper). A blank
+;; whose ink is the guide's is a guide.
 (defun row-tinted-p (surface row string &rest tints)
   (loop for column below (length string)
         always (let ((tint (find column tints :key #'first)))
-                 (cell-shows-p surface row column (char string column)
-                               (if tint (second tint) +ink+) (or (third tint) +paper+)))))
+                 (if (and tint (char= (char string column) #\Space) (eql (second tint) +guide+))
+                     (guide-shows-p surface row column (second tint) (or (third tint) +paper+))
+                     (cell-shows-p surface row column (char string column)
+                                   (if tint (second tint) +ink+) (or (third tint) +paper+))))))
 
 (new-desk :width 300 :height 220)
 (defvar *terminal* (clara.terminal:open-terminal "A terminal" :columns 10 :rows 3))
@@ -12229,35 +12324,38 @@
 
 (clara.terminal:clear *terminal*)
 (check '("(a (b" ("(a (b")) (list (typed-line "" "(a (b") (remembered)))
+;; A line that goes on inside a form begins with the blanks that it was
+;; given (issue #324): 2 here, which is all that a row of 10 cells has room
+;; for, and the first of them has the guide of the first parenthesis.
 (let ((reader (reads-on (format nil "(a (b~%"))))
   (type-text "c)")
   (check '(t t (3 . 0))
-         (list (typed-p 1 "c)" (list 1 (level 1)))
+         (list (typed-p 1 "  c)" (list 0 +guide+) (list 3 (level 1)))
                (row-tinted-p *face* 0 "(a (b     " (list 0 (level 0)) (list 3 (level 1) +hint+)) (hint)))
   (type-text ")")
   (check '(t t (0 . 0) 0)
-         (list (typed-p 1 "c))" (list 1 (level 1)) (list 2 (level 0)))
+         (list (typed-p 1 "  c))" (list 0 +guide+) (list 3 (level 1)) (list 4 (level 0)))
                (row-tinted-p *face* 0 "(a (b     " (list 0 (level 0) +hint+) (list 3 (level 1))) (hint) (wrong-pixels)))
   (type-text (string #\Newline))
-  (check '("c))" ("c))" "(a (b")) (list (clara:join-thread reader) (remembered)))
+  (check '("  c))" ("  c))" "(a (b")) (list (clara:join-thread reader) (remembered)))
   ;; Where a line was drawn is remembered with the line, and for no line
   ;; but that one.
-  (check '(3 (3 5)) (list (length (clara.terminal::terminal-cells *terminal*))
+  (check '(5 (5 5)) (list (length (clara.terminal::terminal-cells *terminal*))
                           (mapcar (lambda (entry) (length (cdr entry))) (clara.terminal::terminal-lines *terminal*)))))
 ;; A form of three lines, whose last line closes what the first opened.
 (clara.terminal:clear *terminal*)
 (typed-line "" "(a (b")
-(typed-line (format nil "(a (b~%") "c")
-(let ((reader (reads-on (format nil "(a (b~%c~%"))))
+(check "  c" (typed-line (format nil "(a (b~%") "c"))
+(let ((reader (reads-on (format nil "(a (b~%  c~%"))))
   (check t (eventually (lambda () (clara.terminal::terminal-cursor *terminal*))))
-  (check '("c" "(a (b") (remembered))
+  (check '("  c" "(a (b") (remembered))
   (type-text ")")
   (check '(t t (3 . 0))
-         (list (typed-p 2 ")" (list 0 (level 1)))
+         (list (typed-p 2 "  )" (list 0 +guide+) (list 2 (level 1)))
                (row-tinted-p *face* 0 "(a (b     " (list 0 (level 0)) (list 3 (level 1) +hint+)) (hint)))
   (type-text ")")
   (check '(t t (0 . 0) 0)
-         (list (typed-p 2 "))" (list 0 (level 1)) (list 1 (level 0)))
+         (list (typed-p 2 "  ))" (list 0 +guide+) (list 2 (level 1)) (list 3 (level 0)))
                (row-tinted-p *face* 0 "(a (b     " (list 0 (level 0) +hint+) (list 3 (level 1))) (hint) (wrong-pixels)))
   (type-text (string #\Newline))
   (clara:join-thread reader))
@@ -12268,9 +12366,9 @@
 (let ((reader (reads-on (format nil " (d~%"))))
   (check t (eventually (lambda () (clara.terminal::terminal-cursor *terminal*))))
   (check '("(a) (d") (remembered))
-  (type-text "e)")
+  (type-text "e)")                             ; the parenthesis stands past the blanks: no guide in them
   (check '(t t (4 . 1))
-         (list (typed-p 2 "e)" (list 1 (level 0)))
+         (list (typed-p 2 "  e)" (list 3 (level 0)))
                (row-tinted-p *face* 1 "(a) (d    " (list 0 (level 0)) (list 2 (level 0)) (list 4 (level 0) +hint+)) (hint)))
   (type-text (string #\Newline))
   (clara:join-thread reader))
@@ -12286,13 +12384,14 @@
 (let ((reader (reads-on (format nil "(f (g~%"))))
   (type-text ")")
   (check '(t t (3 . 0))
-         (list (typed-p 2 ")" (list 0 (level 1)))
+         (list (typed-p 2 "  )" (list 0 +guide+) (list 2 (level 1)))
                (row-tinted-p *face* 0 "(f (g     " (list 0 (level 0)) (list 3 (level 1) +hint+)) (hint)))
   ;; The rows of a window move up, and a hint goes with its row: to
   ;; nowhere, once the row has left the window.
   (write-string (format nil "~%o") *out*)
   (check '(t t t nil 0)
-         (list (row-tinted-p *face* 0 "x)        " (list 1 +stray+)) (row-tinted-p *face* 1 ")         " (list 0 (level 1)))
+         (list (row-tinted-p *face* 0 "x)        " (list 1 +stray+))
+               (row-tinted-p *face* 1 "  )       " (list 0 +guide+) (list 2 (level 1)))
                (row-shows-p *face* 2 "o") (hint) (wrong-pixels)))
   (type-text ")")                              ; "o)": the one of the first row, which the window no longer shows
   (check '(t nil) (list (typed-p 2 "o)" (list 1 (level 0))) (hint)))
@@ -12301,12 +12400,14 @@
   (page-up)
   (check '(t t t nil 1 0)
          (list (row-tinted-p *face* 0 "(f (g     " (list 0 (level 0)) (list 3 (level 1)))
-               (row-tinted-p *face* 1 "x)        " (list 1 +stray+)) (row-tinted-p *face* 2 ")         " (list 0 (level 1)))
+               (row-tinted-p *face* 1 "x)        " (list 1 +stray+))
+               (row-tinted-p *face* 2 "  )       " (list 0 +guide+) (list 2 (level 1)))
                (hint) (back) (wrong-pixels)))
   (clara.windows:key-typed 8)                  ; a key brings the last rows back, and is typed there
   (check '(t t t t 0)
          (list (eventually (lambda () (bar-at-p *face* 2 1 +ink+))) (row-shows-p *face* 2 "o")
-               (row-tinted-p *face* 0 "x)        " (list 1 +stray+)) (row-tinted-p *face* 1 ")         " (list 0 (level 1)))
+               (row-tinted-p *face* 0 "x)        " (list 1 +stray+))
+               (row-tinted-p *face* 1 "  )       " (list 0 +guide+) (list 2 (level 1)))
                (back)))
   (type-text ")")
   (check '(t nil) (list (typed-p 2 "o)" (list 1 (level 0))) (hint)))
@@ -12322,11 +12423,12 @@
 (typed-line "" "(f (g")
 (let ((reader (reads-on (format nil "(f (g~%"))))
   (type-text ")")
-  (check '(t (3 . 1)) (list (typed-p 2 ")" (list 0 (level 1))) (hint)))
+  (check '(t (3 . 1)) (list (typed-p 2 "  )" (list 0 +guide+) (list 2 (level 1))) (hint)))
   (write-string (format nil "~%z") *out*)
   (check '(t t t (3 . 0) 0)
          (list (row-tinted-p *face* 0 "(f (g     " (list 0 (level 0)) (list 3 (level 1) +hint+))
-               (row-tinted-p *face* 1 ")         " (list 0 (level 1))) (row-shows-p *face* 2 "z") (hint) (wrong-pixels)))
+               (row-tinted-p *face* 1 "  )       " (list 0 +guide+) (list 2 (level 1))) (row-shows-p *face* 2 "z") (hint)
+               (wrong-pixels)))
   ;; A window that looks back has no hint, like no cursor, and has both
   ;; again when it shows the last rows.
   (page-up)
@@ -12338,9 +12440,142 @@
          (list (row-tinted-p *face* 0 "(f (g     " (list 0 (level 0)) (list 3 (level 1) +hint+)) (bar-at-p *face* 2 1 +ink+)
                (hint) (wrong-pixels)))
   (write-string (format nil "~%y") *out*)
-  (check '(t nil 0) (list (row-tinted-p *face* 0 ")         " (list 0 (level 1))) (hint) (wrong-pixels)))
+  (check '(t nil 0) (list (row-tinted-p *face* 0 "  )       " (list 0 +guide+) (list 2 (level 1))) (hint) (wrong-pixels)))
   (type-text (string #\Newline))
   (clara:join-thread reader))
+;; Where a line begins that goes on inside a form (issue #324), in a
+;; window that has room for it: where the convention has a line of that
+;; form begin, and the guide of each parenthesis that is still open is
+;; under that parenthesis. The blanks are the line's own: they are read
+;; with it, and Backspace takes them back like what was typed.
+(let ((narrow *terminal*) (narrow-out *out*) (narrow-face *face*))
+  (setq *terminal* (clara.terminal:open-terminal "Wide" :columns 30 :rows 5)
+        *out* (clara.terminal:terminal-stream *terminal*)
+        *face* (clara.windows:window-surface (clara.terminal:terminal-window *terminal*)))
+  (check '("(defun f (a)" 0) (list (typed-line "" "(defun f (a)") (wrong-pixels)))
+  (let ((reader (reads-on (format nil "(defun f (a)~%"))))
+    ;; The body of a DEFUN begins 2 in, behind the guide of the DEFUN.
+    (check '(t t) (list (typed-p 1 "  " (list 0 +guide+)) (bar-at-p *face* 1 2 +ink+)))
+    (type-text "(list a")
+    (check '(t 0) (list (typed-p 1 "  (list a" (list 0 +guide+) (list 2 (level 1))) (wrong-pixels)))
+    (type-text (string #\Newline))
+    (check '("  (list a" ("  (list a" "(defun f (a)")) (list (clara:join-thread reader) (remembered))))
+  (let ((reader (reads-on (format nil "(defun f (a)~%  (list a~%"))))
+    ;; And what goes on inside a call, under the first argument: the two
+    ;; parentheses that are open have their guides in those blanks.
+    (check '(t t) (list (typed-p 2 "        " (list 0 +guide+) (list 2 +guide+)) (bar-at-p *face* 2 8 +ink+)))
+    (clara.windows:key-typed 8)                ; a blank is taken back like what was typed,
+    (check t (caught-up-p (lambda () (bar-at-p *face* 2 7 +ink+))))
+    (type-text "b")                            ; and what is typed goes where the cursor is then
+    (check t (typed-p 2 "       b" (list 0 +guide+) (list 2 +guide+)))
+    (clara.windows:key-typed clara.input:+home+)
+    (type-text "x")                            ; the line begins with no blank: its guides are gone,
+    (clara.windows:key-typed clara.input:+end+)
+    (check '(t 0) (list (typed-p 2 "x       b") (wrong-pixels)))
+    (clara.windows:key-typed clara.input:+home+)
+    (clara.windows:key-typed 127)              ; and back with its blanks: the cursor's bar is under the first guide,
+    (check '(t 0)
+           (list (caught-up-p (lambda ()
+                                (multiple-value-bind (wide high) (cell-size *cell-font*)
+                                  (declare (ignore wide))
+                                  (and (bar-at-p *face* 2 0 +ink+) (= (word-at *face* 0 (* 2 high)) +guide+)
+                                       (cell-shows-p *face* 2 7 #\b +ink+ +paper+)))))
+                 (wrong-pixels)))
+    (clara.windows:key-typed clara.input:+end+) ; which is whole again when the cursor has left its cell
+    (check t (typed-p 2 "       b" (list 0 +guide+) (list 2 +guide+)))
+    (type-text "))")                           ; the hint of the last is in the first row
+    (check '(t t (0 . 0) 0)
+           (list (typed-p 2 "       b))" (list 0 +guide+) (list 2 +guide+) (list 8 (level 1)) (list 9 (level 0)))
+                 (row-tinted-p *face* 0 "(defun f (a)" (list 0 (level 0) +hint+) (list 9 (level 1)) (list 11 (level 1)))
+                 (hint) (wrong-pixels)))
+    (type-text (string #\Newline))
+    (check "       b))" (clara:join-thread reader)))
+  ;; Ctrl-D in a line that holds nothing but the blanks that it was given
+  ;; says what it says at the start of a line: no more is coming.
+  (clara.terminal:clear *terminal*)
+  (typed-line "" "(a")
+  (let ((reader (reads-on (format nil "(a~%"))))
+    (check '(t t) (list (typed-p 1 " " (list 0 +guide+)) (bar-at-p *face* 1 1 +ink+)))
+    (type-text "b")
+    (clara.windows:key-typed 4)                ; nothing, behind something that was typed
+    (clara.windows:key-typed 8)
+    (check t (caught-up-p (lambda () (bar-at-p *face* 1 1 +ink+))))
+    (clara.windows:key-typed 4)
+    (check :end (clara:join-thread reader)))
+  ;; A line that goes on inside a string is given no blank: a blank is part
+  ;; of what is written there. The guide is in the blanks that are typed.
+  (clara.terminal:clear *terminal*)
+  (typed-line "" "(print \"one")
+  (let ((reader (reads-on (format nil "(print \"one~%"))))
+    (check t (caught-up-p (lambda () (bar-at-p *face* 1 0 +ink+))))
+    (type-text "  two\")")
+    (check t (typed-p 1 "  two\")" (list 0 +guide+) (list 6 (level 0))))
+    (type-text (string #\Newline))
+    (check "  two\")" (clara:join-thread reader)))
+  ;; The lines of a form stand behind what was written before them, a
+  ;; prompt, which is not as wide before every line: the line begins where
+  ;; the convention has it in the window. Here the first argument stands
+  ;; in the tenth cell, behind a prompt of three, and the line that goes on
+  ;; behind two blanks: it is given seven more. The guide is under the
+  ;; parenthesis.
+  (clara.terminal:clear *terminal*)
+  (write-string "0] " *out*)
+  (check "(list 1" (typed-line "" "(list 1"))
+  (write-string "  " *out*)
+  (let ((reader (reads-on (format nil "(list 1~%"))))
+    (check '(t t) (list (typed-p 1 "         " (list 3 +guide+)) (bar-at-p *face* 1 9 +ink+)))
+    (type-text "2)")
+    (check '(t (3 . 0) 0) (list (typed-p 1 "         2)" (list 3 +guide+) (list 10 (level 0))) (hint) (wrong-pixels)))
+    (type-text (string #\Newline))
+    (check "       2)" (clara:join-thread reader)))
+  ;; A parenthesis that stands before the place where the line begins has
+  ;; no guide in the line, and the line begins as far in as there is.
+  (clara.terminal:clear *terminal*)
+  (check "(a (list 1" (typed-line "" "(a (list 1"))
+  (write-string "      " *out*)
+  (let ((reader (reads-on (format nil "(a (list 1~%"))))
+    (check t (caught-up-p (lambda () (and (row-tinted-p *face* 1 "         ") (bar-at-p *face* 1 9 +ink+)))))
+    (type-text (string #\Newline))
+    (check "   " (clara:join-thread reader)))
+  ;; What is pasted has its own blanks: a line of it that comes after
+  ;; another begins as it was copied, and not with the ones that it would
+  ;; have been given.
+  (clara.terminal:clear *terminal*)
+  (setf (clara.windows:clipboard) (format nil "(list 1~%   2~%3)~%"))
+  (let ((reader (reads-on "")))
+    (clara.windows:key-typed 22)
+    (check "(list 1" (clara:join-thread reader)))
+  (check "   2" (clara:join-thread (reads-on (format nil "(list 1~%"))))
+  (check "3)" (clara:join-thread (reads-on (format nil "(list 1~%   2~%"))))
+  (check '(t t t 0)
+         (list (row-tinted-p *face* 0 "(list 1   " (list 0 (level 0))) (row-tinted-p *face* 1 "   2      " (list 0 +guide+))
+               (row-tinted-p *face* 2 "3)        " (list 1 (level 0))) (wrong-pixels)))
+  (setf (clara.windows:clipboard) "")
+  ;; With no colour for the guides there are none, and the line begins
+  ;; where it would.
+  (clara.terminal:clear *terminal*)
+  (typed-line "" "(list 1")
+  (let ((clara.syntax:*guide* nil))
+    (setf (sb-ext:symbol-global-value 'clara.syntax:*guide*) nil))
+  (let ((reader (reads-on (format nil "(list 1~%"))))
+    (check t (caught-up-p (lambda () (and (row-tinted-p *face* 1 "      ") (bar-at-p *face* 1 6 +ink+)))))
+    (type-text (string #\Newline))
+    (check "      " (clara:join-thread reader)))
+  (setf (sb-ext:symbol-global-value 'clara.syntax:*guide*) '(70 64 100))
+  (clara.windows:close-window (clara.terminal:terminal-window *terminal*))
+  (setq *terminal* narrow
+        *out* narrow-out
+        *face* narrow-face)
+  (check (list (clara.terminal:terminal-window *terminal*) 0) (list (clara.windows:focused-window) (wrong-pixels))))
+;; A row that has no room for the blanks gives the line none.
+(clara.terminal:clear *terminal*)
+(typed-line "" "(a (b")
+(write-string "123" *out*)
+(let ((reader (reads-on (format nil "(a (b~%"))))
+  (type-text "c))")
+  (check t (typed-p 1 "123c))" (list 4 (level 1)) (list 5 (level 0))))
+  (type-text (string #\Newline))
+  (check "c))" (clara:join-thread reader)))
 ;; A line that is longer than a row goes on in the next, and Backspace
 ;; takes it back from there: from the start of a row to the last cell of
 ;; the row above, which is the row that is being written again.
@@ -13406,20 +13641,27 @@
            ;; A form of two lines. The listener says what the second goes on
            ;; from, so the parenthesis that ends the form has the colour of
            ;; the one that began it, which has the hint, in the row above.
-           ;; What the form gives is written like anything else.
+           ;; What the form gives is written like anything else. The second
+           ;; line begins under the first argument of the first (issue
+           ;; #324): the listener writes two blanks where the first has its
+           ;; prompt, and the line is given six more. The guide is under
+           ;; the parenthesis, in the first of those.
            (check t (eventually (lambda () (bar-at-p face 5 2 +ink+))))
            (type-text (format nil "(list 1~%"))
            (check t (eventually (lambda () (and (row-tinted-p face 4 "> (list 1 " (list 2 (level 0)))
-                                                (row-shows-p face 5 "  ") (bar-at-p face 5 2 +ink+)))))
+                                                (row-tinted-p face 5 "        " (list 2 +guide+))
+                                                (bar-at-p face 5 8 +ink+)))))
            (type-text "'(2))")
            (check t (eventually (lambda ()
-                                  (and (row-tinted-p face 5 "  '(2))" (list 3 (level 1)) (list 5 (level 1)) (list 6 (level 0)))
+                                  (and (row-tinted-p face 5 "        '(2))" (list 2 +guide+) (list 9 (level 1))
+                                                     (list 11 (level 1)) (list 12 (level 0)))
                                        (row-tinted-p face 4 "> (list 1 " (list 2 (level 0) +hint+))))))
            (check 0 (wrong-pixels))
            (type-text (string #\Newline))
            (check t (eventually (lambda ()
                                   (and (row-tinted-p face 2 "> (list 1 " (list 2 (level 0)))
-                                       (row-tinted-p face 3 "  '(2)) " (list 3 (level 1)) (list 5 (level 1)) (list 6 (level 0)))
+                                       (row-tinted-p face 3 "        '(2)) " (list 2 +guide+) (list 9 (level 1))
+                                                     (list 11 (level 1)) (list 12 (level 0)))
                                        (row-shows-p face 4 "(1 (2)) ") (bar-at-p face 5 2 +ink+)))))
            (check '(nil 0) (list (clara.terminal::terminal-hint *terminal*) (wrong-pixels)))
            ;; Page Up goes back to what it said first, and Page Down to its prompt.
@@ -13434,18 +13676,20 @@
                (clara.windows:key-typed clara.input:+page-down+))
              (check '(5 t t 0) (list prompt (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+) (wrong-pixels))))
            ;; The arrow up brings back what was typed at its prompt, the last
-           ;; line first, each a line of its own now, and the arrow down the
-           ;; line after it, down to the prompt as it was.
+           ;; line first, each a line of its own now, with the blanks that
+           ;; it was given, and the arrow down the line after it, down to
+           ;; the prompt as it was.
            (clara.windows:key-typed clara.input:+up+)
            (check t (eventually (lambda ()
-                                  (row-tinted-p face 5 "> '(2))" (list 3 (level 0)) (list 5 (level 0)) (list 6 +stray+)))))
+                                  (row-tinted-p face 5 ">       '(2))" (list 9 (level 0)) (list 11 (level 0))
+                                                (list 12 +stray+)))))
            (clara.windows:key-typed clara.input:+up+)
            (check t (eventually (lambda () (and (row-tinted-p face 5 "> (list 1" (list 2 (level 0))) (bar-at-p face 5 9 +ink+)))))
            (clara.windows:key-typed clara.input:+down+)
            (clara.windows:key-typed clara.input:+down+)
            (check t (eventually (lambda () (and (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)
                                                 (cell-shows-p face 5 3 #\Space)))))
-           (check '(("'(2))" "(list 1" "(setq *in-a-window* 8)" "(loop)" "(defvar *in-a-window* 7)" "(+ 1 2)") 0)
+           (check '(("      '(2))" "(list 1" "(setq *in-a-window* 8)" "(loop)" "(defvar *in-a-window* 7)" "(+ 1 2)") 0)
                   (list (clara.terminal:history) (wrong-pixels)))
            ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: *TERMINAL-IO*,
            ;; which that one stands for, is the window's stream for the listener that is in it, as the other
@@ -14598,8 +14842,10 @@
 ;; that are drawn, each the row, the column and the pixel of the two rows of
 ;; pixels at the foot of a cell. TINTS are the cells that are in other
 ;; colours: each the row, the column, the ink, and the paper when that is
-;; another too.
-(defun wrong-cells (surface rows &optional bars tints)
+;; another too. GUIDES are the cells that have a guide: each the row, the
+;; column and the pixel of the line down the left-hand edge of the cell,
+;; which lies over whatever else the cell shows but a cursor.
+(defun wrong-cells (surface rows &optional bars tints guides)
   (let ((wrong 0) (font *cell-font*))
     (multiple-value-bind (wide high) (cell-size font)
       (loop for spec in rows
@@ -14608,15 +14854,16 @@
                  (dotimes (column (length text))
                    (let* ((bar (find-if (lambda (bar) (and (= (first bar) row) (= (second bar) column))) bars))
                           (tint (find-if (lambda (tint) (and (= (first tint) row) (= (second tint) column))) tints))
+                          (guide (find-if (lambda (guide) (and (= (first guide) row) (= (second guide) column))) guides))
                           (ink (cond (tint (third tint)) ((consp spec) +paper+) (t +ink+)))
                           (paper (cond ((fourth tint)) ((consp spec) +ink+) (t +paper+)))
                           (character (char text column)))
                      (unless (loop for y below high
                                    always (loop for x below wide
                                                 always (= (word-at surface (+ (* wide column) x) (+ (* high row) y))
-                                                          (if (and bar (>= y (- high 2)))
-                                                              (third bar)
-                                                              (cell-pixel font character x y ink paper wide)))))
+                                                          (cond ((and bar (>= y (- high 2))) (third bar))
+                                                                ((and guide (zerop x)) (third guide))
+                                                                (t (cell-pixel font character x y ink paper wide))))))
                        (incf wrong)))))))
     wrong))
 
@@ -14663,6 +14910,41 @@
                                           ((null (fourth tint)) (setf (fourth tint) +highlight+)))))))
           tints))))
 
+;; The guides of an editor's window, by what SBCL's reader makes of the
+;; whole text: each the row, the column and the pixel. A guide leads down
+;; from every opening parenthesis that is still open where a line begins,
+;; in the column of that parenthesis: through the blanks that the line
+;; begins with, and through a line that has nothing else.
+(defun editor-guides (editor)
+  (let* ((lines (clara.emma::all-lines editor))
+         (starts (loop with at = 0 for line in lines collect at do (incf at (1+ (length line)))))
+         (text (format nil "~{~A~%~}" lines))
+         (top (clara.emma::editor-top editor)) (left (clara.emma::editor-left editor))
+         (columns (clara.emma::editor-columns editor)) (rows (clara.emma::editor-rows editor))
+         (read (read-parentheses text)))
+    (and (listp read)
+         (loop for r below rows
+               for number = (+ top r)
+               for line = (nth number lines)
+               when line
+                 append (let* ((start (nth number starts))
+                               (blanks (or (position #\Space line :test-not #'char=) (length line)))
+                               (closed (loop for (index nil opener) in read
+                                             when (and opener (< index start)) collect opener))
+                               (open (loop for (index level opener) in read
+                                           when (and (< index start) level (null opener)
+                                                     (char= (char text index) #\()
+                                                     (not (member index closed)))
+                                             collect index)))
+                          (remove-duplicates
+                           (loop for index in open
+                                 for at = (position-if (lambda (start) (<= start index)) starts :from-end t)
+                                 for column = (- index (nth at starts))
+                                 when (and (or (< column blanks) (= blanks (length line)))
+                                           (< -1 (- column left) columns))
+                                   collect (list r (- column left) +guide+))
+                           :test #'equal))))))
+
 ;; The window of an editor against its text, after it was drawn. The
 ;; second value is the cells that were held to other colours, for whoever
 ;; wants to count them: working them out is reading the whole text.
@@ -14683,7 +14965,8 @@
                                (and asking
                                     (list (list rows (+ 1 (length (car asking)) (length (clara.emma::editor-answer editor)))
                                                 +paper+))))
-                         tints)
+                         tints
+                         (editor-guides editor))
             tints)))
 
 (defun keys (editor &rest codes)
@@ -15062,9 +15345,20 @@
     (flet ((clamp ()
              (setf (ref-column ref) (min (ref-column ref) (length (ref-line ref))))))
       (cond ((= code 10)
-             (let ((indent (or (position #\Space line :test-not #'char= :end column) column)))
+             ;; Enter, the slow way: all the text before the cursor is gone through from its start, for
+             ;; what is open there, and the text before the cursor's line for what was open before it.
+             (let* ((before (subseq (ref-text ref) 0 (ref-index ref (cons row column))))
+                    (state (clara.syntax:scan before nil :all nil))
+                    (start (clara.syntax:scan (subseq before 0 (- (length before) column)) nil :all nil))
+                    (inside (clara.syntax:indentation state (lambda (tag) (declare (ignore tag)) before))))
                (ref-insert ref (string #\Newline))
-               (ref-insert ref (make-string indent :initial-element #\Space))))
+               (cond (inside
+                      (ref-put ref (string-left-trim " " (ref-line ref)))
+                      (ref-insert ref (make-string inside :initial-element #\Space)))
+                     ((and (plusp (clara.syntax:depth start)) (zerop (clara.syntax:depth state))))
+                     (t
+                      (ref-insert ref (make-string (or (position #\Space line :test-not #'char= :end column) column)
+                                                   :initial-element #\Space))))))
             ((= code 8)
              (cond ((plusp column)
                     (ref-put ref (concatenate 'string (subseq line 0 (1- column)) (subseq line column)))
@@ -15109,7 +15403,7 @@
 (setf (clara.windows:clipboard) "")
 (let ((editor (clara.emma::open-editor nil :columns 12 :rows 5 :x 20 :y 60))
       (ref (make-ref)) (state (sb-ext:seed-random-state 13)) (apart 0) (wrong 0) (pixels 0) (most 0)
-      (colored 0) (hinted 0) (deepest 0) (lit 0) (taken 0)
+      (colored 0) (hinted 0) (deepest 0) (lit 0) (taken 0) (guided 0) (begun 0)
       (found 0) (around 0) (alone 0) (missed 0) (unsaid 0))
   (dotimes (step 700)
     (let* ((kind (random 100 state))
@@ -15180,11 +15474,16 @@
                (when (or (eql code 7) (< n 50))
                  (again))))
             (t
-             (let ((marked (ref-marked ref)) (lines (ref-lines ref)))
+             (let ((marked (ref-marked ref)) (lines (ref-lines ref)) (row (ref-row ref)))
                (clara.emma::key editor code)
                (ref-key ref code 5)
                (when (and marked (not (equal lines (ref-lines ref))))
-                 (incf taken)))))
+                 (incf taken))
+               ;; Enter, and the new line begins somewhere else than the one that it came from: inside a form.
+               (when (and (eql code 10) (not marked) (= (ref-row ref) (1+ row)))
+                 (flet ((blanks (line) (or (position #\Space line :test-not #'char=) (length line))))
+                   (unless (= (blanks (nth row (ref-lines ref))) (blanks (ref-line ref)))
+                     (incf begun)))))))
       (when (ref-marked ref)
         (incf lit))
       ;; The window is drawn and held against the text, and what the walk
@@ -15193,6 +15492,7 @@
         (unless (zerop cells)
           (incf wrong))
         (incf colored (length tints))
+        (incf guided (length (editor-guides editor)))
         (when (find-if #'fourth tints)
           (incf hinted))
         (dolist (tint tints)
@@ -15211,6 +15511,9 @@
           (incf pixels)))))
   (check '(0 0 0 t) (list apart wrong pixels (> most 12)))
   (check '(t t t) (list (> colored 1500) (> hinted 20) (>= deepest 3)))
+  ;; And it came by guides, at most of its steps, and by lines that Enter
+  ;; began where a form has its next line begin.
+  (check '(t t) (list (> guided 1200) (> begun 15)))
   (check '(t t) (list (> lit 50) (> taken 20)))  ; and with something highlighted, often, which keys then took out
   ;; And things were looked for: found further down, found from the start
   ;; again, found with no other in the text, and not found, with the status
@@ -15223,57 +15526,136 @@
 ;; none; and while the cursor stands behind a closing one, the one that
 ;; opens it has a block under it, the hint, in whichever row it is.
 (let ((editor (clara.emma::open-editor nil :columns 20 :rows 4)))
-  (flet ((wrong (rows cursor &rest tints)
+  (flet ((wrong (rows cursor guides &rest tints) ; GUIDES: the columns of the second row that have a guide
            (clara.emma::render editor)
            (wrong-cells (clara.emma::editor-surface editor) (mapcar (lambda (row) (pad row 20)) rows)
-                        (list (append cursor (list +ink+))) tints)))
+                        (list (append cursor (list +ink+))) tints
+                        (mapcar (lambda (column) (list 1 column +guide+)) guides))))
+    ;; Enter has the second line begin inside the second pair (issue #324),
+    ;; and each parenthesis that is open has its guide in those blanks.
     (keys editor "(a (b" 10 "c))")
-    (check '(0 0) (list (wrong '("(a (b" "c))") '(1 3)
-                               (list 0 0 (level 0) +hint+) (list 0 3 (level 1)) (list 1 1 (level 1)) (list 1 2 (level 0)))
+    (check '(0 0) (list (wrong '("(a (b" "    c))") '(1 7) '(0 3)
+                               (list 0 0 (level 0) +hint+) (list 0 3 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0)))
                         (editor-wrong editor)))
     (keys editor clara.input:+left+)           ; behind the one that closes the second pair
-    (check 0 (wrong '("(a (b" "c))") '(1 2)
-                    (list 0 0 (level 0)) (list 0 3 (level 1) +hint+) (list 1 1 (level 1)) (list 1 2 (level 0))))
+    (check 0 (wrong '("(a (b" "    c))") '(1 6) '(0 3)
+                    (list 0 0 (level 0)) (list 0 3 (level 1) +hint+) (list 1 5 (level 1)) (list 1 6 (level 0))))
     (keys editor clara.input:+left+)           ; and behind no parenthesis
-    (check 0 (wrong '("(a (b" "c))") '(1 1)
-                    (list 0 0 (level 0)) (list 0 3 (level 1)) (list 1 1 (level 1)) (list 1 2 (level 0))))
+    (check 0 (wrong '("(a (b" "    c))") '(1 5) '(0 3)
+                    (list 0 0 (level 0)) (list 0 3 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0))))
     ;; A double quote above makes a string of what follows it, up to the
     ;; next one, and a semicolon a comment of the rest of its line: what
     ;; the lines below are is worked out again.
     (keys editor clara.input:+up+ clara.input:+home+ "\"")
-    (check '(0 0) (list (wrong '("\"(a (b" "c))") '(0 1)) (editor-wrong editor)))
+    (check '(0 0) (list (wrong '("\"(a (b" "    c))") '(0 1) nil) (editor-wrong editor))) ; nothing is open: no guide
     (keys editor clara.input:+end+ "\"")
-    (check 0 (wrong '("\"(a (b\"" "c))") '(0 7) (list 1 1 +stray+) (list 1 2 +stray+)))
+    (check 0 (wrong '("\"(a (b\"" "    c))") '(0 7) nil (list 1 5 +stray+) (list 1 6 +stray+)))
     (keys editor clara.input:+home+ 127 clara.input:+end+ 8 clara.input:+home+ ";")
-    (check 0 (wrong '(";(a (b" "c))") '(0 1) (list 1 1 +stray+) (list 1 2 +stray+)))
-    (keys editor 8 "#\\( ")
-    (check '(0 0) (list (wrong '("#\\( (a (b" "c))") '(0 4)
-                               (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 1 (level 1)) (list 1 2 (level 0)))
+    (check 0 (wrong '(";(a (b" "    c))") '(0 1) nil (list 1 5 +stray+) (list 1 6 +stray+)))
+    (keys editor 8 "#\\( ")                     ; the two stand where the blanks of the second line end, and past them
+    (check '(0 0) (list (wrong '("#\\( (a (b" "    c))") '(0 4) nil
+                               (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0)))
                         (editor-wrong editor)))
     ;; A closing one that nothing opens has a colour of its own, and no hint.
     (keys editor clara.input:+page-down+ clara.input:+end+ ")")
-    (check '(0 0) (list (wrong '("#\\( (a (b" "c)))") '(1 4)
-                               (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 1 (level 1)) (list 1 2 (level 0))
-                               (list 1 3 +stray+))
+    (check '(0 0) (list (wrong '("#\\( (a (b" "    c)))") '(1 8) nil
+                               (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0))
+                               (list 1 7 +stray+))
                         (editor-wrong editor)))
     ;; The one that opens it can be out of the window, above it or to the
     ;; left of it: then there is no hint to draw.
     (keys editor 8 10 10 10 10)
     (clara.emma::render editor)                ; the window has followed the cursor down,
     (keys editor clara.input:+up+ clara.input:+up+ clara.input:+up+ clara.input:+up+ clara.input:+end+)
-    (check '(0 1 0) (list (wrong '("c))" "" "" "") '(0 3) (list 0 1 (level 1)) (list 0 2 (level 0)))
+    (check '(0 1 0) (list (wrong '("    c))" "" "" "") '(0 7) nil (list 0 5 (level 1)) (list 0 6 (level 0)))
                           (clara.emma::editor-top editor) (editor-wrong editor)))
     (keys editor clara.input:+up+)
     (clara.emma::render editor)                ; and up again, to the first line
     (keys editor clara.input:+down+ clara.input:+end+)
-    (check '(0 0) (list (wrong '("#\\( (a (b" "c))" "" "") '(1 3)
-                               (list 0 4 (level 0) +hint+) (list 0 7 (level 1)) (list 1 1 (level 1)) (list 1 2 (level 0)))
+    (check '(0 0) (list (wrong '("#\\( (a (b" "    c))" "" "") '(1 7) nil
+                               (list 0 4 (level 0) +hint+) (list 0 7 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0)))
                         (clara.emma::editor-top editor)))
     (keys editor clara.input:+page-down+ clara.input:+page-down+ "(2345678901234567890123)")
-    (check '(0 5 2 0) (list (wrong '("" "" "" "678901234567890123)") '(3 19) (list 3 18 (level 0)))
+    (check '(0 5 2 0) (list (wrong '("" "" "" "678901234567890123)") '(3 19) nil (list 3 18 (level 0)))
                             (clara.emma::editor-left editor) (clara.emma::editor-top editor) (editor-wrong editor)))
     (keys editor clara.input:+home+)
-    (check '(0 0) (list (wrong '("" "" "" "(2345678901234567890") '(3 0) (list 3 0 (level 0))) (editor-wrong editor))))
+    (check '(0 0) (list (wrong '("" "" "" "(2345678901234567890") '(3 0) nil (list 3 0 (level 0))) (editor-wrong editor))))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+;; Enter inside a form (issue #324): the new line begins where the
+;; convention has a line of that form begin, and what the cursor stood
+;; before goes there with it. Each parenthesis that is still open has a
+;; guide under it, through the blanks that the lines below it begin with.
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 12)))
+  (flet ((edge (row column)                    ; the pixel at the left-hand edge of a cell, half-way down
+           (multiple-value-bind (wide high) (cell-size *cell-font*)
+             (word-at (clara.emma::editor-surface editor) (* column wide) (+ (* row high) (floor high 2)))))
+         (guides ()                            ; (row column) of each guide, by SBCL's reader
+           (mapcar (lambda (guide) (list (first guide) (second guide))) (editor-guides editor)))
+         (from (number)                        ; the lines from that one on, and the cursor
+           (let ((state (editor-state editor)))
+             (cons (nthcdr number (first state)) (rest state)))))
+    (keys editor "(defun f (a)" 10)             ; the body of a DEFUN: 2 in
+    (check '((("(defun f (a)" "  ") 1 2) 0 ((1 0))) (list (editor-state editor) (editor-wrong editor) (guides)))
+    (check (list +guide+ +paper+) (list (edge 1 0) (edge 1 1)))
+    (keys editor "(list a" 10)                  ; a call: under its first argument
+    (check '((("(defun f (a)" "  (list a" "        ") 2 8) 0 ((1 0) (2 0) (2 2)))
+           (list (editor-state editor) (editor-wrong editor) (guides)))
+    (check (list +guide+ +paper+ +guide+ +paper+) (list (edge 2 0) (edge 2 1) (edge 2 2) (edge 2 8)))
+    (keys editor "b))" 10)                      ; the line closes the form: the next begins at the margin
+    (check '((("        b))" "") 3 0) 0 ((1 0) (2 0) (2 2))) (list (from 2) (editor-wrong editor) (guides)))
+    ;; Enter in the middle of a line: what the cursor stood before goes to
+    ;; where the new line begins, without the blanks that it began with.
+    (keys editor "(let ((a 1)   (b 2))" clara.input:+home+)
+    (dotimes (i 11)
+      (keys editor clara.input:+right+))
+    (keys editor 10)                            ; in a list of things: under the first
+    (check '((("(let ((a 1)" "      (b 2))") 4 6) 0 ((1 0) (2 0) (2 2) (4 0) (4 5)))
+           (list (from 3) (editor-wrong editor) (guides)))
+    (keys editor clara.input:+end+ 10)          ; behind the bindings of a LET, its body: 2 in
+    (check '((("      (b 2))" "  ") 5 2) 0) (list (from 4) (editor-wrong editor)))
+    (keys editor "a)" 10)
+    (check '((("  a)" "") 6 0) 0) (list (from 5) (editor-wrong editor)))
+    ;; In a string the new line begins as far in as the line that it comes
+    ;; from: a blank is part of what is written there. The guides go
+    ;; through it all the same.
+    (keys editor "  (print \"one" 10)
+    (check '((("  (print \"one" "  ") 7 2) 0 ((7 2))) (list (from 6) (editor-wrong editor) (remove 7 (guides) :key #'first :test #'/=)))
+    (keys editor "two\")" 10)
+    (check '((("  two\")" "") 8 0) 0) (list (from 7) (editor-wrong editor)))
+    ;; A comment is no thing of the form, and what it has in it opens nothing.
+    (keys editor "(foo ; (bar" 10)
+    (check '((("(foo ; (bar" " ") 9 1) 0) (list (from 8) (editor-wrong editor)))
+    (keys editor "x)" 10)
+    ;; Outside every form the new line begins as far in as the one that it comes from, as it did.
+    (keys editor "   y" 10)
+    (check '(((" x)" "   y" "   ") 11 3) 0 0) (list (from 9) (editor-wrong editor) (wrong-pixels)))
+    ;; With no colour for the guides there are none.
+    (let ((clara.syntax:*guide* nil))
+      (keys editor clara.input:+page-up+ clara.input:+page-up+)
+      (clara.emma::render editor)
+      (check (list +paper+ +paper+) (list (edge 1 0) (edge 2 2))))
+    (clara.emma::render editor)
+    (check (list +guide+ +guide+ 0) (list (edge 1 0) (edge 2 2) (editor-wrong editor))))
+  (setf (clara.emma::editor-changed editor) nil)
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+;; A window that shows the text from further right has the guides that are
+;; in it, each in the cell of its column, and the rows that move up and
+;; down take theirs with them.
+(let ((editor (clara.emma::open-editor nil :columns 10 :rows 3)))
+  (flet ((guides ()
+           (mapcar (lambda (guide) (list (first guide) (second guide))) (editor-guides editor))))
+    (keys editor "(aaaaaaaaaaaa (b" 10)
+    (check '((("(aaaaaaaaaaaa (b" "               ") 1 15) 0 6 ((1 8)))
+           (list (editor-state editor) (editor-wrong editor) (clara.emma::editor-left editor) (guides)))
+    (keys editor "c" 10 "d" 10 "e")             ; the window follows the cursor down, and a column further right
+    (check '(0 1 7 ((0 7) (1 7) (2 7)) 0)
+           (list (editor-wrong editor) (clara.emma::editor-top editor) (clara.emma::editor-left editor) (guides)
+                 (wrong-pixels)))
+    (keys editor clara.input:+page-up+ clara.input:+page-up+)
+    (check '(0 0 ((1 7) (2 7))) (list (editor-wrong editor) (clara.emma::editor-top editor) (guides)))
+    (keys editor clara.input:+home+)            ; and back to the left: the guide of the first parenthesis as well
+    (check '(0 0 ((1 0) (2 0))) (list (editor-wrong editor) (clara.emma::editor-left editor) (guides))))
+  (setf (clara.emma::editor-changed editor) nil)
   (clara.windows:close-window (clara.emma::editor-window editor)))
 ;; A file of Lisp, opened: its parentheses are known as far as the window
 ;; shows them, and further down as the cursor goes there, by going on from
@@ -15697,10 +16079,10 @@
                (clara.draw:surface-height (clara.emma::editor-surface editor))
                (editor-wrong editor) (wrong-pixels)))
   (keys editor "(a (b" 10 "c))" 10 "_/K% gjq (list 1 2 3 4 5 6 7)")  ; the last line to the last cell but one
-  (check '((("(a (b" "c))" "_/K% gjq (list 1 2 3 4 5 6 7)") 2 29) 0 0)
+  (check '((("(a (b" "    c))" "_/K% gjq (list 1 2 3 4 5 6 7)") 2 29) 0 0) ; the second line as Enter began it, its guides
          (list (editor-state editor) (editor-wrong editor) (wrong-pixels)))
   (keys editor clara.input:+up+ clara.input:+end+)         ; behind the parenthesis that closes the first: the hint
-  (check '((("(a (b" "c))" "_/K% gjq (list 1 2 3 4 5 6 7)") 1 3) 0) (list (editor-state editor) (editor-wrong editor)))
+  (check '((("(a (b" "    c))" "_/K% gjq (list 1 2 3 4 5 6 7)") 1 7) 0) (list (editor-state editor) (editor-wrong editor)))
   ;; A click on the fourth cell of the third row, in the last pixels of that cell, and a drag from there: four
   ;; pixels into a cell are not past its middle, and five are.
   (clara.emma::point editor 35 56 1)
@@ -15709,7 +16091,7 @@
   (clara.emma::drag editor 58 56 1)
   (check '((2 . 4) 6 0) (list (clara.emma::editor-mark editor) (clara.emma::editor-column editor) (editor-wrong editor)))
   (clara.emma::drag editor 59 33 1)                        ; and to the row above, in its last pixels but four
-  (check '((2 . 4) (1 3) 0)
+  (check '((2 . 4) (1 7) 0)
          (list (clara.emma::editor-mark editor) (list (clara.emma::editor-row editor) (clara.emma::editor-column editor))
                (editor-wrong editor)))
   (clara.emma::point editor 59 33 0)

@@ -3357,6 +3357,31 @@ Rules:
   the run fails with that. A session holds a row against letters that it
   draws beside it (`shows`, with the cells in other colours after the
   text), and sees the hint by typing with `^M sendkey` and no Enter.
+- Where a line begins, and the guides (Julio's issue #324; DESIGN.md has
+  what was decided). lisp/syntax.lisp says how far in a line begins that
+  goes on inside a form (`indentation`), from the names in `*indents*`,
+  and where the guides of a line are (`guides`). It reads nothing: it
+  goes through the text as `scan` does (`things`, `thing-end`), so a
+  change to what `scan` takes for a string, a comment or a name is made
+  there too, and a new form with a body is a line in `*indents*` and a
+  case in the tests' table (`begins-at`). In a terminal the blanks are
+  the line's own: `begin` works them out with the guides
+  (`first-blanks`, `under`), `clara.console:read-edited-line` begins the
+  line with them (BEGIN), and they are counted as the form stands in the
+  window, behind whatever prompt each line has. A guide there is a blank
+  that has a colour, so everything that keeps and draws the colours
+  keeps and draws the guides, and nothing else may give a blank a
+  colour. `paste` puts `+pasted+` before a line that follows another,
+  and that line loses the blanks it was given. In Emma `enter` is the
+  key, `paint` adds the guides of each row (`guide-cells`), and `render`
+  draws them after the row's cells. The serial console and the screen of
+  the first prompt give no blanks. In the tests `+guide+` is the colour,
+  a blank whose tint is `+guide+` is a guide to `row-tinted-p`, the
+  fifth argument of `wrong-cells` names the guides, `editor-guides` asks
+  SBCL's reader where they are, and `ref-plain-key` does Enter the slow
+  way. A row of a terminal that has the cursor in one of its blanks is
+  not looked at with `typed-p`: that cell has the cursor's bar. A
+  session names a guide as a tint without a level, `(column nil)`.
 - Highlighting, cutting, copying and pasting (Julio's issue #48; DESIGN.md
   has what was decided). What was cut or copied is
   `clara.windows:clipboard`, one string for all the windows, which a

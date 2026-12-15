@@ -387,6 +387,12 @@
 ;; far as the two differ, and the rest of the other one typed after it, as
 ;; a hand would do it.
 ;;
+;; BEGIN, when there is one and the line echoes for itself, is what the
+;; line holds before anything is typed, with the cursor behind it: the
+;; blanks that a line begins with which goes on inside a form
+;; (lisp/terminal.lisp). They are taken back like what was typed, and a
+;; line that holds nothing else is the start of a line to Ctrl-D.
+;;
 ;; A character that is typed at the end of a line, and one that is taken
 ;; back from there, cost what they cost before a line had a cursor: one
 ;; string made, and one written. Nothing goes through the line for them,
@@ -395,7 +401,7 @@
 ;; at work at every call and at every turn of a loop (tools/stress.txt),
 ;; and a look through the line at every key made that boot take twice as
 ;; long.
-(defun read-edited-line (next stream &optional echo recall)
+(defun read-edited-line (next stream &optional echo recall begin)
   (let ((line "") (point 0))
     ;; The line is OTHER from now on, with AT of its characters before the
     ;; cursor. SAME of its first characters are the ones that the line began
@@ -414,13 +420,15 @@
                            (write-string (subseq other same) stream)))
                     (setq line other
                           point (length other))))))
+      (when (and echo (stringp begin) (plusp (length begin)))
+        (becomes begin (length begin) 0))
       (loop
         (let ((code (funcall next)))
           (cond ((or (= code 13) (= code 10))
                  (write-string (string #\Newline) stream)
                  (return line))
                 ((= code 4)
-                 (when (zerop (length line))
+                 (when (or (zerop (length line)) (and echo (stringp begin) (string= line begin)))
                    (return nil)))
                 ((= code 3)
                  (write-string "^C" stream)

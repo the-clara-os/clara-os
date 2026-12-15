@@ -1,11 +1,15 @@
-;;;; syntax.lisp: which parentheses of a text count, and which belong together
+;;;; syntax.lisp: which parentheses of a text count, which belong together,
+;;;; and how far in a line begins
 ;;;;
 ;;;; Whoever shows Lisp as it is typed, a terminal at its prompt
 ;;;; (lisp/terminal.lisp) or the editor (lisp/emma.lisp), shows which
 ;;;; parentheses belong together: each pair in a colour of its own, by how
 ;;;; many pairs it lies within, and a mark on the one that opens what the
 ;;;; last one typed closes. This file says which those are, and in which
-;;;; colours.
+;;;; colours. It also says how far in a new line begins that goes on inside
+;;;; a form, by what the form is (INDENTATION), and where the lines are
+;;;; drawn that lead down from the parentheses which are still open
+;;;; (GUIDES).
 ;;;;
 ;;;; A text is gone through a character at a time, the way the reader goes
 ;;;; through it (kernel/lisp/read.c), and nothing is made of it. A
@@ -20,7 +24,8 @@
 
 (defpackage "CLARA.SYNTAX"
   (:use "COMMON-LISP")
-  (:export "SCAN" "NEXT-LINE" "COLOR" "HINT" "*COLORS*" "*STRAY*" "*HINT*"))
+  (:export "SCAN" "NEXT-LINE" "COLOR" "HINT" "*COLORS*" "*STRAY*" "*HINT*"
+           "INDENTATION" "DEPTH" "GUIDES" "GUIDE" "*GUIDE*" "*INDENTS*"))
 (in-package "CLARA.SYNTAX")
 
 ;;; Colours
@@ -65,6 +70,16 @@
 ;; The pixel of the hint's block, or NIL when there is to be no hint.
 (defun hint ()
   (pixel *hint*))
+
+;; The colour of a guide: the line that leads down from an opening
+;; parenthesis through the blanks that the lines of its form begin with.
+;; It is near the colour that the text stands on, so that it does not take
+;; the eye from the text. NIL for no guides.
+(defvar *guide* '(70 64 100))
+
+;; The pixel of a guide, or NIL when there are to be none.
+(defun guide ()
+  (pixel *guide*))
 
 ;;; Going through a text
 ;;;
@@ -174,3 +189,291 @@
 (defun next-line (state)
   (and state
        (scan *newline* state nil nil)))
+
+;;; How far in a line begins
+;;;
+;;; A line that goes on inside a form begins where the convention has it,
+;;; which goes by what the form is: by the name that it begins with. The
+;;; form is the one whose opening parenthesis is the last that is still
+;;; open where the line begins, and COLUMN below is where that parenthesis
+;;; stands in its line.
+;;;
+;;; - A form with a body, `(let ((a 1)) ...)`: the things that come before
+;;;   the body, as many as *INDENTS* says for the name, begin 4 columns in
+;;;   from the parenthesis, and the forms of the body 2.
+;;; - A call of anything else, `(list a b)`: under the first argument, when
+;;;   that follows the name in its line, and otherwise 1 column in, under
+;;;   the name.
+;;; - A list that begins with no name, `((a 1) (b 2))`, `'(a b)`, `(1 2 3)`,
+;;;   `(:key value)`: under its first thing.
+;;;
+;;; Nothing is read: the text is gone through as SCAN goes through it, for
+;;; where the things of a form begin.
+
+;; The names whose forms have a body, each with how many things come
+;; between the name and the body: (name . count), the name in small
+;; letters and without a package. A name that is not here and begins with
+;; "def", "with-" or "do-" has one thing before its body. COND and LOOP
+;; are no such forms: what follows either in its line is where the next
+;; line begins, and with nothing there the next line begins 2 columns in.
+(defvar *indents*
+  '(("lambda" . 1) ("let" . 1) ("let*" . 1) ("flet" . 1) ("labels" . 1) ("macrolet" . 1) ("symbol-macrolet" . 1)
+    ("when" . 1) ("unless" . 1) ("case" . 1) ("ecase" . 1) ("ccase" . 1) ("typecase" . 1) ("etypecase" . 1)
+    ("ctypecase" . 1) ("do" . 2) ("do*" . 2) ("dolist" . 1) ("dotimes" . 1) ("block" . 1) ("catch" . 1)
+    ("eval-when" . 1) ("progn" . 0) ("prog1" . 1) ("prog2" . 2) ("tagbody" . 0) ("locally" . 0) ("progv" . 2)
+    ("multiple-value-bind" . 2) ("multiple-value-prog1" . 1) ("destructuring-bind" . 2) ("unwind-protect" . 1)
+    ("handler-case" . 1) ("handler-bind" . 1) ("restart-case" . 1) ("restart-bind" . 1) ("return-from" . 1)
+    ("defun" . 2) ("defmacro" . 2) ("defmethod" . 2) ("defgeneric" . 2) ("deftype" . 2) ("defsetf" . 2)
+    ("defclass" . 2) ("define-condition" . 2) ("with-slots" . 2) ("with-accessors" . 2) ("ignore-errors" . 0)
+    ("print-unreadable-object" . 1) ("prog" . 1) ("prog*" . 1)))
+
+(defun blank-p (c)
+  (or (char= c #\Space) (char= c #\Newline) (char= c #\Tab) (char= c #\Return) (char= c #\Page)))
+
+;; Where the line ends that the character at AT is in: the index of its
+;; new line, or END.
+(defun line-end (text at end)
+  (loop
+    (when (or (>= at end) (char= (char text at) #\Newline))
+      (return at))
+    (setq at (1+ at))))
+
+;; Where a #| |# comment ends whose first two characters are before AT:
+;; the index after it, or END. Such a comment can hold others.
+(defun comment-end (text at end)
+  (let ((depth 1))
+    (loop
+      (when (>= (1+ at) end)
+        (return end))
+      (let ((c (char text at)) (next (char text (1+ at))))
+        (cond ((and (char= c #\|) (char= next #\#))
+               (setq depth (1- depth)
+                     at (+ at 2))
+               (when (zerop depth)
+                 (return at)))
+              ((and (char= c #\#) (char= next #\|))
+               (setq depth (1+ depth)
+                     at (+ at 2)))
+              (t (setq at (1+ at))))))))
+
+;; Where what MARK encloses ends, a string or a |name| whose first mark is
+;; before AT: the index after the mark that closes it, or END. The
+;; character after a backslash is taken as it is.
+(defun enclosed-end (text at end mark)
+  (loop
+    (when (>= at end)
+      (return end))
+    (let ((c (char text at)))
+      (cond ((char= c #\\) (setq at (+ at 2)))
+            ((char= c mark) (return (1+ at)))
+            (t (setq at (1+ at)))))))
+
+;; Where the thing ends that begins at AT, which is no blank and not the
+;; start of a comment: the index after it, END at the most. A thing is a
+;; name or a number, a string, or a list with all that is in it, and what
+;; stands before one of those to quote it is part of it.
+(defun thing-end (text at end)
+  (let ((depth 0) (named nil))
+    (loop
+      (when (>= at end)
+        (return end))
+      (let ((c (char text at)))
+        (cond ((char= c #\\)
+               (setq at (+ at 2)
+                     named t))
+              ((char= c #\")
+               (when (and named (zerop depth))
+                 (return at))
+               (setq at (enclosed-end text (1+ at) end #\"))
+               (when (zerop depth)
+                 (return at)))
+              ((char= c #\|)
+               (setq at (enclosed-end text (1+ at) end #\|)
+                     named t))
+              ((char= c #\;)
+               (when (zerop depth)
+                 (return at))
+               (setq at (line-end text at end)))
+              ((char= c #\()
+               (when (and named (zerop depth))
+                 (return at))
+               (setq depth (1+ depth)
+                     at (1+ at)))
+              ((char= c #\))
+               (when (zerop depth)
+                 (return at))
+               (setq depth (1- depth)
+                     at (1+ at))
+               (when (zerop depth)
+                 (return at)))
+              ((blank-p c)
+               (when (zerop depth)
+                 (return at))
+               (setq at (1+ at)))
+              ((plusp depth)
+               ;; Inside a list only what hides a parenthesis matters.
+               (cond ((and (char= c #\#) (< (1+ at) end) (char= (char text (1+ at)) #\|))
+                      (setq at (comment-end text (+ at 2) end)))
+                     ((and (char= c #\#) (< (1+ at) end) (char= (char text (1+ at)) #\\))
+                      (setq at (+ at 3)))
+                     (t (setq at (1+ at)))))
+              ((and (not named) (or (char= c #\') (char= c #\`) (char= c #\,) (char= c #\@)))
+               (setq at (1+ at)))
+              ((and (not named) (char= c #\#) (< (1+ at) end)
+                    (or (char= (char text (1+ at)) #\') (char= (char text (1+ at)) #\()))
+               (setq at (1+ at)))
+              ((and (char= c #\#) (< (1+ at) end) (char= (char text (1+ at)) #\\))
+               (setq at (+ at 3)
+                     named t))
+              (t
+               (setq at (1+ at)
+                     named t)))))))
+
+;; Where the things begin that TEXT has from START to END, which is inside
+;; a list, behind its opening parenthesis: their indices, in order, and no
+;; more of them than LIMIT. Blanks and comments are between them. A form
+;; can be hundreds of lines, and how its next line begins is a matter of
+;; its first few things.
+(defun things (text start end limit)
+  (let ((found nil) (at start) (count 0))
+    (loop
+      (loop
+        (cond ((>= at end) (return))
+              ((blank-p (char text at)) (setq at (1+ at)))
+              ((char= (char text at) #\;) (setq at (line-end text at end)))
+              ((and (char= (char text at) #\#) (< (1+ at) end) (char= (char text (1+ at)) #\|))
+               (setq at (comment-end text (+ at 2) end)))
+              (t (return))))
+      (when (or (>= at end) (char= (char text at) #\)) (= count limit))
+        (return (reverse found)))
+      (setq found (cons at found)
+            count (1+ count)
+            at (max (1+ at) (thing-end text at end))))))
+
+;; How many characters of its line stand before the one at INDEX.
+(defun column-of (text index)
+  (let ((at index))
+    (loop
+      (when (or (zerop at) (char= (char text (1- at)) #\Newline))
+        (return (- index at)))
+      (setq at (1- at)))))
+
+;; Are the two characters in one line?
+(defun same-line-p (text from to)
+  (= (line-end text from to) to))
+
+;; Is what begins at START and ends before END a number, as far as that
+;; matters here: digits, with a sign before them and a point or a stroke
+;; among them at the most. 1+ is none.
+(defun number-p (text start end)
+  (let ((digits 0))
+    (do ((at start (1+ at)))
+        ((= at end) (plusp digits))
+      (let ((c (char text at)))
+        (cond ((<= 48 (char-code c) 57) (setq digits (1+ digits)))
+              ((and (= at start) (or (char= c #\+) (char= c #\-))))
+              ((and (plusp digits) (< (1+ at) end) (or (char= c #\.) (char= c #\/))))
+              ((and (plusp digits) (= (1+ at) end) (char= c #\.)))
+              (t (return nil)))))))
+
+;; The name that the list begins with whose opening parenthesis is at
+;; OPEN, in small letters and without its package; or NIL when it begins
+;; with no name: with a blank, a list, a string, a number, a keyword or
+;; something that is quoted, or when the list is quoted itself or is the
+;; vector of #( ). THINGS are where its things begin.
+(defun operator (text open things end)
+  (let ((first (car things)))
+    (and first (= first (1+ open))
+         (not (and (plusp open) (char= (char text (1- open)) #\')
+                   (not (and (> open 1) (char= (char text (- open 2)) #\#)))))
+         (not (and (plusp open) (char= (char text (1- open)) #\#)))
+         (let ((c (char text first)) (after (thing-end text first end)))
+           (and (not (member c '(#\( #\" #\' #\` #\, #\# #\: #\; #\))))
+                (not (number-p text first after))
+                (let ((start first))
+                  (do ((at first (1+ at)))
+                      ((= at after))
+                    (when (char= (char text at) #\:)
+                      (setq start (1+ at))))
+                  (and (< start after)
+                       (string-downcase (subseq text start after)))))))))
+
+;; How many things come before the body of a form that begins with NAME,
+;; or NIL when it is a form without a body.
+(defun body-after (name)
+  (let ((known (assoc name *indents* :test #'string=)))
+    (cond (known (and (integerp (cdr known)) (>= (cdr known) 0) (cdr known)))
+          ((and (> (length name) 3) (string= "def" (subseq name 0 3))) 1)
+          ((and (> (length name) 5) (string= "with-" (subseq name 0 5))) 1)
+          ((and (> (length name) 3) (string= "do-" (subseq name 0 3))) 1))))
+
+;; How far in the next line begins inside the list whose opening
+;; parenthesis is at OPEN, in a TEXT that ends where that line is to begin.
+;; LOCAL says that the list defines a function of FLET, LABELS or MACROLET:
+;; its name, its parameters, and then a body.
+(defun indentation-in (text open local)
+  (let* ((end (length text))
+         (column (column-of text open))
+         (name (operator text open (things text (1+ open) end 1) end))
+         (count (cond (local 1)
+                      (name (body-after name))))
+         ;; The name, what comes before the body, and one thing more.
+         (things (things text (1+ open) end (+ 2 (or count 0))))
+         (rest (cdr things)))
+    (cond ((and (null name) (not local))
+           ;; A list of things: under the first, when that is in the line of the parenthesis.
+           (if (and things (same-line-p text open (car things)))
+               (column-of text (car things))
+               (1+ column)))
+          (count
+           (+ column (if (< (length rest) count) 4 2)))
+          ((and rest (same-line-p text open (car rest)))
+           (column-of text (car rest)))
+          ((or (string= name "cond") (string= name "loop"))
+           (+ column 2))
+          (t (1+ column)))))
+
+;; How many opening parentheses are not closed where STATE is.
+(defun depth (state)
+  (if state (length (state-opens state)) 0))
+
+;; How many blanks the line begins with that comes after the place of
+;; STATE, which is inside a form there: where the convention has it begin.
+;; NIL when no form is open at that place, and when the line begins inside
+;; a string, a |name| or a #| |# comment, where a blank is part of what is
+;; written. TEXT-FROM is a function of the tag of an opening parenthesis
+;; (SCAN): it gives the text from the start of what that tag stands for,
+;; the line of the parenthesis or the piece that it was gone through in, up
+;; to the place of STATE, with a new line between two lines. The second
+;; value is the place of the opening parenthesis that the blanks were
+;; counted from, (tag . index), which is in the line that they are counted
+;; in: whoever shows that line somewhere else than the text has it, behind
+;; a prompt, has the new line begin as much further in.
+(defun indentation (state text-from)
+  (let ((state (next-line state)))
+    (when (and state (state-opens state) (null (state-mode state)) (null (state-pending state)))
+      (let* ((opens (state-opens state))
+             (open (car opens))
+             (above (caddr opens))
+             ;; A function of FLET, LABELS or MACROLET: the list that the form's first thing has it in.
+             (local (and above
+                         (let* ((text (funcall text-from (car above)))
+                                (things (things text (1+ (cdr above)) (length text) 3))
+                                (name (operator text (cdr above) things (length text))))
+                           ;; The list between the two is still open, so it is the last thing that the
+                           ;; form has: the functions, when it is the first after the name.
+                           (and name (member name '("flet" "labels" "macrolet") :test #'string=)
+                                (cdr things) (null (cddr things)))))))
+        (values (indentation-in (funcall text-from (car open)) (cdr open) local) open)))))
+
+;; Where the guides are in a line that begins at the place of STATE: the
+;; columns of the opening parentheses that are still open there, the
+;; outermost first, each as PLACE-COLUMN says it, a function of the place
+;; of one, (tag . index), which may say NIL for one that has no column. A
+;; guide is drawn in a line as far as the line begins with blanks.
+(defun guides (state place-column)
+  (let ((columns nil))
+    (dolist (open (and state (state-opens state)) columns)
+      (let ((column (funcall place-column open)))
+        (when column
+          (setq columns (cons column (remove column columns))))))))

@@ -786,11 +786,13 @@ OK
 > (defun shows (row says &rest tints)                                   ; a row of the window on top begins with that,
     (let* ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; a parenthesis of TINTS in the colour
            (width (* 8 (length says))) (scratch (clara.draw:allocate-surface width 16)) (same t) ; of its level: (column
-           (paper (clara.draw:color 30 27 46)))                                  ; level), and a third for the hint
+           (paper (clara.draw:color 30 27 46)))                                  ; level), and a third for the hint;
       (clara.draw:draw-text scratch 0 0 says (clara.draw:color 232 227 244) paper)
-      (dolist (tint tints)
-        (clara.draw:draw-text scratch (* 8 (car tint)) 0 (string (char says (car tint))) (clara.syntax:color (cadr tint))
-                              (if (cddr tint) (clara.syntax:hint) paper)))
+      (dolist (tint tints)                                                       ; (column nil) is a guide in a blank
+        (if (cadr tint)
+            (clara.draw:draw-text scratch (* 8 (car tint)) 0 (string (char says (car tint))) (clara.syntax:color (cadr tint))
+                                  (if (cddr tint) (clara.syntax:hint) paper))
+            (clara.draw:fill-rectangle scratch (* 8 (car tint)) 0 1 16 (clara.syntax:guide))))
       (dotimes (y 16)
         (dotimes (x width)
           (unless (= (clara.draw:pixel scratch x y) (clara.draw:pixel face x (+ (* 16 row) y)))
@@ -903,8 +905,17 @@ OK
 ^T 0
 ^T (k)
 (T OK T T T)
+> (list (until (shows 23 "        " '(2 nil))) (shows 22 "> (list 1" '(2 0)) ; a line that goes on inside a form begins
+        (= (clara.draw:pixel (clara.windows:window-surface (clara.windows:focused-window)) 64 383) ; where the convention
+           (clara.draw:color 232 227 244)))                              ; has it, behind the guide of the parenthesis
+^T (list 1
+(OK T T)
+> (list (clara:wait-event *seen* 60000) (until (bar-p)) (shows 21 "        (k))" '(2 nil) '(8 1) '(10 1) '(11 0))
+        (shows 22 "(1 K) "))                                             ; and the form is read with the blanks in it
+^T (k))
+(T OK T T)
 > (clara.terminal:history)                                               ; what was read in a window, the newest line first
-("(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
+("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
 > (defvar *window* (clara.windows:open-window "A picture" 200 120 :x 500 :y 400))
 *WINDOW*
 > (list (picture (clara.windows:window-surface *window*)) (clara.windows:show *window*) (clara.windows:show *window*)
@@ -970,13 +981,14 @@ OK
 (PUT-BACK OK T)
 > (list 'another (clara:thread-alive-p (clara.windows:launch "Emma")) (fboundp 'hi))
 (ANOTHER T NIL)
-> (list 'begun (cursor-at 0 1))
+> (list 'begun (cursor-at 4 1))                                          ; Enter inside a form: where its next line begins,
 ^T (defun hi
 (BEGUN OK)
-> (list 'ended (cursor-at 0 2))
+> (list 'ended (cursor-at 0 2))                                          ; and after the line that closes it: at the margin
 ^T () 'there)
 (ENDED OK)
-> (list (shows 0 "(defun hi" '(0 0)) (shows 1 "() 'there)" '(0 1) '(1 1) '(9 0))) ; each pair in the colour of its level
+> (list (shows 0 "(defun hi" '(0 0))                                     ; each pair in the colour of its level, and the
+        (shows 1 "    () 'there)" '(0 nil) '(4 1) '(5 1) '(13 0)))       ; guide of the first in the blanks under it
 (T T)
 > (until (shows 0 "(defun hi" '(0 0 t)))                                 ; the cursor behind the last: the hint, under the first
 ^M sendkey up
