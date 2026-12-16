@@ -4566,6 +4566,23 @@ static const struct {
       "(15 8 T NIL 240 240 4 2 255 0 52484 1000000000289383297656318590976 -16"
       " -19014759003423441022450548080641 19014759003423441022450548080640 18889465931478580854768 T (255 15)"
       " (255 13 (247 60)) (3 #(0 0 6) 2) 3 (5 96) -1 5 INTEGER)" },
+    /* SETF of GETF (issue #494): SETF writes the value into the list when the list has the indicator, and otherwise
+       writes the place inside with a longer list; INCF, PUSH, ROTATEF, SHIFTF, REMF and a field of LDB take such a
+       place; the forms inside it run once and in order, the default before the new value; a GETF of FLET is no such
+       place, and a list that ends after an indicator is refused */
+    { "(funcall (compile nil '(lambda () (list (let ((p (list 'a 1))) (list (setf (getf p 'b) 2) (setf (getf p"
+      " 'a) 5) p)) (let ((p nil)) (list (incf (getf p 'n 10)) (push 1 (getf p 'items)) p)) (let ((p (list (list"
+      " 'a 1))) (i 0) x y z w) (setf (getf (car (progn (setq x (incf i)) p)) (progn (setq y (incf i)) 'c) (setq"
+      " z (incf i))) (progn (setq w (incf i)) 3)) (list x y z w p)) (let* ((p (list 'a 1)) (q p)) (setf (getf p"
+      " 'a) 2) (list (eq p q) (progn (setf (getf p 'b) 3) (eq p q)) q)) (let ((v (vector nil)) (i 0)) (list"
+      " (incf (getf (aref v (progn (incf i) 0)) 'n 0) 5) v i)) (let ((p (list 'x (list 'y 1)))) (setf (getf"
+      " (getf p 'x) 'z) 3) (list (remf (getf p 'x) 'y) p)) (let ((p (list 'a 1 'b 2))) (rotatef (getf p 'a)"
+      " (getf p 'b)) (list (shiftf (getf p 'a) 9) p)) (let ((p (list 'n 5))) (list (setf (ldb (byte 4 4) (getf p"
+      " 'n)) 15) p)) (flet ((getf (x y) (list x y))) (handler-case (let ((p nil)) (setf (getf p 'a) 1) :stored)"
+      " (error () :no-place))) (handler-case (let ((p (list 'a 1 'b))) (setf (getf p 'b) 2) :stored) (error ()"
+      " :refused))))))",
+      "((2 5 (B 2 A 5)) (11 (1) (ITEMS (1) N 11)) (1 2 3 4 ((C 3 A 1))) (T NIL (A 2)) (5 #((N 5)) 1) (T (X (Z"
+      " 3))) (2 (A 9 B 1)) (15 (N 245)) :NO-PLACE :REFUSED)" },
     /* READ-SEQUENCE and WRITE-SEQUENCE (issue #504): a part of a string, a list or a vector is filled as far as the
        stream has characters, and written; what is no sequence, no part, no character and no stream of the right kind
        is refused */

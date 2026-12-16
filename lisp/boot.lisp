@@ -891,6 +891,16 @@
         (return (rplaca (cdr rest) value))))
   value)
 
+;; %PUTF gives the property list with the value under the indicator. When
+;; the list has the indicator, %PUTF writes the value into the list and
+;; gives the list itself. When it has not, %PUTF gives a new list that
+;; begins with the indicator and the value. SETF of GETF calls it.
+(defun %putf (plist indicator value)
+  (do ((rest plist (cddr rest))) ((null rest) (list* indicator value plist))
+    (when (eq (car rest) indicator)
+      (rplaca (cdr rest) value)
+      (return plist))))
+
 ;; GET-PROPERTIES looks for the first of several indicators, and gives the
 ;; indicator, its value, and the tail of the list that begins with it.
 (defun get-properties (plist indicators)
@@ -2623,6 +2633,13 @@
              `(let* ((,field ,(cadr place)) ,@bindings (,new ,value))
                 (setf ,read (,(get (car place) '%deposits) ,new ,field ,read))
                 ,new))))
+        ((%getf-place-p place environment)
+         (multiple-value-bind (bindings read) (%place (cadr place) environment)
+           (let ((indicator (gensym)) (new (gensym)))
+             `(let* (,@bindings (,indicator ,(caddr place))
+                     (,new ,(if (cdddr place) `(progn ,(cadddr place) ,value) value)))
+                (setf ,read (%putf ,read ,indicator ,new))
+                ,new))))
         (t (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
              (if expanded
                  (%setf expansion value environment)
@@ -2642,6 +2659,18 @@
 (defun %field-place-p (place environment)
   (and (%known (car place) environment '%deposits)
        (consp (cdr place)) (consp (cddr place)) (null (cdddr place))))
+
+;; A property of the list in a place is a place too: (GETF place
+;; indicator), with a default after the indicator or without one. SETF
+;; reads the list from the place inside and writes that place with the
+;; list that %PUTF gives: the same list when it has the indicator, a
+;; longer one when it has not. So the place inside has to be one that SETF
+;; writes. SETF evaluates the forms inside that place first, then the
+;; indicator, then the default, which it does not use, and the new value
+;; last. It gives the new value.
+(defun %getf-place-p (place environment)
+  (and (eq (car place) 'getf) (not (%local-in 'getf environment))
+       (consp (cdr place)) (consp (cddr place)) (null (cddddr place))))
 
 ;; A place that is a call of a macro is the place that the call expands
 ;; to, where the SETF stands: a macro of a MACROLET around it is one too.
@@ -2676,6 +2705,13 @@
            (let ((field (gensym)))
              (values (cons (list field (cadr place)) bindings)
                      (list (car place) field read)))))
+        ;; A property of the list in a place: the place inside stays one,
+        ;; and is taken apart itself, before the indicator and the default.
+        ((and (consp place) (symbolp (car place)) (%getf-place-p place environment))
+         (multiple-value-bind (bindings read) (%place (cadr place) environment)
+           (let ((names (%gensyms (cddr place))))
+             (values (append bindings (mapcar #'list names (cddr place)))
+                     (list* (car place) read names)))))
         (t (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
              (cond (expanded (%place expansion environment))
                    ((atom place) (values nil place))

@@ -4302,6 +4302,14 @@ Rules:
   which names the function that puts the bits back (`%setf` and
   `%place`, lisp/boot.lisp). A byte specifier is a cons of the size and
   the position.
+- GETF is a place by its name (`%getf-place-p`, with a branch in
+  `%setf` and one in `%place`, lisp/boot.lisp; issue #494). `%putf`
+  writes the value into the list when the list has the indicator, and
+  gives a longer list when it has not. SETF writes the place inside
+  with what `%putf` gives. Keep the order: the forms inside the place,
+  the indicator, the default, the new value. SBCL refuses an FLET of
+  GETF, so the self-test alone holds that such a GETF is no place.
+  DEFINE-SETF-EXPANDER is not there (#513).
 - GCD, LCM and the functions on an integer's bits are Lisp in
   lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH,
   REM and two primitives, `%GCD` of two integers and INTEGER-LENGTH
