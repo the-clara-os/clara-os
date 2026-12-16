@@ -2505,7 +2505,7 @@ static const struct {
       "(T NIL \"emma\")" },
     { "(string-trim #\\Space \" a \")",
       "error: STRING-TRIM takes the characters to take off as a list, a string or a vector, and #\\Space is none" },
-    { "(string-left-trim '(\" \") \" a \")", "error: CHAR-CODE wants a character, and \" \" is not one" },
+    { "(string-left-trim '(\" \") \" a \")", "error: CHAR= wants a character, and \" \" is not one" },
     { "(string-right-trim \" \" 5)", "error: STRING wants a string, a symbol or a character, and 5 is not one" },
     /* what a character is worth as a digit in a radix, and the digit that is worth so much */
     { "(list (digit-char-p #\\7) (digit-char-p #\\a) (digit-char-p #\\a 16) (digit-char-p #\\F 16) (digit-char-p #\\g 16)"
@@ -3741,6 +3741,107 @@ static const struct {
       "((1 2) (1 2) ((1 1) (2 2) :LEXICAL) ((1 NIL) (2 T) (1 2) 3 5 7) ((1 (2 3)) (1 (M 1))) ((1 2) (1 2) (1 1)"
       " (1 1) (1 2)) (((GLOBAL-TEXT) NIL) NIL 2) 1 13 (2 T) (5 (OR NULL COMMON-LISP::%ENVIRONMENT)) #(1 2) (2 (2"
       " 2)) (2 (1 2 2)) ((2 1) (2 1)) (3 (0 . 3) (1 (0 . 3))) ((1 . 7) (1 7 7)) ((9 2 3) (2 2 3)) 5 (1 2) (1 2))" },
+    /* IMPORT, SHADOW, SHADOWING-IMPORT, UNEXPORT and UNINTERN, with PACKAGE-NICKNAMES and PACKAGE-SHADOWING-SYMBOLS
+       (issue #498): a symbol that is taken in is the package's own, one that shadows hides what a used package
+       offers under its name, and a symbol without a home gets the package that takes it in */
+    { "(let* ((a (make-package \"GIVES-TEXT\" :use nil :nicknames '(\"GT-TEXT\"))) (b (make-package"
+      " \"TAKES-TEXT\" :use nil)) (s (intern \"ITEM\" a)) (o (intern \"OTHER\" a))) (export (list s o) a) (prog1"
+      " (list (import s b) (eq (find-symbol \"ITEM\" b) s) (nth-value 1 (find-symbol \"ITEM\" b))"
+      " (package-nicknames a) (package-nicknames b) (shadow \"OTHER\" b) (mapcar #'symbol-name"
+      " (package-shadowing-symbols b)) (use-package a b) (eq (find-symbol \"OTHER\" b) o) (shadowing-import o b)"
+      " (eq (find-symbol \"OTHER\" b) o) (eq (car (package-shadowing-symbols b)) o) (unexport s a) (nth-value 1"
+      " (find-symbol \"ITEM\" a)) (unintern s b) (find-symbol \"ITEM\" b) (unintern s b) (eq (symbol-package s)"
+      " a) (unintern s a) (symbol-package s) (import (list (make-symbol \"LOOSE\")) b) (package-name"
+      " (symbol-package (find-symbol \"LOOSE\" b)))) (delete-package b) (delete-package a)))",
+      "(T T :INTERNAL (\"GT-TEXT\") NIL T (\"OTHER\") T NIL T T T T :INTERNAL T NIL NIL T T NIL T"
+      " \"TAKES-TEXT\")" },
+    /* what those refuse, each with a PACKAGE-ERROR that names the package: a second symbol of a name, a symbol whose
+       going would leave a name standing for two, one that is not there to take back, anything of COMMON-LISP's or
+       KEYWORD's, and a package that is not there; and what is no symbol or name is a TYPE-ERROR */
+    { "(let* ((a (make-package \"FIRST-TEXT\" :use nil)) (b (make-package \"SECOND-TEXT\" :use nil)) (c"
+      " (make-package \"BOTH-TEXT\" :use nil)) (x (intern \"SAME\" a)) (y (intern \"SAME\" b)) (mine (intern"
+      " \"MINE\" c))) (export x a) (export y b) (flet ((refused (thunk) (handler-case (funcall thunk)"
+      " (package-error (e) (let ((p (package-error-package e))) (if (packagep p) (package-name p) (list p)))))))"
+      " (prog1 (list (import x c) (refused (lambda () (import y c))) (shadowing-import y c) (eq (find-symbol"
+      " \"SAME\" c) y) (use-package (list a b) c) (handler-case (unintern y c) (package-error (e)"
+      " (princ-to-string e))) (unuse-package a c) (unintern y c) (nth-value 1 (find-symbol \"SAME\" c)) (shadow"
+      " \"SAME\" c) (eq (find-symbol \"SAME\" c) y) (use-package a c) (refused (lambda () (unexport mine a)))"
+      " (refused (lambda () (unintern 'car \"COMMON-LISP\"))) (refused (lambda () (unexport :key \"KEYWORD\")))"
+      " (refused (lambda () (import mine \"KEYWORD\"))) (handler-case (import 5 c) (type-error (e)"
+      " (type-error-datum e))) (handler-case (shadow 5 c) (type-error (e) (type-error-datum e))) (refused"
+      " (lambda () (import mine \"NOWHERE-TEXT\")))) (delete-package c) (delete-package a) (delete-package b))))",
+      "(T \"BOTH-TEXT\" T T T \"UNINTERN: without SECOND-TEXT:SAME the name would stand for two symbols in the"
+      " package BOTH-TEXT, FIRST-TEXT:SAME and SECOND-TEXT:SAME\" T T :INHERITED T NIL T \"FIRST-TEXT\""
+      " \"COMMON-LISP\" \"KEYWORD\" \"KEYWORD\" 5 5 (\"NOWHERE-TEXT\"))" },
+    /* RENAME-PACKAGE: the old names find nothing afterwards, a name that another package has is refused in the name
+       of the package that was to get it, and so is a package that the system cannot do without */
+    { "(let ((p (make-package \"OLD-TEXT\" :use nil))) (flet ((refused (thunk) (handler-case (funcall thunk)"
+      " (package-error (e) (list (package-name (package-error-package e)) (princ-to-string e)))))) (list"
+      " (package-name (rename-package p \"NEW-TEXT\" '(\"NN-TEXT\" #\\N))) (package-nicknames p) (find-package"
+      " \"OLD-TEXT\") (eq (find-package \"NN-TEXT\") p) (eq (find-package \"N\") p) (refused (lambda ()"
+      " (rename-package p \"COMMON-LISP\"))) (refused (lambda () (rename-package p \"FRESH-TEXT\" '(\"CL\"))))"
+      " (refused (lambda () (rename-package \"KEYWORD\" \"K-TEXT\"))) (eq (rename-package p 'new-text) p)"
+      " (package-nicknames p) (find-package \"N\") (delete-package p))))",
+      "(\"NEW-TEXT\" (\"NN-TEXT\" \"N\") NIL T T (\"NEW-TEXT\" \"there is a package named COMMON-LISP"
+      " already\") (\"NEW-TEXT\" \"there is a package named CL already\") (\"KEYWORD\" \"the package KEYWORD is"
+      " one that the system cannot do without, and keeps its name\") T NIL NIL T)" },
+    /* the twelve comparisons of characters take any number of them (issue #231): CHAR/= and CHAR-NOT-EQUAL hold each
+       against every other, the six with a word for a name take a capital for its small letter, and what is no
+       character is refused wherever it stands */
+    { "(list (char= #\\a #\\a #\\a) (char= #\\a #\\a #\\b) (char= #\\a) (char/= #\\a #\\b #\\c) (char/= #\\a"
+      " #\\b #\\a) (char< #\\a #\\b #\\c) (char< #\\a #\\c #\\b) (char> #\\c #\\b #\\a) (char> #\\c #\\c)"
+      " (char<= #\\a #\\a #\\b) (char<= #\\b #\\a) (char>= #\\b #\\b #\\a) (char>= #\\a #\\b) (char= #\\a #\\A)"
+      " (char-equal #\\a #\\A #\\a) (char-equal #\\a #\\b) (char-not-equal #\\a #\\B #\\c) (char-not-equal #\\a"
+      " #\\b #\\A) (char-lessp #\\a #\\B #\\c) (char-lessp #\\B #\\a) (char-greaterp #\\C #\\b #\\A)"
+      " (char-greaterp #\\a #\\A) (char-not-greaterp #\\a #\\A #\\b) (char-not-greaterp #\\b #\\A)"
+      " (char-not-lessp #\\B #\\b #\\a) (char-not-lessp #\\a #\\B) (char-lessp #\\[ #\\a) (char< #\\[ #\\a)"
+      " (handler-case (char= #\\a 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (char-equal #\\a #\\b \"c\") (type-error (c) (type-error-datum c))) (handler-case (char/="
+      " #\\a #\\a 'b) (type-error (c) (type-error-datum c))) (handler-case (char<) (program-error () :too-few)))",
+      "(T NIL T T NIL T NIL T NIL T NIL T NIL NIL T NIL T NIL T NIL T NIL T NIL T NIL T T (1 CHARACTER) \"c\" B"
+      " :TOO-FEW)" },
+    /* CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR (issue #383): a character has a name when it is not one to be
+       seen, the reader's or U+ and its number, and NAME-CHAR takes either in letters large or small */
+    { "(list (character #\\a) (character \"b\") (character 'c) (handler-case (character \"ab\") (type-error (c)"
+      " (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (character 65) (type-error (c)"
+      " (type-error-datum c))) (handler-case (character 'ab) (type-error (c) (type-error-datum c))) (char-int"
+      " #\\A) (= (char-int (code-char 955)) (char-code (code-char 955))) (char-name #\\Space) (char-name"
+      " #\\Newline) (char-name #\\a) (char-name (code-char 1)) (char-name (code-char 127)) (char-name (code-char"
+      " 159)) (char-name (code-char 955)) (name-char \"space\") (name-char \"NEWLINE\") (name-char 'tab)"
+      " (name-char \"U+41\") (name-char \"u+3bb\") (name-char \"nothing\") (name-char \"U+110000\") (name-char"
+      " (char-name (code-char 27))) (handler-case (char-name \"a\") (type-error (c) (type-error-datum c)))"
+      " (handler-case (name-char 5) (type-error (c) (type-error-datum c))) (handler-case (char-int 65)"
+      " (type-error (c) (type-error-datum c))))",
+      "(#\\a #\\b #\\C (\"ab\" CHARACTER) 65 AB 65 T \"Space\" \"Newline\" NIL \"U+1\" \"Rubout\" \"U+9F\" NIL"
+      " #\\Space #\\Newline #\\Tab #\\A #\\λ NIL NIL #\\Escape \"a\" 5 65)" },
+    /* ROUND and CEILING (issue #405): ROUND goes to the nearest integer and to the even one of two that are as near,
+       CEILING up, and what is left over is the number less the quotient times the divisor, of integers, ratios and
+       floats */
+    { "(flet ((both (f &rest numbers) (multiple-value-list (apply f numbers)))) (list (both #'round 5 2) (both"
+      " #'round 7 2) (both #'round -7 2) (both #'round 7 -2) (both #'round 2.5) (both #'round 3.5) (both #'round"
+      " -2.5) (both #'round -0.4) (both #'round 7/2) (both #'round 5/2 1/3) (both #'round (expt 10 30) 7) (both"
+      " #'round 10 4.0d0) (both #'round 0.5000001) (both #'ceiling 5 2) (both #'ceiling -5 2) (both #'ceiling 5"
+      " -2) (both #'ceiling 6 2) (both #'ceiling 2.5) (both #'ceiling -2.5) (both #'ceiling 7/3 1/2) (both"
+      " #'ceiling 1.0d0 3) (both #'ceiling (expt 10 30) (expt 10 15)) (handler-case (round 1 0)"
+      " (division-by-zero () :by-zero)) (handler-case (ceiling 1.0 0) (division-by-zero () :by-zero))"
+      " (handler-case (round 'a) (type-error (c) (type-error-datum c))) (handler-case (ceiling 1 #c(1 2))"
+      " (type-error (c) (type-error-datum c)))))",
+      "((2 1) (4 -1) (-4 1) (-4 -1) (2 0.5) (4 -0.5) (-2 -0.5) (0 -0.4) (4 -1/2) (8 -1/6)"
+      " (142857142857142857142857142857 1) (2 2.0d0) (1 -0.49999988) (3 -1) (-2 -1) (-2 1) (3 0) (3 -0.5) (-2"
+      " -0.5) (5 -1/6) (1 -2.0d0) (1000000000000000 0) :BY-ZERO :BY-ZERO A #C(1 2))" },
+    /* FFLOOR, FCEILING, FTRUNCATE and FROUND give the quotient as a float, of the kind that the two numbers make
+       together: a quotient that comes to nothing is the zero below zero when one of the two is below zero and the
+       other is not, and one too large for a single float is an overflow */
+    { "(flet ((both (f &rest numbers) (multiple-value-list (apply f numbers)))) (list (both #'ffloor 2.5) (both"
+      " #'ffloor -5 2) (both #'ffloor 5 2) (both #'fceiling 5 2) (both #'fceiling -2.5) (both #'ftruncate -7 2)"
+      " (both #'ftruncate 2.7d0) (both #'fround 5 2) (both #'fround 7 2) (both #'fround 2.5) (both #'fround 5"
+      " 2.0d0) (both #'fround 7/2) (both #'fround -0.3) (both #'fceiling -1 2) (both #'ftruncate 0 -1) (both"
+      " #'ffloor -0.0) (both #'ffloor 0.3) (both #'fround 1.0e30) (both #'ffloor (expt 10 30) 7) (handler-case"
+      " (fround (expt 10 40)) (floating-point-overflow () :too-large)) (handler-case (ffloor 1 0)"
+      " (division-by-zero () :by-zero)) (handler-case (ftruncate \"1\") (type-error (c) (type-error-datum c)))))",
+      "((2.0 0.5) (-3.0 1) (2.0 1) (3.0 -1) (-2.0 -0.5) (-3.0 -1) (2.0d0 0.7000000000000002d0) (2.0 1) (4.0 -1)"
+      " (2.0 0.5) (2.0d0 1.0d0) (4.0 -1/2) (-0.0 -0.3) (-0.0 -1) (-0.0 0) (-0.0 0.0) (0.0 0.3) (1.0e30 0.0)"
+      " (1.4285714e29 1) :TOO-LARGE :BY-ZERO \"1\")" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -4397,6 +4498,145 @@ static const struct {
       " (log 3/4 2d0)))) 10)",
       "(1.4426943195419239d-6 -1.442695762236965d-6 1.0e-15 8.977913280746524d-61 0.32192809488736235d0"
       " -0.4150374992788438d0)" },
+    /* DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS, FIND-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR (issue #498), which says how
+       each symbol is there and in which package, and refuses kinds that it has not got as the form is expanded */
+    { "(funcall (compile nil '(lambda () (let* ((a (make-package \"WALK-TEXT\" :use nil)) (b (make-package"
+      " \"WALKS-TEXT\" :use (list a))) (out (intern \"OUT\" a)) (own (intern \"OWN\" b))) (intern \"IN\" a)"
+      " (export out a) (prog1 (list (let ((seen nil)) (list (do-external-symbols (s a seen) (push (symbol-name"
+      " s) seen)) seen)) (let ((n 0) (found nil)) (do-all-symbols (s) (setq n (1+ n)) (if (eq s own) (setq found"
+      " t))) (list (> n 1000) found)) (do-external-symbols (s b :none)) (if (member out (find-all-symbols"
+      " \"OUT\")) t) (find-all-symbols \"NOWHERE-TEXT\") (with-package-iterator (next b :internal :inherited)"
+      " (let ((seen nil)) (loop (multiple-value-bind (more s how p) (next) (unless more (return seen)) (push"
+      " (list (symbol-name s) how (package-name p)) seen))))) (with-package-iterator (next (list a) :external"
+      " :internal) (let ((n 0)) (loop (unless (next) (return n)) (setq n (1+ n))))) (handler-case (macroexpand"
+      " '(with-package-iterator (next b) nil)) (program-error () :no-kinds)) (handler-case (macroexpand"
+      " '(with-package-iterator (next b :hidden) nil)) (program-error () :no-such-kind))) (delete-package b)"
+      " (delete-package a))))))",
+      "(((\"OUT\") (\"OUT\")) (T T) :NONE T NIL ((\"OUT\" :INHERITED \"WALKS-TEXT\") (\"OWN\" :INTERNAL"
+      " \"WALKS-TEXT\")) 2 :NO-KINDS :NO-SUCH-KIND)" },
+    /* DEFPACKAGE with :SHADOW, :SHADOWING-IMPORT-FROM, :IMPORT-FROM, :INTERN, :SIZE and :DOCUMENTATION: the symbols
+       that shadow come before the packages that are used, and a form that names a symbol which is not there makes no
+       package */
+    { "(funcall (compile nil '(lambda () (make-package \"LENDS-TEXT\" :use nil) (export (list (intern \"ONE\""
+      " \"LENDS-TEXT\") (intern \"TWO\" \"LENDS-TEXT\") (intern \"CAR\" \"LENDS-TEXT\")) \"LENDS-TEXT\") (let"
+      " ((p (eval '(defpackage \"MADE-TEXT\" (:use \"COMMON-LISP\" \"LENDS-TEXT\") (:nicknames \"MT-TEXT\")"
+      " (:shadow \"CDR\") (:shadowing-import-from \"LENDS-TEXT\" \"CAR\") (:import-from \"LENDS-TEXT\" \"ONE\")"
+      " (:intern \"KEPT\") (:export \"CDR\" \"GIVEN\") (:size 10) (:documentation \"made\"))))) (prog1 (list"
+      " (package-name p) (package-nicknames p) (sort (mapcar #'symbol-name (package-shadowing-symbols p))"
+      " #'string<) (mapcar (lambda (name) (multiple-value-bind (s how) (find-symbol name p) (list name how"
+      " (package-name (symbol-package s))))) '(\"CAR\" \"CDR\" \"ONE\" \"TWO\" \"KEPT\" \"GIVEN\" \"CONS\"))"
+      " (handler-case (eval '(defpackage \"WRONG-TEXT\" (:import-from \"LENDS-TEXT\" \"THREE\"))) (package-error"
+      " (e) (package-name (package-error-package e)))) (find-package \"WRONG-TEXT\")) (delete-package p)"
+      " (delete-package \"LENDS-TEXT\"))))))",
+      "(\"MADE-TEXT\" (\"MT-TEXT\") (\"CAR\" \"CDR\") ((\"CAR\" :INTERNAL \"LENDS-TEXT\") (\"CDR\" :EXTERNAL"
+      " \"MADE-TEXT\") (\"ONE\" :INTERNAL \"LENDS-TEXT\") (\"TWO\" :INHERITED \"LENDS-TEXT\") (\"KEPT\""
+      " :INTERNAL \"MADE-TEXT\") (\"GIVEN\" :EXTERNAL \"MADE-TEXT\") (\"CONS\" :INHERITED \"COMMON-LISP\"))"
+      " \"LENDS-TEXT\" NIL)" },
+    /* the constants of the floats (issue #407): the largest and the smallest of each kind, the smallest that add to
+       1 and take from it, the short ones that are the single ones and the long ones that are the double ones */
+    { "(funcall (compile nil '(lambda () (list most-positive-single-float least-positive-single-float"
+      " least-positive-normalized-single-float single-float-epsilon single-float-negative-epsilon"
+      " most-positive-double-float least-positive-double-float least-positive-normalized-double-float"
+      " double-float-epsilon double-float-negative-epsilon (= most-negative-single-float (-"
+      " most-positive-single-float)) (= least-negative-double-float (- least-positive-double-float)) (eql"
+      " most-positive-short-float most-positive-single-float) (eql long-float-epsilon double-float-epsilon) (eql"
+      " least-negative-normalized-long-float least-negative-normalized-double-float) (/= 1.0 (+ 1.0"
+      " single-float-epsilon)) (= 1.0 (+ 1.0 (/ single-float-epsilon 2))) (/= 1.0 (- 1.0"
+      " single-float-negative-epsilon)) (= 1.0 (- 1.0 (/ single-float-negative-epsilon 2))) (/= 1d0 (+ 1d0"
+      " double-float-epsilon)) (= 1d0 (+ 1d0 (/ double-float-epsilon 2))) (handler-case (* 2"
+      " most-positive-single-float) (floating-point-overflow () :too-large)) (/ least-positive-single-float 2)"
+      " (constantp 'double-float-epsilon) (rational least-positive-normalized-single-float)))))",
+      "(3.4028235e38 1.0e-45 1.1754944e-38 5.960465e-8 2.9802326e-8 1.7976931348623157d308 5.0d-324"
+      " 2.2250738585072014d-308 1.1102230246251568d-16 5.551115123125784d-17 T T T T T T T T T T T :TOO-LARGE"
+      " 0.0 T 1/85070591730234615865843651857942052864)" },
+    /* BYTE, LDB, DPB, LDB-TEST, MASK-FIELD, DEPOSIT-FIELD, BYTE-SIZE and BYTE-POSITION (issue #497), of long
+       integers and of integers below zero, whose bits are ones as far up as a field reaches; LDB and MASK-FIELD as
+       places, which write the place inside them and evaluate what is in it once */
+    { "(funcall (compile nil '(lambda (big) (list (ldb (byte 4 4) 255) (dpb 1 (byte 1 3) 0) (ldb-test (byte 1"
+      " 0) 5) (ldb-test (byte 3 1) 1) (mask-field (byte 4 4) 255) (deposit-field 255 (byte 4 4) 0) (byte-size"
+      " (byte 4 2)) (byte-position (byte 4 2)) (ldb (byte 8 100) -1) (ldb (byte 0 3) -1) (ldb (byte 16 60) big)"
+      " (dpb -1 (byte 8 60) big) (dpb 0 (byte 4 0) -1) (dpb 0 (byte 4 100) -1) (deposit-field -1 (byte 4 100) 0)"
+      " (mask-field (byte 70 4) -1) (ldb-test (byte 4 100) -1) (let ((n 0)) (list (setf (ldb (byte 4 0) n) 255)"
+      " n)) (let ((x (list 255 0))) (list (setf (mask-field (byte 4 2) (cadr x)) 255) (decf (ldb (byte 4 2) (car"
+      " x)) 2) x)) (let ((v (vector 0 0 0)) (i 0)) (list (setf (ldb (byte 2 (incf i)) (aref v (incf i))) 3) v"
+      " i)) (let ((a 12)) (rotatef (ldb (byte 2 0) a) (ldb (byte 2 2) a)) a) (let ((a 0) (b 0)) (psetf (ldb"
+      " (byte 4 0) a) 5 (ldb (byte 4 4) b) 6) (list a b)) (handler-case (byte -1 0) (type-error (c)"
+      " (type-error-datum c))) (handler-case (ldb 5 3) (type-error (c) (type-error-datum c))) (handler-case (dpb"
+      " 1 (byte 4 0) nil) (type-error (c) (type-error-expected-type c)))))) (expt 10 30))",
+      "(15 8 T NIL 240 240 4 2 255 0 52484 1000000000289383297656318590976 -16"
+      " -19014759003423441022450548080641 19014759003423441022450548080640 18889465931478580854768 T (255 15)"
+      " (255 13 (247 60)) (3 #(0 0 6) 2) 3 (5 96) -1 5 INTEGER)" },
+    /* READ-SEQUENCE and WRITE-SEQUENCE (issue #504): a part of a string, a list or a vector is filled as far as the
+       stream has characters, and written; what is no sequence, no part, no character and no stream of the right kind
+       is refused */
+    { "(funcall (compile nil '(lambda () (list (let ((x (make-string 5 :initial-element #\\.))) (list"
+      " (read-sequence x (make-string-input-stream \"abcdefgh\") :start 1 :end 4) x)) (let ((x (list 1 2 3 4)))"
+      " (list (read-sequence x (make-string-input-stream \"ab\") :start 1) x)) (let ((x (vector 1 2 3))) (list"
+      " (read-sequence x (make-string-input-stream \"abcdef\") :end 2) x)) (let ((x (make-string 3)))"
+      " (with-input-from-string (s \"abcdefg\") (list (read-sequence x s) (copy-seq x) (read-sequence x s)"
+      " (copy-seq x) (read-sequence x s) x (read-sequence x s)))) (read-sequence (make-string 0)"
+      " (make-string-input-stream \"abc\")) (with-output-to-string (s) (write-sequence \"abcdef\" s)"
+      " (write-sequence \"abcdef\" s :start 4) (write-sequence \"abcdef\" s :end 2) (write-sequence '(#\\x #\\y"
+      " #\\z) s :start 1) (write-sequence (vector #\\1 #\\2 #\\3) s :start 1 :end 2) (write-sequence nil s))"
+      " (let ((x (list #\\a))) (eq x (write-sequence x (make-broadcast-stream)))) (handler-case (read-sequence 5"
+      " (make-string-input-stream \"abc\")) (type-error (c) (type-error-datum c))) (handler-case (read-sequence"
+      " (make-string 3) (make-string-input-stream \"abc\") :start 4) (error () :no-such-part)) (handler-case"
+      " (write-sequence '(#\\a 1) (make-string-output-stream)) (type-error (c) (princ-to-string c)))"
+      " (handler-case (write-sequence \"abc\" 5) (type-error (c) (type-error-datum c))) (handler-case"
+      " (read-sequence (make-string 3) (make-string-output-stream)) (type-error () :not-read-from))))))",
+      "((4 \".abc.\") (3 (1 #\\a #\\b 4)) (2 #(#\\a #\\b 3)) (3 \"abc\" 3 \"def\" 1 \"gef\" 0) 0"
+      " \"abcdefefabyz2\" T 5 :NO-SUCH-PART \"WRITE-SEQUENCE writes characters, and 1 of (#\\\\a 1) is not one\""
+      " 5 :NOT-READ-FROM)" },
+    /* a concatenated stream (issue #503) reads its streams one after the other: a character can be put back across
+       the place where two meet, a line and a form go on from one stream into the next, a character stays with its
+       stream until it is read, and a stream that is read to its end leaves the list */
+    { "(funcall (compile nil '(lambda () (flet ((of (&rest texts) (apply #'make-concatenated-stream (mapcar"
+      " #'make-string-input-stream texts)))) (list (let ((s (of \"ab\" \"\" \"cd\"))) (list (read-char s)"
+      " (read-char s) (peek-char nil s) (read-char s) (unread-char #\\c s) (read-char s) (read-char s)"
+      " (read-char s nil :end) (listen s))) (let ((s (of \"ab\" (format nil \"~%def\")))) (list"
+      " (multiple-value-list (read-line s)) (multiple-value-list (read-line s)) (multiple-value-list (read-line"
+      " s nil :end)))) (let ((s (of \"(1 2\" \" 3) fo\" \"o bar\"))) (list (read s) (read s) (read s) (read s"
+      " nil :end))) (let ((s (of \"\" \"x\"))) (list (listen s) (read-char-no-hang s) (listen s)"
+      " (read-char-no-hang s nil :end) (clear-input s))) (let* ((a (make-string-input-stream \"abc\")) (b"
+      " (make-string-input-stream \"d\")) (s (make-concatenated-stream a b))) (list (read-char s) (read-char a)"
+      " (read-char s) (length (concatenated-stream-streams s)) (read-char s) (eq (car"
+      " (concatenated-stream-streams s)) b) (read-char s nil :end) (concatenated-stream-streams s) (close s)"
+      " (open-stream-p a) (read-char s nil :closed))) (let ((s (of \"abc\")) (x (make-string 5 :initial-element"
+      " #\\-))) (list (read-sequence x s :start 1) x (streamp s) (input-stream-p s) (output-stream-p s) (subseq"
+      " (prin1-to-string s) 0 22))) (let ((s (make-concatenated-stream))) (list (read-char s nil :end)"
+      " (concatenated-stream-streams s))) (handler-case (make-concatenated-stream (make-string-output-stream))"
+      " (type-error () :not-read-from)) (handler-case (concatenated-stream-streams (make-string-input-stream"
+      " \"\")) (type-error (c) (type-error-expected-type c))))))))",
+      "((#\\a #\\b #\\c #\\c NIL #\\c #\\d :END NIL) ((\"ab\" NIL) (\"def\" T) (:END T)) ((1 2 3) FOO BAR :END)"
+      " (T #\\x NIL :END NIL) (#\\a #\\b #\\c 2 #\\d T :END NIL T T :CLOSED) (4 \"-abc-\" T T NIL"
+      " \"#<CONCATENATED-STREAM \") (:END NIL) :NOT-READ-FROM CONCATENATED-STREAM)" },
+    /* an echo stream writes what is read from it, when it is read: not what PEEK-CHAR only looks at, not twice what
+       UNREAD-CHAR put back, and of a line that READ had fetched only what the form took; what is written to it goes
+       to its output */
+    { "(funcall (compile nil '(lambda () (flet ((echo (text) (let ((o (make-string-output-stream))) (values"
+      " (make-echo-stream (make-string-input-stream text) o) o)))) (list (multiple-value-bind (s o) (echo"
+      " \"foo\") (list (read-char s) (get-output-stream-string o) (unread-char #\\f s) (read-char s) (read-char"
+      " s) (get-output-stream-string o) (read-char s) (read-char s nil :end) (get-output-stream-string o)))"
+      " (multiple-value-bind (s o) (echo \"  ab\") (list (peek-char nil s) (get-output-stream-string o)"
+      " (peek-char t s) (get-output-stream-string o) (read-char s) (get-output-stream-string o)))"
+      " (multiple-value-bind (s o) (echo (format nil \"one~%two\")) (list (read-line s) (length"
+      " (get-output-stream-string o)) (multiple-value-list (read-line s)) (get-output-stream-string o)))"
+      " (multiple-value-bind (s o) (echo \"foo (bar baz) qux\") (list (read s) (get-output-stream-string o)"
+      " (read-preserving-whitespace s) (get-output-stream-string o) (read-char s) (get-output-stream-string o)))"
+      " (multiple-value-bind (s o) (echo \"abc\") (let ((x (make-string 5 :initial-element #\\-))) (list"
+      " (read-sequence x s) x (get-output-stream-string o) (listen s) (read-char-no-hang s nil :end))))"
+      " (multiple-value-bind (s o) (echo \"in\") (list (write-string \"out\" s) (format s \"~D\" 12)"
+      " (get-output-stream-string o) (eq (echo-stream-output-stream s) o) (read-char (echo-stream-input-stream"
+      " s)) (input-stream-p s) (output-stream-p s) (streamp s) (subseq (prin1-to-string s) 0 14) (close s)"
+      " (open-stream-p s) (open-stream-p o))) (handler-case (make-echo-stream (make-string-output-stream)"
+      " (make-string-output-stream)) (type-error () :not-read-from)) (handler-case (make-echo-stream"
+      " (make-string-input-stream \"\") (make-string-input-stream \"\")) (type-error () :not-written-to))"
+      " (handler-case (echo-stream-input-stream *standard-output*) (type-error (c) (type-error-expected-type"
+      " c))))))))",
+      "((#\\f \"f\" NIL #\\f #\\o \"o\" #\\o :END \"o\") (#\\Space \"\" #\\a \"  \" #\\a \"a\") (\"one\" 4"
+      " (\"two\" T) \"two\") (FOO \"foo \" (BAR BAZ) \"(bar baz)\" #\\Space \" \") (3 \"abc--\" \"abc\" NIL"
+      " :END) (\"out\" NIL \"out12\" T #\\i T T T \"#<ECHO-STREAM \" T NIL T) :NOT-READ-FROM :NOT-WRITTEN-TO"
+      " ECHO-STREAM)" },
 };
 
 /* The texts of the table above that give something else when what is

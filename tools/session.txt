@@ -141,6 +141,30 @@ error: the heap is full: there is no room for an object that large
 > (loop)
 ^C
 error: interrupted from the keyboard
+> (defvar *sum* nil)
+*SUM*
+> (let ((long (1- (ash 1 4194304))))
+    (unwind-protect (loop (setq *sum* (* long long))) (setq *sum* (list *sum* (integer-length (* 3 long))))))
+^C
+error: interrupted from the keyboard
+> *sum*
+(NIL 4194306)
+> (let* ((long (1- (ash 1 4194304))) (wide (ash long 4194304))) (loop (setq *sum* (floor wide long))))
+^C
+error: interrupted from the keyboard
+> (let ((long (1- (ash 1 2097152)))) (loop (setq *sum* (gensym long))))
+^C
+error: interrupted from the keyboard
+> (let ((long (1- (ash 1 2097152)))) (loop (setq *sum* (prin1-to-string (make-list 100 :initial-element long)))))
+^C
+error: interrupted from the keyboard
+> (let ((digits (make-string 850000 :initial-element #\7))) (loop (setq *sum* (read-from-string digits))))
+^C
+error: interrupted from the keyboard
+> *sum*
+(NIL 4194306)
+> (plusp (cl::%collect))                                                 ; what the sums left is freed here, before anything is made behind it
+T
 > (list (fact 5) 'still 'here)
 (120 STILL HERE)
 > (defvar *threads* (length (clara:all-threads)))

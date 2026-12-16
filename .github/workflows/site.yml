@@ -57,8 +57,7 @@ jobs:
       # the part of the Makefile's that a build needs.
       - name: Install the Toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld make python3
+          sh tools/ci-install.sh clang lld make python3
           clang --version
 
       - name: Build the System

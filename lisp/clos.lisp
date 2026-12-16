@@ -54,7 +54,7 @@
           print-object print-unreadable-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
-          number real integer fixnum bignum ratio character symbol keyword boolean
+          number real integer fixnum bignum ratio symbol keyword boolean
           single-float double-float short-float long-float
           sequence array package stream satisfies))
 
@@ -408,7 +408,7 @@
                (array t) (vector array sequence) (string vector) (bit-vector vector)
                (function t) (package t) (stream t)
                (string-stream stream) (file-stream stream) (synonym-stream stream) (two-way-stream stream)
-               (broadcast-stream stream)
+               (broadcast-stream stream) (concatenated-stream stream) (echo-stream stream)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
                (generic-function function) (standard-generic-function generic-function)
                (method t) (standard-method method) (method-combination t)))

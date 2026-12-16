@@ -119,26 +119,18 @@ static void wait(uint64_t ticks)
     enter(me);
 }
 
-/* From the evaluator's safe point. When a tick has gone by since this
- * thread got the runtime and another waits for it, the other has its
- * turn, and this one queues up behind the rest. Then: has the thread been
- * told to stop, has Ctrl-C been typed where it reads, which is for
- * INTERRUPT-THREAD to say, or, if it is the one that reads from the
- * console, has Ctrl-C been typed there? Those three are not asked while
- * the thread may not stop, and are still to be answered when it may. */
-enum lisp_turn lisp_thread_safe_point(int may_stop)
+/* Has the thread been told to stop, has Ctrl-C been typed where it reads,
+ * which is for INTERRUPT-THREAD to say, or, if it is the one that reads
+ * from the console, has Ctrl-C been typed there? Those three are not
+ * asked while the thread may not stop, and are still to be answered when
+ * it may. Nothing else happens here: no other thread runs, so a sum in C
+ * that holds objects of its own may ask in the middle (integer.c). */
+enum lisp_turn lisp_thread_told(int may_stop)
 {
     struct context *me = g_running;
 
     if (!me)
         return LISP_GO_ON;
-    if (g_wanting) {
-        if (timer_ticks() != g_turn) {
-            leave();
-            enter(me);
-        } else
-            lisp_attention = 1; /* its turn comes with the next tick: look again */
-    }
     if (!may_stop) {
         if (me->stop || me->interrupt || (me == g_first && g_break && console_break))
             lisp_attention = 1; /* still to be answered, as soon as the thread may stop */
@@ -155,6 +147,26 @@ enum lisp_turn lisp_thread_safe_point(int may_stop)
     if (me == g_first && g_break && console_break && console_interrupted())
         return LISP_BREAK;
     return LISP_GO_ON;
+}
+
+/* From the evaluator's safe point. When a tick has gone by since this
+ * thread got the runtime and another waits for it, the other has its
+ * turn, and this one queues up behind the rest. Then the thread is asked
+ * what it was told meanwhile. */
+enum lisp_turn lisp_thread_safe_point(int may_stop)
+{
+    struct context *me = g_running;
+
+    if (!me)
+        return LISP_GO_ON;
+    if (g_wanting) {
+        if (timer_ticks() != g_turn) {
+            leave();
+            enter(me);
+        } else
+            lisp_attention = 1; /* its turn comes with the next tick: look again */
+    }
+    return lisp_thread_told(may_stop);
 }
 
 /* For the collector, which runs in the thread that has the runtime: every

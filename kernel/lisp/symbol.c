@@ -160,6 +160,7 @@ lisp lisp_new_package(lisp name, lisp nicknames, lisp uses)
     p->uses = uses;
     p->internal = lisp_make_vector(1 + TABLE_SLOTS);
     p->external = lisp_make_vector(1 + TABLE_SLOTS);
+    p->shadowing = LISP_NIL;
     lisp_roots.packages = lisp_cons(package, lisp_roots.packages);
     return package;
 }
@@ -247,6 +248,63 @@ int lisp_export(lisp package, lisp symbol)
     table_remove(p->internal, symbol);
     p->external = table_add(p->external, symbol);
     return 1;
+}
+
+/* An external symbol of the package's becomes internal again: the packages
+ * that use this one no longer find it by name. The caller has seen that
+ * the symbol is external there. */
+void lisp_unexport(lisp package, lisp symbol)
+{
+    struct lisp_package *p = lisp_as_package(package);
+
+    table_remove(p->external, symbol);
+    p->internal = table_add(p->internal, symbol);
+}
+
+/* A symbol that lives somewhere else, or nowhere, becomes one of the
+ * package's own as well, internal there. The caller has seen that the
+ * package has no symbol of that name of its own. A symbol without a home
+ * has this package for one from now on. */
+void lisp_import(lisp package, lisp symbol)
+{
+    struct lisp_package *p = lisp_as_package(package);
+
+    p->internal = table_add(p->internal, symbol);
+    if (lisp_as_symbol(symbol)->package == LISP_NIL)
+        lisp_as_symbol(symbol)->package = package;
+}
+
+/* One of the package's own symbols leaves it: the name no longer finds it
+ * there, it shadows nothing there any more, and when the package was its
+ * home it has none from now on. The caller has seen that the symbol is one
+ * of the package's own. */
+void lisp_unintern(lisp package, lisp symbol)
+{
+    struct lisp_package *p = lisp_as_package(package);
+    const struct lisp_string *name = lisp_as_string(lisp_as_symbol(symbol)->name);
+
+    table_remove(table_find(p->external, name->chars, lisp_length(name->header)) == symbol ? p->external : p->internal,
+                 symbol);
+    for (lisp *link = &p->shadowing; *link != LISP_NIL; link = &lisp_as_cons(*link)->cdr)
+        if (lisp_as_cons(*link)->car == symbol) {
+            *link = lisp_as_cons(*link)->cdr;
+            break;
+        }
+    if (lisp_as_symbol(symbol)->package == package)
+        lisp_as_symbol(symbol)->package = LISP_NIL;
+}
+
+/* The package's own symbol of that name, made if it has none. INTERN
+ * takes the symbol of a package that is used where there is one; SHADOW
+ * wants one that is the package's own. */
+lisp lisp_intern_own(lisp package, const uint32_t *name, uint64_t length)
+{
+    lisp symbol;
+    enum lisp_access access = lisp_find_symbol(package, name, length, &symbol);
+
+    if (access == LISP_INTERNAL || access == LISP_EXTERNAL)
+        return symbol;
+    return add_symbol(package, name, length, 0);
 }
 
 /* The symbol that the substrate knows by a name in C, in one of its own

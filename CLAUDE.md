@@ -1870,7 +1870,10 @@ Rules:
     table's keys, a pathname, the value of PROCLAIM), and goes into a
     text of the evaluator or a session. Its forms run one after the
     other in one world, on both sides, so a structure that one form
-    defines is there for the next. A form with DECLAIM changes SBCL
+    defines is there for the next. The host tests ask SBCL for a form
+    more than once, so a form that makes a package deletes it before it
+    ends, the package that uses another first, and no form counts on a
+    package of the form before it. A form with DECLAIM changes SBCL
     itself for the rest of the run unless it is undone: the tests bind
     SBCL's policy around the file, and a new kind of declaration there
     wants the same care. A new form: type it and what should come
@@ -4257,6 +4260,48 @@ Rules:
   PACKAGE-ERROR, from C with `lisp_fail_as("PACKAGE-ERROR", "PACKAGE",
   package, ...)` and from Lisp with `%package` in lisp/boot.lisp: the
   ANSI suite handles it by name.
+- What changes the symbols of a package is in C as well (`p_import`,
+  `p_shadow`, `p_shadowing_import`, `p_unexport` and `p_unintern` in
+  builtin.c, on `lisp_import`, `lisp_unintern`, `lisp_unexport` and
+  `lisp_intern_own` in symbol.c). What only reads is Lisp in
+  lisp/boot.lisp, over `%PACKAGE-PART`. A package keeps its shadowing
+  symbols in `shadowing`, which the image holds: `shadows` asks, and a
+  check for two symbols of one name passes over a symbol that is on
+  the list. IMPORT and UNINTERN refuse such a pair before they change
+  anything. `may_lose` keeps the symbols of COMMON-LISP, CLARA and
+  CLARA.UNSAFE, and `may_take` keeps a stranger out of KEYWORD: a new
+  function that takes a symbol out of a package, or puts one in, asks
+  them first. EXPORT does not look at the packages that use the
+  package, and the files of the world count on that: lisp/clos.lisp
+  exports names from COMMON-LISP that lisp/compiler.lisp has read as
+  its own (issue #534). Do not put that check in before those files are
+  in order: the world does not load. DEFPACKAGE looks up what its
+  options name in other packages before it makes the package.
+- A stream that reads from other streams is a text stream whose `%more`
+  fetches from them (lisp/boot.lisp): a concatenated stream and an echo
+  stream. They fetch one character at a time (`%pull`), and the rest of
+  a line for READ and READ-LINE, so that what nobody read stays with the
+  stream underneath. An echo stream writes in `%read-to`, when a
+  character is read, and `end` says how far it has written. A function
+  that reads goes through `%more`, `%read-to` and `%in-reach`, and asks
+  no stream for its kind. A new kind of stream gets a row among the
+  classes of lisp/clos.lisp.
+- The comparisons of characters, CHARACTER, CHAR-INT, CHAR-NAME and
+  NAME-CHAR are in C (builtin.c): `compare_characters` is one loop for
+  the twelve. CHAR-NAME and NAME-CHAR go by `lisp_character_names`
+  (read.c), the reader's and the printer's table. A new name goes
+  there, once.
+- FLOOR, CEILING, TRUNCATE and ROUND, the four with an F before them,
+  MOD and REM are one function in builtin.c (`quotient_and_remainder`),
+  which is told the way to round (`enum lisp_rounding`) and what to
+  give. For floats, `lisp_float_whole` rounds the quotient, and what is
+  left over is the number less the divisor times that, as in SBCL. Hold
+  a change there against SBCL with forms that chance writes, and look
+  at the sign of a zero.
+- LDB and MASK-FIELD are places by a property of the name, `%deposits`,
+  which names the function that puts the bits back (`%setf` and
+  `%place`, lisp/boot.lisp). A byte specifier is a cons of the size and
+  the position.
 - GCD, LCM and the functions on an integer's bits are Lisp in
   lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH,
   REM and two primitives, `%GCD` of two integers and INTEGER-LENGTH
@@ -4287,8 +4332,24 @@ Rules:
     `lisp_shorten`. Nothing in integer.c reaches a safe point, so it
     holds on to nothing, and nothing else runs meanwhile: a product of
     two integers of a million digits each holds the machine for seconds
-    (issue #518 has the ways out). Keep a safe point out of that file
+    (issue #533 has the ways out). Keep a safe point out of that file
     unless every pointer in it is made safe first.
+  - The loops of integer.c that go through one integer for every piece
+    of another, in `lisp_integer_multiply`, `divide_sizes`,
+    `lisp_integer_read` and `lisp_integer_digits`, ask `given_up()` once
+    a row. When it says yes they return as after any failure: Ctrl-C at
+    the console, or a stop, has the thread on its way out
+    (`lisp_break_point`, eval.c, which is no safe point). A new loop of
+    that kind asks too. A thread that is on its way out gets a yes at
+    once, because the printer goes through an object twice.
+    `lisp_integer_digits` asks before it makes room as well. Nothing is
+    collected inside a primitive, and the printer goes on to the next
+    integer of a list after one gave up: a list of a hundred long
+    integers left hundreds of megabytes, and x86_64 could not save its
+    world after it. A function that makes megabytes before its loop
+    asks first.
+    tools/session.txt types Ctrl-C into a sum of each kind. Each sets
+    `*sum*` if it comes to an end, and it must not.
   - The instructions of kernel/lisp/vm.c and the code for the processor
     (lisp/native.lisp) add, subtract and compare fixnums themselves and
     call the primitive for anything else, an overflow included. The
@@ -4573,6 +4634,38 @@ Rules:
   there, and what it left in the way, a lock that was held, a thread that
   waited, a package that uses no other, has to be out of it. Whatever a
   session of the first boot adds to the world can be asked for there.
+- A form of tools/session.txt makes nothing large. An object in the heap
+  does not move, so what stays and was made above a large object keeps
+  the heap that long, and the world is saved that large. With integers
+  of 67 million bits in the session, `(clara:save-image)` at its end
+  wanted 71 MiB in one piece, and x86_64 had none. The long sums there
+  are of four million bits, half a megabyte each.
+  `(clara.unsafe:heap-image)` says how long the heap is: ask it before
+  and after a new entry that makes something large.
+- The session collects right after its long sums, with `(plusp
+  (cl::%collect))`. Keep that entry behind the last of them. The sums
+  leave the heap 7 MiB longer, and the next collection is due when as
+  much again has been made as is in use. Without the entry, what the
+  entries after them defined lay behind those 7 MiB, and the first boot
+  saved its world 1.7 MiB longer (issue #538). The x86_64 boots share
+  one disk of 34 MiB, and the upgrade boot of `make test
+  SANITIZE=undefined` then had no room for its second system: "the
+  volume is full: 2412 clusters are wanted, and 2408 are free", in the
+  first run of #537's checks. `(room)` before such an entry and at the
+  end of the session says how long the heap is.
+- Run `make test-x86_64 SANITIZE=undefined` before a pull request that
+  makes the kernels or the world larger. Its upgrade boot is the first
+  to run out of the x86_64 disk, and `make test` does not show it: with
+  its kernels the systems take 1.2 MiB less there. Issue #539 has what
+  room is left.
+- The session's print of a long integer prints it a hundred times, and
+  that is its point. The break point keeps a thread on its way out from
+  starting the next sum (`lisp_break_point`, kernel/lisp/eval.c), and
+  only the clock shows it: without that part the printer's second pass
+  runs to its end, and the boot runs out of its time. With a list of two
+  it took 37 s more and the boot passed. Do not shorten the list. The
+  same list holds the look that `lisp_integer_digits` takes before it
+  makes room: without it x86_64 does not save its world at the end.
 - Whatever a session leaves to be done gets an issue before the session
   ends (Julio, 2026-11-22, of the calls at the end of M20's summary: "Make
   them into GitHub issues"): a shortcut, a provisional decision, a limit,
@@ -4778,6 +4871,12 @@ Rules:
   boot-reports-x86_64 and so on (`gh run download <id> -n
   boot-reports-aarch64`), and so are the packets of the boot that fetches
   (above), in the one of `aarch64`.
+- A workflow installs what it needs with `sh tools/ci-install.sh
+  <packages>`, after its checkout. The script tries `apt-get update` and
+  `apt-get install` three times. When apt knows no package of a name, it
+  says in an annotation that the runner came without Ubuntu's package
+  sources (issue #487): run such a job again. A new install step calls
+  the script too.
 - The sanitizers (issue #60; .github/workflows/sanitizers.yml, on every
   pull request and every push to main, `ubsan` and `asan-ubsan`, none of
   their jobs a check that the ruleset asks for, issue #241: look
