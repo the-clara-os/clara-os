@@ -63,8 +63,7 @@ jobs:
       # what the suite's forms and tests are, and git to fetch the suite.
       - name: Install the Toolchain and SBCL
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang make python3 sbcl git
+          sh tools/ci-install.sh clang make python3 sbcl git
           clang --version
           sbcl --version
 

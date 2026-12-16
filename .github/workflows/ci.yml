@@ -79,8 +79,7 @@ jobs:
       # (site/build.py).
       - name: Install the Toolchain and SBCL
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld make sbcl python3
+          sh tools/ci-install.sh clang lld make sbcl python3
           clang --version
           sbcl --version
 
@@ -128,8 +127,7 @@ jobs:
       # dosfstools, looks at what a kernel wrote to one.
       - name: Install the Toolchain, QEMU and the Firmware
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld make \
+          sh tools/ci-install.sh clang lld make \
             qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 netcat-openbsd \
             python3 dosfstools
           clang --version

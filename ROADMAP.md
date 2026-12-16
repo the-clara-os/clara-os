@@ -5317,7 +5317,8 @@ Infrastructure, done:
   that CHAR= has for it: `(string-trim '(" ") line)`, a list of a string
   where a character was meant, says `CHAR-CODE wants a character, and
   " " is not one` (the name is CHAR-CODE's because CHAR= is a line of
-  Lisp over it, issue #231). A bag that is no sequence is refused before
+  Lisp over it, issue #231; since 0.0.169 CHAR= is in C, and the name
+  is its own). A bag that is no sequence is refused before
   anything is looked at, in the name of the function that was called:
   `STRING-RIGHT-TRIM takes the characters to take off as a list, a
   string or a vector, and 5 is none`. With nothing to take off, what
@@ -8828,6 +8829,179 @@ Infrastructure, done:
       blanks (issue #531).
   - DESIGN.md says what I chose, and why ("A line begins where its
     form has it, and guides").
+- **Packages take symbols in and give them back** (2026-12-16, version
+  0.0.167). IMPORT, SHADOW, SHADOWING-IMPORT, UNINTERN, UNEXPORT,
+  RENAME-PACKAGE, PACKAGE-NICKNAMES, PACKAGE-SHADOWING-SYMBOLS,
+  FIND-ALL-SYMBOLS, DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and
+  WITH-PACKAGE-ITERATOR are there, and DEFPACKAGE takes `:shadow`,
+  `:shadowing-import-from`, `:import-from`, `:intern`, `:size` and
+  `:documentation`. Julio's issue #498.
+  - A package keeps a list of its shadowing symbols, and a saved world
+    holds it: the image's format is 15, and a world that 0.0.166 saved
+    is made anew from the files.
+  - IMPORT and UNINTERN refuse what would leave a name standing for two
+    symbols, with a PACKAGE-ERROR, as USE-PACKAGE does. None of the
+    three offers a restart (issue #532).
+  - COMMON-LISP, CLARA and CLARA.UNSAFE keep their symbols. Those
+    three, KEYWORD and COMMON-LISP-USER keep their names.
+  - A DEFPACKAGE that names a symbol or a package that is not there
+    makes no package.
+- **The constants of the floats** (2026-12-16, version 0.0.168).
+  MOST-POSITIVE-SINGLE-FLOAT, LEAST-POSITIVE-NORMALIZED-DOUBLE-FLOAT,
+  SINGLE-FLOAT-EPSILON and 29 more: eight for each of the four kinds
+  that Common Lisp names. A short float is a single float here and a
+  long one a double. Julio's issue #407.
+- **Characters are compared twelve ways** (2026-12-16, version
+  0.0.169). CHAR/=, CHAR>, CHAR<=, CHAR>=, CHAR-EQUAL, CHAR-NOT-EQUAL,
+  CHAR-LESSP, CHAR-GREATERP, CHAR-NOT-GREATERP and CHAR-NOT-LESSP are
+  there, and with CHAR= and CHAR< they take one character or more.
+  Julio's issue #231.
+  - The twelve are in C. CHAR= and CHAR< were Lisp over CHAR-CODE, so
+    a wrong argument is refused in CHAR='s name now. The self-test's
+    text for STRING-LEFT-TRIM with a list of a string expects that.
+  - The six that pass over the case know the letters of ASCII (issue
+    #205).
+- **CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR** (2026-12-16,
+  version 0.0.170). `(character "a")` is `#\a`, `(char-name #\Space)`
+  is `"Space"`, and `(name-char "newline")` is `#\Newline`. Julio's
+  issue #383.
+  - The names are the reader's and the printer's. A character that ink
+    shows has none, where SBCL gives Unicode's.
+- **READ-SEQUENCE and WRITE-SEQUENCE** (2026-12-16, version 0.0.171).
+  READ-SEQUENCE fills a string, a vector or a list with the characters
+  that a stream has next, and says how far it came. WRITE-SEQUENCE
+  writes one. Both take `:start` and `:end`. Julio's issue #504.
+- **Concatenated and echo streams** (2026-12-16, version 0.0.172).
+  MAKE-CONCATENATED-STREAM makes a stream that reads its streams one
+  after the other, and MAKE-ECHO-STREAM one that writes what is read
+  from it to a second stream. CONCATENATED-STREAM-STREAMS,
+  ECHO-STREAM-INPUT-STREAM and ECHO-STREAM-OUTPUT-STREAM say what the
+  two are made of, and both are classes. Julio's issue #503.
+  - They fetch a character at a time, so what nobody has read stays
+    with the stream underneath.
+  - An echo stream writes a character when it is read, and not when
+    PEEK-CHAR looks at it or after UNREAD-CHAR has put it back.
+- **Bytes of an integer** (2026-12-16, version 0.0.173). BYTE, LDB,
+  DPB, LDB-TEST, MASK-FIELD, DEPOSIT-FIELD, BYTE-SIZE and
+  BYTE-POSITION are there, and SETF writes LDB and MASK-FIELD. Julio's
+  issue #497.
+- **ROUND, CEILING and the four that give a float** (2026-12-16,
+  version 0.0.174). ROUND goes to the nearest integer, and from halfway
+  to the even one. CEILING goes up. FFLOOR, FCEILING, FTRUNCATE and
+  FROUND give the quotient as a float. All six take integers, ratios
+  and floats. Julio's issue #405.
+  - 760 forms come to SBCL's answers, to the last digit and the sign of
+    a zero.
+- **Ctrl-C stops a long sum** (2026-12-16, version 0.0.175). A product
+  or a division of integers of a million digits, and the printing or
+  the reading of one, gives up when Ctrl-C is typed at the console's
+  prompt. Before, it ran to its end. Julio's issue #518.
+  - The long loops of kernel/lisp/integer.c ask once a row whether the
+    thread was told to stop. That is the first of the four ways that
+    the issue names, and Julio's to confirm.
+  - A thread on its way out starts no sum after that one, and makes no
+    room for the digits of one.
+  - It is no safe point. The other threads wait for the sum as they
+    did. The window manager is one of them, so a sum that was typed in
+    a window does not hear Ctrl-C (issue #533).
+  - **What the nine cost.**
+    lisp/boot.lisp has 545 functions and macros, where 0.0.166's has
+    509, and is 22 KiB longer. The kernel is 37 KiB larger for x86_64
+    and 35 for AArch64, and the system's directory 93 KiB. The self-test
+    has 14 texts more. The GC stress boot's first pass makes some
+    121,400 collections, where 0.0.166's makes 120,916. Four of those
+    boots at once on the Mac, two of each system, took 596 s and 598 s,
+    where 0.0.166's took 572 s and 576 s. `make test` took 909 s, where
+    0.0.166's took 882. A sum that nobody stops pays nothing that I can
+    measure. Three products of an integer of 954,243 digits take 15.0 s,
+    and 14.9 s on 0.0.166, and one run differs from the next by more.
+    Three divisions, three prints and three reads take the same on both,
+    to a tenth of a second.
+  - **How I checked the nine together.**
+    - The host tests make 135,644 checks under SBCL 2.6.10 and 135,636
+      under SBCL 2.6.0 in CI's container, and none fails. 284 are new.
+    - tools/language.txt has 132 entries more. SBCL answers each as it
+      is written there, and a kernel of `make test` types them. The
+      tests run a form more than once in one world, so an entry that
+      makes packages deletes them before it ends.
+    - The self-test has 14 texts more, seven for the evaluator and seven
+      that are compiled first. Each of the eight additions has one at
+      least.
+    - 760 forms of ROUND, CEILING and the four that give a float, fixed
+      ones and ones that chance wrote, come to SBCL's answers.
+    - The ANSI suite passes 17,914 of its 21,953 tests in CI's
+      container, where 0.0.166 passes 16,955: 959 pass that did not, and
+      none is lost. A run before it counted one less: one test's answer
+      depends on the run.
+    - tools/session.txt has eight entries more. The three machines of
+      `make test` start a product, a division, a GENSYM, a print and a
+      read of long integers, each in a loop, and type Ctrl-C. A variable
+      shows afterwards that no sum came to its end.
+    - I took each look out of kernel/lisp/integer.c in turn, and the
+      break point's part for a thread on its way out, and booted each of
+      the six. Two passed at first. Without the break point's part, the
+      print that ran to its end took 37 s more: the session prints one
+      integer a hundred times now, and that boot runs out of its time.
+      That print left x86_64 no memory to save its world, which is why
+      the digits look before they make room. Without that look the
+      x86_64 boot fails, and the AArch64 one does not. And with that
+      look, nothing missed the one between two rows of the digits: the
+      session stops a GENSYM now, which asks for the digits once.
+    - I planted 43 mistakes in kernel/lisp/builtin.c,
+      kernel/lisp/float.c and lisp/boot.lisp, one at a time: 12 in the
+      packages, 4 in the constants, 6 in the characters, 5 in the
+      sequences, 5 in the streams, 5 in the bytes and 6 in the rounding.
+      Four passed at first: a DEFPACKAGE that left its package behind, a
+      symbol that FIND-ALL-SYMBOLS listed twice, a line that took more
+      from the stream underneath than its own, and another wording for
+      WRITE-SEQUENCE's refusal. tools/language.txt has entries for the
+      first three now, and the self-test holds the wording. The
+      self-test notices 35 of the 43, and tools/language.txt 8.
+    - The manual's new examples are typed on a kernel with the rest of
+      it.
+    - `make test` passes in 909 s, and `make sanitize` in 115 s.
+  - **What I left.**
+    - A name conflict offers no restart (issue #532).
+    - EXPORT does not look at the packages that use the package (issue
+      #534). I put the check in, and the world did not load:
+      lisp/clos.lisp exports NUMBER from COMMON-LISP after
+      lisp/compiler.lisp has read a `number` of its own.
+    - The other threads wait while a long sum runs (issue #533).
+    - A long list of long integers fills the heap while it is printed,
+      as on 0.0.166 (issue #535).
+    - After a primitive filled the heap, x86_64 has no page frames for
+      an image of it (issue #536). The session came to it before
+      the digits looked first, and I did not find where the frames
+      are.
+    - A letter beyond ASCII has no case for CHAR-EQUAL either (issues
+      #205 and #382), DEFPACKAGE keeps no `:documentation` (issue
+      #270), and READ-SEQUENCE reads no bytes (issue #505).
+  - DESIGN.md says what I chose, and why ("Packages, characters,
+    streams, bytes and rounding, and a long sum that Ctrl-C stops").
+- **CI's install step tries three times, and says why it failed**
+  (2026-12-16, issue #487; the system is as it was, and so is its
+  version). A runner that starts without Ubuntu's package sources
+  failed a job in eleven seconds with "Unable to locate package". The
+  six install steps of the four workflows run tools/ci-install.sh now.
+  - The script runs `apt-get update` and `apt-get install`, and tries
+    again after twenty seconds, three times in all.
+  - After the third failure it writes an error annotation. When apt
+    knows no package of a name, the annotation says that the runner has
+    no source for these packages and that the job is to be run again,
+    and `apt-cache policy` shows the sources.
+  - The issue names three ways, leave it, try again and say what it
+    was. I took the last two together, and that is Julio's to confirm.
+  - I ran the script in throwaway containers of CI's image. With the
+    sources as they are it installs at the first try. With none it tries
+    three times, writes the annotation and fails. With sources that come
+    back before the second try it warns once and installs. With an
+    install that fails for another reason it says that apt knows every
+    package by name.
+  - On GitHub ci.yml, sanitizers.yml and ansi.yml ran from a probe
+    branch, which is deleted. The install step of all eleven jobs
+    passed, in 6 to 40 s, where the five of main's last CI run took 9 to
+    31. site.yml puts the website out, so I did not start it. Its step
+    is the same line, and runs first when this is merged.
 
 Infrastructure, for sessions with budget left over:
 
@@ -11775,8 +11949,8 @@ No milestone yet, to be picked up when they start to matter:
   is can be asked since 0.0.90, with the nine functions from
   ALPHA-CHAR-P to DIGIT-CHAR ("What kind of character a character is"
   above), of the letters and the digits of ASCII (issue #382);
-  CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are not there (issue
-  #383). MAKE-STRING takes `:initial-element` and
+  CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are there since
+  0.0.170. MAKE-STRING takes `:initial-element` and
   refuses `:element-type`, and MAKE-ARRAY a length or a list of one,
   `:initial-element`, and since 0.0.105 `:fill-pointer` and
   `:adjustable` ("A vector that grows" above; `:initial-contents`,
@@ -11811,10 +11985,9 @@ No milestone yet, to be picked up when they start to matter:
   a part that it has not all of (issue #330). SETF knows the places
   that boot.lisp lists with DEFSETF, the ones DEFSTRUCT adds, and
   every name from CAAR to CDDDDR since 0.0.130. `eq` and `eql` are one
-  function, `char=` and
-  `char<` take two characters, and the ten other comparisons of
-  characters are not there (issue #231). A file in lisp/ that needs one
-  of these loads under SBCL and not here: only a boot tells.
+  function. The twelve comparisons of characters take any number of
+  them since 0.0.169. A file in lisp/ that needs what is not here loads
+  under SBCL and not here: only a boot tells.
 - What `#+` and `#-` leave out still has to be syntax that the reader
   knows, apart from its symbols, numbers and characters, which are
   passed over, and since 0.0.131 a number after a `#` that takes none,
@@ -11822,10 +11995,11 @@ No milestone yet, to be picked up when they start to matter:
   comma with no backquote around it. A `#<` is refused there, as in
   SBCL.
 - Packages can be made, used, exported from and deleted. USE-PACKAGE and
-  UNUSE-PACKAGE are there since 0.0.150. There is no `import`,
-  `unintern` or `shadow` (#498);
+  UNUSE-PACKAGE are there since 0.0.150, and IMPORT, SHADOW, UNINTERN
+  and the nine others of #498 since 0.0.167. No function offers a
+  restart for two symbols of one name (#532);
   `export` does not look whether the name is taken in a package that uses
-  this one; and nothing stops `(defun car ...)` from replacing CAR.
+  this one (#534); and nothing stops `(defun car ...)` from replacing CAR.
 - Letters fold to upper case in the reader, and the printer tells the two
   cases apart, for ASCII only: `é` stays as it is where SBCL makes `É` of
   it. A character has one of the ten names in read.c, or `U+` and its
@@ -11890,11 +12064,11 @@ No milestone yet, to be picked up when they start to matter:
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,
   TAN and a power with a float in it are there since 0.0.95, and RANDOM
-  since 0.0.96; the arcs and the hyperbolic functions (#415), ROUND and
-  CEILING (#405), what takes a
-  float apart (#406), the constants (#407),
-  `*READ-DEFAULT-FLOAT-FORMAT*` (#408), SLEEP (#409), and a field of an
-  integer's bits (#497). The other functions for numbers that #412
+  since 0.0.96; the arcs and the hyperbolic functions (#415), what
+  takes a float apart (#406), `*READ-DEFAULT-FLOAT-FORMAT*` (#408) and
+  SLEEP (#409). ROUND, CEILING and the four that give a float are there
+  since 0.0.174, the constants since 0.0.168, and a field of an
+  integer's bits since 0.0.173. The other functions for numbers that #412
   listed are there since 0.0.148. FORMAT writes a
   number with a fraction since 0.0.108.
 - The evaluator's limits. A function can call itself about 2700 deep on

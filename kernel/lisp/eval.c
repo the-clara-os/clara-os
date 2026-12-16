@@ -873,27 +873,34 @@ void lisp_evaluator_reach(const struct lisp_evaluator *e)
  * is stopped or interrupted here while every safe point is to collect or
  * the self-test watches: it goes on, in a handler or a cleanup, and the
  * safe points after this one count as they did before it (#443). */
-COLD int attend(void)
+/* What a thread was told, acted on: 0 when it is on its way out, stopped
+ * or interrupted from the keyboard. */
+static int told(enum lisp_turn turn)
 {
-    lisp_attention = 0;
-    thread_safe_point();
-    switch (lisp_thread_safe_point(!g_cleaning)) {
+    switch (turn) {
     case LISP_STOP:
         if (!g_unwind.to) {
             g_unwind.to = STOPPING;
             g_unwind.tag = LISP_NIL;
         }
-        if (lisp_collecting_every() || lisp_compiled_watching())
-            lisp_attention = 1;
-        return 0;
+        break;
     case LISP_BREAK:
         lisp_fail_as("CLARA:KEYBOARD-INTERRUPT", NULL, 0, "interrupted from the keyboard");
-        if (lisp_collecting_every() || lisp_compiled_watching())
-            lisp_attention = 1;
-        return 0;
-    case LISP_GO_ON:
         break;
+    case LISP_GO_ON:
+        return 1;
     }
+    if (lisp_collecting_every() || lisp_compiled_watching())
+        lisp_attention = 1;
+    return 0;
+}
+
+COLD int attend(void)
+{
+    lisp_attention = 0;
+    thread_safe_point();
+    if (!told(lisp_thread_safe_point(!g_cleaning)))
+        return 0;
     if (!lisp_heap_safe_point())
         lisp_fail_as("STORAGE-CONDITION", NULL, 0,
                      "the heap is full: what the collector could free is not enough to go on");
@@ -907,6 +914,24 @@ COLD int attend(void)
 int lisp_safe_point(void)
 {
     return attend();
+}
+
+/* For a sum in C that takes long and holds objects that nothing else
+ * knows of (integer.c, Julio's issue #518): the part of a safe point that
+ * such a sum can come to. The thread is stopped or interrupted from the
+ * keyboard as it is at a safe point, and not in the middle of a cleanup.
+ * No other thread gets its turn and nothing is collected, and whatever
+ * else waits to be looked at waits for the next safe point: the word that
+ * says so stays as it is. A thread that is on its way out leaves the word
+ * set, and the next long sum on that way gives up at its first row: the
+ * printer goes through an object twice, once for the length of the text,
+ * and the second time would take as long as the first was going to. */
+int lisp_break_point(void)
+{
+    if (!g_unwind.to && told(lisp_thread_told(!g_cleaning)))
+        return 1;
+    lisp_attention = 1;
+    return 0;
 }
 
 /* The value stack. lisp_push looks whether there is room; the evaluator's

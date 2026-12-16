@@ -20,6 +20,7 @@
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
           defstruct in-package defpackage make-package gentemp apropos apropos-list
+          rename-package find-all-symbols do-external-symbols do-all-symbols with-package-iterator
           ** *** ++ +++ // ///
           identity cadr cddr caar cdar
           caaar caadr cadar caddr cdaar cdadr cddar cdddr
@@ -46,9 +47,22 @@
           zerop plusp minusp evenp oddp max min expt pi
           realp rationalp complexp signum gcd lcm integer-length numerator denominator conjugate cis
           logbitp logtest logcount logandc1 logandc2 logeqv lognand lognor logorc1 logorc2
+          byte byte-size byte-position ldb ldb-test dpb mask-field deposit-field
           boole boole-clr boole-set boole-1 boole-2 boole-c1 boole-c2 boole-and boole-ior boole-xor
           boole-eqv boole-nand boole-nor boole-andc1 boole-andc2 boole-orc1 boole-orc2
           most-positive-fixnum most-negative-fixnum
+          most-positive-short-float most-negative-short-float least-positive-short-float least-negative-short-float
+          least-positive-normalized-short-float least-negative-normalized-short-float
+          short-float-epsilon short-float-negative-epsilon
+          most-positive-single-float most-negative-single-float least-positive-single-float least-negative-single-float
+          least-positive-normalized-single-float least-negative-normalized-single-float
+          single-float-epsilon single-float-negative-epsilon
+          most-positive-double-float most-negative-double-float least-positive-double-float least-negative-double-float
+          least-positive-normalized-double-float least-negative-normalized-double-float
+          double-float-epsilon double-float-negative-epsilon
+          most-positive-long-float most-negative-long-float least-positive-long-float least-negative-long-float
+          least-positive-normalized-long-float least-negative-normalized-long-float
+          long-float-epsilon long-float-negative-epsilon
           random make-random-state random-state-p random-state *random-state*
           decode-universal-time get-decoded-time
           char= char< char-code-limit string-trim string-left-trim string-right-trim parse-integer
@@ -79,6 +93,10 @@
           *standard-output* *standard-input* *terminal-io* *query-io* *debug-io* *error-output* *trace-output*
           streamp open-stream-p input-stream-p output-stream-p interactive-stream-p stream-element-type
           string-stream file-stream synonym-stream two-way-stream broadcast-stream
+          concatenated-stream echo-stream
+          make-concatenated-stream concatenated-stream-streams
+          make-echo-stream echo-stream-input-stream echo-stream-output-stream
+          read-sequence write-sequence
           make-synonym-stream synonym-stream-symbol
           make-two-way-stream two-way-stream-input-stream two-way-stream-output-stream
           make-broadcast-stream broadcast-stream-streams
@@ -241,6 +259,17 @@
 ;; of the packages that it uses; in the current package when none is named.
 (defmacro do-symbols ((variable &optional (package '*package*) result) &body body)
   `(dolist (,variable (%package-symbols ,package) ,result)
+     ,@body))
+
+;; DO-EXTERNAL-SYMBOLS goes through the symbols that a package offers, and
+;; DO-ALL-SYMBOLS through every package's own symbols, the ones it keeps
+;; and the ones it offers. A symbol that two packages have comes twice.
+(defmacro do-external-symbols ((variable &optional (package '*package*) result) &body body)
+  `(dolist (,variable (%package-part ,package :external) ,result)
+     ,@body))
+
+(defmacro do-all-symbols ((variable &optional result) &body body)
+  `(dolist (,variable (%all-symbols) ,result)
      ,@body))
 
 ;; DOTIMES counts up to an integer. A float is a number that < takes as
@@ -1679,6 +1708,45 @@
 (defconstant most-positive-fixnum 4611686018427387903)
 (defconstant most-negative-fixnum -4611686018427387904)
 
+;; The ends of the two kinds of float, and the least float that changes 1
+;; when it is added to it or taken from it. Each is written as the printer
+;; writes it, which reads back as the same float: the least ones are
+;; denormalized, and the least normalized ones stand beside them. A short
+;; float is a single float here and a long float is a double one, so each
+;; of the sixteen values has two names.
+(defconstant most-positive-single-float 3.4028235e38)
+(defconstant most-negative-single-float -3.4028235e38)
+(defconstant least-positive-single-float 1.0e-45)
+(defconstant least-negative-single-float -1.0e-45)
+(defconstant least-positive-normalized-single-float 1.1754944e-38)
+(defconstant least-negative-normalized-single-float -1.1754944e-38)
+(defconstant single-float-epsilon 5.960465e-8)
+(defconstant single-float-negative-epsilon 2.9802326e-8)
+(defconstant most-positive-double-float 1.7976931348623157d308)
+(defconstant most-negative-double-float -1.7976931348623157d308)
+(defconstant least-positive-double-float 5.0d-324)
+(defconstant least-negative-double-float -5.0d-324)
+(defconstant least-positive-normalized-double-float 2.2250738585072014d-308)
+(defconstant least-negative-normalized-double-float -2.2250738585072014d-308)
+(defconstant double-float-epsilon 1.1102230246251568d-16)
+(defconstant double-float-negative-epsilon 5.551115123125784d-17)
+(defconstant most-positive-short-float most-positive-single-float)
+(defconstant most-negative-short-float most-negative-single-float)
+(defconstant least-positive-short-float least-positive-single-float)
+(defconstant least-negative-short-float least-negative-single-float)
+(defconstant least-positive-normalized-short-float least-positive-normalized-single-float)
+(defconstant least-negative-normalized-short-float least-negative-normalized-single-float)
+(defconstant short-float-epsilon single-float-epsilon)
+(defconstant short-float-negative-epsilon single-float-negative-epsilon)
+(defconstant most-positive-long-float most-positive-double-float)
+(defconstant most-negative-long-float most-negative-double-float)
+(defconstant least-positive-long-float least-positive-double-float)
+(defconstant least-negative-long-float least-negative-double-float)
+(defconstant least-positive-normalized-long-float least-positive-normalized-double-float)
+(defconstant least-negative-normalized-long-float least-negative-normalized-double-float)
+(defconstant long-float-epsilon double-float-epsilon)
+(defconstant long-float-negative-epsilon double-float-negative-epsilon)
+
 ;; A power of a rational to an integer is made of squares: the base is
 ;; squared once for every bit of the power, and the squares that stand
 ;; where the power has a 1 are multiplied. To a power below zero it is 1
@@ -1857,6 +1925,58 @@
 (defun logorc2 (integer1 integer2)
   (logior (%integer 'logorc2 integer1) (lognot (%integer 'logorc2 integer2))))
 
+;; A field of the bits of an integer: SIZE of them, of which the lowest is
+;; in the place POSITION. BYTE names one, as the cons of the two, which is
+;; what SBCL makes of it; the standard does not say. LDB reads the field
+;; as a number of its own, and DPB gives the integer with the low bits of
+;; another number in the field. MASK-FIELD and DEPOSIT-FIELD do the same
+;; and leave the field in its place: the one gives the integer with
+;; nothing but the field, and the other takes the field of the new number
+;; where it lies there. A field reaches as far up as it says: above the
+;; bits of an integer below zero are ones, as far as anybody looks.
+(defun byte (size position)
+  (unless (and (integerp size) (>= size 0))
+    (%type-error size 'unsigned-byte "BYTE takes how many bits a field has, an integer that is not negative, and ~S is not one" size))
+  (unless (and (integerp position) (>= position 0))
+    (%type-error position 'unsigned-byte
+                 "BYTE takes the place of a field's lowest bit, an integer that is not negative, and ~S is not one" position))
+  (cons size position))
+
+(defun %field (name field)
+  (if (and (consp field) (integerp (car field)) (>= (car field) 0) (integerp (cdr field)) (>= (cdr field) 0))
+      field
+      (%type-error field 'cons "~A takes a field of bits, which BYTE makes, and ~S is none" name field)))
+
+(defun byte-size (bytespec)
+  (car (%field 'byte-size bytespec)))
+
+(defun byte-position (bytespec)
+  (cdr (%field 'byte-position bytespec)))
+
+;; An integer with ones in the field and nowhere else.
+(defun %field-mask (field)
+  (ash (1- (ash 1 (car field))) (cdr field)))
+
+(defun ldb (bytespec integer)
+  (let ((field (%field 'ldb bytespec)))
+    (logand (ash (%integer 'ldb integer) (- (cdr field))) (1- (ash 1 (car field))))))
+
+(defun ldb-test (bytespec integer)
+  (/= (logand (%integer 'ldb-test integer) (%field-mask (%field 'ldb-test bytespec))) 0))
+
+(defun mask-field (bytespec integer)
+  (logand (%integer 'mask-field integer) (%field-mask (%field 'mask-field bytespec))))
+
+(defun dpb (newbyte bytespec integer)
+  (let* ((field (%field 'dpb bytespec)) (mask (%field-mask field)))
+    (logior (logand (%integer 'dpb integer) (lognot mask))
+            (logand (ash (%integer 'dpb newbyte) (cdr field)) mask))))
+
+(defun deposit-field (newbyte bytespec integer)
+  (let ((mask (%field-mask (%field 'deposit-field bytespec))))
+    (logior (logand (%integer 'deposit-field integer) (lognot mask))
+            (logand (%integer 'deposit-field newbyte) mask))))
+
 (defun lognand (integer1 integer2)
   (lognot (logand (%integer 'lognand integer1) (%integer 'lognand integer2))))
 
@@ -1960,8 +2080,8 @@
 ;; a code from here on (lisp/input.lisp).
 (defconstant char-code-limit #x110000)
 
-(defun char= (a b) (= (char-code a) (char-code b)))
-(defun char< (a b) (< (char-code a) (char-code b)))
+;; CHAR= and its eleven relations, CHARACTER, CHAR-INT, CHAR-NAME and
+;; NAME-CHAR are in C (kernel/lisp/builtin.c).
 
 ;; A string without the characters of BAG at its ends: STRING-TRIM takes
 ;; them off both, STRING-LEFT-TRIM off the start and STRING-RIGHT-TRIM off
@@ -2497,6 +2617,12 @@
         ((%known (car place) environment '%inside)
          (let ((inside (get (car place) '%inside)))
            `(,(car inside) (,(cdr inside) ,@(cdr place)) ,value)))
+        ((%field-place-p place environment)
+         (multiple-value-bind (bindings read) (%place (caddr place) environment)
+           (let ((field (gensym)) (new (gensym)))
+             `(let* ((,field ,(cadr place)) ,@bindings (,new ,value))
+                (setf ,read (,(get (car place) '%deposits) ,new ,field ,read))
+                ,new))))
         (t (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
              (if expanded
                  (%setf expansion value environment)
@@ -2506,6 +2632,16 @@
                         ,(if symbol
                              `(,symbol ,value ,@(cdr read))
                              `(funcall (%setf-function ',(car place) ',place) ,value ,@(cdr read)))))))))))
+
+;; A field of the integer in a place is a place: (LDB field place) and
+;; (MASK-FIELD field place). SETF writes the place inside, with the integer
+;; that DPB or DEPOSIT-FIELD makes of what it held and the new value, and
+;; gives the new value as it was given. The name keeps the function that
+;; makes the integer under %DEPOSITS. The field is made first, then the
+;; forms inside the place are evaluated, and the new value last.
+(defun %field-place-p (place environment)
+  (and (%known (car place) environment '%deposits)
+       (consp (cdr place)) (consp (cddr place)) (null (cdddr place))))
 
 ;; A place that is a call of a macro is the place that the call expands
 ;; to, where the SETF stands: a macro of a MACROLET around it is one too.
@@ -2530,13 +2666,20 @@
 ;; not the variables that stand for them. A place that SETF knows by its
 ;; name is left as it is, as SETF leaves it.
 (defun %place (place environment)
-  (if (and (consp place) (symbolp (car place))
-           (or (%known (car place) environment '%writer) (%known (car place) environment '%inside)))
-      (%place-parts place)
-      (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
-        (cond (expanded (%place expansion environment))
-              ((atom place) (values nil place))
-              (t (%place-parts place))))))
+  (cond ((and (consp place) (symbolp (car place))
+              (or (%known (car place) environment '%writer) (%known (car place) environment '%inside)))
+         (%place-parts place))
+        ;; A field of the integer in a place: the place inside stays one,
+        ;; and is taken apart itself.
+        ((and (consp place) (symbolp (car place)) (%field-place-p place environment))
+         (multiple-value-bind (bindings read) (%place (caddr place) environment)
+           (let ((field (gensym)))
+             (values (cons (list field (cadr place)) bindings)
+                     (list (car place) field read)))))
+        (t (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
+             (cond (expanded (%place expansion environment))
+                   ((atom place) (values nil place))
+                   (t (%place-parts place)))))))
 
 (defmacro incf (place &optional (delta 1) &environment environment)
   (multiple-value-bind (bindings read) (%place place environment)
@@ -2660,6 +2803,9 @@
 (defsetf bit %set-aref)
 (defsetf sbit %set-aref)
 (defsetf gethash %puthash)
+
+(%put 'ldb '%deposits 'dpb)
+(%put 'mask-field '%deposits 'deposit-field)
 
 ;; The other places of the C..R family, and FOURTH: SETF writes the CAR or
 ;; the CDR that the first letter of the name says, of what the rest of the
@@ -2817,16 +2963,108 @@
 (defun make-package (name &key nicknames use)
   (%make-package (string name) (mapcar #'string nicknames) (mapcar #'%package use)))
 
+;; RENAME-PACKAGE gives a package another name and other nicknames, and
+;; takes the old ones away. The new name is a string, a symbol or a
+;; character, or a package, whose name it is.
+(defun rename-package (package name &optional nicknames)
+  (%rename-package package (if (packagep name) (package-name name) (string name)) (mapcar #'string nicknames)))
+
+;; FIND-ALL-SYMBOLS: every symbol of that name that some package has for
+;; its own, each once.
+(defun find-all-symbols (name)
+  (let ((name (string name)) (found nil))
+    (dolist (package (list-all-packages) found)
+      (multiple-value-bind (symbol how) (find-symbol name package)
+        (if (and how (not (eq how :inherited)) (not (member symbol found)))
+            (setq found (cons symbol found)))))))
+
+;; Every package's own symbols in one list, which DO-ALL-SYMBOLS goes
+;; through.
+(defun %all-symbols ()
+  (let ((all nil))
+    (dolist (package (list-all-packages) all)
+      (setq all (nconc (%package-part package :internal) (%package-part package :external) all)))))
+
+;; WITH-PACKAGE-ITERATOR: inside the body, (NAME) gives four values for
+;; the next symbol of the packages, T, the symbol, how its package has it
+;; (:INTERNAL, :EXTERNAL or :INHERITED) and the package, and NIL when there
+;; is none left. The kinds after the packages say which symbols count.
+;; %PACKAGE-ENTRIES makes the list that (NAME) takes them from: a symbol,
+;; its kind and its package to an entry.
+(defun %package-entries (packages kinds)
+  (let ((entries nil))
+    (dolist (package (if (listp packages) packages (list packages)) (nreverse entries))
+      (let ((package (%package package)))
+        (dolist (kind kinds)
+          (dolist (symbol (%package-part package kind))
+            (setq entries (cons (list* symbol kind package) entries))))))))
+
+(defmacro with-package-iterator ((name packages &rest kinds) &body body)
+  (unless kinds
+    (error (%make-condition 'program-error
+                            "WITH-PACKAGE-ITERATOR wants :INTERNAL, :EXTERNAL or :INHERITED after the packages" nil)))
+  (dolist (kind kinds)
+    (unless (member kind '(:internal :external :inherited))
+      (error (%make-condition 'program-error
+                              (format nil "WITH-PACKAGE-ITERATOR takes :INTERNAL, :EXTERNAL and :INHERITED, not ~S" kind)
+                              nil))))
+  (let ((entries (gensym)) (entry (gensym)))
+    `(let ((,entries (%package-entries ,packages ',kinds)))
+       (macrolet ((,name ()
+                    '(if ,entries
+                         (let ((,entry (car ,entries)))
+                           (setq ,entries (cdr ,entries))
+                           (values t (car ,entry) (car (cdr ,entry)) (cdr (cdr ,entry)))))))
+         ,@body))))
+
+;; DEFPACKAGE makes the package, or goes on with the one of that name, and
+;; then does what its options say in the order of the standard: the
+;; symbols that shadow first, then the packages to use, then the symbols
+;; to take in and to make, and the ones to offer last. A symbol that an
+;; option takes from another package has to be there.
+(defun %symbol-in (name from)
+  (multiple-value-bind (symbol how) (find-symbol (string name) (%package from))
+    (if how
+        symbol
+        (error (%make-condition 'package-error
+                                (format nil "DEFPACKAGE: the package ~A has no symbol named ~A"
+                                        (package-name (%package from)) (string name))
+                                (list 'package (%package from)))))))
+
+;; The symbols that the clauses of an option name: a clause is a package
+;; and the names of symbols there.
+(defun %symbols-in (clauses)
+  (let ((symbols nil))
+    (dolist (clause clauses (reverse symbols))
+      (dolist (name (cdr clause))
+        (setq symbols (cons (%symbol-in name (car clause)) symbols))))))
+
 (defun %defpackage (name options)
-  (let ((nicknames nil) (use nil) (exports nil))
+  (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil))
     (dolist (option options)
       (case (car option)
         (:nicknames (setq nicknames (append nicknames (cdr option))))
         (:use (setq use (append use (cdr option))))
         (:export (setq exports (append exports (cdr option))))
+        (:shadow (setq shadow (append shadow (cdr option))))
+        (:shadowing-import-from (setq shadowing (cons (cdr option) shadowing)))
+        (:import-from (setq imports (cons (cdr option) imports)))
+        (:intern (setq interns (append interns (cdr option))))
+        ((:size :documentation) nil)
         (t (error "DEFPACKAGE with ~S, which is not here yet" (car option)))))
-    (let ((package (or (find-package name)
-                       (make-package name :nicknames nicknames :use use))))
+    ;; What the options name in other packages is found before the package
+    ;; is made: a form that names what is not there makes nothing.
+    (let* ((shadowing (%symbols-in (reverse shadowing)))
+           (imports (%symbols-in (reverse imports)))
+           (use (mapcar #'%package use))
+           (package (or (find-package name)
+                        (make-package name :nicknames nicknames))))
+      (shadow (mapcar #'string shadow) package)
+      (shadowing-import shadowing package)
+      (use-package use package)
+      (import imports package)
+      (dolist (symbol interns)
+        (intern (string symbol) package))
       (dolist (symbol exports)
         (export (intern (string symbol) package) package))
       package)))
@@ -3312,7 +3550,8 @@
   text        ; of a stream that is read from: what came in and is not all read yet, a string
   (at 0)      ; how many of its characters are read,
   (end 0)     ; and where it ends
-  kind        ; STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM or BROADCAST-STREAM, and NIL for any other
+  kind        ; STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM, BROADCAST-STREAM, CONCATENATED-STREAM
+              ; or ECHO-STREAM, and NIL for any other
   of          ; what a stream is made of that stands for others: a symbol, (input . output), or a list of streams
   (open t))   ; CLOSE has not been called for it
 
@@ -3625,17 +3864,125 @@
 ;; what was not read yet, and with the new line that ended it. NIL when no
 ;; more will come.
 (defun %more (stream)
-  (let* ((read (%stream-read stream))
-         (line (and read (funcall read))))
-    (when line
-      (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
-        (setq text (if (and text (< at end))
-                       (%string-append (subseq text at end) line (string #\Newline))
-                       (%string-append line (string #\Newline))))
-        (setf (%stream-text stream) text
-              (%stream-at stream) 0
-              (%stream-end stream) (length text)))
+  (let ((kind (%stream-kind stream)))
+    (cond ((eq kind 'concatenated-stream) (%pull stream nil))
+          ((eq kind 'echo-stream) (%echo stream))
+          (t
+           (let* ((read (%stream-read stream))
+                  (line (and read (funcall read))))
+             (when line
+               (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
+                 (setq text (if (and text (< at end))
+                                (%string-append (subseq text at end) line (string #\Newline))
+                                (%string-append line (string #\Newline))))
+                 (setf (%stream-text stream) text
+                       (%stream-at stream) 0
+                       (%stream-end stream) (length text)))
+               t))))))
+
+;; A concatenated stream reads its streams one after the other, and an echo
+;; stream reads one stream and writes what it read to another. Each has a
+;; text of its own like any stream that is read from, and takes a character
+;; from its streams when somebody asks for one that the text has not got:
+;; so a character stays with the stream it came from until it is read.
+;; Whoever reads by the line, as READ-LINE and READ do, has the line
+;; fetched first, up to its new line or to where the streams end.
+;;
+;; A stream that a concatenated stream has read to its end leaves the list
+;; of its streams, which then begins with the one that is being read.
+;;
+;; An echo stream writes a character when it is read, and not when it is
+;; fetched: PEEK-CHAR looks at one without reading it, and READ has a line
+;; fetched and may take the beginning of it. So its text goes on behind its
+;; end. What is before the end is written, and is there because UNREAD-CHAR
+;; put it back; what is behind the end waits to be read, and is written
+;; then.
+(defun %pulls (stream)
+  (let ((kind (%stream-kind stream)))
+    (and (or (eq kind 'concatenated-stream) (eq kind 'echo-stream))
+         (%stream-open stream))))
+
+;; One more character of the streams of STREAM is in its text, or with LINE
+;; all that are left of a line. NIL when the streams have no more to give.
+(defun %pull (stream line)
+  (when (%pulls stream)
+    (let ((echo (eq (%stream-kind stream) 'echo-stream)) (taken nil) (count 0))
+      (loop
+        (let* ((parts (%stream-of stream))
+               (character (cond (echo (read-char (car parts) nil))
+                                (parts (or (read-char (car parts) nil)
+                                           (progn (setf (%stream-of stream) (cdr parts)) :next))))))
+          (cond ((null character) (return))
+                ((eq character :next))
+                (t (setq taken (cons character taken) count (1+ count))
+                   (when (or (not line) (char= character #\Newline))
+                     (return))))))
+      (when taken
+        (let ((at (%stream-at stream)) (added (%make-string count (code-char 0))))
+          (dolist (character taken)
+            (setq count (1- count))
+            (%set-aref added count character))
+          (let ((text (%string-append (subseq (%stream-text stream) at) added)))
+            (setf (%stream-text stream) text
+                  (%stream-end stream) (if echo (- (%stream-end stream) at) (length text))
+                  (%stream-at stream) 0)))
+        t))))
+
+;; The next character of an echo stream is read, and so it is written.
+(defun %echo (stream)
+  (when (or (< (%stream-end stream) (length (%stream-text stream))) (%pull stream nil))
+    (let ((end (%stream-end stream)))
+      (setf (%stream-end stream) (1+ end))
+      (write-char (char (%stream-text stream) end) stream)
       t)))
+
+;; An echo stream has a character that waits to be read.
+(defun %waits (stream)
+  (and (eq (%stream-kind stream) 'echo-stream)
+       (or (< (%stream-end stream) (length (%stream-text stream))) (%pull stream nil))))
+
+;; The line that STREAM is in is all in its text, as far as a stream goes
+;; that fetches its characters one at a time.
+(defun %whole-line (stream)
+  (when (%pulls stream)
+    (let* ((text (%stream-text stream)) (length (length text)))
+      (unless (and (< (%stream-at stream) length) (char= (char text (1- length)) #\Newline))
+        (%pull stream t)))))
+
+;; Where the text ends that READ-LINE and READ take from.
+(defun %text-end (stream)
+  (if (eq (%stream-kind stream) 'echo-stream)
+      (length (%stream-text stream))
+      (%stream-end stream)))
+
+;; More of the text for a reader that takes it by the line.
+(defun %more-lines (stream)
+  (if (%pulls stream)
+      (%pull stream t)
+      (%more stream)))
+
+;; The text of STREAM is read up to AT. Only an echo stream has text behind
+;; its end: what was read of that is written now.
+(defun %read-to (stream at)
+  (setf (%stream-at stream) at)
+  (let ((end (%stream-end stream)))
+    (when (> at end)
+      (setf (%stream-end stream) at)
+      (write-string (%stream-text stream) stream :start end :end at))))
+
+;; What a concatenated stream or an echo stream can give without waiting:
+;; T when a character is there, :LATER when somebody has yet to type one,
+;; and NIL when its streams are at their end.
+(defun %in-reach (stream)
+  (cond ((< (%stream-at stream) (length (%stream-text stream))) t)
+        ((eq (%stream-kind stream) 'echo-stream) (%in-reach-of (car (%stream-of stream))))
+        (t (dolist (part (%stream-of stream))
+             (let ((there (%in-reach-of part)))
+               (if there (return there)))))))
+
+(defun %in-reach-of (stream)
+  (cond ((listen stream) t)
+        ((interactive-stream-p stream) :later)))
 
 ;; Nothing is left to read: the condition END-OF-FILE, which keeps the
 ;; stream, or the value that was asked for in its place.
@@ -3670,16 +4017,15 @@
   (declare (ignore recursive-p))
   (let ((stream (%input stream)))
     (loop
-      (let ((at (%stream-at stream)))
-        (if (< at (%stream-end stream))
-            (let ((character (char (%stream-text stream) at)))
-              (when (cond ((null peek-type) t)
-                          ((eq peek-type t) (not (%blank-p character)))
-                          (t (char= character peek-type)))
-                (return character))
-              (setf (%stream-at stream) (1+ at)))
-            (unless (%more stream)
-              (return (%at-end stream eof-error-p eof-value))))))))
+      (if (or (< (%stream-at stream) (%stream-end stream)) (%waits stream))
+          (let* ((at (%stream-at stream)) (character (char (%stream-text stream) at)))
+            (when (cond ((null peek-type) t)
+                        ((eq peek-type t) (not (%blank-p character)))
+                        (t (char= character peek-type)))
+              (return character))
+            (%read-to stream (1+ at)))
+          (unless (%more stream)
+            (return (%at-end stream eof-error-p eof-value)))))))
 
 ;; A character that is there to be read without waiting for one. A line
 ;; that is typed is waited for, so NIL where the next character would be
@@ -3689,11 +4035,16 @@
   (let ((stream (%input stream)))
     (cond ((< (%stream-at stream) (%stream-end stream)) (read-char stream))
           ((%stream-read stream) nil)
+          ((%pulls stream)
+           (if (eq (%in-reach stream) :later)
+               nil
+               (read-char stream eof-error-p eof-value)))
           (t (%at-end stream eof-error-p eof-value)))))
 
 (defun listen (&optional stream)
   (let ((stream (%input stream)))
-    (< (%stream-at stream) (%stream-end stream))))
+    (or (< (%stream-at stream) (%stream-end stream))
+        (and (%pulls stream) (eq (%in-reach stream) t)))))
 
 ;; What was typed and is not read yet is forgotten. The characters of a
 ;; string stay.
@@ -3708,19 +4059,66 @@
 ;; that gives lines is asked for the next one as it stands.
 (defun read-line (&optional stream (eof-error-p t) eof-value recursive-p)
   (declare (ignore recursive-p))
-  (let* ((stream (%input stream)) (at (%stream-at stream)) (end (%stream-end stream)))
-    (if (< at end)
-        (let ((text (%stream-text stream)) (stop at))
-          (loop
-            (when (or (= stop end) (char= (char text stop) #\Newline))
-              (return))
-            (setq stop (1+ stop)))
-          (setf (%stream-at stream) (min (1+ stop) end))
-          (values (subseq text at stop) (= stop end)))
-        (let* ((read (%stream-read stream)) (line (if read (funcall read))))
-          (if line
-              (values line nil)
-              (values (%at-end stream eof-error-p eof-value) t))))))
+  (let ((stream (%input stream)))
+    (%whole-line stream)
+    (let ((at (%stream-at stream)) (end (%text-end stream)))
+      (if (< at end)
+          (let ((text (%stream-text stream)) (stop at))
+            (loop
+              (when (or (= stop end) (char= (char text stop) #\Newline))
+                (return))
+              (setq stop (1+ stop)))
+            (%read-to stream (min (1+ stop) end))
+            (values (subseq text at stop) (= stop end)))
+          (let* ((read (%stream-read stream)) (line (if read (funcall read))))
+            (if line
+                (values line nil)
+                (values (%at-end stream eof-error-p eof-value) t)))))))
+
+;; The elements of SEQUENCE from START to END are the next characters of
+;; the stream, as far as it has any: the place behind the last one that was
+;; put there. The stream is waited for until the part is full or the stream
+;; is at its end.
+(defun read-sequence (sequence stream &key (start 0) end)
+  (let ((end (%part-end (%sequence 'read-sequence sequence) start end))
+        (stream (%input (%the-stream stream)))
+        (index start))
+    (loop
+      (when (= index end)
+        (return index))
+      (let* ((at (%stream-at stream)) (count (min (- end index) (- (%stream-end stream) at))))
+        (cond ((plusp count)
+               (replace sequence (%stream-text stream) :start1 index :end1 (+ index count) :start2 at)
+               (setf (%stream-at stream) (+ at count))
+               (setq index (+ index count)))
+              ((not (%more stream))
+               (return index)))))))
+
+;; The elements of SEQUENCE from START to END, which are characters, are
+;; written to the stream.
+(defun write-sequence (sequence stream &key (start 0) end)
+  (let ((end (%part-end (%sequence 'write-sequence sequence) start end)))
+    (%the-stream stream)
+    (if (stringp sequence)
+        (if (and (eql start 0) (= end (length sequence)))
+            (write-string sequence stream)
+            (write-string sequence stream :start start :end end))
+        (let ((text (%make-string (- end start) (code-char 0))) (index 0))
+          (%by-kind write-sequence sequence
+            (dolist (element (nthcdr start sequence))
+              (when (= index (- end start))
+                (return))
+              (%set-aref text index (%written-character element sequence))
+              (setq index (1+ index)))
+            (dotimes (place (- end start))
+              (%set-aref text place (%written-character (aref sequence (+ start place)) sequence))))
+          (write-string text stream)))
+    sequence))
+
+(defun %written-character (element sequence)
+  (if (characterp element)
+      element
+      (%type-error element 'character "WRITE-SEQUENCE writes characters, and ~S of ~S is not one" element sequence)))
 
 ;; A stream that reads the characters of a string for as long as the forms
 ;; run, and is closed when they are left. :START and :END bound what it
@@ -3811,6 +4209,36 @@
 (defun broadcast-stream-streams (stream)
   (%made-of stream 'broadcast-stream))
 
+;; What is read from a concatenated stream is what its streams have to
+;; give, the first to its end and then the next (%PULL above).
+(defun make-concatenated-stream (&rest streams)
+  (dolist (stream streams)
+    (unless (and (%stream-p stream) (input-stream-p stream))
+      (%type-error stream '(and stream (satisfies input-stream-p)) "~S is not a stream that can be read from" stream)))
+  (make-%stream :kind 'concatenated-stream :of (copy-list streams) :text ""))
+
+;; The streams that are not read to their end yet, the one that is being
+;; read first.
+(defun concatenated-stream-streams (stream)
+  (copy-list (%made-of stream 'concatenated-stream)))
+
+;; What is read from an echo stream comes from INPUT and is written to
+;; OUTPUT as it is read, and what is written to it goes to OUTPUT.
+(defun make-echo-stream (input output)
+  (unless (and (%stream-p input) (input-stream-p input))
+    (%type-error input '(and stream (satisfies input-stream-p)) "~S is not a stream that can be read from" input))
+  (unless (and (%stream-p output) (output-stream-p output))
+    (%type-error output '(and stream (satisfies output-stream-p)) "~S is not a stream that can be written to" output))
+  (make-%stream :kind 'echo-stream :of (cons input output) :text ""
+                :write (lambda (string)
+                         (write-string string output))))
+
+(defun echo-stream-input-stream (stream)
+  (car (%made-of stream 'echo-stream)))
+
+(defun echo-stream-output-stream (stream)
+  (cdr (%made-of stream 'echo-stream)))
+
 ;;; What a stream says of itself
 
 (defun open-stream-p (stream)
@@ -3831,7 +4259,11 @@
 ;; Is somebody typing at the other end? A stream that gives the lines that
 ;; are typed is taken for one that somebody is at.
 (defun interactive-stream-p (stream)
-  (if (and (input-stream-p stream) (%stream-read (%leads-to stream nil))) t))
+  (when (input-stream-p stream)
+    (let* ((end (%leads-to stream nil)) (kind (%stream-kind end)) (of (%stream-of end)))
+      (cond ((eq kind 'echo-stream) (interactive-stream-p (car of)))
+            ((eq kind 'concatenated-stream) (and of (interactive-stream-p (car of))))
+            ((%stream-read end) t)))))
 
 (defun stream-element-type (stream)
   (%the-stream stream)
@@ -4475,18 +4907,18 @@
 ;; finds its end (*READ-SUPPRESS*), and behind its first character when
 ;; that reader cannot say either.
 (defun %pass-over (stream)
-  (let ((at (%stream-at stream)) (end (%stream-end stream)))
+  (let ((at (%stream-at stream)) (end (%text-end stream)))
     (when (< at end)
       (let ((behind (handler-case (let ((*read-suppress* t))
                                     (nth-value 1 (%read-from-string (subseq (%stream-text stream) at end) 0 nil nil nil)))
                       (error () nil))))
-        (setf (%stream-at stream) (if behind (+ at behind) (1+ at)))))))
+        (%read-to stream (if behind (+ at behind) (1+ at)))))))
 
 ;; A stream that ends in the middle of a form: END-OF-FILE, which says
 ;; what the text ends in, in the reader's words.
 (defun %stops-short (stream)
-  (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
-    (setf (%stream-at stream) end)
+  (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%text-end stream)))
+    (%read-to stream end)
     (error (%make-condition 'end-of-file
                             (handler-case (progn (%read-from-string (subseq text at end) 0 nil nil t)
                                                  "the stream ends in the middle of a form")
@@ -4498,9 +4930,10 @@
 (defun %read (stream eof-error-p eof-value preserve)
   (let ((stream (%input stream)) (size 512))
     (loop
-      (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%stream-end stream)))
+      (%whole-line stream)
+      (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%text-end stream)))
         (if (= at end)
-            (unless (%more stream)
+            (unless (%more-lines stream)
               (return (%at-end stream eof-error-p eof-value)))
             (let ((to (%text-part-end text at end size)))
               (multiple-value-bind (form position)
@@ -4510,19 +4943,19 @@
                     (%read-from-string (subseq text at to) 0 nil nil nil :short stream))
                 (cond ((eq position :short)
                        (cond ((< to end) (setq size (* 2 (- to at))))
-                             ((%more stream))
+                             ((%more-lines stream))
                              (t (%stops-short stream))))
                       ((null position)
                        ;; Blanks and comments were all that the part held.
-                       (setf (%stream-at stream) to))
+                       (%read-to stream to))
                       ((and (= (+ at position) to) (< to end))
                        (setq size (* 2 (- to at))))
                       (t
                        (let ((behind (+ at position)))
-                         (setf (%stream-at stream)
-                               (if (and (not preserve) (< behind end) (%blank-p (char text behind)))
-                                   (1+ behind)
-                                   behind)))
+                         (%read-to stream
+                                   (if (and (not preserve) (< behind end) (%blank-p (char text behind)))
+                                       (1+ behind)
+                                       behind)))
                        (return form))))))))))
 
 (defun read (&optional stream (eof-error-p t) eof-value recursive-p)

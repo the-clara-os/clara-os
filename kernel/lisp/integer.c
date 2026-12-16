@@ -21,10 +21,33 @@
  * never collects, so nothing here has to hold on to anything. An integer
  * that the heap has no room for is the error that any object too large is.
  * After failing, a function here returns NIL, which no integer is, and the
- * error is under way. */
+ * error is under way.
+ *
+ * A sum on integers of a hundred thousand digits takes seconds, and one on
+ * a million of them minutes (Julio's issue #518). The loops that take that
+ * long look up once for every row of pieces: has Ctrl-C been typed where
+ * the thread reads, or has the thread been told to stop (given_up)? Then
+ * the sum gives up, as it does when the heap is full, and what it made so
+ * far is garbage. It is no safe point: no other thread runs meanwhile and
+ * nothing is collected, since a sum holds objects that nothing else knows
+ * of. So the other threads wait for a long sum as they did.
+ *
+ * The digits of an integer look up before they make room as well. The
+ * printer comes to every integer of a list, and to each of them twice,
+ * also after one of them has given up, and nothing is collected before the
+ * printer is done. A thread on its way out gives up every sum that it
+ * comes to (lisp_break_point), and so it makes nothing there: a list of a
+ * hundred long integers left hundreds of megabytes otherwise. */
 #include "lisp.h"
 
 #define NIL LISP_NIL
+
+/* Between two rows of a long sum: 1 when the sum is not to go on. The
+ * look is at one word for as long as nothing waits to be looked at. */
+static int given_up(void)
+{
+    return lisp_attention && !lisp_break_point();
+}
 
 /* An integer as its size and its sign, whichever kind it is: the size of a
  * fixnum is put into two pieces of the view's own. A view is not copied,
@@ -234,6 +257,8 @@ lisp lisp_integer_multiply(lisp a, lisp b)
 
         if (!by)
             continue;
+        if (given_up())
+            return NIL;
         for (uint64_t j = 0; j < y.used; j++) {
             carry += by * y.piece[j] + r->piece[i + j];
             r->piece[i + j] = (uint32_t)carry;
@@ -267,13 +292,15 @@ static uint32_t divide_by_piece(uint32_t *piece, uint64_t used, uint32_t by)
  * divisor, a guess that is right or one too many, hardly ever two; the
  * divisor times the guess is taken away, and put back once when that was
  * too much. The quotient has m - n + 1 pieces, and what is left over is in
- * the dividend's lowest n, still moved up. */
-static void divide_sizes(uint32_t *quotient, uint32_t *u, uint64_t m, const uint32_t *v, uint64_t n)
+ * the dividend's lowest n, still moved up. Says 0 when it gave up. */
+static int divide_sizes(uint32_t *quotient, uint32_t *u, uint64_t m, const uint32_t *v, uint64_t n)
 {
     for (uint64_t j = m - n + 1; j-- > 0;) {
         uint64_t top = (uint64_t)u[j + n] << 32 | u[j + n - 1];
         uint64_t guess = top / v[n - 1], rest = top % v[n - 1], carry = 0, borrow = 0, piece;
 
+        if (given_up())
+            return 0;
         while (guess >> 32 || guess * v[n - 2] > (rest << 32 | u[j + n - 2])) {
             guess--;
             rest += v[n - 1];
@@ -301,6 +328,7 @@ static void divide_sizes(uint32_t *quotient, uint32_t *u, uint64_t m, const uint
         }
         quotient[j] = (uint32_t)guess;
     }
+    return 1;
 }
 
 /* A size moved up by less than a piece's worth of bits, into `to`, which
@@ -365,7 +393,8 @@ int lisp_integer_divide(lisp a, lisp b, int down, lisp *quotient, lisp *remainde
                 return 0;
             move_up(u->piece, x.piece, x.used, bits);
             move_up(v->piece, y.piece, y.used, bits);
-            divide_sizes(q->piece, u->piece, x.used, v->piece, y.used);
+            if (!divide_sizes(q->piece, u->piece, x.used, v->piece, y.used))
+                return 0;
             if (bits) /* what is left over, moved down again */
                 for (uint64_t i = 0; i < y.used; i++)
                     u->piece[i] = u->piece[i] >> bits | u->piece[i + 1] << (32 - bits);
@@ -678,6 +707,8 @@ lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, in
     while (i < length) {
         uint64_t scale = 1, carry = 0;
 
+        if (given_up())
+            return NIL;
         for (; i < length && scale * base <= 0xffffffffULL; i++) {
             carry = carry * base + (digits[i] <= '9' ? digits[i] - '0' : (digits[i] | 0x20u) - 'a' + 10u);
             scale *= base;
@@ -716,6 +747,8 @@ lisp lisp_integer_digits(lisp a, unsigned base)
     while (2u << bits <= base)
         bits++; /* a digit says that many bits at the least */
     room = w.used * 32 / bits + 1;
+    if (given_up()) /* before there is room for anything: a thread on its way out makes nothing */
+        return NIL;
     rest = room_for(w.used);
     if (!rest)
         return NIL;
@@ -726,6 +759,8 @@ lisp lisp_integer_digits(lisp a, unsigned base)
     memcpy(rest->piece, w.piece, w.used * sizeof w.piece[0]);
     used = w.used;
     while (used) {
+        if (given_up())
+            return NIL;
         left = divide_by_piece(rest->piece, used, power);
         while (used && !rest->piece[used - 1])
             used--;

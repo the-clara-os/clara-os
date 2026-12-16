@@ -2913,3 +2913,490 @@ ONE-OF
 KEY-OPT
 > (list (typep 5 'key-opt) (typep 5 '(key-opt :low (6))) (typep 5 '(key-opt :low (0 4))))
 (T T NIL)
+> (let* ((a (make-package "GIVES-FORMS" :use nil)) (b (make-package "TAKES-FORMS" :use nil)) (s (intern "ITEM"
+  a))) (prog1 (list (import s b) (eq (find-symbol "ITEM" b) s) (nth-value 1 (find-symbol "ITEM" b)) (eq
+  (symbol-package s) a)) (delete-package b) (delete-package a)))
+(T T :INTERNAL T)
+> (let ((p (make-package "HOME-FORMS" :use nil)) (s (make-symbol "LOOSE"))) (prog1 (list (import (list s) p) (eq
+  (symbol-package s) p) (nth-value 1 (find-symbol "LOOSE" p))) (delete-package p)))
+(T T :INTERNAL)
+> (let* ((a (make-package "HAS-FORMS" :use nil)) (b (make-package "ALSO-FORMS" :use nil)) (x (intern "SAME" a)))
+  (intern "SAME" b) (prog1 (list (handler-case (import x b) (package-error (e) (package-name
+  (package-error-package e)))) (shadowing-import x b) (eq (find-symbol "SAME" b) x) (eq (car
+  (package-shadowing-symbols b)) x)) (delete-package b) (delete-package a)))
+("ALSO-FORMS" T T T)
+> (let* ((a (make-package "OFFERS-FORMS" :use nil)) (b (make-package "HIDES-FORMS" :use nil)) (s (intern "ITEM"
+  a))) (export s a) (prog1 (list (shadow "ITEM" b) (use-package a b) (eq (find-symbol "ITEM" b) s) (mapcar
+  #'symbol-name (package-shadowing-symbols b)) (nth-value 1 (find-symbol "ITEM" b))) (delete-package b)
+  (delete-package a)))
+(T T NIL ("ITEM") :INTERNAL)
+> (let ((p (make-package "SHADES-FORMS" :use nil))) (prog1 (list (shadow '(alpha #\b "GAMMA") p) (sort (mapcar
+  #'symbol-name (package-shadowing-symbols p)) #'string<) (shadow "GAMMA" p) (length (package-shadowing-symbols
+  p))) (delete-package p)))
+(T ("ALPHA" "GAMMA" "b") T 3)
+> (let* ((a (make-package "ONE-FORMS" :use nil)) (b (make-package "TWO-FORMS" :use nil)) (c (make-package
+  "PICKS-FORMS" :use nil)) (x (intern "SAME" a)) (y (intern "SAME" b))) (export x a) (export y b) (prog1 (list
+  (use-package a c) (handler-case (use-package b c) (package-error () :refused)) (shadowing-import y c)
+  (use-package b c) (eq (find-symbol "SAME" c) y) (eq (car (package-shadowing-symbols c)) y)) (delete-package c)
+  (delete-package b) (delete-package a)))
+(T :REFUSED T T T T)
+> (let* ((p (make-package "DROPS-FORMS" :use nil)) (s (intern "GONE" p))) (prog1 (list (unintern s p)
+  (find-symbol "GONE" p) (symbol-package s) (unintern s p)) (delete-package p)))
+(T NIL NIL NIL)
+> (let* ((a (make-package "LEFT-FORMS" :use nil)) (b (make-package "RIGHT-FORMS" :use nil)) (c (make-package
+  "MIDDLE-FORMS" :use nil))) (export (intern "SAME" a) a) (export (intern "SAME" b) b) (shadow "SAME" c)
+  (use-package (list a b) c) (prog1 (list (handler-case (unintern (find-symbol "SAME" c) c) (package-error ()
+  :refused)) (nth-value 1 (find-symbol "SAME" c)) (unuse-package a c) (unintern (find-symbol "SAME" c) c)
+  (nth-value 1 (find-symbol "SAME" c)) (package-shadowing-symbols c)) (delete-package c) (delete-package b)
+  (delete-package a)))
+(:REFUSED :INTERNAL T T :INHERITED NIL)
+> (let* ((p (make-package "KEEPS-FORMS" :use nil)) (s (intern "MINE" p))) (export s p) (prog1 (list (nth-value 1
+  (find-symbol "MINE" p)) (unexport s p) (nth-value 1 (find-symbol "MINE" p)) (unexport (list s) p)
+  (handler-case (unexport 'car p) (package-error () :not-there))) (delete-package p)))
+(:EXTERNAL T :INTERNAL T :NOT-THERE)
+> (let ((p (make-package "BEFORE-FORMS" :use nil))) (prog1 (list (package-name (rename-package p "AFTER-FORMS"
+  '("AF-FORMS"))) (package-nicknames p) (find-package "BEFORE-FORMS") (eq (find-package "AF-FORMS") p) (eq
+  (rename-package p "AFTER-FORMS") p) (package-nicknames p) (find-package "AF-FORMS")) (delete-package p)))
+("AFTER-FORMS" ("AF-FORMS") NIL T T NIL NIL)
+> (let ((p (make-package "TAKEN-FORMS" :use nil)) (q (make-package "WANTS-FORMS" :use nil))) (prog1 (list
+  (handler-case (rename-package q "TAKEN-FORMS") (package-error (e) (package-name (package-error-package e))))
+  (package-name q) (eq (find-package "TAKEN-FORMS") p)) (delete-package p) (delete-package q)))
+("WANTS-FORMS" "WANTS-FORMS" T)
+> (let ((p (make-package "NAMED-FORMS" :use nil :nicknames '("NF-FORMS" "N2-FORMS"))) (q (make-package
+  "PLAIN-FORMS" :use nil))) (prog1 (list (sort (copy-list (package-nicknames p)) #'string<) (package-nicknames
+  "COMMON-LISP") (package-nicknames q)) (delete-package p) (delete-package q)))
+(("N2-FORMS" "NF-FORMS") ("CL") NIL)
+> (let* ((p (make-package "HOLDS-FORMS" :use nil)) (s (intern "ONLY-HERE-FORMS" p))) (prog1 (list (equal
+  (find-all-symbols "ONLY-HERE-FORMS") (list s)) (find-all-symbols "NOWHERE-AT-ALL-FORMS") (if (member 'car
+  (find-all-symbols "CAR")) t) (if (member 'car (find-all-symbols 'car)) t)) (delete-package p)))
+(T NIL T T)
+> (let ((p (make-package "SHOWS-FORMS" :use nil)) (seen nil)) (export (list (intern "A" p) (intern "B" p)) p)
+  (intern "C" p) (prog1 (list (do-external-symbols (s p (sort seen #'string<)) (push (symbol-name s) seen))
+  (do-external-symbols (s p)) (do-external-symbols (s p s))) (delete-package p)))
+(("A" "B") NIL NIL)
+> (let ((n 0) (found nil)) (list (do-all-symbols (s (> n 500)) (setq n (1+ n)) (if (eq s 'car) (setq found t)))
+  found (do-all-symbols (s))))
+(T T NIL)
+> (let ((p (make-package "BLOCKS-FORMS" :use nil))) (export (intern "A" p) p) (prog1 (list (do-external-symbols
+  (s p :end) (return :left)) (do-all-symbols (s :end) (return :left)) (do-external-symbols (s p :end) (go on)
+  on)) (delete-package p)))
+(:LEFT :LEFT :END)
+> (let ((p (make-package "WALKED-FORMS" :use nil)) (seen nil)) (export (intern "OUT" p) p) (intern "IN" p)
+  (prog1 (with-package-iterator (next p :internal :external) (loop (multiple-value-bind (more s how in) (next)
+  (unless more (return (sort seen #'string< :key #'car))) (push (list (symbol-name s) how (eq in p)) seen))))
+  (delete-package p)))
+(("IN" :INTERNAL T) ("OUT" :EXTERNAL T))
+> (let* ((a (make-package "UNDER-FORMS" :use nil)) (b (make-package "OVER-FORMS" :use (list a))) (seen nil))
+  (export (intern "LENT" a) a) (intern "KEPT" a) (intern "OWN" b) (prog1 (with-package-iterator (next (list b)
+  :inherited :internal) (loop (multiple-value-bind (more s how in) (next) (unless more (return (sort seen
+  #'string< :key #'car))) (push (list (symbol-name s) how (package-name in)) seen)))) (delete-package b)
+  (delete-package a)))
+(("LENT" :INHERITED "OVER-FORMS") ("OWN" :INTERNAL "OVER-FORMS"))
+> (let ((p (make-package "EMPTY-FORMS" :use nil))) (prog1 (with-package-iterator (next p :internal :external
+  :inherited) (list (next) (multiple-value-list (next)))) (delete-package p)))
+(NIL (NIL))
+> (handler-case (macroexpand '(with-package-iterator (next "COMMON-LISP") (next))) (program-error () :no-kinds))
+:NO-KINDS
+> (handler-case (macroexpand '(with-package-iterator (next "COMMON-LISP" :hidden) (next))) (program-error ()
+  :no-such-kind))
+:NO-SUCH-KIND
+> (let ((a (make-package "LENDS-FORMS" :use nil))) (export (list (intern "ONE" a) (intern "CAR" a)) a) (let ((p
+  (eval '(defpackage "MADE-FORMS" (:use "COMMON-LISP") (:shadow "CDR") (:shadowing-import-from "LENDS-FORMS"
+  "CAR") (:import-from "LENDS-FORMS" "ONE") (:intern "KEPT") (:export "GIVEN") (:size 10) (:documentation
+  "made"))))) (prog1 (list (sort (mapcar #'symbol-name (package-shadowing-symbols p)) #'string<) (mapcar (lambda
+  (name) (nth-value 1 (find-symbol name p))) '("CAR" "CDR" "ONE" "KEPT" "GIVEN" "CONS")) (package-name
+  (symbol-package (find-symbol "CAR" p)))) (delete-package p) (delete-package a))))
+(("CAR" "CDR") (:INTERNAL :INTERNAL :INTERNAL :INTERNAL :EXTERNAL :INHERITED) "LENDS-FORMS")
+> (let ((a (make-package "SPARE-FORMS" :use nil))) (prog1 (list (handler-case (eval '(defpackage "WRONG-FORMS"
+  (:use) (:import-from "SPARE-FORMS" "THREE"))) (package-error () :refused)) (find-package "WRONG-FORMS"))
+  (delete-package a)))
+(:REFUSED NIL)
+> (let ((p (make-package "NUMBERS-FORMS" :use nil))) (prog1 (handler-case (import 5 p) (type-error (c)
+  (type-error-datum c))) (delete-package p)))
+5
+> (list most-positive-single-float most-negative-single-float least-positive-normalized-single-float
+  least-negative-normalized-single-float single-float-epsilon single-float-negative-epsilon)
+(3.4028235e38 -3.4028235e38 1.1754944e-38 -1.1754944e-38 5.960465e-8 2.9802326e-8)
+> (list most-positive-double-float most-negative-double-float least-positive-normalized-double-float
+  least-negative-normalized-double-float double-float-epsilon double-float-negative-epsilon)
+(1.7976931348623157d308 -1.7976931348623157d308 2.2250738585072014d-308 -2.2250738585072014d-308 1.1102230246251568d-16 5.551115123125784d-17)
+> (list (< 0 least-positive-single-float least-positive-normalized-single-float) (= least-positive-single-float
+  (- least-negative-single-float)) (< 0 least-positive-double-float least-positive-normalized-double-float) (=
+  least-positive-double-float (- least-negative-double-float)) (< least-positive-double-float
+  least-positive-single-float) (rational least-positive-single-float) (= (rational least-positive-double-float)
+  (expt 2 -1074)))
+(T T T T T 1/713623846352979940529142984724747568191373312 T)
+> (list (eql most-positive-short-float most-positive-single-float) (eql most-negative-short-float
+  most-negative-single-float) (eql least-positive-short-float least-positive-single-float) (eql
+  least-negative-short-float least-negative-single-float) (eql least-positive-normalized-short-float
+  least-positive-normalized-single-float) (eql least-negative-normalized-short-float
+  least-negative-normalized-single-float) (eql short-float-epsilon single-float-epsilon) (eql
+  short-float-negative-epsilon single-float-negative-epsilon))
+(T T T T T T T T)
+> (list (eql most-positive-long-float most-positive-double-float) (eql most-negative-long-float
+  most-negative-double-float) (eql least-positive-long-float least-positive-double-float) (eql
+  least-negative-long-float least-negative-double-float) (eql least-positive-normalized-long-float
+  least-positive-normalized-double-float) (eql least-negative-normalized-long-float
+  least-negative-normalized-double-float) (eql long-float-epsilon double-float-epsilon) (eql
+  long-float-negative-epsilon double-float-negative-epsilon))
+(T T T T T T T T)
+> (list (/= 1.0 (+ 1.0 single-float-epsilon)) (= 1.0 (+ 1.0 (/ single-float-epsilon 2))) (/= 1.0 (- 1.0
+  single-float-negative-epsilon)) (= 1.0 (- 1.0 (/ single-float-negative-epsilon 2))) (/= 1d0 (+ 1d0
+  double-float-epsilon)) (= 1d0 (+ 1d0 (/ double-float-epsilon 2))) (/= 1d0 (- 1d0
+  double-float-negative-epsilon)) (= 1d0 (- 1d0 (/ double-float-negative-epsilon 2))))
+(T T T T T T T T)
+> (list (rational least-positive-single-float) (rational least-positive-normalized-single-float) (rational
+  single-float-epsilon) (integer-length (numerator (rational most-positive-double-float))) (integer-length
+  (denominator (rational least-positive-double-float))))
+(1/713623846352979940529142984724747568191373312 1/85070591730234615865843651857942052864 8388609/140737488355328 1024 1075)
+> (list (constantp 'most-positive-single-float) (constantp 'long-float-negative-epsilon) (<
+  least-positive-single-float least-positive-normalized-single-float) (< least-positive-double-float
+  least-positive-normalized-double-float) (float most-positive-single-float 1d0))
+(T T T T 3.4028234663852886d38)
+> (list (char= #\a) (char/= #\a) (char< #\a) (char> #\a) (char<= #\a) (char>= #\a) (char-equal #\a)
+  (char-not-equal #\a) (char-lessp #\a) (char-greaterp #\a) (char-not-greaterp #\a) (char-not-lessp #\a))
+(T T T T T T T T T T T T)
+> (list (char= #\a #\a #\a) (char= #\a #\a #\b) (char/= #\a #\b #\c) (char/= #\a #\b #\a) (char/= #\a #\a #\b)
+  (char< #\a #\b #\c) (char< #\a #\b #\b) (char> #\c #\b #\a) (char> #\c #\a #\b) (char<= #\a #\b #\b) (char<=
+  #\b #\a #\c) (char>= #\c #\b #\b) (char>= #\a #\b #\a))
+(T NIL T NIL NIL T NIL T NIL T NIL T NIL)
+> (list (char= #\a #\A) (char-equal #\a #\A #\a) (char-equal #\a #\b) (char-not-equal #\a #\B #\c)
+  (char-not-equal #\a #\b #\A) (char-lessp #\a #\B #\c) (char-lessp #\B #\a) (char-greaterp #\C #\b #\A)
+  (char-greaterp #\a #\A) (char-not-greaterp #\a #\A #\b) (char-not-greaterp #\b #\A) (char-not-lessp #\B #\b
+  #\a) (char-not-lessp #\a #\B))
+(NIL T NIL T NIL T NIL T NIL T NIL T NIL)
+> (list (char-lessp #\[ #\a) (char-lessp #\a #\[) (char-greaterp #\[ #\A) (char-equal #\[ #\{) (char-lessp #\Z
+  #\a) (char-lessp #\_ #\a) (char< #\[ #\a) (char< #\Z #\a))
+(T NIL NIL NIL NIL T T T)
+> (list (char= (code-char 955) (code-char 923)) (char-lessp (code-char 913) (code-char 946)) (char-equal #\1
+  #\1) (char-not-equal #\1 #\2))
+(NIL T T T)
+> (list (handler-case (char= #\a 1) (type-error (c) (type-error-datum c))) (handler-case (char-equal #\a #\b
+  "c") (type-error (c) (type-error-datum c))) (handler-case (char< #\b #\a 5) (type-error (c) (type-error-datum
+  c))) (handler-case (char-lessp 1) (type-error (c) (type-error-datum c))))
+(1 "c" 5 1)
+> (list (handler-case (char=) (program-error () :too-few)) (handler-case (char-not-lessp) (program-error ()
+  :too-few)))
+(:TOO-FEW :TOO-FEW)
+> (list (apply #'char< (coerce "abcdefg" 'list)) (apply #'char/= (coerce "abcdefga" 'list)) (apply
+  #'char-not-equal (coerce "abcdefgA" 'list)) (apply #'char-equal (coerce "aAaA" 'list)) (every #'char-equal
+  "Hello" "hELLO") (find #\x "aXb" :test #'char-equal) (position #\b "AB" :test #'char-equal) (sort (copy-seq
+  "bCa") #'char-lessp))
+(T NIL NIL T T #\X 1 "abC")
+> (list (character #\a) (character "b") (character 'c) (character "A") (character '|d|))
+(#\a #\b #\C #\A #\d)
+> (list (handler-case (character "ab") (type-error (c) (type-error-datum c))) (handler-case (character 65)
+  (type-error (c) (type-error-datum c))) (handler-case (character "") (type-error (c) (type-error-datum c)))
+  (handler-case (character 'ab) (type-error (c) (type-error-datum c))))
+("ab" 65 "" AB)
+> (list (char-int #\a) (char-int #\A) (char-int (code-char 955)) (= (char-int #\Newline) (char-code #\Newline))
+  (handler-case (char-int 65) (type-error (c) (type-error-datum c))))
+(97 65 955 T 65)
+> (list (char-name #\Space) (char-name #\Newline) (char-name #\Tab) (char-name (code-char 127)) (char-name
+  (code-char 8)) (char-name (code-char 12)) (char-name (code-char 13)))
+("Space" "Newline" "Tab" "Rubout" "Backspace" "Page" "Return")
+> (list (char-code (name-char "Space")) (char-code (name-char "space")) (char-code (name-char "NEWLINE"))
+  (char-code (name-char 'tab)) (char-code (name-char "Rubout")) (char-code (name-char "Backspace")) (char-code
+  (name-char "Page")) (char-code (name-char "Return")) (name-char "no-such-name"))
+(32 32 10 9 127 8 12 13 NIL)
+> (list (eql (name-char (char-name #\Space)) #\Space) (eql (name-char (char-name (code-char 27))) (code-char
+  27)) (eql (name-char (char-name (code-char 1))) (code-char 1)) (eql (name-char (char-name (code-char 159)))
+  (code-char 159)) (every (lambda (code) (let ((name (char-name (code-char code)))) (and (stringp name) (eql
+  (name-char name) (code-char code))))) '(0 1 7 8 9 10 12 13 27 31 32 127 128 159)))
+(T T T T T)
+> (list (handler-case (char-name "a") (type-error (c) (type-error-datum c))) (handler-case (name-char 5)
+  (type-error (c) (type-error-datum c))))
+("a" 5)
+> (let ((x (make-string 5 :initial-element #\.))) (list (read-sequence x (make-string-input-stream "abcdefgh")
+  :start 1 :end 4) x))
+(4 ".abc.")
+> (let ((x (list 1 2 3 4 5))) (list (read-sequence x (make-string-input-stream "ab") :start 1) x))
+(3 (1 #\a #\b 4 5))
+> (let ((x (vector 1 2 3 4 5))) (list (read-sequence x (make-string-input-stream "abcdefgh") :end 2) x))
+(2 #(#\a #\b 3 4 5))
+> (let ((x (make-string 3))) (with-input-from-string (s "abcdefg") (list (read-sequence x s) (copy-seq x)
+  (read-sequence x s) (copy-seq x) (read-sequence x s) (copy-seq x) (read-sequence x s))))
+(3 "abc" 3 "def" 1 "gef" 0)
+> (list (read-sequence (make-string 0) (make-string-input-stream "abc")) (read-sequence (list)
+  (make-string-input-stream "abc")) (read-sequence (make-string 2) (make-string-input-stream "")))
+(0 0 0)
+> (let ((v (make-array 5 :element-type 'character :fill-pointer 3 :initial-element #\q))) (list (read-sequence v
+  (make-string-input-stream "abcdefg")) v))
+(3 "abc")
+> (list (handler-case (read-sequence 5 (make-string-input-stream "abc")) (type-error () :no-sequence))
+  (handler-case (read-sequence (make-string 3) (make-string-output-stream)) (type-error () :not-read-from))
+  (handler-case (read-sequence (make-string 3) (make-string-input-stream "abc") :start 4) (error ()
+  :no-such-part)) (handler-case (read-sequence (make-string 3) nil) (type-error () :no-stream)))
+(:NO-SEQUENCE :NOT-READ-FROM :NO-SUCH-PART :NO-STREAM)
+> (with-output-to-string (s) (write-sequence "abcdef" s) (write-sequence "abcdef" s :start 2) (write-sequence
+  "abcdef" s :end 2) (write-sequence "abcdef" s :start 1 :end 3))
+"abcdefcdefabbc"
+> (with-output-to-string (s) (write-sequence '(#\a #\b #\c) s) (write-sequence '(#\a #\b #\c) s :start 1)
+  (write-sequence (vector #\x #\y #\z) s :start 1 :end 2) (write-sequence "" s) (write-sequence nil s))
+"abcbcy"
+> (let ((x (list #\a #\b)) (y "abc")) (list (eq (write-sequence x (make-broadcast-stream)) x) (eq
+  (write-sequence y (make-broadcast-stream) :start 1) y)))
+(T T)
+> (list (handler-case (write-sequence '(1 2) (make-string-output-stream)) (type-error () :no-character))
+  (handler-case (write-sequence "abc" (make-string-input-stream "")) (type-error () :not-written-to))
+  (handler-case (write-sequence 5 (make-string-output-stream)) (type-error () :no-sequence)) (handler-case
+  (write-sequence "abc" (make-string-output-stream) :start 4) (error () :no-such-part)))
+(:NO-CHARACTER :NOT-WRITTEN-TO :NO-SEQUENCE :NO-SUCH-PART)
+> (with-output-to-string (s) (write-sequence (make-array 5 :element-type 'character :fill-pointer 3
+  :initial-element #\q) s))
+"qqq"
+> (let ((s (make-concatenated-stream (make-string-input-stream "ab") (make-string-input-stream "cd")))) (list
+  (read-char s) (read-char s) (read-char s) (read-char s) (read-char s nil :eof) (read-char s nil :eof)))
+(#\a #\b #\c #\d :EOF :EOF)
+> (let ((s (make-concatenated-stream))) (list (read-char s nil :eof) (peek-char nil s nil :eof) (listen s)
+  (multiple-value-list (read-line s nil :eof)) (read s nil :eof) (concatenated-stream-streams s)))
+(:EOF :EOF NIL (:EOF T) :EOF NIL)
+> (let ((s (make-concatenated-stream (make-string-input-stream "a") (make-string-input-stream "b")))) (list
+  (read-char s) (unread-char #\a s) (read-char s) (read-char s) (unread-char #\b s) (read-char s) (read-char s
+  nil :eof)))
+(#\a NIL #\a #\b NIL #\b :EOF)
+> (let ((s (make-concatenated-stream (make-string-input-stream "a") (make-string-input-stream "b"))))
+  (multiple-value-list (read-line s)))
+("ab" T)
+> (let ((s (make-concatenated-stream (make-string-input-stream "ab") (make-string-input-stream (format nil
+  "~%def"))))) (list (multiple-value-list (read-line s)) (multiple-value-list (read-line s))
+  (multiple-value-list (read-line s nil :eof))))
+(("ab" NIL) ("def" T) (:EOF T))
+> (let ((s (make-concatenated-stream (make-string-input-stream "") (make-string-input-stream ""))))
+  (multiple-value-list (read-line s nil :eof)))
+(:EOF T)
+> (let ((s (make-concatenated-stream (make-string-input-stream "(1 2") (make-string-input-stream " 3) fo")
+  (make-string-input-stream "o bar")))) (list (read s) (read s) (read s) (read s nil :eof)))
+((1 2 3) FOO BAR :EOF)
+> (let ((s (make-concatenated-stream (make-string-input-stream "#| a") (make-string-input-stream " |# 12 ; c")
+  (make-string-input-stream (format nil "omment~%13"))))) (list (read s) (read s) (read s nil :eof)))
+(12 13 :EOF)
+> (let ((s (make-concatenated-stream (make-string-input-stream "(1 2") (make-string-input-stream ""))))
+  (handler-case (read s) (end-of-file () :end-of-file)))
+:END-OF-FILE
+> (let ((s (make-concatenated-stream (make-string-input-stream "a b ]") (make-string-input-stream "c")))) (list
+  (read-delimited-list #\] s) (read s)))
+((A B) C)
+> (let ((s (make-concatenated-stream (make-string-input-stream "") (make-string-input-stream "x")))) (list
+  (listen s) (read-char-no-hang s) (listen s) (read-char-no-hang s nil :eof) (clear-input s)))
+(T #\x NIL :EOF NIL)
+> (let* ((a (make-string-input-stream "abc")) (s (make-concatenated-stream a))) (list (read-char s) (read-char
+  a) (read-char s) (read-char s nil :eof)))
+(#\a #\b #\c :EOF)
+> (let* ((a (make-string-input-stream "a")) (b (make-string-input-stream "b")) (s (make-concatenated-stream a
+  b))) (list (length (concatenated-stream-streams s)) (read-char s) (length (concatenated-stream-streams s))
+  (read-char s) (eq (car (concatenated-stream-streams s)) b) (read-char s nil :eof) (concatenated-stream-streams
+  s)))
+(2 #\a 2 #\b T :EOF NIL)
+> (let* ((a (make-string-input-stream "a")) (s (make-concatenated-stream a))) (list (close s) (open-stream-p s)
+  (open-stream-p a) (read-char a)))
+(T NIL T #\a)
+> (let ((s (make-concatenated-stream (make-string-input-stream "xxab") (make-string-input-stream "xxc")))) (list
+  (peek-char nil s) (peek-char #\a s) (read-char s) (peek-char #\c s) (read-char s) (peek-char nil s nil :eof)))
+(#\x #\a #\a #\c #\c :EOF)
+> (let ((s (make-concatenated-stream (make-string-input-stream "abc") (make-string-input-stream "def"))) (x
+  (make-string 8 :initial-element #\-))) (list (read-sequence x s :start 1) x))
+(7 "-abcdef-")
+> (let ((s (make-concatenated-stream (make-string-input-stream "abc")))) (list (typep s 'concatenated-stream)
+  (typep s 'stream) (streamp s) (input-stream-p s) (output-stream-p s) (open-stream-p s) (stream-element-type s)
+  (typep s 'echo-stream) (subtypep 'concatenated-stream 'stream) (typep (make-string-input-stream "")
+  'concatenated-stream)))
+(T T T T NIL T CHARACTER NIL T NIL)
+> (list (handler-case (make-concatenated-stream (make-string-output-stream)) (type-error () :not-read-from))
+  (handler-case (make-concatenated-stream 1) (type-error () :no-stream)) (handler-case
+  (concatenated-stream-streams (make-string-input-stream "")) (type-error () :none-such)))
+(:NOT-READ-FROM :NO-STREAM :NONE-SUCH)
+> (let ((*standard-input* (make-concatenated-stream (make-string-input-stream "12 ") (make-string-input-stream
+  "34")))) (list (read) (read) (read nil nil :eof)))
+(12 34 :EOF)
+> (let ((s (make-synonym-stream '*standard-input*)) (*standard-input* (make-concatenated-stream
+  (make-string-input-stream "xy")))) (list (read-char s) (read-line s)))
+(#\x "y")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "foo") o))) (list
+  (read-char s) (get-output-stream-string o) (read-char s) (read-char s) (read-char s nil :eof)
+  (get-output-stream-string o)))
+(#\f "f" #\o #\o :EOF "oo")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "foo") o))) (list
+  (multiple-value-list (read-line s nil)) (get-output-stream-string o)))
+(("foo" T) "foo")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream (format nil
+  "foo~%bar~%")) o))) (list (multiple-value-list (read-line s nil)) (map 'list #'char-code
+  (get-output-stream-string o)) (read-char s) (get-output-stream-string o)))
+(("foo" NIL) (102 111 111 10) #\b "b")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "abc") o))) (list
+  (read-char s) (unread-char #\a s) (read-char s) (read-char s) (read-char s) (unread-char #\c s) (read-char s)
+  (get-output-stream-string o)))
+(#\a NIL #\a #\b #\c NIL #\c "abc")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "ab") o))) (list
+  (peek-char nil s) (get-output-stream-string o) (read-char s) (get-output-stream-string o)))
+(#\a "" #\a "a")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "   ab") o))) (list
+  (peek-char t s) (get-output-stream-string o) (read-char s) (get-output-stream-string o)))
+(#\a "   " #\a "a")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "abcde") o))) (list
+  (peek-char #\c s) (get-output-stream-string o) (read-char s) (get-output-stream-string o)))
+(#\c "ab" #\c "c")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "foo") o))) (list
+  (coerce (loop repeat 4 collect (read-char-no-hang s nil #\z)) 'string) (get-output-stream-string o)))
+("fooz" "foo")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "foo") o)) (x (copy-seq
+  "xxxxxx"))) (list (read-sequence x s) x (get-output-stream-string o)))
+(3 "fooxxx" "foo")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "foo bar baz") o)))
+  (list (read s) (get-output-stream-string o) (read-char s) (get-output-stream-string o) (read s)
+  (get-output-stream-string o) (read s nil :eof)))
+(FOO "foo " #\b "b" AR "ar " BAZ)
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "(a b) c") o))) (list
+  (read-preserving-whitespace s) (get-output-stream-string o) (read s) (get-output-stream-string o)))
+((A B) "(a b)" C " c")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream (format nil
+  "(a~%b) c d")) o))) (list (read s) (map 'list #'char-code (get-output-stream-string o)) (peek-char nil s)
+  (get-output-stream-string o) (read-line s) (get-output-stream-string o)))
+((A B) (40 97 10 98 41 32) #\c "" "c d" "c d")
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "abc def") o))) (list
+  (peek-char nil s) (read s) (get-output-stream-string o) (peek-char nil s) (peek-char nil s) (read-char s)
+  (unread-char #\d s) (read s) (get-output-stream-string o)))
+(#\a ABC "abc " #\d #\d #\d NIL DEF "def")
+> (let* ((o (make-string-output-stream)) (i (make-string-input-stream "in")) (s (make-echo-stream i o))) (list
+  (write-string "out" s) (write-char #\! s) (format s "~D" 12) (get-output-stream-string o) (eq
+  (echo-stream-input-stream s) i) (eq (echo-stream-output-stream s) o) (input-stream-p s) (output-stream-p s)
+  (typep s 'echo-stream) (interactive-stream-p s)))
+("out" #\! NIL "out!12" T T T T T NIL)
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "a b") o))) (list
+  (fresh-line s) (write-string "x" s) (read-char s) (fresh-line s) (map 'list #'char-code
+  (get-output-stream-string o))))
+(NIL "x" #\a T (120 97 10))
+> (let* ((o (make-string-output-stream)) (s (make-echo-stream (make-string-input-stream "ab") o))) (list (listen
+  s) (read-char s) (listen s) (read-char s) (listen s) (get-output-stream-string o)))
+(T #\a T #\b NIL "ab")
+> (list (handler-case (make-echo-stream (make-string-output-stream) (make-string-output-stream)) (type-error ()
+  :not-read-from)) (handler-case (make-echo-stream (make-string-input-stream "") (make-string-input-stream ""))
+  (type-error () :not-written-to)) (handler-case (echo-stream-input-stream *standard-output*) (type-error ()
+  :none-such)))
+(:NOT-READ-FROM :NOT-WRITTEN-TO :NONE-SUCH)
+> (let* ((o (make-string-output-stream)) (e (make-echo-stream (make-concatenated-stream
+  (make-string-input-stream "ab") (make-string-input-stream "cd")) o))) (list (read-line e)
+  (get-output-stream-string o)))
+("abcd" "abcd")
+> (let* ((o (make-string-output-stream)) (e (make-echo-stream (make-string-input-stream "abc") o)) (c
+  (make-concatenated-stream e (make-string-input-stream "def")))) (list (read-line c) (get-output-stream-string
+  o)))
+("abcdef" "abc")
+> (list (ldb (byte 4 4) 255) (dpb 1 (byte 1 3) 0) (ldb-test (byte 1 0) 5) (ldb-test (byte 3 1) 1) (mask-field
+  (byte 4 4) 255) (deposit-field 255 (byte 4 4) 0) (byte-size (byte 4 2)) (byte-position (byte 4 2)))
+(15 8 T NIL 240 240 4 2)
+> (list (ldb (byte 0 0) 255) (ldb (byte 8 0) -1) (ldb (byte 8 100) -1) (ldb (byte 100 0) -1) (ldb (byte 64 0)
+  (expt 10 30)) (ldb (byte 16 60) (expt 10 30)))
+(0 255 255 1267650600228229401496703205375 5076944270305263616 52484)
+> (list (dpb -1 (byte 8 60) (expt 10 30)) (dpb 5 (byte 0 0) 100) (dpb 255 (byte 4 0) -1) (dpb 0 (byte 4 0) -1)
+  (dpb 0 (byte 4 100) -1) (dpb -1 (byte 4 100) 0))
+(1000000000289383297656318590976 100 -1 -16 -19014759003423441022450548080641 19014759003423441022450548080640)
+> (list (deposit-field -1 (byte 4 100) 0) (deposit-field 0 (byte 8 4) -1) (mask-field (byte 8 4) -1) (mask-field
+  (byte 70 4) -1) (mask-field (byte 0 4) -1) (ldb-test (byte 4 100) -1) (ldb-test (byte 4 100) 1) (ldb-test
+  (byte 0 0) -1))
+(19014759003423441022450548080640 -4081 4080 18889465931478580854768 0 T NIL NIL)
+> (loop for s from 0 to 4 collect (loop for p from 0 to 3 collect (list (ldb (byte s p) -91) (dpb 21 (byte s p)
+  -91) (mask-field (byte s p) 91) (deposit-field 37 (byte s p) -91))))
+(((0 -91 0 -91) (0 -91 0 -91) (0 -91 0 -91) (0 -91 0 -91)) ((1 -91 1 -91) (0 -89 2 -91) (1 -91 0 -91) (0 -83 8 -91)) ((1 -91 3 -91) (2 -93 2 -91) (1 -91 8 -91) (0 -83 24 -91)) ((5 -91 3 -91) (2 -85 10 -91) (1 -75 24 -91) (4 -83 24 -91)) ((5 -91 11 -91) (2 -85 26 -91) (9 -107 24 -91) (4 -83 88 -91)))
+> (let ((n (- (expt 3 60)))) (loop for p from 0 to 90 by 30 collect (list (ldb (byte 12 p) n) (dpb 2748 (byte 12
+  p) n) (deposit-field 2748 (byte 12 p) n))))
+((2639 -42391158275216203514294433092 -42391158275216203514294433092) (5 -42391158275216200569020609969 -42391158275216203519663142321) (275 -42391155424041322621561861553 -42391158592269617281177351601) (4061 -1667806429856920504456844539313 -5069665657813145499879637906865))
+> (let ((n 0)) (list (setf (ldb (byte 4 0) n) 255) n (setf (ldb (byte 4 8) n) 3) n))
+(255 15 3 783)
+> (let ((x (list 255 0))) (list (setf (ldb (byte 4 2) (car x)) 0) (setf (mask-field (byte 4 2) (cadr x)) 255)
+  x))
+(0 255 (195 60))
+> (let ((v (vector 0 0 0)) (i 0)) (list (setf (ldb (byte 2 (incf i)) (aref v (incf i))) 3) v i))
+(3 #(0 0 6) 2)
+> (let ((n 5)) (list (incf (ldb (byte 2 1) n)) n (incf (ldb (byte 2 1) n) 7) n (decf (mask-field (byte 2 1) n)
+  2) n))
+(3 7 10 5 2 3)
+> (let ((a 12) (b 0) (c 0)) (rotatef (ldb (byte 2 0) a) (ldb (byte 2 2) a)) (psetf (ldb (byte 4 0) b) 5 (ldb
+  (byte 4 4) c) 6) (list a b c (shiftf (ldb (byte 4 0) b) 1) b))
+(3 5 96 5 1)
+> (let ((x (list 0)) (order nil)) (setf (ldb (progn (push 1 order) (byte 4 0)) (car (progn (push 2 order) x)))
+  (progn (push 3 order) 9)) (list x (reverse order)))
+((9) (1 2 3))
+> (macrolet ((m (x) `(car ,x))) (let ((x (list 0)) (n 0)) (symbol-macrolet ((f (ldb (byte 4 0) n))) (setf (ldb
+  (byte 4 4) (m x)) 15 f 7) (list x n))))
+((240) 7)
+> (list (handler-case (byte -1 0) (type-error () :no-size)) (handler-case (byte 1 -1) (type-error () :no-place))
+  (handler-case (ldb (byte 4 0) 1.5) (type-error (c) (type-error-datum c))) (handler-case (dpb 1.5 (byte 4 0) 1)
+  (type-error (c) (type-error-datum c))) (handler-case (dpb 1 (byte 4 0) nil) (type-error (c) (type-error-datum
+  c))))
+(:NO-SIZE :NO-PLACE 1.5 1.5 NIL)
+> (list (multiple-value-list (round 5 2)) (multiple-value-list (round 7 2)) (multiple-value-list (round -7 2))
+  (multiple-value-list (round 7 -2)) (multiple-value-list (round -5 2)) (multiple-value-list (round 6 4))
+  (multiple-value-list (round 10 4)) (multiple-value-list (round 9)))
+((2 1) (4 -1) (-4 1) (-4 -1) (-2 -1) (2 -2) (2 2) (9 0))
+> (list (multiple-value-list (round 2.5)) (multiple-value-list (round 3.5)) (multiple-value-list (round -2.5))
+  (multiple-value-list (round -0.4)) (multiple-value-list (round 0.5000001)) (multiple-value-list (round 2.5d0))
+  (multiple-value-list (round 10 4.0d0)) (multiple-value-list (round 7.5 2)))
+((2 0.5) (4 -0.5) (-2 -0.5) (0 -0.4) (1 -0.49999988) (2 0.5d0) (2 2.0d0) (4 -0.5))
+> (list (multiple-value-list (round 7/2)) (multiple-value-list (round -7/2)) (multiple-value-list (round 5/2
+  1/3)) (multiple-value-list (round 1/3)) (multiple-value-list (round 2/3)) (multiple-value-list (round 7 2/3)))
+((4 -1/2) (-4 1/2) (8 -1/6) (0 1/3) (1 -1/3) (10 1/3))
+> (list (multiple-value-list (round (expt 10 30) 7)) (multiple-value-list (round (- (expt 10 30)) 7))
+  (multiple-value-list (round (+ (* 3 (expt 10 20)) (/ (expt 10 20) 2)) (expt 10 20))) (multiple-value-list
+  (round (+ (* 4 (expt 10 20)) (/ (expt 10 20) 2)) (expt 10 20))) (multiple-value-list (round 1.0e30)))
+((142857142857142857142857142857 1) (-142857142857142857142857142857 -1) (4 -50000000000000000000) (4 50000000000000000000) (1000000015047466219876688855040 0.0))
+> (list (multiple-value-list (ceiling 5 2)) (multiple-value-list (ceiling -5 2)) (multiple-value-list (ceiling 5
+  -2)) (multiple-value-list (ceiling -5 -2)) (multiple-value-list (ceiling 6 2)) (multiple-value-list (ceiling
+  9)) (multiple-value-list (ceiling (expt 10 30) (expt 10 15))) (multiple-value-list (ceiling (1+ (expt 10 30))
+  (expt 10 15))))
+((3 -1) (-2 -1) (-2 1) (3 1) (3 0) (9 0) (1000000000000000 0) (1000000000000001 -999999999999999))
+> (list (multiple-value-list (ceiling 2.5)) (multiple-value-list (ceiling -2.5)) (multiple-value-list (ceiling
+  2.0)) (multiple-value-list (ceiling 7/3 1/2)) (multiple-value-list (ceiling -7/3)) (multiple-value-list
+  (ceiling 1.0d0 3)) (multiple-value-list (ceiling 0.1 0.03)) (multiple-value-list (ceiling -0.0)))
+((3 -0.5) (-2 -0.5) (2 0.0) (5 -1/6) (-2 -1/3) (1 -2.0d0) (4 -0.019999996) (0 -0.0))
+> (list (multiple-value-list (ffloor 2.5)) (multiple-value-list (ffloor -2.5)) (multiple-value-list (ffloor -5
+  2)) (multiple-value-list (ffloor 5 2)) (multiple-value-list (ffloor 7/2)) (multiple-value-list (ffloor 2.5d0
+  1)) (multiple-value-list (ffloor 5 2.0d0)))
+((2.0 0.5) (-3.0 0.5) (-3.0 1) (2.0 1) (3.0 1/2) (2.0d0 0.5d0) (2.0d0 1.0d0))
+> (list (multiple-value-list (fceiling 5 2)) (multiple-value-list (fceiling -2.5)) (multiple-value-list
+  (fceiling 2.5)) (multiple-value-list (fceiling 7/2)) (multiple-value-list (fceiling 5.0d0 2.0)))
+((3.0 -1) (-2.0 -0.5) (3.0 -0.5) (4.0 -1/2) (3.0d0 -1.0d0))
+> (list (multiple-value-list (ftruncate -7 2)) (multiple-value-list (ftruncate 2.7d0)) (multiple-value-list
+  (ftruncate -2.7)) (multiple-value-list (ftruncate 17/3)) (multiple-value-list (ftruncate 1.0e30)))
+((-3.0 -1) (2.0d0 0.7000000000000002d0) (-2.0 -0.70000005) (5.0 2/3) (1.0e30 0.0))
+> (list (multiple-value-list (fround 5 2)) (multiple-value-list (fround 7 2)) (multiple-value-list (fround 2.5))
+  (multiple-value-list (fround 3.5)) (multiple-value-list (fround 5 2.0d0)) (multiple-value-list (fround 7/2))
+  (multiple-value-list (fround -5/2)))
+((2.0 1) (4.0 -1) (2.0 0.5) (4.0 -0.5) (2.0d0 1.0d0) (4.0 -1/2) (-2.0 -1/2))
+> (list (multiple-value-list (fround -0.3)) (multiple-value-list (fceiling -0.3)) (multiple-value-list
+  (ftruncate -0.3)) (multiple-value-list (ffloor 0.3)) (multiple-value-list (ffloor -0.0)) (multiple-value-list
+  (fceiling -1 2)) (multiple-value-list (fround -1 3)) (multiple-value-list (ftruncate 0 -1))
+  (multiple-value-list (ffloor 0 -5)))
+((-0.0 -0.3) (-0.0 -0.3) (-0.0 -0.3) (0.0 0.3) (-0.0 0.0) (-0.0 -1) (-0.0 -1) (-0.0 0) (-0.0 0))
+> (list (handler-case (round 1 0) (division-by-zero () :by-zero)) (handler-case (ceiling 1.0 0)
+  (division-by-zero () :by-zero)) (handler-case (ffloor 1 0) (division-by-zero () :by-zero)) (handler-case
+  (round 'a) (type-error (c) (type-error-datum c))) (handler-case (fceiling 1 "2") (type-error (c)
+  (type-error-datum c))))
+(:BY-ZERO :BY-ZERO :BY-ZERO A "2")
+> (list (mapcar #'round (list 0.5 1.5 2.5 -0.5 -1.5 -2.5 1/2 3/2 -1/2 -3/2)) (mapcar #'ceiling (list 0.5 1.5
+  -0.5 -1.5 1/2 -1/2 3 -3)) (mapcar #'fround (list 0.5 1.5 2.5 1/2 3/2)))
+((0 2 2 0 -2 -2 0 2 0 -2) (1 2 0 -1 1 0 3 -3) (0.0 2.0 2.0 0.0 2.0))
+> (list (handler-case (eval '(defpackage "NONE-MADE" (:use "NO-SUCH-PACKAGE"))) (error () :refused))
+  (find-package "NONE-MADE") (handler-case (eval '(defpackage "NONE-MADE" (:use) (:import-from "COMMON-LISP"
+  "NO-SUCH-SYMBOL"))) (error () :refused)) (find-package "NONE-MADE"))
+(:REFUSED NIL :REFUSED NIL)
+> (let* ((a (make-package "ONCE-A" :use nil)) (b (make-package "ONCE-B" :use nil)) (s (intern "ONCE-ONLY-SYMBOL"
+  a))) (import s b) (prog1 (list (length (find-all-symbols "ONCE-ONLY-SYMBOL")) (eq (car (find-all-symbols
+  "ONCE-ONLY-SYMBOL")) s)) (delete-package b) (delete-package a)))
+(1 T)
+> (handler-case (write-sequence (list #\a 1) (make-string-output-stream)) (type-error (c) (list
+  (type-error-datum c) (type-error-expected-type c))))
+(1 CHARACTER)
+> (list (handler-case (progn (write-sequence (vector #\a 1) (make-string-output-stream)) :written) (type-error
+  () :refused)) (handler-case (progn (write-sequence (list #\a "b") (make-string-output-stream)) :written)
+  (type-error () :refused)))
+(:REFUSED :REFUSED)
+> (let* ((under (make-string-input-stream (format nil "one~%two~%three"))) (c (make-concatenated-stream under)))
+  (list (read-line c) (read-line under) (read-line c)))
+("one" "two" "three")
+> (let* ((under (make-string-input-stream (format nil "one~%two"))) (o (make-string-output-stream)) (e
+  (make-echo-stream under o))) (list (read-line e) (read-line under) (length (get-output-stream-string o))))
+("one" "two" 4)
+> (let* ((under (make-string-input-stream (format nil "(a b)~%(c d)"))) (c (make-concatenated-stream under)))
+  (list (read c) (read under)))
+((A B) (C D))

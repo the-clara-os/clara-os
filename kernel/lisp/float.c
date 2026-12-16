@@ -298,24 +298,33 @@ int lisp_float_compare_integer(int wide, uint64_t a, int64_t n)
 }
 
 /* A float without what follows its point: the whole number next below it,
- * or the next one toward zero, which is a float of its kind exactly. Of a
- * zero, and of what comes to nothing, it is the zero that is not negative. */
+ * the next one toward zero, the next above it, or the nearest one and of
+ * two that are as near the even one, which is a float of its kind exactly.
+ * Of a zero, and of what comes to nothing, it is the zero that is not
+ * negative. */
 uint64_t lisp_float_whole(int wide, uint64_t a, enum lisp_rounding how)
 {
     struct parts p = unpack(wide, a);
-    uint64_t bits;
+    uint64_t bits, whole = 0;
+    int nearer; /* the whole number further from zero is the nearest, or the even one of two as near */
 
     if (!p.fraction)
         return 0;
     if (p.exponent >= 0)
         return a; /* 2^63 or more: nothing follows the point of a number that large */
-    if (p.exponent < -63)
-        p.fraction = how == LISP_ROUND_DOWN && p.negative; /* less than 1 */
+    if (p.exponent < -63) /* less than 1, and something: a half or more when the first bit is worth a half */
+        nearer = p.exponent == -64 && p.fraction > 1ULL << 63;
     else {
-        int more = how == LISP_ROUND_DOWN && p.negative && (p.fraction & ((1ULL << -p.exponent) - 1));
+        uint64_t rest = p.fraction & ((1ULL << -p.exponent) - 1), half = 1ULL << (-p.exponent - 1);
 
-        p.fraction = (p.fraction >> -p.exponent) + (uint64_t)more;
+        whole = p.fraction >> -p.exponent;
+        nearer = rest > half || (rest == half && (whole & 1));
+        if (!rest)
+            how = LISP_ROUND_TO_ZERO; /* a whole number already */
     }
+    p.fraction = whole + (uint64_t)(how == LISP_ROUND_DOWN ? p.negative
+                                    : how == LISP_ROUND_UP ? !p.negative
+                                                           : how == LISP_ROUND_NEAREST && nearer);
     p.exponent = 0;
     p.negative = p.negative && p.fraction;
     pack(wide, p, &bits);

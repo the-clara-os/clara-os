@@ -4397,9 +4397,9 @@ architectures (kernel/vm.c).
   Both strings are made small letters and then held against each other
   a character at a time, by a loop of the editor's own, because the
   language had no `search` then, no `string-equal` for a part of a
-  string, and has no `char-equal` (issue #231). SEARCH came with 0.0.82
-  and the part of a string with 0.0.97 (issue #232), and the loop is
-  still the editor's (issue #333).
+  string and no `char-equal`. SEARCH came with 0.0.82, the part of a
+  string with 0.0.97 (issue #232) and CHAR-EQUAL with 0.0.169 (issue
+  #231), and the loop is still the editor's (issue #333).
 - What is looked for lies in one line, since the row reads one line and a
   line's end cannot be typed there. So the text is gone through a line at
   a time, each made small letters as it is come to, and nothing is put
@@ -4950,10 +4950,11 @@ is no digit.
   it is the second opinion once, by hand: every answer in the evaluator's
   texts is one that SBCL gives as well, but for the text that says what a
   letter beyond ASCII is here.
-- What stays as it was: CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are
-  not there (issue #383), nor the comparisons of characters beyond CHAR=
-  and CHAR< (issue #231). The files of the world still have loops of
-  their own for what these functions do (issue #384).
+- What stayed as it was then: CHARACTER, CHAR-INT, CHAR-NAME and
+  NAME-CHAR were issue #383, which 0.0.170 closed, and the comparisons
+  of characters beyond CHAR= and CHAR< were issue #231, which 0.0.169
+  closed. The files of the world still have loops of their own for what
+  these functions do (issue #384).
 
 ## Questions, and the integer in a string (decided for issues #222, #233 and #234, 2026-12-02)
 
@@ -5251,9 +5252,10 @@ things to choose: which floats, who does the sums, and what is written.
   ("Roots, powers and angles" below): a float multiplied by itself so
   many times comes to another last digit than the `pow` of SBCL's.
   CEILING, ROUND and the four that give
-  a float (#405). What takes a float apart, DECODE-FLOAT and its
-  relations (#406), and the constants, MOST-POSITIVE-SINGLE-FLOAT and
-  the others (#407). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
+  a float were #405, which 0.0.174 closed, and the constants,
+  MOST-POSITIVE-SINGLE-FLOAT and the others, #407, which 0.0.168
+  closed. What takes a float apart, DECODE-FLOAT and its
+  relations (#406). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
   without a letter is always a single float (#408). The directives
   of FORMAT for a number with a fraction came with 0.0.108 (#200,
   "What a small language model asked for" below). SLEEP takes whole
@@ -7537,7 +7539,8 @@ commit.
   package finds another symbol by that name, USE-PACKAGE signals a
   PACKAGE-ERROR and does not use the package.
 - **It offers no restart.** SBCL offers to take either symbol. That
-  needs SHADOWING-IMPORT and UNINTERN, which are not there (#498).
+  needs SHADOWING-IMPORT and UNINTERN, which came with 0.0.167 (#498).
+  The restart is #532.
 - **A list is used one package at a time.** The ones before a package
   that is refused stay used. SBCL looks at the whole list first.
 - **The package KEYWORD is refused** as a package to use, with a
@@ -7550,11 +7553,12 @@ commit.
 ### What I left
 
 - BYTE, LDB, DPB, LDB-TEST, MASK-FIELD, DEPOSIT-FIELD, BYTE-SIZE and
-  BYTE-POSITION (#497). 80 tests stop at one of them.
+  BYTE-POSITION were #497, which 0.0.173 closed. 80 tests stopped at
+  one of them.
 - IMPORT, SHADOW, UNINTERN, UNEXPORT, SHADOWING-IMPORT, RENAME-PACKAGE,
   PACKAGE-NICKNAMES, PACKAGE-SHADOWING-SYMBOLS, FIND-ALL-SYMBOLS,
-  DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR
-  (#498). 166 tests stop at one of them.
+  DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR were
+  #498, which 0.0.167 closed. 166 tests stopped at one of them.
 - SPECIAL-OPERATOR-P is not there (#500).
 - `&environment` (#438): 308 tests stop there, more than at anything
   else but the readtable.
@@ -7672,7 +7676,8 @@ that now, and four variables lead to it.
   test for the console and for a string.
 - **A broadcast stream is a stream with a function** that writes to each
   of its streams. With none it swallows the text.
-- **Not here:** concatenated and echo streams (#503).
+- **Not here then:** concatenated and echo streams, which were #503
+  and came with 0.0.172.
 
 ### The seven variables (#389)
 
@@ -7769,8 +7774,8 @@ that now, and four variables lead to it.
 
 ### What I left
 
-- Concatenated and echo streams (#503).
-- READ-SEQUENCE and WRITE-SEQUENCE (#504).
+- Concatenated and echo streams were #503, which 0.0.172 closed.
+- READ-SEQUENCE and WRITE-SEQUENCE were #504, which 0.0.171 closed.
 - FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE and
   WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened for
   bytes (#505).
@@ -8402,8 +8407,9 @@ error. Now an integer is as long as it needs to be.
   object never collects, so integer.c holds on to nothing.
 - **Nothing else runs during a sum.** integer.c has no safe point, and
   the threads take turns at safe points. A product of two integers of a
-  million digits holds the machine for seconds, and Ctrl-C waits with
-  everything else (#518).
+  million digits holds the machine for seconds. Ctrl-C waited with
+  everything else until 0.0.175 (#518): a long sum gives up when it
+  comes now, and the other threads wait as they did (#533).
 - **An integer that the heap has no room for** is a STORAGE-CONDITION,
   the error of any object that is too large. Every function of
   integer.c returns NIL after failing, which no integer is, and
@@ -8502,8 +8508,9 @@ error. Now an integer is as long as it needs to be.
 
 ### What I left
 
-- #518: a sum on very long integers holds the machine, and Ctrl-C
-  does not stop it.
+- #518 was a sum on very long integers that holds the machine and
+  that Ctrl-C did not stop. 0.0.175 closed it: Ctrl-C stops the sum.
+  The other threads wait as before, which is #533.
 - #519: a million digits take seconds to multiply and most of a
   minute to print.
 - #520: a name or a float of more than 255 characters is refused.
@@ -8511,7 +8518,8 @@ error. Now an integer is as long as it needs to be.
   That was so before.
 - Ratios were #282, which 0.0.159 closed, and complex numbers #437,
   which 0.0.160 closed.
-  ROUND and CEILING are #405, and what takes a float apart is #406.
+  ROUND and CEILING were #405, which 0.0.174 closed, and what takes a
+  float apart is #406.
 
 ### How I checked it
 
@@ -8613,7 +8621,7 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   makes an integer, so a sum of two long ratios leaves tens of kilobytes
   for the collector. Nothing in rational.c reaches a safe point: it
   holds on to nothing, and nothing else runs meanwhile, as in integer.c
-  (#518).
+  (#533).
 - **After failing** a function of rational.c returns NIL, which no number
   is, with the error under way: a DIVISION-BY-ZERO, or the
   STORAGE-CONDITION of an integer that the heap has no room for.
@@ -8756,8 +8764,9 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
 - #304 has what SUBTYPEP does not know of a range.
 - #409: SLEEP takes whole seconds, and #209: a time zone is a whole
   number of hours. A ratio can say both now.
-- Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING are
-  #405, what takes a float apart is #406, and ATAN is #415.
+- Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING
+  were #405, which 0.0.174 closed; what takes a float apart is #406, and
+  ATAN is #415.
 
 ### How I checked it
 
@@ -8986,7 +8995,8 @@ CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
 - #415: ASIN, ACOS, ATAN and the hyperbolic functions. float.c has the
   arc tangent of two numbers now (`lisp_float_arctangent`), for PHASE
   and LOG.
-- #405: ROUND and CEILING. #408: `*READ-DEFAULT-FLOAT-FORMAT*`.
+- #405: ROUND and CEILING, which 0.0.174 closed. #408:
+  `*READ-DEFAULT-FLOAT-FORMAT*`.
 - #306 asked for names of types. The manual still said that there is no
   standard-char, base-char or compiled-function. They have been there
   for a while, and its sentence names the two kinds of type that are
@@ -9503,6 +9513,355 @@ from the content."
   tests notice each. Two passed at first: a list of things whose next
   line always began behind its parenthesis, and a first argument that
   counted whatever line it stood in. The table has texts for both now.
+
+## Packages, characters, streams, bytes and rounding, and a long sum that Ctrl-C stops (decided for issues #498, #407, #231, #383, #504, #503, #497, #405, #518 and #487, 2026-12-16)
+
+Julio asked for ten issues at once. Eight add what Common Lisp has and
+this Lisp refused, one is a bug in the long integers, and one is a bug
+in CI. The first nine are a version each, 0.0.167 to 0.0.175. The
+tenth changes nothing in the system.
+
+### Packages (#498, 0.0.167)
+
+- **What is there now.** IMPORT, SHADOW, SHADOWING-IMPORT, UNINTERN,
+  UNEXPORT, RENAME-PACKAGE, PACKAGE-NICKNAMES,
+  PACKAGE-SHADOWING-SYMBOLS, FIND-ALL-SYMBOLS, DO-EXTERNAL-SYMBOLS,
+  DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR. DEFPACKAGE takes `:shadow`,
+  `:shadowing-import-from`, `:import-from`, `:intern`, `:size` and
+  `:documentation` beside the three options that it had.
+- **A package has a list of its shadowing symbols** (`shadowing` in
+  `struct lisp_package`, kernel/lisp/lisp.h). A symbol on it stands
+  before every symbol of its name that a used package offers. A saved
+  world holds the list, so the image's format is 15
+  (kernel/lisp/image.c), and a world that 0.0.166 saved is made anew
+  from the files.
+- **What changes a package is in C**: `lisp_import`, `lisp_unintern`,
+  `lisp_unexport` and `lisp_intern_own` in kernel/lisp/symbol.c, with
+  their primitives in kernel/lisp/builtin.c, beside INTERN and EXPORT.
+  What only reads is Lisp, in lisp/boot.lisp, over one primitive:
+  `%PACKAGE-PART` lists the internal, the external or the inherited
+  symbols of a package.
+- **Two symbols of one name are an error, and nothing changes.**
+  IMPORT of a symbol whose name the package has for another, and
+  UNINTERN of a shadowing symbol that hid two symbols of used packages,
+  signal a PACKAGE-ERROR. Two ways:
+  - Refuse, and offer no restart. I took this one. USE-PACKAGE did so
+    already. The conflict is found in C, and a restart has to be
+    offered from Lisp.
+  - SBCL's restarts, which keep one symbol or the other. That is #532.
+- **EXPORT still does not look** at the packages that use the package
+  (#534). I put the check in, and the world did not load: lisp/clos.lisp
+  exports NUMBER from COMMON-LISP after lisp/compiler.lisp has read a
+  `number` of its own. The files of the world have to be put in order
+  first, so the check came out again.
+- **The system's packages keep what they have.** UNINTERN, UNEXPORT and
+  a SHADOWING-IMPORT that would push a symbol out are refused in
+  COMMON-LISP, CLARA and CLARA.UNSAFE, whose symbols every file of the
+  world reads by name. Those three, KEYWORD and COMMON-LISP-USER keep
+  their names, as DELETE-PACKAGE deletes none of the five. SBCL has
+  package locks for that, and asks before it goes on. KEYWORD takes no
+  symbol from elsewhere, since a symbol there is a keyword and its own
+  value, and UNEXPORT leaves a keyword external.
+- **An inherited symbol that is hidden is none.** DO-SYMBOLS and
+  WITH-PACKAGE-ITERATOR with `:inherited` pass over a symbol of a used
+  package when the package has a symbol of its own by that name.
+  FIND-SYMBOL does not find it there either.
+- **WITH-PACKAGE-ITERATOR makes its list first.** `%package-entries`
+  gathers a symbol, its kind and its package for every symbol that is
+  asked for, and the name is a MACROLET that takes the next one off.
+  A package that changes inside the body does not change what the
+  iterator gives. The standard leaves that open.
+- **DEFPACKAGE finds everything before it makes anything.** It looks up
+  the symbols of `:shadowing-import-from` and `:import-from` and the
+  packages of `:use` before it makes the package. A form that names
+  what is not there leaves no package behind, as in SBCL. Then the
+  options act in the standard's order: shadow, shadowing import, use,
+  import, intern, export. `:size` is read and dropped, and so is
+  `:documentation`: DOCUMENTATION is not there (#270).
+- **RENAME-PACKAGE to a name that another package has** is a
+  PACKAGE-ERROR, and the package keeps its names. With its own name it
+  changes the nicknames alone.
+
+### Float constants (#407, 0.0.168)
+
+- **Thirty-two DEFCONSTANTs in lisp/boot.lisp.** For each of SHORT,
+  SINGLE, DOUBLE and LONG: the most positive and the most negative
+  float, the least positive and the least negative, those two
+  normalized, and the two epsilons. A short float is a single float
+  here and a long one a double, so sixteen values have two names each.
+- **The file has the digits**, `3.4028235e38`, `1.0e-45`,
+  `5.960465e-8`, and the reader makes the nearest float of each. Two
+  ways:
+  - Digits, which I took. The reader and the printer are held against
+    SBCL already, and the self-test holds each constant against a sum
+    that defines it.
+  - Bits put together in C. That needs a primitive that nothing else
+    wants before DECODE-FLOAT comes (#406).
+- **An epsilon is the standard's**: the smallest float that changes 1.0
+  when it is added, and for the negative one when it is taken off. SBCL
+  has the same numbers.
+
+### Comparisons of characters (#231, 0.0.169)
+
+- **Twelve functions in C over one loop** (`compare_characters`,
+  kernel/lisp/builtin.c): CHAR=, CHAR/=, CHAR<, CHAR>, CHAR<= and
+  CHAR>=, and the six that pass over the case, CHAR-EQUAL to
+  CHAR-NOT-LESSP. Each takes one character or more. CHAR/= and
+  CHAR-NOT-EQUAL hold every pair against each other, and the others
+  each character against the next.
+- **CHAR= and CHAR< were two lines of Lisp** over CHAR-CODE, for two
+  characters. Now the error names the function: `(char= #\a 1)` says
+  that CHAR= wants a character, where CHAR-CODE said so before. Every
+  argument has to be a character, also after the answer is settled, as
+  in SBCL.
+- **The case is ASCII's**, as everywhere here (#205): `(char-equal
+  #\λ #\Λ)` is NIL, and T in SBCL.
+
+### CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR (#383, 0.0.170)
+
+- **CHARACTER** takes a character, or a string or a symbol of one
+  character. Anything else is a TYPE-ERROR, an integer too.
+- **CHAR-INT is CHAR-CODE.** A character has nothing but its code.
+- **CHAR-NAME and NAME-CHAR go by the reader's table**
+  (`lisp_character_names`, kernel/lisp/read.c), which the printer
+  writes from too. So `#\Space`, CHAR-NAME and NAME-CHAR agree. A
+  control character that the table does not name is `U+` and its code,
+  as the printer writes it and the reader takes it back.
+- **A character that ink shows has no name**: `(char-name #\a)` is
+  NIL. SBCL gives Unicode's name, `"LATIN_SMALL_LETTER_A"`. Two ways:
+  - No name, which I took. The standard asks for names of the
+    characters that are not graphic, and the kernel has no table of
+    Unicode's names.
+  - Unicode's names, some 150,000 of them in the kernel or in a file.
+- **NAME-CHAR** takes a name in capitals or in small letters, and a
+  symbol or a character where a string goes. A name that nothing has is
+  NIL.
+
+### READ-SEQUENCE and WRITE-SEQUENCE (#504, 0.0.171)
+
+- **Characters, like every stream here** (READ-BYTE is #505).
+  READ-SEQUENCE fills a string, a vector or a list from `:start` to
+  `:end` and gives the place behind the last element that it wrote.
+  WRITE-SEQUENCE writes that part and gives the sequence.
+- **READ-SEQUENCE copies from the stream's text** with REPLACE, as much
+  as is there, and asks for more when it runs out (`%more`): a file
+  comes in blocks and the console in lines. It does not call READ-CHAR
+  for every character.
+- **An element that is no character** stops WRITE-SEQUENCE with a
+  TYPE-ERROR (`%written-character`).
+- **A stream, and not T or NIL.** The standard asks for a stream there
+  and no designator, and SBCL refuses T too.
+
+### Concatenated and echo streams (#503, 0.0.172)
+
+- **Two more kinds of the stream that reads text.** A stream here has
+  a text, a place in it, and a way to fetch more when the text runs out
+  (`%more`, lisp/boot.lisp). A concatenated stream fetches from the
+  first of its streams and drops that one at its end. An echo stream
+  fetches from its input stream. So every function that reads works on
+  both and knows neither: READ, READ-LINE, READ-CHAR, PEEK-CHAR,
+  UNREAD-CHAR, LISTEN, READ-CHAR-NO-HANG and READ-SEQUENCE.
+- **They fetch one character at a time** (`%pull`), where a file
+  fetches a block. A character that nobody has read stays with the
+  stream that it came from, so a program reads a form through the
+  outer stream and goes on reading from the one underneath. READ and
+  READ-LINE fetch the rest of a line at once. Two ways:
+  - One character, which I took. The standard describes it so, SBCL
+    does it, and the ANSI suite reads from the streams underneath
+    afterwards.
+  - A block, as a file. That is quicker, and takes from the streams
+    underneath what nobody asked for.
+- **An echo stream writes a character when it is read**, and not when
+  it is fetched. `end` says how far the echo has come (`%read-to`). A
+  character that PEEK-CHAR looked at is echoed when READ-CHAR takes
+  it, and one that UNREAD-CHAR put back is not echoed again.
+- **Closed, both find their end.** Reading a closed stream is an
+  END-OF-FILE here, as with a string stream. SBCL signals a
+  CLOSED-STREAM-ERROR. The condition names the outer stream, and SBCL's
+  the one underneath.
+- **An echo stream is no TWO-WAY-STREAM.** The standard has the two
+  side by side. SBCL makes the echo stream a kind of the other.
+- **CONCATENATED-STREAM and ECHO-STREAM are classes** below STREAM
+  (lisp/clos.lisp), and the printer writes the kind's name.
+- **INTERACTIVE-STREAM-P asks the stream underneath**: the first that a
+  concatenated stream has left, and an echo stream's input.
+
+### Bytes of an integer (#497, 0.0.173)
+
+- **Eight functions of Lisp** in lisp/boot.lisp, over ASH and the
+  functions that combine bits: BYTE, BYTE-SIZE, BYTE-POSITION, LDB,
+  LDB-TEST, DPB, MASK-FIELD and DEPOSIT-FIELD.
+- **A byte specifier is a cons** of the size and the position, as in
+  SBCL. The standard says only that BYTE makes one. A size or a
+  position that is below zero or no integer is a TYPE-ERROR.
+- **LDB and MASK-FIELD are places.** `(setf (ldb byte place) value)`
+  evaluates the byte specifier, then the place's own forms, then the
+  value; it writes the place and gives the value. SETF knows the two by
+  a property of the name, `%deposits`: DPB for LDB and DEPOSIT-FIELD
+  for MASK-FIELD. INCF, ROTATEF, SHIFTF and PSETF go the same way
+  (`%place`). Two ways:
+  - A branch in SETF, which I took. SETF has one for every kind of
+    place here.
+  - DEFINE-SETF-EXPANDER, which is not there (#513).
+- **The place inside has to be one that SETF writes.** GETF is none
+  yet (#494).
+
+### ROUND, CEILING and the four that give a float (#405, 0.0.174)
+
+- **In C, beside FLOOR and TRUNCATE.** One function divides for all
+  eight (`quotient_and_remainder`, kernel/lisp/builtin.c). It is told
+  which way to round (`enum lisp_rounding`, kernel/lisp/lisp.h) and
+  what to give: both values, what is left over for MOD and REM, or the
+  quotient as a float.
+- **Rationals: FLOOR first**, and one step up where the way asks for
+  it (`rounded_up`). CEILING goes up when something is left over. ROUND
+  goes up when twice what is left over is more than the divisor, or as
+  much and the quotient odd. The sums are exact.
+- **Floats: the quotient is rounded to a whole float** in
+  kernel/lisp/float.c (`lisp_float_whole`, which rounded two ways and
+  rounds four), and what is left over is the number less the divisor
+  times that. Those are SBCL's steps. 760 forms, fixed ones and ones
+  that chance wrote, come to SBCL's answers to the last digit.
+- **FFLOOR, FCEILING, FTRUNCATE and FROUND** give the quotient as a
+  float: a double float when an argument is one, a single float
+  otherwise, for two rationals too. A zero keeps the sign of the
+  division: `(ftruncate -1 2)` and `(ffloor 0 -5)` are -0.0, as in SBCL.
+- **A quotient of two rationals that no single float holds** is a
+  FLOATING-POINT-OVERFLOW.
+
+### A long sum that Ctrl-C stops (#518, 0.0.175)
+
+- **The first of the issue's four ways.** The long loops of
+  kernel/lisp/integer.c ask once for every row whether the thread was
+  told to stop, or Ctrl-C was typed where it reads (`given_up`). Then
+  the sum gives up as it does when the heap is full: it returns NIL
+  with the error under way, and what it made is garbage. The loops are
+  the product's, the division's, the printer's and the reader's. ISQRT,
+  GCD and EXPT are made of the first two.
+- **It is no safe point.** `lisp_break_point` (kernel/lisp/eval.c) is
+  the part of a safe point that a sum can come to. The thread is
+  stopped or interrupted there; no other thread gets a turn and nothing
+  is collected. `lisp_thread_told` (kernel/lisp/thread.c) is that part
+  of `lisp_thread_safe_point`, taken out. A sum holds objects that
+  nothing else knows of, and a collection there would lose them.
+- **A sum that nobody stops pays a look at one word a row**:
+  `lisp_attention`, which a tick of the timer sets.
+  Three products of an integer of 954,243 digits take 15.0 s with it and
+  14.9 s on 0.0.166, and one run differs from the next by more. Three
+  divisions, three prints and three reads take the same on both, to a
+  tenth of a second.
+- **A thread on its way out gives up the next sum at its first row.**
+  The printer goes through an object twice, the first time for the
+  length of the text. `(prin1-to-string x)` took Ctrl-C in the first
+  pass and then ran the second to its end, as long as the first was
+  going to be. So the break point leaves `lisp_attention` set while the
+  thread unwinds, and says no to every sum on that way.
+- **And it makes nothing on that way.** `lisp_integer_digits` looks
+  before it makes room for the digits. The printer goes on to the next
+  integer of a list after one gave up, and nothing is collected inside
+  a primitive. A list of a hundred integers of 630,000 digits left 3 MiB
+  for each, twice, and x86_64 could not save its world afterwards
+  (#536). GENSYM asks for the digits once, so the session stops a
+  GENSYM too: there the look between two rows is the only one.
+- **What it leaves** is #533. The other threads wait for a long sum as
+  they did. The window manager is one of them, and it hears the keys of
+  a window: a sum that was typed in a REPL window does not get its
+  Ctrl-C before it is done. A safe point inside the loops would let the
+  others run, and needs every pointer of a sum where the collector
+  finds it. Sums in pieces from Lisp go with the faster ways of #519. A
+  cap on an integer's length is something that SBCL does not have.
+- **Julio's to confirm.** The issue names four ways and picks none.
+
+### The install step of CI (#487, no version)
+
+- **tools/ci-install.sh** runs `apt-get update` and `apt-get install`
+  for the packages that it is given. When that fails it waits twenty
+  seconds and tries again, three times in all. The six install steps of
+  the four workflows call it.
+- **After the third failure it says why.** When apt knows no package of
+  a name, the script writes an error annotation: the runner has no
+  source for these packages, issue #487, run the job again. Then it
+  prints `apt-cache policy`, which lists the sources that the runner
+  has.
+- **The issue has three ways**: leave it, try again, say what it was. I
+  took the second and the third together. A job that fails all the same
+  takes a minute longer. Whether a second try helps on such a runner is
+  not known: the failure has come once, and nothing brings it about.
+- **Julio's to confirm**, as with #518.
+
+### What I left
+
+- #532: a name conflict offers no restart.
+- #534: EXPORT does not look at the packages that use the package.
+- #533: the other threads wait while a long sum runs, and a sum that
+  was typed in a window does not hear Ctrl-C.
+- #535: a long list of long integers fills the heap while it is
+  printed. 0.0.166 does that too.
+- #536: after a primitive filled the heap, x86_64 has no page frames
+  for an image of it. I found no way to see it on 0.0.166, and not
+  where the frames are.
+- #205 and #382: a letter beyond ASCII has no case, for CHAR-EQUAL and
+  its five as for CHAR-UPCASE.
+- #270: DOCUMENTATION, which would keep what DEFPACKAGE's
+  `:documentation` says.
+- #505: READ-BYTE and WRITE-BYTE, and with them READ-SEQUENCE and
+  WRITE-SEQUENCE of bytes.
+- #406: what takes a float apart. #494: GETF as a place, inside LDB's
+  as anywhere.
+
+### How I checked them
+
+- The host tests make 135,644 checks under SBCL 2.6.10 and 135,636 under
+  SBCL 2.6.0 in CI's container, and none fails. 284 are new.
+- tools/language.txt has 132 entries more. SBCL answers each as it is
+  written there, and a kernel of `make test` types them. The tests run a
+  form more than once in one world, so an entry that makes packages
+  deletes them before it ends.
+- The self-test has 14 texts more, seven for the evaluator and seven
+  that are compiled first. Each of the eight additions has one at least.
+- 760 forms of ROUND, CEILING and the four that give a float, fixed ones
+  and ones that chance wrote, come to SBCL's answers.
+- The ANSI suite passes 17,914 of its 21,953 tests in CI's container,
+  where 0.0.166 passes 16,955: 959 pass that did not, and none is lost.
+  A run before it counted one less: one test's answer depends on the
+  run.
+- tools/session.txt has eight entries more. The three machines of `make
+  test` start a product, a division, a GENSYM, a print and a read of
+  long integers, each in a loop, and type Ctrl-C. A variable shows
+  afterwards that no sum came to its end.
+- I took each look out of kernel/lisp/integer.c in turn, and the break
+  point's part for a thread on its way out, and booted each of the six.
+  Two passed at first. Without the break point's part, the print that
+  ran to its end took 37 s more: the session prints one integer a
+  hundred times now, and that boot runs out of its time. That print left
+  x86_64 no memory to save its world, which is why the digits look
+  before they make room. Without that look the x86_64 boot fails, and
+  the AArch64 one does not. And with that look, nothing missed the one
+  between two rows of the digits: the session stops a GENSYM now, which
+  asks for the digits once.
+- I planted 43 mistakes in kernel/lisp/builtin.c, kernel/lisp/float.c
+  and lisp/boot.lisp, one at a time: 12 in the packages, 4 in the
+  constants, 6 in the characters, 5 in the sequences, 5 in the streams,
+  5 in the bytes and 6 in the rounding. Four passed at first: a
+  DEFPACKAGE that left its package behind, a symbol that
+  FIND-ALL-SYMBOLS listed twice, a line that took more from the stream
+  underneath than its own, and another wording for WRITE-SEQUENCE's
+  refusal. tools/language.txt has entries for the first three now, and
+  the self-test holds the wording. The self-test notices 35 of the 43,
+  and tools/language.txt 8.
+- The manual's new examples are typed on a kernel with the rest of it.
+- `make test` passes in 909 s, and `make sanitize` in 115 s.
+- I ran the script in throwaway containers of CI's image. With the
+  sources as they are it installs at the first try. With none it tries
+  three times, writes the annotation and fails. With sources that come
+  back before the second try it warns once and installs. With an install
+  that fails for another reason it says that apt knows every package by
+  name.
+- On GitHub ci.yml, sanitizers.yml and ansi.yml ran from a probe branch,
+  which is deleted. The install step of all eleven jobs passed, in 6 to
+  40 s, where the five of main's last CI run took 9 to 31. site.yml puts
+  the website out, so I did not start it. Its step is the same line, and
+  runs first when this is merged.
 
 ## Conventions
 

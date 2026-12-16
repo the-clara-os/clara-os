@@ -65,8 +65,7 @@ jobs:
       # without SBCL: the tests of the Lisp files are no part of this.
       - name: Install the Toolchain, QEMU and the Firmware
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld make \
+          sh tools/ci-install.sh clang lld make \
             qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 netcat-openbsd \
             python3 dosfstools
           clang --version
@@ -120,8 +119,7 @@ jobs:
       # Makefile does whatever it is asked to make.
       - name: Install the Toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-rt-dev make python3
+          sh tools/ci-install.sh clang libclang-rt-dev make python3
           clang --version
 
       - name: Run the C That Needs No Machine

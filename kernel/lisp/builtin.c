@@ -541,8 +541,11 @@ PRIMITIVE(p_multiply)
  * each of the two steps rounded as any sum of floats is. So the two do not
  * always add up to the number: a third of a float, three times, need not
  * be the float. It is what SBCL does, and what it answers. The quotient
- * may be NULL, for a caller that wants only what is left over. */
-static int float_divide(lisp n, lisp d, int down, lisp *quotient, lisp *remainder)
+ * may be NULL, for a caller that wants only what is left over. With
+ * `as_float` the quotient is the float that it is, for the four functions
+ * with an F, and a quotient that comes to nothing keeps the sign of the
+ * division, there and in what is left over. */
+static int float_divide(lisp n, lisp d, enum lisp_rounding how, int as_float, lisp *quotient, lisp *remainder)
 {
     int wide = lisp_is(n, LISP_DOUBLE) || lisp_is(d, LISP_DOUBLE);
     enum lisp_float_error error;
@@ -552,8 +555,15 @@ static int float_divide(lisp n, lisp d, int down, lisp *quotient, lisp *remainde
         return 0;
     error = lisp_float_divide(wide, x, y, &bits);
     if (!error) {
-        bits = lisp_float_whole(wide, bits, down ? LISP_ROUND_DOWN : LISP_ROUND_TO_ZERO);
-        if (quotient && (*quotient = lisp_integer_of_float(wide, bits)) == NIL)
+        uint64_t sign = bits & 1ULL << (wide ? 63 : 31);
+
+        bits = lisp_float_whole(wide, bits, how);
+        if (as_float) {
+            if (!bits)
+                bits = sign;
+            if (quotient)
+                *quotient = float_of(wide, bits);
+        } else if (quotient && (*quotient = lisp_integer_of_float(wide, bits)) == NIL)
             return 0;
         error = lisp_float_multiply(wide, y, bits, &bits);
     }
@@ -567,26 +577,80 @@ static int float_divide(lisp n, lisp d, int down, lisp *quotient, lisp *remainde
     return 1;
 }
 
-/* FLOOR and TRUNCATE, and MOD and REM, which are what those leave over:
- * a number divided by another, or by 1, with the quotient rounded down or
- * toward zero. The quotient is an integer, and what is left over is a
- * number of the kind that the two make together: a rational of two
- * rationals. */
-static lisp quotient_and_remainder(unsigned argc, lisp *argv, int down, unsigned which)
+/* Below zero, zero or above it: a rational. */
+static int rational_sign(lisp x)
+{
+    return lisp_integer_sign(lisp_is(x, LISP_RATIO) ? lisp_as_ratio(x)->numerator : x);
+}
+
+/* CEILING and ROUND of two rationals, from what FLOOR made of them: the
+ * quotient below, and what that leaves over, which has the divisor's
+ * sign. The quotient above is one more and leaves the divisor less.
+ * CEILING takes it whenever anything is left over, and ROUND when more
+ * than half of the divisor is, or half of it under a quotient that is
+ * odd: of two that are as near it takes the even one. Says 0 after
+ * failing. */
+static int rounded_up(enum lisp_rounding how, lisp divisor, lisp *quotient, lisp *remainder)
+{
+    if (*remainder == lisp_fixnum(0))
+        return 1;
+    if (how == LISP_ROUND_NEAREST) {
+        lisp left = size_of(*remainder), over = sum_after('-', sum_after('+', left, left), size_of(divisor)), odd;
+        int more;
+
+        if (over == NIL)
+            return 0;
+        more = rational_sign(over);
+        if (!more) {
+            if (!lisp_integer_divide(*quotient, lisp_fixnum(2), 0, NULL, &odd))
+                return 0;
+            more = odd != lisp_fixnum(0);
+        }
+        if (more <= 0)
+            return 1;
+    }
+    *quotient = lisp_integer_add(*quotient, lisp_fixnum(1));
+    *remainder = sum_of('-', *remainder, divisor);
+    return *quotient != NIL && *remainder != NIL;
+}
+
+/* FLOOR, TRUNCATE, CEILING and ROUND: a number divided by another, or by
+ * 1, with the quotient rounded down, toward zero, up, or to the nearest
+ * integer and to the even one of two that are as near. The quotient is an
+ * integer, and what is left over is a number of the kind that the two
+ * make together: a rational of two rationals. `which` is 1 for MOD and
+ * REM, which are what FLOOR and TRUNCATE leave over, and 2 for the four
+ * with an F, whose quotient is the same number as a float: of the kind
+ * that the two make together, and a single one of two rationals. A
+ * quotient that comes to nothing is the zero below zero there when one of
+ * the two is below zero and the other is not, as it is in SBCL. */
+static lisp quotient_and_remainder(unsigned argc, lisp *argv, enum lisp_rounding how, unsigned which)
 {
     lisp divisor = argc > 1 ? argv[1] : lisp_fixnum(1), quotient = lisp_fixnum(0), remainder;
+    lisp *whole = which == 1 ? NULL : &quotient;
+    int down = how != LISP_ROUND_TO_ZERO; /* CEILING and ROUND begin with what FLOOR makes */
 
     REAL(argv[0]);
     REAL(divisor);
-    if (lisp_is_integer(argv[0]) && lisp_is_integer(divisor)) {
-        if (!lisp_integer_divide(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
+    if (lisp_is_rational(argv[0]) && lisp_is_rational(divisor)) {
+        if (lisp_is_integer(argv[0]) && lisp_is_integer(divisor)
+                ? !lisp_integer_divide(argv[0], divisor, down, whole, &remainder)
+                : !lisp_rational_divide_whole(argv[0], divisor, down, whole, &remainder))
             return NIL;
-    } else if (lisp_is_rational(argv[0]) && lisp_is_rational(divisor)) {
-        if (!lisp_rational_divide_whole(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
+        if ((how == LISP_ROUND_UP || how == LISP_ROUND_NEAREST) && !rounded_up(how, divisor, &quotient, &remainder))
             return NIL;
-    } else if (!float_divide(argv[0], divisor, down, which ? NULL : &quotient, &remainder))
+        if (which == 2) {
+            uint64_t bits;
+
+            if (!float_bits(quotient, 0, &bits))
+                return NIL;
+            if (!bits && (rational_sign(argv[0]) < 0) != (rational_sign(divisor) < 0))
+                bits = 1ULL << 31; /* of nothing over a divisor below zero as well */
+            quotient = lisp_single((uint32_t)bits);
+        }
+    } else if (!float_divide(argv[0], divisor, how, which == 2, whole, &remainder))
         return NIL;
-    if (which)
+    if (which == 1)
         return remainder;
     lisp_values.count = 2;
     lisp_values.value[0] = quotient;
@@ -596,22 +660,52 @@ static lisp quotient_and_remainder(unsigned argc, lisp *argv, int down, unsigned
 
 PRIMITIVE(p_floor)
 {
-    return quotient_and_remainder(argc, argv, 1, 0);
+    return quotient_and_remainder(argc, argv, LISP_ROUND_DOWN, 0);
 }
 
 PRIMITIVE(p_truncate)
 {
-    return quotient_and_remainder(argc, argv, 0, 0);
+    return quotient_and_remainder(argc, argv, LISP_ROUND_TO_ZERO, 0);
+}
+
+PRIMITIVE(p_ceiling)
+{
+    return quotient_and_remainder(argc, argv, LISP_ROUND_UP, 0);
+}
+
+PRIMITIVE(p_round)
+{
+    return quotient_and_remainder(argc, argv, LISP_ROUND_NEAREST, 0);
+}
+
+PRIMITIVE(p_ffloor)
+{
+    return quotient_and_remainder(argc, argv, LISP_ROUND_DOWN, 2);
+}
+
+PRIMITIVE(p_ftruncate)
+{
+    return quotient_and_remainder(argc, argv, LISP_ROUND_TO_ZERO, 2);
+}
+
+PRIMITIVE(p_fceiling)
+{
+    return quotient_and_remainder(argc, argv, LISP_ROUND_UP, 2);
+}
+
+PRIMITIVE(p_fround)
+{
+    return quotient_and_remainder(argc, argv, LISP_ROUND_NEAREST, 2);
 }
 
 PRIMITIVE(p_mod)
 {
-    return quotient_and_remainder(argc, argv, 1, 1);
+    return quotient_and_remainder(argc, argv, LISP_ROUND_DOWN, 1);
 }
 
 PRIMITIVE(p_rem)
 {
-    return quotient_and_remainder(argc, argv, 0, 1);
+    return quotient_and_remainder(argc, argv, LISP_ROUND_TO_ZERO, 1);
 }
 
 /* / of two integers gives an integer when the division comes out even,
@@ -1967,6 +2061,143 @@ PRIMITIVE(p_char_downcase)
     return lisp_character(lower(lisp_character_code(argv[0])));
 }
 
+/* The comparisons of characters: CHAR= and its eleven relations, each for
+ * any number of characters. Every argument has to be a character, also
+ * one that stands behind the pair which decides. The six with a word for
+ * a name take a capital and its small letter for one character, and go by
+ * the small letter as the comparisons of strings do. CHAR/= and
+ * CHAR-NOT-EQUAL hold every character against every other, and the rest
+ * hold each against the next. */
+static lisp compare_characters(unsigned how, unsigned argc, lisp *argv)
+{
+    int every = (how & (LESS | MORE)) == (LESS | MORE);
+
+    for (unsigned i = 0; i < argc; i++)
+        if (!lisp_is_character(argv[i]))
+            return lisp_wants("a character", "CHARACTER", argv[i]);
+    for (unsigned i = 0; i + 1 < argc; i++)
+        for (unsigned j = i + 1; j < (every ? argc : i + 2); j++) {
+            uint32_t a = lisp_character_code(argv[i]), b = lisp_character_code(argv[j]);
+
+            if (how & FOLD) {
+                a = lower(a);
+                b = lower(b);
+            }
+            if (!(how & (a < b ? LESS : a == b ? SAME : MORE)))
+                return NIL;
+        }
+    return T;
+}
+
+#define CHARACTER_COMPARISON(function, how) \
+    PRIMITIVE(function) \
+    { \
+        return compare_characters(how, argc, argv); \
+    }
+
+CHARACTER_COMPARISON(p_char_same, SAME)
+CHARACTER_COMPARISON(p_char_differs, LESS | MORE)
+CHARACTER_COMPARISON(p_char_less, LESS)
+CHARACTER_COMPARISON(p_char_more, MORE)
+CHARACTER_COMPARISON(p_char_not_more, LESS | SAME)
+CHARACTER_COMPARISON(p_char_not_less, MORE | SAME)
+CHARACTER_COMPARISON(p_char_equal, SAME | FOLD)
+CHARACTER_COMPARISON(p_char_not_equal, LESS | MORE | FOLD)
+CHARACTER_COMPARISON(p_char_lessp, LESS | FOLD)
+CHARACTER_COMPARISON(p_char_greaterp, MORE | FOLD)
+CHARACTER_COMPARISON(p_char_not_greaterp, LESS | SAME | FOLD)
+CHARACTER_COMPARISON(p_char_not_lessp, MORE | SAME | FOLD)
+
+/* CHARACTER: the character that a string or a symbol of one character
+ * stands for, and a character itself. */
+PRIMITIVE(p_character)
+{
+    lisp x = lisp_plain(argv[0]);
+    const struct lisp_string *s = NULL;
+
+    if (lisp_is_character(x))
+        return x;
+    if (lisp_is(x, LISP_STRING))
+        s = lisp_as_string(x);
+    else if (lisp_is_symbol(x))
+        s = lisp_as_string(lisp_as_symbol(x)->name);
+    if (s && lisp_length(s->header) == 1)
+        return lisp_character(s->chars[0]);
+    return lisp_wants("a character, or a string or a symbol of one character", "CHARACTER", argv[0]);
+}
+
+/* CHAR-NAME and NAME-CHAR: the name that the printer writes after #\ for
+ * a character which no ink shows, and the character that the reader takes
+ * such a name for (lisp_character_names, read.c). A control character
+ * that the table has no name for is U+ and its code in hexadecimal, as
+ * the printer writes it. A character that ink shows has no name, and a
+ * name that nothing has is NIL. NAME-CHAR takes a name in either case. */
+PRIMITIVE(p_char_name)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    uint32_t code, name[LISP_TOKEN_MAX];
+    uint64_t length = 0;
+
+    if (!lisp_is_character(argv[0]))
+        return lisp_wants("a character", "CHARACTER", argv[0]);
+    code = lisp_character_code(argv[0]);
+    for (const struct lisp_character_name *n = lisp_character_names; n->name; n++)
+        if (n->code == code) {
+            while (n->name[length]) {
+                name[length] = (uint8_t)n->name[length];
+                length++;
+            }
+            return lisp_make_string(name, length);
+        }
+    if (code >= ' ' && !(code >= 0x7f && code < 0xa0))
+        return NIL;
+    name[length++] = 'U';
+    name[length++] = '+';
+    if (code >= 0x10)
+        name[length++] = (uint8_t)digits[code >> 4];
+    name[length++] = (uint8_t)digits[code & 0xf];
+    return lisp_make_string(name, length);
+}
+
+PRIMITIVE(p_name_char)
+{
+    lisp string = string_of(argv[0]);
+    const struct lisp_string *s;
+    uint64_t length;
+
+    if (!string)
+        return NIL;
+    s = lisp_as_string(string);
+    length = lisp_length(s->header);
+    for (const struct lisp_character_name *n = lisp_character_names; n->name; n++) {
+        uint64_t i = 0;
+
+        while (i < length && n->name[i] && upper(s->chars[i]) == upper((uint8_t)n->name[i]))
+            i++;
+        if (i == length && !n->name[i])
+            return lisp_character(n->code);
+    }
+    if (length > 2 && upper(s->chars[0]) == 'U' && s->chars[1] == '+') {
+        uint32_t code = 0;
+
+        for (uint64_t i = 2; i < length; i++) {
+            uint32_t c = upper(s->chars[i]);
+
+            if (c >= '0' && c <= '9')
+                code = code * 16 + (c - '0');
+            else if (c >= 'A' && c <= 'F')
+                code = code * 16 + (c - 'A' + 10);
+            else
+                return NIL;
+            if (code >= LISP_CODE_LIMIT)
+                return NIL;
+        }
+        if ((code & ~0x7ffu) != 0xd800)
+            return lisp_character(code);
+    }
+    return NIL;
+}
+
 /* What kind of character a character is. A capital is a character that
  * lower changes and a small letter one that upper changes, so these know
  * the letters that those two know and no others: the letters of ASCII,
@@ -2805,12 +3036,23 @@ PRIMITIVE(p_package_use_list)
     return list;
 }
 
+/* Whether a symbol is one of the package's shadowing symbols: one that
+ * SHADOW or SHADOWING-IMPORT put there to hide what the package would
+ * otherwise take from the packages it uses. */
+static int shadows(lisp package, lisp symbol)
+{
+    for (lisp s = lisp_as_package(package)->shadowing; s != NIL; s = lisp_as_cons(s)->cdr)
+        if (lisp_as_cons(s)->car == symbol)
+            return 1;
+    return 0;
+}
+
 /* One package comes to use another: the external symbols of the other can
  * be had in it by their names from then on. A name must go on standing for
  * one symbol there, so the other package is refused when it offers a name
  * that the package has for another symbol, its own or one that it takes
- * from a package it uses already. Nothing has changed then. Says 0 after
- * failing. */
+ * from a package it uses already, unless that symbol is a shadowing one,
+ * which wins. Nothing has changed then. Says 0 after failing. */
 static int use_package(lisp used, lisp package)
 {
     struct lisp_package *p = lisp_as_package(package);
@@ -2834,7 +3076,7 @@ static int use_package(lisp used, lisp package)
 
             if (lisp_find_symbol(package, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header),
                                  &other) != LISP_ABSENT &&
-                other != offered->items[i]) {
+                other != offered->items[i] && !shadows(package, other)) {
                 lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
                              "the package ~A cannot use the package ~A: ~A would name two symbols there, ~S and ~S",
                              p->name, lisp_as_package(used)->name, name, other, offered->items[i]);
@@ -2914,19 +3156,344 @@ static lisp with_symbols(lisp table, lisp list)
     return list;
 }
 
+/* The symbols that a package takes from the packages it uses, in front of
+ * a list: every external symbol of theirs that its own name finds in the
+ * package. One that a symbol of the package's own hides is not among
+ * them, and one that two of the used packages offer comes once, for the
+ * first of them. */
+static lisp with_inherited(lisp package, lisp list)
+{
+    for (lisp uses = lisp_as_package(package)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr) {
+        const struct lisp_vector *v = lisp_as_vector(lisp_as_package(lisp_as_cons(uses)->car)->external);
+        uint64_t slots = lisp_length(v->header) - 1;
+
+        for (uint64_t i = 1; i <= slots; i++)
+            if (v->items[i]) {
+                const struct lisp_string *name = lisp_as_string(lisp_as_symbol(v->items[i])->name);
+                lisp found, earlier, seen = 0;
+
+                if (lisp_find_symbol(package, name->chars, lisp_length(name->header), &found) != LISP_INHERITED ||
+                    found != v->items[i])
+                    continue;
+                for (earlier = lisp_as_package(package)->uses; earlier != uses && !seen;
+                     earlier = lisp_as_cons(earlier)->cdr)
+                    if (lisp_find_symbol(lisp_as_cons(earlier)->car, name->chars, lisp_length(name->header),
+                                         &found) == LISP_EXTERNAL)
+                        seen = found;
+                if (!seen)
+                    list = lisp_cons(v->items[i], list);
+            }
+    }
+    return list;
+}
+
 /* Every symbol that can be had by its name in a package: the package's
  * own, and the external ones of the packages that it uses. In a list of
  * the caller's own, which is what DO-SYMBOLS goes through. */
 PRIMITIVE(p_package_symbols)
 {
-    lisp package = package_of(argv[0]), list = NIL;
+    lisp package = package_of(argv[0]), list;
 
     if (!package)
         return NIL;
-    for (lisp uses = lisp_as_package(package)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr)
-        list = with_symbols(lisp_as_package(lisp_as_cons(uses)->car)->external, list);
+    list = with_inherited(package, NIL);
     list = with_symbols(lisp_as_package(package)->external, list);
     return with_symbols(lisp_as_package(package)->internal, list);
+}
+
+/* One part of them: the package's own that it keeps (:INTERNAL), its own
+ * that it offers (:EXTERNAL), or the ones it takes from the packages it
+ * uses (:INHERITED). In a list of the caller's own, which is what
+ * DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR go
+ * through (lisp/boot.lisp). */
+PRIMITIVE(p_package_part)
+{
+    lisp package = package_of(argv[0]);
+
+    if (!package)
+        return NIL;
+    if (argv[1] == lisp_symbol_in(lisp_roots.keyword, "INTERNAL", 1))
+        return with_symbols(lisp_as_package(package)->internal, NIL);
+    if (argv[1] == lisp_symbol_in(lisp_roots.keyword, "EXTERNAL", 1))
+        return with_symbols(lisp_as_package(package)->external, NIL);
+    if (argv[1] == lisp_symbol_in(lisp_roots.keyword, "INHERITED", 1))
+        return with_inherited(package, NIL);
+    return lisp_wants("one of :INTERNAL, :EXTERNAL and :INHERITED", "(MEMBER :INTERNAL :EXTERNAL :INHERITED)", argv[1]);
+}
+
+/* A copy of a list, for a caller who may do with it what he likes. */
+static lisp copy_of(lisp list)
+{
+    lisp copy = NIL, *tail = &copy;
+
+    for (; list != NIL; list = lisp_as_cons(list)->cdr) {
+        *tail = lisp_cons(lisp_as_cons(list)->car, NIL);
+        tail = &lisp_as_cons(*tail)->cdr;
+    }
+    return copy;
+}
+
+/* The other names of a package, and its shadowing symbols, each in a list
+ * of the caller's own. */
+PRIMITIVE(p_package_nicknames)
+{
+    lisp package = package_of(argv[0]);
+
+    return package ? copy_of(lisp_as_package(package)->nicknames) : NIL;
+}
+
+PRIMITIVE(p_package_shadowing_symbols)
+{
+    lisp package = package_of(argv[0]);
+
+    return package ? copy_of(lisp_as_package(package)->shadowing) : NIL;
+}
+
+/* The packages that the system is made of: COMMON-LISP, CLARA and
+ * CLARA.UNSAFE, whose symbols every file of the world reads by name. No
+ * function takes a symbol out of one of them or hides one there, as
+ * DELETE-PACKAGE deletes none of them. Says 0 after failing. */
+static int may_lose(lisp package, const char *who)
+{
+    if (package != lisp_roots.common_lisp && package != lisp_roots.clara && package != lisp_roots.unsafe)
+        return 1;
+    lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                 "~Z: the package ~A is one that the system cannot do without, and keeps its symbols as they are",
+                 who, lisp_as_package(package)->name);
+    return 0;
+}
+
+/* A keyword is external in KEYWORD and is its own value, which a symbol
+ * from elsewhere is not: so none comes into that package. Says 0 after
+ * failing. */
+static int may_take(lisp package, lisp symbol, const char *who)
+{
+    if (package != lisp_roots.keyword || lisp_as_symbol(symbol)->package == package)
+        return 1;
+    lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                 "~Z: ~S is no keyword, and the package KEYWORD takes no symbol from elsewhere", who, symbol);
+    return 0;
+}
+
+/* IMPORT: a symbol becomes one of the package's own, so that its name
+ * finds it there whatever the package uses. A name must go on standing for
+ * one symbol, so a symbol is refused when the package has another of that
+ * name, its own or one that it takes from a package it uses. */
+static int import_symbol(lisp symbol, lisp package)
+{
+    const struct lisp_string *name;
+    enum lisp_access access;
+    lisp other;
+
+    if (!lisp_is_symbol(symbol)) {
+        lisp_wants("a symbol", "SYMBOL", symbol);
+        return 0;
+    }
+    name = lisp_as_string(lisp_as_symbol(symbol)->name);
+    access = lisp_find_symbol(package, name->chars, lisp_length(name->header), &other);
+    if (access != LISP_ABSENT && other != symbol) {
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                     "IMPORT: the package ~A has the symbol ~S of that name already, and ~S would be a second one",
+                     lisp_as_package(package)->name, other, symbol);
+        return 0;
+    }
+    if (access == LISP_INTERNAL || access == LISP_EXTERNAL)
+        return 1;
+    if (!may_take(package, symbol, "IMPORT"))
+        return 0;
+    lisp_import(package, symbol);
+    return 1;
+}
+
+/* A symbol goes onto the list of the package's shadowing symbols, once. */
+static void shadow_with(lisp package, lisp symbol)
+{
+    if (!shadows(package, symbol))
+        lisp_as_package(package)->shadowing = lisp_cons(symbol, lisp_as_package(package)->shadowing);
+}
+
+/* SHADOW: the package's own symbol of a name, made if it has none, hides
+ * every symbol of that name which the package takes or comes to take
+ * from a package it uses. The name is a string, or a symbol or a
+ * character that stands for one. */
+static int shadow_name(lisp name, lisp package)
+{
+    lisp string = string_of(name);
+
+    if (!string)
+        return 0;
+    shadow_with(package, lisp_intern_own(package, lisp_as_string(string)->chars,
+                                         lisp_length(lisp_as_string(string)->header)));
+    return 1;
+}
+
+/* SHADOWING-IMPORT: the symbol becomes one of the package's own and a
+ * shadowing one, whatever stands in its way: a symbol of that name that
+ * was the package's own leaves the package first. */
+static int shadowing_import_symbol(lisp symbol, lisp package)
+{
+    const struct lisp_string *name;
+    enum lisp_access access;
+    lisp other;
+
+    if (!lisp_is_symbol(symbol)) {
+        lisp_wants("a symbol", "SYMBOL", symbol);
+        return 0;
+    }
+    name = lisp_as_string(lisp_as_symbol(symbol)->name);
+    access = lisp_find_symbol(package, name->chars, lisp_length(name->header), &other);
+    if ((access != LISP_INTERNAL && access != LISP_EXTERNAL) || other != symbol) {
+        if (!may_take(package, symbol, "SHADOWING-IMPORT"))
+            return 0;
+        if (access == LISP_INTERNAL || access == LISP_EXTERNAL) {
+            if (!may_lose(package, "SHADOWING-IMPORT"))
+                return 0;
+            lisp_unintern(package, other);
+        }
+        lisp_import(package, symbol);
+    }
+    shadow_with(package, symbol);
+    return 1;
+}
+
+/* UNEXPORT: a symbol that the package offers becomes one that it keeps.
+ * One that the package only keeps, or takes from a package it uses, stays
+ * as it is; one that its name does not find there is refused. */
+static int unexport_symbol(lisp symbol, lisp package)
+{
+    const struct lisp_string *name;
+    enum lisp_access access;
+    lisp found;
+
+    if (!lisp_is_symbol(symbol)) {
+        lisp_wants("a symbol", "SYMBOL", symbol);
+        return 0;
+    }
+    name = lisp_as_string(lisp_as_symbol(symbol)->name);
+    access = lisp_find_symbol(package, name->chars, lisp_length(name->header), &found);
+    if (access == LISP_ABSENT || found != symbol) {
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package, "UNEXPORT: ~S is not a symbol that the package ~A has",
+                     symbol, lisp_as_package(package)->name);
+        return 0;
+    }
+    if (access != LISP_EXTERNAL)
+        return 1;
+    if (package == lisp_roots.keyword) {
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                     "UNEXPORT: ~S is a keyword, and every keyword is external in the package KEYWORD", symbol);
+        return 0;
+    }
+    if (!may_lose(package, "UNEXPORT"))
+        return 0;
+    lisp_unexport(package, symbol);
+    return 1;
+}
+
+/* IMPORT, SHADOW, SHADOWING-IMPORT and UNEXPORT take one thing or a list
+ * of them, and then the package, which is the current one when nothing
+ * says. A list is gone through in its order, and what was done before a
+ * refusal stays done. */
+static lisp for_each_symbol(unsigned argc, lisp *argv, int (*each)(lisp item, lisp package))
+{
+    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), items = argv[0];
+
+    if (!package)
+        return NIL;
+    while (items != NIL) {
+        if (!each(lisp_is_cons(items) ? lisp_as_cons(items)->car : items, package))
+            return NIL;
+        items = lisp_is_cons(items) ? lisp_as_cons(items)->cdr : NIL;
+    }
+    return T;
+}
+
+PRIMITIVE(p_import)
+{
+    return for_each_symbol(argc, argv, import_symbol);
+}
+
+PRIMITIVE(p_shadow)
+{
+    return for_each_symbol(argc, argv, shadow_name);
+}
+
+PRIMITIVE(p_shadowing_import)
+{
+    return for_each_symbol(argc, argv, shadowing_import_symbol);
+}
+
+PRIMITIVE(p_unexport)
+{
+    return for_each_symbol(argc, argv, unexport_symbol);
+}
+
+/* UNINTERN: one of the package's own symbols leaves it, and T; NIL for a
+ * symbol that is not one of its own. A shadowing symbol is refused when
+ * two of the packages that are used offer different symbols of its name:
+ * without it the name would stand for both. */
+PRIMITIVE(p_unintern)
+{
+    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), symbol = argv[0], found, first = 0;
+    const struct lisp_string *name;
+    enum lisp_access access;
+
+    if (!package)
+        return NIL;
+    SYMBOL(symbol);
+    name = lisp_as_string(lisp_as_symbol(symbol)->name);
+    access = lisp_find_symbol(package, name->chars, lisp_length(name->header), &found);
+    if ((access != LISP_INTERNAL && access != LISP_EXTERNAL) || found != symbol)
+        return NIL;
+    if (!may_lose(package, "UNINTERN"))
+        return NIL;
+    if (shadows(package, symbol))
+        for (lisp uses = lisp_as_package(package)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr)
+            if (lisp_find_symbol(lisp_as_cons(uses)->car, name->chars, lisp_length(name->header), &found) ==
+                LISP_EXTERNAL) {
+                if (first && found != first)
+                    return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                                        "UNINTERN: without ~S the name would stand for two symbols in the package ~A, "
+                                        "~S and ~S",
+                                        symbol, lisp_as_package(package)->name, first, found);
+                first = found;
+            }
+    lisp_unintern(package, symbol);
+    return T;
+}
+
+/* RENAME-PACKAGE, with what lisp/boot.lisp made of its arguments: the
+ * package, its new name, a string, and its new nicknames, a list of
+ * strings. A name that another package has is refused, and so are the
+ * five packages that the substrate holds, which the system finds by their
+ * names. */
+PRIMITIVE(p_rename_package)
+{
+    lisp package = package_of(argv[0]);
+
+    if (!package)
+        return NIL;
+    if (package == lisp_roots.keyword || package == lisp_roots.common_lisp || package == lisp_roots.user ||
+        package == lisp_roots.clara || package == lisp_roots.unsafe)
+        return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                            "the package ~A is one that the system cannot do without, and keeps its name",
+                            lisp_as_package(package)->name);
+    for (unsigned i = 0; i < 2; i++)
+        for (lisp names = i ? argv[2] : lisp_cons(argv[1], NIL); names != NIL; names = lisp_as_cons(names)->cdr) {
+            const struct lisp_string *name;
+            lisp other;
+
+            if (!lisp_is_cons(names) || !lisp_is(lisp_as_cons(names)->car, LISP_STRING))
+                return lisp_wants("a list of strings for the names of a package",
+                                  lisp_is_cons(names) ? NULL : "LIST", names);
+            name = lisp_as_string(lisp_as_cons(names)->car);
+            other = lisp_find_package(name->chars, lisp_length(name->header));
+            if (other && other != package)
+                return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package, "there is a package named ~A already",
+                                    lisp_as_cons(names)->car);
+        }
+    lisp_as_package(package)->name = argv[1];
+    lisp_as_package(package)->nicknames = argv[2];
+    return package;
 }
 
 PRIMITIVE(p_export) /* a symbol or a list of them, and the package */
@@ -4685,6 +5252,12 @@ const struct lisp_primitive lisp_primitives[] = {
     { "/", p_divide, 1, LISP_MANY },
     { "FLOOR", p_floor, 1, 2 },
     { "TRUNCATE", p_truncate, 1, 2 },
+    { "CEILING", p_ceiling, 1, 2 },
+    { "ROUND", p_round, 1, 2 },
+    { "FFLOOR", p_ffloor, 1, 2 },
+    { "FTRUNCATE", p_ftruncate, 1, 2 },
+    { "FCEILING", p_fceiling, 1, 2 },
+    { "FROUND", p_fround, 1, 2 },
     { "MOD", p_mod, 2, 2 },
     { "REM", p_rem, 2, 2 },
     { "1+", p_add_one, 1, 1 },
@@ -4742,6 +5315,22 @@ const struct lisp_primitive lisp_primitives[] = {
     { "STRING-DOWNCASE", p_string_downcase, 1, 1 },
     { "CHAR-UPCASE", p_char_upcase, 1, 1 },
     { "CHAR-DOWNCASE", p_char_downcase, 1, 1 },
+    { "CHAR=", p_char_same, 1, LISP_MANY },
+    { "CHAR/=", p_char_differs, 1, LISP_MANY },
+    { "CHAR<", p_char_less, 1, LISP_MANY },
+    { "CHAR>", p_char_more, 1, LISP_MANY },
+    { "CHAR<=", p_char_not_more, 1, LISP_MANY },
+    { "CHAR>=", p_char_not_less, 1, LISP_MANY },
+    { "CHAR-EQUAL", p_char_equal, 1, LISP_MANY },
+    { "CHAR-NOT-EQUAL", p_char_not_equal, 1, LISP_MANY },
+    { "CHAR-LESSP", p_char_lessp, 1, LISP_MANY },
+    { "CHAR-GREATERP", p_char_greaterp, 1, LISP_MANY },
+    { "CHAR-NOT-GREATERP", p_char_not_greaterp, 1, LISP_MANY },
+    { "CHAR-NOT-LESSP", p_char_not_lessp, 1, LISP_MANY },
+    { "CHAR-INT", p_char_code, 1, 1 },
+    { "CHARACTER", p_character, 1, 1 },
+    { "CHAR-NAME", p_char_name, 1, 1 },
+    { "NAME-CHAR", p_name_char, 1, 1 },
     { "ALPHA-CHAR-P", p_alpha_char_p, 1, 1 },
     { "ALPHANUMERICP", p_alphanumericp, 1, 1 },
     { "UPPER-CASE-P", p_upper_case_p, 1, 1 },
@@ -4791,6 +5380,15 @@ const struct lisp_primitive lisp_primitives[] = {
     { "USE-PACKAGE", p_use_package, 1, 2 },
     { "UNUSE-PACKAGE", p_unuse_package, 1, 2 },
     { "%PACKAGE-SYMBOLS", p_package_symbols, 1, 1 },
+    { "%PACKAGE-PART", p_package_part, 2, 2 },
+    { "PACKAGE-NICKNAMES", p_package_nicknames, 1, 1 },
+    { "PACKAGE-SHADOWING-SYMBOLS", p_package_shadowing_symbols, 1, 1 },
+    { "IMPORT", p_import, 1, 2 },
+    { "SHADOW", p_shadow, 1, 2 },
+    { "SHADOWING-IMPORT", p_shadowing_import, 1, 2 },
+    { "UNEXPORT", p_unexport, 1, 2 },
+    { "UNINTERN", p_unintern, 1, 2 },
+    { "%RENAME-PACKAGE", p_rename_package, 3, 3 },
     { "%MAKE-PACKAGE", p_make_package, 3, 3 },
     { "INTERN", p_intern, 1, 2 },
     { "FIND-SYMBOL", p_find_symbol, 1, 2 },

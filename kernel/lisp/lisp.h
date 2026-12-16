@@ -103,6 +103,8 @@ struct lisp_package {
     lisp uses;      /* a list of packages: their external symbols can be had here by name */
     lisp internal;  /* its own symbols, in two tables (symbol.c): the ones it keeps */
     lisp external;  /* and the ones it offers to the packages that use it */
+    lisp shadowing; /* a list of its own symbols that SHADOW or SHADOWING-IMPORT put there: each hides the
+                       symbols of its name that the package would take from the packages it uses */
 };
 
 /* Whatever can be the function of a symbol. Which of the five it is sits
@@ -571,6 +573,11 @@ enum lisp_access lisp_find_symbol(lisp package, const uint32_t *name, uint64_t l
 lisp lisp_intern(lisp package, const uint32_t *name, uint64_t length); /* the symbol of that name there, made if need be */
 lisp lisp_symbol_in(lisp package, const char *name, int external); /* the same for a name in C, external if asked */
 int  lisp_export(lisp package, lisp symbol); /* one of the package's own becomes external; 0 when it is not one */
+void lisp_unexport(lisp package, lisp symbol); /* an external symbol of the package's becomes internal again */
+void lisp_import(lisp package, lisp symbol); /* a symbol becomes one of the package's own, which has none of that name */
+void lisp_unintern(lisp package, lisp symbol); /* one of the package's own symbols leaves it */
+lisp lisp_intern_own(lisp package, const uint32_t *name, uint64_t length); /* the package's own symbol of that name,
+                                                made if need be: never one that it takes from a package it uses */
 lisp lisp_current_package(void);
 
 /* read.c: text into objects. The text is UTF-8 and all of it is in memory:
@@ -655,7 +662,7 @@ enum lisp_float_error {
     LISP_FLOAT_DIVISION_BY_ZERO,
     LISP_FLOAT_INVALID,          /* zero divided by zero */
 };
-enum lisp_rounding { LISP_ROUND_DOWN, LISP_ROUND_TO_ZERO }; /* FLOOR, and TRUNCATE */
+enum lisp_rounding { LISP_ROUND_DOWN, LISP_ROUND_TO_ZERO, LISP_ROUND_UP, LISP_ROUND_NEAREST }; /* FLOOR, TRUNCATE, CEILING, ROUND */
 #define LISP_FLOAT_TEXT 32 /* characters that are room enough for any float as text */
 uint64_t lisp_float_of_integer(int wide, int64_t n);    /* the nearest float to an integer */
 uint64_t lisp_float_widen(uint32_t single);             /* a single float as the double float that it also is */
@@ -916,6 +923,9 @@ void lisp_unbind(unsigned to);
 #define lisp_attention lisp_machine.attention
 int  lisp_safe_point(void);                 /* for C that has waited: the evaluator's safe point. 0: return, an exit is
                                                under way */
+int  lisp_break_point(void);                /* for a long sum in C that holds objects: was the thread told to stop, or
+                                               Ctrl-C typed? 0: return, an exit is under way. Nothing is collected and
+                                               no other thread runs */
 int  lisp_unwinding(void);
 lisp lisp_fail(const char *control, ...);   /* an error: ~S and ~A take a lisp, ~X an integer for hexadecimal, ~Z a C
                                                string. Returns NIL, to be returned */
@@ -980,6 +990,7 @@ int  lisp_function_rebind(lisp function);               /* for an image: a funct
  * runtime, and it gives it up only at a safe point or to wait. */
 enum lisp_turn { LISP_GO_ON, LISP_STOP, LISP_BREAK };
 struct thread *lisp_first_thread(void (*main)(void));   /* the thread that the Lisp world starts on: it runs main */
+enum lisp_turn lisp_thread_told(int may_stop);          /* told to stop, or Ctrl-C: and nothing else is done */
 enum lisp_turn lisp_thread_safe_point(int may_stop);    /* from the evaluator's safe point: let another thread have its
                                                            turn, and say whether this one is to stop, or was interrupted */
 void lisp_thread_roots(void);                           /* for the collector: what the other threads hold */
