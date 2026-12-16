@@ -4642,6 +4642,22 @@ Rules:
   are of four million bits, half a megabyte each.
   `(clara.unsafe:heap-image)` says how long the heap is: ask it before
   and after a new entry that makes something large.
+- The session collects right after its long sums, with `(plusp
+  (cl::%collect))`. Keep that entry behind the last of them. The sums
+  leave the heap 7 MiB longer, and the next collection is due when as
+  much again has been made as is in use. Without the entry, what the
+  entries after them defined lay behind those 7 MiB, and the first boot
+  saved its world 1.7 MiB longer (issue #538). The x86_64 boots share
+  one disk of 34 MiB, and the upgrade boot of `make test
+  SANITIZE=undefined` then had no room for its second system: "the
+  volume is full: 2412 clusters are wanted, and 2408 are free", in the
+  first run of #537's checks. `(room)` before such an entry and at the
+  end of the session says how long the heap is.
+- Run `make test-x86_64 SANITIZE=undefined` before a pull request that
+  makes the kernels or the world larger. Its upgrade boot is the first
+  to run out of the x86_64 disk, and `make test` does not show it: with
+  its kernels the systems take 1.2 MiB less there. Issue #539 has what
+  room is left.
 - The session's print of a long integer prints it a hundred times, and
   that is its point. The break point keeps a thread on its way out from
   starting the next sum (`lisp_break_point`, kernel/lisp/eval.c), and

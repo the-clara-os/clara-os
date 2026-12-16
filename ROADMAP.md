@@ -8933,10 +8933,12 @@ Infrastructure, done:
       container, where 0.0.166 passes 16,955: 959 pass that did not, and
       none is lost. A run before it counted one less: one test's answer
       depends on the run.
-    - tools/session.txt has eight entries more. The three machines of
+    - tools/session.txt has nine entries more. The three machines of
       `make test` start a product, a division, a GENSYM, a print and a
       read of long integers, each in a loop, and type Ctrl-C. A variable
-      shows afterwards that no sum came to its end.
+      shows afterwards that no sum came to its end, and the last entry
+      collects: what the sums leave kept the heap 7 MiB longer, and
+      the first boot saved its world 1.7 MiB longer.
     - I took each look out of kernel/lisp/integer.c in turn, and the
       break point's part for a thread on its way out, and booted each of
       the six. Two passed at first. Without the break point's part, the
@@ -8960,6 +8962,13 @@ Infrastructure, done:
     - The manual's new examples are typed on a kernel with the rest of
       it.
     - `make test` passes in 909 s, and `make sanitize` in 115 s.
+    - The first run of the checks on GitHub failed in one job of
+      twelve, the x86_64 kernels that check themselves, at the upgrade
+      boot: its disk was four clusters short. `make test-x86_64
+      SANITIZE=undefined` failed there on the Mac too, 40 clusters
+      short, where 0.0.166 passes. With the session's collection it
+      passes, and the six mistakes that I planted in the long sums are
+      noticed as before.
   - **What I left.**
     - A name conflict offers no restart (issue #532).
     - EXPORT does not look at the packages that use the package (issue
@@ -8973,6 +8982,11 @@ Infrastructure, done:
       an image of it (issue #536). The session came to it before
       the digits looked first, and I did not find where the frames
       are.
+    - What is kept after a long computation lies behind it, and the
+      world is saved that long, as on 0.0.166 (issue #538).
+    - The upgrade boot of the x86_64 kernels that check themselves has
+      about 1.5 MiB left on its disk, and these nine versions took 1.1
+      (issue #539).
     - A letter beyond ASCII has no case for CHAR-EQUAL either (issues
       #205 and #382), DEFPACKAGE keeps no `:documentation` (issue
       #270), and READ-SEQUENCE reads no bytes (issue #505).

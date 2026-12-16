@@ -9763,6 +9763,18 @@ tenth changes nothing in the system.
   for each, twice, and x86_64 could not save its world afterwards
   (#536). GENSYM asks for the digits once, so the session stops a
   GENSYM too: there the look between two rows is the only one.
+- **The session collects after its sums.** The five entries leave the
+  heap 16,567 KiB long where it had 9,492, and the next collection is
+  due when as much again has been made as is in use. What the entries
+  after them defined lay behind those 7 MiB, and the first boot saved
+  its world 1.7 MiB longer. The x86_64 boots share one disk of 34 MiB.
+  With the kernels that check themselves the upgrade boot had no room
+  there for its second system: "the volume is full: 2412 clusters are
+  wanted, and 2408 are free", in the first run of this pull request's
+  checks. One entry behind the sums, `(plusp (cl::%collect))`, frees
+  them at once. The heap has its 9,492 KiB again, and the world is as
+  long as without the sums. What somebody at the prompt has of this is
+  #538, and the room that the upgrade boot has left is #539.
 - **What it leaves** is #533. The other threads wait for a long sum as
   they did. The window manager is one of them, and it hears the keys of
   a window: a sum that was typed in a REPL window does not get its
@@ -9800,6 +9812,10 @@ tenth changes nothing in the system.
 - #536: after a primitive filled the heap, x86_64 has no page frames
   for an image of it. I found no way to see it on 0.0.166, and not
   where the frames are.
+- #538: what is kept after a long computation lies behind it, and the
+  world is saved that long. 0.0.166 does that too.
+- #539: the upgrade boot of the x86_64 kernels that check themselves has
+  about 1.5 MiB left on its disk. These nine versions took 1.1 MiB.
 - #205 and #382: a letter beyond ASCII has no case, for CHAR-EQUAL and
   its five as for CHAR-UPCASE.
 - #270: DOCUMENTATION, which would keep what DEFPACKAGE's
@@ -9825,10 +9841,10 @@ tenth changes nothing in the system.
   where 0.0.166 passes 16,955: 959 pass that did not, and none is lost.
   A run before it counted one less: one test's answer depends on the
   run.
-- tools/session.txt has eight entries more. The three machines of `make
+- tools/session.txt has nine entries more. The three machines of `make
   test` start a product, a division, a GENSYM, a print and a read of
   long integers, each in a loop, and type Ctrl-C. A variable shows
-  afterwards that no sum came to its end.
+  afterwards that no sum came to its end, and the last entry collects.
 - I took each look out of kernel/lisp/integer.c in turn, and the break
   point's part for a thread on its way out, and booted each of the six.
   Two passed at first. Without the break point's part, the print that
@@ -9851,6 +9867,12 @@ tenth changes nothing in the system.
   and tools/language.txt 8.
 - The manual's new examples are typed on a kernel with the rest of it.
 - `make test` passes in 909 s, and `make sanitize` in 115 s.
+- The first run of the checks on GitHub failed in one job of twelve,
+  the x86_64 kernels that check themselves, at the upgrade boot: its
+  disk was four clusters short. `make test-x86_64 SANITIZE=undefined`
+  failed there on the Mac too, 40 clusters short, where 0.0.166
+  passes. With the session's collection it passes, and the six
+  mistakes that I planted in the long sums are noticed as before.
 - I ran the script in throwaway containers of CI's image. With the
   sources as they are it installs at the first try. With none it tries
   three times, writes the annotation and fails. With sources that come

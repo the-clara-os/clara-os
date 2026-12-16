@@ -163,6 +163,8 @@ error: interrupted from the keyboard
 error: interrupted from the keyboard
 > *sum*
 (NIL 4194306)
+> (plusp (cl::%collect))                                                 ; what the sums left is freed here, before anything is made behind it
+T
 > (list (fact 5) 'still 'here)
 (120 STILL HERE)
 > (defvar *threads* (length (clara:all-threads)))
