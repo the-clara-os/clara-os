@@ -16,6 +16,7 @@
 ;;; COMMON-LISP until it is exported, and only an external one is the
 ;;; symbol that the other packages mean by it.
 (export '(when unless and or cond case ecase otherwise return prog1 psetq
+          variable structure compiler-macro type
           dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
@@ -3091,7 +3092,8 @@
         (setq symbols (cons (%symbol-in name (car clause)) symbols))))))
 
 (defun %defpackage (name options)
-  (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil))
+  (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil)
+        (text nil))
     (dolist (option options)
       (case (car option)
         (:nicknames (setq nicknames (append nicknames (cdr option))))
@@ -3101,7 +3103,8 @@
         (:shadowing-import-from (setq shadowing (cons (cdr option) shadowing)))
         (:import-from (setq imports (cons (cdr option) imports)))
         (:intern (setq interns (append interns (cdr option))))
-        ((:size :documentation) nil)
+        (:size nil)
+        (:documentation (setq text (car (cdr option))))
         (t (error "DEFPACKAGE with ~S, which is not here yet" (car option)))))
     ;; What the options name in other packages is found before the package
     ;; is made: a form that names what is not there makes nothing.
@@ -3118,6 +3121,9 @@
         (intern (string symbol) package))
       (dolist (symbol exports)
         (export (intern (string symbol) package) package))
+      ;; what :DOCUMENTATION wrote is the text of the package (DOCUMENTATION, lisp/clos.lisp)
+      (when (and text (fboundp 'documentation))
+        (setf (documentation package t) text))
       package)))
 
 (defmacro defpackage (name &rest options)
@@ -3435,10 +3441,16 @@
                       (funcall ,printer object stream))))
             ',name))))))
 
+;; A text before the slots says what the structure is, and DOCUMENTATION
+;; keeps it (lisp/clos.lisp).
 (defmacro defstruct (name &rest slots)
-  (%defstruct (if (consp name) (car name) name)
-              (if (consp name) (cdr name))
-              (if (stringp (car slots)) (cdr slots) slots)))
+  (let ((form (%defstruct (if (consp name) (car name) name)
+                          (if (consp name) (cdr name))
+                          (if (stringp (car slots)) (cdr slots) slots))))
+    (if (stringp (car slots))
+        `(prog1 ,form
+           (setf (documentation ',(if (consp name) (car name) name) 'structure) ,(car slots)))
+        form)))
 
 ;;; Conditions
 ;;;
@@ -5867,7 +5879,7 @@
 ;;; that makes a compiled function of a LAMBDA form and a name, and one
 ;;; that lists the instructions of a function.
 
-(defvar %compiler nil) ; the three functions, in a list, once a compiler has said that it is there
+(defvar %compiler nil) ; the four functions, in a list, once a compiler has said that it is there
 
 ;; A definition as a compiled function: a LAMBDA form is compiled, and so
 ;; is a function that is not compiled yet, from the form that it was made
@@ -5885,6 +5897,14 @@
              (if closure
                  (error "~S was made where variables or local functions were in sight, and holds on to them: the compiler takes a function that stands by itself" definition)
                  (funcall (car %compiler) form (or own name)))))))
+
+;; The text that the body of a compiled function began with, or NIL: the
+;; compiler keeps it with the function's code, which has no body left to
+;; read (DOCUMENTATION, lisp/clos.lisp).
+(defun %compiled-text (function)
+  (let ((text (cadddr %compiler)))
+    (if text
+        (funcall text function))))
 
 ;; The symbol whose function a name stands for: the name when it is a
 ;; symbol, and for (SETF name) the symbol in which that function lives
@@ -6527,13 +6547,14 @@
 
 ;; A compiler says that it is there: COMPILE makes a compiled function of a
 ;; LAMBDA form and a name, which may be NIL, LIST writes the instructions
-;; of a function out, and EVALUATE gives the values of a form, having
-;; compiled it. From then on the first two are what COMPILE and DISASSEMBLE
+;; of a function out, EVALUATE gives the values of a form, having compiled
+;; it, and TEXT gives the text that the body of a compiled function began
+;; with. From then on the first two are what COMPILE and DISASSEMBLE
 ;; call, and the third is what EVAL is, and what LOAD does with every form
 ;; that it reads (kernel/lisp/eval.c): whatever is typed or loaded is
 ;; compiled before it runs.
-(defun provide-compiler (&key compile list evaluate)
-  (setq cl::%compiler (if compile (list compile list evaluate)))
+(defun provide-compiler (&key compile list evaluate text)
+  (setq cl::%compiler (if compile (list compile list evaluate text)))
   nil)
 
 ;; The machine's entropy device says that it is there (lisp/random.lisp):

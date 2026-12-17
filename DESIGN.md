@@ -10618,6 +10618,74 @@ a kernel, and which SBCL answers alike with `sb-mop:` for
 `clara.mop:`. What SBCL does otherwise on purpose is asked of
 lisp/clos.lisp alone (lisp/host/tests.lisp).
 
+## DOCUMENTATION and DESCRIBE (decided for issue #270, 2026-12-17, 0.0.184)
+
+- **A text is kept with the thing where the thing has a place.** A
+  class, a slot, a generic function, a method and a method combination
+  are structures of lisp/clos.lisp, and each has a field for its text.
+  A function that is no generic function has its text where it was
+  written: `function-lambda-expression` gives its body, and the string
+  at its head is the text, so a DEFUN costs nothing for it.
+- **The compiler keeps the text of a compiled function.** Such a
+  function has no body left, and a kernel compiles whatever is typed or
+  loaded, so at a kernel every DEFUN lost its text. The last constant
+  of a function's code is `(mark . text)` now, where the mark is an
+  object that no program can write (`*text-mark*`, lisp/compiler.lisp).
+  No instruction names that constant, and a function without a text
+  pays nothing. The other ways: a fourteenth part of the code vector,
+  which every function pays for and the kernel's check has to know; a
+  table by function, which holds every function that was ever defined
+  with a text. lisp/boot.lisp finds the reader through
+  CLARA:PROVIDE-COMPILER, as it finds the compiler's other functions.
+- **The rest is in one table.** `*texts*` is an EQUAL table. Its keys
+  are an object, a function or a package, or `(kind . name)` for a name
+  as a variable, a place for SETF, a compiler macro, and a type or a
+  structure that has no class. SETF of a function's text writes there,
+  and that entry comes before the body, so NIL can be written too.
+  A function with an entry is held by the table. I took that: SETF of
+  a function's text is rare, and a definition writes no entry.
+- **One method each.** DOCUMENTATION and its SETF function are generic
+  functions with one method for any object and any kind, which goes by
+  `text-place`. SBCL has 28 methods for the same. A program's methods
+  come before that one.
+- **What a new definition does to an old text** is SBCL's. DEFGENERIC
+  says the text also by writing none. DEFCLASS, DEFTYPE, DEFSTRUCT and
+  DEFPACKAGE keep the old text when they write none.
+- **Where this differs from SBCL on purpose.** A name as a STRUCTURE
+  has the text of a structure only; SBCL gives the text of any class.
+  The kinds SETF and COMPILER-MACRO keep what they are given; SBCL
+  keeps a text only where such a thing is defined. A `:documentation`
+  that is no text is refused everywhere; SBCL takes one in DEFGENERIC.
+  A compiled function keeps the text of its body; SBCL 2.6.10 gave
+  NIL after `(compile 'name)`.
+- **DESCRIBE's words are this system's.** The first line says what the
+  object is, the text stands under it, set in by two columns, and then
+  comes what the object is made of. One method for any object writes
+  the language's own kinds by cases, and six more write an instance, a
+  class, a generic function, a method, a slot and a method combination.
+  A structure is written as the printer writes it, which shows its
+  slots.
+- **Four names of the language were not exported.** VARIABLE and TYPE
+  were symbols inside COMMON-LISP, and STRUCTURE and COMPILER-MACRO
+  were not there. lisp/boot.lisp exports the four now.
+- **A session can show a line that is set in.** tools/boottest.sh
+  typed every line of a session that begins with two spaces, as a form
+  that goes on, so no session could show what DESCRIBE or the pretty
+  printer set in. Such a line is typed now only after a typed line;
+  after a line of the kernel's it is the kernel's. No session had such
+  a line. The first line of an answer still cannot begin that way.
+- **What it leaves** is #569: DEFVAR, DEFPARAMETER, DEFCONSTANT and
+  DEFMACRO are forms of the kernel and pass over their text.
+- **How I checked it.** ROADMAP.md has the numbers ("DOCUMENTATION
+  and DESCRIBE"). The second opinion is SBCL: tools/objects.txt has 55
+  new entries, which lisp/clos.lisp answers to the letter under SBCL
+  and at a kernel, and which SBCL's own object system answers alike;
+  tools/language.txt has 29, for the texts that lisp/boot.lisp and the
+  compiler keep. DESCRIBE's words are asked of lisp/clos.lisp alone
+  (lisp/host/tests.lisp). The host program that answers a single form
+  does not compile it, so it never showed that a compiled function
+  lost its text: the manual's session at a kernel did.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

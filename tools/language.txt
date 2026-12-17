@@ -4774,3 +4774,66 @@ T
 #C(-0.0 0.0)
 > (atan #c(0.0 -0.0))
 #C(0.0 -0.0)
+> (defun plainly (x) "A plain function." x)
+PLAINLY
+> (list (documentation 'plainly 'function) (documentation #'plainly t) (documentation #'plainly 'function))
+("A plain function." "A plain function." "A plain function.")
+> (setf (documentation 'plainly 'function) "Plainer.")
+"Plainer."
+> (list (documentation 'plainly 'function) (documentation #'plainly t))
+("Plainer." "Plainer.")
+> (defun barely (x) x)
+BARELY
+> (list (documentation 'barely 'function) (documentation #'barely t))
+(NIL NIL)
+> (setf (documentation #'barely t) "No longer bare.")
+"No longer bare."
+> (list (documentation 'barely 'function) (documentation #'barely t))
+("No longer bare." "No longer bare.")
+> (progn (defun barely (x) "Defined again." x) (documentation 'barely 'function))
+"Defined again."
+> (progn (setf (documentation 'plainly 'function) nil) (documentation 'plainly 'function))
+NIL
+> (list (documentation 'no-such-function-270 'function) (setf (documentation 'no-such-function-270 'function)
+  "For nothing.") (documentation 'no-such-function-270 'function))
+(NIL "For nothing." "For nothing.")
+> (list (documentation '*never-defined-270* 'variable) (setf (documentation '*never-defined-270* 'variable)
+  "Not defined.") (documentation '*never-defined-270* 'variable))
+(NIL "Not defined." "Not defined.")
+> (defstruct casket "A casket." lid)
+CASKET
+> (list (documentation 'casket 'structure) (documentation 'casket 'type) (documentation (find-class 'casket) t))
+("A casket." "A casket." "A casket.")
+> (setf (documentation 'casket 'structure) "A box.")
+"A box."
+> (list (documentation 'casket 'structure) (documentation 'casket 'type) (documentation (find-class 'casket) t))
+("A box." "A box." "A box.")
+> (defstruct (pair-270 (:type list)) "A pair." left)
+PAIR-270
+> (list (documentation 'pair-270 'structure) (documentation 'pair-270 'type))
+("A pair." NIL)
+> (deftype handful () "A small number." '(integer 0 9))
+HANDFUL
+> (list (documentation 'handful 'type) (typep 3 'handful) (documentation 'handful 'structure))
+("A small number." T NIL)
+> (progn (setf (documentation 'handful 'type) "Up to nine.") (documentation 'handful 'type))
+"Up to nine."
+> (progn (deftype handful () '(integer 0 9)) (documentation 'handful 'type))
+"Up to nine."
+> (progn (defpackage "TEXTS270" (:use) (:documentation "A package's text.")) (documentation (find-package
+  "TEXTS270") t))
+"A package's text."
+> (progn (setf (documentation (find-package "TEXTS270") t) "Other.") (documentation (find-package "TEXTS270")
+  t))
+"Other."
+> (documentation (lambda (x) "A lambda's text." x) t)
+"A lambda's text."
+> (documentation (lambda (x) x "Only this.") t)
+NIL
+> (documentation (lambda (x) (declare (ignorable x)) "After a declaration." x) 'function)
+"After a declaration."
+> (list (documentation 'car 'setf) (documentation 'car 'compiler-macro) (documentation '(setf car) 'function)
+  (documentation 'plainly 'nothing-known) (documentation 12 t))
+(NIL NIL NIL NIL NIL)
+> (setf (documentation 'plainly 'function) 12)
+error: the documentation of PLAINLY is to be 12: a text can be, or NIL for none

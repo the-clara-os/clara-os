@@ -200,10 +200,14 @@ fi
 # other device of the machine.
 dd if=/dev/zero of="$scratch" bs=1024 count=1024 2> /dev/null
 
-# A session is a transcript. The lines that begin with a prompt, "> " or
-# the two spaces of a form that goes on, are what gets typed, without the
-# prompt, and Ctrl-D after the last one ends the kernel's reading. The
-# lines that begin with ^ are not part of what the kernel says:
+# A session is a transcript. The lines that begin with a prompt, "> ",
+# are what gets typed, without the prompt, and so are the lines after
+# such a line that begin with the two spaces of a form that goes on.
+# Ctrl-D after the last one ends the kernel's reading. A line that begins
+# with two spaces after a line of the kernel's is the kernel's as well:
+# what DESCRIBE and the pretty printer set in. Only the first line of an
+# answer cannot begin that way. The lines that begin with ^ are not part
+# of what the kernel says:
 #   ^C          Ctrl-C on the serial port, for the form in the line before
 #               it, which never ends by itself.
 #   ^A text     the text is typed on the serial port like the lines after a
@@ -278,6 +282,7 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
     /^\^R$/     { part++; boots++; print boots + 1 > (out "." part ".boots"); commands = 0; next }
     /^\^W /     { part++; print substr($0, 4) > (out "." part ".grep"); commands = 0; next }
     /^\^H /     { next }
+    /^  / && !form { before = $0; next }
     /^[> ] /    { if (keyboard) {
                       for (i = 3; i <= length($0); i++)
                           print "sendkey " keyname(substr($0, i, 1)) > (out "." part ".monitor")
@@ -287,8 +292,8 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
                       if (commands) begin_part(last)
                       print substr($0, 3) > (out "." part)
                   }
-                  last = $0 }
-                { before = $0 }
+                  last = $0; before = $0; form = 1; next }
+                { before = $0; form = 0 }
     END         { if (goes) exit 0 # the machine turns itself off, and nothing ends the reading
                   if (commands) {
                       print "tools/boottest.sh: a session cannot end with a ^M or a ^T line: Ctrl-D would not wait for it" > "/dev/stderr"

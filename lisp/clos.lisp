@@ -51,7 +51,7 @@
           class-of find-class class-name typep type-of typecase etypecase
           subtypep deftype check-type coerce upgraded-complex-part-type
           unsigned-byte signed-byte simple-vector simple-array simple-string
-          print-object print-unreadable-object
+          print-object print-unreadable-object documentation describe describe-object
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
           number real integer fixnum bignum ratio symbol keyword boolean
@@ -208,7 +208,8 @@
   self                       ; of such a class: an instance of its class, which holds the slots that the class has as one
   meta                       ; true when its instances are classes: STANDARD-CLASS, and every class below it
   (settled 0)                ; the count at which its instances last got the slots that they have
-  prototype)                 ; an instance of it that nothing filled, once one was asked for
+  prototype                  ; an instance of it that nothing filled, once one was asked for
+  documentation)             ; the text that its definition wrote about it, or NIL
 
 (defstruct slot
   name
@@ -219,7 +220,8 @@
   initform                   ; the form for the value that it begins with, as it was written
   (type t)                   ; what :TYPE said of it, which no value is held against
   readers                    ; of a slot as a class's own definition has it: the names of the functions that read it,
-  writers)                   ; and of the ones that write it
+  writers                    ; and of the ones that write it
+  documentation)             ; the text that the definition wrote about it, or NIL
 
 (defstruct standard-generic-function
   name
@@ -235,7 +237,8 @@
   (combination 'standard)    ; the name of the method combination, the way in which its methods are put together,
   options                    ; and what DEFGENERIC wrote after that name
   order                      ; the places of the arguments in the order in which their classes count: NIL for left to right
-  combined)                  ; (methods . function): what a list of methods comes to under another combination than STANDARD
+  combined                   ; (methods . function): what a list of methods comes to under another combination than STANDARD
+  documentation)             ; the text that DEFGENERIC wrote about it, or NIL
 
 (defstruct standard-method
   generic-function
@@ -244,7 +247,8 @@
   lambda-list
   function
   next                       ; true when the function wants to be told which methods come after it
-  keys)                      ; the keywords that it takes, T for any, NIL for none
+  keys                       ; the keywords that it takes, T for any, NIL for none
+  documentation)             ; the text at the head of its body, or NIL
 
 ;; A method combination, which is a way of putting together the methods
 ;; that fit a call. STANDARD has neither an operator nor a function.
@@ -254,8 +258,44 @@
   identity                   ; and whether one method by itself goes without it
   groups                     ; of one that the long form made: for each of its groups which methods are in it, patterns
                              ; for what stands before a method's parameters or the name of a function that is asked,
-  function)                  ; and a function of the generic function, the methods that fit and what DEFGENERIC wrote
+  function                   ; and a function of the generic function, the methods that fit and what DEFGENERIC wrote
                              ; after the name, which gives the form that those methods come to
+  documentation              ; the text that its definition wrote about it, or NIL
+  descriptions)              ; (group . text) for each group of the long form that has a :DESCRIPTION
+
+;;; Texts, where they are kept
+;;;
+;;; A definition can say in a text what it defines: the string at the head
+;;; of a body, or what :DOCUMENTATION wrote. A class, a slot, a generic
+;;; function, a method and a method combination keep theirs themselves
+;;; (DOCUMENTATION, below). The others are kept here, under the object or
+;;; under (kind . name): the text that a function was given after it was
+;;; made, the text of a package, and what a name is said to be as a
+;;; variable, as a place for SETF, as a compiler macro, and as a type or a
+;;; structure that has no class. A function that has a text here is held
+;;; by it, as a name is.
+(defvar *texts* (make-hash-table :test 'equal))
+
+(defun keep-text (key text)
+  (if text
+      (setf (gethash key *texts*) text)
+      (remhash key *texts*))
+  text)
+
+;; The text at the head of a body: a string before the forms, which may
+;; stand among the declarations. A string that is the last form is the
+;; value of the body.
+(defun body-text (body)
+  (loop
+    (cond ((and (consp (car body)) (eq (car (car body)) 'declare))
+           (setq body (cdr body)))
+          (t (return (if (and (stringp (car body)) (cdr body)) (car body)))))))
+
+;; What :DOCUMENTATION wrote, which is a text or nothing.
+(defun a-text (text where name)
+  (unless (or (null text) (stringp text))
+    (error "~A ~S with the :DOCUMENTATION ~S, which is no text" where name text))
+  text)
 
 ;;; Classes
 
@@ -346,7 +386,9 @@
           (setf (slot-initargs own) (append (slot-initargs own) (list initarg)))))
       (unless (slot-initfunction own)
         (setf (slot-initfunction own) (slot-initfunction direct)
-              (slot-initform own) (slot-initform direct))))
+              (slot-initform own) (slot-initform direct)))
+      (unless (slot-documentation own)
+        (setf (slot-documentation own) (slot-documentation direct))))
     own))
 
 ;; The defaults of the keywords, the most specific class's first: (keyword
@@ -852,11 +894,11 @@
             (t (push (car rest) kept))))
     (when documentation
       (setq body (cdr body)))
-    `(define-type ',name
-       (lambda (&rest ,arguments)
-         ,@documentation
-         (let ,outside
-           (destructuring-bind ,(starred-parameters lambda-list) ,arguments ,@body))))))
+    `(prog1 (define-type ',name
+              (lambda (&rest ,arguments)
+                (let ,outside
+                  (destructuring-bind ,(starred-parameters lambda-list) ,arguments ,@body))))
+       ,@(if documentation `((keep-text '(type . ,name) ,(car documentation)))))))
 
 ;; (check-type place type): nothing when the value of the place is of the
 ;; type, and an error that says what it is and what it should be when it
@@ -1777,7 +1819,7 @@
                 (eq (car some) (car others)))
       (return nil))))
 
-(defun define-method (name qualifiers lambda-list specializers function next maker)
+(defun define-method (name qualifiers lambda-list specializers function next maker &optional documentation)
   (let* ((generic (ensure-generic name lambda-list maker nil))
          (counts (parameter-counts lambda-list)))
     (unless (and (= (car counts) (standard-generic-function-required generic))
@@ -1791,7 +1833,7 @@
            (method (make-standard-method :generic-function generic :qualifiers qualifiers
                                          :specializers specializers :lambda-list lambda-list
                                          :function function :next next
-                                         :keys (parameter-keys lambda-list))))
+                                         :keys (parameter-keys lambda-list) :documentation documentation)))
       (setf (standard-generic-function-methods generic)
             (cons method
                   (remove-if (lambda (other)
@@ -2382,7 +2424,7 @@
     (multiple-value-bind (lambda-list specializers) (parse-parameters (car rest))
       (multiple-value-bind (function next) (method-lambda name lambda-list (cdr rest))
         `(define-method ',name ',(reverse qualifiers) ',lambda-list (list ,@specializers)
-                        ,function ,next ,(maker-form name))))))
+                        ,function ,next ,(maker-form name) ,(body-text (cdr rest)))))))
 
 ;; The places of the arguments that have to be there, in the order in
 ;; which DEFGENERIC names their parameters after :ARGUMENT-PRECEDENCE-ORDER:
@@ -2424,7 +2466,7 @@
 ;; that have no place under the combination that it has now, which go:
 ;; no call could get past one, nothing else takes a method away, and a
 ;; world that is made again of what was typed refuses them as well.
-(defun define-generic (name lambda-list maker combination order)
+(defun define-generic (name lambda-list maker combination order &optional documentation)
   (let ((places (precedence-places name lambda-list order)))
     (check-combination name combination)
     (let ((generic (ensure-generic name lambda-list maker t))
@@ -2432,17 +2474,22 @@
       (setf (standard-generic-function-combination generic) (car combination)
             (standard-generic-function-options generic) (cdr combination)
             (standard-generic-function-order generic) places
+            (standard-generic-function-documentation generic) documentation
             (standard-generic-function-methods generic)
             (remove-if-not (lambda (method) (place-p known (standard-method-qualifiers method)))
                            (standard-generic-function-methods generic)))
       (tune generic))))
 
 (defmacro defgeneric (name lambda-list &rest options)
-  (let ((methods nil) (combination nil) (order nil))
+  (let ((methods nil) (combination nil) (order nil) (documentation nil))
     (dolist (option options)
       (cond ((and (consp option) (eq (car option) :method))
              (setq methods (append methods (list `(defmethod ,name ,@(cdr option))))))
-            ((and (consp option) (member (car option) '(:documentation declare))))
+            ((and (consp option) (eq (car option) :documentation))
+             (when documentation
+               (error "DEFGENERIC of ~S with ~S twice" name (car option)))
+             (setq documentation (a-text (cadr option) "DEFGENERIC of" name)))
+            ((and (consp option) (eq (car option) 'declare)))
             ((and (consp option) (member (car option) '(:method-combination :argument-precedence-order)))
              (cond ((null (cdr option))
                     (error "DEFGENERIC of ~S: ~S names nothing" name option))
@@ -2453,7 +2500,7 @@
                  (setq order (cdr option))))
             (t (error "DEFGENERIC with ~S, which is not here yet" option))))
     `(progn
-       (define-generic ',name ',lambda-list ,(maker-form name) ',(or combination '(standard)) ',order)
+       (define-generic ',name ',lambda-list ,(maker-form name) ',(or combination '(standard)) ',order ,documentation)
        ,@methods
        (function-named ',name))))
 
@@ -2461,26 +2508,30 @@
 ;; methods' values go to an operator, a function, a macro or a special
 ;; form, which is the name itself unless :OPERATOR names another.
 (defun short-combination (name options)
-  (let ((operator name) (identity nil))
+  (let ((operator name) (identity nil) (documentation nil))
     (do ((rest options (cddr rest))) ((null rest))
       (cond ((null (cdr rest))
              (error "DEFINE-METHOD-COMBINATION of ~S: ~S has no value" name (car rest)))
             ((eq (car rest) :operator) (setq operator (cadr rest)))
             ((eq (car rest) :identity-with-one-argument) (setq identity (cadr rest)))
-            ((not (eq (car rest) :documentation))
+            ((eq (car rest) :documentation)
+             (setq documentation (a-text (cadr rest) "DEFINE-METHOD-COMBINATION of" name)))
+            (t
              (error "DEFINE-METHOD-COMBINATION of ~S with ~S: its short form takes :OPERATOR, :IDENTITY-WITH-ONE-ARGUMENT and :DOCUMENTATION"
                     name (car rest)))))
     (unless (and operator (symbolp operator))
       (error "DEFINE-METHOD-COMBINATION of ~S: ~S cannot be its operator, which is the name of a function, a macro or a special form"
              name operator))
-    `(define-combination ',name ',operator ',identity nil nil)))
+    `(define-combination ',name ',operator ',identity nil nil ,documentation)))
 
 ;; A group of the long form as it is written, (name pattern... option
 ;; value...) or (name function option value...), taken apart: the name,
 ;; which methods are in it, the patterns or the name of the function, and
-;; forms for the order of its methods and for whether it has to have one.
+;; forms for the order of its methods and for whether it has to have one,
+;; and the text that :DESCRIPTION wrote about it.
 (defun group-parts (combination specifier)
-  (let ((which nil) (rest (if (consp specifier) (cdr specifier))) (order :most-specific-first) (required nil) (good t))
+  (let ((which nil) (rest (if (consp specifier) (cdr specifier))) (order :most-specific-first) (required nil) (good t)
+        (description nil))
     (loop
       (when (or (atom rest) (member (car rest) '(:description :order :required)))
         (return))
@@ -2491,13 +2542,14 @@
     (do ((rest rest (cddr rest))) ((null rest))
       (cond ((eq (car rest) :order) (setq order (cadr rest)))
             ((eq (car rest) :required) (setq required (cadr rest)))
-            ((not (eq (car rest) :description)) (setq good nil))))
+            ((eq (car rest) :description) (setq description (cadr rest)))
+            (t (setq good nil))))
     (unless (and good (consp specifier) (car specifier) (symbolp (car specifier)) which
                  (or (symbolp which)
                      (every (lambda (pattern) (or (listp pattern) (eq pattern '*))) which)))
       (error "DEFINE-METHOD-COMBINATION of ~S: ~S is no group of methods, which is written (name pattern... option value...)"
              combination specifier))
-    (list (car specifier) which order required)))
+    (list (car specifier) which order required description)))
 
 ;; DEFINE-METHOD-COMBINATION in its long form, (name lambda-list (group...)
 ;; form...): the forms make the form that the methods come to, with the
@@ -2508,7 +2560,7 @@
 ;; function.
 (defun long-combination (name lambda-list specifiers body)
   (let ((specs (mapcar (lambda (specifier) (group-parts name specifier)) specifiers))
-        (entries nil) (variable nil) (declarations nil) (place -1)
+        (entries nil) (variable nil) (declarations nil) (place -1) (documentation nil)
         (generic (gensym)) (methods (gensym)) (options (gensym)) (sorted (gensym)))
     (loop
       (let ((first (car body)))
@@ -2522,7 +2574,8 @@
                (setq declarations (append declarations (list first))
                      body (cdr body)))
               ((and (stringp first) (cdr body))
-               (setq body (cdr body)))
+               (setq documentation (or documentation first)
+                     body (cdr body)))
               (t (return)))))
     `(define-combination ',name nil nil ',(mapcar #'cadr specs)
        (lambda (,generic ,methods ,options)
@@ -2539,7 +2592,9 @@
                          ,@(mapcar (lambda (entry) `(,(car entry) ',(cadr entry))) entries))
                     ,@declarations
                     (with-arguments (progn ,@body) ',entries ,generic)))
-                ,options)))))
+                ,options))
+       ,documentation
+       ',(mapcan (lambda (spec) (if (nth 4 spec) (list (cons (car spec) (nth 4 spec))))) specs))))
 
 (defmacro define-method-combination (name &rest rest)
   (unless (and name (symbolp name))
@@ -2550,10 +2605,14 @@
 
 ;; What DEFINE-METHOD-COMBINATION comes to. The combinations that the
 ;; language begins with keep their meaning, as its functions do.
-(defun define-combination (name operator identity groups function)
+(defun define-combination (name operator identity groups function &optional documentation descriptions)
   (when (and (system-name-p name) (not (keywordp name)))
     (error "~S is a name of the system's, and cannot be defined as a method combination" name))
-  (install-combination name operator identity groups function))
+  (install-combination name operator identity groups function)
+  (let ((combination (get name 'method-combination)))
+    (setf (method-combination-documentation combination) documentation
+          (method-combination-descriptions combination) descriptions))
+  name)
 
 ;; CALL-METHOD and MAKE-METHOD mean something in the form that a method
 ;; combination makes, where FORM-FUNCTION says what, and nowhere else.
@@ -2585,7 +2644,7 @@
 ;; that read it and write it.
 (defun slot-form (slot)
   (let ((name (if (consp slot) (car slot) slot)) (initargs nil) (initform nil) (function nil) (allocation :instance)
-        (type t) (readers nil) (writers nil))
+        (type t) (readers nil) (writers nil) (documentation nil))
     (do ((options (if (consp slot) (cdr slot)) (cddr options))) ((null options))
       (case (car options)
         (:initarg (setq initargs (append initargs (list (cadr options)))))
@@ -2600,9 +2659,12 @@
         (:writer (setq writers (append writers (list (cadr options)))))
         (:accessor (setq readers (append readers (list (cadr options)))
                          writers (append writers (list (list 'setf (cadr options))))))
-        ((:documentation))
+        (:documentation
+         (when documentation
+           (error "DEFCLASS: the slot ~S with :DOCUMENTATION twice" name))
+         (setq documentation (a-text (cadr options) "DEFCLASS: the slot" name)))
         (t (error "DEFCLASS with the slot option ~S, which is not here yet" (car options)))))
-    `(list ',name ',initargs ,function ,allocation ',initform ',type ',readers ',writers)))
+    `(list ',name ',initargs ,function ,allocation ',initform ',type ',readers ',writers ,documentation)))
 
 (defun accessor-forms (slot)
   (let ((forms nil) (object (gensym)) (value (gensym)))
@@ -2625,7 +2687,8 @@
 (defun slot-keys (slot)
   (append (list :name (car slot) :initargs (cadr slot) :allocation (cadddr slot) :type (nth 5 slot)
                 :readers (nth 6 slot) :writers (nth 7 slot))
-          (if (caddr slot) (list :initform (nth 4 slot) :initfunction (caddr slot)))))
+          (if (caddr slot) (list :initform (nth 4 slot) :initfunction (caddr slot)))
+          (if (nth 8 slot) (list :documentation (nth 8 slot)))))
 
 ;; (:METACLASS name) says which class the class is of, a kind of
 ;; STANDARD-CLASS that a program defined. Such a class is made through the
@@ -2641,7 +2704,7 @@
              (do ((rest (cdr option) (cddr rest))) ((null rest))
                (setq defaults (append defaults (list `(list ,(car rest) ',(cadr rest) (lambda () ,(cadr rest))))))))
             ((eq (car option) :documentation)
-             (setq documentation (list :documentation (cadr option))))
+             (setq documentation (list :documentation (a-text (cadr option) "DEFCLASS of" name))))
             ((eq (car option) :metaclass)
              (unless (and (consp (cdr option)) (symbolp (cadr option)) (cadr option) (null (cddr option)))
                (error "DEFCLASS with ~S: the name of one class comes after :METACLASS" option))
@@ -2659,7 +2722,8 @@
            `(ensure-class ',name ',superclasses
                           (list ,@(mapcar #'slot-form slots))
                           (list ,@defaults)
-                          (list ,@(mapcan #'accessor-forms slots)))))))
+                          (list ,@(mapcan #'accessor-forms slots))
+                          ,@(cdr documentation))))))
 
 ;; The methods that the definition of a class made for its slots go when
 ;; the class is defined again: the new definition makes its own.
@@ -2682,7 +2746,7 @@
 
 ;; A class gets what a definition says of it: the classes that it is a
 ;; kind of, its slots, each (name initargs function allocation initform
-;; type readers writers), the defaults of its keywords, and the methods
+;; type readers writers text), the defaults of its keywords, and the methods
 ;; that read and write its slots, each (name :READER-or-:WRITER function
 ;; maker). AGAIN is true of a class that was defined before. All that can
 ;; be refused is looked at before anything changes.
@@ -2717,7 +2781,7 @@
                         (setf (car cell) (funcall (caddr slot))))
                       (make-slot :name (car slot) :initargs (cadr slot) :initfunction (caddr slot)
                                  :allocation (cadddr slot) :cell cell :initform (nth 4 slot) :type (nth 5 slot)
-                                 :readers (nth 6 slot) :writers (nth 7 slot))))
+                                 :readers (nth 6 slot) :writers (nth 7 slot) :documentation (nth 8 slot))))
                   slots)
           (class-direct-default-initargs new) defaults)
     (finalize new)
@@ -2736,7 +2800,7 @@
             (cons (cons (standard-method-generic-function method) method) (class-accessors new))))))
 
 ;; What DEFCLASS comes to for a class of STANDARD-CLASS.
-(defun ensure-class (name superclasses slots defaults accessors)
+(defun ensure-class (name superclasses slots defaults accessors &optional (documentation nil documented))
   (let ((class (find-class name nil))
         (above (mapcar #'find-class (or superclasses '(standard-object)))))
     (unless (and name (symbolp name))
@@ -2747,6 +2811,8 @@
       (define-anew new above slots defaults accessors (if class t nil))
       (setf (get name 'class) new)
       (define-accessors new accessors)
+      (when documented
+        (setf (class-documentation new) documentation))
       new)))
 
 ;;; What the language itself defines with them
@@ -3066,7 +3132,8 @@
 (defun slot-as-list (slot)
   (cond ((slot-p slot)
          (list (slot-name slot) (slot-initargs slot) (slot-initfunction slot) (slot-allocation slot)
-               (slot-initform slot) (slot-type slot) (slot-readers slot) (slot-writers slot)))
+               (slot-initform slot) (slot-type slot) (slot-readers slot) (slot-writers slot)
+               (slot-documentation slot)))
         (t
          (unless (and (listp slot) (evenp (length slot)) (getf slot :name) (symbolp (getf slot :name)))
            (error "~S is no slot of a class: keywords and values in turn are, :NAME and the name of the slot among them" slot))
@@ -3080,7 +3147,8 @@
            (unless (or (null function) (functionp function))
              (error "the :INITFUNCTION of the slot ~S is ~S, which is no function" (getf slot :name) function))
            (list (getf slot :name) (getf slot :initargs) function allocation
-                 (getf slot :initform) (getf slot :type t) (getf slot :readers) (getf slot :writers))))))
+                 (getf slot :initform) (getf slot :type t) (getf slot :readers) (getf slot :writers)
+                 (a-text (getf slot :documentation) "the slot" (getf slot :name)))))))
 
 (defun a-default (default)
   (unless (and (consp default) (consp (cdr default)) (functionp (caddr default)))
@@ -3113,9 +3181,11 @@
 (defmethod shared-initialize :after ((class standard-class) names &rest initargs
                                      &key (name nil named) (direct-superclasses nil above-p)
                                           (direct-slots nil slots-p) (direct-default-initargs nil defaults-p)
-                                          documentation)
-  (declare (ignore names initargs documentation))
+                                          (documentation nil documented))
+  (declare (ignore names initargs))
   (let ((again (if (class-direct-superclasses class) t nil)))
+    (when documented
+      (setf (class-documentation class) (a-text documentation "the class" (if named name (class-name class)))))
     (when named
       (unless (symbolp name)
         (error "~S cannot be the name of a class" name))
@@ -3265,6 +3335,106 @@
   (let ((class (a-class class)))
     (or (class-prototype class)
         (setf (class-prototype class) (allocate-instance class)))))
+
+;;; Texts
+;;;
+;;; (documentation object kind) is the text that a definition wrote about
+;;; what it defined, or NIL, and SETF of it writes one. The object is the
+;;; thing itself, and the kind is T then; or it is a name, and the kind
+;;; says which of the things of that name is meant: FUNCTION, VARIABLE,
+;;; TYPE, STRUCTURE, SETF, COMPILER-MACRO or METHOD-COMBINATION. Both are
+;;; generic functions with one method each, which a program can write
+;;; more of. A function that is no generic function has its text where
+;;; it was written, at the head of its body, until it is given another.
+;;; A compiled function has no body left to read: the compiler keeps the
+;;; text with its code (lisp/compiler.lisp), and a kernel compiles
+;;; whatever is typed or loaded.
+(defun function-text (function)
+  (let ((generic (generic-of function)))
+    (if generic
+        (standard-generic-function-documentation generic)
+        (multiple-value-bind (text written) (gethash function *texts*)
+          (if written
+              text
+              (let ((form (function-lambda-expression function)))
+                (if (and (consp form) (eq (car form) 'lambda))
+                    (body-text (cddr form))
+                    #+clara (cl::%compiled-text function))))))))
+
+(defun set-function-text (function text)
+  (let ((generic (generic-of function)))
+    (if generic
+        (setf (standard-generic-function-documentation generic) text)
+        (setf (gethash function *texts*) text))))
+
+;; A name that a function can have: a symbol or (SETF symbol).
+(defun function-name-p (object)
+  (or (symbolp object)
+      (and (consp object) (eq (car object) 'setf) (consp (cdr object))
+           (symbolp (cadr object)) (null (cddr object)))))
+
+;; The function that a name has, or the one that expands it as a macro:
+;; NIL for a name without either, and for a special form.
+(defun function-called (name)
+  (cond ((and (symbolp name) (macro-function name)))
+        ((fboundp name)
+         (let ((function (ignore-errors (function-named name))))
+           (if (functionp function) function)))))
+
+;; The class whose text a name has as a type or as a structure. As a
+;; structure only the class of one counts.
+(defun class-as (name kind)
+  (let ((class (find-class name nil)))
+    (if (and class (or (eq kind 'type) (eq (class-kind class) 'structure-class)))
+        class)))
+
+;; Where the text of an object as a kind of thing is kept: the object
+;; that holds it and the function that reads it there, or a key of *TEXTS*,
+;; or nothing, when there is no such thing to say a text of.
+(defun text-place (object kind)
+  (cond ((slot-p object) (if (eq kind 't) (values object 'slot-documentation)))
+        ((standard-method-p object) (if (eq kind 't) (values object 'standard-method-documentation)))
+        ((method-combination-p object)
+         (if (member kind '(t method-combination)) (values object 'method-combination-documentation)))
+        ((class-p object) (if (member kind '(t type)) (values object 'class-documentation)))
+        ((functionp object) (if (member kind '(t function)) (values object 'function-text)))
+        ((packagep object) (if (eq kind 't) object))
+        ((not (function-name-p object)) nil)
+        ((eq kind 'function)
+         (let ((function (function-called object)))
+           (if function (values function 'function-text) (cons kind object))))
+        ((eq kind 'compiler-macro) (cons kind object))
+        ((not (symbolp object)) nil)
+        ((eq kind 'method-combination)
+         (let ((combination (get object 'method-combination)))
+           (if combination (values combination 'method-combination-documentation))))
+        ((member kind '(type structure))
+         (let ((class (class-as object kind)))
+           (if class (values class 'class-documentation) (cons kind object))))
+        ((member kind '(variable setf)) (cons kind object))))
+
+(defgeneric documentation (object kind))
+
+(defmethod documentation (object kind)
+  (multiple-value-bind (place reader) (text-place object kind)
+    (cond (reader (funcall reader place))
+          (place (values (gethash place *texts*))))))
+
+(defgeneric (setf documentation) (text object kind))
+
+(defmethod (setf documentation) (text object kind)
+  (unless (or (null text) (stringp text))
+    (error "the documentation of ~S is to be ~S: a text can be, or NIL for none" object text))
+  (multiple-value-bind (place reader) (text-place object kind)
+    (case reader
+      (slot-documentation (setf (slot-documentation place) text))
+      (standard-method-documentation (setf (standard-method-documentation place) text))
+      (method-combination-documentation (setf (method-combination-documentation place) text))
+      (class-documentation (setf (class-documentation place) text))
+      (function-text (set-function-text place text))
+      (t (when place
+           (keep-text place text)))))
+  text)
 
 ;;; Asking
 ;;;
@@ -3467,6 +3637,196 @@
   (print-unreadable-object (combination stream)
     (format stream "~A ~S" 'method-combination (method-combination-name combination)))
   combination)
+
+;;; Describing
+;;;
+;;; (describe object) writes what an object is, in a few lines: to
+;;; *STANDARD-OUTPUT*, or to the stream that it is given, where T is the
+;;; terminal. It gives nothing back. What is written is up to
+;;; DESCRIBE-OBJECT, a generic function of the object and the stream, which
+;;; a program writes methods for. The methods here begin with a line that
+;;; says what the object is, put the text that its definition wrote about
+;;; it under that line, set in by two columns, and go on with what the
+;;; object is made of.
+(defun describe (object &optional stream)
+  (describe-object object
+                   (cond ((null stream) *standard-output*)
+                         ((eq stream 't) *terminal-io*)
+                         ((streamp stream) stream)
+                         (t (error "DESCRIBE writes to a stream, to *STANDARD-OUTPUT* when it is given NIL and to the terminal when it is given T: ~S is none of them"
+                                   stream))))
+  (values))
+
+(defun say-text (text stream)
+  (when text
+    (format stream "  ~A~%" text)))
+
+;; A line for each (name . words), the names as wide as the longest of
+;; them; a name without words stands by itself.
+(defun say-rows (rows stream)
+  (let ((width 0))
+    (dolist (row rows)
+      (setq width (max width (length (prin1-to-string (car row))))))
+    (dolist (row rows)
+      (if (cdr row)
+          (format stream "  ~VA  ~A~%" width (prin1-to-string (car row)) (cdr row))
+          (format stream "  ~S~%" (car row))))))
+
+;; The slots of an instance and what each holds.
+(defun say-slots (object heading stream)
+  (let ((rows nil))
+    (dolist (slot (clara.mop:class-slots (class-of object)))
+      (let* ((name (slot-name slot)) (bound (slot-boundp object name)))
+        (setq rows (cons (cons name (format nil "~:[has no value~*~;~S~]~:[~;, which the class keeps~]"
+                                            bound (if bound (slot-value object name))
+                                            (eq (slot-allocation slot) :class)))
+                         rows))))
+    (when rows
+      (format stream "~A~%" heading)
+      (say-rows (reverse rows) stream))))
+
+(defun describe-symbol (symbol stream)
+  (let ((home (symbol-package symbol)))
+    (cond ((null home) (format stream "~S is a symbol of no package.~%" symbol))
+          ((keywordp symbol) (format stream "~S is a keyword.~%" symbol))
+          (t (format stream "~S is a symbol of the package ~A~:[~;, which exports it~].~%"
+                     symbol (package-name home)
+                     (eq (nth-value 1 (find-symbol (symbol-name symbol) home)) :external)))))
+  (when (and (boundp symbol) (not (keywordp symbol)))
+    (format stream "Its value is ~S.~%" (symbol-value symbol)))
+  (say-text (documentation symbol 'variable) stream)
+  (let ((function (function-called symbol)))
+    (cond ((null function)
+           (when (fboundp symbol)
+             (format stream "It names a special form.~%")))
+          ((macro-function symbol) (format stream "It names a macro.~%"))
+          (t (format stream "It names the function ~S.~%" function)))
+    (when function
+      (say-text (function-text function) stream)))
+  (let ((class (find-class symbol nil)))
+    (cond (class
+           (format stream "It names the class ~S.~%" class)
+           (say-text (class-documentation class) stream))
+          ((get symbol 'deftype)
+           (format stream "It names a type.~%")
+           (say-text (documentation symbol 'type) stream))))
+  (let ((combination (get symbol 'method-combination)))
+    (when combination
+      (format stream "It names a method combination.~%")
+      (say-text (method-combination-documentation combination) stream))))
+
+(defun describe-function (function stream)
+  (format stream "~S is a ~:[~;compiled ~]function.~%" function (compiled-function-p function))
+  (say-text (function-text function) stream)
+  (let ((form (function-lambda-expression function)))
+    (when (and (consp form) (eq (car form) 'lambda))
+      (format stream "Its parameters: ~S~%" (cadr form)))))
+
+(defun describe-package (package stream)
+  (format stream "~S is a package.~%" package)
+  (say-text (documentation package 't) stream)
+  (when (package-nicknames package)
+    (format stream "Its other names: ~{~A~^ ~}~%" (package-nicknames package)))
+  (when (package-use-list package)
+    (format stream "It uses: ~{~A~^ ~}~%" (mapcar #'package-name (package-use-list package))))
+  (let ((count 0))
+    (do-external-symbols (symbol package)
+      (when symbol
+        (setq count (1+ count))))
+    (format stream "It exports ~D symbol~:P.~%" count)))
+
+;; How many elements a list has that ends in NIL, and NIL for another.
+(defun proper-length (list)
+  (do ((rest list (cdr rest)) (count 0 (1+ count)))
+      ((atom rest) (if (null rest) count))))
+
+(defgeneric describe-object (object stream))
+
+(defmethod describe-object (object stream)
+  (cond ((symbolp object) (describe-symbol object stream))
+        ((packagep object) (describe-package object stream))
+        ((functionp object) (describe-function object stream))
+        (t
+         (format stream "~S is an instance of the class ~S.~%" object (class-name (class-of object)))
+         (cond ((stringp object)
+                (format stream "It has ~D character~:P.~%" (length object)))
+               ((vectorp object)
+                (format stream "It has ~D element~:P~:[, each of the type ~S~;~].~%" (length object)
+                        (eq (array-element-type object) 't) (array-element-type object)))
+               ((arrayp object)
+                (format stream "Its dimensions: ~S~%" (array-dimensions object)))
+               ((hash-table-p object)
+                (format stream "It has ~D entr~:@P, and compares its keys by ~S.~%"
+                        (hash-table-count object) (hash-table-test object)))
+               ((characterp object)
+                (format stream "Its code is ~D.~%" (char-code object)))
+               ((and (consp object) (proper-length object))
+                (format stream "It is a list of ~D element~:P.~%" (proper-length object)))
+               ((typep object 'structure-object)
+                (say-text (class-documentation (class-of object)) stream))))))
+
+(defmethod describe-object ((object standard-object) stream)
+  (format stream "~S is an instance of the class ~S.~%" object (class-name (class-of object)))
+  (say-slots object "Its slots:" stream))
+
+(defmethod describe-object ((class class) stream)
+  (format stream "~S is a class, an instance of the class ~S.~%" class (class-name (class-of class)))
+  (say-text (class-documentation class) stream)
+  (when (class-direct-superclasses class)
+    (format stream "It is a kind of: ~{~S~^ ~}~%" (mapcar #'class-name (class-direct-superclasses class))))
+  (format stream "Its precedence list: ~{~S~^ ~}~%" (mapcar #'class-name (clara.mop:class-precedence-list class)))
+  (let ((slots (clara.mop:class-slots class)))
+    (when slots
+      (format stream "Its instances have these slots:~%")
+      (say-rows (mapcar (lambda (slot) (cons (slot-name slot) (slot-documentation slot))) slots) stream)))
+  (when (class-metaclass class)
+    (say-slots class "Its own slots, as an instance:" stream)))
+
+(defmethod describe-object ((generic standard-generic-function) stream)
+  (let ((kept (kept-by generic)))
+    (format stream "~S is a generic function.~%" generic)
+    (say-text (standard-generic-function-documentation kept) stream)
+    (format stream "Its parameters: ~S~%" (standard-generic-function-lambda-list kept))
+    (unless (eq (standard-generic-function-combination kept) 'standard)
+      (format stream "Its methods are put together by ~S.~%" (standard-generic-function-combination kept)))
+    (when (standard-generic-function-methods kept)
+      (format stream "Its methods:~%")
+      (dolist (method (standard-generic-function-methods kept))
+        (format stream "  ~{~S ~}~S~%" (standard-method-qualifiers method)
+                (mapcar #'specializer-name (standard-method-specializers method)))
+        (when (standard-method-documentation method)
+          (format stream "    ~A~%" (standard-method-documentation method)))))))
+
+(defmethod describe-object ((method standard-method) stream)
+  (format stream "~S is a method of the generic function ~S.~%" method
+          (standard-generic-function-name (standard-method-generic-function method)))
+  (say-text (standard-method-documentation method) stream)
+  (format stream "Its parameters: ~S~%" (standard-method-lambda-list method)))
+
+(defmethod describe-object ((slot slot) stream)
+  (format stream "~S is a slot of a class.~%" slot)
+  (say-text (slot-documentation slot) stream)
+  (when (slot-initargs slot)
+    (format stream "It is filled by: ~{~S~^ ~}~%" (slot-initargs slot)))
+  (when (slot-initfunction slot)
+    (format stream "It begins as: ~S~%" (slot-initform slot)))
+  (when (eq (slot-allocation slot) :class)
+    (format stream "The class keeps it, and not each instance.~%"))
+  (unless (eq (slot-type slot) 't)
+    (format stream "Its type: ~S~%" (slot-type slot)))
+  (when (slot-readers slot)
+    (format stream "It is read by: ~{~S~^ ~}~%" (slot-readers slot)))
+  (when (slot-writers slot)
+    (format stream "It is written by: ~{~S~^ ~}~%" (slot-writers slot))))
+
+(defmethod describe-object ((combination method-combination) stream)
+  (format stream "~S is a method combination.~%" combination)
+  (say-text (method-combination-documentation combination) stream)
+  (when (method-combination-operator combination)
+    (format stream "The values of the methods go to ~S.~%" (method-combination-operator combination)))
+  (when (method-combination-descriptions combination)
+    (format stream "Its groups of methods:~%")
+    (say-rows (method-combination-descriptions combination) stream)))
 
 #+clara
 (defun cl::%object-text (object)

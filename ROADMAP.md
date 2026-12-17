@@ -9413,6 +9413,46 @@ Infrastructure, done:
     SANITIZE=undefined` before a pull request that makes the world
     larger.
 
+- **DOCUMENTATION and DESCRIBE** (2026-12-17, version 0.0.184).
+  `(documentation 'postage 'function)` gives the text that DEFGENERIC
+  wrote about a generic function, and `(describe #'postage)` writes what
+  the function is: that text, its parameters and its methods. Before, a
+  definition's text was read and forgotten, and neither function was
+  there. Issue #270.
+  - The object system keeps a text in the six places where a definition
+    writes one: a class, a slot, a generic function, a method, both
+    forms of DEFINE-METHOD-COMBINATION, and the `:description` of a
+    group of methods in the long form.
+  - A function has its text at the head of its body. The compiler
+    keeps it with the function's code, so a kernel, which compiles what
+    is typed or loaded, has it too. DEFSTRUCT, DEFTYPE and DEFPACKAGE
+    keep theirs.
+    `(setf (documentation object kind) text)` writes one for any of
+    them, and for a name as a VARIABLE, a SETF or a COMPILER-MACRO.
+  - DOCUMENTATION, its SETF function and DESCRIBE-OBJECT are generic
+    functions that a program writes methods for.
+  - DESCRIBE writes in this system's words: a line that says what the
+    object is, the text of its definition under it, and what it is made
+    of: the slots of an instance and what each holds, the classes above
+    a class, the methods of a generic function, what a symbol names.
+  - COMMON-LISP exports VARIABLE, STRUCTURE, COMPILER-MACRO and TYPE
+    now, the kinds that DOCUMENTATION is asked for.
+  - A session of the boot test can show a line of the kernel's that
+    begins with two spaces, as DESCRIBE writes them (tools/boottest.sh):
+    such a line is typed only where it goes on with a typed form.
+    Before, every such line was typed.
+  - Not there, and in an issue: DEFVAR, DEFPARAMETER, DEFCONSTANT and
+    DEFMACRO keep no text (#569).
+  - Checks: 99 forms asked of SBCL 2.6.10 first. 55 new entries in
+    tools/objects.txt and 29 in tools/language.txt, which SBCL answers
+    alike. 41 checks ask lisp/clos.lisp alone, for DESCRIBE's words and
+    for what SBCL does otherwise, and 8 ask the compiler. The ANSI
+    suite passes 19,322 of 21,953 tests (0.0.183: 19,229): 93 more,
+    none fewer. 32 planted mistakes: 31 noticed at first, and the last
+    after a new entry. The world loads in 870 ms, as before. With the
+    kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
+
 - **Classes of classes** (2026-12-17, version 0.0.183).
   `(defclass ticket () (...) (:metaclass tallied))` makes a class that
   is an instance of TALLIED, a kind of STANDARD-CLASS that the program

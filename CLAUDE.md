@@ -2299,6 +2299,27 @@ Rules:
   are interpreted for both systems (`*theirs-compiled*`): what they ask
   is which methods run and in which order, and compiling them was a
   third of what they took.
+- Texts (DOCUMENTATION and DESCRIBE, lisp/clos.lisp). A defining form
+  that takes a text keeps it: in a field of what it defines, or with
+  `keep-text` under `(kind . name)`. The manual's table under "What a
+  definition says of itself" gets a row for it. Where the entries go:
+  what SBCL's object system answers alike goes to tools/objects.txt;
+  the text of a DEFUN, a DEFSTRUCT, a DEFTYPE or a DEFPACKAGE goes to
+  tools/language.txt, because lisp/clos.lisp under SBCL sees no body of
+  a function and no hook of boot.lisp; DESCRIBE's own words go to
+  lisp/host/tests.lisp, through `described`. A check there does not
+  print a function, a package or an instance on its first line: SBCL
+  writes `#<INTERPRETED-FUNCTION BARE>` and `#<COMMON-LISP:PACKAGE
+  "KEYWORD">`. An entry for the wrong number of arguments of a plain
+  function has SBCL's words under SBCL: leave it out. An error entry of
+  tools/language.txt holds this system's words, and `entries3.py`
+  writes SBCL's: correct the line. A kernel compiles what is typed or
+  loaded, and the host program that answers a single form does not: a
+  compiled function has its text as the last constant of its code
+  (`*text-mark*`, lisp/compiler.lisp), and what a text does at a kernel
+  shows only in a boot. In a session, a line that begins with two
+  spaces is the kernel's when it follows a line of the kernel's
+  (tools/boottest.sh), and typed when it follows a typed line.
 - Classes of classes (lisp/clos.lisp, "Classes of classes"; Julio's
   issue #299, 0.0.183; DESIGN.md has what was decided). A class whose
   class is a program's, a kind of STANDARD-CLASS named after

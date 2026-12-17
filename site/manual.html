@@ -1696,6 +1696,65 @@ error: VOUCHER, a class of STANDARD-CLASS, cannot be defined as a kind of TICKET
     <p>A class is made by <code>make-instance</code> like any instance, of <code>standard-class</code> or of a class below it, from the keywords <code>:name</code>, <code>:direct-superclasses</code>, <code>:direct-slots</code> and <code>:direct-default-initargs</code>. A slot is written as keywords and values: <code>:name</code>, and of <code>:initargs</code>, <code>:initform</code>, <code>:initfunction</code>, <code>:allocation</code>, <code>:type</code>, <code>:readers</code> and <code>:writers</code> what applies. Such a class has no name that <code>find-class</code> knows, unless <code>clara.mop:ensure-class</code> made it. <code>reinitialize-instance</code> defines a class again from the keywords that it is given, and leaves the rest.</p>
     <p><code>clara.mop:class-prototype</code> gives an instance of a class that nothing filled, the same one each time, and <code>clara.mop:class-finalized-p</code> is true of every class. <code>compute-applicable-methods</code> gives the methods of a generic function that fit a list of arguments, the most specific first.</p>
 
+    <h3 id="documentation">What a definition says of itself</h3>
+<pre class="session">&gt; (defclass parcel ()
+    ((weight :initarg :weight :reader weight :documentation "In grams."))
+    (:documentation "Something to deliver."))
+#&lt;STANDARD-CLASS PARCEL&gt;
+&gt; (defgeneric postage (thing) (:documentation "What it costs to send a thing."))
+#&lt;STANDARD-GENERIC-FUNCTION POSTAGE (0)&gt;
+&gt; (defmethod postage ((thing parcel)) "A cent for every ten grams." (ceiling (weight thing) 10))
+#&lt;STANDARD-METHOD POSTAGE (PARCEL)&gt;
+&gt; (list (documentation 'parcel 'type) (documentation 'postage 'function))
+("Something to deliver." "What it costs to send a thing.")
+&gt; (describe #'postage)
+#&lt;STANDARD-GENERIC-FUNCTION POSTAGE (1)&gt; is a generic function.
+  What it costs to send a thing.
+Its parameters: (THING)
+Its methods:
+  (PARCEL)
+    A cent for every ten grams.
+&gt; (describe (find-class 'parcel))
+#&lt;STANDARD-CLASS PARCEL&gt; is a class, an instance of the class STANDARD-CLASS.
+  Something to deliver.
+It is a kind of: STANDARD-OBJECT
+Its precedence list: PARCEL STANDARD-OBJECT T
+Its instances have these slots:
+  WEIGHT  In grams.
+&gt; (defun double (x) "Twice a number." (* 2 x))
+DOUBLE
+&gt; (documentation 'double 'function)
+"Twice a number."
+&gt; (setf (documentation 'double 'function) "Two times a number.")
+"Two times a number."
+&gt; (describe 'double)
+DOUBLE is a symbol of the package COMMON-LISP-USER.
+It names the function #&lt;FUNCTION DOUBLE&gt;.
+  Two times a number.
+&gt; (describe 'if)
+IF is a symbol of the package COMMON-LISP, which exports it.
+It names a special form.
+&gt; (defmethod describe-object ((parcel parcel) stream)
+    (format stream "A parcel of ~D grams.~%" (weight parcel)))
+#&lt;STANDARD-METHOD DESCRIBE-OBJECT (PARCEL T)&gt;
+&gt; (describe (make-instance 'parcel :weight 250))
+A parcel of 250 grams.</pre>
+    <p>A definition can say in a text what it defines, and <code>(documentation object kind)</code> gives that text, or <code>nil</code>. The object is the thing itself, and the kind is <code>t</code> then. Or it is a name, and the kind says which thing of that name is meant: <code>function</code>, <code>variable</code>, <code>type</code>, <code>structure</code>, <code>setf</code>, <code>compiler-macro</code> or <code>method-combination</code>. <code>setf</code> of it writes a text, or <code>nil</code> for none.</p>
+    <table>
+      <tr><th>Where the text is written</th><th>How it is asked for</th></tr>
+      <tr><td><code>(:documentation "...")</code> in <code>defclass</code></td><td><code>(documentation 'parcel 'type)</code>, <code>(documentation (find-class 'parcel) t)</code></td></tr>
+      <tr><td><code>:documentation</code> of a slot</td><td><code>(documentation slot t)</code>, of a slot that <code>clara.mop:class-slots</code> or <code>clara.mop:class-direct-slots</code> gave</td></tr>
+      <tr><td><code>(:documentation "...")</code> in <code>defgeneric</code></td><td><code>(documentation 'postage 'function)</code>, <code>(documentation #'postage t)</code></td></tr>
+      <tr><td>a string before the forms of a <code>defmethod</code></td><td><code>(documentation method t)</code>, of a method that <code>clara.mop:generic-function-methods</code> gave</td></tr>
+      <tr><td><code>:documentation</code> in the short form of <code>define-method-combination</code>, a string before the forms of the long one</td><td><code>(documentation 'name 'method-combination)</code></td></tr>
+      <tr><td>a string before the forms of a <code>defun</code> or a <code>lambda</code></td><td><code>(documentation 'double 'function)</code>, <code>(documentation #'double t)</code></td></tr>
+      <tr><td>a string before the slots of a <code>defstruct</code></td><td><code>(documentation 'name 'structure)</code>, and <code>'type</code> when the structure has a class</td></tr>
+      <tr><td>a string before the forms of a <code>deftype</code></td><td><code>(documentation 'name 'type)</code></td></tr>
+      <tr><td><code>(:documentation "...")</code> in <code>defpackage</code></td><td><code>(documentation (find-package "NAME") t)</code></td></tr>
+    </table>
+    <p>A string that is the only form of a body is its value, and no text. <code>defgeneric</code> says the text of its generic function also by writing none: defined again without <code>:documentation</code>, the function has none. A class, a type and a package keep theirs when the new definition writes none. A compiled function keeps the text of its body.</p>
+    <p><code>(describe object)</code> writes what an object is, in a few lines, to <code>*standard-output*</code>, or to a stream that comes after the object, where <code>t</code> is the terminal. It gives nothing back. The first line says what the object is, the text of its definition stands under it, set in by two columns, and then comes what the object is made of: the slots of an instance and what each holds, the classes above a class and the slots of its instances, the parameters and the methods of a generic function, what a symbol names. What is written is up to <code>describe-object</code>, a generic function of the object and the stream: a method for a class of yours writes what you want said of its instances, as the last two entries show.</p>
+
     <h3 id="types">Types</h3>
 <pre class="session">&gt; (list (typep 5 'integer) (typep "five" 'sequence) (typep nil 'list) (typep 5 '(or string symbol)))
 (T T T NIL)
@@ -1768,7 +1827,8 @@ error: the value of N is 70, which is not a digit
 
     <h3 id="objects-short">Where it stops short</h3>
     <ul>
-      <li><code>defgeneric</code> takes <code>:method</code>, <code>:method-combination</code>, <code>:argument-precedence-order</code> and <code>:documentation</code>, and nothing else. What <code>:documentation</code> says, there and in <code>define-method-combination</code>, is read and forgotten, and so is the <code>:description</code> of a group of methods.</li>
+      <li><code>defgeneric</code> takes <code>:method</code>, <code>:method-combination</code>, <code>:argument-precedence-order</code> and <code>:documentation</code>, and nothing else.</li>
+      <li>A text in <code>defvar</code>, <code>defparameter</code>, <code>defconstant</code> and <code>defmacro</code> is read and forgotten: <code>(documentation 'name 'variable)</code> gives <code>nil</code> until <code>setf</code> of it writes a text. The functions of the system itself have no texts. <code>describe</code> writes a structure as the printer does, on its first line, and does not list its slots.</li>
       <li>Of the metaobject protocol there is <a href="#asking">the half that asks</a> and, of the half that changes how the object system works, <a href="#metaclasses">classes of classes</a>. The rest is not here. A slot is of one kind: there are no classes of slots, and a slot option of a program's own is refused. So is a generic function and a method: <code>:generic-function-class</code> and <code>:method-class</code> are refused, and a call does not go by <code>compute-applicable-methods</code>, <code>compute-effective-method</code> or <code>compute-discriminating-function</code>. There is no <code>funcallable-standard-class</code>, and nothing is told when a class or a generic function changes (<code>add-dependent</code>). A class that is defined again keeps the class that it is of. A class does not know the classes below it, so there is no <code>class-direct-subclasses</code>. Only a class that <code>defclass</code> made can have a class below it, and only an instance of such a class can be given another.</li>
       <li>There is no <code>find-method</code>, <code>remove-method</code>, <code>add-method</code> or <code>ensure-generic-function</code>: a method that was defined by mistake stays, until one for the same classes takes its place or <code>fmakunbound</code> takes the generic function away, its methods with it.</li>
       <li>The parameters of a method are held against the generic function's by how many must get an argument and how many can, and no further: a method with <code>&amp;key</code> is taken for a generic function that has neither <code>&amp;key</code> nor <code>&amp;rest</code>, and one that does not take a keyword which <code>defgeneric</code> names.</li>
@@ -3691,7 +3751,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>error</code> <code>cerror</code> <code>warn</code> <code>signal</code> <code>assert</code> <code>handler-case</code> <code>handler-bind</code> <code>ignore-errors</code> <code>restart-case</code> <code>restart-bind</code> <code>with-simple-restart</code> <code>with-condition-restarts</code> <code>restart</code> <code>restart-name</code> <code>find-restart</code> <code>compute-restarts</code> <code>invoke-restart</code> <code>invoke-restart-interactively</code> <code>abort</code> <code>continue</code> <code>muffle-warning</code> <code>store-value</code> <code>use-value</code> <code>break</code> <code>invoke-debugger</code> <code>*debugger-hook*</code> <code>make-condition</code> <code>condition</code> <code>serious-condition</code> <code>warning</code> <code>storage-condition</code> <code>simple-condition</code> <code>simple-error</code> <code>simple-warning</code> <code>simple-condition-format-control</code> <code>simple-condition-format-arguments</code> <code>type-error</code> <code>simple-type-error</code> <code>type-error-datum</code> <code>type-error-expected-type</code> <code>program-error</code> <code>control-error</code> <code>cell-error</code> <code>cell-error-name</code> <code>unbound-variable</code> <code>undefined-function</code> <code>arithmetic-error</code> <code>division-by-zero</code> <code>floating-point-overflow</code> <code>floating-point-invalid-operation</code> <code>stream-error</code> <code>stream-error-stream</code> <code>end-of-file</code> <code>parse-error</code> <code>reader-error</code> <code>print-not-readable</code> <code>print-not-readable-object</code> <code>package-error</code> <code>package-error-package</code></p>
 
     <h3>Objects</h3>
-    <p class="names"><code>defclass</code> <code>make-instance</code> <code>allocate-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>change-class</code> <code>update-instance-for-different-class</code> <code>update-instance-for-redefined-class</code> <code>make-instances-obsolete</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>compute-applicable-methods</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>subtypep</code> <code>deftype</code> <code>check-type</code> <code>coerce</code> <code>upgraded-complex-part-type</code> <code>satisfies</code></p>
+    <p class="names"><code>defclass</code> <code>make-instance</code> <code>allocate-instance</code> <code>initialize-instance</code> <code>shared-initialize</code> <code>reinitialize-instance</code> <code>change-class</code> <code>update-instance-for-different-class</code> <code>update-instance-for-redefined-class</code> <code>make-instances-obsolete</code> <code>slot-value</code> <code>slot-boundp</code> <code>slot-makunbound</code> <code>slot-exists-p</code> <code>with-slots</code> <code>with-accessors</code> <code>slot-unbound</code> <code>slot-missing</code> <code>unbound-slot</code> <code>unbound-slot-instance</code> <code>defgeneric</code> <code>defmethod</code> <code>call-next-method</code> <code>next-method-p</code> <code>no-applicable-method</code> <code>no-next-method</code> <code>compute-applicable-methods</code> <code>define-method-combination</code> <code>standard</code> <code>call-method</code> <code>make-method</code> <code>method-qualifiers</code> <code>invalid-method-error</code> <code>method-combination-error</code> <code>print-object</code> <code>print-unreadable-object</code> <code>documentation</code> <code>describe</code> <code>describe-object</code> <code>variable</code> <code>structure</code> <code>compiler-macro</code> <code>type</code> <code>class-of</code> <code>find-class</code> <code>class-name</code> <code>typep</code> <code>type-of</code> <code>typecase</code> <code>etypecase</code> <code>subtypep</code> <code>deftype</code> <code>check-type</code> <code>coerce</code> <code>upgraded-complex-part-type</code> <code>satisfies</code></p>
     <p class="names"><code>standard-object</code> <code>structure-object</code> <code>class</code> <code>standard-class</code> <code>built-in-class</code> <code>structure-class</code> <code>generic-function</code> <code>standard-generic-function</code> <code>method</code> <code>standard-method</code> <code>method-combination</code> <code>number</code> <code>real</code> <code>rational</code> <code>integer</code> <code>fixnum</code> <code>bignum</code> <code>ratio</code> <code>single-float</code> <code>double-float</code> <code>short-float</code> <code>long-float</code> <code>character</code> <code>symbol</code> <code>keyword</code> <code>boolean</code> <code>bit</code> <code>unsigned-byte</code> <code>signed-byte</code> <code>sequence</code> <code>array</code> <code>simple-array</code> <code>simple-vector</code> <code>simple-string</code> <code>bit-vector</code> <code>simple-bit-vector</code> <code>base-string</code> <code>simple-base-string</code> <code>base-char</code> <code>standard-char</code> <code>extended-char</code> <code>compiled-function</code> <code>package</code> <code>stream</code> <code>string-stream</code> <code>file-stream</code> <code>synonym-stream</code> <code>two-way-stream</code> <code>broadcast-stream</code> <code>concatenated-stream</code> <code>echo-stream</code></p>
     <p class="aside">The second list is names of classes and of types, which <code>defmethod</code>, <code>typep</code> and <code>find-class</code> take. <code>bit</code> is the function that reads a bit as well. <code>list</code>, <code>cons</code>, <code>null</code>, <code>vector</code>, <code>string</code>, <code>function</code>, <code>atom</code>, <code>t</code> and the types of conditions are such names too, and stand in the lists of what else they are.</p>
 

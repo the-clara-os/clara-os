@@ -1760,3 +1760,136 @@ SATCHEL
 (SHUT 2 OPEN TALLIED NEW)
 > (class-name (defclass labelled-bag () () (:metaclass tallied) (:documentation "A bag with a label.")))
 LABELLED-BAG
+> (define-method-combination farthest :operator max :documentation "The largest of the values.")
+FARTHEST
+> (defgeneric sweep (thing) (:method-combination farthest) (:documentation "How far a thing reaches."))
+#<STANDARD-GENERIC-FUNCTION SWEEP (0)>
+> (list (documentation 'farthest 'method-combination) (documentation 'sweep 'function) (documentation #'sweep t)
+  (documentation #'sweep 'function))
+("The largest of the values." "How far a thing reaches." "How far a thing reaches." "How far a thing reaches.")
+> (list (documentation 'sweep t) (documentation 'sweep 'variable) (documentation 'sweep 'type) (documentation 12
+  t) (documentation "a string" 'function))
+(NIL NIL NIL NIL NIL)
+> (defclass banner () ((pole :initarg :pole :reader pole :documentation "What holds it up.") (cloth :initform
+  1)) (:documentation "A banner on a pole."))
+#<STANDARD-CLASS BANNER>
+> (list (documentation 'banner 'type) (documentation (find-class 'banner) t) (documentation (find-class 'banner)
+  'type) (documentation 'banner 'function))
+("A banner on a pole." "A banner on a pole." "A banner on a pole." NIL)
+> (mapcar (lambda (slot) (documentation slot t)) (clara.mop:class-direct-slots (find-class 'banner)))
+("What holds it up." NIL)
+> (progn (make-instance 'banner) (mapcar (lambda (slot) (documentation slot t)) (clara.mop:class-slots
+  (find-class 'banner))))
+("What holds it up." NIL)
+> (defmethod sweep farthest ((thing banner)) "As far as its pole." 3)
+#<STANDARD-METHOD SWEEP FARTHEST (BANNER)>
+> (defmethod sweep farthest ((thing integer)) thing)
+#<STANDARD-METHOD SWEEP FARTHEST (INTEGER)>
+> (sort (mapcar (lambda (method) (or (documentation method t) "none")) (clara.mop:generic-function-methods
+  #'sweep)) #'string<)
+("As far as its pole." "none")
+> (setf (documentation 'sweep 'function) "Another text.")
+"Another text."
+> (list (documentation 'sweep 'function) (documentation #'sweep t))
+("Another text." "Another text.")
+> (setf (documentation #'sweep t) nil)
+NIL
+> (list (documentation 'sweep 'function) (documentation #'sweep t))
+(NIL NIL)
+> (setf (documentation 'banner 'type) "Changed.")
+"Changed."
+> (list (documentation 'banner 'type) (documentation (find-class 'banner) t))
+("Changed." "Changed.")
+> (setf (documentation (find-class 'banner) t) "Changed again.")
+"Changed again."
+> (documentation 'banner 'type)
+"Changed again."
+> (setf (documentation 'farthest 'method-combination) "The farthest.")
+"The farthest."
+> (documentation 'farthest 'method-combination)
+"The farthest."
+> (let ((method (first (clara.mop:generic-function-methods #'sweep)))) (setf (documentation method t)
+  "A method's text.") (documentation method t))
+"A method's text."
+> (let ((slot (first (clara.mop:class-direct-slots (find-class 'banner))))) (setf (documentation slot t)
+  "A slot's text.") (documentation slot t))
+"A slot's text."
+> (class-name (defclass banner () ((pole :initarg :pole :reader pole) (cloth :initform 1))))
+BANNER
+> (list (documentation 'banner 'type) (mapcar (lambda (slot) (documentation slot t))
+  (clara.mop:class-direct-slots (find-class 'banner))))
+("Changed again." (NIL NIL))
+> (progn (defgeneric sweep (thing) (:method-combination farthest)) (documentation 'sweep 'function))
+NIL
+> (class-name (defclass pennant (banner) ((pole :initform 2 :documentation "Shorter here.") (cloth
+  :documentation "What flies."))))
+PENNANT
+> (progn (make-instance 'pennant) (mapcar (lambda (slot) (documentation slot t)) (clara.mop:class-slots
+  (find-class 'pennant))))
+("Shorter here." "What flies.")
+> (class-name (defclass streamer (pennant) ((pole :initform 3))))
+STREAMER
+> (progn (make-instance 'streamer) (mapcar (lambda (slot) (documentation slot t)) (clara.mop:class-slots
+  (find-class 'streamer))))
+("Shorter here." "What flies.")
+> (progn (defgeneric (setf sweep) (new thing) (:documentation "Sets how far.")) (list (documentation '(setf
+  sweep) 'function) (documentation #'(setf sweep) 'function)))
+("Sets how far." "Sets how far.")
+> (progn (defgeneric sway (thing) (:method ((thing integer)) "Of an integer." thing) (:method ((thing string))
+  "Only this.")) (sway "x"))
+"Only this."
+> (sort (mapcar (lambda (method) (or (documentation method t) "none")) (clara.mop:generic-function-methods
+  #'sway)) #'string<)
+("Of an integer." "none")
+> (progn (defmethod sway ((thing symbol)) (declare (ignorable thing)) "Of a symbol." thing) (sway 'a))
+A
+> (sort (mapcar (lambda (method) (or (documentation method t) "none")) (clara.mop:generic-function-methods
+  #'sway)) #'string<)
+("Of a symbol." "Of an integer." "none")
+> (let ((class (make-instance 'standard-class :name 'made-with-text :documentation "Made by hand." :direct-slots
+  '((:name a :documentation "A slot's text."))))) (list (documentation class t) (mapcar (lambda (slot)
+  (documentation slot t)) (clara.mop:class-direct-slots class))))
+("Made by hand." ("A slot's text."))
+> (let ((class (make-instance 'standard-class :name 'made-with-text))) (reinitialize-instance class
+  :documentation "Said later.") (documentation class t))
+"Said later."
+> (list (typep #'documentation 'generic-function) (typep #'(setf documentation) 'generic-function) (typep
+  #'describe-object 'generic-function) (typep #'describe 'generic-function))
+(T T T NIL)
+> (progn (defmethod documentation ((object banner) (kind (eql 'motto))) "Always up.") (documentation
+  (make-instance 'banner) 'motto))
+"Always up."
+> (progn (defmethod describe-object ((banner banner) stream) (format stream "A banner of ~D cloths." (slot-value
+  banner 'cloth)) 17) (with-output-to-string (stream) (describe (make-instance 'banner) stream)))
+"A banner of 1 cloths."
+> (with-output-to-string (*standard-output*) (describe (make-instance 'banner)))
+"A banner of 1 cloths."
+> (with-output-to-string (*standard-output*) (describe (make-instance 'banner) nil))
+"A banner of 1 cloths."
+> (multiple-value-list (describe (make-instance 'banner) (make-broadcast-stream)))
+NIL
+> (let* ((heard (make-string-output-stream)) (*terminal-io* (make-two-way-stream (make-string-input-stream "") heard))) (list (with-output-to-string (*standard-output*) (describe (make-instance 'banner) t)) (get-output-stream-string heard)))
+("" "A banner of 1 cloths.")
+> (with-output-to-string (stream) (describe (make-instance 'pennant) stream))
+"A banner of 1 cloths."
+> (plusp (length (with-output-to-string (stream) (describe #'sweep stream) (describe (find-class 'banner)
+  stream) (describe 'banner stream) (describe 12 stream))))
+T
+> (describe 1 2)
+error: DESCRIBE writes to a stream, to *STANDARD-OUTPUT* when it is given NIL and to the terminal when it is given T: 2 is none of them
+> (setf (documentation 'sweep 'function) 12)
+error: the documentation of SWEEP is to be 12: a text can be, or NIL for none
+> (setf (documentation #'sweep t) 12)
+error: the documentation of #<STANDARD-GENERIC-FUNCTION SWEEP (2)> is to be 12: a text can be, or NIL for none
+> (defclass wrong-text () ((a :documentation 12)))
+error: DEFCLASS: the slot A with the :DOCUMENTATION 12, which is no text
+> (defclass wrong-text () () (:documentation 12))
+error: DEFCLASS of WRONG-TEXT with the :DOCUMENTATION 12, which is no text
+> (defgeneric twice-told (x) (:documentation "a") (:documentation "b"))
+error: DEFGENERIC of TWICE-TOLD with :DOCUMENTATION twice
+> (define-method-combination wrongly :documentation 12)
+error: DEFINE-METHOD-COMBINATION of WRONGLY with the :DOCUMENTATION 12, which is no text
+> (defclass told-twice () ((a :documentation "A's text." :documentation "again")))
+error: DEFCLASS: the slot A with :DOCUMENTATION twice
+> (documentation 'sweep)
+error: DOCUMENTATION was called with 1 arguments, and takes 2 at the least

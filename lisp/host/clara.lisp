@@ -355,8 +355,8 @@
 
 (defvar *compiler* nil)
 
-(defun provide-compiler (&key compile list evaluate)
-  (setq *compiler* (if compile (list compile list evaluate)))
+(defun provide-compiler (&key compile list evaluate text)
+  (setq *compiler* (if compile (list compile list evaluate text)))
   nil)
 
 ;; The directives of FORMAT are handed over the same way (lisp/format.lisp,
