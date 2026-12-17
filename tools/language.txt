@@ -3515,3 +3515,57 @@ KEY-OPT
   'logical-pathname 'pathname) (typep (pathname "a") 'logical-pathname) (pathnamep (translate-logical-pathname
   "/home/a.txt")))
 (PATHNAME NIL T NIL T)
+> (progn (defstruct (ts-pair (:type list)) a (b 2)) (let ((p (make-ts-pair :a 1))) (setf (ts-pair-b p) 5) (list
+  p (ts-pair-a p) (ts-pair-b p) (copy-ts-pair p) (eq p (copy-ts-pair p)) (fboundp 'ts-pair-p) (listp
+  (make-ts-pair)))))
+((1 5) 1 5 (1 5) NIL NIL T)
+> (progn (defstruct (ts-row (:type vector) :named) a b) (let ((r (make-ts-row :a 1 :b 2))) (setf (ts-row-a r) 7)
+  (list r (ts-row-b r) (ts-row-p r) (ts-row-p (vector 'ts-row)) (ts-row-p '(ts-row 1 2)) (ts-row-p "abc")
+  (ts-row-p 5) (copy-ts-row r) (eq r (copy-ts-row r)))))
+(#(TS-ROW 7 2) 2 T NIL NIL NIL NIL #(TS-ROW 7 2) NIL)
+> (progn (defstruct (ts-base (:type list) (:initial-offset 2) :named) a b) (defstruct (ts-kid (:type list)
+  (:initial-offset 3) (:include ts-base (b 8)) :named) c) (let ((k (make-ts-kid :a 1 :c 3))) (list (make-ts-base
+  :a 1 :b 2) k (ts-kid-c k) (ts-kid-a k) (ts-base-b k) (ts-base-p k) (ts-kid-p k) (ts-kid-p (make-ts-base))
+  (ts-base-p '(1 2 . ts-base)) (ts-base-p '(nil nil ts-base)) (ts-base-p nil))))
+((NIL NIL TS-BASE 1 2) (NIL NIL TS-BASE 1 8 NIL NIL NIL TS-KID 3) 3 1 8 T T NIL NIL T NIL)
+> (progn (defstruct (ts-bits (:type (vector bit))) (a 0) (b 1)) (defstruct (ts-text (:type (vector character))
+  (:initial-offset 1)) (a #\g) (b #\k)) (let ((s (make-ts-bits))) (setf (ts-bits-a s) 1) (list s (make-ts-bits
+  :b 0) (bit-vector-p s) (subseq (make-ts-text) 1) (stringp (make-ts-text)) (ts-text-b (make-ts-text :b #\z)))))
+(#*11 #*00 T "gk" T #\z)
+> (progn (defstruct (ts-far (:type vector) (:initial-offset 2) (:constructor new-ts-far (a &optional (b 7)))
+  (:conc-name far-) (:copier nil)) a b) (let ((f (new-ts-far 1))) (list (length f) (subseq f 2) (far-b
+  (new-ts-far 1 2)) (fboundp 'make-ts-far) (fboundp 'copy-ts-far) (fboundp 'ts-far-a))))
+(4 #(1 7) 2 NIL NIL NIL)
+> (progn (defstruct (ts-tag (:type list) :named (:predicate is-ts-tag)) a) (defstruct (ts-bare (:type list)
+  :named (:predicate nil)) a) (list (is-ts-tag (make-ts-tag :a 1)) (is-ts-tag (make-ts-bare)) (fboundp
+  'ts-tag-p) (fboundp 'ts-bare-p) (make-ts-bare :a 1) (handler-case (typep (make-ts-tag) 'ts-tag) (error ()
+  :no-such-type))))
+(T NIL NIL NIL (TS-BARE 1) :NO-SUCH-TYPE)
+> (mapcar (lambda (form) (handler-case (eval form) (error () :refused))) '((defstruct (ts-no1 (:type (vector
+  single-float)) (:predicate ts-no1-what))) (defstruct (ts-no2 (:type (vector single-float)) :named) a)
+  (defstruct (ts-no3 (:initial-offset 2)) a) (defstruct (ts-no4 (:type list) (:print-function print)) a)
+  (defstruct (ts-no5 (:type vector) (:include ts-pair)) a) (defstruct (ts-no6 (:type list) (:include
+  ts-no-such)) a) (defstruct (ts-no7 (:type tree)) a) (defstruct (ts-no8 (:type list) (:initial-offset -1)) a)))
+(:REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED)
+> (progn (defvar *ts-special* :outer) (defstruct ts-free (*ts-special* 1) (b *ts-special*) :c pi nil) (let ((s
+  (make-ts-free :*ts-special* 5 :c 3 :pi 4 :nil 6))) (list (ts-free-b s) (ts-free-*ts-special* s) (ts-free-c s)
+  (ts-free-pi s) (ts-free-nil s) (ts-free-b (let ((*ts-special* :inner)) (make-ts-free))))))
+(:OUTER 5 3 4 6 :INNER)
+> (progn (defpackage "TS-ELSEWHERE" (:use)) (eval (read-from-string
+  "(defstruct (ts-own (:conc-name nil)) ts-elsewhere::ts-slot)")) (let ((reader (find-symbol "TS-SLOT"
+  "TS-ELSEWHERE")) (s (make-ts-own :ts-slot 4))) (eval (list 'setf (list reader s) 6)) (prog1 (list (funcall
+  reader s) (not (not (fboundp reader))) (find-symbol "TS-SLOT")) (delete-package "TS-ELSEWHERE"))))
+(6 T NIL)
+> (progn (defstruct (ts-empty (:conc-name "")) ts-empty-a) (defstruct (ts-char (:conc-name #\X)) a) (list
+  (ts-empty-a (make-ts-empty :ts-empty-a 1)) (xa (make-ts-char :a 2))))
+(1 2)
+> (progn (defstruct (ts-sym (:type (vector symbol)) :named) a) (defstruct (ts-star (:type (vector *)) :named) a)
+  (list (make-ts-sym :a 'x) (ts-sym-p (make-ts-sym)) (make-ts-star :a 1) (ts-star-a (make-ts-star :a "s"))))
+(#(TS-SYM X) T #(TS-STAR 1) "s")
+> (mapcar (lambda (form) (handler-case (eval form) (error () :refused))) '((defstruct (ts-off1 (:type list)
+  (:initial-offset -1)) a) (defstruct (ts-off2 (:type list) (:initial-offset two)) a) (defstruct (ts-off3 (:type
+  list) (:initial-offset 0)) a)))
+(:REFUSED :REFUSED TS-OFF3)
+> (progn (defstruct (ts-keyed (:type list)) (:a 1) (pi 2) (t 3)) (list (make-ts-keyed) (make-ts-keyed :a 7 :pi 8
+  :t 9)))
+((1 2 3) (7 8 9))

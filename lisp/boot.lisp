@@ -3164,26 +3164,42 @@
 
 ;;; Structures
 ;;;
-;;; (defstruct name slot...) with a slot written as a name or as
-;;; (name default): MAKE-name with a keyword for each slot, name-P,
-;;; COPY-name, and name-slot to read a slot, which SETF can write.
+;;; (defstruct name slot...) takes each slot as a name or as (name default)
+;;; and defines MAKE-name with a keyword for each slot, name-P, COPY-name,
+;;; and name-slot to read a slot, which SETF can write.
 ;;;
-;;; The name can be a list, the name and then options: (:CONC-NAME prefix)
-;;; for what the readers' names begin with; (:CONSTRUCTOR name), as often as
-;;; there are to be functions that make one, and with a list of arguments
-;;; after the name for a function that takes those and no keywords;
-;;; (:COPIER name) and (:PREDICATE name); NIL for a name is no such function.
-;;; (:INCLUDE name) begins the structure with the slots of another type, and
-;;; a structure of the new type is one of the other as well; a slot can be
-;;; given another default after that name. (:PRINT-FUNCTION function) and
-;;; (:PRINT-OBJECT function) name what writes one, with the structure, a
-;;; stream and, for the first, how deep it lies: each is a method of
-;;; PRINT-OBJECT, so it wants the object system (lisp/clos.lisp). After a
-;;; slot's default, :READ-ONLY T leaves out what writes the slot, and :TYPE
-;;; is read and not held. What a type is made of stays on the property list
-;;; of its name: (name slot...) under %STRUCTURE, which every structure of
-;;; the type has too, each slot as (name default read-only) under %SLOTS,
-;;; and the type that it includes under %INCLUDES.
+;;; The name can be a list, the name and then options:
+;;;
+;;; - (:CONC-NAME prefix) sets what the readers' names begin with. With NIL
+;;;   or no prefix a reader has its slot's own name.
+;;; - (:CONSTRUCTOR name) names a function that makes one, as often as you
+;;;   like. A list of arguments after the name makes a function that takes
+;;;   those and no keywords.
+;;; - (:COPIER name) and (:PREDICATE name) name those two functions. NIL
+;;;   for a name leaves the function out.
+;;; - (:INCLUDE name) begins the structure with the slots of another type,
+;;;   and a structure of the new type is one of the other as well. A slot
+;;;   can get another default after that name.
+;;; - (:PRINT-FUNCTION function) and (:PRINT-OBJECT function) name what
+;;;   writes one, with the structure, a stream and, for the first, how deep
+;;;   it lies. Each becomes a method of PRINT-OBJECT, so it wants the object
+;;;   system (lisp/clos.lisp).
+;;; - (:TYPE LIST), (:TYPE VECTOR) and (:TYPE (VECTOR element-type)) make
+;;;   the structure a plain list or vector (issue #421). :NAMED puts the
+;;;   structure's name in front of its slots, and only then is there a
+;;;   predicate. (:INITIAL-OFFSET count) leaves that many elements free in
+;;;   front. The name is no type: TYPEP knows nothing of it.
+;;;
+;;; After a slot's default, :READ-ONLY T leaves out what writes the slot,
+;;; and :TYPE is read and not held.
+;;;
+;;; A type keeps what it is made of on the property list of its name:
+;;; (name slot...) under %STRUCTURE, which every structure of the type has
+;;; too, each slot as (name default read-only) under %SLOTS, and the type
+;;; that it includes under %INCLUDES. A structure with a :TYPE keeps its
+;;; layout under %TYPED instead: (representation element-type length names
+;;; slots), each name as (index . name) and each slot as (name default
+;;; read-only index).
 
 (defun %symbol (&rest strings)
   (values (intern (apply #'%string-append strings))))
@@ -3215,78 +3231,201 @@
                     (t item)))
             lambda-list)))
 
+;; The function that a constructor is. MAKE takes a form for each slot, in
+;; the slots' order, and gives the form that makes the structure. The
+;; constructor with keywords never binds a slot's name that is a keyword,
+;; a constant or a special variable: it binds a symbol of its own for that
+;; slot, so a slot can have such a name and the default of another slot
+;; reads the variable itself.
+(defun %constructor-form (constructor slots make)
+  (if (cdr constructor)
+      (let ((bound (%bound-names (cadr constructor))))
+        `(defun ,(car constructor) ,(%constructor-arguments (cadr constructor) slots)
+           ,(funcall make (mapcar (lambda (slot)
+                                    (if (member (car slot) bound) (car slot) (cadr slot)))
+                                  slots))))
+      (let ((keys nil) (values nil))
+        (dolist (slot slots)
+          (let ((name (car slot)))
+            (if (clara::variable-kind name)
+                (let ((variable (make-symbol (symbol-name name)))) ; whose keyword is the slot's
+                  (setq keys (cons (list variable (cadr slot)) keys)
+                        values (cons variable values)))
+                (setq keys (cons (list name (cadr slot)) keys)
+                      values (cons name values)))))
+        `(defun ,(car constructor) (&key ,@(reverse keys))
+           ,(funcall make (reverse values))))))
+
+;; The constructors of a structure: the ones with keywords first.
+(defun %constructor-forms (constructors slots make)
+  (mapcar (lambda (constructor) (%constructor-form constructor slots make))
+          (append (remove-if #'cdr constructors) (remove-if-not #'cdr constructors))))
+
+;; The functions that read and write the slots. A structure reads a slot
+;; by its place among the slots; a list or a vector, which has a
+;; REPRESENTATION, by the index that the slot carries. A reader has the
+;; slot's own name when the structure has no prefix for it.
+(defun %accessor-forms (conc-name slots name representation)
+  (let ((index -1))
+    (mapcan (lambda (slot)
+              (setq index (if representation (cadddr slot) (1+ index)))
+              (let* ((reader (if conc-name (%symbol conc-name (symbol-name (car slot))) (car slot)))
+                     (writer (%symbol "%SET-" (symbol-name reader))))
+                `((defun ,reader (object)
+                    ,(cond ((null representation) `(%structure-ref object ',name ,index))
+                           ((eq representation 'list) `(nth ,index object))
+                           (t `(aref object ,index))))
+                  ,@(unless (caddr slot)
+                      `((defun ,writer (object value)
+                          ,(cond ((null representation) `(%structure-set object ',name ,index value))
+                                 ((eq representation 'list) `(setf (nth ,index object) value))
+                                 (t `(setf (aref object ,index) value))))
+                        (defsetf ,reader ,writer))))))
+            slots)))
+
+;; Whether OBJECT is a list with NAME at INDEX, which is how a named
+;; structure of the type LIST is told from other lists.
+(defun %typed-list-p (object index name)
+  (do ((head object (cdr head))
+       (i 0 (1+ i)))
+      ((or (atom head) (= i index))
+       (and (consp head) (eq (car head) name)))))
+
+;; Whether OBJECT is a vector as long as the structure with NAME at INDEX.
+(defun %typed-vector-p (object index name length)
+  (and (vectorp object)
+       (>= (length object) length)
+       (eq (aref object index) name)))
+
+;; DEFSTRUCT with a :TYPE: the structure is a list or a vector. The slots
+;; of an included structure come first, as it laid them out, then the
+;; elements that :INITIAL-OFFSET leaves free, then the name when the
+;; structure is :NAMED, then its own slots.
+(defun %typed-defstruct (name representation element-type named offset include overrides
+                         conc-name constructors copier predicate slots)
+  (let* ((parent (and include (get include '%typed)))
+         (start (+ (if parent (caddr parent) 0) (or offset 0)))
+         (index (if named start (1- start)))
+         (names (append (if parent (cadddr parent)) (if named (list (cons start name)))))
+         (slots (append (mapcar (lambda (slot)
+                                  (let ((again (assoc (car slot) overrides)))
+                                    (if again
+                                        (list (car slot) (cadr again) (caddr again) (cadddr slot))
+                                        slot)))
+                                (if parent (nth 4 parent)))
+                        (mapcar (lambda (slot)
+                                  (setq index (1+ index))
+                                  (append (%structure-slot slot) (list index)))
+                                slots)))
+         (length (1+ index))
+         (indices (mapcar #'cadddr slots)))
+    (if (and include (not parent))
+        (error "DEFSTRUCT cannot include ~S in ~S: ~S is no structure with a :TYPE" include name include))
+    (if (and parent (not (and (eq (car parent) representation) (equal (cadr parent) element-type))))
+        (error "DEFSTRUCT cannot include ~S in ~S: the two do not have the same :TYPE" include name))
+    (if (and named (not (eq element-type t)) (not (typep name element-type)))
+        (error "DEFSTRUCT cannot make ~S :NAMED: a vector of ~S holds no symbol" name element-type))
+    `(progn
+       (%put ',name '%typed '(,representation ,element-type ,length ,names ,slots))
+       ,@(%constructor-forms
+          constructors slots
+          (lambda (values)
+            (let ((elements (make-list length :initial-element (if (eq representation 'list) nil 0)))
+                  (made (make-symbol "MADE")))
+              (dolist (entry names)
+                (setf (nth (car entry) elements) `(quote ,(cdr entry))))
+              (mapc (lambda (index value) (setf (nth index elements) value)) indices values)
+              (cond ((eq representation 'list) `(list ,@elements))
+                    ((eq element-type t) `(vector ,@elements))
+                    (t `(let ((,made (make-array ,length :element-type ',element-type)))
+                          ,@(mapcar (lambda (entry) `(setf (aref ,made ,(car entry)) ',(cdr entry))) names)
+                          ,@(mapcar (lambda (index value) `(setf (aref ,made ,index) ,value)) indices values)
+                          ,made))))))
+       ,@(if predicate
+             `((defun ,predicate (object)
+                 ,(if (eq representation 'list)
+                      `(%typed-list-p object ,start ',name)
+                      `(%typed-vector-p object ,start ',name ,length)))))
+       ,@(if copier
+             `((defun ,copier (object)
+                 (copy-seq object))))
+       ,@(%accessor-forms conc-name slots name representation)
+       ',name)))
+
 (defun %defstruct (name options slots)
   (let* ((text (symbol-name name))
          (conc-name (%string-append text "-"))
          (constructors nil) (constructor-named nil)
          (copier (%symbol "COPY-" text))
-         (predicate (%symbol text "-P"))
-         (include nil) (printer nil) (inherited nil))
+         (predicate (%symbol text "-P")) (predicate-named nil)
+         (include nil) (overrides nil) (printer nil) (inherited nil)
+         (representation nil) (element-type t) (named nil) (offset nil))
     (dolist (option options)
       (let* ((key (if (consp option) (car option) option))
              (given (and (consp option) (cdr option)))
              (argument (car given)))
         (case key
-          (:conc-name (setq conc-name (if argument (string argument) "")))
+          (:conc-name (setq conc-name (if argument (string argument))))
           (:constructor (setq constructor-named t)
                         (cond ((null given) (setq constructors (cons (list (%symbol "MAKE-" text)) constructors)))
                               (argument (setq constructors (cons given constructors)))))
           (:copier (if given (setq copier argument)))
-          (:predicate (if given (setq predicate argument)))
-          (:include
-           (unless (get argument '%structure)
-             (error "DEFSTRUCT cannot include ~S, which is not the name of a structure" argument))
-           (setq include argument
-                 inherited (mapcar (lambda (slot)
-                                     (let ((again (assoc (car slot) (mapcar #'%structure-slot (cdr given)))))
-                                       (or again slot)))
-                                   (get argument '%slots))))
+          (:predicate (if given (setq predicate argument predicate-named argument)))
+          (:include (setq include argument overrides (mapcar #'%structure-slot (cdr given))))
           (:print-function (if given (setq printer `(lambda (object stream) (funcall (function ,argument) object stream 0)))))
           (:print-object (if given (setq printer `(function ,argument))))
-          (t (error "DEFSTRUCT with the option ~S, which is not here yet" option)))))
+          (:type
+           (cond ((eq argument 'list) (setq representation 'list))
+                 ((eq argument 'vector) (setq representation 'vector))
+                 ((and (consp argument) (eq (car argument) 'vector))
+                  (setq representation 'vector
+                        element-type (if (or (null (cdr argument)) (eq (cadr argument) '*)) t (cadr argument))))
+                 (t (error "DEFSTRUCT makes a structure a LIST or a VECTOR, and (:TYPE ~S) names neither" argument))))
+          (:named (setq named t))
+          (:initial-offset
+           (unless (and (integerp argument) (>= argument 0))
+             (error "DEFSTRUCT takes a count of elements after :INITIAL-OFFSET, and ~S is none" argument))
+           (setq offset argument))
+          (t (error "DEFSTRUCT does not know the option ~S" option)))))
     (unless constructor-named
       (setq constructors (list (list (%symbol "MAKE-" text)))))
-    (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
-           (names (mapcar #'car slots))
-           (type (cons name names))
-           (index -1))
-      `(progn
-         (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
-         (%put ',name '%slots ',slots)
-         (%put ',name '%includes ',include)
-         (%put ',name '%constructor ',(caar (remove-if #'cdr constructors))) ; for #S (kernel/lisp/read.c)
-         ,@(mapcar (lambda (constructor)
-                     (if (cdr constructor)
-                         (let ((bound (%bound-names (cadr constructor))))
-                           `(defun ,(car constructor) ,(%constructor-arguments (cadr constructor) slots)
-                              (%make-structure ',type
-                                               ,@(mapcar (lambda (slot)
-                                                           (if (member (car slot) bound) (car slot) (cadr slot)))
-                                                         slots))))
-                         `(defun ,(car constructor) (&key ,@(mapcar (lambda (slot) (list (car slot) (cadr slot))) slots))
-                            (%make-structure ',type ,@names))))
-                   (append (remove-if #'cdr constructors) (remove-if-not #'cdr constructors)))
-         ,@(if predicate
-               `((defun ,predicate (object)
-                   (%structure-p object ',name))))
-         ,@(if copier
-               `((defun ,copier (object)
-                   (copy-structure object))))
-         ,@(mapcan (lambda (slot)
-                     (let ((reader (%symbol conc-name (symbol-name (car slot))))
-                           (writer (%symbol "%SET-" conc-name (symbol-name (car slot)))))
-                       (setq index (1+ index))
-                       `((defun ,reader (object)
-                           (%structure-ref object ',name ,index))
-                         ,@(unless (caddr slot)
-                             `((defun ,writer (object value)
-                                 (%structure-set object ',name ,index value))
-                               (defsetf ,reader ,writer))))))
-                   slots)
-         ,@(if printer
-               `((defmethod print-object ((object ,name) stream)
-                   (funcall ,printer object stream))))
-         ',name))))
+    (cond
+      (representation
+       (if printer
+           (error "DEFSTRUCT takes no :PRINT-FUNCTION and no :PRINT-OBJECT with a :TYPE: ~S prints as the ~A that it is"
+                  name (if (eq representation 'list) "list" "vector")))
+       (if (and predicate-named (not named))
+           (error "DEFSTRUCT cannot define the predicate ~S: ~S has a :TYPE and is not :NAMED" predicate-named name))
+       (%typed-defstruct name representation element-type named offset include overrides
+                         conc-name constructors copier (and named predicate) slots))
+      (t
+       (if offset
+           (error "DEFSTRUCT takes :INITIAL-OFFSET only with a :TYPE, and ~S has none" name))
+       (when include
+         (unless (get include '%structure)
+           (error "DEFSTRUCT cannot include ~S, which is not the name of a structure" include))
+         (setq inherited (mapcar (lambda (slot) (or (assoc (car slot) overrides) slot))
+                                 (get include '%slots))))
+       (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
+              (type (cons name (mapcar #'car slots))))
+         `(progn
+            (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
+            (%put ',name '%slots ',slots)
+            (%put ',name '%includes ',include)
+            (%put ',name '%constructor ',(caar (remove-if #'cdr constructors))) ; for #S (kernel/lisp/read.c)
+            ,@(%constructor-forms constructors slots
+                                  (lambda (values) `(%make-structure ',type ,@values)))
+            ,@(if predicate
+                  `((defun ,predicate (object)
+                      (%structure-p object ',name))))
+            ,@(if copier
+                  `((defun ,copier (object)
+                      (copy-structure object))))
+            ,@(%accessor-forms conc-name slots name nil)
+            ,@(if printer
+                  `((defmethod print-object ((object ,name) stream)
+                      (funcall ,printer object stream))))
+            ',name))))))
 
 (defmacro defstruct (name &rest slots)
   (%defstruct (if (consp name) (car name) name)

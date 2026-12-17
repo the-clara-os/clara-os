@@ -6027,9 +6027,9 @@ Infrastructure, done:
   The two print options are a method of PRINT-OBJECT, so they want the
   object system, and a structure that includes one with such a method
   is written by it.
-  What was left: the `:type` of a slot is read and not held (#420),
-  and `:type`, `:named` and `:initial-offset`, for a structure that is
-  a list or a vector, are refused by name (#421).
+  What was left: the `:type` of a slot is read and not held (#420).
+  `:type`, `:named` and `:initial-offset`, for a structure that is a
+  list or a vector, were refused by name until 0.0.179 (#421).
 
 - **DECLAIM and PROCLAIM** (2026-12-05, version 0.0.101). A file that
   begins with `(declaim (optimize (speed 3)))` loads (issue #287).
@@ -9185,6 +9185,60 @@ Infrastructure, done:
     - `make test` passes, 23 boots. `make sanitize` passes.
   - DESIGN.md says what I chose, and why ("Bytes, and where a stream
     is").
+- **Structures that are lists or vectors** (2026-12-17, version 0.0.179).
+  `(defstruct (stretch (:type list) :named) from to)` makes a
+  structure that is a plain list: `(make-stretch :from 1 :to 5)` gives
+  `(STRETCH 1 5)`. Before, DEFSTRUCT refused `:type`, `:named` and
+  `:initial-offset` by name. Issue #421.
+  - `(:type list)`, `(:type vector)` and `(:type (vector bit))`, or
+    any other type of elements. The readers are NTH or AREF, SETF
+    writes through them, and the copier is COPY-SEQ.
+  - `:named` puts the name in front of the slots, and the predicate
+    looks for it there. A structure without it has no predicate.
+  - `(:initial-offset 2)` leaves two elements free in front.
+  - `:include` takes another structure of the same `:type`. Its
+    elements come first, its name and its free elements among them.
+  - `(:conc-name nil)` and `:conc-name` alone make each reader the
+    slot's own symbol.
+  - A slot can have the name of a constant, a keyword or a special
+    variable. The constructor that takes keywords gives such a slot a
+    variable of its own.
+  - DEFSTRUCT refuses an option that it does not know. Before, it
+    passed over one.
+  - **What it costs.** lisp/boot.lisp has six functions more and is 139
+    lines longer.
+    - The GC stress boot's first pass makes 8,236 collections for
+      boot.lisp, where 0.0.178's makes 8,012, and 122,926 for the
+      self-test's texts, where 0.0.178's makes 122,710.
+    - My first version made 10,272 and 125,057: every constructor
+      bound a new variable for each slot, and the readers came out of
+      closures. Now a slot keeps its own name as the variable unless
+      CLARA:VARIABLE-KIND says that the name is a constant or special.
+  - **How I checked it.**
+    - I asked SBCL 43 forms before I wrote the first function. 38
+      answer alike. Three differ because an array of single floats or
+      of small integers is a plain vector here, one because SBCL
+      writes a function another way, and one is longer than the tool
+      reads.
+    - tools/language.txt has 13 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them.
+    - The self-test has one text more, which the kernel compiles: the
+      five kinds of structure, and four refusals.
+    - The host tests make 135,790 checks under SBCL 2.6.10 and 135,782
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 18,583 of its 21,953 tests in CI's
+      container, where 0.0.178 passes 18,271: 312 more, and none
+      fewer. The chapter on structures passes 1,293 of 1,394 where it
+      passed 981.
+    - I planted 37 mistakes, one at a time, in lisp/boot.lisp, and
+      built and booted each. Four passed at first. One of them was
+      another way to write the same thing, and I took it for the
+      code. I added an entry and a refusal until the self-test or the
+      entries noticed the other three.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("A structure with a `:type`
+    is a list or a vector, and only its own functions know").
 
 Infrastructure, for sessions with budget left over:
 
@@ -12115,9 +12169,9 @@ No milestone yet, to be picked up when they start to matter:
 - What the language does not have yet, and refuses where it could be
   misread: a LOOP through
   the symbols of a package (issue #422; LOOP has its other keywords
-  since 0.0.99), and the options of DEFSTRUCT that make a structure a
-  list or a vector (#421; the others are there since 0.0.100, and the
-  type of a slot is read and not held, #420). `&environment` is there
+  since 0.0.99). DEFSTRUCT has its options since 0.0.100, and the ones
+  that make a structure a list or a vector since 0.0.179; the type of
+  a slot is read and not held (#420). `&environment` is there
   since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
   can ask where its form stands" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is

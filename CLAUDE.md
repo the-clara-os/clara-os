@@ -1888,7 +1888,13 @@ Rules:
     `%INCLUDES`: `%structure-p` in C (`included`), the printer's look
     for what writes a structure (kernel/lisp/print.c), `implied-class`
     in lisp/clos.lisp, and DEFSTRUCT itself. An option that is not
-    done is refused by its name, not passed over.
+    done is refused by its name, not passed over. A structure with a
+    `:type` is a list or a vector and has none of the three: its
+    layout is under `%TYPED`, and no place but DEFSTRUCT reads it.
+  - A constructor of DEFSTRUCT binds a slot under the slot's own
+    name. Only a name that CLARA:VARIABLE-KIND calls a constant or
+    special gets a new symbol: one for every slot cost the GC stress
+    boot 2,260 collections for lisp/boot.lisp alone (#421).
   - MAP, MAP-INTO and REDUCE stand in the part of lisp/boot.lisp that is
     headed Sequences, which the host tests read into a package of
     their own and hold against SBCL's with calls that chance writes: a

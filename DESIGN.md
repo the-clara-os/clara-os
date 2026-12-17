@@ -5485,8 +5485,37 @@ is being loaded, and FORMAT for a number with a fraction.
   so they want the object system, which every world has once it is
   made; a structure with one that is defined in a file loaded before
   lisp/clos.lisp cannot be. A slot's `:type` is read and not held
-  (#420), and `:type`, `:named` and `:initial-offset`, which make a
-  structure a list or a vector, are refused by name (#421).
+  (#420).
+- **A structure with a `:type` is a list or a vector, and only its own
+  functions know.** `(:type list)`, `(:type vector)` and `(:type
+  (vector element-type))` make DEFSTRUCT define a constructor that
+  calls LIST, VECTOR or MAKE-ARRAY, readers that call NTH or AREF, and
+  COPY-SEQ under the copier's name (issue #421, 0.0.179).
+  - The name is no type. TYPEP, the printer and the object system see
+    a list or a vector, so `:print-function` and `:print-object` are
+    refused beside a `:type`: nothing would call them.
+  - The layout is on the name's property list under `%TYPED`, apart
+    from `%STRUCTURE`: the representation, the type of the elements,
+    the length, where each name stands, and each slot with its index.
+    `:include` reads the other structure's layout from there, and
+    refuses one with no `:type` or with another.
+  - `:named` puts the name where the layout says, after the free
+    elements of `:initial-offset`. The predicate asks for a list or a
+    vector that is long enough and has the name there. A vector whose
+    elements cannot be a symbol cannot be `:named`, and DEFSTRUCT says
+    so.
+  - A free element holds NIL in a list and 0 in a vector, as SBCL's
+    do.
+  - A keyword constructor binds each slot under the slot's own name,
+    so one slot's default can name an earlier slot, as before. A name
+    that is a constant, a keyword or a special variable cannot be
+    bound that way, and such a slot gets a new symbol with the keyword
+    of its name. CLARA:VARIABLE-KIND tells them apart when DEFSTRUCT
+    expands. A new symbol for every slot was the simpler rule, and it
+    cost the GC stress boot 2,260 collections more for boot.lisp
+    alone.
+  - An option that DEFSTRUCT does not know is an error now. It was
+    passed over, which hid a misspelt `:include`.
 - **LOOP with its keywords is a file of its own**, lisp/loop.lisp,
   handed over as the directives of FORMAT are (CLARA:PROVIDE-LOOP). The
   macro in lisp/boot.lisp does the LOOP whose forms are all lists, as it
@@ -5556,7 +5585,7 @@ is being loaded, and FORMAT for a number with a fraction.
   evaluator's texts are twenty: what C does, and one form for each of
   the rest.
 - **What it left** is in the issues: a slot's type (#420), structures
-  that are lists or vectors (#421), the symbols of a package in a LOOP
+  that are lists or vectors (#421, there since 0.0.179), the symbols of a package in a LOOP
   (#422), pathnames (#423), `:initial-contents` and `:element-type` for
   MAKE-ARRAY and a string with a fill pointer (#424), and the functions
   of a hash table that say how large it is (#425).

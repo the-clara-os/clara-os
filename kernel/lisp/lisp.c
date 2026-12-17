@@ -3570,13 +3570,14 @@ static const struct {
       " (equalp k (copy-kid k)) (handler-case (kid-c (make-base)) (error (c) (princ-to-string c))))))",
       "(#S(KID :A 7 :B 9 :C 3) T NIL 7 7 #S(KID :A 7 :B 9 :C 3) T \"#S(BASE :A 1 :B NIL) is not a structure of"
       " type KID\")" },
-    /* several constructors, one of them by keywords under another name; and the options that are not here */
+    /* several constructors, one of them by keywords under another name; an option that DEFSTRUCT does not know,
+       and a structure to include that is not there */
     { "(progn (defstruct (two (:constructor new-two) (:constructor other-two (a &aux (b (* a 2))))) a (b 1))"
-      " (list (new-two :a 0) (other-two 5) (fboundp 'make-two) (handler-case (eval '(defstruct (odd (:type"
+      " (list (new-two :a 0) (other-two 5) (fboundp 'make-two) (handler-case (eval '(defstruct (odd (:kind"
       " list)) a)) (error (c) (princ-to-string c))) (handler-case (eval '(defstruct (odd (:include"
       " nothing-there)) a)) (error (c) (princ-to-string c)))))",
-      "(#S(TWO :A 0 :B 1) #S(TWO :A 5 :B 10) NIL \"DEFSTRUCT with the option (:TYPE LIST), which is not here"
-      " yet\" \"DEFSTRUCT cannot include NOTHING-THERE, which is not the name of a structure\")" },
+      "(#S(TWO :A 0 :B 1) #S(TWO :A 5 :B 10) NIL \"DEFSTRUCT does not know the option (:KIND LIST)\""
+      " \"DEFSTRUCT cannot include NOTHING-THERE, which is not the name of a structure\")" },
     /* the digits of a float as far as a place, rounded there, which FORMAT writes numbers with a fraction from */
     { "(list (multiple-value-list (clara:float-to-digits 1.5)) (multiple-value-list (clara:float-to-digits"
       " 2.675d0 -2)) (multiple-value-list (clara:float-to-digits 99.96 3 t)) (multiple-value-list"
@@ -4737,6 +4738,26 @@ static const struct {
       "((0 #\\c 1 T #\\f T #\\c T :END :PAST-THE-END) (3 T NIL) (0 T 0 1 NIL) (10 1 :DEFAULT NIL 5 2 NIL 4 NIL)"
       " (FILE-STREAM -1 3 :NO-BYTES :NO-BYTES 3 4) ((NIL) (NIL) (1 NIL) (1 T) (1 NIL) (1 NIL) (2 NIL) (8 T) (2"
       " NIL) (1 NIL) (2 T) (13 NIL)))" },
+    /* DEFSTRUCT with a :TYPE (issue #421): the structure is a plain list or vector, :NAMED puts its name in front of
+       its slots, :INITIAL-OFFSET leaves elements free, an included structure comes first, and only a named one has a
+       predicate; the constructor with keywords binds no slot's name, so a slot can be named by a keyword or NIL */
+    { "(progn (defstruct (tpair (:type list)) a (b 2)) (defstruct (trow (:type vector) :named (:initial-offset"
+      " 1)) a b) (defstruct (tkid (:type vector) :named (:include trow (b 8)) (:initial-offset 2) (:conc-name"
+      " k-) (:constructor new-tkid (a &optional (c 3))) (:predicate is-tkid) (:copier nil)) c) (defstruct (tbits"
+      " (:type (vector cl::bit))) (a 0) (b 1)) (defstruct tfree :k nil (other 5)) (funcall (compile nil '(lambda"
+      " () (let ((p (make-tpair :a 1)) (r (make-trow :a 1 :b 2)) (k (new-tkid 5))) (setf (tpair-b p) 7 (trow-a"
+      " r) 9 (k-c k) 4) (list p r k (k-a k) (k-b k) (trow-p r) (trow-p k) (is-tkid k) (is-tkid r) (trow-p"
+      " (vector 0 'trow)) (trow-p '(0 trow 1 2)) (trow-p 5) (fboundp 'tpair-p) (fboundp 'tkid-p) (fboundp"
+      " 'copy-tkid) (eq p (copy-tpair p)) (copy-tpair p) (make-tbits :a 1) (get 'tpair 'cl::%structure)"
+      " (make-tfree :k 1 :nil 2) (mapcar (lambda (form) (handler-case (eval form) (error (c) (princ-to-string"
+      " c)))) '((defstruct (tno (:type list) (:predicate tno-what)) a) (defstruct (tno (:initial-offset 1)) a)"
+      " (defstruct (tno (:type list) (:include tfree)) a) (defstruct (tno (:type list) (:initial-offset -1))"
+      " a)))))))))",
+      "((1 7) #(0 TROW 9 2) #(0 TROW 5 8 0 0 TKID 4) 5 8 T T T NIL NIL NIL NIL NIL NIL NIL NIL (1 7) #*11 NIL"
+      " #S(TFREE :K 1 :NIL 2 :OTHER 5) (\"DEFSTRUCT cannot define the predicate TNO-WHAT: TNO has a :TYPE and is"
+      " not :NAMED\" \"DEFSTRUCT takes :INITIAL-OFFSET only with a :TYPE, and TNO has none\" \"DEFSTRUCT cannot"
+      " include TFREE in TNO: TFREE is no structure with a :TYPE\" \"DEFSTRUCT takes a count of elements after"
+      " :INITIAL-OFFSET, and -1 is none\"))" },
 };
 
 /* The texts of the table above that give something else when what is
