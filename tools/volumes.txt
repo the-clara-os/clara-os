@@ -6,12 +6,12 @@
           (clara:volumes))
 (("1:/" T T T) ("2:/" T NIL NIL))
 > (list (directory "2:/*") (probe-file "2:/") (probe-file "2:") (probe-file "3:/") (probe-file "2:/none") (directory "3:/*"))
-(NIL "2:/" "2:/" NIL NIL NIL)
+(NIL #P"2:/" #P"2:/" NIL NIL NIL)
 > (with-open-file (out "2:/note.txt" :direction :output)                 ; a file by a name that says which volume
     (write-line "kept on the second" out))
 "kept on the second"
 > (list (directory "2:/*") (probe-file "2:/NOTE.TXT") (probe-file "/note.txt") (with-open-file (in "2:/note.txt") (read-line in)))
-(("2:/note.txt") "2:/note.txt" NIL "kept on the second")
+((#P"2:/note.txt") #P"2:/note.txt" NIL "kept on the second")
 > (with-open-file (out "2:/two.lisp" :direction :output)
     (write-line "(defun on-two () 'loaded-from-the-second)" out))
 "(defun on-two () 'loaded-from-the-second)"
@@ -19,7 +19,7 @@
 (T LOADED-FROM-THE-SECOND)
 > (list (clara:copy-file "2:/note.txt" "/note.txt")                      ; a file like another, on the other volume,
         (with-open-file (in "/note.txt") (read-line in)) (probe-file "1:/note.txt"))
-("/note.txt" "kept on the second" "1:/note.txt")
+("/note.txt" "kept on the second" #P"1:/note.txt")
 > (let ((font (clara.system:system-file "Go-Mono.ttf")))                 ; and one that is no text, byte for byte
     (clara:copy-file font "2:/mono.ttf")
     (multiple-value-bind (memory bytes pages) (clara.fat:read-file font)
@@ -37,7 +37,7 @@ error: there is no volume for 3:/note.txt: this machine has 1: to 2:
 > (let ((clara.fat:*volume* (second (clara.fat:volumes))))               ; the variable is for the names that say nothing
     (list (directory "/*") (probe-file "1:/note.txt")
           (mapcar (lambda (volume) (getf (cdr volume) :current)) (clara:volumes))))
-(("/mono.ttf" "/note.txt" "/two.lisp") "1:/note.txt" (NIL T))
+((#P"/mono.ttf" #P"/note.txt" #P"/two.lisp") #P"1:/note.txt" (NIL T))
 > (list (clara:thread-alive-p (clara.windows:launch "Emma" "2:/note.txt")) ; Emma opens a file of the second volume,
         (cursor-at 0 0) (clara.windows:window-title (clara.windows:focused-window)))
 (T OK "Emma - 2:/note.txt")
@@ -62,12 +62,12 @@ OK
          (dolist (name '("/crate/a.txt" "/crate/b.txt"))
            (with-open-file (out name :direction :output) (write-line name out)))
          (directory "/crate/*"))
-("/crate/a.txt" "/crate/b.txt" "/crate/in/")
+(#P"/crate/a.txt" #P"/crate/b.txt" #P"/crate/in/")
 > (rename-file "/crate/a.txt" "2:/a.txt")                                ; a file is renamed on its volume, and no further:
 error: /crate/a.txt and 2:/a.txt are on two volumes: a file is copied to another volume, and not renamed
 > (list (multiple-value-list (rename-file "2:/note.txt" "memo.txt"))     ; on the second as on the first
         (multiple-value-list (rename-file "2:/memo.txt" "2:/note.txt")))
-(("2:/memo.txt" "2:/note.txt" "2:/memo.txt") ("2:/note.txt" "2:/memo.txt" "2:/note.txt"))
+((#P"2:/memo.txt" #P"2:/note.txt" #P"2:/memo.txt") (#P"2:/note.txt" #P"2:/memo.txt" #P"2:/note.txt"))
 > (defun says (row text &optional picked)                                ; a row of the window on top begins with that; PICKED:
     (let* ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; with its colours the other way round
            (width (* 8 (length text))) (scratch (clara.draw:allocate-surface width 16)) (same t)
@@ -108,7 +108,7 @@ OK
         (mapcar #'clara.windows:window-title (clara.windows:windows))
         (with-open-file (in "2:/a.txt") (read-line in)))
 ^M mouse_button 0
-(LET-GO OK OK "/crate/a.txt" OK ("Jaid - 2:/" "Jaid - /crate/" "REPL") "/crate/a.txt")
+(LET-GO OK OK #P"/crate/a.txt" OK ("Jaid - 2:/" "Jaid - /crate/" "REPL") "/crate/a.txt")
 > (pointer-at 56 176 0)                                                  ; b.txt, in the first window,
 ^M mouse_move -300 16
 OK
@@ -137,7 +137,7 @@ OK
 OK
 > (list 'asked (until (says 6 " replace 2:/a.txt? y replaces it" t)) (probe-file "/crate/a.txt")) ; and Ctrl-V there: a file
 ^M sendkey ctrl-v
-(ASKED OK "/crate/a.txt")
+(ASKED OK #P"/crate/a.txt")
 > (list 'moved-over (until (says 6 " moved /crate/a.txt to 2:/a.txt" t)) (probe-file "/crate/a.txt")   ; of that name is
         (with-open-file (in "2:/a.txt") (read-line in)))                                               ; there already
 ^M sendkey y
@@ -156,4 +156,4 @@ OK
         (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
 (17 OK 17 OK)
 > (list (directory "/crate/*") (directory "/crate/in/*") (directory "2:/*"))
-(("/crate/in/") ("/crate/in/b.txt") ("2:/a.txt" "2:/mono.ttf" "2:/note.txt" "2:/two.lisp"))
+((#P"/crate/in/") (#P"/crate/in/b.txt") (#P"2:/a.txt" #P"2:/mono.ttf" #P"2:/note.txt" #P"2:/two.lisp"))

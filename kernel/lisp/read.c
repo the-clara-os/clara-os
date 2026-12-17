@@ -1391,10 +1391,22 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (failed(r) || r->suppress)
             return LISP_NIL;
         return read_bits(r, start, &t, numbered, number);
-    case 'P':
-        if (!read_after(r, start, &form) || r->suppress)
+    case 'P': { /* a string: the pathname that PATHNAME makes of it (lisp/boot.lisp) */
+        lisp pathname = lisp_symbol_in(lisp_roots.common_lisp, "PATHNAME", 1);
+
+        base = lisp_stack();
+        if (!read_after(r, start, &form) || r->suppress || r->passing)
             return LISP_NIL;
-        return fail(r, start, "#P begins a pathname, the name of a file as an object, and there are none yet");
+        if (r->dry)
+            return form; /* as it is written: PATHNAME is not called */
+        if (!lisp_is(form, LISP_STRING))
+            return fail(r, start, "#P wants a string after it, the name of a file");
+        if (lisp_as_symbol(pathname)->function == LISP_UNBOUND)
+            return fail(r, start, "#P begins a pathname, and PATHNAME is not defined yet");
+        if (!hold(r) || !lisp_push(form))
+            return made(r, start, base, LISP_NIL);
+        return made(r, start, base, lisp_apply(pathname, 1, lisp_stack() - 1));
+    }
     case 'C': { /* a list of two real numbers: the complex number that COMPLEX makes of them */
         lisp rest;
 

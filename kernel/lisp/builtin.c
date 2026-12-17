@@ -192,6 +192,22 @@ static int equal_arrays(lisp a, lisp b)
     return 1;
 }
 
+/* Is it a pathname? A structure of the type PATHNAME, which lisp/boot.lisp makes: the host, the device, the
+ * directory, the name, the type and the version, in the seventh slot its namestring, which says the first five,
+ * and in the eighth whether that string reads back as this pathname. */
+static int is_pathname(lisp x)
+{
+    static lisp name; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+    const struct lisp_structure *s;
+
+    if (!lisp_is(x, LISP_STRUCTURE))
+        return 0;
+    if (!name)
+        name = lisp_symbol_in(lisp_roots.common_lisp, "PATHNAME", 1);
+    s = lisp_as_structure(x);
+    return lisp_is_cons(s->type) && lisp_as_cons(s->type)->car == name && lisp_length(s->header) == 8;
+}
+
 static int equal(lisp a, lisp b)
 {
     for (;;) {
@@ -208,6 +224,15 @@ static int equal(lisp a, lisp b)
             const struct lisp_string *s = lisp_as_string(a), *t = lisp_as_string(b);
 
             return s->header == t->header && !memcmp(s->chars, t->chars, lisp_length(s->header) * sizeof s->chars[0]);
+        }
+        if (is_pathname(a) && is_pathname(b)) { /* two pathnames with the same parts, but for the version: no
+                                                    file system here keeps versions, and SBCL passes over it too */
+            if (lisp_out_of_stack())
+                return 0;
+            for (unsigned i = 0; i < 5; i++)
+                if (!equal(lisp_as_structure(a)->slots[i], lisp_as_structure(b)->slots[i]))
+                    return 0;
+            return 1;
         }
         if (lisp_is(a, LISP_STRUCTURE) || lisp_is(b, LISP_STRUCTURE))
             return equal_arrays(a, b);
@@ -3660,6 +3685,8 @@ static int equalp(lisp a, lisp b)
                     return 0;
             return 1;
         }
+        if (is_pathname(a) || is_pathname(b)) /* two pathnames are EQUALP when they are EQUAL */
+            return equal(a, b);
         if (lisp_is(a, LISP_STRUCTURE) && lisp_is(b, LISP_STRUCTURE)) {
             const struct lisp_structure *s = lisp_as_structure(a), *t = lisp_as_structure(b);
             static lisp table; /* found once in a boot: a symbol of COMMON-LISP, which stays */
@@ -3776,6 +3803,9 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
                 0x100000001b3ULL;
         return mixed(a.kind == LISP_ARRAY_CHARACTER ? h : h ^ 0x62697473ULL);
     }
+    /* Two pathnames that are EQUAL have one namestring, and EQUALP takes them as EQUAL does. */
+    if (test >= HASH_EQUAL && is_pathname(x))
+        return mixed(hash(lisp_as_structure(x)->slots[6], HASH_EQUAL, depth) ^ 0x70617468ULL);
     if (test == HASH_EQUALP && lisp_array(x, &a)) {
         n = a.rank == 1 ? a.active : a.total;
         h ^= n;

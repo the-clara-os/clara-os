@@ -650,6 +650,15 @@ static void print_structure(struct printer *p, lisp x)
         put_text(p, "}>");
         return;
     }
+    if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "PATHNAME", 1) &&
+        lisp_length(s->header) == 8) { /* a pathname (lisp/boot.lisp): #P and its namestring, which the reader takes apart again */
+        if (s->slots[7] == LISP_NIL) /* but for one whose namestring spells another pathname, which says so itself */
+            unreadable(p, x);
+        if (p->escape)
+            put_text(p, "#P");
+        print_nested(p, s->slots[6]);
+        return;
+    }
     if (lisp_is_environment(x)) { /* what a macro gets after &ENVIRONMENT (eval.c): its address, and nothing of what is in sight there */
         unreadable(p, x);
         put_text(p, "#<");

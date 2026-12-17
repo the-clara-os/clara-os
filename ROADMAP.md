@@ -6102,7 +6102,7 @@ Infrastructure, done:
   Lisp has a pathname: a file's name on ClaraOS is a string, and
   stays one (DESIGN.md).
   What was left: pathnames, and the functions that take a name apart
-  (#423).
+  (#423), which 0.0.177 has.
 
 - **Numbers with a fraction, written by a pattern** (2026-12-05,
   version 0.0.108). FORMAT has `~F`, `~E`, `~G` and `~$` (issue #200,
@@ -8019,7 +8019,7 @@ Infrastructure, done:
     - #504: READ-SEQUENCE and WRITE-SEQUENCE. 102 tests.
     - #505: FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE
       and WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened
-      for bytes. 55 tests.
+      for bytes. 55 tests. 0.0.178 has them.
     - #463: `(declare (special ...))`. 11 tests of the chapter on
       streams stop there.
     - READ-DELIMITED-LIST goes with the readtable (#460). Eight tests.
@@ -8990,7 +8990,8 @@ Infrastructure, done:
       (issue #539).
     - A letter beyond ASCII has no case for CHAR-EQUAL either (issues
       #205 and #382), DEFPACKAGE keeps no `:documentation` (issue
-      #270), and READ-SEQUENCE reads no bytes (issue #505).
+      #270), and READ-SEQUENCE reads no bytes (issue #505; it reads
+      them since 0.0.178).
   - DESIGN.md says what I chose, and why ("Packages, characters,
     streams, bytes and rounding, and a long sum that Ctrl-C stops").
 - **CI's install step tries three times, and says why it failed**
@@ -9066,6 +9067,124 @@ Infrastructure, done:
       arguments was taken for a place. An entry holds both wrong
       lengths now.
   - DESIGN.md says what I chose, and why ("SETF of GETF").
+- **Pathnames** (2026-12-16, version 0.0.177). The name of a file is
+  an object now: `(pathname "/home/notes.txt")` answers
+  `#P"/home/notes.txt"`, and you take it apart with
+  `pathname-directory`, `pathname-name` and `pathname-type`. Before,
+  a name was a string and nothing took it apart. Julio is working
+  through Practical Common Lisp at the prompt, and its chapters on
+  files need pathnames. Issue #423.
+  - PATHNAME, PATHNAMEP, MAKE-PATHNAME, PARSE-NAMESTRING and the six
+    functions that give a part: the host, the device, the directory,
+    the name, the type and the version. The device is the volume,
+    `"2"` in `2:/mine.lisp`.
+  - NAMESTRING, FILE-NAMESTRING, DIRECTORY-NAMESTRING, HOST-NAMESTRING
+    and ENOUGH-NAMESTRING write a pathname, or a part of it, as a
+    string. The printer writes `#P"..."`, and the reader reads it.
+  - MERGE-PATHNAMES fills in the name, the type and the version too,
+    and puts a relative directory below the other one's.
+  - WILD-PATHNAME-P and PATHNAME-MATCH-P know `*`, `**` and a star
+    inside a name.
+  - OPEN, LOAD, PROBE-FILE, TRUENAME, DIRECTORY, DELETE-FILE and
+    RENAME-FILE take a string, a pathname or a stream that OPEN made.
+    PROBE-FILE, TRUENAME, DIRECTORY, MERGE-PATHNAMES and RENAME-FILE
+    answer with pathnames, and `*LOAD-PATHNAME*` and `*LOAD-TRUENAME*`
+    hold them. A program that used such an answer as a string calls
+    NAMESTRING on it now.
+  - `*DEFAULT-PATHNAME-DEFAULTS*` begins empty. Bind it to a
+    directory, and every file function merges its names with it.
+  - RENAME-FILE merges the new name with the old one, so `(rename-file
+    "/notes.txt" "list")` names the file `list.txt`. Until 0.0.176 the
+    new name took the old directory alone.
+  - FILE-ERROR and FILE-ERROR-PATHNAME: a file that is not there, a
+    file that is there already, a wild name where one file is wanted,
+    and whatever the file system refuses, in its own words.
+  - The class PATHNAME, below T. LOGICAL-PATHNAME is a class with
+    nothing in it, and TRANSLATE-LOGICAL-PATHNAME gives a pathname
+    back: there are no logical pathnames (#542).
+  - USER-HOMEDIR-PATHNAME is `#P"/home/"`.
+  - DESIGN.md says what I chose, and why ("Pathnames").
+- **Bytes, and where a stream is** (2026-12-16, version 0.0.178).
+  `(open name :element-type '(unsigned-byte 8))` gives a stream of
+  bytes, and FILE-POSITION says where a stream is in its file and
+  moves it. Before, a file was text and a stream could only go
+  forward. Issue #505.
+  - READ-BYTE and WRITE-BYTE, and READ-SEQUENCE and WRITE-SEQUENCE on
+    a stream of bytes. The element type is any type of integers that
+    has a size. An integer takes one, two, four or eight bytes, the
+    lowest first.
+  - FILE-POSITION and FILE-LENGTH count bytes, and integers for a
+    stream of bytes. The text of a file is UTF-8, so `é` counts two.
+    A stream that is written to writes over what is there once you
+    move it back.
+  - FILE-STRING-LENGTH says how many bytes a string takes in a file,
+    and STREAM-EXTERNAL-FORMAT answers `:utf-8` for a file.
+  - FILE-POSITION counts the characters of a string stream, and
+    answers NIL for a stream with no place.
+  - OPEN takes `:element-type` and `:external-format`, and makes the
+    file for a stream that reads when `:if-does-not-exist` says
+    `:create`.
+  - The file system hands the bytes of a file over through a ninth
+    function of CLARA:PROVIDE-FILES, `:read`.
+  - **What both cost.** lisp/boot.lisp has 79 functions and macros more, 675
+    in all, and is 872 lines longer. The kernel is 6.5 KiB larger for
+    AArch64 and 7 KiB for x86_64.
+    - The GC stress boot's first pass makes 8,012 collections for
+      boot.lisp, where 0.0.176's makes 6,176, and 122,699 for the
+      self-test's texts, where 0.0.176's makes 121,634.
+    - 500 collections take 2,020 to 2,140 ms emulated, where
+      0.0.176's take 1,950 to 2,010: the heap that boot.lisp leaves is
+      larger. The collector's own code lies where it lay.
+    - Four of those boots at once on the Mac, two of each system, took
+      668 s and 668 s, where 0.0.176's took 607 s and 610 s: 10%
+      more.
+    - `make test` took 936 s, and `make test-x86_64 SANITIZE=undefined`
+      passes. With the kernels that check themselves, a system takes
+      15,483 clusters of the x86_64 boots' disk and its two kernels
+      4,863, where 0.0.175's took 15,355 and 4,826 (#539).
+    - A megabyte of bytes takes 200 ms to write a byte at a time and
+      160 ms to read with READ-SEQUENCE, on the Mac's own processor.
+  - **How I checked both.**
+    - I asked SBCL some 240 forms about pathnames and files before I
+      wrote the first function, and held ClaraOS against its answers
+      afterwards.
+    - tools/language.txt has 16 entries more, on the functions that
+      take a name apart. SBCL 2.6.10 on the Mac and SBCL 2.6.0 in CI's
+      container answer each as it is written there, and a kernel of
+      `make test` types them.
+    - The self-test has three texts more, which the kernel compiles.
+      They hold what SBCL cannot be asked: the volume as the device,
+      the refusals, and the place of a string stream.
+    - tools/session.txt has 12 entries more, on every machine of `make
+      test`: a file of bytes written, read back and moved in, integers
+      of two bytes, a text with `é` and `€` whose place is counted in
+      bytes, RENAME-FILE's merge, and the FILE-ERRORs. The manual's
+      own boot types 17 forms more.
+    - A copy of Julio's machine's disk took 0.0.178 as an upgrade. His
+      own `read-test-1`, `readline-test`, `save-db` and `load-db`
+      answer as before, and his calendar, init and nested files load.
+    - The host tests make 135,771 checks under SBCL 2.6.10 and 135,763
+      under SBCL 2.6.0 in CI's container, and none fails. One of them
+      is new: Jaid renames a file to a name without a type.
+    - The ANSI suite passes 18,271 of its 21,953 tests in CI's
+      container, where 0.0.176 passes 17,926: 346 more, one fewer. The
+      chapter on pathnames passes 176 of 215 where it passed 53, the
+      one on files 29 of 87 where it passed 8, and the one on streams
+      506 of 803 where it passed 469.
+    - WRITE-BYTE.ERROR.3 is the one that no longer passes. It passed
+      because OPEN refused `:element-type` with a PROGRAM-ERROR, which
+      is the error that the test wants from another call. On a machine
+      with a disk the test's form signals that PROGRAM-ERROR. The
+      program that answers the suite has no disk (#400), and 256 tests
+      end there.
+    - I planted 140 mistakes, one at a time, in lisp/boot.lisp, the
+      three C files, lisp/fat.lisp, lisp/clos.lisp and lisp/jaid.lisp,
+      and built and booted each. 25 passed at first. I added entries
+      and cases until the self-test, the entries or the host tests
+      noticed every one.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("Bytes, and where a stream
+    is").
 
 Infrastructure, for sessions with budget left over:
 
@@ -11837,22 +11956,25 @@ No milestone yet, to be picked up when they start to matter:
   is there, and not looked at. A short name is made of the letters of ASCII;
   any other letter becomes a `_` in it, and a name in small letters that
   would fit a short name gets a long one, where other systems set two bits.
-- Files in the language. A name is a string: there are no pathnames, and
-  where SBCL gives one, from PROBE-FILE and DIRECTORY, there is a string
-  here. OPEN opens for reading or for writing, and not for both; a stream
-  to read from has the whole file, read when it was opened, and gives it
-  a line at a time, and a stream to write to keeps what it is given, in
-  memory, until CLOSE makes the file of it. A file is text, UTF-8: there
-  is no `:element-type`, and bytes are written by a driver, from page
-  frames. `:if-exists` knows `:error`, `:supersede`, `:append` and NIL,
-  and `:if-does-not-exist` `:error`, `:create` and NIL. There is no
-  RENAME-FILE, FILE-LENGTH, FILE-WRITE-DATE or
-  ENSURE-DIRECTORIES-EXIST. The errors of files are plain ERRORs, there
-  being no FILE-ERROR. DIRECTORY knows `*`, and in the last part of its
-  pattern only. PROBE-FILE gives the last part of a name as the disk has
-  it and the directories as they were asked for. LOAD looks on the disk
-  first: a file in the root of the volume with the name of a boot file
-  takes its place.
+- Files in the language. Since 0.0.177 the name of a file is a
+  pathname, and since 0.0.178 a stream can be of bytes and says where
+  it is ("Pathnames" and "Bytes, and where a stream is", above). What
+  is still open:
+  - OPEN opens for reading or for writing, and not for both. `:if-exists`
+    knows `:error`, `:supersede`, `:append` and NIL, and
+    `:if-does-not-exist` `:error`, `:create` and NIL (#544).
+  - A stream to read from has the whole file, read when it was opened.
+    A stream to write to keeps what it is given, in memory, until CLOSE
+    makes the file of it. A stream of bytes takes them one at a time
+    (#545).
+  - There is no FILE-WRITE-DATE, FILE-AUTHOR or
+    ENSURE-DIRECTORIES-EXIST (#543).
+  - DIRECTORY knows `*` in the last part of its pattern only (#541).
+  - PROBE-FILE gives the last part of a name as the disk has it and the
+    directories as they were asked for, so one file has several
+    truenames (#547).
+  - LOAD looks on the disk first: a file in the root of the volume with
+    the name of a boot file takes its place.
 - The disks of `make test`. A machine boots from build/boot-<name>.img,
   which tools/mkdisk.py makes of build/esp for every first boot: a volume of
   the kind 32 behind a GUID partition table for x86_64, one of the kind 16
@@ -11999,9 +12121,8 @@ No milestone yet, to be picked up when they start to matter:
   since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
   can ask where its form stands" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is
-  simply not there (`macro-function` is there since 0.0.149 and `progv`
-  since 0.0.157):
-  pathnames, where a file's name is a string (#423); and the
+  simply not there (`macro-function` is there since 0.0.149, `progv`
+  since 0.0.157 and pathnames since 0.0.177): the
   functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two

@@ -98,7 +98,7 @@
 ;; before its own, and a directory's with a slash at its end. This is the
 ;; one place that asks, and it asks the language.
 (defun names-in (place)
-  (directory (concatenate 'string place "*")))
+  (mapcar #'namestring (directory (concatenate 'string place "*"))))
 
 ;; Under SBCL, DIRECTORY gives pathnames of the host's and not names: the
 ;; tests there put another function here.
@@ -106,9 +106,13 @@
 
 ;; The name of a file or of a directory as the language has it, a
 ;; directory's with a slash at its end, or NIL when there is none of that
-;; name: PROBE-FILE, which gives a pathname under SBCL, so the tests there
-;; put another function here as well.
-(defvar *found* #'probe-file)
+;; name. PROBE-FILE gives a pathname, and SBCL's is one of the host's, so
+;; the tests there put another function here as well.
+(defun found (name)
+  (let ((pathname (probe-file name)))
+    (and pathname (namestring pathname))))
+
+(defvar *found* #'found)
 
 (defun directory-name-p (name)
   (and (plusp (length name)) (char= (char name (1- (length name))) #\/)))
@@ -465,7 +469,9 @@
           ((and there (not (string-equal (whole-name there) (whole-name whole))))
            (concatenate 'string "there is " there " already"))
           (t
-           (rename-file whole to)
+           ;; RENAME-FILE fills in what the new name leaves out from the old one: say that a name
+           ;; without a type is to have none.
+           (rename-file whole (if (pathname-type to) to (make-pathname :type :unspecific :defaults to)))
            (list-directory browser place answer)
            (concatenate 'string "renamed " (own-name whole) " to " answer)))))
 

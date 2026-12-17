@@ -5524,8 +5524,10 @@ is being loaded, and FORMAT for a number with a fraction.
   and gives a string; NAMESTRING gives a string back and TRUENAME the
   name of a file that is there. That is what a program needs to find
   the file that lies beside it. A pathname as an object with six parts
-  is not here (#423): a name on ClaraOS is a volume and a path, and
-  nothing takes one apart that could not do it with the string.
+  was not here (#423): a name on ClaraOS is a volume and a path, and
+  nothing took one apart that could not do it with the string. 0.0.177
+  has the object ("Pathnames", below), and these functions give
+  pathnames since.
 - **FORMAT's `~F`, `~E`, `~G` and `~$` are SBCL's reading of the
   standard, step for step.** The standard leaves open what is written
   when a field is too narrow for the zero before the point, how many
@@ -5779,7 +5781,7 @@ came with them.
   `#+` or `#-` that leaves it out, which is where a file for several
   Lisps has them. Since 0.0.144 `#*` and `#nA` are read, and only `#C`
   and `#P` are refused. Since 0.0.160 `#C` is read, and only `#P` is
-  refused.
+  refused. Since 0.0.177 `#P` is read too ("Pathnames", below).
 - **What the system keeps of what was typed is its text**, and it reads
   that text again when it looks for the definition that a new one
   replaces. A form after `#.` in such a text was evaluated again then
@@ -7778,7 +7780,7 @@ that now, and four variables lead to it.
 - READ-SEQUENCE and WRITE-SEQUENCE were #504, which 0.0.171 closed.
 - FILE-POSITION, FILE-LENGTH and FILE-STRING-LENGTH, READ-BYTE and
   WRITE-BYTE, STREAM-EXTERNAL-FORMAT, and a file that is opened for
-  bytes (#505).
+  bytes were #505, which 0.0.178 closed.
 - READ-DELIMITED-LIST belongs to the readtable (#460).
 - `(declare (special ...))`, which the evaluator refuses (#463). 11
   tests of the suite's chapter on streams stop there.
@@ -9229,9 +9231,11 @@ key in Jaid, and the second needed something of the language first.
   the volume says, and never under neither. The other order can lose
   the file's entry. For a name in other letters the two entries have
   one short name between the two writes.
-- **A new name without a slash is in the old one's directory.** There
-  are no pathnames here to merge. With a directory before it the file
-  goes there, on the same volume: the entry is all that moves.
+- **A new name without a slash is in the old one's directory.** With a
+  directory before it the file goes there, on the same volume: the
+  entry is all that moves. Since 0.0.177 RENAME-FILE merges the new
+  name with the old one, as the standard says, so the new name takes
+  the old type too when it has none ("Pathnames", below).
 - **A directory is renamed where it is.** It says in itself which
   directory it is in (`..`). To move it, that has to be written, and a
   directory that would go into itself has to be refused. Nobody asked
@@ -9639,7 +9643,9 @@ tenth changes nothing in the system.
 
 ### READ-SEQUENCE and WRITE-SEQUENCE (#504, 0.0.171)
 
-- **Characters, like every stream here** (READ-BYTE is #505).
+- **Characters, like every stream then.** Since 0.0.178 a stream of
+  bytes gives and takes integers ("Bytes, and where a stream is",
+  below).
   READ-SEQUENCE fills a string, a vector or a list from `:start` to
   `:end` and gives the place behind the last element that it wrote.
   WRITE-SEQUENCE writes that part and gives the sequence.
@@ -9821,7 +9827,7 @@ tenth changes nothing in the system.
 - #270: DOCUMENTATION, which would keep what DEFPACKAGE's
   `:documentation` says.
 - #505: READ-BYTE and WRITE-BYTE, and with them READ-SEQUENCE and
-  WRITE-SEQUENCE of bytes.
+  WRITE-SEQUENCE of bytes (there since 0.0.178).
 - #406: what takes a float apart. #494: GETF as a place, inside LDB's
   as anywhere (there since 0.0.176).
 
@@ -9942,6 +9948,247 @@ chapter of Practical Common Lisp.
   self-test notices 17 and the new entries of tools/language.txt five.
   One passed at first, a GETF with four arguments that was taken for a
   place, and an entry holds both wrong lengths now.
+
+## Pathnames (decided for issue #423, 2026-12-16, 0.0.177)
+
+A pathname is the name of a file as an object: `(pathname
+"/home/notes.txt")` answers `#P"/home/notes.txt"`, and
+`pathname-directory`, `pathname-name` and `pathname-type` take it
+apart. Julio is working through Practical Common Lisp at the prompt,
+and its chapters 14 and 15 are about files and pathnames. ASDF (#358)
+is built on them too.
+
+- **A pathname is an object, and not a string.** The issue names two
+  ways:
+  - The functions on strings: PATHNAMEP would be STRINGP, and `#P`
+    would read a string. It is the smaller change, and it answers
+    `(pathname "/home/notes.txt")` with a string, where every Lisp and
+    the book answer with `#P"/home/notes.txt"`.
+  - The object, which I took. `#P`, the class PATHNAME and PATHNAMEP
+    need it, 540 tests of the ANSI suite stopped there, and ASDF
+    compares pathnames and takes them apart.
+- **The structure.** PATHNAME (lisp/boot.lisp, "Pathnames") has eight
+  slots: the host, the device, the directory, the name, the type, the
+  version, the namestring, which MAKE-PATHNAME and PATHNAME work out
+  once, and whether that string reads back as the same pathname. The
+  printer writes `#P` and the namestring, and the string alone for
+  PRINC (kernel/lisp/print.c). The reader calls PATHNAME for a string
+  after `#P` (kernel/lisp/read.c). The class is a built-in class below
+  T, as on SBCL, and no structure class.
+- **A pathname whose namestring spells another pathname is not written
+  under `*PRINT-READABLY*`.** `(make-pathname :type "txt")` has a type
+  and no name. Its namestring is `.txt`, which reads back as a name and
+  no type. PRINT-NOT-READABLE is what SBCL signals too. MAKE-PATHNAME
+  and MERGE-PATHNAMES hold the namestring of what they make against
+  its parts; a pathname that was read from a string needs no such look.
+- **How a name is taken apart.** In `2:/home/notes.txt` the device is
+  `"2"`, the volume before the colon. The directory is `(:ABSOLUTE
+  "home")`; a name that begins with no slash has a `:RELATIVE` one.
+  The type follows the last dot, and a name that begins with its only
+  dot, `.emacs`, has none. A `*` is `:WILD`, a directory `**` is
+  `:WILD-INFERIORS` and a directory `..` is `:UP`. Two slashes in a
+  row count as one, and a directory `.` stays a string. SBCL answers
+  all of these the same way.
+- **A name with a star in the middle keeps its string.** `a*b.lisp`
+  has the name `"a*b"`, where SBCL makes a pattern object of it.
+  WILD-PATHNAME-P and PATHNAME-MATCH-P read the star in the string.
+- **The version is `:NEWEST` for a name with a file in it, and EQUAL
+  passes over it.** SBCL does both. No file system here keeps
+  versions. If EQUAL looked at the version, a pathname from
+  MAKE-PATHNAME, whose version is NIL, would differ from the one that
+  its own print reads back as, and the ANSI suite holds that the two
+  are EQUAL. EQUALP takes two pathnames as EQUAL does, as the standard
+  says, and SXHASH hashes the namestring.
+- **The host is NIL.** There are no logical pathnames (#542). The
+  class LOGICAL-PATHNAME is there with nothing in it, and
+  TRANSLATE-LOGICAL-PATHNAME gives a pathname back as it is: four
+  tests of the suite that passed on main ask every pathname those two
+  questions. MAKE-PATHNAME and PARSE-NAMESTRING refuse a host.
+- **Every function that takes the name of a file takes a string, a
+  pathname or a stream that OPEN made** (`%file-name`). A stream keeps
+  the pathname that it was opened with, also after CLOSE.
+- **Every function that answers with the name of a file answers with
+  a pathname.** PROBE-FILE, TRUENAME, DIRECTORY, MERGE-PATHNAMES, the
+  three values of RENAME-FILE, `*LOAD-PATHNAME*` and `*LOAD-TRUENAME*`
+  gave strings until 0.0.176. A program that used one of those answers
+  as a string calls NAMESTRING on it now. Jaid does
+  (lisp/jaid.lisp). OPEN, LOAD and the others take the pathname as
+  they took the string, so `(merge-pathnames "names.txt"
+  *load-truename*)` and `(load (car (directory "/home/*.lisp")))` go
+  on working.
+- **`*DEFAULT-PATHNAME-DEFAULTS*` begins as a pathname with nothing in
+  it, and then a name goes to the file system as you wrote it.** Once
+  you bind it, `%file-name` merges every name with it first: `(let
+  ((*default-pathname-defaults* #P"/home/")) (open "notes.txt"))`
+  opens `/home/notes.txt`.
+- **A relative name still starts at the top of the volume.** There is
+  no current directory, so TRUENAME of `"notes.txt"` is
+  `#P"notes.txt"`, the file of that name in the first directory. One
+  file has several truenames that way, as it had several names before
+  (#547).
+- **DIRECTORY's star fits every name, with a type or without.** On
+  SBCL `(directory "/home/*")` lists the names that have no type, and
+  `*.*` lists all. Here `*` listed everything before there were
+  pathnames, the manual says so and Jaid lists a directory that way.
+  `*.*` lists everything too. A star in a directory is not followed
+  (#541).
+- **RENAME-FILE merges the new name with the old one**, as the
+  standard says. Until 0.0.176 the new name took the directory alone.
+  It takes the type too now: `(rename-file "/notes.txt" "list")` names
+  the file `list.txt`, as on SBCL. `(make-pathname :name "list" :type
+  :unspecific)` drops the type, and Jaid says that for a name that you
+  type without one.
+- **FILE-ERROR** is the condition for what a file function cannot do,
+  and FILE-ERROR-PATHNAME gives the pathname. OPEN signals it for a
+  file that is not there or is there already. OPEN, PROBE-FILE and
+  TRUENAME signal it for a wild name, where one file is wanted.
+  MAKE-PATHNAME signals it for a directory list that goes up from the
+  first directory: the standard asks for that, and SBCL makes the
+  pathname.
+- **What the file system refuses is a FILE-ERROR in the file system's
+  own words** (`%as-file-error`): in OPEN, in CLOSE as it writes the
+  file, in DELETE-FILE and in RENAME-FILE. The first version of this
+  piece asked PROBE-FILE first and said "there is no file" itself. It
+  then said that of `3:/note.txt` on a machine with two volumes, where
+  the file system says "there is no volume for 3:/note.txt: this
+  machine has 1: to 2:".
+- **LOAD signals a FILE-ERROR for a file that is nowhere.** It looks
+  on the disk, then asks the kernel whether it read a file of that name
+  as it started (`clara.unsafe:system-file`), and says what the kernel
+  said before: "LOAD finds no file ...". An error of a form in the file
+  is passed on as it is.
+- **USER-HOMEDIR-PATHNAME is `#P"/home/"`**, where the system keeps
+  what you define.
+
+### What I left
+
+- Logical pathnames, TRANSLATE-PATHNAME and the host: #542.
+- A star in a directory of DIRECTORY's pattern: #541.
+- ENSURE-DIRECTORIES-EXIST, FILE-WRITE-DATE and FILE-AUTHOR: #543.
+- One file has several truenames: #547.
+
+## Bytes, and where a stream is (decided for issue #505, 2026-12-16, 0.0.178)
+
+`(open name :element-type '(unsigned-byte 8))` gives a stream of
+bytes for READ-BYTE and WRITE-BYTE. FILE-POSITION says where a stream
+is in its file and moves it, and FILE-LENGTH says how long the file
+is.
+
+- **A place is counted in bytes**, the second of the issue's ways for
+  FILE-POSITION and FILE-LENGTH. The text of a file is UTF-8, so `é`
+  moves the place by two. SBCL counts the same way, and
+  FILE-STRING-LENGTH then says how far a string moves the place, which
+  is what the standard has it for. The other way counts characters,
+  and two streams on one file would then name one place by two
+  numbers.
+- **Most files are ASCII, and cost nothing.** A stream that reads text
+  knows how many bytes its file has. When that is the number of its
+  characters, the place is the number of characters read. In any other
+  file the stream counts the bytes from the place that it was asked
+  for last (`%read-place`).
+- **A stream of characters moves only to a byte where a character
+  begins.** Any other place is an error, and so is a place past the
+  end, for every kind of stream. SBCL moves anywhere and reads what it
+  finds.
+- **A stream of bytes takes any type of integers that has a size.**
+  `(unsigned-byte 8)`, `(signed-byte 16)`, `(mod 300)`, `(integer 0
+  1000)`, UNSIGNED-BYTE and BIT. An integer takes one, two, four or
+  eight bytes of the file, the lowest first, and more for a type that
+  needs more. SBCL takes the same sizes, and STREAM-ELEMENT-TYPE
+  answers with the size that the stream took, as it does there. Such a
+  stream counts its place and its length in integers.
+- **The bytes are in memory whole, each as a character.** A file was
+  read whole and written whole before, and still is. A stream of bytes
+  keeps them in a string, a character of the byte's code for each,
+  which takes four bytes of the heap for a byte of the file. A
+  megabyte takes 200 ms to write a byte at a time and 160 ms to read
+  with READ-SEQUENCE, on the Mac's own processor (#545).
+- **The file system hands out bytes through a ninth function.**
+  CLARA:PROVIDE-FILES takes `:read`, which is `clara.fat:read-file`:
+  the file in page frames, as the file system reads it. `%file-bytes`
+  copies them and gives the frames back.
+- **A stream of bytes refuses characters, and a stream of characters
+  refuses bytes**, each in words that name the functions to use.
+  READ-SEQUENCE and WRITE-SEQUENCE take either kind. FINISH-OUTPUT,
+  FORCE-OUTPUT and CLEAR-OUTPUT take a stream of bytes and do nothing,
+  as they do for any stream.
+- **A stream that is written to writes over what is there once you
+  move it back.** A stream of text keeps what you wrote as a list of
+  strings until then, as before. From the first move it keeps one
+  string and a place in it (`%write-over`), until the place is the end
+  again.
+- **A string stream counts characters**, from where it began: `(with-
+  input-from-string (s "abcdef" :start 2) (file-position s))` is 0, as
+  on SBCL. A string stream that is written to says how many characters
+  it has, and is not moved: FILE-POSITION answers NIL for any place
+  but its end, which the standard allows. SBCL moves it (#546).
+- **A stream with no place answers NIL**: the terminal, a two-way
+  stream, a concatenated stream. A broadcast stream answers for its
+  last stream, and with no streams it is at 0, has the length 0 and
+  FILE-STRING-LENGTH 1, as the standard says.
+- **FILE-LENGTH wants a stream that OPEN made**, and refuses any other
+  with a TYPE-ERROR that expects a FILE-STREAM.
+- **STREAM-EXTERNAL-FORMAT is `:UTF-8` for a stream of characters on a
+  file and `:DEFAULT` for any other.** OPEN takes `:external-format`
+  with `:default` or `:utf-8`, and refuses another.
+- **OPEN with `:if-does-not-exist :create` makes the file for a stream
+  that reads, too.** It answered NIL there before, as for NIL.
+- **What a stream knows of its file** is a vector of seven in the
+  stream's slot `of`, which a file stream did not use: the pathname,
+  the size of an integer, whether it is written to, and the bytes or
+  the place. lisp/boot.lisp has the list above `%element-width`.
+
+### What I left
+
+- `:direction :io` and `:probe`, the other four values of
+  `:if-exists`, and the default of `:if-does-not-exist` beside
+  `:append`: #544.
+- A stream has its whole file in memory, and a byte takes four: #545.
+- A string stream that is written to is not moved: #546.
+- The program that answers the ANSI suite has no files (#400). The
+  suite's tests that open a file stop there, as the issue said they
+  would.
+
+### How I checked both
+
+- I asked SBCL some 240 forms about pathnames and files before I
+  wrote the first function, and held ClaraOS against its answers
+  afterwards.
+- tools/language.txt has 16 entries more, on the functions that
+  take a name apart. SBCL 2.6.10 on the Mac and SBCL 2.6.0 in CI's
+  container answer each as it is written there, and a kernel of
+  `make test` types them.
+- The self-test has three texts more, which the kernel compiles.
+  They hold what SBCL cannot be asked: the volume as the device,
+  the refusals, and the place of a string stream.
+- tools/session.txt has 12 entries more, on every machine of `make
+  test`: a file of bytes written, read back and moved in, integers
+  of two bytes, a text with `é` and `€` whose place is counted in
+  bytes, RENAME-FILE's merge, and the FILE-ERRORs. The manual's
+  own boot types 17 forms more.
+- A copy of Julio's machine's disk took 0.0.178 as an upgrade. His
+  own `read-test-1`, `readline-test`, `save-db` and `load-db`
+  answer as before, and his calendar, init and nested files load.
+- The host tests make 135,771 checks under SBCL 2.6.10 and 135,763
+  under SBCL 2.6.0 in CI's container, and none fails. One of them
+  is new: Jaid renames a file to a name without a type.
+- The ANSI suite passes 18,271 of its 21,953 tests in CI's
+  container, where 0.0.176 passes 17,926: 346 more, one fewer. The
+  chapter on pathnames passes 176 of 215 where it passed 53, the
+  one on files 29 of 87 where it passed 8, and the one on streams
+  506 of 803 where it passed 469.
+- WRITE-BYTE.ERROR.3 is the one that no longer passes. It passed
+  because OPEN refused `:element-type` with a PROGRAM-ERROR, which
+  is the error that the test wants from another call. On a machine
+  with a disk the test's form signals that PROGRAM-ERROR. The
+  program that answers the suite has no disk (#400), and 256 tests
+  end there.
+- I planted 140 mistakes, one at a time, in lisp/boot.lisp, the
+  three C files, lisp/fat.lisp, lisp/clos.lisp and lisp/jaid.lisp,
+  and built and booted each. 25 passed at first. I added entries
+  and cases until the self-test, the entries or the host tests
+  noticed every one.
+- `make test` passes, 23 boots. `make sanitize` passes.
 
 ## Conventions
 
