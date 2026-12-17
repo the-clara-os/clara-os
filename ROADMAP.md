@@ -9372,6 +9372,43 @@ Infrastructure, done:
     - `make test` passes, 23 boots. `make sanitize` passes.
   - DESIGN.md says what I chose, and why ("A float taken apart").
 
+- **Room for the world on the small test disks** (2026-12-17, issue
+  #564; the system is as it was, and so is its version). The first
+  boot of each AArch64 machine saves its world on a small volume, one
+  of the kind FAT16 and one of the kind FAT12 (`KINDS`,
+  tools/mkdisk.py). Both had 24 MiB. The pretty printer made the
+  world 0.6 MiB longer, and beside the kernels that check themselves
+  the FAT12 volume had no room for it any more. CI's Sanitizers
+  stopped there for 0.0.180 and for 0.0.181: "the world takes 13.8
+  MiB, and the disk that it is saved on has room for 13.6 MiB".
+  - `make test` did not show it. With its kernels 0.7 MiB were left
+    on the FAT12 volume and 1.0 MiB on the FAT16 one, and the world's
+    length differs by 0.2 MiB from run to run. `make sanitize` boots
+    no kernel.
+  - Both kinds have 30 MiB now, 61,440 sectors. On the kind 12 that
+    is 3,837 clusters of 8 KiB, and such a volume has 4,084 at most.
+  - A stick of the tests is a volume of the kind 16. It has 63,488
+    sectors now, 31 MiB, and its volume 29 MiB. tools/usb.txt,
+    tools/volumes.txt, the Makefile and the manual's sample say so.
+  - **What it leaves.** The FAT32 volume of the x86_64 boots is as it
+    was, 34 MiB. With the kernels that check themselves its upgrade
+    boot has about 0.65 MiB left, where it had 1.5 MiB at 0.0.175
+    (#539, which has the ways). The manual's boot has 90 seconds, and
+    one slow runner of CI took more (#563).
+  - **How I checked it.**
+    - With the kernels that check themselves, the first boot of
+      `make test-aarch64-gic2` fails on the Mac as it does on CI. With
+      the larger volume it passes, and 5.8 MiB are left after the
+      world is saved.
+    - `make test-aarch64-gic2 SANITIZE=undefined` passes, 3 boots,
+      and `make test-x86_64 SANITIZE=undefined` passes, 7 boots.
+    - `make test` passes, 23 boots. 6.7 MiB are left on the FAT12
+      volume and 6.8 MiB on the FAT16 one.
+    - macOS's checker of volumes finds a disk of each kind in order.
+  - CLAUDE.md has the rule: run `make test-aarch64-gic2
+    SANITIZE=undefined` before a pull request that makes the world
+    larger.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

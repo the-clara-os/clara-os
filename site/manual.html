@@ -211,12 +211,12 @@ usb:   port 1 0409:55aa QEMU USB Hub
 usb:   port 1.1 0627:0001 QEMU USB Keyboard
 usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE
 input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard
-disk: 00:1d.7 port 2 has 51200 sectors of 512 bytes, 25 MiB
-disk: 00:1d.0 port 1.2 has 51200 sectors of 512 bytes, 25 MiB</pre>
+disk: 00:1d.7 port 2 has 63488 sectors of 512 bytes, 31 MiB
+disk: 00:1d.0 port 1.2 has 63488 sectors of 512 bytes, 31 MiB</pre>
     <p id="stick">A disk of USB, a stick, is a disk like the machine's others, under the name of its place, and its FAT volume is a volume: it comes after the ones that the machine started with, so names are looked up where they were, and a file on it has the number of its volume before its name, as on <a href="#work">a disk of your own</a>. A stick can be plugged in while the machine runs and is there at once, in <a href="#browser">Jaid</a> too, and when it is pulled out its volume is gone with it:</p>
 <pre>usb: a device at 00:02.0 port 6: 46f4:0001 QEMU USB HARDDRIVE
-disk: 00:02.0 port 6 has 51200 sectors of 512 bytes, 25 MiB
-files: a FAT16 volume of 23 MiB on the disk 00:02.0 port 6, from its sector 2048 on
+disk: 00:02.0 port 6 has 63488 sectors of 512 bytes, 31 MiB
+files: a FAT16 volume of 29 MiB on the disk 00:02.0 port 6, from its sector 2048 on
 &gt; (with-open-file (in "3:/hello.txt") (read-line in))
 "A stick of USB."
 usb: the device at 00:02.0 port 6 is gone: 46f4:0001 QEMU USB HARDDRIVE

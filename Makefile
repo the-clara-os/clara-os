@@ -339,7 +339,7 @@ ansi: $(ANSI)/clara
 # one machine is given a system that does not
 # come to its prompt (tools/trial.txt), on the larger disk, since a system
 # with kernels that check themselves no longer has room beside the first
-# on the disk of 25 MiB: it has to be the system from
+# on the disk of 31 MiB: it has to be the system from
 # before again when it is started the next time, and say so; and then it
 # saves a world that stands still before its prompt, which the start
 # after that one has to pass over, and the one after that, the second
@@ -475,7 +475,7 @@ define AFTER_X86_64
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-x86_64.img $(BUILD)/grown-x86_64.img
 	NAME=x86_64-utm DISK=$(BUILD)/grown-x86_64.img $(call AS_UTM,$(OLDER)) tools/boottest.sh x86_64
 	NAME=x86_64-usb DISK=$(BUILD)/boot-x86_64.img HUB='00:1d.0 port 1' INPUT='-usb $(BEHIND_A_HUB)' $(WITH_STICKS) \
-		EXPECT='^lisp: the heap is an image;;^usb: 00:1d.7 is a USB controller of the kind EHCI: 6 ports, and at them 1 devices;;^usb: 00:1d.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices;;^usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:1d.7 port 2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:1d.0 port 1.2 has 51200 sectors of 512 bytes, 25 MiB' \
+		EXPECT='^lisp: the heap is an image;;^usb: 00:1d.7 is a USB controller of the kind EHCI: 6 ports, and at them 1 devices;;^usb: 00:1d.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices;;^usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:1d.7 port 2 has 63488 sectors of 512 bytes, 31 MiB;;^disk: 00:1d.0 port 1.2 has 63488 sectors of 512 bytes, 31 MiB' \
 		tools/boottest.sh x86_64
 	NAME=x86_64-power DISK=$(BUILD)/boot-x86_64.img $(POWER) tools/boottest.sh x86_64
 	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
@@ -489,7 +489,7 @@ define AFTER_AARCH64
 	NAME=aarch64-resumed DISK=$(BUILD)/grown-aarch64.img $(RESUME) tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-utm DISK=$(BUILD)/boot-aarch64.img $(call AS_UTM,$(NEWEST)) tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-usb DISK=$(BUILD)/boot-aarch64.img HUB='00:02.0 port 5' INPUT='-device nec-usb-xhci,id=usb-bus $(BEHIND_A_HUB)' $(WITH_STICKS) \
-		EXPECT='^lisp: the heap is an image;;^usb: 00:02.0 is a USB controller: 8 ports, and at them 4 devices;;^usb:   port 5.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:02.0 port 5.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:02.0 port 5.2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:02.0 port 2 has 51200 sectors of 512 bytes, 25 MiB' \
+		EXPECT='^lisp: the heap is an image;;^usb: 00:02.0 is a USB controller: 8 ports, and at them 4 devices;;^usb:   port 5.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:02.0 port 5.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:02.0 port 5.2 has 63488 sectors of 512 bytes, 31 MiB;;^disk: 00:02.0 port 2 has 63488 sectors of 512 bytes, 31 MiB' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-power DISK=$(BUILD)/boot-aarch64.img $(POWER) tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I tools/mkdisk.py $(BUILD)/system-broken/esp $(BUILD)/broken.img

@@ -700,11 +700,11 @@ Rules:
   below, under shutting down), three for upgrades, x86_64-upgrade,
   aarch64-at-once and aarch64-trial (tools/upgrade.txt, tools/at-once.txt,
   tools/trial.txt), each with the disk of another system beside its own
-  (the trial from the larger disk, build/grown-aarch64.img: on the one of
-  25 MiB a second system with kernels that check themselves has no room,
-  which is how `make test SANITIZE=undefined` failed on CI when the
-  system grew by two files, and the plain build had half a megabyte
-  left there),
+  (the trial from the larger disk, build/grown-aarch64.img: on the small
+  one, of 25 MiB then and of 31 now, a second system with kernels that
+  check themselves has no room, which is how `make test
+  SANITIZE=undefined` failed on CI when the system grew by two files,
+  and the plain build had half a megabyte left there),
   one that fetches a signed release of another system by HTTPS from a web
   server on this computer and upgrades to it (aarch64-network,
   tools/network.txt), and two boots for the user
@@ -4781,6 +4781,19 @@ Rules:
   to run out of the x86_64 disk, and `make test` does not show it: with
   its kernels the systems take 1.2 MiB less there. Issue #539 has what
   room is left.
+- Run `make test-aarch64-gic2 SANITIZE=undefined` before such a pull
+  request as well. Its first boot saves the world on the FAT12 volume,
+  and the first boot of `test-aarch64` on the FAT16 one (`KINDS`,
+  tools/mkdisk.py). Both had 24 MiB until the pretty printer's world
+  (0.0.180, 13.8 MiB) found 13.6 MiB of room on the FAT12 volume beside
+  the kernels that check themselves; `make test` still had 0.7 MiB
+  left there, and `make sanitize` boots no kernel. They have 30 MiB
+  now. A stick of the tests is a volume of the kind 16, so
+  tools/usb.txt, tools/volumes.txt, the Makefile's `EXPECT` and the
+  manual's sample name its size: 63488 sectors, 31 MiB, and 29 MiB of
+  volume. A FAT12 volume has fewer than 4,085 clusters, which is 31.9
+  MiB with clusters of 8 KiB: after that its clusters have to be twice
+  as large.
 - The session's print of a long integer prints it a hundred times, and
   that is its point. The break point keeps a thread on its way out from
   starting the next sum (`lisp_break_point`, kernel/lisp/eval.c), and
