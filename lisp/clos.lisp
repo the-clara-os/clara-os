@@ -46,6 +46,7 @@
           slot-value slot-boundp slot-makunbound slot-exists-p with-slots with-accessors
           slot-unbound slot-missing unbound-slot unbound-slot-instance
           call-next-method next-method-p no-applicable-method no-next-method compute-applicable-methods
+          find-method remove-method add-method ensure-generic-function
           define-method-combination call-method make-method method-qualifiers
           invalid-method-error method-combination-error method-combination standard
           class-of find-class class-name typep type-of typecase etypecase
@@ -238,10 +239,12 @@
   options                    ; and what DEFGENERIC wrote after that name
   order                      ; the places of the arguments in the order in which their classes count: NIL for left to right
   combined                   ; (methods . function): what a list of methods comes to under another combination than STANDARD
-  documentation)             ; the text that DEFGENERIC wrote about it, or NIL
+  documentation              ; the text that DEFGENERIC wrote about it, or NIL
+  unsaid)                    ; true while nobody has said its parameters: ENSURE-GENERIC-FUNCTION made it without a
+                             ; lambda list, and its first method says them
 
 (defstruct standard-method
-  generic-function
+  generic-function           ; the one that it was last a method of: METHOD-HOME says whether it still is
   qualifiers
   specializers               ; for each required parameter a class, or (EQL object)
   lambda-list
@@ -1782,7 +1785,8 @@
                     name (standard-generic-function-lambda-list generic) lambda-list))
            (setf (standard-generic-function-lambda-list generic) lambda-list
                  (standard-generic-function-required generic) (car counts)
-                 (standard-generic-function-optional generic) (cadr counts))))
+                 (standard-generic-function-optional generic) (cadr counts)
+                 (standard-generic-function-unsaid generic) nil)))
     generic))
 
 ;; What a generic function keeps is worked out again when its methods
@@ -1819,31 +1823,55 @@
                 (eq (car some) (car others)))
       (return nil))))
 
-(defun define-method (name qualifiers lambda-list specializers function next maker &optional documentation)
-  (let* ((generic (ensure-generic name lambda-list maker nil))
-         (counts (parameter-counts lambda-list)))
-    (unless (and (= (car counts) (standard-generic-function-required generic))
-                 (= (cadr counts) (standard-generic-function-optional generic)))
+;; What a method needs to be one of a generic function's: parameters that
+;; go with the generic function's, and words before them that the method
+;; combination has a place for. A generic function whose parameters nobody
+;; has said takes those of its first method.
+(defun check-method (generic qualifiers lambda-list)
+  (let ((name (standard-generic-function-name generic))
+        (counts (parameter-counts lambda-list))
+        (unsaid (standard-generic-function-unsaid generic)))
+    (unless (or unsaid
+                (and (= (car counts) (standard-generic-function-required generic))
+                     (= (cadr counts) (standard-generic-function-optional generic))))
       (error "a method of ~S with the parameters ~S: the generic function has ~S"
              name lambda-list (standard-generic-function-lambda-list generic)))
     (let ((combination (find-combination (standard-generic-function-combination generic))))
       (unless (place-p combination qualifiers)
         (error "a method of ~S with ~A before its parameters: ~A" name (written qualifiers) (places combination))))
-    (let* ((specializers (mapcar #'specializer-of specializers))
-           (method (make-standard-method :generic-function generic :qualifiers qualifiers
-                                         :specializers specializers :lambda-list lambda-list
-                                         :function function :next next
-                                         :keys (parameter-keys lambda-list) :documentation documentation)))
-      (setf (standard-generic-function-methods generic)
-            (cons method
-                  (remove-if (lambda (other)
-                               (and (equal (standard-method-qualifiers other) qualifiers)
-                                    (same-specializers-p (standard-method-specializers other) specializers)))
-                             (standard-generic-function-methods generic))))
-      (tune generic)
-      (when (and (eq name 'print-object) (class-p (car specializers)) (asked-for-p (car specializers)))
-        (printed-by-method (class-name (car specializers))))
-      method)))
+    (when unsaid
+      (setf (standard-generic-function-lambda-list generic) (implied-parameters lambda-list)
+            (standard-generic-function-required generic) (car counts)
+            (standard-generic-function-optional generic) (cadr counts)
+            (standard-generic-function-unsaid generic) nil))))
+
+;; A method becomes one of a generic function's, in place of the one that
+;; is there with the same words before its parameters and for the same
+;; classes.
+(defun install-method (generic method)
+  (let ((qualifiers (standard-method-qualifiers method))
+        (specializers (standard-method-specializers method)))
+    (setf (standard-method-generic-function method) generic
+          (standard-generic-function-methods generic)
+          (cons method
+                (remove-if (lambda (other)
+                             (and (equal (standard-method-qualifiers other) qualifiers)
+                                  (same-specializers-p (standard-method-specializers other) specializers)))
+                           (standard-generic-function-methods generic))))
+    (tune generic)
+    (when (and (eq (standard-generic-function-name generic) 'print-object)
+               (class-p (car specializers)) (asked-for-p (car specializers)))
+      (printed-by-method (class-name (car specializers))))
+    method))
+
+(defun define-method (name qualifiers lambda-list specializers function next maker &optional documentation)
+  (let ((generic (ensure-generic name lambda-list maker nil)))
+    (check-method generic qualifiers lambda-list)
+    (install-method generic
+                    (make-standard-method :generic-function generic :qualifiers qualifiers
+                                          :specializers (mapcar #'specializer-of specializers)
+                                          :lambda-list lambda-list :function function :next next
+                                          :keys (parameter-keys lambda-list) :documentation documentation))))
 
 ;; The classes whose objects the printer asks PRINT-OBJECT for, once a
 ;; method is written for one: a structure's type, a type of condition,
@@ -2430,7 +2458,7 @@
 ;; which DEFGENERIC names their parameters after :ARGUMENT-PRECEDENCE-ORDER:
 ;; the order in which a generic function looks at the classes of its
 ;; arguments when two methods fit. NIL is from left to right.
-(defun precedence-places (name lambda-list order)
+(defun precedence-places (name lambda-list order &optional (who "DEFGENERIC"))
   (when order
     (let ((required nil))
       (dolist (parameter lambda-list)
@@ -2439,8 +2467,8 @@
         (setq required (append required (list parameter))))
       (unless (and (= (length order) (length required))
                    (every (lambda (parameter) (member parameter order)) required))
-        (error "DEFGENERIC of ~S with (:ARGUMENT-PRECEDENCE-ORDER~{ ~S~}): it names each of ~S once, the parameters that must get an argument"
-               name order required))
+        (error "~A of ~S with (:ARGUMENT-PRECEDENCE-ORDER~{ ~S~}): it names each of ~S once, the parameters that must get an argument"
+               who name order required))
       (mapcar (lambda (parameter) (position parameter required)) order))))
 
 ;; What DEFGENERIC writes after :METHOD-COMBINATION: the name of one that
@@ -3539,7 +3567,9 @@
     (arranged required (standard-generic-function-order kept))))
 
 (defun clara.mop:method-generic-function (method)
-  (standard-generic-function-function (standard-method-generic-function (a-method method))))
+  (let ((home (method-home (a-method method))))
+    (if home
+        (standard-generic-function-function home))))
 
 (defun clara.mop:method-specializers (method)
   (copy-list (standard-method-specializers (a-method method))))
@@ -3637,6 +3667,121 @@
   (print-unreadable-object (combination stream)
     (format stream "~A ~S" 'method-combination (method-combination-name combination)))
   combination)
+
+;;; Methods by hand
+;;;
+;;; What DEFMETHOD and DEFGENERIC do, for a program that has the generic
+;;; function in its hands and not its name before it: FIND-METHOD gives a
+;;; method of a generic function, REMOVE-METHOD takes one out, ADD-METHOD
+;;; puts one in, and ENSURE-GENERIC-FUNCTION gives the generic function of
+;;; a name, the one that is there or a new one. The generic function is
+;;; the function that the name has, #'AREA, and that is what the three
+;;; that give one give.
+
+;; The generic function that a method is one of, as what it keeps, or
+;; NIL. A method that was taken out, or that another took the place of,
+;; remembers where it was, and is not there.
+(defun method-home (method)
+  (let ((generic (standard-method-generic-function method)))
+    (if (member method (standard-generic-function-methods generic))
+        generic)))
+
+;; The method with those words before its parameters and for those
+;; classes, each a class, the name of one, or (EQL object).
+(defun find-method (generic qualifiers specializers &optional (errorp t))
+  (let* ((kept (kept-by generic))
+         (name (standard-generic-function-name kept))
+         (required (standard-generic-function-required kept)))
+    (unless (listp qualifiers)
+      (error "FIND-METHOD takes the words before a method's parameters as a list, and ~S is none" qualifiers))
+    (let ((wanted (mapcar #'specializer-of specializers)))
+      (unless (= (length wanted) required)
+        (error "a method of ~S is for ~D argument~A, and FIND-METHOD was asked for one for ~S"
+               name required (if (= required 1) "" "s") (mapcar #'specializer-name wanted)))
+      (or (find-if (lambda (method)
+                     (and (equal (standard-method-qualifiers method) qualifiers)
+                          (same-specializers-p (standard-method-specializers method) wanted)))
+                   (standard-generic-function-methods kept))
+          (if errorp
+              (error "~S has no method with ~A before its parameters for ~S"
+                     name (written qualifiers) (mapcar #'specializer-name wanted)))))))
+
+;; A method that is not one of the generic function's is left alone. One
+;; that DEFCLASS made for a slot is in its class's list as well.
+(defun remove-method (generic method)
+  (let ((kept (kept-by generic)) (method (a-method method)))
+    (when (member method (standard-generic-function-methods kept))
+      (setf (standard-generic-function-methods kept) (remove method (standard-generic-function-methods kept)))
+      (tune kept)
+      (dolist (specializer (standard-method-specializers method))
+        (when (and (class-p specializer) (class-accessors specializer))
+          (setf (class-accessors specializer)
+                (remove method (class-accessors specializer) :key #'cdr)))))
+    (standard-generic-function-function kept)))
+
+;; What DEFMETHOD does once it has made its method. A method of another
+;; generic function is refused, and one of this generic function is there
+;; already.
+(defun add-method (generic method)
+  (let* ((kept (kept-by generic)) (method (a-method method)) (home (method-home method)))
+    (when (and home (not (eq home kept)))
+      (error "~S is a method of ~S: REMOVE-METHOD takes it out of there first"
+             method (standard-generic-function-name home)))
+    (unless home
+      (check-method kept (standard-method-qualifiers method) (standard-method-lambda-list method))
+      (install-method kept method))
+    (standard-generic-function-function kept)))
+
+;; A class that ENSURE-GENERIC-FUNCTION is told to make a generic function
+;; or its methods of: the one that every generic function and every method
+;; is of here, by itself or by its name.
+(defun only-class (given wanted key name)
+  (unless (or (eq given wanted) (eq given (find-class wanted)))
+    (error "ENSURE-GENERIC-FUNCTION of ~S with the ~S ~S: every one is a ~S here" name key given wanted)))
+
+;; The generic function of a name: the one that is there, or a new one.
+;; A keyword changes what it says about the one that is there, and what
+;; no keyword names stays. The function that a new one is cannot be
+;; written out where the name is known, as DEFGENERIC writes it
+;; (MAKER-FORM): the form is evaluated here.
+(defun ensure-generic-function (name &key (lambda-list nil said) (argument-precedence-order nil ordered)
+                                          (documentation nil documented) (method-combination nil combined)
+                                          (generic-function-class 'standard-generic-function)
+                                          (method-class 'standard-method)
+                                          ((:declare declarations)) environment)
+  (declare (ignore declarations environment))
+  (unless (function-name-p name)
+    (error "ENSURE-GENERIC-FUNCTION of ~S, which cannot be the name of a function" name))
+  (only-class generic-function-class 'standard-generic-function :generic-function-class name)
+  (only-class method-class 'standard-method :method-class name)
+  (when documented
+    (a-text documentation "ENSURE-GENERIC-FUNCTION of" name))
+  (when (and combined (not (method-combination-p method-combination)))
+    (error "ENSURE-GENERIC-FUNCTION of ~S with the :METHOD-COMBINATION ~S, which is no method combination: CLARA.MOP:GENERIC-FUNCTION-METHOD-COMBINATION gives one"
+           name method-combination))
+  (let ((generic (generic-named name))
+        (maker (lambda (generic) (funcall (eval (maker-form name)) generic))))
+    (cond ((null generic)
+           (setq generic (ensure-generic name lambda-list maker said))
+           (setf (standard-generic-function-unsaid generic) (not said)))
+          (said
+           (ensure-generic name lambda-list maker t)
+           (unless ordered
+             (setf (standard-generic-function-order generic) nil))))
+    (when ordered
+      (setf (standard-generic-function-order generic)
+            (precedence-places name (standard-generic-function-lambda-list generic) argument-precedence-order
+                               "ENSURE-GENERIC-FUNCTION")))
+    (when combined
+      (setf (standard-generic-function-combination generic) (method-combination-name method-combination)
+            (standard-generic-function-options generic) nil
+            (standard-generic-function-methods generic)
+            (remove-if-not (lambda (method) (place-p method-combination (standard-method-qualifiers method)))
+                           (standard-generic-function-methods generic))))
+    (when documented
+      (setf (standard-generic-function-documentation generic) documentation))
+    (tune generic)
+    (standard-generic-function-function generic)))
 
 ;;; Describing
 ;;;

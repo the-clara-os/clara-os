@@ -3374,7 +3374,8 @@ Infrastructure, done:
   start in the world that it saved.
   What it left: `find-method`, `remove-method`, `add-method` and
   `ensure-generic-function` are not there, so a method that was defined
-  by mistake stays (#263). And a method of `print-object` for
+  by mistake stays (#263; the four are there since 0.0.185). And a
+  method of `print-object` for
   `function` is asked for a generic function only, when the methods
   before it call on, and never for an ordinary function, which the
   printer writes itself: that is of #73's family, and is said there.
@@ -9413,6 +9414,36 @@ Infrastructure, done:
     SANITIZE=undefined` before a pull request that makes the world
     larger.
 
+- **FIND-METHOD, REMOVE-METHOD, ADD-METHOD and
+  ENSURE-GENERIC-FUNCTION** (2026-12-17, version 0.0.185).
+  `(remove-method #'area (find-method #'area nil (list (find-class
+  'string))))` takes out a method that was defined by mistake, and
+  `(ensure-generic-function 'volume)` gives the generic function of a
+  name, the one that is there or a new one. Before, the four were not
+  there, and such a method stayed until another took its place.
+  Issue #263.
+  - FIND-METHOD takes the classes as classes, as names of classes, or
+    as `(eql object)`, and gives NIL for no method when its fourth
+    argument is NIL.
+  - REMOVE-METHOD and ADD-METHOD give the generic function. A method is
+    one of one generic function at a time: ADD-METHOD refuses a method
+    of another, and `clara.mop:method-generic-function` gives NIL for a
+    method that was taken out or that another took the place of.
+  - ENSURE-GENERIC-FUNCTION takes `:lambda-list`,
+    `:argument-precedence-order`, `:documentation` and
+    `:method-combination`, and changes only what a keyword names. A
+    generic function that it made without a lambda list takes the
+    parameters of its first method.
+  - DEFMETHOD and ADD-METHOD go one way now (`check-method` and
+    `install-method` in lisp/clos.lisp).
+  - Checks: 91 forms asked of SBCL 2.6.10 first. 93 new entries in
+    tools/objects.txt, which SBCL's own object system answers alike,
+    and 13 checks that ask lisp/clos.lisp alone. The ANSI suite passes
+    19,372 of 21,953 tests (0.0.184: 19,322): 50 more, none fewer. 34
+    planted mistakes, all noticed. The world loads in 880 ms (0.0.184:
+    870). With the kernels that check themselves, `make test-x86_64`
+    and `make test-aarch64-gic2` pass.
+
 - **DOCUMENTATION and DESCRIBE** (2026-12-17, version 0.0.184).
   `(documentation 'postage 'function)` gives the text that DEFGENERIC
   wrote about a generic function, and `(describe #'postage)` writes what
@@ -11663,7 +11694,8 @@ M20a, M20b and M20c, objects, what they left:
   a generic function is still missing: `find-method`, `remove-method`,
   `add-method` and `ensure-generic-function`, so a method that was
   defined by mistake stays, unless FMAKUNBOUND takes the generic
-  function away with all its methods (0.0.74). This is #263.
+  function away with all its methods (0.0.74). This is #263, and the
+  four are there since 0.0.185.
 - A condition was written by the printer as before, whatever method of
   PRINT-OBJECT was written for its type: the printer asked for structures
   only. DEFINE-CONDITION refused `:report`. And a method of PRINT-OBJECT

@@ -2320,6 +2320,15 @@ Rules:
   shows only in a boot. In a session, a line that begins with two
   spaces is the kernel's when it follows a line of the kernel's
   (tools/boottest.sh), and typed when it follows a typed line.
+- Methods by hand (FIND-METHOD, REMOVE-METHOD, ADD-METHOD and
+  ENSURE-GENERIC-FUNCTION; lisp/clos.lisp, "Methods by hand"). A method
+  comes into a generic function through `check-method` and
+  `install-method` only, DEFMETHOD's too, and leaves through
+  REMOVE-METHOD or by another method taking its place. A method keeps
+  the generic function that it was last one of: ask `method-home`
+  whether it still is one of its methods, never the field alone. An
+  entry of tools/objects.txt does not print a method that was taken
+  out: SBCL writes it without a name.
 - Classes of classes (lisp/clos.lisp, "Classes of classes"; Julio's
   issue #299, 0.0.183; DESIGN.md has what was decided). A class whose
   class is a program's, a kind of STANDARD-CLASS named after

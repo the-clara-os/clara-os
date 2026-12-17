@@ -1893,3 +1893,195 @@ error: DEFINE-METHOD-COMBINATION of WRONGLY with the :DOCUMENTATION 12, which is
 error: DEFCLASS: the slot A with :DOCUMENTATION twice
 > (documentation 'sweep)
 error: DOCUMENTATION was called with 1 arguments, and takes 2 at the least
+> (defgeneric floorage (shape))
+#<STANDARD-GENERIC-FUNCTION FLOORAGE (0)>
+> (defmethod floorage ((n integer)) (* n n))
+#<STANDARD-METHOD FLOORAGE (INTEGER)>
+> (defmethod floorage ((s string)) 'a-mistake)
+#<STANDARD-METHOD FLOORAGE (STRING)>
+> (find-method #'floorage nil (list (find-class 'string)))
+#<STANDARD-METHOD FLOORAGE (STRING)>
+> (find-method #'floorage '() (list (find-class 'symbol)) nil)
+NIL
+> (find-method #'floorage nil (list (find-class 'symbol)))
+error: FLOORAGE has no method with nothing before its parameters for (SYMBOL)
+> (find-method #'floorage nil (list 'string))
+#<STANDARD-METHOD FLOORAGE (STRING)>
+> (find-method #'floorage nil '())
+error: a method of FLOORAGE is for 1 argument, and FIND-METHOD was asked for one for NIL
+> (find-method #'floorage nil (list (find-class 'string) (find-class 't)))
+error: a method of FLOORAGE is for 1 argument, and FIND-METHOD was asked for one for (STRING T)
+> (find-method #'floorage '(:around) (list (find-class 'string)) nil)
+NIL
+> (defmethod floorage ((n (eql 7))) 'seven)
+#<STANDARD-METHOD FLOORAGE ((EQL 7))>
+> (find-method #'floorage nil '((eql 7)))
+#<STANDARD-METHOD FLOORAGE ((EQL 7))>
+> (find-method #'floorage nil (list (list 'eql 8)) nil)
+NIL
+> (defparameter *taken* (find-method #'floorage nil (list (find-class 'string))))
+*TAKEN*
+> (remove-method #'floorage *taken*)
+#<STANDARD-GENERIC-FUNCTION FLOORAGE (2)>
+> (floorage "x")
+error: FLOORAGE has no method for the arguments ("x")
+> (list (clara.mop:method-generic-function *taken*) (length (clara.mop:generic-function-methods #'floorage)))
+(NIL 2)
+> (remove-method #'floorage *taken*)
+#<STANDARD-GENERIC-FUNCTION FLOORAGE (2)>
+> (add-method #'floorage *taken*)
+#<STANDARD-GENERIC-FUNCTION FLOORAGE (3)>
+> (floorage "x")
+A-MISTAKE
+> (eq (clara.mop:method-generic-function *taken*) #'floorage)
+T
+> (length (clara.mop:generic-function-methods #'floorage))
+3
+> (defgeneric bulk (shape))
+#<STANDARD-GENERIC-FUNCTION BULK (0)>
+> (add-method #'bulk *taken*)
+error: #<STANDARD-METHOD FLOORAGE (STRING)> is a method of FLOORAGE: REMOVE-METHOD takes it out of there first
+> (defgeneric twofold (a b))
+#<STANDARD-GENERIC-FUNCTION TWOFOLD (0)>
+> (progn (remove-method #'floorage *taken*) (add-method #'twofold *taken*))
+error: a method of TWOFOLD with the parameters (S): the generic function has (A B)
+> (add-method #'bulk *taken*)
+#<STANDARD-GENERIC-FUNCTION BULK (1)>
+> (bulk "x")
+A-MISTAKE
+> (eq (clara.mop:method-generic-function *taken*) #'bulk)
+T
+> (floorage "x")
+error: FLOORAGE has no method for the arguments ("x")
+> (ensure-generic-function 'bulk)
+#<STANDARD-GENERIC-FUNCTION BULK (1)>
+> (eq (ensure-generic-function 'bulk) #'bulk)
+T
+> (ensure-generic-function 'newly)
+#<STANDARD-GENERIC-FUNCTION NEWLY (0)>
+> (defmethod newly ((a integer) b) (list a b))
+#<STANDARD-METHOD NEWLY (INTEGER T)>
+> (newly 1 2)
+(1 2)
+> (clara.mop:generic-function-lambda-list #'newly)
+(A B)
+> (ensure-generic-function 'outline :lambda-list '(a b &optional c))
+#<STANDARD-GENERIC-FUNCTION OUTLINE (0)>
+> (clara.mop:generic-function-lambda-list #'outline)
+(A B &OPTIONAL C)
+> (ensure-generic-function 'outline :lambda-list '(x))
+#<STANDARD-GENERIC-FUNCTION OUTLINE (0)>
+> (defmethod outline ((x integer)) x)
+#<STANDARD-METHOD OUTLINE (INTEGER)>
+> (ensure-generic-function 'outline :lambda-list '(x y))
+error: OUTLINE has methods with the parameters (X), and cannot be given (X Y)
+> (ensure-generic-function 'outline :lambda-list '(z))
+#<STANDARD-GENERIC-FUNCTION OUTLINE (1)>
+> (clara.mop:generic-function-lambda-list #'outline)
+(Z)
+> (ensure-generic-function 'car)
+error: CAR is a function of the system's, and cannot be made a generic function
+> (ensure-generic-function 'defclass)
+error: DEFCLASS is a function of the system's, and cannot be made a generic function
+> (ensure-generic-function 'tagbody)
+error: TAGBODY is a function of the system's, and cannot be made a generic function
+> (defun unmethodical (x) x)
+UNMETHODICAL
+> (ensure-generic-function 'unmethodical)
+error: UNMETHODICAL is an ordinary function or a macro: FMAKUNBOUND takes it away first
+> (ensure-generic-function '(setf outline) :lambda-list '(new thing))
+#<STANDARD-GENERIC-FUNCTION (SETF OUTLINE) (0)>
+> (progn (defmethod (setf outline) (new (thing cons)) (setf (car thing) new)) (let ((pair (list 1 2))) (setf
+  (outline pair) 9) pair))
+(9 2)
+> (ensure-generic-function 'outline :documentation "A shape.")
+#<STANDARD-GENERIC-FUNCTION OUTLINE (1)>
+> (documentation #'outline t)
+"A shape."
+> (ensure-generic-function 'outline)
+#<STANDARD-GENERIC-FUNCTION OUTLINE (1)>
+> (documentation #'outline t)
+"A shape."
+> (ensure-generic-function 'ranked :lambda-list '(a b) :argument-precedence-order '(b a))
+#<STANDARD-GENERIC-FUNCTION RANKED (0)>
+> (clara.mop:generic-function-argument-precedence-order #'ranked)
+(B A)
+> (progn (defmethod ranked ((a integer) (b t)) 'by-the-first) (defmethod ranked ((a t) (b integer))
+  'by-the-second) (ranked 1 2))
+BY-THE-SECOND
+> (progn (ensure-generic-function 'ranked :lambda-list '(a b)) (ranked 1 2))
+BY-THE-FIRST
+> (ensure-generic-function 'sorted-out :generic-function-class 'standard-generic-function :method-class
+  'standard-method)
+#<STANDARD-GENERIC-FUNCTION SORTED-OUT (0)>
+> (ensure-generic-function 'sorted-out :generic-function-class (find-class 'standard-generic-function))
+#<STANDARD-GENERIC-FUNCTION SORTED-OUT (0)>
+> (ensure-generic-function 'sorted-out :generic-function-class 'standard-class)
+error: ENSURE-GENERIC-FUNCTION of SORTED-OUT with the :GENERIC-FUNCTION-CLASS STANDARD-CLASS: every one is a STANDARD-GENERIC-FUNCTION here
+> (ensure-generic-function 'avowed :declare '(optimize (speed 3)) :lambda-list '(a))
+#<STANDARD-GENERIC-FUNCTION AVOWED (0)>
+> (ensure-generic-function 12)
+error: ENSURE-GENERIC-FUNCTION of 12, which cannot be the name of a function
+> (defmethod slack ((a integer)) a)
+#<STANDARD-METHOD SLACK (INTEGER)>
+> (remove-method #'slack (find-method #'slack nil (list (find-class 'integer))))
+#<STANDARD-GENERIC-FUNCTION SLACK (0)>
+> (defmethod slack ((a integer) b) (list a b))
+error: a method of SLACK with the parameters (A B): the generic function has (A)
+> (defparameter *first-263* (defmethod floorage ((n integer)) (* n n)))
+*FIRST-263*
+> (defparameter *second-263* (defmethod floorage ((n integer)) (+ n n)))
+*SECOND-263*
+> (list (eq *first-263* *second-263*) (clara.mop:method-generic-function *first-263*) (eq
+  (clara.mop:method-generic-function *second-263*) #'floorage))
+(NIL NIL T)
+> (defclass creel () ((lid :accessor lid-of :initform 1)))
+#<STANDARD-CLASS CREEL>
+> (remove-method #'lid-of (find-method #'lid-of nil (list (find-class 'creel))))
+#<STANDARD-GENERIC-FUNCTION LID-OF (0)>
+> (handler-case (lid-of (make-instance 'creel)) (error () 'no-method))
+NO-METHOD
+> (defclass creel () ((lid :accessor lid-of :initform 2)))
+#<STANDARD-CLASS CREEL>
+> (lid-of (make-instance 'creel))
+2
+> (defmethod floorage :around ((n integer)) (list (call-next-method)))
+#<STANDARD-METHOD FLOORAGE :AROUND (INTEGER)>
+> (find-method #'floorage '(:around) (list (find-class 'integer)))
+#<STANDARD-METHOD FLOORAGE :AROUND (INTEGER)>
+> (remove-method #'floorage (find-method #'floorage '(:around) (list (find-class 'integer))))
+#<STANDARD-GENERIC-FUNCTION FLOORAGE (2)>
+> (floorage 3)
+6
+> (find-method 'floorage nil (list (find-class 'integer)))
+error: FLOORAGE is not a generic function
+> (remove-method #'car *taken*)
+error: #<FUNCTION CAR> is not a generic function
+> (add-method #'floorage 12)
+error: 12 is not a method
+> (remove-method #'floorage 12)
+error: 12 is not a method
+> (find-method #'floorage :around (list (find-class 'integer)))
+error: FIND-METHOD takes the words before a method's parameters as a list, and :AROUND is none
+> (typep (ensure-generic-function 'newly) 'generic-function)
+T
+> (ensure-generic-function 'blended :method-combination 'progn)
+error: ENSURE-GENERIC-FUNCTION of BLENDED with the :METHOD-COMBINATION PROGN, which is no method combination: CLARA.MOP:GENERIC-FUNCTION-METHOD-COMBINATION gives one
+> (defgeneric summed (x) (:method-combination +))
+#<STANDARD-GENERIC-FUNCTION SUMMED (0)>
+> (ensure-generic-function 'blended :method-combination (clara.mop:generic-function-method-combination
+  #'summed))
+#<STANDARD-GENERIC-FUNCTION BLENDED (0)>
+> (progn (defmethod blended + ((x integer)) 1) (defmethod blended + ((x number)) 2) (blended 3))
+3
+> (progn (ensure-generic-function 'unshaped-263) (unshaped-263 1))
+error: UNSHAPED-263 has no method for the arguments (1)
+> (defclass tagged-263 () ())
+#<STANDARD-CLASS TAGGED-263>
+> (defmethod print-object ((object tagged-263) stream) (write-string "tagged" stream))
+#<STANDARD-METHOD PRINT-OBJECT (TAGGED-263 T)>
+> (prin1-to-string (make-instance 'tagged-263))
+"tagged"
+> (progn (remove-method #'print-object (find-method #'print-object nil (list (find-class 'tagged-263)
+  (find-class 't)))) (search "TAGGED-263" (prin1-to-string (make-instance 'tagged-263))))
+2

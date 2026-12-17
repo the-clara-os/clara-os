@@ -10686,6 +10686,51 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   does not compile it, so it never showed that a compiled function
   lost its text: the manual's session at a kernel did.
 
+## Methods by hand (decided for issue #263, 2026-12-17, 0.0.185)
+
+- **The generic function is the function.** FIND-METHOD, REMOVE-METHOD
+  and ADD-METHOD take `#'area`, and the three that give a generic
+  function give that function (`kept-by` finds what it keeps).
+- **A method remembers the generic function that it was last one of.**
+  Whether it still is one of its methods is asked of that generic
+  function's list (`method-home`). So a method that was taken out, or
+  that another took the place of, is written with the old name, a call
+  of it that is still running finds its generic function, and
+  `clara.mop:method-generic-function` gives NIL for it, as in SBCL.
+  The other way, NIL in the method, wants a case for NIL in the
+  printer, in DESCRIBE and in CALL-NEXT-METHOD.
+- **DEFMETHOD and ADD-METHOD go one way.** `check-method` holds the
+  parameters and the words before them against the generic function,
+  and `install-method` puts the method in place of the one for the same
+  classes. DEFINE-METHOD is those two around MAKE-STANDARD-METHOD.
+- **A generic function without parameters yet.** ENSURE-GENERIC-FUNCTION
+  without `:lambda-list` makes one whose parameters nobody has said
+  (`unsaid`), and its first method says them. A generic function that a
+  DEFMETHOD made keeps its parameters when its methods are gone, as in
+  SBCL.
+- **The function of a new generic function is evaluated.** DEFGENERIC
+  and DEFMETHOD write that function out where the name is known
+  (`maker-form`). ENSURE-GENERIC-FUNCTION has the name only when it
+  runs, and evaluates the same form, so the function has its name in a
+  backtrace either way.
+- **What a keyword does not name stays.** DEFGENERIC says everything
+  also by saying nothing; ENSURE-GENERIC-FUNCTION changes what its
+  keywords name. One exception: a new `:lambda-list` without
+  `:argument-precedence-order` puts the order back to left to right,
+  because the old order names the old parameters.
+- **Where this differs from SBCL on purpose.** ADD-METHOD of a method
+  that is one of the generic function's already does nothing; SBCL
+  refuses it. A `:documentation` that is no text and an
+  `:argument-precedence-order` that leaves a parameter out are refused;
+  SBCL takes both. `:method-combination` takes a method combination
+  and no list.
+- **How I checked it.** ROADMAP.md has the numbers ("FIND-METHOD,
+  REMOVE-METHOD, ADD-METHOD and ENSURE-GENERIC-FUNCTION"). The second
+  opinion is SBCL's own object system: tools/objects.txt has 93 new
+  entries, which lisp/clos.lisp answers to the letter under SBCL and
+  at a kernel, and which SBCL answers alike. What SBCL does otherwise
+  is asked of lisp/clos.lisp alone (lisp/host/tests.lisp).
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry
