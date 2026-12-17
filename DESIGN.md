@@ -4087,7 +4087,8 @@ architectures (kernel/vm.c).
   does one of the things it is for. They came with the numbers, in
   0.0.108 ("What a small language model asked for", below). `~_`, `~I`,
   `~/`, `~:T` and a `~<` that ends in `~:>`
-  are the pretty printer's, and there is none. Each of them is refused,
+  are the pretty printer's, and there was none until 0.0.180 ("The
+  pretty printer", below). Each of them was refused,
   in the words that an unknown directive always was, or, for the last
   two, with the reason, since their letters are known. So were a
   function as a control string and FORMATTER, which makes one, until
@@ -7999,7 +8000,9 @@ ten of the seventeen variables that were missing.
   (#408), and the pretty printer's `*PRINT-PRETTY*`, `*PRINT-LINES*`,
   `*PRINT-MISER-WIDTH*`, `*PRINT-RIGHT-MARGIN*` and
   `*PRINT-PPRINT-DISPATCH*` (#201). Nothing would read them, and a
-  variable that nothing reads is not defined here (#395).
+  variable that nothing reads is not defined here (#395). The pretty
+  printer's five came with it in 0.0.180 ("The pretty printer", below),
+  and WITH-STANDARD-IO-SYNTAX binds nineteen since.
 - **WITH-STANDARD-IO-SYNTAX binds fourteen** of the standard's
   twenty-one. `*PRINT-READABLY*` is T inside it, as the standard says.
   `(with-standard-io-syntax (prin1-to-string #'car))` gave `"#<FUNCTION
@@ -8042,7 +8045,9 @@ ten of the seventeen variables that were missing.
   writes. Any other value asks for a pretty printer or for
   `*PRINT-CIRCLE*`, and silence would print something else than the call
   asked for. `:PPRINT-DISPATCH` is no keyword here: its value is a table
-  of the pretty printer's, and there is none to give.
+  of the pretty printer's, and there is none to give. Since 0.0.180 only
+  `:CIRCLE` is such a keyword: the other four and `:PPRINT-DISPATCH`
+  bind the pretty printer's variables ("The pretty printer", below).
 
 ### `*PRINT-READABLY*`
 
@@ -10218,6 +10223,125 @@ is.
   and cases until the self-test, the entries or the host tests
   noticed every one.
 - `make test` passes, 23 boots. `make sanitize` passes.
+
+## The pretty printer (decided for issue #201, 2026-12-17, 0.0.180)
+
+The issue names two ways. The first has FORMAT take the pretty
+printer's directives and do what SBCL does where nothing is printed
+prettily: a few clauses, and no pretty printer. The second is a pretty
+printer. This is the second.
+
+- **Why the second.** The first makes a control string from elsewhere
+  run, and it writes on one line what the string asks to have laid
+  out. A program that prints a long list for somebody to read wants
+  the lines. A pretty printer also gives the first way for free:
+  without `*PRINT-PRETTY*` the directives do what the first way has
+  them do.
+- **It is SBCL's, in this Lisp.** lisp/pprint.lisp follows SBCL's
+  src/code/pprint.lisp function for function: the stream with its
+  buffer and its queue, the sections, the miser's style, the tabs. That
+  is the algorithm of XP, which Common Lisp took its pretty printer
+  from. A text then breaks here where it breaks in SBCL, and SBCL can
+  answer every entry of the transcripts. An algorithm of my own would
+  have broken some lines elsewhere, and nothing would say which of the
+  two is right.
+- **`*PRINT-PRETTY*` starts NIL.** SBCL starts it T. Here every value
+  at the prompt, every line of a log and every text of a test was
+  written on one line until now, and the pretty printer takes ninety
+  times as long as the printer in C for a list of twenty numbers.
+  Whoever wants lines says so, with the variable, with `:pretty t` or
+  with PPRINT.
+- **A line is 80 characters** while `*PRINT-RIGHT-MARGIN*` is NIL, in a
+  window and on the console alike. A stream does not say how wide it
+  is, and a text that breaks by the width of the window that it was
+  written in is another text in the next one.
+- **A list is written as PPRINT-FILL writes it**, whatever its first
+  element is. SBCL has a layout for every special form and for a call
+  of a function. Those are a table of names and a function for each
+  shape, and they are a piece of their own (#558). Until then no entry
+  of tools/language.txt has a list that begins with a function's name,
+  since SBCL lays such a list out as code.
+- **A vector is written the same way**, between `#(` and `)`. A string,
+  a vector of bits, a structure, an instance and an array of more
+  dimensions are written by the printer in C, on one line (#560).
+- **A method of PRINT-OBJECT gets a string stream**, as before. The
+  printer in C asks Lisp for the texts of such objects between two
+  rounds through the object, before it knows where they will stand. So
+  a block in a method begins at column 0 (#559).
+- **Where a line begins.** The pretty printer's stream begins at the
+  column that the stream behind it is at. A string stream knows that
+  from its text. Any other stream knows it only when nothing was
+  written since its last new line (`%STREAM-COLUMN`). FORMAT has the
+  same rule for `~T` since 0.0.62. Issue #561 is for the other streams.
+- **PRIN1, PRINC and PRINT write to the stream itself** while
+  `*PRINT-PRETTY*` is true, and no longer make a string first. Inside a
+  PPRINT-LOGICAL-BLOCK the stream is the pretty printer's, and a list
+  that is written there becomes a block inside that block.
+  PRIN1-TO-STRING and PRINC-TO-STRING are in C, and C asks Lisp for the
+  text then (`%PRETTY-TEXT`).
+- **FORMAT is not done in C while `*PRINT-PRETTY*` is true.** The five
+  directives that C does write an object as the printer in C writes it.
+  lisp/format.lisp hands an `~A` or an `~S` without a field to PRINC or
+  PRIN1, and gives the pretty printer's stream to FORMAT when FORMAT
+  was called with one.
+- **`~:@>` fills at every depth.** A `~:_` follows every run of blanks
+  in the block's text, also inside a `~{`, a `~[` and a block in the
+  block. Common Lisp says "the body", and SBCL takes the control
+  string apart flat, which comes to that. The ANSI suite has five
+  tests that expect it. A prefix, a suffix and what a `~(` changes
+  stay as they are.
+- **What Common Lisp refuses is refused.** A directive of the pretty
+  printer's between a `~<` and its `~>`, and one anywhere beside a
+  `~<` to `~>` that has a `~:;`. The second needs a look through the
+  whole control string before any of it is written (`whole` in
+  lisp/format.lisp).
+- **The table.** `*PRINT-PPRINT-DISPATCH*` starts as an empty table
+  that SET-PPRINT-DISPATCH can change. WITH-STANDARD-IO-SYNTAX binds
+  another empty one that it cannot change, as in SBCL, and
+  `(copy-pprint-dispatch nil)` copies that one. Of two entries with
+  the same priority the older writes the object, as in SBCL. A type of
+  the shape `(cons (eql name))` is an entry like any other here: SBCL
+  keeps such entries in a table of their own, by the name.
+- **A function of the table that writes its own type goes round
+  without end** unless it binds `*PRINT-PRETTY*` to NIL, since the
+  printer asks the table for the object again. SBCL does the same, and
+  the manual says so.
+- **A variable that holds what it cannot hold** counts as NIL: a
+  margin that is no positive integer is 80, and lines or a miser's
+  width that are no integers set no limit. The printer refuses
+  nothing, since every error is said with it.
+- **The names are symbols of COMMON-LISP**, which the file exports from
+  there, as lisp/clos.lisp does. Its own functions are in CLARA.PPRINT,
+  which uses COMMON-LISP. A function there with a name of Common
+  Lisp's is Common Lisp's function from then on: ROOM was one for a
+  day. SBCL cannot load the file, so nothing said so before the ANSI
+  suite did. The host tests now look for such a name in every file of
+  the world.
+- **`*PRINT-LINES*` keeps room for its two dots only when it is 0.**
+  SBCL takes three columns and the suffixes off the line when the
+  number of lines written equals `*PRINT-LINES*`. It ends the text one
+  line earlier, so the two are equal only for 0. The file does the
+  same, and an entry of tools/language.txt holds both.
+
+### What I left
+
+- A layout for code (#558).
+- A method of PRINT-OBJECT on the printer's line (#559).
+- Structures and arrays of more dimensions over several lines (#560).
+- The column of a stream that is no string stream (#561).
+- `*PRINT-CIRCLE*`, which the ANSI suite asks of the pretty printer in
+  ten tests (#439).
+- A prefix that is a vector with no element type, which one test of
+  the ANSI suite takes for a string.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("The pretty printer"). The second opinion
+is SBCL's pretty printer: 124 forms asked before and while I wrote the
+file, and every entry of the transcripts answered by SBCL 2.6.10 and
+2.6.0 as it is written there. The ANSI suite was the third: it found
+the name ROOM, the refusal of a `~:;` beside a directive of the pretty
+printer's, and the filling inside a `~{`.
 
 ## Conventions
 

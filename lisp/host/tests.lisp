@@ -1440,7 +1440,8 @@
 
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
-;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define. A
+;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define (and
+;;; lisp/pprint.lisp, for the pretty printer). A
 ;;; function that only SBCL has passes every test here, and fails on the
 ;;; machine the first time it is called: on a way that no boot takes, that
 ;;; is never under `make test`. (CEILING was one, in the driver for USB,
@@ -1486,7 +1487,8 @@
 
 (let* ((boot (lines (file-text "lisp/boot.lisp")))
        (has (append (exports boot) (definitions boot) (table-names "kernel/lisp/builtin.c")
-                    (table-names "kernel/lisp/eval.c") (exports (lines (file-text "lisp/clos.lisp")))))
+                    (table-names "kernel/lisp/eval.c") (exports (lines (file-text "lisp/clos.lisp")))
+                    (exports (lines (file-text "lisp/pprint.lisp")))))
        (files (remove-if (lambda (file) (member (pathname-name file) '("boot" "clos") :test #'string=))
                          (directory (merge-pathnames "lisp/*.lisp" *root*)))))
   (check t (> (length files) 20))
@@ -1552,6 +1554,39 @@
            (failed "clos.lisp exports ~A from COMMON-LISP, which Common Lisp does not have" name))
           ((member name had :test #'string=)
            (failed "clos.lisp exports ~A from COMMON-LISP, which the language has without it" name)))))
+
+;; The pretty printer (lisp/pprint.lisp) exports its names from COMMON-LISP
+;; the same way, and they are held to the same. SBCL does not load that
+;; file: every one of the names is SBCL's own, and so is what it does.
+(let ((had (append (exports (section (lines (file-text "lisp/boot.lisp")) nil "(in-package \"CLARA\")"))
+                   *object-names* (table-names "kernel/lisp/builtin.c") (table-names "kernel/lisp/eval.c")))
+      (names (exports (lines (file-text "lisp/pprint.lisp")))))
+  (check 13 (length names))
+  (dolist (name names)
+    (incf *checks*)
+    (cond ((not (external-p name "COMMON-LISP"))
+           (failed "pprint.lisp exports ~A from COMMON-LISP, which Common Lisp does not have" name))
+          ((member name had :test #'string=)
+           (failed "pprint.lisp exports ~A from COMMON-LISP, which the language has without it" name)))))
+
+;; A file of the world that is not the language itself has a package of
+;; its own, which uses COMMON-LISP. A function that it defines for itself
+;; under a name of Common Lisp's is Common Lisp's function from then on:
+;; ROOM was the pretty printer's count of the characters that its buffer
+;; has room for, and (room) an error, until the ANSI suite said so. So no
+;; file but lisp/boot.lisp defines such a name, unless it is one that the
+;; file exports from COMMON-LISP itself.
+(dolist (file (directory (merge-pathnames "lisp/*.lisp" *root*)))
+  (let ((name (pathname-name file)))
+    (unless (string= name "boot")
+      (let* ((lines (lines (file-text (format nil "lisp/~A.lisp" name))))
+             (own (exports lines)))
+        (dolist (defined (definitions lines))
+          (incf *checks*)
+          (when (and (external-p defined "COMMON-LISP")
+                     (string/= defined "SETF")   ; (defun (setf name) ...), which defines no SETF
+                     (not (member defined own :test #'string=)))
+            (failed "lisp/~A.lisp defines ~A for itself, which is a name of Common Lisp's" name defined)))))))
 
 ;; A transcript, as tools/boottest.sh types one at a kernel: the lines
 ;; that begin with "> ", and with two spaces for a form that goes on, are
@@ -2576,13 +2611,13 @@
 (flet ((ours (control &rest arguments)
          (handler-case (apply #'our-format control arguments)
            (error (condition) (princ-to-string condition)))))
-  ;; There is no pretty printer. SBCL's does nothing for the first two when nothing is printed
-  ;; prettily, calls a function for the third, and writes a list for the last two.
-  (check "FORMAT does not know the directive #\\_ in \"a~_b\"" (ours "a~_b"))
-  (check "FORMAT does not know the directive #\\I in \"a~2ib\"" (ours "a~2ib"))
-  (check "FORMAT does not know the directive #\\/ in \"~/pprint-linear/\"" (ours "~/pprint-linear/" '(1 2)))
-  (check "FORMAT has no pretty printer, which the ~:T in \"a~8:tb\" is for" (ours "a~8:tb"))
-  (check "FORMAT has no pretty printer, which the ~< to ~:> in \"~<~a ~a~:>\" is for" (ours "~<~a ~a~:>" '(1 2)))
+  ;; The pretty printer's directives are in tools/format.txt, where SBCL answers them as this file
+  ;; does. What Common Lisp refuses of them is refused in this file's own words.
+  (check "FORMAT finds a ~_ and a ~< with a ~:; in \"~<X~:;Y~>~_\", and the two cannot be in one control string"
+         (ours "~<X~:;Y~>~_"))
+  (check "FORMAT finds a ~W between a ~< and its ~> in \"~< ~W ~>\", where there can be none" (ours "~< ~W ~>" nil))
+  (check "FORMAT finds a directive in the prefix of a ~< to ~:> in \"~<~A~;~A~:>\", which is text and no more"
+         (ours "~<~A~;~A~:>" '(1 2)))
   ;; What is no integer is written by ~X as by ~A, with the radix in *PRINT-BASE*: the integers inside
   ;; it are in that radix, as SBCL writes them (issue #203).
   (check "(FF TEN) (11111111 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))

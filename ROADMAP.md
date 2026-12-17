@@ -2435,7 +2435,8 @@ Infrastructure, done:
   What it does not do: `~F ~E ~G` and `~$`, since there are no numbers
   with a fraction (issue #200; they are there since 0.0.108, "Numbers
   with a fraction, written by a pattern" below), and the pretty printer's `~_ ~I ~/ ~:T`
-  and `~<` to `~:>`, since there is none (issue #201); they are refused
+  and `~<` to `~:>`, since there is none (issue #201; they are there
+  since 0.0.180, "The pretty printer" below); they are refused
   as an unknown directive is. `~T` counts from where a call began to
   write when the call did not begin the line, because a stream does not
   know its column (issue #202). `~B ~O ~X` and `~R` write what is no
@@ -9239,6 +9240,80 @@ Infrastructure, done:
     - `make test` passes, 23 boots. `make sanitize` passes.
   - DESIGN.md says what I chose, and why ("A structure with a `:type`
     is a list or a vector, and only its own functions know").
+- **The pretty printer** (2026-12-17, version 0.0.180).
+  `(write-to-string list :pretty t :right-margin 20)` breaks a list
+  that is too long for its line, and FORMAT has the directives that
+  lay a text out: `~W`, `~_`, `~I`, `~:T`, `~/name/` and `~<` to
+  `~:>`. Before, FORMAT refused them and WRITE refused `:pretty t`.
+  Issue #201.
+  - `*PRINT-PRETTY*`, `*PRINT-RIGHT-MARGIN*`, `*PRINT-MISER-WIDTH*`,
+    `*PRINT-LINES*` and `*PRINT-PPRINT-DISPATCH*` are there. WRITE and
+    WRITE-TO-STRING take a keyword for each, and
+    WITH-STANDARD-IO-SYNTAX binds them.
+  - `*PRINT-PRETTY*` starts NIL, so the system writes everything as it
+    did until somebody asks. PRIN1, PRINC, PRINT, WRITE, FORMAT and
+    the prompt go by it.
+  - PPRINT, PPRINT-FILL, PPRINT-LINEAR and PPRINT-TABULAR write a
+    list. PPRINT-LOGICAL-BLOCK, PPRINT-POP,
+    PPRINT-EXIT-IF-LIST-EXHAUSTED, PPRINT-NEWLINE, PPRINT-INDENT and
+    PPRINT-TAB lay out a text of a program's own.
+  - SET-PPRINT-DISPATCH, PPRINT-DISPATCH and COPY-PPRINT-DISPATCH keep
+    the table that says which function writes an object of which
+    type.
+  - The printer writes a list as PPRINT-FILL does, a vector the same
+    way, and `(quote x)` as `'x`. It writes anything else on one line.
+  - It is a new file of the world, lisp/pprint.lisp, 830 lines: the
+    algorithm of XP as SBCL has it, so a text breaks here where it
+    breaks in SBCL.
+  - **What it leaves.** A layout for code (#558), a method of
+    PRINT-OBJECT that writes to the printer's line (#559), structures
+    and arrays over several lines (#560), and the column of a stream
+    that is no string stream (#561). `*PRINT-CIRCLE*` is #439.
+  - **What it costs.**
+    - The world loads in 850 ms where 0.0.179's loads in 820. It has
+      146 functions and 3 macros more. lisp/boot.lisp has three
+      functions more, and the heap holds 12 KiB more after it.
+    - The GC stress boot's first pass makes 8,236 collections for
+      boot.lisp, as 0.0.179's does, and 122,969 for the self-test's
+      texts, where 0.0.179's makes 122,926.
+    - Printing without the pretty printer takes what it took: 1.5 µs
+      for a list of four, and 0.5 µs for a FORMAT that C does. A
+      control string that lisp/format.lisp does takes 6.2 µs where it
+      took 5.7: the file looks through every control string once more.
+    - A list of twenty numbers takes 54 µs to write over three lines,
+      and 0.6 µs on one line without the pretty printer.
+    - While `*PRINT-PRETTY*` is true, C does no FORMAT: `"~A and ~S"`
+      takes 8 µs where it takes 0.5.
+  - **How I checked it.**
+    - I asked SBCL 2.6.10 124 forms. 122 answer alike. The two others
+      are a refusal in other words, and a method that SBCL writes
+      another way.
+    - tools/language.txt has 66 entries more, tools/format.txt 55
+      and tools/objects.txt one. SBCL 2.6.10 on the Mac and SBCL 2.6.0
+      in CI's container answer each as it is written there, and a
+      kernel of `make test` types them. The host tests also give the entries
+      of tools/format.txt to lisp/format.lisp under SBCL, with SBCL's
+      pretty printer behind it.
+    - The self-test has two texts that said there is no pretty
+      printer. They now say what the printer does before
+      lisp/pprint.lisp is loaded.
+    - The host tests make 138,766 checks under SBCL 2.6.10 and
+      138,758 under SBCL 2.6.0 in CI's container, and none fails.
+      One check is new: no file of the world defines a function for
+      itself under a name of Common Lisp's. My first version named a
+      function ROOM, and `(room)` was an error until the ANSI suite
+      said so.
+    - The ANSI suite passes 18,929 of its 21,953 tests in CI's
+      container, where 0.0.179 passes 18,583: 346 more, and none
+      fewer. The chapter on the printer passes 2,242 of 2,446 where
+      it passed 1,919.
+    - I planted 90 mistakes, one at a time, in lisp/pprint.lisp,
+      lisp/format.lisp, lisp/boot.lisp and kernel/lisp/print.c, and
+      built and booted each. 83 were noticed at first. Six passed
+      until I sharpened an entry or added one. One gave the same error
+      by another road, and I took it out.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("The pretty printer").
 
 Infrastructure, for sessions with budget left over:
 
@@ -12200,7 +12275,7 @@ No milestone yet, to be picked up when they start to matter:
   and a length that is no length is called an index there.
   FORMAT has its directives since 0.0.62 (lisp/format.lisp, "The
   directives of FORMAT" above), the ones for numbers with a fraction
-  since 0.0.108, and not the pretty printer's, #201. A time is taken apart since
+  since 0.0.108, and the pretty printer's since 0.0.180 (#201). A time is taken apart since
   0.0.63 (DECODE-UNIVERSAL-TIME and GET-DECODED-TIME, "The clock" above),
   in whole hours of a time zone (issue #209) and without daylight saving
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
@@ -12321,8 +12396,8 @@ No milestone yet, to be picked up when they start to matter:
 - The printer stops after 65536 objects, with three dots, which is what
   ends a list that leads back into itself. There is no `*print-circle*`
   (#439). Nine of the other printer variables are here since 0.0.155
-  ("The printer goes by its variables" above); the pretty printer's
-  five are not (#201).
+  ("The printer goes by its variables" above), and the pretty printer's
+  five since 0.0.180 ("The pretty printer" above).
 - The reader refuses `#.`, `#nR`, `#*`, `#C`, `#P`, `#S` and `#n=`, and a
   vector inside a backquote.
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,

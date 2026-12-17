@@ -1011,6 +1011,7 @@ void lisp_print_plainly(struct lisp_print_how *how, int escape)
     how->letters = LISP_PRINT_UPCASE;
     how->gensym = how->array = 1;
     how->level = how->length = -1;
+    how->pretty = 0;
 }
 
 void lisp_print(lisp x, void (*put)(void *to, char c), void *to)
@@ -1029,12 +1030,12 @@ void lisp_princ(lisp x, void (*put)(void *to, char c), void *to)
     lisp_print_as(x, &how, put, to, NULL);
 }
 
-/* The nine variables and the three values of *PRINT-CASE*: found once in
- * a boot, symbols of COMMON-LISP and of KEYWORD, which stay. They are made
- * here when lisp/boot.lisp has not come to them yet, and a variable that
- * has no value yet says what the standard begins it with. */
+/* The nine variables, *PRINT-PRETTY* and the three values of *PRINT-CASE*:
+ * found once in a boot, symbols of COMMON-LISP and of KEYWORD, which stay.
+ * They are made here when lisp/boot.lisp has not come to them yet, and a
+ * variable that has no value yet says what the standard begins it with. */
 static struct {
-    lisp escape, readably, base, radix, letters, gensym, array, level, length;
+    lisp escape, readably, base, radix, letters, gensym, array, level, length, pretty;
     lisp upcase, downcase, capitalize;
 } V;
 
@@ -1050,6 +1051,7 @@ static void variables(void)
     V.array = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-ARRAY*", 1);
     V.level = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-LEVEL*", 1);
     V.length = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-LENGTH*", 1);
+    V.pretty = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-PRETTY*", 1);
     V.upcase = lisp_symbol_in(lisp_roots.keyword, "UPCASE", 1);
     V.downcase = lisp_symbol_in(lisp_roots.keyword, "DOWNCASE", 1);
     V.capitalize = lisp_symbol_in(lisp_roots.keyword, "CAPITALIZE", 1);
@@ -1101,13 +1103,26 @@ void lisp_print_how(struct lisp_print_how *how)
     how->array = said(V.array, 1);
     how->level = counted(V.level, 0, LISP_FIXNUM_MAX);
     how->length = counted(V.length, 0, LISP_FIXNUM_MAX);
+    how->pretty = said(V.pretty, 0);
 }
 
-/* The nine, bound to what HOW says, for Lisp that runs in the middle of
- * a piece of writing: a method of PRINT-OBJECT, which the printer asks
- * between two of its rounds, and the text of a condition, which is made
- * when the condition is (builtin.c). The caller undoes the bindings
- * (lisp_unbind). 0 when there were too many bindings, which has failed. */
+/* Whether *PRINT-PRETTY* is true. The printer here breaks no line: a text
+ * that is asked for while the variable is true is the pretty printer's to
+ * make (lisp/pprint.lisp), and the one who was asked for it hands the
+ * object on (PRIN1-TO-STRING and PRINC-TO-STRING, builtin.c). The
+ * substrate's own words never ask. */
+int lisp_print_pretty(void)
+{
+    variables();
+    return said(V.pretty, 0);
+}
+
+/* The nine and *PRINT-PRETTY*, bound to what HOW says, for Lisp that runs
+ * in the middle of a piece of writing: a method of PRINT-OBJECT, which the
+ * printer asks between two of its rounds, and the text of a condition,
+ * which is made when the condition is (builtin.c). The caller undoes the
+ * bindings (lisp_unbind). 0 when there were too many bindings, which has
+ * failed. */
 int lisp_print_bind(const struct lisp_print_how *how)
 {
     const lisp t = (variables(), lisp_roots.t);
@@ -1125,6 +1140,7 @@ int lisp_print_bind(const struct lisp_print_how *how)
         { V.array, how->array ? t : LISP_NIL },
         { V.level, how->level < 0 ? LISP_NIL : lisp_fixnum(how->level) },
         { V.length, how->length < 0 ? LISP_NIL : lisp_fixnum(how->length) },
+        { V.pretty, how->pretty ? t : LISP_NIL },
     };
 
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {

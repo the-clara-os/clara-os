@@ -1296,6 +1296,43 @@ Rules:
   also one that the kernel's own COMMON-LISP does not export: under SBCL
   the name is the symbol of COMMON-LISP, which is locked. RESTART is one,
   which is why it is `clara.system:start-again` and `clara.unsafe:reset`.
+  lisp/pprint.lisp is not loaded under SBCL, so nothing is locked for
+  it: its `room` was Common Lisp's ROOM on the kernel, and `(room)` an
+  error. The host tests look through every file of the world for a
+  `defun`, a `defmacro`, a `defvar` or a `defstruct` at the start of a
+  line whose name is external in SBCL's COMMON-LISP and is not in the
+  file's own `(export '(...))`.
+- The pretty printer (lisp/pprint.lisp, the package CLARA.PPRINT, issue
+  #201; DESIGN.md has what was decided). It is SBCL's
+  src/code/pprint.lisp in this Lisp, function for function: change a
+  function there only with SBCL's beside it.
+  - SBCL cannot load the file, since every name that it exports is
+    SBCL's own. Its second opinion is SBCL's pretty printer, through
+    the transcripts: tools/language.txt for the functions and
+    tools/format.txt for the directives. lisp/format.lisp under SBCL
+    calls SBCL's pretty printer.
+  - An entry binds `*PRINT-PRETTY*` and `*PRINT-RIGHT-MARGIN*` itself.
+    SBCL starts the first T and ClaraOS NIL.
+  - No entry has a list that begins with a function's or a macro's
+    name. SBCL lays such a list out as code, and ClaraOS does not
+    (#558).
+  - An answer with a new line in it is shown as the list of its lines
+    (`pp-lines`, which both transcripts define).
+  - The self-tests run before lisp/pprint.lisp is loaded. Their texts
+    can say what lisp/boot.lisp does without it, and no more.
+  - A session of the manual cannot show an answer with a line that
+    begins with two blanks: tools/boottest.sh takes such a line for
+    more of the form before it. So no session there shows what
+    `~I` or PPRINT-INDENT does, and the transcripts do.
+  - While `*PRINT-PRETTY*` is true, FORMAT is not done in C
+    (`%FORMAT`), and PRIN1-TO-STRING in C asks Lisp for the text
+    (`%PRETTY-TEXT`). A change to how an object is written has to hold
+    on both roads.
+  - A new file of the world goes into `world[]` in kernel/lisp/lisp.c,
+    `files[]` in tools/host/ansi.c and `ANSI_LISP` in the Makefile.
+    One that exports from COMMON-LISP also goes into site/build.py and
+    into `has` in lisp/host/tests.lisp ("What the files of the world
+    call").
 - The launcher's list has applications and, under a line, commands
   (`clara.windows:define-command`): a command is a function that is called
   in a thread of its own and that nothing waits for, where LAUNCH waits
@@ -2304,9 +2341,10 @@ Rules:
   lisp/host/tests.lisp) are given to both sides with arguments that fit:
   a new directive gets a piece there, with exactly the arguments that it
   takes, since a loop that takes nothing goes round for good on both
-  sides and the run then ends at its three minutes. No piece is a `~W`:
-  SBCL refuses one in a control string that has a `~:;` anywhere between
-  a `~<` and its `~>`. A control string that is an argument is now and
+  sides and the run then ends at its three minutes. No piece is a `~W` or
+  another directive of the pretty printer's: Common Lisp refuses one in
+  a control string that has a `~:;` anywhere between a `~<` and its
+  `~>`, and both sides do. A control string that is an argument is now and
   then a function that does what it says (`string-or-function`), the
   same one for both sides; one for a `~@?` stands last in a list of its
   own, `~{~@?~}`, because SBCL never comes back from a `~:*` or a `~:P`
@@ -5045,7 +5083,8 @@ Rules:
   chapter, and the chapter's own, a form to a record. The program
   answers any such file, which is also the quickest way to ask the
   language something without a boot: `ANSI_RECORDS=<file> build/ansi/clara
-  lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp`,
+  lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp
+  lisp/format.lisp`,
   where a record is a line with a number and a count of bytes, so many
   bytes of text, and a newline (tools/host/ansi.c has what it answers).
   rt.lisp stands in for the suite's harness (RT), its package of tests

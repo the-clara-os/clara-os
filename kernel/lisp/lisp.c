@@ -4324,16 +4324,21 @@ static const struct {
       " nil :lines nil :miser-width nil :right-margin nil) (let ((*print-base* 16)) (write-to-string 255 :base 10"
       " :radix nil)) (let ((*print-level* 0)) (write-to-string '(1) :level nil)))",
       "(\"#xFF\" \"abc\" \"a\" \"(1 # ...)\" \"G\" \"#<(SIMPLE-VECTOR 1\" \"1010a\" \"1\" \"255\" \"(1)\")" },
-    /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR, and the five that ask for what is not here are taken when they ask for nothing */
+    /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR; the five of the pretty printer
+       are taken, and the object is written as ever while lisp/pprint.lisp is not loaded; and :CIRCLE is taken when
+       it asks for nothing */
     { "(list (handler-case (write-to-string 1 :base 1) (type-error (c) (list (type-error-datum c)"
       " (type-error-expected-type c)))) (handler-case (write-to-string 1 :case :up) (type-error (c) (list"
-      " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1) (type-error"
-      " (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :length 'x)"
-      " (type-error (c) (type-error-datum c))) (handler-case (write-to-string 1 :pretty t) (error (c) (princ-to-string"
-      " c))) (handler-case (write-to-string 1 :circle t) (error (c) (princ-to-string c))) (handler-case"
-      " (write-to-string 1 :bogus t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :base) (error"
-      " (c) (princ-to-string c))))",
-      "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"WRITE-TO-STRING has no pretty printer, which :PRETTY T is for\" \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd number of keyword arguments\")" },
+      " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1)"
+      " (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case"
+      " (write-to-string 1 :length 'x) (type-error (c) (type-error-datum c))) (write-to-string '(1 2) :pretty t"
+      " :right-margin 1 :miser-width 1 :lines 1 :pprint-dispatch nil) (handler-case (write-to-string 1 :circle"
+      " t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :bogus t) (error (c)"
+      " (princ-to-string c))) (handler-case (write-to-string 1 :base) (error (c) (princ-to-string c))))",
+      "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"(1 2)\""
+      " \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION"
+      " WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd"
+      " number of keyword arguments\")" },
     /* a variable that holds what it cannot hold counts as what the standard gives it: the printer refuses nothing, since every error is said with it; and a keyword of WRITE may say again what its variable holds */
     { "(let ((*print-base* 99) (*print-case* :up) (*print-level* -1) (*print-length* 'x) (*print-radix* 5)"
       " (*print-escape* 0)) (list (prin1-to-string '(10 abc (1 (2)))) (write-to-string '(10 \"s\")) (write-to-string 10"
@@ -4360,16 +4365,23 @@ static const struct {
       " -16))) '(255 face |FACE| 1.5 \"10\" -16))) (let ((*read-base* 16)) (with-input-from-string (in"
       " \"10 (setq *read-base* 8) 10 10\") (list (read in) (eval (read in)) (read in) (read in)))))",
       "((255 16 482 10 1.5 -10 15 3 12 255 |1E2.|) (T T T NIL T T) (15 T 18 1.8) (5 T (2 3)) (35 36 T) 10 10 T (16 8 8 8))" },
-    /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the seven that nothing here reads are not there */
-    { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*"
-      " *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let ((*print-base* 2)"
-      " (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil)"
-      " (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2)) (with-standard-io-syntax (list"
-      " (prin1-to-string (list 10 'car \"s\" #(1) (make-symbol \"G\"))) (read-from-string \"10\")))) (list *print-base*"
-      " *print-radix* *print-case* *print-escape* *print-gensym* *print-array* *print-level* *print-length*"
-      " *print-readably* *read-base*) (mapcar #'boundp '(*print-circle* *print-pretty* *print-lines*"
-      " *print-miser-width* *print-right-margin* *print-pprint-dispatch* *read-default-float-format*)))",
-      "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL NIL 10) (NIL NIL NIL NIL NIL NIL NIL))" },
+    /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the
+       four of the pretty printer, which changes nothing while lisp/pprint.lisp is not loaded; the two that nothing
+       here reads are not there */
+    { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape*"
+      " *print-gensym* *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let"
+      " ((*print-base* 2) (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil)"
+      " (*print-array* nil) (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2))"
+      " (with-standard-io-syntax (list (prin1-to-string (list 10 'car \"s\" #(1) (make-symbol \"G\")))"
+      " (read-from-string \"10\")))) (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*"
+      " *print-array* *print-level* *print-length* *print-readably* *read-base*) (mapcar #'boundp"
+      " '(*print-circle* *print-pretty* *print-lines* *print-miser-width* *print-right-margin*"
+      " *print-pprint-dispatch* *read-default-float-format*)) (let ((*print-pretty* t) (*print-right-margin* 5)"
+      " (*print-miser-width* 5) (*print-lines* 5)) (list (prin1-to-string '(1 2 3 4 5 6))"
+      " (with-standard-io-syntax (list *print-pretty* *print-right-margin* *print-miser-width*"
+      " *print-lines*)))))",
+      "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL"
+      " NIL 10) (NIL T T T T T NIL) (\"(1 2 3 4 5 6)\" (NIL NIL NIL NIL)))" },
     /* a function that writes an object for the printer is called with the variables as the printer had them where it came to the object: the escape of ~A or of ~S, the tens of ~D whatever *PRINT-BASE* holds, a base that WRITE named, and of *PRINT-LEVEL* what is left below the object */
     { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
       " (symbol-function 'cl::%object-text) #'not)) (m (make-marked))) (unwind-protect (progn"
@@ -5294,8 +5306,8 @@ static void load(const char *file)
  * are the beginning of the world. */
 static void new_world(void)
 {
-    static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "format.lisp",
-                                         "loop.lisp",     "font.lisp",     "console.lisp",
+    static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "pprint.lisp",
+                                         "format.lisp",   "loop.lisp",     "font.lisp",     "console.lisp",
                                          "draw.lisp",     "pci.lisp",      "virtio.lisp",  "uhci.lisp",     "ehci.lisp",
                                          "usb.lisp",      "input.lisp",
                                          "disk.lisp",     "fat.lisp",      "type.lisp",     "random.lisp",   "net.lisp",

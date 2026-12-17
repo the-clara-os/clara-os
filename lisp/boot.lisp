@@ -104,6 +104,7 @@
           prin1 princ print write write-to-string format formatter finish-output force-output clear-output
           *print-escape* *print-readably* *print-base* *print-radix* *print-case* *print-gensym* *print-array*
           *print-level* *print-length* print-not-readable print-not-readable-object
+          *print-pretty* *print-right-margin* *print-miser-width* *print-lines* *print-pprint-dispatch*
           make-string-output-stream get-output-stream-string with-output-to-string
           make-string-input-stream with-input-from-string with-open-stream
           read-char unread-char peek-char read-char-no-hang listen clear-input read-line
@@ -423,10 +424,12 @@
 ;;; as the value it has here: the printer refuses nothing, since every
 ;;; error is told by it.
 ;;;
-;;; The other seven variables of the standard's printer are not here, and
-;;; say so when they are asked for: *PRINT-CIRCLE* (issue #439), and
-;;; *PRINT-PRETTY*, *PRINT-LINES*, *PRINT-MISER-WIDTH*, *PRINT-RIGHT-MARGIN*
-;;; and *PRINT-PPRINT-DISPATCH*, which are a pretty printer's (issue #201).
+;;; Five more are the pretty printer's (lisp/pprint.lisp), which breaks a
+;;; text into lines while *PRINT-PRETTY* is true. They are here for the
+;;; same reason, and nothing asks them until that file is loaded.
+;;;
+;;; The last of the standard's printer is not here, and says so when it is
+;;; asked for: *PRINT-CIRCLE* (issue #439).
 (defvar *print-escape* t)     ; for the reader, with quotes, bars and packages; NIL writes for a person
 (defvar *print-readably* nil) ; only what reads back as the same object: anything else is PRINT-NOT-READABLE
 (defvar *print-base* 10)      ; the base that an integer is written in, from 2 to 36
@@ -436,6 +439,11 @@
 (defvar *print-array* t)      ; the elements of a vector or an array that is no string; NIL writes #< and a type
 (defvar *print-level* nil)    ; how deep lists, vectors, arrays and structures are written: # stands for a deeper one
 (defvar *print-length* nil)   ; how many elements of each are written: ... stands for the rest
+(defvar *print-pretty* nil)   ; a text that is too long for its line is broken where it may be, and indented
+(defvar *print-right-margin* nil) ; how many characters a line may have then: NIL is 80
+(defvar *print-miser-width* nil)  ; a block with this many columns or fewer writes one element to a line
+(defvar *print-lines* nil)    ; how many lines are written at the most then: two dots stand for the rest
+(defvar *print-pprint-dispatch* nil) ; the table of which function writes an object of which type, once there is one
 
 ;; The base that the reader takes an integer to be written in, from 2 to
 ;; 36: with 16 here, FF is 255 and 1E2 is 482. A number with a point is in
@@ -449,12 +457,12 @@
 ;; when the condition is made, so it is written as the standard's values
 ;; of the nine have it, whatever a program has bound them to there: a
 ;; number in tens, and an object that has no text which reads back as
-;; itself. ERROR, SIGNAL and WARN do the same for a control string of
+;; itself. It is written on one line as well, with *PRINT-PRETTY* NIL. ERROR, SIGNAL and WARN do the same for a control string of
 ;; theirs (kernel/lisp/builtin.c), and so does what the substrate says in
 ;; words of its own.
 (defmacro %plainly (&body body)
   `(let ((*print-escape* t) (*print-readably* nil) (*print-base* 10) (*print-radix* nil) (*print-case* :upcase)
-         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil))
+         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil) (*print-pretty* nil))
      ,@body))
 
 ;; A TYPE-ERROR that says in words what was wrong: what was given, the type
@@ -3805,6 +3813,40 @@
                        "~S is not a stream that can be read from" stream))
         end)))
 
+;; What the pretty printer handed over, once lisp/pprint.lisp is loaded
+;; (CLARA:PROVIDE-PRETTY-PRINTER): the function that writes an object to a
+;; stream while *PRINT-PRETTY* is true, the function that says which
+;; column one of its own streams is at, and the table that
+;; WITH-STANDARD-IO-SYNTAX binds *PRINT-PPRINT-DISPATCH* to. %PRETTY is the
+;; pretty printer's streams that are open, the innermost first, each with
+;; what it keeps: the file binds it around the outermost
+;; PPRINT-LOGICAL-BLOCK, and FORMAT asks it whether it writes to one.
+(defvar %pretty-printer nil)
+(defvar %pretty-column nil)
+(defvar %standard-dispatch nil)
+(defvar %pretty nil)
+
+;; The column that a stream which is written to is at: how many characters
+;; its line has so far. A string stream knows, and so does a stream of the
+;; pretty printer's. Any other stream knows when nothing was written to it
+;; since its last new line, which is column 0, and the answer is NIL
+;; otherwise. The pretty printer begins its first line by this.
+(defun %stream-column (stream)
+  (let ((pretty (assoc stream %pretty)))
+    (cond (pretty (funcall %pretty-column (cdr pretty)))
+          ((eq (%stream-kind stream) 'string-stream)
+           (let ((string (%stream-of stream))
+                 (column 0))
+             (if (stringp string)
+                 (let ((newline (position #\Newline string :from-end t)))
+                   (if newline (- (length string) newline 1) (length string)))
+                 (dolist (part (%stream-parts stream) column)
+                   (let ((newline (position #\Newline part :from-end t)))
+                     (when newline
+                       (return (+ column (- (length part) newline 1))))
+                     (setq column (+ column (length part))))))))
+          ((%stream-fresh stream) 0))))
+
 ;; START and END bound what is written of the string. (A string that is
 ;; written whole, which most are, is told from one that is not without a
 ;; call.)
@@ -3836,41 +3878,68 @@
   (write-string (string #\Newline) stream)
   string)
 
+;; What PRIN1-TO-STRING and PRINC-TO-STRING answer while *PRINT-PRETTY* is
+;; true, which they ask here (kernel/lisp/builtin.c): the text that the
+;; pretty printer writes, with ESCAPE for the first of the two. Without a
+;; pretty printer it is the printer's text.
+(defun %pretty-text (object escape)
+  (if %pretty-printer
+      (let ((stream (make-string-output-stream)))
+        (if escape
+            (let ((*print-escape* t))
+              (funcall %pretty-printer object stream))
+            (let ((*print-escape* nil) (*print-readably* nil))
+              (funcall %pretty-printer object stream)))
+        (get-output-stream-string stream))
+      (if escape (%prin1-to-string object) (%princ-to-string object))))
+
+;; The three write to the stream itself while *PRINT-PRETTY* is true: the
+;; pretty printer breaks a line by what the stream holds already, and a
+;; list inside a PPRINT-LOGICAL-BLOCK becomes a block inside that one.
 (defun prin1 (object &optional stream)
-  (write-string (prin1-to-string object) stream)
+  (if (and *print-pretty* %pretty-printer)
+      (let ((*print-escape* t))
+        (funcall %pretty-printer object (%output stream)))
+      (write-string (prin1-to-string object) stream))
   object)
 
 (defun princ (object &optional stream)
-  (write-string (princ-to-string object) stream)
+  (if (and *print-pretty* %pretty-printer)
+      (let ((*print-escape* nil) (*print-readably* nil))
+        (funcall %pretty-printer object (%output stream)))
+      (write-string (princ-to-string object) stream))
   object)
 
 (defun print (object &optional stream)
   (write-string (string #\Newline) stream)
-  (write-string (prin1-to-string object) stream)
+  (if (and *print-pretty* %pretty-printer)
+      (let ((*print-escape* t))
+        (funcall %pretty-printer object (%output stream)))
+      (write-string (prin1-to-string object) stream))
   (write-string " " stream)
   object)
 
 ;; WRITE and WRITE-TO-STRING say how an object is written with keyword
-;; arguments, one for each of the nine variables of the printer: the
-;; variable is bound to its argument while the object is written, and
-;; stays as it is without one. PRIN1 and PRINT bind *PRINT-ESCAPE* to T in
-;; that way, and PRINC binds it and *PRINT-READABLY* to NIL (in C, since
-;; they are in every FORMAT). An argument that is no value of its variable
-;; is refused here with a TYPE-ERROR, where the variable itself would be
-;; taken for the standard's value.
+;; arguments, one for each variable of the printer: the variable is bound
+;; to its argument while the object is written, and stays as it is
+;; without one. PRIN1 and PRINT bind *PRINT-ESCAPE* to T in that way, and
+;; PRINC binds it and *PRINT-READABLY* to NIL (in C, since they are in
+;; every FORMAT). An argument that is no value of its variable is refused
+;; here with a TYPE-ERROR for the four that the printer in C asks, where
+;; the variable itself would be taken for the standard's value.
 ;;
-;; Five more arguments of the standard's speak to what is not here:
-;; :PRETTY, :LINES, :MISER-WIDTH and :RIGHT-MARGIN to a pretty printer
-;; (issue #201), and :CIRCLE to a printer that looks for what it meets
-;; twice (issue #439). NIL is how this printer writes, so NIL is taken and
-;; anything else is refused. The sixteenth, :PPRINT-DISPATCH, wants a table
-;; of the pretty printer's, and there is none to give.
+;; :PRETTY, :LINES, :MISER-WIDTH, :RIGHT-MARGIN and :PPRINT-DISPATCH are the
+;; pretty printer's (lisp/pprint.lisp). The sixteenth, :CIRCLE, speaks to a
+;; printer that looks for what it meets twice (issue #439): NIL is how
+;; this printer writes, so NIL is taken and anything else is refused.
+;;
+;; %WRITTEN writes to STREAM, or gives the text when there is none.
 (defun %unwritten (who keyword value words)
   (if value
       (error "~A ~A, which ~S ~S is for" who words keyword value)))
 
-(defun %written (object array base letters circle escape gensym length level lines miser-width pretty radix readably
-                 right-margin who)
+(defun %written (object stream array base letters circle escape gensym length level lines miser-width
+                 pprint-dispatch pretty radix readably right-margin who)
   (or (eql base *print-base*)
       (and (integerp base) (<= 2 base 36))
       (%type-error base '(integer 2 36)
@@ -3892,31 +3961,39 @@
       (%type-error level '(or null (integer 0))
                    "~A writes as deep as an integer from 0 on says, or all the way for NIL, and ~S is neither"
                    who level))
-  (%unwritten who :pretty pretty "has no pretty printer")
-  (%unwritten who :lines lines "has no pretty printer")
-  (%unwritten who :miser-width miser-width "has no pretty printer")
-  (%unwritten who :right-margin right-margin "has no pretty printer")
   (%unwritten who :circle circle "does not look for what an object holds twice")
   (let ((*print-array* array) (*print-base* base) (*print-case* letters) (*print-escape* escape)
         (*print-gensym* gensym) (*print-length* length) (*print-level* level) (*print-radix* radix)
-        (*print-readably* readably))
-    ;; *PRINT-READABLY* counts as *PRINT-ESCAPE*, and PRINC-TO-STRING would bind it to NIL.
-    (if (or escape readably) (prin1-to-string object) (princ-to-string object))))
+        (*print-readably* readably) (*print-lines* lines) (*print-miser-width* miser-width)
+        (*print-pprint-dispatch* pprint-dispatch) (*print-pretty* pretty) (*print-right-margin* right-margin))
+    (cond ((and pretty %pretty-printer)
+           (if stream
+               (funcall %pretty-printer object stream)
+               (let ((text (make-string-output-stream)))
+                 (funcall %pretty-printer object text)
+                 (get-output-stream-string text))))
+          ;; *PRINT-READABLY* counts as *PRINT-ESCAPE*, and PRINC-TO-STRING would bind it to NIL.
+          (stream (write-string (if (or escape readably) (prin1-to-string object) (princ-to-string object)) stream))
+          ((or escape readably) (prin1-to-string object))
+          (t (princ-to-string object)))))
 
 (defun write-to-string (object &key (array *print-array*) (base *print-base*) (case *print-case*) circle
                                     (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
-                                    (level *print-level*) lines miser-width pretty (radix *print-radix*)
-                                    (readably *print-readably*) right-margin)
-  (%written object array base case circle escape gensym length level lines miser-width pretty radix readably
-            right-margin 'write-to-string))
+                                    (level *print-level*) (lines *print-lines*) (miser-width *print-miser-width*)
+                                    (pprint-dispatch *print-pprint-dispatch*) (pretty *print-pretty*)
+                                    (radix *print-radix*) (readably *print-readably*)
+                                    (right-margin *print-right-margin*))
+  (%written object nil array base case circle escape gensym length level lines miser-width pprint-dispatch pretty
+            radix readably right-margin 'write-to-string))
 
 (defun write (object &key stream (array *print-array*) (base *print-base*) (case *print-case*) circle
                           (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
-                          (level *print-level*) lines miser-width pretty (radix *print-radix*)
-                          (readably *print-readably*) right-margin)
-  (write-string (%written object array base case circle escape gensym length level lines miser-width pretty radix
-                          readably right-margin 'write)
-                stream)
+                          (level *print-level*) (lines *print-lines*) (miser-width *print-miser-width*)
+                          (pprint-dispatch *print-pprint-dispatch*) (pretty *print-pretty*)
+                          (radix *print-radix*) (readably *print-readably*)
+                          (right-margin *print-right-margin*))
+  (%written object (%output stream) array base case circle escape gensym length level lines miser-width
+            pprint-dispatch pretty radix readably right-margin 'write)
   object)
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded
@@ -3932,6 +4009,11 @@
 ;; what it has to write. (Nothing is called to tell NIL from T: a FORMAT
 ;; that makes a string is the most common one, and a call is a collection
 ;; in the boot that collects at every safe point.)
+;; While *PRINT-PRETTY* is true every control string is lisp/format.lisp's,
+;; since an ~A may have a list to break into lines. And when the
+;; destination is a stream of the pretty printer's, that file writes to
+;; the stream itself, where a ~_ says that a line may end: the text that
+;; it gives back is empty then.
 (defun format (destination control &rest arguments)
   (if destination
       (if (eq destination t)
@@ -3942,12 +4024,13 @@
           (let ((stream (make-string-output-stream)))
             (apply control stream arguments)
             (get-output-stream-string stream)))
-      (let ((text (apply #'%format control arguments)))
+      (let ((text (if (and *print-pretty* %formatter) #\W (apply #'%format control arguments))))
         (unless (stringp text)
           (unless %formatter
             (error "FORMAT does not know the directive ~S in ~S" text control))
           (setq text (funcall %formatter control arguments
-                              (if destination (%stream-fresh (%output destination)) t))))
+                              (if destination (%stream-fresh (%output destination)) t)
+                              (if (and %pretty destination) (car (assoc (%output destination) %pretty))))))
         (if destination
             (progn (write-string text destination) nil)
             text))))
@@ -3969,7 +4052,8 @@
   (unless %formatter
     (error "FORMATTER has nothing to take ~S apart with until lisp/format.lisp is loaded" control))
   (let ((stream (%output stream)))
-    (multiple-value-bind (text left) (funcall %formatter control arguments (%stream-fresh stream))
+    (multiple-value-bind (text left)
+        (funcall %formatter control arguments (%stream-fresh stream) (if %pretty (car (assoc stream %pretty))))
       (write-string text stream)
       left)))
 
@@ -4542,7 +4626,7 @@
 
 ;; The variables that say how the reader reads and the printer writes, as
 ;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; fourteen here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
+;; nineteen here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
 ;; run, *READTABLE* is the standard readtable, *READ-EVAL* is T,
 ;; *READ-SUPPRESS* is NIL, and *READ-BASE* and *PRINT-BASE* are 10. The
 ;; printer's other eight are as they are when the system starts, but for
@@ -4550,10 +4634,14 @@
 ;; with PRINT-NOT-READABLE. That is what the macro is for: a text that is
 ;; written inside it is read back the same inside it, whatever the program
 ;; around it has bound.
-;; What the other seven would say, this printer and this reader do in the
-;; standard's way whatever is bound: nothing is written prettily, nothing
-;; is looked for that an object holds twice, and a float with no letter is
-;; a single one (issues #201, #439 and #408).
+;; Nothing is written prettily: *PRINT-PRETTY*, *PRINT-LINES*,
+;; *PRINT-MISER-WIDTH* and *PRINT-RIGHT-MARGIN* are NIL, and
+;; *PRINT-PPRINT-DISPATCH* is the table that the pretty printer begins
+;; with, which SET-PPRINT-DISPATCH refuses to change.
+;; What the other two would say, this printer and this reader do in the
+;; standard's way whatever is bound: nothing is looked for that an object
+;; holds twice, and a float with no letter is a single one (issues #439
+;; and #408).
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
          (*print-array* t)
@@ -4563,8 +4651,13 @@
          (*print-gensym* t)
          (*print-length* nil)
          (*print-level* nil)
+         (*print-lines* nil)
+         (*print-miser-width* nil)
+         (*print-pprint-dispatch* %standard-dispatch)
+         (*print-pretty* nil)
          (*print-radix* nil)
          (*print-readably* t)
+         (*print-right-margin* nil)
          (*read-base* 10)
          (*read-eval* t)
          (*read-suppress* nil)
@@ -6367,7 +6460,7 @@
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
           volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
-          read-as-written read-typed))
+          read-as-written read-typed provide-pretty-printer))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -6459,6 +6552,16 @@
 ;; function those five are all that there is again.
 (defun provide-format (&optional function)
   (setq cl::%formatter function)
+  nil)
+
+;; The pretty printer says that it is there (lisp/pprint.lisp): WRITE
+;; writes an object to a stream as *PRINT-PRETTY* asks, COLUMN says which
+;; column one of the pretty printer's own streams is at, and TABLE is the
+;; table that WITH-STANDARD-IO-SYNTAX binds *PRINT-PPRINT-DISPATCH* to.
+;; From then on WRITE, PRIN1, PRINC, PRINT and FORMAT ask the first while
+;; *PRINT-PRETTY* is true. Without it they write as they did.
+(defun provide-pretty-printer (&key write column table)
+  (setq cl::%pretty-printer write cl::%pretty-column column cl::%standard-dispatch table)
   nil)
 
 ;; LOOP with its keywords says that it is there the same way

@@ -4784,26 +4784,70 @@ out:
  * PRINC-TO-STRING writes for a person, whatever it and *PRINT-READABLY*
  * are (CLHS, WRITE). The other variables of the printer are heard by
  * both. */
-PRIMITIVE(p_prin1_to_string)
+static lisp printed(lisp *x, int escape)
 {
     struct lisp_print_how how;
     lisp string;
 
     lisp_print_how(&how);
-    how.escape = 1;
-    string = print_string(&argv[0], &how);
+    how.escape = escape;
+    if (!escape)
+        how.readably = 0;
+    string = print_string(x, &how);
     return string ? string : NIL;
+}
+
+/* While *PRINT-PRETTY* is true the text of the two is the pretty printer's
+ * to make, which breaks it into lines (lisp/pprint.lisp): %PRETTY-TEXT is
+ * asked (lisp/boot.lisp), with the object and whether the text is to read
+ * back. Says 1 with the text in *text, which is NIL after failing, and 0
+ * when the text is the printer's own: the variable is NIL, or boot.lisp has
+ * not come to the function yet. */
+static int pretty_text(lisp object, int escape, lisp *text)
+{
+    lisp function, *base;
+
+    if (!lisp_print_pretty())
+        return 0;
+    function = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "%PRETTY-TEXT", 0))->function;
+    if (function == LISP_UNBOUND)
+        return 0;
+    base = lisp_stack();
+    *text = NIL;
+    if (lisp_push(object) && lisp_push(escape ? lisp_roots.t : NIL)) {
+        *text = lisp_apply(function, 2, base);
+        if (lisp_unwinding())
+            *text = NIL;
+    }
+    lisp_stack_drop(base);
+    return 1;
+}
+
+PRIMITIVE(p_prin1_to_string)
+{
+    lisp text;
+
+    return pretty_text(argv[0], 1, &text) ? text : printed(&argv[0], 1);
 }
 
 PRIMITIVE(p_princ_to_string)
 {
-    struct lisp_print_how how;
-    lisp string;
+    lisp text;
 
-    lisp_print_how(&how);
-    how.escape = how.readably = 0;
-    string = print_string(&argv[0], &how);
-    return string ? string : NIL;
+    return pretty_text(argv[0], 0, &text) ? text : printed(&argv[0], 0);
+}
+
+/* (%prin1-to-string object) and (%princ-to-string object): the two as the
+ * printer here writes, on one line, whatever *PRINT-PRETTY* is. The pretty
+ * printer writes with them what it does not break into lines itself. */
+PRIMITIVE(p_plain_prin1)
+{
+    return printed(&argv[0], 1);
+}
+
+PRIMITIVE(p_plain_princ)
+{
+    return printed(&argv[0], 0);
 }
 
 /* (%plain object): the object as the printer writes it when it asks nobody, in a new string. It is what the
@@ -5460,6 +5504,8 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%LOAD-TEXT", p_load_text, 2, 2 },
     { "PRIN1-TO-STRING", p_prin1_to_string, 1, 1 },
     { "PRINC-TO-STRING", p_princ_to_string, 1, 1 },
+    { "%PRIN1-TO-STRING", p_plain_prin1, 1, 1 },
+    { "%PRINC-TO-STRING", p_plain_princ, 1, 1 },
     { "%PLAIN", p_plain, 1, 1 },
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },

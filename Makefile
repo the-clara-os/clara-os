@@ -249,7 +249,7 @@ ANSI_FROM   := https://gitlab.common-lisp.net/ansi-test/ansi-test.git
 ANSI_COMMIT := 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
 ANSI_SRCS   := $(filter-out tools/host/world.c,$(HOST_SRCS)) tools/host/ansi.c
 ANSI_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -Ikernel
-ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp lisp/loop.lisp
+ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp lisp/format.lisp lisp/loop.lisp
 export ANSI_CHAPTERS ANSI_AGAINST ANSI_JOBS
 $(ANSI)/tools/host/machine.o: tools/host/machine.c $(HEADERS)
 	@mkdir -p $(dir $@)

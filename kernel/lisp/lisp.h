@@ -781,7 +781,11 @@ void lisp_princ(lisp x, void (*put)(void *to, char c), void *to);
  * counts as the standard's. lisp_print_plainly is the standard's values,
  * to be read back or not. lisp_print_bind binds the nine to what is said
  * here, for Lisp that runs in the middle of a piece of writing: 0 after
- * failing. */
+ * failing. lisp_print_pretty says whether *PRINT-PRETTY* is true, which
+ * the printer itself does nothing about: the text is the pretty printer's
+ * then (lisp/pprint.lisp), and whoever was asked for it hands the object
+ * on. The variable is asked and bound with the nine, so that what is
+ * written plainly is written on one line. */
 enum lisp_print_case { LISP_PRINT_UPCASE, LISP_PRINT_DOWNCASE, LISP_PRINT_CAPITALIZE };
 struct lisp_print_how {
     int escape;       /* *PRINT-ESCAPE*: for the reader, with quotes, bars and packages */
@@ -793,10 +797,12 @@ struct lisp_print_how {
     int array;        /* *PRINT-ARRAY*: the elements of a vector or an array that is no string */
     int64_t level;    /* *PRINT-LEVEL*: how deep, or -1 for NIL */
     int64_t length;   /* *PRINT-LENGTH*: how many of each, or -1 for NIL */
+    int pretty;       /* *PRINT-PRETTY*, a tenth, which the printer here does nothing about (lisp_print_pretty) */
 };
 void lisp_print_how(struct lisp_print_how *how);
 void lisp_print_plainly(struct lisp_print_how *how, int escape);
 int  lisp_print_bind(const struct lisp_print_how *how);
+int  lisp_print_pretty(void);
 
 /* The printer for a caller that says how, and that can ask Lisp what a
  * structure looks like which Lisp is to write, an instance of a class for

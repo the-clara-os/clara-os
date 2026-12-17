@@ -25,7 +25,7 @@
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
            "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
-           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED"))
+           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -375,6 +375,16 @@
 
 (defun provide-loop (&optional function)
   (setq *loop* function)
+  nil)
+
+;; The pretty printer is handed over the same way (lisp/pprint.lisp,
+;; PROVIDE-PRETTY-PRINTER). That file defines names of Common Lisp's, so
+;; it is not loaded here: the pretty printer is SBCL's own, and the
+;; function is kept for whoever asks whether one was provided.
+(defvar *pretty-printer* nil)
+
+(defun provide-pretty-printer (&key write column table)
+  (setq *pretty-printer* (if write (list write column table)))
   nil)
 
 ;; The debugger says that it is there the same way (lisp/listener.lisp,

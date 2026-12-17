@@ -3569,3 +3569,221 @@ KEY-OPT
 > (progn (defstruct (ts-keyed (:type list)) (:a 1) (pi 2) (t 3)) (list (make-ts-keyed) (make-ts-keyed :a 7 :pi 8
   :t 9)))
 ((1 2 3) (7 8 9))
+> (defun pp-lines (text) (let ((lines nil) (start 0)) (loop (let ((end (position #\Newline text :start start)))
+  (push (subseq text start end) lines) (if end (setq start (1+ end)) (return (nreverse lines)))))))
+PP-LINES
+> (pp-lines (write-to-string '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20) :pretty t :right-margin 20))
+("(1 2 3 4 5 6 7 8 9" " 10 11 12 13 14 15" " 16 17 18 19 20)")
+> (pp-lines (write-to-string '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20) :pretty nil :right-margin
+  20))
+("(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)")
+> (pp-lines (write-to-string '((alpha beta gamma) (delta epsilon) (zeta (eta theta iota kappa))) :pretty t
+  :right-margin 16))
+("((ALPHA BETA" "  GAMMA)" " (DELTA" "  EPSILON)" " (ZETA" "  (ETA THETA" "   IOTA KAPPA)))")
+> (pp-lines (write-to-string '(#(alpha beta gamma) "a string" #*1011 #(delta epsilon)) :pretty t :right-margin
+  14))
+("(#(ALPHA BETA" "   GAMMA)" " \"a string\"" " #*1011" " #(DELTA" "   EPSILON))")
+> (pp-lines (write-to-string '("one" #\a 2.5 :key (quote q) (function car)) :pretty t :right-margin 14))
+("(\"one\" #\\a" " 2.5 :KEY 'Q" " #'CAR)")
+> (pp-lines (write-to-string '("one" #\a 2.5 :key) :pretty t :right-margin 14 :escape nil))
+("(one a 2.5" " KEY)")
+> (pp-lines (write-to-string '(1 2 . 3) :pretty t))
+("(1 2 . 3)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
+  '(alpha beta gamma delta epsilon)))))
+("(ALPHA BETA" " GAMMA" " DELTA" " EPSILON)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-linear s
+  '(alpha beta gamma delta epsilon)))))
+("(ALPHA" " BETA" " GAMMA" " DELTA" " EPSILON)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 24)) (pprint-tabular s '(a
+  bb ccc dddd eeeee f gg hhh) t nil 8))))
+("(A       BB      CCC" " DDDD    EEEEE   F" " GG      HHH)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
+  '(alpha beta gamma delta epsilon) nil))))
+("ALPHA BETA" "GAMMA DELTA" "EPSILON")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
+  '(alpha beta . gamma)) (pprint-fill s 'not-a-list) (pprint-fill s nil) (pprint-linear s nil nil))))
+("(ALPHA BETA" " . GAMMA)NOT-A-LIST()")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 16)) (pprint-logical-block
+  (s '(a b c d e f g h) :prefix "[" :suffix "]") (loop (pprint-exit-if-list-exhausted) (write (pprint-pop)
+  :stream s) (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :fill s))))))
+("[A B C D E F G" " H]")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 16)) (pprint-logical-block
+  (s '(a b c d e f g h) :per-line-prefix ";; ") (loop (pprint-exit-if-list-exhausted) (write (pprint-pop)
+  :stream s) (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :linear s))))))
+(";; A" ";; B" ";; C" ";; D" ";; E" ";; F" ";; G" ";; H")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s '(defthing name one two three four) :prefix "(" :suffix ")") (write (pprint-pop) :stream s) (write-char
+  #\Space s) (pprint-indent :current 0 s) (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s)
+  (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :linear s))))))
+("(DEFTHING NAME" "          ONE" "          TWO" "          THREE" "          FOUR)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s '(defthing name one two three four) :prefix "(" :suffix ")") (write (pprint-pop) :stream s) (write-char
+  #\Space s) (pprint-indent :block 3 s) (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s)
+  (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :linear s))))))
+("(DEFTHING NAME" "    ONE" "    TWO" "    THREE" "    FOUR)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t)) (pprint-logical-block (s nil :prefix "<"
+  :suffix ">") (write-string "one" s) (pprint-newline :mandatory s) (write-string "two" s) (pprint-indent :block
+  2 s) (pprint-newline :mandatory s) (write-string "three" s)))))
+("<one" " two" "   three>")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t)) (pprint-logical-block (s nil :per-line-prefix
+  "> ") (write-string "one" s) (terpri s) (write-string "two" s) (pprint-indent :block 2 s) (terpri s)
+  (write-string "three" s)))))
+("> one" "> two" "> three")
+> (mapcar (lambda (width) (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin*
+  12) (*print-miser-width* width)) (pprint-logical-block (s nil :prefix "(" :suffix ")") (write-string "aaa" s)
+  (pprint-newline :miser s) (write-string "bbb" s) (pprint-indent :block 4 s) (pprint-newline :mandatory s)
+  (write-string "ccc" s)))))) '(nil 20))
+(("(aaabbb" "     ccc)") ("(aaa" " bbb" " ccc)"))
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12) (*print-lines* 2))
+  (pprint-fill s '(alpha beta gamma delta epsilon zeta eta theta)))))
+("(ALPHA BETA" " GAMMA ..)")
+> (pp-lines (write-to-string '(alpha beta gamma delta epsilon zeta eta theta) :pretty t :right-margin 12 :lines
+  1))
+("(ALPHA BETA ..)")
+> (pp-lines (write-to-string '(alpha (beta gamma delta epsilon zeta eta theta)) :pretty t :right-margin 12
+  :lines 3))
+("(ALPHA" " (BETA" "  GAMMA ..))")
+> (pp-lines (write-to-string '(1 (2 (3 (4))) 5 6 7 8) :pretty t :length 4 :level 2))
+("(1 (2 #) 5 6 ...)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-length* 2)) (pprint-linear s '(a b c d))
+  (pprint-logical-block (s '(1 2 3)) (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s)
+  (write-char #\Space s))))))
+("(A B ...)1 2 ...")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-level* 1)) (pprint-fill s '(a (b (c))
+  d)) (let ((*print-level* 0)) (pprint-fill s '(a))))))
+("(A # D)#")
+> (pp-lines (write-to-string '(a #(b #(c)) d) :pretty t :level 1 :length 2))
+("(A # ...)")
+> (pp-lines (with-output-to-string (s) (write-string "abcdef " s) (let ((*print-pretty* t) (*print-right-margin*
+  16)) (pprint-fill s '(1 2 3 4 5 6 7 8 9)))))
+("abcdef (1 2 3 4" "        5 6 7 8" "        9)")
+> (pp-lines (with-output-to-string (s) (write-string "abcdef " s) (write '(1 2 3 4 5 6 7 8 9) :stream s :pretty
+  t :right-margin 16)))
+("abcdef (1 2 3 4" "        5 6 7 8" "        9)")
+> (pp-lines (with-output-to-string (s) (let ((*print-right-margin* 10)) (pprint '(1 2 3 4 5 6 7 "x") s))))
+("" "(1 2 3 4" " 5 6 7" " \"x\")")
+> (let (v) (with-output-to-string (s) (setq v (multiple-value-list (pprint 'x s)))) v)
+NIL
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 10)) (prin1 '("a" b c d e
+  f) s) (princ '("a" b c d e f) s) (print '(1 2) s))))
+("(\"a\" B C" " D E F)(a" "        B" "        C" "        D" "        E" "        F)" "(1 2) ")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (prin1-to-string '("a" b c d e f g))))
+("(\"a\" B C" " D E F G)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (princ-to-string '("a" b c d e f g))))
+("(a B C D" " E F G)")
+> (let ((*print-pprint-dispatch* (copy-pprint-dispatch nil))) (set-pprint-dispatch 'integer (lambda (s n)
+  (write-string "<" s) (let ((*print-pretty* nil)) (prin1 n s)) (write-string ">" s))) (list (write-to-string
+  '(1 a 2) :pretty t) (write-to-string '(1 a 2) :pretty nil) (cadr (multiple-value-list (pprint-dispatch 'a)))
+  (cadr (multiple-value-list (pprint-dispatch 5)))))
+("(<1> A <2>)" "(1 A 2)" NIL T)
+> (let ((*print-pprint-dispatch* (copy-pprint-dispatch nil))) (set-pprint-dispatch 'symbol (lambda (s x) x
+  (write-string "sym" s))) (set-pprint-dispatch '(member a b) (lambda (s x) x (write-string "ab" s)) 1)
+  (set-pprint-dispatch 'null (lambda (s x) x (write-string "nothing" s)) 2) (list (write-to-string '(a c nil 1)
+  :pretty t) (progn (set-pprint-dispatch '(member a b) nil) (write-to-string '(a c nil 1) :pretty t))
+  (set-pprint-dispatch 'null nil)))
+("(ab sym nothing 1)" "(sym sym nothing 1)" NIL)
+> (let ((table (copy-pprint-dispatch nil))) (set-pprint-dispatch 'integer (lambda (s n) n (write-string "int"
+  s)) 0 table) (list (write-to-string 5 :pretty t) (write-to-string 5 :pretty t :pprint-dispatch table) (let
+  ((*print-pprint-dispatch* (copy-pprint-dispatch table))) (write-to-string '(5) :pretty t))
+  (with-output-to-string (s) (funcall (pprint-dispatch 5 table) s 5) (funcall (pprint-dispatch 'sym table) s
+  'sym))))
+("5" "int" "(int)" "intSYM")
+> (let ((table (copy-pprint-dispatch nil))) (set-pprint-dispatch '(cons (eql quoted)) (lambda (s x)
+  (write-string "'" s) (write (cadr x) :stream s)) 0 table) (write-to-string '(a (quoted (b (quoted c))))
+  :pretty t :pprint-dispatch table))
+"(A '(B 'C))"
+> (with-standard-io-syntax (handler-case (set-pprint-dispatch 'symbol nil) (error () :refused)))
+:REFUSED
+> (with-standard-io-syntax (list *print-pretty* *print-right-margin* *print-miser-width* *print-lines*))
+(NIL NIL NIL NIL)
+> (handler-case (pprint-newline :sometimes) (type-error (c) (type-error-datum c)))
+:SOMETIMES
+> (handler-case (pprint-indent :block 'x) (type-error (c) (type-error-datum c)))
+X
+> (handler-case (pprint-indent :here 1) (type-error (c) (type-error-datum c)))
+:HERE
+> (handler-case (pprint-tab :here 1 1) (type-error (c) (type-error-datum c)))
+:HERE
+> (handler-case (set-pprint-dispatch 'integer nil 'high (copy-pprint-dispatch)) (type-error (c)
+  (type-error-datum c)))
+HIGH
+> (handler-case (eval '(pprint-pop)) (error () :outside))
+:OUTSIDE
+> (handler-case (eval '(pprint-exit-if-list-exhausted)) (error () :outside))
+:OUTSIDE
+> (handler-case (with-output-to-string (s) (pprint-logical-block (s nil :prefix 5) 1)) (type-error (c)
+  (type-error-datum c)))
+5
+> (with-output-to-string (s) (list (pprint-newline :linear s) (pprint-indent :block 2 s) (pprint-tab :line 1 1
+  s) (pprint-fill s nil nil) (pprint-linear s nil nil) (pprint-tabular s nil nil)))
+""
+> (let (v) (with-output-to-string (s) (setq v (list (pprint-newline :linear s) (pprint-indent :block 2 s)
+  (pprint-tab :line 1 1 s) (pprint-fill s '(1)) (pprint-linear s '(1)) (pprint-tabular s '(1))
+  (pprint-logical-block (s nil) 5)))) v)
+(NIL NIL NIL NIL NIL NIL NIL)
+> (pp-lines (with-output-to-string (*standard-output*) (let ((*print-pretty* t) (*print-right-margin* 10))
+  (pprint-logical-block (nil '(alpha beta gamma) :prefix "(" :suffix ")") (loop (pprint-exit-if-list-exhausted)
+  (write (pprint-pop)) (pprint-exit-if-list-exhausted) (write-char #\Space) (pprint-newline :linear))))))
+("(ALPHA" " BETA" " GAMMA)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s '(1 2 3) :prefix "(" :suffix ")") (pprint-logical-block (s '(a b c d e f g h i j) :prefix "[" :suffix "]")
+  (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s) (pprint-exit-if-list-exhausted)
+  (write-char #\Space s) (pprint-newline :fill s))) (write-char #\Space s) (pprint-newline :linear s) (write
+  (pprint-pop) :stream s)))))
+("([A B C D E F G H I" "  J]" " 1)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 30)) (pprint-logical-block
+  (s nil) (write-string "a" s) (pprint-tab :line 5 3 s) (write-string "b" s) (pprint-tab :line 5 3 s)
+  (write-string "c" s) (pprint-tab :line-relative 2 4 s) (write-string "d" s) (pprint-tab :section 3 2 s)
+  (write-string "e" s) (pprint-tab :section-relative 1 5 s) (write-string "f" s)))))
+("a    b  c   d  e    f")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s nil :prefix "(") (write-string "aaaa" s) (pprint-indent :block 3/2 s) (pprint-newline :mandatory s)
+  (write-string "bbbb" s) (pprint-indent :block 2.5 s) (pprint-newline :mandatory s) (write-string "cccc" s)
+  (pprint-indent :block 3.5 s) (pprint-newline :mandatory s) (write-string "dddd" s) (pprint-indent :block -0.6
+  s) (pprint-newline :mandatory s) (write-string "e" s)))))
+("(aaaa" "  bbbb" "   cccc" "    dddd" " e")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s nil :prefix "((" :suffix "))") (write-string "aaaa" s) (pprint-indent :block -5 s) (pprint-newline
+  :mandatory s) (write-string "bbbb" s) (pprint-indent :current 2 s) (pprint-newline :mandatory s) (write-string
+  "cccc" s)))))
+("((aaaa" "bbbb" "      cccc))")
+> (let ((table (copy-pprint-dispatch))) (list (eq table *print-pprint-dispatch*) (eq (copy-pprint-dispatch
+  table) table) (let ((*print-pprint-dispatch* table)) (set-pprint-dispatch '(eql 7) (lambda (s x) x
+  (write-string "seven" s))) (write-to-string '(6 7 8) :pretty t)) (write-to-string '(6 7 8) :pretty t) (progn
+  (set-pprint-dispatch '(eql 7) nil 0 table) (write-to-string '(6 7 8) :pretty t :pprint-dispatch table))))
+(NIL NIL "(6 seven 8)" "(6 7 8)" "(6 7 8)")
+> (list (not (not (macro-function 'pprint-logical-block))) (not (not (macro-function 'pprint-pop))) (not (not
+  (macro-function 'pprint-exit-if-list-exhausted))) (mapcar (lambda (name) (not (not (fboundp name)))) '(pprint
+  pprint-newline pprint-indent pprint-tab pprint-fill pprint-linear pprint-tabular pprint-dispatch
+  set-pprint-dispatch copy-pprint-dispatch)))
+(T T T (T T T T T T T T T T))
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* nil)) (write-to-string (make-list 20 :initial-element
+  'abcdefgh))))
+("(ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH" " ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH" " ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH)")
+> (let ((*print-pprint-dispatch* (copy-pprint-dispatch nil))) (set-pprint-dispatch 'integer (lambda (s x) x
+  (write-string "first" s))) (set-pprint-dispatch 'number (lambda (s x) x (write-string "second" s)))
+  (set-pprint-dispatch 'real (lambda (s x) x (write-string "third" s)) -1) (list (write-to-string '(5 2.5 #c(1
+  2)) :pretty t) (with-output-to-string (s) (let ((*print-pretty* nil)) (pprint-fill s '(5 2.5)))) (progn
+  (set-pprint-dispatch 'integer (lambda (s x) x (write-string "again" s))) (write-to-string 5 :pretty t))))
+("(first second second)" "(5 2.5)" "second")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 6)) (pprint-logical-block
+  (s nil :prefix "<" :suffix ">") (format s "~A ~_~A ~_~A" 'alpha 'beta 'gamma)))))
+("<ALPHA" " BETA" " GAMMA>")
+> (let ((c (let ((*print-pretty* t) (*print-right-margin* 5)) (handler-case (error "~S and ~A" '(1 2 3 4 5 6)
+  '(7 8 9 10)) (error (c) c))))) (let ((*print-pretty* nil)) (princ-to-string c)))
+"(1 2 3 4 5 6) and (7 8 9 10)"
+> (mapcar (lambda (width) (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin*
+  12) (*print-miser-width* width)) (pprint-fill s '(alpha beta gamma delta)))))) '(10 11))
+(("(ALPHA BETA" " GAMMA" " DELTA)") ("(ALPHA" " BETA" " GAMMA" " DELTA)"))
+> (list (write-to-string '(alpha beta gamma delta) :pretty t :right-margin 12 :lines 0) (write-to-string '(alpha
+  beta gamma delta) :pretty t :right-margin 12 :lines 1))
+("(ALPHA ..)" "(ALPHA BETA ..)")
+> (handler-case (with-output-to-string (*standard-output*) (eval '(pprint-logical-block (nil nil :prefix "a"
+  :per-line-prefix "b") 1))) (error () :refused))
+:REFUSED
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 10)) (pprint-logical-block
+  (s nil :prefix "<<" :suffix ">>") (print '(1 2 3 4 5 6 7) s) (prin1 '(1 2 3 4 5 6 7) s)))))
+("<<" "(1 2 3 4" " 5 6" " 7) (1 2" "     3 4" "     5 6" "     7)>>")
+> (pp-lines (with-output-to-string (s) (let ((*print-escape* nil)) (pprint '("x" #\a) s))))
+("" "(\"x\" #\\a)")

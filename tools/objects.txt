@@ -1539,3 +1539,8 @@ SUB
         (sub 'digit '(below 10)) (sub '(below 10) 'digit) (sub 'digit '(below 9))
         (sub '(cons integer symbol) '(cons integer integer)) (sub '(cons integer integer) '(cons integer (or integer symbol))))
 ((T T) (NIL T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (T T) (T T) (NIL T) (NIL T) (T T))
+> (progn (defstruct pp-point x y) (defmethod print-object ((p pp-point) s) (pprint-logical-block (s nil :prefix
+  "<" :suffix ">") (format s "~A ~_~A" (pp-point-x p) (pp-point-y p)))) (let ((points (list (make-pp-point :x 1
+  :y 2) (make-pp-point :x 3 :y 4)))) (list (write-to-string points :pretty t :right-margin 30) (write-to-string
+  points :pretty nil :right-margin 8))))
+("(<1 2> <3 4>)" "(<1 2> <3 4>)")
