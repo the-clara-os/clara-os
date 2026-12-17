@@ -113,7 +113,14 @@
           y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file rename-file
           load *load-pathname* *load-truename* *default-pathname-defaults*
-          merge-pathnames namestring truename declaim proclaim
+          merge-pathnames namestring truename
+          pathname pathnamep make-pathname parse-namestring
+          pathname-host pathname-device pathname-directory pathname-name pathname-type pathname-version
+          file-namestring directory-namestring host-namestring enough-namestring
+          wild-pathname-p pathname-match-p user-homedir-pathname file-error file-error-pathname
+          logical-pathname translate-logical-pathname
+          file-position file-length file-string-length read-byte write-byte stream-external-format
+          declaim proclaim
           compile disassemble fmakunbound time))
 
 ;;; Control
@@ -3635,6 +3642,9 @@
       stream
       (let ((end (and (%stream-p stream) (%leads-to stream t))))
         (unless (and end (%stream-write end))
+          (if (and end (%bytes-p end))
+              (error "~S is a stream of bytes: WRITE-BYTE and WRITE-SEQUENCE write to it, and nothing writes characters there"
+                     stream))
           (%type-error stream '(and stream (satisfies output-stream-p))
                        "~S is not a stream that can be written to" stream))
         end)))
@@ -3649,6 +3659,9 @@
       stream
       (let ((end (and (%stream-p stream) (%leads-to stream nil))))
         (unless (and end (or (%stream-read end) (%stream-text end)))
+          (if (and end (%bytes-p end))
+              (error "~S is a stream of bytes: READ-BYTE and READ-SEQUENCE read from it, and nothing reads characters there"
+                     stream))
           (%type-error stream '(and stream (satisfies input-stream-p))
                        "~S is not a stream that can be read from" stream))
         end)))
@@ -3822,17 +3835,18 @@
       left)))
 
 ;; What is written reaches its stream at once, so there is nothing to
-;; finish, and nothing that could still be taken back.
+;; finish, and nothing that could still be taken back. A stream of bytes
+;; has nothing to finish either.
 (defun finish-output (&optional stream)
-  (%output stream)
+  (or (%bytes-p stream) (%output stream))
   nil)
 
 (defun force-output (&optional stream)
-  (%output stream)
+  (or (%bytes-p stream) (%output stream))
   nil)
 
 (defun clear-output (&optional stream)
-  (%output stream)
+  (or (%bytes-p stream) (%output stream))
   nil)
 
 (defun make-string-output-stream (&key element-type)
@@ -3849,12 +3863,12 @@
     (%join parts)))
 
 ;; A stream whose characters go to the end of STRING, which has a fill
-;; pointer.
+;; pointer. The stream keeps the string, for FILE-POSITION.
 (defun %string-output-to (string)
   (unless (and (stringp string) (array-has-fill-pointer-p string))
     (%type-error string '(and string (satisfies array-has-fill-pointer-p))
                  "WITH-OUTPUT-TO-STRING writes to a string that has a fill pointer, and ~S is not one" string))
-  (make-%stream :kind 'string-stream
+  (make-%stream :kind 'string-stream :of string
                 :write (lambda (text)
                          (dotimes (i (length text))
                            (vector-push-extend (char text i) string)))))
@@ -3886,7 +3900,8 @@
 
 ;; A stream that reads the characters of STRING from START to END. The
 ;; string is not copied when it is a simple one: the stream reads what the
-;; string holds when it is read.
+;; string holds when it is read. The stream keeps START, where
+;; FILE-POSITION counts from.
 (defun make-string-input-stream (string &optional (start 0) end)
   (unless (stringp string)
     (%type-error string 'string "a string stream reads from a string, and ~S is not one" string))
@@ -3894,7 +3909,7 @@
     (unless (and (integerp start) (integerp end) (<= 0 start end (length string)))
       (error "the characters from ~S to ~S are no part of ~S" start end string))
     (make-%stream :text (if (simple-string-p string) string (subseq string 0))
-                  :at start :end end :kind 'string-stream)))
+                  :at start :end end :kind 'string-stream :of start)))
 
 ;; The next line that came in on STREAM is its text from here on, behind
 ;; what was not read yet, and with the new line that ended it. NIL when no
@@ -4114,41 +4129,46 @@
 ;; The elements of SEQUENCE from START to END are the next characters of
 ;; the stream, as far as it has any: the place behind the last one that was
 ;; put there. The stream is waited for until the part is full or the stream
-;; is at its end.
+;; is at its end. A stream of bytes gives its integers (%READ-BYTES).
 (defun read-sequence (sequence stream &key (start 0) end)
-  (let ((end (%part-end (%sequence 'read-sequence sequence) start end))
-        (stream (%input (%the-stream stream)))
-        (index start))
-    (loop
-      (when (= index end)
-        (return index))
-      (let* ((at (%stream-at stream)) (count (min (- end index) (- (%stream-end stream) at))))
-        (cond ((plusp count)
-               (replace sequence (%stream-text stream) :start1 index :end1 (+ index count) :start2 at)
-               (setf (%stream-at stream) (+ at count))
-               (setq index (+ index count)))
-              ((not (%more stream))
-               (return index)))))))
+  (let ((end (%part-end (%sequence 'read-sequence sequence) start end)))
+    (if (%bytes-p stream)
+        (%read-bytes sequence stream start end)
+        (let ((stream (%input (%the-stream stream))) (index start))
+          (loop
+            (when (= index end)
+              (return index))
+            (let* ((at (%stream-at stream)) (count (min (- end index) (- (%stream-end stream) at))))
+              (cond ((plusp count)
+                     (replace sequence (%stream-text stream) :start1 index :end1 (+ index count) :start2 at)
+                     (setf (%stream-at stream) (+ at count))
+                     (setq index (+ index count)))
+                    ((not (%more stream))
+                     (return index)))))))))
 
 ;; The elements of SEQUENCE from START to END, which are characters, are
-;; written to the stream.
+;; written to the stream. A stream of bytes takes integers
+;; (%WRITE-BYTES-OF).
 (defun write-sequence (sequence stream &key (start 0) end)
   (let ((end (%part-end (%sequence 'write-sequence sequence) start end)))
     (%the-stream stream)
-    (if (stringp sequence)
-        (if (and (eql start 0) (= end (length sequence)))
-            (write-string sequence stream)
-            (write-string sequence stream :start start :end end))
-        (let ((text (%make-string (- end start) (code-char 0))) (index 0))
-          (%by-kind write-sequence sequence
-            (dolist (element (nthcdr start sequence))
-              (when (= index (- end start))
-                (return))
-              (%set-aref text index (%written-character element sequence))
-              (setq index (1+ index)))
-            (dotimes (place (- end start))
-              (%set-aref text place (%written-character (aref sequence (+ start place)) sequence))))
-          (write-string text stream)))
+    (cond ((%bytes-p stream)
+           (%write-bytes-of sequence stream start end))
+          ((stringp sequence)
+           (if (and (eql start 0) (= end (length sequence)))
+               (write-string sequence stream)
+               (write-string sequence stream :start start :end end)))
+          (t
+           (let ((text (%make-string (- end start) (code-char 0))) (index 0))
+             (%by-kind write-sequence sequence
+               (dolist (element (nthcdr start sequence))
+                 (when (= index (- end start))
+                   (return))
+                 (%set-aref text index (%written-character element sequence))
+                 (setq index (1+ index)))
+               (dotimes (place (- end start))
+                 (%set-aref text place (%written-character (aref sequence (+ start place)) sequence))))
+             (write-string text stream))))
     sequence))
 
 (defun %written-character (element sequence)
@@ -4284,12 +4304,14 @@
   (let ((kind (%stream-kind (%the-stream stream))))
     (cond ((eq kind 'synonym-stream) (input-stream-p (symbol-value (%stream-of stream))))
           ((eq kind 'two-way-stream) t)
+          ((eq kind 'file-stream) (not (aref (%stream-of stream) 3)))
           ((or (%stream-read stream) (%stream-text stream)) t))))
 
 (defun output-stream-p (stream)
   (let ((kind (%stream-kind (%the-stream stream))))
     (cond ((eq kind 'synonym-stream) (output-stream-p (symbol-value (%stream-of stream))))
           ((eq kind 'two-way-stream) t)
+          ((eq kind 'file-stream) (if (aref (%stream-of stream) 3) t))
           ((%stream-write stream) t))))
 
 ;; Is somebody typing at the other end? A stream that gives the lines that
@@ -4301,9 +4323,14 @@
             ((eq kind 'concatenated-stream) (and of (interactive-stream-p (car of))))
             ((%stream-read end) t)))))
 
+;; A stream gives and takes characters, and a stream of bytes the integers
+;; that OPEN was asked for, in the size that a file keeps them in.
 (defun stream-element-type (stream)
   (%the-stream stream)
-  'character)
+  (let ((file (%file-stream stream)))
+    (if (and file (aref (%stream-of file) 1))
+        (%element-type (%stream-of file))
+        'character)))
 
 ;;; Readtables
 ;;;
@@ -4456,11 +4483,444 @@
 (defun yes-or-no-p (&optional control &rest arguments)
   (%ask "yes" "no" t control arguments))
 
+;;; Pathnames
+;;;
+;;; A pathname is the name of a file as an object: the volume, the
+;;; directories that lead to the file, the file's own name and its type.
+;;; You write one as a string, and PATHNAME or #P takes the string apart:
+;;;
+;;;   "2:/home/notes.txt"    device "2", directory (:ABSOLUTE "home"),
+;;;                          name "notes", type "txt"
+;;;
+;;; The volume stands before a colon and is the pathname's device. The
+;;; directory is a list that begins with :ABSOLUTE when the name begins
+;;; with a slash and with :RELATIVE when it does not. The type follows the
+;;; last dot of the file's name, and a name that begins with its only dot
+;;; has no type. A * is :WILD, a directory ** is :WILD-INFERIORS and a
+;;; directory .. is :UP. The host is always NIL: ClaraOS has no logical
+;;; pathnames yet (issue #542). A name with a type has the version :NEWEST,
+;;; as SBCL has it, and no file system here keeps versions.
+;;;
+;;; Every function that takes the name of a file takes a string, a pathname
+;;; or a stream that OPEN made (%FILE-NAME). Every function that answers
+;;; with the name of a file answers with a pathname.
+;;;
+;;; The seventh slot keeps the namestring. The printer writes it after #P,
+;;; EQUAL compares the five slots before the version and SXHASH hashes the
+;;; namestring (kernel/lisp/print.c, builtin.c). The eighth slot says
+;;; whether the namestring reads back as this pathname. It does for every
+;;; pathname that was read from a string. A pathname that a program put
+;;; together can have a type and no name, or a name with a dot in it, and
+;;; its namestring then spells another pathname: *PRINT-READABLY* refuses
+;;; to write that one. The structure and those two files change together.
+
+(defstruct (pathname (:conc-name %pathname-)
+                     (:constructor %new-pathname (host device directory name type version text plain))
+                     (:copier nil) (:predicate pathnamep))
+  host device directory name type version text plain)
+
+;; A file function could not do what you asked of it. The condition keeps
+;; the pathname of the file.
+(define-condition file-error (error)
+  ((pathname :initarg :pathname :reader file-error-pathname)))
+
+(defun %file-error (name control &rest arguments)
+  (error (%make-condition 'file-error (%plainly (apply #'format nil control arguments))
+                          (list 'pathname (pathname name)))))
+
+;; What the file system refuses while the forms run is a FILE-ERROR for the
+;; file of a name, in the file system's own words: a volume that is not
+;; there, a directory where a file is wanted, a name that is taken.
+(defmacro %as-file-error (name &body body)
+  `(handler-case (progn ,@body)
+     (error (condition) (%file-error ,name "~A" condition))))
+
+;; How a name or a type is written: a string as it is, :WILD as a star, and
+;; nothing for NIL and :UNSPECIFIC.
+(defun %part-text (part)
+  (cond ((stringp part) part)
+        ((eq part :wild) "*")
+        (t "")))
+
+;; How a directory list is written: a slash after every directory, and one
+;; before the first when the list is :ABSOLUTE.
+(defun %directory-text (directory)
+  (let ((parts nil))
+    (dolist (part (cdr directory))
+      (setq parts (cons "/" (cons (cond ((stringp part) part)
+                                        ((eq part :wild) "*")
+                                        ((eq part :wild-inferiors) "**")
+                                        (t ".."))
+                                  parts))))
+    (%join (cons (if (eq (car directory) :absolute) "/" "") (reverse parts)))))
+
+(defun %pathname-string (device directory name type)
+  (%string-append (if (stringp device) device "")
+                  (if (stringp device) ":" "")
+                  (if directory (%directory-text directory) "")
+                  (%part-text name)
+                  (if (or (stringp type) (eq type :wild)) "." "")
+                  (%part-text type)))
+
+;; A pathname of the six parts that a name was taken apart into: its
+;; namestring reads back as the same pathname.
+(defun %pathname-of (host device directory name type version)
+  (%new-pathname host device directory name type version (%pathname-string device directory name type) t))
+
+;; The directory list of the characters of TEXT from FROM to SLASH, the
+;; last slash of the name. Two slashes in a row count as one.
+(defun %parse-directory (text from slash)
+  (let ((parts nil) (begin from))
+    (do ((i from (1+ i)))
+        ((> i slash))
+      (when (char= (char text i) #\/)
+        (when (> i begin)
+          (let ((part (subseq text begin i)))
+            (setq parts (cons (cond ((string= part "*") :wild)
+                                    ((string= part "**") :wild-inferiors)
+                                    ((string= part "..") :up)
+                                    (t part))
+                              parts))))
+        (setq begin (1+ i))))
+    (cons (if (char= (char text from) #\/) :absolute :relative) (reverse parts))))
+
+;; The pathname that the characters of TEXT from START to END spell.
+(defun %parse-pathname (text start end)
+  (let ((colon nil) (slash nil) (dot nil))
+    (do ((i start (1+ i)))
+        ((>= i end))
+      (let ((c (char text i)))
+        (cond ((char= c #\/) (setq slash i dot nil))
+              ((and (char= c #\:) (null colon) (null slash)) (setq colon i))
+              ((char= c #\.) (setq dot i)))))
+    (let* ((from (if colon (1+ colon) start))
+           (file (if slash (1+ slash) from))
+           (dot (if (and dot (> dot file)) dot))
+           (name (if (< file (or dot end)) (subseq text file (or dot end))))
+           (type (if dot (subseq text (1+ dot) end))))
+      (%pathname-of nil
+                    (if colon (subseq text start colon))
+                    (if slash (%parse-directory text from slash))
+                    (if (and name (string= name "*")) :wild name)
+                    (if (and type (string= type "*")) :wild type)
+                    (if (or name type) :newest)))))
+
+;; The stream that OPEN made which STREAM is, or leads to through synonym
+;; streams. NIL when it is or leads to anything else.
+(defun %file-stream (stream)
+  (let ((steps 0))
+    (loop
+      (cond ((not (%stream-p stream)) (return nil))
+            ((eq (%stream-kind stream) 'file-stream) (return stream))
+            ((and (eq (%stream-kind stream) 'synonym-stream) (< steps 64))
+             (setq stream (symbol-value (%stream-of stream)) steps (1+ steps)))
+            (t (return nil))))))
+
+;; A pathname of six parts that a program put together. It says whether
+;; its namestring reads back as the same pathname.
+(defun %made-pathname (host device directory name type version)
+  (let* ((pathname (%pathname-of host device directory name type version))
+         (text (%pathname-text pathname)))
+    (unless (equal pathname (%parse-pathname text 0 (length text)))
+      (setf (%pathname-plain pathname) nil))
+    pathname))
+
+;; PATHNAME makes a pathname of what names a file: a pathname is itself, a
+;; string is taken apart, and a stream that OPEN made has the pathname it
+;; was opened with, also after it is closed.
+(defun pathname (name)
+  (cond ((pathnamep name) name)
+        ((stringp name) (%parse-pathname name 0 (length name)))
+        (t (let ((stream (%file-stream name)))
+             (if stream
+                 (aref (%stream-of stream) 0)
+                 (%type-error name '(or string pathname file-stream)
+                              "~S names no file: a string, a pathname or a stream that OPEN made names one" name))))))
+
+;; *DEFAULT-PATHNAME-DEFAULTS* fills in what a name leaves out, for
+;; MERGE-PATHNAMES and for every function that takes the name of a file. It
+;; begins as a pathname with nothing in it, and then a name goes to the
+;; file system as you wrote it.
+(defvar %no-defaults (%pathname-of nil nil nil nil nil nil))
+(defvar *default-pathname-defaults* %no-defaults)
+
+;; A part as :CASE :COMMON has it: all capitals become small letters, all
+;; small letters become capitals, and a part with both stays as it is.
+(defun %common (part)
+  (cond ((stringp part)
+         (let ((upper nil) (lower nil))
+           (dotimes (i (length part))
+             (let ((c (char part i)))
+               (cond ((upper-case-p c) (setq upper t))
+                     ((lower-case-p c) (setq lower t)))))
+           (cond ((and upper (not lower)) (string-downcase part))
+                 ((and lower (not upper)) (string-upcase part))
+                 (t part))))
+        ((consp part) (mapcar #'%common part))
+        (t part)))
+
+(defun %cased (part case who)
+  (cond ((eq case :local) part)
+        ((eq case :common) (%common part))
+        (t (%type-error case '(member :local :common) "~A takes :CASE :LOCAL or :COMMON, and not ~S" who case))))
+
+(defun pathname-host (pathname &key (case :local))
+  (%cased (%pathname-host (pathname pathname)) case 'pathname-host))
+
+(defun pathname-device (pathname &key (case :local))
+  (%cased (%pathname-device (pathname pathname)) case 'pathname-device))
+
+(defun pathname-directory (pathname &key (case :local))
+  (%cased (%pathname-directory (pathname pathname)) case 'pathname-directory))
+
+(defun pathname-name (pathname &key (case :local))
+  (%cased (%pathname-name (pathname pathname)) case 'pathname-name))
+
+(defun pathname-type (pathname &key (case :local))
+  (%cased (%pathname-type (pathname pathname)) case 'pathname-type))
+
+(defun pathname-version (pathname)
+  (%pathname-version (pathname pathname)))
+
+;; What MAKE-PATHNAME takes for a device, a name or a type.
+(defun %the-part (part what)
+  (if (or (null part) (stringp part) (eq part :wild) (eq part :unspecific))
+      part
+      (%type-error part '(or string (member nil :wild :unspecific))
+                   "the ~A of a pathname is a string, :WILD, :UNSPECIFIC or NIL, and not ~S" what part)))
+
+;; What MAKE-PATHNAME takes for a directory, as a list of its own: a
+;; string is one directory below the first, and :WILD is every directory.
+;; The standard refuses :UP and :BACK right after :ABSOLUTE or
+;; :WILD-INFERIORS with a FILE-ERROR: nothing lies above the first
+;; directory.
+(defun %the-directory (directory)
+  (cond ((or (null directory) (eq directory :unspecific)) nil)
+        ((stringp directory) (list :absolute directory))
+        ((eq directory :wild) (list :absolute :wild-inferiors))
+        ((and (consp directory) (or (eq (car directory) :absolute) (eq (car directory) :relative)))
+         (let ((before (car directory)))
+           (dolist (part (cdr directory))
+             (cond ((or (stringp part) (eq part :wild) (eq part :wild-inferiors)) nil)
+                   ((or (eq part :up) (eq part :back))
+                    (if (or (eq before :absolute) (eq before :wild-inferiors))
+                        (%file-error (%made-pathname nil nil (copy-list directory) nil nil nil)
+                                     "the directory ~S goes up from ~S, and nothing lies above that" directory before)))
+                   (t (%type-error part '(or string (member :wild :wild-inferiors :up :back))
+                                   "a directory is a string, :WILD, :WILD-INFERIORS, :UP or :BACK, and not ~S" part)))
+             (setq before part)))
+         (copy-list directory))
+        (t (%type-error directory '(or string list (member :wild :unspecific))
+                        "the directory of a pathname is a list that begins with :ABSOLUTE or :RELATIVE, a string or :WILD, and not ~S"
+                        directory))))
+
+;; MAKE-PATHNAME puts a pathname together from its parts. A part that you
+;; leave out comes from :DEFAULTS, and is NIL without them. With :CASE
+;; :COMMON the strings are in the standard's common case, where capitals
+;; stand for the small letters that ClaraOS writes its names in.
+(defun make-pathname (&key (host nil host-p) (device nil device-p) (directory nil directory-p) (name nil name-p)
+                           (type nil type-p) (version nil version-p) defaults (case :local))
+  (let ((defaults (if defaults (pathname defaults))))
+    (unless (or (null host) (eq host :unspecific))
+      (%type-error host '(member nil :unspecific)
+                   "the host of a pathname is NIL here, and not ~S: ClaraOS has no logical pathnames yet" host))
+    (unless (or (null version) (eq version :wild) (eq version :newest) (eq version :unspecific)
+                (and (integerp version) (>= version 0)))
+      (%type-error version '(or (integer 0) (member nil :wild :newest :unspecific))
+                   "the version of a pathname is an integer from 0 on, :WILD, :NEWEST, :UNSPECIFIC or NIL, and not ~S"
+                   version))
+    (%made-pathname (if host-p host (if defaults (%pathname-host defaults)))
+                  (if device-p
+                      (%cased (%the-part device "device") case 'make-pathname)
+                      (if defaults (%pathname-device defaults)))
+                  (if directory-p
+                      (%cased (%the-directory directory) case 'make-pathname)
+                      (if defaults (%pathname-directory defaults)))
+                  (if name-p
+                      (%cased (%the-part name "name") case 'make-pathname)
+                      (if defaults (%pathname-name defaults)))
+                  (if type-p
+                      (%cased (%the-part type "type") case 'make-pathname)
+                      (if defaults (%pathname-type defaults)))
+                  (if version-p version (if defaults (%pathname-version defaults))))))
+
+;; The directories of DEFAULTS and then REST, a relative directory's. A
+;; :BACK takes the directory before it away.
+(defun %merged-directory (defaults rest)
+  (let ((parts (reverse (cdr defaults))))
+    (dolist (part rest)
+      (if (and (eq part :back) parts (not (eq (car parts) :back)) (not (eq (car parts) :up)))
+          (setq parts (cdr parts))
+          (setq parts (cons part parts))))
+    (cons (car defaults) (reverse parts))))
+
+;; MERGE-PATHNAMES fills in what a pathname leaves out from another one:
+;; the device, the directory, the name and the type. A relative directory
+;; goes below the other pathname's directory. A pathname with a name of its
+;; own and no version gets DEFAULT-VERSION.
+(defun merge-pathnames (pathname &optional (defaults *default-pathname-defaults*) (default-version :newest))
+  (let* ((pathname (pathname pathname))
+         (defaults (pathname defaults))
+         (directory (%pathname-directory pathname))
+         (default-directory (%pathname-directory defaults)))
+    (%made-pathname (or (%pathname-host pathname) (%pathname-host defaults))
+                  (or (%pathname-device pathname) (%pathname-device defaults))
+                  (cond ((null directory) default-directory)
+                        ((and (eq (car directory) :relative) default-directory)
+                         (%merged-directory default-directory (cdr directory)))
+                        (t directory))
+                  (or (%pathname-name pathname) (%pathname-name defaults))
+                  (or (%pathname-type pathname) (%pathname-type defaults))
+                  (or (%pathname-version pathname)
+                      (if (%pathname-name pathname) nil (%pathname-version defaults))
+                      default-version))))
+
+;; The name that goes to the file system: a string as you wrote it, the
+;; namestring of a pathname, and the name that a stream was opened with.
+;; Once *DEFAULT-PATHNAME-DEFAULTS* has something to give, every name is
+;; merged with it first.
+(defun %file-name (name)
+  (if (eq *default-pathname-defaults* %no-defaults)
+      (if (stringp name) name (%pathname-text (pathname name)))
+      (%pathname-text (merge-pathnames name))))
+
+(defun namestring (pathname)
+  (%pathname-text (pathname pathname)))
+
+;; The name and the type alone, the directory alone, and the host alone,
+;; which has nothing to write here.
+(defun file-namestring (pathname)
+  (let ((pathname (pathname pathname)))
+    (%pathname-string nil nil (%pathname-name pathname) (%pathname-type pathname))))
+
+(defun directory-namestring (pathname)
+  (let ((directory (%pathname-directory (pathname pathname))))
+    (if directory (%directory-text directory) "")))
+
+(defun host-namestring (pathname)
+  (pathname pathname)
+  "")
+
+;; ENOUGH-NAMESTRING gives the shortest name that MERGE-PATHNAMES makes
+;; the whole pathname of again, with DEFAULTS: the directories below those
+;; of DEFAULTS when the pathname lies there, and its whole name otherwise.
+(defun enough-namestring (pathname &optional (defaults *default-pathname-defaults*))
+  (let* ((pathname (pathname pathname))
+         (defaults (pathname defaults))
+         (directory (%pathname-directory pathname))
+         (rest (cdr directory))
+         (below t))
+    (if (and (equal (%pathname-device pathname) (%pathname-device defaults))
+             (eq (car directory) :absolute)
+             (eq (car (%pathname-directory defaults)) :absolute))
+        (dolist (part (cdr (%pathname-directory defaults)))
+          (if (and rest (equal (car rest) part))
+              (setq rest (cdr rest))
+              (setq below nil)))
+        (setq below nil))
+    (if below
+        (%pathname-string nil (if rest (cons :relative rest)) (%pathname-name pathname) (%pathname-type pathname))
+        (%pathname-text pathname))))
+
+;; PARSE-NAMESTRING makes a pathname of the characters of a string from
+;; :START to :END, and says where it stopped. Every character can stand in
+;; a name here, so it stops at the end. A pathname or a stream is its own
+;; pathname. The host has to be NIL.
+(defun parse-namestring (thing &optional host (defaults *default-pathname-defaults*) &key (start 0) end junk-allowed)
+  (declare (ignore defaults junk-allowed))
+  (unless (or (null host) (eq host :unspecific))
+    (error "PARSE-NAMESTRING knows no host ~S: ClaraOS has no logical pathnames yet" host))
+  (if (stringp thing)
+      (let ((end (or end (length thing))))
+        (unless (and (integerp start) (integerp end) (<= 0 start end (length thing)))
+          (error "the characters from ~S to ~S are no part of ~S" start end thing))
+        (values (%parse-pathname thing start end) end))
+      (values (pathname thing) start)))
+
+;; Does a part of a pathname stand for more than one name? :WILD and
+;; :WILD-INFERIORS do, and so does a string with a star in it.
+(defun %wild-part-p (part)
+  (cond ((stringp part) (if (find #\* part) t))
+        ((consp part)
+         (dolist (each (cdr part))
+           (if (%wild-part-p each) (return t))))
+        ((or (eq part :wild) (eq part :wild-inferiors)) t)))
+
+(defun wild-pathname-p (pathname &optional field-key)
+  (let ((pathname (pathname pathname)))
+    (cond ((null field-key)
+           (or (%wild-part-p (%pathname-host pathname)) (%wild-part-p (%pathname-device pathname))
+               (%wild-part-p (%pathname-directory pathname)) (%wild-part-p (%pathname-name pathname))
+               (%wild-part-p (%pathname-type pathname)) (%wild-part-p (%pathname-version pathname))))
+          ((eq field-key :host) (%wild-part-p (%pathname-host pathname)))
+          ((eq field-key :device) (%wild-part-p (%pathname-device pathname)))
+          ((eq field-key :directory) (%wild-part-p (%pathname-directory pathname)))
+          ((eq field-key :name) (%wild-part-p (%pathname-name pathname)))
+          ((eq field-key :type) (%wild-part-p (%pathname-type pathname)))
+          ((eq field-key :version) (%wild-part-p (%pathname-version pathname)))
+          (t (%type-error field-key '(member nil :host :device :directory :name :type :version)
+                          "WILD-PATHNAME-P asks about :HOST, :DEVICE, :DIRECTORY, :NAME, :TYPE or :VERSION, and not ~S"
+                          field-key)))))
+
+;; Does a name fit a pattern, from the places P and N on? A * in a pattern
+;; stands for any characters, or for none, and a letter for itself in
+;; either case.
+(defun %fits (pattern name p n)
+  (cond ((= p (length pattern)) (= n (length name)))
+        ((char= (char pattern p) #\*)
+         (or (%fits pattern name (1+ p) n)
+             (and (< n (length name)) (%fits pattern name p (1+ n)))))
+        (t (and (< n (length name))
+                (string-equal (char pattern p) (char name n))
+                (%fits pattern name (1+ p) (1+ n))))))
+
+;; Does a part of a pathname fit the same part of a pattern? A part that
+;; the pattern leaves out fits anything.
+(defun %part-fits (part pattern)
+  (cond ((or (null pattern) (eq pattern :wild) (eq pattern :unspecific)) t)
+        ((and (stringp pattern) (stringp part)) (%fits pattern part 0 0))
+        (t (eq part pattern))))
+
+(defun %directories-fit (parts patterns)
+  (cond ((null patterns) (null parts))
+        ((eq (car patterns) :wild-inferiors)
+         (or (%directories-fit parts (cdr patterns))
+             (and parts (%directories-fit (cdr parts) patterns))))
+        (t (and parts
+                (%part-fits (car parts) (car patterns))
+                (%directories-fit (cdr parts) (cdr patterns))))))
+
+;; PATHNAME-MATCH-P says whether a pathname is one of those that a wild
+;; pathname stands for.
+(defun pathname-match-p (pathname wildcard)
+  (let* ((pathname (pathname pathname))
+         (wildcard (pathname wildcard))
+         (directory (%pathname-directory pathname))
+         (pattern (%pathname-directory wildcard)))
+    (and (%part-fits (%pathname-device pathname) (%pathname-device wildcard))
+         (or (null pattern)
+             (and (eq (car directory) (car pattern)) (%directories-fit (cdr directory) (cdr pattern))))
+         (%part-fits (%pathname-name pathname) (%pathname-name wildcard))
+         (%part-fits (%pathname-type pathname) (%pathname-type wildcard))
+         t)))
+
+;; ClaraOS has no logical pathnames (issue #542): nothing is of the type
+;; LOGICAL-PATHNAME (lisp/clos.lisp), and every pathname is a physical one,
+;; which TRANSLATE-LOGICAL-PATHNAME gives back as it is.
+(defun translate-logical-pathname (pathname &key)
+  (pathname pathname))
+
+;; Your own files are in /home.
+(defun user-homedir-pathname (&optional host)
+  (declare (ignore host))
+  (%parse-pathname "/home/" 0 6))
+
 ;;; Files
 ;;;
-;;; A file has a name, and the name is a string: the directories that lead
-;;; to it and then its own name, with a slash before each, as in
-;;; "/clara/boot.lisp". There are no pathnames. What knows about disks is
+;;; You name a file with a string, a pathname or a stream that OPEN made
+;;; (Pathnames, above). The file system gets the name as a string: the
+;;; directories that lead to the file and then its own name, with a slash
+;;; before each, as in "/clara/boot.lisp". What knows about disks is
 ;;; Lisp that is loaded after this file (lisp/fat.lisp), and it says that
 ;;; it is there with CLARA:PROVIDE-FILES, which it gives its functions: one
 ;;; for the text of the file of a name; one for the names of what the
@@ -4470,22 +4930,18 @@
 ;;; one that makes a file like the third, on the volume that the machine
 ;;; was started from whatever volume the others look on, which is where a
 ;;; world is saved; one that makes a file of what another holds; one that
-;;; says which volumes there are; and one that gives a file another name.
+;;; says which volumes there are; one that gives a file another name; and
+;;; one that reads the bytes of a file into memory, for a stream of bytes.
 ;;; A machine can have several volumes, and a
 ;;; name can say which of them it is on, by what the file system puts
-;;; before a name for that, as in "2:/mine.lisp": nothing here looks at
-;;; that part of a name, which goes to the file system as it stands, with
-;;; the directory.
+;;; before a name for that, as in "2:/mine.lisp": that part is the device
+;;; of the name's pathname, and it goes to the file system as it stands,
+;;; with the directory.
 ;;; Until then, and on a machine without a disk that has a driver, there
 ;;; are no files here, and LOAD finds the ones that the kernel read from
 ;;; the boot volume as it started.
 
-(defvar %files nil) ; the eight functions, in a list, once a file system has said that it is there
-
-(defun %file-name (name)
-  (unless (stringp name)
-    (error "the name of a file is a string, and ~S is not one" name))
-  name)
+(defvar %files nil) ; the nine functions, in a list, once a file system has said that it is there
 
 (defun %file-text (name)
   (if %files
@@ -4518,6 +4974,35 @@
            (%store-file name memory bytes))
       (clara.unsafe:free-memory memory pages))))
 
+;; The bytes of the file of a name, each as the character of its code, in
+;; a string: what a stream of bytes reads from.
+(defun %file-bytes (name)
+  (let ((read (nth 8 %files)))
+    (unless read
+      (error "the bytes of the file ~A cannot be read: ~A" name
+             (if %files
+                 "the file system that is here gives a file as text"
+                 "no disk has a file system that is known here")))
+    (multiple-value-bind (memory bytes pages) (funcall read name)
+      (unwind-protect
+           (let ((buffer (%make-string bytes (code-char 0))))
+             (dotimes (i bytes)
+               (%set-aref buffer i (code-char (clara.unsafe:memory-8 (+ memory i)))))
+             buffer)
+        (clara.unsafe:free-memory memory pages)))))
+
+;; A file of a name, made of the first BYTES characters of BUFFER, each the
+;; character of a byte's code.
+(defun %write-bytes (name buffer bytes)
+  (let* ((pages (max 1 (floor (+ bytes 4095) 4096)))
+         (memory (clara.unsafe:allocate-memory pages)))
+    (unwind-protect
+         (progn
+           (dotimes (i bytes)
+             (setf (clara.unsafe:memory-8 (+ memory i)) (char-code (char buffer i))))
+           (%store-file name memory bytes))
+      (clara.unsafe:free-memory memory pages))))
+
 ;; A name without the slashes at its end, which a directory's may have.
 (defun %plain-name (name)
   (let ((end (length name)))
@@ -4538,18 +5023,6 @@
         (values (subseq name 0 (1+ slash)) (subseq name (1+ slash)))
         (values "" name))))
 
-;; Does a name fit a pattern, from the places P and N on? A * in a pattern
-;; stands for any characters, or for none, and a letter for itself in
-;; either case.
-(defun %fits (pattern name p n)
-  (cond ((= p (length pattern)) (= n (length name)))
-        ((char= (char pattern p) #\*)
-         (or (%fits pattern name (1+ p) n)
-             (and (< n (length name)) (%fits pattern name p (1+ n)))))
-        (t (and (< n (length name))
-                (string-equal (char pattern p) (char name n))
-                (%fits pattern name (1+ p) (1+ n))))))
-
 ;; The first directory of a volume, as the file system names it, when a
 ;; name is that and nothing more: "2:/", or "2:". No directory lists it, so
 ;; the file system is asked for the volumes that there are.
@@ -4560,9 +5033,9 @@
           (if (string-equal (%plain-name name) (%plain-name (car volume)))
               (return (car volume)))))))
 
-;; The name of a file or of a directory as the file system has it, when
-;; there is one of that name, and NIL when there is none.
-(defun probe-file (name)
+;; The name of a file or of a directory as the file system has it, a
+;; string, when there is one of that name, and NIL when there is none.
+(defun %probe (name)
   (multiple-value-bind (directory rest) (%split-name (%plain-name name))
     (if (= (length rest) 0)
         (if %files name)
@@ -4572,60 +5045,233 @@
             (if (= (length directory) 0)
                 (%volume-named rest))))))
 
-;; The names that fit a pattern: what the pattern's directory holds whose
-;; own name fits what the pattern has after its last slash, in the order
-;; the file system gives them.
-(defun directory (pattern)
-  (multiple-value-bind (directory rest) (%split-name pattern)
-    (if (= (length rest) 0)
-        (let ((found (probe-file pattern)))
-          (if found (list found)))
-        (let ((found nil))
-          (dolist (entry (%file-names directory))
-            (if (%fits rest (%plain-name entry) 0 0)
-                (setq found (cons (concatenate 'string directory entry) found))))
-          (reverse found)))))
+;; A name with a star in it stands for many files, and the functions that
+;; want one file refuse it with a FILE-ERROR. DIRECTORY takes it.
+(defun %one-file (name text)
+  (if (find #\* text)
+      (%file-error (if (stringp name) text name)
+                   "~A stands for more than one file: DIRECTORY gives the files that fit it" text))
+  text)
+
+;; PROBE-FILE gives the pathname of a file or of a directory as the file
+;; system has it, a directory's with a slash at its end, and NIL when no
+;; file has that name.
+(defun probe-file (name)
+  (let ((found (%probe (%one-file name (%file-name name)))))
+    (if found (pathname found))))
+
+;; TRUENAME gives the same pathname, and a file that is not there is a
+;; FILE-ERROR.
+(defun truename (name)
+  (or (probe-file name)
+      (%file-error name "there is no file ~A" (%file-name name))))
+
+;; DIRECTORY gives the pathnames that fit a pattern: what the pattern's
+;; directory holds whose own name fits what the pattern has after its last
+;; slash, in the order the file system gives them. A star alone fits every
+;; name, with a type or without one, and so does "*.*".
+(defun directory (pattern &key)
+  (let ((pattern (%file-name pattern)))
+    (multiple-value-bind (directory rest) (%split-name pattern)
+      (if (= (length rest) 0)
+          (let ((found (%probe pattern)))
+            (if found (list (pathname found))))
+          (let ((found nil)
+                (bare (let ((length (length rest)))
+                        (if (and (> length 2) (string= rest ".*" :start1 (- length 2)))
+                            (subseq rest 0 (- length 2))))))
+            (dolist (entry (%file-names directory))
+              (let ((own (%plain-name entry)))
+                (if (or (%fits rest own 0 0)
+                        (and bare
+                             (not (position #\. own :start (min 1 (length own))))
+                             (%fits bare own 0 0)))
+                    (setq found (cons (pathname (concatenate 'string directory entry)) found)))))
+            (reverse found))))))
+
+;; What a stream that OPEN made knows of its file is a vector of seven, in
+;; the stream's slot OF:
+;;
+;;   0  the pathname that it was opened with
+;;   1  how many bytes one of its integers takes, or NIL for a stream of
+;;      characters
+;;   2  true when those integers can be negative
+;;   3  true for a stream that is written to
+;;
+;; and then, for a stream of bytes:
+;;
+;;   4  the bytes, each as the character of its code, in a string
+;;   5  how many of them count
+;;   6  the place of the next byte to read or to write
+;;
+;; for a stream of characters that is read:
+;;
+;;   4  how many bytes the file has
+;;   5  a place in the text that was asked for before, in characters,
+;;   6  and the same place in bytes
+;;
+;; and for a stream of characters that is written to:
+;;
+;;   6  NIL while it writes at its end, and otherwise the place in its text
+;;      where the next character goes, once FILE-POSITION moved it there
+;;
+;; A place is counted in bytes, as the file has them, and in integers for a
+;; stream of bytes. The text of a file is UTF-8, so a character beyond
+;; ASCII takes two bytes or more.
+
+;; How many bytes of a file an integer of a type takes, and whether the
+;; type has integers below zero: one byte, two, four or eight, and for a
+;; longer integer as many as it needs. NIL for a type of characters.
+(defun %element-width (type)
+  (let ((bits nil) (signed nil))
+    (cond ((or (eq type :default) (eq type 'character) (eq type 'base-char) (eq type 'standard-char)))
+          ((or (eq type 'unsigned-byte) (eq type 'bit)) (setq bits 8))
+          ((eq type 'signed-byte) (setq bits 8 signed t))
+          ((eq type 'fixnum) (setq bits 64 signed t))
+          ((and (consp type) (consp (cdr type)) (integerp (cadr type)) (plusp (cadr type)) (null (cddr type))
+                (or (eq (car type) 'unsigned-byte) (eq (car type) 'signed-byte) (eq (car type) 'mod)))
+           (setq bits (if (eq (car type) 'mod) (integer-length (1- (cadr type))) (cadr type))
+                 signed (eq (car type) 'signed-byte)))
+          ((and (consp type) (eq (car type) 'integer) (consp (cdr type)) (integerp (cadr type))
+                (consp (cddr type)) (integerp (caddr type)) (null (cdddr type)))
+           (setq signed (minusp (cadr type))
+                 bits (+ (max (integer-length (cadr type)) (integer-length (caddr type))) (if signed 1 0))))
+          (t (error "OPEN makes a stream of characters or of integers that have a size, such as (UNSIGNED-BYTE 8), and ~S is neither"
+                    type)))
+    (if bits
+        (values (cond ((<= bits 8) 1) ((<= bits 16) 2) ((<= bits 32) 4) ((<= bits 64) 8) (t (ceiling bits 8)))
+                signed))))
+
+;; The type of the integers of a stream of bytes, from what it knows of its
+;; file.
+(defun %element-type (state)
+  (list (if (aref state 2) 'signed-byte 'unsigned-byte) (* 8 (aref state 1))))
+
+;; How many bytes the characters of TEXT from START to END take as UTF-8.
+(defun %bytes-between (text start end)
+  (let ((bytes 0))
+    (do ((i start (1+ i)))
+        ((>= i end) bytes)
+      (let ((code (char-code (char text i))))
+        (setq bytes (+ bytes (cond ((< code #x80) 1) ((< code #x800) 2) ((< code #x10000) 3) (t 4))))))))
+
+;; The number of the character of TEXT that begins BYTES bytes into it as
+;; UTF-8, or the length of TEXT for the place behind its last one. NIL
+;; when no character begins there.
+(defun %character-at (text bytes)
+  (let ((i 0) (seen 0) (length (length text)))
+    (loop
+      (cond ((= seen bytes) (return i))
+            ((or (> seen bytes) (= i length)) (return nil)))
+      (setq seen (+ seen (%bytes-between text i (1+ i)))
+            i (1+ i)))))
 
 ;; A stream that keeps what is written to it, after TEXT if there is some,
 ;; and makes the file of a name out of all of it when it is closed: a file
-;; is written whole.
-(defun %output-file (name text)
-  (let ((stream (make-%stream :kind 'file-stream)))
+;; is written whole. Once FILE-POSITION has moved its place away from the
+;; end, a string is written over what is there (%WRITE-OVER).
+(defun %output-file (name state text)
+  (let ((stream (make-%stream :kind 'file-stream :of state)))
+    (%set-aref state 6 nil)
     (setf (%stream-parts stream) (if text (list text))
           (%stream-write stream) (lambda (string)
-                                   (setf (%stream-parts stream) (cons string (%stream-parts stream))))
+                                   (if (aref state 6)
+                                       (%write-over stream state string)
+                                       (setf (%stream-parts stream) (cons string (%stream-parts stream)))))
           (%stream-close stream) (lambda ()
-                                   (%write-file name (get-output-stream-string stream))))
+                                   (%as-file-error name (%write-file name (get-output-stream-string stream)))))
     stream))
 
-;; A file to read from or to write to. A file that is
-;; there already is an error unless :IF-EXISTS says what to do about it:
-;; :SUPERSEDE, a new file in its place; :APPEND, what is written goes after
-;; what the file holds; NIL, no stream. A file that is not there is made
-;; when it is opened for writing, and is an error when it is opened for
-;; reading, unless :IF-DOES-NOT-EXIST says NIL, no stream, or for writing
-;; :ERROR.
-(defun open (name &key (direction :input) (if-exists :error)
-                       (if-does-not-exist (if (eq direction :input) :error :create)))
-  (%file-name name)
-  (case direction
-    (:input
-     (if (or (eq if-does-not-exist :error) (probe-file name))
-         (let ((stream (make-string-input-stream (%file-text name))))
-           (setf (%stream-kind stream) 'file-stream)
-           stream)))
-    (:output
-     (let ((there (probe-file name)))
-       (cond ((and there (eq if-exists :error))
-              (error "OPEN: there is a file ~A already, and :IF-EXISTS does not say :SUPERSEDE or :APPEND" name))
-             ((and there (null if-exists)) nil)
-             ((and there (not (eq if-exists :supersede)) (not (eq if-exists :append)))
-              (error "OPEN: :IF-EXISTS can say :ERROR, :SUPERSEDE, :APPEND or NIL, and not ~S" if-exists))
-             ((and (not there) (eq if-does-not-exist :error))
-              (error "there is no file ~A" name))
-             ((and (not there) (null if-does-not-exist)) nil)
-             (t (%output-file name (if (and there (eq if-exists :append)) (%file-text name)))))))
-    (t (error "OPEN: a file is opened for :INPUT or for :OUTPUT, and not for ~S" direction))))
+;; Everything that was written to such a stream, as one string, which is
+;; all that the stream keeps from then on.
+(defun %written-text (stream)
+  (let ((parts (%stream-parts stream)))
+    (if (and parts (null (cdr parts)))
+        (car parts)
+        (let ((text (%join (reverse parts))))
+          (setf (%stream-parts stream) (list text))
+          text))))
+
+;; STRING goes over the characters at the stream's place, and past the end
+;; of its text when it is longer than what is left of it.
+(defun %write-over (stream state string)
+  (let* ((text (%written-text stream))
+         (at (aref state 6))
+         (end (+ at (length string)))
+         (length (length text)))
+    (setf (%stream-parts stream)
+          (list (%string-append (subseq text 0 at) string (if (< end length) (subseq text end) ""))))
+    (%set-aref state 6 (if (< end length) end nil))))
+
+;; A stream that reads the text of the file of a name.
+(defun %input-file (name state)
+  (let* ((text (%file-text name))
+         (stream (make-string-input-stream text)))
+    (%set-aref state 4 (clara.unsafe:string-bytes text))
+    (setf (%stream-kind stream) 'file-stream
+          (%stream-of stream) state)
+    stream))
+
+;; A stream of bytes for the file of a name: one that reads what the file
+;; holds, or one that is written to, after the bytes that the file holds
+;; when APPEND is true, and makes the file when it is closed.
+(defun %byte-file (name state append)
+  (let ((stream (make-%stream :kind 'file-stream :of state))
+        (buffer (if (or append (not (aref state 3))) (%file-bytes name) "")))
+    (%set-aref state 4 buffer)
+    (%set-aref state 5 (length buffer))
+    (%set-aref state 6 (if (aref state 3) (length buffer) 0))
+    (if (aref state 3)
+        (setf (%stream-close stream) (lambda ()
+                                       (%as-file-error name (%write-bytes name (aref state 4) (aref state 5))))))
+    stream))
+
+;; OPEN gives a stream to read a file from or to write one to. Whatever it
+;; cannot do is a FILE-ERROR, which keeps the file's pathname. A file that
+;; is there already is one unless :IF-EXISTS says what to do about
+;; it: :SUPERSEDE, a new file in its place; :APPEND, what is written goes
+;; after what the file holds; NIL, no stream. A file that is not there is
+;; made when it is opened for writing, and is a FILE-ERROR when it is opened
+;; for reading, unless :IF-DOES-NOT-EXIST says :CREATE, NIL for no stream,
+;; or for writing :ERROR. :ELEMENT-TYPE says what the stream gives and
+;; takes: characters, or with a type of integers such as (UNSIGNED-BYTE 8)
+;; the bytes of the file, for READ-BYTE and WRITE-BYTE. The text of a file
+;; is UTF-8, which is all that :EXTERNAL-FORMAT can ask for.
+(defun open (name &key (direction :input) (element-type 'character) (if-exists :error)
+                       (if-does-not-exist (if (eq direction :input) :error :create))
+                       (external-format :default))
+  (unless (or (eq external-format :default) (eq external-format :utf-8))
+    (error "OPEN reads and writes text as UTF-8: :EXTERNAL-FORMAT can say :DEFAULT or :UTF-8, and not ~S"
+           external-format))
+  (unless (or (eq if-does-not-exist :error) (eq if-does-not-exist :create) (null if-does-not-exist))
+    (error "OPEN: :IF-DOES-NOT-EXIST can say :ERROR, :CREATE or NIL, and not ~S" if-does-not-exist))
+  (multiple-value-bind (width signed) (%element-width element-type)
+    (let* ((name (%one-file name (%file-name name)))
+           (there (%probe name))
+           (state (vector (pathname name) width signed (eq direction :output) nil 0 0)))
+      (case direction
+        (:input
+         ;; A file that is not there, and is not to be made, is the file system's to refuse: it says why.
+         (cond ((and (not there) (null if-does-not-exist)) nil)
+               (t (%as-file-error name
+                    (if (and (not there) (eq if-does-not-exist :create))
+                        (%write-file name ""))
+                    (if width (%byte-file name state nil) (%input-file name state))))))
+        (:output
+         (cond ((and there (eq if-exists :error))
+                (%file-error name "OPEN: there is a file ~A already, and :IF-EXISTS does not say :SUPERSEDE or :APPEND"
+                             name))
+               ((and there (null if-exists)) nil)
+               ((and there (not (eq if-exists :supersede)) (not (eq if-exists :append)))
+                (error "OPEN: :IF-EXISTS can say :ERROR, :SUPERSEDE, :APPEND or NIL, and not ~S" if-exists))
+               ((and (not there) (eq if-does-not-exist :error))
+                (%file-error name "there is no file ~A" name))
+               ((and (not there) (null if-does-not-exist)) nil)
+               (t (%as-file-error name
+                    (if width
+                        (%byte-file name state (and there (eq if-exists :append)))
+                        (%output-file name state (if (and there (eq if-exists :append)) (%file-text name))))))))
+        (t (error "OPEN: a file is opened for :INPUT or for :OUTPUT, and not for ~S" direction))))))
 
 ;; What a stream that was closed is written with: it takes nothing more.
 (defun %closed (string)
@@ -4658,103 +5304,326 @@
        (unwind-protect (multiple-value-prog1 (progn ,@body) (setq ,whole t))
          (if ,variable (close ,variable :abort (not ,whole)))))))
 
+;; The stream of bytes that STREAM is, or leads to through synonym streams
+;; and two-way streams, for WHO to read from or, with OUTPUT, to write to.
+(defun %byte-stream (stream output who)
+  (let ((steps 0))
+    (loop
+      (unless (%stream-p stream)
+        (%type-error stream 'stream "~S is not a stream" stream))
+      (let ((kind (%stream-kind stream)))
+        (cond ((and (eq kind 'synonym-stream) (< steps 64))
+               (setq stream (symbol-value (%stream-of stream))))
+              ((and (eq kind 'two-way-stream) (< steps 64))
+               (setq stream (if output (cdr (%stream-of stream)) (car (%stream-of stream)))))
+              (t (return))))
+      (setq steps (1+ steps)))
+    (let ((state (if (eq (%stream-kind stream) 'file-stream) (%stream-of stream))))
+      (cond ((not (and state (aref state 1)))
+             (error "~A ~A a stream of bytes, which OPEN makes with an :ELEMENT-TYPE such as (UNSIGNED-BYTE 8), and ~S is not one"
+                    who (if output "writes to" "reads from") stream))
+            ((not (%stream-open stream))
+             (error (if output
+                        "a stream that is closed takes nothing more"
+                        "a stream that is closed gives nothing more")))
+            ((if output (not (aref state 3)) (aref state 3))
+             (error "~A ~A a stream of bytes that was opened for ~A, and ~S was not"
+                    who (if output "writes to" "reads from") (if output ":OUTPUT" ":INPUT") stream))))
+    stream))
+
+;; Does STREAM lead to a stream of bytes?
+(defun %bytes-p (stream)
+  (let ((file (%file-stream stream)))
+    (if (and file (aref (%stream-of file) 1)) t)))
+
+;; READ-BYTE gives the next integer of a stream of bytes. An integer of
+;; more than one byte has its lowest byte first in the file.
+(defun read-byte (stream &optional (eof-error-p t) eof-value)
+  (let* ((stream (%byte-stream stream nil 'read-byte))
+         (state (%stream-of stream))
+         (width (aref state 1))
+         (at (aref state 6)))
+    (if (> (+ at width) (aref state 5))
+        (%at-end stream eof-error-p eof-value)
+        (let ((buffer (aref state 4)) (value 0))
+          (dotimes (i width)
+            (setq value (+ value (ash (char-code (char buffer (+ at i))) (* 8 i)))))
+          (%set-aref state 6 (+ at width))
+          (if (and (aref state 2) (>= value (ash 1 (1- (* 8 width)))))
+              (- value (ash 1 (* 8 width)))
+              value)))))
+
+;; WRITE-BYTE writes an integer at the place of a stream of bytes, over
+;; what is there or past the end.
+(defun write-byte (byte stream)
+  (let* ((stream (%byte-stream stream t 'write-byte))
+         (state (%stream-of stream))
+         (width (aref state 1))
+         (bits (* 8 width))
+         (at (aref state 6))
+         (end (+ at width)))
+    (unless (and (integerp byte)
+                 (if (aref state 2)
+                     (and (>= byte (- (ash 1 (1- bits)))) (< byte (ash 1 (1- bits))))
+                     (and (>= byte 0) (< byte (ash 1 bits)))))
+      (%type-error byte (%element-type state) "WRITE-BYTE writes integers of the type ~S to ~S, and ~S is not one"
+                   (%element-type state) stream byte))
+    (when (> end (length (aref state 4)))
+      (let ((larger (%make-string (max 64 (* 2 end)) (code-char 0))))
+        (replace larger (aref state 4) :end2 (aref state 5))
+        (%set-aref state 4 larger)))
+    (let ((buffer (aref state 4)) (value (if (minusp byte) (+ byte (ash 1 bits)) byte)))
+      (dotimes (i width)
+        (%set-aref buffer (+ at i) (code-char (logand (ash value (* -8 i)) 255)))))
+    (%set-aref state 6 end)
+    (if (> end (aref state 5))
+        (%set-aref state 5 end))
+    byte))
+
+;; READ-SEQUENCE and WRITE-SEQUENCE on a stream of bytes: the elements are
+;; integers.
+(defun %read-bytes (sequence stream start end)
+  (let ((index start))
+    (if (listp sequence)
+        (do ((rest (nthcdr start sequence) (cdr rest)))
+            ((= index end))
+          (let ((byte (read-byte stream nil)))
+            (unless byte
+              (return))
+            (rplaca rest byte)
+            (setq index (1+ index))))
+        (loop
+          (when (= index end)
+            (return))
+          (let ((byte (read-byte stream nil)))
+            (unless byte
+              (return))
+            (%set-aref sequence index byte)
+            (setq index (1+ index)))))
+    index))
+
+(defun %write-bytes-of (sequence stream start end)
+  (if (listp sequence)
+      (let ((index start))
+        (dolist (element (nthcdr start sequence))
+          (when (= index end)
+            (return))
+          (write-byte element stream)
+          (setq index (1+ index))))
+      (do ((index start (1+ index)))
+          ((= index end))
+        (write-byte (aref sequence index) stream)))
+  sequence)
+
+;; The place of a stream of bytes, in its integers. FILE-POSITION moves it
+;; when SET is true: anywhere in the file, and no further than its end.
+(defun %byte-place (stream state set position)
+  (let* ((width (aref state 1))
+         (length (values (floor (aref state 5) width))))
+    (if set
+        (let ((to (cond ((eq position :start) 0) ((eq position :end) length) (t position))))
+          (when (> to length)
+            (error "the place ~D is past the end of ~S, which has ~D integers" to stream length))
+          (%set-aref state 6 (* to width))
+          t)
+        (values (floor (aref state 6) width)))))
+
+;; The place of a stream that reads the text of a file, in bytes. The text
+;; of most files is ASCII, a byte to the character. In any other the bytes
+;; are counted from the place that was asked for last.
+(defun %read-place (stream state set position)
+  (let* ((text (%stream-text stream))
+         (bytes (aref state 4))
+         (plain (= bytes (length text))))
+    (if set
+        (let* ((to (cond ((eq position :start) 0) ((eq position :end) bytes) (t position)))
+               (at (cond ((> to bytes) nil)
+                         (plain to)
+                         (t (%character-at text to)))))
+          (when (> to bytes)
+            (error "the place ~D is past the end of ~S, which has ~D bytes" to stream bytes))
+          (unless at
+            (error "the byte ~D of ~S is inside a character: no character begins there" to stream))
+          (setf (%stream-at stream) at)
+          t)
+        (let ((at (%stream-at stream)))
+          (if plain
+              at
+              (let* ((known (aref state 5))
+                     (now (if (>= at known)
+                              (+ (aref state 6) (%bytes-between text known at))
+                              (- (aref state 6) (%bytes-between text at known)))))
+                (%set-aref state 5 at)
+                (%set-aref state 6 now)
+                now))))))
+
+;; The place of a stream that writes the text of a file, in bytes: its end,
+;; until FILE-POSITION moves it.
+(defun %write-place (stream state set position)
+  (let* ((text (%written-text stream))
+         (at (aref state 6)))
+    (if set
+        (let* ((bytes (clara.unsafe:string-bytes text))
+               (to (cond ((eq position :start) 0) ((eq position :end) bytes) (t position)))
+               (place (if (<= to bytes) (%character-at text to))))
+          (when (> to bytes)
+            (error "the place ~D is past the end of ~S, which has ~D bytes" to stream bytes))
+          (unless place
+            (error "the byte ~D of ~S is inside a character: no character begins there" to stream))
+          (%set-aref state 6 (if (< place (length text)) place nil))
+          t)
+        (if at
+            (%bytes-between text 0 at)
+            (clara.unsafe:string-bytes text)))))
+
+;; FILE-POSITION says where a stream is in its file: how many bytes lie
+;; before the next character, or how many integers before the next one of
+;; a stream of bytes. With a second argument it moves the stream there:
+;; :START, :END or a place. A string stream counts the characters of its
+;; string, and a stream with no place to tell answers NIL.
+(defun file-position (stream &optional (position nil set))
+  (let ((stream (%the-stream stream)) (steps 0))
+    (loop
+      (unless (and (eq (%stream-kind stream) 'synonym-stream) (< steps 64))
+        (return))
+      (setq stream (%the-stream (symbol-value (%stream-of stream)))
+            steps (1+ steps)))
+    (when set
+      (unless (or (eq position :start) (eq position :end) (and (integerp position) (>= position 0)))
+        (%type-error position '(or (integer 0) (member :start :end))
+                     "FILE-POSITION moves a stream to :START, to :END or to an integer from 0 on, and not to ~S" position)))
+    (unless (%stream-open stream)
+      (error "a stream that is closed has no place to ask for"))
+    (let ((kind (%stream-kind stream)) (of (%stream-of stream)))
+      (cond ((eq kind 'broadcast-stream)
+             (let ((last (car (last of))))
+               (cond ((null last) (if set t 0))
+                     (set (file-position last position))
+                     (t (file-position last)))))
+            ((eq kind 'file-stream)
+             (cond ((aref of 1) (%byte-place stream of set position))
+                   ((aref of 3) (%write-place stream of set position))
+                   (t (%read-place stream of set position))))
+            ((not (eq kind 'string-stream)) nil)
+            ((%stream-text stream)
+             (let* ((start (or of 0)) (length (- (%stream-end stream) start)))
+               (if set
+                   (let ((to (cond ((eq position :start) 0) ((eq position :end) length) (t position))))
+                     (when (> to length)
+                       (error "the place ~D is past the end of ~S, which has ~D characters" to stream length))
+                     (setf (%stream-at stream) (+ start to))
+                     t)
+                   (- (%stream-at stream) start))))
+            (t
+             (let ((length (if (stringp of)
+                               (length of)
+                               (let ((count 0))
+                                 (dolist (part (%stream-parts stream) count)
+                                   (setq count (+ count (length part))))))))
+               (if set
+                   (eql length (cond ((eq position :start) 0) ((eq position :end) length) (t position)))
+                   length)))))))
+
+;; FILE-LENGTH says how long the file of a stream is: in bytes, or in
+;; integers for a stream of bytes. A stream that is written to counts what
+;; was written so far.
+(defun file-length (stream)
+  (let ((steps 0))
+    (loop
+      (unless (and (%stream-p stream) (eq (%stream-kind stream) 'synonym-stream) (< steps 64))
+        (return))
+      (setq stream (symbol-value (%stream-of stream))
+            steps (1+ steps)))
+    (cond ((and (%stream-p stream) (eq (%stream-kind stream) 'broadcast-stream))
+           (let ((last (car (last (%stream-of stream)))))
+             (if last (file-length last) 0)))
+          ((and (%stream-p stream) (eq (%stream-kind stream) 'file-stream))
+           (unless (%stream-open stream)
+             (error "a stream that is closed has no length to ask for"))
+           (let ((state (%stream-of stream)))
+             (cond ((aref state 1) (values (floor (aref state 5) (aref state 1))))
+                   ((aref state 3) (clara.unsafe:string-bytes (%written-text stream)))
+                   (t (aref state 4)))))
+          (t (%type-error stream 'file-stream "FILE-LENGTH asks a stream that OPEN made, and ~S is not one" stream)))))
+
+;; FILE-STRING-LENGTH says how many bytes a string or a character takes in
+;; a file, which is how far FILE-POSITION moves when it is written: its
+;; length as UTF-8. A broadcast stream with no streams answers 1, as the
+;; standard has it.
+(defun file-string-length (stream object)
+  (%the-stream stream)
+  (cond ((and (eq (%stream-kind stream) 'broadcast-stream) (null (%stream-of stream)))
+         (if (or (stringp object) (characterp object))
+             1
+             (%type-error object '(or string character)
+                          "FILE-STRING-LENGTH measures a string or a character, and not ~S" object)))
+        ((characterp object) (%bytes-between (string object) 0 1))
+        ((stringp object) (%bytes-between object 0 (length object)))
+        (t (%type-error object '(or string character)
+                        "FILE-STRING-LENGTH measures a string or a character, and not ~S" object))))
+
+;; STREAM-EXTERNAL-FORMAT says how the characters of a stream are written
+;; as bytes: :UTF-8 in a file, and :DEFAULT for a stream that writes none.
+(defun stream-external-format (stream)
+  (%the-stream stream)
+  (let ((file (%file-stream stream)))
+    (if (and file (not (aref (%stream-of file) 1))) :utf-8 :default)))
+
 (defun delete-file (name)
-  (let ((delete (cadddr %files)))
+  (let ((delete (cadddr %files)) (name (%file-name name)))
     (unless delete
-      (error "the file ~A cannot be deleted: ~A" (%file-name name)
-             (if %files
-                 "the file system that is here reads files, and deletes none"
-                 "no disk has a file system that is known here")))
-    (funcall delete name)
+      (%file-error name "the file ~A cannot be deleted: ~A" name
+                   (if %files
+                       "the file system that is here reads files, and deletes none"
+                       "no disk has a file system that is known here")))
+    (%as-file-error name (funcall delete name))
     t))
 
-;; The file of a name has another name from now on, NEW-NAME, which is in
-;; the directory of the old one when it says no directory itself: there
-;; are no pathnames to merge. The three values are the new name, what the
-;; file was found as before, and what it is found as now.
+;; RENAME-FILE gives the file of a name another name. The new name takes
+;; what it leaves out from the old one, as MERGE-PATHNAMES does: the
+;; directory, and the type as well, so say :UNSPECIFIC for a type to drop
+;; it. The three values are the new pathname, the pathname the file was
+;; found under before, and the one it is found under now.
 (defun rename-file (name new-name)
-  (let ((rename (nth 7 %files)) (old (%file-name name)) (new (%file-name new-name)))
+  (let* ((rename (nth 7 %files))
+         (old (%file-name name))
+         (new (%pathname-text (merge-pathnames new-name (pathname old)))))
     (unless rename
-      (error "the file ~A cannot be renamed: ~A" old
-             (if %files
-                 "the file system that is here reads files, and renames none"
-                 "no disk has a file system that is known here")))
-    (unless (find #\/ new)
-      (let ((slash (position #\/ old :from-end t)))
-        (if slash
-            (setq new (concatenate 'string (subseq old 0 (+ slash 1)) new)))))
+      (%file-error old "the file ~A cannot be renamed: ~A" old
+                   (if %files
+                       "the file system that is here reads files, and renames none"
+                       "no disk has a file system that is known here")))
     (let ((was (probe-file old)))
-      (funcall rename old new)
-      (values new was (probe-file new)))))
+      (%as-file-error old (funcall rename old new))
+      (values (pathname new) was (probe-file new)))))
 
 ;; LOAD: the file of that name when a file system has it, and otherwise the
 ;; one of that name among the files that the kernel read as it started.
 ;; From here on this is LOAD, in place of the function in C that is
 ;; loading this file.
-;; While a file is loaded *LOAD-PATHNAME* is the name that LOAD was given,
-;; and *LOAD-TRUENAME* the name that the file system has for the file, with
-;; its volume when the name said one: a program finds what lies beside it
-;; that way. Both are NIL while nothing is loaded.
+;; While a file is loaded *LOAD-PATHNAME* is the pathname of the name that
+;; LOAD was given, and *LOAD-TRUENAME* the pathname that the file system
+;; has for the file, with its volume when the name said one: a program
+;; finds what lies beside it that way. Both are NIL while nothing is
+;; loaded.
 (defvar *load-pathname* nil)
 (defvar *load-truename* nil)
 
+;; A file that no disk has and the kernel did not read is a FILE-ERROR,
+;; in the words that the kernel has for it. The kernel knows its files by
+;; their own names, and by those names behind /clara/ too.
 (defun load (name)
-  (let* ((found (and (stringp name) (probe-file name)))
-         (*load-pathname* name)
-         (*load-truename* (or found name)))
-    (if found
-        (%load-text (%file-text name) name)
-        (%load name))))
-
-;; A name taken apart: what stands before its directories for the volume,
-;; as far as a colon ("2:"), the directories with their slashes, the name
-;; of the file as far as its last dot, and what follows that dot, or NIL
-;; when there is no dot; a name that begins with its only dot has no such
-;; part. Each is "" when the name has not got it.
-(defun %name-parts (name)
-  (let ((colon nil) (slash nil) (dot nil) (length (length (%file-name name))))
-    (dotimes (i length)
-      (let ((c (char name i)))
-        (cond ((char= c #\/) (setq slash i dot nil))
-              ((and (char= c #\:) (null colon) (null slash)) (setq colon i))
-              ((char= c #\.) (setq dot i)))))
-    (let* ((volume (if colon (1+ colon) 0))
-           (file (if slash (1+ slash) volume)))
-      (if (and dot (= dot file)) (setq dot nil))
-      (values (subseq name 0 volume)
-              (subseq name volume file)
-              (subseq name file (or dot length))
-              (if dot (subseq name (1+ dot)))))))
-
-;; The name to merge with when MERGE-PATHNAMES is given one name alone.
-(defvar *default-pathname-defaults* "")
-
-;; MERGE-PATHNAMES: a name, with what it has not got taken from another
-;; one: the volume, the directories, the file's name and what follows its
-;; dot. Directories that do not begin at the first one are looked for in
-;; the other name's directories. There are no pathnames here, so what it
-;; takes and gives are names, strings.
-(defun merge-pathnames (name &optional (defaults *default-pathname-defaults*))
-  (multiple-value-bind (volume directory file type) (%name-parts name)
-    (multiple-value-bind (default-volume default-directory default-file default-type) (%name-parts defaults)
-      (let ((type (or type default-type)))
-        (%string-append
-         (if (= (length volume) 0) default-volume volume)
-         (cond ((= (length directory) 0) default-directory)
-               ((char= (char directory 0) #\/) directory)
-               (t (%string-append default-directory directory)))
-         (if (= (length file) 0) default-file file)
-         (if type "." "")
-         (or type ""))))))
-
-;; A name is its own NAMESTRING, and its TRUENAME is the name that the
-;; file system has for the file, which has to be there.
-(defun namestring (name)
-  (%file-name name))
-
-(defun truename (name)
-  (or (probe-file (%file-name name))
-      (error "there is no file ~A" name)))
+  (let* ((name (%file-name name))
+         (found (%probe name))
+         (*load-pathname* (pathname name))
+         (*load-truename* (if found (pathname found) *load-pathname*)))
+    (cond (found (%load-text (funcall (car %files) name) name))
+          ((clara.unsafe:system-file (if (and (>= (length name) 7) (string-equal "/clara/" name :end2 7))
+                                         (subseq name 7)
+                                         name))
+           (%load name))
+          (t (%file-error name "LOAD finds no file ~S: no disk has it, and \\clara had none of that name at boot"
+                          name)))))
 
 ;;; The compiler
 ;;;
@@ -5387,10 +6256,13 @@
 ;; SAVE-IMAGE writes with, and is WRITE when nothing else is said; COPY
 ;; makes a file of a name out of what the file of another name holds, and
 ;; VOLUMES says which volumes there are, for COPY-FILE and VOLUMES below;
-;; and RENAME gives the file of a name another name, for RENAME-FILE.
+;; RENAME gives the file of a name another name, for RENAME-FILE; and READ
+;; reads the file of a name into page frames and answers with their
+;; address, the number of bytes and the number of page frames, which a
+;; stream of bytes gives back when it has copied them.
 ;; Without them, there is no file system any more.
-(defun provide-files (&key text names write delete image copy volumes rename)
-  (setq cl::%files (if (and text names) (list text names write delete (or image write) copy volumes rename)))
+(defun provide-files (&key text names write delete image copy volumes rename read)
+  (setq cl::%files (if (and text names) (list text names write delete (or image write) copy volumes rename read)))
   nil)
 
 ;; The volumes that the file system has found, in its order: for each a

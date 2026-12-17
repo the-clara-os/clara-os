@@ -1088,6 +1088,7 @@ NIL
       <tr><td><code>#.form</code></td><td>The value of the form, which is evaluated while the text is read, and once: at a prompt when its line has been typed, however many lines the form around it goes on for, and in a string or a file once the text of the form around it is all there. It is refused while <code>*read-eval*</code> is <code>nil</code>, which is what to bind around the reading of a text that is nobody's program.</td></tr>
       <tr><td><code>#1=</code> <code>#1#</code></td><td>The object that follows <code>#1=</code>, and that same object again wherever <code>#1#</code> stands, to the end of the form. Inside the object too, which makes a list that leads back into itself.</td></tr>
       <tr><td><code>#S(point :x 3 :y 4)</code></td><td>A <a href="#structures">structure</a>, as it is written: the function that makes one is called with the slots.</td></tr>
+      <tr><td><code>#P"/home/notes.txt"</code></td><td>A <a href="#pathnames">pathname</a>: the name of a file, taken apart.</td></tr>
       <tr><td><code>#+feature form</code> <code>#-feature form</code></td><td>The form, where <code>*features*</code> has the feature, and nothing where it has not; the other way round after <code>#-</code>. A feature is a name, or <code>(and ...)</code>, <code>(or ...)</code> or <code>(not ...)</code> of features. What is left out is read past, whatever it is.</td></tr>
       <tr><td><code>#| ... |#</code></td><td>A comment, which can hold others.</td></tr>
     </table>
@@ -1185,10 +1186,10 @@ KNOT
       <li>An <a href="#arrays">array</a> holds anything, characters or bits, and nothing narrower: an array made for <code>single-float</code> or <code>(unsigned-byte 8)</code> holds anything. A vector of bits takes a word of memory for each bit. There is one kind of character and one kind of string, so <code>make-string</code> takes <code>:element-type</code> and changes nothing for it.</li>
       <li><code>defstruct</code> has <a href="#structures">its options</a> but <code>:type</code>, <code>:named</code> and <code>:initial-offset</code>, which make a structure a list or a vector, and the <code>:type</code> of a slot is read and not held: a slot takes any value.</li>
       <li><code>declare</code>, <code>declaim</code> and <code>proclaim</code> take <code>special</code>, and read every other declaration and do nothing with it.</li>
-      <li>The name of a file is a string, and there are no pathnames: <code>merge-pathnames</code>, <code>namestring</code> and <code>truename</code> give strings, and nothing takes a name apart.</li>
-      <li>A <a href="#streams">stream</a> is of characters: there is no <code>read-byte</code> and no <code>write-byte</code>. Nothing says where in a file a stream is: no <code>file-position</code> and no <code>file-length</code>. <code>listen</code> and <code>read-char-no-hang</code> know of the line that was typed and not of a key that is pressed.</li>
+      <li>A <a href="#pathnames">pathname</a> has no host: there are no logical pathnames, so nothing is of the type <code>logical-pathname</code> and there is no <code>translate-pathname</code>. <code>directory</code> takes a <code>*</code> in the last part of a name and in no directory. Two pathnames are <code>equal</code> whatever their versions say.</li>
+      <li><code>open</code> makes a stream to read from or one to write to: there is no <code>:direction :io</code> and no <code>:probe</code>, and <code>:if-exists</code> takes <code>:error</code>, <code>:supersede</code>, <code>:append</code> and <code>nil</code>. <code>listen</code> and <code>read-char-no-hang</code> know of the line that was typed and not of a key that is pressed.</li>
       <li><a href="#debugger">The debugger</a> knows what happened, which restarts there are and the calls that led there, and nothing of a call's own variables: a form that is typed there is not evaluated inside a call, a call is shown with what its parameters hold now, and there is no returning from a call, no starting it again and no stepping. A function of <code>handler-bind</code> is not called for a stack or a heap that is full. A clause of <code>handler-case</code> is for a type of condition by its name, or for an <code>or</code>, an <code>and</code> or a <code>not</code> of such types, and for no other type that <code>typep</code> knows: <code>(satisfies ...)</code>, <code>(member ...)</code> and a name of <code>deftype</code>'s are refused there, which <code>handler-bind</code> takes. There is no <code>*break-on-signals*</code>, <code>ccase</code> or <code>ctypecase</code>.</li>
-      <li>After a <code>#</code>, what would begin an object of a kind that is not here is refused by name: <code>#P</code> a pathname. The printer writes no <code>#1=</code>: a list that leads back into itself is written until the printer has written enough, and ends in <code>...</code>.</li>
+      <li>The printer writes no <code>#1=</code>: a list that leads back into itself is written until the printer has written enough, and ends in <code>...</code>.</li>
       <li><code>with-standard-io-syntax</code> binds fourteen of the twenty-one variables that it binds in Common Lisp. Seven are not here: <code>*print-circle*</code>, <code>*print-pretty*</code>, <code>*print-lines*</code>, <code>*print-miser-width*</code>, <code>*print-right-margin*</code>, <code>*print-pprint-dispatch*</code> and <code>*read-default-float-format*</code>. There is no pretty printer, the printer does not look for what an object holds twice, and the reader makes a single float of <code>1.5</code>. <code>write</code> and <code>write-to-string</code> take <code>:pretty</code>, <code>:circle</code>, <code>:lines</code>, <code>:miser-width</code> and <code>:right-margin</code> with <code>nil</code>, which asks for nothing, and refuse any other value. <code>:pprint-dispatch</code> is no keyword of theirs. Inside a method of <code>print-object</code>, <code>*print-level*</code> holds the levels that are left below the object, and not the value that you set. A readtable says what becomes of the letters of a name and nothing else. The characters mean to the reader what they mean, and no function gives one another meaning: there is no <code>set-macro-character</code>, no <code>get-macro-character</code>, none of the functions for what a <code>#</code> begins, and no <code>set-syntax-from-char</code>.</li>
       <li>A <a href="#tables">hash table</a> does not say how large it is, has no keys that it does not keep alive, and goes through its keys in an order of its own. Classes and generic functions are there, and <a href="#objects-short">their chapter</a> says what of them is not.</li>
       <li>A <a href="#structures">package</a> has the functions that Common Lisp gives it. Where two symbols of one name would meet in a package, <code>use-package</code>, <code>import</code> and <code>unintern</code> are an error and offer no restart that settles the two. <code>export</code> does not look: a package that uses the one exported from, and has a symbol of that name already, keeps its own. <code>use-package</code> takes a list one package after another, so the ones before a package that it refuses stay used. <code>defpackage</code> keeps no <code>:documentation</code>, and <code>:size</code> changes nothing.</li>
@@ -1322,7 +1323,7 @@ error: SIZE has no method for the arguments (#\a)</pre>
 #&lt;STANDARD-GENERIC-FUNCTION MADE-OF (2)&gt;
 &gt; (mapcar #'made-of (list #'car #'double (lambda (x) x) #'made-of))
 (CODE METHODS CODE METHODS)</pre>
-    <p>The classes that the language begins with: <code>t</code>, which everything is; <code>number</code>, <code>real</code>, <code>rational</code>, <code>integer</code>, and below it <code>fixnum</code> and <code>bignum</code>, the classes of the integers; <code>ratio</code>, below <code>rational</code> beside <code>integer</code>; <code>float</code>, below <code>real</code>, with <code>single-float</code> and <code>double-float</code> below it, which are the classes of the floats; <code>complex</code>, below <code>number</code> beside <code>real</code>; <code>character</code>; <code>symbol</code>; <code>sequence</code>, <code>list</code>, <code>cons</code> and <code>null</code>, which is the class of <code>nil</code>, a symbol and a list at once; <code>array</code>, <code>vector</code> and <code>string</code>; <code>function</code>, with <code>generic-function</code> and <code>standard-generic-function</code> below it; <code>package</code>; and <code>stream</code>, with <code>string-stream</code>, <code>file-stream</code>, <code>synonym-stream</code>, <code>two-way-stream</code>, <code>broadcast-stream</code>, <code>concatenated-stream</code> and <code>echo-stream</code> below it, of which a <a href="#streams">stream</a> is one when it has such a kind. A type that <code>defstruct</code> made is a class, below <code>structure-object</code>, and so is a type of condition.</p>
+    <p>The classes that the language begins with: <code>t</code>, which everything is; <code>number</code>, <code>real</code>, <code>rational</code>, <code>integer</code>, and below it <code>fixnum</code> and <code>bignum</code>, the classes of the integers; <code>ratio</code>, below <code>rational</code> beside <code>integer</code>; <code>float</code>, below <code>real</code>, with <code>single-float</code> and <code>double-float</code> below it, which are the classes of the floats; <code>complex</code>, below <code>number</code> beside <code>real</code>; <code>character</code>; <code>symbol</code>; <code>sequence</code>, <code>list</code>, <code>cons</code> and <code>null</code>, which is the class of <code>nil</code>, a symbol and a list at once; <code>array</code>, <code>vector</code> and <code>string</code>; <code>function</code>, with <code>generic-function</code> and <code>standard-generic-function</code> below it; <code>package</code>; <code>pathname</code>, the class of the <a href="#pathnames">names of files</a>; and <code>stream</code>, with <code>string-stream</code>, <code>file-stream</code>, <code>synonym-stream</code>, <code>two-way-stream</code>, <code>broadcast-stream</code>, <code>concatenated-stream</code> and <code>echo-stream</code> below it, of which a <a href="#streams">stream</a> is one when it has such a kind. A type that <code>defstruct</code> made is a class, below <code>structure-object</code>, and so is a type of condition.</p>
     <p>A function that <code>setf</code> writes with can be a generic function, of the name <code>(setf balance)</code>, which gets the new value before its other arguments like <a href="#defining">any function of such a name</a>: <code>:accessor</code> makes one, <code>(defmethod (setf balance) :after (value (account account)) ...)</code> adds to it like to any other, and <code>#'(setf balance)</code> is that generic function.</p>
     <p>A name has one function. A <code>defmethod</code> or a <code>defgeneric</code> for a name that has an ordinary function, one that <code>defun</code> defined, or a macro, is refused: the function would be gone without a word, and the first sign of it a call that no method fits. <code>(fmakunbound 'extent)</code> takes the function of a name away, or its macro, or its generic function with all its methods, and the name is free for either kind then; <code>(fmakunbound '(setf extent))</code> does the same for a function that <code>setf</code> writes with. The other way round nothing is refused: a <code>defun</code> for a name that has a generic function is taken, as it is for any name that has a function, and leaves an ordinary function. What the system itself is made of cannot be taken away.</p>
 <pre class="session">&gt; (defun extent (side) (* side side))
@@ -1724,18 +1725,18 @@ FIB
 
   <section id="files">
     <h2>{{spleen:Files}}</h2>
-    <p>The system reads and writes the files of the disk it started from. The name of a file is a string: the directories that lead to it and then its own name, with a slash before each, as in <code>"/EFI/BOOT/BOOTX64.EFI"</code>. Letters match in either case. There is no current directory: every name starts at the top of the volume. A machine with <a href="#work">a second disk</a> has a volume for each, and a name says which one it means by a number and a colon before everything else, <code>"2:/mine.lisp"</code>; a name that says none is on the disk that the machine started from.</p>
+    <p>The system reads and writes the files of the disk it started from. You name a file with a string: the directories that lead to it and then its own name, with a slash before each, as in <code>"/EFI/BOOT/BOOTX64.EFI"</code>. Letters match in either case. There is no current directory: every name starts at the top of the volume, until you set <a href="#pathnames"><code>*default-pathname-defaults*</code></a>. A machine with <a href="#work">a second disk</a> has a volume for each, and a name says which one it means by a number and a colon before everything else, <code>"2:/mine.lisp"</code>; a name that says none is on the disk that the machine started from. The functions answer with <a href="#pathnames">pathnames</a>, which print as <code>#P</code> and the name.</p>
 
     <h3 id="listing">What is there</h3>
 <pre class="session">&gt; (directory "/*")
-("/clara/" "/EFI/" "/home/")
+(#P"/clara/" #P"/EFI/" #P"/home/")
 &gt; (directory "/EFI/BOOT/*")
-("/EFI/BOOT/BOOTAA64.EFI" "/EFI/BOOT/BOOTX64.EFI")
+(#P"/EFI/BOOT/BOOTAA64.EFI" #P"/EFI/BOOT/BOOTX64.EFI")
 &gt; (probe-file "/efi/boot/bootaa64.efi")
-"/efi/boot/BOOTAA64.EFI"
+#P"/efi/boot/BOOTAA64.EFI"
 &gt; (probe-file "/nothing.lisp")
 NIL</pre>
-    <p><code>directory</code> takes a pattern, in which <code>*</code> stands for any characters in the last part of the name, and gives the names that fit, a directory's with a slash at its end. <code>probe-file</code> gives the name of a file as the disk spells it, or <code>NIL</code> when there is none.</p>
+    <p><code>directory</code> takes a pattern and gives the pathnames that fit it, a directory's with a slash at its end. A <code>*</code> stands for any characters in the last part of the name: <code>"/home/*.lisp"</code> is every Lisp file of <code>/home</code>, and <code>"/home/*"</code> or <code>"/home/*.*"</code> everything in it. <code>probe-file</code> gives the pathname of a file as the disk spells it, or <code>NIL</code> when there is none.</p>
     <p>A disk has three directories once the machine has started from it. <code>/EFI/BOOT</code> holds the two kernels, where the firmware looks for the one to start. <code>/home</code> is yours, and is where the system keeps <a href="#home">what you define as text</a>. <code>/clara</code> is the system's own: it holds a directory for the system that runs, named after it, and in time the <a href="#image">world that was saved</a>. A system's name is its version and eight digits that are different for every build, so the names of its files are asked for and not spelt out:</p>
 <pre><code>&gt; (clara.system:system)
 "{{version}}-8f3a1c2e"
@@ -1751,11 +1752,11 @@ NIL</pre>
 &gt; (load (clara.system:system-file "listener.lisp"))
 T
 &gt; (merge-pathnames "names.txt" "/home/microgpt.lisp")
-"/home/names.txt"
+#P"/home/names.txt"
 &gt; (list *load-truename* (namestring "/home/names.txt"))
 (NIL "/home/names.txt")</pre>
     <p><code>with-open-file</code> opens a file for the forms inside it and closes it afterwards. <code>read-line</code> gives the next line, and at the end of the file it is an error, or the value you name: <code>(read-line in nil 'done)</code>. The file's stream is read like <a href="#streams">any other</a>, a character at a time with <code>read-char</code> or a form at a time with <code>read</code>. <code>load</code> evaluates the forms of a file one after the other, as if they had been typed. When a form in it fails, the error says the file and the line.</p>
-    <p>While a file is loaded, <code>*load-pathname*</code> holds its name as <code>load</code> was given it and <code>*load-truename*</code> the name that the file was found under; at the prompt both are <code>NIL</code>. <code>merge-pathnames</code> fills in what a name has not got from another name: the volume, the directories, and what follows the last point. So a file that is loaded names the file that lies beside it with <code>(merge-pathnames "names.txt" *load-truename*)</code>, wherever the two were put. <code>truename</code> gives the name of a file as the disk spells it, and is an error when there is no such file. All of these give strings: a name is a string here, and there are no pathnames.</p>
+    <p>While a file loads, <code>*load-pathname*</code> holds the pathname that <code>load</code> was given and <code>*load-truename*</code> the pathname that the file was found under. At the prompt both are <code>NIL</code>. <code>merge-pathnames</code> fills in what a name leaves out from another name: the volume, the directories, the name and the type. So a file that is loaded names the file beside it with <code>(merge-pathnames "names.txt" *load-truename*)</code>, wherever you put the two. <code>truename</code> gives the pathname of a file as the disk spells it, and signals a <code>file-error</code> when there is no such file.</p>
 
     <h3 id="writing">Writing</h3>
 <pre class="session">&gt; (with-open-file (out "/notes.txt" :direction :output)
@@ -1776,9 +1777,9 @@ T
 hello from a file
 NIL
 &gt; (rename-file "/notes.txt" "list.txt")
-"/list.txt"
-"/notes.txt"
-"/list.txt"
+#P"/list.txt"
+#P"/notes.txt"
+#P"/list.txt"
 &gt; (delete-file "/list.txt")
 T
 &gt; (probe-file "/list.txt")
@@ -1793,12 +1794,91 @@ NIL</pre>
     </table>
     <p>What to know about files as they are now:</p>
     <ul>
-      <li>A file is text, in UTF-8. It is read whole when it is opened and written whole when it is closed, so it has to fit in memory, which a text does. <code>(clara:copy-file "/hello.lisp" "/letters/hello.lisp")</code> makes a file of the second name that holds what the first holds, byte for byte, whether that is text or not, in place of one that was there; it goes through memory whole as well.</li>
+      <li>A file is read whole when you open it and written whole when you close it, so it has to fit in memory. A stream of characters reads and writes text in UTF-8, and refuses a file that is not text; <a href="#bytes">a stream of bytes</a> takes any file. <code>(clara:copy-file "/hello.lisp" "/letters/hello.lisp")</code> makes a file of the second name that holds what the first holds, byte for byte, whether that is text or not, in place of one that was there; it goes through memory whole as well.</li>
       <li>A name can be 255 characters long and have spaces in it. It cannot have any of <code>" * : &lt; &gt; ? \ |</code> in it, or end in a dot or a space.</li>
       <li>A file goes into a directory that is there. <code>(clara.fat:make-directory "/letters")</code> makes one, and <code>(clara.fat:remove-directory "/letters")</code> takes one away that has nothing in it.</li>
-      <li><code>(rename-file "/notes.txt" "list.txt")</code> gives a file another name in the directory that it is in, and with a directory before the new name, <code>"/letters/list.txt"</code>, puts it into that directory, on the same volume. Its three values are the new name, what the file was found as before, and what it is found as now. A directory is renamed where it is. Where there is something of the new name already, nothing is renamed, and the file's own name in other letters is no such thing: <code>"/Notes.txt"</code> is a new name for <code>/notes.txt</code>. A file goes to another volume by copying it and deleting the one before, which is what <a href="#browser">Jaid</a> does when it moves one, on one volume as well.</li>
+      <li><code>(rename-file "/notes.txt" "list.txt")</code> gives a file another name in the directory that it is in, and with a directory before the new name, <code>"/letters/list.txt"</code>, puts it into that directory, on the same volume. The new name takes what it leaves out from the old one, the type as well: <code>(rename-file "/notes.txt" "list")</code> names the file <code>list.txt</code>. To drop the type, say so: <code>(make-pathname :name "list" :type :unspecific)</code>. The three values are the new pathname, the pathname the file was found under before, and the one it is found under now. A directory is renamed where it is. Where there is something of the new name already, nothing is renamed, and the file's own name in other letters is no such thing: <code>"/Notes.txt"</code> is a new name for <code>/notes.txt</code>. A file goes to another volume by copying it and deleting the one before, which is what <a href="#browser">Jaid</a> does when it moves one, on one volume as well.</li>
       <li>There is no clock in the system, so every file it writes is dated the first of January 1980.</li>
       <li>The disk is a FAT volume, which other systems read. On macOS, <code>build/claraos.img</code> opens with a double click, and the files that ClaraOS wrote are in it.</li>
+    </ul>
+
+    <h3 id="pathnames">Pathnames</h3>
+<pre class="session">&gt; (pathname "/home/notes.txt")
+#P"/home/notes.txt"
+&gt; (let ((p #P"/home/notes.txt"))
+    (list (pathname-directory p) (pathname-name p) (pathname-type p)))
+((:ABSOLUTE "home") "notes" "txt")
+&gt; (make-pathname :directory '(:absolute "home") :name "list" :type "txt")
+#P"/home/list.txt"
+&gt; (make-pathname :type "bak" :defaults "/home/notes.txt")
+#P"/home/notes.bak"
+&gt; (list (namestring #P"/home/notes.txt") (file-namestring "/home/notes.txt")
+        (directory-namestring "/home/notes.txt") (pathname-device "2:/mine.lisp"))
+("/home/notes.txt" "notes.txt" "/home/" "2")
+&gt; (list (wild-pathname-p "/home/*.lisp")
+        (pathname-match-p "/home/init.lisp" "/home/*.lisp"))
+(T T)
+&gt; (with-open-file (out "/home/list.txt" :direction :output) (write-line "tea" out))
+"tea"
+&gt; (let ((*default-pathname-defaults* #P"/home/"))
+    (list (probe-file "list.txt") (with-open-file (in "list.txt") (read-line in))))
+(#P"/home/list.txt" "tea")
+&gt; (handler-case (open "/home/no-such.txt")
+    (file-error (e) (file-error-pathname e)))
+#P"/home/no-such.txt"</pre>
+    <p>A pathname is the name of a file as an object. <code>pathname</code> makes one of a string, and so does <code>#P</code> before a string as you type it. It has six parts:</p>
+    <table class="wrap">
+      <tr><th>part</th><th>of <code>"2:/home/notes.txt"</code></th><th>what it is</th></tr>
+      <tr><td><code>pathname-device</code></td><td><code>"2"</code></td><td>the volume, which stands before a colon; <code>NIL</code> when the name says none</td></tr>
+      <tr><td><code>pathname-directory</code></td><td><code>(:ABSOLUTE "home")</code></td><td>the directories, after <code>:absolute</code> when the name begins with a slash and after <code>:relative</code> when it does not</td></tr>
+      <tr><td><code>pathname-name</code></td><td><code>"notes"</code></td><td>the file's own name, as far as its last dot</td></tr>
+      <tr><td><code>pathname-type</code></td><td><code>"txt"</code></td><td>what follows that dot; a name that begins with its only dot, <code>.emacs</code>, has no type</td></tr>
+      <tr><td><code>pathname-version</code></td><td><code>:NEWEST</code></td><td>no disk here keeps older versions of a file, and <code>equal</code> does not look at it</td></tr>
+      <tr><td><code>pathname-host</code></td><td><code>NIL</code></td><td>always: there are no logical pathnames</td></tr>
+    </table>
+    <ul>
+      <li><strong>Making one.</strong> <code>make-pathname</code> puts a pathname together from its parts, and takes the parts that you leave out from <code>:defaults</code>. <code>merge-pathnames</code> does the same for a whole name, and puts a relative directory below the other name's directory. <code>parse-namestring</code> reads a pathname from part of a string.</li>
+      <li><strong>Writing one.</strong> <code>namestring</code> gives the whole name as a string, <code>file-namestring</code> the name and the type, <code>directory-namestring</code> the directories, and <code>enough-namestring</code> the shortest name that still finds the file from another one. <code>princ</code> writes the name alone, and <code>prin1</code> writes it with <code>#P</code>, so that it reads back as a pathname.</li>
+      <li><strong>Wild ones.</strong> A <code>*</code> for a name or a type is <code>:wild</code>, a directory <code>*</code> is <code>:wild</code>, <code>**</code> is <code>:wild-inferiors</code>, and <code>..</code> is <code>:up</code>. <code>wild-pathname-p</code> says whether a pathname stands for more than one file, and <code>pathname-match-p</code> whether a pathname is one of them. A function that wants one file refuses a wild name with a <code>file-error</code>.</li>
+      <li><strong>Everywhere a name goes.</strong> <code>open</code>, <code>load</code>, <code>probe-file</code>, <code>directory</code>, <code>delete-file</code> and <code>rename-file</code> take a string, a pathname or a stream that <code>open</code> made, which stands for its file. <code>(pathname stream)</code> gives the pathname that a stream was opened with.</li>
+      <li><strong>Names that start somewhere else.</strong> <code>*default-pathname-defaults*</code> begins as a pathname with nothing in it. Bind it to a directory, and every name that you give a file function is merged with it first. <code>(user-homedir-pathname)</code> is <code>#P"/home/"</code>.</li>
+      <li><strong>When it goes wrong.</strong> A file that is not there, a file that is there already and a wild name are errors of the type <code>file-error</code>, and <code>file-error-pathname</code> gives the pathname.</li>
+    </ul>
+
+    <h3 id="bytes">Bytes, and where a stream is</h3>
+<pre class="session">&gt; (with-open-file (out "/home/dots.bin" :direction :output
+                        :element-type '(unsigned-byte 8))
+    (write-byte 137 out) (write-sequence '(80 78 71) out) (file-length out))
+4
+&gt; (with-open-file (in "/home/dots.bin" :element-type '(unsigned-byte 8))
+    (list (read-byte in) (file-position in) (file-position in 3) (read-byte in)
+          (read-byte in nil 'no-more)))
+(137 1 T 71 NO-MORE)
+&gt; (with-open-file (in "/home/dots.bin" :element-type '(unsigned-byte 8))
+    (let ((bytes (make-array (file-length in))))
+      (list (read-sequence bytes in) bytes)))
+(4 #(137 80 78 71))
+&gt; (with-open-file (out "/home/list.txt" :direction :output :if-exists :supersede)
+    (write-line "tea" out) (write-line "café" out)
+    (list (file-position out) (file-string-length out "é")))
+(10 2)
+&gt; (with-open-file (in "/home/list.txt")
+    (list (file-length in) (read-line in) (file-position in) (file-position in 7)
+          (read-char in)))
+(10 "tea" 4 T #\é)
+&gt; (with-open-file (out "/home/list.txt" :direction :output :if-exists :append)
+    (file-position out 0) (write-string "Tea" out) (file-position out))
+3
+&gt; (with-open-file (in "/home/list.txt") (list (read-line in) (read-line in)))
+("Tea" "café")
+&gt; (list (delete-file "/home/dots.bin") (delete-file #P"/home/list.txt"))
+(T T)</pre>
+    <p>A file is bytes. <code>open</code> with <code>:element-type '(unsigned-byte 8)</code> gives a stream of them: <code>read-byte</code> takes the next one, <code>write-byte</code> writes one, and <code>read-sequence</code> and <code>write-sequence</code> move a vector or a list of them at once. Such a stream refuses <code>read-char</code> and <code>format</code>, and a stream of characters refuses <code>read-byte</code>.</p>
+    <ul>
+      <li><strong>Other sizes.</strong> The element type can be any type of integers that has a size: <code>(unsigned-byte 16)</code>, <code>(signed-byte 8)</code>, <code>(mod 300)</code>. An integer takes one, two, four or eight bytes of the file, the lowest byte first, and <code>stream-element-type</code> says which size the stream took. <code>write-byte</code> refuses an integer that does not fit.</li>
+      <li><strong>Where a stream is.</strong> <code>file-position</code> says how many bytes of the file lie before the next one, and for a stream of longer integers how many of those. With a second argument it moves the stream: <code>:start</code>, <code>:end</code> or a place. <code>file-length</code> says how long the file is, counted the same way. A stream that you write to counts what you wrote so far, and writes over what is there once you move it back.</li>
+      <li><strong>Text counts in bytes too.</strong> The text of a file is UTF-8, so a letter beyond ASCII takes two bytes or more: <code>é</code> takes two. <code>file-string-length</code> says how many bytes a string or a character takes, and <code>stream-external-format</code> answers <code>:utf-8</code> for a file. You can only move a stream of characters to a byte where a character begins.</li>
+      <li><strong>Streams that are no files.</strong> <code>file-position</code> counts the characters of a string stream, and answers <code>NIL</code> for a stream that has no place, the terminal for one. <code>file-length</code> wants a stream that <code>open</code> made.</li>
     </ul>
 
     <h3 id="work">A disk of your own</h3>
@@ -1819,7 +1899,7 @@ files: names are looked up on the first of these volumes</code></pre>
     (format out "(defun mine () ~S)~%" "kept on a disk of my own"))
 NIL
 &gt; (directory "2:/*")
-("2:/mine.lisp")
+(#P"2:/mine.lisp")
 &gt; (load "2:/mine.lisp")
 T
 &gt; (mine)
@@ -1832,16 +1912,16 @@ T
 <pre class="session">&gt; (clara:copy-file "/hello.lisp" "2:/hello.lisp")
 "2:/hello.lisp"
 &gt; (directory "2:/*")
-("2:/hello.lisp" "2:/mine.lisp")
+(#P"2:/hello.lisp" #P"2:/mine.lisp")
 &gt; (clara:copy-file "/hello.lisp" "1:/HELLO.LISP")
 error: /hello.lisp and 1:/HELLO.LISP are one file</pre>
     <p>A name that says no volume is looked up on the one that <code>clara.fat:*volume*</code> holds, which is the first as the machine starts; <code>(clara.fat:volumes)</code> gives the volumes themselves, in the same order. To work on your disk for a while, set the variable to yours: then every name without a number is looked up there, in every thread, so <a href="#applications">Emma and Jaid</a>, the editor and the file browser, open and save there when they are told such a name. A <code>let</code> around a form does the same for the forms inside it and for nothing else.</p>
 <pre class="session">&gt; (progn (setq clara.fat:*volume* (second (clara.fat:volumes))) (directory "/*"))
-("/hello.lisp" "/mine.lisp")
+(#P"/hello.lisp" #P"/mine.lisp")
 &gt; (list (clara:save-image) (probe-file "/clara/clara.image") (directory "1:/hello*"))
-("/clara/clara.image" NIL ("1:/hello.lisp"))
+("/clara/clara.image" NIL (#P"1:/hello.lisp"))
 &gt; (progn (setq clara.fat:*volume* (first (clara.fat:volumes))) (directory "/*"))
-("/clara/" "/EFI/" "/hello.lisp" "/home/")</pre>
+(#P"/clara/" #P"/EFI/" #P"/hello.lisp" #P"/home/")</pre>
     <p>Two things do not follow the variable, as the form in the middle shows for the first, and a name that says its volume does not either. <a href="#image">The world is saved</a> on the disk that the machine was started from, since that is where a machine looks for one, and <a href="#home">what you define is written down</a> there as well. The applications start either way: the system finds its own files where it started from.</p>
     <p>The next time the machine starts, your disk is as you left it, whatever became of the system's in the meantime. A world that was made anew, by <a href="#upgrade">a newer system</a> for one, has what you defined at a prompt, and not what a file of this disk defined. One line brings that back, at a prompt or in <a href="#init"><code>/home/init.lisp</code></a>:</p>
 <pre class="session again">&gt; (load "2:/mine.lisp")
@@ -1876,7 +1956,7 @@ NIL
 &gt; (list (depth) (point-x (make-point :x 1)) (unless-zero 2 'two))
 (0 1 TWO)
 &gt; (probe-file "/clara/clara.image")
-"/clara/clara.image"</pre>
+#P"/clara/clara.image"</pre>
 
     <h3 id="saved">What comes back, and what does not</h3>
     <ul>
@@ -1955,7 +2035,7 @@ AREA
     (* width height))
 AREA
 &gt; (probe-file "/home/defined.lisp")
-"/home/defined.lisp"</pre>
+#P"/home/defined.lisp"</pre>
     <p>The file has the second <code>area</code>, comment and all, where the first one stood:</p>
 <pre><code>;;;; What was defined at the prompt, as it was typed. ClaraOS writes a form
 ;;;; here when it has been evaluated, in the place of an earlier one that
@@ -3470,7 +3550,7 @@ error: nothing is mapped at #x0</pre>
     <p class="names"><code>format</code> <code>formatter</code> <code>print</code> <code>prin1</code> <code>princ</code> <code>prin1-to-string</code> <code>princ-to-string</code> <code>write</code> <code>write-to-string</code> <code>*print-escape*</code> <code>*print-readably*</code> <code>*print-base*</code> <code>*print-radix*</code> <code>*print-case*</code> <code>*print-gensym*</code> <code>*print-array*</code> <code>*print-level*</code> <code>*print-length*</code> <code>write-string</code> <code>write-char</code> <code>write-line</code> <code>terpri</code> <code>fresh-line</code> <code>finish-output</code> <code>force-output</code> <code>clear-output</code> <code>read</code> <code>read-preserving-whitespace</code> <code>read-char</code> <code>unread-char</code> <code>peek-char</code> <code>read-char-no-hang</code> <code>listen</code> <code>clear-input</code> <code>read-line</code> <code>read-sequence</code> <code>write-sequence</code> <code>read-from-string</code> <code>*read-eval*</code> <code>*read-suppress*</code> <code>*read-base*</code> <code>read-delimited-list</code> <code>*readtable*</code> <code>readtable</code> <code>readtablep</code> <code>copy-readtable</code> <code>readtable-case</code> <code>with-standard-io-syntax</code> <code>y-or-n-p</code> <code>yes-or-no-p</code> <code>*standard-output*</code> <code>*standard-input*</code> <code>*terminal-io*</code> <code>*query-io*</code> <code>*debug-io*</code> <code>*error-output*</code> <code>*trace-output*</code> <code>**</code> <code>***</code> <code>++</code> <code>+++</code> <code>//</code> <code>///</code> <code>streamp</code> <code>open-stream-p</code> <code>input-stream-p</code> <code>output-stream-p</code> <code>interactive-stream-p</code> <code>stream-element-type</code> <code>make-string-output-stream</code> <code>get-output-stream-string</code> <code>with-output-to-string</code> <code>make-string-input-stream</code> <code>with-input-from-string</code> <code>with-open-stream</code> <code>make-synonym-stream</code> <code>synonym-stream-symbol</code> <code>make-two-way-stream</code> <code>two-way-stream-input-stream</code> <code>two-way-stream-output-stream</code> <code>make-broadcast-stream</code> <code>broadcast-stream-streams</code> <code>make-concatenated-stream</code> <code>concatenated-stream-streams</code> <code>make-echo-stream</code> <code>echo-stream-input-stream</code> <code>echo-stream-output-stream</code></p>
 
     <h3>Files</h3>
-    <p class="names"><code>open</code> <code>close</code> <code>with-open-file</code> <code>probe-file</code> <code>directory</code> <code>delete-file</code> <code>rename-file</code> <code>load</code> <code>*load-pathname*</code> <code>*load-truename*</code> <code>*default-pathname-defaults*</code> <code>merge-pathnames</code> <code>namestring</code> <code>truename</code></p>
+    <p class="names"><code>open</code> <code>close</code> <code>with-open-file</code> <code>probe-file</code> <code>directory</code> <code>delete-file</code> <code>rename-file</code> <code>load</code> <code>*load-pathname*</code> <code>*load-truename*</code> <code>*default-pathname-defaults*</code> <code>merge-pathnames</code> <code>namestring</code> <code>truename</code> <code>pathname</code> <code>pathnamep</code> <code>make-pathname</code> <code>parse-namestring</code> <code>pathname-host</code> <code>pathname-device</code> <code>pathname-directory</code> <code>pathname-name</code> <code>pathname-type</code> <code>pathname-version</code> <code>file-namestring</code> <code>directory-namestring</code> <code>host-namestring</code> <code>enough-namestring</code> <code>wild-pathname-p</code> <code>pathname-match-p</code> <code>user-homedir-pathname</code> <code>logical-pathname</code> <code>translate-logical-pathname</code> <code>file-error</code> <code>file-error-pathname</code> <code>file-position</code> <code>file-length</code> <code>file-string-length</code> <code>read-byte</code> <code>write-byte</code> <code>stream-external-format</code></p>
 
     <h3>The system</h3>
     <p class="names"><code>room</code> <code>time</code> <code>sleep</code> <code>get-internal-real-time</code> <code>get-universal-time</code> <code>decode-universal-time</code> <code>get-decoded-time</code> <code>internal-time-units-per-second</code> <code>*features*</code> <code>lisp-implementation-type</code> <code>lisp-implementation-version</code></p>

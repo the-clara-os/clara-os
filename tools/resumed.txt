@@ -229,7 +229,7 @@ OK
     (>= (- (get-internal-real-time) before) 4))
 T
 > (list (probe-file "/clara/CLARA.IMAGE") (probe-file "/notes.txt") (probe-file "/clara/unfinished.txt"))
-("/clara/clara.image" NIL NIL)
+(#P"/clara/clara.image" NIL NIL)
 > (with-open-file (in "/clara/a file with a long name.text") (list (read-line in) (read-line in)))
 ("line 0 of 300" "line 1 of 300")
 > (list (load "/clara/kept.lisp") (load "/clara/listener.lisp"))

@@ -3443,3 +3443,75 @@ KEY-OPT
   :stored)) (error () :refused)) (handler-case (eval '(progn (setf (getf p) 5) :stored)) (error () :refused))
   p))
 (:REFUSED :REFUSED (A 1))
+> (let ((p (pathname "/home/notes.txt"))) (list (pathnamep p) (pathnamep "/home/notes.txt") (pathname-directory p)
+  (pathname-name p) (pathname-type p) (namestring p) (eq p (pathname p))))
+(T NIL (:ABSOLUTE "home") "notes" "txt" "/home/notes.txt" T)
+> (mapcar (lambda (name) (list (pathname-directory name) (pathname-name name) (pathname-type name))) '("sub/a.b.c"
+  ".emacs" "/" "" "/a/../b//c/x." "*.lisp" "/a/*/**/b"))
+(((:RELATIVE "sub") "a.b" "c") (NIL ".emacs" NIL) ((:ABSOLUTE) NIL NIL) (NIL NIL NIL) ((:ABSOLUTE "a" :UP "b" "c") "x" "") (NIL :WILD "lisp") ((:ABSOLUTE "a" :WILD :WILD-INFERIORS) "b" NIL))
+> (list (prin1-to-string (pathname "/home/a b.txt")) (princ-to-string (pathname "a.txt")) (format nil "~A ~S"
+  (pathname "x") (pathname "x")))
+("#P\"/home/a b.txt\"" "a.txt" "x #P\"x\"")
+> (let ((p (read-from-string "#P\"/home/notes.txt\""))) (list (pathnamep p) (equal p (pathname "/home/notes.txt"))
+  (equal p (pathname "/home/Notes.txt")) (equal p (pathname "/home/notes.md")) (equalp p (pathname
+  "/HOME/NOTES.TXT")) (= (sxhash p) (sxhash (pathname "/home/notes.txt"))) '(#+no-such-feature #P"/left/out" 1)))
+(T T NIL NIL NIL T (1))
+> (let ((table (make-hash-table :test 'equal))) (setf (gethash #P"/a/b.txt" table) 1) (list (gethash (pathname
+  "/a/b.txt") table) (gethash "/a/b.txt" table) (type-of #P"a") (typep #P"a" 'pathname) (typep "a" 'pathname)))
+(1 NIL PATHNAME T NIL)
+> (list (make-pathname :name "notes" :type "txt") (make-pathname :directory '(:absolute "home") :name "notes")
+  (make-pathname :directory "home") (make-pathname :type "md" :defaults "/home/notes.txt") (make-pathname :name :wild
+  :type :wild :defaults "/home/") (make-pathname :directory '(:relative "a" :up "b")) (make-pathname :name "NOTES"
+  :directory '(:absolute "HOME" "Sub") :case :common) (make-pathname :directory :wild) (make-pathname :name "x"
+  :defaults "/home/notes.txt") (namestring (pathname "/a/**/b")))
+(#P"notes.txt" #P"/home/notes" #P"/home/" #P"/home/notes.md" #P"/home/*.*" #P"a/../b/" #P"/home/Sub/notes" #P"/**/" #P"/home/x.txt" "/a/**/b")
+> (list (pathname-name "/home/Notes.TXT" :case :common) (pathname-name "/home/notes.txt" :case :common)
+  (pathname-type "/home/notes.TXT" :case :common)
+  (pathname-directory "/Home/SUB/x" :case :common) (pathname-version (make-pathname :name "a")) (pathname-device
+  "/home/notes.txt") (pathname-version "/home/notes.txt"))
+("Notes" "NOTES" "txt" (:ABSOLUTE "Home" "sub") NIL NIL :NEWEST)
+> (list (merge-pathnames "names.txt" "/home/microgpt.lisp") (merge-pathnames "sub/a.b" "/x/y.lisp") (merge-pathnames
+  "../a.b" "/x/y/z.lisp") (merge-pathnames (make-pathname :directory '(:relative :back "q") :name "a") "/x/y/z.lisp")
+  (merge-pathnames (make-pathname :type "txt") "/home/a.lisp") (let ((*default-pathname-defaults* (pathname
+  "/home/"))) (merge-pathnames "a.txt")))
+(#P"/home/names.txt" #P"/x/sub/a.b" #P"/x/y/../a.b" #P"/x/q/a.lisp" #P"/home/a.txt" #P"/home/a.txt")
+> (list (file-namestring "/home/notes.txt") (file-namestring "/home/") (directory-namestring "/home/notes.txt")
+  (directory-namestring "notes.txt") (host-namestring "/home/notes.txt") (enough-namestring "/home/sub/notes.txt"
+  "/home/") (enough-namestring "/home/notes.txt" "/etc/") (enough-namestring "/home/notes.txt" "/home/x.lisp"))
+("notes.txt" "" "/home/" "" "" "sub/notes.txt" "/home/notes.txt" "notes.txt")
+> (list (multiple-value-list (parse-namestring "/home/notes.txt")) (multiple-value-list (parse-namestring (pathname
+  "abc") nil (pathname "") :start 1)) (multiple-value-list (parse-namestring "" nil)) (handler-case
+  (parse-namestring "a" "no-such-host") (error () :no-host)))
+((#P"/home/notes.txt" 15) (#P"abc" 1) (#P"" 0) :NO-HOST)
+> (list (wild-pathname-p "/home/*.txt") (wild-pathname-p "/home/a.txt") (wild-pathname-p "/home/a*b.txt")
+  (pathname-match-p "/home/a.txt" "/home/") (pathname-match-p "/home/a.txt" "/home/*") (mapcar (lambda (key)
+  (wild-pathname-p
+  "/a/*/b.*" key)) '(:host :device :directory :name :type :version)) (pathname-match-p "/home/a.txt"
+  "/home/*.txt")
+  (pathname-match-p "/home/a.txt" "/home/*.md") (pathname-match-p "/home/sub/a.txt" "/home/**/*.txt")
+  (pathname-match-p "/etc/a.txt" "/home/*.*"))
+(T NIL T T T (NIL NIL T NIL T NIL) T NIL T NIL)
+> (list (handler-case (pathname 3) (type-error (c) (type-error-datum c))) (handler-case (make-pathname :name 3)
+  (type-error (c) (type-error-datum c))) (handler-case (wild-pathname-p "a" :middle) (type-error (c)
+  (type-error-datum c))) (file-error-pathname (make-condition 'file-error :pathname "x")) (typep (make-condition
+  'file-error :pathname "x") 'error))
+(3 3 :MIDDLE "x" T)
+> (with-input-from-string (s "abcdef" :start 2) (list (file-position s) (read-char s) (file-position s) (progn
+  (file-position s 3) (read-char s)) (progn (file-position s :start) (read-char s)) (progn (file-position s :end)
+  (read-char s nil :end))))
+(0 #\c 1 #\f #\c :END)
+> (list (with-output-to-string (s) (write-string "abc" s) (prin1 (file-position s) s)) (file-position
+  (make-broadcast-stream)) (file-position (make-broadcast-stream) 0) (file-length (make-broadcast-stream))
+  (file-string-length (make-broadcast-stream) "abc") (stream-external-format (make-broadcast-stream))
+  (file-position (make-concatenated-stream)) (stream-element-type (make-string-input-stream "abc")))
+("abc3" 0 T 0 1 :DEFAULT NIL CHARACTER)
+> (list (handler-case (file-length (make-string-input-stream "abc")) (type-error () :no-file)) (handler-case
+  (file-position (make-string-input-stream "abc") -1) (type-error (c) (type-error-datum c))) (handler-case (read-byte
+  (make-string-input-stream "abc")) (error () :no-bytes)) (handler-case (write-byte 65 (make-string-output-stream))
+  (error () :no-bytes)) (handler-case (file-position 3) (type-error (c) (type-error-datum c))) (handler-case
+  (file-string-length (make-broadcast-stream) 3) (type-error (c) (type-error-datum c))))
+(:NO-FILE -1 :NO-BYTES :NO-BYTES 3 3)
+> (list (class-name (class-of (pathname "a"))) (typep (pathname "a") 'structure-object) (subtypep
+  'logical-pathname 'pathname) (typep (pathname "a") 'logical-pathname) (pathnamep (translate-logical-pathname
+  "/home/a.txt")))
+(PATHNAME NIL T NIL T)

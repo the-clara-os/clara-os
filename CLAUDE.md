@@ -1911,9 +1911,9 @@ Rules:
     and four hundred places among them, as ROADMAP.md says it was
     done. The printer's digits come from the same routine with no
     place, so a mistake there shows in every float that is printed.
-  - A file's name is a string, and MERGE-PATHNAMES, NAMESTRING and
-    TRUENAME give strings. Nothing in the world's files may count on a
-    pathname as an object (#423).
+  - Since 0.0.177 a file's name is a pathname as well as a string
+    ("Pathnames", below): MERGE-PATHNAMES and TRUENAME give pathnames,
+    and NAMESTRING gives the string.
 - Questions, and the integer in a string (Julio's issues #222, #233 and
   #234; DESIGN.md has what was decided). `*TERMINAL-IO*` holds the stream
   of the terminal that a thread is at (since 0.0.153; `*QUERY-IO*` held
@@ -1960,6 +1960,12 @@ Rules:
     kernel/lisp/print.c reads the ninth and the tenth, `kind` and `of`,
     and writes a stream as `#<KIND {address}>`. A slot more, or one that
     moves, changes both files.
+  - `of` holds more than the streams that a stream stands for. A stream
+    that OPEN made keeps a vector of seven there (below, "Bytes and
+    the place of a stream"). A string stream that reads keeps the place
+    where it began, and one that writes to a string with a fill pointer
+    keeps that string. FILE-POSITION reads all three. The printer
+    writes `of` only when it is a symbol.
   - Every function that reads or writes begins with `%input` or
     `%output`. They follow synonym and two-way streams to the stream
     that reads or writes (`%leads-to`). A new function for streams
@@ -3861,6 +3867,10 @@ Rules:
     after it is one Enter more: mine opened the renamed file in Emma.
 - RENAME-FILE (lisp/boot.lisp) asks the eighth function of
   CLARA:PROVIDE-FILES, `:rename`, which is `clara.fat:move-file`.
+  - RENAME-FILE merges the new name with the old one first
+    (MERGE-PATHNAMES), so a new name without a type keeps the old type.
+    A caller that wants no type says `:type :unspecific`, as Jaid's
+    `rename` does.
   - MOVE-FILE writes the new entry before it deletes the old one, so a
     machine that stops between the two has the file under both names.
     Keep that order.
@@ -4020,6 +4030,67 @@ Rules:
   (`(time (load (clara.system:system-file "emma.lisp")))` in the world
   that the first session saved, on the kernel before and the kernel
   after).
+- Pathnames (issue #423; DESIGN.md has what I decided, "Pathnames").
+  - PATHNAME is a structure of eight slots (lisp/boot.lisp,
+    "Pathnames"): the six parts, the namestring, and whether the
+    namestring reads back as the same pathname. Three places in C know
+    it by its name and its length: `print_structure`
+    (kernel/lisp/print.c) writes `#P` and the seventh slot, and refuses
+    under `*PRINT-READABLY*` when the eighth is NIL; `read_sharp`
+    (kernel/lisp/read.c) calls PATHNAME for `#P`; and `is_pathname`
+    (kernel/lisp/builtin.c) is what EQUAL, EQUALP and the hash ask. A
+    slot more changes all of them.
+  - Make a pathname with `%pathname-of` when its parts come from a
+    string, and with `%made-pathname` when a program gives them, as
+    MAKE-PATHNAME and MERGE-PATHNAMES do. Both work the namestring out,
+    and the second holds it against the parts. Never call
+    `%new-pathname`, and change no pathname afterwards.
+  - A function that takes the name of a file calls `%file-name` on it
+    first, which gives the string for the file system: of a string, a
+    pathname or a stream that OPEN made, merged with
+    `*DEFAULT-PATHNAME-DEFAULTS*` once that is bound. A function that
+    answers with the name of a file answers with `(pathname name)`.
+  - A file of the world that wants such an answer as a string calls
+    NAMESTRING on it. Jaid's `names-in` and `found` do. Under SBCL the
+    pathnames are the host's, so the host tests put their own functions
+    into `clara.jaid::*names*` and `*found*`.
+  - A text of the self-test about pathnames goes into `compilations`
+    (kernel/lisp/lisp.c). PATHNAME costs some thirty calls, and each
+    call is a collection in the GC stress boot's first pass.
+  - No text of the self-test reaches the file system. PROBE-FILE,
+    TRUENAME and OPEN refuse a wild name before they ask it, which is
+    how the self-test holds their FILE-ERROR.
+  - An answer of a session that has a file's name in it prints
+    `#P"..."`. A session that holds what DIRECTORY gives against
+    strings maps NAMESTRING over it first: an `until` that compares a
+    pathname with a string answers NEVER after its 400 looks.
+  - tools/language.txt holds the functions that take a name apart,
+    which SBCL answers alike. Nothing there opens a file or asks
+    DIRECTORY: under SBCL those are the Mac's files. PATHNAME-HOST,
+    `*DEFAULT-PATHNAME-DEFAULTS*` itself and USER-HOMEDIR-PATHNAME
+    differ from SBCL by design, and stay out too.
+- Bytes and the place of a stream (issue #505; DESIGN.md has what I
+  decided, "Bytes, and where a stream is").
+  - A stream that OPEN made keeps what it knows of its file in a
+    vector of seven, in its slot `of`. The comment above
+    `%element-width` (lisp/boot.lisp, "Files") lists the seven. A stream
+    of bytes has no text and no function to write with, so `%input` and
+    `%output` refuse it, in words that name READ-BYTE and WRITE-BYTE.
+  - A function for streams that takes a stream of bytes as well asks
+    `%bytes-p` before it calls `%input` or `%output`, as READ-SEQUENCE,
+    WRITE-SEQUENCE and FINISH-OUTPUT do.
+  - A place is counted in bytes, and in integers for a stream of
+    bytes. `%bytes-between` and `%character-at` go between bytes and
+    characters of a text.
+  - CLARA:PROVIDE-FILES takes `:read`, its ninth function:
+    `clara.fat:read-file`, the file in page frames. `%file-bytes`
+    copies them into a string and gives the frames back in an
+    UNWIND-PROTECT, as every caller of that function has to.
+  - SBCL never loads lisp/boot.lisp, so no host test reaches OPEN's
+    streams. tools/session.txt writes and reads a file of bytes and
+    moves a stream on every machine of `make test`, and the manual's
+    session does on its own boot. Change both when a stream of bytes
+    changes.
 - What an application does with a file it does with the language: OPEN,
   READ-LINE, PROBE-FILE, DIRECTORY, DELETE-FILE. So it only ever sees what
   lisp/boot.lisp makes of the file system, on ClaraOS, and that side is

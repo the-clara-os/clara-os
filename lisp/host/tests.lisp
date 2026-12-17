@@ -16585,6 +16585,16 @@
     (typed 13)
     (check '((("../" "sub/" "b.txt" "c.txt") 3) "renamed a.text to c.txt")
            (list (browser-state browser) (clara.jaid::browser-message browser)))
+    ;; A name without a type is the file's whole new name. RENAME-FILE fills in what a new name
+    ;; leaves out from the old one, the type too, so Jaid says that there is to be none.
+    (typed 14 8 8 8 8 13)
+    (check (list '(("../" "sub/" "b.txt" "c") 3) "renamed c.txt to c" nil t)
+           (list (browser-state browser) (clara.jaid::browser-message browser)
+                 (probe-file (concatenate 'string place "c.txt"))
+                 (and (probe-file (concatenate 'string place "c")) t)))
+    (typed 14 ".txt" 13)
+    (check '((("../" "sub/" "b.txt" "c.txt") 3) "renamed c to c.txt")
+           (list (browser-state browser) (clara.jaid::browser-message browser)))
     ;; Its own name is nothing to do. A name that another file has is not taken, nor one
     ;; with a slash in it; and a directory is not renamed from here.
     (typed 14 13)
@@ -16853,7 +16863,7 @@ second
     (check '(1 0) (list (clara.jaid::browser-picked browser) (browser-wrong browser))))
   (clara.windows:close-window window))
 
-(setq clara.jaid::*found* #'probe-file
+(setq clara.jaid::*found* #'clara.jaid::found
       clara.jaid::*cut* nil)
 (clara.windows:stop)
 (setq clara.jaid::*names* #'clara.jaid::names-in)

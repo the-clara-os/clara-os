@@ -474,11 +474,11 @@ error: interrupted from the keyboard
 ^M mouse_button 1
 (30 20 1)
 > (list (directory "/e*") (directory "/clara/*") (directory "/clara/{{system}}/b*.LISP") (directory "/nowhere/*"))
-(("/EFI/") ("/clara/{{system}}/") ("/clara/{{system}}/boot.lisp") NIL)
+((#P"/EFI/") (#P"/clara/{{system}}/") (#P"/clara/{{system}}/boot.lisp") NIL)
 > (list (clara.system:system) (clara.system:system-file "boot.lisp") (probe-file "/clara") (probe-file "/clara/nothing.lisp"))
-("{{system}}" "/clara/{{system}}/boot.lisp" "/clara/" NIL)
+("{{system}}" "/clara/{{system}}/boot.lisp" #P"/clara/" NIL)
 > (list (probe-file "/CLARA/{{system}}/Listener.lisp") (eq (clara.system:boot-volume) (car (clara.fat:volumes))))
-("/CLARA/{{system}}/listener.lisp" T)
+(#P"/CLARA/{{system}}/listener.lisp" T)
 > (let ((queue (clara.disk::disk-queue (clara.fat::volume-disk (clara.system:boot-volume)))) (ends nil))
     (dolist (stop (list #'clara:destroy-thread #'clara:interrupt-thread))
       (let ((thread (clara:make-thread
@@ -582,13 +582,13 @@ tls: this system trusts {{roots}} certificates to say who a machine is
 > (load (clara.system:system-file "self-test.lisp"))
 error: CAR wants a list, and NOT-A-LIST is not one, in the form at line 15 of /clara/{{system}}/self-test.lisp
 > (list clara.loaded::*named* *load-pathname* *load-truename*)
-(("/clara/{{system}}/self-test.lisp" "/clara/{{system}}/self-test.lisp") NIL NIL)
+((#P"/clara/{{system}}/self-test.lisp" #P"/clara/{{system}}/self-test.lisp") NIL NIL)
 > (load "/clara/self-test.lisp")
 error: CAR wants a list, and NOT-A-LIST is not one, in the form at line 15 of self-test.lisp
 > (load "/clara/nothing.lisp")
 error: LOAD finds no file "/clara/nothing.lisp": no disk has it, and \clara had none of that name at boot
 > (directory "/efi/boot/boot*")
-("/efi/boot/BOOTAA64.EFI" "/efi/boot/BOOTX64.EFI")
+(#P"/efi/boot/BOOTAA64.EFI" #P"/efi/boot/BOOTX64.EFI")
 > (let ((entry (find-if (lambda (entry) (string= (clara.fat:entry-name entry) "boot.lisp")) (clara.fat:entries "/clara/{{system}}"))))
     (list (clara.fat:entry-directory-p entry) (> (clara.fat:entry-size entry) 30000)))
 (NIL T)
@@ -620,7 +620,7 @@ NO-STREAM
     (dotimes (i 300) (format out "line ~D of 300~%" i)))
 NIL
 > (list (probe-file "/CLARA/A File With A Long Name.TEXT") (length (clara.fat:file-text "/clara/afilew~1.tex")))
-("/CLARA/a file with a long name.text" 4690)
+(#P"/CLARA/a file with a long name.text" 4690)
 > (handler-case (with-open-file (out "/clara/unfinished.txt" :direction :output) (write-line "begun" out) (car 5))
     (error () (probe-file "/clara/unfinished.txt")))
 NIL
@@ -634,31 +634,31 @@ error: there is no file /notes.txt
         (with-open-file (out "/other.txt" :direction :output) (write-line "another" out)))
 ("what it holds" "another")
 > (multiple-value-list (rename-file "/first.txt" "second name.txt"))     ; a file gets another name, in the directory it is in
-("/second name.txt" "/first.txt" "/second name.txt")
+(#P"/second name.txt" #P"/first.txt" #P"/second name.txt")
 > (list (probe-file "/first.txt")                                        ; its own name in other letters is taken
         (multiple-value-list (rename-file "/SECOND NAME.TXT" "/Second Name.txt")) (directory "/*.txt"))
-(NIL ("/Second Name.txt" "/second name.txt" "/Second Name.txt") ("/other.txt" "/Second Name.txt"))
+(NIL (#P"/Second Name.txt" #P"/second name.txt" #P"/Second Name.txt") (#P"/other.txt" #P"/Second Name.txt"))
 > (list (clara.fat:make-directory "/box") (multiple-value-list (rename-file "/box" "crate"))) ; a directory, where it is
-("/box" ("/crate" "/box/" "/crate/"))
+("/box" (#P"/crate" #P"/box/" #P"/crate/"))
 > (list (multiple-value-list (rename-file "/Second Name.txt" "/crate/third.txt"))  ; and a file goes into another directory
         (directory "/crate/*") (directory "/*.txt"))                               ; of its volume
-(("/crate/third.txt" "/Second Name.txt" "/crate/third.txt") ("/crate/third.txt") ("/other.txt"))
+((#P"/crate/third.txt" #P"/Second Name.txt" #P"/crate/third.txt") (#P"/crate/third.txt") (#P"/other.txt"))
 > (with-open-file (in "/crate/third.txt") (read-line in))
 "what it holds"
 NIL
 > (list (rename-file "/crate/third.txt" "fourth.txt")                    ; a new name without a directory is in the
         (rename-file "/crate/FOURTH.TXT" "third.txt"))                   ; directory of the old one
-("/crate/fourth.txt" "/crate/third.txt")
+(#P"/crate/fourth.txt" #P"/crate/third.txt")
 > (rename-file "/other.txt" "/crate/THIRD.TXT")
 error: there is /crate/THIRD.TXT already
 > (rename-file "/crate" "/clara/crate")
 error: /crate is a directory, and stays in the directory that it is in
 > (rename-file "/nothing.txt" "something.txt")
 error: there is no file /nothing.txt
-> (rename-file "/crate/third.txt" "not: a name")
-error: "not: a name" cannot be the name of a file: it has #\: in it
+> (rename-file "/crate/third.txt" "not? a name")
+error: "not? a name.txt" cannot be the name of a file: it has #\? in it
 > (rename-file 'first "x")
-error: the name of a file is a string, and FIRST is not one
+error: FIRST names no file: a string, a pathname or a stream that OPEN made names one
 > (list (delete-file "/crate/third.txt") (delete-file "/other.txt") (clara.fat:remove-directory "/crate")
         (directory "/*.txt"))
 (T T "/crate" NIL)
@@ -667,7 +667,71 @@ error: the name of a file is a string, and FIRST is not one
             "written by ClaraOS"))
 NIL
 > (list (load "/clara/KEPT.lisp") *from-a-file* *its-names*)
-(T "written by ClaraOS" ("/clara/KEPT.lisp" "/clara/kept.lisp"))
+(T "written by ClaraOS" (#P"/clara/KEPT.lisp" #P"/clara/kept.lisp"))
+> (with-open-file (out "/bytes.bin" :direction :output :element-type '(unsigned-byte 8)) ; a file of bytes: a stream of
+    (write-byte 65 out) (write-byte 200 out) (write-sequence '(0 1 2 3 4) out :start 1 :end 4) ; them says where it is,
+    (list (finish-output out) (file-position out) (file-position out 0) (write-byte 66 out) (file-length out))) ; moves,
+(NIL 5 T 66 5)
+> (with-open-file (in "/bytes.bin" :element-type '(unsigned-byte 8))     ; and writes over what is there
+    (let ((rest (make-array 3)) (more (make-array 9 :initial-element 0)))
+      (list (stream-element-type in) (input-stream-p in) (output-stream-p in) (file-length in) (read-byte in)
+            (read-byte in) (file-position in) (read-sequence rest in) rest (read-byte in nil 'end) (file-position in 0)
+            (read-byte in) (file-position in 1) (read-sequence more in) more
+            (handler-case (file-position in 9) (error () 'past-the-end)))))
+((UNSIGNED-BYTE 8) T NIL 5 66 200 2 3 #(1 2 3) END T 66 T 4 #(200 1 2 3 0 0 0 0 0) PAST-THE-END)
+> (list (handler-case (with-open-file (in "/bytes.bin") (read-line in)) (error () 'no-text))
+        (with-open-file (in "/bytes.bin" :element-type '(unsigned-byte 8))
+          (handler-case (read-char in) (type-error () 'type-error) (error () 'no-characters)))
+        (with-open-file (in "/made.txt" :if-does-not-exist :create)
+          (list (read-line in nil 'empty) (file-length in)
+                (handler-case (read-byte in)
+                  (error (c) (and (search "a stream of bytes" (princ-to-string c)) 'no-bytes)))))
+        (handler-case (open "/made.txt" :external-format :latin-1) (error () 'utf-8-only))
+        (delete-file "/made.txt"))
+(NO-TEXT NO-CHARACTERS (EMPTY 0 NO-BYTES) UTF-8-ONLY T)
+> (with-open-file (out "/bytes.bin" :direction :output :if-exists :supersede :element-type '(signed-byte 16))
+    (write-byte -2 out) (write-byte 258 out)                               ; an integer of two bytes, the lowest first
+    (list (file-position out) (handler-case (write-byte 40000 out) (type-error (c) (type-error-datum c)))))
+(2 40000)
+> (list (with-open-file (in "/bytes.bin" :element-type '(signed-byte 16))
+          (list (file-length in) (read-byte in) (read-byte in) (file-position in 1) (read-byte in)))
+        (with-open-file (in "/bytes.bin" :element-type '(unsigned-byte 8))
+          (list (file-length in) (read-byte in) (read-byte in) (read-byte in) (read-byte in))))
+((2 -2 258 T 258) (4 254 255 2 1))
+> (with-open-file (out "/bytes.bin" :direction :output :if-exists :append :element-type '(unsigned-byte 8))
+    (list (file-position out) (write-byte 7 out) (file-length out)))       ; more bytes go behind the ones that are there
+(4 7 5)
+> (with-open-file (out "/bytes.bin" :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+    (dotimes (i 100) (write-byte i out)) (file-length out))                ; more of them than the stream had room for
+100
+> (with-open-file (in "/bytes.bin" :element-type '(unsigned-byte 8))
+    (let ((sum 0)) (dotimes (i 100) (setq sum (+ sum (read-byte in)))) (list sum (file-position in 50) (read-byte in))))
+(4950 T 50)
+> (with-open-file (out "/place.txt" :direction :output :if-exists :supersede) ; a stream of characters counts its place in
+    (write-string "aé€b" out)                                              ; bytes, of which a character can take several
+    (list (file-position out) (file-length out) (file-string-length out "é€") (file-position out 1)
+          (write-string "É" out) (file-position out)))
+(7 7 5 T "É" 3)
+> (with-open-file (in "/place.txt")
+    (list (file-length in) (read-char in) (file-position in) (read-char in) (file-position in) (file-position in 6)
+          (read-char in) (file-position in) (progn (file-position in 1) (file-position in))
+          (handler-case (file-position in 4) (error () 'inside-a-character))
+          (stream-external-format in) (pathname in) (truename in)))
+(7 #\a 1 #\É 3 T #\b 7 1 INSIDE-A-CHARACTER :UTF-8 #P"/place.txt" #P"/place.txt")
+> (list (multiple-value-list (rename-file "/place.txt" "moved"))          ; a new name takes the old one's type, unless it
+        (rename-file "/moved.txt" (make-pathname :name "plain" :type :unspecific)) ; says that it has none; and *.* fits a
+        (directory "/E*.*") (directory "/pl*"))                            ; name without a type as well
+((#P"/moved.txt" #P"/place.txt" #P"/moved.txt") #P"/plain" (#P"/EFI/") (#P"/plain"))
+> (list (handler-case (open "/no-such.txt") (file-error (c) (file-error-pathname c)))     ; a file that is not there, a name
+        (handler-case (truename "/no-such.txt") (file-error (c) (file-error-pathname c)))
+        (handler-case (delete-file "/no-such.txt") (file-error (c) (file-error-pathname c)))
+        (handler-case (rename-file "/no-such.txt" "other") (file-error (c) (file-error-pathname c)))
+        (handler-case (load "/no-such.lisp") (file-error (c) (file-error-pathname c)))
+        (handler-case (probe-file "/*.txt") (file-error (c) (file-error-pathname c)))     ; that stands for many, and names
+        (let ((*default-pathname-defaults* #P"/clara/"))                                   ; that begin somewhere else
+          (list (probe-file "kept.lisp") (truename #P"KEPT.LISP") (directory "k*.lisp")))
+        (list (delete-file "/bytes.bin") (delete-file #P"/plain")))
+(#P"/no-such.txt" #P"/no-such.txt" #P"/no-such.txt" #P"/no-such.txt" #P"/no-such.lisp" #P"/*.txt" (#P"/clara/kept.lisp" #P"/clara/kept.lisp" (#P"/clara/kept.lisp")) (T T))
 > (with-open-file (out "/clara/stress" :direction :output) (write-line "a collection at every safe point" out))
 "a collection at every safe point"
 > (with-open-file (out "/EFI/BOOT" :direction :output :if-exists :supersede) (write-line "never" out))
@@ -1055,7 +1119,7 @@ OK
 ^M sendkey backspace
 ^T named.lisp
 (OK NIL)
-> (until (equal (directory "/zz-*") '("/zz-named.lisP")))                ; the file has there to begin with. Its own name
+> (until (equal (mapcar #'namestring (directory "/zz-*")) '("/zz-named.lisP"))) ; the file has there to begin with. Its own name
 ^M sendkey ctrl-n
 ^M sendkey backspace
 ^T P

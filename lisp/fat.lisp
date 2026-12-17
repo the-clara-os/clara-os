@@ -1330,7 +1330,7 @@
          (setq *volume* (car *volumes*))
          (clara:provide-files :text #'file-text :names #'names :write #'write-file :delete #'remove-file
                               :image #'write-image :copy #'copy-file :volumes #'described
-                              :rename #'move-file)
+                              :rename #'move-file :read #'read-file)
          (when (cdr *volumes*)
            (format t "files: names are looked up on the first of these volumes~%")))
         (t

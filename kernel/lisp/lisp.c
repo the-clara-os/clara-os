@@ -2375,11 +2375,11 @@ static const struct {
       "error: CAR wants a list, and NOT-A-LIST is not one, in the form at line 15 of self-test.lisp" },
     { "(list (package-name *package*) clara.loaded::*reached*)",
       "(\"CLARA.SELF-TEST\" CLARA.LOADED::THE-FORM-BEFORE)" },
-    /* while it loads, the file's name is in two variables, as it was given and as it was found, for a file to
-       name what lies beside it; and they are NIL again afterwards. (Which directory the name has depends on who
-       loaded the file first, and a session says it to the letter.) */
-    { "(list (mapcar (lambda (name) (and (search \"self-test.lisp\" name) t)) clara.loaded::*named*) *load-pathname*"
-      " *load-truename*)",
+    /* while it loads, the file's pathname is in two variables, as it was given and as it was found, for a file
+       to name what lies beside it; and they are NIL again afterwards. (Which directory the name has depends on
+       who loaded the file first, and a session says it to the letter.) */
+    { "(list (mapcar (lambda (name) (and (pathnamep name) (search \"self-test.lisp\" (namestring name)) t))"
+      " clara.loaded::*named*) *load-pathname* *load-truename*)",
       "((T T) NIL NIL)" },
     /* the same file as the bytes that the handoff read: it begins with a comment */
     { "(multiple-value-bind (at bytes) (clara.unsafe:system-file \"SELF-TEST.lisp\")"
@@ -2472,8 +2472,8 @@ static const struct {
       "((\"/clara/\" \"boot.lisp\") (\"\" \"boot.lisp\") \"/clara\" \"\")" },
     { "(open \"/clara/boot.lisp\" :direction :io)",
       "error: OPEN: a file is opened for :INPUT or for :OUTPUT, and not for :IO" },
-    { "(open 'boot)", "error: the name of a file is a string, and BOOT is not one" },
-    { "(delete-file 'boot)", "error: the name of a file is a string, and BOOT is not one" },
+    { "(open 'boot)", "error: BOOT names no file: a string, a pathname or a stream that OPEN made names one" },
+    { "(delete-file 'boot)", "error: BOOT names no file: a string, a pathname or a stream that OPEN made names one" },
     { "(let ((in (make-string-input-stream \"a line\"))) (list (close in) (read-line in nil 'closed)))", "(T CLOSED)" },
     { "(let ((in (make-string-input-stream \"a line\"))) (list (close in :abort t) (read-line in nil 'closed)))",
       "(T CLOSED)" },
@@ -3382,11 +3382,10 @@ static const struct {
       " '*declaimed*))))",
       "(NIL :SPECIAL 1)" },
     /* a name is filled in from another: the directory, and what follows the last point, when it has none of
-       its own */
-    { "(list (merge-pathnames \"names.txt\" \"/home/microgpt.lisp\") (merge-pathnames \"names\""
-      " \"/home/microgpt.lisp\") (merge-pathnames \"/etc/\" \"/home/m.lisp\") (merge-pathnames \"sub/a.b\""
-      " \"/x/y.lisp\") (merge-pathnames \"a\") (namestring \"b\") *load-pathname* *load-truename*)",
-      "(\"/home/names.txt\" \"/home/names.lisp\" \"/etc/m.lisp\" \"/x/sub/a.b\" \"a\" \"b\" NIL NIL)" },
+       its own. (The rest of MERGE-PATHNAMES is among the compiled texts, where a pathname's many calls cost the
+       GC stress boot nothing.) */
+    { "(list (merge-pathnames \"names\" \"/home/microgpt.lisp\") *load-pathname* *load-truename*)",
+      "(#P\"/home/names.lisp\" NIL NIL)" },
     /* hash tables: a key is found again by the table's test, and with it whether it was there */
     { "(let ((h (make-hash-table :test 'equal))) (setf (gethash \"wte\" h) 1 (gethash '(1 2) h) 2) (list"
       " (multiple-value-list (gethash \"wte\" h)) (gethash (list 1 2) h) (multiple-value-list (gethash \"WTE\""
@@ -4654,6 +4653,90 @@ static const struct {
       " (\"two\" T) \"two\") (FOO \"foo \" (BAR BAZ) \"(bar baz)\" #\\Space \" \") (3 \"abc--\" \"abc\" NIL"
       " :END) (\"out\" NIL \"out12\" T #\\i T T T \"#<ECHO-STREAM \" T NIL T) :NOT-READ-FROM :NOT-WRITTEN-TO"
       " ECHO-STREAM)" },
+    /* a pathname (issue #423): PATHNAME takes a name apart into its volume, its directories, its name and its type,
+       the reader makes one after #P and the printer writes it so, EQUAL and a table of EQUAL keys go by the parts
+       and pass over the version, a string is no pathname, and a pathname whose namestring spells another one is not
+       written under *PRINT-READABLY* */
+    { "(funcall (compile nil '(lambda () (list (mapcar (lambda (name) (let ((p (pathname name))) (list"
+      " (pathname-device p) (pathname-directory p) (pathname-name p) (pathname-type p) (pathname-version p))))"
+      " '(\"2:/home/notes.txt\" \"sub/a.b.c\" \".emacs\" \"/\" \"\" \"/a/*/**/../x.*\" \"/a/b:c.d\")) (let ((p"
+      " (read-from-string \"#P\\\"/home/a b.txt\\\"\"))) (list (pathnamep p) (prin1-to-string p)"
+      " (princ-to-string p) (eq p (pathname p)) (equal p (pathname \"/home/a b.txt\")) (equal p (pathname"
+      " \"/home/A b.txt\")) (equalp p (pathname \"/HOME/A B.TXT\")) (equal (make-pathname :name \"a\") (pathname"
+      " \"a\")) (= (sxhash p) (sxhash (pathname \"/home/a b.txt\"))) (let ((table (make-hash-table :test"
+      " 'equal))) (setf (gethash p table) 1) (list (gethash (pathname \"/home/a b.txt\") table) (gethash"
+      " \"/home/a b.txt\" table))))) (handler-case (read-from-string \"#P(1 2)\") (error (c) (search \"#P wants"
+      " a string\" (princ-to-string c)))) (read-from-string \"(#+no-such-feature #P\\\"x\\\" 1)\") (list"
+      " (write-to-string (make-pathname :name \"a\" :type \"txt\") :readably t) (write-to-string (make-pathname"
+      " :type \"txt\")) (handler-case (write-to-string (make-pathname :type \"txt\") :readably t)"
+      " (print-not-readable (c) (list :not-readable (pathname-type (print-not-readable-object c)))))"
+      " (handler-case (write-to-string (merge-pathnames (make-pathname :name \"a.b\") \"/x/\") :readably t)"
+      " (print-not-readable () :not-readable)))))))",
+      "(((\"2\" (:ABSOLUTE \"home\") \"notes\" \"txt\" :NEWEST) (NIL (:RELATIVE \"sub\") \"a.b\" \"c\" :NEWEST)"
+      " (NIL NIL \".emacs\" NIL :NEWEST) (NIL (:ABSOLUTE) NIL NIL NIL) (NIL NIL NIL NIL NIL) (NIL (:ABSOLUTE"
+      " \"a\" :WILD :WILD-INFERIORS :UP) \"x\" :WILD :NEWEST) (NIL (:ABSOLUTE \"a\") \"b:c\" \"d\" :NEWEST)) (T"
+      " \"#P\\\"/home/a b.txt\\\"\" \"/home/a b.txt\" T T NIL NIL T T (1 NIL)) 0 (1) (\"#P\\\"a.txt\\\"\""
+      " \"#P\\\".txt\\\"\" (:NOT-READABLE \"txt\") :NOT-READABLE))" },
+    /* MAKE-PATHNAME, MERGE-PATHNAMES and the functions that write a pathname as a string, whole or in part; a name
+       with a star is wild and fits the names it stands for; what is no part of a pathname is refused, a directory
+       above the first with a FILE-ERROR, and so are a wild name where one file is wanted and a file for LOAD that is
+       nowhere, before any file system is asked */
+    { "(funcall (compile nil '(lambda () (list (list (make-pathname :name \"notes\" :type \"txt\")"
+      " (make-pathname :directory \"home\" :name :wild :type :wild) (make-pathname :type \"md\" :defaults"
+      " \"/home/notes.txt\") (make-pathname :device \"2\" :directory '(:absolute \"a\" :up \"b\"))"
+      " (make-pathname :name \"NOTES\" :directory '(:absolute \"HOME\" \"Sub\") :case :common) (pathname-name"
+      " \"/Home/Notes.TXT\" :case :common) (pathname-type \"/home/notes.TXT\" :case :common)) (list"
+      " (merge-pathnames \"names.txt\" \"/home/microgpt.lisp\") (merge-pathnames \"sub/a\" \"2:/x/y.lisp\")"
+      " (merge-pathnames (make-pathname :directory '(:relative :back \"q\") :name \"a\") \"/x/y/z.lisp\") (let"
+      " ((*default-pathname-defaults* (pathname \"/home/\"))) (list (merge-pathnames \"a.txt\") (cl::%file-name"
+      " \"a.txt\"))) (cl::%file-name \"a.txt\") (cl::%file-name (pathname \"/b/c.d\"))) (list (namestring"
+      " \"/a/b.c\") (file-namestring \"/a/b.c\") (directory-namestring \"/a/b.c\") (host-namestring \"/a/b.c\")"
+      " (enough-namestring \"/a/b/c.d\" \"/a/\") (enough-namestring \"/a/b.c\" \"/x/\") (enough-namestring"
+      " \"2:/a/b.c\" \"/a/\") (multiple-value-list (parse-namestring \"xx/a/b.c yy\" nil nil :start 2 :end 8)))"
+      " (list (wild-pathname-p \"/a/*.c\") (wild-pathname-p \"/a/b.c\") (wild-pathname-p \"/a/*/b.c\""
+      " :directory) (wild-pathname-p \"/a/*/b.c\" :name) (pathname-match-p \"/a/b.c\" \"/a/*.c\")"
+      " (pathname-match-p \"/a/b.c\" \"/a/*.d\") (pathname-match-p \"/a/x/y/b.c\" \"/a/**/b.*\")"
+      " (pathname-match-p \"2:/a.txt\" \"3:/*.txt\") (pathname-match-p \"2:/a.txt\" \"2:/*.txt\")"
+      " (translate-logical-pathname \"/a/b.c\") (user-homedir-pathname)) (list (handler-case (pathname 3)"
+      " (type-error (c) (type-error-datum c))) (handler-case (make-pathname :name 3) (type-error (c)"
+      " (type-error-datum c))) (handler-case (make-pathname :directory '(:absolute :up)) (file-error (c) (list"
+      " :file-error (namestring (file-error-pathname c))))) (handler-case (make-pathname :host \"h\")"
+      " (type-error (c) (type-error-datum c))) (handler-case (probe-file \"/a/*.c\") (file-error (c) (list"
+      " :file-error (file-error-pathname c)))) (handler-case (load \"nothing.lisp\") (file-error (c) (list"
+      " :file-error (file-error-pathname c)))))))))",
+      "((#P\"notes.txt\" #P\"/home/*.*\" #P\"/home/notes.md\" #P\"2:/a/../b/\" #P\"/home/Sub/notes\" \"Notes\""
+      " \"txt\") (#P\"/home/names.txt\" #P\"2:/x/sub/a.lisp\" #P\"/x/q/a.lisp\" (#P\"/home/a.txt\""
+      " \"/home/a.txt\") \"a.txt\" \"/b/c.d\") (\"/a/b.c\" \"b.c\" \"/a/\" \"\" \"b/c.d\" \"/a/b.c\""
+      " \"2:/a/b.c\" (#P\"/a/b.c\" 8)) (T NIL T NIL T NIL T NIL T #P\"/a/b.c\" #P\"/home/\") (3 3 (:FILE-ERROR"
+      " \"/../\") \"h\" (:FILE-ERROR #P\"/a/*.c\") (:FILE-ERROR #P\"nothing.lisp\")))" },
+    /* where a stream is (issue #505): FILE-POSITION counts the characters of a string stream from where it began and
+       moves it, a broadcast stream with no streams is at 0, FILE-STRING-LENGTH counts the bytes of a text as UTF-8,
+       a stream that OPEN did not make has no FILE-LENGTH and no bytes to read or write, and an integer of a file
+       takes one, two, four or eight bytes, or as many as it needs */
+    { "(funcall (compile nil '(lambda () (list (with-input-from-string (s \"abcdef\" :start 2) (list"
+      " (file-position s) (read-char s) (file-position s) (file-position s 3) (read-char s) (file-position s"
+      " :start) (read-char s) (file-position s :end) (read-char s nil :end) (handler-case (file-position s 5)"
+      " (error () :past-the-end)))) (let ((s (make-string-output-stream))) (write-string \"abc\" s) (list"
+      " (file-position s) (file-position s 3) (file-position s 1))) (list (file-position"
+      " (make-broadcast-stream)) (file-position (make-broadcast-stream) 7) (file-length (make-broadcast-stream))"
+      " (file-string-length (make-broadcast-stream) \"abc\") (file-position (make-concatenated-stream))) (let"
+      " ((s (make-string-output-stream)) (text (concatenate 'string \"a\" (string (code-char 233)) (string"
+      " (code-char 8364)) (string (code-char 128512))))) (list (file-string-length s text) (file-string-length s"
+      " #\\a) (stream-external-format s) (finish-output s) (cl::%bytes-between text 1 3) (cl::%character-at text"
+      " 3) (cl::%character-at text 2) (cl::%character-at text 10) (cl::%character-at text 11))) (list"
+      " (handler-case (file-length (make-string-input-stream \"abc\")) (type-error (c) (type-error-expected-type"
+      " c))) (handler-case (file-position (make-string-input-stream \"abc\") -1) (type-error (c)"
+      " (type-error-datum c))) (handler-case (file-position 3) (type-error (c) (type-error-datum c)))"
+      " (handler-case (read-byte (make-string-input-stream \"abc\")) (error () :no-bytes)) (handler-case"
+      " (write-byte 65 (make-string-output-stream)) (error () :no-bytes)) (handler-case (file-string-length"
+      " (make-broadcast-stream) 3) (type-error (c) (type-error-datum c))) (handler-case (file-string-length"
+      " (make-string-output-stream) 4) (type-error (c) (type-error-datum c)))) (mapcar (lambda (type)"
+      " (multiple-value-list (cl::%element-width type))) '(cl::character :default (cl::unsigned-byte 8)"
+      " (cl::signed-byte 8) cl::unsigned-byte cl::bit (cl::unsigned-byte 12) (cl::signed-byte 33) (cl::mod 300)"
+      " (cl::mod 256) (cl::integer -1 1000) (cl::unsigned-byte 100)))))))",
+      "((0 #\\c 1 T #\\f T #\\c T :END :PAST-THE-END) (3 T NIL) (0 T 0 1 NIL) (10 1 :DEFAULT NIL 5 2 NIL 4 NIL)"
+      " (FILE-STREAM -1 3 :NO-BYTES :NO-BYTES 3 4) ((NIL) (NIL) (1 NIL) (1 T) (1 NIL) (1 NIL) (2 NIL) (8 T) (2"
+      " NIL) (1 NIL) (2 T) (13 NIL)))" },
 };
 
 /* The texts of the table above that give something else when what is

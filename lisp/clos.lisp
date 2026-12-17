@@ -406,7 +406,7 @@
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
                (array t) (vector array sequence) (string vector) (bit-vector vector)
-               (function t) (package t) (stream t)
+               (function t) (package t) (stream t) (pathname t) (logical-pathname pathname)
                (string-stream stream) (file-stream stream) (synonym-stream stream) (two-way-stream stream)
                (broadcast-stream stream) (concatenated-stream stream) (echo-stream stream)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
