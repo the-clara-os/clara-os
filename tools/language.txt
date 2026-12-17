@@ -3787,3 +3787,127 @@ HIGH
 ("<<" "(1 2 3 4" " 5 6" " 7) (1 2" "     3 4" "     5 6" "     7)>>")
 > (pp-lines (with-output-to-string (s) (let ((*print-escape* nil)) (pprint '("x" #\a) s))))
 ("" "(\"x\" #\\a)")
+> (list (multiple-value-list (decode-float 1.0)) (multiple-value-list (decode-float 0.5)) (multiple-value-list
+  (decode-float -8.0)) (multiple-value-list (decode-float 3.14159)) (multiple-value-list (decode-float 1.0d0))
+  (multiple-value-list (decode-float -1.5d10)))
+((0.5 1 1.0) (0.5 0 1.0) (0.5 4 -1.0) (0.7853975 2 1.0) (0.5d0 1 1.0d0) (0.8731149137020111d0 34 -1.0d0))
+> (list (multiple-value-list (decode-float 0.1d0)) (multiple-value-list (decode-float 0.0)) (multiple-value-list
+  (decode-float -0.0)) (multiple-value-list (decode-float 0.0d0)) (multiple-value-list (decode-float -0.0d0))
+  (multiple-value-list (decode-float least-positive-single-float)))
+((0.8d0 -3 1.0d0) (0.0 0 1.0) (0.0 0 -1.0) (0.0d0 0 1.0d0) (0.0d0 0 -1.0d0) (0.5 -148 1.0))
+> (list (multiple-value-list (decode-float least-positive-double-float)) (multiple-value-list (decode-float
+  most-positive-single-float)) (multiple-value-list (decode-float most-negative-double-float))
+  (multiple-value-list (decode-float least-positive-normalized-single-float)) (multiple-value-list (decode-float
+  least-negative-normalized-double-float)) (multiple-value-list (decode-float (* 3
+  least-positive-single-float))))
+((0.5d0 -1073 1.0d0) (0.99999994 128 1.0) (0.9999999999999999d0 1024 -1.0d0) (0.5 -125 1.0) (0.5d0 -1021 -1.0d0) (0.75 -147 1.0))
+> (list (multiple-value-list (integer-decode-float 1.0)) (multiple-value-list (integer-decode-float 0.5))
+  (multiple-value-list (integer-decode-float -8.0)) (multiple-value-list (integer-decode-float 3.14159))
+  (multiple-value-list (integer-decode-float 1.0d0)) (multiple-value-list (integer-decode-float -1.5d10)))
+((8388608 -23 1) (8388608 -24 1) (8388608 -20 -1) (13176784 -22 1) (4503599627370496 -52 1) (7864320000000000 -19 -1))
+> (list (multiple-value-list (integer-decode-float 0.1d0)) (multiple-value-list (integer-decode-float 0.0))
+  (multiple-value-list (integer-decode-float -0.0)) (multiple-value-list (integer-decode-float 0.0d0))
+  (multiple-value-list (integer-decode-float -0.0d0)) (multiple-value-list (integer-decode-float
+  least-positive-single-float)))
+((7205759403792794 -56 1) (0 0 1) (0 0 -1) (0 0 1) (0 0 -1) (1 -149 1))
+> (list (multiple-value-list (integer-decode-float least-positive-double-float)) (multiple-value-list
+  (integer-decode-float most-positive-single-float)) (multiple-value-list (integer-decode-float
+  most-negative-double-float)) (multiple-value-list (integer-decode-float
+  least-positive-normalized-single-float)) (multiple-value-list (integer-decode-float
+  least-negative-normalized-double-float)) (multiple-value-list (integer-decode-float (* 3
+  least-positive-single-float))))
+((1 -1074 1) (16777215 104 1) (9007199254740991 971 -1) (8388608 -149 1) (4503599627370496 -1074 -1) (3 -149 1))
+> (list (scale-float 1.0 3) (scale-float 1.0 -3) (scale-float 1.0 0) (scale-float -1.5d0 10) (scale-float 0.75
+  1) (scale-float 0.0 100) (scale-float -0.0 100) (scale-float 0.0d0 -100) (scale-float 1.0 127))
+(8.0 0.125 1.0 -1536.0d0 1.5 0.0 -0.0 0.0d0 1.7014118e38)
+> (list (scale-float 1.0 -126) (scale-float 1.0 -150) (scale-float 1.0 -151) (scale-float -1.0 -1000)
+  (scale-float 1.0d0 -1075) (scale-float 1.0d0 1023) (scale-float least-positive-single-float 149) (scale-float
+  least-positive-single-float 276) (scale-float least-positive-double-float 2097))
+(1.1754944e-38 0.0 0.0 -0.0 0.0d0 8.98846567431158d307 1.0 1.7014118e38 8.98846567431158d307)
+> (list (scale-float 1.0 (- (expt 10 30))) (scale-float -0.0d0 (- (expt 10 30))))
+(0.0 -0.0d0)
+> (list (float-sign 2.5) (float-sign -2.5) (float-sign 0.0) (float-sign -0.0) (float-sign 2.5d0) (float-sign
+  -2.5d0) (float-sign -0.0d0) (float-sign 1.0 -3.0) (float-sign -1.0 3.0))
+(1.0 -1.0 1.0 -1.0 1.0d0 -1.0d0 -1.0d0 3.0 -3.0)
+> (list (float-sign -1.0 -3.0) (float-sign -1.0 3.0d0) (float-sign -1.0d0 3.0) (float-sign 1.0d0 -3.0)
+  (float-sign -0.0 0.0) (float-sign 1.0 -0.0) (float-sign -0.0 5.0d0) (float-sign least-negative-single-float
+  most-positive-double-float))
+(-3.0 -3.0d0 -3.0d0 3.0d0 -0.0 0.0 -5.0d0 -1.7976931348623157d308)
+> (list (float-digits 1.0) (float-digits 1.0d0) (float-digits 0.0) (float-digits least-positive-single-float)
+  (float-digits -1.0d300) (float-precision 1.0) (float-precision 1.0d0) (float-precision 0.0) (float-precision
+  -0.0) (float-precision 0.0d0) (float-precision -0.0d0) (float-precision least-positive-single-float))
+(24 53 24 24 53 24 53 0 0 0 0 1)
+> (list (float-precision least-positive-double-float) (float-precision least-positive-normalized-single-float)
+  (float-precision least-positive-normalized-double-float) (float-precision (scale-float 1.0 -140))
+  (float-precision (* 3 least-positive-single-float)) (float-precision (scale-float 1.0d0 -1060))
+  (float-precision most-negative-single-float) (float-radix 1.0) (float-radix 1.0d0) (float-radix -0.0))
+(1 24 53 10 2 15 24 2 2 2)
+> (list (handler-case (decode-float 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (decode-float 1/2) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (decode-float #c(1.0 2.0)) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (integer-decode-float 'a) (type-error (c) (list
+  (type-error-datum c) (type-error-expected-type c)))))
+((1 FLOAT) (1/2 FLOAT) (#C(1.0 2.0) FLOAT) (A FLOAT))
+> (list (handler-case (integer-decode-float (expt 2 80)) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (scale-float 1 2) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (scale-float 1.0 2.0) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (scale-float 1.0 1/2) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))))
+((1208925819614629174706176 FLOAT) (1 FLOAT) (2.0 INTEGER) (1/2 INTEGER))
+> (list (handler-case (float-sign 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (float-sign 1.0 2) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (float-sign "x" 2.0) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (float-digits "x") (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))))
+((1 FLOAT) (2 FLOAT) ("x" FLOAT) ("x" FLOAT))
+> (list (handler-case (float-precision 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (float-radix 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (float-radix 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))))
+((5 FLOAT) (A FLOAT) (1 FLOAT))
+> (list (typep (nth-value 1 (ignore-errors (eval '(decode-float)))) 'program-error) (typep (nth-value 1
+  (ignore-errors (eval '(decode-float 1.0 2.0)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval
+  '(integer-decode-float)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval '(scale-float 1.0))))
+  'program-error) (typep (nth-value 1 (ignore-errors (eval '(scale-float 1.0 1 1)))) 'program-error) (typep
+  (nth-value 1 (ignore-errors (eval '(float-sign)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval
+  '(float-sign 1.0 2.0 3.0)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval '(float-digits))))
+  'program-error) (typep (nth-value 1 (ignore-errors (eval '(float-precision 1.0 2.0)))) 'program-error) (typep
+  (nth-value 1 (ignore-errors (eval '(float-radix)))) 'program-error))
+(T T T T T T T T T T)
+> (let ((x 123.456)) (multiple-value-bind (m e s) (decode-float x) (= x (* s (scale-float m e)))))
+T
+> (let ((x -123.456d0)) (multiple-value-bind (m e s) (decode-float x) (= x (* s (scale-float m e)))))
+T
+> (let ((x -123.456d0)) (multiple-value-bind (m e s) (integer-decode-float x) (= x (* s (scale-float (float m x)
+  e)))))
+T
+> (multiple-value-bind (m e s) (integer-decode-float 0.1d0) (* s m (expt 2 e)))
+3602879701896397/36028797018963968
+> (multiple-value-bind (m e s) (integer-decode-float -0.1) (* s m (expt 2 e)))
+-13421773/134217728
+> (= (rational 0.1) (multiple-value-bind (m e s) (integer-decode-float 0.1) (* s m (expt 2 e))))
+T
+> (= (rational -1.0d-310) (multiple-value-bind (m e s) (integer-decode-float -1.0d-310) (* s m (expt 2 e))))
+T
+> (every (lambda (x) (multiple-value-bind (m e s) (decode-float x) (and (<= 1/2 m) (< m 1) (= (abs x)
+  (scale-float m e)) (= (float-sign x) s)))) (list 1.0 -2.5 1.0e-40 3.0e38 1.0d-320 -1.7d308 123456.789d0))
+T
+> (every (lambda (x) (multiple-value-bind (m e s) (integer-decode-float x) (and (integerp m) (= (rational x) (*
+  s m (expt 2 e)))))) (list 1.0 -2.5 1.0e-40 3.0e38 1.0d-320 -1.7d308 123456.789d0))
+T
+> (funcall #'float-radix 2.0)
+2
+> (apply #'scale-float '(3.0 2))
+12.0
+> (multiple-value-list (funcall (compile nil '(lambda (x) (decode-float x))) 10.0))
+(0.625 4 1.0)
+> (multiple-value-list (funcall (compile nil '(lambda (x) (integer-decode-float x))) 10.0d0))
+(5629499534213120 -49 1)
+> (funcall (compile nil '(lambda (x n) (scale-float x n))) 10.0 -1)
+5.0
+> (funcall (compile nil '(lambda (x y) (float-sign x y))) -10.0 4.0)
+-4.0
+> (funcall (compile nil '(lambda (x) (list (float-digits x) (float-precision x) (float-radix x)))) 10.0)
+(24 24 2)
+> (list (scale-float 1.0 (- (expt 2 40))) (scale-float -1.0d0 (- 1 (expt 2 62))) (scale-float 0.0 (expt 2 40))
+  (scale-float 1.0d0 -4000) (scale-float 1.0e-45 -4001))
+(0.0 -0.0d0 0.0 0.0d0 0.0)

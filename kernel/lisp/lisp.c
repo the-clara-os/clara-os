@@ -1431,6 +1431,31 @@ static const struct {
       " (rational 0.75) (rationalize 0.1) (rational 0.1))",
       "(T T T NIL T NIL NIL T 1/2 1/2 (3 1/2) (-5 -1/6) 1/6 0.33333334 0.3333333333333333d0 1.0 3/4 1/10"
       " 13421773/134217728)" },
+    /* a float taken apart and put together (#406): the three values of each of the two, of a zero and of a float
+       smaller than the usual ones too; SCALE-FLOAT gives the nearest float where bits go, the even one of two
+       that are as near, a zero where nothing is left, and an error where the answer is too large */
+    { "(list (multiple-value-list (decode-float -8.0)) (multiple-value-list (decode-float 0.1d0))"
+      " (multiple-value-list (decode-float -0.0)) (multiple-value-list (decode-float 1.0e-45))"
+      " (multiple-value-list (integer-decode-float 3.14159)) (multiple-value-list (integer-decode-float -0.0d0))"
+      " (multiple-value-list (integer-decode-float 4.0e-45)) (scale-float 1.0 3) (scale-float -1.5d0 10)"
+      " (scale-float 1.0 -149) (scale-float 1.0 -150) (scale-float 1.5 -150) (scale-float 1.5 -149)"
+      " (scale-float 2.5 -149) (scale-float 1.0d0 -1075) (scale-float 1.5d0 -1075) (scale-float 1.0e-45 276)"
+      " (scale-float -0.0 (expt 10 30)) (scale-float -1.0 (- (expt 10 30)))"
+      " (handler-case (scale-float 1.0 128) (floating-point-overflow () 'over))"
+      " (handler-case (scale-float 1.0d0 (expt 10 30)) (floating-point-overflow () 'over))"
+      " (handler-case (scale-float 1.0 (expt 2 40)) (floating-point-overflow () 'over))"
+      " (scale-float 1.0 (- (expt 2 40))))",
+      "((0.5 4 -1.0) (0.8d0 -3 1.0d0) (0.0 0 -1.0) (0.5 -148 1.0) (13176784 -22 1) (0 0 -1) (3 -149 1) 8.0"
+      " -1536.0d0 1.0e-45 0.0 1.0e-45 3.0e-45 3.0e-45 0.0d0 5.0d-324 1.7014118e38 -0.0 -0.0 OVER OVER OVER 0.0)" },
+    /* the sign of a float, on 1.0 and on another float, where a double float makes the answer one; how many
+       bits a kind keeps and how many a float has, which is fewer for a small one; and what is no float */
+    { "(list (float-sign -2.5) (float-sign -0.0) (float-sign 1.0 -3.0) (float-sign -1.0d0 3.0) (float-sign -0.0 0.0)"
+      " (float-digits 1.0) (float-digits 1d0) (float-precision 1.0) (float-precision 1d0) (float-precision 0.0)"
+      " (float-precision 1.0e-45) (float-precision 1.0e-40) (float-precision 1d-320) (float-radix 1.0)"
+      " (handler-case (decode-float 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (scale-float 1.0 2.0) (type-error (c) (list (type-error-datum c) (symbol-name"
+      " (type-error-expected-type c))))) (handler-case (float-sign 1.0 2) (type-error (c) (type-error-datum c))))",
+      "(-1.0 -1.0 3.0 -3.0d0 -0.0 24 53 24 53 0 1 17 11 2 (1 FLOAT) (2.0 \"INTEGER\") 2)" },
     /* how one is written in another base, what is refused, and the functions that go by a float */
     { "(list (rationalp 1/2) (integerp 1/2) (let ((*print-base* 16) (*print-radix* t)) (prin1-to-string -10/11))"
       " (let ((*print-radix* t)) (prin1-to-string 1/2)) (read-from-string \"#x10/20\")"
@@ -4495,6 +4520,12 @@ static const struct {
       "(1.0 1.0000002 1.6777218e7 4.503599627370496d15 4.503599627370498d15 0.0 3.0e-45 -0.0d0 OVER OVER T T"
       " 1/713623846352979940529142984724747568191373312 1/713623803817686610712884392543280002697789472 9563/3044"
       " 3602879701896397/36028797018963968 1/10)" },
+    /* a float taken apart, scaled and put together again by compiled code (#406) */
+    { "(funcall (compile nil '(lambda (x y n) (list (multiple-value-list (decode-float x)) (multiple-value-list"
+      " (integer-decode-float y)) (scale-float x n) (float-sign y x) (float-digits y) (float-precision x)"
+      " (float-radix y) (multiple-value-bind (f e s) (decode-float y) (= y (* s (scale-float f e)))))))"
+      " 10.0 -0.1d0 -1)",
+      "((0.625 4 1.0) (7205759403792794 -56 -1) 5.0 -10.0d0 53 24 2 T)" },
     { "(funcall (compile nil '(lambda (ten) (list (log 1/2) (log 1000001/1000000) (log 4/3) (log 1/3 2d0) (log 2d0"
       " 1/3) (log 3/2 2) (log (/ (expt ten 400) 3)) (log (/ 3 (expt ten 400)) 10) (sqrt 4/9) (sqrt (/ 1 (expt ten"
       " 40))) (exp 1/2) (sin 1/2) (cos 1/3) (tan 1/4) (expt 2 1/2) (expt 9/4 3/2) (expt 1/2 2.0) (expt 2d0 1/2)"

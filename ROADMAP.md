@@ -5799,7 +5799,8 @@ Infrastructure, done:
   is, and RATIO and COMPLEX are no types here (#306).
   What it left is in the issues: #404, the sums are done in integers
   and not by the processor; #405, ROUND, CEILING and the four that give
-  a float; #406, DECODE-FLOAT and what else takes a float apart; #407,
+  a float; #406, DECODE-FLOAT and what else takes a float apart (there
+  since 0.0.181); #407,
   the constants; #408, `*READ-DEFAULT-FLOAT-FORMAT*`; #409, SLEEP with a
   fraction of a second; #410, DOTIMES and NTH take a float for a count;
   #411, a name that could be a number is written without bars, which
@@ -8538,7 +8539,8 @@ Infrastructure, done:
       passed on 0.0.159 stopped.
     - Of the numbers, the suite's largest causes now are the limits of
       the floats (107 tests stop at five constants, #407), what takes a
-      float apart (68 at FLOAT-RADIX, #406), BYTE (45, #497), ROUND and
+      float apart (68 at FLOAT-RADIX, #406, there since 0.0.181), BYTE
+      (45, #497), ROUND and
       CEILING (35, #405) and ATAN and ASIN (30, #415).
   - **How I checked it.**
     - The kernel's self-test has 20 texts more for the evaluator, 12
@@ -9291,9 +9293,9 @@ Infrastructure, done:
     - tools/language.txt has 66 entries more, tools/format.txt 55
       and tools/objects.txt one. SBCL 2.6.10 on the Mac and SBCL 2.6.0
       in CI's container answer each as it is written there, and a
-      kernel of `make test` types them. The host tests also give the entries
-      of tools/format.txt to lisp/format.lisp under SBCL, with SBCL's
-      pretty printer behind it.
+      kernel of `make test` types them. The host tests also give the
+      entries of tools/format.txt to lisp/format.lisp under SBCL, with
+      SBCL's pretty printer behind it.
     - The self-test has two texts that said there is no pretty
       printer. They now say what the printer does before
       lisp/pprint.lisp is loaded.
@@ -9314,6 +9316,61 @@ Infrastructure, done:
       by another road, and I took it out.
     - `make test` passes, 23 boots. `make sanitize` passes.
   - DESIGN.md says what I chose, and why ("The pretty printer").
+- **A float taken apart** (2026-12-17, version 0.0.181).
+  `(decode-float 10.0)` gives 0.625, 4 and 1.0: the fraction of a
+  float, its power of two and its sign. Before, no function took a
+  float apart. Issue #406.
+  - DECODE-FLOAT gives the three as floats, and INTEGER-DECODE-FLOAT
+    as integers: 10485760, -20 and 1.
+  - SCALE-FLOAT multiplies a float by a power of two. FLOAT-SIGN gives
+    1.0 with the sign of a float, or a second float with that sign.
+  - FLOAT-DIGITS is 24 or 53. FLOAT-PRECISION is how many bits this
+    float has. FLOAT-RADIX is 2.
+  - Each answers what SBCL 2.6.10 answers. A zero has the power 0 and
+    keeps its sign. A float smaller than the usual ones has fewer
+    bits. SCALE-FLOAT gives the nearest float where bits go, and a
+    FLOATING-POINT-OVERFLOW where the answer is too large.
+  - They are seven functions in kernel/lisp/builtin.c, 130 lines, on
+    the parts that kernel/lisp/float.c already gave.
+  - **What it leaves.** FLOATING-POINT-UNDERFLOW and
+    FLOATING-POINT-INEXACT are no types of condition here, so a
+    program cannot name one in a handler around SCALE-FLOAT (#562).
+  - **What it costs.**
+    - The kernel is 8,192 bytes larger on AArch64. The world
+      has no function in Lisp more.
+    - `(decode-float x)` takes 12 ns for a single float and 75 for a
+      double one, whose answer is two double floats more in the heap.
+      `(scale-float x 3)` takes 11 and 46. `(float x 1d0)` takes 34.
+    - The GC stress boot's first pass makes 8,236 collections
+      for boot.lisp, as 0.0.180's does, and 123,456 for the
+      self-test's texts, where 0.0.180's makes 122,969.
+  - **How I checked it.**
+    - I asked SBCL 2.6.10 157 forms, and all answer alike. SBCL 2.6.0
+      in CI's container answers 18 of them otherwise: it cuts off the
+      bits that SCALE-FLOAT loses where 2.6.10 rounds, its processor
+      makes an infinity where the Mac's stops, and it reads 1.0e-45 as
+      zero. The self-test has those cases, and only a kernel answers
+      it.
+    - I made 6,000 floats by chance, of every size and half of them
+      scaled to where the smallest or the largest floats are, and
+      asked both for every function of each. No answer differs.
+    - tools/language.txt has 35 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them.
+    - The self-test has three texts more: two that the evaluator
+      walks, and one that the kernel compiles.
+    - The host tests make 138,808 checks under SBCL 2.6.10 and
+      138,800 under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 19,022 of its 21,953 tests in CI's
+      container, where 0.0.180 passes 18,929: 93 more, and none fewer.
+      The chapter on numbers passes 1,215 of 1,444 where it passed
+      1,132: 68 of its tests stopped at FLOAT-RADIX alone.
+    - I planted 34 mistakes, one at a time, in
+      kernel/lisp/builtin.c and kernel/lisp/float.c, and built and
+      booted each. The self-test or the entries noticed 31. Two
+      stopped the kernel at the self-test, and one does not compile.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("A float taken apart").
 
 Infrastructure, for sessions with budget left over:
 
@@ -12379,7 +12436,8 @@ No milestone yet, to be picked up when they start to matter:
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,
   TAN and a power with a float in it are there since 0.0.95, and RANDOM
   since 0.0.96; the arcs and the hyperbolic functions (#415), what
-  takes a float apart (#406), `*READ-DEFAULT-FLOAT-FORMAT*` (#408) and
+  takes a float apart (#406, there since 0.0.181),
+  `*READ-DEFAULT-FLOAT-FORMAT*` (#408) and
   SLEEP (#409). ROUND, CEILING and the four that give a float are there
   since 0.0.174, the constants since 0.0.168, and a field of an
   integer's bits since 0.0.173. The other functions for numbers that #412

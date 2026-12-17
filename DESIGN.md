@@ -5256,7 +5256,8 @@ things to choose: which floats, who does the sums, and what is written.
   a float were #405, which 0.0.174 closed, and the constants,
   MOST-POSITIVE-SINGLE-FLOAT and the others, #407, which 0.0.168
   closed. What takes a float apart, DECODE-FLOAT and its
-  relations (#406). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
+  relations, was #406, which 0.0.181 closed.
+  `*READ-DEFAULT-FLOAT-FORMAT*`: a number
   without a letter is always a single float (#408). The directives
   of FORMAT for a number with a fraction came with 0.0.108 (#200,
   "What a small language model asked for" below). SLEEP takes whole
@@ -8555,7 +8556,7 @@ error. Now an integer is as long as it needs to be.
 - Ratios were #282, which 0.0.159 closed, and complex numbers #437,
   which 0.0.160 closed.
   ROUND and CEILING were #405, which 0.0.174 closed, and what takes a
-  float apart is #406.
+  float apart was #406, which 0.0.181 closed.
 
 ### How I checked it
 
@@ -8801,8 +8802,8 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
 - #409: SLEEP takes whole seconds, and #209: a time zone is a whole
   number of hours. A ratio can say both now.
 - Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING
-  were #405, which 0.0.174 closed; what takes a float apart is #406, and
-  ATAN is #415.
+  were #405, which 0.0.174 closed; what takes a float apart was #406,
+  which 0.0.181 closed, and ATAN is #415.
 
 ### How I checked it
 
@@ -9634,7 +9635,7 @@ tenth changes nothing in the system.
     SBCL already, and the self-test holds each constant against a sum
     that defines it.
   - Bits put together in C. That needs a primitive that nothing else
-    wants before DECODE-FLOAT comes (#406).
+    wants before DECODE-FLOAT comes (#406, there since 0.0.181).
 - **An epsilon is the standard's**: the smallest float that changes 1.0
   when it is added, and for the negative one when it is taken off. SBCL
   has the same numbers.
@@ -9862,8 +9863,8 @@ tenth changes nothing in the system.
   `:documentation` says.
 - #505: READ-BYTE and WRITE-BYTE, and with them READ-SEQUENCE and
   WRITE-SEQUENCE of bytes (there since 0.0.178).
-- #406: what takes a float apart. #494: GETF as a place, inside LDB's
-  as anywhere (there since 0.0.176).
+- #406: what takes a float apart (there since 0.0.181). #494: GETF as
+  a place, inside LDB's as anywhere (there since 0.0.176).
 
 ### How I checked them
 
@@ -10342,6 +10343,72 @@ file, and every entry of the transcripts answered by SBCL 2.6.10 and
 2.6.0 as it is written there. The ANSI suite was the third: it found
 the name ROOM, the refusal of a `~:;` beside a directive of the pretty
 printer's, and the filling inside a `~{`.
+
+## A float taken apart (decided for issue #406, 2026-12-17, 0.0.181)
+
+DECODE-FLOAT, INTEGER-DECODE-FLOAT, SCALE-FLOAT, FLOAT-SIGN,
+FLOAT-DIGITS, FLOAT-PRECISION and FLOAT-RADIX. The issue said where
+they go: a float is what `unpack` of kernel/lisp/float.c makes of it, a
+sign, a fraction and a power of two, and the seven are sums on those
+three. The standard leaves several answers open. I took SBCL 2.6.10's
+for each, so a program that takes a float apart gets the same numbers
+in both.
+
+- **They are functions in C.** Each is a few lines on the bits of a
+  float, and kernel/lisp/float.c has the bits. A function in Lisp
+  would need a primitive that hands the bits out, which nothing else
+  wants.
+- **The numbers of a kind stay in float.c.** How many bits a kind keeps
+  and what its last bit is worth are in one table there.
+  `lisp_float_decode` gives a float as a whole number and a power of
+  two, and the functions of builtin.c ask it.
+- **A zero has the power 0 and keeps its sign.** `(decode-float -0.0)`
+  gives 0.0, 0 and -1.0, and `(integer-decode-float -0.0)` gives 0, 0
+  and -1. The standard does not say which power a zero has.
+- **A float smaller than the usual ones has fewer bits.**
+  `(integer-decode-float 1.0e-45)` gives 1 and -149, the one bit that
+  the float has and what it is worth. The standard allows 8388608 and
+  -172 as well. FLOAT-PRECISION of that float is 1, and of a zero 0.
+  DECODE-FLOAT still gives a fraction from a half to 1: 0.5 and -148.
+- **SCALE-FLOAT gives the nearest float.** Where the answer is smaller
+  than the usual floats it loses bits, and `pack` rounds them as it
+  rounds every sum: to the nearest float, and to the even one of two
+  that are as near. `(scale-float 1.5 -149)` is 3.0e-45, two of the
+  smallest float. SBCL 2.6.10 answers the same. SBCL 2.6.0 cuts the
+  bits off and answers 1.0e-45.
+- **Too large is an error, too small is a zero.** `(scale-float 1.0
+  128)` is a FLOATING-POINT-OVERFLOW, as a product that large is.
+  `(scale-float 1.0 -200)` is 0.0, and keeps the sign of the float.
+- **The power can be any integer.** No float is 4,000 powers of two
+  from another, so a power beyond that either way counts as 4,000. An
+  integer of thirty digits is then too large or nothing, and never
+  wraps round to a small power. A zero stays the zero that it is,
+  whatever the power.
+- **FLOAT-SIGN of two kinds gives a double float.** `(float-sign -1.0
+  3.0d0)` is -3.0d0, and so is `(float-sign -1.0d0 3.0)`. SBCL
+  multiplies the sign by the size, so a double float on either side
+  makes the answer one. The standard says only which sign and which
+  size the answer has.
+- **What is no float is refused by name.** Each wants a FLOAT, and
+  SCALE-FLOAT an INTEGER for the power. `(float-radix 1)` is a
+  TYPE-ERROR, although the answer could only be 2.
+
+### What I left
+
+- FLOATING-POINT-UNDERFLOW and FLOATING-POINT-INEXACT are no types of
+  condition (#562). Nothing here would signal either, and SBCL signals
+  neither unless a program asks the processor to. A program that
+  guards SCALE-FLOAT with a clause for one is refused all the same,
+  and 20 tests of the ANSI suite stop at the two names.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("A float taken apart"). The second opinion
+is SBCL 2.6.10: 157 forms, and 6,000 floats made by chance with every
+function asked of each. SBCL 2.6.0 in CI's container is no second
+opinion where the smallest floats are: it reads, writes and scales
+them otherwise. What the two answer alike is in tools/language.txt,
+and the rest is in the self-test.
 
 ## Conventions
 

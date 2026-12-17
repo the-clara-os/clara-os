@@ -1681,6 +1681,138 @@ PRIMITIVE(p_rationalize)
     return lisp_rational_simplest(lisp_is(x, LISP_DOUBLE), own_bits(x));
 }
 
+/* A float taken apart and put together (Julio's issue #406). A float is a
+ * sign, a fraction and a power of two, and these seven say which, each as
+ * SBCL says it.
+ *
+ * (decode-float float) gives three values: the fraction as a float of the
+ * same kind from a half to 1, the power of two that it is to be multiplied
+ * by, and 1.0 or -1.0 for the sign. (integer-decode-float float) gives the
+ * same three as integers: the fraction as a whole number of twenty-four
+ * bits or fifty-three, the power of two that its last bit is worth, and 1
+ * or -1. A float smaller than the usual ones has fewer bits, and a zero is
+ * 0 and the power 0, with the sign that the zero has. */
+#define FLOAT(x) \
+    do { \
+        if (!lisp_is_float(x)) \
+            return lisp_wants("a float", "FLOAT", x); \
+    } while (0)
+
+static int float_negative(lisp x)
+{
+    return (int)(own_bits(x) >> (lisp_is(x, LISP_DOUBLE) ? 63 : 31) & 1);
+}
+
+/* 1.0 of a kind, or -1.0. */
+static lisp float_one(int wide, int negative)
+{
+    uint64_t bits;
+
+    lisp_float_pack(wide, negative, 1, 0, &bits);
+    return float_of(wide, bits);
+}
+
+PRIMITIVE(p_decode_float)
+{
+    lisp x = argv[0];
+    int wide = lisp_is(x, LISP_DOUBLE), negative, exponent;
+    uint64_t fraction, bits;
+
+    FLOAT(x);
+    lisp_float_unpack(wide, own_bits(x), &negative, &fraction, &exponent);
+    lisp_float_pack(wide, 0, fraction, -64, &bits); /* the first bit of the fraction is worth a half: nothing is rounded */
+    lisp_values.count = 3;
+    lisp_values.value[0] = float_of(wide, bits);
+    lisp_values.value[1] = lisp_fixnum(fraction ? exponent + 64 : 0);
+    lisp_values.value[2] = float_one(wide, negative);
+    return lisp_values.value[0];
+}
+
+PRIMITIVE(p_integer_decode_float)
+{
+    lisp x = argv[0];
+    int negative, exponent;
+    uint64_t whole;
+
+    FLOAT(x);
+    lisp_float_decode(lisp_is(x, LISP_DOUBLE), own_bits(x), &negative, &whole, &exponent);
+    lisp_values.count = 3;
+    lisp_values.value[0] = lisp_fixnum((int64_t)whole);
+    lisp_values.value[1] = lisp_fixnum(exponent);
+    lisp_values.value[2] = lisp_fixnum(negative ? -1 : 1);
+    return lisp_values.value[0];
+}
+
+/* (scale-float float integer): the float times two to that power, which
+ * is exact unless the answer is smaller than the usual floats, where it is
+ * the nearest one, and FLOATING-POINT-OVERFLOW when it is too large. A zero
+ * stays the zero that it is. */
+PRIMITIVE(p_scale_float)
+{
+    enum { FAR = 4000 }; /* no float is as many powers of two from another: the largest is 2^2098 times the smallest */
+    lisp x = argv[0], by = argv[1];
+    int wide = lisp_is(x, LISP_DOUBLE), negative, exponent;
+    uint64_t fraction, bits;
+    int64_t power;
+
+    FLOAT(x);
+    ANY_INTEGER(by);
+    lisp_float_unpack(wide, own_bits(x), &negative, &fraction, &exponent);
+    if (!fraction)
+        return x;
+    power = lisp_is_fixnum(by) ? lisp_fixnum_value(by) : lisp_integer_sign(by) * FAR;
+    power = power > FAR ? FAR : power < -FAR ? -FAR : power;
+    if (!lisp_float_pack(wide, negative, fraction, exponent + (int)power, &bits))
+        return float_failed(LISP_FLOAT_OVERFLOW);
+    return float_of(wide, bits);
+}
+
+/* (float-sign float [float]): 1.0 with the sign of the first float, or the
+ * second float with it. A zero has a sign too. Of a single float and a
+ * double one the answer is a double one, as it is in SBCL, which multiplies
+ * the two. */
+PRIMITIVE(p_float_sign)
+{
+    lisp x = argv[0];
+    int wide = lisp_is(x, LISP_DOUBLE);
+    uint64_t bits;
+
+    FLOAT(x);
+    if (argc == 1)
+        return float_one(wide, float_negative(x));
+    FLOAT(argv[1]);
+    wide |= lisp_is(argv[1], LISP_DOUBLE);
+    float_bits(argv[1], wide, &bits);
+    bits = (bits & ~(1ULL << (wide ? 63 : 31))) | (uint64_t)float_negative(x) << (wide ? 63 : 31);
+    return float_of(wide, bits);
+}
+
+/* (float-digits float): how many bits the fraction of such a float has,
+ * 24 or 53. (float-precision float): how many of them this float has: as
+ * many, fewer for one smaller than the usual floats, and none for a zero.
+ * (float-radix float): what the digits of a float count in, which is 2. */
+PRIMITIVE(p_float_digits)
+{
+    FLOAT(argv[0]);
+    return lisp_fixnum(lisp_is(argv[0], LISP_DOUBLE) ? 53 : 24);
+}
+
+PRIMITIVE(p_float_precision)
+{
+    int negative, exponent;
+    uint64_t whole;
+
+    FLOAT(argv[0]);
+    lisp_float_decode(lisp_is(argv[0], LISP_DOUBLE), own_bits(argv[0]), &negative, &whole, &exponent);
+    return lisp_fixnum(whole ? 64 - __builtin_clzll(whole) : 0);
+}
+
+PRIMITIVE(p_float_radix)
+{
+    FLOAT(argv[0]);
+    return lisp_fixnum(2);
+}
+
 /* (%gcd a b): the greatest integer that divides both, which is never
  * below zero. GCD is made of it (lisp/boot.lisp). */
 PRIMITIVE(p_gcd)
@@ -5346,6 +5478,13 @@ const struct lisp_primitive lisp_primitives[] = {
     { "DENOMINATOR", p_denominator, 1, 1 },
     { "RATIONAL", p_rational, 1, 1 },
     { "RATIONALIZE", p_rationalize, 1, 1 },
+    { "DECODE-FLOAT", p_decode_float, 1, 1 },
+    { "INTEGER-DECODE-FLOAT", p_integer_decode_float, 1, 1 },
+    { "SCALE-FLOAT", p_scale_float, 2, 2 },
+    { "FLOAT-SIGN", p_float_sign, 1, 2 },
+    { "FLOAT-DIGITS", p_float_digits, 1, 1 },
+    { "FLOAT-PRECISION", p_float_precision, 1, 1 },
+    { "FLOAT-RADIX", p_float_radix, 1, 1 },
     { "COMPLEX", p_complex, 1, 2 },
     { "REALPART", p_realpart, 1, 1 },
     { "IMAGPART", p_imagpart, 1, 1 },

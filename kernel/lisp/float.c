@@ -138,6 +138,26 @@ void lisp_float_unpack(int wide, uint64_t bits, int *negative, uint64_t *fractio
     *exponent = p.exponent;
 }
 
+/* A float as a whole number times a power of two, which is what
+ * INTEGER-DECODE-FLOAT says of it (Julio's issue #406): the whole number
+ * has as many bits as the kind keeps, twenty-four or fifty-three, and
+ * fewer for a float smaller than the usual ones, whose last bit is worth
+ * what the kind's last bit is. A zero is nothing times 2^0. Returns how
+ * many bits the kind keeps. */
+int lisp_float_decode(int wide, uint64_t bits, int *negative, uint64_t *whole, int *exponent)
+{
+    const struct format *f = &formats[wide];
+    struct parts p = unpack(wide, bits);
+    int last = p.exponent + 64 - f->digits;
+
+    if (last < f->least)
+        last = f->least;
+    *negative = p.negative;
+    *whole = p.fraction ? p.fraction >> (last - p.exponent) : 0;
+    *exponent = p.fraction ? last : 0;
+    return f->digits;
+}
+
 uint64_t lisp_float_of_integer(int wide, int64_t n)
 {
     struct parts p = { n < 0, 0, n < 0 ? -(uint64_t)n : (uint64_t)n };

@@ -706,6 +706,9 @@ enum lisp_float_error lisp_float_hypotenuse(uint64_t x, uint64_t y, uint64_t *re
  * bit set, or 0 for a zero, and the power of two that its lowest bit is worth. */
 int  lisp_float_pack(int wide, int negative, uint64_t fraction, int exponent, uint64_t *bits);
 void lisp_float_unpack(int wide, uint64_t bits, int *negative, uint64_t *fraction, int *exponent);
+int  lisp_float_decode(int wide, uint64_t bits, int *negative, uint64_t *whole, int *exponent); /* a float as a whole
+                                                    number of as many bits as its kind keeps, which is what is
+                                                    returned, times a power of two; a zero is 0 times 2^0 */
 
 /* integer.c: integers of any length. Each takes integers, fixnums or bignums, and gives the integer that the
  * sum comes to, a fixnum where it is one; after failing it gives NIL, which is no integer, and the error is
