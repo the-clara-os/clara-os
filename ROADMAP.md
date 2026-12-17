@@ -7636,8 +7636,9 @@ Infrastructure, done:
       subtree, a key for SUBLIS, and the order of APROPOS-LIST's answer.
       Each has a check now. I planted two more for the new checks, and
       all 64 are noticed.
-  - **What I left.** LIST-LENGTH is #428. `(setf (getf plist indicator)
-    value)` is no place yet (#494), and REALP is not there (#412).
+  - **What I left.** LIST-LENGTH is #428, and REALP is not there (#412).
+    `(setf (getf plist indicator) value)` was no place then (#494). It
+    is one since 0.0.176.
   - DESIGN.md says what I chose where the standard leaves room, and why.
 - **Arrays of any shape, and a string that grows** (2026-12-12, version
   0.0.143). `(make-array '(2 3) :initial-element 0)` makes a grid, and
@@ -9016,6 +9017,55 @@ Infrastructure, done:
     passed, in 6 to 40 s, where the five of main's last CI run took 9 to
     31. site.yml puts the website out, so I did not start it. Its step
     is the same line, and runs first when this is merged.
+- **SETF of GETF** (2026-12-16, version 0.0.176). `(setf (getf plist
+  indicator) value)` sets a property of the list in a place. Before, it
+  stopped with "SETF does not know the place". Julio met that with the
+  `update` function in the third chapter of Practical Common Lisp, and
+  the chapter runs to its end now. Issue #494.
+  - SETF writes the value into the list when the list has the
+    indicator. When it has not, SETF writes the place with a longer
+    list, which begins with the indicator and the value.
+  - INCF, DECF, PUSH, PUSHNEW, POP, ROTATEF, SHIFTF, PSETF and REMF take
+    such a place, and so does a field of LDB. A GETF can stand inside
+    a GETF.
+  - SETF evaluates the forms inside the place first, then the
+    indicator, the default and the new value, each once. It does not
+    use the default. INCF and PUSH read with it.
+  - SETF knows GETF by name (`%setf` and `%place`, lisp/boot.lisp).
+    That is the first of the issue's three ways. DEFINE-SETF-EXPANDER,
+    the second, stays issue #513.
+  - **What it cost.** lisp/boot.lisp has two functions more. The
+    self-test's new text makes the kernel 1.5 KiB larger for x86_64
+    and 2.5 KiB for AArch64. The
+    GC stress boot's first pass makes some 121,640 collections, where
+    0.0.175's makes 121,400. Four of those boots at once on the Mac,
+    two of each system, took 689 s and 689 s, where 0.0.175's took
+    686 s and 695 s. `make test` took 917 s, and
+    `make test-x86_64 SANITIZE=undefined` passes.
+  - **How I checked it.**
+    - I typed the chapter's 39 forms at a kernel. 0.0.175 stops at the
+      call of `update`. 0.0.176 answers every form as the book has it.
+    - A copy of Julio's machine's disk took 0.0.176 as an upgrade. The
+      new world loaded his `update` from /home/defined.lisp, and his
+      call set both ratings.
+    - tools/language.txt has 14 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them.
+    - The self-test has one text more, which the kernel compiles
+      first. It also holds what SBCL cannot be asked: a GETF of FLET
+      is no such place.
+    - The host tests make 135,660 checks under SBCL 2.6.10 and
+      135,652 under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 17,926 of its 21,953 tests in CI's
+      container, where 0.0.175 passes 17,914. The twelve that pass now
+      are SETF-GETF.1 to .5, SETF-GETF.ORDER.1 and .2, INCF-GETF.1 and
+      .2, PUSH-GETF.1, PSETF.33 and ROTATEF.33. None is lost.
+    - I planted 22 mistakes in lisp/boot.lisp, one at a time, and
+      booted each. The self-test notices 17 and the new entries of
+      tools/language.txt five. One passed at first: a GETF with four
+      arguments was taken for a place. An entry holds both wrong
+      lengths now.
+  - DESIGN.md says what I chose, and why ("SETF of GETF").
 
 Infrastructure, for sessions with budget left over:
 

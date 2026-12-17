@@ -7124,8 +7124,8 @@ leave room.
   leaves undefined.
 - **What I left.** LIST-LENGTH has an issue of its own (#428), and
   thirteen of the chapter's tests wait for it. `(setf (getf plist
-  indicator) value)` is no place yet (#494). REALP is not there (#412;
-  there since 0.0.148).
+  indicator) value)` is no place yet (#494; it is one since 0.0.176).
+  REALP is not there (#412; there since 0.0.148).
 
 ### How I checked it
 
@@ -9704,7 +9704,7 @@ tenth changes nothing in the system.
     place here.
   - DEFINE-SETF-EXPANDER, which is not there (#513).
 - **The place inside has to be one that SETF writes.** GETF is none
-  yet (#494).
+  yet (#494; it is one since 0.0.176).
 
 ### ROUND, CEILING and the four that give a float (#405, 0.0.174)
 
@@ -9823,7 +9823,7 @@ tenth changes nothing in the system.
 - #505: READ-BYTE and WRITE-BYTE, and with them READ-SEQUENCE and
   WRITE-SEQUENCE of bytes.
 - #406: what takes a float apart. #494: GETF as a place, inside LDB's
-  as anywhere.
+  as anywhere (there since 0.0.176).
 
 ### How I checked them
 
@@ -9884,6 +9884,64 @@ tenth changes nothing in the system.
   40 s, where the five of main's last CI run took 9 to 31. site.yml puts
   the website out, so I did not start it. Its step is the same line, and
   runs first when this is merged.
+
+## SETF of GETF (decided for issue #494, 2026-12-16, 0.0.176)
+
+`(setf (getf plist indicator) value)` sets a property of the list in a
+place. Julio met the gap with the `update` function in the third
+chapter of Practical Common Lisp.
+
+- **SETF knows GETF by name.** `%setf` and `%place` (lisp/boot.lisp)
+  each have a branch for a GETF, beside the one for LDB and MASK-FIELD.
+  The issue names three ways:
+  - The branch, which I took. It is the smallest change, and SETF has
+    a branch for every kind of place here.
+  - DEFINE-SETF-EXPANDER and GET-SETF-EXPANSION, which is how the
+    standard describes such a place. They are not there (#513). When
+    they come, this branch becomes GETF's expander.
+  - Leave GETF as it was. A program then puts the indicator in front
+    of the list itself, and loses the case where the list has it.
+- **SETF writes the value into the list when the list has the
+  indicator.** `%putf` puts it into the cons after the indicator and
+  gives the same list. When the list has not got the indicator, `%putf`
+  gives a new list: the indicator, the value, then the old list. SBCL
+  does both the same way.
+- **SETF always writes the place inside**, with the same list too. The
+  standard says that SETF reads and writes it. So the place inside has
+  to be one that SETF writes: a variable, a CAR, an AREF, a
+  SYMBOL-PLIST, another GETF. A field of LDB can hold a GETF now, which
+  0.0.173 left open.
+- **The order.** SETF evaluates the forms inside the place first, then
+  the indicator, the default and the new value, each once. Then it
+  reads the place and writes it. The ANSI suite holds that order
+  (SETF-GETF.ORDER.2). SETF evaluates the default and does not use it.
+  INCF, PUSH and the other macros read the property with it.
+- **SETF gives the new value**, as it does for every place.
+- **A GETF with no indicator, or with more than a default, is no such
+  place.** SETF says that it does not know the place, as it says of any
+  form that it cannot write.
+- **A GETF of FLET or LABELS is no such place either.** What SETF knows
+  of a name is about the function that the name has everywhere
+  (`%known`). SBCL cannot be asked: it refuses the FLET.
+- **A list that ends after an indicator is refused** when SETF comes to
+  that indicator, with RPLACA's TYPE-ERROR. SBCL refuses it too.
+
+### How I checked it
+
+- I typed the chapter's 39 forms at a kernel. 0.0.175 stops at the call
+  of `update`, and 0.0.176 answers every form as the book has it.
+- tools/language.txt has 14 entries more, which SBCL 2.6.10 and SBCL
+  2.6.0 answer as they are written there. The self-test has one text
+  more.
+- A copy of Julio's machine's disk took 0.0.176 as an upgrade, and his
+  own `update` set both ratings there.
+- The ANSI suite passes 17,926 of its 21,953 tests, twelve more than
+  0.0.175, and loses none: the ten of GETF as a place, PSETF.33 and
+  ROTATEF.33.
+- I planted 22 mistakes in lisp/boot.lisp, one at a time. The
+  self-test notices 17 and the new entries of tools/language.txt five.
+  One passed at first, a GETF with four arguments that was taken for a
+  place, and an entry holds both wrong lengths now.
 
 ## Conventions
 
