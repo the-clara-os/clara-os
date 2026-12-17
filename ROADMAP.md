@@ -5881,7 +5881,7 @@ Infrastructure, done:
   `make test` on the Mac took 728 seconds, 82,064 checks of the host
   tests and 23 boots.
   What it left is in the issues: #415, ASIN, ACOS, ATAN and the
-  hyperbolic functions; and lines on #404, what a call costs in
+  hyperbolic functions (there since 0.0.182); and lines on #404, what a call costs in
   integers, on #413, the calls that chance writes and the second
   opinion, which are not in the repository, and on #306, the three
   errors that stand where a complex number would.
@@ -8541,7 +8541,8 @@ Infrastructure, done:
       the floats (107 tests stop at five constants, #407), what takes a
       float apart (68 at FLOAT-RADIX, #406, there since 0.0.181), BYTE
       (45, #497), ROUND and
-      CEILING (35, #405) and ATAN and ASIN (30, #415).
+      CEILING (35, #405) and ATAN and ASIN (30, #415, there since
+      0.0.182).
   - **How I checked it.**
     - The kernel's self-test has 20 texts more for the evaluator, 12
       for the reader and the printer, and seven that the reader
@@ -8561,7 +8562,8 @@ Infrastructure, done:
       under SBCL 2.6.0 in CI's container, and none fails.
   - **Where it differs from SBCL.**
     - SIN, COS and TAN refuse a complex number (#525). SBCL has them,
-      by the hyperbolic functions, which are #415.
+      by the hyperbolic functions, which are #415. (Both are there
+      since 0.0.182.)
     - The class of `#C(1.0 2.0)` is COMPLEX here. SBCL has classes of
       its own below COMPLEX for the two kinds of floats.
     - SUBTYPEP says "not known" of `(subtypep 'complex '(member #C(1
@@ -8572,9 +8574,10 @@ Infrastructure, done:
       library of its computer says.
     - `#2C(1 2)` is refused. SBCL reads it as `#C(1 2)`.
   - **What I left.**
-    - #525: SIN, COS and TAN of a complex number.
-    - ASIN, ACOS, ATAN and the hyperbolic functions are #415. float.c
-      has the arc tangent of two numbers now, for PHASE.
+    - #525: SIN, COS and TAN of a complex number (there since 0.0.182).
+    - ASIN, ACOS, ATAN and the hyperbolic functions are #415 (there
+      since 0.0.182). float.c has the arc tangent of two numbers now,
+      for PHASE.
     - ROUND and CEILING are #405, and `*READ-DEFAULT-FLOAT-FORMAT*`
       is #408.
   - MAX and MIN refuse a lone argument that is no real number. `(max
@@ -9408,6 +9411,90 @@ Infrastructure, done:
   - CLAUDE.md has the rule: run `make test-aarch64-gic2
     SANITIZE=undefined` before a pull request that makes the world
     larger.
+
+- **The arcs and the hyperbolic functions** (2026-12-17, version
+  0.0.182). `(asin 1)` is 1.5707964, half of pi, and `(atan 1 -1)` is
+  2.3561945, the angle of the point that lies 1 up and 1 to the left.
+  Before, the nine names were not there, and SIN, COS and TAN refused
+  a complex number. Issues #415 and #525.
+  - ASIN, ACOS and ATAN give the angle of a sine, a cosine and a
+    tangent. ATAN of two real numbers gives the angle of a point, from
+    minus pi to pi.
+  - SINH, COSH and TANH are the hyperbolic sine, cosine and tangent,
+    and ASINH, ACOSH and ATANH go the other way.
+  - A rational or a single float gives a single float, and a double
+    float a double one, the nearest to the true answer.
+  - What leaves the real numbers is a complex number: `(asin 2)` is
+    `#C(1.5707964 -1.3169578)`, and `(acosh 0.5)` is `#C(0.0
+    1.0471976)`.
+  - Each of the nine takes a complex number, and so do SIN, COS and
+    TAN now: `(sin #C(1 2))` is `#C(3.1657784 1.9596009)`. The sign of
+    a zero says on which side of a cut a float lies.
+  - `(atanh 1)` is a DIVISION-BY-ZERO, and `(sinh 100.0)` a
+    FLOATING-POINT-OVERFLOW.
+  - The functions of a double float are 205 lines in
+    kernel/lisp/float.c, to 192 bits. The steps around them are SBCL's,
+    367 lines in kernel/lisp/builtin.c.
+  - **What it leaves.** Nothing of its own. 14 tests of the ANSI suite
+    on these functions stop at the suite's `*MINI-UNIVERSE*`, which has
+    no value until #549, #550 and #263 are done.
+  - **What it costs.**
+    - The kernel is 15,360 bytes larger on AArch64 and 19,968 on
+      x86_64. The world has no function in Lisp more.
+    - A call takes 1.2 µs for SINH and COSH, 1.4 for TANH, 1.8 for
+      ASIN and ACOS, 2.0 for ATANH, 2.1 for ATAN and ACOSH, 2.8 for
+      ATAN of two numbers and 3.4 for ASINH. SIN takes 2.0. Of a
+      complex number TANH takes 3.4 µs, ATANH 3.9, ASIN 7.0 and SIN
+      7.8.
+    - The GC stress boot's first pass makes 8,236 collections for
+      boot.lisp, as 0.0.181's does, and 123,548 for the self-test's
+      texts, where 0.0.181's makes 123,456.
+  - **How I checked it.**
+    - I asked SBCL 2.6.10 calls that chance writes, 10,000 of a real
+      number and 8,000 of a complex one, of every size and at every
+      edge: next to 1, next to zero, far out, zeros of either sign. No
+      single float differs, and no call is an error on one side alone.
+    - Exact arithmetic judged the 3,067 answers of ours that are a
+      real double float: Python's `decimal` with 70 digits. Each is
+      the nearest double float. SBCL's is the float beside it for 223
+      of them.
+    - Of a complex number, 439 answers in double floats differ from
+      SBCL's, by one to three last places. The steps are the same, and
+      each function in them is the nearest float here.
+    - 3,600 calls whose parts are zeros of either sign, 1, 2, a half
+      and very small and very large numbers answer as SBCL's do.
+    - tools/language.txt has 431 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them. 41 forms more
+      stay out. The two SBCLs answer 40 of them differently: their C
+      libraries round some double floats otherwise, and SBCL 2.6.0's
+      processor makes an infinity where the Mac's stops. A kernel
+      answers 23 of those as SBCL 2.6.10 does and 17 as SBCL 2.6.0
+      does. All three refuse the last one.
+    - The self-test has twelve new texts that the evaluator walks and
+      one that the kernel compiles. The text that held SIN to its
+      refusal of a complex number is gone.
+    - The host tests make 139,248 checks under SBCL 2.6.10 and
+      139,240 under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 19,134 of its 21,953 tests in CI's
+      container, where 0.0.181 passes 19,022: 112 more, and none
+      fewer. The chapter on numbers passes 1,318 of 1,444 where it
+      passed 1,215, and 171 of its 185 tests on these twelve
+      functions.
+    - I planted 84 mistakes, one at a time, in kernel/lisp/float.c
+      and kernel/lisp/builtin.c, and built and booted each. The
+      self-test or the entries noticed 69 at first, and five more
+      after I gave the self-test a text more: numbers far out, and
+      two answers that lie next to halfway between two floats. Six
+      do not compile. Three give the same answers by another road.
+      One reads the sign of a zero that a number is divided by, and
+      none of the 3,600 calls made that zero negative.
+    - `make test` passes, 23 boots. `make sanitize` passes. With the
+      kernels that check themselves, `make test-x86_64
+      SANITIZE=undefined` passes, 7 boots, and `make
+      test-aarch64-gic2 SANITIZE=undefined`, 3 boots.
+  - DESIGN.md says what I chose, and why ("The arcs and the hyperbolic
+    functions").
 
 Infrastructure, for sessions with budget left over:
 
@@ -12472,7 +12559,8 @@ No milestone yet, to be picked up when they start to matter:
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,
   TAN and a power with a float in it are there since 0.0.95, and RANDOM
-  since 0.0.96; the arcs and the hyperbolic functions (#415), what
+  since 0.0.96; the arcs and the hyperbolic functions (#415, there
+  since 0.0.182), what
   takes a float apart (#406, there since 0.0.181),
   `*READ-DEFAULT-FLOAT-FORMAT*` (#408) and
   SLEEP (#409). ROUND, CEILING and the four that give a float are there

@@ -906,10 +906,7 @@ static lisp float_function(enum lisp_float_function which, lisp x)
     uint64_t bits = 0, of;
     enum lisp_float_error error;
 
-    if (lisp_is(x, LISP_COMPLEX))
-        return lisp_fail_as("ARITHMETIC-ERROR", NULL, 0,
-                            "SIN, COS and TAN do not take a complex number yet, and ~S is one", x);
-    NUMBER(x);
+    REAL(x);
     if (lisp_is_rational(x) && which != LISP_FLOAT_ROOT) {
         if (!float_bits(x, 0, &of))
             return NIL;
@@ -961,19 +958,40 @@ PRIMITIVE(p_exp)
                         sum_after('*', float_function(LISP_FLOAT_SINE, lisp_as_complex(x)->imaginary), size));
 }
 
+static lisp of_products(enum lisp_float_function f, enum lisp_float_function g, enum lisp_float_function h,
+                        enum lisp_float_function k, lisp z, int negative);
+static lisp tangent_of(lisp z);
+
+/* The sine and the cosine of a complex number are two products each, of
+ * the sine and the cosine of its real part and the hyperbolic ones of its
+ * imaginary part (issue #525): SBCL's steps, as the tangent's are, which
+ * is made of the hyperbolic tangent (below, with the arcs). */
 PRIMITIVE(p_sin)
 {
-    return float_function(LISP_FLOAT_SINE, argv[0]);
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (!lisp_is(x, LISP_COMPLEX))
+        return float_function(LISP_FLOAT_SINE, x);
+    return of_products(LISP_FLOAT_SINE, LISP_FLOAT_COSH, LISP_FLOAT_COSINE, LISP_FLOAT_SINH, x, 0);
 }
 
 PRIMITIVE(p_cos)
 {
-    return float_function(LISP_FLOAT_COSINE, argv[0]);
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (!lisp_is(x, LISP_COMPLEX))
+        return float_function(LISP_FLOAT_COSINE, x);
+    return of_products(LISP_FLOAT_COSINE, LISP_FLOAT_COSH, LISP_FLOAT_SINE, LISP_FLOAT_SINH, x, 1);
 }
 
 PRIMITIVE(p_tan)
 {
-    return float_function(LISP_FLOAT_TANGENT, argv[0]);
+    lisp x = argv[0];
+
+    NUMBER(x);
+    return lisp_is(x, LISP_COMPLEX) ? tangent_of(x) : float_function(LISP_FLOAT_TANGENT, x);
 }
 
 /* The logarithm to the base 2 of a rational that is not below zero, as a
@@ -1400,19 +1418,37 @@ static lisp complex_size(lisp x)
     return float_made(lisp_is(real, LISP_DOUBLE), error, bits);
 }
 
-/* (phase number): the angle of a number, seen from zero and counted from
+/* The angle of the point (x, y), two real numbers, which is ATAN of two
+ * numbers: a double float where either is one. Any other two are made
+ * single floats first, the nearest ones, and the angle is a single float:
+ * SBCL's way.
+ *
+ * (phase number): the angle of a number, seen from zero and counted from
  * the numbers above zero. Of a real number it is zero, or pi for one below
  * zero, which the zero that is negative counts as: a float of the
  * number's kind, a single one for a rational. Of a complex number it is
- * the angle of the point that its two parts are, a double float for
- * double floats; any other parts are made single floats first, which is
- * SBCL's way with ATAN of two numbers. */
-PRIMITIVE(p_phase)
+ * the angle of the point that its two parts are. */
+static lisp angle_of(lisp y, lisp x)
 {
-    lisp x = argv[0], real, imaginary;
+    int wide = lisp_is(y, LISP_DOUBLE) || lisp_is(x, LISP_DOUBLE);
     enum lisp_float_error error;
     uint64_t a, b, bits = 0;
-    int wide;
+
+    if (!wide) { /* the nearest single floats first */
+        if (!float_bits(y, 0, &a) || !float_bits(x, 0, &b))
+            return NIL;
+        y = lisp_single((uint32_t)a);
+        x = lisp_single((uint32_t)b);
+    }
+    if (!float_bits(y, 1, &a) || !float_bits(x, 1, &b))
+        return NIL;
+    error = lisp_float_arctangent(a, b, &bits);
+    return float_made(wide, error, bits);
+}
+
+PRIMITIVE(p_phase)
+{
+    lisp x = argv[0];
 
     NUMBER(x);
     if (lisp_is(x, LISP_DOUBLE))
@@ -1421,19 +1457,7 @@ PRIMITIVE(p_phase)
         return lisp_single(lisp_single_bits(x) >> 31 ? PI_SINGLE : 0);
     if (!lisp_is(x, LISP_COMPLEX))
         return lisp_single(below_zero(x) ? PI_SINGLE : 0);
-    real = lisp_as_complex(x)->real;
-    imaginary = lisp_as_complex(x)->imaginary;
-    wide = lisp_is(real, LISP_DOUBLE);
-    if (lisp_is_rational(real)) { /* the nearest single floats first */
-        if (!float_bits(real, 0, &a) || !float_bits(imaginary, 0, &b))
-            return NIL;
-        real = lisp_single((uint32_t)a);
-        imaginary = lisp_single((uint32_t)b);
-    }
-    float_bits(real, 1, &a);
-    float_bits(imaginary, 1, &b);
-    error = lisp_float_arctangent(b, a, &bits);
-    return float_made(wide, error, bits);
+    return angle_of(lisp_as_complex(x)->imaginary, lisp_as_complex(x)->real);
 }
 
 /* A double float times a power of two, which is exact unless the answer
@@ -1477,7 +1501,8 @@ static uint64_t double_sum(char which, uint64_t a, uint64_t b)
 }
 
 /* The two parts of a complex number as double floats, and the larger and
- * the smaller of their sizes. Says 0 after failing. */
+ * the smaller of their sizes. A real number is its own real part beside a
+ * zero. Says 0 after failing. */
 struct point {
     uint64_t x, y, larger, smaller;
 };
@@ -1486,7 +1511,7 @@ static int point_of(lisp z, struct point *p)
 {
     const uint64_t sign = 1ULL << 63;
 
-    if (!float_bits(lisp_as_complex(z)->real, 1, &p->x) || !float_bits(lisp_as_complex(z)->imaginary, 1, &p->y))
+    if (!float_bits(real_part(z), 1, &p->x) || !float_bits(imaginary_part(z), 1, &p->y))
         return 0;
     p->larger = p->x & ~sign;
     p->smaller = p->y & ~sign;
@@ -1811,6 +1836,339 @@ PRIMITIVE(p_float_radix)
 {
     FLOAT(argv[0]);
     return lisp_fixnum(2);
+}
+
+/* The arcs and the hyperbolic functions (Julio's issue #415): ASIN, ACOS
+ * and ATAN, SINH, COSH and TANH, ASINH, ACOSH and ATANH. float.c works
+ * each out for a double float, and the steps around that are SBCL's (its
+ * src/code/irrat.lisp), as they are for the root: a rational is made a
+ * single float first, and the answer is a single float unless a double
+ * one was given. Where the answer is no real number it is a complex one:
+ * the arc sine and the arc cosine of a number outside -1 to 1, the
+ * hyperbolic arc cosine of a number below 1 and the hyperbolic arc tangent
+ * of one outside -1 to 1. Those, and each of the nine of a complex number,
+ * are SBCL's steps too, which are Kahan's ("Branch Cuts for Complex
+ * Elementary Functions", 1987), every sum in them rounded as SBCL's is. */
+#define HALF_PI_DOUBLE 0x3ff921fb54442d18ULL /* 1.5707963267948966d0 */
+#define HALF_PI_SINGLE 0x3fc90fdbu           /* 1.5707964 */
+
+/* The parts of a number that a step before may have failed to make. */
+static lisp real_after(lisp x)
+{
+    return x == NIL ? NIL : real_part(x);
+}
+
+static lisp imaginary_after(lisp x)
+{
+    return x == NIL ? NIL : imaginary_part(x);
+}
+
+static lisp negated_after(lisp x)
+{
+    return x == NIL ? NIL : negated(x);
+}
+
+static lisp conjugate_after(lisp z)
+{
+    return z == NIL ? NIL : lisp_complex(real_part(z), negated(imaginary_part(z)));
+}
+
+static lisp root_after(lisp z)
+{
+    return z == NIL ? NIL : complex_root(z);
+}
+
+/* i times a number, as SBCL makes it, (complex (- (imagpart z)) (realpart z)),
+ * and a number divided by i, (complex (imagpart z) (- (realpart z))). */
+static lisp times_i(lisp z)
+{
+    return lisp_complex(negated(imaginary_part(z)), real_part(z));
+}
+
+static lisp over_i(lisp z)
+{
+    return z == NIL ? NIL : lisp_complex(imaginary_part(z), negated(real_part(z)));
+}
+
+/* Is a real number from -1 to 1? */
+static int within_one(lisp x)
+{
+    return order(x, lisp_fixnum(-1)) >= 0 && order(x, lisp_fixnum(1)) <= 0;
+}
+
+/* (atan (/ over under)), two real numbers, where SBCL has the division by
+ * zero masked: a number that is not zero, divided by a zero that is a
+ * float, is endless there, and the arc tangent of that is half of pi with
+ * the two signs. */
+static lisp arc_of_quotient(lisp over, lisp under)
+{
+    if (over == NIL || under == NIL)
+        return NIL;
+    if (lisp_is_float(under) && is_zero(under) && !is_zero(over)) {
+        int negative = float_negative(under) != below_zero(over);
+
+        return lisp_is(under, LISP_DOUBLE) || lisp_is(over, LISP_DOUBLE)
+                   ? lisp_double(HALF_PI_DOUBLE | (uint64_t)negative << 63)
+                   : lisp_single(HALF_PI_SINGLE | (uint32_t)negative << 31);
+    }
+    return float_function_after(LISP_FLOAT_ARCTANGENT, sum_of('/', over, under));
+}
+
+/* The two products that the sine and the cosine of a complex number are
+ * made of, and their hyperbolic relations:
+ * (complex (* (f x) (g y)) (* (h x) (k y))), the second product with the
+ * other sign for the cosine. */
+static lisp of_products(enum lisp_float_function f, enum lisp_float_function g, enum lisp_float_function h,
+                        enum lisp_float_function k, lisp z, int negative)
+{
+    lisp x = lisp_as_complex(z)->real, y = lisp_as_complex(z)->imaginary, a, b, real, imaginary;
+
+    a = float_function(f, x);
+    b = float_function_after(g, a == NIL ? NIL : y);
+    real = sum_after('*', a, b);
+    a = float_function_after(h, real == NIL ? NIL : x);
+    b = float_function_after(k, a == NIL ? NIL : y);
+    imaginary = sum_after('*', a, b);
+    return lisp_complex(real, negative ? negated_after(imaginary) : imaginary);
+}
+
+/* SBCL's COMPLEX-ASIN, COMPLEX-ACOS and COMPLEX-ACOSH, each of a complex
+ * number or of a rational: the roots of 1 - z and 1 + z, or of z - 1 and
+ * z + 1, and of their products one part each, of which one is the arc
+ * tangent of a quotient and the other a hyperbolic arc sine. */
+static lisp complex_arcsine(lisp z)
+{
+    lisp one = lisp_fixnum(1), below, above, real, imaginary;
+
+    below = root_after(sum_of('-', one, z));
+    above = below == NIL ? NIL : root_after(sum_of('+', one, z));
+    real = arc_of_quotient(real_part(z), real_after(sum_after('*', below, above)));
+    imaginary = real == NIL ? NIL : imaginary_after(sum_after('*', conjugate_after(below), above));
+    return lisp_complex(real, float_function_after(LISP_FLOAT_ASINH, imaginary));
+}
+
+static lisp complex_arccosine(lisp z)
+{
+    lisp one = lisp_fixnum(1), below, above, real, imaginary;
+
+    above = root_after(sum_of('+', one, z));
+    below = above == NIL ? NIL : root_after(sum_of('-', one, z));
+    real = sum_after('*', lisp_fixnum(2), arc_of_quotient(real_after(below), real_after(above)));
+    imaginary = real == NIL ? NIL : imaginary_after(sum_after('*', conjugate_after(above), below));
+    return lisp_complex(real, float_function_after(LISP_FLOAT_ASINH, imaginary));
+}
+
+static lisp complex_arccosh(lisp z)
+{
+    lisp one = lisp_fixnum(1), less, more, real, imaginary;
+
+    less = root_after(sum_of('-', z, one));
+    more = less == NIL ? NIL : root_after(sum_of('+', z, one));
+    real = float_function_after(LISP_FLOAT_ASINH, real_after(sum_after('*', conjugate_after(less), more)));
+    imaginary = real == NIL ? NIL : arc_of_quotient(imaginary_after(less), real_after(more));
+    return lisp_complex(real, sum_after('*', lisp_fixnum(2), imaginary));
+}
+
+/* SBCL's COMPLEX-ATANH, of a complex number or of a rational, in double
+ * floats: (log(1 + z) - log(1 - z)) / 2 with the real part brought to the
+ * right of zero first. Far out it is 1 / z beside half of pi; at x = 1,
+ * where the logarithm is endless, it stops at about 176; and anywhere
+ * else it is a quarter of the logarithm of 1 and 4x / ((1 - x)^2 + y^2),
+ * and half the angle of the point (1 - x^2 - y^2, 2y). No step of it can
+ * fail: theta and rho keep every square inside the floats. */
+static lisp complex_arctanh(lisp z)
+{
+    const uint64_t sign = 1ULL << 63, one = 0x3ff0000000000000ULL, two = 0x4000000000000000ULL,
+                   four = 0x4010000000000000ULL, half = 0x3fe0000000000000ULL, quarter = 0x3fd0000000000000ULL,
+                   theta = 0x5fcfffffffffffffULL, /* a quarter of the root of the largest float */
+                   rho = 0x2010000000000001ULL;   /* and four divided by that root */
+    int wide = is_wide(z);
+    uint64_t rp, ip, flip, x, y, size, eta = 0, nu = 0, r, d, t1, t2, a = 0;
+
+    if (!float_bits(real_part(z), 1, &rp) || !float_bits(imaginary_part(z), 1, &ip))
+        return NIL;
+    flip = rp & sign;     /* beta is 1 with the sign of the real part: */
+    x = rp ^ flip;        /* beta times the real part, */
+    y = ip ^ sign ^ flip; /* and beta times the imaginary part with the other sign */
+    size = y & ~sign;
+    if (x > theta || size > theta) { /* two floats that are not below zero are in the order of their bits */
+        nu = HALF_PI_DOUBLE | (y & sign);
+        if (x > size) {
+            r = double_sum('/', y, x);
+            d = double_sum('+', one, double_sum('*', r, r));
+            eta = double_sum('/', double_sum('/', one, x), d);
+        } else {
+            r = double_sum('/', x, y);
+            d = double_sum('+', one, double_sum('*', r, r));
+            eta = double_sum('/', double_sum('/', r, y), d);
+        }
+    } else if (x == one) {
+        t1 = double_sum('+', four, double_sum('*', y, y));
+        t2 = double_sum('+', size, rho);
+        lisp_float_function(LISP_FLOAT_ROOT, t1, &a);
+        lisp_float_function(LISP_FLOAT_ROOT, a, &t1);
+        lisp_float_function(LISP_FLOAT_ROOT, t2, &a);
+        lisp_float_function(LISP_FLOAT_LOG, double_sum('/', t1, a), &eta);
+        lisp_float_function(LISP_FLOAT_ARCTANGENT, double_sum('*', half, t2), &a);
+        nu = double_sum('*', half, double_sum('+', HALF_PI_DOUBLE, a) | (y & sign));
+    } else {
+        t1 = double_sum('+', size, rho);
+        t1 = double_sum('*', t1, t1);
+        d = double_sum('-', one, x);
+        r = double_sum('/', double_sum('*', four, x), double_sum('+', double_sum('*', d, d), t1));
+        lisp_float_function(LISP_FLOAT_LOG1P, r, &a);
+        eta = double_sum('*', quarter, a);
+        r = double_sum('-', double_sum('*', d, double_sum('+', one, x)), t1);
+        lisp_float_arctangent(double_sum('*', two, y), r, &a);
+        nu = double_sum('*', half, a);
+    }
+    return lisp_complex(float_made(wide, LISP_FLOAT_FINE, eta ^ flip),
+                        float_made(wide, LISP_FLOAT_FINE, nu ^ flip ^ sign));
+}
+
+/* SBCL's COMPLEX-TANH, in double floats, which is Kahan's way: with t the
+ * tangent of y, s the hyperbolic sine of x and beta = 1 + t^2, the answer
+ * is beta * root(1 + s^2) * s and t, each divided by 1 + beta * s^2. From
+ * 22 on either way the real part is 1 to the last bit, and the imaginary
+ * one is 4 * sin y * cos y / e^2|x|. No step of it can fail. */
+static lisp complex_tanh(lisp z)
+{
+    const uint64_t sign = 1ULL << 63, one = 0x3ff0000000000000ULL, four = 0x4010000000000000ULL;
+    int wide = is_wide(z);
+    struct point p;
+    uint64_t real, imaginary, sine = 0, cosine = 0, tangent = 0, s = 0, down = 0, rho = 0, beta, under;
+
+    if (!point_of(z, &p))
+        return NIL;
+    if ((p.x & ~sign) >= 0x4036000000000000ULL) { /* 22.0d0 */
+        lisp_float_function(LISP_FLOAT_EXP, p.x | sign, &down);
+        lisp_float_function(LISP_FLOAT_SINE, p.y, &sine);
+        lisp_float_function(LISP_FLOAT_COSINE, p.y, &cosine);
+        real = one | (p.x & sign);
+        imaginary = double_sum('*', double_sum('*', double_sum('*', double_sum('*', four, sine), cosine), down), down);
+    } else {
+        lisp_float_function(LISP_FLOAT_TANGENT, p.y, &tangent);
+        beta = double_sum('+', one, double_sum('*', tangent, tangent));
+        lisp_float_function(LISP_FLOAT_SINH, p.x, &s);
+        lisp_float_function(LISP_FLOAT_ROOT, double_sum('+', one, double_sum('*', s, s)), &rho);
+        under = double_sum('+', one, double_sum('*', double_sum('*', beta, s), s));
+        real = double_sum('/', double_sum('*', double_sum('*', beta, rho), s), under);
+        imaginary = double_sum('/', tangent, under);
+    }
+    return lisp_complex(float_made(wide, LISP_FLOAT_FINE, real), float_made(wide, LISP_FLOAT_FINE, imaginary));
+}
+
+/* The hyperbolic tangent of any number, and the tangent of a complex one,
+ * which is that of i times the number, divided by i. */
+static lisp tanh_of(lisp x)
+{
+    return x == NIL ? NIL : lisp_is(x, LISP_COMPLEX) ? complex_tanh(x) : float_function(LISP_FLOAT_TANH, x);
+}
+
+static lisp tangent_of(lisp z)
+{
+    return over_i(tanh_of(times_i(z)));
+}
+
+PRIMITIVE(p_asin)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (lisp_is(x, LISP_COMPLEX))
+        return complex_arcsine(x);
+    if (within_one(x))
+        return float_function(LISP_FLOAT_ARCSINE, x);
+    return complex_arcsine(lisp_is_float(x) ? lisp_complex(x, lisp_fixnum(0)) : x);
+}
+
+PRIMITIVE(p_acos)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (lisp_is(x, LISP_COMPLEX))
+        return complex_arccosine(x);
+    if (within_one(x))
+        return float_function(LISP_FLOAT_ARCCOSINE, x);
+    return complex_arccosine(lisp_is_float(x) ? lisp_complex(x, lisp_fixnum(0)) : x);
+}
+
+/* (atan y [x]): the angle whose tangent y is, or with x the angle of the
+ * point (x, y), which no complex number has. */
+PRIMITIVE(p_atan)
+{
+    lisp y = argv[0];
+
+    if (argc > 1) {
+        REAL(y);
+        REAL(argv[1]);
+        return angle_of(y, argv[1]);
+    }
+    NUMBER(y);
+    if (lisp_is(y, LISP_COMPLEX)) /* SBCL's COMPLEX-ATAN: the hyperbolic arc tangent of i times the number, divided by i */
+        return over_i(complex_arctanh(times_i(y)));
+    return float_function(LISP_FLOAT_ARCTANGENT, y);
+}
+
+PRIMITIVE(p_sinh)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (!lisp_is(x, LISP_COMPLEX))
+        return float_function(LISP_FLOAT_SINH, x);
+    return of_products(LISP_FLOAT_SINH, LISP_FLOAT_COSINE, LISP_FLOAT_COSH, LISP_FLOAT_SINE, x, 0);
+}
+
+PRIMITIVE(p_cosh)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (!lisp_is(x, LISP_COMPLEX))
+        return float_function(LISP_FLOAT_COSH, x);
+    return of_products(LISP_FLOAT_COSH, LISP_FLOAT_COSINE, LISP_FLOAT_SINH, LISP_FLOAT_SINE, x, 0);
+}
+
+PRIMITIVE(p_tanh)
+{
+    NUMBER(argv[0]);
+    return tanh_of(argv[0]);
+}
+
+PRIMITIVE(p_asinh)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (lisp_is(x, LISP_COMPLEX)) /* SBCL's COMPLEX-ASINH: the arc sine of i times the number, divided by i */
+        return over_i(complex_arcsine(times_i(x)));
+    return float_function(LISP_FLOAT_ASINH, x);
+}
+
+PRIMITIVE(p_acosh)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (lisp_is(x, LISP_COMPLEX))
+        return complex_arccosh(x);
+    if (order(x, lisp_fixnum(1)) >= 0)
+        return float_function(LISP_FLOAT_ACOSH, x);
+    return complex_arccosh(lisp_is_float(x) ? lisp_complex(x, lisp_fixnum(0)) : x);
+}
+
+PRIMITIVE(p_atanh)
+{
+    lisp x = argv[0];
+
+    NUMBER(x);
+    if (lisp_is(x, LISP_COMPLEX))
+        return complex_arctanh(x);
+    if (within_one(x))
+        return float_function(LISP_FLOAT_ATANH, x);
+    return complex_arctanh(lisp_is_float(x) ? lisp_complex(x, lisp_fixnum(0)) : x);
 }
 
 /* (%gcd a b): the greatest integer that divides both, which is never
@@ -5496,6 +5854,15 @@ const struct lisp_primitive lisp_primitives[] = {
     { "SIN", p_sin, 1, 1 },
     { "COS", p_cos, 1, 1 },
     { "TAN", p_tan, 1, 1 },
+    { "ASIN", p_asin, 1, 1 },
+    { "ACOS", p_acos, 1, 1 },
+    { "ATAN", p_atan, 1, 2 },
+    { "SINH", p_sinh, 1, 1 },
+    { "COSH", p_cosh, 1, 1 },
+    { "TANH", p_tanh, 1, 1 },
+    { "ASINH", p_asinh, 1, 1 },
+    { "ACOSH", p_acosh, 1, 1 },
+    { "ATANH", p_atanh, 1, 1 },
     { "%RANDOM", p_random, 3, 3 },
     { "%RANDOM-SEED", p_random_seed, 4, 4 },
     { "=", p_same, 1, LISP_MANY },

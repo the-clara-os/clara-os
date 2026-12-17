@@ -1585,12 +1585,70 @@ static const struct {
     { "(list (handler-case (log 0) (division-by-zero () 'zero)) (handler-case (exp 89) (floating-point-overflow () 'over))"
       " (handler-case (expt 0 -1.5) (division-by-zero () 'zero))"
       " (handler-case (log 1 1) (floating-point-invalid-operation () 'invalid))"
-      " (handler-case (sin #C(1 2)) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
-      "(ZERO OVER ZERO INVALID COMPLEX TYPE)" },
+      " (handler-case (isqrt -1) (type-error () 'type)))",
+      "(ZERO OVER ZERO INVALID TYPE)" },
     /* what leaves the real numbers is a complex number (Julio's issue #437) */
     { "(list (sqrt -1) (log 8 -2) (expt -8.0 0.5) (log -1) (expt -8 1/3))",
       "(#C(0.0 1.0) #C(0.13926098 -0.6311809) #C(1.7319121e-16 2.828427) #C(0.0 3.1415927) #C(1.0 1.7320508))" },
-    { "(sin #C(1 2))", "error: SIN, COS and TAN do not take a complex number yet, and #C(1 2) is one" },
+    /* The arc functions and the hyperbolic ones (Julio's issue #415): a rational gives a single float, a float
+       one of its kind, and ATAN of two real numbers is the angle of the point (x, y), from minus pi to pi. A
+       double float is the nearest one: SBCL's C library gives the float beside it for (acos 0.5d0), which is a
+       third of pi, and for (asinh 1.0d300). */
+    { "(list (asin 0) (asin 1) (asin 0.5) (asin -1.0d0) (asin 1/2) (acos 1) (acos 0) (acos -1) (acos 0.5d0) (atan 1)"
+      " (atan -1.0d0) (atan 1/2) (atan 1 1) (atan 1 -1) (atan -0.0 -1) (atan 1 0) (atan 0 1.0d0) (atan -1 -1.0d0)"
+      " (atan 0 0))",
+      "(0.0 1.5707964 0.5235988 -1.5707963267948966d0 0.5235988 0.0 1.5707964 3.1415927 1.0471975511965979d0 0.7853982"
+      " -0.7853981633974483d0 0.4636476 0.7853982 2.3561945 -3.1415927 1.5707964 0.0d0 -2.356194490192345d0 0.0)" },
+    { "(list (sinh 0) (sinh 1) (sinh -1.0d0) (cosh 0) (cosh 1) (tanh 1) (tanh 100) (tanh -0.0) (asinh 1) (asinh -1.0d0)"
+      " (acosh 1) (acosh 2) (atanh 0) (atanh 0.5) (atanh -0.5d0) (sinh 1.0d-10) (asinh 1.0d300) (acos 0.1d0)"
+      " (atan 3.0d0) (tanh 0.3d0))",
+      "(0.0 1.1752012 -1.1752011936438014d0 1.0 1.5430807 0.7615942 1.0 -0.0 0.8813736 -0.881373587019543d0 0.0"
+      " 1.316958 0.0 0.54930615 -0.5493061443340549d0 1.0d-10 691.4686750787737d0 1.4706289056333368d0"
+      " 1.2490457723982544d0 0.2913126124515909d0)" },
+    /* what leaves the real numbers is a complex number, on the side of the cut that the Standard names */
+    { "(list (asin 2) (asin 2.0) (asin -2.0d0) (acos -2) (acos 1.5) (acosh 0.5) (acosh -2) (acosh 0) (atanh 2.0)"
+      " (atanh -2) (atanh 3/2))",
+      "(#C(1.5707964 -1.3169578) #C(1.5707964 -1.3169578) #C(-1.5707963267948966d0 1.3169578969248166d0)"
+      " #C(3.1415927 -1.3169578) #C(0.0 0.9624237) #C(0.0 1.0471976) #C(1.3169578 3.1415927) #C(0.0 1.5707964)"
+      " #C(0.54930615 1.5707964) #C(-0.54930615 1.5707964) #C(0.804719 1.5707964))" },
+    /* a complex number, in SBCL's steps; SIN, COS and TAN take one as well (Julio's issue #525) */
+    { "(list (sin #C(1 2)) (cos #C(1 2)) (tan #C(1 2)) (tan #C(0 1)) (sin #C(1.0d0 -2.0d0)) (asin #C(1 2))"
+      " (acos #C(1 2)) (atan #C(1 2)) (sinh #C(1 2)) (cosh #C(1 2)) (tanh #C(1 2)) (asinh #C(1 2)) (acosh #C(1 2))"
+      " (atanh #C(1 2)))",
+      "(#C(3.1657784 1.9596009) #C(2.032723 -3.0518978) #C(0.033812825 1.0147936) #C(0.0 0.7615942)"
+      " #C(3.165778513216168d0 -1.959601041421606d0) #C(0.4270786 1.5285709) #C(1.1437178 -1.5285709)"
+      " #C(1.3389726 0.4023595) #C(-0.48905626 1.4031193) #C(-0.64214814 1.0686073) #C(1.1667362 -0.2434582)"
+      " #C(1.4693518 1.0634401) #C(1.5285709 1.1437178) #C(0.1732868 1.1780972))" },
+    /* on a cut the sign of a zero says which side; far out and next to 1 the steps keep inside the floats */
+    { "(list (atanh #C(2.0 -0.0)) (atanh #C(2.0 0.0)) (atan #C(-0.0 2.0)) (atan #C(0.0 2.0)) (asin #C(2.0 -0.0))"
+      " (acos #C(-2.0 0.0)) (acosh #C(-2.0 -0.0)) (asinh #C(0.0 2.0)) (tanh #C(30 2)) (acos #C(1.0d0 2.0d0))"
+      " (atanh #C(1 1.0d-200)) (atanh #C(1.0d200 1.0d200)) (acos #C(1/2 1/3)))",
+      "(#C(0.54930615 -1.5707964) #C(0.54930615 1.5707964) #C(-1.5707964 0.54930615) #C(1.5707964 0.54930615)"
+      " #C(1.5707964 -1.3169578) #C(3.1415927 -1.3169578) #C(-1.3169578 -3.1415927) #C(1.3169578 1.5707964)"
+      " #C(1.0 -1.3253899e-26) #C(1.1437177404024204d0 -1.5285709194809982d0)"
+      " #C(177.09910463306602d0 0.7853981633974483d0) #C(5.0d-201 1.5707963267948966d0) #C(1.0839592 -0.36873883))" },
+    /* Far out: TANH is 1 to the last bit where SINH and COSH are too large, and the imaginary part of the TANH
+       of a complex number goes under; ATANH divides the smaller part by the larger, so that no square leaves
+       the floats. The last two answers lie 0.000009 and 0.000013 of a last place from halfway between two
+       floats: the root of a number in the making has to have more than its first 64 bits for them. */
+    { "(list (tanh 1.0d300) (tanh -1.0d300) (tanh -1.0e30) (handler-case (sinh 1.0d300) (floating-point-overflow ()"
+      " 'over)) (handler-case (cosh -1.0d300) (floating-point-overflow () 'over)) (tanh #C(400.0d0 -1.0d0))"
+      " (tanh #C(-400.0d0 1.0d0)) (tan #C(1.0d0 -400.0d0)) (atanh #C(0.25d0 3.4d153)) (atanh #C(-0.25d0 4.0d153))"
+      " (asin (scale-float 4616443903289879.0d0 -57)) (asinh (scale-float 4603217000325846.0d0 -53)))",
+      "(1.0d0 -1.0d0 -1.0 OVER OVER #C(1.0d0 -0.0d0) #C(-1.0d0 0.0d0) #C(0.0d0 -1.0d0)"
+      " #C(2.1626297577854675d-308 1.5707963267948966d0) #C(-1.5625000000000003d-308 1.5707963267948966d0)"
+      " 0.0320384952435862d0 0.4910820218964185d0)" },
+    { "(list (handler-case (atanh 1) (division-by-zero () 'zero)) (handler-case (atanh -1.0d0) (division-by-zero ()"
+      " 'zero)) (handler-case (sinh 100.0) (floating-point-overflow () 'over)) (handler-case (cosh 1000.0d0)"
+      " (floating-point-overflow () 'over)) (handler-case (atan #C(1 2) 1) (type-error () 'type))"
+      " (handler-case (asin 'a) (type-error () 'type)) (handler-case (atan 1 'a) (type-error () 'type))"
+      " (handler-case (sin #C(1 1000)) (floating-point-overflow () 'over)))",
+      "(ZERO ZERO OVER OVER TYPE TYPE TYPE OVER)" },
+    { "(asin 'a)", "error: ASIN wants a number, and A is not one" },
+    { "(atan 1 #C(1 2))", "error: ATAN wants a real number, and #C(1 2) is not one" },
+    { "(atan 1 2 3)", "error: the number of arguments ATAN takes is 1 to 2, not 3" },
+    { "(atanh 1)", "error: division by zero" },
+    { "(sinh 100.0)", "error: the result is too large for a float of its kind" },
     /* A complex number is two real numbers of one kind (Julio's issue #437): two rationals, or two floats of the
        kind that the wider of the two is. One whose parts are rational and whose imaginary part is zero is the
        rational, and a real number has the parts of one. */
@@ -4526,6 +4584,11 @@ static const struct {
       " (float-radix y) (multiple-value-bind (f e s) (decode-float y) (= y (* s (scale-float f e)))))))"
       " 10.0 -0.1d0 -1)",
       "((0.625 4 1.0) (7205759403792794 -56 -1) 5.0 -10.0d0 53 24 2 T)" },
+    /* the arc functions and the hyperbolic ones from compiled code (#415) */
+    { "(funcall (compile nil '(lambda (x y) (list (asin x) (acos x) (atan x) (atan x y) (sinh x) (cosh x) (tanh x)"
+      " (asinh x) (acosh y) (atanh x) (asin y) (sin (complex x y))))) 0.5 2)",
+      "(0.5235988 1.0471976 0.4636476 0.24497867 0.5210953 1.127626 0.46211717 0.4812118 1.316958 0.54930615"
+      " #C(1.5707964 -1.3169578) #C(1.8036927 3.1828694))" },
     { "(funcall (compile nil '(lambda (ten) (list (log 1/2) (log 1000001/1000000) (log 4/3) (log 1/3 2d0) (log 2d0"
       " 1/3) (log 3/2 2) (log (/ (expt ten 400) 3)) (log (/ 3 (expt ten 400)) 10) (sqrt 4/9) (sqrt (/ 1 (expt ten"
       " 40))) (exp 1/2) (sin 1/2) (cos 1/3) (tan 1/4) (expt 2 1/2) (expt 9/4 3/2) (expt 1/2 2.0) (expt 2d0 1/2)"

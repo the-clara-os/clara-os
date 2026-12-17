@@ -5285,6 +5285,8 @@ chose the digit, with a list of the exceptions.
   EXPT with a float as the number or as the power, SIN, COS, TAN, the
   constant PI, and ISQRT. Not ASIN, ACOS, ATAN and the six hyperbolic
   ones, which have an issue: nothing that asked for these asks for them.
+  (They are there since 0.0.182: "The arcs and the hyperbolic
+  functions", below.)
 - **SBCL's steps, and the nearest float.** SBCL does not work these out.
   It makes its number a double float, asks the C library of the computer
   that it runs on, and makes the answer a single float again unless it
@@ -8803,7 +8805,7 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   number of hours. A ratio can say both now.
 - Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING
   were #405, which 0.0.174 closed; what takes a float apart was #406,
-  which 0.0.181 closed, and ATAN is #415.
+  which 0.0.181 closed, and ATAN was #415, which 0.0.182 closed.
 
 ### How I checked it
 
@@ -9006,7 +9008,8 @@ CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
 ### Where it differs from SBCL
 
 - **SIN, COS and TAN refuse a complex number** (#525). SBCL makes them
-  of the hyperbolic functions, which are #415.
+  of the hyperbolic functions, which are #415. (They take one since
+  0.0.182, which has both.)
 - **A double float can differ in its last digit.** For a double float
   SBCL has what the C library of its computer says: `hypot` for ABS,
   `atan2` for PHASE, `cos` and `sin` for CIS and EXP, `log` and `pow`.
@@ -9032,6 +9035,8 @@ CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
 - #415: ASIN, ACOS, ATAN and the hyperbolic functions. float.c has the
   arc tangent of two numbers now (`lisp_float_arctangent`), for PHASE
   and LOG.
+
+Both are there since 0.0.182.
 - #405: ROUND and CEILING, which 0.0.174 closed. #408:
   `*READ-DEFAULT-FLOAT-FORMAT*`.
 - #306 asked for names of types. The manual still said that there is no
@@ -10409,6 +10414,100 @@ function asked of each. SBCL 2.6.0 in CI's container is no second
 opinion where the smallest floats are: it reads, writes and scales
 them otherwise. What the two answer alike is in tools/language.txt,
 and the rest is in the self-test.
+
+## The arcs and the hyperbolic functions (decided for issue #415, 2026-12-17, 0.0.182)
+
+ASIN, ACOS, ATAN with one number or with two, SINH, COSH, TANH, ASINH,
+ACOSH and ATANH. The issue said how: as the functions of "Roots,
+powers and angles" are made, the function of a double float in
+kernel/lisp/float.c as the nearest double float, and SBCL's steps
+around it in kernel/lisp/builtin.c. SIN, COS and TAN of a complex
+number (#525) came along. SBCL makes them of SINH, COSH and TANH, and
+#525 waited for those three.
+
+- **Each is worked out to 192 bits, from what the file had.** The arc
+  sine and the arc cosine are the angle of a point, which
+  `lisp_float_arctangent` gave already: the point is x and the root of
+  (1 - x)(1 + x). That product keeps the bits that 1 - x^2 loses for
+  an x close to 1. The hyperbolic sine and cosine are half the
+  difference and half the sum of e^x and 1 / e^x. Below a quarter the
+  sine is its series, since the difference would lose its upper bits.
+  ASINH, ACOSH and ATANH are logarithms: of 1 + w with w = x + x^2 /
+  (1 + root(1 + x^2)), of 1 + w with w = t + root(t (t + 2)) and t =
+  x - 1, and half of the one of (1 + x) / (1 - x). Each form keeps the
+  digits where the plain one loses them: close to zero, close to 1,
+  and close to zero again.
+- **One piece of arithmetic is new: the root of a `struct great`.**
+  `root` gave the root of a double float alone. `great_root` finds 64
+  bits a bit at a time, and two of Newton's steps double them twice.
+- **A rational is made a single float first, and the answer is a
+  single float** unless a double float was given. That is SBCL's
+  `handle-reals`, as for SIN: `(asin 1/2)` is 0.5235988.
+- **ATAN of two numbers wants both real.** The answer is a double
+  float where either is one. Otherwise both are made single floats
+  first, and the angle is of those two. It is the angle of the point
+  (x, y), from minus pi to pi. A zero's sign counts as in C's `atan2`:
+  `(atan -0.0 -1)` is minus pi, and `(atan 0 0)` is 0.0.
+- **What leaves the real numbers is a complex number.** ASIN and ACOS
+  of a number beyond 1 or -1, ACOSH of one below 1 and ATANH of one
+  beyond 1 or -1: `(asin 2)` is `#C(1.5707964 -1.3169578)`. The
+  standard says so, and on which side of each cut the answer lies.
+- **A complex number goes through SBCL's steps, which are Kahan's**
+  ("Branch Cuts for Complex Elementary Functions", 1987). ASIN, ACOS
+  and ACOSH take the roots of 1 - z and 1 + z, or of z - 1 and z + 1.
+  ATANH is a logarithm and an angle, with a way of its own for a
+  number far out and one for a real part of 1. ASINH and ATAN are ASIN
+  and ATANH of the number turned by a quarter. Every sum in them is
+  rounded as SBCL rounds it: a sum of single floats is done in single
+  floats, and ATANH and TANH are done in double floats and made single
+  at the end. So a single float comes out as SBCL's, bit for bit.
+- **The sign of a zero says which side of a cut a float is on.**
+  `(atanh #C(2.0 0.0))` has half of pi as its imaginary part, and
+  `(atanh #C(2.0 -0.0))` minus half of pi. A real number beyond a cut
+  lands where the standard says.
+- **Where SBCL divides by a zero and goes on, the answer is half of
+  pi.** In COMPLEX-ASIN and its kin SBCL takes the arc tangent of a
+  quotient with the division by zero masked: the processor gives an
+  infinity, and its arc tangent is half of pi. There is no infinity
+  here. `arc_of_quotient` gives half of pi, with the two signs, for a
+  number divided by a float zero. It is the only place. It reads the
+  sign of the zero as the division would. No call that I found makes
+  that zero negative: the roots that it is made of lie right of zero.
+- **ATANH of 1 or -1 is a DIVISION-BY-ZERO**, as SBCL 2.6.10 signals
+  it on the Mac. SINH and COSH of a number whose answer is too large
+  are a FLOATING-POINT-OVERFLOW. TANH is 1.0 or -1.0 there.
+- **They are functions in C**, nine rows in `lisp_primitives`, as SIN
+  is. Compiled code calls them as it calls any function.
+
+### Where it differs from SBCL
+
+- **A double float can differ in its last digit**, where SBCL's C
+  library gave the float beside the nearest. `(acos 0.5d0)`, a third
+  of pi, ends in 79 here and in SBCL 2.6.0 on Linux, and in 76 in
+  SBCL 2.6.10 on a Mac. Exact arithmetic says 79.
+- **The double floats of a complex answer can differ in their last
+  places.** The steps are SBCL's, and each function in them is the
+  nearest float here and the C library's there. Of 8,000 calls that
+  chance wrote, 439 differ, by one to three last places.
+- **SBCL 2.6.0 in CI's container does not stop** at ATANH of 1 or at a
+  SINH that is too large: its processor makes an infinity there. Those
+  cases are in the self-test, and not in tools/language.txt.
+- The words of an error are this system's own.
+
+### What I left
+
+Nothing of its own. 14 of the ANSI suite's 185 tests on these twelve
+functions stop at the suite's `*MINI-UNIVERSE*`, which has no value
+until #549, #550 and #263 are done.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("The arcs and the hyperbolic functions").
+The second opinion is SBCL 2.6.10 with calls that chance writes. Which
+of two double floats is the nearest is asked of exact arithmetic, never
+of SBCL: Python's `decimal` with 70 digits, for every answer of ours
+that is a real double float. What both SBCLs answer alike is in
+tools/language.txt, and the rest is in the self-test.
 
 ## Conventions
 

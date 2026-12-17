@@ -692,7 +692,16 @@ enum lisp_float_function {
     LISP_FLOAT_LOG1P, /* the natural logarithm of 1 + x, of an x that is not below -1 */
     LISP_FLOAT_SINE,
     LISP_FLOAT_COSINE,
-    LISP_FLOAT_TANGENT
+    LISP_FLOAT_TANGENT,
+    LISP_FLOAT_ARCSINE,    /* the angles whose sine and whose cosine a float from -1 to 1 is, */
+    LISP_FLOAT_ARCCOSINE,
+    LISP_FLOAT_ARCTANGENT, /* and the one whose tangent any float is */
+    LISP_FLOAT_SINH,       /* the hyperbolic sine, cosine and tangent */
+    LISP_FLOAT_COSH,
+    LISP_FLOAT_TANH,
+    LISP_FLOAT_ASINH,      /* the numbers whose hyperbolic sine a float is, */
+    LISP_FLOAT_ACOSH,      /* whose hyperbolic cosine a float that is 1 or more is, */
+    LISP_FLOAT_ATANH       /* and whose hyperbolic tangent a float from -1 to 1 is */
 };
 enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result);
 enum lisp_float_error lisp_float_power(uint64_t x, uint64_t y, uint64_t *result); /* x to the power y, two double floats */

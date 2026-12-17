@@ -2151,10 +2151,11 @@ Rules:
   SUBTYPEP and TYPEP in the host tests, and a MEMBER of a float is not,
   being one object of endlessly many alike to a set.
 - Roots, powers and angles (Julio's issue #281; DESIGN.md has what was
-  decided). SQRT, EXP, LOG, SIN, COS, TAN and a power with a float in it
-  are worked out in the second half of kernel/lisp/float.c, for a double
-  float and as the nearest double float: `lisp_float_function` and
-  `lisp_float_power`. A number in the making there is a `struct great`,
+  decided). SQRT, EXP, LOG, SIN, COS, TAN, a power with a float in it,
+  and since 0.0.182 the arcs and the hyperbolic functions (Julio's issue
+  #415) are worked out in the second half of kernel/lisp/float.c, for a
+  double float and as the nearest double float: `lisp_float_function`
+  and `lisp_float_power`. A number in the making there is a `struct great`,
   192 bits and a power of two, whose products and quotients cut off and
   never round; `great_pack` is the one way out, to pack. The names that
   begin with `big_` are the kernel's own (kernel/bignum.c). The steps
@@ -2163,8 +2164,15 @@ Rules:
   changed: what an integer is made first (a single float for EXP, SIN,
   COS and TAN, a double one for SQRT and LOG), which logarithm is
   divided by which, and that an answer is made a single float at the
-  end unless a double float was given. A function that is added, ATAN
-  for one, gets its steps from that file in the same way. Never read a
+  end unless a double float was given. A function that is added gets
+  its steps from that file in the same way, as ASIN, ACOS, ATAN and the
+  six hyperbolic ones did. What they do with a complex number, and with
+  a real one whose answer is complex, is SBCL's COMPLEX-ASIN,
+  COMPLEX-ATANH, COMPLEX-TANH and their kin, written out in builtin.c
+  (`complex_arcsine`, `complex_arctanh`, `complex_tanh`): a single
+  float of theirs is SBCL's bit for bit, so a sum in them stays of the
+  kind that SBCL does it in, and `arc_of_quotient` is the one place
+  where a division by a float zero goes on, as half of pi. Never read a
   result in the argument list of the call that fills it,
   `made(f(x, &bits), bits)`: the kernels' targets evaluate arguments
   from the right and the Mac's from the left, so the program of `make
@@ -2173,9 +2181,13 @@ Rules:
   SBCL with calls that chance writes, as ROADMAP.md says it was done: a
   single float that differs is a mistake; a double float differs where
   SBCL's C library gave the float beside the nearest, and which of two
-  is the nearest is asked of exact arithmetic, never of SBCL. Two of the
-  evaluator's texts are such answers on purpose, `(sin 4.0d0)` and
-  `(expt 3.0d0 34)`: they are right as they stand. DEFCONSTANT compares
+  is the nearest is asked of exact arithmetic, never of SBCL. Four of
+  the evaluator's texts are such answers on purpose, `(sin 4.0d0)`,
+  `(expt 3.0d0 34)`, `(acos 0.5d0)` and `(asinh 1.0d300)`: they are
+  right as they stand. SBCL 2.6.0 in CI's container does not stop at
+  `(atanh 1)` or at a SINH that is too large, where SBCL 2.6.10 on the
+  Mac and a kernel do: such a form goes into the evaluator's texts and
+  not into tools/language.txt. DEFCONSTANT compares
   with EQL (`lisp_eql`, lisp.h), in the evaluator and in vm.c, because
   `pi` is a double float and boot.lisp is loaded twice.
 - Numbers by chance (Julio's issue #283; DESIGN.md has what was
@@ -4589,7 +4601,7 @@ Rules:
   - float.c has the arc tangent of two numbers
     (`lisp_float_arctangent`) and the root of a sum of two squares
     (`lisp_float_hypotenuse`), each to the nearest double float. ATAN is
-    not a function yet (issue #415).
+    a function since 0.0.182 (issue #415), and calls the first.
   - The reader makes a complex number of `#C` and a list of two real
     numbers (`read_sharp` in read.c), and the printer writes each part
     through `print_object`.
