@@ -3515,3 +3515,1379 @@ KEY-OPT
   'logical-pathname 'pathname) (typep (pathname "a") 'logical-pathname) (pathnamep (translate-logical-pathname
   "/home/a.txt")))
 (PATHNAME NIL T NIL T)
+> (progn (defstruct (ts-pair (:type list)) a (b 2)) (let ((p (make-ts-pair :a 1))) (setf (ts-pair-b p) 5) (list
+  p (ts-pair-a p) (ts-pair-b p) (copy-ts-pair p) (eq p (copy-ts-pair p)) (fboundp 'ts-pair-p) (listp
+  (make-ts-pair)))))
+((1 5) 1 5 (1 5) NIL NIL T)
+> (progn (defstruct (ts-row (:type vector) :named) a b) (let ((r (make-ts-row :a 1 :b 2))) (setf (ts-row-a r) 7)
+  (list r (ts-row-b r) (ts-row-p r) (ts-row-p (vector 'ts-row)) (ts-row-p '(ts-row 1 2)) (ts-row-p "abc")
+  (ts-row-p 5) (copy-ts-row r) (eq r (copy-ts-row r)))))
+(#(TS-ROW 7 2) 2 T NIL NIL NIL NIL #(TS-ROW 7 2) NIL)
+> (progn (defstruct (ts-base (:type list) (:initial-offset 2) :named) a b) (defstruct (ts-kid (:type list)
+  (:initial-offset 3) (:include ts-base (b 8)) :named) c) (let ((k (make-ts-kid :a 1 :c 3))) (list (make-ts-base
+  :a 1 :b 2) k (ts-kid-c k) (ts-kid-a k) (ts-base-b k) (ts-base-p k) (ts-kid-p k) (ts-kid-p (make-ts-base))
+  (ts-base-p '(1 2 . ts-base)) (ts-base-p '(nil nil ts-base)) (ts-base-p nil))))
+((NIL NIL TS-BASE 1 2) (NIL NIL TS-BASE 1 8 NIL NIL NIL TS-KID 3) 3 1 8 T T NIL NIL T NIL)
+> (progn (defstruct (ts-bits (:type (vector bit))) (a 0) (b 1)) (defstruct (ts-text (:type (vector character))
+  (:initial-offset 1)) (a #\g) (b #\k)) (let ((s (make-ts-bits))) (setf (ts-bits-a s) 1) (list s (make-ts-bits
+  :b 0) (bit-vector-p s) (subseq (make-ts-text) 1) (stringp (make-ts-text)) (ts-text-b (make-ts-text :b #\z)))))
+(#*11 #*00 T "gk" T #\z)
+> (progn (defstruct (ts-far (:type vector) (:initial-offset 2) (:constructor new-ts-far (a &optional (b 7)))
+  (:conc-name far-) (:copier nil)) a b) (let ((f (new-ts-far 1))) (list (length f) (subseq f 2) (far-b
+  (new-ts-far 1 2)) (fboundp 'make-ts-far) (fboundp 'copy-ts-far) (fboundp 'ts-far-a))))
+(4 #(1 7) 2 NIL NIL NIL)
+> (progn (defstruct (ts-tag (:type list) :named (:predicate is-ts-tag)) a) (defstruct (ts-bare (:type list)
+  :named (:predicate nil)) a) (list (is-ts-tag (make-ts-tag :a 1)) (is-ts-tag (make-ts-bare)) (fboundp
+  'ts-tag-p) (fboundp 'ts-bare-p) (make-ts-bare :a 1) (handler-case (typep (make-ts-tag) 'ts-tag) (error ()
+  :no-such-type))))
+(T NIL NIL NIL (TS-BARE 1) :NO-SUCH-TYPE)
+> (mapcar (lambda (form) (handler-case (eval form) (error () :refused))) '((defstruct (ts-no1 (:type (vector
+  single-float)) (:predicate ts-no1-what))) (defstruct (ts-no2 (:type (vector single-float)) :named) a)
+  (defstruct (ts-no3 (:initial-offset 2)) a) (defstruct (ts-no4 (:type list) (:print-function print)) a)
+  (defstruct (ts-no5 (:type vector) (:include ts-pair)) a) (defstruct (ts-no6 (:type list) (:include
+  ts-no-such)) a) (defstruct (ts-no7 (:type tree)) a) (defstruct (ts-no8 (:type list) (:initial-offset -1)) a)))
+(:REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED)
+> (progn (defvar *ts-special* :outer) (defstruct ts-free (*ts-special* 1) (b *ts-special*) :c pi nil) (let ((s
+  (make-ts-free :*ts-special* 5 :c 3 :pi 4 :nil 6))) (list (ts-free-b s) (ts-free-*ts-special* s) (ts-free-c s)
+  (ts-free-pi s) (ts-free-nil s) (ts-free-b (let ((*ts-special* :inner)) (make-ts-free))))))
+(:OUTER 5 3 4 6 :INNER)
+> (progn (defpackage "TS-ELSEWHERE" (:use)) (eval (read-from-string
+  "(defstruct (ts-own (:conc-name nil)) ts-elsewhere::ts-slot)")) (let ((reader (find-symbol "TS-SLOT"
+  "TS-ELSEWHERE")) (s (make-ts-own :ts-slot 4))) (eval (list 'setf (list reader s) 6)) (prog1 (list (funcall
+  reader s) (not (not (fboundp reader))) (find-symbol "TS-SLOT")) (delete-package "TS-ELSEWHERE"))))
+(6 T NIL)
+> (progn (defstruct (ts-empty (:conc-name "")) ts-empty-a) (defstruct (ts-char (:conc-name #\X)) a) (list
+  (ts-empty-a (make-ts-empty :ts-empty-a 1)) (xa (make-ts-char :a 2))))
+(1 2)
+> (progn (defstruct (ts-sym (:type (vector symbol)) :named) a) (defstruct (ts-star (:type (vector *)) :named) a)
+  (list (make-ts-sym :a 'x) (ts-sym-p (make-ts-sym)) (make-ts-star :a 1) (ts-star-a (make-ts-star :a "s"))))
+(#(TS-SYM X) T #(TS-STAR 1) "s")
+> (mapcar (lambda (form) (handler-case (eval form) (error () :refused))) '((defstruct (ts-off1 (:type list)
+  (:initial-offset -1)) a) (defstruct (ts-off2 (:type list) (:initial-offset two)) a) (defstruct (ts-off3 (:type
+  list) (:initial-offset 0)) a)))
+(:REFUSED :REFUSED TS-OFF3)
+> (progn (defstruct (ts-keyed (:type list)) (:a 1) (pi 2) (t 3)) (list (make-ts-keyed) (make-ts-keyed :a 7 :pi 8
+  :t 9)))
+((1 2 3) (7 8 9))
+> (defun pp-lines (text) (let ((lines nil) (start 0)) (loop (let ((end (position #\Newline text :start start)))
+  (push (subseq text start end) lines) (if end (setq start (1+ end)) (return (nreverse lines)))))))
+PP-LINES
+> (pp-lines (write-to-string '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20) :pretty t :right-margin 20))
+("(1 2 3 4 5 6 7 8 9" " 10 11 12 13 14 15" " 16 17 18 19 20)")
+> (pp-lines (write-to-string '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20) :pretty nil :right-margin
+  20))
+("(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)")
+> (pp-lines (write-to-string '((alpha beta gamma) (delta epsilon) (zeta (eta theta iota kappa))) :pretty t
+  :right-margin 16))
+("((ALPHA BETA" "  GAMMA)" " (DELTA" "  EPSILON)" " (ZETA" "  (ETA THETA" "   IOTA KAPPA)))")
+> (pp-lines (write-to-string '(#(alpha beta gamma) "a string" #*1011 #(delta epsilon)) :pretty t :right-margin
+  14))
+("(#(ALPHA BETA" "   GAMMA)" " \"a string\"" " #*1011" " #(DELTA" "   EPSILON))")
+> (pp-lines (write-to-string '("one" #\a 2.5 :key (quote q) (function car)) :pretty t :right-margin 14))
+("(\"one\" #\\a" " 2.5 :KEY 'Q" " #'CAR)")
+> (pp-lines (write-to-string '("one" #\a 2.5 :key) :pretty t :right-margin 14 :escape nil))
+("(one a 2.5" " KEY)")
+> (pp-lines (write-to-string '(1 2 . 3) :pretty t))
+("(1 2 . 3)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
+  '(alpha beta gamma delta epsilon)))))
+("(ALPHA BETA" " GAMMA" " DELTA" " EPSILON)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-linear s
+  '(alpha beta gamma delta epsilon)))))
+("(ALPHA" " BETA" " GAMMA" " DELTA" " EPSILON)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 24)) (pprint-tabular s '(a
+  bb ccc dddd eeeee f gg hhh) t nil 8))))
+("(A       BB      CCC" " DDDD    EEEEE   F" " GG      HHH)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
+  '(alpha beta gamma delta epsilon) nil))))
+("ALPHA BETA" "GAMMA DELTA" "EPSILON")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
+  '(alpha beta . gamma)) (pprint-fill s 'not-a-list) (pprint-fill s nil) (pprint-linear s nil nil))))
+("(ALPHA BETA" " . GAMMA)NOT-A-LIST()")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 16)) (pprint-logical-block
+  (s '(a b c d e f g h) :prefix "[" :suffix "]") (loop (pprint-exit-if-list-exhausted) (write (pprint-pop)
+  :stream s) (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :fill s))))))
+("[A B C D E F G" " H]")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 16)) (pprint-logical-block
+  (s '(a b c d e f g h) :per-line-prefix ";; ") (loop (pprint-exit-if-list-exhausted) (write (pprint-pop)
+  :stream s) (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :linear s))))))
+(";; A" ";; B" ";; C" ";; D" ";; E" ";; F" ";; G" ";; H")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s '(defthing name one two three four) :prefix "(" :suffix ")") (write (pprint-pop) :stream s) (write-char
+  #\Space s) (pprint-indent :current 0 s) (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s)
+  (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :linear s))))))
+("(DEFTHING NAME" "          ONE" "          TWO" "          THREE" "          FOUR)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s '(defthing name one two three four) :prefix "(" :suffix ")") (write (pprint-pop) :stream s) (write-char
+  #\Space s) (pprint-indent :block 3 s) (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s)
+  (pprint-exit-if-list-exhausted) (write-char #\Space s) (pprint-newline :linear s))))))
+("(DEFTHING NAME" "    ONE" "    TWO" "    THREE" "    FOUR)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t)) (pprint-logical-block (s nil :prefix "<"
+  :suffix ">") (write-string "one" s) (pprint-newline :mandatory s) (write-string "two" s) (pprint-indent :block
+  2 s) (pprint-newline :mandatory s) (write-string "three" s)))))
+("<one" " two" "   three>")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t)) (pprint-logical-block (s nil :per-line-prefix
+  "> ") (write-string "one" s) (terpri s) (write-string "two" s) (pprint-indent :block 2 s) (terpri s)
+  (write-string "three" s)))))
+("> one" "> two" "> three")
+> (mapcar (lambda (width) (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin*
+  12) (*print-miser-width* width)) (pprint-logical-block (s nil :prefix "(" :suffix ")") (write-string "aaa" s)
+  (pprint-newline :miser s) (write-string "bbb" s) (pprint-indent :block 4 s) (pprint-newline :mandatory s)
+  (write-string "ccc" s)))))) '(nil 20))
+(("(aaabbb" "     ccc)") ("(aaa" " bbb" " ccc)"))
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12) (*print-lines* 2))
+  (pprint-fill s '(alpha beta gamma delta epsilon zeta eta theta)))))
+("(ALPHA BETA" " GAMMA ..)")
+> (pp-lines (write-to-string '(alpha beta gamma delta epsilon zeta eta theta) :pretty t :right-margin 12 :lines
+  1))
+("(ALPHA BETA ..)")
+> (pp-lines (write-to-string '(alpha (beta gamma delta epsilon zeta eta theta)) :pretty t :right-margin 12
+  :lines 3))
+("(ALPHA" " (BETA" "  GAMMA ..))")
+> (pp-lines (write-to-string '(1 (2 (3 (4))) 5 6 7 8) :pretty t :length 4 :level 2))
+("(1 (2 #) 5 6 ...)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-length* 2)) (pprint-linear s '(a b c d))
+  (pprint-logical-block (s '(1 2 3)) (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s)
+  (write-char #\Space s))))))
+("(A B ...)1 2 ...")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-level* 1)) (pprint-fill s '(a (b (c))
+  d)) (let ((*print-level* 0)) (pprint-fill s '(a))))))
+("(A # D)#")
+> (pp-lines (write-to-string '(a #(b #(c)) d) :pretty t :level 1 :length 2))
+("(A # ...)")
+> (pp-lines (with-output-to-string (s) (write-string "abcdef " s) (let ((*print-pretty* t) (*print-right-margin*
+  16)) (pprint-fill s '(1 2 3 4 5 6 7 8 9)))))
+("abcdef (1 2 3 4" "        5 6 7 8" "        9)")
+> (pp-lines (with-output-to-string (s) (write-string "abcdef " s) (write '(1 2 3 4 5 6 7 8 9) :stream s :pretty
+  t :right-margin 16)))
+("abcdef (1 2 3 4" "        5 6 7 8" "        9)")
+> (pp-lines (with-output-to-string (s) (let ((*print-right-margin* 10)) (pprint '(1 2 3 4 5 6 7 "x") s))))
+("" "(1 2 3 4" " 5 6 7" " \"x\")")
+> (let (v) (with-output-to-string (s) (setq v (multiple-value-list (pprint 'x s)))) v)
+NIL
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 10)) (prin1 '("a" b c d e
+  f) s) (princ '("a" b c d e f) s) (print '(1 2) s))))
+("(\"a\" B C" " D E F)(a" "        B" "        C" "        D" "        E" "        F)" "(1 2) ")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (prin1-to-string '("a" b c d e f g))))
+("(\"a\" B C" " D E F G)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (princ-to-string '("a" b c d e f g))))
+("(a B C D" " E F G)")
+> (let ((*print-pprint-dispatch* (copy-pprint-dispatch nil))) (set-pprint-dispatch 'integer (lambda (s n)
+  (write-string "<" s) (let ((*print-pretty* nil)) (prin1 n s)) (write-string ">" s))) (list (write-to-string
+  '(1 a 2) :pretty t) (write-to-string '(1 a 2) :pretty nil) (cadr (multiple-value-list (pprint-dispatch 'a)))
+  (cadr (multiple-value-list (pprint-dispatch 5)))))
+("(<1> A <2>)" "(1 A 2)" NIL T)
+> (let ((*print-pprint-dispatch* (copy-pprint-dispatch nil))) (set-pprint-dispatch 'symbol (lambda (s x) x
+  (write-string "sym" s))) (set-pprint-dispatch '(member a b) (lambda (s x) x (write-string "ab" s)) 1)
+  (set-pprint-dispatch 'null (lambda (s x) x (write-string "nothing" s)) 2) (list (write-to-string '(a c nil 1)
+  :pretty t) (progn (set-pprint-dispatch '(member a b) nil) (write-to-string '(a c nil 1) :pretty t))
+  (set-pprint-dispatch 'null nil)))
+("(ab sym nothing 1)" "(sym sym nothing 1)" NIL)
+> (let ((table (copy-pprint-dispatch nil))) (set-pprint-dispatch 'integer (lambda (s n) n (write-string "int"
+  s)) 0 table) (list (write-to-string 5 :pretty t) (write-to-string 5 :pretty t :pprint-dispatch table) (let
+  ((*print-pprint-dispatch* (copy-pprint-dispatch table))) (write-to-string '(5) :pretty t))
+  (with-output-to-string (s) (funcall (pprint-dispatch 5 table) s 5) (funcall (pprint-dispatch 'sym table) s
+  'sym))))
+("5" "int" "(int)" "intSYM")
+> (let ((table (copy-pprint-dispatch nil))) (set-pprint-dispatch '(cons (eql quoted)) (lambda (s x)
+  (write-string "'" s) (write (cadr x) :stream s)) 0 table) (write-to-string '(a (quoted (b (quoted c))))
+  :pretty t :pprint-dispatch table))
+"(A '(B 'C))"
+> (with-standard-io-syntax (handler-case (set-pprint-dispatch 'symbol nil) (error () :refused)))
+:REFUSED
+> (with-standard-io-syntax (list *print-pretty* *print-right-margin* *print-miser-width* *print-lines*))
+(NIL NIL NIL NIL)
+> (handler-case (pprint-newline :sometimes) (type-error (c) (type-error-datum c)))
+:SOMETIMES
+> (handler-case (pprint-indent :block 'x) (type-error (c) (type-error-datum c)))
+X
+> (handler-case (pprint-indent :here 1) (type-error (c) (type-error-datum c)))
+:HERE
+> (handler-case (pprint-tab :here 1 1) (type-error (c) (type-error-datum c)))
+:HERE
+> (handler-case (set-pprint-dispatch 'integer nil 'high (copy-pprint-dispatch)) (type-error (c)
+  (type-error-datum c)))
+HIGH
+> (handler-case (eval '(pprint-pop)) (error () :outside))
+:OUTSIDE
+> (handler-case (eval '(pprint-exit-if-list-exhausted)) (error () :outside))
+:OUTSIDE
+> (handler-case (with-output-to-string (s) (pprint-logical-block (s nil :prefix 5) 1)) (type-error (c)
+  (type-error-datum c)))
+5
+> (with-output-to-string (s) (list (pprint-newline :linear s) (pprint-indent :block 2 s) (pprint-tab :line 1 1
+  s) (pprint-fill s nil nil) (pprint-linear s nil nil) (pprint-tabular s nil nil)))
+""
+> (let (v) (with-output-to-string (s) (setq v (list (pprint-newline :linear s) (pprint-indent :block 2 s)
+  (pprint-tab :line 1 1 s) (pprint-fill s '(1)) (pprint-linear s '(1)) (pprint-tabular s '(1))
+  (pprint-logical-block (s nil) 5)))) v)
+(NIL NIL NIL NIL NIL NIL NIL)
+> (pp-lines (with-output-to-string (*standard-output*) (let ((*print-pretty* t) (*print-right-margin* 10))
+  (pprint-logical-block (nil '(alpha beta gamma) :prefix "(" :suffix ")") (loop (pprint-exit-if-list-exhausted)
+  (write (pprint-pop)) (pprint-exit-if-list-exhausted) (write-char #\Space) (pprint-newline :linear))))))
+("(ALPHA" " BETA" " GAMMA)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s '(1 2 3) :prefix "(" :suffix ")") (pprint-logical-block (s '(a b c d e f g h i j) :prefix "[" :suffix "]")
+  (loop (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s) (pprint-exit-if-list-exhausted)
+  (write-char #\Space s) (pprint-newline :fill s))) (write-char #\Space s) (pprint-newline :linear s) (write
+  (pprint-pop) :stream s)))))
+("([A B C D E F G H I" "  J]" " 1)")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 30)) (pprint-logical-block
+  (s nil) (write-string "a" s) (pprint-tab :line 5 3 s) (write-string "b" s) (pprint-tab :line 5 3 s)
+  (write-string "c" s) (pprint-tab :line-relative 2 4 s) (write-string "d" s) (pprint-tab :section 3 2 s)
+  (write-string "e" s) (pprint-tab :section-relative 1 5 s) (write-string "f" s)))))
+("a    b  c   d  e    f")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s nil :prefix "(") (write-string "aaaa" s) (pprint-indent :block 3/2 s) (pprint-newline :mandatory s)
+  (write-string "bbbb" s) (pprint-indent :block 2.5 s) (pprint-newline :mandatory s) (write-string "cccc" s)
+  (pprint-indent :block 3.5 s) (pprint-newline :mandatory s) (write-string "dddd" s) (pprint-indent :block -0.6
+  s) (pprint-newline :mandatory s) (write-string "e" s)))))
+("(aaaa" "  bbbb" "   cccc" "    dddd" " e")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 20)) (pprint-logical-block
+  (s nil :prefix "((" :suffix "))") (write-string "aaaa" s) (pprint-indent :block -5 s) (pprint-newline
+  :mandatory s) (write-string "bbbb" s) (pprint-indent :current 2 s) (pprint-newline :mandatory s) (write-string
+  "cccc" s)))))
+("((aaaa" "bbbb" "      cccc))")
+> (let ((table (copy-pprint-dispatch))) (list (eq table *print-pprint-dispatch*) (eq (copy-pprint-dispatch
+  table) table) (let ((*print-pprint-dispatch* table)) (set-pprint-dispatch '(eql 7) (lambda (s x) x
+  (write-string "seven" s))) (write-to-string '(6 7 8) :pretty t)) (write-to-string '(6 7 8) :pretty t) (progn
+  (set-pprint-dispatch '(eql 7) nil 0 table) (write-to-string '(6 7 8) :pretty t :pprint-dispatch table))))
+(NIL NIL "(6 seven 8)" "(6 7 8)" "(6 7 8)")
+> (list (not (not (macro-function 'pprint-logical-block))) (not (not (macro-function 'pprint-pop))) (not (not
+  (macro-function 'pprint-exit-if-list-exhausted))) (mapcar (lambda (name) (not (not (fboundp name)))) '(pprint
+  pprint-newline pprint-indent pprint-tab pprint-fill pprint-linear pprint-tabular pprint-dispatch
+  set-pprint-dispatch copy-pprint-dispatch)))
+(T T T (T T T T T T T T T T))
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* nil)) (write-to-string (make-list 20 :initial-element
+  'abcdefgh))))
+("(ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH" " ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH" " ABCDEFGH ABCDEFGH ABCDEFGH ABCDEFGH)")
+> (let ((*print-pprint-dispatch* (copy-pprint-dispatch nil))) (set-pprint-dispatch 'integer (lambda (s x) x
+  (write-string "first" s))) (set-pprint-dispatch 'number (lambda (s x) x (write-string "second" s)))
+  (set-pprint-dispatch 'real (lambda (s x) x (write-string "third" s)) -1) (list (write-to-string '(5 2.5 #c(1
+  2)) :pretty t) (with-output-to-string (s) (let ((*print-pretty* nil)) (pprint-fill s '(5 2.5)))) (progn
+  (set-pprint-dispatch 'integer (lambda (s x) x (write-string "again" s))) (write-to-string 5 :pretty t))))
+("(first second second)" "(5 2.5)" "second")
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 6)) (pprint-logical-block
+  (s nil :prefix "<" :suffix ">") (format s "~A ~_~A ~_~A" 'alpha 'beta 'gamma)))))
+("<ALPHA" " BETA" " GAMMA>")
+> (let ((c (let ((*print-pretty* t) (*print-right-margin* 5)) (handler-case (error "~S and ~A" '(1 2 3 4 5 6)
+  '(7 8 9 10)) (error (c) c))))) (let ((*print-pretty* nil)) (princ-to-string c)))
+"(1 2 3 4 5 6) and (7 8 9 10)"
+> (mapcar (lambda (width) (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin*
+  12) (*print-miser-width* width)) (pprint-fill s '(alpha beta gamma delta)))))) '(10 11))
+(("(ALPHA BETA" " GAMMA" " DELTA)") ("(ALPHA" " BETA" " GAMMA" " DELTA)"))
+> (list (write-to-string '(alpha beta gamma delta) :pretty t :right-margin 12 :lines 0) (write-to-string '(alpha
+  beta gamma delta) :pretty t :right-margin 12 :lines 1))
+("(ALPHA ..)" "(ALPHA BETA ..)")
+> (handler-case (with-output-to-string (*standard-output*) (eval '(pprint-logical-block (nil nil :prefix "a"
+  :per-line-prefix "b") 1))) (error () :refused))
+:REFUSED
+> (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 10)) (pprint-logical-block
+  (s nil :prefix "<<" :suffix ">>") (print '(1 2 3 4 5 6 7) s) (prin1 '(1 2 3 4 5 6 7) s)))))
+("<<" "(1 2 3 4" " 5 6" " 7) (1 2" "     3 4" "     5 6" "     7)>>")
+> (pp-lines (with-output-to-string (s) (let ((*print-escape* nil)) (pprint '("x" #\a) s))))
+("" "(\"x\" #\\a)")
+> (list (multiple-value-list (decode-float 1.0)) (multiple-value-list (decode-float 0.5)) (multiple-value-list
+  (decode-float -8.0)) (multiple-value-list (decode-float 3.14159)) (multiple-value-list (decode-float 1.0d0))
+  (multiple-value-list (decode-float -1.5d10)))
+((0.5 1 1.0) (0.5 0 1.0) (0.5 4 -1.0) (0.7853975 2 1.0) (0.5d0 1 1.0d0) (0.8731149137020111d0 34 -1.0d0))
+> (list (multiple-value-list (decode-float 0.1d0)) (multiple-value-list (decode-float 0.0)) (multiple-value-list
+  (decode-float -0.0)) (multiple-value-list (decode-float 0.0d0)) (multiple-value-list (decode-float -0.0d0))
+  (multiple-value-list (decode-float least-positive-single-float)))
+((0.8d0 -3 1.0d0) (0.0 0 1.0) (0.0 0 -1.0) (0.0d0 0 1.0d0) (0.0d0 0 -1.0d0) (0.5 -148 1.0))
+> (list (multiple-value-list (decode-float least-positive-double-float)) (multiple-value-list (decode-float
+  most-positive-single-float)) (multiple-value-list (decode-float most-negative-double-float))
+  (multiple-value-list (decode-float least-positive-normalized-single-float)) (multiple-value-list (decode-float
+  least-negative-normalized-double-float)) (multiple-value-list (decode-float (* 3
+  least-positive-single-float))))
+((0.5d0 -1073 1.0d0) (0.99999994 128 1.0) (0.9999999999999999d0 1024 -1.0d0) (0.5 -125 1.0) (0.5d0 -1021 -1.0d0) (0.75 -147 1.0))
+> (list (multiple-value-list (integer-decode-float 1.0)) (multiple-value-list (integer-decode-float 0.5))
+  (multiple-value-list (integer-decode-float -8.0)) (multiple-value-list (integer-decode-float 3.14159))
+  (multiple-value-list (integer-decode-float 1.0d0)) (multiple-value-list (integer-decode-float -1.5d10)))
+((8388608 -23 1) (8388608 -24 1) (8388608 -20 -1) (13176784 -22 1) (4503599627370496 -52 1) (7864320000000000 -19 -1))
+> (list (multiple-value-list (integer-decode-float 0.1d0)) (multiple-value-list (integer-decode-float 0.0))
+  (multiple-value-list (integer-decode-float -0.0)) (multiple-value-list (integer-decode-float 0.0d0))
+  (multiple-value-list (integer-decode-float -0.0d0)) (multiple-value-list (integer-decode-float
+  least-positive-single-float)))
+((7205759403792794 -56 1) (0 0 1) (0 0 -1) (0 0 1) (0 0 -1) (1 -149 1))
+> (list (multiple-value-list (integer-decode-float least-positive-double-float)) (multiple-value-list
+  (integer-decode-float most-positive-single-float)) (multiple-value-list (integer-decode-float
+  most-negative-double-float)) (multiple-value-list (integer-decode-float
+  least-positive-normalized-single-float)) (multiple-value-list (integer-decode-float
+  least-negative-normalized-double-float)) (multiple-value-list (integer-decode-float (* 3
+  least-positive-single-float))))
+((1 -1074 1) (16777215 104 1) (9007199254740991 971 -1) (8388608 -149 1) (4503599627370496 -1074 -1) (3 -149 1))
+> (list (scale-float 1.0 3) (scale-float 1.0 -3) (scale-float 1.0 0) (scale-float -1.5d0 10) (scale-float 0.75
+  1) (scale-float 0.0 100) (scale-float -0.0 100) (scale-float 0.0d0 -100) (scale-float 1.0 127))
+(8.0 0.125 1.0 -1536.0d0 1.5 0.0 -0.0 0.0d0 1.7014118e38)
+> (list (scale-float 1.0 -126) (scale-float 1.0 -150) (scale-float 1.0 -151) (scale-float -1.0 -1000)
+  (scale-float 1.0d0 -1075) (scale-float 1.0d0 1023) (scale-float least-positive-single-float 149) (scale-float
+  least-positive-single-float 276) (scale-float least-positive-double-float 2097))
+(1.1754944e-38 0.0 0.0 -0.0 0.0d0 8.98846567431158d307 1.0 1.7014118e38 8.98846567431158d307)
+> (list (scale-float 1.0 (- (expt 10 30))) (scale-float -0.0d0 (- (expt 10 30))))
+(0.0 -0.0d0)
+> (list (float-sign 2.5) (float-sign -2.5) (float-sign 0.0) (float-sign -0.0) (float-sign 2.5d0) (float-sign
+  -2.5d0) (float-sign -0.0d0) (float-sign 1.0 -3.0) (float-sign -1.0 3.0))
+(1.0 -1.0 1.0 -1.0 1.0d0 -1.0d0 -1.0d0 3.0 -3.0)
+> (list (float-sign -1.0 -3.0) (float-sign -1.0 3.0d0) (float-sign -1.0d0 3.0) (float-sign 1.0d0 -3.0)
+  (float-sign -0.0 0.0) (float-sign 1.0 -0.0) (float-sign -0.0 5.0d0) (float-sign least-negative-single-float
+  most-positive-double-float))
+(-3.0 -3.0d0 -3.0d0 3.0d0 -0.0 0.0 -5.0d0 -1.7976931348623157d308)
+> (list (float-digits 1.0) (float-digits 1.0d0) (float-digits 0.0) (float-digits least-positive-single-float)
+  (float-digits -1.0d300) (float-precision 1.0) (float-precision 1.0d0) (float-precision 0.0) (float-precision
+  -0.0) (float-precision 0.0d0) (float-precision -0.0d0) (float-precision least-positive-single-float))
+(24 53 24 24 53 24 53 0 0 0 0 1)
+> (list (float-precision least-positive-double-float) (float-precision least-positive-normalized-single-float)
+  (float-precision least-positive-normalized-double-float) (float-precision (scale-float 1.0 -140))
+  (float-precision (* 3 least-positive-single-float)) (float-precision (scale-float 1.0d0 -1060))
+  (float-precision most-negative-single-float) (float-radix 1.0) (float-radix 1.0d0) (float-radix -0.0))
+(1 24 53 10 2 15 24 2 2 2)
+> (list (handler-case (decode-float 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (decode-float 1/2) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (decode-float #c(1.0 2.0)) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (integer-decode-float 'a) (type-error (c) (list
+  (type-error-datum c) (type-error-expected-type c)))))
+((1 FLOAT) (1/2 FLOAT) (#C(1.0 2.0) FLOAT) (A FLOAT))
+> (list (handler-case (integer-decode-float (expt 2 80)) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (scale-float 1 2) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (scale-float 1.0 2.0) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (scale-float 1.0 1/2) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))))
+((1208925819614629174706176 FLOAT) (1 FLOAT) (2.0 INTEGER) (1/2 INTEGER))
+> (list (handler-case (float-sign 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (float-sign 1.0 2) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (float-sign "x" 2.0) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+  (handler-case (float-digits "x") (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))))
+((1 FLOAT) (2 FLOAT) ("x" FLOAT) ("x" FLOAT))
+> (list (handler-case (float-precision 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (float-radix 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))) (handler-case (float-radix 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type
+  c)))))
+((5 FLOAT) (A FLOAT) (1 FLOAT))
+> (list (typep (nth-value 1 (ignore-errors (eval '(decode-float)))) 'program-error) (typep (nth-value 1
+  (ignore-errors (eval '(decode-float 1.0 2.0)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval
+  '(integer-decode-float)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval '(scale-float 1.0))))
+  'program-error) (typep (nth-value 1 (ignore-errors (eval '(scale-float 1.0 1 1)))) 'program-error) (typep
+  (nth-value 1 (ignore-errors (eval '(float-sign)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval
+  '(float-sign 1.0 2.0 3.0)))) 'program-error) (typep (nth-value 1 (ignore-errors (eval '(float-digits))))
+  'program-error) (typep (nth-value 1 (ignore-errors (eval '(float-precision 1.0 2.0)))) 'program-error) (typep
+  (nth-value 1 (ignore-errors (eval '(float-radix)))) 'program-error))
+(T T T T T T T T T T)
+> (let ((x 123.456)) (multiple-value-bind (m e s) (decode-float x) (= x (* s (scale-float m e)))))
+T
+> (let ((x -123.456d0)) (multiple-value-bind (m e s) (decode-float x) (= x (* s (scale-float m e)))))
+T
+> (let ((x -123.456d0)) (multiple-value-bind (m e s) (integer-decode-float x) (= x (* s (scale-float (float m x)
+  e)))))
+T
+> (multiple-value-bind (m e s) (integer-decode-float 0.1d0) (* s m (expt 2 e)))
+3602879701896397/36028797018963968
+> (multiple-value-bind (m e s) (integer-decode-float -0.1) (* s m (expt 2 e)))
+-13421773/134217728
+> (= (rational 0.1) (multiple-value-bind (m e s) (integer-decode-float 0.1) (* s m (expt 2 e))))
+T
+> (= (rational -1.0d-310) (multiple-value-bind (m e s) (integer-decode-float -1.0d-310) (* s m (expt 2 e))))
+T
+> (every (lambda (x) (multiple-value-bind (m e s) (decode-float x) (and (<= 1/2 m) (< m 1) (= (abs x)
+  (scale-float m e)) (= (float-sign x) s)))) (list 1.0 -2.5 1.0e-40 3.0e38 1.0d-320 -1.7d308 123456.789d0))
+T
+> (every (lambda (x) (multiple-value-bind (m e s) (integer-decode-float x) (and (integerp m) (= (rational x) (*
+  s m (expt 2 e)))))) (list 1.0 -2.5 1.0e-40 3.0e38 1.0d-320 -1.7d308 123456.789d0))
+T
+> (funcall #'float-radix 2.0)
+2
+> (apply #'scale-float '(3.0 2))
+12.0
+> (multiple-value-list (funcall (compile nil '(lambda (x) (decode-float x))) 10.0))
+(0.625 4 1.0)
+> (multiple-value-list (funcall (compile nil '(lambda (x) (integer-decode-float x))) 10.0d0))
+(5629499534213120 -49 1)
+> (funcall (compile nil '(lambda (x n) (scale-float x n))) 10.0 -1)
+5.0
+> (funcall (compile nil '(lambda (x y) (float-sign x y))) -10.0 4.0)
+-4.0
+> (funcall (compile nil '(lambda (x) (list (float-digits x) (float-precision x) (float-radix x)))) 10.0)
+(24 24 2)
+> (list (scale-float 1.0 (- (expt 2 40))) (scale-float -1.0d0 (- 1 (expt 2 62))) (scale-float 0.0 (expt 2 40))
+  (scale-float 1.0d0 -4000) (scale-float 1.0e-45 -4001))
+(0.0 -0.0d0 0.0 0.0d0 0.0)
+> (asin 0.5)
+0.5235988
+> (asin -0.5)
+-0.5235988
+> (asin 1.0)
+1.5707964
+> (asin -1.0)
+-1.5707964
+> (asin 0.0)
+0.0
+> (asin -0.0)
+-0.0
+> (asin -0.25d0)
+-0.25268025514207865d0
+> (asin 1.0d0)
+1.5707963267948966d0
+> (asin 1)
+1.5707964
+> (asin -1)
+-1.5707964
+> (asin 0)
+0.0
+> (asin 1/2)
+0.5235988
+> (asin -1/3)
+-0.33983693
+> (asin 1.0e-10)
+1.0e-10
+> (asin 0.999999)
+1.5693728
+> (asin 2.0)
+#C(1.5707964 -1.3169578)
+> (asin -2.0)
+#C(-1.5707964 1.3169578)
+> (asin 2)
+#C(1.5707964 -1.3169578)
+> (asin -2)
+#C(-1.5707964 1.3169578)
+> (asin 3/2)
+#C(1.5707964 -0.9624237)
+> (asin 2.0d0)
+#C(1.5707963267948966d0 -1.3169578969248166d0)
+> (asin 1.0000001)
+#C(1.5707964 -4.882812e-4)
+> (asin 1.0e10)
+#C(1.5707964 -23.718998)
+> (acos 0.5)
+1.0471976
+> (acos -0.5)
+2.0943952
+> (acos 1.0)
+0.0
+> (acos -1.0)
+3.1415927
+> (acos 0.0)
+1.5707964
+> (acos -0.0)
+1.5707964
+> (acos 1.0d0)
+0.0d0
+> (acos -1.0d0)
+3.141592653589793d0
+> (acos 1)
+0.0
+> (acos -1)
+3.1415927
+> (acos 0)
+1.5707964
+> (acos 1/2)
+1.0471976
+> (acos -1/3)
+1.9106332
+> (acos 0.999999)
+0.0014235723
+> (acos 2.0)
+#C(0.0 1.3169578)
+> (acos -2.0)
+#C(3.1415927 -1.3169578)
+> (acos 2)
+#C(0.0 1.3169578)
+> (acos -2)
+#C(3.1415927 -1.3169578)
+> (acos 3/2)
+#C(0.0 0.9624237)
+> (acos 2.0d0)
+#C(0.0d0 1.3169578969248166d0)
+> (acos 1.0e10)
+#C(0.0 23.718998)
+> (atan 1.0)
+0.7853982
+> (atan -1.0)
+-0.7853982
+> (atan 0.0)
+0.0
+> (atan -0.0)
+-0.0
+> (atan 0.5)
+0.4636476
+> (atan 2.0)
+1.1071488
+> (atan 1)
+0.7853982
+> (atan -1)
+-0.7853982
+> (atan 0)
+0.0
+> (atan 1/2)
+0.4636476
+> (atan -7/3)
+-1.1659045
+> (atan 1.0d0)
+0.7853981633974483d0
+> (atan 1.0e10)
+1.5707964
+> (atan -1.0e30)
+-1.5707964
+> (atan 1.0d300)
+1.5707963267948966d0
+> (atan 1.0e-10)
+1.0e-10
+> (atan (expt 10 30))
+1.5707964
+> (atan 1/1000000)
+1.0e-6
+> (atan most-positive-single-float)
+1.5707964
+> (atan most-positive-double-float)
+1.5707963267948966d0
+> (atan 1.0 1.0)
+0.7853982
+> (atan 1.0 -1.0)
+2.3561945
+> (atan -1.0 -1.0)
+-2.3561945
+> (atan -1.0 1.0)
+-0.7853982
+> (atan 1 1)
+0.7853982
+> (atan 1 -1)
+2.3561945
+> (atan -1 -1)
+-2.3561945
+> (atan -1 1)
+-0.7853982
+> (atan 0 1)
+0.0
+> (atan 0 -1)
+3.1415927
+> (atan 1 0)
+1.5707964
+> (atan -1 0)
+-1.5707964
+> (atan 0 0)
+0.0
+> (atan 0.0 1.0)
+0.0
+> (atan -0.0 1.0)
+-0.0
+> (atan 0.0 -1.0)
+3.1415927
+> (atan -0.0 -1.0)
+-3.1415927
+> (atan 1.0 0.0)
+1.5707964
+> (atan 1.0 -0.0)
+1.5707964
+> (atan -1.0 0.0)
+-1.5707964
+> (atan 0.0 0.0)
+0.0
+> (atan -0.0 0.0)
+-0.0
+> (atan 0.0 -0.0)
+3.1415927
+> (atan -0.0 -0.0)
+-3.1415927
+> (atan 0 0.0)
+0.0
+> (atan 0 -0.0)
+3.1415927
+> (atan 0.0 0)
+0.0
+> (atan -0.0 0)
+-0.0
+> (atan 3.0 4.0)
+0.6435011
+> (atan 3 4)
+0.6435011
+> (atan 3/2 4/3)
+0.844154
+> (atan 1.0d0 2)
+0.4636476090008061d0
+> (atan 1 2.0d0)
+0.4636476090008061d0
+> (atan 1.0 2.0d0)
+0.4636476090008061d0
+> (atan 1.0d0 2.0)
+0.4636476090008061d0
+> (atan 1.0d0 -2.0d0)
+2.677945044588987d0
+> (atan 1/2 0.75)
+0.5880026
+> (atan (expt 10 30) 1)
+1.5707964
+> (atan 1 (expt 10 30))
+1.0e-30
+> (atan (expt 10 30) (expt 10 30))
+0.7853982
+> (atan 1.0e30 1.0e-30)
+1.5707964
+> (atan 1.0e-30 1.0e30)
+0.0
+> (atan 1.0e-30 -1.0e30)
+3.1415927
+> (atan 1.0d300 1.0d-300)
+1.5707963267948966d0
+> (atan least-positive-double-float most-positive-double-float)
+0.0d0
+> (sinh 0.0)
+0.0
+> (sinh -0.0)
+-0.0
+> (sinh 1.0)
+1.1752012
+> (sinh -1.0)
+-1.1752012
+> (sinh 0.5)
+0.5210953
+> (sinh 10.0)
+11013.232
+> (sinh 1.0e-5)
+1.0e-5
+> (sinh 1.0e-20)
+1.0e-20
+> (sinh 80.0)
+2.7703112e34
+> (sinh 1)
+1.1752012
+> (sinh 0)
+0.0
+> (sinh -2)
+-3.6268604
+> (sinh 1/2)
+0.5210953
+> (sinh 1.0d0)
+1.1752011936438014d0
+> (sinh -0.5d0)
+-0.5210953054937474d0
+> (sinh 100.0d0)
+1.3440585709080678d43
+> (sinh 700.0d0)
+5.0711602736750225d303
+> (sinh 1.0d-10)
+1.0d-10
+> (cosh 0.0)
+1.0
+> (cosh -0.0)
+1.0
+> (cosh 1.0)
+1.5430807
+> (cosh -1.0)
+1.5430807
+> (cosh 0.5)
+1.127626
+> (cosh 10.0)
+11013.233
+> (cosh 1.0e-5)
+1.0
+> (cosh 80.0)
+2.7703112e34
+> (cosh 1)
+1.5430807
+> (cosh 0)
+1.0
+> (cosh -2)
+3.7621956
+> (cosh 1/2)
+1.127626
+> (cosh 1.0d0)
+1.5430806348152437d0
+> (cosh -0.5d0)
+1.1276259652063807d0
+> (cosh 100.0d0)
+1.3440585709080678d43
+> (cosh 700.0d0)
+5.0711602736750225d303
+> (tanh 0.0)
+0.0
+> (tanh -0.0)
+-0.0
+> (tanh 1.0)
+0.7615942
+> (tanh -1.0)
+-0.7615942
+> (tanh 0.5)
+0.46211717
+> (tanh 10.0)
+1.0
+> (tanh 100.0)
+1.0
+> (tanh -100.0)
+-1.0
+> (tanh 1.0e-5)
+1.0e-5
+> (tanh 1.0e-20)
+1.0e-20
+> (tanh 1)
+0.7615942
+> (tanh 0)
+0.0
+> (tanh -2)
+-0.9640276
+> (tanh 1/2)
+0.46211717
+> (tanh 1.0d0)
+0.7615941559557649d0
+> (tanh -0.5d0)
+-0.46211715726000974d0
+> (tanh 20.0d0)
+1.0d0
+> (tanh 1000.0d0)
+1.0d0
+> (tanh -1000.0d0)
+-1.0d0
+> (tanh 1000)
+1.0
+> (tanh (expt 10 30))
+1.0
+> (asinh 0.0)
+0.0
+> (asinh -0.0)
+-0.0
+> (asinh 1.0)
+0.8813736
+> (asinh -1.0)
+-0.8813736
+> (asinh 0.5)
+0.4812118
+> (asinh 10.0)
+2.998223
+> (asinh 1.0e10)
+23.718998
+> (asinh -1.0e30)
+-69.7707
+> (asinh 1.0e-5)
+1.0e-5
+> (asinh 1.0e-20)
+1.0e-20
+> (asinh 1)
+0.8813736
+> (asinh 0)
+0.0
+> (asinh -2)
+-1.4436355
+> (asinh 1/2)
+0.4812118
+> (asinh 1.0d0)
+0.881373587019543d0
+> (asinh -0.5d0)
+-0.48121182505960347d0
+> (asinh 1.0d-10)
+1.0d-10
+> (asinh (expt 10 30))
+69.7707
+> (acosh 1.0)
+0.0
+> (acosh 2.0)
+1.316958
+> (acosh 10.0)
+2.993223
+> (acosh 1.5)
+0.9624236
+> (acosh 1.0e10)
+23.718998
+> (acosh 1.0e30)
+69.7707
+> (acosh 1.0000001)
+4.8828125e-4
+> (acosh 1)
+0.0
+> (acosh 2)
+1.316958
+> (acosh 3/2)
+0.9624236
+> (acosh 1.0d0)
+0.0d0
+> (acosh (expt 10 30))
+69.7707
+> (acosh 0.5)
+#C(0.0 1.0471976)
+> (acosh 0.0)
+#C(0.0 1.5707964)
+> (acosh -0.5)
+#C(0.0 2.0943952)
+> (acosh -1.0)
+#C(0.0 3.1415927)
+> (acosh -2.0)
+#C(1.3169578 3.1415927)
+> (acosh 0)
+#C(0.0 1.5707964)
+> (acosh -2)
+#C(1.3169578 3.1415927)
+> (acosh 1/2)
+#C(0.0 1.0471976)
+> (acosh 0.5d0)
+#C(0.0d0 1.0471975511965979d0)
+> (acosh -2.0d0)
+#C(1.3169578969248166d0 3.141592653589793d0)
+> (atanh 0.0)
+0.0
+> (atanh -0.0)
+-0.0
+> (atanh 0.5)
+0.54930615
+> (atanh -0.5)
+-0.54930615
+> (atanh 0.25)
+0.25541282
+> (atanh 0.999999)
+7.2477326
+> (atanh 1.0e-5)
+1.0e-5
+> (atanh 1.0e-20)
+1.0e-20
+> (atanh 0)
+0.0
+> (atanh 1/2)
+0.54930615
+> (atanh -1/3)
+-0.3465736
+> (atanh 0.5d0)
+0.5493061443340549d0
+> (atanh 1.0d-10)
+1.0d-10
+> (atanh 2.0)
+#C(0.54930615 1.5707964)
+> (atanh -2.0)
+#C(-0.54930615 1.5707964)
+> (atanh 2)
+#C(0.54930615 1.5707964)
+> (atanh -2)
+#C(-0.54930615 1.5707964)
+> (atanh 3/2)
+#C(0.804719 1.5707964)
+> (atanh 2.0d0)
+#C(0.5493061443340549d0 1.5707963267948966d0)
+> (atanh 1.0e10)
+#C(1.0e-10 1.5707964)
+> (asin #c(1.0 2.0))
+#C(0.4270786 1.5285709)
+> (asin #c(-1.0 2.0))
+#C(-0.4270786 1.5285709)
+> (asin #c(1.0 -2.0))
+#C(0.4270786 -1.5285709)
+> (asin #c(0.5 0.25))
+#C(0.50160885 0.28139606)
+> (asin #c(1 2))
+#C(0.4270786 1.5285709)
+> (asin #c(1/2 -1/3))
+#C(0.48683706 -0.36873883)
+> (asin #c(2.0 0.0))
+#C(1.5707964 -1.3169578)
+> (asin #c(2.0 -0.0))
+#C(1.5707964 -1.3169578)
+> (asin #c(-2.0 0.0))
+#C(-1.5707964 1.3169578)
+> (asin #c(-2.0 -0.0))
+#C(-1.5707964 1.3169578)
+> (asin #c(0.0 2.0))
+#C(0.0 1.4436355)
+> (asin #c(0 2))
+#C(0.0 1.4436355)
+> (asin #c(0.5 0.0))
+#C(0.5235988 0.0)
+> (asin #c(1.0e10 1.0))
+#C(1.5707964 23.718998)
+> (asin #c(1.0 1.0e10))
+#C(1.0e-10 23.718998)
+> (acos #c(1.0 2.0))
+#C(1.1437178 -1.5285709)
+> (acos #c(-1.0 2.0))
+#C(1.997875 -1.5285709)
+> (acos #c(1.0 -2.0))
+#C(1.1437178 1.5285709)
+> (acos #c(0.5 0.25))
+#C(1.0691874 -0.28139606)
+> (acos #c(1 2))
+#C(1.1437178 -1.5285709)
+> (acos #c(1/2 -1/3))
+#C(1.0839592 0.36873883)
+> (acos #c(1.0d0 2.0d0))
+#C(1.1437177404024204d0 -1.5285709194809982d0)
+> (acos #c(2.0 0.0))
+#C(0.0 1.3169578)
+> (acos #c(2.0 -0.0))
+#C(0.0 1.3169578)
+> (acos #c(-2.0 0.0))
+#C(3.1415927 -1.3169578)
+> (acos #c(-2.0 -0.0))
+#C(3.1415927 -1.3169578)
+> (acos #c(0.0 2.0))
+#C(1.5707964 -1.4436355)
+> (acos #c(0 2))
+#C(1.5707964 -1.4436355)
+> (acos #c(0.5 0.0))
+#C(1.0471976 0.0)
+> (acos #c(1.0e10 1.0))
+#C(9.9999994e-11 -23.718998)
+> (atan #c(1.0 2.0))
+#C(1.3389726 0.4023595)
+> (atan #c(-1.0 2.0))
+#C(-1.3389726 0.4023595)
+> (atan #c(1.0 -2.0))
+#C(1.3389726 -0.4023595)
+> (atan #c(0.5 0.25))
+#C(0.48425448 0.20058662)
+> (atan #c(1 2))
+#C(1.3389726 0.4023595)
+> (atan #c(1/2 -1/3))
+#C(0.5011359 -0.2678959)
+> (atan #c(1.0d0 2.0d0))
+#C(1.3389725222944935d0 0.40235947810852507d0)
+> (atan #c(0.0 2.0))
+#C(1.5707964 0.54930615)
+> (atan #c(-0.0 2.0))
+#C(-1.5707964 0.54930615)
+> (atan #c(0.0 -2.0))
+#C(1.5707964 -0.54930615)
+> (atan #c(-0.0 -2.0))
+#C(-1.5707964 -0.54930615)
+> (atan #c(0 2))
+#C(1.5707964 0.54930615)
+> (atan #c(0 -2))
+#C(1.5707964 -0.54930615)
+> (atan #c(0 1/2))
+#C(0.0 0.54930615)
+> (atan #c(0.0 0.5))
+#C(0.0 0.54930615)
+> (atan #c(2.0 0.0))
+#C(1.1071488 0.0)
+> (atan #c(1.0e10 1.0))
+#C(1.5707964 0.0)
+> (typep (nth-value 1 (ignore-errors (atan #c(0 1)))) 'arithmetic-error)
+NIL
+> (typep (nth-value 1 (ignore-errors (atan #c(0 -1)))) 'arithmetic-error)
+NIL
+> (typep (nth-value 1 (ignore-errors (atan #c(0.0 1.0)))) 'arithmetic-error)
+NIL
+> (sinh #c(1.0 2.0))
+#C(-0.48905626 1.4031193)
+> (sinh #c(-1.0 2.0))
+#C(0.48905626 1.4031193)
+> (sinh #c(1.0 -2.0))
+#C(-0.48905626 -1.4031193)
+> (sinh #c(0.5 0.25))
+#C(0.5048957 0.27897912)
+> (sinh #c(1 2))
+#C(-0.48905626 1.4031193)
+> (sinh #c(1/2 -1/3))
+#C(0.4924126 -0.36895326)
+> (sinh #c(1.0d0 2.0d0))
+#C(-0.4890562590412937d0 1.4031192506220405d0)
+> (sinh #c(0.0 2.0))
+#C(-0.0 0.9092974)
+> (sinh #c(0 2))
+#C(-0.0 0.9092974)
+> (sinh #c(2.0 0.0))
+#C(3.6268604 0.0)
+> (sinh #c(10.0 10.0))
+#C(-9240.89 -5991.4316)
+> (cosh #c(1.0 2.0))
+#C(-0.64214814 1.0686073)
+> (cosh #c(-1.0 2.0))
+#C(-0.64214814 -1.0686073)
+> (cosh #c(1.0 -2.0))
+#C(-0.64214814 -1.0686073)
+> (cosh #c(0.5 0.25))
+#C(1.0925708 0.12892103)
+> (cosh #c(1 2))
+#C(-0.64214814 1.0686073)
+> (cosh #c(1/2 -1/3))
+#C(1.065558 -0.17049962)
+> (cosh #c(1.0d0 2.0d0))
+#C(-0.64214812471552d0 1.0686074213827783d0)
+> (cosh #c(0.0 2.0))
+#C(-0.41614684 0.0)
+> (cosh #c(0 2))
+#C(-0.41614684 0.0)
+> (cosh #c(2.0 0.0))
+#C(3.7621956 0.0)
+> (cosh #c(10.0 10.0))
+#C(-9240.891 -5991.431)
+> (tanh #c(1.0 2.0))
+#C(1.1667362 -0.2434582)
+> (tanh #c(-1.0 2.0))
+#C(-1.1667362 -0.2434582)
+> (tanh #c(1.0 -2.0))
+#C(1.1667362 0.2434582)
+> (tanh #c(0.5 0.25))
+#C(0.48548728 0.19805545)
+> (tanh #c(1 2))
+#C(1.1667362 -0.2434582)
+> (tanh #c(1/2 -1/3))
+#C(0.5046017 -0.26551238)
+> (tanh #c(1.0d0 2.0d0))
+#C(1.1667362572409197d0 -0.24345820118572525d0)
+> (tanh #c(0.0 2.0))
+#C(0.0 -2.1850398)
+> (tanh #c(0 2))
+#C(0.0 -2.1850398)
+> (tanh #c(2.0 0.0))
+#C(0.9640276 0.0)
+> (tanh #c(10.0 10.0))
+#C(1.0 3.7634407e-9)
+> (tanh #c(100.0 1.0))
+#C(1.0 0.0)
+> (asinh #c(1.0 2.0))
+#C(1.4693518 1.0634401)
+> (asinh #c(-1.0 2.0))
+#C(-1.4693518 1.0634401)
+> (asinh #c(1.0 -2.0))
+#C(1.4693518 -1.0634401)
+> (asinh #c(0.5 0.25))
+#C(0.49267572 0.22432844)
+> (asinh #c(1 2))
+#C(1.4693518 1.0634401)
+> (asinh #c(1/2 -1/3))
+#C(0.5019935 -0.29980472)
+> (asinh #c(0.0 2.0))
+#C(1.3169578 1.5707964)
+> (asinh #c(-0.0 2.0))
+#C(1.3169578 1.5707964)
+> (asinh #c(0.0 -2.0))
+#C(-1.3169578 -1.5707964)
+> (asinh #c(0 2))
+#C(1.3169578 1.5707964)
+> (asinh #c(0 -2))
+#C(-1.3169578 -1.5707964)
+> (asinh #c(0 1/2))
+#C(0.0 0.5235988)
+> (asinh #c(2.0 0.0))
+#C(1.4436355 0.0)
+> (asinh #c(1.0e10 1.0))
+#C(23.718998 1.0e-10)
+> (acosh #c(1.0 2.0))
+#C(1.5285709 1.1437178)
+> (acosh #c(-1.0 2.0))
+#C(1.5285709 1.997875)
+> (acosh #c(1.0 -2.0))
+#C(1.5285709 -1.1437178)
+> (acosh #c(0.5 0.25))
+#C(0.28139606 1.0691874)
+> (acosh #c(1 2))
+#C(1.5285709 1.1437178)
+> (acosh #c(1/2 -1/3))
+#C(0.36873883 -1.0839592)
+> (acosh #c(1.0d0 2.0d0))
+#C(1.5285709194809982d0 1.1437177404024204d0)
+> (acosh #c(0.5 0.0))
+#C(0.0 1.0471976)
+> (acosh #c(0.5 -0.0))
+#C(0.0 -1.0471976)
+> (acosh #c(-2.0 0.0))
+#C(1.3169578 3.1415927)
+> (acosh #c(-2.0 -0.0))
+#C(-1.3169578 -3.1415927)
+> (acosh #c(0.0 2.0))
+#C(1.4436355 1.5707964)
+> (acosh #c(0 2))
+#C(1.4436355 1.5707964)
+> (acosh #c(2.0 0.0))
+#C(1.3169578 0.0)
+> (acosh #c(1.0e10 1.0))
+#C(23.718998 9.9999994e-11)
+> (atanh #c(1.0 2.0))
+#C(0.1732868 1.1780972)
+> (atanh #c(-1.0 2.0))
+#C(-0.1732868 1.1780972)
+> (atanh #c(1.0 -2.0))
+#C(0.1732868 -1.1780972)
+> (atanh #c(0.5 0.25))
+#C(0.50037 0.31439814)
+> (atanh #c(1 2))
+#C(0.1732868 1.1780972)
+> (atanh #c(1/2 -1/3))
+#C(0.46942547 -0.40333578)
+> (atanh #c(1.0d0 2.0d0))
+#C(0.1732867951399863d0 1.1780972450961724d0)
+> (atanh #c(2.0 0.0))
+#C(0.54930615 1.5707964)
+> (atanh #c(2.0 -0.0))
+#C(0.54930615 -1.5707964)
+> (atanh #c(-2.0 0.0))
+#C(-0.54930615 1.5707964)
+> (atanh #c(-2.0 -0.0))
+#C(-0.54930615 -1.5707964)
+> (atanh #c(0.0 2.0))
+#C(0.0 1.1071488)
+> (atanh #c(0 2))
+#C(0.0 1.1071488)
+> (atanh #c(0.5 0.0))
+#C(0.54930615 0.0)
+> (atanh #c(1.0e10 1.0))
+#C(1.0e-10 1.5707964)
+> (typep (nth-value 1 (ignore-errors (atanh #c(1 0.0)))) 'arithmetic-error)
+NIL
+> (handler-case (asin 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (handler-case (acos "x") (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+("x" NUMBER)
+> (handler-case (atan 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (handler-case (atan 'a 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A REAL)
+> (handler-case (atan 1 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A REAL)
+> (handler-case (atan 1 #c(1 2)) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(#C(1 2) REAL)
+> (handler-case (atan #c(1 2) 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(#C(1 2) REAL)
+> (handler-case (sinh 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (handler-case (cosh nil) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(NIL NUMBER)
+> (handler-case (tanh #\a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(#\a NUMBER)
+> (handler-case (asinh 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (handler-case (acosh 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (handler-case (atanh 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A NUMBER)
+> (typep (nth-value 1 (ignore-errors (eval '(asin)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(asin 1 2)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(acos)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(atan)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(atan 1 2 3)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(sinh)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(cosh 1 2)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(tanh)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(asinh)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(acosh 1 2)))) 'program-error)
+T
+> (typep (nth-value 1 (ignore-errors (eval '(atanh)))) 'program-error)
+T
+> (mapcar #'asin '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9))
+(0.10016742 0.20135793 0.30469266 0.41151685 0.64350116 0.7753975 0.92729527 1.1197695)
+> (mapcar #'acos '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9))
+(1.4706289 1.3694384 1.2661036 1.1592795 0.9272952 0.79539883 0.6435011 0.45102686)
+> (mapcar #'atan '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9 3.0 5.0 100.0))
+(0.09966865 0.19739556 0.29145682 0.3805064 0.5404195 0.61072594 0.67474097 0.7328151 1.2490457 1.3734008 1.5607966)
+> (mapcar #'sinh '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9 3.0 5.0 20.0))
+(0.10016675 0.20133601 0.3045203 0.41075233 0.6366536 0.75858366 0.888106 1.0265167 10.017875 74.20321 2.425826e8)
+> (mapcar #'cosh '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9 3.0 5.0 20.0))
+(1.0050042 1.0200667 1.0453385 1.0810723 1.1854652 1.255169 1.337435 1.4330864 10.067662 74.209946 2.425826e8)
+> (mapcar #'tanh '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9 3.0 5.0 20.0))
+(0.099667996 0.19737533 0.29131263 0.37994897 0.5370496 0.6043678 0.66403675 0.71629786 0.9950548 0.9999092 1.0)
+> (mapcar #'asinh '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9 3.0 5.0 100.0))
+(0.09983408 0.19869012 0.29567307 0.39003533 0.56882495 0.65266657 0.7326683 0.8088669 1.8184465 2.3124382 5.298342)
+> (mapcar #'acosh '(1.1 1.2 1.3 1.4 1.6 1.7 1.8 1.9 3.0 5.0 100.0))
+(0.44356832 0.62236255 0.75643283 0.8670147 1.046968 1.123231 1.1929107 1.2571958 1.7627472 2.2924316 5.298292)
+> (mapcar #'atanh '(0.1 0.2 0.3 0.4 0.6 0.7 0.8 0.9))
+(0.10033535 0.20273256 0.30951962 0.42364892 0.69314724 0.8673005 1.0986123 1.4722193)
+> (funcall (compile nil '(lambda (x) (list (asin x) (acos x) (atan x) (sinh x) (cosh x) (tanh x) (asinh x)
+  (atanh x)))) 0.5)
+(0.5235988 1.0471976 0.4636476 0.5210953 1.127626 0.46211717 0.4812118 0.54930615)
+> (funcall (compile nil '(lambda (y x) (atan y x))) 1.0 -1.0)
+2.3561945
+> (apply #'atan '(1 1))
+0.7853982
+> (funcall #'acosh 2.0)
+1.316958
+> (= (* 4 (atan 1.0d0)) pi)
+T
+> (= (* 2 (asin 1.0d0)) pi)
+T
+> (= (acos -1.0d0) pi)
+T
+> (= (atan 0 -1.0d0) pi)
+T
+> (sinh 1.0d-300)
+1.0d-300
+> (asinh 1.0d-300)
+1.0d-300
+> (atanh 1.0d-300)
+1.0d-300
+> (tanh 1.0d-300)
+1.0d-300
+> (asin 1.0d-300)
+1.0d-300
+> (atan -1.0d-300)
+-1.0d-300
+> (sinh 1.0d-5)
+1.0000000000166668d-5
+> (asinh -1.0d-5)
+-9.999999999833334d-6
+> (atanh 1.0d-5)
+1.0000000000333334d-5
+> (tanh -1.0d-5)
+-9.999999999666668d-6
+> (atanh #c(1.0d200 1.0d200))
+#C(5.0d-201 1.5707963267948966d0)
+> (atanh #c(1.0d200 -1.0d200))
+#C(5.0d-201 -1.5707963267948966d0)
+> (atanh #c(-1.0d200 1.0d100))
+#C(-1.0d-200 1.5707963267948966d0)
+> (atanh #c(1.0d100 -1.0d200))
+#C(1.0d-300 -1.5707963267948966d0)
+> (atan #c(1.0d200 -1.0d200))
+#C(1.5707963267948966d0 -5.0d-201)
+> (atan #c(-1.0d100 1.0d200))
+#C(-1.5707963267948966d0 1.0d-200)
+> (atanh #c(1 1.0d-200))
+#C(177.09910463306602d0 0.7853981633974483d0)
+> (atanh #c(-1.0d0 1.0d-5))
+#C(-6.103036322771337d0 0.7854006633974483d0)
+> (atanh #c(1.0 -0.5))
+#C(0.70830333 -0.9078875)
+> (atanh #c(-1 2.0))
+#C(-0.1732868 1.1780972)
+> (tanh #c(30 2))
+#C(1.0 -1.3253899e-26)
+> (tanh #c(-30 2))
+#C(-1.0 -1.3253899e-26)
+> (tanh #c(21.0d0 1.0d0))
+#C(1.0d0 1.0456051600798204d-18)
+> (tanh #c(-22.0 1.0))
+#C(-1.0 1.4150727e-19)
+> (tan #c(-1.0 30.0))
+#C(-1.5924546e-26 1.0)
+> (acosh #c(1.0d150 1.0d150))
+#C(346.4274847199468d0 0.7853981633974484d0)
+> (asinh #c(1.0d150 -1.0d150))
+#C(346.4274847199468d0 -0.7853981633974483d0)
+> (acos #c(-1.0d150 1.0d150))
+#C(2.356194490192345d0 -346.4274847199468d0)
+> (asin #c(-1.0d150 -1.0d150))
+#C(-0.7853981633974483d0 -346.4274847199468d0)
+> (sinh #c(1.0d0 1.0d-300))
+#C(1.1752011936438014d0 1.5430806348152437d-300)
+> (cosh #c(-1.0d-300 1.0d0))
+#C(0.5403023058681398d0 -8.414709848078965d-301)
+> (sin #c(1.0d-300 -1.0d0))
+#C(1.5430806348152437d-300 -1.1752011936438014d0)
+> (cos #c(1.0d0 -1.0d-300))
+#C(0.5403023058681398d0 8.414709848078965d-301)
+> (asin #c(0.0 -0.0))
+#C(0.0 0.0)
+> (acos #c(0.0d0 -0.0d0))
+#C(1.5707963267948966d0 0.0d0)
+> (atanh #c(-0.0 0.0))
+#C(-0.0 0.0)
+> (atan #c(0.0 -0.0))
+#C(0.0 -0.0)
+> (defun plainly (x) "A plain function." x)
+PLAINLY
+> (list (documentation 'plainly 'function) (documentation #'plainly t) (documentation #'plainly 'function))
+("A plain function." "A plain function." "A plain function.")
+> (setf (documentation 'plainly 'function) "Plainer.")
+"Plainer."
+> (list (documentation 'plainly 'function) (documentation #'plainly t))
+("Plainer." "Plainer.")
+> (defun barely (x) x)
+BARELY
+> (list (documentation 'barely 'function) (documentation #'barely t))
+(NIL NIL)
+> (setf (documentation #'barely t) "No longer bare.")
+"No longer bare."
+> (list (documentation 'barely 'function) (documentation #'barely t))
+("No longer bare." "No longer bare.")
+> (progn (defun barely (x) "Defined again." x) (documentation 'barely 'function))
+"Defined again."
+> (progn (setf (documentation 'plainly 'function) nil) (documentation 'plainly 'function))
+NIL
+> (list (documentation 'no-such-function-270 'function) (setf (documentation 'no-such-function-270 'function)
+  "For nothing.") (documentation 'no-such-function-270 'function))
+(NIL "For nothing." "For nothing.")
+> (list (documentation '*never-defined-270* 'variable) (setf (documentation '*never-defined-270* 'variable)
+  "Not defined.") (documentation '*never-defined-270* 'variable))
+(NIL "Not defined." "Not defined.")
+> (defstruct casket "A casket." lid)
+CASKET
+> (list (documentation 'casket 'structure) (documentation 'casket 'type) (documentation (find-class 'casket) t))
+("A casket." "A casket." "A casket.")
+> (setf (documentation 'casket 'structure) "A box.")
+"A box."
+> (list (documentation 'casket 'structure) (documentation 'casket 'type) (documentation (find-class 'casket) t))
+("A box." "A box." "A box.")
+> (defstruct (pair-270 (:type list)) "A pair." left)
+PAIR-270
+> (list (documentation 'pair-270 'structure) (documentation 'pair-270 'type))
+("A pair." NIL)
+> (deftype handful () "A small number." '(integer 0 9))
+HANDFUL
+> (list (documentation 'handful 'type) (typep 3 'handful) (documentation 'handful 'structure))
+("A small number." T NIL)
+> (progn (setf (documentation 'handful 'type) "Up to nine.") (documentation 'handful 'type))
+"Up to nine."
+> (progn (deftype handful () '(integer 0 9)) (documentation 'handful 'type))
+"Up to nine."
+> (progn (defpackage "TEXTS270" (:use) (:documentation "A package's text.")) (documentation (find-package
+  "TEXTS270") t))
+"A package's text."
+> (progn (setf (documentation (find-package "TEXTS270") t) "Other.") (documentation (find-package "TEXTS270")
+  t))
+"Other."
+> (documentation (lambda (x) "A lambda's text." x) t)
+"A lambda's text."
+> (documentation (lambda (x) x "Only this.") t)
+NIL
+> (documentation (lambda (x) (declare (ignorable x)) "After a declaration." x) 'function)
+"After a declaration."
+> (list (documentation 'car 'setf) (documentation 'car 'compiler-macro) (documentation '(setf car) 'function)
+  (documentation 'plainly 'nothing-known) (documentation 12 t))
+(NIL NIL NIL NIL NIL)
+> (setf (documentation 'plainly 'function) 12)
+error: the documentation of PLAINLY is to be 12: a text can be, or NIL for none
+> (defun (setf third-275) (value list) (setf (car (cddr list)) value))
+(SETF THIRD-275)
+> (functionp (fdefinition '(setf third-275)))
+T
+> (let ((list (list 1 2 3))) (funcall (fdefinition '(setf third-275)) 9 list) list)
+(1 2 9)
+> (list (eq (fdefinition 'car) #'car) (eq (fdefinition 'car) (symbol-function 'car)) (eq (fdefinition '(setf
+  third-275)) #'(setf third-275)))
+(T T T)
+> (funcall (fdefinition 'cons) 1 2)
+(1 . 2)
+> (progn (fdefinition 'cond) (fdefinition 'setq) 'both-there)
+BOTH-THERE
+> (fdefinition 'never-defined-275)
+error: the function NEVER-DEFINED-275 is not defined
+> (fdefinition '(setf never-defined-275))
+error: the function (SETF NEVER-DEFINED-275) is not defined
+> (fdefinition 12)
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and 12 is not one
+> (fdefinition '(setf))
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and (SETF) is not one
+> (fdefinition '(setf third-275 more))
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and (SETF THIRD-275 MORE) is not one
+> (fdefinition '(getf third-275))
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and (GETF THIRD-275) is not one
+> (handler-case (fdefinition 'never-defined-275) (undefined-function (c) (cell-error-name c)))
+NEVER-DEFINED-275
+> (handler-case (fdefinition '(setf never-defined-275)) (undefined-function (c) (cell-error-name c)))
+(SETF NEVER-DEFINED-275)
+> (handler-case (fdefinition 12) (type-error (c) (type-error-datum c)))
+12
+> (progn (setf (fdefinition 'made-275) (fdefinition 'cons)) (made-275 1 2))
+(1 . 2)
+> (progn (setf (fdefinition '(setf made-275)) (lambda (new pair) (setf (car pair) new))) (let ((pair (cons 1
+  2))) (setf (made-275 pair) 7) pair))
+(7 . 2)
+> (if (fboundp '(setf made-275)) 'bound 'unbound)
+BOUND
+> (progn (fmakunbound '(setf made-275)) (fboundp '(setf made-275)))
+NIL
+> (setf (fdefinition 'made-275) 12)
+error: %SET-SYMBOL-FUNCTION wants a function, and 12 is not one
+> (setf (fdefinition 12) #'car)
+error: (SETF FDEFINITION) takes the name of a function, a symbol or (SETF symbol), and 12 is not one
+> (handler-case (setf (fdefinition '(made-275)) #'car) (type-error (c) (type-error-datum c)))
+(MADE-275)
+> (let ((name 'made-275)) (funcall (fdefinition name) 3 4))
+(3 . 4)
+> (mapcar (lambda (name) (functionp (fdefinition name))) '(car (setf third-275) made-275))
+(T T T)
+> (defgeneric reach-275 (x))
+#<STANDARD-GENERIC-FUNCTION REACH-275 (0)>
+> (eq (fdefinition 'reach-275) #'reach-275)
+T

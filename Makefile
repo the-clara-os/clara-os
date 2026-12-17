@@ -249,7 +249,7 @@ ANSI_FROM   := https://gitlab.common-lisp.net/ansi-test/ansi-test.git
 ANSI_COMMIT := 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
 ANSI_SRCS   := $(filter-out tools/host/world.c,$(HOST_SRCS)) tools/host/ansi.c
 ANSI_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -Ikernel
-ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp lisp/loop.lisp
+ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp lisp/format.lisp lisp/loop.lisp
 export ANSI_CHAPTERS ANSI_AGAINST ANSI_JOBS
 $(ANSI)/tools/host/machine.o: tools/host/machine.c $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -339,7 +339,7 @@ ansi: $(ANSI)/clara
 # one machine is given a system that does not
 # come to its prompt (tools/trial.txt), on the larger disk, since a system
 # with kernels that check themselves no longer has room beside the first
-# on the disk of 25 MiB: it has to be the system from
+# on the disk of 31 MiB: it has to be the system from
 # before again when it is started the next time, and say so; and then it
 # saves a world that stands still before its prompt, which the start
 # after that one has to pass over, and the one after that, the second
@@ -364,7 +364,11 @@ ansi: $(ANSI)/clara
 # make of the same page. Then it has to refuse the release while it has no key or
 # another one, take it, by HTTPS, and come up as the other system, with
 # the package loaded into the world that was made again, and take the
-# package out (tools/network.txt). Then the user
+# package out (tools/network.txt). Its disk has 48 MiB (MKDISK=): beside
+# the system, the one that it takes and the world that it saved, a kernel
+# has to find room next to the one it replaces, and that world is up to
+# 3 MiB longer from one build to the next, by where a collection falls
+# (issue #539). Then the user
 # manual: what it shows of
 # the prompt (site/manual.html) is typed at a machine, which saves its
 # world, and at the same machine started again. That machine has a second
@@ -475,7 +479,7 @@ define AFTER_X86_64
 	python3 -I tools/mkdisk.py --size $(GROWN) --grow $(BUILD)/boot-x86_64.img $(BUILD)/grown-x86_64.img
 	NAME=x86_64-utm DISK=$(BUILD)/grown-x86_64.img $(call AS_UTM,$(OLDER)) tools/boottest.sh x86_64
 	NAME=x86_64-usb DISK=$(BUILD)/boot-x86_64.img HUB='00:1d.0 port 1' INPUT='-usb $(BEHIND_A_HUB)' $(WITH_STICKS) \
-		EXPECT='^lisp: the heap is an image;;^usb: 00:1d.7 is a USB controller of the kind EHCI: 6 ports, and at them 1 devices;;^usb: 00:1d.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices;;^usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:1d.7 port 2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:1d.0 port 1.2 has 51200 sectors of 512 bytes, 25 MiB' \
+		EXPECT='^lisp: the heap is an image;;^usb: 00:1d.7 is a USB controller of the kind EHCI: 6 ports, and at them 1 devices;;^usb: 00:1d.0 is a USB controller of the kind UHCI: 2 ports, and at them 3 devices;;^usb:   port 1.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:1d.0 port 1.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:1d.7 port 2 has 63488 sectors of 512 bytes, 31 MiB;;^disk: 00:1d.0 port 1.2 has 63488 sectors of 512 bytes, 31 MiB' \
 		tools/boottest.sh x86_64
 	NAME=x86_64-power DISK=$(BUILD)/boot-x86_64.img $(POWER) tools/boottest.sh x86_64
 	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
@@ -489,7 +493,7 @@ define AFTER_AARCH64
 	NAME=aarch64-resumed DISK=$(BUILD)/grown-aarch64.img $(RESUME) tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-utm DISK=$(BUILD)/boot-aarch64.img $(call AS_UTM,$(NEWEST)) tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-usb DISK=$(BUILD)/boot-aarch64.img HUB='00:02.0 port 5' INPUT='-device nec-usb-xhci,id=usb-bus $(BEHIND_A_HUB)' $(WITH_STICKS) \
-		EXPECT='^lisp: the heap is an image;;^usb: 00:02.0 is a USB controller: 8 ports, and at them 4 devices;;^usb:   port 5.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:02.0 port 5.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:02.0 port 5.2 has 51200 sectors of 512 bytes, 25 MiB;;^disk: 00:02.0 port 2 has 51200 sectors of 512 bytes, 25 MiB' \
+		EXPECT='^lisp: the heap is an image;;^usb: 00:02.0 is a USB controller: 8 ports, and at them 4 devices;;^usb:   port 5.2 46f4:0001 QEMU USB HARDDRIVE;;^input: 00:02.0 port 5.1 is a keyboard, QEMU USB Keyboard;;^disk: 00:02.0 port 5.2 has 63488 sectors of 512 bytes, 31 MiB;;^disk: 00:02.0 port 2 has 63488 sectors of 512 bytes, 31 MiB' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=aarch64-power DISK=$(BUILD)/boot-aarch64.img $(POWER) tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I tools/mkdisk.py $(BUILD)/system-broken/esp $(BUILD)/broken.img
@@ -514,7 +518,7 @@ define AFTER_AARCH64
 	python3 -I tools/certs.py $(BUILD)/certs releases.test rsa.test:rsa large.test:large old.test:old six.test
 	mkdir -p $(BUILD)/trusted && cp $(BUILD)/certs/root.pem $(BUILD)/trusted/ && python3 -I tools/mkdisk.py $(BUILD)/trusted $(BUILD)/trusted.img
 	NAME=aarch64-network SERVE=$(BUILD)/releases CERTS=$(BUILD)/certs WORK=$(BUILD)/trusted.img KEY=$$(cat $(BUILD)/release-key.public) \
-		SESSION=tools/network.txt TIMEOUT=300 \
+		SESSION=tools/network.txt TIMEOUT=300 MKDISK="--size 48" \
 		EXPECT='^random: .* makes numbers that nobody can guess;;^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^packages: sun 9.0.0 is installed, and is loaded into this world;;^world: 1 variable has the value that it had come to;;^world: it is saved as it is now' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I site/build.py --sessions $(BUILD)

@@ -1431,6 +1431,31 @@ static const struct {
       " (rational 0.75) (rationalize 0.1) (rational 0.1))",
       "(T T T NIL T NIL NIL T 1/2 1/2 (3 1/2) (-5 -1/6) 1/6 0.33333334 0.3333333333333333d0 1.0 3/4 1/10"
       " 13421773/134217728)" },
+    /* a float taken apart and put together (#406): the three values of each of the two, of a zero and of a float
+       smaller than the usual ones too; SCALE-FLOAT gives the nearest float where bits go, the even one of two
+       that are as near, a zero where nothing is left, and an error where the answer is too large */
+    { "(list (multiple-value-list (decode-float -8.0)) (multiple-value-list (decode-float 0.1d0))"
+      " (multiple-value-list (decode-float -0.0)) (multiple-value-list (decode-float 1.0e-45))"
+      " (multiple-value-list (integer-decode-float 3.14159)) (multiple-value-list (integer-decode-float -0.0d0))"
+      " (multiple-value-list (integer-decode-float 4.0e-45)) (scale-float 1.0 3) (scale-float -1.5d0 10)"
+      " (scale-float 1.0 -149) (scale-float 1.0 -150) (scale-float 1.5 -150) (scale-float 1.5 -149)"
+      " (scale-float 2.5 -149) (scale-float 1.0d0 -1075) (scale-float 1.5d0 -1075) (scale-float 1.0e-45 276)"
+      " (scale-float -0.0 (expt 10 30)) (scale-float -1.0 (- (expt 10 30)))"
+      " (handler-case (scale-float 1.0 128) (floating-point-overflow () 'over))"
+      " (handler-case (scale-float 1.0d0 (expt 10 30)) (floating-point-overflow () 'over))"
+      " (handler-case (scale-float 1.0 (expt 2 40)) (floating-point-overflow () 'over))"
+      " (scale-float 1.0 (- (expt 2 40))))",
+      "((0.5 4 -1.0) (0.8d0 -3 1.0d0) (0.0 0 -1.0) (0.5 -148 1.0) (13176784 -22 1) (0 0 -1) (3 -149 1) 8.0"
+      " -1536.0d0 1.0e-45 0.0 1.0e-45 3.0e-45 3.0e-45 0.0d0 5.0d-324 1.7014118e38 -0.0 -0.0 OVER OVER OVER 0.0)" },
+    /* the sign of a float, on 1.0 and on another float, where a double float makes the answer one; how many
+       bits a kind keeps and how many a float has, which is fewer for a small one; and what is no float */
+    { "(list (float-sign -2.5) (float-sign -0.0) (float-sign 1.0 -3.0) (float-sign -1.0d0 3.0) (float-sign -0.0 0.0)"
+      " (float-digits 1.0) (float-digits 1d0) (float-precision 1.0) (float-precision 1d0) (float-precision 0.0)"
+      " (float-precision 1.0e-45) (float-precision 1.0e-40) (float-precision 1d-320) (float-radix 1.0)"
+      " (handler-case (decode-float 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (handler-case (scale-float 1.0 2.0) (type-error (c) (list (type-error-datum c) (symbol-name"
+      " (type-error-expected-type c))))) (handler-case (float-sign 1.0 2) (type-error (c) (type-error-datum c))))",
+      "(-1.0 -1.0 3.0 -3.0d0 -0.0 24 53 24 53 0 1 17 11 2 (1 FLOAT) (2.0 \"INTEGER\") 2)" },
     /* how one is written in another base, what is refused, and the functions that go by a float */
     { "(list (rationalp 1/2) (integerp 1/2) (let ((*print-base* 16) (*print-radix* t)) (prin1-to-string -10/11))"
       " (let ((*print-radix* t)) (prin1-to-string 1/2)) (read-from-string \"#x10/20\")"
@@ -1560,12 +1585,70 @@ static const struct {
     { "(list (handler-case (log 0) (division-by-zero () 'zero)) (handler-case (exp 89) (floating-point-overflow () 'over))"
       " (handler-case (expt 0 -1.5) (division-by-zero () 'zero))"
       " (handler-case (log 1 1) (floating-point-invalid-operation () 'invalid))"
-      " (handler-case (sin #C(1 2)) (arithmetic-error () 'complex)) (handler-case (isqrt -1) (type-error () 'type)))",
-      "(ZERO OVER ZERO INVALID COMPLEX TYPE)" },
+      " (handler-case (isqrt -1) (type-error () 'type)))",
+      "(ZERO OVER ZERO INVALID TYPE)" },
     /* what leaves the real numbers is a complex number (Julio's issue #437) */
     { "(list (sqrt -1) (log 8 -2) (expt -8.0 0.5) (log -1) (expt -8 1/3))",
       "(#C(0.0 1.0) #C(0.13926098 -0.6311809) #C(1.7319121e-16 2.828427) #C(0.0 3.1415927) #C(1.0 1.7320508))" },
-    { "(sin #C(1 2))", "error: SIN, COS and TAN do not take a complex number yet, and #C(1 2) is one" },
+    /* The arc functions and the hyperbolic ones (Julio's issue #415): a rational gives a single float, a float
+       one of its kind, and ATAN of two real numbers is the angle of the point (x, y), from minus pi to pi. A
+       double float is the nearest one: SBCL's C library gives the float beside it for (acos 0.5d0), which is a
+       third of pi, and for (asinh 1.0d300). */
+    { "(list (asin 0) (asin 1) (asin 0.5) (asin -1.0d0) (asin 1/2) (acos 1) (acos 0) (acos -1) (acos 0.5d0) (atan 1)"
+      " (atan -1.0d0) (atan 1/2) (atan 1 1) (atan 1 -1) (atan -0.0 -1) (atan 1 0) (atan 0 1.0d0) (atan -1 -1.0d0)"
+      " (atan 0 0))",
+      "(0.0 1.5707964 0.5235988 -1.5707963267948966d0 0.5235988 0.0 1.5707964 3.1415927 1.0471975511965979d0 0.7853982"
+      " -0.7853981633974483d0 0.4636476 0.7853982 2.3561945 -3.1415927 1.5707964 0.0d0 -2.356194490192345d0 0.0)" },
+    { "(list (sinh 0) (sinh 1) (sinh -1.0d0) (cosh 0) (cosh 1) (tanh 1) (tanh 100) (tanh -0.0) (asinh 1) (asinh -1.0d0)"
+      " (acosh 1) (acosh 2) (atanh 0) (atanh 0.5) (atanh -0.5d0) (sinh 1.0d-10) (asinh 1.0d300) (acos 0.1d0)"
+      " (atan 3.0d0) (tanh 0.3d0))",
+      "(0.0 1.1752012 -1.1752011936438014d0 1.0 1.5430807 0.7615942 1.0 -0.0 0.8813736 -0.881373587019543d0 0.0"
+      " 1.316958 0.0 0.54930615 -0.5493061443340549d0 1.0d-10 691.4686750787737d0 1.4706289056333368d0"
+      " 1.2490457723982544d0 0.2913126124515909d0)" },
+    /* what leaves the real numbers is a complex number, on the side of the cut that the Standard names */
+    { "(list (asin 2) (asin 2.0) (asin -2.0d0) (acos -2) (acos 1.5) (acosh 0.5) (acosh -2) (acosh 0) (atanh 2.0)"
+      " (atanh -2) (atanh 3/2))",
+      "(#C(1.5707964 -1.3169578) #C(1.5707964 -1.3169578) #C(-1.5707963267948966d0 1.3169578969248166d0)"
+      " #C(3.1415927 -1.3169578) #C(0.0 0.9624237) #C(0.0 1.0471976) #C(1.3169578 3.1415927) #C(0.0 1.5707964)"
+      " #C(0.54930615 1.5707964) #C(-0.54930615 1.5707964) #C(0.804719 1.5707964))" },
+    /* a complex number, in SBCL's steps; SIN, COS and TAN take one as well (Julio's issue #525) */
+    { "(list (sin #C(1 2)) (cos #C(1 2)) (tan #C(1 2)) (tan #C(0 1)) (sin #C(1.0d0 -2.0d0)) (asin #C(1 2))"
+      " (acos #C(1 2)) (atan #C(1 2)) (sinh #C(1 2)) (cosh #C(1 2)) (tanh #C(1 2)) (asinh #C(1 2)) (acosh #C(1 2))"
+      " (atanh #C(1 2)))",
+      "(#C(3.1657784 1.9596009) #C(2.032723 -3.0518978) #C(0.033812825 1.0147936) #C(0.0 0.7615942)"
+      " #C(3.165778513216168d0 -1.959601041421606d0) #C(0.4270786 1.5285709) #C(1.1437178 -1.5285709)"
+      " #C(1.3389726 0.4023595) #C(-0.48905626 1.4031193) #C(-0.64214814 1.0686073) #C(1.1667362 -0.2434582)"
+      " #C(1.4693518 1.0634401) #C(1.5285709 1.1437178) #C(0.1732868 1.1780972))" },
+    /* on a cut the sign of a zero says which side; far out and next to 1 the steps keep inside the floats */
+    { "(list (atanh #C(2.0 -0.0)) (atanh #C(2.0 0.0)) (atan #C(-0.0 2.0)) (atan #C(0.0 2.0)) (asin #C(2.0 -0.0))"
+      " (acos #C(-2.0 0.0)) (acosh #C(-2.0 -0.0)) (asinh #C(0.0 2.0)) (tanh #C(30 2)) (acos #C(1.0d0 2.0d0))"
+      " (atanh #C(1 1.0d-200)) (atanh #C(1.0d200 1.0d200)) (acos #C(1/2 1/3)))",
+      "(#C(0.54930615 -1.5707964) #C(0.54930615 1.5707964) #C(-1.5707964 0.54930615) #C(1.5707964 0.54930615)"
+      " #C(1.5707964 -1.3169578) #C(3.1415927 -1.3169578) #C(-1.3169578 -3.1415927) #C(1.3169578 1.5707964)"
+      " #C(1.0 -1.3253899e-26) #C(1.1437177404024204d0 -1.5285709194809982d0)"
+      " #C(177.09910463306602d0 0.7853981633974483d0) #C(5.0d-201 1.5707963267948966d0) #C(1.0839592 -0.36873883))" },
+    /* Far out: TANH is 1 to the last bit where SINH and COSH are too large, and the imaginary part of the TANH
+       of a complex number goes under; ATANH divides the smaller part by the larger, so that no square leaves
+       the floats. The last two answers lie 0.000009 and 0.000013 of a last place from halfway between two
+       floats: the root of a number in the making has to have more than its first 64 bits for them. */
+    { "(list (tanh 1.0d300) (tanh -1.0d300) (tanh -1.0e30) (handler-case (sinh 1.0d300) (floating-point-overflow ()"
+      " 'over)) (handler-case (cosh -1.0d300) (floating-point-overflow () 'over)) (tanh #C(400.0d0 -1.0d0))"
+      " (tanh #C(-400.0d0 1.0d0)) (tan #C(1.0d0 -400.0d0)) (atanh #C(0.25d0 3.4d153)) (atanh #C(-0.25d0 4.0d153))"
+      " (asin (scale-float 4616443903289879.0d0 -57)) (asinh (scale-float 4603217000325846.0d0 -53)))",
+      "(1.0d0 -1.0d0 -1.0 OVER OVER #C(1.0d0 -0.0d0) #C(-1.0d0 0.0d0) #C(0.0d0 -1.0d0)"
+      " #C(2.1626297577854675d-308 1.5707963267948966d0) #C(-1.5625000000000003d-308 1.5707963267948966d0)"
+      " 0.0320384952435862d0 0.4910820218964185d0)" },
+    { "(list (handler-case (atanh 1) (division-by-zero () 'zero)) (handler-case (atanh -1.0d0) (division-by-zero ()"
+      " 'zero)) (handler-case (sinh 100.0) (floating-point-overflow () 'over)) (handler-case (cosh 1000.0d0)"
+      " (floating-point-overflow () 'over)) (handler-case (atan #C(1 2) 1) (type-error () 'type))"
+      " (handler-case (asin 'a) (type-error () 'type)) (handler-case (atan 1 'a) (type-error () 'type))"
+      " (handler-case (sin #C(1 1000)) (floating-point-overflow () 'over)))",
+      "(ZERO ZERO OVER OVER TYPE TYPE TYPE OVER)" },
+    { "(asin 'a)", "error: ASIN wants a number, and A is not one" },
+    { "(atan 1 #C(1 2))", "error: ATAN wants a real number, and #C(1 2) is not one" },
+    { "(atan 1 2 3)", "error: the number of arguments ATAN takes is 1 to 2, not 3" },
+    { "(atanh 1)", "error: division by zero" },
+    { "(sinh 100.0)", "error: the result is too large for a float of its kind" },
     /* A complex number is two real numbers of one kind (Julio's issue #437): two rationals, or two floats of the
        kind that the wider of the two is. One whose parts are rational and whose imaginary part is zero is the
        rational, and a real number has the parts of one. */
@@ -3570,13 +3653,14 @@ static const struct {
       " (equalp k (copy-kid k)) (handler-case (kid-c (make-base)) (error (c) (princ-to-string c))))))",
       "(#S(KID :A 7 :B 9 :C 3) T NIL 7 7 #S(KID :A 7 :B 9 :C 3) T \"#S(BASE :A 1 :B NIL) is not a structure of"
       " type KID\")" },
-    /* several constructors, one of them by keywords under another name; and the options that are not here */
+    /* several constructors, one of them by keywords under another name; an option that DEFSTRUCT does not know,
+       and a structure to include that is not there */
     { "(progn (defstruct (two (:constructor new-two) (:constructor other-two (a &aux (b (* a 2))))) a (b 1))"
-      " (list (new-two :a 0) (other-two 5) (fboundp 'make-two) (handler-case (eval '(defstruct (odd (:type"
+      " (list (new-two :a 0) (other-two 5) (fboundp 'make-two) (handler-case (eval '(defstruct (odd (:kind"
       " list)) a)) (error (c) (princ-to-string c))) (handler-case (eval '(defstruct (odd (:include"
       " nothing-there)) a)) (error (c) (princ-to-string c)))))",
-      "(#S(TWO :A 0 :B 1) #S(TWO :A 5 :B 10) NIL \"DEFSTRUCT with the option (:TYPE LIST), which is not here"
-      " yet\" \"DEFSTRUCT cannot include NOTHING-THERE, which is not the name of a structure\")" },
+      "(#S(TWO :A 0 :B 1) #S(TWO :A 5 :B 10) NIL \"DEFSTRUCT does not know the option (:KIND LIST)\""
+      " \"DEFSTRUCT cannot include NOTHING-THERE, which is not the name of a structure\")" },
     /* the digits of a float as far as a place, rounded there, which FORMAT writes numbers with a fraction from */
     { "(list (multiple-value-list (clara:float-to-digits 1.5)) (multiple-value-list (clara:float-to-digits"
       " 2.675d0 -2)) (multiple-value-list (clara:float-to-digits 99.96 3 t)) (multiple-value-list"
@@ -4323,16 +4407,21 @@ static const struct {
       " nil :lines nil :miser-width nil :right-margin nil) (let ((*print-base* 16)) (write-to-string 255 :base 10"
       " :radix nil)) (let ((*print-level* 0)) (write-to-string '(1) :level nil)))",
       "(\"#xFF\" \"abc\" \"a\" \"(1 # ...)\" \"G\" \"#<(SIMPLE-VECTOR 1\" \"1010a\" \"1\" \"255\" \"(1)\")" },
-    /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR, and the five that ask for what is not here are taken when they ask for nothing */
+    /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR; the five of the pretty printer
+       are taken, and the object is written as ever while lisp/pprint.lisp is not loaded; and :CIRCLE is taken when
+       it asks for nothing */
     { "(list (handler-case (write-to-string 1 :base 1) (type-error (c) (list (type-error-datum c)"
       " (type-error-expected-type c)))) (handler-case (write-to-string 1 :case :up) (type-error (c) (list"
-      " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1) (type-error"
-      " (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :length 'x)"
-      " (type-error (c) (type-error-datum c))) (handler-case (write-to-string 1 :pretty t) (error (c) (princ-to-string"
-      " c))) (handler-case (write-to-string 1 :circle t) (error (c) (princ-to-string c))) (handler-case"
-      " (write-to-string 1 :bogus t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :base) (error"
-      " (c) (princ-to-string c))))",
-      "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"WRITE-TO-STRING has no pretty printer, which :PRETTY T is for\" \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd number of keyword arguments\")" },
+      " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1)"
+      " (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case"
+      " (write-to-string 1 :length 'x) (type-error (c) (type-error-datum c))) (write-to-string '(1 2) :pretty t"
+      " :right-margin 1 :miser-width 1 :lines 1 :pprint-dispatch nil) (handler-case (write-to-string 1 :circle"
+      " t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :bogus t) (error (c)"
+      " (princ-to-string c))) (handler-case (write-to-string 1 :base) (error (c) (princ-to-string c))))",
+      "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"(1 2)\""
+      " \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION"
+      " WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd"
+      " number of keyword arguments\")" },
     /* a variable that holds what it cannot hold counts as what the standard gives it: the printer refuses nothing, since every error is said with it; and a keyword of WRITE may say again what its variable holds */
     { "(let ((*print-base* 99) (*print-case* :up) (*print-level* -1) (*print-length* 'x) (*print-radix* 5)"
       " (*print-escape* 0)) (list (prin1-to-string '(10 abc (1 (2)))) (write-to-string '(10 \"s\")) (write-to-string 10"
@@ -4359,16 +4448,23 @@ static const struct {
       " -16))) '(255 face |FACE| 1.5 \"10\" -16))) (let ((*read-base* 16)) (with-input-from-string (in"
       " \"10 (setq *read-base* 8) 10 10\") (list (read in) (eval (read in)) (read in) (read in)))))",
       "((255 16 482 10 1.5 -10 15 3 12 255 |1E2.|) (T T T NIL T T) (15 T 18 1.8) (5 T (2 3)) (35 36 T) 10 10 T (16 8 8 8))" },
-    /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the seven that nothing here reads are not there */
-    { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*"
-      " *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let ((*print-base* 2)"
-      " (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil) (*print-array* nil)"
-      " (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2)) (with-standard-io-syntax (list"
-      " (prin1-to-string (list 10 'car \"s\" #(1) (make-symbol \"G\"))) (read-from-string \"10\")))) (list *print-base*"
-      " *print-radix* *print-case* *print-escape* *print-gensym* *print-array* *print-level* *print-length*"
-      " *print-readably* *read-base*) (mapcar #'boundp '(*print-circle* *print-pretty* *print-lines*"
-      " *print-miser-width* *print-right-margin* *print-pprint-dispatch* *read-default-float-format*)))",
-      "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL NIL 10) (NIL NIL NIL NIL NIL NIL NIL))" },
+    /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the
+       four of the pretty printer, which changes nothing while lisp/pprint.lisp is not loaded; the two that nothing
+       here reads are not there */
+    { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape*"
+      " *print-gensym* *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let"
+      " ((*print-base* 2) (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil)"
+      " (*print-array* nil) (*print-level* 0) (*print-length* 0) (*print-readably* nil) (*read-base* 2))"
+      " (with-standard-io-syntax (list (prin1-to-string (list 10 'car \"s\" #(1) (make-symbol \"G\")))"
+      " (read-from-string \"10\")))) (list *print-base* *print-radix* *print-case* *print-escape* *print-gensym*"
+      " *print-array* *print-level* *print-length* *print-readably* *read-base*) (mapcar #'boundp"
+      " '(*print-circle* *print-pretty* *print-lines* *print-miser-width* *print-right-margin*"
+      " *print-pprint-dispatch* *read-default-float-format*)) (let ((*print-pretty* t) (*print-right-margin* 5)"
+      " (*print-miser-width* 5) (*print-lines* 5)) (list (prin1-to-string '(1 2 3 4 5 6))"
+      " (with-standard-io-syntax (list *print-pretty* *print-right-margin* *print-miser-width*"
+      " *print-lines*)))))",
+      "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL"
+      " NIL 10) (NIL T T T T T NIL) (\"(1 2 3 4 5 6)\" (NIL NIL NIL NIL)))" },
     /* a function that writes an object for the printer is called with the variables as the printer had them where it came to the object: the escape of ~A or of ~S, the tens of ~D whatever *PRINT-BASE* holds, a base that WRITE named, and of *PRINT-LEVEL* what is left below the object */
     { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
       " (symbol-function 'cl::%object-text) #'not)) (m (make-marked))) (unwind-protect (progn"
@@ -4482,6 +4578,17 @@ static const struct {
       "(1.0 1.0000002 1.6777218e7 4.503599627370496d15 4.503599627370498d15 0.0 3.0e-45 -0.0d0 OVER OVER T T"
       " 1/713623846352979940529142984724747568191373312 1/713623803817686610712884392543280002697789472 9563/3044"
       " 3602879701896397/36028797018963968 1/10)" },
+    /* a float taken apart, scaled and put together again by compiled code (#406) */
+    { "(funcall (compile nil '(lambda (x y n) (list (multiple-value-list (decode-float x)) (multiple-value-list"
+      " (integer-decode-float y)) (scale-float x n) (float-sign y x) (float-digits y) (float-precision x)"
+      " (float-radix y) (multiple-value-bind (f e s) (decode-float y) (= y (* s (scale-float f e)))))))"
+      " 10.0 -0.1d0 -1)",
+      "((0.625 4 1.0) (7205759403792794 -56 -1) 5.0 -10.0d0 53 24 2 T)" },
+    /* the arc functions and the hyperbolic ones from compiled code (#415) */
+    { "(funcall (compile nil '(lambda (x y) (list (asin x) (acos x) (atan x) (atan x y) (sinh x) (cosh x) (tanh x)"
+      " (asinh x) (acosh y) (atanh x) (asin y) (sin (complex x y))))) 0.5 2)",
+      "(0.5235988 1.0471976 0.4636476 0.24497867 0.5210953 1.127626 0.46211717 0.4812118 1.316958 0.54930615"
+      " #C(1.5707964 -1.3169578) #C(1.8036927 3.1828694))" },
     { "(funcall (compile nil '(lambda (ten) (list (log 1/2) (log 1000001/1000000) (log 4/3) (log 1/3 2d0) (log 2d0"
       " 1/3) (log 3/2 2) (log (/ (expt ten 400) 3)) (log (/ 3 (expt ten 400)) 10) (sqrt 4/9) (sqrt (/ 1 (expt ten"
       " 40))) (exp 1/2) (sin 1/2) (cos 1/3) (tan 1/4) (expt 2 1/2) (expt 9/4 3/2) (expt 1/2 2.0) (expt 2d0 1/2)"
@@ -4737,6 +4844,26 @@ static const struct {
       "((0 #\\c 1 T #\\f T #\\c T :END :PAST-THE-END) (3 T NIL) (0 T 0 1 NIL) (10 1 :DEFAULT NIL 5 2 NIL 4 NIL)"
       " (FILE-STREAM -1 3 :NO-BYTES :NO-BYTES 3 4) ((NIL) (NIL) (1 NIL) (1 T) (1 NIL) (1 NIL) (2 NIL) (8 T) (2"
       " NIL) (1 NIL) (2 T) (13 NIL)))" },
+    /* DEFSTRUCT with a :TYPE (issue #421): the structure is a plain list or vector, :NAMED puts its name in front of
+       its slots, :INITIAL-OFFSET leaves elements free, an included structure comes first, and only a named one has a
+       predicate; the constructor with keywords binds no slot's name, so a slot can be named by a keyword or NIL */
+    { "(progn (defstruct (tpair (:type list)) a (b 2)) (defstruct (trow (:type vector) :named (:initial-offset"
+      " 1)) a b) (defstruct (tkid (:type vector) :named (:include trow (b 8)) (:initial-offset 2) (:conc-name"
+      " k-) (:constructor new-tkid (a &optional (c 3))) (:predicate is-tkid) (:copier nil)) c) (defstruct (tbits"
+      " (:type (vector cl::bit))) (a 0) (b 1)) (defstruct tfree :k nil (other 5)) (funcall (compile nil '(lambda"
+      " () (let ((p (make-tpair :a 1)) (r (make-trow :a 1 :b 2)) (k (new-tkid 5))) (setf (tpair-b p) 7 (trow-a"
+      " r) 9 (k-c k) 4) (list p r k (k-a k) (k-b k) (trow-p r) (trow-p k) (is-tkid k) (is-tkid r) (trow-p"
+      " (vector 0 'trow)) (trow-p '(0 trow 1 2)) (trow-p 5) (fboundp 'tpair-p) (fboundp 'tkid-p) (fboundp"
+      " 'copy-tkid) (eq p (copy-tpair p)) (copy-tpair p) (make-tbits :a 1) (get 'tpair 'cl::%structure)"
+      " (make-tfree :k 1 :nil 2) (mapcar (lambda (form) (handler-case (eval form) (error (c) (princ-to-string"
+      " c)))) '((defstruct (tno (:type list) (:predicate tno-what)) a) (defstruct (tno (:initial-offset 1)) a)"
+      " (defstruct (tno (:type list) (:include tfree)) a) (defstruct (tno (:type list) (:initial-offset -1))"
+      " a)))))))))",
+      "((1 7) #(0 TROW 9 2) #(0 TROW 5 8 0 0 TKID 4) 5 8 T T T NIL NIL NIL NIL NIL NIL NIL NIL (1 7) #*11 NIL"
+      " #S(TFREE :K 1 :NIL 2 :OTHER 5) (\"DEFSTRUCT cannot define the predicate TNO-WHAT: TNO has a :TYPE and is"
+      " not :NAMED\" \"DEFSTRUCT takes :INITIAL-OFFSET only with a :TYPE, and TNO has none\" \"DEFSTRUCT cannot"
+      " include TFREE in TNO: TFREE is no structure with a :TYPE\" \"DEFSTRUCT takes a count of elements after"
+      " :INITIAL-OFFSET, and -1 is none\"))" },
 };
 
 /* The texts of the table above that give something else when what is
@@ -5273,8 +5400,8 @@ static void load(const char *file)
  * are the beginning of the world. */
 static void new_world(void)
 {
-    static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "format.lisp",
-                                         "loop.lisp",     "font.lisp",     "console.lisp",
+    static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "pprint.lisp",
+                                         "format.lisp",   "loop.lisp",     "font.lisp",     "console.lisp",
                                          "draw.lisp",     "pci.lisp",      "virtio.lisp",  "uhci.lisp",     "ehci.lisp",
                                          "usb.lisp",      "input.lisp",
                                          "disk.lisp",     "fat.lisp",      "type.lisp",     "random.lisp",   "net.lisp",

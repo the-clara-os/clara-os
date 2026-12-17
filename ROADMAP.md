@@ -2435,7 +2435,8 @@ Infrastructure, done:
   What it does not do: `~F ~E ~G` and `~$`, since there are no numbers
   with a fraction (issue #200; they are there since 0.0.108, "Numbers
   with a fraction, written by a pattern" below), and the pretty printer's `~_ ~I ~/ ~:T`
-  and `~<` to `~:>`, since there is none (issue #201); they are refused
+  and `~<` to `~:>`, since there is none (issue #201; they are there
+  since 0.0.180, "The pretty printer" below); they are refused
   as an unknown directive is. `~T` counts from where a call began to
   write when the call did not begin the line, because a stream does not
   know its column (issue #202). `~B ~O ~X` and `~R` write what is no
@@ -3373,7 +3374,8 @@ Infrastructure, done:
   start in the world that it saved.
   What it left: `find-method`, `remove-method`, `add-method` and
   `ensure-generic-function` are not there, so a method that was defined
-  by mistake stays (#263). And a method of `print-object` for
+  by mistake stays (#263; the four are there since 0.0.185). And a
+  method of `print-object` for
   `function` is asked for a generic function only, when the methods
   before it call on, and never for an ordinary function, which the
   printer writes itself: that is of #73's family, and is said there.
@@ -3976,8 +3978,9 @@ Infrastructure, done:
   world that it saved the function `(setf third-of)` was still there.
   What it left: FDEFINITION is not there, and the two functions of
   `clara.native` that take a function or a symbol take no such name
-  (#275; FMAKUNBOUND, which was left with them, came with 0.0.74,
-  below); what a place says that no function writes, above
+  (#275, there since 0.0.186; FMAKUNBOUND, which was left with them,
+  came with 0.0.74, below); what a place says that no function writes,
+  above
   (#276); a function `(setf car)` is taken and never called, since a
   place that DEFSETF knows is written its way (#277); and SETF
   does not see a macro of MACROLET in a place, which is older and was
@@ -4045,7 +4048,7 @@ Infrastructure, done:
   What it left: what FMAKUNBOUND does not take out of the text, a
   function that a DEFCLASS made for a slot among it (#308). FDEFINITION
   and the two functions of `clara.native` that take no such name are
-  still #275.
+  still #275 (there since 0.0.186).
 - **The keywords of a call** (2026-11-29, version 0.0.75). A call of a
   generic function with a keyword that none of the methods takes is
   refused, which is Julio's issue #71: `(deposit *a* 10 :nte "rent")`
@@ -4136,7 +4139,8 @@ Infrastructure, done:
   OWNER>`, and a method combination `#<METHOD-COMBINATION STANDARD>`.
   The half that was left is the larger by far, as the issue says:
   classes of classes and the generic functions under them, which change
-  how the object system works (#299). Of the half that asks, what a
+  how the object system works (#299; classes of classes are there
+  since 0.0.183, "Classes of classes"). Of the half that asks, what a
   class does not know is not there, the classes below it and the methods
   that are for it, and a few readers that have nothing to read here
   (#300).
@@ -5798,7 +5802,8 @@ Infrastructure, done:
   is, and RATIO and COMPLEX are no types here (#306).
   What it left is in the issues: #404, the sums are done in integers
   and not by the processor; #405, ROUND, CEILING and the four that give
-  a float; #406, DECODE-FLOAT and what else takes a float apart; #407,
+  a float; #406, DECODE-FLOAT and what else takes a float apart (there
+  since 0.0.181); #407,
   the constants; #408, `*READ-DEFAULT-FLOAT-FORMAT*`; #409, SLEEP with a
   fraction of a second; #410, DOTIMES and NTH take a float for a count;
   #411, a name that could be a number is written without bars, which
@@ -5879,7 +5884,7 @@ Infrastructure, done:
   `make test` on the Mac took 728 seconds, 82,064 checks of the host
   tests and 23 boots.
   What it left is in the issues: #415, ASIN, ACOS, ATAN and the
-  hyperbolic functions; and lines on #404, what a call costs in
+  hyperbolic functions (there since 0.0.182); and lines on #404, what a call costs in
   integers, on #413, the calls that chance writes and the second
   opinion, which are not in the repository, and on #306, the three
   errors that stand where a complex number would.
@@ -6027,9 +6032,9 @@ Infrastructure, done:
   The two print options are a method of PRINT-OBJECT, so they want the
   object system, and a structure that includes one with such a method
   is written by it.
-  What was left: the `:type` of a slot is read and not held (#420),
-  and `:type`, `:named` and `:initial-offset`, for a structure that is
-  a list or a vector, are refused by name (#421).
+  What was left: the `:type` of a slot is read and not held (#420).
+  `:type`, `:named` and `:initial-offset`, for a structure that is a
+  list or a vector, were refused by name until 0.0.179 (#421).
 
 - **DECLAIM and PROCLAIM** (2026-12-05, version 0.0.101). A file that
   begins with `(declaim (optimize (speed 3)))` loads (issue #287).
@@ -8537,8 +8542,10 @@ Infrastructure, done:
       passed on 0.0.159 stopped.
     - Of the numbers, the suite's largest causes now are the limits of
       the floats (107 tests stop at five constants, #407), what takes a
-      float apart (68 at FLOAT-RADIX, #406), BYTE (45, #497), ROUND and
-      CEILING (35, #405) and ATAN and ASIN (30, #415).
+      float apart (68 at FLOAT-RADIX, #406, there since 0.0.181), BYTE
+      (45, #497), ROUND and
+      CEILING (35, #405) and ATAN and ASIN (30, #415, there since
+      0.0.182).
   - **How I checked it.**
     - The kernel's self-test has 20 texts more for the evaluator, 12
       for the reader and the printer, and seven that the reader
@@ -8558,7 +8565,8 @@ Infrastructure, done:
       under SBCL 2.6.0 in CI's container, and none fails.
   - **Where it differs from SBCL.**
     - SIN, COS and TAN refuse a complex number (#525). SBCL has them,
-      by the hyperbolic functions, which are #415.
+      by the hyperbolic functions, which are #415. (Both are there
+      since 0.0.182.)
     - The class of `#C(1.0 2.0)` is COMPLEX here. SBCL has classes of
       its own below COMPLEX for the two kinds of floats.
     - SUBTYPEP says "not known" of `(subtypep 'complex '(member #C(1
@@ -8569,9 +8577,10 @@ Infrastructure, done:
       library of its computer says.
     - `#2C(1 2)` is refused. SBCL reads it as `#C(1 2)`.
   - **What I left.**
-    - #525: SIN, COS and TAN of a complex number.
-    - ASIN, ACOS, ATAN and the hyperbolic functions are #415. float.c
-      has the arc tangent of two numbers now, for PHASE.
+    - #525: SIN, COS and TAN of a complex number (there since 0.0.182).
+    - ASIN, ACOS, ATAN and the hyperbolic functions are #415 (there
+      since 0.0.182). float.c has the arc tangent of two numbers now,
+      for PHASE.
     - ROUND and CEILING are #405, and `*READ-DEFAULT-FLOAT-FORMAT*`
       is #408.
   - MAX and MIN refuse a lone argument that is no real number. `(max
@@ -9185,6 +9194,454 @@ Infrastructure, done:
     - `make test` passes, 23 boots. `make sanitize` passes.
   - DESIGN.md says what I chose, and why ("Bytes, and where a stream
     is").
+- **Structures that are lists or vectors** (2026-12-17, version 0.0.179).
+  `(defstruct (stretch (:type list) :named) from to)` makes a
+  structure that is a plain list: `(make-stretch :from 1 :to 5)` gives
+  `(STRETCH 1 5)`. Before, DEFSTRUCT refused `:type`, `:named` and
+  `:initial-offset` by name. Issue #421.
+  - `(:type list)`, `(:type vector)` and `(:type (vector bit))`, or
+    any other type of elements. The readers are NTH or AREF, SETF
+    writes through them, and the copier is COPY-SEQ.
+  - `:named` puts the name in front of the slots, and the predicate
+    looks for it there. A structure without it has no predicate.
+  - `(:initial-offset 2)` leaves two elements free in front.
+  - `:include` takes another structure of the same `:type`. Its
+    elements come first, its name and its free elements among them.
+  - `(:conc-name nil)` and `:conc-name` alone make each reader the
+    slot's own symbol.
+  - A slot can have the name of a constant, a keyword or a special
+    variable. The constructor that takes keywords gives such a slot a
+    variable of its own.
+  - DEFSTRUCT refuses an option that it does not know. Before, it
+    passed over one.
+  - **What it costs.** lisp/boot.lisp has six functions more and is 139
+    lines longer.
+    - The GC stress boot's first pass makes 8,236 collections for
+      boot.lisp, where 0.0.178's makes 8,012, and 122,926 for the
+      self-test's texts, where 0.0.178's makes 122,710.
+    - My first version made 10,272 and 125,057: every constructor
+      bound a new variable for each slot, and the readers came out of
+      closures. Now a slot keeps its own name as the variable unless
+      CLARA:VARIABLE-KIND says that the name is a constant or special.
+  - **How I checked it.**
+    - I asked SBCL 43 forms before I wrote the first function. 38
+      answer alike. Three differ because an array of single floats or
+      of small integers is a plain vector here, one because SBCL
+      writes a function another way, and one is longer than the tool
+      reads.
+    - tools/language.txt has 13 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them.
+    - The self-test has one text more, which the kernel compiles: the
+      five kinds of structure, and four refusals.
+    - The host tests make 135,790 checks under SBCL 2.6.10 and 135,782
+      under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 18,583 of its 21,953 tests in CI's
+      container, where 0.0.178 passes 18,271: 312 more, and none
+      fewer. The chapter on structures passes 1,293 of 1,394 where it
+      passed 981.
+    - I planted 37 mistakes, one at a time, in lisp/boot.lisp, and
+      built and booted each. Four passed at first. One of them was
+      another way to write the same thing, and I took it for the
+      code. I added an entry and a refusal until the self-test or the
+      entries noticed the other three.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("A structure with a `:type`
+    is a list or a vector, and only its own functions know").
+- **The pretty printer** (2026-12-17, version 0.0.180).
+  `(write-to-string list :pretty t :right-margin 20)` breaks a list
+  that is too long for its line, and FORMAT has the directives that
+  lay a text out: `~W`, `~_`, `~I`, `~:T`, `~/name/` and `~<` to
+  `~:>`. Before, FORMAT refused them and WRITE refused `:pretty t`.
+  Issue #201.
+  - `*PRINT-PRETTY*`, `*PRINT-RIGHT-MARGIN*`, `*PRINT-MISER-WIDTH*`,
+    `*PRINT-LINES*` and `*PRINT-PPRINT-DISPATCH*` are there. WRITE and
+    WRITE-TO-STRING take a keyword for each, and
+    WITH-STANDARD-IO-SYNTAX binds them.
+  - `*PRINT-PRETTY*` starts NIL, so the system writes everything as it
+    did until somebody asks. PRIN1, PRINC, PRINT, WRITE, FORMAT and
+    the prompt go by it.
+  - PPRINT, PPRINT-FILL, PPRINT-LINEAR and PPRINT-TABULAR write a
+    list. PPRINT-LOGICAL-BLOCK, PPRINT-POP,
+    PPRINT-EXIT-IF-LIST-EXHAUSTED, PPRINT-NEWLINE, PPRINT-INDENT and
+    PPRINT-TAB lay out a text of a program's own.
+  - SET-PPRINT-DISPATCH, PPRINT-DISPATCH and COPY-PPRINT-DISPATCH keep
+    the table that says which function writes an object of which
+    type.
+  - The printer writes a list as PPRINT-FILL does, a vector the same
+    way, and `(quote x)` as `'x`. It writes anything else on one line.
+  - It is a new file of the world, lisp/pprint.lisp, 830 lines: the
+    algorithm of XP as SBCL has it, so a text breaks here where it
+    breaks in SBCL.
+  - **What it leaves.** A layout for code (#558), a method of
+    PRINT-OBJECT that writes to the printer's line (#559), structures
+    and arrays over several lines (#560), and the column of a stream
+    that is no string stream (#561). `*PRINT-CIRCLE*` is #439.
+  - **What it costs.**
+    - The world loads in 850 ms where 0.0.179's loads in 820. It has
+      146 functions and 3 macros more. lisp/boot.lisp has three
+      functions more, and the heap holds 12 KiB more after it.
+    - The GC stress boot's first pass makes 8,236 collections for
+      boot.lisp, as 0.0.179's does, and 122,969 for the self-test's
+      texts, where 0.0.179's makes 122,926.
+    - Printing without the pretty printer takes what it took: 1.5 µs
+      for a list of four, and 0.5 µs for a FORMAT that C does. A
+      control string that lisp/format.lisp does takes 6.2 µs where it
+      took 5.7: the file looks through every control string once more.
+    - A list of twenty numbers takes 54 µs to write over three lines,
+      and 0.6 µs on one line without the pretty printer.
+    - While `*PRINT-PRETTY*` is true, C does no FORMAT: `"~A and ~S"`
+      takes 8 µs where it takes 0.5.
+  - **How I checked it.**
+    - I asked SBCL 2.6.10 124 forms. 122 answer alike. The two others
+      are a refusal in other words, and a method that SBCL writes
+      another way.
+    - tools/language.txt has 66 entries more, tools/format.txt 55
+      and tools/objects.txt one. SBCL 2.6.10 on the Mac and SBCL 2.6.0
+      in CI's container answer each as it is written there, and a
+      kernel of `make test` types them. The host tests also give the
+      entries of tools/format.txt to lisp/format.lisp under SBCL, with
+      SBCL's pretty printer behind it.
+    - The self-test has two texts that said there is no pretty
+      printer. They now say what the printer does before
+      lisp/pprint.lisp is loaded.
+    - The host tests make 138,766 checks under SBCL 2.6.10 and
+      138,758 under SBCL 2.6.0 in CI's container, and none fails.
+      One check is new: no file of the world defines a function for
+      itself under a name of Common Lisp's. My first version named a
+      function ROOM, and `(room)` was an error until the ANSI suite
+      said so.
+    - The ANSI suite passes 18,929 of its 21,953 tests in CI's
+      container, where 0.0.179 passes 18,583: 346 more, and none
+      fewer. The chapter on the printer passes 2,242 of 2,446 where
+      it passed 1,919.
+    - I planted 90 mistakes, one at a time, in lisp/pprint.lisp,
+      lisp/format.lisp, lisp/boot.lisp and kernel/lisp/print.c, and
+      built and booted each. 83 were noticed at first. Six passed
+      until I sharpened an entry or added one. One gave the same error
+      by another road, and I took it out.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("The pretty printer").
+- **A float taken apart** (2026-12-17, version 0.0.181).
+  `(decode-float 10.0)` gives 0.625, 4 and 1.0: the fraction of a
+  float, its power of two and its sign. Before, no function took a
+  float apart. Issue #406.
+  - DECODE-FLOAT gives the three as floats, and INTEGER-DECODE-FLOAT
+    as integers: 10485760, -20 and 1.
+  - SCALE-FLOAT multiplies a float by a power of two. FLOAT-SIGN gives
+    1.0 with the sign of a float, or a second float with that sign.
+  - FLOAT-DIGITS is 24 or 53. FLOAT-PRECISION is how many bits this
+    float has. FLOAT-RADIX is 2.
+  - Each answers what SBCL 2.6.10 answers. A zero has the power 0 and
+    keeps its sign. A float smaller than the usual ones has fewer
+    bits. SCALE-FLOAT gives the nearest float where bits go, and a
+    FLOATING-POINT-OVERFLOW where the answer is too large.
+  - They are seven functions in kernel/lisp/builtin.c, 130 lines, on
+    the parts that kernel/lisp/float.c already gave.
+  - **What it leaves.** FLOATING-POINT-UNDERFLOW and
+    FLOATING-POINT-INEXACT are no types of condition here, so a
+    program cannot name one in a handler around SCALE-FLOAT (#562).
+  - **What it costs.**
+    - The kernel is 8,192 bytes larger on AArch64. The world
+      has no function in Lisp more.
+    - `(decode-float x)` takes 12 ns for a single float and 75 for a
+      double one, whose answer is two double floats more in the heap.
+      `(scale-float x 3)` takes 11 and 46. `(float x 1d0)` takes 34.
+    - The GC stress boot's first pass makes 8,236 collections
+      for boot.lisp, as 0.0.180's does, and 123,456 for the
+      self-test's texts, where 0.0.180's makes 122,969.
+  - **How I checked it.**
+    - I asked SBCL 2.6.10 157 forms, and all answer alike. SBCL 2.6.0
+      in CI's container answers 18 of them otherwise: it cuts off the
+      bits that SCALE-FLOAT loses where 2.6.10 rounds, its processor
+      makes an infinity where the Mac's stops, and it reads 1.0e-45 as
+      zero. The self-test has those cases, and only a kernel answers
+      it.
+    - I made 6,000 floats by chance, of every size and half of them
+      scaled to where the smallest or the largest floats are, and
+      asked both for every function of each. No answer differs.
+    - tools/language.txt has 35 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them.
+    - The self-test has three texts more: two that the evaluator
+      walks, and one that the kernel compiles.
+    - The host tests make 138,808 checks under SBCL 2.6.10 and
+      138,800 under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 19,022 of its 21,953 tests in CI's
+      container, where 0.0.180 passes 18,929: 93 more, and none fewer.
+      The chapter on numbers passes 1,215 of 1,444 where it passed
+      1,132: 68 of its tests stopped at FLOAT-RADIX alone.
+    - I planted 34 mistakes, one at a time, in
+      kernel/lisp/builtin.c and kernel/lisp/float.c, and built and
+      booted each. The self-test or the entries noticed 31. Two
+      stopped the kernel at the self-test, and one does not compile.
+    - `make test` passes, 23 boots. `make sanitize` passes.
+  - DESIGN.md says what I chose, and why ("A float taken apart").
+
+- **Room for the world on the small test disks** (2026-12-17, issue
+  #564; the system is as it was, and so is its version). The first
+  boot of each AArch64 machine saves its world on a small volume, one
+  of the kind FAT16 and one of the kind FAT12 (`KINDS`,
+  tools/mkdisk.py). Both had 24 MiB. The pretty printer made the
+  world 0.6 MiB longer, and beside the kernels that check themselves
+  the FAT12 volume had no room for it any more. CI's Sanitizers
+  stopped there for 0.0.180 and for 0.0.181: "the world takes 13.8
+  MiB, and the disk that it is saved on has room for 13.6 MiB".
+  - `make test` did not show it. With its kernels 0.7 MiB were left
+    on the FAT12 volume and 1.0 MiB on the FAT16 one, and the world's
+    length differs by 0.2 MiB from run to run. `make sanitize` boots
+    no kernel.
+  - Both kinds have 30 MiB now, 61,440 sectors. On the kind 12 that
+    is 3,837 clusters of 8 KiB, and such a volume has 4,084 at most.
+  - A stick of the tests is a volume of the kind 16. It has 63,488
+    sectors now, 31 MiB, and its volume 29 MiB. tools/usb.txt,
+    tools/volumes.txt, the Makefile and the manual's sample say so.
+  - **What it leaves.** The FAT32 volume of the x86_64 boots is as it
+    was, 34 MiB. With the kernels that check themselves its upgrade
+    boot has about 0.65 MiB left, where it had 1.5 MiB at 0.0.175
+    (#539, which has the ways). The manual's boot has 90 seconds, and
+    one slow runner of CI took more (#563).
+  - **How I checked it.**
+    - With the kernels that check themselves, the first boot of
+      `make test-aarch64-gic2` fails on the Mac as it does on CI. With
+      the larger volume it passes, and 5.8 MiB are left after the
+      world is saved.
+    - `make test-aarch64-gic2 SANITIZE=undefined` passes, 3 boots,
+      and `make test-x86_64 SANITIZE=undefined` passes, 7 boots.
+    - `make test` passes, 23 boots. 6.7 MiB are left on the FAT12
+      volume and 6.8 MiB on the FAT16 one.
+    - macOS's checker of volumes finds a disk of each kind in order.
+  - CLAUDE.md has the rule: run `make test-aarch64-gic2
+    SANITIZE=undefined` before a pull request that makes the world
+    larger.
+
+- **FDEFINITION** (2026-12-17, version 0.0.186).
+  `(fdefinition '(setf third-of))` gives the function of a name of two
+  words, and `(setf (fdefinition name) function)` gives a name a
+  function. Before, SYMBOL-FUNCTION was the only way from a name to its
+  function, and it takes a symbol. Issue #275.
+  - For a symbol FDEFINITION is SYMBOL-FUNCTION, a macro and a special
+    operator among it. A name without a function is an
+    UNDEFINED-FUNCTION with that name, and what is no name of a
+    function a TYPE-ERROR.
+  - `clara.native:translate` and `clara.native:translated-p` take
+    `(setf name)` now: they ask FDEFINITION.
+  - FMAKUNBOUND, which the issue names too, came with 0.0.74.
+  - Checks: 26 forms asked of SBCL 2.6.10 first, all alike; they are
+    26 new entries in tools/language.txt. 3 checks in
+    lisp/host/tests.lisp ask `clara.native:translate` and
+    `translated-p` by name. The ANSI suite passes 19,397 of 21,953
+    tests (0.0.185: 19,372): 25 more, none fewer. 8 planted mistakes,
+    all noticed. The world loads in 860 ms (0.0.185: 880). With the
+    kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
+
+- **FIND-METHOD, REMOVE-METHOD, ADD-METHOD and
+  ENSURE-GENERIC-FUNCTION** (2026-12-17, version 0.0.185).
+  `(remove-method #'area (find-method #'area nil (list (find-class
+  'string))))` takes out a method that was defined by mistake, and
+  `(ensure-generic-function 'volume)` gives the generic function of a
+  name, the one that is there or a new one. Before, the four were not
+  there, and such a method stayed until another took its place.
+  Issue #263.
+  - FIND-METHOD takes the classes as classes, as names of classes, or
+    as `(eql object)`, and gives NIL for no method when its fourth
+    argument is NIL.
+  - REMOVE-METHOD and ADD-METHOD give the generic function. A method is
+    one of one generic function at a time: ADD-METHOD refuses a method
+    of another, and `clara.mop:method-generic-function` gives NIL for a
+    method that was taken out or that another took the place of.
+  - ENSURE-GENERIC-FUNCTION takes `:lambda-list`,
+    `:argument-precedence-order`, `:documentation` and
+    `:method-combination`, and changes only what a keyword names. A
+    generic function that it made without a lambda list takes the
+    parameters of its first method.
+  - DEFMETHOD and ADD-METHOD go one way now (`check-method` and
+    `install-method` in lisp/clos.lisp).
+  - Checks: 91 forms asked of SBCL 2.6.10 first. 93 new entries in
+    tools/objects.txt, which SBCL's own object system answers alike,
+    and 13 checks that ask lisp/clos.lisp alone. The ANSI suite passes
+    19,372 of 21,953 tests (0.0.184: 19,322): 50 more, none fewer. 34
+    planted mistakes, all noticed. The world loads in 880 ms (0.0.184:
+    870). With the kernels that check themselves, `make test-x86_64`
+    and `make test-aarch64-gic2` pass.
+
+- **DOCUMENTATION and DESCRIBE** (2026-12-17, version 0.0.184).
+  `(documentation 'postage 'function)` gives the text that DEFGENERIC
+  wrote about a generic function, and `(describe #'postage)` writes what
+  the function is: that text, its parameters and its methods. Before, a
+  definition's text was read and forgotten, and neither function was
+  there. Issue #270.
+  - The object system keeps a text in the six places where a definition
+    writes one: a class, a slot, a generic function, a method, both
+    forms of DEFINE-METHOD-COMBINATION, and the `:description` of a
+    group of methods in the long form.
+  - A function has its text at the head of its body. The compiler
+    keeps it with the function's code, so a kernel, which compiles what
+    is typed or loaded, has it too. DEFSTRUCT, DEFTYPE and DEFPACKAGE
+    keep theirs.
+    `(setf (documentation object kind) text)` writes one for any of
+    them, and for a name as a VARIABLE, a SETF or a COMPILER-MACRO.
+  - DOCUMENTATION, its SETF function and DESCRIBE-OBJECT are generic
+    functions that a program writes methods for.
+  - DESCRIBE writes in this system's words: a line that says what the
+    object is, the text of its definition under it, and what it is made
+    of: the slots of an instance and what each holds, the classes above
+    a class, the methods of a generic function, what a symbol names.
+  - COMMON-LISP exports VARIABLE, STRUCTURE, COMPILER-MACRO and TYPE
+    now, the kinds that DOCUMENTATION is asked for.
+  - A session of the boot test can show a line of the kernel's that
+    begins with two spaces, as DESCRIBE writes them (tools/boottest.sh):
+    such a line is typed only where it goes on with a typed form.
+    Before, every such line was typed.
+  - Not there, and in an issue: DEFVAR, DEFPARAMETER, DEFCONSTANT and
+    DEFMACRO keep no text (#569).
+  - Checks: 99 forms asked of SBCL 2.6.10 first. 55 new entries in
+    tools/objects.txt and 29 in tools/language.txt, which SBCL answers
+    alike. 41 checks ask lisp/clos.lisp alone, for DESCRIBE's words and
+    for what SBCL does otherwise, and 8 ask the compiler. The ANSI
+    suite passes 19,322 of 21,953 tests (0.0.183: 19,229): 93 more,
+    none fewer. 32 planted mistakes: 31 noticed at first, and the last
+    after a new entry. The world loads in 870 ms, as before. With the
+    kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
+
+- **Classes of classes** (2026-12-17, version 0.0.183).
+  `(defclass ticket () (...) (:metaclass tallied))` makes a class that
+  is an instance of TALLIED, a kind of STANDARD-CLASS that the program
+  defined, and the program writes methods for how such a class works.
+  Before, `:metaclass` was refused and STANDARD-CLASS could have no
+  class below it. Issue #299.
+  - A class of classes has slots of its own, which each of its classes
+    then has: `(made (find-class 'ticket))`. Any other option of a
+    DEFCLASS with `:metaclass` goes to it as a keyword.
+  - The object system calls these for a class of such a class, and a
+    program writes methods for them: `clara.mop:validate-superclass`,
+    MAKE-INSTANCE, ALLOCATE-INSTANCE, `clara.mop:finalize-inheritance`,
+    `clara.mop:compute-class-precedence-list`,
+    `clara.mop:compute-slots`,
+    `clara.mop:compute-effective-slot-definition`,
+    `clara.mop:compute-default-initargs`,
+    `clara.mop:slot-value-using-class` and its SETF,
+    `clara.mop:slot-boundp-using-class`,
+    `clara.mop:slot-makunbound-using-class`,
+    `clara.mop:ensure-class-using-class`.
+  - MAKE-INSTANCE makes a class from keywords, of STANDARD-CLASS or of
+    a class below it, and REINITIALIZE-INSTANCE defines one again.
+    `clara.mop:ensure-class` is what DEFCLASS with `:metaclass` comes
+    to.
+  - New beside them: `clara.mop:class-prototype`,
+    `clara.mop:class-finalized-p`, COMPUTE-APPLICABLE-METHODS.
+  - A class of STANDARD-CLASS itself never goes through those generic
+    functions. What it pays, in nanoseconds on this Mac, before and
+    after: SLOT-VALUE 90 and 98, its SETF 96 and 106, a call of a
+    generic function 166 and 172, a reader 276 and 276,
+    `(make-instance 'speck :size 3)` 1,590 and 1,740,
+    `(make-instance class)` 1,060 and 1,200. For a class with
+    `:metaclass`: SLOT-VALUE 610, a reader 800, MAKE-INSTANCE 4,400.
+  - Not there, and in issues of their own: classes of slots (#565),
+    classes of generic functions and of methods (#566), a class that
+    is defined again with another `:metaclass` (#567), and the
+    dependents (#568). CLASS-DIRECT-SUBCLASSES was #300 already.
+  - The boot `aarch64-network` of `make test` has a disk of 48 MiB,
+    where it had the usual 34. The world that it saves before it takes
+    the other system is up to 3 MiB longer from one build to the next,
+    by where a collection falls. With this build the system on trial
+    found 1,252 clusters free where each kernel wants 2,101 beside the
+    one that it replaces; with 0.0.182, 7,110 were free there (#539).
+  - Checks: tools/objects.txt has 82 new entries (692 in all), which
+    lisp/clos.lisp under SBCL, SBCL's own object system and a kernel
+    answer alike; 26 more checks ask lisp/clos.lisp alone where SBCL
+    does otherwise. Host tests: 139,388 checks under SBCL 2.6.10,
+    139,380 under SBCL 2.6.0, none failed. The ANSI suite: 19,229 of
+    21,953 (0.0.182: 19,134), 91 of the 95 more in its chapter on
+    objects. Planted mistakes: 63, of which the host tests noticed 62
+    at first and the last after a new check. `make test`: 23 boots
+    pass. `make sanitize` and the two kernels with UBSan pass.
+
+- **The arcs and the hyperbolic functions** (2026-12-17, version
+  0.0.182). `(asin 1)` is 1.5707964, half of pi, and `(atan 1 -1)` is
+  2.3561945, the angle of the point that lies 1 up and 1 to the left.
+  Before, the nine names were not there, and SIN, COS and TAN refused
+  a complex number. Issues #415 and #525.
+  - ASIN, ACOS and ATAN give the angle of a sine, a cosine and a
+    tangent. ATAN of two real numbers gives the angle of a point, from
+    minus pi to pi.
+  - SINH, COSH and TANH are the hyperbolic sine, cosine and tangent,
+    and ASINH, ACOSH and ATANH go the other way.
+  - A rational or a single float gives a single float, and a double
+    float a double one, the nearest to the true answer.
+  - What leaves the real numbers is a complex number: `(asin 2)` is
+    `#C(1.5707964 -1.3169578)`, and `(acosh 0.5)` is `#C(0.0
+    1.0471976)`.
+  - Each of the nine takes a complex number, and so do SIN, COS and
+    TAN now: `(sin #C(1 2))` is `#C(3.1657784 1.9596009)`. The sign of
+    a zero says on which side of a cut a float lies.
+  - `(atanh 1)` is a DIVISION-BY-ZERO, and `(sinh 100.0)` a
+    FLOATING-POINT-OVERFLOW.
+  - The functions of a double float are 205 lines in
+    kernel/lisp/float.c, to 192 bits. The steps around them are SBCL's,
+    367 lines in kernel/lisp/builtin.c.
+  - **What it leaves.** Nothing of its own. 14 tests of the ANSI suite
+    on these functions stop at the suite's `*MINI-UNIVERSE*`, which has
+    no value until #549, #550 and #263 are done.
+  - **What it costs.**
+    - The kernel is 15,360 bytes larger on AArch64 and 19,968 on
+      x86_64. The world has no function in Lisp more.
+    - A call takes 1.2 µs for SINH and COSH, 1.4 for TANH, 1.8 for
+      ASIN and ACOS, 2.0 for ATANH, 2.1 for ATAN and ACOSH, 2.8 for
+      ATAN of two numbers and 3.4 for ASINH. SIN takes 2.0. Of a
+      complex number TANH takes 3.4 µs, ATANH 3.9, ASIN 7.0 and SIN
+      7.8.
+    - The GC stress boot's first pass makes 8,236 collections for
+      boot.lisp, as 0.0.181's does, and 123,548 for the self-test's
+      texts, where 0.0.181's makes 123,456.
+  - **How I checked it.**
+    - I asked SBCL 2.6.10 calls that chance writes, 10,000 of a real
+      number and 8,000 of a complex one, of every size and at every
+      edge: next to 1, next to zero, far out, zeros of either sign. No
+      single float differs, and no call is an error on one side alone.
+    - Exact arithmetic judged the 3,067 answers of ours that are a
+      real double float: Python's `decimal` with 70 digits. Each is
+      the nearest double float. SBCL's is the float beside it for 223
+      of them.
+    - Of a complex number, 439 answers in double floats differ from
+      SBCL's, by one to three last places. The steps are the same, and
+      each function in them is the nearest float here.
+    - 3,600 calls whose parts are zeros of either sign, 1, 2, a half
+      and very small and very large numbers answer as SBCL's do.
+    - tools/language.txt has 431 entries more. SBCL 2.6.10 on the Mac
+      and SBCL 2.6.0 in CI's container answer each as it is written
+      there, and a kernel of `make test` types them. 41 forms more
+      stay out. The two SBCLs answer 40 of them differently: their C
+      libraries round some double floats otherwise, and SBCL 2.6.0's
+      processor makes an infinity where the Mac's stops. A kernel
+      answers 23 of those as SBCL 2.6.10 does and 17 as SBCL 2.6.0
+      does. All three refuse the last one.
+    - The self-test has twelve new texts that the evaluator walks and
+      one that the kernel compiles. The text that held SIN to its
+      refusal of a complex number is gone.
+    - The host tests make 139,248 checks under SBCL 2.6.10 and
+      139,240 under SBCL 2.6.0 in CI's container, and none fails.
+    - The ANSI suite passes 19,134 of its 21,953 tests in CI's
+      container, where 0.0.181 passes 19,022: 112 more, and none
+      fewer. The chapter on numbers passes 1,318 of 1,444 where it
+      passed 1,215, and 171 of its 185 tests on these twelve
+      functions.
+    - I planted 84 mistakes, one at a time, in kernel/lisp/float.c
+      and kernel/lisp/builtin.c, and built and booted each. The
+      self-test or the entries noticed 69 at first, and five more
+      after I gave the self-test a text more: numbers far out, and
+      two answers that lie next to halfway between two floats. Six
+      do not compile. Three give the same answers by another road.
+      One reads the sign of a zero that a number is divided by, and
+      none of the 3,600 calls made that zero negative.
+    - `make test` passes, 23 boots. `make sanitize` passes. With the
+      kernels that check themselves, `make test-x86_64
+      SANITIZE=undefined` passes, 7 boots, and `make
+      test-aarch64-gic2 SANITIZE=undefined`, 3 boots.
+  - DESIGN.md says what I chose, and why ("The arcs and the hyperbolic
+    functions").
 
 Infrastructure, for sessions with budget left over:
 
@@ -11223,7 +11680,9 @@ M20a, M20b and M20c, objects, what they left:
   Of the metaobject protocol, the half that changes how the object
   system works: one kind of class that DEFCLASS makes, `:metaclass`
   refused, nothing that is a generic function for a program to write
-  methods for (#299). The half that asks was #72, and is there since
+  methods for (#299; there since 0.0.183 for classes, "Classes of
+  classes", and what is left of it is #565, #566, #567 and #568). The
+  half that asks was #72, and is there since
   0.0.76, in the package CLARA.MOP ("What a class is made of", above);
   what that half still lacks is #300. A class that is named as a kind
   of another has to find that one there: a class is not defined before
@@ -11257,7 +11716,8 @@ M20a, M20b and M20c, objects, what they left:
   a generic function is still missing: `find-method`, `remove-method`,
   `add-method` and `ensure-generic-function`, so a method that was
   defined by mistake stays, unless FMAKUNBOUND takes the generic
-  function away with all its methods (0.0.74). This is #263.
+  function away with all its methods (0.0.74). This is #263, and the
+  four are there since 0.0.185.
 - A condition was written by the printer as before, whatever method of
   PRINT-OBJECT was written for its type: the printer asked for structures
   only. DEFINE-CONDITION refused `:report`. And a method of PRINT-OBJECT
@@ -12115,9 +12575,9 @@ No milestone yet, to be picked up when they start to matter:
 - What the language does not have yet, and refuses where it could be
   misread: a LOOP through
   the symbols of a package (issue #422; LOOP has its other keywords
-  since 0.0.99), and the options of DEFSTRUCT that make a structure a
-  list or a vector (#421; the others are there since 0.0.100, and the
-  type of a slot is read and not held, #420). `&environment` is there
+  since 0.0.99). DEFSTRUCT has its options since 0.0.100, and the ones
+  that make a structure a list or a vector since 0.0.179; the type of
+  a slot is read and not held (#420). `&environment` is there
   since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
   can ask where its form stands" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425). What is
@@ -12146,7 +12606,7 @@ No milestone yet, to be picked up when they start to matter:
   and a length that is no length is called an index there.
   FORMAT has its directives since 0.0.62 (lisp/format.lisp, "The
   directives of FORMAT" above), the ones for numbers with a fraction
-  since 0.0.108, and not the pretty printer's, #201. A time is taken apart since
+  since 0.0.108, and the pretty printer's since 0.0.180 (#201). A time is taken apart since
   0.0.63 (DECODE-UNIVERSAL-TIME and GET-DECODED-TIME, "The clock" above),
   in whole hours of a time zone (issue #209) and without daylight saving
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
@@ -12249,8 +12709,10 @@ No milestone yet, to be picked up when they start to matter:
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,
   TAN and a power with a float in it are there since 0.0.95, and RANDOM
-  since 0.0.96; the arcs and the hyperbolic functions (#415), what
-  takes a float apart (#406), `*READ-DEFAULT-FLOAT-FORMAT*` (#408) and
+  since 0.0.96; the arcs and the hyperbolic functions (#415, there
+  since 0.0.182), what
+  takes a float apart (#406, there since 0.0.181),
+  `*READ-DEFAULT-FLOAT-FORMAT*` (#408) and
   SLEEP (#409). ROUND, CEILING and the four that give a float are there
   since 0.0.174, the constants since 0.0.168, and a field of an
   integer's bits since 0.0.173. The other functions for numbers that #412
@@ -12267,8 +12729,8 @@ No milestone yet, to be picked up when they start to matter:
 - The printer stops after 65536 objects, with three dots, which is what
   ends a list that leads back into itself. There is no `*print-circle*`
   (#439). Nine of the other printer variables are here since 0.0.155
-  ("The printer goes by its variables" above); the pretty printer's
-  five are not (#201).
+  ("The printer goes by its variables" above), and the pretty printer's
+  five since 0.0.180 ("The pretty printer" above).
 - The reader refuses `#.`, `#nR`, `#*`, `#C`, `#P`, `#S` and `#n=`, and a
   vector inside a backquote.
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,

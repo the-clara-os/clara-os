@@ -16,6 +16,7 @@
 ;;; COMMON-LISP until it is exported, and only an external one is the
 ;;; symbol that the other packages mean by it.
 (export '(when unless and or cond case ecase otherwise return prog1 psetq
+          variable structure compiler-macro type
           dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
@@ -104,6 +105,7 @@
           prin1 princ print write write-to-string format formatter finish-output force-output clear-output
           *print-escape* *print-readably* *print-base* *print-radix* *print-case* *print-gensym* *print-array*
           *print-level* *print-length* print-not-readable print-not-readable-object
+          *print-pretty* *print-right-margin* *print-miser-width* *print-lines* *print-pprint-dispatch*
           make-string-output-stream get-output-stream-string with-output-to-string
           make-string-input-stream with-input-from-string with-open-stream
           read-char unread-char peek-char read-char-no-hang listen clear-input read-line
@@ -121,7 +123,7 @@
           logical-pathname translate-logical-pathname
           file-position file-length file-string-length read-byte write-byte stream-external-format
           declaim proclaim
-          compile disassemble fmakunbound time))
+          compile disassemble fmakunbound fdefinition time))
 
 ;;; Control
 
@@ -423,10 +425,12 @@
 ;;; as the value it has here: the printer refuses nothing, since every
 ;;; error is told by it.
 ;;;
-;;; The other seven variables of the standard's printer are not here, and
-;;; say so when they are asked for: *PRINT-CIRCLE* (issue #439), and
-;;; *PRINT-PRETTY*, *PRINT-LINES*, *PRINT-MISER-WIDTH*, *PRINT-RIGHT-MARGIN*
-;;; and *PRINT-PPRINT-DISPATCH*, which are a pretty printer's (issue #201).
+;;; Five more are the pretty printer's (lisp/pprint.lisp), which breaks a
+;;; text into lines while *PRINT-PRETTY* is true. They are here for the
+;;; same reason, and nothing asks them until that file is loaded.
+;;;
+;;; The last of the standard's printer is not here, and says so when it is
+;;; asked for: *PRINT-CIRCLE* (issue #439).
 (defvar *print-escape* t)     ; for the reader, with quotes, bars and packages; NIL writes for a person
 (defvar *print-readably* nil) ; only what reads back as the same object: anything else is PRINT-NOT-READABLE
 (defvar *print-base* 10)      ; the base that an integer is written in, from 2 to 36
@@ -436,6 +440,11 @@
 (defvar *print-array* t)      ; the elements of a vector or an array that is no string; NIL writes #< and a type
 (defvar *print-level* nil)    ; how deep lists, vectors, arrays and structures are written: # stands for a deeper one
 (defvar *print-length* nil)   ; how many elements of each are written: ... stands for the rest
+(defvar *print-pretty* nil)   ; a text that is too long for its line is broken where it may be, and indented
+(defvar *print-right-margin* nil) ; how many characters a line may have then: NIL is 80
+(defvar *print-miser-width* nil)  ; a block with this many columns or fewer writes one element to a line
+(defvar *print-lines* nil)    ; how many lines are written at the most then: two dots stand for the rest
+(defvar *print-pprint-dispatch* nil) ; the table of which function writes an object of which type, once there is one
 
 ;; The base that the reader takes an integer to be written in, from 2 to
 ;; 36: with 16 here, FF is 255 and 1E2 is 482. A number with a point is in
@@ -449,12 +458,12 @@
 ;; when the condition is made, so it is written as the standard's values
 ;; of the nine have it, whatever a program has bound them to there: a
 ;; number in tens, and an object that has no text which reads back as
-;; itself. ERROR, SIGNAL and WARN do the same for a control string of
+;; itself. It is written on one line as well, with *PRINT-PRETTY* NIL. ERROR, SIGNAL and WARN do the same for a control string of
 ;; theirs (kernel/lisp/builtin.c), and so does what the substrate says in
 ;; words of its own.
 (defmacro %plainly (&body body)
   `(let ((*print-escape* t) (*print-readably* nil) (*print-base* 10) (*print-radix* nil) (*print-case* :upcase)
-         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil))
+         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil) (*print-pretty* nil))
      ,@body))
 
 ;; A TYPE-ERROR that says in words what was wrong: what was given, the type
@@ -3083,7 +3092,8 @@
         (setq symbols (cons (%symbol-in name (car clause)) symbols))))))
 
 (defun %defpackage (name options)
-  (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil))
+  (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil)
+        (text nil))
     (dolist (option options)
       (case (car option)
         (:nicknames (setq nicknames (append nicknames (cdr option))))
@@ -3093,7 +3103,8 @@
         (:shadowing-import-from (setq shadowing (cons (cdr option) shadowing)))
         (:import-from (setq imports (cons (cdr option) imports)))
         (:intern (setq interns (append interns (cdr option))))
-        ((:size :documentation) nil)
+        (:size nil)
+        (:documentation (setq text (car (cdr option))))
         (t (error "DEFPACKAGE with ~S, which is not here yet" (car option)))))
     ;; What the options name in other packages is found before the package
     ;; is made: a form that names what is not there makes nothing.
@@ -3110,6 +3121,9 @@
         (intern (string symbol) package))
       (dolist (symbol exports)
         (export (intern (string symbol) package) package))
+      ;; what :DOCUMENTATION wrote is the text of the package (DOCUMENTATION, lisp/clos.lisp)
+      (when (and text (fboundp 'documentation))
+        (setf (documentation package t) text))
       package)))
 
 (defmacro defpackage (name &rest options)
@@ -3164,26 +3178,42 @@
 
 ;;; Structures
 ;;;
-;;; (defstruct name slot...) with a slot written as a name or as
-;;; (name default): MAKE-name with a keyword for each slot, name-P,
-;;; COPY-name, and name-slot to read a slot, which SETF can write.
+;;; (defstruct name slot...) takes each slot as a name or as (name default)
+;;; and defines MAKE-name with a keyword for each slot, name-P, COPY-name,
+;;; and name-slot to read a slot, which SETF can write.
 ;;;
-;;; The name can be a list, the name and then options: (:CONC-NAME prefix)
-;;; for what the readers' names begin with; (:CONSTRUCTOR name), as often as
-;;; there are to be functions that make one, and with a list of arguments
-;;; after the name for a function that takes those and no keywords;
-;;; (:COPIER name) and (:PREDICATE name); NIL for a name is no such function.
-;;; (:INCLUDE name) begins the structure with the slots of another type, and
-;;; a structure of the new type is one of the other as well; a slot can be
-;;; given another default after that name. (:PRINT-FUNCTION function) and
-;;; (:PRINT-OBJECT function) name what writes one, with the structure, a
-;;; stream and, for the first, how deep it lies: each is a method of
-;;; PRINT-OBJECT, so it wants the object system (lisp/clos.lisp). After a
-;;; slot's default, :READ-ONLY T leaves out what writes the slot, and :TYPE
-;;; is read and not held. What a type is made of stays on the property list
-;;; of its name: (name slot...) under %STRUCTURE, which every structure of
-;;; the type has too, each slot as (name default read-only) under %SLOTS,
-;;; and the type that it includes under %INCLUDES.
+;;; The name can be a list, the name and then options:
+;;;
+;;; - (:CONC-NAME prefix) sets what the readers' names begin with. With NIL
+;;;   or no prefix a reader has its slot's own name.
+;;; - (:CONSTRUCTOR name) names a function that makes one, as often as you
+;;;   like. A list of arguments after the name makes a function that takes
+;;;   those and no keywords.
+;;; - (:COPIER name) and (:PREDICATE name) name those two functions. NIL
+;;;   for a name leaves the function out.
+;;; - (:INCLUDE name) begins the structure with the slots of another type,
+;;;   and a structure of the new type is one of the other as well. A slot
+;;;   can get another default after that name.
+;;; - (:PRINT-FUNCTION function) and (:PRINT-OBJECT function) name what
+;;;   writes one, with the structure, a stream and, for the first, how deep
+;;;   it lies. Each becomes a method of PRINT-OBJECT, so it wants the object
+;;;   system (lisp/clos.lisp).
+;;; - (:TYPE LIST), (:TYPE VECTOR) and (:TYPE (VECTOR element-type)) make
+;;;   the structure a plain list or vector (issue #421). :NAMED puts the
+;;;   structure's name in front of its slots, and only then is there a
+;;;   predicate. (:INITIAL-OFFSET count) leaves that many elements free in
+;;;   front. The name is no type: TYPEP knows nothing of it.
+;;;
+;;; After a slot's default, :READ-ONLY T leaves out what writes the slot,
+;;; and :TYPE is read and not held.
+;;;
+;;; A type keeps what it is made of on the property list of its name:
+;;; (name slot...) under %STRUCTURE, which every structure of the type has
+;;; too, each slot as (name default read-only) under %SLOTS, and the type
+;;; that it includes under %INCLUDES. A structure with a :TYPE keeps its
+;;; layout under %TYPED instead: (representation element-type length names
+;;; slots), each name as (index . name) and each slot as (name default
+;;; read-only index).
 
 (defun %symbol (&rest strings)
   (values (intern (apply #'%string-append strings))))
@@ -3215,83 +3245,212 @@
                     (t item)))
             lambda-list)))
 
+;; The function that a constructor is. MAKE takes a form for each slot, in
+;; the slots' order, and gives the form that makes the structure. The
+;; constructor with keywords never binds a slot's name that is a keyword,
+;; a constant or a special variable: it binds a symbol of its own for that
+;; slot, so a slot can have such a name and the default of another slot
+;; reads the variable itself.
+(defun %constructor-form (constructor slots make)
+  (if (cdr constructor)
+      (let ((bound (%bound-names (cadr constructor))))
+        `(defun ,(car constructor) ,(%constructor-arguments (cadr constructor) slots)
+           ,(funcall make (mapcar (lambda (slot)
+                                    (if (member (car slot) bound) (car slot) (cadr slot)))
+                                  slots))))
+      (let ((keys nil) (values nil))
+        (dolist (slot slots)
+          (let ((name (car slot)))
+            (if (clara::variable-kind name)
+                (let ((variable (make-symbol (symbol-name name)))) ; whose keyword is the slot's
+                  (setq keys (cons (list variable (cadr slot)) keys)
+                        values (cons variable values)))
+                (setq keys (cons (list name (cadr slot)) keys)
+                      values (cons name values)))))
+        `(defun ,(car constructor) (&key ,@(reverse keys))
+           ,(funcall make (reverse values))))))
+
+;; The constructors of a structure: the ones with keywords first.
+(defun %constructor-forms (constructors slots make)
+  (mapcar (lambda (constructor) (%constructor-form constructor slots make))
+          (append (remove-if #'cdr constructors) (remove-if-not #'cdr constructors))))
+
+;; The functions that read and write the slots. A structure reads a slot
+;; by its place among the slots; a list or a vector, which has a
+;; REPRESENTATION, by the index that the slot carries. A reader has the
+;; slot's own name when the structure has no prefix for it.
+(defun %accessor-forms (conc-name slots name representation)
+  (let ((index -1))
+    (mapcan (lambda (slot)
+              (setq index (if representation (cadddr slot) (1+ index)))
+              (let* ((reader (if conc-name (%symbol conc-name (symbol-name (car slot))) (car slot)))
+                     (writer (%symbol "%SET-" (symbol-name reader))))
+                `((defun ,reader (object)
+                    ,(cond ((null representation) `(%structure-ref object ',name ,index))
+                           ((eq representation 'list) `(nth ,index object))
+                           (t `(aref object ,index))))
+                  ,@(unless (caddr slot)
+                      `((defun ,writer (object value)
+                          ,(cond ((null representation) `(%structure-set object ',name ,index value))
+                                 ((eq representation 'list) `(setf (nth ,index object) value))
+                                 (t `(setf (aref object ,index) value))))
+                        (defsetf ,reader ,writer))))))
+            slots)))
+
+;; Whether OBJECT is a list with NAME at INDEX, which is how a named
+;; structure of the type LIST is told from other lists.
+(defun %typed-list-p (object index name)
+  (do ((head object (cdr head))
+       (i 0 (1+ i)))
+      ((or (atom head) (= i index))
+       (and (consp head) (eq (car head) name)))))
+
+;; Whether OBJECT is a vector as long as the structure with NAME at INDEX.
+(defun %typed-vector-p (object index name length)
+  (and (vectorp object)
+       (>= (length object) length)
+       (eq (aref object index) name)))
+
+;; DEFSTRUCT with a :TYPE: the structure is a list or a vector. The slots
+;; of an included structure come first, as it laid them out, then the
+;; elements that :INITIAL-OFFSET leaves free, then the name when the
+;; structure is :NAMED, then its own slots.
+(defun %typed-defstruct (name representation element-type named offset include overrides
+                         conc-name constructors copier predicate slots)
+  (let* ((parent (and include (get include '%typed)))
+         (start (+ (if parent (caddr parent) 0) (or offset 0)))
+         (index (if named start (1- start)))
+         (names (append (if parent (cadddr parent)) (if named (list (cons start name)))))
+         (slots (append (mapcar (lambda (slot)
+                                  (let ((again (assoc (car slot) overrides)))
+                                    (if again
+                                        (list (car slot) (cadr again) (caddr again) (cadddr slot))
+                                        slot)))
+                                (if parent (nth 4 parent)))
+                        (mapcar (lambda (slot)
+                                  (setq index (1+ index))
+                                  (append (%structure-slot slot) (list index)))
+                                slots)))
+         (length (1+ index))
+         (indices (mapcar #'cadddr slots)))
+    (if (and include (not parent))
+        (error "DEFSTRUCT cannot include ~S in ~S: ~S is no structure with a :TYPE" include name include))
+    (if (and parent (not (and (eq (car parent) representation) (equal (cadr parent) element-type))))
+        (error "DEFSTRUCT cannot include ~S in ~S: the two do not have the same :TYPE" include name))
+    (if (and named (not (eq element-type t)) (not (typep name element-type)))
+        (error "DEFSTRUCT cannot make ~S :NAMED: a vector of ~S holds no symbol" name element-type))
+    `(progn
+       (%put ',name '%typed '(,representation ,element-type ,length ,names ,slots))
+       ,@(%constructor-forms
+          constructors slots
+          (lambda (values)
+            (let ((elements (make-list length :initial-element (if (eq representation 'list) nil 0)))
+                  (made (make-symbol "MADE")))
+              (dolist (entry names)
+                (setf (nth (car entry) elements) `(quote ,(cdr entry))))
+              (mapc (lambda (index value) (setf (nth index elements) value)) indices values)
+              (cond ((eq representation 'list) `(list ,@elements))
+                    ((eq element-type t) `(vector ,@elements))
+                    (t `(let ((,made (make-array ,length :element-type ',element-type)))
+                          ,@(mapcar (lambda (entry) `(setf (aref ,made ,(car entry)) ',(cdr entry))) names)
+                          ,@(mapcar (lambda (index value) `(setf (aref ,made ,index) ,value)) indices values)
+                          ,made))))))
+       ,@(if predicate
+             `((defun ,predicate (object)
+                 ,(if (eq representation 'list)
+                      `(%typed-list-p object ,start ',name)
+                      `(%typed-vector-p object ,start ',name ,length)))))
+       ,@(if copier
+             `((defun ,copier (object)
+                 (copy-seq object))))
+       ,@(%accessor-forms conc-name slots name representation)
+       ',name)))
+
 (defun %defstruct (name options slots)
   (let* ((text (symbol-name name))
          (conc-name (%string-append text "-"))
          (constructors nil) (constructor-named nil)
          (copier (%symbol "COPY-" text))
-         (predicate (%symbol text "-P"))
-         (include nil) (printer nil) (inherited nil))
+         (predicate (%symbol text "-P")) (predicate-named nil)
+         (include nil) (overrides nil) (printer nil) (inherited nil)
+         (representation nil) (element-type t) (named nil) (offset nil))
     (dolist (option options)
       (let* ((key (if (consp option) (car option) option))
              (given (and (consp option) (cdr option)))
              (argument (car given)))
         (case key
-          (:conc-name (setq conc-name (if argument (string argument) "")))
+          (:conc-name (setq conc-name (if argument (string argument))))
           (:constructor (setq constructor-named t)
                         (cond ((null given) (setq constructors (cons (list (%symbol "MAKE-" text)) constructors)))
                               (argument (setq constructors (cons given constructors)))))
           (:copier (if given (setq copier argument)))
-          (:predicate (if given (setq predicate argument)))
-          (:include
-           (unless (get argument '%structure)
-             (error "DEFSTRUCT cannot include ~S, which is not the name of a structure" argument))
-           (setq include argument
-                 inherited (mapcar (lambda (slot)
-                                     (let ((again (assoc (car slot) (mapcar #'%structure-slot (cdr given)))))
-                                       (or again slot)))
-                                   (get argument '%slots))))
+          (:predicate (if given (setq predicate argument predicate-named argument)))
+          (:include (setq include argument overrides (mapcar #'%structure-slot (cdr given))))
           (:print-function (if given (setq printer `(lambda (object stream) (funcall (function ,argument) object stream 0)))))
           (:print-object (if given (setq printer `(function ,argument))))
-          (t (error "DEFSTRUCT with the option ~S, which is not here yet" option)))))
+          (:type
+           (cond ((eq argument 'list) (setq representation 'list))
+                 ((eq argument 'vector) (setq representation 'vector))
+                 ((and (consp argument) (eq (car argument) 'vector))
+                  (setq representation 'vector
+                        element-type (if (or (null (cdr argument)) (eq (cadr argument) '*)) t (cadr argument))))
+                 (t (error "DEFSTRUCT makes a structure a LIST or a VECTOR, and (:TYPE ~S) names neither" argument))))
+          (:named (setq named t))
+          (:initial-offset
+           (unless (and (integerp argument) (>= argument 0))
+             (error "DEFSTRUCT takes a count of elements after :INITIAL-OFFSET, and ~S is none" argument))
+           (setq offset argument))
+          (t (error "DEFSTRUCT does not know the option ~S" option)))))
     (unless constructor-named
       (setq constructors (list (list (%symbol "MAKE-" text)))))
-    (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
-           (names (mapcar #'car slots))
-           (type (cons name names))
-           (index -1))
-      `(progn
-         (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
-         (%put ',name '%slots ',slots)
-         (%put ',name '%includes ',include)
-         (%put ',name '%constructor ',(caar (remove-if #'cdr constructors))) ; for #S (kernel/lisp/read.c)
-         ,@(mapcar (lambda (constructor)
-                     (if (cdr constructor)
-                         (let ((bound (%bound-names (cadr constructor))))
-                           `(defun ,(car constructor) ,(%constructor-arguments (cadr constructor) slots)
-                              (%make-structure ',type
-                                               ,@(mapcar (lambda (slot)
-                                                           (if (member (car slot) bound) (car slot) (cadr slot)))
-                                                         slots))))
-                         `(defun ,(car constructor) (&key ,@(mapcar (lambda (slot) (list (car slot) (cadr slot))) slots))
-                            (%make-structure ',type ,@names))))
-                   (append (remove-if #'cdr constructors) (remove-if-not #'cdr constructors)))
-         ,@(if predicate
-               `((defun ,predicate (object)
-                   (%structure-p object ',name))))
-         ,@(if copier
-               `((defun ,copier (object)
-                   (copy-structure object))))
-         ,@(mapcan (lambda (slot)
-                     (let ((reader (%symbol conc-name (symbol-name (car slot))))
-                           (writer (%symbol "%SET-" conc-name (symbol-name (car slot)))))
-                       (setq index (1+ index))
-                       `((defun ,reader (object)
-                           (%structure-ref object ',name ,index))
-                         ,@(unless (caddr slot)
-                             `((defun ,writer (object value)
-                                 (%structure-set object ',name ,index value))
-                               (defsetf ,reader ,writer))))))
-                   slots)
-         ,@(if printer
-               `((defmethod print-object ((object ,name) stream)
-                   (funcall ,printer object stream))))
-         ',name))))
+    (cond
+      (representation
+       (if printer
+           (error "DEFSTRUCT takes no :PRINT-FUNCTION and no :PRINT-OBJECT with a :TYPE: ~S prints as the ~A that it is"
+                  name (if (eq representation 'list) "list" "vector")))
+       (if (and predicate-named (not named))
+           (error "DEFSTRUCT cannot define the predicate ~S: ~S has a :TYPE and is not :NAMED" predicate-named name))
+       (%typed-defstruct name representation element-type named offset include overrides
+                         conc-name constructors copier (and named predicate) slots))
+      (t
+       (if offset
+           (error "DEFSTRUCT takes :INITIAL-OFFSET only with a :TYPE, and ~S has none" name))
+       (when include
+         (unless (get include '%structure)
+           (error "DEFSTRUCT cannot include ~S, which is not the name of a structure" include))
+         (setq inherited (mapcar (lambda (slot) (or (assoc (car slot) overrides) slot))
+                                 (get include '%slots))))
+       (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
+              (type (cons name (mapcar #'car slots))))
+         `(progn
+            (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
+            (%put ',name '%slots ',slots)
+            (%put ',name '%includes ',include)
+            (%put ',name '%constructor ',(caar (remove-if #'cdr constructors))) ; for #S (kernel/lisp/read.c)
+            ,@(%constructor-forms constructors slots
+                                  (lambda (values) `(%make-structure ',type ,@values)))
+            ,@(if predicate
+                  `((defun ,predicate (object)
+                      (%structure-p object ',name))))
+            ,@(if copier
+                  `((defun ,copier (object)
+                      (copy-structure object))))
+            ,@(%accessor-forms conc-name slots name nil)
+            ,@(if printer
+                  `((defmethod print-object ((object ,name) stream)
+                      (funcall ,printer object stream))))
+            ',name))))))
 
+;; A text before the slots says what the structure is, and DOCUMENTATION
+;; keeps it (lisp/clos.lisp).
 (defmacro defstruct (name &rest slots)
-  (%defstruct (if (consp name) (car name) name)
-              (if (consp name) (cdr name))
-              (if (stringp (car slots)) (cdr slots) slots)))
+  (let ((form (%defstruct (if (consp name) (car name) name)
+                          (if (consp name) (cdr name))
+                          (if (stringp (car slots)) (cdr slots) slots))))
+    (if (stringp (car slots))
+        `(prog1 ,form
+           (setf (documentation ',(if (consp name) (car name) name) 'structure) ,(car slots)))
+        form)))
 
 ;;; Conditions
 ;;;
@@ -3666,6 +3825,40 @@
                        "~S is not a stream that can be read from" stream))
         end)))
 
+;; What the pretty printer handed over, once lisp/pprint.lisp is loaded
+;; (CLARA:PROVIDE-PRETTY-PRINTER): the function that writes an object to a
+;; stream while *PRINT-PRETTY* is true, the function that says which
+;; column one of its own streams is at, and the table that
+;; WITH-STANDARD-IO-SYNTAX binds *PRINT-PPRINT-DISPATCH* to. %PRETTY is the
+;; pretty printer's streams that are open, the innermost first, each with
+;; what it keeps: the file binds it around the outermost
+;; PPRINT-LOGICAL-BLOCK, and FORMAT asks it whether it writes to one.
+(defvar %pretty-printer nil)
+(defvar %pretty-column nil)
+(defvar %standard-dispatch nil)
+(defvar %pretty nil)
+
+;; The column that a stream which is written to is at: how many characters
+;; its line has so far. A string stream knows, and so does a stream of the
+;; pretty printer's. Any other stream knows when nothing was written to it
+;; since its last new line, which is column 0, and the answer is NIL
+;; otherwise. The pretty printer begins its first line by this.
+(defun %stream-column (stream)
+  (let ((pretty (assoc stream %pretty)))
+    (cond (pretty (funcall %pretty-column (cdr pretty)))
+          ((eq (%stream-kind stream) 'string-stream)
+           (let ((string (%stream-of stream))
+                 (column 0))
+             (if (stringp string)
+                 (let ((newline (position #\Newline string :from-end t)))
+                   (if newline (- (length string) newline 1) (length string)))
+                 (dolist (part (%stream-parts stream) column)
+                   (let ((newline (position #\Newline part :from-end t)))
+                     (when newline
+                       (return (+ column (- (length part) newline 1))))
+                     (setq column (+ column (length part))))))))
+          ((%stream-fresh stream) 0))))
+
 ;; START and END bound what is written of the string. (A string that is
 ;; written whole, which most are, is told from one that is not without a
 ;; call.)
@@ -3697,41 +3890,68 @@
   (write-string (string #\Newline) stream)
   string)
 
+;; What PRIN1-TO-STRING and PRINC-TO-STRING answer while *PRINT-PRETTY* is
+;; true, which they ask here (kernel/lisp/builtin.c): the text that the
+;; pretty printer writes, with ESCAPE for the first of the two. Without a
+;; pretty printer it is the printer's text.
+(defun %pretty-text (object escape)
+  (if %pretty-printer
+      (let ((stream (make-string-output-stream)))
+        (if escape
+            (let ((*print-escape* t))
+              (funcall %pretty-printer object stream))
+            (let ((*print-escape* nil) (*print-readably* nil))
+              (funcall %pretty-printer object stream)))
+        (get-output-stream-string stream))
+      (if escape (%prin1-to-string object) (%princ-to-string object))))
+
+;; The three write to the stream itself while *PRINT-PRETTY* is true: the
+;; pretty printer breaks a line by what the stream holds already, and a
+;; list inside a PPRINT-LOGICAL-BLOCK becomes a block inside that one.
 (defun prin1 (object &optional stream)
-  (write-string (prin1-to-string object) stream)
+  (if (and *print-pretty* %pretty-printer)
+      (let ((*print-escape* t))
+        (funcall %pretty-printer object (%output stream)))
+      (write-string (prin1-to-string object) stream))
   object)
 
 (defun princ (object &optional stream)
-  (write-string (princ-to-string object) stream)
+  (if (and *print-pretty* %pretty-printer)
+      (let ((*print-escape* nil) (*print-readably* nil))
+        (funcall %pretty-printer object (%output stream)))
+      (write-string (princ-to-string object) stream))
   object)
 
 (defun print (object &optional stream)
   (write-string (string #\Newline) stream)
-  (write-string (prin1-to-string object) stream)
+  (if (and *print-pretty* %pretty-printer)
+      (let ((*print-escape* t))
+        (funcall %pretty-printer object (%output stream)))
+      (write-string (prin1-to-string object) stream))
   (write-string " " stream)
   object)
 
 ;; WRITE and WRITE-TO-STRING say how an object is written with keyword
-;; arguments, one for each of the nine variables of the printer: the
-;; variable is bound to its argument while the object is written, and
-;; stays as it is without one. PRIN1 and PRINT bind *PRINT-ESCAPE* to T in
-;; that way, and PRINC binds it and *PRINT-READABLY* to NIL (in C, since
-;; they are in every FORMAT). An argument that is no value of its variable
-;; is refused here with a TYPE-ERROR, where the variable itself would be
-;; taken for the standard's value.
+;; arguments, one for each variable of the printer: the variable is bound
+;; to its argument while the object is written, and stays as it is
+;; without one. PRIN1 and PRINT bind *PRINT-ESCAPE* to T in that way, and
+;; PRINC binds it and *PRINT-READABLY* to NIL (in C, since they are in
+;; every FORMAT). An argument that is no value of its variable is refused
+;; here with a TYPE-ERROR for the four that the printer in C asks, where
+;; the variable itself would be taken for the standard's value.
 ;;
-;; Five more arguments of the standard's speak to what is not here:
-;; :PRETTY, :LINES, :MISER-WIDTH and :RIGHT-MARGIN to a pretty printer
-;; (issue #201), and :CIRCLE to a printer that looks for what it meets
-;; twice (issue #439). NIL is how this printer writes, so NIL is taken and
-;; anything else is refused. The sixteenth, :PPRINT-DISPATCH, wants a table
-;; of the pretty printer's, and there is none to give.
+;; :PRETTY, :LINES, :MISER-WIDTH, :RIGHT-MARGIN and :PPRINT-DISPATCH are the
+;; pretty printer's (lisp/pprint.lisp). The sixteenth, :CIRCLE, speaks to a
+;; printer that looks for what it meets twice (issue #439): NIL is how
+;; this printer writes, so NIL is taken and anything else is refused.
+;;
+;; %WRITTEN writes to STREAM, or gives the text when there is none.
 (defun %unwritten (who keyword value words)
   (if value
       (error "~A ~A, which ~S ~S is for" who words keyword value)))
 
-(defun %written (object array base letters circle escape gensym length level lines miser-width pretty radix readably
-                 right-margin who)
+(defun %written (object stream array base letters circle escape gensym length level lines miser-width
+                 pprint-dispatch pretty radix readably right-margin who)
   (or (eql base *print-base*)
       (and (integerp base) (<= 2 base 36))
       (%type-error base '(integer 2 36)
@@ -3753,31 +3973,39 @@
       (%type-error level '(or null (integer 0))
                    "~A writes as deep as an integer from 0 on says, or all the way for NIL, and ~S is neither"
                    who level))
-  (%unwritten who :pretty pretty "has no pretty printer")
-  (%unwritten who :lines lines "has no pretty printer")
-  (%unwritten who :miser-width miser-width "has no pretty printer")
-  (%unwritten who :right-margin right-margin "has no pretty printer")
   (%unwritten who :circle circle "does not look for what an object holds twice")
   (let ((*print-array* array) (*print-base* base) (*print-case* letters) (*print-escape* escape)
         (*print-gensym* gensym) (*print-length* length) (*print-level* level) (*print-radix* radix)
-        (*print-readably* readably))
-    ;; *PRINT-READABLY* counts as *PRINT-ESCAPE*, and PRINC-TO-STRING would bind it to NIL.
-    (if (or escape readably) (prin1-to-string object) (princ-to-string object))))
+        (*print-readably* readably) (*print-lines* lines) (*print-miser-width* miser-width)
+        (*print-pprint-dispatch* pprint-dispatch) (*print-pretty* pretty) (*print-right-margin* right-margin))
+    (cond ((and pretty %pretty-printer)
+           (if stream
+               (funcall %pretty-printer object stream)
+               (let ((text (make-string-output-stream)))
+                 (funcall %pretty-printer object text)
+                 (get-output-stream-string text))))
+          ;; *PRINT-READABLY* counts as *PRINT-ESCAPE*, and PRINC-TO-STRING would bind it to NIL.
+          (stream (write-string (if (or escape readably) (prin1-to-string object) (princ-to-string object)) stream))
+          ((or escape readably) (prin1-to-string object))
+          (t (princ-to-string object)))))
 
 (defun write-to-string (object &key (array *print-array*) (base *print-base*) (case *print-case*) circle
                                     (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
-                                    (level *print-level*) lines miser-width pretty (radix *print-radix*)
-                                    (readably *print-readably*) right-margin)
-  (%written object array base case circle escape gensym length level lines miser-width pretty radix readably
-            right-margin 'write-to-string))
+                                    (level *print-level*) (lines *print-lines*) (miser-width *print-miser-width*)
+                                    (pprint-dispatch *print-pprint-dispatch*) (pretty *print-pretty*)
+                                    (radix *print-radix*) (readably *print-readably*)
+                                    (right-margin *print-right-margin*))
+  (%written object nil array base case circle escape gensym length level lines miser-width pprint-dispatch pretty
+            radix readably right-margin 'write-to-string))
 
 (defun write (object &key stream (array *print-array*) (base *print-base*) (case *print-case*) circle
                           (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
-                          (level *print-level*) lines miser-width pretty (radix *print-radix*)
-                          (readably *print-readably*) right-margin)
-  (write-string (%written object array base case circle escape gensym length level lines miser-width pretty radix
-                          readably right-margin 'write)
-                stream)
+                          (level *print-level*) (lines *print-lines*) (miser-width *print-miser-width*)
+                          (pprint-dispatch *print-pprint-dispatch*) (pretty *print-pretty*)
+                          (radix *print-radix*) (readably *print-readably*)
+                          (right-margin *print-right-margin*))
+  (%written object (%output stream) array base case circle escape gensym length level lines miser-width
+            pprint-dispatch pretty radix readably right-margin 'write)
   object)
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded
@@ -3793,6 +4021,11 @@
 ;; what it has to write. (Nothing is called to tell NIL from T: a FORMAT
 ;; that makes a string is the most common one, and a call is a collection
 ;; in the boot that collects at every safe point.)
+;; While *PRINT-PRETTY* is true every control string is lisp/format.lisp's,
+;; since an ~A may have a list to break into lines. And when the
+;; destination is a stream of the pretty printer's, that file writes to
+;; the stream itself, where a ~_ says that a line may end: the text that
+;; it gives back is empty then.
 (defun format (destination control &rest arguments)
   (if destination
       (if (eq destination t)
@@ -3803,12 +4036,13 @@
           (let ((stream (make-string-output-stream)))
             (apply control stream arguments)
             (get-output-stream-string stream)))
-      (let ((text (apply #'%format control arguments)))
+      (let ((text (if (and *print-pretty* %formatter) #\W (apply #'%format control arguments))))
         (unless (stringp text)
           (unless %formatter
             (error "FORMAT does not know the directive ~S in ~S" text control))
           (setq text (funcall %formatter control arguments
-                              (if destination (%stream-fresh (%output destination)) t))))
+                              (if destination (%stream-fresh (%output destination)) t)
+                              (if (and %pretty destination) (car (assoc (%output destination) %pretty))))))
         (if destination
             (progn (write-string text destination) nil)
             text))))
@@ -3830,7 +4064,8 @@
   (unless %formatter
     (error "FORMATTER has nothing to take ~S apart with until lisp/format.lisp is loaded" control))
   (let ((stream (%output stream)))
-    (multiple-value-bind (text left) (funcall %formatter control arguments (%stream-fresh stream))
+    (multiple-value-bind (text left)
+        (funcall %formatter control arguments (%stream-fresh stream) (if %pretty (car (assoc stream %pretty))))
       (write-string text stream)
       left)))
 
@@ -4403,7 +4638,7 @@
 
 ;; The variables that say how the reader reads and the printer writes, as
 ;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; fourteen here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
+;; nineteen here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
 ;; run, *READTABLE* is the standard readtable, *READ-EVAL* is T,
 ;; *READ-SUPPRESS* is NIL, and *READ-BASE* and *PRINT-BASE* are 10. The
 ;; printer's other eight are as they are when the system starts, but for
@@ -4411,10 +4646,14 @@
 ;; with PRINT-NOT-READABLE. That is what the macro is for: a text that is
 ;; written inside it is read back the same inside it, whatever the program
 ;; around it has bound.
-;; What the other seven would say, this printer and this reader do in the
-;; standard's way whatever is bound: nothing is written prettily, nothing
-;; is looked for that an object holds twice, and a float with no letter is
-;; a single one (issues #201, #439 and #408).
+;; Nothing is written prettily: *PRINT-PRETTY*, *PRINT-LINES*,
+;; *PRINT-MISER-WIDTH* and *PRINT-RIGHT-MARGIN* are NIL, and
+;; *PRINT-PPRINT-DISPATCH* is the table that the pretty printer begins
+;; with, which SET-PPRINT-DISPATCH refuses to change.
+;; What the other two would say, this printer and this reader do in the
+;; standard's way whatever is bound: nothing is looked for that an object
+;; holds twice, and a float with no letter is a single one (issues #439
+;; and #408).
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
          (*print-array* t)
@@ -4424,8 +4663,13 @@
          (*print-gensym* t)
          (*print-length* nil)
          (*print-level* nil)
+         (*print-lines* nil)
+         (*print-miser-width* nil)
+         (*print-pprint-dispatch* %standard-dispatch)
+         (*print-pretty* nil)
          (*print-radix* nil)
          (*print-readably* t)
+         (*print-right-margin* nil)
          (*read-base* 10)
          (*read-eval* t)
          (*read-suppress* nil)
@@ -5635,7 +5879,7 @@
 ;;; that makes a compiled function of a LAMBDA form and a name, and one
 ;;; that lists the instructions of a function.
 
-(defvar %compiler nil) ; the three functions, in a list, once a compiler has said that it is there
+(defvar %compiler nil) ; the four functions, in a list, once a compiler has said that it is there
 
 ;; A definition as a compiled function: a LAMBDA form is compiled, and so
 ;; is a function that is not compiled yet, from the form that it was made
@@ -5654,6 +5898,14 @@
                  (error "~S was made where variables or local functions were in sight, and holds on to them: the compiler takes a function that stands by itself" definition)
                  (funcall (car %compiler) form (or own name)))))))
 
+;; The text that the body of a compiled function began with, or NIL: the
+;; compiler keeps it with the function's code, which has no body left to
+;; read (DOCUMENTATION, lisp/clos.lisp).
+(defun %compiled-text (function)
+  (let ((text (cadddr %compiler)))
+    (if text
+        (funcall text function))))
+
 ;; The symbol whose function a name stands for: the name when it is a
 ;; symbol, and for (SETF name) the symbol in which that function lives
 ;; (Places, above). NIL for anything else.
@@ -5667,6 +5919,32 @@
 ;; says so in the words that a call has, with (SETF name) for the name.
 (defun %function-of (symbol)
   (if (fboundp symbol) (symbol-function symbol) (funcall symbol)))
+
+;; (fdefinition 'name) is the function of a name, a symbol or (SETF
+;; symbol): for a symbol what SYMBOL-FUNCTION gives, a macro and a special
+;; operator among it. (setf (fdefinition 'name) function) gives the name
+;; that function. It is the way to a function for whoever has its name in
+;; a variable and does not know which kind of name that is
+;; (lisp/native.lisp).
+(defun fdefinition (name)
+  (if (symbolp name)
+      (symbol-function name)
+      (let ((symbol (%function-symbol name)))
+        (if symbol
+            (%function-of symbol)
+            (%type-error name '(or symbol (cons (eql setf) (cons symbol null)))
+                         "FDEFINITION takes the name of a function, a symbol or (SETF symbol), and ~S is not one"
+                         name)))))
+
+(defun %set-fdefinition (name function)
+  (let ((symbol (if (symbolp name) name (%function-symbol name))))
+    (if (or symbol (null name))
+        (%set-symbol-function symbol function)
+        (%type-error name '(or symbol (cons (eql setf) (cons symbol null)))
+                     "(SETF FDEFINITION) takes the name of a function, a symbol or (SETF symbol), and ~S is not one"
+                     name))))
+
+(defsetf fdefinition %set-fdefinition)
 
 ;; (fmakunbound 'name) takes the function of a name away, or its macro:
 ;; the name is a symbol or (SETF symbol), and has neither from then on. It
@@ -6228,7 +6506,7 @@
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
           volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
-          read-as-written read-typed))
+          read-as-written read-typed provide-pretty-printer))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -6295,13 +6573,14 @@
 
 ;; A compiler says that it is there: COMPILE makes a compiled function of a
 ;; LAMBDA form and a name, which may be NIL, LIST writes the instructions
-;; of a function out, and EVALUATE gives the values of a form, having
-;; compiled it. From then on the first two are what COMPILE and DISASSEMBLE
+;; of a function out, EVALUATE gives the values of a form, having compiled
+;; it, and TEXT gives the text that the body of a compiled function began
+;; with. From then on the first two are what COMPILE and DISASSEMBLE
 ;; call, and the third is what EVAL is, and what LOAD does with every form
 ;; that it reads (kernel/lisp/eval.c): whatever is typed or loaded is
 ;; compiled before it runs.
-(defun provide-compiler (&key compile list evaluate)
-  (setq cl::%compiler (if compile (list compile list evaluate)))
+(defun provide-compiler (&key compile list evaluate text)
+  (setq cl::%compiler (if compile (list compile list evaluate text)))
   nil)
 
 ;; The machine's entropy device says that it is there (lisp/random.lisp):
@@ -6320,6 +6599,16 @@
 ;; function those five are all that there is again.
 (defun provide-format (&optional function)
   (setq cl::%formatter function)
+  nil)
+
+;; The pretty printer says that it is there (lisp/pprint.lisp): WRITE
+;; writes an object to a stream as *PRINT-PRETTY* asks, COLUMN says which
+;; column one of the pretty printer's own streams is at, and TABLE is the
+;; table that WITH-STANDARD-IO-SYNTAX binds *PRINT-PPRINT-DISPATCH* to.
+;; From then on WRITE, PRIN1, PRINC, PRINT and FORMAT ask the first while
+;; *PRINT-PRETTY* is true. Without it they write as they did.
+(defun provide-pretty-printer (&key write column table)
+  (setq cl::%pretty-printer write cl::%pretty-column column cl::%standard-dispatch table)
   nil)
 
 ;; LOOP with its keywords says that it is there the same way

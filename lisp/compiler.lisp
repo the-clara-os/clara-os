@@ -85,7 +85,8 @@
   (keys nil)      ; which,
   (allow nil)     ; and whether any other too
   (steps nil)     ; what is to be done about each parameter before the body
-  (body nil))     ; the body, converted
+  (body nil)      ; the body, converted
+  (text nil))     ; the string that its body begins with, which says what the function is for, or NIL
 
 ;; A variable that is not special: it has a slot in a call of its function.
 ;; When a function inside that one uses it, that function gets it as it is
@@ -259,6 +260,16 @@
              (setq body (cdr body)))
             (t (return body))))))
 
+;; The string that documents a body, or NIL: the first of its forms that
+;; is no declaration, when a form follows it. A string that is the last
+;; form is the body's value.
+(defun body-text (body)
+  (loop
+    (let ((form (car body)))
+      (cond ((and (stringp form) (consp (cdr body))) (return form))
+            ((and (consp form) (eq (car form) 'declare)) (setq body (cdr body)))
+            (t (return nil))))))
+
 ;; One declaration changes what the forms of a body mean: (DECLARE (SPECIAL
 ;; name...)). These are the names that the declarations of BODY give it.
 ;; The form that the body belongs to binds such a name dynamically, and the
@@ -353,7 +364,8 @@
          (keys (nth 4 parsed)) (aux (nth 6 parsed))
          (fn (make-fn :name name :lambda-list lambda-list :parent (env-fn env)
                       :required (length required) :optional (length optional) :rest (if rest t nil)
-                      :keyed (cadddr parsed) :keys (mapcar #'car keys) :allow (nth 5 parsed)))
+                      :keyed (cadddr parsed) :keys (mapcar #'car keys) :allow (nth 5 parsed)
+                      :text (body-text body)))
          (inner (copy-env env)) (slot 0) (steps nil) (specials (body-specials body)))
     (setf (env-fn inner) fn
           (env-barrier inner) (list nil)
@@ -1433,10 +1445,17 @@
             (if (fn-keyed fn) (apply #'vector (fn-keys fn)) nil) (fn-allow fn)
             (fn-slots fn) *deepest* (length (fn-closed fn)) nil)))
 
+;; What marks the text of a function among the constants of its code: the
+;; last constant is (mark . text) then. No instruction names it, and
+;; nothing that a program writes is this object.
+(defvar *text-mark* (make-symbol "TEXT"))
+
 (defun generate (fn)
   (let ((*fn* fn) (*code* nil) (*constants* nil) (*depth* 0) (*deepest* 0) (*records* 0) (*bound* 0))
     (gen-steps fn)
     (gen (fn-body fn) :tail)
+    (when (fn-text fn)
+      (push (cons *text-mark* (fn-text fn)) *constants*))
     (assemble fn)))
 
 ;;; What the compiler is to the rest of the system
@@ -1518,4 +1537,15 @@
         (format t "~S is written in C, and there is no listing of it here~%" function))
     nil))
 
-(clara:provide-compiler :compile 'compile-lambda :list 'list-function :evaluate 'evaluate)
+;; The text that a compiled function's body began with, or NIL: for
+;; DOCUMENTATION (lisp/clos.lisp). The evaluator's functions have their
+;; bodies to read it in, and a compiled one has it here.
+(defun function-text (function)
+  (let ((code (clara.unsafe:compiled-function-code function)))
+    (when code
+      (let* ((constants (aref code 1)) (count (length constants))
+             (last (if (plusp count) (aref constants (1- count)))))
+        (if (and (consp last) (eq (car last) *text-mark*))
+            (cdr last))))))
+
+(clara:provide-compiler :compile 'compile-lambda :list 'list-function :evaluate 'evaluate :text 'function-text)

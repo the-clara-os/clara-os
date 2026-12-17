@@ -700,11 +700,11 @@ Rules:
   below, under shutting down), three for upgrades, x86_64-upgrade,
   aarch64-at-once and aarch64-trial (tools/upgrade.txt, tools/at-once.txt,
   tools/trial.txt), each with the disk of another system beside its own
-  (the trial from the larger disk, build/grown-aarch64.img: on the one of
-  25 MiB a second system with kernels that check themselves has no room,
-  which is how `make test SANITIZE=undefined` failed on CI when the
-  system grew by two files, and the plain build had half a megabyte
-  left there),
+  (the trial from the larger disk, build/grown-aarch64.img: on the small
+  one, of 25 MiB then and of 31 now, a second system with kernels that
+  check themselves has no room, which is how `make test
+  SANITIZE=undefined` failed on CI when the system grew by two files,
+  and the plain build had half a megabyte left there),
   one that fetches a signed release of another system by HTTPS from a web
   server on this computer and upgrades to it (aarch64-network,
   tools/network.txt), and two boots for the user
@@ -1296,6 +1296,43 @@ Rules:
   also one that the kernel's own COMMON-LISP does not export: under SBCL
   the name is the symbol of COMMON-LISP, which is locked. RESTART is one,
   which is why it is `clara.system:start-again` and `clara.unsafe:reset`.
+  lisp/pprint.lisp is not loaded under SBCL, so nothing is locked for
+  it: its `room` was Common Lisp's ROOM on the kernel, and `(room)` an
+  error. The host tests look through every file of the world for a
+  `defun`, a `defmacro`, a `defvar` or a `defstruct` at the start of a
+  line whose name is external in SBCL's COMMON-LISP and is not in the
+  file's own `(export '(...))`.
+- The pretty printer (lisp/pprint.lisp, the package CLARA.PPRINT, issue
+  #201; DESIGN.md has what was decided). It is SBCL's
+  src/code/pprint.lisp in this Lisp, function for function: change a
+  function there only with SBCL's beside it.
+  - SBCL cannot load the file, since every name that it exports is
+    SBCL's own. Its second opinion is SBCL's pretty printer, through
+    the transcripts: tools/language.txt for the functions and
+    tools/format.txt for the directives. lisp/format.lisp under SBCL
+    calls SBCL's pretty printer.
+  - An entry binds `*PRINT-PRETTY*` and `*PRINT-RIGHT-MARGIN*` itself.
+    SBCL starts the first T and ClaraOS NIL.
+  - No entry has a list that begins with a function's or a macro's
+    name. SBCL lays such a list out as code, and ClaraOS does not
+    (#558).
+  - An answer with a new line in it is shown as the list of its lines
+    (`pp-lines`, which both transcripts define).
+  - The self-tests run before lisp/pprint.lisp is loaded. Their texts
+    can say what lisp/boot.lisp does without it, and no more.
+  - A session of the manual cannot show an answer with a line that
+    begins with two blanks: tools/boottest.sh takes such a line for
+    more of the form before it. So no session there shows what
+    `~I` or PPRINT-INDENT does, and the transcripts do.
+  - While `*PRINT-PRETTY*` is true, FORMAT is not done in C
+    (`%FORMAT`), and PRIN1-TO-STRING in C asks Lisp for the text
+    (`%PRETTY-TEXT`). A change to how an object is written has to hold
+    on both roads.
+  - A new file of the world goes into `world[]` in kernel/lisp/lisp.c,
+    `files[]` in tools/host/ansi.c and `ANSI_LISP` in the Makefile.
+    One that exports from COMMON-LISP also goes into site/build.py and
+    into `has` in lisp/host/tests.lisp ("What the files of the world
+    call").
 - The launcher's list has applications and, under a line, commands
   (`clara.windows:define-command`): a command is a function that is called
   in a thread of its own and that nothing waits for, where LAUNCH waits
@@ -1888,7 +1925,13 @@ Rules:
     `%INCLUDES`: `%structure-p` in C (`included`), the printer's look
     for what writes a structure (kernel/lisp/print.c), `implied-class`
     in lisp/clos.lisp, and DEFSTRUCT itself. An option that is not
-    done is refused by its name, not passed over.
+    done is refused by its name, not passed over. A structure with a
+    `:type` is a list or a vector and has none of the three: its
+    layout is under `%TYPED`, and no place but DEFSTRUCT reads it.
+  - A constructor of DEFSTRUCT binds a slot under the slot's own
+    name. Only a name that CLARA:VARIABLE-KIND calls a constant or
+    special gets a new symbol: one for every slot cost the GC stress
+    boot 2,260 collections for lisp/boot.lisp alone (#421).
   - MAP, MAP-INTO and REDUCE stand in the part of lisp/boot.lisp that is
     headed Sequences, which the host tests read into a package of
     their own and hold against SBCL's with calls that chance writes: a
@@ -2108,10 +2151,11 @@ Rules:
   SUBTYPEP and TYPEP in the host tests, and a MEMBER of a float is not,
   being one object of endlessly many alike to a set.
 - Roots, powers and angles (Julio's issue #281; DESIGN.md has what was
-  decided). SQRT, EXP, LOG, SIN, COS, TAN and a power with a float in it
-  are worked out in the second half of kernel/lisp/float.c, for a double
-  float and as the nearest double float: `lisp_float_function` and
-  `lisp_float_power`. A number in the making there is a `struct great`,
+  decided). SQRT, EXP, LOG, SIN, COS, TAN, a power with a float in it,
+  and since 0.0.182 the arcs and the hyperbolic functions (Julio's issue
+  #415) are worked out in the second half of kernel/lisp/float.c, for a
+  double float and as the nearest double float: `lisp_float_function`
+  and `lisp_float_power`. A number in the making there is a `struct great`,
   192 bits and a power of two, whose products and quotients cut off and
   never round; `great_pack` is the one way out, to pack. The names that
   begin with `big_` are the kernel's own (kernel/bignum.c). The steps
@@ -2120,8 +2164,15 @@ Rules:
   changed: what an integer is made first (a single float for EXP, SIN,
   COS and TAN, a double one for SQRT and LOG), which logarithm is
   divided by which, and that an answer is made a single float at the
-  end unless a double float was given. A function that is added, ATAN
-  for one, gets its steps from that file in the same way. Never read a
+  end unless a double float was given. A function that is added gets
+  its steps from that file in the same way, as ASIN, ACOS, ATAN and the
+  six hyperbolic ones did. What they do with a complex number, and with
+  a real one whose answer is complex, is SBCL's COMPLEX-ASIN,
+  COMPLEX-ATANH, COMPLEX-TANH and their kin, written out in builtin.c
+  (`complex_arcsine`, `complex_arctanh`, `complex_tanh`): a single
+  float of theirs is SBCL's bit for bit, so a sum in them stays of the
+  kind that SBCL does it in, and `arc_of_quotient` is the one place
+  where a division by a float zero goes on, as half of pi. Never read a
   result in the argument list of the call that fills it,
   `made(f(x, &bits), bits)`: the kernels' targets evaluate arguments
   from the right and the Mac's from the left, so the program of `make
@@ -2130,9 +2181,13 @@ Rules:
   SBCL with calls that chance writes, as ROADMAP.md says it was done: a
   single float that differs is a mistake; a double float differs where
   SBCL's C library gave the float beside the nearest, and which of two
-  is the nearest is asked of exact arithmetic, never of SBCL. Two of the
-  evaluator's texts are such answers on purpose, `(sin 4.0d0)` and
-  `(expt 3.0d0 34)`: they are right as they stand. DEFCONSTANT compares
+  is the nearest is asked of exact arithmetic, never of SBCL. Four of
+  the evaluator's texts are such answers on purpose, `(sin 4.0d0)`,
+  `(expt 3.0d0 34)`, `(acos 0.5d0)` and `(asinh 1.0d300)`: they are
+  right as they stand. SBCL 2.6.0 in CI's container does not stop at
+  `(atanh 1)` or at a SINH that is too large, where SBCL 2.6.10 on the
+  Mac and a kernel do: such a form goes into the evaluator's texts and
+  not into tools/language.txt. DEFCONSTANT compares
   with EQL (`lisp_eql`, lisp.h), in the evaluator and in vm.c, because
   `pi` is a double float and boot.lisp is loaded twice.
 - Numbers by chance (Julio's issue #283; DESIGN.md has what was
@@ -2204,7 +2259,11 @@ Rules:
   eight boots into `make test`. `git grep -w` for the name in tools/
   comes before the form does: tools/resumed.txt, tools/upgrade.txt,
   tools/format.txt and tools/language.txt are typed into such a world
-  too. The manual's boots start from the files and have a world of
+  too. A DEFVAR is no different: the transcript's `*looked-above*` was
+  `*asked*` for one run of `make test` (0.0.183), which
+  tools/session.txt has with a number in it, and DEFVAR leaves a
+  variable alone that has a value. The manual's boots start from the
+  files and have a world of
   their own.
   So a form
   there shows nothing that the two systems put differently (the type of
@@ -2240,6 +2299,65 @@ Rules:
   are interpreted for both systems (`*theirs-compiled*`): what they ask
   is which methods run and in which order, and compiling them was a
   third of what they took.
+- Texts (DOCUMENTATION and DESCRIBE, lisp/clos.lisp). A defining form
+  that takes a text keeps it: in a field of what it defines, or with
+  `keep-text` under `(kind . name)`. The manual's table under "What a
+  definition says of itself" gets a row for it. Where the entries go:
+  what SBCL's object system answers alike goes to tools/objects.txt;
+  the text of a DEFUN, a DEFSTRUCT, a DEFTYPE or a DEFPACKAGE goes to
+  tools/language.txt, because lisp/clos.lisp under SBCL sees no body of
+  a function and no hook of boot.lisp; DESCRIBE's own words go to
+  lisp/host/tests.lisp, through `described`. A check there does not
+  print a function, a package or an instance on its first line: SBCL
+  writes `#<INTERPRETED-FUNCTION BARE>` and `#<COMMON-LISP:PACKAGE
+  "KEYWORD">`. An entry for the wrong number of arguments of a plain
+  function has SBCL's words under SBCL: leave it out. An error entry of
+  tools/language.txt holds this system's words, and `entries3.py`
+  writes SBCL's: correct the line. A kernel compiles what is typed or
+  loaded, and the host program that answers a single form does not: a
+  compiled function has its text as the last constant of its code
+  (`*text-mark*`, lisp/compiler.lisp), and what a text does at a kernel
+  shows only in a boot. In a session, a line that begins with two
+  spaces is the kernel's when it follows a line of the kernel's
+  (tools/boottest.sh), and typed when it follows a typed line.
+- Methods by hand (FIND-METHOD, REMOVE-METHOD, ADD-METHOD and
+  ENSURE-GENERIC-FUNCTION; lisp/clos.lisp, "Methods by hand"). A method
+  comes into a generic function through `check-method` and
+  `install-method` only, DEFMETHOD's too, and leaves through
+  REMOVE-METHOD or by another method taking its place. A method keeps
+  the generic function that it was last one of: ask `method-home`
+  whether it still is one of its methods, never the field alone. An
+  entry of tools/objects.txt does not print a method that was taken
+  out: SBCL writes it without a name.
+- Classes of classes (lisp/clos.lisp, "Classes of classes"; Julio's
+  issue #299, 0.0.183; DESIGN.md has what was decided). A class whose
+  class is a program's, a kind of STANDARD-CLASS named after
+  `:metaclass`, goes through the generic functions of the protocol, and
+  a class of STANDARD-CLASS itself never does: `class-metaclass` is NIL
+  for it, and that one look is all that the ordinary path pays. So what
+  the object system does for a class is written once, in an ordinary
+  function or a macro (`settle`, `merged-slot`, `merged-defaults`,
+  `slot-read` and the three beside it, `define-anew`, `make`), and the
+  protocol's method for STANDARD-CLASS calls that: a change to one of
+  them is a change for both kinds of class, and a new thing that only
+  one path does is a mistake. The slots that a class has from its
+  class are in an instance beside it (`class-self`), which never leaves
+  the file: a generic function is given the class (`holder`,
+  `class-now`, the third argument of `bring-up`). MAKE-INSTANCE is a
+  generic function whose own function does the work of its two methods
+  while they are all that it has; a third method of the system's would
+  end that for every program. The names of the protocol are exported
+  from CLARA.MOP by the DEFPACKAGE that is the file's fifth form, since
+  the file names them before it defines them, and each is in the
+  manual's list. The numbers to hold are in ROADMAP.md ("Classes of
+  classes"): time SLOT-VALUE and MAKE-INSTANCE of a class without
+  `:metaclass` after a change to this part. In tools/objects.txt a form
+  asks SBCL for `clara.mop:class-precedence-list` or
+  `clara.mop:class-slots` of a class with `:metaclass` only after an
+  instance was made: SBCL works such a class out when it is first
+  used, and fails before. A method of the protocol that counts its
+  calls is not asked of both: a class is worked out here whenever some
+  class was defined again since it was last looked at.
 - The directives of FORMAT (lisp/format.lisp, the package CLARA.FORMAT,
   Julio's issues #56 and #81; DESIGN.md has what was decided). The
   substrate does five, `~A ~S ~D ~%` and `~~` with nothing between the
@@ -2298,9 +2416,10 @@ Rules:
   lisp/host/tests.lisp) are given to both sides with arguments that fit:
   a new directive gets a piece there, with exactly the arguments that it
   takes, since a loop that takes nothing goes round for good on both
-  sides and the run then ends at its three minutes. No piece is a `~W`:
-  SBCL refuses one in a control string that has a `~:;` anywhere between
-  a `~<` and its `~>`. A control string that is an argument is now and
+  sides and the run then ends at its three minutes. No piece is a `~W` or
+  another directive of the pretty printer's: Common Lisp refuses one in
+  a control string that has a `~:;` anywhere between a `~<` and its
+  `~>`, and both sides do. A control string that is an argument is now and
   then a function that does what it says (`string-or-function`), the
   same one for both sides; one for a `~@?` stands last in a list of its
   own, `~{~@?~}`, because SBCL never comes back from a `~:*` or a `~:P`
@@ -2585,6 +2704,11 @@ Rules:
   that kind is a line of the table and no function. Under SBCL the
   compiler knows such a function by its name, which SBCL's FDEFINITION
   takes and SBCL's SETF asks for.
+- FDEFINITION (lisp/boot.lisp, Julio's issue #275, 0.0.186) is the way
+  from a name of either kind, a symbol or (SETF symbol), to its
+  function, for a file of the world too: lisp/native.lisp asks it and
+  names nothing that begins with a %. Its SETF goes through
+  `%set-symbol-function`, as SYMBOL-FUNCTION's does.
 - A name that has an ordinary function, or a macro, cannot be made a
   generic function (Julio's issue #75; DESIGN.md has what was decided).
   `refuse-function` (lisp/clos.lisp) is asked by `ensure-generic` before
@@ -4545,7 +4669,7 @@ Rules:
   - float.c has the arc tangent of two numbers
     (`lisp_float_arctangent`) and the root of a sum of two squares
     (`lisp_float_hypotenuse`), each to the nearest double float. ATAN is
-    not a function yet (issue #415).
+    a function since 0.0.182 (issue #415), and calls the first.
   - The reader makes a complex number of `#C` and a list of two real
     numbers (`read_sharp` in read.c), and the printer writes each part
     through `print_object`.
@@ -4737,6 +4861,29 @@ Rules:
   to run out of the x86_64 disk, and `make test` does not show it: with
   its kernels the systems take 1.2 MiB less there. Issue #539 has what
   room is left.
+- The boot `aarch64-network` has a disk of 48 MiB (`MKDISK="--size
+  48"`, Makefile) since 0.0.183. It saves its world before it takes the
+  other system, and how long that world is depends on where a
+  collection falls: four runs left 7,110, 6,738, 6,016 and 1,252
+  clusters free on 34 MiB at the step where the system on trial writes
+  each kernel beside the one that it replaces, which wants 2,101. The
+  last of them was `make test` with 0.0.183, and it said "the volume is
+  full" there. A boot that fails so after a change that made the world
+  no longer has met that accident: `(room)` before every form of the
+  session shows where the heap stays long.
+- Run `make test-aarch64-gic2 SANITIZE=undefined` before such a pull
+  request as well. Its first boot saves the world on the FAT12 volume,
+  and the first boot of `test-aarch64` on the FAT16 one (`KINDS`,
+  tools/mkdisk.py). Both had 24 MiB until the pretty printer's world
+  (0.0.180, 13.8 MiB) found 13.6 MiB of room on the FAT12 volume beside
+  the kernels that check themselves; `make test` still had 0.7 MiB
+  left there, and `make sanitize` boots no kernel. They have 30 MiB
+  now. A stick of the tests is a volume of the kind 16, so
+  tools/usb.txt, tools/volumes.txt, the Makefile's `EXPECT` and the
+  manual's sample name its size: 63488 sectors, 31 MiB, and 29 MiB of
+  volume. A FAT12 volume has fewer than 4,085 clusters, which is 31.9
+  MiB with clusters of 8 KiB: after that its clusters have to be twice
+  as large.
 - The session's print of a long integer prints it a hundred times, and
   that is its point. The break point keeps a thread on its way out from
   starting the next sum (`lisp_break_point`, kernel/lisp/eval.c), and
@@ -5039,7 +5186,8 @@ Rules:
   chapter, and the chapter's own, a form to a record. The program
   answers any such file, which is also the quickest way to ask the
   language something without a boot: `ANSI_RECORDS=<file> build/ansi/clara
-  lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/format.lisp`,
+  lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp
+  lisp/format.lisp`,
   where a record is a line with a number and a count of bytes, so many
   bytes of text, and a newline (tools/host/ansi.c has what it answers).
   rt.lisp stands in for the suite's harness (RT), its package of tests

@@ -14,14 +14,19 @@
 ;;;; an argument, a function may stand in its place, as FORMATTER makes one
 ;;;; (lisp/boot.lisp, which also takes one as FORMAT's own control string).
 ;;;;
-;;;; What is not here: the pretty printer's, ~_ ~I ~/ ~:T and a ~< that
-;;;; ends in ~:>, since there is no pretty printer.
+;;;; The pretty printer's directives are here as well: ~W, ~_, ~I, ~:T, ~/
+;;;; and a ~< that ends in ~:>. Each calls the function of the pretty
+;;;; printer's that it stands for, PPRINT-NEWLINE for ~_ and so on
+;;;; (lisp/pprint.lisp), and what it does is said there.
 ;;;;
 ;;;; A control string is taken apart first, into strings and directives,
 ;;;; with what stands between a ~[, ~{, ~( or ~< and its end inside that
 ;;;; directive, and then gone through. The text is made in a string stream
 ;;;; and handed back whole, so that what one call of FORMAT writes reaches
-;;;; its stream in one piece, as it always did.
+;;;; its stream in one piece, as it always did. A call that writes to a
+;;;; stream of the pretty printer's is the one that does not: it writes to
+;;;; that stream piece by piece, since a ~_ says where a line may end and
+;;;; the stream has to hear that between two characters.
 ;;;;
 ;;;; This file loads under SBCL as well, where the tests hold what it makes
 ;;;; of a control string against what SBCL's own FORMAT makes of it.
@@ -40,7 +45,9 @@
   all          ; the arguments that ~* counts in
   rest         ; the ones that are still to come
   outside      ; within ~:{ the lists that are still to come, which ~:^ asks about
-  within)      ; within ~:{, the one place where a ~:^ may stand
+  within       ; within ~:{, the one place where a ~:^ may stand
+  pretty       ; the stream is the pretty printer's: what is written goes there at once, and no columns are counted
+  popper)      ; within ~< to ~:>, what is called before an argument is taken (PPRINT-POP)
 
 ;; TEXT is written, and the job knows where its line stands afterwards.
 (defun emit (job text)
@@ -62,13 +69,32 @@
       (error "FORMAT wants a character to pad with in ~S, and ~S is not one" (job-control job) c))
     (emit job (make-string times :initial-element c))))
 
-;; The next argument.
+;; The next argument. In a block of the pretty printer's it is the next
+;; element of the block's list, and PPRINT-POP is asked first: it ends the
+;; block when *PRINT-LENGTH* elements are written, and when what is left of
+;; the list is no list.
 (defun next (job)
   (let ((rest (job-rest job)))
     (when (null rest)
       (error "FORMAT has no argument left for a directive of ~S" (job-control job)))
+    (when (job-popper job)
+      (funcall (job-popper job)))
     (setf (job-rest job) (cdr rest))
     (car rest)))
+
+;; Somebody else writes for the job: FUNCTION is called with a stream. That
+;; is the job's own when it is the pretty printer's. Otherwise it is a
+;; stream of its own that begins as far into a line as the job is, so that
+;; a pretty printer which begins there knows how much of the line is left;
+;; what was written to it is the job's text then.
+(defun handed (job function)
+  (if (job-pretty job)
+      (funcall function (job-out job))
+      (let ((out (make-string-output-stream))
+            (lead (job-column job)))
+        (write-string (make-string lead :initial-element #\Space) out)
+        (funcall function out)
+        (emit job (subseq (get-output-stream-string out) lead)))))
 
 ;;; The pieces of a control string
 
@@ -78,6 +104,7 @@
                ; :LEFT for a #, and NIL for one that was left out
   colon        ; the two modifiers
   at
+  name         ; of ~/: what stands between the two strokes
   clauses      ; of ~[ ~{ ~( and ~<: what stands between it and its end, the pieces of each part
   dividers     ; the ~; between those parts
   end)         ; and the directive that ends it
@@ -87,7 +114,8 @@
 
 ;; The directive whose tilde is at START, and where the control string goes
 ;; on after it. Parameters have commas between them, and one that is left
-;; out is NIL: ~,5D has two.
+;; out is NIL: ~,5D has two. A ~/ goes on as far as the next stroke, and
+;; what stands between the two is its name.
 (defun read-directive (job start)
   (let* ((control (job-control job)) (end (length control)) (i (1+ start))
          (parameters nil) (comma nil) (colon nil) (at nil))
@@ -139,8 +167,15 @@
                  (setq at t))
                 (t (return)))
           (incf i)))
-      (values (make-directive :letter (char-upcase (peek)) :parameters (nreverse parameters) :colon colon :at at)
-              (1+ i)))))
+      (let ((letter (char-upcase (peek))) (name nil))
+        (when (char= letter #\/)
+          (let ((stroke (position #\/ control :start (1+ i))))
+            (unless stroke
+              (error "FORMAT finds a ~~/ in ~S and no second stroke to end the name of its function" control))
+            (setq name (subseq control (1+ i) stroke))
+            (setq i stroke)))
+        (values (make-directive :letter letter :parameters (nreverse parameters) :colon colon :at at :name name)
+                (1+ i))))))
 
 ;; The pieces from START on, strings and directives, as far as the end of
 ;; the control string or the first directive that ENDS names, a string of
@@ -184,22 +219,94 @@
                   (t (push directive pieces)))))))
     (values (nreverse pieces) i ended)))
 
-;; Whether one of the pieces of CLAUSES, or of the pieces inside those, is
-;; the directive of LETTER.
-(defun holds-p (clauses letter)
+;; The first of the pieces of CLAUSES, or of the pieces inside those, that
+;; is the pretty printer's: a ~W, a ~_, a ~I, a ~:T, or a ~< that ends in
+;; ~:>.
+(defun pretty-piece (clauses)
   (let ((found nil))
     (dolist (pieces clauses)
       (dolist (piece pieces)
-        (when (and (not (stringp piece))
-                   (or (char= (directive-letter piece) letter) (holds-p (directive-clauses piece) letter)))
-          (setq found t))))
+        (unless (or found (stringp piece))
+          (let ((letter (directive-letter piece)))
+            (setq found (cond ((or (find letter "W_I")
+                                   (and (char= letter #\T) (directive-colon piece))
+                                   (and (char= letter #\<) (directive-colon (directive-end piece))))
+                               piece)
+                              (t (pretty-piece (directive-clauses piece)))))))))
     found))
+
+;; How a piece of the pretty printer's is written, for an error to name it.
+(defun named (piece)
+  (let ((letter (directive-letter piece)))
+    (cond ((char= letter #\T) "~:T")
+          ((char= letter #\<) "~< to ~:>")
+          (t (concatenate 'string "~" (string letter))))))
+
+;; PIECES with a ~:_ after every run of blanks in their text, which is
+;; what a ~:@> at the end of a block asks for: the text of the block and
+;; of what a ~[, a ~{ or a block in it holds, however deep. A prefix, a
+;; suffix, the parts of a field and what a ~( changes stay as they are.
+(defun filled (pieces)
+  (let ((new nil))
+    (dolist (piece pieces)
+      (cond ((stringp piece)
+             (let ((start 0) (end (length piece)))
+               (loop
+                 (let ((blank (position #\Space piece :start start)))
+                   (when (null blank)
+                     (when (< start end)
+                       (push (subseq piece start) new))
+                     (return))
+                   (let ((after (do ((i blank (1+ i)))
+                                    ((or (= i end) (char/= (char piece i) #\Space)) i))))
+                     (push (subseq piece start after) new)
+                     (push (make-directive :letter #\_ :colon t) new)
+                     (setq start after))))))
+            ((find (directive-letter piece) "[{")
+             (let ((copy (copy-directive piece)))
+               (setf (directive-clauses copy) (mapcar #'filled (directive-clauses piece)))
+               (push copy new)))
+            ((and (char= (directive-letter piece) #\<) (directive-colon (directive-end piece)))
+             (let ((copy (copy-directive piece)) (clauses (directive-clauses piece)))
+               (setf (directive-clauses copy)
+                     (if (cdr clauses)
+                         (list* (car clauses) (filled (cadr clauses)) (cddr clauses))
+                         (list (filled (car clauses)))))
+               (push copy new)))
+            (t (push piece new))))
+    (nreverse new)))
+
+;; Whether PIECES, or the pieces inside them, have a ~< to ~> whose first
+;; ~; has a colon: a field that keeps a part back for the line's end.
+(defun spare-piece (pieces)
+  (dolist (piece pieces)
+    (unless (stringp piece)
+      (when (or (and (char= (directive-letter piece) #\<)
+                     (not (directive-colon (directive-end piece)))
+                     (directive-dividers piece)
+                     (directive-colon (car (directive-dividers piece))))
+                (dolist (clause (directive-clauses piece))
+                  (when (spare-piece clause)
+                    (return t))))
+        (return t)))))
+
+;; The pieces of the whole control string of JOB. Common Lisp refuses one
+;; that has both a ~< to ~> with a ~:; in it and something of the pretty
+;; printer's, wherever the two stand.
+(defun whole (job)
+  (let ((pieces (read-pieces job 0 nil)))
+    (when (spare-piece pieces)
+      (let ((piece (pretty-piece (list pieces))))
+        (when piece
+          (error "FORMAT finds a ~A and a ~~< with a ~~:; in ~S, and the two cannot be in one control string"
+                 (named piece) (job-control job)))))
+    pieces))
 
 ;; What stands between the directive OPENER, which the control string has
 ;; just had, and its end is read into it: the parts that ~; divides, the
-;; dividers, and the end. Where the control string goes on. A ~W is the
-;; pretty printer's as well as the printer's, and Common Lisp has none in
-;; a field.
+;; dividers, and the end. Where the control string goes on. What is the
+;; pretty printer's cannot stand in a field, a ~W among it, and Common
+;; Lisp says so.
 (defun read-clauses (job opener start)
   (let* ((letter (directive-letter opener))
          (closer (char ")]}>" (position letter "([{<")))
@@ -220,9 +327,11 @@
                (setf (directive-dividers opener) (nreverse dividers))
                (setf (directive-end opener) end)
                (return)))))
-    (when (and (char= letter #\<) (not (directive-colon (directive-end opener)))
-               (holds-p (directive-clauses opener) #\W))
-      (error "FORMAT finds a ~~W between a ~~< and its ~~> in ~S, where there can be none" (job-control job)))
+    (when (and (char= letter #\<) (not (directive-colon (directive-end opener))))
+      (let ((piece (pretty-piece (directive-clauses opener))))
+        (when piece
+          (error "FORMAT finds a ~A between a ~~< and its ~~> in ~S, where there can be none"
+                 (named piece) (job-control job)))))
     i))
 
 ;;; What a directive is given
@@ -292,16 +401,22 @@
       (emit job text))))
 
 ;; ~A and ~S: an argument as PRINC or PRIN1 writes it, in a field when
-;; there are parameters; with a colon NIL is ().
+;; there are parameters; with a colon NIL is (). While *PRINT-PRETTY* is
+;; true and there is no field, PRINC or PRIN1 itself writes it, to the
+;; stream: a list is a block of the pretty printer's then.
 (defun object (job directive escape)
   (let* ((settled (settle job directive '(0 1 0 #\Space)))
          (object (next job))
-         (text (cond ((and (null object) (directive-colon directive)) "()")
-                     (escape (prin1-to-string object))
-                     (t (princ-to-string object)))))
-    (if (directive-parameters directive)
-        (field job text (first settled) (second settled) (third settled) (fourth settled) (directive-at directive))
-        (emit job text))))
+         (empty (and (null object) (directive-colon directive))))
+    (if (and *print-pretty* (not empty) (not (directive-parameters directive)))
+        (handed job (lambda (out)
+                      (if escape (prin1 object out) (princ object out))))
+        (let ((text (cond (empty "()")
+                          (escape (prin1-to-string object))
+                          (t (princ-to-string object)))))
+          (if (directive-parameters directive)
+              (field job text (first settled) (second settled) (third settled) (fourth settled) (directive-at directive))
+              (emit job text))))))
 
 ;;; Numbers
 
@@ -490,10 +605,12 @@
 ;; written when something left in the middle, a ~^, is written too.
 (defun convert (job directive)
   (settle job directive '())
-  (let ((out (job-out job)) (inner (make-string-output-stream)))
+  (let ((out (job-out job)) (pretty (job-pretty job)) (inner (make-string-output-stream)))
     (setf (job-out job) inner)
+    (setf (job-pretty job) nil)
     (unwind-protect (run job (car (directive-clauses directive)))
       (setf (job-out job) out)
+      (setf (job-pretty job) pretty)
       (let ((text (get-output-stream-string inner)))
         (write-string (cond ((and (directive-colon directive) (directive-at directive)) (string-upcase text))
                             ((directive-colon directive) (capitalized text t))
@@ -519,12 +636,14 @@
           (t (error "FORMAT cannot go to the argument ~D of ~D, as ~S asks" to (length all) (job-control job))))))
 
 ;; Another control string in the middle of this one. A ~^ in it ends it,
-;; and no more.
+;; and no more. Its arguments are no elements of a block's list.
 (defun inner (job control)
-  (let ((outer (job-control job)))
+  (let ((outer (job-control job)) (popper (job-popper job)))
     (setf (job-control job) control)
+    (setf (job-popper job) nil)
     (catch 'out
-      (run job (read-pieces job 0 nil)))
+      (run job (whole job)))
+    (setf (job-popper job) popper)
     (setf (job-control job) outer)))
 
 ;; A function where a control string would be, as FORMATTER makes one: it
@@ -532,14 +651,17 @@
 ;; arguments that it left. The stream is one of its own, so that the job
 ;; knows of what was written; it begins as far into a line as the job is,
 ;; and a ~& or a FRESH-LINE of the function's knows whether it has a line
-;; to end.
+;; to end. A job that writes to the pretty printer's stream hands that
+;; stream over.
 (defun call (job function arguments)
-  (let ((out (make-string-output-stream))
-        (lead (if (job-fresh job) 0 (max 1 (job-column job)))))
-    (write-string (make-string lead :initial-element #\Space) out)
-    (let ((left (apply function out arguments)))
-      (emit job (subseq (get-output-stream-string out) lead))
-      left)))
+  (if (job-pretty job)
+      (apply function (job-out job) arguments)
+      (let ((out (make-string-output-stream))
+            (lead (if (job-fresh job) 0 (max 1 (job-column job)))))
+        (write-string (make-string lead :initial-element #\Space) out)
+        (let ((left (apply function out arguments)))
+          (emit job (subseq (get-output-stream-string out) lead))
+          left))))
 
 ;; The same with the arguments that are still to come, and the job goes on
 ;; with the ones that the function left. What it gives back has to be a
@@ -628,7 +750,7 @@
          (control (job-control job))
          (string (if (null body) (next job)))   ; looked at when it is first gone through
          (all (job-all job)) (rest (job-rest job))
-         (within (job-within job)) (outside (job-outside job)))
+         (within (job-within job)) (outside (job-outside job)) (popper (job-popper job)))
     (when (and limit (not (integerp limit)))
       (error "FORMAT wants a number for how many times the ~~{ in ~S goes round, and ~S is not one" control limit))
     (flet ((over-p (left)                ; before a time through: nothing is left, or the times are used up
@@ -642,7 +764,7 @@
                              control string))
                     (setf (job-control job) string)
                     (unless body
-                      (setq body (read-pieces job 0 nil)))
+                      (setq body (whole job)))
                     (catch 'out
                       (run job body))
                     (setf (job-control job) control))
@@ -656,6 +778,7 @@
       (cond ((not (directive-colon directive))
              (unless (directive-at directive)
                (let ((list (items (next job))))
+                 (setf (job-popper job) nil) ; a list of its own is not the list of the block around it
                  (setq rest (job-rest job))
                  (setf (job-all job) list)
                  (setf (job-rest job) list)))
@@ -674,6 +797,7 @@
              (let ((lists (if (directive-at directive) rest (items (next job)))))
                (unless (directive-at directive)
                  (setq rest (job-rest job)))
+               (setf (job-popper job) nil) ; each time through has a list of its own, which is not the block's
                (setf (job-within job) t)
                (catch 'all-out
                  (loop
@@ -681,6 +805,8 @@
                      (return))
                    (when (null lists)
                      (error "FORMAT has no argument left for a directive of ~S" control))
+                   (when (and popper (directive-at directive))
+                     (funcall popper))     ; the list is an argument here, and so an element of the block's
                    (let ((list (items (car lists))))
                      (setq lists (cdr lists))
                      (setf (job-all job) list)
@@ -694,6 +820,7 @@
                (setf (job-all job) all)
                (setf (job-rest job) (if (directive-at directive) lists rest)))))
       (setf (job-control job) control)
+      (setf (job-popper job) popper)
       (setf (job-within job) within)
       (setf (job-outside job) outside))))
 
@@ -739,24 +866,31 @@
 ;; line is there already, as far as the next column that is a number of
 ;; COLINCs after it. With an at-sign so many blanks, and then as far as a
 ;; column that COLINC divides. A line that this call did not begin is taken
-;; to have begun where the call did.
+;; to have begun where the call did. With a colon the columns count from
+;; where a section of the pretty printer's began, and that one and a ~T
+;; which writes to the pretty printer's stream are PPRINT-TAB: the stream
+;; knows its column, and no other stream has sections.
 (defun tabulate (job directive)
-  (when (directive-colon directive)
-    (error "FORMAT has no pretty printer, which the ~~:T in ~S is for" (job-control job)))
   (let* ((settled (settle job directive '(1 1)))
          (to (first settled)) (colinc (second settled)) (column (job-column job)))
-    (emit-many job
-               (cond ((directive-at directive)
-                      (if (plusp colinc) (- (* colinc (up (+ column to) colinc)) column) to))
-                     ((< column to) (- to column))
-                     ((zerop colinc) 0)
-                     (t (- colinc (rem (- column to) colinc))))
-               #\Space)))
+    (cond ((directive-colon directive)
+           (pprint-tab (if (directive-at directive) :section-relative :section) to colinc (job-out job)))
+          ((job-pretty job)
+           (pprint-tab (if (directive-at directive) :line-relative :line) to colinc (job-out job)))
+          (t
+           (emit-many job
+                      (cond ((directive-at directive)
+                             (if (plusp colinc) (- (* colinc (up (+ column to) colinc)) column) to))
+                            ((< column to) (- to column))
+                            ((zerop colinc) 0)
+                            (t (- colinc (rem (- column to) colinc))))
+                      #\Space)))))
 
 ;; What PIECES write, as a string by itself, a line of its own.
 (defun captured (job pieces)
   (let ((inner (make-string-output-stream)))
     (setf (job-out job) inner)
+    (setf (job-pretty job) nil)
     (setf (job-column job) 0)
     (setf (job-fresh job) t)
     (run job pieces)
@@ -772,13 +906,11 @@
 ;; as long as that directive's second parameter says, or 72, with as many
 ;; characters to spare as its first.
 (defun justify (job directive)
-  (when (directive-colon (directive-end directive))
-    (error "FORMAT has no pretty printer, which the ~~< to ~~:> in ~S is for" (job-control job)))
   (let* ((settled (settle job directive '(0 1 0 #\Space)))
          (mincol (first settled)) (colinc (second settled)) (minpad (third settled)) (pad (fourth settled))
          (clauses (directive-clauses directive))
          (divider (car (directive-dividers directive)))
-         (out (job-out job)) (column (job-column job)) (fresh (job-fresh job))
+         (out (job-out job)) (column (job-column job)) (fresh (job-fresh job)) (pretty (job-pretty job))
          (before nil) (spare 0) (line 72) (texts nil))
     (unwind-protect
          (catch 'out
@@ -791,6 +923,7 @@
            (dolist (clause clauses)
              (push (captured job clause) texts)))
       (setf (job-out job) out)
+      (setf (job-pretty job) pretty)
       (setf (job-column job) column)
       (setf (job-fresh job) fresh))
     (setq texts (nreverse texts))
@@ -819,6 +952,104 @@
             (emit job text)))
         (when (directive-at directive)
           (pad-out))))))
+
+;;; The pretty printer's
+
+;; The pieces of a block are gone through: the job writes to the pretty
+;; printer's stream meanwhile, its arguments are the elements of the
+;; block's list unless AT says that they stay the ones it has, and POPPER
+;; is asked before each is taken. A ~^ leaves the block.
+(defun inside (job stream list at body popper)
+  (let ((out (job-out job)) (pretty (job-pretty job)) (before (job-popper job))
+        (all (job-all job)) (rest (job-rest job)) (column (job-column job)) (fresh (job-fresh job))
+        (within (job-within job)) (outside (job-outside job)) (control (job-control job)))
+    (setf (job-out job) stream)
+    (setf (job-pretty job) t)
+    (setf (job-popper job) popper)
+    (setf (job-within job) nil)
+    (unless at
+      (setf (job-all job) list)
+      (setf (job-rest job) list))
+    (unwind-protect
+         (catch 'out
+           (run job body))
+      (setf (job-out job) out)
+      (setf (job-pretty job) pretty)
+      (setf (job-popper job) before)
+      (setf (job-within job) within)
+      (setf (job-outside job) outside)
+      (setf (job-control job) control)
+      (setf (job-column job) column)
+      (setf (job-fresh job) fresh)
+      (unless at
+        (setf (job-all job) all)
+        (setf (job-rest job) rest)))))
+
+;; ~< to ~:>: a block of the pretty printer's (PPRINT-LOGICAL-BLOCK). What
+;; stands between the two is gone through with the elements of a list for
+;; its arguments: the list is an argument, or with an at-sign the
+;; arguments that are left. A part before a ~; is the block's prefix and a
+;; part after a second ~; its suffix, text and no more; a colon makes them
+;; the two parentheses where there is none. ~@; in place of the first ~;
+;; begins every line of the block with the prefix. ~:@> at the end puts a
+;; ~:_ after every run of blanks. An argument that is no list is written
+;; as ~W writes it.
+(defun logical-block (job directive)
+  (when (directive-parameters directive)
+    (error "FORMAT finds a parameter at a ~~< in ~S that ends in ~~:>, which takes none" (job-control job)))
+  (let* ((clauses (directive-clauses directive))
+         (divider (car (directive-dividers directive)))
+         (at (directive-at directive))
+         (prefix (if (directive-colon directive) "(" ""))
+         (suffix (if (directive-colon directive) ")" ""))
+         (body (car clauses)))
+    (flet ((literal (pieces part)
+             (dolist (piece pieces)
+               (unless (stringp piece)
+                 (error "FORMAT finds a directive in the ~A of a ~~< to ~~:> in ~S, which is text and no more"
+                        part (job-control job))))
+             (apply #'concatenate 'string pieces)))
+      (when (cdddr clauses)
+        (error "FORMAT finds more than three parts between a ~~< and its ~~:> in ~S" (job-control job)))
+      (when (cdr clauses)
+        (setq prefix (literal (first clauses) "prefix"))
+        (setq body (second clauses)))
+      (when (cddr clauses)
+        (setq suffix (literal (third clauses) "suffix"))))
+    (when (directive-at (directive-end directive))
+      (setq body (filled body)))
+    (let ((list (if at (job-rest job) (next job))))
+      (handed job
+              (if (and divider (directive-at divider))
+                  (lambda (stream)
+                    (pprint-logical-block (stream list :per-line-prefix prefix :suffix suffix)
+                      (inside job stream list at body (lambda () (pprint-pop)))))
+                  (lambda (stream)
+                    (pprint-logical-block (stream list :prefix prefix :suffix suffix)
+                      (inside job stream list at body (lambda () (pprint-pop)))))))
+      (when at
+        (setf (job-rest job) nil)))))
+
+;; ~/name/: the function of that name is called with the stream, an
+;; argument, whether the directive has a colon and an at-sign, and its
+;; parameters. The name is read in capitals, and in COMMON-LISP-USER
+;; unless a package stands before a colon or two.
+(defun slash (job directive)
+  (let* ((name (string-upcase (directive-name directive)))
+         (first (position #\: name))
+         (second (and first (position #\: name :start (1+ first))))
+         (package (find-package (if first (subseq name 0 first) "COMMON-LISP-USER"))))
+    (unless package
+      (error "FORMAT finds no package ~A for the ~~/ in ~S" (subseq name 0 first) (job-control job)))
+    (let* ((symbol (intern (cond ((and second (= second (1+ first))) (subseq name (1+ second)))
+                                 (first (subseq name (1+ first)))
+                                 (t name))
+                           package))
+           (parameters (settle job directive (make-list (length (directive-parameters directive)))))
+           (object (next job)))
+      (handed job (lambda (stream)
+                    (apply (symbol-function symbol) stream object (directive-colon directive) (directive-at directive)
+                           parameters))))))
 
 ;;; Going through the pieces
 
@@ -1097,9 +1328,27 @@
       ((#\F #\E #\G #\$) (let ((*print-base* 10) (*print-radix* nil)) ; a power of ten is written in tens
                            (with-fraction job directive)))
       (#\? (indirect job directive))
-      (#\< (justify job directive))
-      (#\W (settle job directive '())
-           (emit job (write-to-string (next job)))) ; as the variables of the printer say, *PRINT-ESCAPE* among them
+      (#\< (if (directive-colon (directive-end directive))
+               (logical-block job directive)
+               (justify job directive)))
+      (#\W (settle job directive '())  ; as the variables of the printer say, *PRINT-ESCAPE* among them
+           (let* ((object (next job))
+                  (*print-pretty* (or (directive-colon directive) *print-pretty*))
+                  (*print-level* (if (directive-at directive) nil *print-level*))
+                  (*print-length* (if (directive-at directive) nil *print-length*)))
+             (if *print-pretty*
+                 (handed job (lambda (out) (write object :stream out)))
+                 (emit job (write-to-string object)))))
+      (#\_ (settle job directive '())
+           (pprint-newline (cond ((and (directive-colon directive) (directive-at directive)) :mandatory)
+                                 ((directive-colon directive) :fill)
+                                 ((directive-at directive) :miser)
+                                 (t :linear))
+                           (job-out job)))
+      (#\I (no-at job directive)
+           (pprint-indent (if (directive-colon directive) :current :block) (car (settle job directive '(0)))
+                          (job-out job)))
+      (#\/ (slash job directive))
       (#\| (repeated job directive (code-char 12)))
       (t (error "FORMAT does not know the directive ~S in ~S" letter (job-control job))))))
 
@@ -1112,12 +1361,14 @@
 ;; What FORMAT makes of a control string and its arguments. FRESH says
 ;; that the text begins a line, which a ~& at its beginning asks about.
 ;; The second value is the arguments that the control string did not come
-;; to, which a function of FORMATTER's gives back.
-(defun formatted (control arguments fresh)
-  (let ((job (make-job :control control :out (make-string-output-stream) :fresh fresh
-                       :all arguments :rest arguments)))
+;; to, which a function of FORMATTER's gives back. STREAM is a stream of
+;; the pretty printer's that the call writes to: everything goes there
+;; then, and the text is empty.
+(defun formatted (control arguments fresh &optional stream)
+  (let ((job (make-job :control control :out (or stream (make-string-output-stream)) :pretty (and stream t)
+                       :fresh fresh :all arguments :rest arguments)))
     (catch 'out
-      (run job (read-pieces job 0 nil)))
-    (values (get-output-stream-string (job-out job)) (job-rest job))))
+      (run job (whole job)))
+    (values (if stream "" (get-output-stream-string (job-out job))) (job-rest job))))
 
 (clara:provide-format #'formatted)

@@ -138,6 +138,26 @@ void lisp_float_unpack(int wide, uint64_t bits, int *negative, uint64_t *fractio
     *exponent = p.exponent;
 }
 
+/* A float as a whole number times a power of two, which is what
+ * INTEGER-DECODE-FLOAT says of it (Julio's issue #406): the whole number
+ * has as many bits as the kind keeps, twenty-four or fifty-three, and
+ * fewer for a float smaller than the usual ones, whose last bit is worth
+ * what the kind's last bit is. A zero is nothing times 2^0. Returns how
+ * many bits the kind keeps. */
+int lisp_float_decode(int wide, uint64_t bits, int *negative, uint64_t *whole, int *exponent)
+{
+    const struct format *f = &formats[wide];
+    struct parts p = unpack(wide, bits);
+    int last = p.exponent + 64 - f->digits;
+
+    if (last < f->least)
+        last = f->least;
+    *negative = p.negative;
+    *whole = p.fraction ? p.fraction >> (last - p.exponent) : 0;
+    *exponent = p.fraction ? last : 0;
+    return f->digits;
+}
+
 uint64_t lisp_float_of_integer(int wide, int64_t n)
 {
     struct parts p = { n < 0, 0, n < 0 ? -(uint64_t)n : (uint64_t)n };
@@ -1269,14 +1289,130 @@ static uint64_t root(uint64_t bits)
     return bits;
 }
 
+static struct great arctangent(const struct great *z);
+
+/* The root of a number above zero, cut off as a quotient is. The root of
+ * its upper 128 bits is found a bit at a time, as the root of a float is:
+ * sixty-four bits that are right. Each of two steps after that doubles
+ * them: the mean of the guess and of the number divided by the guess. */
+static struct great great_root(const struct great *a)
+{
+    struct great guess, quotient;
+    uint64_t high = a->limb[LIMBS - 1], low = a->limb[LIMBS - 2], under, found = 0;
+    int exponent = a->exponent + 64 * (LIMBS - 2);
+
+    if (great_zero(a))
+        return *a;
+    if (exponent & 1) { /* the root is of a whole number times an even power of two */
+        low = low >> 1 | high << 63;
+        high >>= 1;
+        exponent++;
+    }
+    for (unsigned bit = 64; bit-- > 0;) {
+        uint64_t with = found | 1ULL << bit, over = times(with, with, &under);
+
+        if (over < high || (over == high && under <= low))
+            found = with;
+    }
+    guess = great_of_integer(found, 0);
+    guess.exponent += exponent / 2;
+    for (unsigned step = 0; step < 2; step++) {
+        quotient = great_divide(a, &guess);
+        guess = great_add(&guess, &quotient);
+        guess.exponent--;
+    }
+    return guess;
+}
+
+/* The angle that the point (along, up) stands at, two numbers that are
+ * not below zero and not both zero: from nothing to half of pi. The
+ * smaller of the two is divided by the larger, so the arc tangent is of
+ * a number from 0 to 1, and it is taken from half of pi when `up` was the
+ * larger. */
+static struct great angle_between(const struct great *up, const struct great *along)
+{
+    struct great less = *along, more, angle;
+
+    if (great_zero(along))
+        return HALF_PI;
+    less.negative = 1;
+    more = great_add(up, &less); /* above zero when `up` is the larger */
+    if (more.negative || great_zero(&more)) {
+        angle = great_divide(up, along);
+        return arctangent(&angle);
+    }
+    angle = great_divide(along, up);
+    angle = arctangent(&angle);
+    angle.negative = 1;
+    return great_add(&HALF_PI, &angle);
+}
+
+/* The natural logarithm of 1 + w for a w that is not below zero, which
+ * keeps the digits of a w close to zero. Below 1 it is the series of
+ * z = w / (2 + w), which is a third at the most; from 1 on it is the
+ * logarithm of the sum. */
+static struct great logarithm_of_one_and(const struct great *w)
+{
+    struct great one = great_of_integer(1, 0), two = great_of_integer(2, 0), z, value, rest;
+    int e;
+
+    if (great_zero(w))
+        return *w;
+    if (w->exponent + WIDTH <= 0) {
+        two = great_add(w, &two);
+        z = great_divide(w, &two);
+        return logarithm_series(&z);
+    }
+    one = great_add(w, &one);
+    logarithm(&one, &e, &rest);
+    value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
+    value = great_multiply(&value, &LN2);
+    return great_add(&value, &rest);
+}
+
+/* The hyperbolic sine and cosine of a number that is not below zero: half
+ * the difference and half the sum of e to that power and of 1 divided by
+ * it. Says 0 when e to that power is too large for any float. Below a
+ * quarter the difference would lose its upper bits, and the sine is its
+ * series there: x + x^3 / 6 + x^5 / 120 ... */
+static int hyperbolic(const struct great *x, struct great *sine, struct great *cosine)
+{
+    struct great one = great_of_integer(1, 0), up, down;
+
+    if (!great_exp(x, &up))
+        return 0;
+    down = great_divide(&one, &up);
+    *cosine = great_add(&up, &down);
+    cosine->exponent--;
+    if (great_zero(x) || x->exponent + WIDTH <= -2) {
+        struct great square = great_multiply(x, x), term = *x;
+
+        *sine = *x;
+        for (uint32_t n = 2; n < 200; n += 2) {
+            term = great_multiply(&term, &square);
+            term = great_divide_by(&term, n * (n + 1));
+            if (!counts(&term, sine))
+                break;
+            *sine = great_add(sine, &term);
+        }
+    } else {
+        down.negative = 1;
+        *sine = great_add(&up, &down);
+        sine->exponent--;
+    }
+    return 1;
+}
+
 /* One of those functions of a double float, as the nearest double float.
  * The root and the two logarithms are of a float that is not below zero,
  * and the logarithm of 1 + x is of an x that is not below -1: whoever
- * calls has seen to that. */
+ * calls has seen to that, and to the floats that the arcs and the
+ * hyperbolic arcs are of (lisp.h). */
 enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64_t a, uint64_t *result)
 {
+    const uint64_t unit = 0x3ff0000000000000ULL;
     uint64_t sign = a & 1ULL << 63, size = a ^ sign;
-    struct great x = great_of_parts(unpack(1, a)), rest, sine, cosine, value;
+    struct great x = great_of_parts(unpack(1, a)), one = great_of_integer(1, 0), rest, sine, cosine, value, other;
     unsigned turns;
     int e;
 
@@ -1284,6 +1420,108 @@ enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64
     case LISP_FLOAT_ROOT:
         *result = root(a);
         return LISP_FLOAT_FINE;
+    case LISP_FLOAT_ARCTANGENT:
+        return lisp_float_arctangent(a, unit, result);
+    case LISP_FLOAT_ARCSINE:
+    case LISP_FLOAT_ARCCOSINE:
+        /* The point whose angle is asked for is as far up as the sine and as far along as the cosine: one of
+           the two is the number, and the other is the root of (1 - x)(1 + x), which is 1 - x^2 without the
+           bits that the square of a float close to 1 has lost. */
+        if (!size && which == LISP_FLOAT_ARCSINE) {
+            *result = a; /* the arc sine of a zero is that zero */
+            return LISP_FLOAT_FINE;
+        }
+        x.negative = 1;
+        other = great_add(&one, &x);
+        x.negative = 0;
+        value = great_add(&one, &x);
+        other = great_multiply(&other, &value);
+        other = great_root(&other);
+        if (which == LISP_FLOAT_ARCSINE) {
+            value = angle_between(&x, &other);
+            value.negative = sign != 0;
+        } else {
+            value = angle_between(&other, &x);
+            if (sign) { /* left of the axis: what is missing to pi */
+                struct great pi = HALF_PI;
+
+                pi.exponent++;
+                value.negative = 1;
+                value = great_add(&pi, &value);
+            }
+        }
+        break;
+    case LISP_FLOAT_SINH:
+    case LISP_FLOAT_COSH:
+    case LISP_FLOAT_TANH:
+        if (!size && which != LISP_FLOAT_COSH) {
+            *result = a; /* the hyperbolic sine and tangent of a zero are that zero */
+            return LISP_FLOAT_FINE;
+        }
+        x.negative = 0;
+        if (!hyperbolic(&x, &sine, &cosine)) {
+            if (which != LISP_FLOAT_TANH)
+                return LISP_FLOAT_OVERFLOW;
+            *result = sign | unit; /* so far out the tangent is 1 to the last bit, */
+            return LISP_FLOAT_FINE;
+        }
+        value = which == LISP_FLOAT_SINH ? sine : which == LISP_FLOAT_COSH ? cosine : great_divide(&sine, &cosine);
+        value.negative = which != LISP_FLOAT_COSH && sign;
+        break;
+    case LISP_FLOAT_ASINH:
+        /* The logarithm of x + root(x^2 + 1), as that of 1 + w with w = x + x^2 / (1 + root(1 + x^2)), which
+           keeps the digits of an x close to zero. */
+        if (!size) {
+            *result = a;
+            return LISP_FLOAT_FINE;
+        }
+        x.negative = 0;
+        value = great_multiply(&x, &x);
+        other = great_add(&value, &one);
+        other = great_root(&other);
+        other = great_add(&other, &one);
+        value = great_divide(&value, &other);
+        value = great_add(&x, &value);
+        value = logarithm_of_one_and(&value);
+        value.negative = sign != 0;
+        break;
+    case LISP_FLOAT_ACOSH:
+        /* The logarithm of x + root(x^2 - 1), as that of 1 + w with w = t + root(t (t + 2)) and t = x - 1,
+           which keeps the digits of an x close to 1. */
+        one.negative = 1;
+        x = great_add(&x, &one);
+        other = great_of_integer(2, 0);
+        other = great_add(&x, &other);
+        other = great_multiply(&x, &other);
+        other = great_root(&other);
+        value = great_add(&x, &other);
+        value = logarithm_of_one_and(&value);
+        break;
+    case LISP_FLOAT_ATANH:
+        /* Half the logarithm of (1 + x) / (1 - x): of an x up to a quarter either way the series that is that
+           logarithm, and of any other the logarithm of the quotient. */
+        if (!size) {
+            *result = a;
+            return LISP_FLOAT_FINE;
+        }
+        if (size == unit)
+            return LISP_FLOAT_DIVISION_BY_ZERO; /* as the processor says it for SBCL: the answer would be endless */
+        x.negative = 0;
+        if (size <= 0x3fd0000000000000ULL)
+            value = logarithm_series(&x);
+        else {
+            other = great_add(&one, &x);
+            x.negative = 1;
+            value = great_add(&one, &x);
+            value = great_divide(&other, &value);
+            logarithm(&value, &e, &rest);
+            value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
+            value = great_multiply(&value, &LN2);
+            value = great_add(&value, &rest);
+        }
+        value.exponent--;
+        value.negative = sign != 0;
+        break;
     case LISP_FLOAT_EXP:
         if (!great_exp(&x, &value))
             return LISP_FLOAT_OVERFLOW;
@@ -1318,10 +1556,8 @@ enum lisp_float_error lisp_float_function(enum lisp_float_function which, uint64
             z = great_divide(&x, &two);
             value = logarithm_series(&z);
         } else {
-            struct great one = great_of_integer(1, 0);
-
-            one = great_add(&x, &one);
-            logarithm(&one, &e, &rest);
+            other = great_add(&x, &one);
+            logarithm(&other, &e, &rest);
             value = great_of_integer(e < 0 ? (uint64_t)-e : (uint64_t)e, e < 0);
             value = great_multiply(&value, &LN2);
             value = great_add(&value, &rest);
@@ -1392,16 +1628,15 @@ static struct great arctangent(const struct great *z)
 /* The angle that the point (x, y) stands at, seen from where the two axes
  * cross and counted from the x axis: the nearest double float to it,
  * between pi below zero and pi above, as `atan2` of C has it and SBCL has
- * it from there for PHASE and for the logarithm of a complex number. Of a
- * y that is a zero it is that zero when x is not negative, and pi with
- * the sign of y when it is; of an x that is a zero it is half of pi with
- * the sign of y. The smaller of the two is divided by the larger, so the
- * arc tangent is of a number from 0 to 1, and it is taken from half of pi
- * when y was the larger, and from pi when x is below zero. */
+ * it from there for ATAN, for PHASE and for the logarithm of a complex
+ * number. Of a y that is a zero it is that zero when x is not negative,
+ * and pi with the sign of y when it is; of an x that is a zero it is half
+ * of pi with the sign of y. Any other is the angle between the two sizes
+ * (angle_between, above), taken from pi when x is below zero. */
 enum lisp_float_error lisp_float_arctangent(uint64_t y, uint64_t x, uint64_t *result)
 {
     struct parts py = unpack(1, y), px = unpack(1, x);
-    struct great up = great_of_parts(py), along = great_of_parts(px), half = HALF_PI, pi = HALF_PI, more, angle;
+    struct great up = great_of_parts(py), along = great_of_parts(px), half = HALF_PI, pi = HALF_PI, angle;
 
     pi.exponent++;
     if (!py.fraction) {
@@ -1414,18 +1649,8 @@ enum lisp_float_error lisp_float_arctangent(uint64_t y, uint64_t x, uint64_t *re
         angle = half;
     else {
         up.negative = 0;
-        along.negative = 1;
-        more = great_add(&up, &along); /* above zero when y is the larger */
         along.negative = 0;
-        if (!more.negative && !great_zero(&more)) {
-            angle = great_divide(&along, &up);
-            angle = arctangent(&angle);
-            angle.negative = !angle.negative;
-            angle = great_add(&half, &angle);
-        } else {
-            angle = great_divide(&up, &along);
-            angle = arctangent(&angle);
-        }
+        angle = angle_between(&up, &along);
         if (px.negative) {
             angle.negative = !angle.negative;
             angle = great_add(&pi, &angle);

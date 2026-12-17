@@ -438,3 +438,143 @@ error: FORMAT finds 8 parameters at a ~E in "~,,,,,,,e", which takes 7 at the mo
 > (list (length (format nil "~,500F" 1.5)) (length (format nil "~500F" 1.5)) (length (format nil "~,450E"
   1d0)))
 (502 500 455)
+> (defun pp-lines (text) (let ((lines nil) (start 0)) (loop (let ((end (position #\Newline text :start start)))
+  (push (subseq text start end) lines) (if end (setq start (1+ end)) (return (nreverse lines)))))))
+PP-LINES
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (format nil "~A and ~S" '(1 2 3 4 5 6) '("a" "b"
+  "c" "d"))))
+("(1 2 3 4" " 5 6) and (\"a\"" "           \"b\"" "           \"c\"" "           \"d\")")
+> (pp-lines (let ((*print-pretty* nil) (*print-right-margin* 10)) (format nil "~W, ~:W" '(1 2 3 4 5 6 7) '(1 2 3
+  4 5 6 7))))
+("(1 2 3 4 5 6 7), (1" "                  2" "                  3" "                  4" "                  5" "                  6" "                  7)")
+> (pp-lines (let ((*print-pretty* t) (*print-length* 2) (*print-level* 1)) (format nil "~W ~@W" '(1 (2) 3) '(1
+  (2) 3))))
+("(1 # ...) (1 (2) 3)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 20)) (format nil "~<~A ~_~A ~_~A~:>" '(alpha beta
+  gamma))))
+("ALPHA BETA GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (format nil "~<~A ~_~A ~_~A~:>" '(alpha beta
+  gamma))))
+("ALPHA" "BETA" "GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (format nil "~:<~A ~:_~A ~:_~A~:>" '(alpha beta
+  gamma))))
+("(ALPHA" " BETA" " GAMMA)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (format nil "~<[~;~A ~_~A ~_~A~;]~:>" '(alpha
+  beta gamma))))
+("[ALPHA" " BETA" " GAMMA]")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12)) (format nil "~<;; ~@;~A ~_~A ~_~A~:>" '(alpha
+  beta gamma))))
+(";; ALPHA" ";; BETA" ";; GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12)) (format nil "~@<~A ~_~A ~_~A~:>" 'alpha 'beta
+  'gamma)))
+("ALPHA" "BETA" "GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12)) (format nil
+  "~@<one two three four five six~:@>")))
+("one two" "three four" "five six")
+> (let ((*print-pretty* t) (*print-right-margin* 2)) (pp-lines (format nil "~:@<~@{~A~^ ~}~:@>" 1 2 3)))
+("(1" " 2" " 3)")
+> (let ((*print-pretty* t) (*print-right-margin* 3)) (pp-lines (format nil "~@<**~@;~@{~A~^       ~}~:@>" 1 2
+  3)))
+("**1" "**2" "**3")
+> (let ((*print-pretty* t) (*print-right-margin* 3)) (pp-lines (format nil "~@<**~@;~@{~A~^       ~}~;XX~:@>" 1
+  2 3)))
+("**1" "**2" "**3XX")
+> (let ((*print-pretty* t) (*print-right-margin* 4)) (pp-lines (format nil "~@<a b ~<c d ~A~:> g h~:@>" '(1))))
+("a b" "c d" "1" "g h")
+> (let ((*print-pretty* t) (*print-right-margin* 4)) (pp-lines (format nil "~@<a b ~{c d ~A~} g h~:@>" '(1 2))))
+("a b" "c d" "1c" "d 2" "g h")
+> (let ((*print-pretty* t) (*print-right-margin* 4)) (pp-lines (format nil "~@<a b ~@[c d ~A~] g h~:@>" 1)))
+("a b" "c d" "1 g" "h")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 14)) (format nil "~:<~W~^ ~3I~:_~W~^ ~1I~_~W~:>"
+  '(defthing name (body one two)))))
+("(DEFTHING" "    NAME" "  (BODY ONE" "   TWO))")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 14)) (format nil "~:<~W ~:I~W ~_~W~:>" '(alpha beta
+  gamma))))
+("(ALPHA BETA" "       GAMMA)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 30)) (format nil "~<~A~10:T~A~10:T~A~:>" '(a b c))))
+("A         B C")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 30)) (format nil "~<~A~3,4:@T~A~:>" '(a b))))
+("A   B")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 30)) (format nil "xx~<~A~8T~A~2@T~A~:>" '(a b c))))
+("xxA     B  C")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12)) (format nil "~/pprint-linear/ ~:/pprint-fill/"
+  '(alpha beta gamma) '(1 2 3 4 5 6 7 8 9))))
+("ALPHA" "BETA" "GAMMA (1 2" "       3 4" "       5 6" "       7 8" "       9)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12)) (format nil
+  "~@/cl:pprint-linear/~:@/cl-user::pprint-linear/" '(a) '(b))))
+("A(B)")
+> (progn (defun cl-user::slashed (stream object colon at &rest parameters) (prin1 (list object colon at
+  parameters) stream)) (let ((*print-pretty* nil)) (format nil
+  "~/slashed/ ~:/slashed/ ~1,'x@/slashed/ ~v:@/cl-user:slashed/" 1 2 3 4 5)))
+"(1 NIL NIL NIL) (2 T NIL NIL) (3 NIL T (1 #\\x)) (5 T T (4))"
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 20)) (format nil "~<~A~@:_~A~:>" '(1 2))))
+("1" "2")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 20)) (format nil "~<~@{~A~^ ~_~}~:>" '(1 2 3))))
+("1 2 3")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 4)) (format nil "~<~@{~A~^ ~_~}~:>" '(1 2 3))))
+("1" "2" "3")
+> (pp-lines (let ((*print-pretty* t) (*print-length* 2)) (format nil "~<~@{~A~^ ~}~:>" '(1 2 3 4))))
+("1 2 ...")
+> (pp-lines (let ((*print-pretty* t)) (format nil "~<~A ~A~:>" '(1 . 2))))
+("1 . 2")
+> (pp-lines (let ((*print-pretty* nil) (*print-right-margin* 10)) (format nil "~<~A ~_~A ~_~A~:>" '(alpha beta
+  gamma))))
+("ALPHA BETA GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 10)) (format nil "~<~A ~_~A~:> ~A" '(alpha beta)
+  'gamma)))
+("ALPHA BETA GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 16)) (format nil "~<~(~A~) ~_~:(~A~) ~_~10<~A~>~:>"
+  '(alpha beta gamma))))
+("alpha" "Beta" "     GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12) (*print-miser-width* 4)) (format nil
+  "~:<~W ~@_~W ~:_~W ~_~W~:>" '(alpha beta gamma delta))))
+("(ALPHA BETA" " GAMMA" " DELTA)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 30)) (format nil "~:@<~@{~A~^ ~}~:>" 1 2 3)))
+("(1 2 3)")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 8)) (format nil "~<~:@{~A-~A~^ ~:_~}~:>" '((1 2) (3
+  4) (5 6)))))
+("1-23-45-6")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 8)) (format nil "~<~{~A~^ ~:_~}~:>" '((alpha beta
+  gamma)))))
+("ALPHA" "BETA" "GAMMA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 8)) (format nil "~{~<~A ~:_~A~:>~^, ~}" '((alpha
+  beta) (gamma delta)))))
+("ALPHA" "BETA, GAMMA" "      DELTA")
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 12)) (format nil "Here: ~S." '(alpha beta gamma
+  delta))))
+("Here: (ALPHA" "       BETA" "       GAMMA" "       DELTA).")
+> (let ((*print-pretty* t) (*print-right-margin* 12)) (list (format nil "a~_b~:_c~@_d~Ie~2If~:Ig") (format nil
+  "a~8:Tb") (pp-lines (format nil "~W" '(alpha beta gamma delta)))))
+("abcdefg" "ab" ("(ALPHA BETA" " GAMMA" " DELTA)"))
+> (format nil "~<~A~_~>" 1)
+error: FORMAT finds a ~_ between a ~< and its ~> in "~<~A~_~>", where there can be none
+> (format nil "~<X~:;Y~>~_")
+error: FORMAT finds a ~_ and a ~< with a ~:; in "~<X~:;Y~>~_", and the two cannot be in one control string
+> (format nil "~:T~<X~:;Y~>")
+error: FORMAT finds a ~:T and a ~< with a ~:; in "~:T~<X~:;Y~>", and the two cannot be in one control string
+> (format nil "~<a~;~A~;b~;c~:>" '(1))
+error: FORMAT finds more than three parts between a ~< and its ~:> in "~<a~;~A~;b~;c~:>"
+> (format nil "~<~A~;~A~:>" '(1 2))
+error: FORMAT finds a directive in the prefix of a ~< to ~:> in "~<~A~;~A~:>", which is text and no more
+> (format nil "~1<~A~:>" '(1))
+error: FORMAT finds a parameter at a ~< in "~1<~A~:>" that ends in ~:>, which takes none
+> (format nil "~/no stroke" 1)
+error: FORMAT finds a ~/ in "~/no stroke" and no second stroke to end the name of its function
+> (format nil "~1_")
+error: FORMAT finds 1 parameters at a ~_ in "~1_", which takes 0 at the most
+> (format nil "~@I")
+error: FORMAT finds an at-sign at a ~I in "~@I", which has no use for it
+> (format nil "~/no-such-package-there:f/" 1)
+error: FORMAT finds no package NO-SUCH-PACKAGE-THERE for the ~/ in "~/no-such-package-there:f/"
+> (let ((*print-pretty* t)) (format nil "~:<~A~:>|~<~A~:>" 5 nil))
+error: FORMAT has no argument left for a directive of "~:<~A~:>|~<~A~:>"
+> (format nil "~<~A~:>")
+error: FORMAT has no argument left for a directive of "~<~A~:>"
+> (pp-lines (let ((*print-pretty* t) (*print-right-margin* 4)) (format nil
+  "~<~A ~:_~A ~:_~A ~:_~A~:>|~<~A ~_~A ~_~A ~_~A~:>" '(1 2 3 4) '(1 2 3 4))))
+("1 2" "3 4|1" "    2" "    3" "    4")
+> (format nil "~@<~A~:>~A" 1 2)
+error: FORMAT has no argument left for a directive of "~@<~A~:>~A"
+> (let ((*print-pretty* t) (*print-right-margin* 40)) (format nil
+  "xxxx~<~A~6:T~A~3,4:@T~A~:>|~<~A~6T~A~3,4@T~A~:>" '(a b c) '(a b c)))
+"xxxxA     B     C|A B   C"

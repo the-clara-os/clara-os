@@ -6,7 +6,8 @@
  * The world is the language as a kernel has it when its first prompt
  * comes, as far as it needs no machine and no code for a processor:
  * boot.lisp, the compiler, both of them once more, compiled, as new_world
- * loads them (kernel/lisp/lisp.c), and then the object system and FORMAT.
+ * loads them (kernel/lisp/lisp.c), and then the object system, the pretty
+ * printer and FORMAT.
  * The self-tests of the runtime are left out; `make sanitize` runs them.
  * A form is evaluated as one that is typed at a prompt is, compiled and
  * run by the machine of vm.c. What a kernel has besides is not here: no
@@ -124,7 +125,7 @@ static int next_number(int file, uint64_t *number, int after)
 static void language(void)
 {
     static const char *const files[] = { "boot.lisp", "compiler.lisp", "compiler.lisp", "boot.lisp",
-                                         "clos.lisp", "format.lisp",   "loop.lisp" };
+                                         "clos.lisp", "pprint.lisp",   "format.lisp",   "loop.lisp" };
     const char *name = getenv("ANSI_RECORDS");
     uint64_t number, length;
     int file, c;
@@ -135,7 +136,7 @@ static void language(void)
     file = name ? open(name, 0) : -1;
     if (file < 0)
         panic("ansi: ANSI_RECORDS names no file of records that can be read");
-    kprintf("ansi: the language, the compiler, the object system, FORMAT and LOOP are loaded\n");
+    kprintf("ansi: the language, the compiler, the object system, the pretty printer, FORMAT and LOOP are loaded\n");
     while (next_number(file, &number, ' ')) {
         if (!next_number(file, &length, '\n') || length >= RECORD_MAX)
             panic("ansi: record %llu does not say how long it is, or is longer than %u bytes", number,

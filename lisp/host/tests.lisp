@@ -1440,7 +1440,8 @@
 
 ;;; What the files of the world call. Each of them loads here, under SBCL,
 ;;; which has all of Common Lisp, and on the machine, which has the part of
-;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define. A
+;;; it that lisp/boot.lisp, lisp/clos.lisp and the substrate define (and
+;;; lisp/pprint.lisp, for the pretty printer). A
 ;;; function that only SBCL has passes every test here, and fails on the
 ;;; machine the first time it is called: on a way that no boot takes, that
 ;;; is never under `make test`. (CEILING was one, in the driver for USB,
@@ -1486,7 +1487,8 @@
 
 (let* ((boot (lines (file-text "lisp/boot.lisp")))
        (has (append (exports boot) (definitions boot) (table-names "kernel/lisp/builtin.c")
-                    (table-names "kernel/lisp/eval.c") (exports (lines (file-text "lisp/clos.lisp")))))
+                    (table-names "kernel/lisp/eval.c") (exports (lines (file-text "lisp/clos.lisp")))
+                    (exports (lines (file-text "lisp/pprint.lisp")))))
        (files (remove-if (lambda (file) (member (pathname-name file) '("boot" "clos") :test #'string=))
                          (directory (merge-pathnames "lisp/*.lisp" *root*)))))
   (check t (> (length files) 20))
@@ -1552,6 +1554,39 @@
            (failed "clos.lisp exports ~A from COMMON-LISP, which Common Lisp does not have" name))
           ((member name had :test #'string=)
            (failed "clos.lisp exports ~A from COMMON-LISP, which the language has without it" name)))))
+
+;; The pretty printer (lisp/pprint.lisp) exports its names from COMMON-LISP
+;; the same way, and they are held to the same. SBCL does not load that
+;; file: every one of the names is SBCL's own, and so is what it does.
+(let ((had (append (exports (section (lines (file-text "lisp/boot.lisp")) nil "(in-package \"CLARA\")"))
+                   *object-names* (table-names "kernel/lisp/builtin.c") (table-names "kernel/lisp/eval.c")))
+      (names (exports (lines (file-text "lisp/pprint.lisp")))))
+  (check 13 (length names))
+  (dolist (name names)
+    (incf *checks*)
+    (cond ((not (external-p name "COMMON-LISP"))
+           (failed "pprint.lisp exports ~A from COMMON-LISP, which Common Lisp does not have" name))
+          ((member name had :test #'string=)
+           (failed "pprint.lisp exports ~A from COMMON-LISP, which the language has without it" name)))))
+
+;; A file of the world that is not the language itself has a package of
+;; its own, which uses COMMON-LISP. A function that it defines for itself
+;; under a name of Common Lisp's is Common Lisp's function from then on:
+;; ROOM was the pretty printer's count of the characters that its buffer
+;; has room for, and (room) an error, until the ANSI suite said so. So no
+;; file but lisp/boot.lisp defines such a name, unless it is one that the
+;; file exports from COMMON-LISP itself.
+(dolist (file (directory (merge-pathnames "lisp/*.lisp" *root*)))
+  (let ((name (pathname-name file)))
+    (unless (string= name "boot")
+      (let* ((lines (lines (file-text (format nil "lisp/~A.lisp" name))))
+             (own (exports lines)))
+        (dolist (defined (definitions lines))
+          (incf *checks*)
+          (when (and (external-p defined "COMMON-LISP")
+                     (string/= defined "SETF")   ; (defun (setf name) ...), which defines no SETF
+                     (not (member defined own :test #'string=)))
+            (failed "lisp/~A.lisp defines ~A for itself, which is a name of Common Lisp's" name defined)))))))
 
 ;; A transcript, as tools/boottest.sh types one at a kernel: the lines
 ;; that begin with "> ", and with two spaces for a form that goes on, are
@@ -2101,11 +2136,246 @@
   ;; keywords, and that a change or an update which fails leaves the instance as it was. What is left for here
   ;; is where SBCL does something else. A class is no instance to be given another class, although its own
   ;; class has STANDARD-OBJECT above it and the method fits: SBCL goes through with it, and the class is gone.
-  (check '("error: CHANGE-CLASS gives another class to an instance of a class that DEFCLASS defined, and #<STANDARD-CLASS LENDING> is not one")
+  (check '("error: CHANGE-CLASS cannot give a class another class: #<STANDARD-CLASS LENDING> stays one of STANDARD-CLASS")
          (ours "(change-class (find-class 'lending) 'owing)"))
   (check '("(LENDING STANDARD-CLASS NIL)")
          (ours "(list (class-name (find-class 'lending)) (class-name (class-of (find-class 'lending)))
                       (slot-boundp (make-instance 'lending) 'due))"))
+  ;; Classes of classes (:METACLASS, and the generic functions of the metaobject protocol; Julio's issue
+  ;; #299). The transcript asks both systems for what a program does with them. Left for here is what
+  ;; lisp/clos.lisp refuses in its own words where SBCL goes another way: SBCL gives a class that is defined
+  ;; again with another :METACLASS that class, by CHANGE-CLASS, and lets STANDARD-CLASS be the class of an
+  ;; instance that was made as no class. What a method of the protocol gives is looked at before a class
+  ;; keeps it, and a class that could not be worked out has no name.
+  (check '("error: SATCHEL is a class already, of the class TALLIED: it cannot be defined again as one of STANDARD-CLASS")
+         (ours "(defclass satchel () ())"))
+  (check '("error: STANDARD-CLASS is a class already, and not one that DEFCLASS defined: it cannot be defined again")
+         (ours "(defclass standard-class () ())"))
+  (check '("error: WHEEL is defined already, and not as a kind of STANDARD-CLASS: its instances cannot become classes")
+         (ours "(defclass wheel (standard-class) ())"))
+  (check '("error: TALLIED is defined already, as a kind of STANDARD-CLASS: its instances cannot stop being classes")
+         (ours "(defclass tallied () ())"))
+  (check '("\"CHANGE-CLASS cannot make a class of\"")
+         (ours "(handler-case (change-class (make-instance 'wheel) 'tallied)
+                  (error (c) (subseq (princ-to-string c) 0 35)))"))
+  (check '("error: CHANGE-CLASS cannot give a class another class: <a tallied SATCHEL> stays one of TALLIED")
+         (ours "(change-class (find-class 'satchel) 'sparse)"))
+  (check '("error: (:INITARGS (:X)) is no slot of a class: keywords and values in turn are, :NAME and the name of the slot among them")
+         (ours "(make-instance 'standard-class :direct-slots (list (list :initargs '(:x))))"))
+  (check '("error: a slot of a class with :LOCKED, which is not here yet")
+         (ours "(make-instance 'standard-class :direct-slots (list (list :name 'x :locked t)))"))
+  (check '("error: the :INITFUNCTION of the slot X is 1, which is no function")
+         (ours "(make-instance 'standard-class :direct-slots (list (list :name 'x :initform 1 :initfunction 1)))"))
+  ;; DOCUMENTATION and DESCRIBE where SBCL does otherwise, and DESCRIBE's own words, which are this system's:
+  ;; a line that says what the object is, the text of its definition under it, and what it is made of. A
+  ;; name as a STRUCTURE has the text of a structure only, the kinds SETF and COMPILER-MACRO keep what they
+  ;; are given, and a :DOCUMENTATION that is no text is refused everywhere.
+  (ours "(defun described (object) (substitute #\\| #\\Newline (with-output-to-string (stream) (describe object stream))))
+         (defun described-after (object) (let ((text (described object))) (subseq text (1+ (position #\\| text)))))
+         (define-method-combination longest-of :operator max :documentation \"The largest of the values.\")
+         (defgeneric stretch-of (thing) (:method-combination longest-of) (:documentation \"How far a thing reaches.\"))
+         (defclass docket () ((seat :initarg :seat :reader seat :documentation \"Where its holder sits.\") (row :initform 1) (note) (sold :allocation :class :initform 0)) (:documentation \"A ticket for one seat.\"))
+         (defmethod stretch-of longest-of ((thing docket)) \"As far as its row.\" 3)
+         (defmethod stretch-of longest-of ((thing integer)) thing)
+         (deftype small-270 () \"A small number.\" '(integer 0 9))
+         (defclass counted-270 (standard-class) ((made :initform 0 :accessor made)))
+         (defmethod clara.mop:validate-superclass ((class counted-270) (above standard-class)) t)
+         (defclass stub-270 () ((n)) (:metaclass counted-270) (:documentation \"A stub.\"))
+         (define-method-combination both-270 (&optional order) ((around (:around) :description \"the methods that go round\") (rest () :order order :description \"the others\")) \"Both kinds.\" (list 'progn (list 'call-method (first rest))))
+         (defun bare-270 (x) x)")
+  (check '("\"#<STANDARD-GENERIC-FUNCTION STRETCH-OF (2)> is a generic function.|  How far a thing reaches.|Its parameters: (THING)|Its methods are put together by LONGEST-OF.|Its methods:|  LONGEST-OF (INTEGER)|  LONGEST-OF (DOCKET)|    As far as its row.|\"")
+         (ours "(described #'stretch-of)"))
+  (check '("\"#<STANDARD-CLASS DOCKET> is a class, an instance of the class STANDARD-CLASS.|  A ticket for one seat.|It is a kind of: STANDARD-OBJECT|Its precedence list: DOCKET STANDARD-OBJECT T|Its instances have these slots:|  SEAT  Where its holder sits.|  ROW|  NOTE|  SOLD|\"")
+         (ours "(described (find-class 'docket))"))
+  (check '("\"Its slots:|  SEAT  12|  ROW   1|  NOTE  has no value|  SOLD  0, which the class keeps|\"")
+         (ours "(described-after (make-instance 'docket :seat 12))"))
+  (check '("\"#<STANDARD-METHOD STRETCH-OF LONGEST-OF (DOCKET)> is a method of the generic function STRETCH-OF.|  As far as its row.|Its parameters: (THING)|\"")
+         (ours "(described (find-if (lambda (method) (documentation method t)) (clara.mop:generic-function-methods #'stretch-of)))"))
+  (check '("\"#<SLOT SEAT> is a slot of a class.|  Where its holder sits.|It is filled by: :SEAT|It is read by: SEAT|\"")
+         (ours "(described (first (clara.mop:class-direct-slots (find-class 'docket))))"))
+  (check '("\"#<SLOT SOLD> is a slot of a class.|It begins as: 0|The class keeps it, and not each instance.|\"")
+         (ours "(described (fourth (clara.mop:class-direct-slots (find-class 'docket))))"))
+  (check '("\"#<METHOD-COMBINATION LONGEST-OF> is a method combination.|  The largest of the values.|The values of the methods go to MAX.|\"")
+         (ours "(described (clara.mop:generic-function-method-combination #'stretch-of))"))
+  (check '("\"#<METHOD-COMBINATION BOTH-270> is a method combination.|  Both kinds.|Its groups of methods:|  AROUND  the methods that go round|  REST    the others|\"")
+         (ours "(described (get 'both-270 'method-combination))"))
+  (check '("\"It names the function #<STANDARD-GENERIC-FUNCTION STRETCH-OF (2)>.|  How far a thing reaches.|\"")
+         (ours "(described-after 'stretch-of)"))
+  (check '("\"It names the class #<STANDARD-CLASS DOCKET>.|  A ticket for one seat.|\"")
+         (ours "(described-after 'docket)"))
+  (check '("\"It names a method combination.|  The largest of the values.|\"")
+         (ours "(described-after 'longest-of)"))
+  (check '("\"It names a type.|  A small number.|\"")
+         (ours "(described-after 'small-270)"))
+  (check '("\"CAR is a symbol of the package COMMON-LISP, which exports it.|It names the function #<FUNCTION CAR>.|\"")
+         (ours "(described 'car)"))
+  (check '("\"WHEN is a symbol of the package COMMON-LISP, which exports it.|It names a macro.|\"")
+         (ours "(described 'when)"))
+  (check '("\"*PRINT-BASE* is a symbol of the package COMMON-LISP, which exports it.|Its value is 10.|\"")
+         (ours "(described '*print-base*)"))
+  (check '("\":KEY is a keyword.|\"")
+         (ours "(described :key)"))
+  (check '("\"#:LOOSE is a symbol of no package.|\"")
+         (ours "(described (make-symbol \"LOOSE\"))"))
+  (check '("\"NIL is a symbol of the package COMMON-LISP, which exports it.|Its value is NIL.|\"")
+         (ours "(described nil)"))
+  (check '("\"12 is an instance of the class FIXNUM.|\"")
+         (ours "(described 12)"))
+  (check '("\"\\\"abc\\\" is an instance of the class STRING.|It has 3 characters.|\"")
+         (ours "(described \"abc\")"))
+  (check '("\"#\\\\a is an instance of the class CHARACTER.|Its code is 97.|\"")
+         (ours "(described #\\a)"))
+  (check '("\"(1 2 3) is an instance of the class CONS.|It is a list of 3 elements.|\"")
+         (ours "(described '(1 2 3))"))
+  (check '("\"(1 . 2) is an instance of the class CONS.|\"")
+         (ours "(described '(1 . 2))"))
+  (check '("\"#(1 2) is an instance of the class VECTOR.|It has 2 elements.|\"")
+         (ours "(described (vector 1 2))"))
+  (check '("\"#2A((0 0 0) (0 0 0)) is an instance of the class ARRAY.|Its dimensions: (2 3)|\"")
+         (ours "(described (make-array '(2 3)))"))
+  (check '("\"#*000 is an instance of the class BIT-VECTOR.|It has 3 elements, each of the type BIT.|\"")
+         (ours "(described (make-array 3 :element-type 'bit))"))
+  (check '("\"It has 0 entries, and compares its keys by EQL.|\"")
+         (ours "(described-after (make-hash-table))"))
+  (check '("\"#<COUNTED-270 STUB-270> is a class, an instance of the class COUNTED-270.|  A stub.|It is a kind of: STANDARD-OBJECT|Its precedence list: STUB-270 STANDARD-OBJECT T|Its instances have these slots:|  N|Its own slots, as an instance:|  MADE  0|\"")
+         (ours "(described (find-class 'stub-270))"))
+  (check '("\"#<BUILT-IN-CLASS INTEGER> is a class, an instance of the class BUILT-IN-CLASS.|It is a kind of: RATIONAL|Its precedence list: INTEGER RATIONAL REAL NUMBER T|\"")
+         (ours "(described (find-class 'integer))"))
+  (check '("\"  No longer bare.|\"")
+         (ours "(progn (setf (documentation 'bare-270 'function) \"No longer bare.\") (let ((text (described 'bare-270))) (subseq text (search \"  No\" text))))"))
+  (check '("\"|  Where the keywords live.|\"")
+         (ours "(progn (setf (documentation (find-package \"KEYWORD\") t) \"Where the keywords live.\") (let ((text (described (find-package \"KEYWORD\")))) (subseq text (position #\\| text) (search \"It exports\" text))))"))
+  (check '("(NIL \"A ticket for one seat.\" \"A small number.\" NIL)")
+         (ours "(list (documentation 'docket 'structure) (documentation 'docket 'type) (documentation 'small-270 'type) (documentation 'small-270 'structure))"))
+  (check '("(\"f\" \"s\" \"c\" \"v\" NIL NIL NIL)")
+         (ours "(progn (setf (documentation 'unbound-270 'function) \"f\" (documentation 'unbound-270 'setf) \"s\" (documentation 'unbound-270 'compiler-macro) \"c\" (documentation 'unbound-270 'variable) \"v\" (documentation '(setf unbound-270) 'function) \"sf\") (mapcar (lambda (kind) (documentation 'unbound-270 kind)) '(function setf compiler-macro variable type structure nothing)))"))
+  (check '("(NIL \"sf\" NIL)")
+         (ours "(progn (setf (documentation 'unbound-270 'variable) nil) (list (documentation 'unbound-270 'variable) (documentation '(setf unbound-270) 'function) (documentation '(setf unbound-270) 'variable)))"))
+  (check '("\"A small number.\"")
+         (ours "(progn (deftype small-270 () '(integer 0 9)) (documentation 'small-270 'type))"))
+  (check '("(NIL NIL \"x\" NIL)")
+         (ours "(list (documentation (clara.mop:generic-function-method-combination #'print-object) t) (documentation 'standard 'method-combination) (setf (documentation 'no-combination-270 'method-combination) \"x\") (documentation 'no-combination-270 'method-combination))"))
+  (check '("error: DEFGENERIC of WRONG-270 with the :DOCUMENTATION 12, which is no text")
+         (ours "(defgeneric wrong-270 (x) (:documentation 12))"))
+  (check '("error: the class WRONG-270 with the :DOCUMENTATION 12, which is no text")
+         (ours "(make-instance 'standard-class :name 'wrong-270 :documentation 12)"))
+  (check '("error: the slot A with the :DOCUMENTATION 12, which is no text")
+         (ours "(make-instance 'standard-class :name 'wrong-270 :direct-slots '((:name a :documentation 12)))"))
+  (check '("WRONG-270")
+         (ours "(define-method-combination wrong-270 () ((all ())) \"Only this.\")"))
+  (check '("NIL")
+         (ours "(documentation 'wrong-270 'method-combination)"))
+  ;; FIND-METHOD, REMOVE-METHOD, ADD-METHOD and ENSURE-GENERIC-FUNCTION where SBCL does otherwise. A method
+  ;; that is one of the generic function's already is there, and ADD-METHOD has nothing to do. A method that
+  ;; was taken out is written with the name of the generic function that it was last one of. A generic
+  ;; function that ENSURE-GENERIC-FUNCTION made without a lambda list has none until its first method says
+  ;; it. And ENSURE-GENERIC-FUNCTION refuses what it cannot keep, in this system's words.
+  (ours "(defgeneric reach-263 (thing))
+         (defmethod reach-263 ((thing string)) (length thing))
+         (defparameter *reach-263* (find-method #'reach-263 nil (list (find-class 'string))))")
+  (check '("(#<STANDARD-GENERIC-FUNCTION REACH-263 (1)> 1)")
+         (ours "(list (add-method #'reach-263 *reach-263*) (length (clara.mop:generic-function-methods #'reach-263)))"))
+  (check '("(#<STANDARD-GENERIC-FUNCTION REACH-263 (0)> #<STANDARD-METHOD REACH-263 (STRING)> NIL)")
+         (ours "(list (remove-method #'reach-263 *reach-263*) *reach-263* (clara.mop:method-generic-function *reach-263*))"))
+  (check '("(#<STANDARD-METHOD SPAN-263 (STRING)> 4 T)")
+         (ours "(progn (defgeneric span-263 (thing))
+                       (add-method #'span-263 *reach-263*)
+                       (list *reach-263* (span-263 \"four\") (eq (clara.mop:method-generic-function *reach-263*) #'span-263)))"))
+  (check '("(NIL (A &OPTIONAL B))")
+         (ours "(progn (ensure-generic-function 'later-263)
+                       (list (clara.mop:generic-function-lambda-list #'later-263)
+                             (progn (defmethod later-263 ((a integer) &optional (b 2)) (list a b))
+                                    (clara.mop:generic-function-lambda-list #'later-263))))"))
+  (check '("error: a method of LATER-263 with the parameters (A): the generic function has (A &OPTIONAL B)")
+         (ours "(defmethod later-263 ((a string)) a)"))
+  (check '("(2 1)")
+         (ours "(progn (defclass shelf-263 () ((depth :accessor depth-263 :initform 1)))
+                       (list (length (clara.clos::class-accessors (find-class 'shelf-263)))
+                             (progn (remove-method #'depth-263 (find-method #'depth-263 nil (list (find-class 'shelf-263))))
+                                    (length (clara.clos::class-accessors (find-class 'shelf-263))))))"))
+  (check '("(1 0)")
+         (ours "(progn (defgeneric total-263 (x) (:method-combination +))
+                       (defmethod total-263 + ((x integer)) 1)
+                       (list (length (clara.mop:generic-function-methods #'total-263))
+                             (progn (ensure-generic-function 'total-263 :method-combination (clara.mop:generic-function-method-combination #'reach-263))
+                                    (length (clara.mop:generic-function-methods #'total-263)))))"))
+  (check '("(T T T)")
+         (ours "(list (eq (add-method #'span-263 *reach-263*) #'span-263) (eq (remove-method #'span-263 *reach-263*) #'span-263)
+                      (eq (ensure-generic-function 'span-263 :documentation \"How far.\") #'span-263))"))
+  (check '("error: a method of SAID-263 with the parameters (A): the generic function has (A B)")
+         (ours "(progn (ensure-generic-function 'said-263)
+                       (ensure-generic-function 'said-263 :lambda-list '(a b))
+                       (defmethod said-263 ((a integer)) a))"))
+  (check '("error: ENSURE-GENERIC-FUNCTION of REACH-263 with the :DOCUMENTATION 12, which is no text")
+         (ours "(ensure-generic-function 'reach-263 :documentation 12)"))
+  (check '("error: ENSURE-GENERIC-FUNCTION of REACH-263 with (:ARGUMENT-PRECEDENCE-ORDER NOBODY): it names each of (THING) once, the parameters that must get an argument")
+         (ours "(ensure-generic-function 'reach-263 :argument-precedence-order '(nobody))"))
+  (check '("error: ENSURE-GENERIC-FUNCTION of REACH-263 with the :METHOD-CLASS STANDARD-CLASS: every one is a STANDARD-METHOD here")
+         (ours "(ensure-generic-function 'reach-263 :method-class 'standard-class)"))
+  (check '("error: ENSURE-GENERIC-FUNCTION of REACH-263 with the :METHOD-COMBINATION PROGN, which is no method combination: CLARA.MOP:GENERIC-FUNCTION-METHOD-COMBINATION gives one")
+         (ours "(ensure-generic-function 'reach-263 :method-combination 'progn)"))
+  (check '("error: (:X 1) is no default of a keyword: (keyword form function) is one")
+         (ours "(make-instance 'standard-class :direct-default-initargs (list (list :x 1)))"))
+  (check '("error: an instance of STANDARD-CLASS cannot be made with :COLOUR: no slot is filled by it, and no method takes it")
+         (ours "(make-instance 'standard-class :colour 1)"))
+  (check '("(<a tallied LOOSE> 1 0 NIL LOOSE)")
+         (ours "(let ((class (make-instance 'tallied :name 'loose :shelf 1)))
+                  (list class (shelf class) (made class) (find-class 'loose nil) (class-name (class-of (make-instance class)))))"))
+  (check '("error: COMPUTE-SLOTS gave (1) for the class BENT, which it cannot keep")
+         (ours "(progn (defclass crooked (standard-class) ())
+                       (defmethod clara.mop:validate-superclass ((class crooked) (above standard-class)) t)
+                       (defmethod clara.mop:compute-slots ((class crooked)) (list 1))
+                       (defclass bent () () (:metaclass crooked)))"))
+  (check '("NIL") (ours "(find-class 'bent nil)"))
+  (check '("error: COMPUTE-CLASS-PRECEDENCE-LIST gave (#<STANDARD-CLASS STANDARD-OBJECT> #<BUILT-IN-CLASS T>) for the class BENT, which does not begin with the class")
+         (ours "(progn (defmethod clara.mop:compute-slots ((class crooked)) (call-next-method))
+                       (defmethod clara.mop:compute-class-precedence-list ((class crooked)) (cdr (call-next-method)))
+                       (defclass bent () () (:metaclass crooked)))"))
+  (check '("error: (:A 1) is no default of a keyword: (keyword form function) is one")
+         (ours "(progn (defmethod clara.mop:compute-class-precedence-list ((class crooked)) (call-next-method))
+                       (defmethod clara.mop:compute-default-initargs ((class crooked)) (list (list :a 1)))
+                       (defclass bent () () (:metaclass crooked)))"))
+  (check '("1")
+         (ours "(progn (defmethod clara.mop:compute-default-initargs ((class crooked)) (call-next-method))
+                       (defclass bent () ((a :initform 1 :reader bent-a)) (:metaclass crooked))
+                       (bent-a (make-instance 'bent)))"))
+  ;; A class that could not be worked out when it was defined again is worked out when it is next looked
+  ;; at, and has then what the definition said.
+  (check '("2")
+         (ours "(progn (defmethod clara.mop:compute-slots ((class crooked)) (list 1))
+                       (ignore-errors (defclass bent () ((b :initform 2)) (:metaclass crooked)))
+                       (defmethod clara.mop:compute-slots ((class crooked)) (call-next-method))
+                       (slot-value (make-instance 'bent) 'b))"))
+  (check '("error: BENT is a class already, of the class CROOKED: it cannot be defined again as one of TALLIED")
+         (ours "(clara.mop:ensure-class 'bent :metaclass 'tallied)"))
+  (check '("error: A is not a slot of a class")
+         (ours "(clara.mop:slot-value-using-class (find-class 'bent) (make-instance 'bent) 'a)"))
+  (check '("(NIL NIL NIL NIL (WHEEL STANDARD-OBJECT T))")
+         (ours "(list (clara.mop:finalize-inheritance (find-class 'bent)) (clara.mop:finalize-inheritance (find-class 'wheel))
+                      (mapcar #'clara.mop:slot-definition-name (clara.mop:compute-slots (find-class 'wheel)))
+                      (clara.mop:compute-default-initargs (find-class 'wheel))
+                      (mapcar #'class-name (clara.mop:compute-class-precedence-list (find-class 'wheel))))"))
+  (check '("error: ALLOCATE-INSTANCE makes an instance of a class that DEFCLASS defined, and INTEGER is not one")
+         (ours "(clara.mop:class-prototype (find-class 'integer))"))
+  ;; A class of a class of a program's is an instance of that class, and is brought up to it when that class
+  ;; is defined again: the generic function is given the class, with what came and what went.
+  (check '("(NEW (HAMPER (EXTRA) (SHELF) (SHELF NIL)))")
+         (ours "(progn (defmethod update-instance-for-redefined-class :after ((class tallied) added discarded plist &rest initargs)
+                         (declare (ignore initargs))
+                         (setq *log* (list (class-name class) added discarded plist)))
+                       (defclass tallied (standard-class)
+                         ((made :initform 0 :accessor made) (note :initform 'newest :reader note) (extra :initform 1)))
+                       (list (note (find-class 'hamper)) *log*))"))
+  (check '("(RIM WHEEL NIL)")
+         (ours "(progn (reinitialize-instance (find-class 'wheel) :name 'rim)
+                       (list (class-name (find-class 'wheel)) (setf (class-name (find-class 'wheel)) 'wheel)
+                             (find-class 'rim nil)))"))
+  (check '("((STANDARD-OBJECT) OPEN NIL)")
+         (ours "(progn (reinitialize-instance (find-class 'hamper) :direct-superclasses (list (find-class 'standard-object)))
+                       (list (mapcar #'class-name (clara.mop:class-direct-superclasses (find-class 'hamper)))
+                             (lid (make-instance 'hamper)) (slot-exists-p (make-instance 'hamper) 'strap)))"))
+  (check '("error: the slot NOTE of <a tallied HAMPER> has no value")
+         (ours "(progn (slot-makunbound (find-class 'hamper) 'note) (note (find-class 'hamper)))"))
   ;; What the instance was is an instance like any other here, of the class that it had, with the slots that it
   ;; had and what they held, and a method can keep it. In SBCL it is gone when CHANGE-CLASS has come back, and
   ;; a look at it then is an error, or the end of SBCL: so this is not asked there.
@@ -2576,13 +2846,13 @@
 (flet ((ours (control &rest arguments)
          (handler-case (apply #'our-format control arguments)
            (error (condition) (princ-to-string condition)))))
-  ;; There is no pretty printer. SBCL's does nothing for the first two when nothing is printed
-  ;; prettily, calls a function for the third, and writes a list for the last two.
-  (check "FORMAT does not know the directive #\\_ in \"a~_b\"" (ours "a~_b"))
-  (check "FORMAT does not know the directive #\\I in \"a~2ib\"" (ours "a~2ib"))
-  (check "FORMAT does not know the directive #\\/ in \"~/pprint-linear/\"" (ours "~/pprint-linear/" '(1 2)))
-  (check "FORMAT has no pretty printer, which the ~:T in \"a~8:tb\" is for" (ours "a~8:tb"))
-  (check "FORMAT has no pretty printer, which the ~< to ~:> in \"~<~a ~a~:>\" is for" (ours "~<~a ~a~:>" '(1 2)))
+  ;; The pretty printer's directives are in tools/format.txt, where SBCL answers them as this file
+  ;; does. What Common Lisp refuses of them is refused in this file's own words.
+  (check "FORMAT finds a ~_ and a ~< with a ~:; in \"~<X~:;Y~>~_\", and the two cannot be in one control string"
+         (ours "~<X~:;Y~>~_"))
+  (check "FORMAT finds a ~W between a ~< and its ~> in \"~< ~W ~>\", where there can be none" (ours "~< ~W ~>" nil))
+  (check "FORMAT finds a directive in the prefix of a ~< to ~:> in \"~<~A~;~A~:>\", which is text and no more"
+         (ours "~<~A~;~A~:>" '(1 2)))
   ;; What is no integer is written by ~X as by ~A, with the radix in *PRINT-BASE*: the integers inside
   ;; it are in that radix, as SBCL writes them (issue #203).
   (check "(FF TEN) (11111111 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))
@@ -3096,8 +3366,35 @@
              (failed "the compiler takes ~A with ~A to ~A parts, and the evaluator with ~A to ~A"
                      (second parts) (second known) (third known) (fourth parts) (fifth parts)))))))
 
-(check '(clara.compiler::compile-lambda clara.compiler::list-function clara.compiler:evaluate)
+(check '(clara.compiler::compile-lambda clara.compiler::list-function clara.compiler:evaluate
+         clara.compiler::function-text)
        (clara.host:provided-compiler))
+
+;; A compiled function keeps the text that its body began with, for
+;; DOCUMENTATION: a string that a form follows, after the declarations or
+;; among them. A string that is the last form is the value, and a string
+;; that the function only uses is none of its text.
+(check "Adds one."
+       (clara.compiler::function-text
+        (clara.compiler::compile-lambda '(lambda (x) "Adds one." (declare (fixnum x)) (+ x 1)) 'texted)))
+(check 8 (funcall (clara.compiler::compile-lambda '(lambda (x) "Adds one." (+ x 1)) 'texted) 7))
+(check "After a declaration."
+       (clara.compiler::function-text
+        (clara.compiler::compile-lambda '(lambda (x) (declare (ignore x)) "After a declaration." 1))))
+(check '(nil "the value")
+       (let ((function (clara.compiler::compile-lambda '(lambda () "the value"))))
+         (list (clara.compiler::function-text function) (funcall function))))
+(check '(nil (1 "TEXT"))
+       (let ((function (clara.compiler::compile-lambda '(lambda (x) (list x "TEXT")))))
+         (list (clara.compiler::function-text function) (funcall function 1))))
+(check '(nil "Inside.")
+       (let ((function (clara.compiler::compile-lambda '(lambda () (lambda () "Inside." 1)))))
+         (list (clara.compiler::function-text function)
+               (clara.compiler::function-text (funcall function)))))
+(check '(nil (note . "No text."))
+       (let ((function (clara.compiler::compile-lambda '(lambda () '(note . "No text.")))))
+         (list (clara.compiler::function-text function) (funcall function))))
+(check nil (clara.compiler::function-text #'car))
 
 ;; The instructions after FAIL stand for functions in C, each under the
 ;; name of its function, which it calls when it cannot do the work itself:
@@ -3662,6 +3959,18 @@
                (let ((listing (with-output-to-string (*standard-output*) (clara.compiler::list-function after))))
                  (subseq listing 0 (position #\Newline listing))))))
 (check-condition error (clara.native:translate #'car))
+;; TRANSLATE and TRANSLATED-P take the name of a function too, a symbol or (SETF symbol): they ask FDEFINITION.
+(check '(nil (setf probe-275) t probe-275 t)
+       (let ((clara.native:*translate* nil))
+         (setf (fdefinition '(setf probe-275)) (clara.compiler::compile-lambda '(lambda (new x) (list new x)) 'probe-275)
+               (fdefinition 'probe-275) (clara.compiler::compile-lambda '(lambda (x) x) 'probe-275))
+         (list (clara.native:translated-p '(setf probe-275))
+               (clara.native:translate '(setf probe-275))
+               (clara.native:translated-p '(setf probe-275))
+               (clara.native:translate 'probe-275)
+               (clara.native:translated-p 'probe-275))))
+(check-condition error (clara.native:translated-p '(setf never-275)))
+(check-condition type-error (clara.native:translate 12))
 
 ;; What the translation gains by not pushing what is taken off again, by a
 ;; comparison and its jump as one, and by one way to the machine for a

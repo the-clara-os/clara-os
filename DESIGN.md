@@ -2609,7 +2609,8 @@ architectures (kernel/vm.c).
   of them. Only a class that DEFCLASS made can have a class below it,
   and there is one kind of such class: of the metaobject protocol there
   are the readers (below, since 0.0.76), and not the half that makes
-  other kinds of class (#299).
+  other kinds of class (#299). (Classes of classes are there since
+  0.0.183: "Classes of classes", below.)
 - MAKE-INSTANCE refuses a keyword that fills no slot and that no method
   of INITIALIZE-INSTANCE or SHARED-INITIALIZE takes, as the standard has
   it: that is what finds a keyword that was typed wrongly.
@@ -2796,7 +2797,8 @@ architectures (kernel/vm.c).
   protocol is not here: classes of classes (`:metaclass`) and the
   generic functions that such a class has methods for, which would make
   generic functions of what this file calls directly, the look at a
-  slot among it (#299). Nor is every reader: a class does not know
+  slot among it (#299; there since 0.0.183 for a class of a class of a
+  program's, "Classes of classes", below). Nor is every reader: a class does not know
   the classes below it or the methods that are for it, so there is no
   `class-direct-subclasses` and no `specializer-direct-methods` (#300).
 - A name has one function, and a generic function does not take the
@@ -4087,7 +4089,8 @@ architectures (kernel/vm.c).
   does one of the things it is for. They came with the numbers, in
   0.0.108 ("What a small language model asked for", below). `~_`, `~I`,
   `~/`, `~:T` and a `~<` that ends in `~:>`
-  are the pretty printer's, and there is none. Each of them is refused,
+  are the pretty printer's, and there was none until 0.0.180 ("The
+  pretty printer", below). Each of them was refused,
   in the words that an unknown directive always was, or, for the last
   two, with the reason, since their letters are known. So were a
   function as a control string and FORMATTER, which makes one, until
@@ -5255,7 +5258,8 @@ things to choose: which floats, who does the sums, and what is written.
   a float were #405, which 0.0.174 closed, and the constants,
   MOST-POSITIVE-SINGLE-FLOAT and the others, #407, which 0.0.168
   closed. What takes a float apart, DECODE-FLOAT and its
-  relations (#406). `*READ-DEFAULT-FLOAT-FORMAT*`: a number
+  relations, was #406, which 0.0.181 closed.
+  `*READ-DEFAULT-FLOAT-FORMAT*`: a number
   without a letter is always a single float (#408). The directives
   of FORMAT for a number with a fraction came with 0.0.108 (#200,
   "What a small language model asked for" below). SLEEP takes whole
@@ -5283,6 +5287,8 @@ chose the digit, with a list of the exceptions.
   EXPT with a float as the number or as the power, SIN, COS, TAN, the
   constant PI, and ISQRT. Not ASIN, ACOS, ATAN and the six hyperbolic
   ones, which have an issue: nothing that asked for these asks for them.
+  (They are there since 0.0.182: "The arcs and the hyperbolic
+  functions", below.)
 - **SBCL's steps, and the nearest float.** SBCL does not work these out.
   It makes its number a double float, asks the C library of the computer
   that it runs on, and makes the answer a single float again unless it
@@ -5485,8 +5491,37 @@ is being loaded, and FORMAT for a number with a fraction.
   so they want the object system, which every world has once it is
   made; a structure with one that is defined in a file loaded before
   lisp/clos.lisp cannot be. A slot's `:type` is read and not held
-  (#420), and `:type`, `:named` and `:initial-offset`, which make a
-  structure a list or a vector, are refused by name (#421).
+  (#420).
+- **A structure with a `:type` is a list or a vector, and only its own
+  functions know.** `(:type list)`, `(:type vector)` and `(:type
+  (vector element-type))` make DEFSTRUCT define a constructor that
+  calls LIST, VECTOR or MAKE-ARRAY, readers that call NTH or AREF, and
+  COPY-SEQ under the copier's name (issue #421, 0.0.179).
+  - The name is no type. TYPEP, the printer and the object system see
+    a list or a vector, so `:print-function` and `:print-object` are
+    refused beside a `:type`: nothing would call them.
+  - The layout is on the name's property list under `%TYPED`, apart
+    from `%STRUCTURE`: the representation, the type of the elements,
+    the length, where each name stands, and each slot with its index.
+    `:include` reads the other structure's layout from there, and
+    refuses one with no `:type` or with another.
+  - `:named` puts the name where the layout says, after the free
+    elements of `:initial-offset`. The predicate asks for a list or a
+    vector that is long enough and has the name there. A vector whose
+    elements cannot be a symbol cannot be `:named`, and DEFSTRUCT says
+    so.
+  - A free element holds NIL in a list and 0 in a vector, as SBCL's
+    do.
+  - A keyword constructor binds each slot under the slot's own name,
+    so one slot's default can name an earlier slot, as before. A name
+    that is a constant, a keyword or a special variable cannot be
+    bound that way, and such a slot gets a new symbol with the keyword
+    of its name. CLARA:VARIABLE-KIND tells them apart when DEFSTRUCT
+    expands. A new symbol for every slot was the simpler rule, and it
+    cost the GC stress boot 2,260 collections more for boot.lisp
+    alone.
+  - An option that DEFSTRUCT does not know is an error now. It was
+    passed over, which hid a misspelt `:include`.
 - **LOOP with its keywords is a file of its own**, lisp/loop.lisp,
   handed over as the directives of FORMAT are (CLARA:PROVIDE-LOOP). The
   macro in lisp/boot.lisp does the LOOP whose forms are all lists, as it
@@ -5556,7 +5591,7 @@ is being loaded, and FORMAT for a number with a fraction.
   evaluator's texts are twenty: what C does, and one form for each of
   the rest.
 - **What it left** is in the issues: a slot's type (#420), structures
-  that are lists or vectors (#421), the symbols of a package in a LOOP
+  that are lists or vectors (#421, there since 0.0.179), the symbols of a package in a LOOP
   (#422), pathnames (#423), `:initial-contents` and `:element-type` for
   MAKE-ARRAY and a string with a fill pointer (#424), and the functions
   of a hash table that say how large it is (#425).
@@ -7970,7 +8005,9 @@ ten of the seventeen variables that were missing.
   (#408), and the pretty printer's `*PRINT-PRETTY*`, `*PRINT-LINES*`,
   `*PRINT-MISER-WIDTH*`, `*PRINT-RIGHT-MARGIN*` and
   `*PRINT-PPRINT-DISPATCH*` (#201). Nothing would read them, and a
-  variable that nothing reads is not defined here (#395).
+  variable that nothing reads is not defined here (#395). The pretty
+  printer's five came with it in 0.0.180 ("The pretty printer", below),
+  and WITH-STANDARD-IO-SYNTAX binds nineteen since.
 - **WITH-STANDARD-IO-SYNTAX binds fourteen** of the standard's
   twenty-one. `*PRINT-READABLY*` is T inside it, as the standard says.
   `(with-standard-io-syntax (prin1-to-string #'car))` gave `"#<FUNCTION
@@ -8013,7 +8050,9 @@ ten of the seventeen variables that were missing.
   writes. Any other value asks for a pretty printer or for
   `*PRINT-CIRCLE*`, and silence would print something else than the call
   asked for. `:PPRINT-DISPATCH` is no keyword here: its value is a table
-  of the pretty printer's, and there is none to give.
+  of the pretty printer's, and there is none to give. Since 0.0.180 only
+  `:CIRCLE` is such a keyword: the other four and `:PPRINT-DISPATCH`
+  bind the pretty printer's variables ("The pretty printer", below).
 
 ### `*PRINT-READABLY*`
 
@@ -8521,7 +8560,7 @@ error. Now an integer is as long as it needs to be.
 - Ratios were #282, which 0.0.159 closed, and complex numbers #437,
   which 0.0.160 closed.
   ROUND and CEILING were #405, which 0.0.174 closed, and what takes a
-  float apart is #406.
+  float apart was #406, which 0.0.181 closed.
 
 ### How I checked it
 
@@ -8767,8 +8806,8 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
 - #409: SLEEP takes whole seconds, and #209: a time zone is a whole
   number of hours. A ratio can say both now.
 - Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING
-  were #405, which 0.0.174 closed; what takes a float apart is #406, and
-  ATAN is #415.
+  were #405, which 0.0.174 closed; what takes a float apart was #406,
+  which 0.0.181 closed, and ATAN was #415, which 0.0.182 closed.
 
 ### How I checked it
 
@@ -8971,7 +9010,8 @@ CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
 ### Where it differs from SBCL
 
 - **SIN, COS and TAN refuse a complex number** (#525). SBCL makes them
-  of the hyperbolic functions, which are #415.
+  of the hyperbolic functions, which are #415. (They take one since
+  0.0.182, which has both.)
 - **A double float can differ in its last digit.** For a double float
   SBCL has what the C library of its computer says: `hypot` for ABS,
   `atan2` for PHASE, `cos` and `sin` for CIS and EXP, `log` and `pow`.
@@ -8997,6 +9037,8 @@ CIS, the type COMPLEX, and SQRT and LOG of a number below zero.
 - #415: ASIN, ACOS, ATAN and the hyperbolic functions. float.c has the
   arc tangent of two numbers now (`lisp_float_arctangent`), for PHASE
   and LOG.
+
+Both are there since 0.0.182.
 - #405: ROUND and CEILING, which 0.0.174 closed. #408:
   `*READ-DEFAULT-FLOAT-FORMAT*`.
 - #306 asked for names of types. The manual still said that there is no
@@ -9600,7 +9642,7 @@ tenth changes nothing in the system.
     SBCL already, and the self-test holds each constant against a sum
     that defines it.
   - Bits put together in C. That needs a primitive that nothing else
-    wants before DECODE-FLOAT comes (#406).
+    wants before DECODE-FLOAT comes (#406, there since 0.0.181).
 - **An epsilon is the standard's**: the smallest float that changes 1.0
   when it is added, and for the negative one when it is taken off. SBCL
   has the same numbers.
@@ -9828,8 +9870,8 @@ tenth changes nothing in the system.
   `:documentation` says.
 - #505: READ-BYTE and WRITE-BYTE, and with them READ-SEQUENCE and
   WRITE-SEQUENCE of bytes (there since 0.0.178).
-- #406: what takes a float apart. #494: GETF as a place, inside LDB's
-  as anywhere (there since 0.0.176).
+- #406: what takes a float apart (there since 0.0.181). #494: GETF as
+  a place, inside LDB's as anywhere (there since 0.0.176).
 
 ### How I checked them
 
@@ -10189,6 +10231,528 @@ is.
   and cases until the self-test, the entries or the host tests
   noticed every one.
 - `make test` passes, 23 boots. `make sanitize` passes.
+
+## The pretty printer (decided for issue #201, 2026-12-17, 0.0.180)
+
+The issue names two ways. The first has FORMAT take the pretty
+printer's directives and do what SBCL does where nothing is printed
+prettily: a few clauses, and no pretty printer. The second is a pretty
+printer. This is the second.
+
+- **Why the second.** The first makes a control string from elsewhere
+  run, and it writes on one line what the string asks to have laid
+  out. A program that prints a long list for somebody to read wants
+  the lines. A pretty printer also gives the first way for free:
+  without `*PRINT-PRETTY*` the directives do what the first way has
+  them do.
+- **It is SBCL's, in this Lisp.** lisp/pprint.lisp follows SBCL's
+  src/code/pprint.lisp function for function: the stream with its
+  buffer and its queue, the sections, the miser's style, the tabs. That
+  is the algorithm of XP, which Common Lisp took its pretty printer
+  from. A text then breaks here where it breaks in SBCL, and SBCL can
+  answer every entry of the transcripts. An algorithm of my own would
+  have broken some lines elsewhere, and nothing would say which of the
+  two is right.
+- **`*PRINT-PRETTY*` starts NIL.** SBCL starts it T. Here every value
+  at the prompt, every line of a log and every text of a test was
+  written on one line until now, and the pretty printer takes ninety
+  times as long as the printer in C for a list of twenty numbers.
+  Whoever wants lines says so, with the variable, with `:pretty t` or
+  with PPRINT.
+- **A line is 80 characters** while `*PRINT-RIGHT-MARGIN*` is NIL, in a
+  window and on the console alike. A stream does not say how wide it
+  is, and a text that breaks by the width of the window that it was
+  written in is another text in the next one.
+- **A list is written as PPRINT-FILL writes it**, whatever its first
+  element is. SBCL has a layout for every special form and for a call
+  of a function. Those are a table of names and a function for each
+  shape, and they are a piece of their own (#558). Until then no entry
+  of tools/language.txt has a list that begins with a function's name,
+  since SBCL lays such a list out as code.
+- **A vector is written the same way**, between `#(` and `)`. A string,
+  a vector of bits, a structure, an instance and an array of more
+  dimensions are written by the printer in C, on one line (#560).
+- **A method of PRINT-OBJECT gets a string stream**, as before. The
+  printer in C asks Lisp for the texts of such objects between two
+  rounds through the object, before it knows where they will stand. So
+  a block in a method begins at column 0 (#559).
+- **Where a line begins.** The pretty printer's stream begins at the
+  column that the stream behind it is at. A string stream knows that
+  from its text. Any other stream knows it only when nothing was
+  written since its last new line (`%STREAM-COLUMN`). FORMAT has the
+  same rule for `~T` since 0.0.62. Issue #561 is for the other streams.
+- **PRIN1, PRINC and PRINT write to the stream itself** while
+  `*PRINT-PRETTY*` is true, and no longer make a string first. Inside a
+  PPRINT-LOGICAL-BLOCK the stream is the pretty printer's, and a list
+  that is written there becomes a block inside that block.
+  PRIN1-TO-STRING and PRINC-TO-STRING are in C, and C asks Lisp for the
+  text then (`%PRETTY-TEXT`).
+- **FORMAT is not done in C while `*PRINT-PRETTY*` is true.** The five
+  directives that C does write an object as the printer in C writes it.
+  lisp/format.lisp hands an `~A` or an `~S` without a field to PRINC or
+  PRIN1, and gives the pretty printer's stream to FORMAT when FORMAT
+  was called with one.
+- **`~:@>` fills at every depth.** A `~:_` follows every run of blanks
+  in the block's text, also inside a `~{`, a `~[` and a block in the
+  block. Common Lisp says "the body", and SBCL takes the control
+  string apart flat, which comes to that. The ANSI suite has five
+  tests that expect it. A prefix, a suffix and what a `~(` changes
+  stay as they are.
+- **What Common Lisp refuses is refused.** A directive of the pretty
+  printer's between a `~<` and its `~>`, and one anywhere beside a
+  `~<` to `~>` that has a `~:;`. The second needs a look through the
+  whole control string before any of it is written (`whole` in
+  lisp/format.lisp).
+- **The table.** `*PRINT-PPRINT-DISPATCH*` starts as an empty table
+  that SET-PPRINT-DISPATCH can change. WITH-STANDARD-IO-SYNTAX binds
+  another empty one that it cannot change, as in SBCL, and
+  `(copy-pprint-dispatch nil)` copies that one. Of two entries with
+  the same priority the older writes the object, as in SBCL. A type of
+  the shape `(cons (eql name))` is an entry like any other here: SBCL
+  keeps such entries in a table of their own, by the name.
+- **A function of the table that writes its own type goes round
+  without end** unless it binds `*PRINT-PRETTY*` to NIL, since the
+  printer asks the table for the object again. SBCL does the same, and
+  the manual says so.
+- **A variable that holds what it cannot hold** counts as NIL: a
+  margin that is no positive integer is 80, and lines or a miser's
+  width that are no integers set no limit. The printer refuses
+  nothing, since every error is said with it.
+- **The names are symbols of COMMON-LISP**, which the file exports from
+  there, as lisp/clos.lisp does. Its own functions are in CLARA.PPRINT,
+  which uses COMMON-LISP. A function there with a name of Common
+  Lisp's is Common Lisp's function from then on: ROOM was one for a
+  day. SBCL cannot load the file, so nothing said so before the ANSI
+  suite did. The host tests now look for such a name in every file of
+  the world.
+- **`*PRINT-LINES*` keeps room for its two dots only when it is 0.**
+  SBCL takes three columns and the suffixes off the line when the
+  number of lines written equals `*PRINT-LINES*`. It ends the text one
+  line earlier, so the two are equal only for 0. The file does the
+  same, and an entry of tools/language.txt holds both.
+
+### What I left
+
+- A layout for code (#558).
+- A method of PRINT-OBJECT on the printer's line (#559).
+- Structures and arrays of more dimensions over several lines (#560).
+- The column of a stream that is no string stream (#561).
+- `*PRINT-CIRCLE*`, which the ANSI suite asks of the pretty printer in
+  ten tests (#439).
+- A prefix that is a vector with no element type, which one test of
+  the ANSI suite takes for a string.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("The pretty printer"). The second opinion
+is SBCL's pretty printer: 124 forms asked before and while I wrote the
+file, and every entry of the transcripts answered by SBCL 2.6.10 and
+2.6.0 as it is written there. The ANSI suite was the third: it found
+the name ROOM, the refusal of a `~:;` beside a directive of the pretty
+printer's, and the filling inside a `~{`.
+
+## A float taken apart (decided for issue #406, 2026-12-17, 0.0.181)
+
+DECODE-FLOAT, INTEGER-DECODE-FLOAT, SCALE-FLOAT, FLOAT-SIGN,
+FLOAT-DIGITS, FLOAT-PRECISION and FLOAT-RADIX. The issue said where
+they go: a float is what `unpack` of kernel/lisp/float.c makes of it, a
+sign, a fraction and a power of two, and the seven are sums on those
+three. The standard leaves several answers open. I took SBCL 2.6.10's
+for each, so a program that takes a float apart gets the same numbers
+in both.
+
+- **They are functions in C.** Each is a few lines on the bits of a
+  float, and kernel/lisp/float.c has the bits. A function in Lisp
+  would need a primitive that hands the bits out, which nothing else
+  wants.
+- **The numbers of a kind stay in float.c.** How many bits a kind keeps
+  and what its last bit is worth are in one table there.
+  `lisp_float_decode` gives a float as a whole number and a power of
+  two, and the functions of builtin.c ask it.
+- **A zero has the power 0 and keeps its sign.** `(decode-float -0.0)`
+  gives 0.0, 0 and -1.0, and `(integer-decode-float -0.0)` gives 0, 0
+  and -1. The standard does not say which power a zero has.
+- **A float smaller than the usual ones has fewer bits.**
+  `(integer-decode-float 1.0e-45)` gives 1 and -149, the one bit that
+  the float has and what it is worth. The standard allows 8388608 and
+  -172 as well. FLOAT-PRECISION of that float is 1, and of a zero 0.
+  DECODE-FLOAT still gives a fraction from a half to 1: 0.5 and -148.
+- **SCALE-FLOAT gives the nearest float.** Where the answer is smaller
+  than the usual floats it loses bits, and `pack` rounds them as it
+  rounds every sum: to the nearest float, and to the even one of two
+  that are as near. `(scale-float 1.5 -149)` is 3.0e-45, two of the
+  smallest float. SBCL 2.6.10 answers the same. SBCL 2.6.0 cuts the
+  bits off and answers 1.0e-45.
+- **Too large is an error, too small is a zero.** `(scale-float 1.0
+  128)` is a FLOATING-POINT-OVERFLOW, as a product that large is.
+  `(scale-float 1.0 -200)` is 0.0, and keeps the sign of the float.
+- **The power can be any integer.** No float is 4,000 powers of two
+  from another, so a power beyond that either way counts as 4,000. An
+  integer of thirty digits is then too large or nothing, and never
+  wraps round to a small power. A zero stays the zero that it is,
+  whatever the power.
+- **FLOAT-SIGN of two kinds gives a double float.** `(float-sign -1.0
+  3.0d0)` is -3.0d0, and so is `(float-sign -1.0d0 3.0)`. SBCL
+  multiplies the sign by the size, so a double float on either side
+  makes the answer one. The standard says only which sign and which
+  size the answer has.
+- **What is no float is refused by name.** Each wants a FLOAT, and
+  SCALE-FLOAT an INTEGER for the power. `(float-radix 1)` is a
+  TYPE-ERROR, although the answer could only be 2.
+
+### What I left
+
+- FLOATING-POINT-UNDERFLOW and FLOATING-POINT-INEXACT are no types of
+  condition (#562). Nothing here would signal either, and SBCL signals
+  neither unless a program asks the processor to. A program that
+  guards SCALE-FLOAT with a clause for one is refused all the same,
+  and 20 tests of the ANSI suite stop at the two names.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("A float taken apart"). The second opinion
+is SBCL 2.6.10: 157 forms, and 6,000 floats made by chance with every
+function asked of each. SBCL 2.6.0 in CI's container is no second
+opinion where the smallest floats are: it reads, writes and scales
+them otherwise. What the two answer alike is in tools/language.txt,
+and the rest is in the self-test.
+
+## The arcs and the hyperbolic functions (decided for issue #415, 2026-12-17, 0.0.182)
+
+ASIN, ACOS, ATAN with one number or with two, SINH, COSH, TANH, ASINH,
+ACOSH and ATANH. The issue said how: as the functions of "Roots,
+powers and angles" are made, the function of a double float in
+kernel/lisp/float.c as the nearest double float, and SBCL's steps
+around it in kernel/lisp/builtin.c. SIN, COS and TAN of a complex
+number (#525) came along. SBCL makes them of SINH, COSH and TANH, and
+#525 waited for those three.
+
+- **Each is worked out to 192 bits, from what the file had.** The arc
+  sine and the arc cosine are the angle of a point, which
+  `lisp_float_arctangent` gave already: the point is x and the root of
+  (1 - x)(1 + x). That product keeps the bits that 1 - x^2 loses for
+  an x close to 1. The hyperbolic sine and cosine are half the
+  difference and half the sum of e^x and 1 / e^x. Below a quarter the
+  sine is its series, since the difference would lose its upper bits.
+  ASINH, ACOSH and ATANH are logarithms: of 1 + w with w = x + x^2 /
+  (1 + root(1 + x^2)), of 1 + w with w = t + root(t (t + 2)) and t =
+  x - 1, and half of the one of (1 + x) / (1 - x). Each form keeps the
+  digits where the plain one loses them: close to zero, close to 1,
+  and close to zero again.
+- **One piece of arithmetic is new: the root of a `struct great`.**
+  `root` gave the root of a double float alone. `great_root` finds 64
+  bits a bit at a time, and two of Newton's steps double them twice.
+- **A rational is made a single float first, and the answer is a
+  single float** unless a double float was given. That is SBCL's
+  `handle-reals`, as for SIN: `(asin 1/2)` is 0.5235988.
+- **ATAN of two numbers wants both real.** The answer is a double
+  float where either is one. Otherwise both are made single floats
+  first, and the angle is of those two. It is the angle of the point
+  (x, y), from minus pi to pi. A zero's sign counts as in C's `atan2`:
+  `(atan -0.0 -1)` is minus pi, and `(atan 0 0)` is 0.0.
+- **What leaves the real numbers is a complex number.** ASIN and ACOS
+  of a number beyond 1 or -1, ACOSH of one below 1 and ATANH of one
+  beyond 1 or -1: `(asin 2)` is `#C(1.5707964 -1.3169578)`. The
+  standard says so, and on which side of each cut the answer lies.
+- **A complex number goes through SBCL's steps, which are Kahan's**
+  ("Branch Cuts for Complex Elementary Functions", 1987). ASIN, ACOS
+  and ACOSH take the roots of 1 - z and 1 + z, or of z - 1 and z + 1.
+  ATANH is a logarithm and an angle, with a way of its own for a
+  number far out and one for a real part of 1. ASINH and ATAN are ASIN
+  and ATANH of the number turned by a quarter. Every sum in them is
+  rounded as SBCL rounds it: a sum of single floats is done in single
+  floats, and ATANH and TANH are done in double floats and made single
+  at the end. So a single float comes out as SBCL's, bit for bit.
+- **The sign of a zero says which side of a cut a float is on.**
+  `(atanh #C(2.0 0.0))` has half of pi as its imaginary part, and
+  `(atanh #C(2.0 -0.0))` minus half of pi. A real number beyond a cut
+  lands where the standard says.
+- **Where SBCL divides by a zero and goes on, the answer is half of
+  pi.** In COMPLEX-ASIN and its kin SBCL takes the arc tangent of a
+  quotient with the division by zero masked: the processor gives an
+  infinity, and its arc tangent is half of pi. There is no infinity
+  here. `arc_of_quotient` gives half of pi, with the two signs, for a
+  number divided by a float zero. It is the only place. It reads the
+  sign of the zero as the division would. No call that I found makes
+  that zero negative: the roots that it is made of lie right of zero.
+- **ATANH of 1 or -1 is a DIVISION-BY-ZERO**, as SBCL 2.6.10 signals
+  it on the Mac. SINH and COSH of a number whose answer is too large
+  are a FLOATING-POINT-OVERFLOW. TANH is 1.0 or -1.0 there.
+- **They are functions in C**, nine rows in `lisp_primitives`, as SIN
+  is. Compiled code calls them as it calls any function.
+
+### Where it differs from SBCL
+
+- **A double float can differ in its last digit**, where SBCL's C
+  library gave the float beside the nearest. `(acos 0.5d0)`, a third
+  of pi, ends in 79 here and in SBCL 2.6.0 on Linux, and in 76 in
+  SBCL 2.6.10 on a Mac. Exact arithmetic says 79.
+- **The double floats of a complex answer can differ in their last
+  places.** The steps are SBCL's, and each function in them is the
+  nearest float here and the C library's there. Of 8,000 calls that
+  chance wrote, 439 differ, by one to three last places.
+- **SBCL 2.6.0 in CI's container does not stop** at ATANH of 1 or at a
+  SINH that is too large: its processor makes an infinity there. Those
+  cases are in the self-test, and not in tools/language.txt.
+- The words of an error are this system's own.
+
+### What I left
+
+Nothing of its own. 14 of the ANSI suite's 185 tests on these twelve
+functions stop at the suite's `*MINI-UNIVERSE*`, which has no value
+until #549, #550 and #263 are done.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("The arcs and the hyperbolic functions").
+The second opinion is SBCL 2.6.10 with calls that chance writes. Which
+of two double floats is the nearest is asked of exact arithmetic, never
+of SBCL: Python's `decimal` with 70 digits, for every answer of ours
+that is a real double float. What both SBCLs answer alike is in
+tools/language.txt, and the rest is in the self-test.
+
+## Classes of classes (decided for issue #299, 2026-12-17, 0.0.183)
+
+Julio's issue #299: "There is one kind of class, and nothing of the
+object system is a generic function that a program could write methods
+for." A program can now define a kind of STANDARD-CLASS and name it
+after `:metaclass`, and the object system calls the generic functions
+of the metaobject protocol for a class of such a class.
+
+### What is there, and what is not
+
+The issue names eight generic functions "and the rest of the book's
+list". This piece has the part of the book that is about classes:
+
+- `:metaclass` in DEFCLASS, and every other option of the class given
+  to the class of classes as a keyword, with the rest of the option as
+  a list.
+- VALIDATE-SUPERCLASS, ENSURE-CLASS, ENSURE-CLASS-USING-CLASS.
+- MAKE-INSTANCE and ALLOCATE-INSTANCE as generic functions.
+- FINALIZE-INHERITANCE, COMPUTE-CLASS-PRECEDENCE-LIST, COMPUTE-SLOTS,
+  COMPUTE-EFFECTIVE-SLOT-DEFINITION, COMPUTE-DEFAULT-INITARGS.
+- SLOT-VALUE-USING-CLASS, its SETF, SLOT-BOUNDP-USING-CLASS,
+  SLOT-MAKUNBOUND-USING-CLASS.
+- A class made by MAKE-INSTANCE from keywords, and defined again by
+  REINITIALIZE-INSTANCE.
+- CLASS-PROTOTYPE, CLASS-FINALIZED-P, and COMPUTE-APPLICABLE-METHODS
+  for a program to ask.
+
+Not there, each with an issue of its own: classes of slots and slot
+options of a program's own (#565); classes of generic functions and of
+methods, with COMPUTE-EFFECTIVE-METHOD,
+COMPUTE-DISCRIMINATING-FUNCTION and FUNCALLABLE-STANDARD-CLASS (#566);
+a class that is defined again with another `:metaclass` (#567); the
+dependents (#568); and CLASS-DIRECT-SUBCLASSES, which was #300
+already. The cut is where the protocol has another kind of
+metaobject: this piece makes classes metaobjects of a program's, and
+leaves slots, generic functions and methods the one kind that they
+were.
+
+### A class of STANDARD-CLASS never goes through the protocol
+
+The book forbids a program a method that fits the system's own classes
+alone. So a class whose class is STANDARD-CLASS itself cannot be the
+argument of a method of a program's, and the object system does for it
+what it always did, with no generic function between. SLOT-VALUE asks
+one thing more of the class of an instance, whether that class has a
+class of a program's, and that is all that a program without
+`:metaclass` pays: 98 ns for a SLOT-VALUE where it was 90.
+
+MAKE-INSTANCE had to become a generic function, which a call of it
+pays for whatever the class: 1.7 microseconds where it was 1.06 for a
+class without keywords. The function that MAKE-INSTANCE is therefore
+looks before it hands the arguments on. While its two own methods are
+all that it has, it does what they would do itself, and a call costs
+1.2. Once a program writes a method for it, every call goes the way of
+any generic function. That is what the book calls the discriminating
+function, written by hand for the one generic function where it pays.
+
+### A class that is an instance
+
+A class is the structure that it was, and has three things more: the
+class that it is of when that is a program's (`metaclass`), an instance
+of that class which holds the slots that the class gives it (`self`),
+and whether its own instances are classes (`meta`). The alternative
+was to make every class an instance with slots, which is how SBCL has
+it: every reader of a class in lisp/clos.lisp would have become a look
+at a slot, on the path of every call of a generic function.
+
+SLOT-VALUE and the three beside it take a class with slots of its own
+and go to what holds them. What a generic function is given is always
+the class: `self` never leaves the file. A class of classes that is
+defined again brings its classes up as it does any instance, and
+UPDATE-INSTANCE-FOR-REDEFINED-CLASS is given the class.
+
+STANDARD-CLASS is a class that DEFCLASS can define a class as a kind
+of, and nothing else of the system's is. It cannot be defined again,
+and neither can STANDARD-OBJECT.
+
+### Where this differs from SBCL, on purpose
+
+- A class is worked out when it is defined, and again when it is next
+  looked at after some class was defined again (`*epoch*`). So
+  FINALIZE-INHERITANCE and the four under it run more often than in
+  SBCL, where they run once. A method that counts its calls counts
+  more here. CLASS-FINALIZED-P is true of every class.
+- A class that is defined again with another `:metaclass` is refused.
+  SBCL gives the class that class with CHANGE-CLASS.
+- A class cannot be defined again so that its instances become classes,
+  or stop being classes. SBCL lets it, and the instances that are there
+  are then neither.
+- What a method of COMPUTE-SLOTS, COMPUTE-CLASS-PRECEDENCE-LIST or
+  COMPUTE-DEFAULT-INITARGS gives is looked at before the class keeps
+  it, and refused in this system's words when the class cannot keep it.
+- VALIDATE-SUPERCLASS is as in SBCL: two classes of one class go
+  together, and a class with `:metaclass` whose definition names no
+  class above it is refused until the program writes a method, because
+  STANDARD-OBJECT is of another class. That is what the book says and
+  what every program written for SBCL already does.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("Classes of classes"). The second opinion
+is SBCL's own object system: tools/objects.txt has 82 new
+entries, which lisp/clos.lisp answers to the letter under SBCL and at
+a kernel, and which SBCL answers alike with `sb-mop:` for
+`clara.mop:`. What SBCL does otherwise on purpose is asked of
+lisp/clos.lisp alone (lisp/host/tests.lisp).
+
+## DOCUMENTATION and DESCRIBE (decided for issue #270, 2026-12-17, 0.0.184)
+
+- **A text is kept with the thing where the thing has a place.** A
+  class, a slot, a generic function, a method and a method combination
+  are structures of lisp/clos.lisp, and each has a field for its text.
+  A function that is no generic function has its text where it was
+  written: `function-lambda-expression` gives its body, and the string
+  at its head is the text, so a DEFUN costs nothing for it.
+- **The compiler keeps the text of a compiled function.** Such a
+  function has no body left, and a kernel compiles whatever is typed or
+  loaded, so at a kernel every DEFUN lost its text. The last constant
+  of a function's code is `(mark . text)` now, where the mark is an
+  object that no program can write (`*text-mark*`, lisp/compiler.lisp).
+  No instruction names that constant, and a function without a text
+  pays nothing. The other ways: a fourteenth part of the code vector,
+  which every function pays for and the kernel's check has to know; a
+  table by function, which holds every function that was ever defined
+  with a text. lisp/boot.lisp finds the reader through
+  CLARA:PROVIDE-COMPILER, as it finds the compiler's other functions.
+- **The rest is in one table.** `*texts*` is an EQUAL table. Its keys
+  are an object, a function or a package, or `(kind . name)` for a name
+  as a variable, a place for SETF, a compiler macro, and a type or a
+  structure that has no class. SETF of a function's text writes there,
+  and that entry comes before the body, so NIL can be written too.
+  A function with an entry is held by the table. I took that: SETF of
+  a function's text is rare, and a definition writes no entry.
+- **One method each.** DOCUMENTATION and its SETF function are generic
+  functions with one method for any object and any kind, which goes by
+  `text-place`. SBCL has 28 methods for the same. A program's methods
+  come before that one.
+- **What a new definition does to an old text** is SBCL's. DEFGENERIC
+  says the text also by writing none. DEFCLASS, DEFTYPE, DEFSTRUCT and
+  DEFPACKAGE keep the old text when they write none.
+- **Where this differs from SBCL on purpose.** A name as a STRUCTURE
+  has the text of a structure only; SBCL gives the text of any class.
+  The kinds SETF and COMPILER-MACRO keep what they are given; SBCL
+  keeps a text only where such a thing is defined. A `:documentation`
+  that is no text is refused everywhere; SBCL takes one in DEFGENERIC.
+  A compiled function keeps the text of its body; SBCL 2.6.10 gave
+  NIL after `(compile 'name)`.
+- **DESCRIBE's words are this system's.** The first line says what the
+  object is, the text stands under it, set in by two columns, and then
+  comes what the object is made of. One method for any object writes
+  the language's own kinds by cases, and six more write an instance, a
+  class, a generic function, a method, a slot and a method combination.
+  A structure is written as the printer writes it, which shows its
+  slots.
+- **Four names of the language were not exported.** VARIABLE and TYPE
+  were symbols inside COMMON-LISP, and STRUCTURE and COMPILER-MACRO
+  were not there. lisp/boot.lisp exports the four now.
+- **A session can show a line that is set in.** tools/boottest.sh
+  typed every line of a session that begins with two spaces, as a form
+  that goes on, so no session could show what DESCRIBE or the pretty
+  printer set in. Such a line is typed now only after a typed line;
+  after a line of the kernel's it is the kernel's. No session had such
+  a line. The first line of an answer still cannot begin that way.
+- **What it leaves** is #569: DEFVAR, DEFPARAMETER, DEFCONSTANT and
+  DEFMACRO are forms of the kernel and pass over their text.
+- **How I checked it.** ROADMAP.md has the numbers ("DOCUMENTATION
+  and DESCRIBE"). The second opinion is SBCL: tools/objects.txt has 55
+  new entries, which lisp/clos.lisp answers to the letter under SBCL
+  and at a kernel, and which SBCL's own object system answers alike;
+  tools/language.txt has 29, for the texts that lisp/boot.lisp and the
+  compiler keep. DESCRIBE's words are asked of lisp/clos.lisp alone
+  (lisp/host/tests.lisp). The host program that answers a single form
+  does not compile it, so it never showed that a compiled function
+  lost its text: the manual's session at a kernel did.
+
+## Methods by hand (decided for issue #263, 2026-12-17, 0.0.185)
+
+- **The generic function is the function.** FIND-METHOD, REMOVE-METHOD
+  and ADD-METHOD take `#'area`, and the three that give a generic
+  function give that function (`kept-by` finds what it keeps).
+- **A method remembers the generic function that it was last one of.**
+  Whether it still is one of its methods is asked of that generic
+  function's list (`method-home`). So a method that was taken out, or
+  that another took the place of, is written with the old name, a call
+  of it that is still running finds its generic function, and
+  `clara.mop:method-generic-function` gives NIL for it, as in SBCL.
+  The other way, NIL in the method, wants a case for NIL in the
+  printer, in DESCRIBE and in CALL-NEXT-METHOD.
+- **DEFMETHOD and ADD-METHOD go one way.** `check-method` holds the
+  parameters and the words before them against the generic function,
+  and `install-method` puts the method in place of the one for the same
+  classes. DEFINE-METHOD is those two around MAKE-STANDARD-METHOD.
+- **A generic function without parameters yet.** ENSURE-GENERIC-FUNCTION
+  without `:lambda-list` makes one whose parameters nobody has said
+  (`unsaid`), and its first method says them. A generic function that a
+  DEFMETHOD made keeps its parameters when its methods are gone, as in
+  SBCL.
+- **The function of a new generic function is evaluated.** DEFGENERIC
+  and DEFMETHOD write that function out where the name is known
+  (`maker-form`). ENSURE-GENERIC-FUNCTION has the name only when it
+  runs, and evaluates the same form, so the function has its name in a
+  backtrace either way.
+- **What a keyword does not name stays.** DEFGENERIC says everything
+  also by saying nothing; ENSURE-GENERIC-FUNCTION changes what its
+  keywords name. One exception: a new `:lambda-list` without
+  `:argument-precedence-order` puts the order back to left to right,
+  because the old order names the old parameters.
+- **Where this differs from SBCL on purpose.** ADD-METHOD of a method
+  that is one of the generic function's already does nothing; SBCL
+  refuses it. A `:documentation` that is no text and an
+  `:argument-precedence-order` that leaves a parameter out are refused;
+  SBCL takes both. `:method-combination` takes a method combination
+  and no list.
+- **How I checked it.** ROADMAP.md has the numbers ("FIND-METHOD,
+  REMOVE-METHOD, ADD-METHOD and ENSURE-GENERIC-FUNCTION"). The second
+  opinion is SBCL's own object system: tools/objects.txt has 93 new
+  entries, which lisp/clos.lisp answers to the letter under SBCL and
+  at a kernel, and which SBCL answers alike. What SBCL does otherwise
+  is asked of lisp/clos.lisp alone (lisp/host/tests.lisp).
+
+## FDEFINITION (decided for issue #275, 2026-12-17, 0.0.186)
+
+- **FDEFINITION is SYMBOL-FUNCTION for a symbol**, and `%function-of`
+  for `(setf symbol)`, which COMPILE and DISASSEMBLE ask already. So a
+  macro gives `#<MACRO COND>` and a special operator
+  `#<SPECIAL-OPERATOR SETQ>`: the standard leaves both to the system.
+- **Its SETF is `%set-symbol-function`** on the symbol that the
+  function lives in. It refuses what `(setf (symbol-function name))`
+  refuses: what is no function, and a special operator.
+- **`clara.native:translate` and `clara.native:translated-p` ask
+  FDEFINITION** for whatever is no function. lisp/native.lisp still
+  names nothing of the substrate's that begins with a %.
+- **`(fdefinition '(setf car))` is an UNDEFINED-FUNCTION.** A place
+  that DEFSETF knows has no function `(setf car)` here (#277). SBCL
+  has one.
+- **FMAKUNBOUND was there.** The issue names it too; it came with
+  0.0.74 for #75.
+- **How I checked it.** ROADMAP.md has the numbers ("FDEFINITION").
+  The second opinion is SBCL: 26 forms were asked of it first, and
+  they are entries in tools/language.txt now, which SBCL, the host
+  program and a kernel answer alike. Where the answer is an error the
+  entry holds this system's words, and SBCL has to fail there too.
 
 ## Conventions
 
