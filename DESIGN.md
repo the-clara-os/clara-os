@@ -10731,6 +10731,29 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   at a kernel, and which SBCL answers alike. What SBCL does otherwise
   is asked of lisp/clos.lisp alone (lisp/host/tests.lisp).
 
+## FDEFINITION (decided for issue #275, 2026-12-17, 0.0.186)
+
+- **FDEFINITION is SYMBOL-FUNCTION for a symbol**, and `%function-of`
+  for `(setf symbol)`, which COMPILE and DISASSEMBLE ask already. So a
+  macro gives `#<MACRO COND>` and a special operator
+  `#<SPECIAL-OPERATOR SETQ>`: the standard leaves both to the system.
+- **Its SETF is `%set-symbol-function`** on the symbol that the
+  function lives in. It refuses what `(setf (symbol-function name))`
+  refuses: what is no function, and a special operator.
+- **`clara.native:translate` and `clara.native:translated-p` ask
+  FDEFINITION** for whatever is no function. lisp/native.lisp still
+  names nothing of the substrate's that begins with a %.
+- **`(fdefinition '(setf car))` is an UNDEFINED-FUNCTION.** A place
+  that DEFSETF knows has no function `(setf car)` here (#277). SBCL
+  has one.
+- **FMAKUNBOUND was there.** The issue names it too; it came with
+  0.0.74 for #75.
+- **How I checked it.** ROADMAP.md has the numbers ("FDEFINITION").
+  The second opinion is SBCL: 26 forms were asked of it first, and
+  they are entries in tools/language.txt now, which SBCL, the host
+  program and a kernel answer alike. Where the answer is an error the
+  entry holds this system's words, and SBCL has to fail there too.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

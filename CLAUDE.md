@@ -2704,6 +2704,11 @@ Rules:
   that kind is a line of the table and no function. Under SBCL the
   compiler knows such a function by its name, which SBCL's FDEFINITION
   takes and SBCL's SETF asks for.
+- FDEFINITION (lisp/boot.lisp, Julio's issue #275, 0.0.186) is the way
+  from a name of either kind, a symbol or (SETF symbol), to its
+  function, for a file of the world too: lisp/native.lisp asks it and
+  names nothing that begins with a %. Its SETF goes through
+  `%set-symbol-function`, as SYMBOL-FUNCTION's does.
 - A name that has an ordinary function, or a macro, cannot be made a
   generic function (Julio's issue #75; DESIGN.md has what was decided).
   `refuse-function` (lisp/clos.lisp) is asked by `ensure-generic` before

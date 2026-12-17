@@ -4837,3 +4837,57 @@ NIL
 (NIL NIL NIL NIL NIL)
 > (setf (documentation 'plainly 'function) 12)
 error: the documentation of PLAINLY is to be 12: a text can be, or NIL for none
+> (defun (setf third-275) (value list) (setf (car (cddr list)) value))
+(SETF THIRD-275)
+> (functionp (fdefinition '(setf third-275)))
+T
+> (let ((list (list 1 2 3))) (funcall (fdefinition '(setf third-275)) 9 list) list)
+(1 2 9)
+> (list (eq (fdefinition 'car) #'car) (eq (fdefinition 'car) (symbol-function 'car)) (eq (fdefinition '(setf
+  third-275)) #'(setf third-275)))
+(T T T)
+> (funcall (fdefinition 'cons) 1 2)
+(1 . 2)
+> (progn (fdefinition 'cond) (fdefinition 'setq) 'both-there)
+BOTH-THERE
+> (fdefinition 'never-defined-275)
+error: the function NEVER-DEFINED-275 is not defined
+> (fdefinition '(setf never-defined-275))
+error: the function (SETF NEVER-DEFINED-275) is not defined
+> (fdefinition 12)
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and 12 is not one
+> (fdefinition '(setf))
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and (SETF) is not one
+> (fdefinition '(setf third-275 more))
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and (SETF THIRD-275 MORE) is not one
+> (fdefinition '(getf third-275))
+error: FDEFINITION takes the name of a function, a symbol or (SETF symbol), and (GETF THIRD-275) is not one
+> (handler-case (fdefinition 'never-defined-275) (undefined-function (c) (cell-error-name c)))
+NEVER-DEFINED-275
+> (handler-case (fdefinition '(setf never-defined-275)) (undefined-function (c) (cell-error-name c)))
+(SETF NEVER-DEFINED-275)
+> (handler-case (fdefinition 12) (type-error (c) (type-error-datum c)))
+12
+> (progn (setf (fdefinition 'made-275) (fdefinition 'cons)) (made-275 1 2))
+(1 . 2)
+> (progn (setf (fdefinition '(setf made-275)) (lambda (new pair) (setf (car pair) new))) (let ((pair (cons 1
+  2))) (setf (made-275 pair) 7) pair))
+(7 . 2)
+> (if (fboundp '(setf made-275)) 'bound 'unbound)
+BOUND
+> (progn (fmakunbound '(setf made-275)) (fboundp '(setf made-275)))
+NIL
+> (setf (fdefinition 'made-275) 12)
+error: %SET-SYMBOL-FUNCTION wants a function, and 12 is not one
+> (setf (fdefinition 12) #'car)
+error: (SETF FDEFINITION) takes the name of a function, a symbol or (SETF symbol), and 12 is not one
+> (handler-case (setf (fdefinition '(made-275)) #'car) (type-error (c) (type-error-datum c)))
+(MADE-275)
+> (let ((name 'made-275)) (funcall (fdefinition name) 3 4))
+(3 . 4)
+> (mapcar (lambda (name) (functionp (fdefinition name))) '(car (setf third-275) made-275))
+(T T T)
+> (defgeneric reach-275 (x))
+#<STANDARD-GENERIC-FUNCTION REACH-275 (0)>
+> (eq (fdefinition 'reach-275) #'reach-275)
+T

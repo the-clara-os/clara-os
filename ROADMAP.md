@@ -3978,8 +3978,9 @@ Infrastructure, done:
   world that it saved the function `(setf third-of)` was still there.
   What it left: FDEFINITION is not there, and the two functions of
   `clara.native` that take a function or a symbol take no such name
-  (#275; FMAKUNBOUND, which was left with them, came with 0.0.74,
-  below); what a place says that no function writes, above
+  (#275, there since 0.0.186; FMAKUNBOUND, which was left with them,
+  came with 0.0.74, below); what a place says that no function writes,
+  above
   (#276); a function `(setf car)` is taken and never called, since a
   place that DEFSETF knows is written its way (#277); and SETF
   does not see a macro of MACROLET in a place, which is older and was
@@ -4047,7 +4048,7 @@ Infrastructure, done:
   What it left: what FMAKUNBOUND does not take out of the text, a
   function that a DEFCLASS made for a slot among it (#308). FDEFINITION
   and the two functions of `clara.native` that take no such name are
-  still #275.
+  still #275 (there since 0.0.186).
 - **The keywords of a call** (2026-11-29, version 0.0.75). A call of a
   generic function with a keyword that none of the methods takes is
   refused, which is Julio's issue #71: `(deposit *a* 10 :nte "rent")`
@@ -9413,6 +9414,27 @@ Infrastructure, done:
   - CLAUDE.md has the rule: run `make test-aarch64-gic2
     SANITIZE=undefined` before a pull request that makes the world
     larger.
+
+- **FDEFINITION** (2026-12-17, version 0.0.186).
+  `(fdefinition '(setf third-of))` gives the function of a name of two
+  words, and `(setf (fdefinition name) function)` gives a name a
+  function. Before, SYMBOL-FUNCTION was the only way from a name to its
+  function, and it takes a symbol. Issue #275.
+  - For a symbol FDEFINITION is SYMBOL-FUNCTION, a macro and a special
+    operator among it. A name without a function is an
+    UNDEFINED-FUNCTION with that name, and what is no name of a
+    function a TYPE-ERROR.
+  - `clara.native:translate` and `clara.native:translated-p` take
+    `(setf name)` now: they ask FDEFINITION.
+  - FMAKUNBOUND, which the issue names too, came with 0.0.74.
+  - Checks: 26 forms asked of SBCL 2.6.10 first, all alike; they are
+    26 new entries in tools/language.txt. 3 checks in
+    lisp/host/tests.lisp ask `clara.native:translate` and
+    `translated-p` by name. The ANSI suite passes 19,397 of 21,953
+    tests (0.0.185: 19,372): 25 more, none fewer. 8 planted mistakes,
+    all noticed. The world loads in 860 ms (0.0.185: 880). With the
+    kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
 
 - **FIND-METHOD, REMOVE-METHOD, ADD-METHOD and
   ENSURE-GENERIC-FUNCTION** (2026-12-17, version 0.0.185).

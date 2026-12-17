@@ -863,12 +863,13 @@
 
 (setq clara.compiler::*translator* 'translate-compiled)
 
-;; A function that the compiler made, or the one that a symbol names, is run
+;; A function that the compiler made, or the one that a name has, a symbol
+;; or (SETF symbol), is run
 ;; by the processor itself from now on, and so is every function that is
 ;; made of what is written inside it, or that was made of the same code
 ;; before: for a function that was compiled while *TRANSLATE* was NIL.
 (defun translate (function)
-  (let* ((f (if (symbolp function) (symbol-function function) function))
+  (let* ((f (if (functionp function) function (fdefinition function)))
          (code (clara.unsafe:compiled-function-code f)))
     (unless code
       (error "~S is no function that the compiler made, and so there is nothing to translate" function))
@@ -896,7 +897,7 @@
     (+ first (clara.unsafe:native-functions))))
 
 (defun translated-p (function)
-  (clara.unsafe:native-function (if (symbolp function) (symbol-function function) function)))
+  (clara.unsafe:native-function (if (functionp function) function (fdefinition function))))
 
 ;; At every boot, image or not: what the machine is, and where its words lie.
 (defun start ()

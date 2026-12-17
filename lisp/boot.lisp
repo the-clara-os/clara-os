@@ -123,7 +123,7 @@
           logical-pathname translate-logical-pathname
           file-position file-length file-string-length read-byte write-byte stream-external-format
           declaim proclaim
-          compile disassemble fmakunbound time))
+          compile disassemble fmakunbound fdefinition time))
 
 ;;; Control
 
@@ -5919,6 +5919,32 @@
 ;; says so in the words that a call has, with (SETF name) for the name.
 (defun %function-of (symbol)
   (if (fboundp symbol) (symbol-function symbol) (funcall symbol)))
+
+;; (fdefinition 'name) is the function of a name, a symbol or (SETF
+;; symbol): for a symbol what SYMBOL-FUNCTION gives, a macro and a special
+;; operator among it. (setf (fdefinition 'name) function) gives the name
+;; that function. It is the way to a function for whoever has its name in
+;; a variable and does not know which kind of name that is
+;; (lisp/native.lisp).
+(defun fdefinition (name)
+  (if (symbolp name)
+      (symbol-function name)
+      (let ((symbol (%function-symbol name)))
+        (if symbol
+            (%function-of symbol)
+            (%type-error name '(or symbol (cons (eql setf) (cons symbol null)))
+                         "FDEFINITION takes the name of a function, a symbol or (SETF symbol), and ~S is not one"
+                         name)))))
+
+(defun %set-fdefinition (name function)
+  (let ((symbol (if (symbolp name) name (%function-symbol name))))
+    (if (or symbol (null name))
+        (%set-symbol-function symbol function)
+        (%type-error name '(or symbol (cons (eql setf) (cons symbol null)))
+                     "(SETF FDEFINITION) takes the name of a function, a symbol or (SETF symbol), and ~S is not one"
+                     name))))
+
+(defsetf fdefinition %set-fdefinition)
 
 ;; (fmakunbound 'name) takes the function of a name away, or its macro:
 ;; the name is a symbol or (SETF symbol), and has neither from then on. It

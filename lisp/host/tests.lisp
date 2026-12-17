@@ -3959,6 +3959,18 @@
                (let ((listing (with-output-to-string (*standard-output*) (clara.compiler::list-function after))))
                  (subseq listing 0 (position #\Newline listing))))))
 (check-condition error (clara.native:translate #'car))
+;; TRANSLATE and TRANSLATED-P take the name of a function too, a symbol or (SETF symbol): they ask FDEFINITION.
+(check '(nil (setf probe-275) t probe-275 t)
+       (let ((clara.native:*translate* nil))
+         (setf (fdefinition '(setf probe-275)) (clara.compiler::compile-lambda '(lambda (new x) (list new x)) 'probe-275)
+               (fdefinition 'probe-275) (clara.compiler::compile-lambda '(lambda (x) x) 'probe-275))
+         (list (clara.native:translated-p '(setf probe-275))
+               (clara.native:translate '(setf probe-275))
+               (clara.native:translated-p '(setf probe-275))
+               (clara.native:translate 'probe-275)
+               (clara.native:translated-p 'probe-275))))
+(check-condition error (clara.native:translated-p '(setf never-275)))
+(check-condition type-error (clara.native:translate 12))
 
 ;; What the translation gains by not pushing what is taken off again, by a
 ;; comparison and its jump as one, and by one way to the machine for a
