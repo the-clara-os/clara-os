@@ -364,7 +364,11 @@ ansi: $(ANSI)/clara
 # make of the same page. Then it has to refuse the release while it has no key or
 # another one, take it, by HTTPS, and come up as the other system, with
 # the package loaded into the world that was made again, and take the
-# package out (tools/network.txt). Then the user
+# package out (tools/network.txt). Its disk has 48 MiB (MKDISK=): beside
+# the system, the one that it takes and the world that it saved, a kernel
+# has to find room next to the one it replaces, and that world is up to
+# 3 MiB longer from one build to the next, by where a collection falls
+# (issue #539). Then the user
 # manual: what it shows of
 # the prompt (site/manual.html) is typed at a machine, which saves its
 # world, and at the same machine started again. That machine has a second
@@ -514,7 +518,7 @@ define AFTER_AARCH64
 	python3 -I tools/certs.py $(BUILD)/certs releases.test rsa.test:rsa large.test:large old.test:old six.test
 	mkdir -p $(BUILD)/trusted && cp $(BUILD)/certs/root.pem $(BUILD)/trusted/ && python3 -I tools/mkdisk.py $(BUILD)/trusted $(BUILD)/trusted.img
 	NAME=aarch64-network SERVE=$(BUILD)/releases CERTS=$(BUILD)/certs WORK=$(BUILD)/trusted.img KEY=$$(cat $(BUILD)/release-key.public) \
-		SESSION=tools/network.txt TIMEOUT=300 \
+		SESSION=tools/network.txt TIMEOUT=300 MKDISK="--size 48" \
 		EXPECT='^random: .* makes numbers that nobody can guess;;^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^packages: sun 9.0.0 is installed, and is loaded into this world;;^world: 1 variable has the value that it had come to;;^world: it is saved as it is now' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I site/build.py --sessions $(BUILD)

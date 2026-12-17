@@ -4137,7 +4137,8 @@ Infrastructure, done:
   OWNER>`, and a method combination `#<METHOD-COMBINATION STANDARD>`.
   The half that was left is the larger by far, as the issue says:
   classes of classes and the generic functions under them, which change
-  how the object system works (#299). Of the half that asks, what a
+  how the object system works (#299; classes of classes are there
+  since 0.0.183, "Classes of classes"). Of the half that asks, what a
   class does not know is not there, the classes below it and the methods
   that are for it, and a few readers that have nothing to read here
   (#300).
@@ -9412,6 +9413,59 @@ Infrastructure, done:
     SANITIZE=undefined` before a pull request that makes the world
     larger.
 
+- **Classes of classes** (2026-12-17, version 0.0.183).
+  `(defclass ticket () (...) (:metaclass tallied))` makes a class that
+  is an instance of TALLIED, a kind of STANDARD-CLASS that the program
+  defined, and the program writes methods for how such a class works.
+  Before, `:metaclass` was refused and STANDARD-CLASS could have no
+  class below it. Issue #299.
+  - A class of classes has slots of its own, which each of its classes
+    then has: `(made (find-class 'ticket))`. Any other option of a
+    DEFCLASS with `:metaclass` goes to it as a keyword.
+  - The object system calls these for a class of such a class, and a
+    program writes methods for them: `clara.mop:validate-superclass`,
+    MAKE-INSTANCE, ALLOCATE-INSTANCE, `clara.mop:finalize-inheritance`,
+    `clara.mop:compute-class-precedence-list`,
+    `clara.mop:compute-slots`,
+    `clara.mop:compute-effective-slot-definition`,
+    `clara.mop:compute-default-initargs`,
+    `clara.mop:slot-value-using-class` and its SETF,
+    `clara.mop:slot-boundp-using-class`,
+    `clara.mop:slot-makunbound-using-class`,
+    `clara.mop:ensure-class-using-class`.
+  - MAKE-INSTANCE makes a class from keywords, of STANDARD-CLASS or of
+    a class below it, and REINITIALIZE-INSTANCE defines one again.
+    `clara.mop:ensure-class` is what DEFCLASS with `:metaclass` comes
+    to.
+  - New beside them: `clara.mop:class-prototype`,
+    `clara.mop:class-finalized-p`, COMPUTE-APPLICABLE-METHODS.
+  - A class of STANDARD-CLASS itself never goes through those generic
+    functions. What it pays, in nanoseconds on this Mac, before and
+    after: SLOT-VALUE 90 and 98, its SETF 96 and 106, a call of a
+    generic function 166 and 172, a reader 276 and 276,
+    `(make-instance 'speck :size 3)` 1,590 and 1,740,
+    `(make-instance class)` 1,060 and 1,200. For a class with
+    `:metaclass`: SLOT-VALUE 610, a reader 800, MAKE-INSTANCE 4,400.
+  - Not there, and in issues of their own: classes of slots (#565),
+    classes of generic functions and of methods (#566), a class that
+    is defined again with another `:metaclass` (#567), and the
+    dependents (#568). CLASS-DIRECT-SUBCLASSES was #300 already.
+  - The boot `aarch64-network` of `make test` has a disk of 48 MiB,
+    where it had the usual 34. The world that it saves before it takes
+    the other system is up to 3 MiB longer from one build to the next,
+    by where a collection falls. With this build the system on trial
+    found 1,252 clusters free where each kernel wants 2,101 beside the
+    one that it replaces; with 0.0.182, 7,110 were free there (#539).
+  - Checks: tools/objects.txt has 82 new entries (692 in all), which
+    lisp/clos.lisp under SBCL, SBCL's own object system and a kernel
+    answer alike; 26 more checks ask lisp/clos.lisp alone where SBCL
+    does otherwise. Host tests: 139,388 checks under SBCL 2.6.10,
+    139,380 under SBCL 2.6.0, none failed. The ANSI suite: 19,229 of
+    21,953 (0.0.182: 19,134), 91 of the 95 more in its chapter on
+    objects. Planted mistakes: 63, of which the host tests noticed 62
+    at first and the last after a new check. `make test`: 23 boots
+    pass. `make sanitize` and the two kernels with UBSan pass.
+
 - **The arcs and the hyperbolic functions** (2026-12-17, version
   0.0.182). `(asin 1)` is 1.5707964, half of pi, and `(atan 1 -1)` is
   2.3561945, the angle of the point that lies 1 up and 1 to the left.
@@ -11533,7 +11587,9 @@ M20a, M20b and M20c, objects, what they left:
   Of the metaobject protocol, the half that changes how the object
   system works: one kind of class that DEFCLASS makes, `:metaclass`
   refused, nothing that is a generic function for a program to write
-  methods for (#299). The half that asks was #72, and is there since
+  methods for (#299; there since 0.0.183 for classes, "Classes of
+  classes", and what is left of it is #565, #566, #567 and #568). The
+  half that asks was #72, and is there since
   0.0.76, in the package CLARA.MOP ("What a class is made of", above);
   what that half still lacks is #300. A class that is named as a kind
   of another has to find that one there: a class is not defined before

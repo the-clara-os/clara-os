@@ -2609,7 +2609,8 @@ architectures (kernel/vm.c).
   of them. Only a class that DEFCLASS made can have a class below it,
   and there is one kind of such class: of the metaobject protocol there
   are the readers (below, since 0.0.76), and not the half that makes
-  other kinds of class (#299).
+  other kinds of class (#299). (Classes of classes are there since
+  0.0.183: "Classes of classes", below.)
 - MAKE-INSTANCE refuses a keyword that fills no slot and that no method
   of INITIALIZE-INSTANCE or SHARED-INITIALIZE takes, as the standard has
   it: that is what finds a keyword that was typed wrongly.
@@ -2796,7 +2797,8 @@ architectures (kernel/vm.c).
   protocol is not here: classes of classes (`:metaclass`) and the
   generic functions that such a class has methods for, which would make
   generic functions of what this file calls directly, the look at a
-  slot among it (#299). Nor is every reader: a class does not know
+  slot among it (#299; there since 0.0.183 for a class of a class of a
+  program's, "Classes of classes", below). Nor is every reader: a class does not know
   the classes below it or the methods that are for it, so there is no
   `class-direct-subclasses` and no `specializer-direct-methods` (#300).
 - A name has one function, and a generic function does not take the
@@ -10508,6 +10510,113 @@ of two double floats is the nearest is asked of exact arithmetic, never
 of SBCL: Python's `decimal` with 70 digits, for every answer of ours
 that is a real double float. What both SBCLs answer alike is in
 tools/language.txt, and the rest is in the self-test.
+
+## Classes of classes (decided for issue #299, 2026-12-17, 0.0.183)
+
+Julio's issue #299: "There is one kind of class, and nothing of the
+object system is a generic function that a program could write methods
+for." A program can now define a kind of STANDARD-CLASS and name it
+after `:metaclass`, and the object system calls the generic functions
+of the metaobject protocol for a class of such a class.
+
+### What is there, and what is not
+
+The issue names eight generic functions "and the rest of the book's
+list". This piece has the part of the book that is about classes:
+
+- `:metaclass` in DEFCLASS, and every other option of the class given
+  to the class of classes as a keyword, with the rest of the option as
+  a list.
+- VALIDATE-SUPERCLASS, ENSURE-CLASS, ENSURE-CLASS-USING-CLASS.
+- MAKE-INSTANCE and ALLOCATE-INSTANCE as generic functions.
+- FINALIZE-INHERITANCE, COMPUTE-CLASS-PRECEDENCE-LIST, COMPUTE-SLOTS,
+  COMPUTE-EFFECTIVE-SLOT-DEFINITION, COMPUTE-DEFAULT-INITARGS.
+- SLOT-VALUE-USING-CLASS, its SETF, SLOT-BOUNDP-USING-CLASS,
+  SLOT-MAKUNBOUND-USING-CLASS.
+- A class made by MAKE-INSTANCE from keywords, and defined again by
+  REINITIALIZE-INSTANCE.
+- CLASS-PROTOTYPE, CLASS-FINALIZED-P, and COMPUTE-APPLICABLE-METHODS
+  for a program to ask.
+
+Not there, each with an issue of its own: classes of slots and slot
+options of a program's own (#565); classes of generic functions and of
+methods, with COMPUTE-EFFECTIVE-METHOD,
+COMPUTE-DISCRIMINATING-FUNCTION and FUNCALLABLE-STANDARD-CLASS (#566);
+a class that is defined again with another `:metaclass` (#567); the
+dependents (#568); and CLASS-DIRECT-SUBCLASSES, which was #300
+already. The cut is where the protocol has another kind of
+metaobject: this piece makes classes metaobjects of a program's, and
+leaves slots, generic functions and methods the one kind that they
+were.
+
+### A class of STANDARD-CLASS never goes through the protocol
+
+The book forbids a program a method that fits the system's own classes
+alone. So a class whose class is STANDARD-CLASS itself cannot be the
+argument of a method of a program's, and the object system does for it
+what it always did, with no generic function between. SLOT-VALUE asks
+one thing more of the class of an instance, whether that class has a
+class of a program's, and that is all that a program without
+`:metaclass` pays: 98 ns for a SLOT-VALUE where it was 90.
+
+MAKE-INSTANCE had to become a generic function, which a call of it
+pays for whatever the class: 1.7 microseconds where it was 1.06 for a
+class without keywords. The function that MAKE-INSTANCE is therefore
+looks before it hands the arguments on. While its two own methods are
+all that it has, it does what they would do itself, and a call costs
+1.2. Once a program writes a method for it, every call goes the way of
+any generic function. That is what the book calls the discriminating
+function, written by hand for the one generic function where it pays.
+
+### A class that is an instance
+
+A class is the structure that it was, and has three things more: the
+class that it is of when that is a program's (`metaclass`), an instance
+of that class which holds the slots that the class gives it (`self`),
+and whether its own instances are classes (`meta`). The alternative
+was to make every class an instance with slots, which is how SBCL has
+it: every reader of a class in lisp/clos.lisp would have become a look
+at a slot, on the path of every call of a generic function.
+
+SLOT-VALUE and the three beside it take a class with slots of its own
+and go to what holds them. What a generic function is given is always
+the class: `self` never leaves the file. A class of classes that is
+defined again brings its classes up as it does any instance, and
+UPDATE-INSTANCE-FOR-REDEFINED-CLASS is given the class.
+
+STANDARD-CLASS is a class that DEFCLASS can define a class as a kind
+of, and nothing else of the system's is. It cannot be defined again,
+and neither can STANDARD-OBJECT.
+
+### Where this differs from SBCL, on purpose
+
+- A class is worked out when it is defined, and again when it is next
+  looked at after some class was defined again (`*epoch*`). So
+  FINALIZE-INHERITANCE and the four under it run more often than in
+  SBCL, where they run once. A method that counts its calls counts
+  more here. CLASS-FINALIZED-P is true of every class.
+- A class that is defined again with another `:metaclass` is refused.
+  SBCL gives the class that class with CHANGE-CLASS.
+- A class cannot be defined again so that its instances become classes,
+  or stop being classes. SBCL lets it, and the instances that are there
+  are then neither.
+- What a method of COMPUTE-SLOTS, COMPUTE-CLASS-PRECEDENCE-LIST or
+  COMPUTE-DEFAULT-INITARGS gives is looked at before the class keeps
+  it, and refused in this system's words when the class cannot keep it.
+- VALIDATE-SUPERCLASS is as in SBCL: two classes of one class go
+  together, and a class with `:metaclass` whose definition names no
+  class above it is refused until the program writes a method, because
+  STANDARD-OBJECT is of another class. That is what the book says and
+  what every program written for SBCL already does.
+
+### How I checked it
+
+ROADMAP.md has the numbers ("Classes of classes"). The second opinion
+is SBCL's own object system: tools/objects.txt has 82 new
+entries, which lisp/clos.lisp answers to the letter under SBCL and at
+a kernel, and which SBCL answers alike with `sb-mop:` for
+`clara.mop:`. What SBCL does otherwise on purpose is asked of
+lisp/clos.lisp alone (lisp/host/tests.lisp).
 
 ## Conventions
 

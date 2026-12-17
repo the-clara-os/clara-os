@@ -2259,7 +2259,11 @@ Rules:
   eight boots into `make test`. `git grep -w` for the name in tools/
   comes before the form does: tools/resumed.txt, tools/upgrade.txt,
   tools/format.txt and tools/language.txt are typed into such a world
-  too. The manual's boots start from the files and have a world of
+  too. A DEFVAR is no different: the transcript's `*looked-above*` was
+  `*asked*` for one run of `make test` (0.0.183), which
+  tools/session.txt has with a number in it, and DEFVAR leaves a
+  variable alone that has a value. The manual's boots start from the
+  files and have a world of
   their own.
   So a form
   there shows nothing that the two systems put differently (the type of
@@ -2295,6 +2299,35 @@ Rules:
   are interpreted for both systems (`*theirs-compiled*`): what they ask
   is which methods run and in which order, and compiling them was a
   third of what they took.
+- Classes of classes (lisp/clos.lisp, "Classes of classes"; Julio's
+  issue #299, 0.0.183; DESIGN.md has what was decided). A class whose
+  class is a program's, a kind of STANDARD-CLASS named after
+  `:metaclass`, goes through the generic functions of the protocol, and
+  a class of STANDARD-CLASS itself never does: `class-metaclass` is NIL
+  for it, and that one look is all that the ordinary path pays. So what
+  the object system does for a class is written once, in an ordinary
+  function or a macro (`settle`, `merged-slot`, `merged-defaults`,
+  `slot-read` and the three beside it, `define-anew`, `make`), and the
+  protocol's method for STANDARD-CLASS calls that: a change to one of
+  them is a change for both kinds of class, and a new thing that only
+  one path does is a mistake. The slots that a class has from its
+  class are in an instance beside it (`class-self`), which never leaves
+  the file: a generic function is given the class (`holder`,
+  `class-now`, the third argument of `bring-up`). MAKE-INSTANCE is a
+  generic function whose own function does the work of its two methods
+  while they are all that it has; a third method of the system's would
+  end that for every program. The names of the protocol are exported
+  from CLARA.MOP by the DEFPACKAGE that is the file's fifth form, since
+  the file names them before it defines them, and each is in the
+  manual's list. The numbers to hold are in ROADMAP.md ("Classes of
+  classes"): time SLOT-VALUE and MAKE-INSTANCE of a class without
+  `:metaclass` after a change to this part. In tools/objects.txt a form
+  asks SBCL for `clara.mop:class-precedence-list` or
+  `clara.mop:class-slots` of a class with `:metaclass` only after an
+  instance was made: SBCL works such a class out when it is first
+  used, and fails before. A method of the protocol that counts its
+  calls is not asked of both: a class is worked out here whenever some
+  class was defined again since it was last looked at.
 - The directives of FORMAT (lisp/format.lisp, the package CLARA.FORMAT,
   Julio's issues #56 and #81; DESIGN.md has what was decided). The
   substrate does five, `~A ~S ~D ~%` and `~~` with nothing between the
@@ -4793,6 +4826,16 @@ Rules:
   to run out of the x86_64 disk, and `make test` does not show it: with
   its kernels the systems take 1.2 MiB less there. Issue #539 has what
   room is left.
+- The boot `aarch64-network` has a disk of 48 MiB (`MKDISK="--size
+  48"`, Makefile) since 0.0.183. It saves its world before it takes the
+  other system, and how long that world is depends on where a
+  collection falls: four runs left 7,110, 6,738, 6,016 and 1,252
+  clusters free on 34 MiB at the step where the system on trial writes
+  each kernel beside the one that it replaces, which wants 2,101. The
+  last of them was `make test` with 0.0.183, and it said "the volume is
+  full" there. A boot that fails so after a change that made the world
+  no longer has met that accident: `(room)` before every form of the
+  session shows where the heap stays long.
 - Run `make test-aarch64-gic2 SANITIZE=undefined` before such a pull
   request as well. Its first boot saves the world on the FAT12 volume,
   and the first boot of `test-aarch64` on the FAT16 one (`KINDS`,

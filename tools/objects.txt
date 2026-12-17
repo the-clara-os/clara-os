@@ -1544,3 +1544,219 @@ SUB
   :y 2) (make-pp-point :x 3 :y 4)))) (list (write-to-string points :pretty t :right-margin 30) (write-to-string
   points :pretty nil :right-margin 8))))
 ("(<1 2> <3 4>)" "(<1 2> <3 4>)")
+> (defclass tallied (standard-class) ((made :initform 0 :accessor made) (shelf :initarg :shelf :initform nil
+  :reader shelf)))
+#<STANDARD-CLASS TALLIED>
+> (defclass satchel () ((strap :initarg :strap :accessor strap)) (:metaclass tallied))
+error: SATCHEL, a class of TALLIED, cannot be defined as a kind of STANDARD-OBJECT, a class of STANDARD-CLASS: a method of CLARA.MOP:VALIDATE-SUPERCLASS for the two says when it can
+> (defmethod clara.mop:validate-superclass ((class tallied) (above standard-class)) t)
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (TALLIED STANDARD-CLASS)>
+> (defclass satchel () ((strap :initarg :strap :accessor strap)) (:metaclass tallied) (:shelf 3 "left"))
+#<TALLIED SATCHEL>
+> (list (class-name (class-of (find-class 'satchel))) (type-of (find-class 'satchel)) (typep (find-class
+  'satchel) 'standard-class) (typep (find-class 'satchel) 'class) (typep (find-class 'satchel) 'tallied) (typep
+  (find-class 'tallied) 'tallied) (subtypep 'tallied 'standard-class))
+(TALLIED TALLIED T T T NIL T)
+> (list (shelf (find-class 'satchel)) (made (find-class 'satchel)) (slot-value (find-class 'satchel) 'made)
+  (slot-exists-p (find-class 'satchel) 'shelf) (slot-exists-p (find-class 'tallied) 'shelf))
+((3 "left") 0 0 T NIL)
+> (defmethod make-instance :around ((class tallied) &rest initargs) (declare (ignore initargs)) (incf (made
+  class)) (call-next-method))
+#<STANDARD-METHOD MAKE-INSTANCE :AROUND (TALLIED)>
+> (list (strap (make-instance 'satchel :strap 'long)) (strap (make-instance (find-class 'satchel) :strap
+  'short)) (made (find-class 'satchel)))
+(LONG SHORT 2)
+> (slot-value (find-class 'satchel) 'lining)
+error: #<TALLIED SATCHEL> has no slot named LINING
+> (make-instance 'satchel :buckle 1)
+error: an instance of SATCHEL cannot be made with :BUCKLE: no slot is filled by it, and no method takes it
+> (defclass hamper (satchel) ((lid :initform 'shut :reader lid)) (:metaclass tallied))
+#<TALLIED HAMPER>
+> (list (lid (make-instance 'hamper :strap 'none)) (made (find-class 'hamper)) (made (find-class 'satchel))
+  (shelf (find-class 'hamper)))
+(SHUT 1 3 NIL)
+> (defclass notebook (satchel) ())
+error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCHEL, a class of TALLIED: a method of CLARA.MOP:VALIDATE-SUPERCLASS for the two says when it can
+> (defclass tallied (standard-class) ((made :initform 0 :accessor made) (shelf :initarg :shelf :initform nil
+  :reader shelf) (note :initform 'new :reader note)))
+#<STANDARD-CLASS TALLIED>
+> (list (note (find-class 'satchel)) (made (find-class 'satchel)) (shelf (find-class 'satchel)) (strap
+  (make-instance 'satchel :strap 1)) (made (find-class 'satchel)))
+(NEW 3 (3 "left") 1 4)
+> (defvar *made-up* (make-instance 'standard-class :name 'made-up :direct-slots (list (list :name 'x :initargs
+  '(:x) :readers '(made-up-x) :writers '((setf made-up-x))) (list :name 'y :initform 7 :initfunction (lambda ()
+  7)))))
+*MADE-UP*
+> (let ((one (make-instance *made-up* :x 5))) (setf (made-up-x one) 6) (list (made-up-x one) (slot-value one 'y)
+  (class-name *made-up*) (find-class 'made-up nil) (class-name (class-of one)) (class-name (class-of
+  *made-up*))))
+(6 7 MADE-UP NIL MADE-UP STANDARD-CLASS)
+> (clara.mop:ensure-class 'pannier :direct-superclasses '(satchel) :metaclass 'tallied :direct-slots (list (list
+  :name 'side :initargs '(:side) :readers '(side))) :direct-default-initargs (list (list :side ''left (lambda ()
+  'left))))
+#<TALLIED PANNIER>
+> (list (side (make-instance 'pannier)) (strap (make-instance 'pannier :strap 2 :side 'right)) (made (find-class
+  'pannier)) (class-name (class-of (find-class 'pannier))) (eq (find-class 'pannier) (clara.mop:ensure-class
+  'pannier :metaclass 'tallied)))
+(LEFT 2 2 TALLIED T)
+> (progn (reinitialize-instance (find-class 'pannier) :direct-slots (list (list :name 'side :initargs '(:side)
+  :readers '(side)) (list :name 'load :initform 0 :initfunction (lambda () 0) :readers '(load-of)))) (list
+  (load-of (make-instance 'pannier)) (side (make-instance 'pannier)) (strap (make-instance 'pannier :strap 3))))
+(0 LEFT 3)
+> (let ((raw (allocate-instance (find-class 'hamper)))) (list (slot-boundp raw 'lid) (class-name (class-of raw))
+  (eq (clara.mop:class-prototype (find-class 'hamper)) (clara.mop:class-prototype (find-class 'hamper)))
+  (clara.mop:class-finalized-p (find-class 'hamper))))
+(NIL HAMPER T T)
+> (defmethod allocate-instance :before ((class tallied) &key (spare 10)) (incf (made class) spare))
+#<STANDARD-METHOD ALLOCATE-INSTANCE :BEFORE (TALLIED)>
+> (progn (make-instance 'hamper) (made (find-class 'hamper)))
+12
+> (list (typep #'make-instance 'generic-function) (typep #'allocate-instance 'generic-function) (typep
+  #'clara.mop:slot-value-using-class 'generic-function) (length (compute-applicable-methods #'strap (list
+  (make-instance 'satchel)))) (compute-applicable-methods #'strap (list 5)))
+(T T T 1 NIL)
+> (defmethod print-object ((class tallied) stream) (format stream "<a tallied ~A>" (class-name class)))
+#<STANDARD-METHOD PRINT-OBJECT (TALLIED T)>
+> (list (princ-to-string (find-class 'pannier)) (format nil "~S" (list (find-class 'hamper))))
+("<a tallied PANNIER>" "(<a tallied HAMPER>)")
+> (defvar *log* nil)
+*LOG*
+> (defclass ledgered (standard-class) ())
+#<STANDARD-CLASS LEDGERED>
+> (defmethod clara.mop:validate-superclass ((class ledgered) (above standard-class)) t)
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (LEDGERED STANDARD-CLASS)>
+> (defmethod clara.mop:slot-value-using-class :before ((class ledgered) object slot) (push (list :read
+  (clara.mop:slot-definition-name slot)) *log*))
+#<STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS :BEFORE (LEDGERED T T)>
+> (defmethod (setf clara.mop:slot-value-using-class) :before (value (class ledgered) object slot) (push (list
+  :write (clara.mop:slot-definition-name slot) value) *log*))
+#<STANDARD-METHOD (SETF CLARA.MOP:SLOT-VALUE-USING-CLASS) :BEFORE (T LEDGERED T T)>
+> (defmethod clara.mop:slot-boundp-using-class :before ((class ledgered) object slot) (push (list :ask
+  (clara.mop:slot-definition-name slot)) *log*))
+#<STANDARD-METHOD CLARA.MOP:SLOT-BOUNDP-USING-CLASS :BEFORE (LEDGERED T T)>
+> (defmethod clara.mop:slot-makunbound-using-class :before ((class ledgered) object slot) (push (list :empty
+  (clara.mop:slot-definition-name slot)) *log*))
+#<STANDARD-METHOD CLARA.MOP:SLOT-MAKUNBOUND-USING-CLASS :BEFORE (LEDGERED T T)>
+> (defclass daybook () ((total :initarg :total :accessor takings) (owner :initform 'nobody)) (:metaclass
+  ledgered))
+#<LEDGERED DAYBOOK>
+> (let ((book (make-instance 'daybook :total 10))) (setq *log* nil) (list (takings book) (setf (takings book) 11)
+  (slot-value book 'owner) (slot-boundp book 'total) (progn (slot-makunbound book 'owner) (slot-boundp book
+  'owner)) (reverse *log*)))
+(10 11 NOBODY T NIL ((:READ TOTAL) (:WRITE TOTAL 11) (:READ OWNER) (:ASK TOTAL) (:EMPTY OWNER) (:ASK OWNER)))
+> (defmethod clara.mop:slot-value-using-class ((class ledgered) object slot) (if (eq
+  (clara.mop:slot-definition-name slot) 'owner) 'the-bank (call-next-method)))
+#<STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS (LEDGERED T T)>
+> (let ((book (make-instance 'daybook :total 1))) (list (slot-value book 'owner) (takings book) (with-slots (owner
+  total) book (list owner total))))
+(THE-BANK 1 (THE-BANK 1))
+> (defclass sparse (standard-class) ())
+#<STANDARD-CLASS SPARSE>
+> (defmethod clara.mop:validate-superclass ((class sparse) (above standard-class)) t)
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (SPARSE STANDARD-CLASS)>
+> (defvar *put-together* nil)
+*PUT-TOGETHER*
+> (defmethod clara.mop:compute-slots ((class sparse)) (remove 'scratch (call-next-method) :key
+  #'clara.mop:slot-definition-name))
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-SLOTS (SPARSE)>
+> (defmethod clara.mop:compute-effective-slot-definition :before ((class sparse) name slots) (pushnew (list name
+  (length slots)) *put-together* :test #'equal))
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-EFFECTIVE-SLOT-DEFINITION :BEFORE (SPARSE T T)>
+> (defmethod clara.mop:compute-default-initargs ((class sparse)) (append (call-next-method) (list (list :depth
+  ''deep (lambda () 'deep)))))
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-DEFAULT-INITARGS (SPARSE)>
+> (defclass sieve () ((depth :initarg :depth :reader sieve-depth) (scratch :initform 1)) (:metaclass sparse))
+#<SPARSE SIEVE>
+> (defclass colander (sieve) ((depth :initarg :how-deep) (holes :initform 40 :reader holes)) (:metaclass sparse)
+  (:default-initargs :how-deep 'shallow))
+#<SPARSE COLANDER>
+> (let ((one (make-instance 'colander)) (other (make-instance 'sieve)))
+    (list (sieve-depth one) (sieve-depth other) (holes one) (slot-exists-p one 'scratch) (slot-exists-p other 'scratch)
+          (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'sieve)))
+          (mapcar #'car (clara.mop:class-default-initargs (find-class 'colander)))))
+(SHALLOW DEEP 40 NIL NIL (DEPTH) (:HOW-DEEP :DEPTH))
+> (flet ((seen (pair) (if (member pair *put-together* :test #'equal) t nil))) (list (seen '(depth 2)) (seen
+  '(depth 1)) (seen '(scratch 1)) (seen '(holes 1)) (seen '(holes 2))))
+(T T T T NIL)
+> (defclass backwards (standard-class) ())
+#<STANDARD-CLASS BACKWARDS>
+> (defmethod clara.mop:validate-superclass ((class backwards) (above standard-class)) t)
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (BACKWARDS STANDARD-CLASS)>
+> (defmethod clara.mop:compute-class-precedence-list ((class backwards)) (let* ((list (call-next-method)) (own
+  (remove-if-not (lambda (one) (member (class-name one) '(wheel axle))) list))) (append (list (car list))
+  (reverse own) (remove-if (lambda (one) (member one own)) (cdr list)))))
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-CLASS-PRECEDENCE-LIST (BACKWARDS)>
+> (defclass wheel () ())
+#<STANDARD-CLASS WHEEL>
+> (defclass axle () ())
+#<STANDARD-CLASS AXLE>
+> (defclass cart (wheel axle) () (:metaclass backwards))
+#<BACKWARDS CART>
+> (defgeneric first-part (thing))
+#<STANDARD-GENERIC-FUNCTION FIRST-PART (0)>
+> (defmethod first-part ((thing wheel)) 'wheel)
+#<STANDARD-METHOD FIRST-PART (WHEEL)>
+> (defmethod first-part ((thing axle)) 'axle)
+#<STANDARD-METHOD FIRST-PART (AXLE)>
+> (list (first-part (make-instance 'cart))
+        (subseq (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'cart))) 0 4))
+(AXLE (CART AXLE WHEEL STANDARD-OBJECT))
+> (defvar *worked-out* nil)
+*WORKED-OUT*
+> (defmethod clara.mop:finalize-inheritance :after ((class backwards)) (pushnew (class-name class)
+  *worked-out*))
+#<STANDARD-METHOD CLARA.MOP:FINALIZE-INHERITANCE :AFTER (BACKWARDS)>
+> (defclass barrow (wheel) () (:metaclass backwards))
+#<BACKWARDS BARROW>
+> (progn (make-instance 'barrow) *worked-out*)
+(BARROW)
+> (defclass keg () () (:metaclass integer))
+error: INTEGER cannot be the class of the class KEG: it is no kind of STANDARD-CLASS
+> (defclass keg () () (:shelf 1))
+error: DEFCLASS with (:SHELF 1), which STANDARD-CLASS does not take: a class of another class can, one with (:METACLASS name)
+> (clara.mop:ensure-class 'keg :metaclass 'satchel)
+error: SATCHEL cannot be the class of the class KEG: it is no kind of STANDARD-CLASS
+> (list (clara.mop:validate-superclass (find-class 'wheel) (find-class 'standard-object))
+  (clara.mop:validate-superclass (find-class 'cart) (find-class 'wheel)) (clara.mop:validate-superclass
+  (find-class 'wheel) (find-class 'cart)) (clara.mop:validate-superclass (find-class 'cart) (find-class 't)))
+(T T NIL T)
+> (progn (make-instance 'hamper :spare 100) (made (find-class 'hamper)))
+113
+> (make-instance 'wheel :spare 1)
+error: an instance of WHEEL cannot be made with :SPARE: no slot is filled by it, and no method takes it
+> (mapcar (lambda (method) (class-name (car (clara.mop:method-specializers method))))
+  (compute-applicable-methods #'first-part (list (make-instance 'cart))))
+(AXLE WHEEL)
+> (defvar *looked-above* nil)
+*LOOKED-ABOVE*
+> (defmethod clara.mop:compute-slots :before ((class sparse)) (pushnew (class-name (car
+  (clara.mop:class-precedence-list class))) *looked-above*))
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-SLOTS :BEFORE (SPARSE)>
+> (defclass strainer (sieve) ((mesh :initform 'fine :reader mesh)) (:metaclass sparse))
+#<SPARSE STRAINER>
+> (list (mesh (make-instance 'strainer)) (sieve-depth (make-instance 'strainer))
+        (if (member 'strainer *looked-above*) t nil))
+(FINE DEEP T)
+> (defgeneric handled (thing))
+#<STANDARD-GENERIC-FUNCTION HANDLED (0)>
+> (defmethod handled ((class tallied)) (class-name class))
+#<STANDARD-METHOD HANDLED (TALLIED)>
+> (defclass tallied (standard-class) ((made :initform 0 :accessor made) (note :initform 'new :reader note)))
+#<STANDARD-CLASS TALLIED>
+> (handled (find-class 'satchel))
+SATCHEL
+> (defclass tallied (standard-class) ((made :initform 0 :accessor made) (shelf :initarg :shelf :initform nil
+  :reader shelf) (note :initform 'new :reader note)))
+#<STANDARD-CLASS TALLIED>
+> (list (shelf (find-class 'satchel)) (note (find-class 'satchel)) (shelf (find-class 'pannier)))
+(NIL NEW NIL)
+> (defvar *hamper* (make-instance 'hamper))
+*HAMPER*
+> (defclass hamper (satchel) ((lid :initform 'open :reader lid) (handles :initform 2 :reader handles))
+  (:metaclass tallied))
+<a tallied HAMPER>
+> (list (lid *hamper*) (handles *hamper*) (lid (make-instance 'hamper)) (class-name (class-of (class-of
+  *hamper*))) (strap (make-instance 'hamper :strap 'new)))
+(SHUT 2 OPEN TALLIED NEW)
+> (class-name (defclass labelled-bag () () (:metaclass tallied) (:documentation "A bag with a label.")))
+LABELLED-BAG
