@@ -699,12 +699,16 @@ Rules:
   from the disk that its machine's first session left (tools/power.txt,
   below, under shutting down), three for upgrades, x86_64-upgrade,
   aarch64-at-once and aarch64-trial (tools/upgrade.txt, tools/at-once.txt,
-  tools/trial.txt), each with the disk of another system beside its own
-  (the trial from the larger disk, build/grown-aarch64.img: on the small
-  one, of 25 MiB then and of 31 now, a second system with kernels that
-  check themselves has no room, which is how `make test
-  SANITIZE=undefined` failed on CI when the system grew by two files,
-  and the plain build had half a megabyte left there),
+  tools/trial.txt), each with the disk of another system beside its own.
+  The trial and x86_64-upgrade start from the 300 MiB disks,
+  build/grown-aarch64.img and build/grown-x86_64.img. The trial's small
+  disk, 25 MiB then and 31 now, has no room for a second system with
+  kernels that check themselves: `make test SANITIZE=undefined` failed
+  that way on CI when the system grew by two files, and the plain build
+  had half a megabyte left there. The 34 MiB disk of the x86_64 boots
+  left the upgrade 0.38 MiB more than a kernel wants with those
+  kernels, less than the saved world's length varies by, and CI's job
+  stopped there once (issue #539). Then come
   one that fetches a signed release of another system by HTTPS from a web
   server on this computer and upgrades to it (aarch64-network,
   tools/network.txt), and two boots for the user
@@ -1258,9 +1262,11 @@ Rules:
   build, once with another (a line added to a file of lisp/ and taken out
   again), with `FRESH=1`, with a disk of the old kind, and with a small
   one (`SIZE=` makes one), which has to come back larger with every file.
-  Two boots of `make test` start from disks that `--grow` made of the
-  first sessions' (300 MiB, `GROWN` in the Makefile): the resumed one on
-  AArch64 and the one with UTM's devices on x86_64.
+  Five boots of `make test` start from disks that `--grow` made of the
+  first sessions' (300 MiB, `GROWN` in the Makefile). Three test such a
+  disk: the resumed boot on AArch64 and the boots with UTM's devices on
+  x86_64 and on the gic2 machine. Two need the room: aarch64-trial and
+  x86_64-upgrade.
 - Shutting down (lisp/system.lisp, kernel/arch/<arch>/power.c,
   kernel/acpi.c). `leave` is the one procedure behind every way of asking,
   and `finish` its second half, in a thread of its own, since the thread
@@ -4091,7 +4097,8 @@ Rules:
   keeps alive, every collection of the machine goes through for as long
   as the window is open. What the manual shows of Sara is typed at an
   emulated kernel on CI, where a name takes up to a second, in the boot
-  that types the whole manual in its minute and a half. That boot took
+  that types the whole manual. That boot had a minute and a half then,
+  and has three minutes since issue #563. It took
   66 to 70 s on CI's slow runners before Sara and 83 s with a lesson
   left learning in its window, of ten names and of two alike: a thread
   that learns shares the processor with the lines that are typed after
@@ -4857,10 +4864,13 @@ Rules:
   first run of #537's checks. `(room)` before such an entry and at the
   end of the session says how long the heap is.
 - Run `make test-x86_64 SANITIZE=undefined` before a pull request that
-  makes the kernels or the world larger. Its upgrade boot is the first
-  to run out of the x86_64 disk, and `make test` does not show it: with
-  its kernels the systems take 1.2 MiB less there. Issue #539 has what
-  room is left.
+  makes the kernels or the world larger. `make test` boots no kernel
+  that checks itself, and a system with those kernels takes 0.8 MiB
+  more of a disk. The upgrade boot ran out of the x86_64 disk first,
+  and starts from the 300 MiB disk since issue #539. At 0.0.186 the
+  first x86_64 session leaves 8.9 MiB of its 34 MiB free with those
+  kernels. The first AArch64 sessions run out next: they leave 3.3 and
+  3.2 MiB of their 30 MiB (issue #570 has what room is left).
 - The boot `aarch64-network` has a disk of 48 MiB (`MKDISK="--size
   48"`, Makefile) since 0.0.183. It saves its world before it takes the
   other system, and how long that world is depends on where a
@@ -5043,7 +5053,11 @@ Rules:
   to a third longer than the others, where the first x86_64 boot, which
   makes the world of the files and is typed all of tools/session.txt,
   takes a minute and a half. So the first boot of each machine is given three
-  (`TIMEOUT=180` in the Makefile's lines, issue #213). A boot that ends
+  (`TIMEOUT=180` in the Makefile's lines, issue #213). The manual's
+  first boot has three minutes too (issue #563, Julio's ask of
+  2026-12-17). Its session grows with the manual: at 0.0.186 CI took 73
+  to 82 s of the 90 for it, and a runner one tenth slower stopped the
+  `aarch64` job in four runs of nine. A boot that ends
   with `no 'clara: nothing more to do' after 90s of 90s` was late and not
   wrong when its log has that line all the same, and when the second of
   the two places of its processor, which are asked for a second apart,
@@ -5052,8 +5066,8 @@ Rules:
   has forty-five minutes (`timeout-minutes`, issue #93: what the one job
   had that ran everything until issue #373, thirty until 2026-11-30,
   which a slow runner came to need more than): the times that the boots
-  of a part are given add up to half an hour at most, for the twelve of
-  AArch64.
+  of a part are given add up to thirty-five minutes at most, for the
+  twelve of AArch64.
   The host tests end themselves after three minutes (the watchdog at the
   top of lisp/host/tests.lisp; two until 0.0.88, issue #122): they take a
   minute and a half on the Mac, a hundred seconds on a quick runner and

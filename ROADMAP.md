@@ -9643,6 +9643,53 @@ Infrastructure, done:
   - DESIGN.md says what I chose, and why ("The arcs and the hyperbolic
     functions").
 
+- **More time for the manual's boot, more room for the upgrade boot**
+  (2026-12-17, issues #563 and #539; the system is unchanged, and so is
+  its version). Two boots of the tests stopped CI jobs on runs where
+  nothing was wrong. Each gets headroom with one line of the Makefile.
+  - **The manual's first boot has three minutes**, as the first boot
+    of each machine has (`TIMEOUT=180`). It had the usual 90 seconds.
+    The boot types every session of the manual, 724 forms at 0.0.186,
+    and CI's runners took 73 to 82 s for it. A runner one tenth
+    slower stopped the `aarch64` job: four runs of nine on #557. The
+    boot itself is no slower than it was: emulated on the Mac it
+    takes 38 to 39 s, and took 37 s with 0.0.178.
+  - **The x86_64 upgrade boot starts from the 300 MiB disk**,
+    build/grown-x86_64.img, which the boot `x86_64-utm` uses too. It
+    started from the first session's 34 MiB disk. An upgrade needs
+    room for two systems, the saved world, and each new kernel beside
+    the one it replaces. With the kernels that check themselves, that
+    step had 3,246 clusters free on the Mac where a kernel wants
+    2,468: 0.38 MiB to spare. The saved world's length varies by more
+    than that from run to run (#538), and CI's Sanitizers stopped
+    there once on #557, with 1,933 free. The same step has 266 MiB
+    free now.
+  - **What I chose.**
+    - #563 names three ways. I took the time. Two boots of half the
+      manual each would cost every run a second start from the files,
+      25 s on CI, and each half keeps growing.
+    - #539 names four ways. I took the fourth, the larger disk for
+      this one boot, as `aarch64-trial` has it. The first session's
+      disk stays 34 MiB, so the manual, tools/volumes.txt and the
+      host tests name its size as before, and four boots still start
+      from it.
+  - **What it leaves.** With the kernels that check themselves, the
+    first AArch64 session leaves 3.3 MiB free on its 30 MiB disk and
+    the first gic2 session 3.2 MiB (issue #570). The first x86_64
+    session leaves 8.9 MiB.
+  - **How I checked it.**
+    - `make test-x86_64 SANITIZE=undefined` passes, 7 boots, and
+      `make test-aarch64 SANITIZE=undefined`, 12 boots. The upgrade
+      boot takes 99 s there, where main's takes 100 s.
+    - In a scratch tree, a line in `settle` (lisp/system.lisp) says
+      how many clusters are free before a system on trial writes its
+      kernels. `aarch64-at-once` has 16.1 MiB there on its 34 MiB
+      disk, and `aarch64-network` 11.8 MiB on its 48 MiB.
+    - `make test` passes, 23 boots. `make -n test` and `make -n` of
+      the four parts run the same boot lines.
+  - CLAUDE.md's rules name the two new figures, and say which disk
+    runs out next.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

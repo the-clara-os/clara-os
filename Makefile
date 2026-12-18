@@ -283,14 +283,16 @@ ansi: $(ANSI)/clara
 # on one of its slow runners that boot came to its end less than a second
 # after the minute and a half was over, with every answer as the session
 # has it (issue #213). After every boot the host's own checker of FAT
-# volumes looks at the disk. Three of the boots that follow start from
-# a disk of 300 MiB that tools/mkdisk.py made of a first session's, with
-# every file of it (--grow), which is how tools/run.sh gives a machine
-# whose disk is too small for its world a larger one: the second boot on
-# AArch64, and two of the boots with UTM's devices, so that a disk of each
-# of the three kinds is read that way, and a volume with clusters of
-# eight sectors is booted from, resumed from and written to on both
-# processors. Then each of the three machines once more
+# volumes looks at the disk. Five of the boots that follow start from a
+# 300 MiB disk. tools/mkdisk.py makes it of a first session's disk, with
+# every file of it (--grow): tools/run.sh gives a machine a larger disk
+# the same way when its disk is too small for its world. Three of the
+# five test that: the second boot on AArch64 and two of the boots with
+# UTM's devices. So the tests read a grown disk of each of the three
+# kinds, and both processors boot from, resume from and write to a
+# volume with clusters of eight sectors. The other two need the room:
+# the upgrade on x86_64 and the trial on AArch64 (below).
+# Then each of the three machines once more
 # from that disk, with the devices that UTM gives a machine in place of
 # virtio's (UTM=1, tools/utm.txt): a USB controller with a tablet, a mouse
 # and a keyboard at its ports, and Intel's sound card. What is typed on
@@ -323,9 +325,15 @@ ansi: $(ANSI)/clara
 # to save the world once more and be gone by itself, with its volume in
 # order. Then upgrades (lisp/system.lisp), for which the build makes two
 # more systems of the same sources, each under a name of its own, and a
-# disk of each. One machine starts from the disk of its first session with
-# the disk of the other system beside it (tools/upgrade.txt): it is told
-# to take that system, starts again, and has to come up as the other
+# disk of each. The x86_64 machine starts from the 300 MiB disk made of
+# its first session's, with the other system's disk beside it
+# (tools/upgrade.txt). An upgrade needs room for two systems, the saved
+# world, and each new kernel beside the one it replaces. On the 34 MiB
+# disk of the first session, the kernels that check themselves left
+# 0.38 MiB more than a kernel wants at that step, and the saved world's
+# length varies by more from run to run (issue #539). The session tells
+# the machine to take that system. The machine starts again, and has to
+# come up as the other
 # system, by way of the old kernel, with the files that were written
 # before, and with the launcher's list in the order that its lines were
 # moved into before; and after one more start it has to be that system
@@ -371,7 +379,10 @@ ansi: $(ANSI)/clara
 # (issue #539). Then the user
 # manual: what it shows of
 # the prompt (site/manual.html) is typed at a machine, which saves its
-# world, and at the same machine started again. That machine has a second
+# world, and at the same machine started again. The first of those two
+# boots has three minutes (TIMEOUT=180). Its session grows with the
+# manual, and CI took 73 to 82 s of the usual 90 for it: a runner one
+# tenth slower stopped the job (issue #563). That machine has a second
 # disk, with a volume that has nothing on it, given to it the way
 # tools/run.sh gives a user's machine a disk of the user's own (WORK=): the
 # manual keeps a file there, and the machine that is started again has to
@@ -483,7 +494,7 @@ define AFTER_X86_64
 		tools/boottest.sh x86_64
 	NAME=x86_64-power DISK=$(BUILD)/boot-x86_64.img $(POWER) tools/boottest.sh x86_64
 	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
-	NAME=x86_64-upgrade DISK=$(BUILD)/boot-x86_64.img SESSION=tools/upgrade.txt TIMEOUT=300 $(UPGRADED) \
+	NAME=x86_64-upgrade DISK=$(BUILD)/grown-x86_64.img SESSION=tools/upgrade.txt TIMEOUT=300 $(UPGRADED) \
 		tools/boottest.sh x86_64 $(call SECOND,other)
 	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=300 \
 		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
@@ -523,7 +534,7 @@ define AFTER_AARCH64
 		tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I site/build.py --sessions $(BUILD)
 	rm -rf $(BUILD)/empty && mkdir -p $(BUILD)/empty && python3 -I tools/mkdisk.py $(BUILD)/empty $(BUILD)/work.img
-	NAME=manual WORK=$(BUILD)/work.img SESSION=$(BUILD)/manual-first.txt tools/boottest.sh aarch64 -machine gic-version=3
+	NAME=manual TIMEOUT=180 WORK=$(BUILD)/work.img SESSION=$(BUILD)/manual-first.txt tools/boottest.sh aarch64 -machine gic-version=3
 	NAME=manual-again DISK=$(BUILD)/boot-manual.img WORK=$(BUILD)/work-manual.img SESSION=$(BUILD)/manual-again.txt \
 		EXPECT='^lisp: the heap is an image;;^lisp:   of the functions .* and 0 are walked' \
 		tools/boottest.sh aarch64 -machine gic-version=3
