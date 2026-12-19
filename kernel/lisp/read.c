@@ -71,6 +71,7 @@ struct token {
     int escaped;       /* a \ or a | was in it: it is a symbol, whatever it looks like */
     unsigned colons;   /* package markers: colons that were not escaped */
     uint64_t colon[2]; /* where the first two are */
+    int named;         /* a | stands after the last of them: a name is there, even one of no characters, :|| */
     uint64_t letter[(LISP_TOKEN_MAX + 63) / 64]; /* a bit for each character: a letter that nothing escaped, */
     uint64_t small[(LISP_TOKEN_MAX + 63) / 64];  /* and one that was written small, which is a capital in r->token */
 };
@@ -214,6 +215,7 @@ static void read_token(struct lisp_reader *r, struct token *t)
     t->length = 0;
     t->escaped = 0;
     t->colons = 0;
+    t->named = 0;
     for (unsigned i = 0; i < sizeof t->letter / sizeof t->letter[0]; i++)
         t->letter[i] = t->small[i] = 0;
     for (;;) {
@@ -231,6 +233,7 @@ static void read_token(struct lisp_reader *r, struct token *t)
         if (c == '|') {
             bars = !bars;
             t->escaped = 1;
+            t->named = 1;
             continue;
         }
         if (c == '\\') {
@@ -249,6 +252,7 @@ static void read_token(struct lisp_reader *r, struct token *t)
                 if (t->colons < 2)
                     t->colon[t->colons] = t->length;
                 t->colons++;
+                t->named = 0;
             } else if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && t->length < LISP_TOKEN_MAX) {
                 t->letter[t->length / 64] |= 1ULL << (t->length % 64);
                 if (c >= 'a') {
@@ -590,7 +594,9 @@ static void letters_as_asked(struct lisp_reader *r, const struct token *t)
 }
 
 /* The symbol that a token names: in the package where names are read, or
- * in the one named before the colon. */
+ * in the one named before the colon. Two bars with nothing between them
+ * are a name of no characters, so :|| is the keyword that the printer
+ * writes that way, and a colon with nothing at all after it is refused. */
 static lisp read_symbol(struct lisp_reader *r, const struct token *t, const uint8_t *where)
 {
     const uint32_t *s = r->token;
@@ -601,7 +607,7 @@ static lisp read_symbol(struct lisp_reader *r, const struct token *t, const uint
         return lisp_intern(lisp_current_package(), s, t->length);
     if (t->colons > 2 || (t->colons == 2 && t->colon[1] != t->colon[0] + 1))
         return fail(r, where, "colons in the wrong places: it is package:name, package::name or :name");
-    if (name == t->length)
+    if (name == t->length && !t->named)
         return fail(r, where, "a colon with no name after it");
     if (t->colon[0] == 0) {
         if (t->colons == 2)

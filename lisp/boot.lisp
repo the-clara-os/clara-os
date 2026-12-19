@@ -123,7 +123,13 @@
           logical-pathname translate-logical-pathname
           file-position file-length file-string-length read-byte write-byte stream-external-format
           declaim proclaim
-          compile disassemble fmakunbound fdefinition time))
+          compile disassemble fmakunbound fdefinition time
+          prog2 prog prog* remprop copy-symbol
+          string-upcase string-downcase string-capitalize nstring-upcase nstring-downcase nstring-capitalize
+          call-arguments-limit lambda-parameters-limit multiple-values-limit lambda-list-keywords
+          floating-point-underflow floating-point-inexact
+          hash-table-size hash-table-rehash-size hash-table-rehash-threshold
+          trace untrace list-length special-operator-p load-time-value))
 
 ;;; Control
 
@@ -165,6 +171,27 @@
 (defmacro prog1 (first &body body)
   (let ((value (gensym)))
     `(let ((,value ,first)) ,@body ,value)))
+
+;; PROG2 gives the value of its second form, after the forms behind it.
+(defmacro prog2 (first second &body body)
+  `(progn ,first (prog1 ,second ,@body)))
+
+;; How much a call takes. A call with CALL-ARGUMENTS-LIMIT arguments or
+;; fewer, and a function of LAMBDA-PARAMETERS-LIMIT parameters or fewer,
+;; fit the stack of every thread, with room to spare: nothing refuses a
+;; call with more, which works until the stack is full. VALUES takes one
+;; value fewer than MULTIPLE-VALUES-LIMIT (kernel/lisp/lisp.h,
+;; LISP_VALUES_MAX). LAMBDA-LIST-KEYWORDS are the words that a lambda list
+;; of DEFUN or DEFMACRO takes.
+(defconstant call-arguments-limit 4096)
+(defconstant lambda-parameters-limit 4096)
+(defconstant multiple-values-limit 21)
+;; This file is loaded twice, and a constant keeps the list that it has: a
+;; second list of the same words would be another value.
+(defconstant lambda-list-keywords
+  (if (boundp 'lambda-list-keywords)
+      (symbol-value 'lambda-list-keywords)
+      '(&allow-other-keys &aux &body &environment &key &optional &rest &whole)))
 
 ;; DO sets its variables with PSETQ, so PSETQ goes round with a TAGBODY of
 ;; its own.
@@ -329,6 +356,21 @@
 
 (defmacro do* (bindings end &body body)
   (%do bindings end body 'let* 'setq))
+
+;; PROG and PROG* bind variables as LET and LET* do, around the forms of a
+;; TAGBODY, in a block named NIL: a RETURN leaves with a value, a GO goes
+;; to a tag among the forms, and without a RETURN the value is NIL. The
+;; declarations that the body begins with stand where the variables are
+;; bound.
+(defun %prog (let bindings body)
+  (multiple-value-bind (declarations forms) (%split-body body)
+    `(block nil (,let ,bindings ,@declarations (tagbody ,@forms)))))
+
+(defmacro prog (bindings &body body)
+  (%prog 'let bindings body))
+
+(defmacro prog* (bindings &body body)
+  (%prog 'let* bindings body))
 
 ;; The LOOP with no keywords: its forms, again and again, until a RETURN.
 ;; One with a word among its forms, FOR or WHILE or COLLECT, is another
@@ -502,6 +544,22 @@
 
 (defun nth (n list)
   (car (%nthcdr 'nth n list)))
+
+;; LIST-LENGTH is the length of a list that ends, and NIL for one that
+;; leads back into itself. Two walks go along the list, one two conses at
+;; a time and one a single cons: the first comes to the end of a list
+;; that has one, and meets the second in a list that goes round. A list
+;; that ends in anything but NIL is refused, and so is what is no list.
+(defun list-length (list)
+  (do ((n 0 (+ n 2)) (fast list (cddr fast)) (slow list (cdr slow))) (nil)
+    (cond ((null fast) (return n))
+          ((atom fast) (return (%no-list-length fast)))
+          ((null (cdr fast)) (return (1+ n)))
+          ((atom (cdr fast)) (return (%no-list-length (cdr fast))))
+          ((and (eq fast slow) (> n 0)) (return nil)))))
+
+(defun %no-list-length (end)
+  (%type-error end 'list "LIST-LENGTH takes a list that ends in NIL or leads back into itself, and ~S is none" end))
 
 ;; How many conses a list has before it ends, in NIL or in anything else.
 (defun %conses (list)
@@ -906,6 +964,29 @@
     (if (eq (car rest) indicator)
         (return (rplaca (cdr rest) value))))
   value)
+
+;; REMPROP takes an indicator and its value out of a symbol's property
+;; list, and says whether it was there.
+(defun remprop (symbol indicator)
+  (let ((plist (symbol-plist symbol)))
+    (cond ((null plist) nil)
+          ((eq (car plist) indicator) (%set-symbol-plist symbol (cddr plist)) t)
+          (t (%remf plist indicator)))))
+
+;; COPY-SYMBOL makes a new symbol of the same name, in no package. With a
+;; second argument that is true, the copy has the value of the first, its
+;; function or its macro, and a copy of its property list. A special
+;; operator stays with its own name: the copy gets none.
+(defun copy-symbol (symbol &optional copy-properties)
+  (let ((copy (make-symbol (symbol-name symbol))))
+    (when copy-properties
+      (if (boundp symbol)
+          (set copy (symbol-value symbol)))
+      (cond ((not (fboundp symbol)))
+            ((macro-function symbol) (%set-macro-function copy (macro-function symbol)))
+            ((functionp (symbol-function symbol)) (%set-symbol-function copy (symbol-function symbol))))
+      (%set-symbol-plist copy (copy-list (symbol-plist symbol))))
+    copy))
 
 ;; %PUTF gives the property list with the value under the indicator. When
 ;; the list has the indicator, %PUTF writes the value into the list and
@@ -2134,6 +2215,64 @@
 (defun string-left-trim (bag string) (%trim 'string-left-trim bag string t nil))
 (defun string-right-trim (bag string) (%trim 'string-right-trim bag string nil t))
 
+;; The case of a string's letters. STRING-UPCASE, STRING-DOWNCASE and
+;; STRING-CAPITALIZE give a new string, of what a string, a symbol or a
+;; character stands for. The three whose names begin with an N change the
+;; string that they are given, which has to be one, and give it back.
+;; :START and :END name the part whose letters change, and the rest stays
+;; as it is. To capitalize is to begin every word with a capital and to go
+;; on in small letters. A word is a run of letters and digits, and the
+;; part's first character begins one. The letters are those of ASCII, as
+;; everywhere here. HOW is :UP, :DOWN or :CAPITALIZE. A call that names no
+;; part goes to the function in C (kernel/lisp/builtin.c, `recased`).
+(defun %recase (string start end how)
+  (let ((end (%part-end string start end)) (inside nil))
+    (do ((index start (1+ index))) ((>= index end) string)
+      (let ((c (char string index)))
+        (%set-char string index
+                   (cond ((eq how :up) (char-upcase c))
+                         ((eq how :down) (char-downcase c))
+                         (inside (char-downcase c))
+                         (t (char-upcase c))))
+        (setq inside (alphanumericp c))))))
+
+;; What a string, a symbol or a character stands for, as a string, for
+;; the function NAME: anything else is refused in that function's name.
+(defun %stringy (name x)
+  (if (or (stringp x) (symbolp x) (characterp x))
+      (string x)
+      (%type-error x '(or string symbol character)
+                   "~A wants a string, a symbol or a character, and ~S is not one" name x)))
+
+(defun string-upcase (string &key (start 0) end)
+  (let ((string (%stringy 'string-upcase string)))
+    (if (and (eql start 0) (null end))
+        (%string-upcase string)
+        (%recase (copy-seq string) start end :up))))
+
+(defun string-downcase (string &key (start 0) end)
+  (let ((string (%stringy 'string-downcase string)))
+    (if (and (eql start 0) (null end))
+        (%string-downcase string)
+        (%recase (copy-seq string) start end :down))))
+
+(defun string-capitalize (string &key (start 0) end)
+  (%recase (copy-seq (%stringy 'string-capitalize string)) start end :capitalize))
+
+(defun %nstring (name string start end how)
+  (if (stringp string)
+      (%recase string start end how)
+      (%type-error string 'string "~A changes a string where it is, and ~S is not one" name string)))
+
+(defun nstring-upcase (string &key (start 0) end)
+  (%nstring 'nstring-upcase string start end :up))
+
+(defun nstring-downcase (string &key (start 0) end)
+  (%nstring 'nstring-downcase string start end :down))
+
+(defun nstring-capitalize (string &key (start 0) end)
+  (%nstring 'nstring-capitalize string start end :capitalize))
+
 ;; Where the blanks end that begin at INDEX of a string, or END when they
 ;; go on that far. A blank is a space, a tab, or one of the three
 ;; characters that end a line or a page.
@@ -2597,6 +2736,15 @@
              (%set-aref part (- index start) (aref sequence index)))))
         (t (%none 'subseq sequence))))
 
+;; A part of a sequence is a place: (setf (subseq sequence start end) new)
+;; puts the elements of NEW into that part, as many as the shorter of the
+;; two has, and gives NEW. REPLACE does the work. The end may be left out,
+;; so the writer takes what follows the start as it comes: the new
+;; sequence alone, or the end and then the new sequence.
+(defun %set-subseq (sequence start end &optional (new nil ended))
+  (cond (ended (replace sequence new :start1 start :end1 end) new)
+        (t (replace sequence end :start1 start) end)))
+
 ;;; Places
 ;;;
 ;;; SETF knows a place by the function that reads it: DEFSETF names the
@@ -2842,6 +2990,7 @@
 (defsetf ninth %set-ninth)
 (defsetf tenth %set-tenth)
 (defsetf elt %set-elt)
+(defsetf subseq %set-subseq)
 (defsetf aref %set-aref)
 (defsetf svref %set-aref)
 (defsetf char %set-char)
@@ -2941,14 +3090,51 @@
 
 (%put 'hash-table '%structure '(hash-table test count places))
 
+;; A table has room for two keys to each of its places, and gets twice as
+;; many places when it has more (kernel/lisp/builtin.c). :SIZE says how
+;; many keys it is to have room for from the start: it begins with eight
+;; places, or with the power of two that holds so many keys. :REHASH-SIZE
+;; and :REHASH-THRESHOLD are held against what the standard lets them be
+;; and change nothing: a table always doubles, and always when it is full.
 (defun make-hash-table (&key (test 'eql) size rehash-size rehash-threshold)
-  (declare (ignore size rehash-size rehash-threshold))
   (let ((name (dolist (name '(eq eql equal equalp))
                 (if (or (eq test name) (eq test (symbol-function name)))
                     (return name)))))
     (unless name
       (error "the keys of a hash table are told apart by EQ, EQL, EQUAL or EQUALP, and not by ~S" test))
-    (%make-structure (get 'hash-table '%structure) name 0 (%make-vector 8 nil))))
+    (unless (or (null size) (and (integerp size) (>= size 0)))
+      (%type-error size '(integer 0) "MAKE-HASH-TABLE takes a count of keys for :SIZE, and ~S is not one" size))
+    (unless (or (null rehash-size) (and (integerp rehash-size) (>= rehash-size 1))
+                (and (floatp rehash-size) (> rehash-size 1)))
+      (%type-error rehash-size '(or (integer 1) (float (1.0)))
+                   "MAKE-HASH-TABLE takes an integer above zero or a float above one for :REHASH-SIZE, and ~S is neither"
+                   rehash-size))
+    (unless (or (null rehash-threshold) (and (realp rehash-threshold) (<= 0 rehash-threshold 1)))
+      (%type-error rehash-threshold '(real 0 1)
+                   "MAKE-HASH-TABLE takes a number from 0 to 1 for :REHASH-THRESHOLD, and ~S is not one"
+                   rehash-threshold))
+    (%make-structure (get 'hash-table '%structure) name 0
+                     (%make-vector (do ((places 8 (* 2 places))) ((>= (* 2 places) (or size 0)) places)) nil))))
+
+;; HASH-TABLE-SIZE is how many keys a table has room for before it grows.
+;; HASH-TABLE-REHASH-SIZE is 2.0, since a table that grows doubles, and
+;; HASH-TABLE-REHASH-THRESHOLD is 1.0, since it grows when it is full:
+;; both say what a table does, whatever MAKE-HASH-TABLE was told.
+(defun %hash-table (name object)
+  (if (%structure-p object 'hash-table)
+      object
+      (%type-error object 'hash-table "~A takes a hash table, and ~S is not one" name object)))
+
+(defun hash-table-size (table)
+  (* 2 (length (%structure-ref (%hash-table 'hash-table-size table) 'hash-table 2))))
+
+(defun hash-table-rehash-size (table)
+  (%hash-table 'hash-table-rehash-size table)
+  2.0)
+
+(defun hash-table-rehash-threshold (table)
+  (%hash-table 'hash-table-rehash-threshold table)
+  1.0)
 
 (defun hash-table-p (object)
   (%structure-p object 'hash-table))
@@ -3615,6 +3801,12 @@
 (define-condition division-by-zero (arithmetic-error) ())
 (define-condition floating-point-overflow (arithmetic-error) ())
 (define-condition floating-point-invalid-operation (arithmetic-error) ())
+;; The standard's other two conditions for floats are types here and
+;; nothing signals them: a result that is too small for its kind is the
+;; nearest float, zero in the end, and one that had to be rounded is the
+;; rounded one. A handler can name either.
+(define-condition floating-point-underflow (arithmetic-error) ())
+(define-condition floating-point-inexact (arithmetic-error) ())
 
 ;; What goes wrong with a package: there is none of that name, it is used
 ;; by another when it is to be deleted, or it would come to have two
@@ -5957,13 +6149,19 @@
           ((null symbol)
            (error "FMAKUNBOUND takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
           ((fboundp symbol)
-           (let* ((package (symbol-package (if (consp name) (car (cdr name)) name)))
-                  (title (if package (package-name package) "")))
-             (when (or (string= title "COMMON-LISP") (string= title "KEYWORD")
-                       (and (>= (length title) 5) (string= (subseq title 0 5) "CLARA")))
-               (error "~S is a function of the system's, and cannot be taken away" name))
-             (%fmakunbound symbol))))
+           (when (%system-name-p name)
+             (error "~S is a function of the system's, and cannot be taken away" name))
+           (%fmakunbound symbol)))
     name))
+
+;; Whether the name of a function, a symbol or (SETF symbol), is the
+;; system's: a name of COMMON-LISP's, a keyword, or a name of a package of
+;; the system's.
+(defun %system-name-p (name)
+  (let* ((package (symbol-package (if (consp name) (car (cdr name)) name)))
+         (title (if package (package-name package) "")))
+    (or (string= title "COMMON-LISP") (string= title "KEYWORD")
+        (and (>= (length title) 5) (string= (subseq title 0 5) "CLARA")))))
 
 ;; (compile 'name) makes the function of that name a compiled one, and
 ;; (compile 'name definition) gives the name the definition, compiled;
@@ -5996,6 +6194,130 @@
          (fresh-line *trace-output*)
          (format *trace-output* "~D milliseconds~%"
                  (* (floor 1000 internal-time-units-per-second) (- (get-internal-real-time) ,start)))))))
+
+;;; TRACE and UNTRACE
+;;;
+;;; (trace name...) shows the calls of the functions of those names as
+;;; they happen: a line on *TRACE-OUTPUT* when one is called, with its
+;;; arguments, and a line when it comes back, with its values. Each line
+;;; begins with how deep the call lies among the traced calls that are
+;;; under way. (untrace name...) stops that, and (untrace) stops it for
+;;; every name. (trace) gives the names that are traced.
+;;;
+;;; A traced name has another function: one that writes the two lines
+;;; around a call of the function that the name had, which UNTRACE gives
+;;; back to it. A call goes through the name each time, so the calls that
+;;; were compiled before the TRACE are shown too. When the function
+;;; carries a structure, as a generic function does (lisp/clos.lisp), the
+;;; function that watches it carries the same one: DEFMETHOD and its kin
+;;; still find the generic function under the name, and its new methods
+;;; are traced with it. A DEFUN of a traced name gives the name a new
+;;; function, and the trace is gone with the old one.
+;;;
+;;; %TRACED is the list of (name function watcher) for the names that are
+;;; traced, in the order of their TRACEs. A function of the system's is
+;;; not traced: the lines are written with such functions.
+(defvar %traced nil)
+(defvar %trace-depth 0)   ; how many traced calls are under way where a call is made
+(defvar %trace-writing nil) ; true while a line is written: a traced function that is called for that runs unseen
+
+(defun %trace-line (depth name things back)
+  (let ((out *trace-output*))
+    (fresh-line out)
+    (dotimes (i (1+ depth))
+      (write-string "  " out))
+    (prin1 depth out)
+    (write-string ": " out)
+    (cond (back
+           (prin1 name out)
+           (write-string " returned" out)
+           (dolist (value things)
+             (write-char #\Space out)
+             (prin1 value out)))
+          (t (prin1 (cons name things) out)))
+    (terpri out)))
+
+(defun %watcher (name function)
+  (let ((watcher (lambda (&rest arguments)
+                   (if %trace-writing
+                       (apply function arguments)
+                       (let ((depth %trace-depth))
+                         (let ((%trace-writing t))
+                           (%trace-line depth name arguments nil))
+                         (let ((values (let ((%trace-depth (1+ depth)))
+                                         (multiple-value-list (apply function arguments)))))
+                           (let ((%trace-writing t))
+                             (%trace-line depth name values t))
+                           (values-list values)))))))
+    (if (%function-structure function)
+        (%set-function-structure watcher (%function-structure function))
+        watcher)))
+
+;; The names that are traced now. A name that has got another function
+;; since its TRACE, or none, is no longer among them.
+(defun %traced-names ()
+  (setq %traced (remove-if-not (lambda (entry)
+                                 (and (fboundp (car entry)) (eq (fdefinition (car entry)) (caddr entry))))
+                               %traced))
+  (mapcar #'car %traced))
+
+(defun %trace (name)
+  (let ((symbol (and name (%function-symbol name))))
+    (cond ((null symbol)
+           (error "TRACE takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
+          ((member name (%traced-names) :test #'equal))
+          ;; FDEFINITION says so when the name has no function.
+          ((not (functionp (fdefinition name)))
+           (error "TRACE shows the calls of a function, and ~S is a macro or a special operator" name))
+          ((%system-name-p name)
+           (error "~S is a function of the system's, and TRACE shows the calls of a program's own" name))
+          (t (let* ((function (fdefinition name)) (watcher (%watcher name function)))
+               (%set-fdefinition name watcher)
+               (setq %traced (append %traced (list (list name function watcher)))))))
+    name))
+
+(defun %untrace (name)
+  (let ((entry (assoc name %traced :test #'equal)))
+    (when entry
+      (if (and (fboundp name) (eq (fdefinition name) (caddr entry)))
+          (%set-fdefinition name (cadr entry)))
+      (setq %traced (remove entry %traced :test #'eq)))
+    name))
+
+(defmacro trace (&rest names)
+  (if names
+      `(mapcar #'%trace ',names)
+      '(%traced-names)))
+
+(defmacro untrace (&rest names)
+  (if names
+      `(progn (mapc #'%untrace ',names) t)
+      '(progn (mapc #'%untrace (%traced-names)) t)))
+
+;; SPECIAL-OPERATOR-P is true of the standard's twenty-five special
+;; operators and of no other name. Twenty-three of them are special
+;; operators here; PROGV and LOAD-TIME-VALUE are macros, which the standard
+;; allows, and are true by their names. A name that is a special operator
+;; here and a macro to the standard, DEFUN for one, answers to
+;; MACRO-FUNCTION and is not true. Neither is DECLARE, which the evaluator
+;; has a row for and the standard no operator.
+(defun special-operator-p (symbol)
+  (cond ((not (symbolp symbol))
+         (%type-error symbol 'symbol "SPECIAL-OPERATOR-P takes a symbol, and ~S is not one" symbol))
+        ((eq symbol 'progv) t)
+        ((eq symbol 'load-time-value) t)
+        ((eq symbol 'declare) nil)
+        ((not (fboundp symbol)) nil)
+        ((macro-function symbol) nil)
+        ((functionp (symbol-function symbol)) nil)
+        (t t)))
+
+;; (load-time-value form) is the value that the form had when the code
+;; around it was made: the form is evaluated once, where no variable of
+;; the code is in sight, and its value stands in the code from then on.
+(defmacro load-time-value (form &optional read-only-p)
+  (declare (ignore read-only-p))
+  (list 'quote (eval form)))
 
 ;;; Handlers and restarts
 ;;;

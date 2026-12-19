@@ -19,6 +19,8 @@
 ;;;;   for VAR = FORM then FORM         a value for every round
 ;;;;   for VAR being the hash-keys of TABLE using (hash-value VAR)
 ;;;;                                    and HASH-VALUES with HASH-KEY
+;;;;   for VAR being the symbols of PACKAGE
+;;;;                                    and PRESENT-SYMBOLS, EXTERNAL-SYMBOLS
 ;;;;   repeat N                         so many rounds
 ;;;;   do FORM...                       forms
 ;;;;   collect FORM into VAR            and APPEND NCONC SUM COUNT MAXIMIZE
@@ -35,8 +37,7 @@
 ;;;; NIL in it takes nothing. A type after a variable, OF-TYPE and what
 ;;;; follows it or FIXNUM and its like, is read and not held.
 ;;;;
-;;;; What is not here: FOR ... BEING THE SYMBOLS OF a package, and the
-;;;; clauses that the standard has taken out again.
+;;;; What is not here: the clauses that the standard has taken out again.
 ;;;;
 ;;;; The form that comes of it:
 ;;;;
@@ -236,12 +237,50 @@
     (maphash (lambda (key value) (setq pairs (cons (cons key value) pairs))) table)
     pairs))
 
-;; for VAR being the hash-keys of TABLE using (hash-value VAR)
+;; The symbols of a package, in a list: the ones that can be had there by
+;; their names (:ALL), the package's own (:PRESENT), or the ones that it
+;; offers (:EXTERNAL).
+(defun symbols (package kind)
+  (let ((symbols nil))
+    (cond ((eq kind :external)
+           (do-external-symbols (symbol package) (setq symbols (cons symbol symbols))))
+          ((eq kind :present)
+           (with-package-iterator (following package :internal :external)
+             (do () (nil)
+               (multiple-value-bind (more symbol) (following)
+                 (if more
+                     (setq symbols (cons symbol symbols))
+                     (return))))))
+          (t (do-symbols (symbol package) (setq symbols (cons symbol symbols)))))
+    symbols))
+
+;; for VAR being the symbols of PACKAGE, and PRESENT-SYMBOLS and
+;; EXTERNAL-SYMBOLS: of the current package when none is named
+(defun for-symbols (variable kind)
+  (let* ((symbols (hidden `(symbols ,(if (take "OF" "IN") (next) '*package*) ,kind)))
+         (test (leave-when `(null ,symbols)))
+         (value (set-to variable `(car ,symbols))))
+    (declare-variable variable nil)
+    (first-round test)
+    (if value (first-round value))
+    (later-round `(setq ,symbols (cdr ,symbols)))
+    (later-round test)
+    (if value (later-round value))))
+
+;; for VAR being the hash-keys of TABLE using (hash-value VAR), or the
+;; symbols of a package
 (defun for-being (variable)
   (take "THE" "EACH")
+  (cond ((take "SYMBOL" "SYMBOLS") (for-symbols variable :all))
+        ((take "PRESENT-SYMBOL" "PRESENT-SYMBOLS") (for-symbols variable :present))
+        ((take "EXTERNAL-SYMBOL" "EXTERNAL-SYMBOLS") (for-symbols variable :external))
+        (t (for-table variable))))
+
+(defun for-table (variable)
   (let ((keys (take "HASH-KEY" "HASH-KEYS")))
     (unless (or keys (take "HASH-VALUE" "HASH-VALUES"))
-      (error "LOOP goes through the HASH-KEYS or the HASH-VALUES of a table, and not through ~S yet" (car *rest*)))
+      (error "LOOP goes through the HASH-KEYS or the HASH-VALUES of a table, or through the SYMBOLS, the PRESENT-SYMBOLS or the EXTERNAL-SYMBOLS of a package, and not through ~S"
+             (car *rest*)))
     (unless (take "OF" "IN")
       (error "LOOP: OF is missing before the table"))
     (let* ((pairs (hidden `(pairs ,(next))))

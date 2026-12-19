@@ -19034,6 +19034,28 @@ second
 (check (list (format nil ";; mine~%~%(defun area2 (side) side)~%~%(defmethod reach2 ((n integer)) n)~%~%") t)
        (list (on-disk *machine-disk* "/home/defined.lisp") (in-order-p *machine-disk*)))
 
+;; MAKUNBOUND takes the value of a variable away, and the DEFVAR or the
+;; DEFPARAMETER that gave it one goes out of the file with it (issue #554):
+;; a world that is made of the text has no value for the variable either.
+;; A DEFCONSTANT stays, and so does a variable of another name. A name that
+;; is worked out changes nothing, and neither does one that the file has not.
+(check '("DEFVAR *WIDTH-554*" "DEFPARAMETER *WIDTH-554*") (clara.system::taken-back '(makunbound '*width-554*)))
+(check nil (clara.system::taken-back '(makunbound (car '(*width-554*)))))
+(one-disk (home-tree (list "defined.lisp" (format nil ";; mine~%~%(defvar *width-554* 1)~%~%(defvar *width2-554* 2)~%~%~
+                                                       (defparameter *depth-554* 3)~%~%(defconstant +depth-554+ 4)~%"))))
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(said-by-all #'clara.system:start)
+(let ((before (on-disk *machine-disk* "/home/defined.lisp")))
+  (clara.system::record '(makunbound (car '(*width-554*))) "(makunbound (car '(*width-554*)))" "COMMON-LISP-USER")
+  (clara.system::record '(makunbound '*width-55*) "(makunbound '*width-55*)" "COMMON-LISP-USER")
+  (clara.system::record '(makunbound '+depth-554+) "(makunbound '+depth-554+)" "COMMON-LISP-USER")
+  (check before (on-disk *machine-disk* "/home/defined.lisp")))
+(clara.system::record '(makunbound '*width-554*) "(makunbound '*width-554*)" "COMMON-LISP-USER")
+(clara.system::record '(makunbound '*depth-554*) "(makunbound '*depth-554*)" "COMMON-LISP-USER")
+(check (list (format nil ";; mine~%~%(defvar *width2-554* 2)~%~%(defconstant +depth-554+ 4)~%") t)
+       (list (on-disk *machine-disk* "/home/defined.lisp") (in-order-p *machine-disk*)))
+
 ;; A file that the user has written into: what stands before a form stays
 ;; before it, and a form in a package that is not there, or a place that
 ;; cannot be read, leaves everything from there on as it is, with the new
