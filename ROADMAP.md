@@ -5988,7 +5988,7 @@ Infrastructure, done:
   read and do nothing.
   What was left: what says how large a table is, weak keys, a test of
   a program's own, and the order that a table is gone through in, which
-  is not SBCL's (#425).
+  is not SBCL's (#573).
 
 - **LOOP with its keywords** (2026-12-05, version 0.0.99). `(loop for x
   in list collect (* x x))` (issue #285). A LOOP with a word among its
@@ -6191,7 +6191,8 @@ Infrastructure, done:
   What it left is in the issues: #420, the type of a slot of a
   structure; #421, structures that are lists or vectors; #422, the
   symbols of a package in a LOOP (there since 0.0.192); #423, pathnames; #424, what
-  MAKE-ARRAY does not take; #425, what a hash table does not say. The
+  MAKE-ARRAY does not take; #425, what a hash table does not say (its size is there
+  since 0.0.196). The
   two forms of Julio's #338 that were refused are answered now, and
   the issue is his to close.
 
@@ -6278,7 +6279,7 @@ Infrastructure, done:
   where it took 98, and the form that makes the suite's circular lists
   is no longer among those that did not go well. No test passes that did
   not: NCONC.5, the suite's own test of #396, ends with a condition
-  where it ran out of time, since it asks with LIST-LENGTH (#428). The
+  where it ran out of time, since it asks with LIST-LENGTH (#428, there since 0.0.198). The
   count is 4,960 of 21,953, as it was, when SUBTRACT.4 gets through
   its ten seconds, which it has done in three runs of five on a
   runner, with this change and without: it did not in the first run
@@ -6299,7 +6300,7 @@ Infrastructure, done:
   a runner meets the two more often with this kernel than with main's
   was not found out: some fifty runs before this had met neither.
   What it left is in the issues: #427, the names that SBCL writes
-  between bars and the standard's rule does not; #428, LIST-LENGTH,
+  between bars and the standard's rule does not; #428, LIST-LENGTH (there since 0.0.198),
   with which a program asks whether a list leads back into itself, is
   not there; #430, the test of the suite that takes all of its ten
   seconds; #431, the press that nobody made; a line on #386, which a
@@ -7571,7 +7572,7 @@ Infrastructure, done:
 - **The 46 list functions that were missing** (2026-12-12, version
   0.0.142). `(union '(1 2) '(2 3))` is `(3 1 2)`, and `(subst 'x 'b '(a
   (b c)))` is `(A (X C))` (issue #459). Every function of the standard's
-  chapter on conses is there now but LIST-LENGTH (#428).
+  chapter on conses is there now but LIST-LENGTH (#428, there since 0.0.198).
   - Trees: COPY-TREE, TREE-EQUAL, SUBST, SUBST-IF, SUBST-IF-NOT and
     SUBLIS, and NSUBST, NSUBST-IF, NSUBST-IF-NOT and NSUBLIS, which
     write into the tree.
@@ -7614,14 +7615,14 @@ Infrastructure, done:
       them pass. The others got further and stop at something else:
       eight at REALP and two at SIGNUM (#412), five at ARRAYP and two at
       `:element-type` (#424), three at COPY-READTABLE (#460), two at
-      LIST-LENGTH (#428), two at a ratio (#282), and thirteen at
+      LIST-LENGTH (#428, there since 0.0.198), two at a ratio (#282), and thirteen at
       something of their own.
     - The chapters that gained most: cons 1,129, symbols 57, sequences
       41, data-and-control-flow 24, environment 13 and misc 10.
     - 119 tests of the chapter on conses still do not pass. 45 need
       `*UNIVERSE*` or `*MINI-UNIVERSE*`, which the suite could not
       define here. 23 need `&ENVIRONMENT` (#438), thirteen LIST-LENGTH
-      (#428), ten SETF of GETF (#494), eight REALP (#412) and six
+      (#428, there since 0.0.198), ten SETF of GETF (#494), eight REALP (#412) and six
       MACRO-FUNCTION (#485). Six need larger integers, three a ratio
       (#282), two `:element-type` (#424) and one CALL-ARGUMENTS-LIMIT.
       Two give other values: ENDP takes what is no list, and one test
@@ -7642,7 +7643,7 @@ Infrastructure, done:
       subtree, a key for SUBLIS, and the order of APROPOS-LIST's answer.
       Each has a check now. I planted two more for the new checks, and
       all 64 are noticed.
-  - **What I left.** LIST-LENGTH is #428, and REALP is not there (#412).
+  - **What I left.** LIST-LENGTH is #428 (there since 0.0.198), and REALP is not there (#412).
     `(setf (getf plist indicator) value)` was no place then (#494). It
     is one since 0.0.176.
   - DESIGN.md says what I chose where the standard leaves room, and why.
@@ -7841,7 +7842,7 @@ Infrastructure, done:
   - MACROEXPAND-1 expands those nine now. It left them as they were.
   - MACRO-FUNCTION makes a new function at each call for a macro of
     DEFMACRO's, and takes an environment that it does not use (#438).
-  - SPECIAL-OPERATOR-P is still missing (#500).
+  - SPECIAL-OPERATOR-P is still missing (#500, there since 0.0.199).
 - **A package can use another after it is made** (2026-12-12, version
   0.0.150). `(use-package "PLAY" "GAMES")` gives GAMES the external
   symbols of PLAY, and `(unuse-package "PLAY" "GAMES")` takes them away
@@ -7905,7 +7906,7 @@ Infrastructure, done:
     - #498: IMPORT, SHADOW, UNINTERN and nine more package functions.
       166 tests stop at one of them, 67 at PACKAGE-NICKNAMES alone.
     - #499: `(rem most-negative-fixnum -1)` is an error.
-    - #500: SPECIAL-OPERATOR-P. Nine tests.
+    - #500: SPECIAL-OPERATOR-P. Nine tests. There since 0.0.199.
     - #501: the four functions that make a sequence refuse a class and
       an `(or ...)`. 12 tests.
   - DESIGN.md says what I chose for each of the six, and why.
@@ -9341,7 +9342,7 @@ Infrastructure, done:
     the parts that kernel/lisp/float.c already gave.
   - **What it leaves.** FLOATING-POINT-UNDERFLOW and
     FLOATING-POINT-INEXACT are no types of condition here, so a
-    program cannot name one in a handler around SCALE-FLOAT (#562).
+    program cannot name one in a handler around SCALE-FLOAT (#562, there since 0.0.195).
   - **What it costs.**
     - The kernel is 8,192 bytes larger on AArch64. The world
       has no function in Lisp more.
@@ -9821,6 +9822,96 @@ Infrastructure, done:
     fewer. The world loads in 840 ms (0.0.186:
     820). With the kernels that check themselves, `make
     test-x86_64` and `make test-aarch64-gic2` pass.
+
+- **FLOATING-POINT-UNDERFLOW and FLOATING-POINT-INEXACT** (2026-12-18,
+  version 0.0.195). The standard's other two conditions for floats are
+  types now, below ARITHMETIC-ERROR, so a program can name one in a
+  handler. Issue #562.
+  - Nothing signals them. A result that is too small is still the
+    nearest float, zero in the end, as in SBCL. That is the issue's
+    first way.
+  - Checks: 10 new entries in tools/language.txt, all answered alike by
+    SBCL, and one compiled text in the self-test. 2 planted mistakes, both
+    noticed.
+
+- **How large a hash table is** (2026-12-18, version 0.0.196).
+  HASH-TABLE-SIZE says how many keys a table has room for before it
+  grows, and `:size` tells MAKE-HASH-TABLE how many to make room for.
+  HASH-TABLE-REHASH-SIZE and HASH-TABLE-REHASH-THRESHOLD are there too.
+  Issue #425.
+  - A table has two keys to a place and doubles when it is full. So
+    the size is twice its places, the rehash size is 2.0 and the
+    threshold 1.0, for every table: the two readers say what a table
+    does, not what MAKE-HASH-TABLE was told.
+  - MAKE-HASH-TABLE refuses a `:size`, a `:rehash-size` or a
+    `:rehash-threshold` that the standard does not allow.
+  - What it leaves, of the issue's four things: the order of a table's
+    keys (#573), weak keys (#574), and a test of a program's own
+    (#575).
+  - Checks: 15 new entries in tools/language.txt, all answered alike by
+    SBCL, and one compiled text in the self-test. 10 planted mistakes,
+    all noticed.
+
+- **TRACE and UNTRACE** (2026-12-18, version 0.0.197). `(trace name)`
+  shows every call of a function on `*TRACE-OUTPUT*`: a line with the
+  arguments, and a line with the values when it comes back, each set in
+  by how deep the call lies. `(untrace)` stops it. Issue #555.
+  - A traced name has a function that writes the two lines around a
+    call of the old one. A call goes through the name each time, so
+    code that was compiled before the TRACE is shown too.
+  - A function `(setf name)` and a generic function can be traced. The
+    watcher of a generic function carries the same structure, so
+    DEFMETHOD still finds the generic function, and a new method is
+    traced with it.
+  - The lines are SBCL's, character for character.
+  - What it leaves: TRACE refuses a function of the system's
+    (#576), and a DEFUN of a traced name ends its trace
+    (#577).
+  - Checks: 14 new entries in tools/language.txt, all answered alike by
+    SBCL, and two compiled texts in the self-test. Each entry stands by
+    itself and shows no traced call as text: the host tests run an
+    entry in two packages of one world, and SBCL writes a call with
+    the package of its name. 12 planted mistakes: the
+    checks noticed 11 at first, and all 12 after one more check.
+
+- **LIST-LENGTH** (2026-12-18, version 0.0.198). `(list-length list)`
+  is the length of a list, and NIL for one that leads back into itself.
+  Issue #428.
+  - Two walks go along the list, one twice as quick as the other: they
+    meet only in a list that goes round.
+  - A list that ends in something other than NIL is a TYPE-ERROR, and
+    so is what is no list.
+  - Checks: 12 new entries in tools/language.txt, all answered alike by
+    SBCL, and one compiled text in the self-test. 4 planted mistakes, all
+    noticed.
+
+- **SPECIAL-OPERATOR-P and LOAD-TIME-VALUE** (2026-12-18, version
+  0.0.199). SPECIAL-OPERATOR-P is true of the standard's 25 special
+  operators and of no other name. LOAD-TIME-VALUE, the one of the 25
+  that was missing, is there. Issue #500.
+  - PROGV and LOAD-TIME-VALUE are macros here, which the standard
+    allows, and are true by their names.
+  - DEFUN and eight more names are special operators here and macros to
+    the standard. They answer to MACRO-FUNCTION, and SPECIAL-OPERATOR-P
+    is false for them, as in SBCL. That is the issue's second way, with
+    the third.
+  - LOAD-TIME-VALUE evaluates its form once, when the code around it is
+    made, where no variable of that code is in sight.
+  - The self-test's text for the limits (0.0.191) compiled a function of
+    4,095 parameters. The compiler is not compiled yet where that text
+    runs, and it took half a minute where the machine is emulated: the
+    first x86_64 boot went from 93 s to 128 s on the Mac, and CI
+    stopped it at its 180 s. The text compiles 60 parameters now, and
+    tools/language.txt has the function of 1,000.
+  - Checks: 13 new entries in tools/language.txt, all answered alike by
+    SBCL, and one compiled text in the self-test. 7 planted mistakes, all
+    noticed.
+  - All five pieces from 0.0.195 on together: the ANSI suite passes
+    20,290 of 21,953 tests (0.0.194: 20,217): 73 more, none
+    fewer. The world loads in 845 ms (0.0.186: 840). The
+    first x86_64 boot takes 99 s on the Mac (0.0.186: 93).
+    With the kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
 
 Infrastructure, for sessions with budget left over:
 
@@ -12759,7 +12850,7 @@ No milestone yet, to be picked up when they start to matter:
   a slot is read and not held (#420). `&environment` is there
   since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
   can ask where its form stands" above). Hash tables are there
-  since 0.0.98, but for what says how large one is (#425). What is
+  since 0.0.98, but for what says how large one is (#425, there since 0.0.196). What is
   simply not there (`macro-function` is there since 0.0.149, `progv`
   since 0.0.157 and pathnames since 0.0.177): the
   functions on strings beyond `make-string`,

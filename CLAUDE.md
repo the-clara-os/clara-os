@@ -1480,7 +1480,7 @@ Rules:
   the boot.
 - Lists (lisp/boot.lisp, "Lists"; issue #459; DESIGN.md has what I
   decided). Every function of the standard's chapter on conses is there
-  but LIST-LENGTH (#428). Keep these in mind when you change that part:
+  but LIST-LENGTH (#428, there since 0.0.198). Keep these in mind when you change that part:
   - The host tests read it into a package of their own and give each
     function and SBCL's the same 30,000 calls that chance makes. A new
     function there needs a call in `list-call-at-random`
@@ -4554,6 +4554,39 @@ Rules:
 - A text of `compilations` is compiled whole before any of it runs: a
   LET of a variable that a DEFVAR of the same text makes special binds
   a lexical variable. Put such a LET inside an EVAL.
+- A text of `compilations` runs before the compiler is compiled: what
+  it compiles, the evaluator compiles. A function of 4,095 parameters
+  took half a minute there on an emulated machine, in every first boot
+  (0.0.194, where CI stopped the first x86_64 boot at its 180 s). Keep
+  what such a text compiles small, and put the large case into
+  tools/language.txt, which is typed at a world that is compiled. Time
+  the first x86_64 boot against main's after new texts
+  (`tools/boottest.sh x86_64`, two minutes).
+- The self-test holds an answer of up to 511 characters: a text whose
+  answer is longer fails at every boot. And its texts are read in
+  CLARA.SELF-TEST, a package of the system's: what treats the system's
+  names another way, as TRACE and FMAKUNBOUND do, is tested there with
+  symbols of no package (`make-symbol`).
+- TRACE (lisp/boot.lisp, issue #555, 0.0.197) gives a name a function
+  that watches the old one, and UNTRACE gives the old one back. The
+  watcher of a function that carries a structure carries the same one:
+  that is how a traced generic function stays one for lisp/clos.lisp.
+  `%traced` is the list of what is traced.
+- An entry of tools/language.txt about TRACE stands by itself: it
+  begins and ends with `(untrace)`, and shows how many lines a call
+  wrote and what a line of values says, not the line of the call. The
+  host tests give every entry to SBCL in two packages of one world: a
+  trace that an entry leaves is there for the next, `(trace)` lists the
+  names of both packages, and SBCL writes a call with the package of
+  its name. The manual's session and the self-test show the lines as
+  they are: a kernel types those, and SBCL does not.
+- SPECIAL-OPERATOR-P (lisp/boot.lisp, issue #500, 0.0.199) is true of
+  the standard's 25 names alone. A new special form of eval.c that the
+  standard calls a macro needs a MACRO-FUNCTION, or the function calls
+  it a special operator.
+- A hash table is a structure of three slots, which kernel/lisp/builtin.c
+  asks for by that number (`HASH_SLOTS`). HASH-TABLE-SIZE is twice the
+  places (issue #425, 0.0.196). A fourth slot needs the change in C.
 - GCD, LCM and the functions on an integer's bits are Lisp in
   lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH,
   REM and two primitives, `%GCD` of two integers and INTEGER-LENGTH

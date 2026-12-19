@@ -5243,3 +5243,162 @@ T
 ("abC" "ABC")
 > (let ((s (copy-seq "abc def"))) (list (string-capitalize s) s))
 ("Abc Def" "abc def")
+> (handler-case (scale-float 1.0 -200) (floating-point-underflow () :under))
+0.0
+> (list (subtypep 'floating-point-inexact 'arithmetic-error) (subtypep 'floating-point-underflow
+  'arithmetic-error))
+(T T)
+> (typep (make-condition 'floating-point-inexact) 'arithmetic-error)
+T
+> (typep (make-condition 'floating-point-underflow) 'error)
+T
+> (handler-case (error 'floating-point-underflow) (arithmetic-error () :caught))
+:CAUGHT
+> (handler-case (error 'floating-point-inexact) (floating-point-inexact () :caught))
+:CAUGHT
+> (handler-case (error 'floating-point-inexact) (floating-point-underflow () :wrong) (error () :other))
+:OTHER
+> (handler-case (error 'floating-point-overflow) (floating-point-underflow () :wrong) (error () :other))
+:OTHER
+> (class-name (find-class 'floating-point-inexact))
+FLOATING-POINT-INEXACT
+> (list (typep 1 'floating-point-underflow) (* least-positive-single-float 0.5) (exp -1000.0))
+(NIL 0.0 0.0)
+> (integerp (hash-table-size (make-hash-table)))
+T
+> (>= (hash-table-size (make-hash-table :size 100)) 100)
+T
+> (let ((h (make-hash-table))) (dotimes (i 50) (setf (gethash i h) i)) (>= (hash-table-size h) (hash-table-count
+  h)))
+T
+> (let ((r (hash-table-rehash-size (make-hash-table)))) (or (and (integerp r) (>= r 1)) (and (floatp r) (> r
+  1.0))))
+T
+> (let ((r (hash-table-rehash-threshold (make-hash-table)))) (and (realp r) (<= 0 r 1)))
+T
+> (handler-case (hash-table-size 12) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED 12)
+> (handler-case (hash-table-rehash-size 12) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED 12)
+> (handler-case (hash-table-rehash-threshold 12) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED 12)
+> (let ((h (make-hash-table :size 0))) (setf (gethash 1 h) 2) (list (gethash 1 h) (hash-table-count h)))
+(2 1)
+> (let ((h (make-hash-table :size 1000 :rehash-size 2.5 :rehash-threshold 0.5 :test 'equal))) (dotimes (i 2000)
+  (setf (gethash (list i) h) i)) (list (hash-table-count h) (gethash (list 1999) h)))
+(2000 1999)
+> (handler-case (make-hash-table :size -1) (error () :refused))
+:REFUSED
+> (handler-case (make-hash-table :size 1.5) (error () :refused))
+:REFUSED
+> (handler-case (make-hash-table :rehash-size 0.5) (error () :refused))
+:REFUSED
+> (handler-case (make-hash-table :rehash-size 0) (error () :refused))
+:REFUSED
+> (handler-case (make-hash-table :rehash-threshold 2) (error () :refused))
+:REFUSED
+> (list-length '(a b c))
+3
+> (list-length nil)
+0
+> (let ((x (list 'a 'b 'c))) (nconc x x) (list-length x))
+NIL
+> (let ((x (list 'a))) (rplacd x x) (list-length x))
+NIL
+> (let ((x (list 1 2 3 4 5))) (rplacd (cddddr x) (cddr x)) (list-length x))
+NIL
+> (let ((x (list 1 2 3 4))) (rplacd (cdddr x) (cdr x)) (list-length x))
+NIL
+> (list (list-length (make-list 1000)) (list-length (make-list 999)) (list-length '(a)) (list-length '(a b)))
+(1000 999 1 2)
+> (handler-case (list-length '(a b . c)) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED C)
+> (handler-case (list-length 12) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED 12)
+> (handler-case (list-length "abc") (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED "abc")
+> (handler-case (list-length '(a . b)) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED B)
+> (list-length '(a (b c) d))
+3
+> (mapcar (lambda (name) (not (null (special-operator-p name)))) '(if when car quote setq progn block defun
+  declare lambda))
+(T NIL NIL T T T T NIL NIL NIL)
+> (remove-if #'special-operator-p '(block catch eval-when flet function go if labels let let* load-time-value
+  locally macrolet multiple-value-call multiple-value-prog1 progn progv quote return-from setq symbol-macrolet
+  tagbody the throw unwind-protect))
+NIL
+> (let ((n 0)) (do-external-symbols (s "COMMON-LISP" n) (when (special-operator-p s) (incf n))))
+25
+> (let ((odd nil)) (do-external-symbols (s "COMMON-LISP" odd) (when (and (special-operator-p s) (not (member
+  (symbol-name s) '("BLOCK" "CATCH" "EVAL-WHEN" "FLET" "FUNCTION" "GO" "IF" "LABELS" "LET" "LET*"
+  "LOAD-TIME-VALUE" "LOCALLY" "MACROLET" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-PROG1" "PROGN" "PROGV" "QUOTE"
+  "RETURN-FROM" "SETQ" "SYMBOL-MACROLET" "TAGBODY" "THE" "THROW" "UNWIND-PROTECT") :test #'string=))) (push s
+  odd))))
+NIL
+> (list (special-operator-p 'never-defined-500) (special-operator-p nil) (special-operator-p :if))
+(NIL NIL NIL)
+> (handler-case (special-operator-p 12) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED 12)
+> (handler-case (special-operator-p '(setf car)) (type-error (c) (list :refused (type-error-datum c))))
+(:REFUSED (SETF CAR))
+> (load-time-value (+ 1 2))
+3
+> (funcall (compile nil '(lambda () (load-time-value (list 1 2)))))
+(1 2)
+> (let ((f (compile nil '(lambda () (load-time-value (list 1 2)))))) (eq (funcall f) (funcall f)))
+T
+> (load-time-value (+ 1 2) t)
+3
+> (let ((x 5)) (declare (ignorable x)) (handler-case (eval '(load-time-value (boundp 'x))) (error () :refused)))
+NIL
+> (handler-case (eval '(load-time-value)) (error () :refused))
+:REFUSED
+> (progn (defun square-555 (x) (* x x)) (defun twice-555 (x) (+ (square-555 x) (square-555 x))) (defun (setf
+  top-555) (value list) (setf (car list) value)) (defun values-555 () (values 1 2)) (defun none-555 () (values))
+  (defun count-555 (n) (if (= n 0) 0 (1+ (count-555 (1- n))))) (untrace) :defined)
+:DEFINED
+> (progn (untrace) (prog1 (list (trace square-555) (trace) (let ((text (with-output-to-string (*trace-output*)
+  (square-555 3)))) (list (count #\Newline text) (subseq text 0 5) (not (null (search
+  "  0: SQUARE-555 returned 9" text)))))) (untrace)))
+((SQUARE-555) (SQUARE-555) (2 "  0: " T))
+> (progn (untrace) (trace square-555 twice-555) (prog1 (let ((text (with-output-to-string (*trace-output*)
+  (twice-555 2)))) (list (count #\Newline text) (not (null (search "    1: SQUARE-555 returned 4" text))) (not
+  (null (search "  0: TWICE-555 returned 8" text))))) (untrace)))
+(6 T T)
+> (progn (untrace) (prog1 (list (trace (setf top-555)) (trace) (let ((l (list 1 2))) (let ((text
+  (with-output-to-string (*trace-output*) (setf (top-555 l) 9)))) (list l (count #\Newline text) (not (null
+  (search "(SETF TOP-555) returned 9" text))))))) (untrace)))
+(((SETF TOP-555)) ((SETF TOP-555)) ((9 2) 2 T))
+> (progn (untrace) (trace square-555 twice-555) (untrace square-555) (prog1 (list (trace) (count #\Newline
+  (with-output-to-string (*trace-output*) (twice-555 2)))) (untrace)))
+((TWICE-555) 2)
+> (progn (untrace) (trace square-555 twice-555) (list (untrace) (trace) (with-output-to-string (*trace-output*)
+  (twice-555 2)) (twice-555 2)))
+(T NIL "" 8)
+> (progn (untrace) (trace square-555) (trace square-555) (prog1 (list (trace) (count #\Newline
+  (with-output-to-string (*trace-output*) (square-555 3)))) (untrace)))
+((SQUARE-555) 2)
+> (progn (untrace) (defgeneric area-555 (shape)) (trace area-555) (defmethod area-555 ((shape integer)) (* shape
+  shape)) (prog1 (list (trace) (let ((text (with-output-to-string (*trace-output*) (area-555 3)))) (list (count
+  #\Newline text) (not (null (search "  0: AREA-555 returned 9" text)))))) (untrace)))
+((AREA-555) (2 T))
+> (progn (untrace) (list (trace) (area-555 4) (with-output-to-string (*trace-output*) (area-555 3))))
+(NIL 16 "")
+> (progn (untrace) (trace values-555 none-555) (prog1 (let ((text (with-output-to-string (*trace-output*)
+  (values-555) (none-555)))) (list (count #\Newline text) (not (null (search "  0: VALUES-555 returned 1 2"
+  text))) (not (null (search (format nil "  0: NONE-555 returned~%") text))))) (untrace)))
+(4 T T)
+> (progn (untrace) (trace values-555) (prog1 (let ((*trace-output* (make-broadcast-stream)))
+  (multiple-value-list (values-555))) (untrace)))
+(1 2)
+> (progn (untrace) (trace count-555) (prog1 (let ((text (with-output-to-string (*trace-output*) (count-555 2))))
+  (list (count #\Newline text) (not (null (search "      2: COUNT-555 returned 0" text))) (not (null (search
+  "    1: COUNT-555 returned 1" text))))) (untrace)))
+(6 T T)
+> (progn (untrace) (defclass shown-555 () ()) (defmethod print-object ((object shown-555) stream) (princ
+  (square-555 2) stream)) (defun show-555 (x) (if x :shown)) (trace square-555 show-555) (prog1 (count #\Newline
+  (with-output-to-string (*trace-output*) (show-555 (make-instance 'shown-555)))) (untrace)))
+2
+> (list (untrace never-traced-555) (trace))
+(T NIL)

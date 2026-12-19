@@ -4907,21 +4907,6 @@ static const struct {
       "(\"Hello World\" \"3d-Printer Don'T Stop_Now X1y\" \"helLo World\" \"Hello-World\" \"A\" \"hello WORLD\""
       " \"heLLo world\" \"hello WORLD\" \"Abc\" (T \"HELLO\") \"HEllO WORLD\" (T \"helLo World\") \"HELLO"
       " world\" (NIL NIL NIL) :REFUSED :REFUSED :REFUSED :REFUSED)" },
-    /* CALL-ARGUMENTS-LIMIT, LAMBDA-PARAMETERS-LIMIT, MULTIPLE-VALUES-LIMIT and LAMBDA-LIST-KEYWORDS (issue #552): a
-       call takes one argument fewer than the first, a function one parameter fewer than the second and VALUES one
-       value fewer than the third, each is a constant, and the list is the same list after the file was loaded a
-       second time */
-    { "(funcall (compile nil '(lambda () (list call-arguments-limit lambda-parameters-limit"
-      " multiple-values-limit lambda-list-keywords (length (apply #'list (make-list (1- call-arguments-limit)"
-      " :initial-element 0))) (let ((names (let ((names nil)) (dotimes (i (1- lambda-parameters-limit) names)"
-      " (setq names (cons (gensym) names)))))) (length (apply (compile nil (list 'lambda names (cons 'list"
-      " names))) names))) (length (multiple-value-list (values-list (make-list (1- multiple-values-limit)"
-      " :initial-element 0)))) (handler-case (values-list (make-list multiple-values-limit :initial-element 0))"
-      " (error () :too-many)) (mapcar #'constantp '(call-arguments-limit lambda-parameters-limit"
-      " multiple-values-limit lambda-list-keywords)) (handler-case (eval '(setq lambda-list-keywords nil))"
-      " (error () :refused))))))",
-      "(4096 4096 21 (&ALLOW-OTHER-KEYS &AUX &BODY &ENVIRONMENT &KEY &OPTIONAL &REST &WHOLE) 4095 4095 20"
-      " :TOO-MANY (T T T T) :REFUSED)" },
     /* PROG2, PROG and PROG* (issues #553 and #515): PROG2 gives its second form's one value after the forms behind
        it; PROG binds at once and PROG* one after the other, a tag among the forms is one of a TAGBODY, RETURN leaves
        with its values, and without one the value is NIL; a declaration stands where the variables are bound */
@@ -4955,6 +4940,121 @@ static const struct {
       " (error () :refused)) (list (boundp 't) (boundp :k) (boundp 'pi))))))",
       "((T (C 3 A 1) NIL T T NIL NIL) (\"PEAR-S\" NIL NIL NIL NIL) (7 (K V) NIL NIL NIL) (T 1) (:MACRO NIL NIL)"
       " (*Q-S* NIL :UNBOUND 2) (NIL T 1) :REFUSED :REFUSED :REFUSED :REFUSED (T T T))" },
+    /* FLOATING-POINT-UNDERFLOW and FLOATING-POINT-INEXACT (issue #562) are types of condition below ARITHMETIC-ERROR
+       that nothing signals: a handler can name either, a float that is too small is zero, and each is caught as
+       itself and as what stands above it, and not as the other */
+    { "(funcall (compile nil '(lambda () (list (handler-case (scale-float 1.0 -200) (floating-point-underflow"
+      " () :under)) (handler-case (error 'floating-point-underflow) (arithmetic-error () :caught)) (handler-case"
+      " (error 'floating-point-inexact) (floating-point-inexact () :caught)) (handler-case (error"
+      " 'floating-point-inexact) (floating-point-underflow () :wrong) (error () :other)) (handler-case (error"
+      " 'floating-point-underflow) (floating-point-inexact () :wrong) (floating-point-overflow () :wrong) (error"
+      " () :other)) (handler-case (signal 'floating-point-inexact) (floating-point-inexact () :signalled)) (*"
+      " least-positive-single-float 0.5)))))",
+      "(0.0 :CAUGHT :CAUGHT :OTHER :OTHER :SIGNALLED 0.0)" },
+    /* HASH-TABLE-SIZE, HASH-TABLE-REHASH-SIZE and HASH-TABLE-REHASH-THRESHOLD (issue #425): a table has room for two
+       keys to a place, begins with the places that hold the keys of :SIZE and doubles when it has more keys than
+       room, whatever :REHASH-SIZE and :REHASH-THRESHOLD say, which are held against what the standard lets them be
+       all the same */
+    { "(funcall (compile nil '(lambda () (list (mapcar (lambda (size) (hash-table-size (make-hash-table :size"
+      " size))) '(0 1 16 17 32 33 100 1000)) (hash-table-size (make-hash-table)) (let ((h (make-hash-table))"
+      " (sizes nil)) (dotimes (i 40 (reverse sizes)) (setf (gethash i h) i) (unless (eql (car sizes)"
+      " (hash-table-size h)) (push (hash-table-size h) sizes)))) (let ((h (make-hash-table :size 100"
+      " :rehash-size 2.5 :rehash-threshold 0.5 :test 'equal))) (dotimes (i 300) (setf (gethash (list i) h) i))"
+      " (list (hash-table-count h) (hash-table-size h) (gethash (list 299) h) (hash-table-rehash-size h)"
+      " (hash-table-rehash-threshold h))) (mapcar (lambda (bad) (handler-case (progn (apply #'make-hash-table"
+      " bad) :made) (error () :refused))) '((:size -1) (:size 1.5) (:size a) (:rehash-size 0.5) (:rehash-size 0)"
+      " (:rehash-size 1.0) (:rehash-size 1) (:rehash-size 3.5) (:rehash-threshold 2) (:rehash-threshold -1)"
+      " (:rehash-threshold 1) (:rehash-threshold 0) (:rehash-threshold a))) (mapcar (lambda (reader)"
+      " (handler-case (funcall reader 12) (error () :refused))) (list #'hash-table-size #'hash-table-rehash-size"
+      " #'hash-table-rehash-threshold))))))",
+      "((16 16 16 32 32 64 128 1024) 16 (16 32 64) (300 512 299 2.0 1.0) (:REFUSED :REFUSED :REFUSED :REFUSED"
+      " :REFUSED :REFUSED :MADE :MADE :REFUSED :REFUSED :MADE :MADE :REFUSED) (:REFUSED :REFUSED :REFUSED))" },
+    /* LIST-LENGTH (issue #428) is the length of a list that ends in NIL and NIL for one that leads back into itself,
+       wherever it joins itself and whether its conses are odd or even in number; one that ends in something else is
+       refused, and so is what is no list */
+    { "(funcall (compile nil '(lambda () (list (mapcar #'list-length '(nil (a) (a b) (a b c) (a (b c) d)))"
+      " (list-length (make-list 1001)) (let ((x (list 'a))) (rplacd x x) (list-length x)) (let ((x (list 'a"
+      " 'b))) (nconc x x) (list-length x)) (let ((x (list 'a 'b 'c))) (nconc x x) (list-length x)) (let ((x"
+      " (list 1 2 3 4 5))) (rplacd (cddddr x) (cddr x)) (list-length x)) (let ((x (list 1 2 3 4))) (rplacd"
+      " (cdddr x) (cdr x)) (list-length x)) (let ((x (list 1 2 3 4 5 6))) (rplacd (nthcdr 5 x) (nthcdr 5 x))"
+      " (list-length x)) (mapcar (lambda (bad) (handler-case (list-length bad) (type-error (c) (list :refused"
+      " (type-error-datum c))))) '((a b . c) (a . b) 12 \"abc\" (a b c . d)))))))",
+      "((0 1 2 3 3) 1001 NIL NIL NIL NIL NIL NIL ((:REFUSED C) (:REFUSED B) (:REFUSED 12) (:REFUSED \"abc\")"
+      " (:REFUSED D)))" },
+    /* SPECIAL-OPERATOR-P and LOAD-TIME-VALUE (issue #500): the standard's twenty-five special operators are true,
+       PROGV and LOAD-TIME-VALUE among them, which are macros here; a name that is a special operator here and a
+       macro to the standard is not, and neither is DECLARE, a function, a macro or a name with nothing; LOAD-TIME-
+       VALUE evaluates its form once, where the variables around it are not in sight, and its value stands in the
+       code */
+    { "(funcall (compile nil '(lambda () (list (remove-if #'special-operator-p '(block catch eval-when flet"
+      " function go if labels let let* load-time-value locally macrolet multiple-value-call multiple-value-prog1"
+      " progn progv quote return-from setq symbol-macrolet tagbody the throw unwind-protect)) (remove-if-not"
+      " #'special-operator-p '(defun defmacro defvar defparameter defconstant lambda multiple-value-bind"
+      " destructuring-bind handler-case declare when car never-defined-here nil :if)) (handler-case"
+      " (special-operator-p 12) (error () :refused)) (handler-case (special-operator-p '(setf car)) (error ()"
+      " :refused)) (load-time-value (+ 1 2)) (let ((f (compile nil '(lambda () (load-time-value (list 1 2))))))"
+      " (list (funcall f) (eq (funcall f) (funcall f)))) (let ((x 5)) (list x (handler-case (eval"
+      " '(load-time-value (1+ x))) (error () :not-in-sight)))) (handler-case (eval '(load-time-value)) (error ()"
+      " :refused))))))",
+      "(NIL NIL :REFUSED :REFUSED 3 ((1 2) T) (5 :NOT-IN-SIGHT) :REFUSED)" },
+    /* CALL-ARGUMENTS-LIMIT, LAMBDA-PARAMETERS-LIMIT, MULTIPLE-VALUES-LIMIT and LAMBDA-LIST-KEYWORDS (issue #552): a
+       call takes one argument fewer than the first and VALUES one value fewer than the third, a function of sixty
+       parameters is compiled and called, each is a constant, and the list is the same list after the file was loaded
+       a second time. A function of as many parameters as the second allows is for tools/language.txt: the compiler
+       is not compiled yet where this runs, and takes half a minute for one where the machine is emulated */
+    { "(funcall (compile nil '(lambda () (list call-arguments-limit lambda-parameters-limit"
+      " multiple-values-limit lambda-list-keywords (length (apply #'list (make-list (1-"
+      " call-arguments-limit) :initial-element 0))) (let ((names (let ((names nil)) (dotimes (i 60 names)"
+      " (setq names (cons (gensym) names)))))) (length (apply (compile nil (list 'lambda names (cons 'list"
+      " names))) names))) (length (multiple-value-list (values-list (make-list (1- multiple-values-limit)"
+      " :initial-element 0)))) (handler-case (values-list (make-list multiple-values-limit :initial-element"
+      " 0)) (error () :too-many)) (mapcar #'constantp '(call-arguments-limit lambda-parameters-limit"
+      " multiple-values-limit lambda-list-keywords)) (handler-case (eval '(setq lambda-list-keywords nil))"
+      " (error () :refused))))))",
+      "(4096 4096 21 (&ALLOW-OTHER-KEYS &AUX &BODY &ENVIRONMENT &KEY &OPTIONAL &REST &WHOLE) 4095 60 20"
+      " :TOO-MANY (T T T T) :REFUSED)" },
+    /* TRACE and UNTRACE (issue #555): a traced function writes a line when it is called and one when it comes back,
+       each set in by how deep the call lies among the traced ones; a function (SETF name) is traced by that name,
+       TRACE with no name lists the traced names in the order of their TRACEs, and UNTRACE takes one name off or all
+       of them. The names are in no package: the self-test's own package is the system's, whose functions TRACE
+       refuses */
+    { "(funcall (compile nil '(lambda () (let ((square (make-symbol \"SQUARE\")) (twice (make-symbol"
+      " \"TWICE\")) (top (list 'setf (make-symbol \"TOP\"))) (both (make-symbol \"BOTH\")) (none"
+      " (make-symbol \"NONE\"))) (flet ((traced () (eval '(trace))) (said (function &rest arguments)"
+      " (with-output-to-string (*trace-output*) (apply function arguments)))) (setf (fdefinition square)"
+      " (lambda (x) (* x x)) (fdefinition twice) (lambda (x) (+ (funcall square x) (funcall square x)))"
+      " (fdefinition top) (lambda (value list) (setf (car list) value)) (fdefinition both) (lambda ()"
+      " (values 1 2)) (fdefinition none) (lambda () (values))) (untrace) (list (eval (list 'trace square))"
+      " (said square 3) (eval (list 'trace twice top)) (traced) (said twice 2) (said (fdefinition top) 9"
+      " (list 1 2)) (eval (list 'untrace square)) (traced) (said twice 2) (untrace) (traced) (said twice"
+      " 2)))))))",
+      "((#:SQUARE) \"  0: (#:SQUARE 3)\n  0: #:SQUARE returned 9\n\" (#:TWICE (SETF #:TOP)) (#:SQUARE"
+      " #:TWICE (SETF #:TOP)) \"  0: (#:TWICE 2)\n    1: (#:SQUARE 2)\n    1: #:SQUARE returned 4\n    1:"
+      " (#:SQUARE 2)\n    1: #:SQUARE returned 4\n  0: #:TWICE returned 8\n\" \"  0: ((SETF #:TOP) 9 (1"
+      " 2))\n  0: (SETF #:TOP) returned 9\n\" T (#:TWICE (SETF #:TOP)) \"  0: (#:TWICE 2)\n  0: #:TWICE"
+      " returned 8\n\" T NIL \"\")" },
+    /* more of TRACE: a second TRACE of a name changes nothing, each value that comes back is written, a name that
+       gets another function is traced no longer, and what is no function of a program's own is refused, a function
+       of the system's, a macro, a special operator, a name without a function and what is no name */
+    { "(funcall (compile nil '(lambda () (let ((square (make-symbol \"SQUARE\")) (twice (make-symbol"
+      " \"TWICE\")) (top (list 'setf (make-symbol \"TOP\"))) (both (make-symbol \"BOTH\")) (none"
+      " (make-symbol \"NONE\"))) (flet ((traced () (eval '(trace))) (said (function &rest arguments)"
+      " (with-output-to-string (*trace-output*) (apply function arguments)))) (setf (fdefinition square)"
+      " (lambda (x) (* x x)) (fdefinition twice) (lambda (x) (+ (funcall square x) (funcall square x)))"
+      " (fdefinition top) (lambda (value list) (setf (car list) value)) (fdefinition both) (lambda ()"
+      " (values 1 2)) (fdefinition none) (lambda () (values))) (untrace) (list (progn (eval (list 'trace"
+      " twice)) (eval (list 'trace twice)) (list (traced) (said twice 1))) (progn (eval (list 'trace both"
+      " none)) (said (lambda () (funcall both) (funcall none)))) (traced) (progn (setf (fdefinition none)"
+      " (lambda () 1)) (traced)) (progn (eval (list 'trace none)) (eval (list 'untrace none both)) (list"
+      " (traced) (said none))) (mapcar (lambda (bad) (handler-case (progn (eval (list 'trace bad)) :traced)"
+      " (undefined-function () :undefined) (error () :refused))) (list 'car 'when 'if (make-symbol"
+      " \"NEVER\") (list 'setf (make-symbol \"NEVER\")) 12 nil '(setf) (let ((m (make-symbol \"M\"))) (setf"
+      " (macro-function m) (lambda (form environment) (declare (ignore form environment)) 1)) m))) (eval"
+      " (list 'untrace (make-symbol \"NEVER\"))) (untrace) (traced)))))))",
+      "(((#:TWICE) \"  0: (#:TWICE 1)\n  0: #:TWICE returned 2\n\") \"  0: (#:BOTH)\n  0: #:BOTH returned 1"
+      " 2\n  0: (#:NONE)\n  0: #:NONE returned\n\" (#:TWICE #:BOTH #:NONE) (#:TWICE #:BOTH) ((#:TWICE)"
+      " \"\") (:REFUSED :REFUSED :REFUSED :UNDEFINED :UNDEFINED :REFUSED :REFUSED :REFUSED :REFUSED) T T"
+      " NIL)" },
 };
 
 /* The texts of the table above that give something else when what is

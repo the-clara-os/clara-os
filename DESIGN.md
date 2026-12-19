@@ -5595,7 +5595,7 @@ is being loaded, and FORMAT for a number with a fraction.
   that are lists or vectors (#421, there since 0.0.179), the symbols of a package in a LOOP
   (#422, there since 0.0.192), pathnames (#423), `:initial-contents` and `:element-type` for
   MAKE-ARRAY and a string with a fill pointer (#424), and the functions
-  of a hash table that say how large it is (#425).
+  of a hash table that say how large it is (#425, there since 0.0.196).
 
 ## A list joined to itself, counts, and names that could be numbers (decided for issues #396, #410 and #411, 2026-12-05)
 
@@ -5672,7 +5672,7 @@ the third was seen beside them.
   to, and a name that is written without bars here is read as the same
   symbol there.
 - **What it left** is in the issues: #427, the names that SBCL writes
-  between bars and the rule does not; #428, LIST-LENGTH, with which a
+  between bars and the rule does not; #428, LIST-LENGTH (there since 0.0.198), with which a
   program asks whether a list leads back into itself, is not there;
   #430, a test of the ANSI suite that takes all of its ten seconds on a
   runner, and failed the job of this change; #431, a button that comes
@@ -7160,7 +7160,7 @@ leave room.
   functions; the standard leaves that open and SBCL refuses it too.
   PAIRLIS refuses two lists of different lengths, which the standard
   leaves undefined.
-- **What I left.** LIST-LENGTH has an issue of its own (#428), and
+- **What I left.** LIST-LENGTH has an issue of its own (#428, there since 0.0.198), and
   thirteen of the chapter's tests wait for it. `(setf (getf plist
   indicator) value)` is no place yet (#494; it is one since 0.0.176).
   REALP is not there (#412; there since 0.0.148).
@@ -7597,7 +7597,7 @@ commit.
   PACKAGE-NICKNAMES, PACKAGE-SHADOWING-SYMBOLS, FIND-ALL-SYMBOLS,
   DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and WITH-PACKAGE-ITERATOR were
   #498, which 0.0.167 closed. 166 tests stopped at one of them.
-- SPECIAL-OPERATOR-P is not there (#500).
+- SPECIAL-OPERATOR-P is not there (#500, there since 0.0.199).
 - `&environment` (#438): 308 tests stop there, more than at anything
   else but the readtable.
 
@@ -10404,7 +10404,7 @@ in both.
 ### What I left
 
 - FLOATING-POINT-UNDERFLOW and FLOATING-POINT-INEXACT are no types of
-  condition (#562). Nothing here would signal either, and SBCL signals
+  condition (#562, there since 0.0.195). Nothing here would signal either, and SBCL signals
   neither unless a program asks the processor to. A program that
   guards SCALE-FLOAT with a clause for one is refused all the same,
   and 20 tests of the ANSI suite stop at the two names.
@@ -10873,6 +10873,80 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   PROG is `(block nil (let bindings declarations (tagbody forms)))`,
   and `%split-body` takes the declarations off, as DO has it.
 - **PROG2 is `(progn first (prog1 second forms))`.**
+
+## Two more conditions for floats (decided for issue #562, 2026-12-18, 0.0.195)
+
+- **Two types, and nothing signals them**: the issue's first way.
+  FLOATING-POINT-UNDERFLOW and FLOATING-POINT-INEXACT stand below
+  ARITHMETIC-ERROR, beside the two that were there. SBCL signals
+  neither unless a program switches the processor's traps on.
+- **Why not signal an underflow.** A sum that gives zero today would
+  stop, and portable code expects the zero.
+
+## How large a hash table is (decided for issue #425, 2026-12-18, 0.0.196)
+
+- **The readers say what a table does.** A table has room for two keys
+  to each of its places and doubles when it has more
+  (kernel/lisp/builtin.c). So HASH-TABLE-SIZE is twice the places,
+  HASH-TABLE-REHASH-SIZE is 2.0 and HASH-TABLE-REHASH-THRESHOLD is 1.0.
+  SBCL gives back what MAKE-HASH-TABLE was told. Here a table would
+  have to keep two numbers that it never follows.
+- **`:size` is followed.** A table begins with eight places, or with
+  the power of two that holds so many keys.
+- **`:rehash-size` and `:rehash-threshold` are checked and change
+  nothing.** The standard lets a system do that.
+- **The issue's other three things have issues of their own**: the
+  order of a table's keys (#573), weak keys (#574) and a test
+  of a program's own (#575). Each needs another kind of table in
+  C.
+
+## TRACE and UNTRACE (decided for issue #555, 2026-12-18, 0.0.197)
+
+- **A traced name has another function**, the issue's first way:
+  `%watcher` in lisp/boot.lisp makes one that writes a line, calls the
+  function that the name had, and writes a line with its values.
+  UNTRACE gives the name its function back.
+- **The watcher of a generic function carries the generic function's
+  structure** (`%set-function-structure`). lisp/clos.lisp finds a
+  generic function by what the function of its name carries, so
+  DEFMETHOD, REMOVE-METHOD and DEFGENERIC work on a traced one, and
+  the old function, which the watcher calls, sees the new methods.
+- **`(trace)` lists only names that still have their watcher.** A
+  DEFUN gives a name a new function, and the trace is gone with the
+  old one (#577). SBCL keeps such a trace.
+- **A function of the system's is refused** (#576). The
+  watcher writes its lines with such functions, and a traced one of
+  those would call itself without end. A name without a function is an
+  UNDEFINED-FUNCTION, where SBCL warns.
+- **While a line is written, a traced function runs unseen**
+  (`%trace-writing`): a PRINT-OBJECT method of a program's own may
+  call one.
+- **The lines are SBCL's**: two blanks for each level, the level, a
+  colon, the call as a list, and `name returned` with the values.
+
+## LIST-LENGTH (decided for issue #428, 2026-12-18, 0.0.198)
+
+- **Two walks, one twice as quick**, in lisp/boot.lisp. No table of
+  the conses that were seen.
+- **A list that does not end in NIL is a TYPE-ERROR** whose datum is
+  what it ends in, as in SBCL.
+
+## SPECIAL-OPERATOR-P and LOAD-TIME-VALUE (decided for issue #500, 2026-12-18, 0.0.199)
+
+- **True of the standard's 25 and of nothing else**: the issue's
+  second way, with LOAD-TIME-VALUE added, its third. The first way was
+  true for every row of `specials[]`, DEFUN among them. A program that
+  walks code asks SPECIAL-OPERATOR-P first and MACRO-FUNCTION second:
+  it would take DEFUN for a special operator that it does not know.
+- **How the function tells.** A special operator is no function to
+  FUNCTIONP and has no MACRO-FUNCTION. The nine names that are special
+  operators here and macros to the standard have a MACRO-FUNCTION, so
+  they are false. PROGV and LOAD-TIME-VALUE are macros here and true by
+  name. DECLARE has a row in `specials[]` and is false by name.
+- **LOAD-TIME-VALUE is a macro**: `(quote value)`, with the value that
+  EVAL gives the form when the macro is expanded. Compiled code holds
+  the value as a constant. The evaluator expands a macro at every call,
+  so walked code evaluates the form each time; the world is compiled.
 
 ## Conventions
 
