@@ -7,12 +7,21 @@
  * comes, as far as it needs no machine and no code for a processor:
  * boot.lisp, the compiler, both of them once more, compiled, as new_world
  * loads them (kernel/lisp/lisp.c), and then the object system, the pretty
- * printer and FORMAT.
+ * printer, FORMAT and LOOP.
  * The self-tests of the runtime are left out; `make sanitize` runs them.
  * A form is evaluated as one that is typed at a prompt is, compiled and
  * run by the machine of vm.c. What a kernel has besides is not here: no
- * file of the world from the console on, so no disk, no file and no
- * stream but the console, which is this program's standard output.
+ * file of the world from the console on, and no driver.
+ *
+ * Files are there all the same, for the tests that open, write and list
+ * them (issue #400). The file system is the system's own, lisp/fat.lisp,
+ * loaded last, and what it asks of a disk is answered by a stand-in for
+ * the one driver, tools/ansi/disk.lisp: the disk is the image that
+ * `make ansi` makes of the suite's directory sandbox/, which this program
+ * is handed with the Lisp files and keeps in memory. A write changes that
+ * memory and never the image, so every process begins with the same
+ * volume. The other stream is the console, which is this program's
+ * standard output.
  *
  * The file is named by ANSI_RECORDS, and it is a row of records: a line
  * with a number and a count of bytes, then so many bytes of text, and a
@@ -124,19 +133,22 @@ static int next_number(int file, uint64_t *number, int after)
 
 static void language(void)
 {
-    static const char *const files[] = { "boot.lisp", "compiler.lisp", "compiler.lisp", "boot.lisp",
-                                         "clos.lisp", "pprint.lisp",   "format.lisp",   "loop.lisp" };
+    static const char *const files[] = { "boot.lisp", "compiler.lisp", "compiler.lisp", "boot.lisp", "clos.lisp",
+                                         "pprint.lisp", "format.lisp", "loop.lisp", "disk.lisp", "fat.lisp" };
     const char *name = getenv("ANSI_RECORDS");
     uint64_t number, length;
     int file, c;
 
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++)
         load(files[i]);
+    if (!lisp_evaluate(own_form("(progn (clara.disk:start) (clara.fat:start))")))
+        panic("ansi: the disk and its file system did not start");
     lisp_as_symbol(lisp_roots.package)->value = lisp_roots.user;
     file = name ? open(name, 0) : -1;
     if (file < 0)
         panic("ansi: ANSI_RECORDS names no file of records that can be read");
-    kprintf("ansi: the language, the compiler, the object system, the pretty printer, FORMAT and LOOP are loaded\n");
+    kprintf("ansi: the language, the compiler, the object system, the pretty printer, FORMAT, LOOP and the file "
+            "system are loaded\n");
     while (next_number(file, &number, ' ')) {
         if (!next_number(file, &length, '\n') || length >= RECORD_MAX)
             panic("ansi: record %llu does not say how long it is, or is longer than %u bytes", number,

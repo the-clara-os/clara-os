@@ -2561,8 +2561,13 @@ static const struct {
     { "(list (multiple-value-list (cl::%split-name \"/clara/boot.lisp\")) (multiple-value-list (cl::%split-name \"boot.lisp\"))"
       " (cl::%plain-name \"/clara//\") (cl::%plain-name \"/\"))",
       "((\"/clara/\" \"boot.lisp\") (\"\" \"boot.lisp\") \"/clara\" \"\")" },
-    { "(open \"/clara/boot.lisp\" :direction :io)",
-      "error: OPEN: a file is opened for :INPUT or for :OUTPUT, and not for :IO" },
+    { "(open \"/clara/boot.lisp\" :direction :sideways)",
+      "error: OPEN: a file is opened for :INPUT, :OUTPUT, :IO or :PROBE, and not for :SIDEWAYS" },
+    { "(open \"/clara/boot.lisp\" :direction :output :if-exists :sometimes)",
+      "error: OPEN: :IF-EXISTS can say :ERROR, :NEW-VERSION, :RENAME, :RENAME-AND-DELETE, :OVERWRITE, :APPEND,"
+      " :SUPERSEDE or NIL, and not :SOMETIMES" },
+    { "(open \"/clara/boot.lisp\" :if-does-not-exist :maybe)",
+      "error: OPEN: :IF-DOES-NOT-EXIST can say :ERROR, :CREATE or NIL, and not :MAYBE" },
     { "(open 'boot)", "error: BOOT names no file: a string, a pathname or a stream that OPEN made names one" },
     { "(delete-file 'boot)", "error: BOOT names no file: a string, a pathname or a stream that OPEN made names one" },
     { "(let ((in (make-string-input-stream \"a line\"))) (list (close in) (read-line in nil 'closed)))", "(T CLOSED)" },
@@ -5055,6 +5060,92 @@ static const struct {
       " 2\n  0: (#:NONE)\n  0: #:NONE returned\n\" (#:TWICE #:BOTH #:NONE) (#:TWICE #:BOTH) ((#:TWICE)"
       " \"\") (:REFUSED :REFUSED :REFUSED :UNDEFINED :UNDEFINED :REFUSED :REFUSED :REFUSED :REFUSED) T T"
       " NIL)" },
+    /* ENCODE-UNIVERSAL-TIME (issue #210) puts a time together that DECODE-UNIVERSAL-TIME takes apart: a count of
+       seconds since 1900 began in Greenwich, from the place that the time zone says, which can be a part of an hour,
+       and by default the place that CLARA:*TIME-ZONE* says; a day of no month, a time zone that is none and a day
+       before 1900 are refused */
+    { "(funcall (compile nil '(lambda () (list (encode-universal-time 0 0 0 1 1 1900 0)"
+      " (encode-universal-time 0 0 0 1 1 2026 0) (encode-universal-time 59 59 23 31 12 1999 0)"
+      " (encode-universal-time 0 0 0 1 3 2024 5) (encode-universal-time 0 30 5 1 1 2026 -11/2)"
+      " (multiple-value-list (decode-universal-time (encode-universal-time 7 8 9 29 2 2024 0) 0)) (let"
+      " ((clara:*time-zone* 5)) (- (encode-universal-time 0 0 0 1 1 2026) (encode-universal-time 0 0 0 1 1"
+      " 2026 0))) (mapcar (lambda (arguments) (handler-case (apply (function encode-universal-time)"
+      " arguments) (error () :refused))) '((0 0 0 1 1 1899 0) (60 0 0 1 1 2026 0) (0 0 24 1 1 2026 0) (0 0"
+      " 0 0 1 2026 0) (0 0 0 1 13 2026 0) (0 0 0 1 1 2026 25) (0 0 0 1 1 2026 1/7) (0 0 0 1 1 2026.0"
+      " 0)))))))",
+      "(0 3976214400 3155673599 3918258000 3976214400 (7 8 9 29 2 2024 3 NIL 0) 18000 (:REFUSED :REFUSED"
+      " :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED))" },
+    /* a logical pathname (issue #542): a host that (SETF LOGICAL-PATHNAME-TRANSLATIONS) defined, then words with
+       semicolons after them for the directories, a name, a type and a version; it is written in capitals, its parts
+       are asked as a pathname's, and TRANSLATE-LOGICAL-PATHNAME makes the name of a file of it by the first
+       translation that fits, in small letters. The host SYS leads to /clara */
+    { "(funcall (compile nil '(lambda () (let ((cl::%logical-hosts cl::%logical-hosts)) (setf"
+      " (logical-pathname-translations \"rows\") '((\"SRC;**;*.LISP.*\" \"/home/src/**/*.lisp\")"
+      " (\"**;*.*.*\" \"2:/rows/**/*.*\"))) (let ((p (pathname \"rows:src;deep;file.lisp.newest\"))) (list"
+      " (list p (pathname-host p) (pathname-device p) (pathname-directory p) (pathname-name p)"
+      " (pathname-type p) (pathname-version p)) (list (namestring p) (file-namestring p)"
+      " (directory-namestring p) (host-namestring p) (enough-namestring p \"ROWS:SRC;\")) (list"
+      " (translate-logical-pathname p) (translate-logical-pathname \"ROWS:NOTES.TXT\")"
+      " (translate-logical-pathname \"rows:a;b;c.d\") (translate-logical-pathname"
+      " \"SYS:SITE;ROWS.TRANSLATIONS\") (cl::%file-name \"ROWS:SRC;A.LISP\"))"
+      " (logical-pathname-translations \"rows\")))))))",
+      "((#P\"ROWS:SRC;DEEP;FILE.LISP.NEWEST\" \"ROWS\" :UNSPECIFIC (:ABSOLUTE \"SRC\" \"DEEP\") \"FILE\""
+      " \"LISP\" :NEWEST) (\"ROWS:SRC;DEEP;FILE.LISP.NEWEST\" \"FILE.LISP.NEWEST\" \"SRC;DEEP;\" \"ROWS\""
+      " \"ROWS:SRC;DEEP;FILE.LISP.NEWEST\") (#P\"/home/src/deep/file.lisp\" #P\"2:/rows/notes.txt\""
+      " #P\"2:/rows/a/b/c.d\" #P\"/clara/site/rows.translations\" \"/home/src/a.lisp\")"
+      " ((#P\"ROWS:SRC;**;*.LISP.*\" #P\"/home/src/**/*.lisp\") (#P\"ROWS:**;*.*.*\""
+      " #P\"2:/rows/**/*.*\")))" },
+    /* logical pathnames among the others: one is filled in from another and from a string beside it, a pathname of a
+       file stays one, MAKE-PATHNAME and PARSE-NAMESTRING take the host, two are EQUAL when their versions are too,
+       which the pathname of a file never asks, and hash alike then, and a pattern fits a pathname of its own host
+       only */
+    { "(funcall (compile nil '(lambda () (let ((cl::%logical-hosts cl::%logical-hosts)) (setf"
+      " (logical-pathname-translations \"ROWS\") '((\"**;*.*.*\" \"/rows/**/*.*\"))) (let ((p (pathname"
+      " \"ROWS:SRC;DEEP;FILE.LISP.NEWEST\"))) (list (merge-pathnames \"ROWS:SRC;A\" \"ROWS:X;B.LISP\")"
+      " (merge-pathnames \"a\" p) (merge-pathnames (pathname \"/a/b\") p) (merge-pathnames \"ROWS:A\""
+      " \"/x/y.txt\") (make-pathname :host \"ROWS\" :directory '(:absolute \"SRC\") :name \"A\" :type"
+      " \"LISP\") (make-pathname :name \"B\" :defaults p) (multiple-value-list (parse-namestring \"A;B.C\""
+      " \"ROWS\")) (parse-namestring \"b.c\" nil p) (equal p (pathname \"rows:src;deep;file.lisp.newest\"))"
+      " (equal p (pathname \"ROWS:SRC;DEEP;FILE.LISP\")) (equalp p (pathname"
+      " \"ROWS:SRC;DEEP;FILE.LISP.3\")) (= (sxhash p) (sxhash (pathname"
+      " \"rows:src;deep;file.lisp.newest\"))) (let ((table (make-hash-table :test 'equal))) (setf (gethash"
+      " p table) 1) (list (gethash (pathname \"ROWS:SRC;DEEP;FILE.LISP.NEWEST\") table) (gethash (pathname"
+      " \"ROWS:SRC;DEEP;FILE.LISP\") table))) (pathname-match-p \"ROWS:SRC;A.LISP\" \"ROWS:SRC;*.LISP\")"
+      " (pathname-match-p \"ROWS:SRC;A.LISP\" \"ROWS:**;*.*\") (pathname-match-p \"ROWS:SRC;A.LISP\""
+      " \"/src/*.lisp\") (wild-pathname-p \"ROWS:**;*.*\") (logical-pathname \"rows:a;b\")"
+      " (logical-pathname p)))))))",
+      "(#P\"ROWS:SRC;A.LISP.NEWEST\" #P\"ROWS:A.LISP.NEWEST\" #P\"/a/b.lisp\" #P\"ROWS:A.TXT.NEWEST\""
+      " #P\"ROWS:SRC;A.LISP\" #P\"ROWS:SRC;DEEP;B.LISP.NEWEST\" (#P\"ROWS:A;B.C\" 5) #P\"ROWS:B.C\" T NIL"
+      " NIL T (1 NIL) T T T T #P\"ROWS:A;B\" #P\"ROWS:SRC;DEEP;FILE.LISP.NEWEST\")" },
+    /* what logical pathnames refuse: a name that no translation fits is a FILE-ERROR with the pathname, what names
+       no logical pathname is a TYPE-ERROR for LOGICAL-PATHNAME, a slash is no part of a logical word, a host is
+       letters, digits and hyphens and no number, which a volume is, a host that is not defined has no translations
+       and is none for MAKE-PATHNAME, and a pattern of another host is none of this one's */
+    { "(funcall (compile nil '(lambda () (let ((cl::%logical-hosts cl::%logical-hosts)) (setf"
+      " (logical-pathname-translations \"ROWS\") '((\"A;*.*\" \"/a/*.*\"))) (mapcar (lambda (thunk)"
+      " (handler-case (funcall thunk) (file-error (c) (list :file-error (file-error-pathname c)))"
+      " (type-error (c) (list :type-error (type-error-datum c) (type-error-expected-type c))) (parse-error"
+      " () :parse-error) (error () :error))) (list (lambda () (translate-logical-pathname \"ROWS:B;C.D\"))"
+      " (lambda () (logical-pathname \"/a/b\")) (lambda () (logical-pathname 12)) (lambda () (pathname"
+      " \"ROWS:A/B\")) (lambda () (pathname \"ROWS:A B\")) (lambda () (setf (logical-pathname-translations"
+      " \"12\") nil)) (lambda () (setf (logical-pathname-translations \"A_B\") nil)) (lambda ()"
+      " (logical-pathname-translations \"NONE\")) (lambda () (make-pathname :host \"NONE\")) (lambda ()"
+      " (setf (logical-pathname-translations \"ROWS\") '((\"OTHER:*.*\" \"/a/*.*\")))) (lambda () (pathname"
+      " \"NONE:A;B.C\")) (lambda () (pathname \"2:/a/b.c\"))))))))",
+      "((:FILE-ERROR #P\"ROWS:B;C.D\") (:TYPE-ERROR \"/a/b\" LOGICAL-PATHNAME) (:TYPE-ERROR 12"
+      " LOGICAL-PATHNAME) :PARSE-ERROR :PARSE-ERROR :ERROR :ERROR :ERROR (:TYPE-ERROR \"NONE\" (MEMBER NIL"
+      " :UNSPECIFIC)) :PARSE-ERROR #P\"NONE:A;B.C\" #P\"2:/a/b.c\")" },
+    /* TRANSLATE-PATHNAME makes a name after a pattern: each star of the pattern that the name fits stands for a
+       piece of it, and the same star of the other pattern is that piece again; ** carries directories, a part
+       without a star is taken as it stands, and a name that does not fit the first pattern is refused */
+    { "(funcall (compile nil '(lambda () (list (translate-pathname \"/a/b/c.lisp\" \"/a/**/*.lisp\""
+      " \"/x/**/*.bak\") (translate-pathname \"/src/foo-bar.txt\" \"/src/foo-*.txt\" \"/dst/*-baz.*\")"
+      " (translate-pathname \"/a/b.c\" \"/a/*.*\" \"2:/z/*.*\") (translate-pathname \"/a/b/c/d.e\""
+      " \"/a/**/*.*\" \"/**/x/*.*\") (translate-pathname \"/a/b.c\" \"/a/b.c\" \"/q/r.s\")"
+      " (translate-pathname \"/a/b-c-d.e\" \"/a/*-*-*.e\" \"/z/*+*+*.f\") (handler-case (translate-pathname"
+      " \"/a/b.c\" \"/x/*.*\" \"/y/*.*\") (error () :no-fit))))))",
+      "(#P\"/x/b/c.bak\" #P\"/dst/bar-baz.txt\" #P\"2:/z/b.c\" #P\"/b/c/x/d.e\" #P\"/q/r.s\""
+      " #P\"/z/b+c+d.f\" :NO-FIT)" },
 };
 
 /* The texts of the table above that give something else when what is

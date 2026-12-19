@@ -2085,3 +2085,40 @@ error: UNSHAPED-263 has no method for the arguments (1)
 > (progn (remove-method #'print-object (find-method #'print-object nil (list (find-class 'tagged-263)
   (find-class 't)))) (search "TAGGED-263" (prin1-to-string (make-instance 'tagged-263))))
 2
+> (defclass mlf-point () ((x :initarg :x) (y :initarg :y)))
+#<STANDARD-CLASS MLF-POINT>
+> (list (equal (make-load-form (find-class 'mlf-point)) '(find-class 'mlf-point)) (equal (make-load-form
+  (find-class 'integer)) '(find-class 'integer)))
+(T T)
+> (list (handler-case (make-load-form (make-instance 'mlf-point :x 1)) (error () :no-form)) (handler-case
+  (make-load-form (make-condition 'simple-error)) (error () :no-form)) (handler-case (make-load-form 12) (error
+  () :no-form)))
+(:NO-FORM :NO-FORM :NO-FORM)
+> (let* ((old (make-instance 'mlf-point :x 1)) (forms (multiple-value-list (make-load-form-saving-slots old)))
+  (new (eval (first forms)))) (eval (subst new old (second forms))) (list (equal (first forms)
+  '(allocate-instance (find-class 'mlf-point))) (eq old new) (slot-value new 'x) (slot-boundp new 'y)))
+(T NIL 1 NIL)
+> (let* ((old (make-instance 'mlf-point :x 1 :y '(a b))) (forms (multiple-value-list
+  (make-load-form-saving-slots old :slot-names '(y)))) (new (eval (first forms)))) (eval (subst new old (second
+  forms))) (list (length forms) (slot-boundp new 'x) (slot-value new 'y)))
+(2 NIL (A B))
+> (progn (defmethod make-load-form ((p mlf-point) &optional environment) (make-load-form-saving-slots p
+  :environment environment)) (multiple-value-bind (make fill) (make-load-form (make-instance 'mlf-point :x 3 :y
+  4)) (list (car make) (car fill))))
+(ALLOCATE-INSTANCE PROGN)
+> (defstruct mlf-coin value (year 0 :read-only t))
+MLF-COIN
+> (let* ((old (make-mlf-coin :value 5 :year 1999)) (forms (multiple-value-list (make-load-form-saving-slots
+  old))) (new (eval (first forms)))) (eval (subst new old (second forms))) (list (length forms) (eq old new)
+  (equalp old new) (mlf-coin-year new)))
+(2 NIL T 1999)
+> (let* ((old (make-mlf-coin :value 5 :year 1999)) (forms (multiple-value-list (make-load-form-saving-slots old
+  :slot-names '(value)))) (new (eval (first forms)))) (eval (subst new old (second forms))) (mlf-coin-value
+  new))
+5
+> (let ((coin (allocate-instance (find-class 'mlf-coin)))) (setf (mlf-coin-value coin) 7) (list (mlf-coin-p
+  coin) (mlf-coin-value coin) (eq (class-of coin) (find-class 'mlf-coin))))
+(T 7 T)
+> (list (handler-case (allocate-instance (find-class 'integer)) (error () :refused)) (handler-case
+  (make-load-form (make-mlf-coin)) (error () :no-form)))
+(:REFUSED :NO-FORM)

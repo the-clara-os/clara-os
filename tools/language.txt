@@ -5402,3 +5402,54 @@ NIL
 2
 > (list (untrace never-traced-555) (trace))
 (T NIL)
+> (list (encode-universal-time 0 0 0 1 1 1900 0) (encode-universal-time 0 0 0 1 1 2026 0) (encode-universal-time
+  59 59 23 31 12 1999 0) (encode-universal-time 0 0 0 1 3 2024 5) (encode-universal-time 0 30 5 1 1 2026 -11/2))
+(0 3976214400 3155673599 3918258000 3976214400)
+> (multiple-value-list (decode-universal-time (encode-universal-time 7 8 9 29 2 2024 0) 0))
+(7 8 9 29 2 2024 3 NIL 0)
+> (let ((year (nth-value 5 (decode-universal-time (get-universal-time) 0)))) (list (= (encode-universal-time 0 0
+  0 1 7 (mod year 100) 0) (encode-universal-time 0 0 0 1 7 year 0)) (= (encode-universal-time 0 0 0 1 7 (mod (+
+  year 40) 100) 0) (encode-universal-time 0 0 0 1 7 (+ year 40) 0)) (= (encode-universal-time 0 0 0 1 7 (mod (-
+  year 40) 100) 0) (encode-universal-time 0 0 0 1 7 (- year 40) 0))))
+(T T T)
+> (list (translate-pathname "/a/b/c.lisp" "/a/**/*.lisp" "/x/**/*.bak") (translate-pathname "/src/foo-bar.txt"
+  "/src/foo-*.txt" "/dst/*-baz.*") (translate-pathname "/a/b.c" "/a/b.c" "/q/r.s") (translate-pathname
+  "/a/b-c-d.e" "/a/*-*-*.e" "/z/*+*+*.f") (translate-pathname "/a/b/c/d.e" "/a/**/*.*" "/**/x/*.*"))
+(#P"/x/b/c.bak" #P"/dst/bar-baz.txt" #P"/q/r.s" #P"/z/b+c+d.f" #P"/b/c/x/d.e")
+> (progn (setf (logical-pathname-translations "ROWS") '(("SRC;**;*.LISP.*" "/home/src/**/*.lisp") ("**;*.*.*"
+  "/rows/**/*.*"))) (length (logical-pathname-translations "rows")))
+2
+> (let ((p (pathname "rows:src;deep;file.lisp.newest"))) (list p (pathname-device p) (pathname-directory p)
+  (pathname-name p) (pathname-type p) (pathname-version p) (namestring p) (file-namestring p)
+  (directory-namestring p) (host-namestring p)))
+(#P"ROWS:SRC;DEEP;FILE.LISP.NEWEST" :UNSPECIFIC (:ABSOLUTE "SRC" "DEEP") "FILE" "LISP" :NEWEST "ROWS:SRC;DEEP;FILE.LISP.NEWEST" "FILE.LISP.NEWEST" "SRC;DEEP;" "ROWS")
+> (list (translate-logical-pathname "ROWS:SRC;DEEP;FILE.LISP") (translate-logical-pathname "rows:notes.txt")
+  (translate-logical-pathname "ROWS:A;B;C.D") (translate-logical-pathname "/a/b.c"))
+(#P"/home/src/deep/file.lisp" #P"/rows/notes.txt" #P"/rows/a/b/c.d" #P"/a/b.c")
+> (list (typep (pathname "ROWS:A;B") 'logical-pathname) (typep (pathname "/a/b") 'logical-pathname) (type-of
+  (logical-pathname "ROWS:A;B")) (subtypep 'logical-pathname 'pathname) (class-name (class-of (pathname
+  "ROWS:A"))) (pathnamep (pathname "ROWS:A")))
+(T NIL LOGICAL-PATHNAME T LOGICAL-PATHNAME T)
+> (list (merge-pathnames "ROWS:SRC;A" "ROWS:X;B.LISP") (make-pathname :host "ROWS" :directory '(:absolute "SRC")
+  :name "A" :type "LISP") (multiple-value-list (parse-namestring "A;B.C" "ROWS")) (pathname-match-p
+  "ROWS:SRC;A.LISP" "ROWS:**;*.*") (wild-pathname-p "ROWS:**;*.*") (wild-pathname-p "ROWS:A;B.C"))
+(#P"ROWS:SRC;A.LISP.NEWEST" #P"ROWS:SRC;A.LISP" (#P"ROWS:A;B.C" 5) T T NIL)
+> (list (merge-pathnames "a" (pathname "ROWS:SRC;B.LISP")) (make-pathname :name "B" :defaults (pathname
+  "ROWS:SRC;DEEP;FILE.LISP")) (merge-pathnames (pathname "/a/b") (pathname "ROWS:SRC;B.LISP")))
+(#P"ROWS:A.LISP.NEWEST" #P"ROWS:SRC;DEEP;B.LISP" #P"/a/b.lisp")
+> (let ((p (pathname "ROWS:SRC;A.LISP"))) (list (equal p (pathname "rows:src;a.lisp")) (equal p (pathname
+  "ROWS:SRC;A.LISP.NEWEST")) (= (sxhash p) (sxhash (pathname "rows:src;a.lisp"))) (handler-case
+  (logical-pathname "/a/b") (type-error (c) (type-error-datum c)))))
+(T NIL T "/a/b")
+> (encode-universal-time 60 0 0 1 1 2026 0)
+error: a time of day is a second and a minute from 0 to 59 and an hour from 0 to 23, and not 60, 0 and 0
+> (encode-universal-time 0 0 0 1 13 2026 0)
+error: a day is from 1 to 31 and a month from 1 to 12, and not 1 and 13
+> (encode-universal-time 0 0 0 1 1 2026 25)
+error: a time zone is so many hours behind Greenwich, from -24 to 24, and 25 is not one
+> (translate-pathname "/a/b.c" "/x/*.*" "/y/*.*")
+error: TRANSLATE-PATHNAME: #P"/a/b.c" is none of the pathnames that #P"/x/*.*" stands for
+> (logical-pathname "/a/b")
+error: "/a/b" names no logical pathname: a string that begins with a logical host and a colon does, and a stream that was opened by one
+> (logical-pathname-translations "NOSUCHHOST")
+error: there is no logical host NOSUCHHOST: (SETF LOGICAL-PATHNAME-TRANSLATIONS) defines one

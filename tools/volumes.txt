@@ -19,7 +19,7 @@
 (T LOADED-FROM-THE-SECOND)
 > (list (clara:copy-file "2:/note.txt" "/note.txt")                      ; a file like another, on the other volume,
         (with-open-file (in "/note.txt") (read-line in)) (probe-file "1:/note.txt"))
-("/note.txt" "kept on the second" #P"1:/note.txt")
+("/note.txt" "kept on the second" #P"/note.txt")
 > (let ((font (clara.system:system-file "Go-Mono.ttf")))                 ; and one that is no text, byte for byte
     (clara:copy-file font "2:/mono.ttf")
     (multiple-value-bind (memory bytes pages) (clara.fat:read-file font)
