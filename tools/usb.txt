@@ -26,4 +26,4 @@ disk: {{hub}}.3 has been taken away
 files: the volume on the disk {{hub}}.3, from its sector 2048 on, is gone
 (OUT 4 4 3)
 > (mapcar (lambda (volume) (let ((clara.fat:*volume* volume)) (probe-file "written.txt"))) (cdr (clara.fat:volumes)))
-(#P"written.txt" #P"written.txt")
+(#P"/written.txt" #P"/written.txt")

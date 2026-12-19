@@ -41,6 +41,7 @@
 ;;; must not be in the list.
 (export '(defclass defgeneric defmethod
           make-instance allocate-instance initialize-instance reinitialize-instance shared-initialize
+          make-load-form make-load-form-saving-slots
           change-class update-instance-for-different-class
           update-instance-for-redefined-class make-instances-obsolete
           slot-value slot-boundp slot-makunbound slot-exists-p with-slots with-accessors
@@ -86,7 +87,7 @@
            "SLOT-VALUE-USING-CLASS" "SLOT-BOUNDP-USING-CLASS" "SLOT-MAKUNBOUND-USING-CLASS"))
 
 ;;; What the substrate knows, and SBCL in its place: the host tests define
-;;; these ten themselves, from what SBCL knows, before they read on
+;;; these thirteen themselves, from what SBCL knows, before they read on
 ;;; (lisp/host/objects.lisp).
 ;;;
 ;;; KIND-OF is what an object is to the substrate, as the name of a class:
@@ -97,7 +98,10 @@
 ;;; NIL for a function that carries none and for what is no function. To
 ;;; KIND-OF such a function is what the structure is, and the printer asks
 ;;; PRINT-OBJECT for it as it does for the structure. STRUCTURE-SLOTS is
-;;; true of the name of a structure's type, and CONDITION-PARENTS gives the
+;;; the name of a structure's type and the names of its slots, in a list,
+;;; and NIL for another name; EMPTY-STRUCTURE is a structure of such a type
+;;; with nothing in its slots, and STRUCTURE-SLOT and SET-STRUCTURE-SLOT
+;;; read and write a slot of one by its place. CONDITION-PARENTS gives the
 ;;; types above a type of condition, or :NONE for a name that is no such
 ;;; type. FUNCTION-NAMED and INSTALL-FUNCTION are the function of a name,
 ;;; which is a symbol or (SETF symbol). PRINTED-BY-METHOD tells the printer
@@ -133,6 +137,16 @@
 
   (defun structure-parent (name)
     (get name 'cl::%includes))
+
+  (defun empty-structure (name)
+    (let ((type (structure-slots name)))
+      (apply #'cl::%make-structure type (make-list (length (cdr type))))))
+
+  (defun structure-slot (object name index)
+    (cl::%structure-ref object name index))
+
+  (defun set-structure-slot (object name index value)
+    (cl::%structure-set object name index value))
 
   (defun condition-parents (name)
     (let ((known (get name 'cl::%condition)))
@@ -500,6 +514,8 @@
         ((eq kind 'integer) (get 'fixnum '%class))
         ;; A stream says which of the classes below STREAM it is of, when it is of one (lisp/boot.lisp).
         #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) '%class))
+        ;; A pathname with a host is a logical pathname (lisp/boot.lisp).
+        #+clara ((eq kind 'pathname) (get (if (stringp (cl::%pathname-host object)) 'logical-pathname 'pathname) '%class))
         (t (or (get kind '%class) (implied-class kind) (find-class 't)))))
 
 (defun class-of (object)
@@ -2934,14 +2950,20 @@
 ;; ALLOCATE-INSTANCE makes the instance, with its slots and nothing in
 ;; them. MAKE-INSTANCE asks it for an instance of a class of a class of a
 ;; program's, which can have a method for it; for any other class it
-;; makes the instance itself, and no method is asked.
+;; makes the instance itself, and no method is asked. Of a class that
+;; DEFSTRUCT defined it makes a structure with NIL in every slot: no
+;; default of a slot is worked out, and no constructor is called.
 (defgeneric allocate-instance (class &rest initargs &key &allow-other-keys))
 
 (defmethod allocate-instance ((class class) &rest initargs)
   (declare (ignore initargs))
-  (unless (eq (class-kind class) 'standard-class)
-    (error "ALLOCATE-INSTANCE makes an instance of a class that DEFCLASS defined, and ~S is not one" (class-name class)))
-  (allocate (fresh class)))
+  (cond ((eq (class-kind class) 'standard-class)
+         (allocate (fresh class)))
+        ((eq (class-kind class) 'structure-class)
+         (empty-structure (class-name class)))
+        (t
+         (error "ALLOCATE-INSTANCE makes an instance of a class that DEFCLASS or DEFSTRUCT defined, and ~S is not one"
+                (class-name class)))))
 
 ;; What MAKE-INSTANCE does with a class.
 (defun make (class initargs)
@@ -3782,6 +3804,84 @@
       (setf (standard-generic-function-documentation generic) documentation))
     (tune generic)
     (standard-generic-function-function generic)))
+
+;;; Forms that make an object again
+;;;
+;;; A compiler that writes its code to a file asks MAKE-LOAD-FORM about
+;;; every object that it meets in the code: for a form that makes the
+;;; object when the file is loaded, and for a second one that fills it.
+;;; Nothing here compiles to a file, so nothing of the system's asks.
+;;; Programs written for other Lisps define methods on it all the same, and
+;;; call MAKE-LOAD-FORM-SAVING-SLOTS from them, so both are here and answer
+;;; as the language says.
+;;;
+;;; A class is made again by its name. An instance, a structure and a
+;;; condition have no form until a method gives them one: the three
+;;; methods here say so with an error.
+(defgeneric make-load-form (object &optional environment))
+
+(defun no-load-form (object)
+  (error "MAKE-LOAD-FORM has no form that makes ~S again: a method for its class gives one, and MAKE-LOAD-FORM-SAVING-SLOTS writes it"
+         object))
+
+(defmethod make-load-form ((object standard-object) &optional environment)
+  (declare (ignore environment))
+  (no-load-form object))
+
+(defmethod make-load-form ((object structure-object) &optional environment)
+  (declare (ignore environment))
+  (no-load-form object))
+
+(defmethod make-load-form ((object condition) &optional environment)
+  (declare (ignore environment))
+  (no-load-form object))
+
+;; The name that FIND-CLASS finds a class under, which is what a form can
+;; say of it.
+(defun proper-name (class)
+  (let ((name (class-name class)))
+    (unless (and name (symbolp name) (eq (find-class name nil) class))
+      (error "~S is not the class that FIND-CLASS finds under the name ~S, so no form finds it again" class name))
+    name))
+
+(defmethod make-load-form ((class class) &optional environment)
+  (declare (ignore environment))
+  (list 'find-class (list 'quote (proper-name class))))
+
+;; Two forms for an instance of a class that DEFCLASS or DEFSTRUCT defined.
+;; The first makes an instance with nothing in its slots. The second names
+;; the object itself and puts into each of its slots that has a value that
+;; value, quoted: whoever loads the two puts the new instance where the
+;; object is named. :SLOT-NAMES keeps it to the slots in a list.
+;;
+;; SLOT-VALUE does not reach into a structure, so the second form of a
+;; structure sets each slot by its place, read-only or not.
+(defun make-load-form-saving-slots (object &key (slot-names nil named) environment)
+  (declare (ignore environment))
+  (let* ((class (class-of object))
+         (structure (eq (class-kind class) 'structure-class))
+         (name (cond ((or structure (standard-object-p object)) (proper-name class))
+                     (t (error "MAKE-LOAD-FORM-SAVING-SLOTS takes an instance of a class that DEFCLASS or DEFSTRUCT defined, and ~S is neither"
+                               object))))
+         (slots (if structure
+                    (cdr (structure-slots name))
+                    (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots class))))
+         (index -1)
+         (forms nil))
+    (dolist (slot slots)
+      (setq index (1+ index))
+      (when (or (not named) (member slot slot-names))
+        (cond (structure
+               (push (list 'set-structure-slot object (list 'quote name) index
+                           (list 'quote (structure-slot object name index)))
+                     forms))
+              ((slot-boundp object slot)
+               (push (list 'setf (list 'slot-value object (list 'quote slot))
+                           (list 'quote (slot-value object slot)))
+                     forms)))))
+    (values (list 'allocate-instance (list 'find-class (list 'quote name)))
+            (cons 'progn (reverse forms)))))
+
 
 ;;; Describing
 ;;;

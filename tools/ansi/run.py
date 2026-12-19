@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The ANSI test suite of Common Lisp, run against ClaraOS's Lisp (`make ansi`, issue #381).
 
-usage: tools/ansi/run.py <suite> <program> <out> <lisp file>...
+usage: tools/ansi/run.py <suite> <program> <out> <file>...
 
 <suite> is a checkout of https://gitlab.common-lisp.net/ansi-test/ansi-test, <program> the Lisp world
 as a program on this computer (tools/host/ansi.c), <out> the directory for what is found out, and the
-Lisp files are those that the program's world is made of: the language, the compiler, the object
-system and FORMAT.
+files are those that the program's world is made of: the language, the compiler, the object system,
+the pretty printer, FORMAT, LOOP, the file system with the stand-in for its disk (tools/ansi/disk.lisp),
+and last the image of that disk, which holds the suite's directory sandbox/ (issue #400).
 
 What the suite is, SBCL says (tools/ansi/suite.lisp): where every form of every file begins and ends,
 and which tests the suite defines, chapter by chapter. That list of tests is what ClaraOS is held to.
@@ -14,8 +15,8 @@ Each chapter then has a process of its own, several of them at once. A process i
 tools/ansi/rt.lisp, which stands in for the suite's own harness, then the files that the suite loads
 before its first chapter, and then the chapter's files in the order of its load.lsp, each form a
 record; the program says of every record how it went, and rt.lisp of every test that a record ran.
-A form that does nothing but load another file is that file's forms, in its place: the program has
-no files. And two macros of the suite's auxiliary files are left out, HANDLER-CASE and
+A form that does nothing but load another file is that file's forms, in its place: the program's
+disk holds sandbox/, where the tests read and write, and none of the suite's own files. And two macros of the suite's auxiliary files are left out, HANDLER-CASE and
 HANDLER-BIND, which the suite defines in a package that shadows Common Lisp's two. Each is Common
 Lisp's own with a LET around it, and ClaraOS, which cannot shadow a name yet, would take them for
 new definitions of Common Lisp's. Nothing else stands in for anything: where the suite's own files

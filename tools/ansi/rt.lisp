@@ -61,6 +61,12 @@
                            (clara:interrupt-thread *tested*)))))
                    :name "the suite's clock")
 
+;;; RT runs every test in the suite's directory sandbox/: its DO-TESTS
+;;; binds *DEFAULT-PATHNAME-DEFAULTS* to that directory, and so does RUN
+;;; below. The program's disk has the directory (tools/ansi/disk.lisp). A
+;;; program without a disk keeps the defaults that it has.
+(defvar *sandbox-path* (or (ignore-errors (truename #P"sandbox/")) *default-pathname-defaults*))
+
 ;;; RT's EQUALP-WITH-CASE: conses by their parts, arrays by their
 ;;; elements, and anything else with EQL. A vector is as long as its fill
 ;;; pointer says, and two arrays of another shape have the same
@@ -115,7 +121,11 @@
   (arm)
   (let* ((began (get-internal-real-time))
          (detail "")
-         (how (handler-case (if (same (multiple-value-list (eval form)) values) "pass" "fail")
+         (how (handler-case (if (same (multiple-value-list (let ((*default-pathname-defaults* *sandbox-path*))
+                                                             (eval form)))
+                                      values)
+                                "pass"
+                                "fail")
                 (clara:keyboard-interrupt () "timeout")
                 (serious-condition (c)
                   ;; A heap that was full stays nearly full until the kernel collects again, and until

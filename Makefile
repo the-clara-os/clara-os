@@ -230,7 +230,11 @@ sanitize: $(HOST)/clara
 # without the sanitizers and as a kernel is built, with a world that
 # answers forms where that one runs the self-tests (tools/host/ansi.c): the
 # language, the compiler, the object system and FORMAT, and nothing that
-# needs a machine. tools/ansi/run.py hands it the suite, a chapter to a
+# needs a machine. The tests that open, write and list files have a disk
+# all the same: an image of the suite's directory sandbox/, made here with
+# tools/mkdisk.py, which the program keeps in memory and reads through
+# the system's own file system (tools/ansi/disk.lisp, lisp/fat.lisp).
+# tools/ansi/run.py hands it the suite, a chapter to a
 # process and several at once, and writes what it found into build/ansi:
 # summary.md, a line for every test in results.txt, and a line in
 # records.txt for every other form of the suite that did not go well. Its
@@ -249,7 +253,8 @@ ANSI_FROM   := https://gitlab.common-lisp.net/ansi-test/ansi-test.git
 ANSI_COMMIT := 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
 ANSI_SRCS   := $(filter-out tools/host/world.c,$(HOST_SRCS)) tools/host/ansi.c
 ANSI_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -Ikernel
-ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp lisp/format.lisp lisp/loop.lisp
+ANSI_LISP   := lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp lisp/format.lisp lisp/loop.lisp \
+               tools/ansi/disk.lisp lisp/fat.lisp
 export ANSI_CHAPTERS ANSI_AGAINST ANSI_JOBS
 $(ANSI)/tools/host/machine.o: tools/host/machine.c $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -265,7 +270,10 @@ ansi: $(ANSI)/clara
 	@if [ "$$(git -C $(ANSI)/suite rev-parse HEAD)" != $(ANSI_COMMIT) ]; then \
 		git -C $(ANSI)/suite fetch --quiet origin && \
 		git -C $(ANSI)/suite checkout --quiet --detach $(ANSI_COMMIT); fi
-	SBCL=$(SBCL) python3 -I tools/ansi/run.py $(ANSI)/suite $(ANSI)/clara $(ANSI) $(ANSI_LISP)
+	@rm -rf $(ANSI)/volume && mkdir -p $(ANSI)/volume
+	@git -C $(ANSI)/suite archive $(ANSI_COMMIT) sandbox | tar -x -C $(ANSI)/volume
+	python3 -I tools/mkdisk.py $(ANSI)/volume $(ANSI)/ansi.img
+	SBCL=$(SBCL) python3 -I tools/ansi/run.py $(ANSI)/suite $(ANSI)/clara $(ANSI) $(ANSI_LISP) $(ANSI)/ansi.img
 
 # Then the boots. AArch64 boots twice, once for each version of its interrupt controller:
 # version 3 as UTM runs it, accelerated where the host can, and version 2

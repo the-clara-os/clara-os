@@ -2227,13 +2227,15 @@ Rules:
   defines, and the tests say so. The list is also what site/build.py
   reads for the manual's lists of names. Everything else in the file is
   the subset, as in any file of the world, and its own names are internal
-  to CLARA.CLOS. What it asks of the kernel is ten functions at its top,
-  under `#+clara`, the only place where it names a symbol of
+  to CLARA.CLOS. What it asks of the kernel is thirteen functions at its
+  top, under `#+clara`, the only place where it names a symbol of
   lisp/boot.lisp's or the substrate's (`cl::%type-of`,
   `cl::%function-structure`, `cl::%set-function-structure`,
   `cl::%structure`, `cl::%condition`, `cl::%setf-name`, `cl::%printed`,
-  `cl::%address`, `cl::%plain`); under SBCL lisp/host/objects.lisp
-  defines the ten, from what SBCL knows.
+  `cl::%address`, `cl::%plain`, and for a structure that is made empty
+  and filled, `cl::%make-structure`, `cl::%structure-ref` and
+  `cl::%structure-set`); under SBCL lisp/host/objects.lisp defines the
+  thirteen, from what SBCL knows.
 - SBCL's own object system is the second opinion on that file, the piece
   of its tests that nobody here wrote. tools/objects.txt is a transcript
   that is answered three times: by lisp/clos.lisp under SBCL, to the
@@ -4200,6 +4202,40 @@ Rules:
     DIRECTORY: under SBCL those are the Mac's files. PATHNAME-HOST,
     `*DEFAULT-PATHNAME-DEFAULTS*` itself and USER-HOMEDIR-PATHNAME
     differ from SBCL by design, and stay out too.
+- Files since 0.0.200 (issues #544, #542, #543, #547 and #541;
+  DESIGN.md has what I decided, "Files: a disk for the suite ...").
+  - The file system hands the language eleven functions with
+    `clara:provide-files`, and `%files` is that list in that order
+    (lisp/boot.lisp, "Files"). A twelfth goes into lisp/fat.lisp's
+    call, into `%files` and into `provide-files` of
+    lisp/host/clara.lisp, which the host tests call.
+  - PROBE-FILE, TRUENAME and DIRECTORY answer with the one name of a
+    file (`%true-name`): absolute, each part spelt as the disk spells
+    it, the volume only for a file that is not on the volume that a
+    name without one is looked up on. An answer of a session shows
+    that name, whatever the entry asked by. Compare two names of a
+    file by their truenames, not by their strings.
+  - DIRECTORY walks the directories itself (`%walk`) and asks the file
+    system for one directory at a time. `*.*` and `*` list directories
+    too: a session that deletes what DIRECTORY found asks
+    PATHNAME-NAME first.
+  - A logical pathname is the PATHNAME structure with a string as its
+    host. `%logical-hosts` is a variable of the world, and SYS is in it
+    from the start. A text of the self-test that defines a host binds
+    `cl::%logical-hosts` around itself, and an entry of
+    tools/language.txt defines its host with SETF of
+    LOGICAL-PATHNAME-TRANSLATIONS, which can be done twice.
+  - EQUAL in C compares the version of two logical pathnames and of no
+    others (`equal` in kernel/lisp/builtin.c).
+  - OPEN's `:if-exists` is `:error` when nothing is said, and not the
+    standard's `:new-version`: that is decided, and two tests of the
+    suite stop there. `:rename` keeps `name.bak`.
+  - lisp/fat.lisp dates an entry by `clara:*time-zone*` through
+    `zone`, which takes anything that is no whole number of hours for
+    Greenwich. The host tests set that variable to nonsense and write
+    a file.
+  - A file is written at CLOSE (issue #589): a session that looks for
+    a file looks after the WITH-OPEN-FILE.
 - Bytes and the place of a stream (issue #505; DESIGN.md has what I
   decided, "Bytes, and where a stream is").
   - A stream that OPEN made keeps what it knows of its file in a
@@ -5267,8 +5303,9 @@ Rules:
   is held to, whatever it comes to define itself. The Lisp is the world
   as a program on this computer, the one of `make sanitize` without the
   sanitizers and with tools/host/ansi.c in the place of world.c:
-  boot.lisp, the compiler, both once more, compiled, clos.lisp and
-  format.lisp, and then the records of a file, each read and evaluated
+  boot.lisp, the compiler, both once more, compiled, clos.lisp,
+  pprint.lisp, format.lisp and loop.lisp, a disk with the file system
+  (below), and then the records of a file, each read and evaluated
   as a form at a prompt is. tools/ansi/run.py gives every chapter a
   process, as many at once as the computer has processors, and hands it
   tools/ansi/rt.lisp, the files that the suite loads before its first
@@ -5276,9 +5313,23 @@ Rules:
   answers any such file, which is also the quickest way to ask the
   language something without a boot: `ANSI_RECORDS=<file> build/ansi/clara
   lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp
-  lisp/format.lisp`,
+  lisp/format.lisp lisp/loop.lisp tools/ansi/disk.lisp lisp/fat.lisp
+  build/ansi/ansi.img`,
   where a record is a line with a number and a count of bytes, so many
   bytes of text, and a newline (tools/host/ansi.c has what it answers).
+  The program stops without disk.lisp and fat.lisp, and goes on without
+  the image: it then has no disk, and says so.
+  The disk (issue #400). `make ansi` makes build/ansi/ansi.img of the
+  suite's directory sandbox/ with tools/mkdisk.py. The program is handed
+  the image as one more file and keeps it in memory.
+  tools/ansi/disk.lisp stands in for the driver, lisp/disk.lisp, and
+  the file system above it is the system's own lisp/fat.lisp. A write
+  changes memory and never the image: every chapter's process begins
+  with the same volume, and none finds what another wrote (issue
+  #593). What lisp/fat.lisp comes to ask of CLARA.DISK has to be in
+  tools/ansi/disk.lisp too, or the program stops as it starts. rt.lisp
+  runs each test with `/sandbox/` as `*DEFAULT-PATHNAME-DEFAULTS*`,
+  as the suite's own harness does.
   rt.lisp stands in for the suite's harness (RT), its package of tests
   and its loader, which ask for more of Common Lisp than there is: the
   two packages, and a DEFTEST that runs its test at once by RT's own

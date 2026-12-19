@@ -9913,6 +9913,148 @@ Infrastructure, done:
     With the kernels that check themselves, `make test-x86_64` and
     `make test-aarch64-gic2` pass.
 
+- **A disk for the program that answers the ANSI suite** (2026-12-19,
+  issue #400; the system is as it was). 256 tests of the suite ended at
+  "no disk". `make ansi` now makes a FAT image of the suite's directory
+  `sandbox/` with tools/mkdisk.py and hands it to the program, which
+  keeps it in memory.
+  - tools/ansi/disk.lisp stands in for the driver, lisp/disk.lisp: it
+    reads and writes sectors of that memory. Above it is the system's
+    own lisp/fat.lisp, as on a machine.
+  - Nothing that a test writes reaches the computer's disk. Every
+    chapter runs in a process of its own and begins with the image as
+    it was made.
+  - tools/ansi/rt.lisp runs each test with `/sandbox/` as the directory
+    that a name without one is in, as the suite's own harness does.
+  - What it leaves: four tests of the chapter on streams want a
+    directory that the chapter on files makes (#593).
+
+- **OPEN takes every direction and every :IF-EXISTS** (2026-12-19,
+  version 0.0.200). OPEN knows `:direction :io` and `:probe`, all eight
+  values of `:if-exists`, and `:if-does-not-exist`. WITH-OPEN-FILE
+  takes declarations. Issue #544.
+  - A stream of `:io` reads and writes at one place, which
+    FILE-POSITION moves. `:probe` gives a stream that is closed already.
+  - `:overwrite` writes over the file from its beginning, and `:append`
+    behind its end. `:rename` keeps the old file as `name.bak`.
+    `:new-version` and `:rename-and-delete` do what `:supersede` does:
+    no file system here keeps versions.
+  - `:if-does-not-exist` is `:error` for a stream that reads and beside
+    `:overwrite` and `:append`, `:create` for other output, and NIL for
+    `:probe`, as the standard has it.
+  - `:if-exists` is `:error` when OPEN is told nothing. The standard
+    says `:new-version`, which would put a new file in the place of the
+    old one here. SBCL signals an error too. Two tests of the suite stop
+    there, OPEN.OUTPUT.30 and OPEN.IO.30.
+  - What it leaves: FINISH-OUTPUT writes nothing before CLOSE (#589),
+    an `:element-type` that is an OR of ranges is refused (#594), and a
+    stream still holds its whole file (#545).
+  - Checks: five new entries in tools/session.txt, three texts in the
+    self-test and a session in the manual. 8 planted mistakes, all
+    noticed.
+
+- **MAKE-LOAD-FORM and MAKE-LOAD-FORM-SAVING-SLOTS** (2026-12-19,
+  version 0.0.201). MAKE-LOAD-FORM is a generic function: it gives the
+  form `(find-class 'name)` for a class, and refuses an instance, a
+  structure and a condition until a method says otherwise.
+  MAKE-LOAD-FORM-SAVING-SLOTS writes the two forms for an instance of a
+  class that DEFCLASS or DEFSTRUCT made. Issue #556.
+  - Nothing here compiles to a file (#581), so nothing of the system's
+    calls them. Programs written for other Lisps define the methods.
+  - ALLOCATE-INSTANCE makes a structure too, with NIL in every slot.
+  - SLOT-VALUE does not reach into a structure (#592), so the form that
+    fills one sets each slot by its place.
+  - Checks: 11 new entries in tools/objects.txt, all answered alike by
+    SBCL, and a session in the manual. 6 planted mistakes, all noticed.
+
+- **Logical pathnames** (2026-12-19, version 0.0.202).
+  `"SYS:SITE;NOTES.TXT"` names a file by a host that a program made up.
+  LOGICAL-PATHNAME, LOGICAL-PATHNAME-TRANSLATIONS and its SETF,
+  TRANSLATE-LOGICAL-PATHNAME, TRANSLATE-PATHNAME and
+  LOAD-LOGICAL-PATHNAME-TRANSLATIONS are there, and the type
+  LOGICAL-PATHNAME. Issue #542.
+  - Every function that takes the name of a file translates a logical
+    pathname first. A stream that was opened by one says so.
+  - The host SYS is there from the start and leads to `/clara`.
+    LOAD-LOGICAL-PATHNAME-TRANSLATIONS reads a host from
+    `SYS:SITE;host.TRANSLATIONS`.
+  - A name is logical when what stands before its colon is a host that
+    is defined. A host cannot be a number, which a volume is.
+  - Words of a logical pathname go into a file's name in small letters.
+  - Other than SBCL: LOGICAL-PATHNAME-TRANSLATIONS gives pathnames and
+    not the strings that were set, and `(pathname "ROWS:A/B")` is an
+    error.
+  - EQUAL holds two logical pathnames apart by their versions, as SBCL
+    does. Other pathnames are still EQUAL whatever their versions.
+  - Checks: 11 new entries in tools/language.txt, four compiled texts
+    in the self-test, two entries in tools/session.txt and a session in
+    the manual. 7 planted mistakes, all noticed.
+
+- **ENCODE-UNIVERSAL-TIME** (2026-12-19, version 0.0.203). The time
+  that a second, a minute, an hour, a day, a month and a year are, at a
+  time zone or where `clara:*time-zone*` says. Issue #210.
+  - A year below 100 is the one within fifty years of now.
+  - The time zone can be a part of an hour. DECODE-UNIVERSAL-TIME still
+    takes whole hours (#209).
+  - FILE-WRITE-DATE needed it, which is why it came now.
+  - Checks: six new entries in tools/language.txt and one compiled text
+    in the self-test. 4 planted mistakes, all noticed.
+
+- **ENSURE-DIRECTORIES-EXIST, FILE-WRITE-DATE and FILE-AUTHOR**
+  (2026-12-19, version 0.0.204). ENSURE-DIRECTORIES-EXIST makes the
+  directories of a name that are not there. FILE-WRITE-DATE says when a
+  file was written. FILE-AUTHOR is NIL: no file system here keeps who
+  wrote a file. Issue #543.
+  - lisp/fat.lisp dates what it writes, in the time of the place that
+    `clara:*time-zone*` names, as a FAT volume has it. A file that gets
+    another name keeps its date.
+  - A machine without a clock writes the first of January 1980, the
+    first day that an entry can say.
+  - A time zone that is no number of hours counts as Greenwich: a file
+    is written whatever the variable was set to.
+  - Checks: two new entries in tools/session.txt, new checks in the
+    host tests on what lisp/fat.lisp writes into an entry, and a
+    session in the manual. 7 planted mistakes: the checks noticed 6 at
+    first, and all 7 after one more check.
+
+- **A file has one name** (2026-12-19, version 0.0.205). TRUENAME,
+  PROBE-FILE and DIRECTORY answer with one name for a file, however it
+  was asked for: every directory from the top of its volume, each spelt
+  as the disk spells it. Issue #547.
+  - The volume is said only for a file that is not on the volume that a
+    name without one is looked up on. So the name of a file of the
+    system's stays `/clara/boot.lisp`.
+  - Two names of one file have EQUAL truenames.
+  - What it leaves: a name with `..` in it finds no file (#588).
+  - Checks: one new entry in tools/session.txt, and three answers there
+    that changed. 3 planted mistakes, all noticed.
+
+- **DIRECTORY follows stars in directories** (2026-12-19, version
+  0.0.206). A star in a directory of a pattern stands for every
+  directory that fits, and `**` for every directory below, at any
+  depth. A pattern that ends in a slash gives the directories
+  themselves. Issue #541.
+  - DIRECTORY walks the directories itself and asks the file system for
+    one directory at a time.
+  - `*.*` lists the directories of a directory with its files, as `*`
+    does.
+  - A directory that is not there gives nothing, and no error.
+  - The editor's list of a directory puts the directory's name as it
+    was asked for before each name (lisp/jaid.lisp).
+  - Checks: two new entries in tools/session.txt and two lines in the
+    manual. 7 planted mistakes: the checks noticed 4 at first, and all
+    7 after three more checks.
+  - All eight pieces together: the ANSI suite passes 20,656 of 21,953
+    tests (0.0.199: 20,290): 366 more, none fewer. The chapters on
+    files and on pathnames pass whole. The host tests have 140,213
+    checks. The world loads in 850 ms (0.0.199: 845). The first x86_64
+    boot takes 95 s on the Mac, and main's 94 s on the same day. The
+    boot that collects at every safe point, emulated, takes 927 and
+    929 s, and main's 890 and 893 s: 4% more. 500 collections take as
+    long on both kernels, and the world has 62 functions more. With
+    the kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
+
 Infrastructure, for sessions with budget left over:
 
 - Read the UART base from ACPI (SPCR or DBG2) instead of assuming

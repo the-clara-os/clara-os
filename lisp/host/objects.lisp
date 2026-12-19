@@ -4,7 +4,7 @@
 ;;;; own under the same names. The tests read that file into the package
 ;;;; CLARA.CLOS with those names hidden behind symbols of that package
 ;;;; (lisp/host/tests.lisp), so the two live side by side and can be held
-;;;; against each other. What the file asks of the kernel, ten functions,
+;;;; against each other. What the file asks of the kernel, thirteen functions,
 ;;;; is answered here from what SBCL knows: this file is loaded after the
 ;;;; package is made and before the rest of lisp/clos.lisp is read.
 ;;;;
@@ -74,7 +74,19 @@
 
 (defun structure-slots (name)
   (let ((class (and (symbolp name) (cl:find-class name nil))))
-    (and class (cl:typep class 'cl:structure-class) (list name))))
+    (and class (cl:typep class 'cl:structure-class)
+         (cons name (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots class))))))
+
+;; A structure with nothing in its slots, and a slot of one by its place:
+;; SBCL makes the one and reaches the other by the slot's name.
+(defun empty-structure (name)
+  (cl:allocate-instance (cl:find-class name)))
+
+(defun structure-slot (object name index)
+  (cl:slot-value object (nth index (cdr (structure-slots name)))))
+
+(defun set-structure-slot (object name index value)
+  (setf (cl:slot-value object (nth index (cdr (structure-slots name)))) value))
 
 ;; The type that a structure's type includes, or NIL.
 (defun structure-parent (name)

@@ -4224,8 +4224,9 @@ architectures (kernel/vm.c).
   ratios until 0.0.159 (#209 asks for the half hours), and daylight
   saving time is never in force, since nothing knows
   when it is: both are what the standard's ninth and eighth value are for,
-  and both are left as they are until the language can say more. There is
-  no `encode-universal-time`, which no clock needs. lisp/tls.lisp keeps
+  and both are left as they are until the language can say more. There
+  was no `encode-universal-time`, which no clock needs, until 0.0.203:
+  FILE-WRITE-DATE needs it (#210). lisp/tls.lisp keeps
   its own few lines for the dates of certificates, which are Greenwich's
   whatever the variable says.
 - The time zone goes across an upgrade in the account of the world that
@@ -5082,8 +5083,9 @@ request and on main, and with 0.0.93 3,055 of the tests pass.
   evaluator and compiler that a kernel has. That is what lets the whole
   suite run in a minute and a half in a job without QEMU, and in forty
   seconds on the Mac, so that it is run for every change to the
-  language. What the program is not: it has no files, no stream but the
-  console and no code for a processor, which is issue #400.
+  language. What the program is not: it has no code for a processor.
+  It had no files and no stream but the console until 2026-12-19, when
+  it got a disk (#400, below: "The suite's disk").
 - **The suite's harness and its loader are stood in for, and nothing
   else is.** The suite brings a harness of its own (RT), a package for
   its tests and a loader, written in a good deal more of Common Lisp
@@ -10042,11 +10044,12 @@ is built on them too.
   its own print reads back as, and the ANSI suite holds that the two
   are EQUAL. EQUALP takes two pathnames as EQUAL does, as the standard
   says, and SXHASH hashes the namestring.
-- **The host is NIL.** There are no logical pathnames (#542). The
-  class LOGICAL-PATHNAME is there with nothing in it, and
-  TRANSLATE-LOGICAL-PATHNAME gives a pathname back as it is: four
+- **The host is NIL.** There were no logical pathnames until 0.0.202
+  (#542). The class LOGICAL-PATHNAME was there with nothing in it, and
+  TRANSLATE-LOGICAL-PATHNAME gave a pathname back as it is: four
   tests of the suite that passed on main ask every pathname those two
-  questions. MAKE-PATHNAME and PARSE-NAMESTRING refuse a host.
+  questions. MAKE-PATHNAME and PARSE-NAMESTRING refused a host, and
+  still refuse one that is no logical host.
 - **Every function that takes the name of a file takes a string, a
   pathname or a stream that OPEN made** (`%file-name`). A stream keeps
   the pathname that it was opened with, also after CLOSE.
@@ -10067,14 +10070,14 @@ is built on them too.
 - **A relative name still starts at the top of the volume.** There is
   no current directory, so TRUENAME of `"notes.txt"` is
   `#P"notes.txt"`, the file of that name in the first directory. One
-  file has several truenames that way, as it had several names before
-  (#547).
+  file had several truenames that way, as it had several names before
+  (#547). Since 0.0.205 it has one, `#P"/notes.txt"`.
 - **DIRECTORY's star fits every name, with a type or without.** On
   SBCL `(directory "/home/*")` lists the names that have no type, and
   `*.*` lists all. Here `*` listed everything before there were
   pathnames, the manual says so and Jaid lists a directory that way.
-  `*.*` lists everything too. A star in a directory is not followed
-  (#541).
+  `*.*` lists everything too. A star in a directory was not followed
+  until 0.0.206 (#541).
 - **RENAME-FILE merges the new name with the old one**, as the
   standard says. Until 0.0.176 the new name took the directory alone.
   It takes the type too now: `(rename-file "/notes.txt" "list")` names
@@ -10105,10 +10108,13 @@ is built on them too.
 
 ### What I left
 
-- Logical pathnames, TRANSLATE-PATHNAME and the host: #542.
-- A star in a directory of DIRECTORY's pattern: #541.
-- ENSURE-DIRECTORIES-EXIST, FILE-WRITE-DATE and FILE-AUTHOR: #543.
-- One file has several truenames: #547.
+- Logical pathnames, TRANSLATE-PATHNAME and the host: #542, there
+  since 0.0.202.
+- A star in a directory of DIRECTORY's pattern: #541, there since
+  0.0.206.
+- ENSURE-DIRECTORIES-EXIST, FILE-WRITE-DATE and FILE-AUTHOR: #543,
+  there since 0.0.204.
+- One file has several truenames: #547, one since 0.0.205.
 
 ## Bytes, and where a stream is (decided for issue #505, 2026-12-16, 0.0.178)
 
@@ -10185,12 +10191,12 @@ is.
 
 - `:direction :io` and `:probe`, the other four values of
   `:if-exists`, and the default of `:if-does-not-exist` beside
-  `:append`: #544.
+  `:append`: #544, there since 0.0.200.
 - A stream has its whole file in memory, and a byte takes four: #545.
 - A string stream that is written to is not moved: #546.
 - The program that answers the ANSI suite has no files (#400). The
   suite's tests that open a file stop there, as the issue said they
-  would.
+  would. It has a disk since 2026-12-19.
 
 ### How I checked both
 
@@ -10947,6 +10953,211 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   EVAL gives the form when the macro is expanded. Compiled code holds
   the value as a constant. The evaluator expands a macro at every call,
   so walked code evaluates the form each time; the world is compiled.
+
+## Files: a disk for the suite, OPEN, logical pathnames, dates, the one name of a file and DIRECTORY's stars; MAKE-LOAD-FORM (decided for issues #400, #544, #556, #542, #210, #543, #547 and #541, 2026-12-19, 0.0.200 to 0.0.206)
+
+### The suite's disk (#400)
+
+- **The program has a disk that is memory**: the issue's first way,
+  with one change. The issue said a file of the computer's that the
+  world reads and writes. `make ansi` makes a FAT image of the suite's
+  directory `sandbox/` (tools/mkdisk.py), and the program is handed it
+  as one more file, which the made-up machine reads into page frames.
+  A write changes those frames and never the image.
+- **Why not the file itself.** `make ansi` runs a chapter to a process,
+  several at once. With one file they would write over each other,
+  and a second run would begin with what the first left. Now every
+  process begins with the same volume, and a run leaves nothing.
+- **The stand-in is for the driver alone**: tools/ansi/disk.lisp is
+  the package CLARA.DISK as lisp/fat.lisp asks for it, 78 lines. The
+  file system above it is the system's own, so the suite tests the
+  code that a machine runs.
+- **Each test runs in `/sandbox/`**, as under the suite's own harness:
+  tools/ansi/rt.lisp binds `*DEFAULT-PATHNAME-DEFAULTS*` to it.
+- **What the processes do not share** is what one chapter leaves for
+  the next. Four tests of the chapter on streams want a directory that
+  the chapter on files makes (#593).
+
+### OPEN (#544, 0.0.200)
+
+- **`:io` is one stream with one place.** It keeps the text whole, as
+  the other file streams do (#545): what is read comes from the place,
+  what is written goes over the characters there, and the file is made
+  when the stream is closed.
+- **`:probe` gives a stream that is closed already.** It keeps the
+  pathname, which is all that such a stream is asked for.
+- **`:new-version` and `:rename-and-delete` do what `:supersede`
+  does.** No file system here keeps versions, and the old file is gone
+  at CLOSE either way.
+- **`:rename` keeps the old file as `name.bak`**: the whole name with
+  `.bak` behind it, so `notes.txt` and `notes.lisp` keep two files. A
+  file that was kept so before is replaced. SBCL does the same.
+- **`:overwrite` starts at the beginning, `:append` at the end**, and
+  both want a file: `:if-does-not-exist` is `:error` beside them, as
+  the standard says.
+- **`:if-exists` is `:error` when nothing is said.** The standard says
+  `:new-version`, which here would put a new file in the place of the
+  old one without a word. SBCL signals the error too. The manual and a
+  text of the self-test count on it. Two tests of the suite stop
+  there, OPEN.OUTPUT.30 and OPEN.IO.30.
+- **WITH-OPEN-FILE takes declarations** before its body.
+
+### MAKE-LOAD-FORM (#556, 0.0.201)
+
+- **A generic function in lisp/clos.lisp, with the standard's four
+  methods**: a class gives `(find-class 'name)`; an instance, a
+  structure and a condition give an error that says what to do.
+  Nothing here compiles to a file (#581), so the system never asks.
+- **MAKE-LOAD-FORM-SAVING-SLOTS** gives `(allocate-instance (find-class
+  'name))` and a PROGN that fills each slot which has a value.
+- **ALLOCATE-INSTANCE makes a structure too**, with NIL in every slot:
+  the first form needs it, and the standard lets a system do it.
+- **The form that fills a structure sets each slot by its place**,
+  with `clara.clos::set-structure-slot`. SLOT-VALUE does not reach
+  into a structure here (#592). A read-only slot is set too: the
+  object is new.
+- **A class has to be found under its name**, or there is no form for
+  it.
+
+### Logical pathnames (#542, 0.0.202)
+
+- **A logical pathname is the same structure**: its host is the name
+  of the host, a string in capitals, and its device is `:UNSPECIFIC`.
+  The type LOGICAL-PATHNAME asks for the string.
+- **A name is logical when what stands before its colon is a host
+  that is defined.** `"2:/notes.txt"` stays a volume. A host cannot be
+  all digits. `(pathname "ROWS:A/B")` is a PARSE-ERROR: a slash is no
+  character of a logical pathname. SBCL reads it as a file's name.
+- **Hosts are a list in `%logical-hosts`**, each with its
+  translations as two pathnames. LOGICAL-PATHNAME-TRANSLATIONS gives
+  those pathnames. SBCL gives back the strings that were set.
+- **SYS is there from the start** and leads to `/clara`, where the
+  system's files are. LOAD-LOGICAL-PATHNAME-TRANSLATIONS reads
+  `SYS:SITE;host.TRANSLATIONS`, the file
+  `/clara/site/host.translations`, for a host that is not defined.
+- **Words go into a file's name in small letters.** A logical pathname
+  is in capitals, and names here are written small.
+- **Every function that takes the name of a file translates first**
+  (`%file-name`). A stream that was opened by a logical pathname gives
+  it back from PATHNAME. RENAME-FILE's first value is logical when the
+  new name is.
+- **EQUAL holds two logical pathnames apart by their versions**, and
+  passes over the version of any other pathname (0.0.177). SBCL does
+  both. `"ROWS:A.LISP"` and `"ROWS:A.LISP.NEWEST"` are two names in
+  the standard's own examples.
+- **TRANSLATE-PATHNAME pairs the stars by their order**: each star of
+  the target stands for what the same star of the pattern stood for,
+  `**` for a run of directories. The standard leaves the rule open.
+  This is SBCL's, by the answers.
+- **ENOUGH-NAMESTRING gives a logical pathname whole.**
+
+### ENCODE-UNIVERSAL-TIME (#210, 0.0.203)
+
+- **It came with this work** because FILE-WRITE-DATE makes a universal
+  time of an entry's day and time.
+- **The time zone can be a ratio**, so many seconds of an hour.
+  DECODE-UNIVERSAL-TIME still takes whole hours (#209).
+- **A year below 100 lies within fifty years of now**, as the standard
+  says, so it asks the clock. A time before 1900 is an error.
+
+### Directories and dates (#543, 0.0.204)
+
+- **The file system gets two more functions** through
+  `clara:provide-files`, eleven now: one that makes the directory of a
+  name unless it is there, and one that says when a file was written.
+- **ENSURE-DIRECTORIES-EXIST returns the name as it was given**, and
+  whether it made a directory.
+- **An entry keeps the time of the place**, as FAT has it: lisp/fat.lisp
+  writes the time that `clara:*time-zone*` gives, and reads it back the
+  same way. A volume written elsewhere is read as if it were written
+  here, which is what every FAT reader does.
+- **A file that gets another name keeps its date.** A copy is new.
+- **No clock, no date**: the first of January 1980. A time zone that
+  is no whole number of hours counts as Greenwich, so a file is
+  written whatever the variable holds.
+- **FILE-AUTHOR is NIL.** FAT keeps no author.
+
+### The one name of a file (#547, 0.0.205)
+
+- **Absolute, and spelt as the disk spells it.** `%true-name` lists
+  each directory from the top and takes each part as the list has it.
+  `"notes.txt"`, `"/NOTES.TXT"` and `"1:/notes.txt"` have one truename.
+- **The volume is said only when the file is not on the volume that a
+  name without one is looked up on.** So the truename of a file of the
+  system's stays `/clara/boot.lisp`, and leads to the file again on
+  any machine. The other way, the volume always, would have changed
+  every answer that a program compares with a string.
+- **A directory that is reached by its short name alone** stays as it
+  was written: no list has it under that name.
+- **`..` is not worked out** (#588). A name with it finds no file.
+
+### DIRECTORY's stars (#541, 0.0.206)
+
+- **DIRECTORY walks the directories itself** (`%walk`) and asks the
+  file system for one directory at a time, which it could do already.
+  The other way was a new function of the file system that takes a
+  pattern, and every file system would have had to follow stars.
+- **A star in a directory fits the directories of that place; `**` is
+  this directory and every one below.** A pattern that ends in a slash
+  gives the directories themselves.
+- **The answers are truenames**, in the order the file system lists
+  them. Two `**` reach a directory by more than one way, and it is
+  listed once.
+- **`*.*` lists directories too**, as `*` does (0.0.177).
+- **A directory that is not there gives NIL**, and no error.
+- **Jaid** puts the directory as it was asked for before each name
+  (lisp/jaid.lisp): a truename can say a volume that the place did not.
+
+### What I left
+
+- A name with `..` in it finds no file: #588.
+- FINISH-OUTPUT writes nothing before CLOSE: #589.
+- Bytes do not go through a concatenated, an echo or a broadcast
+  stream: #590. 12 tests.
+- A generic function that gets too few arguments signals no
+  PROGRAM-ERROR: #591. 13 tests.
+- SLOT-VALUE and SLOT-EXISTS-P do not reach into a structure or a
+  condition: #592.
+- Four tests want a directory that another chapter makes: #593.
+- OPEN refuses an `:element-type` that is an OR of ranges: #594.
+- DECODE-UNIVERSAL-TIME takes no ratio as a time zone: #209.
+- A stream holds its whole file: #545. COMPILE-FILE: #581.
+
+### How I checked
+
+- The ANSI suite passes 20,656 of its 21,953 tests in CI's container,
+  where 0.0.199 passes 20,290: 366 more, none fewer. The chapter on
+  streams passes 766 of 803 where it passed 526, the one on files 87
+  of 87 where it passed 29, the one on pathnames 215 of 215 where it
+  passed 191, and the one on objects 717 of 862 where it passed 689.
+- tools/language.txt has 17 entries more and tools/objects.txt 11.
+  SBCL answers 22 of them alike, and six are refusals in ClaraOS's
+  own words. Nothing there opens a file.
+- tools/session.txt has 13 entries more, on every machine of `make
+  test`: they write, rename and delete files and directories under
+  `/deep`, and take them away again. Five answers of the sessions
+  changed, each to the one name of its file.
+- The self-test has five compiled texts more and three for the
+  evaluator. The host tests hold what lisp/fat.lisp writes into an
+  entry against the clock, with a time zone and with nonsense for one.
+- I planted 42 mistakes, one at a time, in lisp/boot.lisp,
+  lisp/clos.lisp, lisp/fat.lisp, lisp/jaid.lisp and
+  kernel/lisp/builtin.c, and built and booted each. The checks noticed
+  38 at first, and all 42 after four more checks.
+- A copy of Julio's machine's disk and of his work disk took 0.0.206
+  as an upgrade from 0.0.186. His `read-test-1`, `readline-test`,
+  `save-db` and `load-db` answer as before, and his files load. They
+  say `:if-exists :supersede` alone.
+- `make test` passes, 23 boots. `make sanitize` passes, and so do
+  `make test-x86_64` and `make test-aarch64-gic2` with the kernels
+  that check themselves. The host tests make 140,213 checks under
+  SBCL 2.6.10 and 140,205 under SBCL 2.6.0 in CI's container.
+- The first x86_64 boot takes 95 s on the Mac and main's 94 s. The
+  boot that collects at every safe point, emulated, four at once,
+  takes 927 and 929 s, and main's 890 and 893 s: 4% more. 500
+  collections take 2,470 and 2,500 ms on this kernel and 2,420 and
+  2,460 ms on main's, which is one boot's spread. The world has 62
+  functions more.
 
 ## Conventions
 

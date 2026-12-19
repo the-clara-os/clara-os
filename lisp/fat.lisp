@@ -43,9 +43,11 @@
 ;;;; that was there before under the name keeps its entry, and its old
 ;;;; clusters are free once the entry has the new ones, so a volume needs
 ;;;; room for both. A world that is saved is the one file that goes first
-;;;; when the volume has no room for the one after it as well. There is no clock
-;;;; here, so every file is of the first day that the format has a date
-;;;; for. A directory is made the same way, its one cluster first, with the
+;;;; when the volume has no room for the one after it as well. An entry
+;;;; says when its file was written, by the clock of the machine at the
+;;;; place that CLARA:*TIME-ZONE* says it is; on a machine without a clock
+;;;; a file is of the first day that the format has a date for. A
+;;;; directory is made the same way, its one cluster first, with the
 ;;;; two entries in it that every directory begins with, and it is taken
 ;;;; away when nothing is left in it.
 
@@ -54,7 +56,7 @@
   (:export "START" "VOLUMES" "*VOLUME*" "*IMAGE-VOLUME*" "VOLUME-P" "VOLUME-DISK" "VOLUME-KIND" "VOLUME-FIRST"
            "ENTRIES" "ENTRY-P" "ENTRY-NAME" "ENTRY-SHORT" "ENTRY-DIRECTORY-P" "ENTRY-SIZE"
            "NAMES" "FILE-TEXT" "READ-FILE" "WRITE-FILE" "REMOVE-FILE" "COPY-FILE" "MOVE-FILE"
-           "MAKE-DIRECTORY" "REMOVE-DIRECTORY" "FREE-BYTES"))
+           "MAKE-DIRECTORY" "REMOVE-DIRECTORY" "FREE-BYTES" "WRITE-DATE"))
 (in-package "CLARA.FAT")
 
 (defstruct volume
@@ -84,7 +86,9 @@
   size             ; of a file, in bytes
   cluster          ; its first cluster, or 0 when it has none
   at               ; where in its directory the entry is, in bytes from the directory's first,
-  first)           ;   and where the first of the entries is that spell its long name out
+  first            ;   and where the first of the entries is that spell its long name out
+  day              ; when it was written, as the entry has it: the day,
+  time)            ;   and the time of that day
 
 (defvar *volumes* nil) ; the volumes that START found, in the order of their disks
 (defvar *volume* nil)  ; the one that names are looked up on
@@ -547,6 +551,8 @@
                                            :first (- (if whole began at) memory)
                                            :directory-p (/= 0 (logand what 16))
                                            :size (le (+ at 28) 4)
+                                           :day (clara.unsafe:memory-16 (+ at 24))
+                                           :time (clara.unsafe:memory-16 (+ at 22))
                                            :cluster (+ (clara.unsafe:memory-16 (+ at 26))
                                                        (if (= (volume-kind volume) 32)
                                                            (ash (clara.unsafe:memory-16 (+ at 20)) 16)
@@ -720,22 +726,64 @@
 (defun clear-entry (at)
   (clara.unsafe:fill-memory-32 at 8 0))
 
+;; The hours that this machine is behind Greenwich, as CLARA:*TIME-ZONE*
+;; says them. What is no such number there counts as none: a file is
+;; written and dated whatever the variable was set to.
+(defun zone ()
+  (let ((zone clara:*time-zone*))
+    (if (and (integerp zone) (<= -24 zone 24)) zone 0)))
+
+;; Now, as an entry keeps it: the day, which is the year since 1980 in
+;; seven bits, the month in four and the day of the month in five; and the
+;; time of that day, the hour in five bits, the minute in six and half the
+;; second in five. An entry keeps the time of the place where it was
+;; written, which is where CLARA:*TIME-ZONE* says this machine is. On a
+;; machine without a clock, and before 1980 or after 2107, it is the first
+;; of January 1980, which is the first day that an entry can say.
+(defun now ()
+  (let ((time (ignore-errors (get-universal-time))))
+    (multiple-value-bind (second minute hour day month year)
+        (if time (decode-universal-time time (zone)) (values 0 0 0 1 1 1980))
+      (if (<= 1980 year 2107)
+          (values (+ (ash (- year 1980) 9) (ash month 5) day)
+                  (+ (ash hour 11) (ash minute 5) (ash second -1)))
+          (values #x21 0)))))
+
+;; When an entry says that it was written, as a universal time, or NIL for
+;; one whose day is none of any month.
+(defun written (entry)
+  (let ((day (entry-day entry)) (time (entry-time entry)))
+    (and day
+         (<= 1 (ldb (byte 4 5) day) 12)
+         (<= 1 (ldb (byte 5 0) day) 31)
+         (< (ldb (byte 5 11) time) 24)
+         (< (ldb (byte 6 5) time) 60)
+         (< (ldb (byte 5 0) time) 30)
+         (encode-universal-time (* 2 (ldb (byte 5 0) time)) (ldb (byte 6 5) time) (ldb (byte 5 11) time)
+                                (ldb (byte 5 0) day) (ldb (byte 4 5) day) (+ 1980 (ldb (byte 7 9) day))
+                                (zone)))))
+
 ;; The entry of a file, at an address: its short name, that it is a file
-;; which nothing has put away since it was written (bit 5), the three days
-;; of its making, its writing and its last reading, all of them the first
-;; of January 1980, its first cluster in two halves, and its size. WHAT is
-;; bit 4 instead for the entry of a directory, which has no size.
-(defun put-entry (at short cluster size &optional (what #x20))
+;; which nothing has put away since it was written (bit 5), the days of
+;; its making, its writing and its last reading and the times of the first
+;; two, its first cluster in two halves, and its size. All of them are
+;; now, unless DAY and TIME say when the file was written: an entry that
+;; is made for a file which is given another name. WHAT is bit 4 instead
+;; for the entry of a directory, which has no size.
+(defun put-entry (at short cluster size &optional (what #x20) day time)
   (clear-entry at)
   (dotimes (i 11)
     (setf (clara.unsafe:memory-8 (+ at i)) (char-code (char short i))))
-  (setf (clara.unsafe:memory-8 (+ at 11)) what
-        (clara.unsafe:memory-16 (+ at 16)) #x21
-        (clara.unsafe:memory-16 (+ at 18)) #x21
-        (clara.unsafe:memory-16 (+ at 24)) #x21
-        (clara.unsafe:memory-16 (+ at 20)) (ash cluster -16)
-        (clara.unsafe:memory-16 (+ at 26)) (logand cluster #xffff)
-        (clara.unsafe:memory-32 (+ at 28)) size))
+  (multiple-value-bind (day time) (if day (values day (or time 0)) (now))
+    (setf (clara.unsafe:memory-8 (+ at 11)) what
+          (clara.unsafe:memory-16 (+ at 14)) time
+          (clara.unsafe:memory-16 (+ at 16)) day
+          (clara.unsafe:memory-16 (+ at 18)) day
+          (clara.unsafe:memory-16 (+ at 22)) time
+          (clara.unsafe:memory-16 (+ at 24)) day
+          (clara.unsafe:memory-16 (+ at 20)) (ash cluster -16)
+          (clara.unsafe:memory-16 (+ at 26)) (logand cluster #xffff)
+          (clara.unsafe:memory-32 (+ at 28)) size)))
 
 ;; One of the entries that spell a long name out: the NUMBERth 13 of its
 ;; characters, counted from 1, with bit 6 in the number of the last, and
@@ -804,8 +852,8 @@
 
 ;; A new entry in a directory, for the file NAME of SIZE bytes that begins
 ;; in CLUSTER: where a deleted one was, or after the last, in a directory
-;; that grows when it has to. WHAT is for PUT-ENTRY.
-(defun add-entry (volume directory name cluster size &optional (what #x20))
+;; that grows when it has to. WHAT, DAY and TIME are for PUT-ENTRY.
+(defun add-entry (volume directory name cluster size &optional (what #x20) day time)
   (loop
     (when (call-with-directory
            volume (entry-cluster directory)
@@ -820,7 +868,7 @@
                        (setq sum (logand (+ (ash (logand sum 1) 7) (ash sum -1) (char-code (char short i))) 255)))
                      (dotimes (i long)
                        (put-name-entry (+ at (* 32 i)) (- long i) (= i 0) units sum))
-                     (put-entry (+ at (* 32 long)) short cluster size what)
+                     (put-entry (+ at (* 32 long)) short cluster size what day time)
                      ;; The entry after the last one in use begins with a zero, and has to still.
                      (when (and open (< end bytes))
                        (setf (clara.unsafe:memory-8 (+ memory end)) 0)
@@ -830,13 +878,18 @@
       (return))
     (grow-directory volume directory)))
 
-;; The entry of a file gets another first cluster and another size.
+;; The entry of a file gets another first cluster and another size, and
+;; says that the file was written now.
 (defun change-entry (volume directory entry cluster size)
   (call-with-directory
    volume (entry-cluster directory)
    (lambda (memory bytes clusters)
      (declare (ignore bytes))
      (let ((at (+ memory (entry-at entry))))
+       (multiple-value-bind (day time) (now)
+         (setf (clara.unsafe:memory-16 (+ at 18)) day
+               (clara.unsafe:memory-16 (+ at 22)) time
+               (clara.unsafe:memory-16 (+ at 24)) day))
        (setf (clara.unsafe:memory-16 (+ at 20)) (ash cluster -16)
              (clara.unsafe:memory-16 (+ at 26)) (logand cluster #xffff)
              (clara.unsafe:memory-32 (+ at 28)) size)
@@ -1004,6 +1057,18 @@
               (clara.unsafe:free-memory memory pages)))
           (values memory size pages))))))
 
+;; When the file or the directory of a name was written last, as a
+;; universal time: what its entry says, at the place where
+;; CLARA:*TIME-ZONE* says this machine is. NIL for the first directory of
+;; a volume, which has no entry, and for an entry without a day.
+(defun write-date (name)
+  (let ((volume (the-volume name)))
+    (clara:with-lock-held ((volume-lock volume))
+      (let ((entry (find-entry volume name)))
+        (unless entry
+          (error "there is no file ~A" name))
+        (written entry)))))
+
 ;; A file as text: a string of what it holds, which has to be UTF-8.
 (defun file-text (name)
   (multiple-value-bind (memory size pages) (read-file name)
@@ -1159,8 +1224,9 @@
 ;; entry for the clusters that it has, and then the old entry is deleted:
 ;; in that order, so that a machine which stops between the two has the
 ;; file under both names, and never under neither. A name that spells the
-;; old one in other letters is the file's own, and is taken. The new name
-;; is returned.
+;; old one in other letters is the file's own, and is taken. The new entry
+;; says that the file was written when the old one says. The new name is
+;; returned.
 (defun move-file (name new)
   (let ((volume (the-volume name)))
     (unless (eq volume (the-volume new))
@@ -1180,7 +1246,7 @@
                    (error "~A is a directory, and stays in the directory that it is in" name)))
             (with-table (volume)
               (add-entry volume new-directory new-own (entry-cluster entry) (entry-size entry)
-                         (if (entry-directory-p entry) #x10 #x20))
+                         (if (entry-directory-p entry) #x10 #x20) (entry-day entry) (entry-time entry))
               (remove-entry volume directory entry))))))
     new))
 
@@ -1190,14 +1256,21 @@
 ;; cluster of zeroes that begins with the two entries every directory has,
 ;; "." for itself and ".." for the one it is in, which is cluster 0 when
 ;; that is the root; then the table; then its entry. In that order, like a
-;; file. The name is returned.
-(defun make-directory (name)
+;; file. With THERE, a directory of that name that is there already is
+;; left as it is, and the answer is NIL; otherwise it is true.
+(defun new-directory (name there)
   (let ((volume (the-volume name)))
     (clara:with-lock-held ((volume-lock volume))
       (multiple-value-bind (directory own) (place-of volume name)
         (check-name own)
-        (when (find-in volume directory own)
-          (error "there is ~A already" name))
+        (let ((old (find-in volume directory own)))
+          (cond ((null old))
+                ((not there)
+                 (error "there is ~A already" name))
+                ((entry-directory-p old)
+                 (return-from new-directory nil))
+                (t
+                 (error "~A is a file, and not a directory" name))))
         (with-table (volume)
           (let* ((each (volume-cluster-sectors volume))
                  (cluster (car (free-clusters volume 1)))
@@ -1222,7 +1295,19 @@
                 (unlink-clusters volume (list cluster))
                 (flush-table volume)))
             (note-free volume -1)))))
-    name))
+    t))
+
+;; A directory of that name, with nothing in it, in a directory that is
+;; there. A name that is taken is an error. The name is returned.
+(defun make-directory (name)
+  (new-directory name nil)
+  name)
+
+;; The directory of a name is there from now on: it is made unless it is
+;; there already. True when it was made. ENSURE-DIRECTORIES-EXIST asks
+;; this for each directory of a name, from the first one down.
+(defun need-directory (name)
+  (new-directory name t))
 
 ;; The directory of that name is no more: one that has nothing in it, and
 ;; no other.
@@ -1330,7 +1415,8 @@
          (setq *volume* (car *volumes*))
          (clara:provide-files :text #'file-text :names #'names :write #'write-file :delete #'remove-file
                               :image #'write-image :copy #'copy-file :volumes #'described
-                              :rename #'move-file :read #'read-file)
+                              :rename #'move-file :read #'read-file
+                              :directory #'need-directory :date #'write-date)
          (when (cdr *volumes*)
            (format t "files: names are looked up on the first of these volumes~%")))
         (t

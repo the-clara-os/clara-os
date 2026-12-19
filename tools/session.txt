@@ -478,7 +478,7 @@ error: interrupted from the keyboard
 > (list (clara.system:system) (clara.system:system-file "boot.lisp") (probe-file "/clara") (probe-file "/clara/nothing.lisp"))
 ("{{system}}" "/clara/{{system}}/boot.lisp" #P"/clara/" NIL)
 > (list (probe-file "/CLARA/{{system}}/Listener.lisp") (eq (clara.system:boot-volume) (car (clara.fat:volumes))))
-(#P"/CLARA/{{system}}/listener.lisp" T)
+(#P"/clara/{{system}}/listener.lisp" T)
 > (let ((queue (clara.disk::disk-queue (clara.fat::volume-disk (clara.system:boot-volume)))) (ends nil))
     (dolist (stop (list #'clara:destroy-thread #'clara:interrupt-thread))
       (let ((thread (clara:make-thread
@@ -588,7 +588,7 @@ error: CAR wants a list, and NOT-A-LIST is not one, in the form at line 15 of se
 > (load "/clara/nothing.lisp")
 error: LOAD finds no file "/clara/nothing.lisp": no disk has it, and \clara had none of that name at boot
 > (directory "/efi/boot/boot*")
-(#P"/efi/boot/BOOTAA64.EFI" #P"/efi/boot/BOOTX64.EFI")
+(#P"/EFI/BOOT/BOOTAA64.EFI" #P"/EFI/BOOT/BOOTX64.EFI")
 > (let ((entry (find-if (lambda (entry) (string= (clara.fat:entry-name entry) "boot.lisp")) (clara.fat:entries "/clara/{{system}}"))))
     (list (clara.fat:entry-directory-p entry) (> (clara.fat:entry-size entry) 30000)))
 (NIL T)
@@ -620,7 +620,7 @@ NO-STREAM
     (dotimes (i 300) (format out "line ~D of 300~%" i)))
 NIL
 > (list (probe-file "/CLARA/A File With A Long Name.TEXT") (length (clara.fat:file-text "/clara/afilew~1.tex")))
-(#P"/CLARA/a file with a long name.text" 4690)
+(#P"/clara/a file with a long name.text" 4690)
 > (handler-case (with-open-file (out "/clara/unfinished.txt" :direction :output) (write-line "begun" out) (car 5))
     (error () (probe-file "/clara/unfinished.txt")))
 NIL
@@ -732,6 +732,87 @@ NIL
           (list (probe-file "kept.lisp") (truename #P"KEPT.LISP") (directory "k*.lisp")))
         (list (delete-file "/bytes.bin") (delete-file #P"/plain")))
 (#P"/no-such.txt" #P"/no-such.txt" #P"/no-such.txt" #P"/no-such.txt" #P"/no-such.lisp" #P"/*.txt" (#P"/clara/kept.lisp" #P"/clara/kept.lisp" (#P"/clara/kept.lisp")) (T T))
+> (with-open-file (io "/both.txt" :direction :io)                         ; :IO reads and writes at one place, and makes
+    (write-line "one" io) (write-line "two" io) (file-position io 0)       ; the file that is not there
+    (list (read-line io) (file-position io) (write-string "TWO" io) (file-position io 4) (read-line io)
+          (input-stream-p io) (output-stream-p io) (file-length io)))
+("one" 4 "TWO" T "TWO" T T 8)
+> (list (with-open-file (in "/both.txt") (list (read-line in) (read-line in) (read-line in nil 'end)))
+        (with-open-file (io "/both.txt" :direction :io :if-exists :overwrite)  ; :OVERWRITE writes over what is there,
+          (write-string "ONE" io) (list (read-line io) (read-line io)))        ; from the beginning
+        (with-open-file (out "/both.txt" :direction :output :if-exists :overwrite) (write-char #\o out) (file-length out))
+        (with-open-file (io "/both.txt" :direction :io :if-exists :append)     ; and :APPEND behind it
+          (write-line "three" io) (file-position io 0) (list (read-line io) (read-line io) (read-line io))))
+(("one" "TWO" END) ("" "TWO") 8 ("oNE" "TWO" "three"))
+> (let ((probe (open "/both.txt" :direction :probe)))                     ; :PROBE gives a stream that is closed already,
+    (list (open-stream-p probe) (pathname probe) (truename probe)          ; and none for a file that is not there
+          (open "/none.txt" :direction :probe) (open "/none.txt" :direction :io :if-does-not-exist nil)
+          (handler-case (open "/none.txt" :direction :output :if-exists :append) (file-error (c) (file-error-pathname c)))
+          (handler-case (open "/none.txt" :direction :io :if-exists :overwrite) (file-error (c) (file-error-pathname c)))
+          (probe-file "/none.txt")))
+(NIL #P"/both.txt" #P"/both.txt" NIL NIL #P"/none.txt" #P"/none.txt" NIL)
+> (list (with-open-file (out "/both.txt" :direction :output :if-exists :rename) (write-line "new" out)) ; :RENAME keeps the
+        (with-open-file (in "/both.txt.bak") (read-line in)) (directory "/both.*")                       ; old file with .bak
+        (with-open-file (out "/both.txt" :direction :output :if-exists :rename) (write-line "newer" out)) ; behind its name,
+        (with-open-file (in "/both.txt.bak") (read-line in)) (directory "/both.*")                       ; the last one only
+        (with-open-file (out "/both.txt" :direction :output :if-exists :new-version) (write-line "newest" out))
+        (with-open-file (out "/both.txt" :direction :output :if-exists :rename-and-delete) (write-line "last" out))
+        (with-open-file (in "/both.txt") (list (read-line in) (read-line in nil 'end))))
+("new" "oNE" (#P"/both.txt" #P"/both.txt.bak") "newer" "new" (#P"/both.txt" #P"/both.txt.bak") "newest" "last" ("last" END))
+> (with-open-file (io "/both.bin" :direction :io :element-type '(unsigned-byte 8)) ; bytes, read and written at one place
+    (write-byte 1 io) (write-byte 2 io) (write-byte 3 io) (file-position io 1)
+    (list (read-byte io) (write-byte 9 io) (file-position io 0) (read-byte io) (read-byte io) (read-byte io)
+          (read-byte io nil 'end) (file-length io)))
+(2 9 T 1 2 9 END 3)
+> (list (multiple-value-list (ensure-directories-exist "/deep/er/still/file.txt")) ; the directories that a name is in are
+        (multiple-value-list (ensure-directories-exist "/deep/er/"))               ; made, and it says whether any was
+        (with-output-to-string (*standard-output*) (ensure-directories-exist "/deep/other/" :verbose t))
+        (probe-file "/deep/er/still") (probe-file "/deep/er/still/file.txt")
+        (handler-case (ensure-directories-exist "/both.txt/in/") (file-error (c) (file-error-pathname c))))
+(("/deep/er/still/file.txt" T) ("/deep/er/" NIL) "made the directory /deep/other/
+" #P"/deep/er/still/" NIL #P"/both.txt/")
+> (let ((before (get-universal-time)))                                    ; a file says when it was written, to two
+    (with-open-file (out "/deep/er/still/file.txt" :direction :output) (write-line "dated" out)) ; seconds, and keeps
+    (let ((date (file-write-date "/deep/er/still/file.txt")))                                    ; that under a new name
+      (list (<= (- before 2) date (get-universal-time)) (file-author "/deep/er/still/file.txt")
+            (rename-file "/deep/er/still/file.txt" "FILE.text") (= date (file-write-date "/deep/er/still/file.text"))
+            (integerp (file-write-date "/deep/er/")) (integerp (file-write-date "/clara/{{system}}/boot.lisp"))
+            (handler-case (file-write-date "/none.txt") (file-error (c) (file-error-pathname c)))
+            (handler-case (file-author "/none.txt") (file-error (c) (file-error-pathname c))))))
+(T NIL #P"/deep/er/still/FILE.text" T T T #P"/none.txt" #P"/none.txt")
+> (list (directory "/deep/*/") (directory "/deep/**/") (directory "/deep/**/*.*")    ; a star in a directory stands for
+        (directory "/D*P/e*/st*/*.te*") (directory "/deep/er/still/") (directory "/deep/**/none.*") ; one, ** for any number
+        (directory "/deep/er/still/*.text") (directory "/**/still/")
+        (directory "/deep/e*/") (directory "/deep/**/**/"))                 ; and two ** give a directory once
+((#P"/deep/er/" #P"/deep/other/") (#P"/deep/" #P"/deep/er/" #P"/deep/er/still/" #P"/deep/other/") (#P"/deep/er/" #P"/deep/other/" #P"/deep/er/still/" #P"/deep/er/still/FILE.text") (#P"/deep/er/still/FILE.text") (#P"/deep/er/still/") NIL (#P"/deep/er/still/FILE.text") (#P"/deep/er/still/") (#P"/deep/er/") (#P"/deep/" #P"/deep/er/" #P"/deep/er/still/" #P"/deep/other/"))
+> (list (truename "/DEEP/ER/STILL/FILE.TEXT") (truename "1:/deep/er/still/file.text") ; a file has one name: every part as
+        (truename "/deep/er") (truename "/DEEP/er/") (truename "/") (probe-file "")   ; the disk spells it, from the top of
+        (let ((*default-pathname-defaults* #P"/deep/ER/"))                            ; its volume, a directory with a slash
+          (list (truename "still/file.TEXT") (truename "") (probe-file "none")))
+        (equal (truename "/deep/er/still/FILE.text") (truename (truename "/DEEP/er/still/file.text"))))
+(#P"/deep/er/still/FILE.text" #P"/deep/er/still/FILE.text" #P"/deep/er/" #P"/deep/er/" #P"/" #P"/" (#P"/deep/er/still/FILE.text" #P"/deep/er/" NIL) T)
+> (progn (setf (logical-pathname-translations "deep") '(("SRC;*.LISP.*" "/deep/er/*.lisp") ("**;*.*.*" "/deep/**/*.*")))
+         (list (probe-file "DEEP:ER;STILL;FILE.TEXT")                      ; a logical pathname names the file that it is
+               (with-open-file (in "DEEP:ER;STILL;FILE.TEXT") (list (read-line in) (pathname in) (truename in))) ; translated to
+               (with-open-file (out "DEEP:SRC;NEW.LISP" :direction :output)
+                 (print '(defvar *deep* (list *load-pathname* *load-truename*)) out) (pathname out))
+               (load "deep:src;new.lisp") *deep* (directory "DEEP:**;*.LISP") (integerp (file-write-date "DEEP:SRC;NEW.LISP"))
+               (multiple-value-list (rename-file "DEEP:SRC;NEW.LISP" "DEEP:OTHER;OLD.LISP"))
+               (typep (pathname "DEEP:A") 'logical-pathname) (typep (truename "DEEP:OTHER;OLD.LISP") 'logical-pathname)
+               (handler-case (probe-file "DEEP:SRC;NONE.TXT") (file-error (c) (file-error-pathname c)))))
+(#P"/deep/er/still/FILE.text" ("dated" #P"DEEP:ER;STILL;FILE.TEXT" #P"/deep/er/still/FILE.text") #P"DEEP:SRC;NEW.LISP" T (#P"DEEP:SRC;NEW.LISP" #P"/deep/er/new.lisp") (#P"/deep/er/new.lisp") T (#P"DEEP:OTHER;OLD.LISP.NEWEST" #P"/deep/er/new.lisp" #P"/deep/other/old.lisp") T NIL NIL)
+> (list (multiple-value-list (ensure-directories-exist "SYS:SITE;"))      ; the translations of a host that is not defined
+        (with-open-file (out "SYS:SITE;NOTES.TRANSLATIONS" :direction :output)       ; are read from a file of the system's
+          (prin1 '(("**;*.*.*" "/deep/**/*.*")) out) (pathname out))
+        (load-logical-pathname-translations "notes") (load-logical-pathname-translations "notes")
+        (translate-logical-pathname "notes:er;a.b") (logical-pathname-translations "NOTES")
+        (handler-case (load-logical-pathname-translations "never") (file-error (c) (file-error-pathname c))))
+(("SYS:SITE;" T) #P"SYS:SITE;NOTES.TRANSLATIONS" T NIL #P"/deep/er/a.b" ((#P"NOTES:**;*.*.*" #P"/deep/**/*.*")) #P"/clara/site/never.translations")
+> (list (mapcar #'delete-file (append (remove nil (directory "/deep/**/*.*") :key #'pathname-name) ; a directory has no name
+                                      (directory "/both.*") (directory "SYS:SITE;*.*")))
+        (mapcar #'clara.fat:remove-directory '("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site"))
+        (directory "/deep/**/") (probe-file "/clara/site/"))
+((T T T T T T) ("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site") NIL NIL)
 > (with-open-file (out "/clara/stress" :direction :output) (write-line "a collection at every safe point" out))
 "a collection at every safe point"
 > (with-open-file (out "/EFI/BOOT" :direction :output :if-exists :supersede) (write-line "never" out))
@@ -1099,6 +1180,8 @@ OK
 > (list (clara.windows:unload-application "Emma") (find-package "CLARA.EMMA")
         (mapcar #'clara.windows:window-title (clara.windows:windows)))
 ("Emma" NIL ("Jaid - /" "REPL"))
+> (funcall clara.jaid::*names* "1:/efi/")                                ; Jaid lists a directory by the name it was asked by
+("1:/efi/BOOT/")
 > (with-open-file (out "/zz-load.lisp" :direction :output) (write-line "(defun from-jaid () 'loaded)" out))
 "(defun from-jaid () 'loaded)"
 > (list (fboundp 'from-jaid) (until (fboundp 'from-jaid)) (from-jaid))   ; Jaid reads its directory again, and Ctrl-L loads

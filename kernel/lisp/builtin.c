@@ -225,14 +225,17 @@ static int equal(lisp a, lisp b)
 
             return s->header == t->header && !memcmp(s->chars, t->chars, lisp_length(s->header) * sizeof s->chars[0]);
         }
-        if (is_pathname(a) && is_pathname(b)) { /* two pathnames with the same parts, but for the version: no
-                                                    file system here keeps versions, and SBCL passes over it too */
+        if (is_pathname(a) && is_pathname(b)) { /* two pathnames with the same parts. The version counts for a
+                                                    logical pathname, whose host is a string and which says its
+                                                    version; no file system here keeps versions, so the pathname of
+                                                    a file has none to compare, and SBCL passes over it there too */
             if (lisp_out_of_stack())
                 return 0;
             for (unsigned i = 0; i < 5; i++)
                 if (!equal(lisp_as_structure(a)->slots[i], lisp_as_structure(b)->slots[i]))
                     return 0;
-            return 1;
+            return !lisp_is(lisp_as_structure(a)->slots[0], LISP_STRING) ||
+                   equal(lisp_as_structure(a)->slots[5], lisp_as_structure(b)->slots[5]);
         }
         if (lisp_is(a, LISP_STRUCTURE) || lisp_is(b, LISP_STRUCTURE))
             return equal_arrays(a, b);
@@ -4305,9 +4308,13 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
                 0x100000001b3ULL;
         return mixed(a.kind == LISP_ARRAY_CHARACTER ? h : h ^ 0x62697473ULL);
     }
-    /* Two pathnames that are EQUAL have one namestring, and EQUALP takes them as EQUAL does. */
-    if (test >= HASH_EQUAL && is_pathname(x))
-        return mixed(hash(lisp_as_structure(x)->slots[6], HASH_EQUAL, depth) ^ 0x70617468ULL);
+    /* Two pathnames that are EQUAL have the same five parts before the version, and EQUALP takes them as EQUAL
+     * does. The namestring of a logical pathname says its version, so it is no number for the two. */
+    if (test >= HASH_EQUAL && is_pathname(x)) {
+        for (unsigned i = 0; i < 5; i++)
+            h = mixed(h ^ hash(lisp_as_structure(x)->slots[i], HASH_EQUAL, depth + 1));
+        return mixed(h ^ 0x70617468ULL);
+    }
     if (test == HASH_EQUALP && lisp_array(x, &a)) {
         n = a.rank == 1 ? a.active : a.total;
         h ^= n;

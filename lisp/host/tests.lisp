@@ -2355,7 +2355,7 @@
                       (mapcar #'clara.mop:slot-definition-name (clara.mop:compute-slots (find-class 'wheel)))
                       (clara.mop:compute-default-initargs (find-class 'wheel))
                       (mapcar #'class-name (clara.mop:compute-class-precedence-list (find-class 'wheel))))"))
-  (check '("error: ALLOCATE-INSTANCE makes an instance of a class that DEFCLASS defined, and INTEGER is not one")
+  (check '("error: ALLOCATE-INSTANCE makes an instance of a class that DEFCLASS or DEFSTRUCT defined, and INTEGER is not one")
          (ours "(clara.mop:class-prototype (find-class 'integer))"))
   ;; A class of a class of a program's is an instance of that class, and is brought up to it when that class
   ;; is defined again: the generic function is given the class, with what came and what went.
@@ -7473,6 +7473,65 @@
       (check (list free pages nil) (list (clara.fat:free-bytes) (clara.host:allocated-pages)
                                          (nth-value 1 (inspect-volume disk))))
       (check t (equalp (inspect-volume disk) (sort (copy-list (tree-files *clean-tree*)) #'string< :key #'car))))))
+
+;; When a file was written (WRITE-DATE, which FILE-WRITE-DATE asks): an
+;; entry is dated as it is written, by the machine's clock at the place
+;; that CLARA:*TIME-ZONE* says, to two seconds, which is what an entry of
+;; a FAT volume keeps. A file that is written again is dated again, one
+;; that gets another name keeps its date, and a directory has the date
+;; that it was made. A time zone that is none stops no file from being
+;; written: it counts as Greenwich. And a directory is made unless it is
+;; there (NEED-DIRECTORY, which ENSURE-DIRECTORIES-EXIST asks), which says
+;; whether it made one; a file of that name is in its way.
+(dolist (kind '(12 16 32))
+  (let ((disk (fat-bytes (make-fat-volume kind *clean-tree* :cluster-sectors (if (= kind 32) 1 2) :information t))))
+    (start-files disk)
+    (flet ((near (date from)
+             (and (integerp date) (<= (- from 2) date (get-universal-time)))))
+      (let ((clara:*time-zone* 0) (before (get-universal-time)))
+        (put-text "/dated.txt" "first")
+        (let ((date (clara.fat:write-date "/dated.txt")))
+          (check t (near date before))
+          (check t (evenp date))
+          ;; The day and the time of the entry are what the clock says there, in the bits of a FAT entry.
+          (let ((entry (find "dated.txt" (clara.fat:entries "/") :key #'clara.fat:entry-name :test #'string=)))
+            (multiple-value-bind (second minute hour day month year) (decode-universal-time date 0)
+              (check (list (+ (ash (- year 1980) 9) (ash month 5) day) (+ (ash hour 11) (ash minute 5) (ash second -1)))
+                     (list (clara.fat::entry-day entry) (clara.fat::entry-time entry)))))
+          (check date (progn (clara.fat::move-file "/dated.txt" "/kept its date.txt")
+                             (clara.fat:write-date "/KEPT ITS DATE.TXT")))
+          (check-condition error (clara.fat:write-date "/dated.txt")))
+        ;; The first directory of a volume has no entry, and so no date; a directory that is made has one.
+        (check '(nil t nil) (list (clara.fat:write-date "/") (clara.fat::need-directory "/made")
+                                  (clara.fat::need-directory "/MADE/")))
+        (check t (near (clara.fat:write-date "/made") before))
+        (check '(t t nil) (list (clara.fat::need-directory "/made/inner") (clara.fat::need-directory "/made/inner/again")
+                                (clara.fat::need-directory "/made/inner")))
+        (check "/kept its date.txt is a file, and not a directory"
+               (condition-text (lambda () (clara.fat::need-directory "/kept its date.txt"))))
+        (check-condition error (clara.fat::need-directory "/nowhere/inside"))
+        (check-condition error (clara.fat::need-directory "/made/not: a name")))
+      ;; Five hours behind Greenwich the entry says a time of day five hours earlier, and is read back as the
+      ;; same moment there; read in Greenwich it is that much off.
+      (let ((clara:*time-zone* 5) (before (get-universal-time)))
+        (put-text "/west.txt" "five hours behind")
+        (let ((date (clara.fat:write-date "/west.txt")))
+          (check t (near date before))
+          (check (* 5 3600) (- date (let ((clara:*time-zone* 0)) (clara.fat:write-date "/west.txt"))))))
+      (dolist (zone '("EST" 25 nil 1/2))
+        (let ((clara:*time-zone* zone) (before (get-universal-time)))
+          (put-text "/anywhere.txt" "whatever the variable holds")
+          (check t (near (clara.fat:write-date "/anywhere.txt") before))
+          (check "whatever the variable holds" (text-of-file "/anywhere.txt")))))
+    ;; An entry without a day, or with a day of no month, says no date; and the first day that an entry can
+    ;; say is the first of January 1980.
+    (let ((clara:*time-zone* 0))
+      (check (list nil nil nil (encode-universal-time 0 0 0 1 1 1980 0) (encode-universal-time 58 59 23 31 12 2107 0))
+             (mapcar (lambda (day-time)
+                       (clara.fat::written (clara.fat::make-entry :day (car day-time) :time (cadr day-time))))
+                     (list '(0 0) (list (+ (ash 13 5) 1) 0) (list #x21 (ash 24 11)) '(#x21 0)
+                           (list (+ (ash 127 9) (ash 12 5) 31) (+ (ash 23 11) (ash 59 5) 29))))))
+    (check nil (nth-value 1 (inspect-volume disk)))))
 
 ;; A file gets another name (MOVE-FILE, which RENAME-FILE asks): on volumes
 ;; of every kind, in its directory and in another one, by a name that is

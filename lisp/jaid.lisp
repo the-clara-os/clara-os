@@ -96,9 +96,16 @@
 
 ;; What the directory of a name holds, each with the directory's name
 ;; before its own, and a directory's with a slash at its end. This is the
-;; one place that asks, and it asks the language.
+;; one place that asks, and it asks the language. DIRECTORY answers with
+;; the one name that each has, which says its volume only on another one
+;; than names are looked up on, so what goes before a name here is the
+;; directory's name as it was asked for.
 (defun names-in (place)
-  (mapcar #'namestring (directory (concatenate 'string place "*"))))
+  (mapcar (lambda (pathname)
+            (let* ((name (namestring pathname))
+                   (slash (position #\/ name :from-end t :end (max 0 (1- (length name))))))
+              (concatenate 'string place (if slash (subseq name (1+ slash)) name))))
+          (directory (concatenate 'string place "*"))))
 
 ;; Under SBCL, DIRECTORY gives pathnames of the host's and not names: the
 ;; tests there put another function here.
