@@ -3279,6 +3279,18 @@ PRIMITIVE(p_boundp)
     return boolean(lisp_as_symbol(argv[0])->value != LISP_UNBOUND);
 }
 
+/* (makunbound symbol): the symbol has no value from then on, which BOUNDP says, and reading it is the error of a
+ * variable that has none. Inside a LET that binds the variable it is that binding which goes, and the value
+ * from before the LET is back after it. A constant keeps its value: T, NIL, a keyword, what DEFCONSTANT named. */
+PRIMITIVE(p_makunbound)
+{
+    SYMBOL(argv[0]);
+    if (lisp_symbol_flags(argv[0]) & LISP_CONSTANT)
+        return lisp_fail("~S cannot be made unbound: it is a constant", argv[0]);
+    lisp_as_symbol(argv[0])->value = LISP_UNBOUND;
+    return argv[0];
+}
+
 /* (fboundp name): a symbol, or (SETF reader) for the function that SETF writes with. Asking makes nothing: a
  * reader that keeps no symbol for such a function gives NIL here, which has no function either. */
 PRIMITIVE(p_fboundp)
@@ -5891,8 +5903,8 @@ const struct lisp_primitive lisp_primitives[] = {
     { "STRING-GREATERP", p_string_greaterp, 2, LISP_MANY },
     { "STRING-NOT-GREATERP", p_string_not_greaterp, 2, LISP_MANY },
     { "STRING-NOT-LESSP", p_string_not_lessp, 2, LISP_MANY },
-    { "STRING-UPCASE", p_string_upcase, 1, 1 },
-    { "STRING-DOWNCASE", p_string_downcase, 1, 1 },
+    { "%STRING-UPCASE", p_string_upcase, 1, 1 },
+    { "%STRING-DOWNCASE", p_string_downcase, 1, 1 },
     { "CHAR-UPCASE", p_char_upcase, 1, 1 },
     { "CHAR-DOWNCASE", p_char_downcase, 1, 1 },
     { "CHAR=", p_char_same, 1, LISP_MANY },
@@ -5943,6 +5955,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "SYMBOL-FUNCTION", p_symbol_function, 1, 1 },
     { "SYMBOL-PLIST", p_symbol_plist, 1, 1 },
     { "BOUNDP", p_boundp, 1, 1 },
+    { "MAKUNBOUND", p_makunbound, 1, 1 },
     { "FBOUNDP", p_fboundp, 1, 1 },
     { "%SETF-NAME", p_setf_name, 1, 1 },
     { "SET", p_set, 2, 2 },

@@ -425,7 +425,7 @@
           (class-default-initargs class) defaults
           (class-shared class) shared
           (class-initargs class) initargs
-          (class-meta class) (if (member (get 'standard-class 'class) (class-precedence-list class)) t nil))
+          (class-meta class) (if (member (get 'standard-class '%class) (class-precedence-list class)) t nil))
     (unless (and (same-names-p names (class-layout class))
                  (<= obsolete (class-settled class)))
       (let ((layout (make-array (length names) :initial-element nil)) (index 0))
@@ -469,7 +469,7 @@
 (defun define-class (name kind superclasses)
   (let ((class (make-class :name name :kind kind :direct-superclasses superclasses)))
     (finalize class)
-    (setf (get name 'class) class)
+    (setf (get name '%class) class)
     class))
 
 ;; A structure's type and a type of condition are classes too, which are
@@ -487,7 +487,7 @@
 (defun find-class (name &optional (errorp t) environment)
   (declare (ignore environment))
   (or (and (symbolp name)
-           (or (get name 'class) (implied-class name)))
+           (or (get name '%class) (implied-class name)))
       (if errorp
           (error "there is no class named ~S" name))))
 
@@ -497,10 +497,10 @@
 ;; classes below INTEGER, and every integer is of one of them.
 (defun class-of-kind (kind object)
   (cond ((eq kind 'class) (or (class-metaclass object) (find-class (class-kind object))))
-        ((eq kind 'integer) (get 'fixnum 'class))
+        ((eq kind 'integer) (get 'fixnum '%class))
         ;; A stream says which of the classes below STREAM it is of, when it is of one (lisp/boot.lisp).
-        #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) 'class))
-        (t (or (get kind 'class) (implied-class kind) (find-class 't)))))
+        #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) '%class))
+        (t (or (get kind '%class) (implied-class kind) (find-class 't)))))
 
 (defun class-of (object)
   (let ((kind (kind-of object)))
@@ -539,7 +539,7 @@
 #+clara
 (progn
   ;; A stream is a structure of lisp/boot.lisp's.
-  (setf (get 'cl::%stream 'class) (find-class 'stream))
+  (setf (get 'cl::%stream '%class) (find-class 'stream))
   (dolist (name '(standard-object class standard-generic-function standard-method method-combination))
     (printed-by-method name)))
 
@@ -834,7 +834,7 @@
 (defun typep (object type &optional environment)
   (declare (ignore environment))
   (cond ((class-p type) (subclass-p (class-of object) type))
-        ((and type (symbolp type) (get type 'class)) (subclass-p (class-of object) (get type 'class)))
+        ((and type (symbolp type) (get type '%class)) (subclass-p (class-of object) (get type '%class)))
         (t (holds-p object (canonical type)))))
 
 ;; (deftype name (parameter...) form...): the name is a type from then on,
@@ -1186,7 +1186,7 @@
            (floats () (put set 6 (append (nth 6 set)
                                          (list (cons (list (find-class 'single-float)) nil)
                                                (cons (list (find-class 'double-float)) nil))))))
-      (if (eq (get name 'class) class)
+      (if (eq (get name '%class) class)
           (case name
             ((t) (setq set (set-not set)))
             (number (integers) (ratios) (floats) (put set 7 7))
@@ -1426,7 +1426,7 @@
     (cond ((not (class-meta class))
            (make-standard-object :class class :layout layout
                                  :slots (make-array (length layout) :initial-element *unbound*)))
-          ((eq class (get 'standard-class 'class))
+          ((eq class (get 'standard-class '%class))
            (make-class :kind 'standard-class))
           (t
            (make-class :kind 'standard-class :metaclass class
@@ -2766,7 +2766,7 @@
 ;; A class that is there cannot be defined again as one of another class.
 (defun refuse-other-class (class name metaclass)
   (when (or (not (eq (class-kind class) 'standard-class))
-            (member class (list (get 'standard-class 'class) (get 'standard-object 'class))))
+            (member class (list (get 'standard-class '%class) (get 'standard-object '%class))))
     (error "~S is a class already, and not one that DEFCLASS defined: it cannot be defined again" name))
   (unless (eq (class-of class) metaclass)
     (error "~S is a class already, of the class ~S: it cannot be defined again as one of ~S"
@@ -2790,7 +2790,7 @@
                  name (class-name (class-of new)) (class-name super) (class-name (class-of super))))))
     ;; the order of the classes above, which may not be there to be had,
     ;; and the names of the functions for its slots, which may be an ordinary function's
-    (let ((meta (if (member (get 'standard-class 'class) (precedence new above)) t nil)))
+    (let ((meta (if (member (get 'standard-class '%class) (precedence new above)) t nil)))
       (when (and again (not (eq meta (class-meta new))))
         (error "~S is defined already, ~:[and not ~;~]as a kind of STANDARD-CLASS: its instances cannot ~:[become~;stop being~] classes"
                name (class-meta new) (class-meta new))))
@@ -2834,10 +2834,10 @@
     (unless (and name (symbolp name))
       (error "~S cannot be the name of a class" name))
     (when class
-      (refuse-other-class class name (get 'standard-class 'class)))
+      (refuse-other-class class name (get 'standard-class '%class)))
     (let ((new (or class (make-class :name name :kind 'standard-class))))
       (define-anew new above slots defaults accessors (if class t nil))
-      (setf (get name 'class) new)
+      (setf (get name '%class) new)
       (define-accessors new accessors)
       (when documented
         (setf (class-documentation new) documentation))
@@ -3254,13 +3254,13 @@
   (let ((new (apply #'make-instance (metaclass-named metaclass name) :name name (without-metaclass keys))))
     (unless (class-p new)
       (error "~S was to be made a class, and MAKE-INSTANCE gave ~S" name new))
-    (setf (get name 'class) new)
+    (setf (get name '%class) new)
     new))
 
 (defmethod clara.mop:ensure-class-using-class ((class class) name &rest keys &key (metaclass 'standard-class) &allow-other-keys)
   (refuse-other-class class name (metaclass-named metaclass name))
   (apply #'reinitialize-instance class (without-metaclass keys))
-  (setf (get name 'class) class)
+  (setf (get name '%class) class)
   class)
 
 (defun clara.mop:ensure-class (name &rest keys)

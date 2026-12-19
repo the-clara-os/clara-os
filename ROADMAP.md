@@ -6014,7 +6014,8 @@ Infrastructure, done:
   plain LOOP: a loop with keywords in one of them is an error that
   names lisp/loop.lisp. A world that was saved by an older system has
   no such file loaded and is made again by an upgrade, as always.
-  What was left: `for s being the symbols of` a package (#422).
+  What was left: `for s being the symbols of` a package (#422, there
+  since 0.0.192).
 
 - **The options of DEFSTRUCT** (2026-12-05, version 0.0.100). The name
   of a structure can be a list, the name and options (issue #286):
@@ -6189,7 +6190,7 @@ Infrastructure, done:
   that says so.
   What it left is in the issues: #420, the type of a slot of a
   structure; #421, structures that are lists or vectors; #422, the
-  symbols of a package in a LOOP; #423, pathnames; #424, what
+  symbols of a package in a LOOP (there since 0.0.192); #423, pathnames; #424, what
   MAKE-ARRAY does not take; #425, what a hash table does not say. The
   two forms of Julio's #338 that were refused are answered now, and
   the issue is his to close.
@@ -8286,7 +8287,7 @@ Infrastructure, done:
     - #513: DEFINE-SETF-EXPANDER, GET-SETF-EXPANSION,
       DEFINE-MODIFY-MACRO and the long form of DEFSETF (32 tests).
     - #514: compiler macros (18 tests).
-    - #515: PROG and PROG* (28 tests).
+    - #515: PROG and PROG* (28 tests; there since 0.0.194).
     - #516: `()` is refused where a lambda list takes a list apart.
     - CCASE and CTYPECASE are #435 already.
   - DESIGN.md says what I chose for the two, and why.
@@ -9584,7 +9585,8 @@ Infrastructure, done:
     367 lines in kernel/lisp/builtin.c.
   - **What it leaves.** Nothing of its own. 14 tests of the ANSI suite
     on these functions stop at the suite's `*MINI-UNIVERSE*`, which has
-    no value until #549, #550 and #263 are done.
+    no value until #549, #550 and #263 are done (they are, since
+    0.0.188).
   - **What it costs.**
     - The kernel is 15,360 bytes larger on AArch64 and 19,968 on
       x86_64. The world has no function in Lisp more.
@@ -9689,6 +9691,136 @@ Infrastructure, done:
       the four parts run the same boot lines.
   - CLAUDE.md's rules name the two new figures, and say which disk
     runs out next.
+
+- **The keyword with an empty name** (2026-12-18, version 0.0.187).
+  The reader takes `:||`, the keyword whose name has no characters, and
+  `package::||` with it. Before, it stopped with "a colon with no name
+  after it", so the printer wrote a keyword that the reader refused.
+  Issue #549.
+  - Two bars with nothing between them are a name. A colon with nothing
+    after it is still refused, and so is `|KEYWORD|:`, where the bars
+    stand before the colon.
+  - `package:||` asks for an external symbol of that name, as every
+    `package:name` does. `::||` is refused, as `::a` is.
+  - The ANSI suite's universe.lsp lists `:||` among its keywords. With
+    SETF of SUBSEQ (0.0.188, below) its lists `*universe*` and
+    `*mini-universe*` have a value for the first time.
+  - Checks: 16 forms asked of SBCL 2.6.10 first; they are 16 new
+    entries in tools/language.txt. `lisp_selftest` has four new rows
+    in `forms` and three in `refused`. 4 planted mistakes, all noticed.
+
+- **SETF of SUBSEQ** (2026-12-18, version 0.0.188).
+  `(setf (subseq sequence start end) new)` writes the elements of `new`
+  into that part of a list, a string or a vector, and gives `new`.
+  Before, SETF stopped with "SETF does not know the place". Issue #550.
+  - SETF changes as many elements as the shorter of the two has.
+    REPLACE does the work, so a part that the sequence has not got is
+    refused in REPLACE's words. You can leave the end out.
+  - PSETF, ROTATEF and SHIFTF take such a place.
+  - SUBSEQ has a writer that DEFSETF names, `%set-subseq`, as the other
+    places of lisp/boot.lisp have one. There is no function `(setf
+    subseq)`, and SBCL has none either.
+  - Checks: 20 forms asked of SBCL 2.6.10 first, all alike; they are
+    20 new entries in tools/language.txt. One compiled text in the
+    self-test (`compilations`). 6 planted
+    mistakes, all noticed.
+
+- **The class of a name** (2026-12-18, version 0.0.189). FIND-CLASS
+  keeps the class of a name on the symbol's property list. The
+  indicator was CLASS, an external symbol of COMMON-LISP, which the
+  standard forbids on its own symbols (CLHS 11.1.2.1.1). It is
+  `clara.clos::%class` now. No issue: the ANSI suite showed it.
+  - How it showed: with `*universe*` there (0.0.187 and 0.0.188,
+    above), the suite finds the class of every type of condition. Its
+    27 tests named SYMBOL-WARNING, SYMBOL-ERROR and the like read the
+    property list of each name, and stopped passing.
+  - Nothing else read that property: 18 places of lisp/clos.lisp, and
+    no C.
+  - Checks: the 27 tests pass again, and 46 more of that kind
+    that failed on main for the same reason.
+
+- **STRING-CAPITALIZE, the NSTRING functions and a part to change**
+  (2026-12-18, version 0.0.190). STRING-CAPITALIZE, NSTRING-UPCASE,
+  NSTRING-DOWNCASE and NSTRING-CAPITALIZE are there, and STRING-UPCASE
+  and STRING-DOWNCASE take `:start` and `:end`. Issue #551.
+  - A word is a run of letters and digits, and the part's first
+    character begins one: `(string-capitalize "3d-printer")` is
+    `"3d-Printer"`. The letters are those of ASCII.
+  - An NSTRING function changes the string that you give it and gives
+    it back. It refuses a symbol or a character.
+  - All six are Lisp in lisp/boot.lisp, so a lambda list reads the
+    keywords. The two functions in C are `%string-upcase` and
+    `%string-downcase` now, and a call that names no part still goes to
+    them.
+  - Checks: 42 new entries in tools/language.txt, 39 of them answered
+    alike by SBCL 2.6.10, and one compiled text in the self-test.
+    11 planted mistakes, all noticed.
+
+- **CALL-ARGUMENTS-LIMIT and three more constants** (2026-12-18,
+  version 0.0.191). CALL-ARGUMENTS-LIMIT and LAMBDA-PARAMETERS-LIMIT
+  are 4096, MULTIPLE-VALUES-LIMIT is 21, and LAMBDA-LIST-KEYWORDS lists
+  the eight words of the standard. Issue #552.
+  - 4096 fits the stack of every thread with room to spare. Measured at
+    a kernel of this version: a call takes 50,000 arguments at the
+    prompt and 32,768 in a new thread, a function of 16,384 parameters
+    compiles and runs, and a call 5,000 functions deep still takes
+    4,095 arguments.
+  - Nothing refuses a call with more: it works until the stack is full,
+    as before. That is the issue's first way.
+  - lisp/boot.lisp loads twice, and a constant keeps its value: the
+    DEFCONSTANT of the list gives the list that the name has already.
+  - Checks: 12 new entries in tools/language.txt, all answered alike by
+    SBCL, and one compiled text in the self-test. 4 planted mistakes, all
+    noticed.
+
+- **LOOP goes through the symbols of a package** (2026-12-18, version
+  0.0.192). `(loop for s being the symbols of "CLARA" count s)` goes
+  through every symbol that a package has by its name. PRESENT-SYMBOLS
+  are the package's own, and EXTERNAL-SYMBOLS the ones it exports.
+  Issue #422.
+  - EACH stands for THE, IN for OF, and the singular for the plural.
+    Without OF, LOOP takes the current package.
+  - A package that is not there is a PACKAGE-ERROR.
+  - lisp/loop.lisp lists the symbols with DO-SYMBOLS,
+    DO-EXTERNAL-SYMBOLS and WITH-PACKAGE-ITERATOR, which SBCL has too:
+    the host tests run every entry through that file under SBCL.
+  - Checks: 24 new entries in tools/language.txt, all answered alike by
+    SBCL, by SBCL with lisp/loop.lisp, and by ClaraOS. 6 planted
+    mistakes, all noticed.
+
+- **REMPROP, COPY-SYMBOL and MAKUNBOUND** (2026-12-18, version
+  0.0.193). REMPROP takes a property off a symbol, COPY-SYMBOL makes a
+  new symbol of the same name, and MAKUNBOUND takes the value of a
+  variable away. Issue #554.
+  - MAKUNBOUND refuses a constant: T, NIL, a keyword, a name of
+    DEFCONSTANT. Inside a LET that binds the variable, it takes that
+    binding's value, and the value from before is back after the LET.
+  - `(makunbound '*count*)` typed at a prompt takes the DEFVAR or the
+    DEFPARAMETER of that name out of /home/defined.lisp, as FMAKUNBOUND
+    takes a DEFUN out. A world made of the text has no value for the
+    variable either.
+  - COPY-SYMBOL with a second argument copies the value, the function
+    or the macro, and the property list. A special operator stays with
+    its own name.
+  - Checks: 29 new entries in tools/language.txt, 27 of them answered
+    alike by SBCL, one compiled text in the self-test, and 4 checks in
+    lisp/host/tests.lisp for the file. 9 planted mistakes, all
+    noticed.
+
+- **PROG, PROG* and PROG2** (2026-12-18, version 0.0.194). PROG binds
+  variables as LET does and PROG* as LET* does, around the forms of a
+  TAGBODY in a block named NIL. PROG2 gives the value of its second
+  form. Issues #515 and #553.
+  - The declarations that a PROG begins with stand where the variables
+    are bound, as in DO.
+  - Checks: 21 new entries in tools/language.txt, all answered alike by
+    SBCL, and one compiled text in the self-test. 6 planted mistakes,
+    all noticed.
+  - All eight pieces from 0.0.187 on together: the ANSI suite passes
+    20,217 of 21,953 tests (0.0.186: 19,397): 820 more, none
+    fewer. The world loads in 840 ms (0.0.186:
+    820). With the kernels that check themselves, `make
+    test-x86_64` and `make test-aarch64-gic2` pass.
 
 Infrastructure, for sessions with budget left over:
 
@@ -12620,9 +12752,9 @@ No milestone yet, to be picked up when they start to matter:
   likely to tell apart have Common Lisp's types; Ctrl-C is
   CLARA:KEYBOARD-INTERRUPT; every other is a plain ERROR.
 - What the language does not have yet, and refuses where it could be
-  misread: a LOOP through
-  the symbols of a package (issue #422; LOOP has its other keywords
-  since 0.0.99). DEFSTRUCT has its options since 0.0.100, and the ones
+  misread. LOOP has its
+  keywords since 0.0.99, and goes through the symbols of a package
+  since 0.0.192. DEFSTRUCT has its options since 0.0.100, and the ones
   that make a structure a list or a vector since 0.0.179; the type of
   a slot is read and not held (#420). `&environment` is there
   since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro

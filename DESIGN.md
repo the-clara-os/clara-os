@@ -349,7 +349,8 @@ architectures (kernel/vm.c).
 - The same goes for the language: what the evaluator does not know it
   refuses, with an error that says so, where taking it for something
   else would change what a program means. A `declare` where a form has
-  to be is one, a LOOP through the symbols of a package another.
+  to be is one. A LOOP through the symbols of a package was another
+  until 0.0.192.
   `(declare (special ...))` and `&environment` were two until 0.0.157
   ("Environments and special declarations", below).
 - The language is in two parts. In C is what has to be, the special
@@ -5537,8 +5538,8 @@ is being loaded, and FORMAT for a number with a fraction.
   called for it at run time but for a table's pairs. Variables are
   stepped one FOR after the other, and with AND at once, and the tests
   that end a loop stand where the standard has them, so the value of a
-  variable in FINALLY is SBCL's. Not there: FOR ... BEING THE SYMBOLS OF
-  a package (#422).
+  variable in FINALLY is SBCL's. FOR ... BEING THE SYMBOLS OF
+  a package came with 0.0.192 (#422).
 - **DECLAIM and PROCLAIM take SPECIAL and pass over the rest.** A
   declaration that says how fast or of what type changes nothing of
   what a program means, and nothing here would use it. SPECIAL does:
@@ -5592,7 +5593,7 @@ is being loaded, and FORMAT for a number with a fraction.
   the rest.
 - **What it left** is in the issues: a slot's type (#420), structures
   that are lists or vectors (#421, there since 0.0.179), the symbols of a package in a LOOP
-  (#422), pathnames (#423), `:initial-contents` and `:element-type` for
+  (#422, there since 0.0.192), pathnames (#423), `:initial-contents` and `:element-type` for
   MAKE-ARRAY and a string with a fill pointer (#424), and the functions
   of a hash table that say how large it is (#425).
 
@@ -8362,7 +8363,7 @@ for one body.
 - DEFINE-SYMBOL-MACRO is #511, `*MACROEXPAND-HOOK*` #512, the SETF
   expanders with DEFINE-MODIFY-MACRO and the long DEFSETF #513, and
   compiler macros #514. Each takes or makes an environment.
-- PROG and PROG* are #515, and `()` as a pattern in a lambda list that
+- PROG and PROG* are #515 (there since 0.0.194), and `()` as a pattern in a lambda list that
   takes a list apart is #516. The suite's tests about environments and
   special declarations stop at those two, and at CCASE (#435).
 - At the top level a macro gets NIL for its environment. SBCL hands it
@@ -10500,7 +10501,7 @@ number (#525) came along. SBCL makes them of SINH, COSH and TANH, and
 
 Nothing of its own. 14 of the ANSI suite's 185 tests on these twelve
 functions stop at the suite's `*MINI-UNIVERSE*`, which has no value
-until #549, #550 and #263 are done.
+until #549, #550 and #263 are done (they are, since 0.0.188).
 
 ### How I checked it
 
@@ -10753,6 +10754,125 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   they are entries in tools/language.txt now, which SBCL, the host
   program and a kernel answer alike. Where the answer is an error the
   entry holds this system's words, and SBCL has to fail there too.
+
+## The keyword with an empty name (decided for issue #549, 2026-12-18, 0.0.187)
+
+- **A bar after the last colon makes a name.** `read_token`
+  (kernel/lisp/read.c) notes in the token whether a `|` stands after
+  the last package marker (`named`). `read_symbol` refuses a colon only
+  when neither a character nor a bar follows it. So `:||` is the
+  keyword with a name of no characters, which the printer already wrote
+  that way, and `package::||` is the symbol of that name in a package.
+- **`package:||` is no exception.** One colon asks for an external
+  symbol, of this name as of any other. `keyword:||` makes the keyword,
+  as `keyword:key` does.
+- **`::||` stays refused**, with "two colons with no package before
+  them", as `::a` is. SBCL reads both as keywords; the standard leaves
+  two colons with nothing before them undefined.
+- **How I checked it.** ROADMAP.md has the numbers ("The keyword with
+  an empty name"). The second opinion is SBCL: the forms that it was
+  asked first are entries in tools/language.txt now, which SBCL, the
+  host program and a kernel answer alike.
+
+## SETF of SUBSEQ (decided for issue #550, 2026-12-18, 0.0.188)
+
+- **SUBSEQ has a writer that DEFSETF names**, `%set-subseq`: the
+  issue's second way. Every other place of lisp/boot.lisp has such a
+  writer, and SETF calls it without a look for a function at run time.
+  The issue's first way was a function `(setf subseq)`. SBCL has no
+  such function: `(fdefinition '(setf subseq))` is an
+  UNDEFINED-FUNCTION there, and it is one here.
+- **The writer tells the end from the new sequence by how many
+  arguments it gets.** SETF hands a writer the place's arguments and
+  then the new value: `(sequence start new)` or `(sequence start end
+  new)`. An end that is written as NIL counts as an end.
+- **REPLACE does the work.** So SETF changes as many elements as the
+  shorter of the two has, copies a sequence first that is written into
+  itself, and refuses a part that the sequence has not got, in
+  REPLACE's words.
+- **SETF gives the new sequence as it was given**, not the sequence
+  that it changed. That is what SBCL gives.
+- **How I checked it.** ROADMAP.md has the numbers ("SETF of SUBSEQ").
+
+## The class of a name (2026-12-18, 0.0.189)
+
+- **The class of a name is the property `clara.clos::%class` of the
+  symbol.** It was the property CLASS, an external symbol of
+  COMMON-LISP. The standard forbids such an indicator on a symbol of
+  COMMON-LISP (CLHS 11.1.2.1.1), and the ANSI suite reads the property
+  list of every one of them.
+- **Why it showed only now.** FIND-CLASS and CLASS-OF make the class of
+  a type of condition, or of a structure, when somebody first asks. On
+  main few names had been asked. The suite's `*universe*`, which has a
+  value since 0.0.188, asks for all of them.
+
+## The case of a string (decided for issue #551, 2026-12-18, 0.0.190)
+
+- **All six functions are Lisp**, the issue's second way. A lambda
+  list with `&key` reads `:start` and `:end`, with everything that the
+  standard says of keywords: the first of two counts,
+  `:allow-other-keys` is taken, an unknown keyword is refused. The
+  first way gave the two functions in C their own reading of keywords.
+- **The functions in C stay**, as `%string-upcase` and
+  `%string-downcase`: a call that names no part goes to them, so the
+  usual call costs what it did.
+- **A wrong argument is refused in the function's own name**
+  (`%stringy`), in the words that the function in C had.
+- **A word is a run of letters and digits**, as ALPHANUMERICP knows
+  them: those of ASCII. The first character of the part begins a word,
+  whatever stands before the part. SBCL does the same.
+- **An NSTRING function takes a string and nothing else.** A symbol's
+  name is not to be changed.
+- **A part that the string has not got is an error, and no
+  TYPE-ERROR.** `%part-end` says it in the words of the sequence
+  functions. SBCL signals a TYPE-ERROR for a start that is no integer.
+
+## The limits of a call (decided for issue #552, 2026-12-18, 0.0.191)
+
+- **CALL-ARGUMENTS-LIMIT and LAMBDA-PARAMETERS-LIMIT are 4096**, a
+  number written down and not a rule: the issue's first way. Nothing
+  refuses a call above it.
+- **Why 4096.** A program reads the constant to stay below it, so it
+  has to be a number that always works. ROADMAP.md has what a kernel
+  took ("CALL-ARGUMENTS-LIMIT and three more constants"): at least
+  eight times as much in every case that I tried.
+- **MULTIPLE-VALUES-LIMIT is 21**, one more than `LISP_VALUES_MAX`
+  (kernel/lisp/lisp.h), which VALUES refuses to pass.
+- **LAMBDA-LIST-KEYWORDS has the standard's eight words.**
+
+## LOOP and the symbols of a package (decided for issue #422, 2026-12-18, 0.0.192)
+
+- **A list of the symbols is made first**, by `symbols` in
+  lisp/loop.lisp, and the loop walks it. It is how the clause for a
+  hash table works.
+- **The list comes from DO-SYMBOLS, DO-EXTERNAL-SYMBOLS and
+  WITH-PACKAGE-ITERATOR**, and from nothing of the kernel's own, so
+  the file still loads under SBCL.
+- **PRESENT-SYMBOLS are the internal and the external symbols** of the
+  package, without the ones it gets from the packages it uses.
+
+## REMPROP, COPY-SYMBOL and MAKUNBOUND (decided for issue #554, 2026-12-18, 0.0.193)
+
+- **MAKUNBOUND refuses a constant**, as SET does and as SBCL does.
+- **MAKUNBOUND takes the value that is in sight.** A LET of a special
+  variable keeps the older value aside, and gives it back at its end.
+- **A MAKUNBOUND at a prompt takes the DEFVAR out of
+  /home/defined.lisp** (`taken-back` in lisp/system.lisp), with the
+  name written out, as FMAKUNBOUND does for a DEFUN. Otherwise the
+  next world made of the text would give the variable its value back.
+  A DEFCONSTANT stays: MAKUNBOUND refuses the name.
+- **REMPROP answers T or NIL.** SBCL answers the rest of the list,
+  which is true as well.
+- **COPY-SYMBOL copies a function or a macro, and no special
+  operator.** `%set-symbol-function` refuses to give a name one.
+  SBCL 2.6.10 fails on a macro.
+
+## PROG, PROG* and PROG2 (decided for issues #515 and #553, 2026-12-18, 0.0.194)
+
+- **Three macros of lisp/boot.lisp**, the first way of both issues.
+  PROG is `(block nil (let bindings declarations (tagbody forms)))`,
+  and `%split-body` takes the declarations off, as DO has it.
+- **PROG2 is `(progn first (prog1 second forms))`.**
 
 ## Conventions
 

@@ -4512,6 +4512,48 @@ Rules:
   the indicator, the default, the new value. SBCL refuses an FLET of
   GETF, so the self-test alone holds that such a GETF is no place.
   DEFINE-SETF-EXPANDER is not there (#513).
+- SUBSEQ is a place by a writer that DEFSETF names (`%set-subseq`,
+  lisp/boot.lisp; issue #550, 0.0.188). SETF hands the writer the
+  place's arguments and then the new value, so its third argument is
+  the end or the new sequence: it tells them apart by whether a fourth
+  is there. REPLACE does the work. There is no function `(setf
+  subseq)`, as SBCL has none.
+- The keyword with an empty name is `:||` (kernel/lisp/read.c; issue
+  #549, 0.0.187). `read_token` notes a bar after the last colon in the
+  token's `named`, and `read_symbol` refuses a colon that neither a
+  character nor a bar follows. A row of `refused` that tests the bars
+  before a colon names a package that takes any name: `|KEYWORD|:`.
+  With another package the row is refused for the package's sake, and
+  passes whatever the reader does with the bars.
+- The class of a name is the property `clara.clos::%class` of the
+  symbol (lisp/clos.lisp, 0.0.189). No property of a symbol of
+  COMMON-LISP has an indicator that is external in COMMON-LISP or in
+  KEYWORD, or that COMMON-LISP-USER can reach: the ANSI suite reads the
+  property list of every such symbol (its tests SYMBOL-<name>). A new
+  property there gets an indicator that begins with % in COMMON-LISP,
+  or a symbol of the file's own package.
+- The six functions on the case of a string are Lisp (lisp/boot.lisp,
+  `%recase`; issue #551, 0.0.190). The two functions in C are
+  `%string-upcase` and `%string-downcase`, for a call that names no
+  part. A text of the self-test that needs a function in C to fail
+  inside a function of Lisp uses CHAR-UPCASE (`CALLS_NAMED` in
+  kernel/lisp/lisp.c): STRING-UPCASE fails two functions further down
+  now.
+- A DEFCONSTANT of lisp/boot.lisp whose value is a list gives the list
+  that the name has already when it has one (LAMBDA-LIST-KEYWORDS,
+  issue #552): the file loads twice, and a second list of the same
+  elements is another value, which DEFCONSTANT refuses.
+- MAKUNBOUND is in C beside BOUNDP (kernel/lisp/builtin.c, issue #554).
+  A form `(makunbound 'name)` at a prompt takes the DEFVAR and the
+  DEFPARAMETER of that name out of /home/defined.lisp (`taken-back`,
+  lisp/system.lisp), as `(fmakunbound 'name)` takes a DEFUN out.
+- LOOP's clause for the symbols of a package (lisp/loop.lisp,
+  `for-symbols`; issue #422) calls nothing that SBCL has not: the host
+  tests run every entry of tools/language.txt through that file under
+  SBCL. A text of `compilations` cannot test LOOP, which loads later.
+- A text of `compilations` is compiled whole before any of it runs: a
+  LET of a variable that a DEFVAR of the same text makes special binds
+  a lexical variable. Put such a LET inside an EVAL.
 - GCD, LCM and the functions on an integer's bits are Lisp in
   lisp/boot.lisp ("Numbers"), on LOGAND, LOGIOR, LOGXOR, LOGNOT, ASH,
   REM and two primitives, `%GCD` of two integers and INTEGER-LENGTH

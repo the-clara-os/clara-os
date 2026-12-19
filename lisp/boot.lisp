@@ -123,7 +123,10 @@
           logical-pathname translate-logical-pathname
           file-position file-length file-string-length read-byte write-byte stream-external-format
           declaim proclaim
-          compile disassemble fmakunbound fdefinition time))
+          compile disassemble fmakunbound fdefinition time
+          prog2 prog prog* remprop copy-symbol
+          string-upcase string-downcase string-capitalize nstring-upcase nstring-downcase nstring-capitalize
+          call-arguments-limit lambda-parameters-limit multiple-values-limit lambda-list-keywords))
 
 ;;; Control
 
@@ -165,6 +168,27 @@
 (defmacro prog1 (first &body body)
   (let ((value (gensym)))
     `(let ((,value ,first)) ,@body ,value)))
+
+;; PROG2 gives the value of its second form, after the forms behind it.
+(defmacro prog2 (first second &body body)
+  `(progn ,first (prog1 ,second ,@body)))
+
+;; How much a call takes. A call with CALL-ARGUMENTS-LIMIT arguments or
+;; fewer, and a function of LAMBDA-PARAMETERS-LIMIT parameters or fewer,
+;; fit the stack of every thread, with room to spare: nothing refuses a
+;; call with more, which works until the stack is full. VALUES takes one
+;; value fewer than MULTIPLE-VALUES-LIMIT (kernel/lisp/lisp.h,
+;; LISP_VALUES_MAX). LAMBDA-LIST-KEYWORDS are the words that a lambda list
+;; of DEFUN or DEFMACRO takes.
+(defconstant call-arguments-limit 4096)
+(defconstant lambda-parameters-limit 4096)
+(defconstant multiple-values-limit 21)
+;; This file is loaded twice, and a constant keeps the list that it has: a
+;; second list of the same words would be another value.
+(defconstant lambda-list-keywords
+  (if (boundp 'lambda-list-keywords)
+      (symbol-value 'lambda-list-keywords)
+      '(&allow-other-keys &aux &body &environment &key &optional &rest &whole)))
 
 ;; DO sets its variables with PSETQ, so PSETQ goes round with a TAGBODY of
 ;; its own.
@@ -329,6 +353,21 @@
 
 (defmacro do* (bindings end &body body)
   (%do bindings end body 'let* 'setq))
+
+;; PROG and PROG* bind variables as LET and LET* do, around the forms of a
+;; TAGBODY, in a block named NIL: a RETURN leaves with a value, a GO goes
+;; to a tag among the forms, and without a RETURN the value is NIL. The
+;; declarations that the body begins with stand where the variables are
+;; bound.
+(defun %prog (let bindings body)
+  (multiple-value-bind (declarations forms) (%split-body body)
+    `(block nil (,let ,bindings ,@declarations (tagbody ,@forms)))))
+
+(defmacro prog (bindings &body body)
+  (%prog 'let bindings body))
+
+(defmacro prog* (bindings &body body)
+  (%prog 'let* bindings body))
 
 ;; The LOOP with no keywords: its forms, again and again, until a RETURN.
 ;; One with a word among its forms, FOR or WHILE or COLLECT, is another
@@ -906,6 +945,29 @@
     (if (eq (car rest) indicator)
         (return (rplaca (cdr rest) value))))
   value)
+
+;; REMPROP takes an indicator and its value out of a symbol's property
+;; list, and says whether it was there.
+(defun remprop (symbol indicator)
+  (let ((plist (symbol-plist symbol)))
+    (cond ((null plist) nil)
+          ((eq (car plist) indicator) (%set-symbol-plist symbol (cddr plist)) t)
+          (t (%remf plist indicator)))))
+
+;; COPY-SYMBOL makes a new symbol of the same name, in no package. With a
+;; second argument that is true, the copy has the value of the first, its
+;; function or its macro, and a copy of its property list. A special
+;; operator stays with its own name: the copy gets none.
+(defun copy-symbol (symbol &optional copy-properties)
+  (let ((copy (make-symbol (symbol-name symbol))))
+    (when copy-properties
+      (if (boundp symbol)
+          (set copy (symbol-value symbol)))
+      (cond ((not (fboundp symbol)))
+            ((macro-function symbol) (%set-macro-function copy (macro-function symbol)))
+            ((functionp (symbol-function symbol)) (%set-symbol-function copy (symbol-function symbol))))
+      (%set-symbol-plist copy (copy-list (symbol-plist symbol))))
+    copy))
 
 ;; %PUTF gives the property list with the value under the indicator. When
 ;; the list has the indicator, %PUTF writes the value into the list and
@@ -2134,6 +2196,64 @@
 (defun string-left-trim (bag string) (%trim 'string-left-trim bag string t nil))
 (defun string-right-trim (bag string) (%trim 'string-right-trim bag string nil t))
 
+;; The case of a string's letters. STRING-UPCASE, STRING-DOWNCASE and
+;; STRING-CAPITALIZE give a new string, of what a string, a symbol or a
+;; character stands for. The three whose names begin with an N change the
+;; string that they are given, which has to be one, and give it back.
+;; :START and :END name the part whose letters change, and the rest stays
+;; as it is. To capitalize is to begin every word with a capital and to go
+;; on in small letters. A word is a run of letters and digits, and the
+;; part's first character begins one. The letters are those of ASCII, as
+;; everywhere here. HOW is :UP, :DOWN or :CAPITALIZE. A call that names no
+;; part goes to the function in C (kernel/lisp/builtin.c, `recased`).
+(defun %recase (string start end how)
+  (let ((end (%part-end string start end)) (inside nil))
+    (do ((index start (1+ index))) ((>= index end) string)
+      (let ((c (char string index)))
+        (%set-char string index
+                   (cond ((eq how :up) (char-upcase c))
+                         ((eq how :down) (char-downcase c))
+                         (inside (char-downcase c))
+                         (t (char-upcase c))))
+        (setq inside (alphanumericp c))))))
+
+;; What a string, a symbol or a character stands for, as a string, for
+;; the function NAME: anything else is refused in that function's name.
+(defun %stringy (name x)
+  (if (or (stringp x) (symbolp x) (characterp x))
+      (string x)
+      (%type-error x '(or string symbol character)
+                   "~A wants a string, a symbol or a character, and ~S is not one" name x)))
+
+(defun string-upcase (string &key (start 0) end)
+  (let ((string (%stringy 'string-upcase string)))
+    (if (and (eql start 0) (null end))
+        (%string-upcase string)
+        (%recase (copy-seq string) start end :up))))
+
+(defun string-downcase (string &key (start 0) end)
+  (let ((string (%stringy 'string-downcase string)))
+    (if (and (eql start 0) (null end))
+        (%string-downcase string)
+        (%recase (copy-seq string) start end :down))))
+
+(defun string-capitalize (string &key (start 0) end)
+  (%recase (copy-seq (%stringy 'string-capitalize string)) start end :capitalize))
+
+(defun %nstring (name string start end how)
+  (if (stringp string)
+      (%recase string start end how)
+      (%type-error string 'string "~A changes a string where it is, and ~S is not one" name string)))
+
+(defun nstring-upcase (string &key (start 0) end)
+  (%nstring 'nstring-upcase string start end :up))
+
+(defun nstring-downcase (string &key (start 0) end)
+  (%nstring 'nstring-downcase string start end :down))
+
+(defun nstring-capitalize (string &key (start 0) end)
+  (%nstring 'nstring-capitalize string start end :capitalize))
+
 ;; Where the blanks end that begin at INDEX of a string, or END when they
 ;; go on that far. A blank is a space, a tab, or one of the three
 ;; characters that end a line or a page.
@@ -2597,6 +2717,15 @@
              (%set-aref part (- index start) (aref sequence index)))))
         (t (%none 'subseq sequence))))
 
+;; A part of a sequence is a place: (setf (subseq sequence start end) new)
+;; puts the elements of NEW into that part, as many as the shorter of the
+;; two has, and gives NEW. REPLACE does the work. The end may be left out,
+;; so the writer takes what follows the start as it comes: the new
+;; sequence alone, or the end and then the new sequence.
+(defun %set-subseq (sequence start end &optional (new nil ended))
+  (cond (ended (replace sequence new :start1 start :end1 end) new)
+        (t (replace sequence end :start1 start) end)))
+
 ;;; Places
 ;;;
 ;;; SETF knows a place by the function that reads it: DEFSETF names the
@@ -2842,6 +2971,7 @@
 (defsetf ninth %set-ninth)
 (defsetf tenth %set-tenth)
 (defsetf elt %set-elt)
+(defsetf subseq %set-subseq)
 (defsetf aref %set-aref)
 (defsetf svref %set-aref)
 (defsetf char %set-char)

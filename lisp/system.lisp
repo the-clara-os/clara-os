@@ -671,8 +671,9 @@
 
 ;; A form that takes back what another form put into the world for good:
 ;; the window manager's two, which take an application or a command out of
-;; the launcher's list, and FMAKUNBOUND, which takes the function of a
-;; name away, or its macro, or its generic function with all its methods.
+;; the launcher's list, FMAKUNBOUND, which takes the function of a
+;; name away, or its macro, or its generic function with all its methods,
+;; and MAKUNBOUND, which takes the value of a variable away.
 ;; What such a form takes back, as what the forms that put it there define
 ;; (KEY-OF), or NIL; a key that is (text) stands for every key that begins
 ;; with the text, the methods of one name. The name is held against the
@@ -689,7 +690,14 @@
                    (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
               (let ((name (car (cdr (car (cdr form))))))
                 (list (standard-text "DEFUN ~S" name) (standard-text "DEFMACRO ~S" name) (standard-text "DEFGENERIC ~S" name)
-                      (list (standard-text "DEFMETHOD ~S " name))))))))
+                      (list (standard-text "DEFMETHOD ~S " name)))))
+             ;; MAKUNBOUND takes the value of a variable away: the DEFVAR or the
+             ;; DEFPARAMETER that gave it one goes, so that a world made of the
+             ;; text has no value for it either.
+             ((and (eq (car form) 'makunbound) (consp (cdr form))
+                   (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
+              (let ((name (car (cdr (car (cdr form))))))
+                (list (standard-text "DEFVAR ~S" name) (standard-text "DEFPARAMETER ~S" name)))))))
 
 ;; Whether a form that defines what KEY says is one that KEYS take back.
 (defun taken-p (key keys)
