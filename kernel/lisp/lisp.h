@@ -76,6 +76,7 @@ struct lisp_cons {
 /* A symbol has no length, and keeps its flags where the length would be. */
 #define LISP_SPECIAL  1u /* every binding of it is dynamic: DEFVAR and its kin said so */
 #define LISP_CONSTANT 2u /* its value cannot be changed: T, NIL, the keywords, DEFCONSTANT */
+#define LISP_SYMBOL_MACRO 4u /* it stands for a form wherever nothing binds it: DEFINE-SYMBOL-MACRO */
 
 struct lisp_symbol {
     lisp header;
@@ -625,6 +626,11 @@ struct lisp_reader {
     unsigned passed;      /* how many forms a dry reader has passed in the form that Lisp would have run for */
     lisp given;           /* a cons of whoever comes back with a text when more of it is there, or NIL (again, read.c) */
     lisp again;           /* what is left in it from the read before this one */
+    /* For a readtable that says something of single characters (SET-MACRO-CHARACTER and the rest, read.c): */
+    lisp table;           /* its table, or NIL for the standard meaning of every character: asked at the start of every lisp_read */
+    lisp source;          /* the Lisp string that the text is the bytes of, or NIL: set after lisp_reader_init */
+    lisp string;          /* the string that the function of a macro character reads on from: the source, or one made for the form */
+    const uint8_t *origin; /* and the place in the text where that string begins */
 };
 
 /* A reader that has Lisp run for nothing: a form after #. and the list
@@ -639,6 +645,8 @@ enum { LISP_DRY_WHOLE = 1, LISP_DRY_WRITTEN };
 void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size);
 enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form); /* the next form of the text */
 void lisp_read_blank(struct lisp_reader *r); /* past the one blank character that READ takes along with a form */
+lisp lisp_reader_table(void);                /* what the readtable in *READTABLE* says of single characters, or NIL */
+int lisp_constituent_under(lisp table, uint32_t c); /* under such a table, the character is one of a name */
 void lisp_reader_where(const struct lisp_reader *r, unsigned *line, unsigned *column); /* r->where, both from 1 */
 lisp lisp_string_from_utf8(const void *text, size_t size); /* as far as it is UTF-8 */
 size_t lisp_utf8_length(const void *text, size_t size);   /* which is this many of its bytes */
@@ -810,6 +818,7 @@ struct lisp_print_how {
     int64_t level;    /* *PRINT-LEVEL*: how deep, or -1 for NIL */
     int64_t length;   /* *PRINT-LENGTH*: how many of each, or -1 for NIL */
     int pretty;       /* *PRINT-PRETTY*, a tenth, which the printer here does nothing about (lisp_print_pretty) */
+    int circle;       /* *PRINT-CIRCLE*: what an object holds twice is written once, behind #n=, and is #n# after that */
 };
 void lisp_print_how(struct lisp_print_how *how);
 void lisp_print_plainly(struct lisp_print_how *how, int escape);
@@ -841,6 +850,11 @@ struct lisp_printing {
 #define LISP_FOUND_LEVEL(n) ((unsigned)((n) >> 9))       /* and how deep the object is in what is written */
 lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
                    struct lisp_printing *ask);
+
+/* Whether the printer would give a label to something that the object
+ * holds, written as HOW says: it comes to it twice, and *PRINT-CIRCLE* is
+ * true there. The pretty printer asks (lisp/pprint.lisp). */
+int lisp_print_shares(lisp x, const struct lisp_print_how *how);
 
 /* eval.c: the evaluator. A form may give several values or none: what
  * lisp_eval and lisp_apply return is the first, or NIL, and lisp_values
@@ -948,6 +962,8 @@ int  lisp_unwinding(void);
 lisp lisp_fail(const char *control, ...);   /* an error: ~S and ~A take a lisp, ~X an integer for hexadecimal, ~Z a C
                                                string. Returns NIL, to be returned */
 lisp lisp_fail_as(const char *type, const char *slot, lisp value, const char *control, ...);
+void lisp_dividing(lisp a, lisp b);         /* the two numbers that the function in C which is running divides */
+lisp lisp_division_by_zero(void);           /* a DIVISION-BY-ZERO that keeps that function and those numbers */
 lisp lisp_type_error(lisp datum, lisp expected, const char *control, ...); /* a TYPE-ERROR: what was given, and the
                                                type that was wanted, which it is not of */
 lisp lisp_type(const char *text, ...);      /* the type that a text names: "LIST", "(INTEGER 0)", "(OR STRING NULL)".
@@ -1132,6 +1148,7 @@ LISP_PRIMITIVE(lisp_p_compiled_function_code);
 LISP_PRIMITIVE(lisp_p_compiled_function_p);
 LISP_PRIMITIVE(lisp_p_function_lambda_expression);
 LISP_PRIMITIVE(lisp_p_variable_kind);
+LISP_PRIMITIVE(lisp_p_mark_symbol_macro);
 LISP_PRIMITIVE(lisp_p_backtrace);
 LISP_PRIMITIVE(lisp_p_native_layout);
 LISP_PRIMITIVE(lisp_p_install_native_code);

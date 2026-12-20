@@ -5713,7 +5713,8 @@ Infrastructure, done:
   lines above that had no issue; #400, the suite is answered by a
   program and not by a kernel; #401, what fails the job, its limits and
   which suite, which are Julio's to say; and #402, the 82 tests that
-  are answered with other values.
+  are answered with other values (64 of them pass since 0.0.219, and
+  the other 18 have issues of their own).
 - **Floats** (2026-12-03, version 0.0.94). A number can be a float
   (issue #280): a single one, `1.5`, `1e7`, or a double one, `1.5d0`,
   the binary32 and the binary64 of IEEE 754, which are SBCL's
@@ -6358,7 +6359,7 @@ Infrastructure, done:
   an object that is not all read yet is refused. In an issue: `#*`
   (#433), `#C` (#437), `#P` (#423), `#2A` (#424), a clause of
   HANDLER-CASE for a type put together of several (#436), a list that
-  leads into itself and is printed (#439), the second value of
+  leads into itself and is printed (#439, done in 0.0.229), the second value of
   READ-FROM-STRING, which is older than this (#441), and CAADR and CDDR
   as a place, which two of the forms used (#339).
   tools/language.txt has 62 forms more, 287 for 225, which the host
@@ -8043,6 +8044,7 @@ Infrastructure, done:
     symbol so that the same readtable reads it back.
   - Every character still means what the reader in C takes it to mean.
     That is the second of the issue's two ways, the object first.
+    Since 0.0.215 a readtable says what single characters mean too.
   - WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to the standard
     readtable, which nothing changes. LOAD binds `*READTABLE*` as it
     binds `*PACKAGE*`.
@@ -8093,7 +8095,7 @@ Infrastructure, done:
   - **What I left.**
     - #507: SET-MACRO-CHARACTER, GET-MACRO-CHARACTER, the three
       functions for what a `#` begins, and SET-SYNTAX-FROM-CHAR. 33
-      tests stop at one of them.
+      tests stop at one of them. Settled in 0.0.215.
     - #468: `*PRINT-CASE*` and the other variables of the printer. The
       printer writes a name as `*PRINT-CASE*` would at `:UPCASE`.
   - DESIGN.md says what I chose for readtables, and why.
@@ -8205,7 +8207,7 @@ Infrastructure, done:
       a restart.
     - #510: a `setq` of `*READ-BASE*` at a prompt reaches the files that
       the system loads for itself. Jaid fails to start then.
-    - `*PRINT-CIRCLE*` is #439, `*READ-DEFAULT-FLOAT-FORMAT*` is #408,
+    - `*PRINT-CIRCLE*` is #439 (done in 0.0.229), `*READ-DEFAULT-FLOAT-FORMAT*` is #408,
       and the pretty printer's five variables are #201. The suite has
       170 tests that name one of the seven and do not pass.
   - DESIGN.md says what I chose for the printer's variables, and why.
@@ -9278,7 +9280,8 @@ Infrastructure, done:
   - **What it leaves.** A layout for code (#558), a method of
     PRINT-OBJECT that writes to the printer's line (#559), structures
     and arrays over several lines (#560), and the column of a stream
-    that is no string stream (#561). `*PRINT-CIRCLE*` is #439.
+    that is no string stream (#561). `*PRINT-CIRCLE*` is #439 (done in
+    0.0.229; the pretty printer's own labels are #620).
   - **What it costs.**
     - The world loads in 850 ms where 0.0.179's loads in 820. It has
       146 functions and 3 macros more. lisp/boot.lisp has three
@@ -10151,6 +10154,435 @@ Infrastructure, done:
   when one of them is. Issue #594.
   - Checks: an entry in tools/session.txt and a compiled text in the
     self-test. 3 planted mistakes, all noticed.
+
+- **Macro characters** (2026-12-19, version 0.0.215). A program gives
+  a character a function of its own, or the meaning of another
+  character: SET-MACRO-CHARACTER, GET-MACRO-CHARACTER,
+  MAKE-DISPATCH-MACRO-CHARACTER, SET-DISPATCH-MACRO-CHARACTER,
+  GET-DISPATCH-MACRO-CHARACTER and SET-SYNTAX-FROM-CHAR. Issue #507.
+  - A readtable has a table of what single characters mean. The reader
+    in C asks it at every character (`meaning_under` in
+    kernel/lisp/read.c). A readtable that was told nothing has no
+    table, and the reader goes as it did.
+  - The reader reads a text, and a function wants a stream. For a
+    function of Lisp's the reader calls `%READER-MACRO`, which makes a
+    stream that stands behind the character, and the reader goes on
+    from where the function left that stream.
+  - A character that is given the function of `(`, `)`, `'`, `"`, `;`,
+    a backquote, a comma or `#` does that character's work in C.
+    GET-MACRO-CHARACTER gives a name for each of the eight, as SBCL
+    does.
+  - The printer puts a name between bars when the readtable makes
+    something else of one of its characters. PEEK-CHAR, READ and
+    READ-DELIMITED-LIST go by the readtable. So do the prompt and LOAD.
+  - 48 tests of the ANSI suite pass that did not: 37 on the reader, six
+    that ask for the names, three of LOAD and COMPILE-FILE and two of
+    PEEK-CHAR. The chapter on system construction passes whole. 82
+    more tests of SET-SYNTAX-FROM-CHAR run and pass, under names that
+    the count does not know: the suite names them by CHAR-NAME, which
+    is `REVERSE_SOLIDUS` in SBCL for a character that has no name here.
+  - What it leaves: what a function reads with READ knows nothing of
+    the labels and of the backquote around it, the function gets a
+    stream of the reader's making, and it may be called twice for one
+    place (#611). The terminal and the editor colour parentheses by
+    the standard characters (#612). A readtable that is set at the
+    prompt reaches the files that the system loads for itself, as
+    `*READ-BASE*` does (#510).
+  - Checks: 36 new entries in tools/language.txt, all answered alike
+    by SBCL; five in tools/session.txt, one of them a form that is
+    typed over three lines under a readtable of the prompt's own;
+    ten compiled texts in the self-test; a session in the manual. Of
+    49 mistakes planted in the code one at a time, these notice 47,
+    and the other two change no answer.
+
+- **Twenty-nine tests that were answered otherwise** (2026-12-19,
+  version 0.0.216). The ANSI suite has tests that ClaraOS evaluated to
+  the end and answered with other values than they name. Issue #402.
+  - COMPILE answers three values, as COMPILE-FILE does: the function or
+    the name, whether anything warned, and whether anything warned that
+    was no STYLE-WARNING.
+  - MULTIPLE-VALUE-SETQ writes a name of SYMBOL-MACROLET's as SETF
+    writes a place, and answers the first value when it has no
+    variable.
+  - INCF and DECF read the place after the amount is evaluated:
+    `(incf x (setf x 1))` is 2.
+  - COUNT with `:from-end` asks the test and the key about the last
+    element first.
+  - EXPORT takes a symbol that the package only inherits, which becomes
+    one of the package's own first.
+  - A method's parameters go with its generic function's in `&rest` and
+    `&key` too (CLHS 7.6.4). CALL-NEXT-METHOD refuses arguments that
+    other methods fit than fit the call's.
+  - TYPE-OF gives the class itself when FIND-CLASS does not find the
+    class under its name, and STRUCTURE-OBJECT is of the class
+    STRUCTURE-CLASS.
+  - 46 tests of the ANSI suite pass that did not: 29 of the issue's
+    82, and 17 more that asked for the same things, eight of DEFMETHOD
+    and ADD-METHOD, five of COUNT and four of the packages. 64 of the
+    82 pass now.
+  - What it leaves, of the issue's 82 tests: four of SLOT-EXISTS-P
+    (#592), `DEFGENERIC.32` (#268), `EXPORT.5` (#534), `DCF-FUNS`,
+    which wants GET-SETF-EXPANSION (#513), ten that want a vector of
+    the element type NIL to be a string (#613), and
+    `COERCE.ERROR.10` (#614).
+  - Checks: 16 new entries in tools/language.txt, all answered alike
+    by SBCL. They notice each of 17 mistakes planted in the code one
+    at a time.
+
+- **A vector inside a backquote** (2026-12-19, version 0.0.217). The
+  reader takes a vector inside a backquote, with a comma in it or
+  without one: `` `#(1 ,x) `` is the vector of 1 and the value of `x`.
+  Issue #587.
+  - The vector is read as the standard says it:
+    `` `,(apply #'vector `(1 ,x)) ``. The evaluator and the compiler
+    know nothing new, and both printers write the form back as
+    `` `#(1 ,X) ``. With a number before it, `` `#3(a ,x) ``, the last
+    item fills the rest when the form is evaluated.
+  - A vector without a comma is made anew at every evaluation too, as
+    SBCL makes it and as a list inside a backquote is. A structure and
+    an array of several dimensions without a comma are the objects that
+    a quote gives.
+  - 16 tests of the ANSI suite pass that did not: the seven
+    PRINT.BACKQUOTE.RANDOM tests, and nine of the types, whose lists
+    the suite makes with a backquote that holds a vector.
+  - What it leaves: a structure and an array of several dimensions
+    with a comma in them inside a backquote are refused
+    (#615).
+  - Checks: nine new entries in tools/language.txt, all answered
+    alike by SBCL; one in tools/session.txt, typed at a prompt and
+    written by the pretty printer; eight texts for the reader and two
+    for the evaluator in the self-test, and a compiled one. They
+    notice each of 15 mistakes planted in the code one at a time.
+
+- **CCASE, CTYPECASE and `*BREAK-ON-SIGNALS*`** (2026-12-19, version
+  0.0.218). The three names of the chapter on conditions that were not
+  there. Issue #435.
+  - `(ccase place clause...)` and `(ctypecase place clause...)` are
+    ECASE and ETYPECASE for a place, with the restart STORE-VALUE: what
+    it is invoked with goes into the place, and the clauses are gone
+    through again. The forms inside the place are evaluated once, as
+    SBCL evaluates them, so the value goes where the key came from.
+  - ECASE and ETYPECASE signal a TYPE-ERROR, as the standard says,
+    where they signalled a SIMPLE-ERROR: the datum is the key, and the
+    expected type is `(member key...)` or `(or type...)`. T and
+    OTHERWISE in the place of a clause's keys are keys in ECASE and
+    CCASE, which have no clause for the rest.
+  - `*BREAK-ON-SIGNALS*` is a type, NIL at first. A condition of that
+    type comes to BREAK before any handler is asked, whether SIGNAL,
+    ERROR or WARN signals it or the kernel does, and CONTINUE goes on
+    to the handlers. The variable is NIL while BREAK has the program.
+  - 64 tests of the ANSI suite pass that did not: 32 of CCASE, 16 of
+    CTYPECASE, 11 of ECASE and two of ETYPECASE, which wanted the
+    TYPE-ERROR, and three of the symbols.
+  - Checks: 16 new entries in tools/language.txt, all answered alike
+    by SBCL; four in tools/session.txt, three of them in the debugger;
+    two compiled texts in the self-test. They notice each of 20
+    mistakes planted in the code one at a time.
+
+- **Places of a program's own** (2026-12-19, version 0.0.219). A
+  program says how a place of its own is read and written:
+  DEFINE-SETF-EXPANDER, GET-SETF-EXPANSION, DEFINE-MODIFY-MACRO and the
+  long form of DEFSETF. Issue #513; DESIGN.md, "Places of a program's
+  own".
+  - The issue's second way. SETF and the macros that read a place and
+    write it ask for a program's expander first, and keep their own
+    ways for the places of the language. INCF, PUSH, POP, ROTATEF,
+    SHIFTF, PSETF, REMF, CCASE and the rest know a program's places
+    without a change of their own.
+  - GET-SETF-EXPANSION gives the five values of any place. For a place
+    of the language's the form that writes it is a SETF of the place
+    with its inner forms in variables, and for a name that only a
+    function `(setf name)` writes it is a call of `#'(setf name)`.
+  - The long DEFSETF takes its lambda list as a function's, with
+    `&optional`, `&rest` and `&key`, and several new values. Its body
+    stands in a block of the reader's name and closes over what is
+    around the DEFSETF.
+  - A text in a DEFSETF or a DEFINE-SETF-EXPANDER is what
+    `(documentation name 'setf)` gives.
+  - 34 tests of the ANSI suite pass that did not. The issue's 32 all
+    pass, 30 of them newly, and with them `DCF-FUNS`, which #402 left
+    for this, `DCF-MACROS` and two of DOCUMENTATION's for SETF.
+  - What it leaves: `(values ...)`, `(the ...)` and `(apply ...)` are
+    no places (#616).
+  - Checks: 36 new entries in tools/language.txt, all answered alike
+    by SBCL; one in tools/session.txt, a file that defines three
+    places and is compiled by them; a compiled text in the self-test.
+    They notice each of 27 mistakes planted in the code one at a time.
+- **Compiler macros** (2026-12-19, version 0.0.220).
+  DEFINE-COMPILER-MACRO and COMPILER-MACRO-FUNCTION, and a compiler
+  that asks them. Issue #514; DESIGN.md, "Compiler macros".
+  - The issue's second way. The compiler asks a name's compiler macro
+    where it converts a call of the name's function for everybody,
+    written `(name ...)` or `(funcall #'name ...)`, and compiles what
+    the macro gives. A macro that gives the call back gets the call
+    compiled.
+  - It does not ask where a declaration says `(notinline name)`, nor
+    for a function or a macro of FLET, LABELS or MACROLET.
+    `(declaim (notinline name))` says it for the whole world, and
+    `(declare (inline name))` takes that back for one body. Both
+    declarations were read and dropped before.
+  - A function `(setf name)` can have one. Its macro gets the call as
+    the standard writes it, `(funcall #'(setf name) new ...)`, also for
+    a SETF of the place.
+  - A kernel compiles what is typed at the prompt, so a compiler macro
+    counts there. The evaluator never asks one.
+  - A compiler macro that signals an error makes its call fail when
+    the call runs, as a macro's does. SBCL warns and compiles the call.
+  - COMPILE-FILE evaluates a DEFINE-COMPILER-MACRO as it meets it and
+    writes it into the compiled file, as it does a DEFMACRO. A compiled
+    file holds forms, which LOAD compiles: the functions of the file
+    are compiled by its compiler macros as the file is loaded.
+  - 22 tests of the ANSI suite pass that did not: the 11 of
+    DEFINE-COMPILER-MACRO, five of DOCUMENTATION, PROCLAIM.ERROR.4 and
+    .5, and four of the symbols. The issue's 18 are among them.
+  - Checks: 14 new entries in tools/language.txt, all answered alike
+    by SBCL; eight in tools/session.txt, among them a file that is
+    compiled by its own compiler macro; a compiled text in the
+    self-test. They notice each of 22 mistakes planted in the code one
+    at a time.
+- **DEFINE-SYMBOL-MACRO** (2026-12-19, version 0.0.221). A name that
+  stands for a form everywhere, as SYMBOL-MACROLET makes one for a
+  body. Issue #511.
+  - The issue's second way: a flag on the symbol beside the form on
+    its property list. A name that is no symbol macro costs the
+    evaluator the look at one bit, and only where no frame binds the
+    name and it is not special.
+  - The evaluator, SETQ and MACROEXPAND-1 know such a name, and the
+    compiler asks MACROEXPAND-1. SETF, INCF, PUSH, ROTATEF, PSETQ and
+    MULTIPLE-VALUE-SETQ write the form as a place, since they ask
+    MACROEXPAND-1 too.
+  - A binding hides it: LET, a parameter, SYMBOL-MACROLET.
+  - A special variable or a constant cannot become a symbol macro,
+    which is a PROGRAM-ERROR as in SBCL, and DEFVAR, DEFPARAMETER and
+    DEFCONSTANT refuse a name that is one. SBCL's DEFCONSTANT takes
+    such a name and makes it a constant.
+  - MACROEXPAND-1 gives the form as it was written. The evaluator
+    works on a copy, where it keeps the expansions of macro calls.
+  - COMPILE-FILE evaluates a DEFINE-SYMBOL-MACRO as it meets it and
+    writes it into the compiled file.
+  - Five tests of the ANSI suite pass that did not: the three of
+    DEFINE-SYMBOL-MACRO.ERROR, EVAL-AND-COMPILE-MACROS and the symbol.
+  - Checks: 17 new entries in tools/language.txt, all answered alike
+    by SBCL; 11 in tools/session.txt, among them a file that defines
+    a name for a form and is compiled by it; a compiled text in the
+    self-test. They notice each of 18 mistakes planted in the code one
+    at a time.
+- **`*MACROEXPAND-HOOK*`** (2026-12-19, version 0.0.222). The
+  function that every expansion goes through. Issue #512; DESIGN.md,
+  "`*MACROEXPAND-HOOK*`".
+  - The issue's second way: every expansion calls the hook, with the
+    function that expands, the form and the environment. MACROEXPAND-1
+    and MACROEXPAND, the evaluator, and the compiler for a macro, a
+    macro of MACROLET, a compiler macro and a name that stands for a
+    form.
+  - The variable holds the symbol FUNCALL to begin with, as in SBCL.
+    While it holds that or the function, an expansion pays the look at
+    one variable.
+  - A kernel compiles what is typed, so a hook hears of a form's
+    macros while the form is compiled, before it runs. A hook that is
+    bound inside the form hears of what MACROEXPAND, EVAL and COMPILE
+    expand under it.
+  - One test of the ANSI suite passes that did not, the symbol.
+  - Checks: 11 new entries in tools/language.txt, all answered alike
+    by SBCL; 14 in tools/session.txt; two texts in the self-test, one
+    of them for the evaluator alone. They notice each of 12 mistakes
+    planted in the code one at a time.
+- **The two readers of ARITHMETIC-ERROR** (2026-12-19, version
+  0.0.223). A division by zero says which function divided and the two
+  numbers it had. Issue #523.
+  - The issue's first way: ARITHMETIC-ERROR has the slots OPERATION
+    and OPERANDS, with ARITHMETIC-ERROR-OPERATION and
+    ARITHMETIC-ERROR-OPERANDS to read them. /, FLOOR, TRUNCATE,
+    CEILING, ROUND, their four kin with an F, MOD and REM fill both
+    for a division by zero (`lisp_dividing` and
+    `lisp_division_by_zero`, kernel/lisp/eval.c), and EXPT does for
+    zero to a negative power.
+  - The operation is the function that the program called, with the
+    numbers it gave: `(floor 7 0)` says FLOOR and `(7 0)`, also for a
+    ratio, a float and a complex number. SBCL says / for FLOOR and MOD
+    of integers, its own inner numbers for a ratio, and NIL for a float
+    on a Mac. For / of integers and for EXPT the two agree.
+  - Every other arithmetic error answers NIL to both: an overflow, and
+    the division by zero of `(log 0)`. SBCL 2.6.10 on a Mac says the
+    same; SBCL 2.6.0 on Linux says LOG and `(0)`.
+  - Nine tests of the ANSI suite pass that did not: seven of
+    ARITHMETIC-ERROR and its two readers, and the two symbols.
+  - Checks: 19 new entries in tools/language.txt, all answered alike
+    by SBCL; five in tools/session.txt; one text in the self-test.
+    They notice each of 16 mistakes planted in the code one at a time.
+- **SLEEP with a part of a second** (2026-12-19, version 0.0.224).
+  `(sleep 0.5)` waits half a second, where it was refused. Issue #409.
+  - SLEEP takes a real number that is not negative: an integer, a
+    ratio or a float. The timer counts a hundred ticks to a second,
+    and a time between two ticks lasts until the later one: `(sleep
+    1/3)` waits 34 ticks, and `(sleep 1/1000)` one.
+  - A float is taken as the rational that it is (`ticks_of`,
+    kernel/lisp/thread.c), so nothing is lost before the rounding.
+  - `clara:wait-event` takes its milliseconds through the same
+    function, and a part of a millisecond with them.
+  - A time below zero, and what is no real number, are TYPE-ERRORs as
+    before; the type they want is `(REAL 0 1099511627776)` now.
+  - 12 tests of the ANSI suite pass that did not: SLEEP.2 to .13,
+    which sleep a ratio or a float.
+  - Checks: 15 new entries in tools/language.txt, all answered alike
+    by SBCL; five in tools/session.txt; one compiled text in the
+    self-test. Eight
+    mistakes planted in the change were all noticed, seven by those
+    and one, in what CLARA:WAIT-EVENT waits, by the session.
+- **A bound that names no part is a TYPE-ERROR** (2026-12-19, version
+  0.0.225). A program can tell a wrong `:start` or `:end` by its type.
+  Issue #488, the half of #473 that stayed open.
+  - The issue's second way: the condition is a TYPE-ERROR of the bound
+    that is wrong. The start is one of the integers from 0 to the
+    length; when it is, the end is the one that is wrong, and it had
+    to be an integer from the start to the length. `(subseq "abc" 2
+    5)` has the datum 5 and the type `(INTEGER 2 3)`, as ELT has the
+    places of a sequence for its type.
+  - SBCL signals a TYPE-ERROR for each as well, with the pair of
+    bounds for its datum when the two do not fit, and one bound when
+    it can be no index. A handler that asks for the type of condition
+    sees no difference; one that reads the datum does.
+  - Every function with `:start` and `:end` comes through `%no-part`
+    (lisp/boot.lisp) or `no_part` (kernel/lisp/builtin.c), a string's
+    part and the comparisons of strings. MAKE-STRING-INPUT-STREAM and
+    PARSE-NAMESTRING have words of their own and the same condition.
+    The words of every refusal are the ones that were.
+  - A list that a function walks and never measures has no upper end
+    in its type: `(INTEGER 0)`.
+  - 24 tests of the ANSI suite pass that did not: 12 of FILL, eight of
+    WRITE-SEQUENCE and four of READ-SEQUENCE. The issue named the
+    first four.
+  - Checks: 12 new entries in tools/language.txt with 108 forms, all
+    answered alike by SBCL; four in tools/session.txt; one compiled
+    text in the self-test. They notice each of 17 mistakes planted in
+    the code one at a time.
+- **Where a program runs** (2026-12-19, version 0.0.226). The seven
+  functions of the environment that were not there. Issue #584.
+  - The issue's first way: each answers from what the system knows.
+    MACHINE-TYPE is `"ARM64"` or `"X86-64"`, the name that
+    `*FEATURES*` has for the machine. SOFTWARE-TYPE and
+    SOFTWARE-VERSION are `"ClaraOS"` and the kernel's version, as the
+    two LISP-IMPLEMENTATION functions answer: the system is the
+    software.
+  - MACHINE-VERSION, MACHINE-INSTANCE, SHORT-SITE-NAME and
+    LONG-SITE-NAME answer NIL, which the standard lets them. Nobody
+    has told the system which processor it runs on, which computer
+    that is or where it stands. Asking the processor and the owner is
+    the issue's second way (#617).
+  - All seven are primitives (kernel/lisp/builtin.c), and an argument
+    is a PROGRAM-ERROR.
+  - 21 tests of the ANSI suite pass that did not: two for each of the
+    seven functions, and the seven symbols.
+  - Checks: 10 new entries in tools/language.txt, all answered alike
+    by SBCL; two in tools/session.txt; one text in the self-test, with
+    an answer for each architecture. Seven mistakes planted in the
+    change were all noticed.
+
+- **GET-INTERNAL-RUN-TIME** (2026-12-19, version 0.0.227). How long
+  the calling thread has been at work. Issue #585.
+  - The issue's first way: the time of the thread that asks. Every
+    tick of the timer counts for the thread that it finds running
+    (`thread_tick`, kernel/thread.c), and the function gives that
+    thread's count, in the units of GET-INTERNAL-REAL-TIME, a hundred
+    to the second.
+  - What a thread waited is not in it: asleep, for a lock, for a key
+    or for its turn. The collector's work is in the time of the thread
+    that it ran in.
+  - A tick counts whole for the thread that it finds. Work that lasts
+    is timed right to a tick or two; work that always ends between two
+    ticks goes uncounted.
+  - TIME still says the clock's time alone.
+  - Five tests of the ANSI suite pass that did not: the four of
+    GET-INTERNAL-RUN-TIME and the symbol.
+  - Checks: eight new entries in tools/language.txt, all answered
+    alike by SBCL, a sleep that costs no run time and a loop that
+    does among them; one in tools/session.txt; one compiled text in
+    the self-test. They notice each of four mistakes planted in the
+    code one at a time.
+- **DRIBBLE, ED and INSPECT** (2026-12-20, version 0.0.228). Three
+  tools for a person at a prompt. Issue #586.
+  - `(inspect object)` is a DESCRIBE that asks, at the prompt and on
+    `*QUERY-IO*`. It numbers the parts of the object: the elements of
+    a list or a vector, the slots of a structure or an instance, the
+    entries of a hash table, what a symbol has. A number looks at a
+    part, U goes back up, S with a number and a form sets a part, Q
+    ends it.
+  - `(dribble "file")` records the prompt that called it: for a
+    window's prompt, that window. The record is two streams in the
+    place of `*STANDARD-INPUT*` and `*STANDARD-OUTPUT*`, so the
+    listener is as it was. The file is added to, as SBCL adds to it.
+    `(dribble)` with no record open does nothing, where SBCL signals
+    an error.
+  - `(ed)` and `(ed "file")` open Emma in a thread and a window of its
+    own, as the launcher does, and answer with the thread. The prompt
+    does not wait.
+  - What it leaves: `(ed 'name)` is refused, since nothing keeps the
+    text that defined a function (#618). The debugger's
+    lines and a warning are not in a record, and INSPECT shows no
+    parts of an array of several dimensions (#619).
+  - Nine tests of the ANSI suite pass that did not: the three symbols,
+    INSPECT.ERROR.1 and .2, DRIBBLE.ERROR.1, ED.ERROR.1,
+    DOCUMENTATION.FUNCTION.T.9, and CL-FUNCTION-SYMBOLS.1, which asks
+    that every function of the standard is one: they all are now.
+  - Checks: six new entries in tools/language.txt, all answered alike
+    by SBCL; 13 in tools/session.txt: a record of two parts, an
+    inspection that walks into a structure and sets a slot, and Emma
+    opened twice. 21 mistakes planted in the change were all noticed,
+    18 of them by the session.
+- **`*PRINT-CIRCLE*`** (2026-12-20, version 0.0.229). The printer
+  writes back what the reader takes since 0.0.113: `#1=` and `#1#`.
+  Issue #439.
+  - With the variable true, an object that is in a text more than once
+    is written the first time, behind `#1=`, and is `#1#` after that.
+    `(let ((x (list 1))) (list x x))` is `(#1=(1) #1#)`, and a list
+    that is its own rest is `#1=(1 2 . #1#)`: it has an end, and it
+    reads back as it was.
+  - The printer in C goes through the object once before it writes,
+    by the same steps and with nothing written, and keeps what it
+    comes to in a table (kernel/lisp/print.c). Every round of a piece
+    of writing does both, so the rounds agree.
+  - What gets a label is what SBCL gives one: every object but a
+    number, a character and a symbol that is in a package. So a
+    string does, and a symbol in no package.
+  - `*PRINT-CIRCLE*` starts as NIL. WRITE and WRITE-TO-STRING take
+    `:CIRCLE`, WITH-STANDARD-IO-SYNTAX binds the variable to NIL, and
+    what a condition says is written without labels, like the
+    printer's other variables have it there.
+  - The pretty printer gives out no labels. While the variable is
+    true it asks the printer whether the outermost object holds
+    something twice, and hands such an object over whole: one line,
+    written as the printer writes a list.
+  - What it leaves: the pretty printer's own labels, and a method of
+    PRINT-OBJECT, whose parts are a text of their own (#620).
+  - 25 tests of the ANSI suite pass that did not: the issue's three
+    of PRINT.CONS, PRINT.VECTOR.CIRCLE.1 and PRINT.ARRAY.CIRCLE.1;
+    PRINT.CONS.RANDOM.2, which writes lists that lead into themselves
+    at random and reads them back; nine that bind the variable; eight
+    of the pretty printer, which expect the text that the printer
+    writes; WITH-STANDARD-IO-SYNTAX.5 and the symbol. PPRINT-POP.7 and
+    .8 want labels inside a block (#620).
+  - Checks: 30 new entries in tools/language.txt, all answered alike
+    by SBCL; eight in tools/session.txt; one compiled text in the
+    self-test, and two older ones that said the variable was not
+    there. Of 21 mistakes planted in the change, these noticed
+    20 at once; the 21st, a table that forgot what it held when it
+    grew, passed until an entry stopped naming the object a third
+    time.
+  - All twenty-three pieces from 0.0.207 on together: the ANSI suite
+    passes 21,174 of 21,953 tests (0.0.206: 20,656): 518 more, none
+    fewer. The host tests have 140,665 checks. The first x86_64 boot
+    takes 102 s on the Mac, and main's 96 s the same hour: the
+    self-test has 37 texts more. The boot that collects at every safe
+    point, emulated, takes 1,136 and 1,139 s, and main's 1,050 and
+    1,056 s: 8% more, for 5% more collections in a world that has 113
+    functions more. 500 collections take 2,410 ms, and main's 2,350,
+    three boots of each: no more apart than one boot is from the next.
+    With the kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass. The last runs caught three things
+    that the checks of the pieces had not: lisp/clos.lisp named
+    functions of the kernel where SBCL reads it, a structure of the
+    session had the name of a class in tools/objects.txt, and two
+    examples of the manual had names of later examples.
 
 Infrastructure, for sessions with budget left over:
 
@@ -13236,12 +13668,13 @@ No milestone yet, to be picked up when they start to matter:
   the text of an error. Lists still nest 64 deep at most for the reader
   and the printer (`LISP_DEPTH`).
 - The printer stops after 65536 objects, with three dots, which is what
-  ends a list that leads back into itself. There is no `*print-circle*`
-  (#439). Nine of the other printer variables are here since 0.0.155
+  ends a list that leads back into itself. With `*print-circle*` true
+  such a list is written with labels and has an end (0.0.229, #439). Nine of the other printer variables are here since 0.0.155
   ("The printer goes by its variables" above), and the pretty printer's
   five since 0.0.180 ("The pretty printer" above).
 - The reader refuses `#.`, `#nR`, `#*`, `#C`, `#P`, `#S` and `#n=`, and a
-  vector inside a backquote.
+  vector inside a backquote. (A vector inside a backquote is read since
+  0.0.217, "A vector inside a backquote" below.)
 - DEFUN, DEFMACRO, DEFVAR, DEFPARAMETER, DEFCONSTANT, LAMBDA,
   MULTIPLE-VALUE-BIND and HANDLER-CASE are special forms here and macros
   in Common Lisp, so MACROEXPAND-1 leaves them as they are.

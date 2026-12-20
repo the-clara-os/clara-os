@@ -61,6 +61,7 @@ struct thread {
     unsigned locks;        /* how many it holds */
     uint8_t waits;         /* it is in thread_wait, and thread_wake can end that */
     uint8_t woken;         /* thread_wake was called for it, and it has not looked yet */
+    uint64_t ran;          /* how many ticks of the timer found it running */
 };
 
 /* The first thread is the flow of control that kmain started in, on the
@@ -164,6 +165,7 @@ void thread_switch(struct frame *f)
  * sleepers whose tick has come, and end the running thread's turn. */
 void thread_tick(uint64_t now)
 {
+    g_current->ran++; /* the tick came while this one had the processor: its time at work, to a tick */
     while (g_sleepers && g_sleepers->wake <= now) {
         struct thread *t = g_sleepers;
 
@@ -466,6 +468,11 @@ const char *thread_name(void)
 struct thread *thread_self(void)
 {
     return g_current;
+}
+
+uint64_t thread_run_ticks(void)
+{
+    return g_current->ran;
 }
 
 static void idle(void *arg)

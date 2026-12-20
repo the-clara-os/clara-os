@@ -50,10 +50,10 @@
           find-method remove-method add-method ensure-generic-function
           define-method-combination call-method make-method method-qualifiers
           invalid-method-error method-combination-error method-combination standard
-          class-of find-class class-name typep type-of typecase etypecase
+          class-of find-class class-name typep type-of typecase etypecase ctypecase
           subtypep deftype check-type coerce upgraded-complex-part-type
           unsigned-byte signed-byte simple-vector simple-array simple-string
-          print-object print-unreadable-object documentation describe describe-object
+          print-object print-unreadable-object documentation describe describe-object inspect ed
           standard-object standard-class built-in-class structure-class structure-object class
           generic-function standard-generic-function method standard-method
           number real integer fixnum bignum ratio symbol keyword boolean
@@ -164,6 +164,19 @@
 
   (defun printed-by-method (name)
     (setf (get name 'cl::%printed) t))
+
+  ;; The TYPE-ERROR of a key that no clause is for, the same with the
+  ;; restart STORE-VALUE around it, and a place as bindings for the forms
+  ;; inside it and a form that reads it: ECASE and CCASE have all three
+  ;; (lisp/boot.lisp).
+  (defun no-clause (value form kind items)
+    (cl::%no-clause value form kind items))
+
+  (defun no-clause-for (place value form kind items)
+    (cl::%no-clause-for place value form kind items))
+
+  (defun place-parts (place environment)
+    (cl::%place place environment))
 
   ;; What the printer itself writes of an object, for the method that a
   ;; program's method hands on to. The printer bound its variables for the
@@ -510,7 +523,11 @@
 ;; fits a word, which is a FIXNUM, and BIGNUM of a longer one: the two
 ;; classes below INTEGER, and every integer is of one of them.
 (defun class-of-kind (kind object)
-  (cond ((eq kind 'class) (or (class-metaclass object) (find-class (class-kind object))))
+  (cond ((eq kind 'class)
+         (cond ((class-metaclass object))
+               ;; STRUCTURE-OBJECT is a class of structures, though no DEFSTRUCT made it.
+               ((eq object (get 'structure-object '%class)) (find-class 'structure-class))
+               (t (find-class (class-kind object)))))
         ((eq kind 'integer) (get 'fixnum '%class))
         ;; A stream says which of the classes below STREAM it is of, when it is of one (lisp/boot.lisp).
         #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) '%class))
@@ -1379,7 +1396,8 @@
 ;; kind of character. A function that is compiled is a
 ;; COMPILED-FUNCTION. A complex number says what its parts are: (COMPLEX
 ;; RATIONAL), (COMPLEX SINGLE-FLOAT) or (COMPLEX DOUBLE-FLOAT). Anything
-;; else is of the class that it is an instance of, by that class's name.
+;; else is of the class that it is an instance of, by that class's name,
+;; and the class itself when FIND-CLASS does not find it under its name.
 (defun type-of (object)
   (let ((kind (kind-of object)))
     (cond ((eq kind 'integer)
@@ -1411,7 +1429,10 @@
                    ((eq elements 'bit) (list (if simple 'simple-bit-vector 'bit-vector) (car dimensions)))
                    ((and simple (eq elements t)) (list 'simple-vector (car dimensions)))
                    (t (list 'vector elements (car dimensions))))))
-          (t (class-name (class-of object))))))
+          (t (let* ((class (class-of object)) (name (class-name class)))
+               (if (and name (symbolp name) (eq (get name '%class) class))
+                   name
+                   class))))))
 
 (defun type-clauses (value clauses)
   (mapcar (lambda (clause)
@@ -1426,11 +1447,36 @@
     `(let ((,value ,key))
        (cond ,@(type-clauses value clauses)))))
 
+;; The types that the clauses of an ETYPECASE or a CTYPECASE are for.
+(defun clause-types (clauses)
+  (remove-if (lambda (type) (or (eq type t) (eq type 'otherwise))) (mapcar #'car clauses)))
+
+;; (etypecase key clause...) is TYPECASE, and a key that no clause is for
+;; is a TYPE-ERROR: the type that was expected is (OR type...), with the
+;; type of every clause.
 (defmacro etypecase (key &rest clauses)
   (let ((value (gensym)))
     `(let ((,value ,key))
        (cond ,@(type-clauses value clauses)
-             (t (error "~S fell through an ETYPECASE form" ,value))))))
+             (t (error (no-clause ,value "an ETYPECASE" 'or ',(clause-types clauses))))))))
+
+;; (ctypecase place clause...) is ETYPECASE for a place, with the restart
+;; STORE-VALUE as CCASE has it (lisp/boot.lisp): what the restart is
+;; invoked with is stored in the place, and the clauses are gone through
+;; again. The forms inside the place are evaluated once.
+(defmacro ctypecase (place &rest clauses &environment environment)
+  (multiple-value-bind (bindings read) (place-parts place environment)
+    (let ((value (gensym)) (block (gensym)) (again (gensym)))
+      `(let* ,bindings
+         (block ,block
+           (tagbody
+             ,again
+             (return-from ,block
+               (let ((,value ,read))
+                 (cond ,@(type-clauses value clauses)
+                       (t (setf ,read (no-clause-for ',place ,value "a CTYPECASE" 'or
+                                                     ',(clause-types clauses)))
+                          (go ,again)))))))))))
 
 ;;; Instances and their slots
 
@@ -1724,6 +1770,32 @@
                                 keys))))))
     keys))
 
+;; The keywords that a lambda list names after &KEY.
+(defun named-keys (lambda-list)
+  (let ((keys nil) (stage 0))
+    (dolist (parameter lambda-list (reverse keys))
+      (cond ((eq parameter '&key) (setq stage 1))
+            ((member parameter '(&allow-other-keys &aux)) (setq stage 2))
+            ((= stage 1)
+             (let ((spec (if (consp parameter) (car parameter) parameter)))
+               (push (if (consp spec) (car spec) (intern (symbol-name spec) (find-package "KEYWORD"))) keys)))))))
+
+;; Whether a lambda list takes more arguments than its parameters have
+;; names for: it says &REST or &KEY.
+(defun takes-more-p (lambda-list)
+  (if (or (member '&rest lambda-list) (member '&body lambda-list) (member '&key lambda-list)) t nil))
+
+;; Whether the parameters of a method go with those of its generic function
+;; in what comes after the ones that can get an argument (CLHS 7.6.4):
+;; when one of the two says &REST or &KEY, the other says one of them too,
+;; and the method takes every keyword that the generic function names, by
+;; naming it, with &ALLOW-OTHER-KEYS, or with a &REST and no &KEY.
+(defun goes-with-p (lambda-list generic-list)
+  (let ((keys (parameter-keys lambda-list)))
+    (and (eq (takes-more-p lambda-list) (takes-more-p generic-list))
+         (or (not (listp keys))
+             (every (lambda (key) (member key keys)) (named-keys generic-list))))))
+
 ;; The parameters of a generic function that a method makes because there
 ;; is none, from the method's own: the ones that must get an argument, the
 ;; names of the ones that can, a &REST with its name, and &KEY by itself
@@ -1849,7 +1921,8 @@
         (unsaid (standard-generic-function-unsaid generic)))
     (unless (or unsaid
                 (and (= (car counts) (standard-generic-function-required generic))
-                     (= (cadr counts) (standard-generic-function-optional generic))))
+                     (= (cadr counts) (standard-generic-function-optional generic))
+                     (goes-with-p lambda-list (standard-generic-function-lambda-list generic))))
       (error "a method of ~S with the parameters ~S: the generic function has ~S"
              name lambda-list (standard-generic-function-lambda-list generic)))
     (let ((combination (find-combination (standard-generic-function-combination generic))))
@@ -1972,6 +2045,17 @@
     (cond ((functionp first) (funcall first arguments))
           ((standard-method-next first) (apply (standard-method-function first) arguments chain arguments))
           (t (apply (standard-method-function first) arguments)))))
+
+;; The arguments that CALL-NEXT-METHOD was given in place of the method's
+;; own. The methods that fit them have to be the ones that fit the call's,
+;; in the same order (CLHS, CALL-NEXT-METHOD): the next method is one of
+;; those, and may be none that the new arguments are for.
+(defun other-arguments (chain arguments again)
+  (let ((generic (standard-method-generic-function (car chain))))
+    (unless (equal (applicable generic again) (applicable generic arguments))
+      (error "CALL-NEXT-METHOD was given ~S in a method of ~S: other methods fit those arguments than fit ~S, which the call had"
+             again (standard-generic-function-name generic) arguments))
+    again))
 
 (defun call-next (chain arguments)
   (if (cdr chain)
@@ -2450,7 +2534,8 @@
           (let ((arguments (gensym)) (chain (gensym)) (again (gensym)))
             (values `(lambda (,arguments ,chain ,@parameters)
                        ,@declarations
-                       (flet ((call-next-method (&rest ,again) (call-next ,chain (or ,again ,arguments)))
+                       (flet ((call-next-method (&rest ,again)
+                                (call-next ,chain (if ,again (other-arguments ,chain ,arguments ,again) ,arguments)))
                               (next-method-p () (if (cdr ,chain) t nil)))
                          ,inner))
                     t))
@@ -4072,6 +4157,141 @@
   (when (method-combination-descriptions combination)
     (format stream "Its groups of methods:~%")
     (say-rows (method-combination-descriptions combination) stream)))
+
+;;; INSPECT: a DESCRIBE that asks
+;;;
+;;; (inspect object) describes the object and numbers its parts, on
+;;; *QUERY-IO*, and reads lines there until it is told to end. A number
+;;; looks at that part. U goes back to the object that the part was found
+;;; in. S with a number and a form puts the value of the form where that
+;;; part is. Q ends it, and so does the end of what there is to read.
+
+;; The parts of an object. For each: what it is called, or NIL for one
+;; that has only its number; what is there; and the function that puts
+;; another value there, or NIL where nothing can.
+(defun parts (object)
+  (cond ((and (consp object) (proper-length object))
+         (let ((parts nil))
+           (do ((rest object (cdr rest))) ((null rest) (reverse parts))
+             (let ((cell rest))
+               (setq parts (cons (list nil (car cell) (lambda (value) (rplaca cell value))) parts))))))
+        ((consp object)
+         (list (list "its CAR" (car object) (lambda (value) (rplaca object value)))
+               (list "its CDR" (cdr object) (lambda (value) (rplacd object value)))))
+        ((stringp object) nil)
+        ((vectorp object)
+         (let ((parts nil))
+           (dotimes (index (length object) (reverse parts))
+             (let ((index index))
+               (setq parts (cons (list nil (aref object index) (lambda (value) (setf (aref object index) value)))
+                                 parts))))))
+        ((hash-table-p object)
+         (let ((parts nil))
+           (maphash (lambda (key value)
+                      (setq parts (cons (list (prin1-to-string key) value
+                                              (lambda (new) (setf (gethash key object) new)))
+                                        parts)))
+                    object)
+           (reverse parts)))
+        ((typep object 'structure-object)
+         ;; The slots by their places, as DEFSTRUCT wrote them down (lisp/boot.lisp).
+         (let ((name (type-of object)) (parts nil) (place 0))
+           (dolist (slot (cdr (structure-slots name)) (reverse parts))
+             (let ((place* place))
+               (setq parts (cons (list (prin1-to-string slot) (structure-slot object name place*)
+                                       (lambda (value) (set-structure-slot object name place* value)))
+                                 parts)
+                     place (1+ place))))))
+        ((typep object 'standard-object)
+         (let ((parts nil))
+           (dolist (slot (clara.mop:class-slots (class-of object)) (reverse parts))
+             (let ((name (slot-name slot)))
+               (when (slot-boundp object name)
+                 (setq parts (cons (list (prin1-to-string name) (slot-value object name)
+                                         (lambda (value) (setf (slot-value object name) value)))
+                                   parts)))))))
+        ((and object (symbolp object))
+         (append (if (boundp object)
+                     (list (list "its value" (symbol-value object) (lambda (value) (set object value)))))
+                 (if (and (fboundp object) (not (macro-function object)) (not (special-operator-p object)))
+                     (list (list "its function" (symbol-function object) nil)))
+                 (if (symbol-plist object)
+                     (list (list "its property list" (symbol-plist object)
+                                 (lambda (value) (setf (symbol-plist object) value)))))
+                 (if (symbol-package object)
+                     (list (list "its package" (symbol-package object) nil)))))))
+
+(defun say-parts (parts stream)
+  (let ((index 0) (*print-length* 8) (*print-level* 3))
+    (if parts
+        (dolist (part parts)
+          (format stream "~2D: ~@[~A  ~]~S~%" index (car part) (cadr part))
+          (setq index (1+ index)))
+        (format stream "It has no parts to look at.~%"))))
+
+(defun inspect (object)
+  (let ((stream *query-io*) (above nil) (parts nil) (shown nil))
+    (loop
+      (unless shown
+        (setq parts (parts object) shown t)
+        (describe object stream)
+        (say-parts parts stream))
+      (write-string "inspect> " stream)
+      (let* ((line (read-line stream nil))
+             (text (string-trim " " (or line "q")))
+             (word (string-upcase (subseq text 0 (or (position #\Space text) (length text))))))
+        (cond ((string= word "Q")
+               (return (values)))
+              ((string= word ""))
+              ((string= word "U")
+               (if above
+                   (setq object (car above) above (cdr above) shown nil)
+                   (format stream "This is the object that INSPECT began with.~%")))
+              ((every #'digit-char-p word)
+               (let ((part (nth (parse-integer word) parts)))
+                 (if part
+                     (setq above (cons object above) object (cadr part) shown nil)
+                     (format stream "It has no part ~A.~%" word))))
+              ((string= word "S")
+               (handler-case
+                   (multiple-value-bind (index at) (parse-integer text :start 1 :junk-allowed t)
+                     (let ((part (and index (nth index parts))))
+                       (cond ((null part)
+                              (format stream "S takes the number of a part and a form: S 1 'new~%"))
+                             ((null (caddr part))
+                              (format stream "Nothing else can be put where part ~D is.~%" index))
+                             (t
+                              (funcall (caddr part) (eval (read-from-string text t nil :start at)))
+                              (setq shown nil)))))
+                 (error (condition)
+                   (format stream "error: ~A~%" condition))))
+              (t
+               (format stream "A number looks at that part, U goes back up, S sets a part (S 1 'new), Q ends.~%")))))))
+
+;;; ED: the editor
+;;;
+;;; (ed) opens Emma, the editor, with no text, and (ed "file") with the
+;;; text of that file, each in a window and a thread of its own, as the
+;;; launcher starts it (CLARA.WINDOWS:LAUNCH): the prompt is back at once,
+;;; with the thread, which closes the window when it is stopped. The
+;;; windows are another file's, loaded after this one, so LAUNCH is found
+;;; by its name when ED is called. The definition of a function has no
+;;; text that the system kept, and ED says so for the name of one.
+(defun ed (&optional thing)
+  (let* ((windows (find-package "CLARA.WINDOWS"))
+         (launch (and windows (find-symbol "LAUNCH" windows))))
+    (cond ((not (or (null thing) (stringp thing) (pathnamep thing) (symbolp thing)
+                    (and (consp thing) (eq (car thing) 'setf) (consp (cdr thing)) (symbolp (cadr thing))
+                         (null (cddr thing)))))
+           (error 'simple-type-error :datum thing :expected-type '(or null string pathname symbol cons)
+                  :format-control "ED takes the name of a file or of a function, or nothing, and ~S is none"
+                  :format-arguments (list thing)))
+          ((not (or (null thing) (stringp thing) (pathnamep thing)))
+           (error "ED opens a file, and nothing kept the text that defined ~S" thing))
+          ((not (and launch (fboundp launch)))
+           (error "ED opens Emma, the editor, in a window, and this system has no windows"))
+          ((null thing) (funcall launch "Emma"))
+          (t (funcall launch "Emma" (namestring thing))))))
 
 #+clara
 (defun cl::%object-text (object)

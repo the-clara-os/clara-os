@@ -1171,6 +1171,13 @@
   (assert (eq type 'parse-error))
   (make-condition 'clara.parse-tests::said :said said))
 
+;; The TYPE-ERROR of a part that a string has not got, which boot.lisp
+;; makes with a function of its own: here SBCL makes it, with the same
+;; words.
+(defun clara.parse-tests::%type-error (datum expected control &rest arguments)
+  (error 'simple-type-error :datum datum :expected-type expected
+                            :format-control control :format-arguments arguments))
+
 ;; The forms of boot.lisp from the line that begins with FROM to the empty
 ;; line after the one that begins with LAST, evaluated in a package.
 (defun read-from-boot (package from last)
@@ -1189,7 +1196,7 @@
 ;; (What the definition says when it refuses is made with the printer's variables as the standard has
 ;; them: the macro for that is boot.lisp's too.)
 (read-from-boot "CLARA.PARSE-TESTS" "(defmacro %plainly " "(defmacro %plainly ")
-(read-from-boot "CLARA.PARSE-TESTS" "(defun %part-end " "(defun %part-end ")
+(read-from-boot "CLARA.PARSE-TESTS" "(defun %wrong-bound " "(defun %part-end ")
 (read-from-boot "CLARA.PARSE-TESTS" "(defun %past-blanks " "(defun parse-integer ")
 
 (defun parse-at-random (state)

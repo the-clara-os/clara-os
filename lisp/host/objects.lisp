@@ -4,7 +4,7 @@
 ;;;; own under the same names. The tests read that file into the package
 ;;;; CLARA.CLOS with those names hidden behind symbols of that package
 ;;;; (lisp/host/tests.lisp), so the two live side by side and can be held
-;;;; against each other. What the file asks of the kernel, thirteen functions,
+;;;; against each other. What the file asks of the kernel, sixteen functions,
 ;;;; is answered here from what SBCL knows: this file is loaded after the
 ;;;; package is made and before the rest of lisp/clos.lisp is read.
 ;;;;
@@ -106,6 +106,29 @@
 
 (defun function-named (name)
   (and (fboundp name) (fdefinition name)))
+
+;; What ETYPECASE and CTYPECASE ask of lisp/boot.lisp on the machine: the
+;; TYPE-ERROR of a key that no clause is for, the same with the restart
+;; STORE-VALUE around it, and a place as bindings for the forms inside it
+;; and a form that reads it. Here the place is read as it stands, so its
+;; inner forms are evaluated each time; a kernel is asked whether they are
+;; evaluated once (tools/session.txt).
+(defun no-clause (value form kind items)
+  (cl:make-condition 'cl:simple-type-error :datum value :expected-type (cons kind items)
+                     :format-control (if items
+                                         "~S fell through ~A form, whose types are ~S"
+                                         "~S fell through ~A form, which has no types")
+                     :format-arguments (list value form items)))
+
+(defun no-clause-for (place value form kind items)
+  (cl:restart-case (cl:error (no-clause value form kind items))
+    (cl:store-value (new)
+      :report (lambda (stream) (cl:format stream "Store another value in ~S." place))
+      new)))
+
+(defun place-parts (place environment)
+  (declare (ignore environment))
+  (values nil place))
 
 (defun install-function (name function)
   (setf (fdefinition name) function))

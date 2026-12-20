@@ -355,7 +355,7 @@ int lisp_integer_divide(lisp a, lisp b, int down, lisp *quotient, lisp *remainde
     lisp whole, rest;
 
     if (b == lisp_fixnum(0)) {
-        lisp_fail_as("DIVISION-BY-ZERO", NULL, 0, "division by zero");
+        lisp_division_by_zero();
         return 0;
     }
     if (lisp_is_fixnum(a) && lisp_is_fixnum(b)) {

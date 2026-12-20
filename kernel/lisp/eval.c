@@ -476,12 +476,43 @@ lisp lisp_unhandled(lisp condition)
     return g_unwind.to ? LISP_NIL : lisp_to_top_level(condition);
 }
 
+/* Is *BREAK-ON-SIGNALS* a type that something can be of? NIL, which it is
+ * from the start, is the type of nothing. */
+static int breaks_on_signals(void)
+{
+    lisp type = lisp_as_symbol(S.break_on_signals)->value;
+
+    return type != LISP_NIL && type != LISP_UNBOUND && lisp_is(lisp_as_symbol(S.break_on_signal)->function, LISP_FUNCTION);
+}
+
+/* A condition of the type in *BREAK-ON-SIGNALS* stops the program before
+ * any handler is asked: %BREAK-ON-SIGNAL (lisp/boot.lisp) looks at the
+ * type and calls BREAK. The condition when the program goes on from
+ * there, and 0 when it left. */
+static lisp break_first(lisp condition)
+{
+    lisp *base = g_sp;
+
+    if (!breaks_on_signals())
+        return condition;
+    if (lisp_push(lisp_as_symbol(S.break_on_signal)->function) && lisp_push(condition)) {
+        lisp_apply(base[0], 1, base + 1);
+        if (g_unwind.to == SIGNALLING)
+            lisp_handle();
+        condition = base[1];
+    }
+    g_sp = base;
+    return g_unwind.to ? 0 : condition;
+}
+
 /* SIGNAL and ERROR, as Lisp calls them (builtin.c): the handlers are asked
  * here and now, and a function of HANDLER-BIND's that returns has the
  * caller go on, which is how a warning is muffled or not. For an error
  * that nobody took, see above. Returns NIL. */
 lisp lisp_signal(lisp condition, int error)
 {
+    if (!(condition = break_first(condition)))
+        return LISP_NIL;
     if (offer(condition, CALL) == NOBODY && error)
         lisp_unhandled(condition);
     return LISP_NIL;
@@ -515,6 +546,13 @@ lisp lisp_error(lisp condition)
 {
     int full = is_a(lisp_as_condition(condition)->type, S.storage_condition, 0);
 
+    if (!full && breaks_on_signals()) {
+        /* BREAK comes before any handler, a HANDLER-CASE too, and is Lisp: the callers return to where
+         * lisp_handle can call it. */
+        g_unwind.to = SIGNALLING;
+        g_unwind.tag = condition;
+        return LISP_NIL;
+    }
     switch (offer(condition, full ? FRAMES : ASK)) {
     case NOBODY:
         if (full || !debugger_wanted())
@@ -587,6 +625,40 @@ lisp lisp_fail_as(const char *type, const char *slot, lisp value, const char *co
     value = fail(type, slot, value, NULL, control, ap);
     va_end(ap);
     return value;
+}
+
+/* A DIVISION-BY-ZERO keeps the function that divided and the two numbers that it had, for
+ * ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS. The functions in C that divide say which two those
+ * are before they begin (lisp_dividing): the ones that the program gave, where the code that finds the zero
+ * may have other numbers in its hands, the parts of a ratio or a float's bits. A division by zero that comes
+ * up in any other function has neither, and both readers give NIL, as they do for every other arithmetic
+ * error. */
+static struct {
+    const struct lisp_primitive *by; /* the function that said so, which has to be the one that fails */
+    lisp a, b;
+} g_division;
+
+void lisp_dividing(lisp a, lisp b)
+{
+    g_division.by = g_primitive;
+    g_division.a = a;
+    g_division.b = b;
+}
+
+COLD lisp lisp_division_by_zero(void)
+{
+    lisp cl = lisp_roots.common_lisp, slots = LISP_NIL;
+
+    if (g_unwind.to)
+        return LISP_NIL; /* the first thing to go wrong is the one that is reported */
+    if (g_primitive && g_division.by == g_primitive) { /* every function that says so has its name in COMMON-LISP */
+        slots = lisp_cons(lisp_symbol_in(cl, "OPERANDS", 0),
+                          lisp_cons(lisp_cons(g_division.a, lisp_cons(g_division.b, LISP_NIL)), LISP_NIL));
+        slots = lisp_cons(lisp_symbol_in(cl, "OPERATION", 0), lisp_cons(lisp_symbol_in(cl, g_primitive->name, 1), slots));
+    }
+    g_division.by = NULL;
+    return lisp_error(lisp_make_condition(lisp_symbol_in(cl, "DIVISION-BY-ZERO", 1),
+                                          lisp_string_from_utf8("division by zero", 16), slots));
 }
 
 /* A TYPE-ERROR: the object that a function got, and the type that it
@@ -717,6 +789,24 @@ COLD lisp program_error(const char *control, ...)
     value = fail("PROGRAM-ERROR", NULL, 0, NULL, control, ap);
     va_end(ap);
     return value;
+}
+
+/* DEFVAR, DEFPARAMETER and DEFCONSTANT refuse a name that DEFINE-SYMBOL-MACRO gave a form: the name would
+ * mean two things. */
+COLD lisp is_symbol_macro(lisp symbol)
+{
+    return lisp_fail("~S is a symbol macro, and cannot be made a variable or a constant", symbol);
+}
+
+/* (%mark-symbol-macro symbol): the symbol stands for the form under its property %SYMBOL-MACRO from here on,
+ * wherever nothing binds it. DEFINE-SYMBOL-MACRO has put the property there (lisp/boot.lisp). */
+LISP_PRIMITIVE(lisp_p_mark_symbol_macro)
+{
+    (void)argc;
+    if (!lisp_is_symbol(argv[0]) || special(argv[0]) || !lisp_is_cons(property(argv[0], S.global_symbol_macro)))
+        return program_error("~S cannot be a symbol macro", argv[0]);
+    lisp_symbol_flag(argv[0], LISP_SYMBOL_MACRO);
+    return argv[0];
 }
 
 COLD lisp control_error(const char *control, ...)
@@ -1064,6 +1154,22 @@ static lisp *lookup_variable(lisp env, lisp name)
 static inline int is_form(const lisp *found)
 {
     return (uintptr_t)found & 1;
+}
+
+/* A name that DEFINE-SYMBOL-MACRO gave a form (lisp/boot.lisp) keeps under %SYMBOL-MACRO a cons of the form as
+ * it was written, which MACROEXPAND-1 and the compiler get, and a list of one copy of it, which the evaluator
+ * evaluates: eval_car puts the expansion of a macro call where the call was, and what a program asks
+ * MACROEXPAND-1 for is the form as it was written. The flag LISP_SYMBOL_MACRO says that the property is there,
+ * so a name that is no symbol macro costs the look at one bit. This gives the cons, or 0 for a name that has
+ * none: a program can take a property away, and the name means the variable again. */
+static lisp symbol_macro_of(lisp symbol)
+{
+    lisp kept;
+
+    if (!symbol_macro(symbol) || special(symbol))
+        return 0;
+    kept = property(symbol, S.global_symbol_macro);
+    return lisp_is_cons(kept) && lisp_is_cons(lisp_as_cons(kept)->cdr) ? kept : 0;
 }
 
 static inline lisp form_cell(const lisp *found)
@@ -1564,9 +1670,66 @@ out:
     return value;
 }
 
+/* *MACROEXPAND-HOOK*. Every expansion goes through the function that the variable holds, which gets the
+ * function that expands, the form and the environment: the evaluator's expansions and MACROEXPAND-1's here,
+ * and the compiler's through MACROEXPAND-1 and by itself (lisp/compiler.lisp). The variable holds FUNCALL to
+ * begin with, the symbol, and while it holds that or the function of FUNCALL nothing is called but what
+ * expands, so an expansion pays the look at one variable. Any other hook is called by %HOOKED-EXPANSION of
+ * lisp/boot.lisp, which makes the function that the hook gets of `what`: a macro, a special form that expands,
+ * the function of a macro of MACROLET's that the compiler made, or for a name that stands for a form a list of
+ * that form. */
+static int hooked(void)
+{
+    lisp hook = lisp_as_symbol(S.macroexpand_hook)->value;
+
+    return hook != S.funcall && hook != lisp_as_symbol(S.funcall)->function;
+}
+
+static lisp through_hook(lisp what, lisp form, lisp env)
+{
+    lisp *base = g_sp, value;
+
+    *g_sp++ = what;
+    *g_sp++ = form;
+    *g_sp++ = LISP_NIL;
+    g_sp[-1] = lisp_environment(env);
+    value = lisp_apply(S.hooked_expansion, 3, base);
+    g_sp = base;
+    lisp_values.count = 1;
+    return value;
+}
+
+/* The same for a name that stands for the form `expansion`: what the hook makes of it, or the form itself. */
+static lisp symbol_through_hook(lisp symbol, lisp expansion, lisp env)
+{
+    lisp *base = g_sp, value;
+
+    if (!hooked())
+        return expansion;
+    *g_sp++ = expansion;
+    value = through_hook(lisp_cons(expansion, LISP_NIL), symbol, env);
+    g_sp = base;
+    return value;
+}
+
+/* The value of such a name while a hook hears of every expansion: the form that the hook gave, evaluated. */
+static lisp eval_hooked_symbol(lisp symbol, lisp expansion, lisp env)
+{
+    lisp *base = g_sp, value = symbol_through_hook(symbol, expansion, env);
+
+    if (g_unwind.to)
+        return LISP_NIL;
+    *g_sp++ = value;
+    g_sp[-1] = lisp_cons(value, LISP_NIL);
+    value = eval_car(*base, env);
+    g_sp = base;
+    return value;
+}
+
 /* MACROEXPAND-1: what the macro that a form calls makes of it, or the form
- * that a name of SYMBOL-MACROLET stands for. env is an environment, or NIL
- * for a form that stands outside every MACROLET and SYMBOL-MACROLET. The
+ * that a name of SYMBOL-MACROLET or of DEFINE-SYMBOL-MACRO stands for. env
+ * is an environment, or NIL for a form that stands outside every MACROLET
+ * and SYMBOL-MACROLET and inside no binding of a variable. The
  * nine special forms that the standard calls macros expand too
  * (lisp_expand, below the table of them). */
 lisp lisp_macroexpand_1(lisp form, lisp env, int *expanded)
@@ -1577,10 +1740,14 @@ lisp lisp_macroexpand_1(lisp form, lisp env, int *expanded)
     *expanded = 0;
     if (lisp_is_symbol(form)) {
         local = e ? in_sight(e->slots[1], form) : 0;
+        if (!local && (f = symbol_macro_of(form))) { /* nothing around the form binds the name */
+            *expanded = 1;
+            return symbol_through_hook(form, lisp_as_cons(f)->car, env);
+        }
         if (!local || car(local) != S.symbol_macro || !lisp_is_cons(local))
             return form;
         *expanded = 1;
-        return lisp_as_cons(local)->cdr;
+        return symbol_through_hook(form, lisp_as_cons(local)->cdr, env);
     }
     if (!lisp_is_symbol(car(form)) || !lisp_is_cons(form))
         return form;
@@ -1592,6 +1759,8 @@ lisp lisp_macroexpand_1(lisp form, lisp env, int *expanded)
             return form; /* a function of FLET or LABELS */
         f = lisp_as_cons(local)->cdr;
         *expanded = 1;
+        if (hooked())
+            return through_hook(f, form, env);
         if (lisp_is(f, LISP_FUNCTION) && lisp_function_kind(f) == LISP_MACRO)
             return expand(f, form, env);
         *g_sp++ = f;
@@ -1605,7 +1774,7 @@ lisp lisp_macroexpand_1(lisp form, lisp env, int *expanded)
     if (!lisp_expands(f))
         return form;
     *expanded = 1;
-    return lisp_expand(f, form, env);
+    return hooked() ? through_hook(f, form, env) : lisp_expand(f, form, env);
 }
 
 /* The macro that a name stands for where env says, for MACRO-FUNCTION: a
@@ -1753,21 +1922,29 @@ static lisp sf_setq(lisp args, lisp env)
     lisp value = LISP_NIL;
 
     for (; lisp_is_cons(args); args = cdr(lisp_as_cons(args)->cdr)) {
-        lisp symbol = lisp_as_cons(args)->car, *local;
+        lisp symbol = lisp_as_cons(args)->car, *local, kept;
 
         if (!lisp_is_cons(lisp_as_cons(args)->cdr))
             return lisp_fail("SETQ has no value for ~S", symbol);
         if (!lisp_is_symbol(symbol) || constant(symbol))
             return lisp_fail("~S cannot be set: it is not a variable", symbol);
         local = special(symbol) ? NULL : lookup_variable(env, symbol);
-        if (is_form(local)) {
+        kept = local ? 0 : symbol_macro_of(symbol);
+        if (is_form(local) || kept) {
             /* The name stands for a form, and setting it is (SETF form value). */
             lisp *base = g_sp;
-            lisp place = lisp_as_cons(form_cell(local))->car, form = lisp_as_cons(lisp_as_cons(args)->cdr)->car;
+            lisp place = kept ? lisp_as_cons(kept)->car : lisp_as_cons(form_cell(local))->car;
+            lisp form = lisp_as_cons(lisp_as_cons(args)->cdr)->car;
 
-            if (!lisp_push(lisp_cons(lisp_cons(S.setf, lisp_cons(place, lisp_cons(form, LISP_NIL))), LISP_NIL)))
+            place = symbol_through_hook(symbol, place, env);
+            if (g_unwind.to)
                 return LISP_NIL;
-            value = eval_car(*base, env);
+            *g_sp++ = place;
+            if (!lisp_push(lisp_cons(lisp_cons(S.setf, lisp_cons(place, lisp_cons(form, LISP_NIL))), LISP_NIL))) {
+                g_sp = base;
+                return LISP_NIL;
+            }
+            value = eval_car(base[1], env);
             g_sp = base;
             if (g_unwind.to)
                 return LISP_NIL;
@@ -2151,6 +2328,8 @@ static lisp define_variable(lisp args, lisp env, int always)
 
     if (!lisp_is_symbol(name) || constant(name))
         return lisp_fail("~S cannot be made a variable", name);
+    if (symbol_macro(name))
+        return is_symbol_macro(name);
     lisp_symbol_flag(name, LISP_SPECIAL);
     if (lisp_is_cons(cdr(args)) && (always || lisp_as_symbol(name)->value == LISP_UNBOUND)) {
         value = eval_car(cdr(args), env);
@@ -2177,6 +2356,8 @@ static lisp sf_defconstant(lisp args, lisp env)
 
     if (!lisp_is_symbol(name))
         return lisp_fail("~S cannot be made a constant", name);
+    if (symbol_macro(name))
+        return is_symbol_macro(name);
     value = eval_car(cdr(args), env);
     if (g_unwind.to)
         return LISP_NIL;
@@ -2537,8 +2718,10 @@ static lisp eval_car(lisp cell, lisp env)
     lisp_values.count = 1;
     if (lisp_is_symbol(form)) {
         local = special(form) ? NULL : lookup_variable(env, form);
-        if (is_form(local))
-            return eval_car(form_cell(local), env); /* the form that SYMBOL-MACROLET gave the name */
+        if (is_form(local)) /* the form that SYMBOL-MACROLET gave the name */
+            return hooked() ? eval_hooked_symbol(form, lisp_as_cons(form_cell(local))->car, env) : eval_car(form_cell(local), env);
+        if (!local && (f = symbol_macro_of(form))) /* the form that DEFINE-SYMBOL-MACRO gave it */
+            return hooked() ? eval_hooked_symbol(form, lisp_as_cons(f)->car, env) : eval_car(lisp_as_cons(f)->cdr, env);
         f = local ? *local : lisp_as_symbol(form)->value;
         return f == LISP_UNBOUND ? no_value(form) : f;
     }
@@ -2577,7 +2760,7 @@ static lisp eval_car(lisp cell, lisp env)
          * expansion in the cell, nothing else holds the call, and its address is what the cell
          * is held against below. */
         *g_sp++ = form;
-        f = expand(f, form, env);
+        f = hooked() ? through_hook(f, form, env) : expand(f, form, env);
         g_sp--;
         if (g_unwind.to)
             return left(LISP_NIL);
@@ -2961,6 +3144,14 @@ void lisp_eval_init(const struct boot_file *files)
     S.symbol_macro = lisp_symbol_in(lisp_roots.keyword, "SYMBOL-MACRO", 1);
     S.an_environment = lisp_symbol_in(cl, "%ENVIRONMENT", 0);
     S.structure = lisp_symbol_in(cl, "%STRUCTURE", 0);
+    S.global_symbol_macro = lisp_symbol_in(cl, "%SYMBOL-MACRO", 0);
+    /* The variable that every expansion goes by, special from the start and FUNCALL outside every binding. */
+    S.funcall = lisp_symbol_in(cl, "FUNCALL", 1);
+    S.hooked_expansion = lisp_symbol_in(cl, "%HOOKED-EXPANSION", 0);
+    S.macroexpand_hook = lisp_symbol_in(cl, "*MACROEXPAND-HOOK*", 1);
+    if (lisp_as_symbol(S.macroexpand_hook)->value == LISP_UNBOUND)
+        lisp_as_symbol(S.macroexpand_hook)->value = S.funcall;
+    lisp_symbol_flag(S.macroexpand_hook, LISP_SPECIAL);
     S.or = lisp_symbol_in(cl, "OR", 1);
     S.and = lisp_symbol_in(cl, "AND", 1);
     S.not = lisp_symbol_in(cl, "NOT", 1);
@@ -2971,14 +3162,16 @@ void lisp_eval_init(const struct boot_file *files)
     S.setf_of = lisp_symbol_in(cl, "%SETF-OF", 0);
     S.storage_condition = lisp_symbol_in(cl, "STORAGE-CONDITION", 1);
     S.invoke_debugger = lisp_symbol_in(cl, "INVOKE-DEBUGGER", 1);
-    /* Three variables that the substrate reads, special from the start and NIL outside every binding: what
-     * HANDLER-BIND bound, the restarts in force (lisp/boot.lisp), and the function that stands in for a
-     * debugger. */
+    /* Four variables that the substrate reads, special from the start and NIL outside every binding: what
+     * HANDLER-BIND bound, the restarts in force (lisp/boot.lisp), the function that stands in for a
+     * debugger, and the type of the conditions that BREAK is called for. */
     S.handlers = lisp_symbol_in(cl, "%*HANDLERS*", 0);
     S.restarts = lisp_symbol_in(cl, "%*RESTARTS*", 0);
     S.debugger_hook = lisp_symbol_in(cl, "*DEBUGGER-HOOK*", 1);
-    for (unsigned i = 0; i < 3; i++) {
-        symbol = i == 0 ? S.handlers : i == 1 ? S.restarts : S.debugger_hook;
+    S.break_on_signals = lisp_symbol_in(cl, "*BREAK-ON-SIGNALS*", 1);
+    S.break_on_signal = lisp_symbol_in(cl, "%BREAK-ON-SIGNAL", 0);
+    for (unsigned i = 0; i < 4; i++) {
+        symbol = i == 0 ? S.handlers : i == 1 ? S.restarts : i == 2 ? S.debugger_hook : S.break_on_signals;
         if (lisp_as_symbol(symbol)->value == LISP_UNBOUND)
             lisp_as_symbol(symbol)->value = LISP_NIL;
         lisp_symbol_flag(symbol, LISP_SPECIAL);

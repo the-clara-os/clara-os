@@ -5481,3 +5481,939 @@ error: there is no logical host NOSUCHHOST: (SETF LOGICAL-PATHNAME-TRANSLATIONS)
 > (let ((*modules* nil)) (list (provide "FOO") (provide "FOO") (provide :bar) (provide #\Z) *modules* (require
   "FOO") (require :bar) (handler-case (require "lang-never") (error () :error))))
 (T T T T ("Z" "BAR" "FOO") NIL NIL :ERROR)
+> (let ((*readtable* (copy-readtable))) (list (set-macro-character #\? (lambda (s c) (declare (ignore s)) (list
+  :q c))) (multiple-value-list (read-from-string "?!")) (multiple-value-list (read-from-string "!?")) (nth-value
+  1 (get-macro-character #\?)) (read-from-string "(a?b ? c)")))
+(T ((:Q #\?) 1) (! 1) NIL (A (:Q #\?) B (:Q #\?) C))
+> (let ((*readtable* (copy-readtable))) (list (set-macro-character #\? (lambda (s c) (declare (ignore s c)) 17)
+  t) (multiple-value-list (read-from-string "?!")) (multiple-value-list (read-from-string "!?")) (nth-value 1
+  (get-macro-character #\?))))
+(T (17 1) (!? 2) T)
+> (let ((*readtable* (copy-readtable nil))) (set-macro-character #\! (get-macro-character #\')) (list (equal
+  (read-from-string "(a !b)") (list 'a (list 'quote 'b))) (cadr (read-from-string "!FOO")) (let ((*readtable*
+  (copy-readtable nil))) (read-from-string "!FOO"))))
+(T FOO !FOO)
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\[ (lambda (s c) (declare (ignore c))
+  (read-delimited-list #\] s t))) (set-macro-character #\] (get-macro-character #\))) (list (read-from-string
+  "[1 [2 3] four]") (read-from-string "(a [b c] . [d])") (multiple-value-list (read-from-string "[1 2]x"))
+  (handler-case (read-from-string "[1 2") (end-of-file () :end-of-file))))
+((1 (2 3) FOUR) (A (B C) D) ((1 2) 5) :END-OF-FILE)
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\% (lambda (s c) (declare (ignore c)) (read-line s
+  nil) (values))) (list (read-from-string (format nil "(1 % a comment~% 2)")) (multiple-value-list
+  (read-from-string "% only" nil :end)) (with-input-from-string (in (format nil "% one~%two % three~%four"))
+  (list (read in) (read in) (read in nil :end)))))
+((1 2) (:END 6) (TWO FOUR :END))
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\? (lambda (s c) (declare (ignore c)) (list
+  (read-char s) (read-char s nil :none)))) (list (read-from-string "?ab c") (read-from-string "?a")
+  (handler-case (read-from-string "?") (end-of-file () :end-of-file)) (multiple-value-list (read-from-string
+  "x ?ab c" t nil :start 2 :end 5))))
+((#\a #\b) (#\a :NONE) :END-OF-FILE ((#\a #\b) 5))
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\? (lambda (s c) (declare (ignore s c)) (values 1
+  2 3))) (set-macro-character #\! (lambda (s c) (declare (ignore s c)) nil)) (list (read-from-string
+  "(a ? b ! c)") (multiple-value-list (read-from-string "!"))))
+((A 1 B NIL C) (NIL 1))
+> (let ((*readtable* (copy-readtable)) (seen nil)) (set-macro-character #\? (lambda (s c) (declare (ignore c))
+  (push *read-suppress* seen) (read s t nil t))) (list (read-from-string "(#+lang-no-such-feature ?(1 2) ?x)")
+  seen (let ((*read-suppress* t)) (multiple-value-list (read-from-string "?(1 2) 3")))))
+((X) (NIL T) (NIL 7))
+> (let ((*readtable* (copy-readtable))) (list (make-dispatch-macro-character #\!) (set-dispatch-macro-character
+  #\! #\x (lambda (s c n) (list c n (read s t nil t)))) (read-from-string "!12x foo") (read-from-string
+  "(!Xa !xb)") (handler-case (read-from-string "!y") (reader-error () :reader-error)) (handler-case
+  (read-from-string "!") (end-of-file () :end-of-file)) (read-from-string "123!x4") (functionp
+  (get-dispatch-macro-character #\! #\X)) (get-dispatch-macro-character #\! #\y) (nth-value 1
+  (get-macro-character #\!))))
+(T T (#\x 12 FOO) ((#\X NIL A) (#\x NIL B)) :READER-ERROR :END-OF-FILE 123 T NIL NIL)
+> (let ((*readtable* (copy-readtable))) (list (make-dispatch-macro-character #\! t) (read-from-string "123!")
+  (nth-value 1 (get-macro-character #\!))))
+(T 123! T)
+> (let ((*readtable* (copy-readtable))) (set-dispatch-macro-character #\# #\! (lambda (s c n) (declare (ignore c
+  n)) (read-line s) (values))) (set-dispatch-macro-character #\# #\$ (lambda (s c n) (list :dollar n (read s t
+  nil t)))) (list (read-from-string (format nil "#!shebang~%42")) (read-from-string
+  "(#$a #3$b #(1 2) #\\a #b101 #| no |# #+lang-no-such-feature x y)") (cadr (read-from-string "#'car"))
+  (functionp (get-dispatch-macro-character #\# #\$))))
+(42 ((:DOLLAR NIL A) (:DOLLAR 3 B) #(1 2) #\a 5 Y) CAR T)
+> (list (functionp (get-dispatch-macro-character #\# #\')) (multiple-value-list (funcall (get-macro-character
+  #\;) (make-string-input-stream (format nil "no~%yes")) #\;)) (let ((in (make-string-input-stream (format nil
+  "no~%yes")))) (funcall (get-macro-character #\;) in #\;) (read in)))
+(T NIL YES)
+> (list (loop for c across "()';\"`,#" collect (nth-value 1 (get-macro-character c))) (multiple-value-list
+  (get-macro-character #\a)) (multiple-value-list (get-macro-character #\a nil)) (get-dispatch-macro-character
+  #\# #\1) (handler-case (get-dispatch-macro-character #\a #\a) (error () :error)) (handler-case
+  (set-dispatch-macro-character #\# #\1 #'list (copy-readtable)) (error () :error)) (handler-case
+  (set-macro-character 5 #'list nil (copy-readtable)) (type-error () :type-error)))
+((NIL NIL NIL NIL NIL NIL NIL T) (NIL NIL) (NIL NIL) NIL :ERROR :ERROR :TYPE-ERROR)
+> (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) :preserve) (list
+  (set-syntax-from-char #\( #\X) (symbol-name (read-from-string "(")) (set-syntax-from-char #\# #\X)
+  (symbol-name (read-from-string "#")) (set-syntax-from-char #\\ #\X) (symbol-name (read-from-string
+  "\\")) (set-syntax-from-char #\| #\X) (symbol-name (read-from-string "|"))))
+(T "(" T "#" T "\\" T "|")
+> (let ((*readtable* (copy-readtable nil))) (list (set-syntax-from-char #\Space #\X) (handler-case
+  (read-from-string " Z") (reader-error () :reader-error)) (set-syntax-from-char #\Backspace #\X) (handler-case
+  (read-from-string (format nil "~CZ" #\Backspace)) (reader-error () :reader-error))))
+(T :READER-ERROR T :READER-ERROR)
+> (let ((*readtable* (copy-readtable nil))) (list (set-syntax-from-char #\a #\\) (read-from-string "aZ")
+  (read-from-string "\"a\"\"") (set-syntax-from-char #\b #\|) (read-from-string "bzb") (read-from-string "bz|")
+  (read-from-string "|zb")))
+(T Z "\"" T |z| |z| |z|)
+> (let ((*readtable* (copy-readtable nil))) (list (set-syntax-from-char #\a #\;) (read-from-string "0a2")
+  (read-from-string (format nil "a2~%0")) (set-syntax-from-char #\b #\() (read-from-string "b0)")
+  (set-syntax-from-char #\c #\)) (handler-case (read-from-string "c") (reader-error () :reader-error))
+  (set-syntax-from-char #\d #\') (cadr (read-from-string "d0")) (set-syntax-from-char #\e #\") (read-from-string
+  "e0e2")))
+(T 0 0 T (0) T :READER-ERROR T 0 T "0")
+> (let ((*readtable* (copy-readtable nil))) (list (set-syntax-from-char #\a #\`) (eval (list 'let '((x 0))
+  (read-from-string "a,x"))) (set-syntax-from-char #\b #\,) (handler-case (read-from-string "b") (reader-error
+  () :reader-error)) (eval (list 'let '((x 0)) (read-from-string "`bx")))))
+(T 0 T :READER-ERROR 0)
+> (let ((*readtable* (copy-readtable nil))) (list (set-syntax-from-char #\a #\#) (handler-case (read-from-string
+  "a ") (reader-error () :reader-error)) (cadr (read-from-string "a'X")) (read-from-string "a(X)")
+  (read-from-string "a*") (symbol-name (read-from-string "a:||")) (handler-case (read-from-string "a<")
+  (reader-error () :reader-error)) (read-from-string "a\\X") (read-from-string "a|1111|#1") (read-from-string
+  "a|11#|111|#11|#1") (read-from-string "a-(OR)R") (read-from-string "a.1") (read-from-string "ab101")))
+(T :READER-ERROR X #(X) #* "" :READER-ERROR #\X 1 1 R 1 5)
+> (let ((*readtable* (copy-readtable))) (list (set-syntax-from-char #\Space #\a) (with-input-from-string
+  (*standard-input* "  x") (mapcar #'char-code (list (peek-char) (read-char) (peek-char t) (read-char))))))
+(T (32 32 32 32))
+> (let ((*readtable* (copy-readtable))) (list (set-syntax-from-char #\x #\Space) (with-input-from-string
+  (*standard-input* "xxa") (list (peek-char) (read-char) (peek-char t) (read-char))) (multiple-value-list
+  (read-from-string "abxxcd")) (with-input-from-string (in "abxcd") (list (read in) (read-char in)))))
+(T (#\x #\x #\a #\a) (AB 3) (AB #\c))
+> (let* ((one (copy-readtable)) (two (progn (set-macro-character #\? (lambda (s c) (declare (ignore s c)) :one)
+  nil one) (make-dispatch-macro-character #\! nil one) (set-dispatch-macro-character #\! #\a (lambda (s c n)
+  (declare (ignore s c n)) :bang) one) (copy-readtable one)))) (set-macro-character #\? (lambda (s c) (declare
+  (ignore s c)) :two) nil two) (set-dispatch-macro-character #\! #\a (lambda (s c n) (declare (ignore s c n))
+  :bong) two) (list (let ((*readtable* one)) (list (read-from-string "?") (read-from-string "!a"))) (let
+  ((*readtable* two)) (list (read-from-string "?") (read-from-string "!a"))) (read-from-string "?") (let ((three
+  (copy-readtable nil))) (eq (copy-readtable one three) three)) (get-macro-character #\? nil)))
+((:ONE :BANG) (:TWO :BONG) ? T NIL)
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\? (lambda (s c) (declare (ignore s c)) :q)) (list
+  (read-from-string "(a?b)") (symbol-name (read-from-string "|a?b|")) (symbol-name (read-from-string "a\\?b"))))
+((A :Q B) "a?b" "A?B")
+> (let ((*readtable* (copy-readtable))) (set-macro-character (code-char 955) (lambda (s c) (list (char-code c)
+  (read s t nil t)))) (set-syntax-from-char (code-char 8364) #\') (list (read-from-string (format nil "(a ~Cb)"
+  (code-char 955))) (cadr (read-from-string (format nil "~Cc" (code-char 8364)))) (get-macro-character
+  (code-char 956))))
+((A (955 B)) C NIL)
+> (let ((*readtable* (copy-readtable))) (set-dispatch-macro-character #\# #\! (get-dispatch-macro-character #\#
+  #\')) (set-macro-character #\$ (get-macro-character #\#) t) (list (cadr (read-from-string "#!car")) (cdr
+  (read-from-string "($'car a$b $(1 2))")) (cadar (read-from-string "($'car)"))))
+(CAR (A$B #(1 2)) CAR)
+> (let ((*readtable* (copy-readtable nil))) (set-macro-character #\! (get-macro-character #\'))
+  (with-input-from-string (s "(defun lang-load-quoted () !good)") (load s)) (prog1 (funcall 'lang-load-quoted)
+  (fmakunbound 'lang-load-quoted)))
+GOOD
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\? (lambda (s c) (declare (ignore c)) (list :q
+  (read s t nil t)))) (with-input-from-string (in (format nil "(defun f ()~%  ?(a~%    b))~%?c ~%")) (list (read
+  in) (read in) (read in nil :end))))
+((DEFUN F NIL (:Q (A B))) (:Q C) :END)
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\{ (lambda (s c) (declare (ignore c))
+  (read-delimited-list #\} s t))) (set-macro-character #\} (get-macro-character #\))) (list (read-from-string
+  "(#1=(a) {b c} #1#)") (eval (read-from-string "(let ((x 1)) `(a ,@'{x x} ,x))"))))
+(((A) (B C) (A)) (A X X 1))
+> (let ((*readtable* (copy-readtable))) (set-macro-character #\[ (lambda (s c) (declare (ignore c))
+  (read-delimited-list #\] s t))) (set-macro-character #\] (get-macro-character #\))) (set-macro-character #\%
+  (lambda (s c) (declare (ignore c)) (read-line s) (values))) (set-syntax-from-char #\! #\;)
+  (set-syntax-from-char #\$ #\#) (list (read-from-string (format nil "[1 % c~% 2 % d~% ]")) (read-from-string
+  (format nil "[1 ! c~% 2 ; d~% ]")) (read-from-string "[1 $| no |# #| no |# $(2) #b11 $(x)]")
+  (with-input-from-string (in (format nil "1 % c~% [2 % d~%] % e~% ] 5")) (list (read-delimited-list #\] in)
+  (read in))) (handler-case (read-from-string (format nil "[1 % c")) (end-of-file () :short))))
+((1 2) (1 2) (1 #(2) 3 #(X)) ((1 (2)) 5) :SHORT)
+> (let ((*readtable* (copy-readtable nil))) (make-dispatch-macro-character #\!) (set-dispatch-macro-character
+  #\! #\a (lambda (s c n) (declare (ignore s c n)) :a)) (set-syntax-from-char #\$ #\! *readtable* *readtable*)
+  (set-dispatch-macro-character #\$ #\b (lambda (s c n) (declare (ignore s c n)) :b)) (list (read-from-string
+  "$a") (read-from-string "$b") (get-dispatch-macro-character #\! #\b)))
+(:A :B NIL)
+> (let ((*readtable* (copy-readtable nil))) (make-dispatch-macro-character #\!) (handler-case (read-from-string
+  "!(1 2)") (reader-error () :refused)))
+:REFUSED
+> (let ((*readtable* (copy-readtable nil))) (set-dispatch-macro-character #\# #\| (lambda (s c n) (declare
+  (ignore s c n)) :bar)) (values (read-from-string "#| x")))
+:BAR
+> (let ((*readtable* (copy-readtable nil))) (set-dispatch-macro-character #\# #\z (lambda (s c n) (declare
+  (ignore s n)) c)) (list (read-from-string "#z") (read-from-string "#Z")))
+(#\z #\Z)
+> (let ((*readtable* (copy-readtable nil))) (set-dispatch-macro-character #\# #\! (lambda (s c n) (declare
+  (ignore s c)) n)) (set-macro-character #\$ (get-macro-character #\#) t) (list (read-from-string "$123!")
+  (read-from-string "#45!") (read-from-string "$!")))
+(123 45 NIL)
+> (let ((*readtable* (copy-readtable nil))) (set-macro-character #\' (lambda (s c) (declare (ignore s c))
+  :mine)) (set-syntax-from-char #\! #\') (list (equal (read-from-string "!x") '(quote x)) (read-from-string
+  "'x")))
+(T :MINE)
+> (let ((values (multiple-value-list (compile nil '(lambda (x y) (cons y x)))))) (list (length values) (funcall
+  (car values) 'a 'b) (cdr values)))
+(3 (B . A) (NIL NIL))
+> (progn (defun compiled-by-name-402 (x) (1+ x)) (multiple-value-list (compile 'compiled-by-name-402)))
+(COMPILED-BY-NAME-402 NIL NIL)
+> (let ((i 0) (x (list nil))) (symbol-macrolet ((y (car (progn (incf i) x)))) (multiple-value-setq (y) i)) x)
+(1)
+> (let ((x (list nil)) (z (list nil)) (i 0)) (symbol-macrolet ((y (car (progn (incf i 3) x))) (w (car (progn
+  (incf i i) z)))) (multiple-value-setq (y w) (values i 10))) (list x z))
+((6) (10))
+> (list (multiple-value-list (multiple-value-setq nil :good)) (multiple-value-list (multiple-value-setq nil
+  (values 'a 'b))) (let (a b) (list (multiple-value-setq (a b) (values 1 2 3)) a b)) (let ((a 1) (b 2)) (list
+  (multiple-value-setq (a b) (values)) a b)))
+((:GOOD) (A) (1 1 2) (NIL NIL NIL))
+> (let ((x 0)) (list (incf x (setf x 1)) x (decf x (setf x 5)) x))
+(2 2 0 0)
+> (let ((a (vector 1 2 3 4)) (i 0) x y z) (list (incf (aref (progn (setf x (incf i)) a) (progn (setf y (incf i))
+  0)) (progn (setf z (incf i)) 17)) i x y z a))
+(18 3 1 2 3 #(18 2 3 4))
+> (let ((c 0)) (list (count 1 '(1 2 3 7 4 5 7 6 2 8) :from-end t :key (lambda (x) (prog1 (- x c) (incf c))))
+  (progn (setq c 0) (count 1 #(1 2 3 7 4 5 7 6 2 8) :from-end t :key (lambda (x) (prog1 (- x c) (incf c)))))
+  (progn (setq c 0) (count 1 '(1 2 3 7 4 5 7 6 2 8) :key (lambda (x) (prog1 (- x c) (incf c)))))))
+(3 3 4)
+> (let ((c 0)) (list (count-if #'evenp '(0 1 2 3 4 4 1 7 10 1) :from-end t :key (lambda (x) (+ x (incf c))))
+  (progn (setq c 0) (count-if-not #'oddp "001011101101" :from-end t :key (lambda (x) (+ (if (eql x #\0) 0 1)
+  (incf c))))) (let ((seen nil)) (count 9 '(1 2 3 4 5) :from-end t :start 1 :end 4 :key (lambda (x) (push x
+  seen) x)) seen)))
+(8 5 (2 3 4))
+> (list (handler-case (progn (eval '(defgeneric agree-402-a (x &rest y) (:method (x) t))) :taken) (error ()
+  :refused)) (handler-case (progn (eval '(defgeneric agree-402-b (x) (:method (x &rest y) t))) :taken) (error ()
+  :refused)) (handler-case (progn (eval '(defgeneric agree-402-c (x &key) (:method (x) t))) :taken) (error ()
+  :refused)) (handler-case (progn (eval '(defgeneric agree-402-d (x) (:method (x &key foo) t))) :taken) (error
+  () :refused)))
+(:REFUSED :REFUSED :REFUSED :REFUSED)
+> (list (handler-case (progn (eval '(defgeneric agree-402-e (x &key foo) (:method (x &key) t))) :taken) (error
+  () :refused)) (handler-case (progn (eval '(defgeneric agree-402-f (x &key foo) (:method (x &key bar) t)))
+  :taken) (error () :refused)) (handler-case (progn (eval '(defgeneric agree-402-g (x &key foo) (:method (x &key
+  bar foo) (list x bar foo)))) (agree-402-g 1 :foo 2)) (error () :refused)) (handler-case (progn (eval
+  '(defgeneric agree-402-h (x &key foo) (:method (x &rest all) (list x all)))) (agree-402-h 1 :foo 2)) (error ()
+  :refused)) (handler-case (progn (eval '(defgeneric agree-402-i (x &key foo) (:method (x &key
+  &allow-other-keys) x))) (agree-402-i 1 :foo 2)) (error () :refused)))
+(:REFUSED :REFUSED (1 NIL 2) (1 (:FOO 2)) 1)
+> (progn (make-package "EXPORTS-402-G" :use nil) (export (intern "FOO" "EXPORTS-402-G") "EXPORTS-402-G")
+  (make-package "EXPORTS-402-H" :use '("EXPORTS-402-G")) (export (intern "FOO" "EXPORTS-402-H") "EXPORTS-402-H")
+  (multiple-value-bind (symbol access) (find-symbol "FOO" "EXPORTS-402-H") (prog1 (list access (package-name
+  (symbol-package symbol)) (unintern symbol "EXPORTS-402-H") (nth-value 1 (find-symbol "FOO" "EXPORTS-402-H")))
+  (delete-package "EXPORTS-402-H") (delete-package "EXPORTS-402-G"))))
+(:EXTERNAL "EXPORTS-402-G" T :INHERITED)
+> (let ((class (defclass nameless-402 () ()))) (list (type-of (make-instance class)) (progn (setf (class-name
+  class) nil) (eq (type-of (make-instance class)) class))))
+(NAMELESS-402 T)
+> (list (typep (find-class 'structure-object) 'structure-class) (class-name (class-of (find-class
+  'structure-object))) (class-name (class-of (find-class 'standard-object))))
+(T STRUCTURE-CLASS STANDARD-CLASS)
+> (progn (defgeneric next-402 (x) (:method ((x (eql 0))) (declare (optimize (safety 3))) (call-next-method 1))
+  (:method ((x integer)) (declare (optimize (safety 3))) (call-next-method (1+ x))) (:method ((x t)) (list
+  :reached x))) (list (handler-case (next-402 0) (error () :refused)) (next-402 5) (handler-case (next-402 -1)
+  (error () :refused))))
+(:REFUSED (:REACHED 6) :REFUSED)
+> (let ((*readtable* (copy-readtable nil))) (set-macro-character #\[ (lambda (s c) (declare (ignore c))
+  (read-delimited-list #\] s t))) (set-syntax-from-char #\] #\)) (with-input-from-string (s (format nil
+  "[~{~A~%~}] after" (make-list 400 :initial-element 7))) (list (length (read s)) (read s))))
+(400 AFTER)
+> (list `#(1 ,(+ 1 1)) `(a #(b c)) `#(,@(list 1 2) 3) `#() `(#() ,@(list 1)))
+(#(1 2) (A #(B C)) #(1 2 3) #() (#() 1))
+> (let ((x 5) (l '(7 8))) `(a #(b ,x ,@l) #(c) ,@l #(,@l ,@l)))
+(A #(B 5 7 8) #(C) 7 8 #(7 8 7 8))
+> (funcall (compile nil '(lambda (x y) `(a #(b ,x ,@y) #(,x)))) 1 '(2 3))
+(A #(B 1 2 3) #(1))
+> (let ((x 1)) (list (eval (let ((x 2)) ``#(a ,',x))) (eval `'#(,x ,@(list x x)))))
+(#(A 2) #(1 1 1))
+> (defmacro vector-of-587 (a &rest more) `#(,a ,@more ,(length more)))
+VECTOR-OF-587
+> (list (vector-of-587 1) (vector-of-587 1 2 3) (let ((v (vector-of-587 :a :b))) (list (length v)
+  (simple-vector-p v))))
+(#(1 0) #(1 2 3 2) (3 T))
+> (let ((x 1)) (list `#3(a ,x) `#(#(,x) (,x . ,x)) `(1 . #(a ,x))))
+(#(A 1 1) #(#(1) (1 . 1)) (1 . #(A 1)))
+> (progn (make-package "EXPORTS-402-P" :use nil) (export (intern "FOO" "EXPORTS-402-P") "EXPORTS-402-P")
+  (make-package "EXPORTS-402-Q" :use '("EXPORTS-402-P")) (prog1 (list (handler-case (export (make-symbol "FOO")
+  "EXPORTS-402-Q") (error () :refused)) (nth-value 1 (find-symbol "FOO" "EXPORTS-402-Q"))) (delete-package
+  "EXPORTS-402-Q") (delete-package "EXPORTS-402-P")))
+(:REFUSED :INHERITED)
+> (let ((f (lambda () `(a #(b c))))) (eq (second (funcall f)) (second (funcall f))))
+NIL
+> (progn (defstruct spot-587 x) (list (handler-case (read-from-string "`#S(spot-587 :x ,a)") (error ()
+  :refused)) (spot-587-x (eval (read-from-string "`#S(spot-587 :x a)")))))
+(:REFUSED A)
+> (let ((x 3)) (handler-bind ((error (lambda (c) (store-value 1 c)))) (ccase x (1 'one) (2 'two))))
+ONE
+> (let ((x 'a)) (handler-bind ((error (lambda (c) (store-value 1 c)))) (ctypecase x (integer 'an-integer))))
+AN-INTEGER
+> (list (boundp '*break-on-signals*) *break-on-signals*)
+(T NIL)
+> (let ((*break-on-signals* 'warning)) (list (handler-case (error "x") (error () :handled)) (handler-case (car
+  1) (error () :handled-too)) (signal "nobody listens")))
+(:HANDLED :HANDLED-TOO NIL)
+> (let ((x 3)) (list (handler-bind ((type-error (lambda (c) (store-value (1- (type-error-datum c)) c)))) (ccase
+  x (1 'one))) x))
+(ONE 1)
+> (let ((v (vector 9 2)) (i 0)) (list (handler-bind ((type-error (lambda (c) (store-value 2 c)))) (ccase (aref v
+  (progn (incf i) 0)) (2 'two))) v i))
+(TWO #(2 2) 1)
+> (list (handler-case (ecase 5 (1 'one) ((2 3) 'more)) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (let ((x :z)) (ccase x (:a 1) ((:b :c) 2))) (type-error (c)
+  (list (type-error-datum c) (type-error-expected-type c)))))
+((5 (MEMBER 1 2 3)) (:Z (MEMBER :A :B :C)))
+> (list (handler-case (etypecase 5 (symbol 1) (string 2)) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-case (let ((x 5)) (ctypecase x (symbol 1) (string 2))) (type-error
+  (c) (list (type-error-datum c) (type-error-expected-type c)))))
+((5 (OR SYMBOL STRING)) (5 (OR SYMBOL STRING)))
+> (list (handler-case (ecase 1 (t :all)) (type-error () :none)) (ecase t (t :the-key)) (handler-case (ecase 'a
+  (otherwise :all)) (type-error () :none)) (handler-case (let ((x 1)) (ccase x (t :all))) (type-error () :none))
+  (handler-case (ecase nil (nil :no-keys)) (type-error () :none)))
+(:NONE :THE-KEY :NONE :NONE :NONE)
+> (let ((x :a)) (list (handler-bind ((type-error (lambda (c) (invoke-restart (find-restart 'store-value c)
+  :b)))) (ccase x (:b 'found))) x))
+(FOUND :B)
+> (let ((x 1)) (list (handler-bind ((type-error (lambda (c) (store-value "s" c)))) (ctypecase x (string
+  :a-string) (symbol :a-symbol))) x))
+(:A-STRING "s")
+> (list (dolist (x '(1)) (ccase x (1 (return :out)))) (dolist (x '(a)) (ctypecase x (symbol (return :out-too))))
+  (let ((x 2)) (multiple-value-list (ccase x (1 (values)) (2 (values 1 2))))) (let ((x 2)) (multiple-value-list
+  (ctypecase x (integer (values 1 2))))) (let ((x 1)) (ctypecase x (integer))) (let ((x 'a)) (ccase x (a))))
+(:OUT :OUT-TOO (1 2) (1 2) NIL NIL)
+> (let ((x 1) (seen nil)) (list (handler-bind ((type-error (lambda (c) (push (mapcar #'restart-name
+  (compute-restarts c)) seen) (store-value 'a c)))) (ctypecase x (symbol :good) (float :bad))) x (and (member
+  'store-value (car seen)) t)))
+(:GOOD A T)
+> (let ((x 5)) (list (handler-case (check-type x symbol) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c)))) (handler-bind ((type-error (lambda (c) (store-value 'b c)))) (check-type x
+  symbol "a name")) x))
+((5 SYMBOL) NIL B)
+> (list (typep (handler-case (ecase 1) (error (c) c)) 'type-error) (typep (handler-case (etypecase 1) (error (c)
+  c)) 'type-error))
+(T T)
+> (let ((v (vector 9 8 7)) (i 0)) (list (handler-bind ((type-error (lambda (c) (store-value "s" c)))) (ctypecase
+  (aref v (incf i)) (string :a-string))) v i))
+(:A-STRING #(9 "s" 7) 1)
+> (progn (define-modify-macro pl-appendf (&rest lists) append) (let ((l (list 1))) (pl-appendf l (list 2) (list
+  3)) l))
+(1 2 3)
+> (multiple-value-bind (vars vals stores writer reader) (get-setf-expansion '(car x)) (declare (ignore writer))
+  (list (length vars) (length vals) (length stores) (car reader)))
+(1 1 1 CAR)
+> (progn (defun pl-last-of (l) (car (last l))) (define-setf-expander pl-last-of (l &environment env)
+  (multiple-value-bind (vars vals stores writer reader) (get-setf-expansion l env) (declare (ignore stores
+  writer)) (let ((store (gensym))) (values vars vals (list store) `(progn (rplaca (last ,reader) ,store) ,store)
+  `(pl-last-of ,reader))))) (let ((l (list 1 2 3))) (list (setf (pl-last-of l) 9) l)))
+(9 (1 2 9))
+> (progn (defun pl-third (l) (caddr l)) (defsetf pl-third (l) (new) (list 'progn (list 'rplaca (list 'cddr l)
+  new) new)) (let ((l (list 1 2 3))) (list (setf (pl-third l) :c) l)))
+(:C (1 2 :C))
+> (let ((l (list 1 2 3)) (i 0)) (list (incf (pl-last-of (progn (incf i) l)) 10) (push :p (pl-third l)) l i))
+(13 (:P . 13) (1 2 (:P . 13)) 1)
+> (let ((l (list 1 2 3)) (m (list 4 5 6))) (rotatef (pl-last-of l) (pl-third m) (car l)) (list l m))
+((3 2 6) (4 5 1))
+> (let ((l (list 1 2 3))) (list (shiftf (pl-last-of l) (car l) :new) l))
+(3 (:NEW 2 1))
+> (let ((l (list 1 2 3))) (psetf (pl-last-of l) (car l) (car l) (pl-last-of l)) l)
+(3 2 1)
+> (let ((l (list 1 2 (list :a 1)))) (list (setf (getf (pl-last-of l) :b) 2) (incf (getf (pl-third l) :a)) (pop
+  (pl-last-of l)) l))
+(2 2 :B (1 2 (2 :A 2)))
+> (progn (defsetf pl-pair (x) (a b) `(progn (rplaca ,x ,a) (rplacd ,x ,b) (values ,a ,b))) (let ((c (cons nil
+  nil))) (list (multiple-value-list (setf (pl-pair c) (values 1 2))) c)))
+((1 2) (1 . 2))
+> (progn (defun pl-key (table &key (name :none)) (gethash name table)) (defsetf pl-key (table &key (name :none))
+  (new) `(setf (gethash ,name ,table) ,new)) (let ((h (make-hash-table))) (list (setf (pl-key h :name :b) 2)
+  (setf (pl-key h) 0) (pl-key h :name :b) (pl-key h))))
+(2 0 2 0)
+> (let ((fn (gensym))) (multiple-value-bind (temps vals stores writer reader) (get-setf-expansion (list fn))
+  (list temps vals (length stores) (equal (cadr writer) (list 'function (list 'setf fn))) (equal reader (list
+  fn)))))
+(NIL NIL 1 T T)
+> (multiple-value-bind (temps vals stores writer reader) (get-setf-expansion '(aref a (f i))) (declare (ignore
+  writer)) (list (length temps) vals (length stores) (car reader)))
+(2 (A (F I)) 1 AREF)
+> (multiple-value-bind (temps vals stores writer reader) (get-setf-expansion 'pl-x) (list temps vals (length
+  stores) (car writer) reader))
+(NIL NIL 1 SETQ PL-X)
+> (progn (defparameter *pl-l* (list 1 2 3)) (multiple-value-bind (temps vals stores writer reader)
+  (get-setf-expansion '(pl-last-of *pl-l*)) (eval `(let* (,@(mapcar #'list temps vals) (,(car stores) (* 10
+  ,reader))) ,writer)) *pl-l*))
+(1 2 30)
+> (list (documentation 'pl-third 'setf) (progn (defsetf pl-third (l) (new) "writes the third" `(progn (rplaca
+  (cddr ,l) ,new) ,new)) (documentation 'pl-third 'setf)) (let ((l (list 1 2 3))) (setf (pl-third l) 0) l))
+(NIL "writes the third" (1 2 0))
+> (progn (defun pl-plain (l) (car l)) (defun pl-set-plain (l new) (rplaca l new) new) (defsetf pl-plain pl-set-plain
+  "the short form") (list (documentation 'pl-plain 'setf) (let ((l (list 1))) (setf (pl-plain l) 2) l)))
+("the short form" (2))
+> (flet ((pl-third (l) (car l)) ((setf pl-third) (new l) (rplaca l new) new)) (let ((l (list 1 2 3))) (setf
+  (pl-third l) :first) l))
+(:FIRST 2 3)
+> (macrolet ((pl-last-of (l) `(car ,l))) (let ((l (list 1 2 3))) (setf (pl-last-of l) :first) l))
+(:FIRST 2 3)
+> (progn (define-modify-macro pl-maxf (&optional (other 0) &rest more) max) (let ((x 1) (v (vector 0 0 0)) (i
+  0)) (list (pl-maxf x) (pl-maxf x 5) (pl-maxf x 2 9 3) (pl-maxf (aref v (incf i)) (incf i)) v i)))
+(1 5 9 2 #(0 2 0) 2)
+> (let ((l (list 1 2 3))) (handler-bind ((type-error (lambda (c) (store-value 9 c)))) (list (ccase (pl-last-of
+  l) (9 :nine)) l)))
+(:NINE (1 2 9))
+> (progn (define-setf-expander pl-both (a &optional (b 1) &rest more) (declare (ignore more)) "five values" (let
+  ((s (gensym))) (values nil nil (list s) `(list ,a ,b ,s) `(list ,a ,b)))) (list (setf (pl-both 1) 3) (setf
+  (pl-both 1 2 4) 3) (documentation 'pl-both 'setf)))
+((1 1 3) (1 2 3) "five values")
+> (progn (defsetf pl-block (x) (new) (return-from pl-block `(progn (rplaca ,x ,new) ,new)) (error "never")) (let
+  ((z 'cdr)) (defsetf pl-closed (x) (new) `(setf (,z ,x) ,new))) (let ((c (cons 1 2))) (list (setf (pl-block c)
+  :a) (setf (pl-closed c) :d) c)))
+(:A :D (:A . :D))
+> (progn (defun pl-nth (n l) (nth n l)) (defsetf pl-nth (n l) (new) `(progn (rplaca (nthcdr ,n ,l) ,new) ,new))
+  (let ((x (list 1 2 3 4)) (i 0) (j nil) (k nil)) (list (setf (pl-nth (progn (setf j (incf i)) 2) (progn (setf k
+  (incf i)) x)) (progn (incf i) 'a)) x i j k)))
+(A (1 2 A 4) 3 1 2)
+> (progn (define-setf-expander pl-env (x &environment env) (let ((s (gensym))) (values nil nil (list s) `(list
+  ',(macroexpand x env) ,s) x))) (macrolet ((pl-m () :expanded)) (setf (pl-env (pl-m)) 1)))
+(:EXPANDED 1)
+> (list (and (macro-function 'define-setf-expander) t) (and (macro-function 'define-modify-macro) t) (and
+  (macro-function 'defsetf) t) (and (fboundp 'get-setf-expansion) t))
+(T T T T)
+> (progn (defun pl-first (l) (car l)) (defsetf pl-first (l) (new) `(progn (rplaca ,l ,new) ,new)) (let ((l (list
+  1 2 3)) (i 0)) (list (incf (pl-first (progn (incf i) l)) 10) (pop (pl-first (progn (incf i) (list l)))) l i)))
+(11 11 (11 2 3) 2)
+> (progn (define-setf-expander pl-early (x) (let ((s (gensym))) (return-from pl-early (values nil nil (list s)
+  `(list ,x ,s) x)))) (setf (pl-early 1) 2))
+(1 2)
+> (progn (defun pl-re (l) (car l)) (defun pl-set-re (l new) (rplaca l (list :short new)) new) (defparameter
+  *pl-re* (list 0)) (defsetf pl-re (l) (new) `(progn (rplaca ,l (list :long ,new)) ,new)) (list (progn (eval
+  '(setf (pl-re *pl-re*) 1)) (car *pl-re*)) (progn (defsetf pl-re pl-set-re) (eval '(setf (pl-re *pl-re*) 2))
+  (car *pl-re*)) (progn (defsetf pl-re (l) (new) `(progn (rplaca ,l (list :again ,new)) ,new)) (eval '(setf
+  (pl-re *pl-re*) 3)) (car *pl-re*))))
+((:LONG 1) (:SHORT 2) (:AGAIN 3))
+> (progn (define-modify-macro pl-listf (&optional (a :a) (b :b) &rest more) list) (let ((x 0) (y 0)) (pl-listf x
+  1 2 3 4) (pl-listf y) (list x y)))
+((0 1 2 3 4) (0 :A :B))
+> (progn (defsetf pl-string (x) (new) "the form itself") (list (setf (pl-string 1) 2) (documentation 'pl-string
+  'setf)))
+("the form itself" NIL)
+> (progn (defun pl-fourth (l) (cadddr l)) (defsetf pl-fourth (l) (new) `(progn (rplaca (cdddr ,l) ,new) ,new))
+  (flet ((pl-fourth (l) (car l)) ((setf pl-fourth) (new l) (rplaca l new) new)) (let ((l (list 1 2 3 4))) (setf
+  (pl-fourth l) 10) (incf (pl-fourth l)) l)))
+(11 2 3 4)
+> (handler-case (macroexpand '(define-modify-macro pl-bad (&key k) list)) (error () :refused))
+:REFUSED
+> (progn (define-setf-expander pl-whole (&whole all a &rest more) (declare (ignore a more)) (let ((s (gensym)))
+  (values nil nil (list s) `(list ',all ,s) (car all)))) (setf (pl-whole 1 2) 3))
+((PL-WHOLE 1 2) 3)
+> (progn (defun cm-square (x) (* x x)) (define-compiler-macro cm-square (&whole form x) (if (numberp x) (* x x)
+  form)) (list (funcall (compiler-macro-function 'cm-square) '(cm-square 3) nil) (funcall
+  (compiler-macro-function 'cm-square) '(cm-square y) nil) (funcall (compiler-macro-function 'cm-square)
+  '(funcall #'cm-square 4) nil) (compiler-macro-function 'car)))
+(9 (CM-SQUARE Y) 16 NIL)
+> (progn (defun cm-tag (x) (list :function x)) (define-compiler-macro cm-tag (x) `(list :compiler-macro ,x))
+  (list (funcall (compile nil '(lambda (a) (cm-tag a))) 1) (funcall (compile nil '(lambda (a) (declare
+  (notinline cm-tag)) (cm-tag a))) 2) (funcall (compile nil '(lambda (a) (flet ((cm-tag (x) (list :local x)))
+  (cm-tag a)))) 3) (funcall (compile nil '(lambda (a) (funcall #'cm-tag a))) 4) (funcall (compile nil '(lambda
+  (a) (declare (notinline cm-tag)) (funcall #'cm-tag a))) 5) (funcall (compile nil '(lambda (a) (declare
+  (notinline cm-tag)) (locally (declare (inline cm-tag)) (cm-tag a)))) 6) (funcall (compile nil '(lambda (a)
+  (apply #'cm-tag (list a)))) 7)))
+((:COMPILER-MACRO 1) (:FUNCTION 2) (:LOCAL 3) (:COMPILER-MACRO 4) (:FUNCTION 5) (:COMPILER-MACRO 6) (:FUNCTION 7))
+> (progn (defun cm-first (l) (car l)) (defun (setf cm-first) (new l) (rplaca l (list :function new)) new)
+  (define-compiler-macro (setf cm-first) (new l) (return-from cm-first `(let ((n ,new)) (rplaca ,l (list
+  :compiler-macro n)) n))) (list (define-compiler-macro cm-unused (x) x) (and (compiler-macro-function '(setf
+  cm-first)) t) (let ((l (list 1))) (list (funcall (compile nil '(lambda (l) (funcall #'(setf cm-first) 2 l)))
+  l) l)) (let ((l (list 1))) (list (funcall (compile nil '(lambda (l) (declare (notinline (setf cm-first)))
+  (funcall #'(setf cm-first) 2 l))) l) l))))
+(CM-UNUSED T (2 ((:COMPILER-MACRO 2))) (2 ((:FUNCTION 2))))
+> (progn (define-compiler-macro cm-doc (x) "what it is for" x) (list (documentation 'cm-doc 'compiler-macro)
+  (functionp (compiler-macro-function 'cm-doc)) (setf (compiler-macro-function 'cm-doc) nil)
+  (compiler-macro-function 'cm-doc)))
+("what it is for" T NIL NIL)
+> (progn (defmacro cm-macro (x) `(list :macro ,x)) (define-compiler-macro cm-macro (&whole form x) (if (eql x 0)
+  '(list :compiler-macro 0) form)) (list (funcall (compile nil '(lambda () (cm-macro 0)))) (funcall (compile nil
+  '(lambda () (cm-macro 1))))))
+((:COMPILER-MACRO 0) (:MACRO 1))
+> (progn (defun cm-env (x) x) (define-compiler-macro cm-env (&whole form x &environment env) (if (eq
+  (macroexpand x env) :expanded) :seen form)) (funcall (compile nil '(lambda () (macrolet ((m () :expanded))
+  (list (cm-env (m)) (cm-env 1)))))))
+(:SEEN 1)
+> (progn (defun cm-keys (&key a b) (list a b)) (define-compiler-macro cm-keys (&whole form &key a b) (if (and
+  (numberp a) (numberp b)) `'(,a ,b :folded) form)) (list (funcall (compile nil '(lambda () (cm-keys :a 1 :b
+  2)))) (funcall (compile nil '(lambda (x) (cm-keys :b x))) 3)))
+((1 2 :FOLDED) (NIL 3))
+> (list (handler-case (compiler-macro-function 5) (error () :no-name)) (handler-case (macroexpand
+  '(define-compiler-macro)) (error () :refused)) (and (macro-function 'define-compiler-macro) t))
+(:NO-NAME :REFUSED T)
+> (progn (defun cm-all (x) (list :function x)) (define-compiler-macro cm-all (x) `(list :compiler-macro ,x))
+  (list (progn (proclaim '(notinline cm-all)) (funcall (compile nil '(lambda () (cm-all 1))))) (funcall (compile
+  nil '(lambda () (declare (inline cm-all)) (cm-all 2)))) (progn (declaim (inline cm-all)) (funcall (compile nil
+  '(lambda () (cm-all 3))))) (funcall (compile nil '(lambda () (cm-all (car (cm-all 4))))))))
+((:FUNCTION 1) (:COMPILER-MACRO 2) (:COMPILER-MACRO 3) (:COMPILER-MACRO :COMPILER-MACRO))
+> (progn (defun cm-twice (x) (list x x)) (define-compiler-macro cm-twice (x) (let ((v (gensym))) `(let ((,v ,x))
+  (list :compiler-macro ,v ,v)))) (let ((n 0)) (declare (special n)) (list (funcall (compile nil '(lambda ()
+  (declare (special n)) (cm-twice (incf n))))) (funcall (compile nil '(lambda () (labels ((cm-twice (x) (list
+  :local x))) (cm-twice 5))))) (funcall (compile nil '(lambda () (macrolet ((cm-twice (x) `(list :macrolet ,x)))
+  (cm-twice 6))))) (mapcar (compile nil '(lambda (x) (cm-twice x))) '(7)) (mapcar #'cm-twice '(8)))))
+((:COMPILER-MACRO 1 1) (:LOCAL 5) (:MACROLET 6) ((:COMPILER-MACRO 7 7)) ((8 8)))
+> (progn (defun cm-dotted (&rest r) r) (define-compiler-macro cm-dotted (&whole form a &rest more) (declare
+  (ignore a)) (if more `(list :compiler-macro ,(length more)) form)) (list (funcall (compile nil '(lambda ()
+  (cm-dotted 1)))) (funcall (compile nil '(lambda () (cm-dotted 1 2 3)))) (funcall (compile nil '(lambda ()
+  (funcall (function cm-dotted) 1 2))))))
+((1) (:COMPILER-MACRO 2) (:COMPILER-MACRO 1))
+> (progn (defun cm-head (l) (car l)) (defun (setf cm-head) (new l) (rplaca l (list :function new)) new)
+  (define-compiler-macro (setf cm-head) (new l) `(let ((n ,new)) (rplaca ,l (list :compiler-macro n)) n)) (list
+  (let ((l (list 1))) (list (funcall (compile nil '(lambda (l) (setf (cm-head l) 2))) l) l)) (let ((l (list 1)))
+  (list (funcall (compile nil '(lambda (l) (declare (notinline (setf cm-head))) (incf (cm-head l) 2))) l) l))
+  (let ((l (list 1))) (list (funcall (compile nil '(lambda (l) (flet (((setf cm-head) (new l) (rplaca l (list
+  :local new)) new)) (setf (cm-head l) 4)))) l) l))))
+((2 ((:COMPILER-MACRO 2))) (3 ((:FUNCTION 3))) (4 ((:LOCAL 4))))
+> (list (defsetf pl-ret-a pl-ret-b) (defsetf pl-ret-c (x) (new) `(list ,x ,new)) (define-setf-expander pl-ret-d
+  (x) x) (define-modify-macro pl-ret-e () identity))
+(PL-RET-A PL-RET-C PL-RET-D PL-RET-E)
+> (progn (defun cm-loc (x) (list :function x)) (define-compiler-macro cm-loc (x) `(list :compiler-macro ,x))
+  (list (funcall (compile nil '(lambda (a) (flet ((cm-loc (x) (list :local x))) (funcall #'cm-loc a)))) 1)
+  (funcall (compile nil '(lambda (a) (flet ((other (x) x)) (funcall #'cm-loc (other a))))) 2)))
+((:LOCAL 1) (:COMPILER-MACRO 2))
+> (progn (defun cm-w (l) (car l)) (defun (setf cm-w) (new l) (rplaca l new) new) (define-compiler-macro (setf
+  cm-w) (&whole form new l) `(progn (rplaca ,l '(,(car form) ,@(cadr form))) ,new)) (let ((l (list 1))) (list
+  (funcall (compile nil '(lambda (l) (setf (cm-w l) 2))) l) l)))
+(2 ((FUNCALL FUNCTION (SETF CM-W))))
+> (progn (define-symbol-macro sm-one 1) (list sm-one (macroexpand-1 'sm-one) (multiple-value-list (macroexpand
+  'sm-one)) (let ((sm-one 2)) sm-one) (boundp 'sm-one) (multiple-value-list (macroexpand-1 'sm-nothing))))
+(1 1 (1 T) 2 NIL (SM-NOTHING NIL))
+> (progn (defvar *sm-cell* (list 1 2)) (define-symbol-macro sm-first (car *sm-cell*)) (list sm-first (setq
+  sm-first 10) (copy-list *sm-cell*) (incf sm-first 5) (psetq sm-first 20) (copy-list *sm-cell*)
+  (multiple-value-setq (sm-first) (values 30 40)) (copy-list *sm-cell*) (setf sm-first 50) (copy-list
+  *sm-cell*)))
+(1 10 (10 2) 15 NIL (20 2) 30 (30 2) 50 (50 2))
+> (progn (defvar *sm-box* (list 0)) (define-symbol-macro sm-box (car *sm-box*)) (funcall (compile nil '(lambda
+  (x) (setq sm-box x) (incf sm-box) (list sm-box (let ((sm-box :local)) sm-box) (symbol-macrolet ((sm-box
+  :inner)) sm-box) ((lambda (sm-box) sm-box) :parameter) *sm-box*))) 5))
+(6 :LOCAL :INNER :PARAMETER (6))
+> (progn (define-symbol-macro sm-s :global) (list sm-s (let ((sm-s :let)) sm-s) ((lambda (sm-s) sm-s)
+  :parameter) (symbol-macrolet ((sm-s :local)) sm-s) (let ((sm-s 1)) (declare (ignorable sm-s)) (symbol-macrolet
+  ((sm-s :inner)) sm-s)) (multiple-value-bind (sm-s) :bound sm-s) (dolist (sm-s '(1 2) sm-s))
+  (destructuring-bind (sm-s) '(:taken) sm-s)))
+(:GLOBAL :LET :PARAMETER :LOCAL :INNER :BOUND NIL :TAKEN)
+> (progn (define-symbol-macro sm-r 1) (define-symbol-macro sm-r 2) sm-r)
+2
+> (define-symbol-macro sm-n (list 1 2))
+SM-N
+> (progn (defvar *sm-special* 1) (defconstant +sm-constant+ 1) (list (handler-case (eval '(define-symbol-macro
+  *sm-special* 2)) (program-error () :program-error) (error () :error)) (handler-case (eval
+  '(define-symbol-macro +sm-constant+ 2)) (program-error () :program-error) (error () :error)) *sm-special*))
+(:PROGRAM-ERROR :PROGRAM-ERROR 1)
+> (progn (define-symbol-macro sm-v 1) (list (handler-case (eval '(defvar sm-v 2)) (program-error ()
+  :program-error) (error () :error)) (handler-case (eval '(defparameter sm-v 2)) (program-error ()
+  :program-error) (error () :error)) sm-v))
+(:ERROR :ERROR 1)
+> (list (handler-case (macroexpand '(define-symbol-macro)) (error () :error)) (handler-case (macroexpand
+  '(define-symbol-macro sm-few)) (error () :error)) (handler-case (macroexpand '(define-symbol-macro sm-many 1
+  2)) (error () :error)) (handler-case (eval '(define-symbol-macro 5 1)) (error () :error)) (handler-case (eval
+  '(define-symbol-macro :sm-key 1)) (error () :error)) (and (macro-function 'define-symbol-macro) t))
+(:ERROR :ERROR :ERROR :ERROR :ERROR T)
+> (progn (defvar *sm-count* 0) (define-symbol-macro sm-next (incf *sm-count*)) (list sm-next sm-next
+  (macroexpand-1 'sm-next) sm-next (funcall (compile nil '(lambda () (list sm-next sm-next))))))
+(1 2 (INCF *SM-COUNT*) 3 (4 5))
+> (progn (define-symbol-macro sm-e :global) (defmacro sm-expand (x &environment env) `',(multiple-value-list
+  (macroexpand-1 x env))) (list (sm-expand sm-e) (let ((sm-e 1)) (declare (ignorable sm-e)) (sm-expand sm-e))
+  (symbol-macrolet ((sm-e :local)) (sm-expand sm-e)) (funcall (compile nil '(lambda (sm-e) (declare (ignorable
+  sm-e)) (sm-expand sm-e))) 1) (funcall (compile nil '(lambda () (sm-expand sm-e))))))
+((:GLOBAL T) (SM-E NIL) (:LOCAL T) (SM-E NIL) (:GLOBAL T))
+> (progn (defvar *sm-stack* (list (list 1 2) 7)) (define-symbol-macro sm-top (car *sm-stack*))
+  (define-symbol-macro sm-under (cadr *sm-stack*)) (list (pop sm-top) (push 9 sm-top) (rotatef sm-top sm-under)
+  (copy-tree *sm-stack*) (shiftf sm-top sm-under 3) (copy-tree *sm-stack*)))
+(1 (9 2) NIL (7 (9 2)) 7 ((9 2) 3))
+> (progn (define-symbol-macro sm-sv 1) (list (handler-case (symbol-value 'sm-sv) (unbound-variable () :unbound))
+  (progn (setf (symbol-value 'sm-sv) 5) (list sm-sv (symbol-value 'sm-sv) (funcall (compile nil '(lambda ()
+  sm-sv)))))))
+(:UNBOUND (1 5 1))
+> (progn (define-symbol-macro sm-outer sm-inner) (define-symbol-macro sm-inner (list :deep)) (list sm-outer
+  (macroexpand-1 'sm-outer) (macroexpand 'sm-outer) (funcall (compile nil '(lambda () sm-outer)))))
+((:DEEP) SM-INNER (LIST :DEEP) (:DEEP))
+> (progn (define-symbol-macro sm-w (car sm-w-list)) (defvar sm-w-list (list 1)) (list (let ((sm-w-list (list
+  2))) sm-w) (funcall (compile nil '(lambda (sm-w-list) sm-w)) (list 3)) (let ((sm-w-list (list 4))) (setq sm-w
+  5) sm-w-list)))
+(2 3 (5))
+> (progn (define-symbol-macro sm-cap (list sm-captured)) (list (let ((sm-captured 1)) sm-cap) (funcall (compile
+  nil '(lambda (sm-captured) sm-cap)) 2) (let ((sm-captured 3)) (declare (ignorable sm-captured)) (flet ((sm-cap
+  () :function)) (list (sm-cap) sm-cap)))))
+((1) (2) (:FUNCTION (3)))
+> (progn (defvar *pl-zero* 1) (defun pl-zero () *pl-zero*) (defsetf pl-zero () (new) `(setq *pl-zero* ,new))
+  (list (setf (pl-zero) 5) (pl-zero) (incf (pl-zero)) (documentation 'pl-zero 'setf)))
+(5 5 6 NIL)
+> (progn (define-symbol-macro sm-circle '#1=(a . #1#)) (list (car sm-circle) (eq sm-circle (cdr sm-circle))
+  (funcall (compile nil '(lambda () (cadr sm-circle))))))
+(A T A)
+> (progn (defmacro mh-w (x) (list 'car x)) (list (boundp '*macroexpand-hook*) (eq *macroexpand-hook* 'funcall)
+  (let ((*macroexpand-hook* 'funcall)) (macroexpand-1 '(mh-w a))) (let ((*macroexpand-hook* #'funcall))
+  (macroexpand-1 '(mh-w a)))))
+(T T (CAR A) (CAR A))
+> (progn (defvar *mh-seen* nil) (defmacro mh-first (x) (list 'car x)) (let ((*macroexpand-hook* (compile nil
+  '(lambda (expander form env) (push (car form) *mh-seen*) (funcall expander form env))))) (list (macroexpand-1
+  '(mh-first a)) (and (member 'mh-first *mh-seen*) t) (macroexpand-1 '(car x)) (and (member 'car *mh-seen*)
+  t))))
+((CAR A) T (CAR X) NIL)
+> (progn (defmacro mh-q (x) (list 'car x)) (setf (symbol-function 'mh-kept) (compile nil '(lambda (expander form
+  env) (declare (ignore expander env)) (list 'kept form)))) (let ((*macroexpand-hook* 'mh-kept)) (list
+  (macroexpand-1 '(mh-q a)) (macroexpand-1 '(car x)) (macroexpand '(mh-q b)))))
+((KEPT (MH-Q A)) (CAR X) (KEPT (MH-Q B)))
+> (progn (defvar *mh-s* nil) (define-symbol-macro mh-sym (car x)) (let ((*macroexpand-hook* (compile nil
+  '(lambda (expander form env) (push form *mh-s*) (funcall expander form env))))) (list (macroexpand-1 'mh-sym)
+  *mh-s*)))
+((CAR X) (MH-SYM))
+> (progn (defvar *mh-l* nil) (defvar *mh-hook* (compile nil '(lambda (expander form env) (push form *mh-l*)
+  (funcall expander form env)))) (defmacro mh-env (form &environment env) (let ((*macroexpand-hook* *mh-hook*))
+  (list 'quote (macroexpand-1 form env)))) (list (macrolet ((local (x) (list 'list x))) (mh-env (local 1)))
+  (symbol-macrolet ((s (car y))) (mh-env s)) (and (member '(local 1) *mh-l* :test #'equal) t) (and (member 's
+  *mh-l*) t)))
+((LIST 1) (CAR Y) T T)
+> (progn (defvar *mh-c* nil) (defmacro mh-twice (x) (list '* 2 x)) (let ((*macroexpand-hook* (compile nil
+  '(lambda (expander form env) (push (car form) *mh-c*) (funcall expander form env))))) (list (funcall (compile
+  nil '(lambda (y) (mh-twice y))) 4) (and (member 'mh-twice *mh-c*) t))))
+(8 T)
+> (progn (defvar *mh-cm* nil) (defun mh-f (x) x) (define-compiler-macro mh-f (x) x) (let ((*macroexpand-hook*
+  (compile nil '(lambda (expander form env) (if (consp form) (push (car form) *mh-cm*)) (funcall expander form
+  env))))) (list (funcall (compile nil '(lambda (y) (mh-f y))) 4) (and (member 'mh-f *mh-cm*) t))))
+(4 T)
+> (progn (defvar *mh-n* nil) (defmacro mh-a () '(mh-b)) (defmacro mh-b () 1) (let ((*macroexpand-hook* (compile
+  nil '(lambda (expander form env) (push (car form) *mh-n*) (funcall expander form env))))) (list (macroexpand
+  '(mh-a)) (and (member 'mh-a *mh-n*) t) (and (member 'mh-b *mh-n*) t))))
+(1 T T)
+> (progn (defvar *mh-e* nil) (defmacro mh-id (x) x) (list (let ((*macroexpand-hook* (compile nil '(lambda
+  (expander form env) (if (consp form) (push (car form) *mh-e*)) (funcall expander form env))))) (eval '(mh-id
+  5))) (and (member 'mh-id *mh-e*) t)))
+(5 T)
+> (progn (defvar *mh-m* nil) (defvar *mh-m-hook* (compile nil '(lambda (expander form env) (push form *mh-m*)
+  (funcall expander form env)))) (list (let ((*macroexpand-hook* *mh-m-hook*)) (funcall (compile nil '(lambda
+  (pair) (macrolet ((head (x) (list 'car x))) (head pair)))) '(1 2))) (and (member '(head pair) *mh-m* :test
+  #'equal) t)))
+(1 T)
+> (progn (defmacro mh-in (x) x) (defmacro mh-env-kind (&environment env) (let ((*macroexpand-hook* (compile nil
+  '(lambda (expander form env) (declare (ignore expander form)) (list 'quote (if env :an-environment :none))))))
+  (macroexpand-1 '(mh-in a) env))) (macrolet ((m () 1)) (mh-env-kind)))
+:AN-ENVIRONMENT
+> (flet ((ae (f &rest args) (handler-case (apply f args) (arithmetic-error (c) (list (type-of c)
+  (arithmetic-error-operation c) (arithmetic-error-operands c)))))) (list (ae #'/ 1 0) (ae #'/ 0) (ae #'/ 6 3 0)
+  (ae #'/ 8 2)))
+((DIVISION-BY-ZERO / (1 0)) (DIVISION-BY-ZERO / (1 0)) (DIVISION-BY-ZERO / (2 0)) 4)
+> (flet ((ae (f &rest args) (handler-case (apply f args) (arithmetic-error (c) (list (type-of c)
+  (arithmetic-error-operation c) (arithmetic-error-operands c)))))) (list (ae #'/ 12 0) (ae #'/ -7 0) (ae #'/
+  100 5 0 3)))
+((DIVISION-BY-ZERO / (12 0)) (DIVISION-BY-ZERO / (-7 0)) (DIVISION-BY-ZERO / (20 0)))
+> (funcall (compile nil '(lambda (a b) (handler-case (/ a b) (division-by-zero (c) (list
+  (arithmetic-error-operation c) (arithmetic-error-operands c)))))) 5 0)
+(/ (5 0))
+> (handler-case (mapcar #'/ '(8 2) '(4 0)) (division-by-zero (c) (list (arithmetic-error-operation c)
+  (arithmetic-error-operands c))))
+(/ (2 0))
+> (handler-case (expt 0 -1) (division-by-zero (c) (list (arithmetic-error-operation c)
+  (arithmetic-error-operands c))))
+(EXPT (0 -1))
+> (handler-case (expt 0 -3) (arithmetic-error (c) (list (type-of c) (arithmetic-error-operation c)
+  (arithmetic-error-operands c))))
+(DIVISION-BY-ZERO EXPT (0 -3))
+> (handler-case (floor 7 0) (division-by-zero (c) (list (symbolp (arithmetic-error-operation c))
+  (arithmetic-error-operands c))))
+(T (7 0))
+> (handler-case (mod 9 0) (arithmetic-error (c) (list (type-of c) (length (arithmetic-error-operands c))
+  (arithmetic-error-operands c))))
+(DIVISION-BY-ZERO 2 (9 0))
+> (handler-case (truncate 11 0) (division-by-zero (c) (arithmetic-error-operands c)))
+(11 0)
+> (handler-case (rem 13 0) (division-by-zero (c) (arithmetic-error-operands c)))
+(13 0)
+> (let ((c (make-condition 'arithmetic-error :operation 'foo :operands '(1 2)))) (list
+  (arithmetic-error-operation c) (arithmetic-error-operands c) (typep c 'arithmetic-error)))
+(FOO (1 2) T)
+> (let ((c (make-condition 'division-by-zero :operation '/ :operands '(1 0)))) (list (arithmetic-error-operation
+  c) (arithmetic-error-operands c)))
+(/ (1 0))
+> (let ((c (make-condition 'floating-point-overflow :operation '* :operands '(1.0 2.0)))) (list
+  (arithmetic-error-operation c) (arithmetic-error-operands c)))
+(* (1.0 2.0))
+> (list (handler-case (arithmetic-error-operation 5) (type-error () :type-error) (error () :error))
+  (handler-case (arithmetic-error-operands "x") (type-error () :type-error) (error () :error)) (handler-case
+  (eval '(arithmetic-error-operation)) (program-error () :program-error)) (handler-case (eval
+  '(arithmetic-error-operands)) (program-error () :program-error)))
+(:TYPE-ERROR :TYPE-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (handler-case (signal 'division-by-zero :operation 'mine :operands '(a b)) (division-by-zero (c) (list
+  (arithmetic-error-operation c) (arithmetic-error-operands c))))
+(MINE (A B))
+> (handler-case (error 'arithmetic-error :operation 'sum :operands '(1 2 3)) (arithmetic-error (c) (list
+  (arithmetic-error-operation c) (arithmetic-error-operands c))))
+(SUM (1 2 3))
+> (block out (handler-bind ((division-by-zero (lambda (c) (return-from out (list :handled
+  (arithmetic-error-operation c) (arithmetic-error-operands c)))))) (/ 3 0)))
+(:HANDLED / (3 0))
+> (let ((seen nil)) (dolist (n '(4 0 2) (nreverse seen)) (push (handler-case (/ 8 n) (division-by-zero (c)
+  (arithmetic-error-operands c))) seen)))
+(2 (8 0) 4)
+> (handler-case (read-from-string "1/0") (arithmetic-error () :arithmetic-error) (reader-error ()
+  :reader-error))
+:READER-ERROR
+> (sleep 0.25)
+NIL
+> (let ((start (get-internal-real-time))) (sleep 0.25) (>= (- (get-internal-real-time) start) (* 1/5
+  internal-time-units-per-second)))
+T
+> (let ((start (get-internal-real-time))) (sleep 1/4) (< (* 1/5 internal-time-units-per-second) (-
+  (get-internal-real-time) start) (* 5 internal-time-units-per-second)))
+T
+> (list (sleep 1/100) (sleep 0) (sleep 0.0) (sleep 0.01d0) (sleep 1/100))
+(NIL NIL NIL NIL NIL)
+> (let ((start (get-internal-real-time))) (sleep 1/50) (> (get-internal-real-time) start))
+T
+> (let ((start (get-internal-real-time))) (sleep 0.3d0) (>= (- (get-internal-real-time) start) (* 1/4
+  internal-time-units-per-second)))
+T
+> (handler-case (sleep -1) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (sleep -0.5) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (sleep -1/2) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (sleep 'soon) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (sleep #c(1 1)) (type-error () :type-error))
+:TYPE-ERROR
+> (handler-case (sleep "1") (type-error (c) (type-error-datum c)))
+"1"
+> (let ((start (get-internal-real-time))) (dotimes (i 5) (sleep 0.05)) (>= (- (get-internal-real-time) start) (*
+  1/5 internal-time-units-per-second)))
+T
+> (funcall (compile nil '(lambda (n) (let ((start (get-internal-real-time))) (sleep n) (>= (-
+  (get-internal-real-time) start) (* 1/10 internal-time-units-per-second))))) 0.125)
+T
+> (mapcar #'sleep '(0.01 1/100 0))
+(NIL NIL NIL)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (subseq "abc" 2 5))) (kind (lambda () (remove 1 '(1 2) :start 3)))
+  (kind (lambda () (find 1 "abc" :start 4))) (kind (lambda () (string-upcase "abc" :start 4))) (kind (lambda ()
+  (fill (vector 0 0 0) 'x :start -1))) (kind (lambda () (fill (vector 0 0 0) 'x :start 'a))) (kind (lambda ()
+  (fill (vector 0 0 0) 'x :end 'a))) (kind (lambda () (fill (vector 0 0 0) 'x :end -1))) (kind (lambda () (fill
+  (list 0 0 0) 'x :start 4)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (fill (make-string 3) #\a :start 2 :end 1))) (kind (lambda ()
+  (position 9 '(1 2 3) :end 4))) (kind (lambda () (position #\a "abc" :start 2 :end 1))) (kind (lambda () (count
+  1 '(1 2) :end 3))) (kind (lambda () (count 1 (vector 1 2) :start 3))) (kind (lambda () (subseq (vector 1 2) 1
+  5))) (kind (lambda () (subseq (vector 1 2) 3))) (kind (lambda () (string= "abc" "abc" :end1 4))) (kind (lambda
+  () (string= "a" "a" :start1 -1)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (string< "abc" "abd" :start1 2 :end1 1))) (kind (lambda ()
+  (string-equal "abc" "abc" :start2 4))) (kind (lambda () (parse-integer "42" :start 3))) (kind (lambda ()
+  (parse-integer "42" :end 3))) (kind (lambda () (delete 1 (list 1 2) :start 3))) (kind (lambda () (remove-if
+  #'oddp (vector 1 2 3) :end 4))) (kind (lambda () (substitute 0 1 (list 1 2) :start 3))) (kind (lambda ()
+  (nsubstitute 0 1 (vector 1 2) :end 3))) (kind (lambda () (remove-duplicates "abc" :start 4)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (delete-duplicates (list 1 2) :end 3))) (kind (lambda () (reduce #'+
+  '(1 2 3) :start 4))) (kind (lambda () (reduce #'+ (vector 1 2 3) :end 4))) (kind (lambda () (search "a" "abc"
+  :start2 4))) (kind (lambda () (search "a" "abc" :end1 2))) (kind (lambda () (mismatch "abc" "abd" :end1 4)))
+  (kind (lambda () (mismatch '(1 2) '(1 2) :start2 3))) (kind (lambda () (replace (make-string 3) "abc" :start1
+  4))) (kind (lambda () (replace (vector 1 2 3) '(1 2) :end2 3)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (string-downcase "abc" :end 4))) (kind (lambda () (string-capitalize
+  "abc" :start 2 :end 1))) (kind (lambda () (nstring-upcase (copy-seq "abc") :start 4))) (kind (lambda ()
+  (find-if #'oddp (vector 1 2 3) :start 4))) (kind (lambda () (position-if #'oddp '(1 2 3) :start 2 :end 1)))
+  (kind (lambda () (count-if #'oddp "abc" :start 4))) (kind (lambda () (read-from-string "abc" t nil :start 4)))
+  (kind (lambda () (write-string "abc" *standard-output* :start 4))) (kind (lambda () (write-line "abc"
+  *standard-output* :end 4)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (sort (list 3 1 2) #'< :key nil))) (kind (lambda () (copy-seq 5)))
+  (kind (lambda () (subseq "abc" 4))) (kind (lambda () (subseq '(1 2 3) -1))) (kind (lambda () (subseq '(1 2 3)
+  0 'a))) (kind (lambda () (find 1 '(1 2) :start 'a))) (kind (lambda () (nreverse 5))) (kind (lambda ()
+  (map-into (vector 1 2) #'1+ 5))) (kind (lambda () (string-trim "a" 5)))))
+(:NO-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (char "abc" 3))) (kind (lambda () (elt "abc" 3))) (kind (lambda ()
+  (aref (vector 1 2) 2))) (kind (lambda () (svref (vector 1 2) -1))) (kind (lambda () (nth 1 5))) (kind (lambda
+  () (substitute-if 0 #'oddp (vector 1 2 3) :start 4))) (kind (lambda () (parse-integer "42" :start 'a))) (kind
+  (lambda () (string/= "abc" "abd" :end2 'x))) (kind (lambda () (position 1 (vector 1 2) :start 3 :from-end
+  t)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (find 1 '(1 2 3) :start 4 :from-end t))) (kind (lambda () (count 1
+  '(1 2) :start 3 :from-end t))) (kind (lambda () (remove 1 "abc" :start 4 :count 1))) (kind (lambda ()
+  (read-sequence (make-string 3) (make-string-input-stream "abc") :start 4))) (kind (lambda () (write-sequence
+  "abc" *standard-output* :start 4))) (kind (lambda () (with-input-from-string (s "abc" :start 4) (read-char s
+  nil)))) (kind (lambda () (make-string-input-stream "abc" 4))) (kind (lambda () (make-string-input-stream "abc"
+  2 1))) (kind (lambda () (make-string-input-stream "abc" 'a)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (make-string-input-stream "abc" 0 -1))) (kind (lambda ()
+  (with-input-from-string (s "abc" :end 5) (read-char s nil)))) (kind (lambda () (parse-namestring "abc" nil
+  *default-pathname-defaults* :start 4))) (kind (lambda () (parse-namestring "abc" nil
+  *default-pathname-defaults* :end 4))) (kind (lambda () (read-from-string "abc" t nil :end 5))) (kind (lambda
+  () (string-not-equal "abc" "abd" :start1 4))) (kind (lambda () (string> "abc" "abd" :end2 4))) (kind (lambda
+  () (nstring-downcase (copy-seq "abc") :end 4))) (kind (lambda () (nstring-capitalize (copy-seq "abc") :start 2
+  :end 1)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (write-string "abc" *standard-output* :end 'a))) (kind (lambda ()
+  (setf (subseq (copy-seq "abc") 4) "x"))) (kind (lambda () (search "a" "abc" :from-end t :start2 9))) (kind
+  (lambda () (mismatch "abc" "abd" :from-end t :end2 9))) (kind (lambda () (parse-integer "42" :start 1 :end
+  0))) (kind (lambda () (count-if-not #'oddp '(1 2) :start 3))) (kind (lambda () (find-if-not #'oddp (vector 1
+  2) :end 3))) (kind (lambda () (remove-if-not #'oddp "abc" :start 4))) (kind (lambda () (delete-if #'oddp (list
+  1 2) :end 3)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (substitute-if-not 0 #'oddp (vector 1 2) :start 3))) (kind (lambda
+  () (nsubstitute-if 0 #'oddp (list 1 2) :start 3))) (kind (lambda () (position-if-not #'oddp (vector 1 2)
+  :start 2 :end 1))) (kind (lambda () (find #\a "abc" :start 1 :end 0))) (kind (lambda () (remove 1 (vector 1 2)
+  :start 1 :end 0))) (kind (lambda () (reduce #'+ '(1 2 3) :start 2 :end 1))) (kind (lambda () (fill
+  (make-string 3) #\a :start 4))) (kind (lambda () (string-upcase "abc" :start 'a))) (kind (lambda ()
+  (string-upcase "abc" :end -1)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (thunk) (handler-case (progn (funcall thunk) :no-error) (type-error () :type-error) (error ()
+  :another-error)))) (list (kind (lambda () (subseq "abc" 2 1))) (kind (lambda () (subseq (vector 1 2 3) 2 1)))
+  (kind (lambda () (subseq "abc" 'a))) (kind (lambda () (subseq (vector 1 2) 0 'a))) (kind (lambda () (position
+  1 '(1 2) :start -1))) (kind (lambda () (count 1 "abc" :end 'x))) (kind (lambda () (replace (list 1 2 3) '(1 2)
+  :start2 3))) (kind (lambda () (search '(1) '(1 2) :start1 2))) (kind (lambda () (string-left-trim "a"
+  "abc")))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :NO-ERROR)
+> (every (lambda (f) (typep (funcall f) '(or string null))) '(machine-type machine-version machine-instance
+  software-type software-version short-site-name long-site-name))
+T
+> (list (stringp (machine-type)) (stringp (software-type)) (stringp (software-version)))
+(T T T)
+> (mapcar (lambda (f) (handler-case (funcall f nil) (program-error () :program-error))) '(machine-type
+  machine-version machine-instance software-type software-version short-site-name long-site-name))
+(:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (every #'fboundp '(machine-type machine-version machine-instance software-type software-version
+  short-site-name long-site-name))
+T
+> (every (lambda (n) (eq (symbol-package n) (find-package "COMMON-LISP"))) '(machine-type machine-version
+  machine-instance software-type software-version short-site-name long-site-name))
+T
+> (list (equal (machine-type) (machine-type)) (equal (software-version) (software-version)) (plusp (length
+  (machine-type))) (plusp (length (software-type))))
+(T T T T)
+> (and (member (machine-type) '("ARM64" "X86-64") :test #'string=) t)
+T
+> (and (member (machine-type) *features* :test #'string-equal) t)
+T
+> (list (short-site-name) (long-site-name))
+(NIL NIL)
+> (handler-case (eval '(software-type 1 2)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (typep (get-internal-run-time) '(integer 0))
+T
+> (let ((a (get-internal-run-time)) (b (get-internal-run-time))) (<= a b))
+T
+> (handler-case (eval '(get-internal-run-time nil)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (let ((before (get-internal-run-time))) (dotimes (i 100000) (let ((now (get-internal-run-time))) (when (< now
+  before) (return :went-back)) (setq before now))))
+NIL
+> (let ((start (get-internal-run-time))) (sleep 0.3) (< (- (get-internal-run-time) start) (* 1/5
+  internal-time-units-per-second)))
+T
+> (let ((start (get-internal-run-time)) (real (get-internal-real-time))) (do () ((>= (- (get-internal-real-time)
+  real) (* 3/10 internal-time-units-per-second)))) (>= (- (get-internal-run-time) start) (* 1/10
+  internal-time-units-per-second)))
+T
+> (eq (symbol-package 'get-internal-run-time) (find-package "COMMON-LISP"))
+T
+> (funcall (compile nil '(lambda () (let ((a (get-internal-run-time))) (and (integerp a) (<= a
+  (get-internal-run-time)))))))
+T
+> (mapcar (lambda (form) (handler-case (eval form) (program-error () :program-error))) '((dribble "dribble.out"
+  nil nil) (ed nil nil) (inspect) (inspect nil nil)))
+(:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (every #'fboundp '(dribble ed inspect))
+T
+> (every (lambda (n) (eq (symbol-package n) (find-package "COMMON-LISP"))) '(dribble ed inspect))
+T
+> (list (probe-file "dribble.out") (handler-case (eval '(dribble "dribble.out" nil nil)) (program-error ()
+  :program-error)) (probe-file "dribble.out"))
+(NIL :PROGRAM-ERROR NIL)
+> (handler-case (eval '(ed "a" "b" "c")) (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (eval '(inspect 1 2 3)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (list *print-circle* (let ((*print-circle* t)) (with-standard-io-syntax *print-circle*)) (eq (symbol-package
+  '*print-circle*) (find-package "COMMON-LISP")))
+(NIL NIL T)
+> (let ((*print-circle* t) (x (list 'a 'b))) (setf (cddr x) x) (list (prin1-to-string x) (princ-to-string x)
+  (format nil "~S and ~A" x x)))
+("#1=(A B . #1#)" "#1=(A B . #1#)" "#1=(A B . #1#) and #1=(A B . #1#)")
+> (let ((*print-circle* t) (x (list 1))) (list (prin1-to-string (list x x)) (prin1-to-string (cons x x))
+  (prin1-to-string (list x (list x) x)) (prin1-to-string (vector x x (list x)))))
+("(#1=(1) #1#)" "(#1=(1) . #1#)" "(#1=(1) (#1#) #1#)" "#(#1=(1) #1# (#1#))")
+> (let ((*print-circle* t) (x (list 1 2))) (list (prin1-to-string (list x (cdr x))) (prin1-to-string (list (cdr
+  x) x)) (prin1-to-string (list x (cdr x) (cddr x)))))
+("((1 . #1=(2)) #1#)" "(#1=(2) (1 . #1#))" "((1 . #1=(2)) #1# NIL)")
+> (let ((*print-circle* t) (x (list 1 2 3))) (setf (cdddr x) (cdr x)) (prin1-to-string x))
+"(1 . #1=(2 3 . #1#))"
+> (let ((*print-circle* t) (x (list 1)) (y (list 2))) (list (prin1-to-string (list x y y x)) (prin1-to-string
+  (list y x x y (list x y)))))
+("(#1=(1) #2=(2) #2# #1#)" "(#1=(2) #2=(1) #2# #1# (#2# #1#))")
+> (let ((*print-circle* t) (x (list nil))) (setf (car x) x (cdr x) x) (prin1-to-string x))
+"#1=(#1# . #1#)"
+> (let ((s (make-symbol "X"))) (list (write-to-string (cons s s) :circle t :pretty nil) (write-to-string (cons s
+  s) :circle nil :pretty nil) (write-to-string (cons s s) :circle t :pretty nil :gensym nil)))
+("(#1=#:X . #1#)" "(#:X . #:X)" "(#1=X . #1#)")
+> (let ((s1 (make-symbol "X")) (s2 (make-symbol "X"))) (write-to-string (list s1 s2 s1 s2) :circle t :pretty
+  nil))
+"(#1=#:X #2=#:X #1# #2#)"
+> (let ((v (vector 25 26 27))) (setf (aref v 2) v) (list (write-to-string v :circle t :pretty nil)
+  (write-to-string (list v v) :circle t :pretty nil)))
+("#1=#(25 26 #1#)" "(#1=#(25 26 #1#) #1#)")
+> (let ((a (make-array '(2 2) :initial-contents '((5 6) (7 8))))) (setf (aref a 1 1) a) (write-to-string a
+  :circle t :pretty nil))
+"#1=#2A((5 6) (7 #1#))"
+> (let ((s (copy-seq "ab")) (b (copy-seq #*101))) (list (write-to-string (list s s) :circle t :pretty nil)
+  (write-to-string (list s s) :circle t :pretty nil :escape nil) (write-to-string (list b b) :circle t :pretty
+  nil)))
+("(#1=\"ab\" #1#)" "(#1=ab #1#)" "(#1=#*101 #1#)")
+> (let ((big (expt 10 30)) (r 1/2) (d 1.5d0) (c (complex 1 2))) (write-to-string (list 1.5 1.5 'a 'a :k :k #\a
+  #\a big big r r d d c c nil nil) :circle t :pretty nil))
+"(1.5 1.5 A A :K :K #\\a #\\a 1000000000000000000000000000000 1000000000000000000000000000000 1/2 1/2 1.5d0 1.5d0 #C(1 2) #C(1 2) NIL NIL)"
+> (let ((*print-circle* t) (x (list 1))) (list (write-to-string (list x x) :circle nil :pretty nil)
+  (write-to-string (list x x) :pretty nil) (let ((*print-circle* nil)) (write-to-string (list x x) :circle 7
+  :pretty nil))))
+("((1) (1))" "(#1=(1) #1#)" "(#1=(1) #1#)")
+> (let* ((*print-circle* t) (x (list 'a 'b)) (y (progn (setf (cddr x) x) (read-from-string (prin1-to-string
+  x))))) (list (eq y (cddr y)) (car y) (cadr y) (eq y x)))
+(T A B NIL)
+> (let* ((*print-circle* t) (x (list 1)) (y (read-from-string (prin1-to-string (list x x (vector x)))))) (list y
+  (eq (car y) (cadr y)) (eq (car y) (aref (caddr y) 0))))
+(((1) (1) #((1))) T T)
+> (let ((*print-circle* t) (x (list 1))) (list (let ((*print-level* 1)) (prin1-to-string (list x x))) (let
+  ((*print-length* 2)) (prin1-to-string (list x 2 x))) (let ((*print-length* 3)) (prin1-to-string (list x 2
+  x)))))
+("(#1=# #1#)" "((1) 2 ...)" "(#1=(1) 2 #1#)")
+> (let ((*print-circle* t) (x (list 'a 'b))) (setf (cddr x) x) (list (let ((*print-length* 1)) (prin1-to-string
+  x)) (let ((*print-length* 2)) (prin1-to-string x)) (let ((*print-length* 3)) (prin1-to-string x))))
+("(A ...)" "#1=(A B . #1#)" "#1=(A B . #1#)")
+> (progn (defstruct knot next mark) (let ((*print-circle* t) (k (make-knot :mark 1))) (list (prin1-to-string
+  (list k k)) (progn (setf (knot-next k) k) (prin1-to-string k)) (prin1-to-string (list (knot-next k) (list
+  k))))))
+("(#1=#S(KNOT :NEXT NIL :MARK 1) #1#)" "#1=#S(KNOT :NEXT #1# :MARK 1)" "(#1=#S(KNOT :NEXT #1# :MARK 1) (#1#))")
+> (let ((*print-circle* t) (*print-readably* t) (x (list 1))) (list (prin1-to-string (list x x)) (progn (setf
+  (cdr x) x) (prin1-to-string x))))
+("(#1=(1) #1#)" "#1=(1 . #1#)")
+> (let ((x (list 1 2))) (setf (cddr x) x) (list (write-to-string x :length 5 :pretty nil) (write-to-string x
+  :length 5 :pretty nil :circle t) (write-to-string x :level 0 :pretty nil :circle t)))
+("(1 2 1 2 1 ...)" "#1=(1 2 . #1#)" "#")
+> (let ((*print-circle* t) (f #'car) (p #p"/a/b.txt")) (list (prin1-to-string (list f f)) (prin1-to-string (list
+  p p))))
+("(#1=#<FUNCTION CAR> #1#)" "(#1=#P\"/a/b.txt\" #1#)")
+> (let ((*print-circle* t) (x (list 1))) (list (format nil "~S ~S" x x) (format nil "~A" (list x x)) (format nil
+  "~{~S~^ ~}" (list x x)) (with-output-to-string (s) (prin1 (list x x) s) (princ (list x x) s) (write (cons x x)
+  :stream s))))
+("(1) (1)" "(#1=(1) #1#)" "(1) (1)" "(#1=(1) #1#)(#1=(1) #1#)(#1=(1) . #1#)")
+> (let ((*print-circle* t) (*print-pretty* t) (*print-length* 6) (x (list 'a 'b)) (y (list 'c))) (list
+  (prin1-to-string (list x x)) (with-output-to-string (s) (pprint-fill s (list y y))) (with-output-to-string (s)
+  (pprint-linear s (list (car x) x x))) (progn (setf (cddr x) x) (prin1-to-string x))))
+("(#1=(A B) #1#)" "(#1=(C) #1#)" "(A #1=(A B) #1#)" "#1=(A B . #1#)")
+> (let ((*print-circle* t) (*print-pretty* t) (*print-level* 4) (x (list 0)) (v (vector 1 2))) (list (format nil
+  "~:<~@{~A~^ ~}~:>" (list x x)) (format nil "~:<~@{~A~^ ~}~:>" (cons x x)) (prin1-to-string (list v v)) (progn
+  (setf (aref v 1) v) (prin1-to-string v)) (prin1-to-string (list x (list 1)))))
+("(#1=(0) #1#)" "(#1=(0) . #1#)" "(#1=#(1 2) #1#)" "#1=#(1 #1#)" "((0) (1))")
+> (let ((*print-circle* t) (*print-pretty* t) (*print-right-margin* 20) (x (list 'alpha 'beta 'gamma))) (list
+  (count #\Newline (prin1-to-string (list x (copy-list x) (copy-list x)))) (count #\Newline (let
+  ((*print-circle* nil)) (prin1-to-string (list x x x))))))
+(2 2)
+> (let ((x (list 1)) (*print-circle* t)) (list (prin1-to-string 5) (prin1-to-string "a") (prin1-to-string 'a)
+  (prin1-to-string (make-symbol "G")) (prin1-to-string x) (prin1-to-string #(1 2)) (prin1-to-string nil)))
+("5" "\"a\"" "A" "#:G" "(1)" "#(1 2)" "NIL")
+> (let ((*print-circle* t) (x (list 0)) (y (list 'y)) (r nil)) (dotimes (i 40) (push (list i) r)) (let ((text
+  (prin1-to-string (append (list x x) r (list y y))))) (list (subseq text 0 16) (subseq text (- (length text)
+  16)))))
+("(#1=(0) #1# (39)" " (0) #2=(Y) #2#)")
+> (progn (defclass thing () ()) (defmethod print-object ((x thing) s) (write-string "#<a thing>" s)) (let
+  ((*print-circle* t) (o (make-instance 'thing))) (list (prin1-to-string (list o o (list o))) (prin1-to-string
+  (list o (make-instance 'thing))) (format nil "~S~A" (list o o) (list o)))))
+("(#1=#<a thing> #1# (#1#))" "(#<a thing> #<a thing>)" "(#1=#<a thing> #1#)(#<a thing>)")
+> (let ((x (list 1))) (list (handler-case (error "~S" (list x x)) (error (c) (princ-to-string c))) (handler-case
+  (let ((*print-circle* t)) (warn "~S" (list x x))) (warning (c) (let ((*print-circle* nil)) (princ-to-string
+  c))))))
+("((1) (1))" "((1) (1))")

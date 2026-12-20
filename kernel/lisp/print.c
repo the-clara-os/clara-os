@@ -43,9 +43,11 @@
  *
  * Lists nest by recursion in C here too: below LISP_DEPTH a list is
  * printed as #, and so is a structure that is written slot by slot.
- * Nothing looks out for a list that leads back into itself, which RPLACD
- * can make; the printer stops after LIMIT objects with three dots, so it
- * ends whatever it is given.
+ * Without *PRINT-CIRCLE* nothing looks out for a list that leads back
+ * into itself, which RPLACD can make; the printer stops after LIMIT
+ * objects with three dots, so it ends whatever it is given. With the
+ * variable, what an object holds twice is written once behind #n= and is
+ * #n# everywhere else (met, below).
  *
  * How an object is written is what nine variables say (struct
  * lisp_print_how, lisp.h; CLHS 22.1.1.1). *PRINT-ESCAPE* tells the text
@@ -62,6 +64,7 @@
  * counts as *PRINT-ESCAPE*, *PRINT-GENSYM* and *PRINT-ARRAY*, takes the
  * two limits away, and an object that has no such text is one that the
  * caller hears of, to refuse it: the printer fails nothing.
+ * *PRINT-CIRCLE* is a tenth, for the labels.
  *
  * The variables are asked once for a piece of writing, by the caller
  * (lisp_print_how), and not here: the printer goes through an object more
@@ -86,6 +89,14 @@ struct printer {
     int gensym, array;         /* and *PRINT-GENSYM*, *PRINT-ARRAY*, */
     int64_t level, length;     /* *PRINT-LEVEL* and *PRINT-LENGTH* as *PRINT-READABLY* leaves the four */
     lisp unreadable; /* with *PRINT-READABLY*: the first object that had no text which reads back, or 0 */
+    lisp table;      /* what the readtable says of single characters (lisp_reader_table): asked along with letters */
+    int circle;      /* *PRINT-CIRCLE*, for an object that can hold something twice: the labels #n= and #n# */
+    int noting;      /* the round before the one that writes: what the object holds is kept, and nothing is written */
+    lisp seen;       /* what was kept: a vector of pairs, an object and how it was come to (ONCE, TWICE, a label), or 0 */
+    uint64_t room, held; /* how many pairs it has room for, a power of two, and how many it holds */
+    int64_t twice;   /* how many of them were come to again, */
+    int64_t labels;  /* and how many of those have their #n= written */
+    lisp told;       /* while noting: what is left of the texts that Lisp said, which only the round that writes takes off */
 };
 
 static void print_object(struct printer *p, lisp x);
@@ -197,13 +208,155 @@ static int too_deep(const struct printer *p, unsigned depth)
     return p->level >= 0 && (int64_t)depth >= p->level;
 }
 
+/* *PRINT-CIRCLE*: what an object holds twice is written once, behind
+ * #n=, and is #n# wherever else it stands, which is how the reader takes
+ * the two (read.c). So a list that leads back into itself has an end, and
+ * what is read back shares what the object shared.
+ *
+ * The printer goes through the object once before it writes, by the same
+ * steps and with nothing written (p->noting), and keeps what it comes to
+ * in a table: an object, and behind it ONCE, or TWICE when it was come to
+ * again, which is where that round turns back. The round that writes
+ * gives an object that is there TWICE its number when it comes to it
+ * first, so the numbers run in the order of the text. Every round of a
+ * piece of writing does both, and they all agree.
+ *
+ * Numbers, characters and symbols that are in a package are not kept: two
+ * of them cannot be told apart in a text. Every other object is, a string
+ * and a symbol in no package among them, as SBCL has it.
+ *
+ * The table is a vector of pairs that is found in by the address of the
+ * object, which stays where it is (heap.c), and it is made anew when it is
+ * half full. With no room for it an object is not kept, and is written as
+ * it is without the variable. */
+enum { ONCE = 1, TWICE = 2, LABEL = 2 }; /* behind an object in the table; LABEL + n is the label n, once #n= is written */
+
+static void nowhere(void *to, char c)
+{
+    (void)to;
+    (void)c;
+}
+
+static int told_apart(lisp x)
+{
+    if (lisp_is_rational(x) || lisp_is_character(x) || lisp_is_single(x) || lisp_is(x, LISP_DOUBLE) ||
+        lisp_is(x, LISP_COMPLEX) || x == LISP_UNBOUND)
+        return 0;
+    return !lisp_is_symbol(x) || lisp_as_symbol(x)->package == LISP_NIL;
+}
+
+static uint64_t place(lisp x, uint64_t room)
+{
+    return (uint64_t)((x >> 3) * 0x9E3779B97F4A7C15ull) >> 32 & (room - 1);
+}
+
+/* The word behind an object in the table. With MAKE the object is put
+ * there when it is not, with 0 behind it. NULL when it is not there, or
+ * when there was no room to keep it. */
+static lisp *kept(struct printer *p, lisp x, int make)
+{
+    lisp *items;
+    uint64_t at;
+
+    if (make && 2 * (p->held + 1) > p->room) { /* half full: twice the room, and everything goes over */
+        uint64_t room = p->room ? 2 * p->room : 32;
+        lisp grown;
+
+        if (!lisp_heap_room(2 * room + 2))
+            return NULL;
+        grown = lisp_make_vector(2 * room);
+        items = lisp_as_vector(grown)->items;
+        for (uint64_t i = 0; i < p->room; i++) {
+            lisp key = lisp_as_vector(p->seen)->items[2 * i];
+
+            if (key == lisp_fixnum(0))
+                continue;
+            for (at = place(key, room); items[2 * at] != lisp_fixnum(0); at = (at + 1) & (room - 1))
+                ;
+            items[2 * at] = key;
+            items[2 * at + 1] = lisp_as_vector(p->seen)->items[2 * i + 1];
+        }
+        p->seen = grown;
+        p->room = room;
+    }
+    if (!p->seen)
+        return NULL;
+    items = lisp_as_vector(p->seen)->items;
+    for (at = place(x, p->room); items[2 * at] != lisp_fixnum(0); at = (at + 1) & (p->room - 1))
+        if (items[2 * at] == x)
+            return &items[2 * at + 1];
+    if (!make)
+        return NULL;
+    items[2 * at] = x;
+    p->held++;
+    return &items[2 * at + 1];
+}
+
+/* An object where one may stand that is there twice: an element, a slot,
+ * what is behind a dot, the whole. Says 1 when the object is done with:
+ * the round that notes has come to it before, or the round that writes
+ * has written its label, and writes #n# now. The first time it writes an
+ * object that is there twice, #n= goes before it. */
+static int met(struct printer *p, lisp x)
+{
+    lisp *state;
+
+    if (!p->circle || !p->left || !told_apart(x) || !(state = kept(p, x, p->noting)))
+        return 0;
+    if (p->noting) {
+        if (*state == lisp_fixnum(0)) {
+            *state = lisp_fixnum(ONCE);
+            return 0;
+        }
+        if (*state == lisp_fixnum(ONCE))
+            p->twice++;
+        *state = lisp_fixnum(TWICE);
+        return 1;
+    }
+    if (*state == lisp_fixnum(ONCE))
+        return 0;
+    put_char(p, '#');
+    if (*state == lisp_fixnum(TWICE)) {
+        *state = lisp_fixnum(LABEL + ++p->labels);
+        put_number(p, (uint64_t)p->labels, 10);
+        put_char(p, '=');
+        return 0;
+    }
+    put_number(p, (uint64_t)(lisp_fixnum_value(*state) - LABEL), 10);
+    put_char(p, '#');
+    return 1;
+}
+
+/* The rest of a list, a cons: does it go behind a dot, as an object of
+ * its own that is there twice? (a . #1=(b c)) and #1=(a . #1#) are written
+ * so. The round that notes keeps a rest that it comes to first, and the
+ * list goes on; one that it has come to before is for print_nested to
+ * say. */
+static int rest_met(struct printer *p, lisp rest)
+{
+    lisp *state;
+
+    if (!p->circle || !(state = kept(p, rest, p->noting)))
+        return 0;
+    if (!p->noting)
+        return *state != lisp_fixnum(ONCE);
+    if (*state != lisp_fixnum(0))
+        return 1;
+    *state = lisp_fixnum(ONCE);
+    return 0;
+}
+
 /* An object one level further in. A list, a vector or an array that lies
  * deeper than *PRINT-LEVEL* allows is a #, and so is one that lies deeper
  * than the printer goes at all, which is no text to read back. An array
  * whose elements *PRINT-ARRAY* leaves out has no level to be too deep
- * at. */
+ * at. With *PRINT-CIRCLE*, an object that was written before is its #n#
+ * however deep it lies, and the #n= of one that is too deep stands before
+ * the #, as SBCL has both. */
 static void print_nested(struct printer *p, lisp x)
 {
+    if (met(p, x))
+        return;
     if (nests(x) && (p->array || lisp_is_cons(x))) {
         if (p->depth == LISP_DEPTH)
             unreadable(p, x);
@@ -234,8 +387,11 @@ static int is_one_of(uint32_t c, const char *these)
  * A number is one in base ten, where a number with a point is always
  * read, or in the base that integers are being written in: FACE is 64206
  * to a reader that counts in sixteens, as the one must that reads what
- * *PRINT-BASE* 16 wrote (CLHS 22.1.3.3). */
-static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters letters, unsigned base)
+ * *PRINT-BASE* 16 wrote (CLHS 22.1.3.3). And a character that the
+ * readtable has made something other than one of a name
+ * (SET-MACRO-CHARACTER, SET-SYNTAX-FROM-CHAR) would end the name or begin
+ * something else. */
+static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters letters, lisp table, unsigned base)
 {
     uint64_t dots = 0;
 
@@ -244,7 +400,8 @@ static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters lett
     for (uint64_t i = 0; i < length; i++) {
         if (s[i] <= ' ' || s[i] == 0x7f || is_one_of(s[i], "()'\";`,|\\:") ||
             (letters == LISP_UPCASE && s[i] >= 'a' && s[i] <= 'z') ||
-            (letters == LISP_DOWNCASE && s[i] >= 'A' && s[i] <= 'Z'))
+            (letters == LISP_DOWNCASE && s[i] >= 'A' && s[i] <= 'Z') ||
+            (table != LISP_NIL && !lisp_constituent_under(table, s[i])))
             return 1;
         dots += s[i] == '.';
     }
@@ -252,10 +409,15 @@ static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters lett
            (base > 10 && lisp_potential_number(s, length, base));
 }
 
+/* What the readtable does with the letters of a name. The printer asks
+ * once for all that it prints, and for the readtable's table of single
+ * characters (p->table) at the same time. */
 static enum lisp_letters letters_of(struct printer *p)
 {
-    if (p->letters < 0)
+    if (p->letters < 0) {
         p->letters = (int)lisp_letters();
+        p->table = lisp_reader_table();
+    }
     return (enum lisp_letters)p->letters;
 }
 
@@ -319,8 +481,9 @@ static void print_name(struct printer *p, lisp string)
 {
     const struct lisp_string *s = lisp_as_string(string);
     uint64_t length = lisp_length(s->header);
+    enum lisp_letters letters = letters_of(p); /* which asks for p->table as well */
 
-    if (!p->escape || !needs_bars(s->chars, length, letters_of(p), p->how.base)) {
+    if (!p->escape || !needs_bars(s->chars, length, letters, p->table, p->how.base)) {
         put_letters(p, s->chars, length);
         return;
     }
@@ -396,11 +559,48 @@ static const char *shorthand(lisp operator)
                                                : NULL;
 }
 
+/* Whether x is the list (operator form), and the form. */
+static int list_of_two(lisp x, lisp operator, lisp *form)
+{
+    if (!lisp_is_cons(x) || lisp_as_cons(x)->car != operator || !lisp_is_cons(lisp_as_cons(x)->cdr) ||
+        lisp_as_cons(lisp_as_cons(x)->cdr)->cdr != LISP_NIL)
+        return 0;
+    *form = lisp_as_cons(lisp_as_cons(x)->cdr)->car;
+    return 1;
+}
+
+/* Whether x is (UNQUOTE (APPLY (FUNCTION VECTOR) (QUASIQUOTE list))), which
+ * is what the reader makes of a vector inside a backquote
+ * (backquoted_vector, kernel/lisp/read.c), and the list, which is one of
+ * items or NIL. */
+static int vector_in_backquote(lisp x, lisp *list)
+{
+    lisp cl = lisp_roots.common_lisp, call, rest, function;
+
+    if (!list_of_two(x, lisp_roots.unquote, &call) || !lisp_is_cons(call) ||
+        lisp_as_cons(call)->car != lisp_symbol_in(cl, "APPLY", 1))
+        return 0;
+    rest = lisp_as_cons(call)->cdr; /* ((function vector) (quasiquote list)) */
+    return lisp_is_cons(rest) && list_of_two(lisp_as_cons(rest)->car, lisp_roots.function, &function) &&
+           function == lisp_symbol_in(cl, "VECTOR", 1) && lisp_is_cons(lisp_as_cons(rest)->cdr) &&
+           lisp_as_cons(lisp_as_cons(rest)->cdr)->cdr == LISP_NIL &&
+           list_of_two(lisp_as_cons(lisp_as_cons(rest)->cdr)->car, lisp_roots.quasiquote, list) &&
+           (lisp_is_cons(*list) || *list == LISP_NIL);
+}
+
 static void print_list(struct printer *p, lisp x)
 {
     const struct lisp_cons *c = lisp_as_cons(x);
+    lisp items;
 
-    if (shorthand(c->car) && lisp_is_cons(c->cdr) && lisp_as_cons(c->cdr)->cdr == LISP_NIL) {
+    if (vector_in_backquote(x, &items)) {
+        put_char(p, '#'); /* `#(a ,b), as it was written */
+        if (items == LISP_NIL) {
+            put_text(p, "()");
+            return;
+        }
+        c = lisp_as_cons(items);
+    } else if (shorthand(c->car) && lisp_is_cons(c->cdr) && lisp_as_cons(c->cdr)->cdr == LISP_NIL) {
         put_text(p, shorthand(c->car));
         print_nested(p, lisp_as_cons(c->cdr)->car);
         return;
@@ -415,7 +615,8 @@ static void print_list(struct printer *p, lisp x)
         /* (a . ,b) is the list (a unquote b), and is printed the way it was written. */
         if (!lisp_is_cons(c->cdr) || !p->left ||
             (lisp_as_cons(c->cdr)->car == lisp_roots.unquote && lisp_is_cons(lisp_as_cons(c->cdr)->cdr) &&
-             lisp_as_cons(lisp_as_cons(c->cdr)->cdr)->cdr == LISP_NIL))
+             lisp_as_cons(lisp_as_cons(c->cdr)->cdr)->cdr == LISP_NIL) ||
+            rest_met(p, c->cdr)) /* what is left of the list is there twice: behind a dot, with its label */
             break;
         c = lisp_as_cons(c->cdr);
         put_char(p, ' ');
@@ -502,8 +703,10 @@ static int condition_written_by_lisp(struct printer *p, lisp type, unsigned dept
  * part of, and p->depth has counted that level already. */
 static int left_to_lisp(struct printer *p, lisp x)
 {
-    lisp text = LISP_NIL;
+    lisp text = LISP_NIL, *texts = !p->ask || !p->ask->texts ? NULL : p->noting ? &p->told : p->ask->texts;
 
+    if (p->ask && p->ask->found && p->noting) /* the round that notes leaves it out as well, and notes nothing for Lisp */
+        return 1;
     if (p->ask && p->ask->found) {
         uint64_t how = (p->how.escape ? LISP_FOUND_ESCAPE : 0) | (p->how.readably ? LISP_FOUND_READABLY : 0) |
                        (p->how.radix ? LISP_FOUND_RADIX : 0) | (uint64_t)p->how.base << 3 |
@@ -512,9 +715,9 @@ static int left_to_lisp(struct printer *p, lisp x)
         *p->ask->found = lisp_cons(lisp_fixnum((int64_t)how), lisp_cons(x, *p->ask->found)); /* to be asked for */
         return 1;
     }
-    if (p->ask && p->ask->texts && lisp_is_cons(*p->ask->texts)) {
-        text = lisp_as_cons(*p->ask->texts)->car;
-        *p->ask->texts = lisp_as_cons(*p->ask->texts)->cdr;
+    if (texts && lisp_is_cons(*texts)) { /* the round that notes goes along a list of its own */
+        text = lisp_as_cons(*texts)->car;
+        *texts = lisp_as_cons(*texts)->cdr;
     }
     if (!lisp_is(text, LISP_STRING))
         return 0;
@@ -641,7 +844,7 @@ static void print_structure(struct printer *p, lisp x)
         return;
     }
     if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "READTABLE", 1) &&
-        lisp_length(s->header) == 1) { /* a readtable (lisp/boot.lisp): its address, as the standard's printers have it */
+        lisp_length(s->header) >= 1) { /* a readtable (lisp/boot.lisp): its address, as the standard's printers have it */
         unreadable(p, x);
         put_text(p, "#<");
         put_word(p, "READTABLE");
@@ -656,7 +859,7 @@ static void print_structure(struct printer *p, lisp x)
             unreadable(p, x);
         if (p->escape)
             put_text(p, "#P");
-        print_nested(p, s->slots[6]);
+        print_object(p, s->slots[6]); /* the namestring: part of the pathname's text, which gets no label of its own */
         return;
     }
     if (lisp_is_environment(x)) { /* what a macro gets after &ENVIRONMENT (eval.c): its address, and nothing of what is in sight there */
@@ -988,18 +1191,57 @@ static void print_object(struct printer *p, lisp x)
     }
 }
 
-lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
-                   struct lisp_printing *ask)
+/* A printer that writes nothing yet, set as HOW says. */
+static struct printer printer_as(const struct lisp_print_how *how, struct lisp_printing *ask)
 {
-    struct printer p = { put, to, how->escape, 0, LIMIT, ask, 0, 0, -1, *how, how->gensym, how->array,
-                         how->level, how->length, 0 };
+    struct printer p = { nowhere, NULL, how->escape, 0, LIMIT, ask, 0, 0, -1, *how, how->gensym, how->array,
+                         how->level, how->length, 0, LISP_NIL, 0, 0, 0, 0, 0, 0, 0, LISP_NIL };
 
     if (how->readably) { /* as if the three were true and the two were NIL (CLHS, *PRINT-READABLY*) */
         p.escape = p.gensym = p.array = 1;
         p.level = p.length = -1;
     }
+    return p;
+}
+
+/* The round that notes, for *PRINT-CIRCLE*: once through the object as it
+ * will be written, with nothing written. Only an object that has parts
+ * can hold something twice. Says how many objects were come to again, and
+ * leaves the printer ready to write: without the labels when there are
+ * none to give. */
+static int64_t note(struct printer *p, lisp x)
+{
+    if (!p->how.circle || !(lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRUCTURE) ||
+                            lisp_is(x, LISP_CONDITION) || lisp_is(x, LISP_FUNCTION)))
+        return 0;
+    p->circle = p->noting = 1;
+    p->told = p->ask && p->ask->texts ? *p->ask->texts : LISP_NIL;
+    print_nested(p, x);
+    p->noting = 0;
+    p->circle = p->twice != 0;
+    p->depth = 0;
+    p->left = LIMIT;
+    p->unreadable = 0;
+    return p->twice;
+}
+
+lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
+                   struct lisp_printing *ask)
+{
+    struct printer p = printer_as(how, ask);
+
+    note(&p, x);
+    p.put = put;
+    p.to = to;
     print_nested(&p, x);
     return p.unreadable;
+}
+
+int lisp_print_shares(lisp x, const struct lisp_print_how *how)
+{
+    struct printer p = printer_as(how, NULL);
+
+    return note(&p, x) != 0;
 }
 
 void lisp_print_plainly(struct lisp_print_how *how, int escape)
@@ -1012,6 +1254,7 @@ void lisp_print_plainly(struct lisp_print_how *how, int escape)
     how->gensym = how->array = 1;
     how->level = how->length = -1;
     how->pretty = 0;
+    how->circle = 0;
 }
 
 void lisp_print(lisp x, void (*put)(void *to, char c), void *to)
@@ -1030,12 +1273,12 @@ void lisp_princ(lisp x, void (*put)(void *to, char c), void *to)
     lisp_print_as(x, &how, put, to, NULL);
 }
 
-/* The nine variables, *PRINT-PRETTY* and the three values of *PRINT-CASE*:
+/* The nine variables, *PRINT-PRETTY*, *PRINT-CIRCLE* and the three values of *PRINT-CASE*:
  * found once in a boot, symbols of COMMON-LISP and of KEYWORD, which stay.
  * They are made here when lisp/boot.lisp has not come to them yet, and a
  * variable that has no value yet says what the standard begins it with. */
 static struct {
-    lisp escape, readably, base, radix, letters, gensym, array, level, length, pretty;
+    lisp escape, readably, base, radix, letters, gensym, array, level, length, pretty, circle;
     lisp upcase, downcase, capitalize;
 } V;
 
@@ -1052,6 +1295,7 @@ static void variables(void)
     V.level = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-LEVEL*", 1);
     V.length = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-LENGTH*", 1);
     V.pretty = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-PRETTY*", 1);
+    V.circle = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-CIRCLE*", 1);
     V.upcase = lisp_symbol_in(lisp_roots.keyword, "UPCASE", 1);
     V.downcase = lisp_symbol_in(lisp_roots.keyword, "DOWNCASE", 1);
     V.capitalize = lisp_symbol_in(lisp_roots.keyword, "CAPITALIZE", 1);
@@ -1104,6 +1348,7 @@ void lisp_print_how(struct lisp_print_how *how)
     how->level = counted(V.level, 0, LISP_FIXNUM_MAX);
     how->length = counted(V.length, 0, LISP_FIXNUM_MAX);
     how->pretty = said(V.pretty, 0);
+    how->circle = said(V.circle, 0);
 }
 
 /* Whether *PRINT-PRETTY* is true. The printer here breaks no line: a text
@@ -1117,7 +1362,7 @@ int lisp_print_pretty(void)
     return said(V.pretty, 0);
 }
 
-/* The nine and *PRINT-PRETTY*, bound to what HOW says, for Lisp that runs
+/* The nine, *PRINT-PRETTY* and *PRINT-CIRCLE*, bound to what HOW says, for Lisp that runs
  * in the middle of a piece of writing: a method of PRINT-OBJECT, which the
  * printer asks between two of its rounds, and the text of a condition,
  * which is made when the condition is (builtin.c). The caller undoes the
@@ -1141,6 +1386,7 @@ int lisp_print_bind(const struct lisp_print_how *how)
         { V.level, how->level < 0 ? LISP_NIL : lisp_fixnum(how->level) },
         { V.length, how->length < 0 ? LISP_NIL : lisp_fixnum(how->length) },
         { V.pretty, how->pretty ? t : LISP_NIL },
+        { V.circle, how->circle ? t : LISP_NIL },
     };
 
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {

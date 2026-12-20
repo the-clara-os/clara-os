@@ -224,6 +224,8 @@ THIS is one
 error: Twelve is too many
 > (progn (break "at ~A" 'noon) 'never)
 break: at NOON
+> (let ((*break-on-signals* 'warning)) (warn "careful") 'never)
+break: *BREAK-ON-SIGNALS* is WARNING, and a condition of that type was signalled: careful
 > (progn (abort) 'never)
 > (let ((*debugger-hook* (lambda (c hook) (throw 'out (list (princ-to-string c) (null *debugger-hook*)))))) (catch 'out (car 5)))
 ("CAR wants a list, and 5 is not one" T)
@@ -288,6 +290,56 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A con
 0] con
 (AFTER 0)
+> (let ((*break-on-signals* 'error)) (list (handler-case (error "no ~A" 'luck) (error () 'handled)) *break-on-signals*)) ; a condition of that type stops there before its handler is asked
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ *BREAK-ON-SIGNALS* is ERROR, and a condition of that type was signalled: no LUCK
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(COMMON-LISP::%BREAK-ON-SIGNAL #<SIMPLE-ERROR "no LUCK">)
+^A *break-on-signals*
+0] *break-on-signals*
+NIL
+^A con
+0] con
+(HANDLED ERROR)
+> (let ((x 5)) (list (ccase x (1 'one) (2 'two)) x))                       ; CCASE and CTYPECASE offer STORE-VALUE, as CHECK-TYPE does
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ 5 fell through a CCASE form, whose keys are (1 2)
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [STORE-VALUE] Store another value in X.
+ 1: [ABORT      ] Give up what was typed and go back to the prompt.
+
+(COMMON-LISP::%NO-CLAUSE-FOR X 5 "a CCASE" MEMBER (1 2))
+^A store
+0] store
+^A (+ 1 1)
+Type a form to be evaluated: (+ 1 1)
+(TWO 2)
+> (let ((x 5)) (list (ctypecase x (symbol 'a-symbol) (string 'a-string)) x))
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ 5 fell through a CTYPECASE form, whose types are (SYMBOL STRING)
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [STORE-VALUE] Store another value in X.
+ 1: [ABORT      ] Give up what was typed and go back to the prompt.
+
+(COMMON-LISP::%NO-CLAUSE-FOR X 5 "a CTYPECASE" OR (SYMBOL STRING))
+^A (store-value "five")
+0] (store-value "five")
+(A-STRING "five")
 > (let ((x 5)) (check-type x string) (list x (cerror "Go on." "~A is too much" 9))) ; a restart asks for what it takes
 
 debugger invoked on a SIMPLE-TYPE-ERROR in thread #<THREAD "listener">:
@@ -839,6 +891,236 @@ NIL
                  (list (rivet-x (car made)) (eq (car made) (cadr made)) (eq (car made) *rivet*) (cddr made)))
                (with-open-file (in "/deep/er/brick.fasl") (read-line in))))
 ((#P"/deep/er/brick.fasl" T NIL) "COMMON-LISP-USER" #P"/deep/er/brick.lisp" NIL NIL #P"/deep/er/other.fasl" NIL T (#P"/deep/er/brick.fasl" #:ONE #:ONE) T (7 T NIL ((1 . 2) (* 2 3))) ";;; ClaraOS compiled file 1")
+> (progn (with-open-file (out "/deep/er/places.lisp" :direction :output :if-exists :supersede) ; a file says how its places are written,
+           (write-line "(defun tail-of (l) (car (last l)))" out)                              ; and the rest of it is compiled by that
+           (write-line "(define-setf-expander tail-of (l &environment e) (multiple-value-bind (temps forms stores writer reader) (get-setf-expansion l e) (declare (ignore stores writer)) (let ((new (gensym))) (values temps forms (list new) `(progn (rplaca (last ,reader) ,new) ,new) `(tail-of ,reader)))))" out)
+           (write-line "(defun second-of (l) (cadr l))" out)
+           (write-line "(defsetf second-of (l) (new) `(progn (rplaca (cdr ,l) ,new) ,new))" out)
+           (write-line "(defun twice (n) (* 2 n))" out)
+           (write-line "(define-modify-macro doublef () twice)" out)
+           (write-line "(defun places (l) (setf (tail-of l) 30) (doublef (tail-of l)) (incf (second-of l)) (doublef (second-of l)) l)" out))
+         (load (compile-file "/deep/er/places.lisp"))
+         (prog1 (list (places (list 1 2 3)) (let ((l (list 1 2 3))) (push 0 (tail-of l)) l))
+           (mapc #'unintern '(tail-of second-of twice doublef places))
+           (delete-file "/deep/er/places.lisp") (delete-file "/deep/er/places.fasl")))
+((1 6 60) (1 2 (0 . 3)))
+> (progn (defun shout (x) (list :function x))
+         (define-compiler-macro shout (&whole form x) "upcases a string as it is compiled"
+           (if (stringp x) (string-upcase x) form))
+         (list (shout "a") (shout 1) (funcall #'shout "b") (apply #'shout '("c"))
+               (locally (declare (notinline shout)) (shout "e")) (documentation 'shout 'compiler-macro)))
+("A" (:FUNCTION 1) "B" (:FUNCTION "c") (:FUNCTION "e") "upcases a string as it is compiled")
+> (defun caller () (shout "in a function"))
+CALLER
+> (progn (setf (compiler-macro-function 'shout) nil) (list (caller) (shout "x")))
+("IN A FUNCTION" (:FUNCTION "x"))
+> (progn (with-open-file (out "/deep/er/fold.lisp" :direction :output :if-exists :supersede)
+           (write-line "(defun area (r) (* 3 r r))" out)
+           (write-line "(define-compiler-macro area (&whole form r) (if (numberp r) (* 3 r r) form))" out)
+           (write-line "(defun areas (r) (list (area 2) (area r) (funcall #'area 3)))" out))
+         (compile-file "/deep/er/fold.lisp")
+         (defvar *after-compile-file* (list (and (compiler-macro-function 'area) t) (fboundp 'area)))
+         (load "/deep/er/fold.fasl")
+         (defun area (r) (list :new r))
+         (prog1 (list *after-compile-file* (areas 1))
+           (delete-file "/deep/er/fold.lisp") (delete-file "/deep/er/fold.fasl")
+           (mapc #'unintern '(shout caller area areas *after-compile-file*))))
+((T NIL) (12 (:NEW 1) 27))
+> (progn (defun picky (x) x) (define-compiler-macro picky (x) (error "PICKY does not compile with ~S" x)) (picky 1))
+error: PICKY does not compile with 1
+> (progn (proclaim '(notinline picky)) (prog1 (picky 1) (unintern 'picky)))
+1
+> (define-compiler-macro 5 (x) x)
+error: 5 is not the name of a function
+> (setf (compiler-macro-function 'nobody) 5)
+error: the compiler macro of NOBODY is to be 5: a function can be, or NIL for none
+> (defvar *pair* (list 1 2))
+*PAIR*
+> (define-symbol-macro head (car *pair*))
+HEAD
+> (list head (setq head 10) (incf head) *pair* (let ((head :bound)) head) (macroexpand-1 'head))
+(1 10 11 (11 2) :BOUND (CAR *PAIR*))
+> (defun read-head () head)
+READ-HEAD
+> (progn (setf head 20) (list (read-head) (boundp 'head)))
+(20 NIL)
+> (defvar head 1)
+error: HEAD is a symbol macro, and cannot be made a variable or a constant
+> (defconstant head 1)
+error: HEAD is a symbol macro, and cannot be made a variable or a constant
+> (define-symbol-macro *pair* 1)
+error: *PAIR* is a special variable, and cannot be a symbol macro
+> (define-symbol-macro pi 3)
+error: PI is a constant, and cannot be a symbol macro
+> (define-symbol-macro 5 3)
+error: a symbol macro is a symbol, and 5 is none
+> (progn (with-open-file (out "/deep/er/sym.lisp" :direction :output :if-exists :supersede)
+           (write-line "(defvar *ring* (list 1 2 3))" out)
+           (write-line "(define-symbol-macro ring-top (car *ring*))" out)
+           (write-line "(defun turn () (setq ring-top (* 10 ring-top)) (rotatef ring-top (cadr *ring*)) *ring*)" out))
+         (compile-file "/deep/er/sym.lisp")
+         (defvar *after* (multiple-value-list (macroexpand-1 'ring-top)))
+         (load "/deep/er/sym.fasl")
+         (prog1 (list (prin1-to-string *after*) (turn) ring-top)
+           (delete-file "/deep/er/sym.lisp") (delete-file "/deep/er/sym.fasl")
+           (mapc #'unintern '(head read-head *pair* *ring* ring-top turn *after*))))
+("((CAR *RING*) T)" (2 10 3) 2)
+> *macroexpand-hook*
+FUNCALL
+> (defvar *expanded* nil)
+*EXPANDED*
+> (defun note (expander form environment) (push (if (consp form) (car form) form) *expanded*) (funcall expander form environment))
+NOTE
+> (defmacro twice (x) `(* 2 ,x))
+TWICE
+> (let ((*macroexpand-hook* #'note)) (list (macroexpand-1 '(twice 4)) (eval '(twice 5)) *expanded*))
+((* 2 4) 10 (TWICE TWICE))
+> (progn (setq *expanded* nil) (twice 6))
+12
+> *expanded*
+NIL
+> (let ((*macroexpand-hook* (lambda (expander form environment) (declare (ignore expander environment)) `'(not expanded ,form)))) (list (macroexpand-1 '(twice 4)) (eval '(twice 5))))
+('(NOT EXPANDED (TWICE 4)) (NOT EXPANDED (TWICE 5)))
+> (let ((*macroexpand-hook* 5)) (macroexpand-1 '(twice 4)))
+error: 5 is not a function
+> (let ((*macroexpand-hook* 'nobody-wrote-this)) (eval '(twice 4)))
+error: the function NOBODY-WROTE-THIS is not defined
+> (define-symbol-macro everywhere (list :global))
+EVERYWHERE
+> (defun plain (x) x)
+PLAIN
+> (define-compiler-macro plain (x) `(+ 1 ,x))
+PLAIN
+> (progn (setq *expanded* nil)
+         (list (let ((*macroexpand-hook* 'note))
+                 (funcall (compile nil '(lambda (pair) (macrolet ((second-of (x) `(cadr ,x))) (symbol-macrolet ((head (car pair))) (list head (second-of pair) everywhere (plain 1) (twice 2)))))) '(1 2)))
+               (mapcar (lambda (name) (and (member name *expanded*) t)) '(head second-of everywhere plain twice))))
+((1 2 (:GLOBAL) 2 4) (T T T T T))
+> (list *macroexpand-hook* (macroexpand-1 '(twice 4)) (mapc #'unintern '(*expanded* note twice everywhere plain)))
+(FUNCALL (* 2 4) (#:*EXPANDED* #:NOTE #:TWICE #:EVERYWHERE #:PLAIN))
+> (defun divided (function &rest numbers)                                  ; a division by zero says who divided, and what
+    (handler-case (apply function numbers)
+      (arithmetic-error (c) (list (type-of c) (arithmetic-error-operation c) (arithmetic-error-operands c)))))
+DIVIDED
+> (list (divided #'/ 1 0) (divided #'floor 7 0) (divided #'mod 7 0) (divided #'/ 6 3 0))
+((DIVISION-BY-ZERO / (1 0)) (DIVISION-BY-ZERO FLOOR (7 0)) (DIVISION-BY-ZERO MOD (7 0)) (DIVISION-BY-ZERO / (2 0)))
+> (list (divided #'/ 1/2 0) (divided #'/ 1.5 0) (divided #'truncate 7.5 0.0) (divided #'expt 0 -1))
+((DIVISION-BY-ZERO / (1/2 0)) (DIVISION-BY-ZERO / (1.5 0)) (DIVISION-BY-ZERO TRUNCATE (7.5 0.0)) (DIVISION-BY-ZERO EXPT (0 -1)))
+> (list (divided #'exp 1000.0) (divided #'/ 8 2) (funcall (compile nil '(lambda (n) (divided #'rem n 0))) 9))
+((FLOATING-POINT-OVERFLOW NIL NIL) 4 (DIVISION-BY-ZERO REM (9 0)))
+> (list (handler-case (arithmetic-error-operation 5) (type-error (c) (type-error-expected-type c))) (fmakunbound 'divided))
+(ARITHMETIC-ERROR DIVIDED)
+> (let ((start (get-internal-real-time)))                                  ; a part of a second is a time too
+    (list (sleep 0.25) (sleep 1/4) (sleep 0) (<= 50 (- (get-internal-real-time) start) 1000)))
+(NIL NIL NIL T)
+> (let ((start (get-internal-real-time))) (list (sleep 1/1000) (> (get-internal-real-time) start)))
+(NIL T)
+> (sleep -1)
+error: SLEEP wants a time, a real number that is not negative, and -1 is not one
+> (list (handler-case (sleep -0.5) (type-error (c) (type-error-expected-type c)))
+        (handler-case (sleep 'soon) (type-error (c) (type-error-datum c))))
+((REAL 0 1099511627776) SOON)
+> (let ((bell (clara:make-event)) (start (get-internal-real-time)))        ; and so is a part of a millisecond
+    (list (clara:wait-event bell 2.5) (clara:wait-event bell 15/2) (<= 2 (- (get-internal-real-time) start) 500)))
+(NIL NIL T)
+> (handler-case (subseq "abc" 2 5)                                         ; a bound that names no part is a TYPE-ERROR
+    (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(5 (INTEGER 2 3))
+> (handler-case (fill (vector 0 0 0) 'x :start 'a) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(A (INTEGER 0 3))
+> (handler-case (find 1 '(1 2 3) :start 4) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(4 (INTEGER 0 3))
+> (subseq "abc" 2 5)
+error: "abc" has no part from 2 to 5
+> (list (software-type) (equal (software-version) (lisp-implementation-version))   ; where a program runs
+        (and (member (machine-type) *features* :test #'string-equal) t)
+        (machine-version) (machine-instance) (short-site-name) (long-site-name))
+("ClaraOS" T T NIL NIL NIL NIL)
+> (machine-type 'which)
+error: the number of arguments MACHINE-TYPE takes is 0, not 1
+> (let ((run (get-internal-run-time)) (real (get-internal-real-time)))     ; the time a thread was at work: not its sleep
+    (sleep 1/2)
+    (list (>= (- (get-internal-real-time) real) 50) (< (- (get-internal-run-time) run) 25)
+          (<= (get-internal-run-time) (get-internal-real-time))))
+(T T T)
+> (dribble "/deep/er/talk.txt")                                            ; a record of the prompt, in a file
+> (list 1 (+ 1 1))
+(1 2)
+> (format t "said~%")
+said
+NIL
+> (progn (princ "no new line")
+         (values))
+no new line
+> (dribble)
+> (dribble "/deep/er/talk.txt")                                            ; and another goes behind it
+> 'again
+AGAIN
+> (dribble)
+> (with-open-file (in "/deep/er/talk.txt")
+    (let ((lines nil))
+      (loop (let ((line (read-line in nil))) (unless line (return (nreverse lines))) (push line lines)))))
+("> (list 1 (+ 1 1))" "(1 2)" "> (format t \"said~%\")" "said" "NIL" "> (progn (princ \"no new line\")" "         (values))" "no new line" "> (dribble)" "> 'again" "AGAIN" "> (dribble)")
+> (list (dribble) cl::%dribbles (delete-file "/deep/er/talk.txt"))                ; no record is open, and ending none is nothing
+(NIL NIL T)
+> (defstruct pin-586 x y)
+PIN-586
+> (defvar *seen* (list 1 "two" (make-pin-586 :x 3 :y 4)))
+*SEEN*
+> (inspect *seen*)                                                         ; a DESCRIBE that asks: a number looks at a part,
+(1 "two" #S(PIN-586 :X 3 :Y 4)) is an instance of the class CONS.
+It is a list of 3 elements.
+ 0: 1
+ 1: "two"
+ 2: #S(PIN-586 :X 3 :Y 4)
+^A 2
+inspect> 2
+#S(PIN-586 :X 3 :Y 4) is an instance of the class PIN-586.
+ 0: X  3
+ 1: Y  4
+^A s 1 (* 6 7)
+inspect> s 1 (* 6 7)
+#S(PIN-586 :X 3 :Y 42) is an instance of the class PIN-586.
+ 0: X  3
+ 1: Y  42
+^A u
+inspect> u
+(1 "two" #S(PIN-586 :X 3 :Y 42)) is an instance of the class CONS.
+It is a list of 3 elements.
+ 0: 1
+ 1: "two"
+ 2: #S(PIN-586 :X 3 :Y 42)
+^A 7
+inspect> 7
+It has no part 7.
+^A what
+inspect> what
+A number looks at that part, U goes back up, S sets a part (S 1 'new), Q ends.
+^A q
+inspect> q
+> (list *seen* (makunbound '*seen*))
+((1 "two" #S(PIN-586 :X 3 :Y 42)) *SEEN*)
+> (ed 'car)                                                                ; ED opens files, and no function has one
+error: ED opens a file, and nothing kept the text that defined CAR
+> (ed 5)
+error: ED takes the name of a file or of a function, or nothing, and 5 is none
+> (setq *print-circle* t)                                                  ; what an object holds twice is written once,
+T
+> (let ((x (list 1 2))) (setf (cddr x) x) x)                               ; behind #n=, and is #n# after that: a list that
+#1=(1 2 . #1#)
+> (let ((x (list 'a))) (list x x (vector x) "s" (list 'quote x) (cons 1 x))) ; is its own rest has an end
+(#1=(A) #1# #(#1#) "s" '#1# (1 . #1#))
+> (car (list (read-from-string "#1=(a #1# . #1#)")))                       ; and reads back as it was
+#1=(A #1# . #1#)
+> (let ((*print-pretty* t) (*print-right-margin* 20) (x (list 'alpha 'beta 'gamma)))   ; the pretty printer leaves
+    (list (prin1-to-string (list x x x)) (count #\Newline (prin1-to-string (list x (copy-list x))))))
+("(#1=(ALPHA BETA GAMMA) #1# #1#)" 1)
+> (let ((x (list 1))) (handler-case (elt (list x x) 5) (error (c) (princ-to-string c))))
+"((1) (1)) has no element 5"
+> (setq *print-circle* nil)
+NIL
+> (let ((x (list 1))) (list x x))
+((1) (1))
 > (let ((*modules* *modules*))                                             ; a module is a name that a program provides
     (with-open-file (out "/deep/er/brick.lisp" :direction :output :if-exists :supersede)
       (print '(provide :brick) out))
@@ -872,6 +1154,43 @@ NIL
           (mapc #'unintern made)
           (list (length made) (find-symbol "BRICK") (find-symbol "*RIVET*"))))
 ((T T T T T T T T T T) ("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site") NIL NIL (12 NIL NIL))
+> (let ((*readtable* (copy-readtable)))                                    ; a program gives a character a function
+    (set-macro-character #\[ (lambda (stream char)                         ; of its own: the reader calls it with
+                               (declare (ignore char))                     ; the stream, and what the function gives
+                               (read-delimited-list #\] stream t)))        ; is what was read
+    (set-macro-character #\] (get-macro-character #\)))                    ; ] does the work of ) from here on
+    (set-dispatch-macro-character #\# #\! (lambda (stream sub number)      ; and # has a sub-character more
+                                            (list sub number (read-line stream))))
+    (list (read-from-string "(a [b [c] 4] . [e])") (read-from-string (format nil "#7!/bin/clara~%"))
+          (multiple-value-list (get-macro-character #\])) (nth-value 1 (get-macro-character #\[))
+          (with-input-from-string (in "[1 2] [3") (list (read in) (handler-case (read in) (end-of-file () :short))))
+          (prin1-to-string '|A[B|) (let ((*readtable* (copy-readtable nil))) (prin1-to-string '|A[B|))))
+((A (B (C) 4) E) (#\! 7 "/bin/clara") (COMMON-LISP::%READ-AS-CLOSE NIL) NIL ((1 2) :SHORT) "|A[B|" "A[B")
+> (progn (setq *readtable* (copy-readtable))                               ; the prompt reads by *READTABLE* as well
+         (set-macro-character #\[ (lambda (stream char) (declare (ignore char)) (read-delimited-list #\] stream t)))
+         (set-macro-character #\] (get-macro-character #\)))
+         (set-syntax-from-char #\{ #\() (set-syntax-from-char #\} #\))    ; { and } mean what ( and ) mean
+         (set-macro-character #\% (lambda (stream char) (declare (ignore char)) (read-line stream) (values)))
+         (readtablep *readtable*))
+T
+> {list '[1 {2          % a form that is typed over three lines: the function is called again when a line
+          3} 4]         % was not the end of the form, with the text from its beginning
+        {quote [a b]} {symbol-name '|x[y|}}
+((1 (2 3) 4) (A B) "x[y")
+> {list {readtablep {setq *readtable* {copy-readtable nil}}} (read-from-string "[1")}
+(T [1)
+> (let ((*readtable* (copy-readtable nil)))
+    (set-macro-character #\[ (lambda (s c) (declare (ignore c)) (read-delimited-list #\] s t)))
+    (set-syntax-from-char #\] #\))
+    (with-open-file (out "/clara/brackets" :direction :output)
+      (format out "[1 ; a form of a file, over three lines~%   [2 3]~%   4] after~%"))
+    (prog1 (with-open-file (in "/clara/brackets") (list (read in) (read in)))
+      (delete-file "/clara/brackets")))
+((1 (2 3) 4) AFTER)
+> (let ((form '`(a #(b ,c ,@d) #() e)) (*print-pretty* t))
+    (list (prin1-to-string form) (equal (read-from-string (prin1-to-string form)) form)
+          `(a #(b ,(+ 1 2)) #(c))))
+("`(A #(B ,C ,@D) #() E)" T (A #(B 3) #(C)))
 > (with-open-file (out "/clara/stress" :direction :output) (write-line "a collection at every safe point" out))
 "a collection at every safe point"
 > (with-open-file (out "/EFI/BOOT" :direction :output :if-exists :supersede) (write-line "never" out))
@@ -1406,6 +1725,15 @@ OK
           (mapcar #'clara.windows:window-title (clara.windows:windows))
           (clara.windows:unload-application "Emma") (find-package "CLARA.EMMA")))
 (((720 456) (180 57) (270 95)) (OK OK OK) ("REPL") "Emma" NIL)
+> (let ((thread (ed "/poem.txt")))                                       ; ED opens Emma, in a thread of its own
+    (list (clara:thread-name thread) (mapcar #'clara.windows:window-title (clara.windows:windows))
+          (progn (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))))
+("Emma" ("Emma - /poem.txt" "REPL") OK)
+> (let ((thread (ed)))
+    (list (clara:thread-alive-p thread) (mapcar #'clara.windows:window-title (clara.windows:windows))
+          (progn (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
+          (clara.windows:unload-application "Emma") (find-package "CLARA.EMMA")))
+(T ("Emma" "REPL") OK "Emma" NIL)
 > (defpackage "PLAY" (:use "COMMON-LISP") (:export "BALL"))
 #<PACKAGE "PLAY">
 > (in-package "PLAY")

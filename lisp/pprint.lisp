@@ -502,6 +502,18 @@
   (let ((stream (cl::%output stream)))
     (and *print-pretty* (state-of stream))))
 
+;; *PRINT-CIRCLE*: the labels, #n= and #n#, are the printer's to give out
+;; (kernel/lisp/print.c), and the pretty printer gives none. So while the
+;; variable is true, an object that holds something twice is handed to the
+;; printer whole, which writes it on one line and as it writes a list,
+;; whatever the block would have written around it. The printer is asked
+;; once for a piece of writing, at the outermost object: what is inside an
+;; object that holds nothing twice holds nothing twice either.
+(defvar *asked* nil)
+
+(defun twice-p (object)
+  (and *print-circle* (not *asked*) (cl::%shared-p object)))
+
 ;; One block on a stream that is the pretty printer's already. What is no
 ;; list is written as WRITE writes it, without prefix and suffix, and a
 ;; list that lies deeper than *PRINT-LEVEL* allows is a #. Inside the
@@ -528,16 +540,20 @@
 (defun call-in-block (stream object prefix per-line-p suffix body)
   (let* ((stream (cl::%output stream))
          (state (state-of stream)))
-    (if state
-        (in-block stream state object prefix per-line-p suffix body)
-        (let* ((state (make-pretty stream (line-length) (or (cl::%stream-column stream) 0) (lines)))
-               (pretty (clara:make-stream :write-string (lambda (string) (take state string)))))
-          (unwind-protect
-               (let ((cl::%pretty (cons (cons pretty state) cl::%pretty)))
-                 (catch state             ; which OUTPUT-LINE throws to when *PRINT-LINES* lines are written
-                   (in-block pretty state object prefix per-line-p suffix body)
-                   (finish state)))
-            (setf (pretty-closed state) t))))
+    (cond (state
+           (in-block stream state object prefix per-line-p suffix body))
+          ((and (consp object) (twice-p object))
+           (plain object stream))
+          (t
+           (let* ((state (make-pretty stream (line-length) (or (cl::%stream-column stream) 0) (lines)))
+                  (pretty (clara:make-stream :write-string (lambda (string) (take state string))))
+                  (*asked* t))
+             (unwind-protect
+                  (let ((cl::%pretty (cons (cons pretty state) cl::%pretty)))
+                    (catch state          ; which OUTPUT-LINE throws to when *PRINT-LINES* lines are written
+                      (in-block pretty state object prefix per-line-p suffix body)
+                      (finish state)))
+               (setf (pretty-closed state) t)))))
     nil))
 
 ;; A prefix or a suffix, which has to be a string.
@@ -792,19 +808,53 @@
                ((eq operator 'cl::unquote) ",")
                ((eq operator 'cl::unquote-splicing) ",@")))))
 
+;; Whether a form is (UNQUOTE (APPLY #'VECTOR (QUASIQUOTE list))), which is
+;; what the reader makes of a vector inside a backquote
+;; (kernel/lisp/read.c), and the list as a second value: the form is
+;; written as it was read, `#(a ,b), as the printer writes it
+;; (kernel/lisp/print.c).
+(defun vector-in-backquote (form)
+  (and (eq (car form) 'cl::unquote)
+       (consp (cdr form))
+       (null (cddr form))
+       (let ((call (cadr form)))
+         (and (consp call)
+              (eq (car call) 'apply)
+              (consp (cdr call))
+              (equal (cadr call) '(function vector))
+              (consp (cddr call))
+              (null (cdddr call))
+              (let ((filled (caddr call)))
+                (and (consp filled)
+                     (eq (car filled) 'cl::quasiquote)
+                     (consp (cdr filled))
+                     (null (cddr filled))
+                     (listp (cadr filled))
+                     (values t (cadr filled))))))))
+
 ;; An object as *PRINT-PRETTY* has it written: by the function that the
 ;; table names for it; a list as PPRINT-FILL writes one, or behind its
 ;; shorthand, 'X for (QUOTE X); a vector the same way; and anything else
-;; as the printer writes it. STREAM is one that can be written to.
+;; as the printer writes it, which is also what an object is that needs a
+;; label of *PRINT-CIRCLE* (TWICE-P). STREAM is one that can be written to.
 (defun pretty-write (object stream)
-  (let ((entry (entry-for object *print-pprint-dispatch*)))
-    (cond (entry (funcall (caddr entry) stream object))
+  (let* ((plainly (twice-p object))
+         (entry (and (not plainly) (entry-for object *print-pprint-dispatch*)))
+         (*asked* t))
+    (cond (plainly (plain object stream))
+          (entry (funcall (caddr entry) stream object))
           ((consp object)
            (let ((mark (shorthand object)))
-             (cond (mark
-                    (write-string mark stream)
-                    (pretty-write (cadr object) stream))
-                   (t (pprint-fill stream object)))))
+             (multiple-value-bind (vector items) (vector-in-backquote object)
+               (cond (vector
+                      (write-string "#" stream)
+                      (if items
+                          (pprint-fill stream items)
+                          (write-string "()" stream)))
+                     (mark
+                      (write-string mark stream)
+                      (pretty-write (cadr object) stream))
+                     (t (pprint-fill stream object))))))
           ((and (vectorp object) (not (stringp object)) (not (bit-vector-p object))
                 *print-array* (not *print-readably*))
            (write-vector object stream))

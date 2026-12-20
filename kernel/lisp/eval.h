@@ -84,8 +84,12 @@ struct known {
     lisp lambda, declare, special, optional, rest, body, key, allow_other_keys, aux, whole, environment;
     lisp execute, eval, allow, no_error, condition, destructuring_bind, compiler, setf, setf_symbol, setf_of;
     lisp handlers, restarts, debugger_hook, invoke_debugger, storage_condition, or, and, not;
+    lisp break_on_signals, break_on_signal; /* *BREAK-ON-SIGNALS* and the function that looks at it */
     lisp macro, symbol_macro, an_environment, structure; /* :MACRO, :SYMBOL-MACRO, and the names %ENVIRONMENT and
                                                             %STRUCTURE: what an environment is made of */
+    lisp global_symbol_macro;                            /* %SYMBOL-MACRO, under which a name of DEFINE-SYMBOL-MACRO's
+                                                            keeps its form */
+    lisp macroexpand_hook, funcall, hooked_expansion;    /* *MACROEXPAND-HOOK*, FUNCALL and %HOOKED-EXPANSION */
 };
 extern struct known S;
 
@@ -98,6 +102,7 @@ int  clause_type(lisp type);                /* can a clause of HANDLER-CASE be f
 lisp unbound_variable(lisp symbol);         /* the errors that a program can tell apart: each returns NIL */
 lisp undefined_function(lisp symbol);
 lisp program_error(const char *control, ...);
+lisp is_symbol_macro(lisp symbol);
 lisp control_error(const char *control, ...);
 lisp stack_is_full(void);
 lisp lisp_handle(void);                     /* g_unwind.to is SIGNALLING: the handlers are called. Returns NIL */
@@ -118,6 +123,12 @@ static inline int special(lisp symbol)
 static inline int constant(lisp symbol)
 {
     return lisp_symbol_flags(symbol) & LISP_CONSTANT;
+}
+
+/* A name that DEFINE-SYMBOL-MACRO gave a form. It is never special. */
+static inline int symbol_macro(lisp symbol)
+{
+    return lisp_symbol_flags(symbol) & LISP_SYMBOL_MACRO;
 }
 
 /* A safe point: every object that the thread holds is where the collector

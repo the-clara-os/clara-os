@@ -2227,15 +2227,23 @@ Rules:
   defines, and the tests say so. The list is also what site/build.py
   reads for the manual's lists of names. Everything else in the file is
   the subset, as in any file of the world, and its own names are internal
-  to CLARA.CLOS. What it asks of the kernel is thirteen functions at its
+  to CLARA.CLOS. What it asks of the kernel is sixteen functions at its
   top, under `#+clara`, the only place where it names a symbol of
   lisp/boot.lisp's or the substrate's (`cl::%type-of`,
   `cl::%function-structure`, `cl::%set-function-structure`,
   `cl::%structure`, `cl::%condition`, `cl::%setf-name`, `cl::%printed`,
-  `cl::%address`, `cl::%plain`, and for a structure that is made empty
+  `cl::%address`, `cl::%plain`, for a structure that is made empty
   and filled, `cl::%make-structure`, `cl::%structure-ref` and
-  `cl::%structure-set`); under SBCL lisp/host/objects.lisp defines the
-  thirteen, from what SBCL knows.
+  `cl::%structure-set`, and for ETYPECASE and CTYPECASE, since 0.0.218,
+  `cl::%no-clause`, `cl::%no-clause-for` and `cl::%place`); under SBCL
+  lisp/host/objects.lisp defines the sixteen, from what SBCL knows. A
+  `cl::%` name anywhere else in the file stops SBCL's reader, which may
+  not intern a symbol in COMMON-LISP, and only `make host-test` says so:
+  no boot reads the file under SBCL. Run `make host-test` after every
+  change to lisp/clos.lisp, and after a change to a function of
+  lisp/boot.lisp that lisp/host/tests.lisp reads with `read-from-boot`
+  (PARSE-INTEGER and `%part-end` are two): a helper that such a function
+  calls has to be read there too, or made there.
 - SBCL's own object system is the second opinion on that file, the piece
   of its tests that nobody here wrote. tools/objects.txt is a transcript
   that is answered three times: by lisp/clos.lisp under SBCL, to the
@@ -2254,7 +2262,13 @@ Rules:
   that tools/session.txt has defined is there when the transcript is
   typed (`tank` is, a class, and the form that defines it again answers
   as it did): a new form whose answer a kernel gives otherwise than
-  both systems under SBCL is looked at for that first. And a name that
+  both systems under SBCL is looked at for that first. A new entry of
+  the session takes no name that tools/objects.txt, tools/format.txt or
+  tools/language.txt define, which are all typed into a world that a
+  session saved: a structure `spot` of the session made the
+  transcript's `(defclass spot ...)` an error (0.0.228), and only the
+  whole `make test` said so, since no check of planted mistakes boots
+  that transcript. And a name that
   a session gave an ordinary function with DEFUN cannot be a generic
   function's there, since 0.0.74: the transcript's `deepness` and
   `aglow` were `depth` and `lit` until then, which tools/session.txt
@@ -4240,6 +4254,136 @@ Rules:
   - `%file-name` takes `..` out of a name before a file system sees it
     (`%without-up`, 0.0.212). A file function that gets its name
     another way has to call it too.
+- DRIBBLE, ED and INSPECT since 0.0.228 (issue #586). DRIBBLE is in
+  lisp/boot.lisp: two streams of its own in the place of
+  `*STANDARD-INPUT*` and `*STANDARD-OUTPUT*`; the one that reads marks
+  the one that writes as at the start of a line, or every typed line
+  is followed by an empty one in the file. INSPECT and ED are in
+  lisp/clos.lisp beside DESCRIBE. ED finds `CLARA.WINDOWS:LAUNCH` by
+  name when it is called: Emma's file is loaded at its first launch,
+  so nothing of Emma's can be named in a file that is loaded at boot.
+- `*PRINT-CIRCLE*` since 0.0.229 (issue #439). The printer in C gives
+  out the labels (`met` and `rest_met` in kernel/lisp/print.c): every
+  round goes through the object twice, once with nothing written
+  (`p->noting`) and once to write. A change to what the printer goes
+  into, or to where it stops, holds for both passes or the labels are
+  wrong; a new place where an object may stand goes through
+  `print_nested`. A part of an object's own text, a name or a
+  namestring, goes through `print_object` and gets no label. The
+  pretty printer hands an object that holds something twice to the
+  printer (`twice-p` in lisp/pprint.lisp); its own labels are #620. A
+  test of a list that leads back into itself under `*PRINT-PRETTY*`
+  binds `*PRINT-LENGTH*` or `*PRINT-LEVEL*`, so that a mistake ends.
+- GET-INTERNAL-RUN-TIME since 0.0.227 (issue #585): `thread_tick`
+  (kernel/thread.c) counts each tick for the thread it finds running,
+  and `thread_run_ticks()` gives the running thread's count. The host
+  program counts the same way in tools/host/machine.c: a change to one
+  goes to the other. The seven functions of the environment since
+  0.0.226 (issue #584) are primitives in kernel/lisp/builtin.c.
+- A wrong `:start` or `:end` is a TYPE-ERROR since 0.0.225 (issue
+  #488). A function in Lisp that refuses a bound calls `%no-part`, or
+  `%wrong-bound` when it has words of its own (lisp/boot.lisp); one in
+  C calls `no_part` (kernel/lisp/builtin.c). Never `error` or
+  `lisp_fail` for a bound. The datum is the bound that is wrong and
+  the type the integers it could have been.
+- A text of the self-test cannot print REAL: lisp/clos.lisp exports
+  it, and the self-test runs before that, so it prints as
+  `COMMON-LISP::REAL` there and as `REAL` in the host program, which
+  tools write the answers from.
+- SLEEP and `clara:wait-event` take a ratio or a float since 0.0.224
+  (issue #409): `ticks_of` (kernel/lisp/thread.c) rounds any real
+  number up to a tick. A text that times one asks for a range, never
+  for a count of ticks: a collection between two readings of the clock
+  adds ticks in a stress boot.
+- A division by zero says who divided since 0.0.223 (issue #523). A
+  function in C that divides calls `lisp_dividing(a, b)` with the two
+  numbers the program gave before it begins, and the code that finds
+  the zero calls `lisp_division_by_zero()` (kernel/lisp/eval.c), which
+  fills OPERATION and OPERANDS when the record is the running
+  primitive's. A new dividing primitive does the same; a function in
+  Lisp makes the condition itself, as EXPT does (lisp/boot.lisp).
+  ARITHMETIC-ERROR's two readers are written by hand: the substrate
+  makes an overflow with no slots, and they answer NIL for it.
+- `*MACROEXPAND-HOOK*` since 0.0.222 (issue #512; DESIGN.md,
+  "`*MACROEXPAND-HOOK*`"). Whatever expands calls the hook: in
+  kernel/lisp/eval.c `hooked()` says whether there is one and
+  `through_hook` calls it; in lisp/compiler.lisp `expand-with` and
+  `expand-symbol` do. A new way to expand goes through one of them.
+  `%hooked-expansion` (lisp/boot.lisp) is walked before the world is
+  compiled: it binds the variable back to FUNCALL around its own COND,
+  or expanding that COND comes back to it without end.
+- DEFINE-SYMBOL-MACRO since 0.0.221 (issue #511). A symbol has a third
+  flag, `LISP_SYMBOL_MACRO` (kernel/lisp/lisp.h), beside special and
+  constant, and its form under the property `%symbol-macro`. Whatever
+  reads or sets a variable that no frame binds asks `symbol_macro_of`
+  first (kernel/lisp/eval.c: `eval_car`, `sf_setq`,
+  `lisp_macroexpand_1`); the compiler asks MACROEXPAND-1
+  (`convert-variable`, `c-setq`). Whatever makes a symbol special
+  refuses one with the flag (`define_variable`, `sf_defconstant`,
+  `OP_DEFVAR`, `OP_DEFCONSTANT`).
+- Compiler macros since 0.0.220 (issue #514; DESIGN.md, "Compiler
+  macros"). `convert-cons` (lisp/compiler.lisp) asks `compiler-expand`
+  about a call of a function for everybody and `compiler-expand-funcall`
+  about `(funcall #'name ...)`, after the functions and macros in sight
+  and the special forms, before the macros of the world. A new way to
+  convert a call asks them too. A body's `notinline` and `inline` go
+  into the environment's `notinline` slot through `declare-inlining`,
+  which `convert-body` and `convert-function` call: a form with a body
+  of its own converts it with one of the two. `INLINE` and `NOTINLINE`
+  are exported symbols of the language now; the other names of
+  declarations are not, and the code that reads them compares nothing.
+- Places of a program's own since 0.0.219 (issue #513; DESIGN.md,
+  "Places of a program's own"). A name's expander is under `%expander`
+  and comes before `%writer`, `%inside` and the rest in `%setf` and
+  `%place` (lisp/boot.lisp). `%place` gives such a place as
+  `(%expanded-place reader stores writer)`: a macro that takes a place
+  apart with `%place` writes what it got with SETF and with nothing
+  else, or a program's place is read where it should be written.
+- Since 0.0.218 (issue #435): ECASE, CCASE, ETYPECASE and CTYPECASE
+  make their error with `%no-clause` (lisp/boot.lisp), a TYPE-ERROR
+  whose expected type is `(member key...)` or `(or type...)`; CCASE and
+  CTYPECASE take their place apart with `%place`, once. ETYPECASE and
+  CTYPECASE are in lisp/clos.lisp, which names nothing of lisp/boot.lisp
+  outside its `#+clara` block: they call `no-clause`, `no-clause-for`
+  and `place-parts`, which are those three on the machine and SBCL's
+  own under the host tests (lisp/host/objects.lisp). While
+  `*BREAK-ON-SIGNALS*` is not NIL, `lisp_signal` and `lisp_error`
+  (kernel/lisp/eval.c) hand every condition to `%break-on-signal` before
+  any handler: a new way to signal from C goes through one of the two.
+- A vector with a comma in it inside a backquote is
+  `` `,(apply #'vector `(...)) `` since 0.0.217 (issue #587; DESIGN.md,
+  "A vector inside a backquote"). The reader makes the form
+  (`backquoted_vector`, kernel/lisp/read.c) and both printers write it
+  back as a vector (`vector_in_backquote` in kernel/lisp/print.c,
+  `vector-in-backquote` in lisp/pprint.lisp): change the three together.
+- Since 0.0.216 (issue #402): a method's parameters have to go with its
+  generic function's in `&rest` and `&key` too (`goes-with-p`,
+  lisp/clos.lisp; CLHS 7.6.4), also the methods of the system's own
+  files, which are refused as the file loads. CALL-NEXT-METHOD with
+  arguments works out the fitting methods twice (`other-arguments`).
+  COMPILE answers three values, and the self-test prints every value of
+  a text. A text of the self-test cannot use the object system, which
+  is loaded after it: such a check goes into tools/language.txt or
+  tools/objects.txt.
+- Macro characters since 0.0.215 (issue #507; DESIGN.md, "Macro
+  characters"). A readtable is a structure of two slots, the letters and
+  `syntax`, a table of what single characters mean; kernel/lisp/read.c
+  (`readtable`, `meaning_under`, `entry_of`) and kernel/lisp/print.c
+  (`needs_bars`) know both slots and the shape of an entry, which the
+  comment over "Readtables" in lisp/boot.lisp spells out: change the
+  three together, and keep C taking a readtable of one slot, which a
+  world of an older kernel has. Every place of read.c that asks what a
+  character is asks `meaning_of` or one of `blank`, `escapes` and
+  `ends_token`: a new comparison with `'('` or `';'` there is a mistake.
+  The reader calls `%READER-MACRO` for a function of Lisp's and takes
+  `(place)` or `(place value)` back, or anything else for a text that
+  stops short. Nothing in lisp/boot.lisp keeps a closure that a DEFVAR
+  made at load time: the file is loaded twice, the first time walked, and
+  `new_world` panics over a walked function that is left. That is why
+  the eight standard macro characters have functions with names
+  (`%standard-macros`). A function of a macro character may be called
+  more than once for one place in a text, so a test never counts its
+  calls.
 - System construction since 0.0.207 (issues #579 to #583; DESIGN.md
   has what I decided, "System construction: ...").
   - A compiled file is a text. Its first line is `%compiled-mark`
@@ -5124,7 +5268,10 @@ Rules:
   "session again" typed after the machine was started again from the world
   that the first ones saved: an answer that the kernel no longer gives
   fails the boot named manual. Such a transcript is in the order of the
-  page, one world from top to bottom; `&lt;`, `&gt;` and `&amp;` are
+  page, one world from top to bottom, so what an example defines is
+  there for every example after it, and a new example takes names that
+  no other example has (`*heard*` and `area` were names of later
+  examples, 0.0.229); `&lt;`, `&gt;` and `&amp;` are
   written as in any HTML; a form that goes on has two spaces before its
   next line, and goes on there when its line would be longer than 84
   characters, which is what a box shows of a line on the page; a line

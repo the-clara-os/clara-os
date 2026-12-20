@@ -107,9 +107,11 @@
 ;; SYMBOL-MACROLET's and :SPECIAL when a declaration made the name special
 ;; there, and a function being a variable too or (:MACRO . function) for
 ;; one of MACROLET; the blocks; the tags, each as (tag tagbody number); the
-;; function that the form is part of; and the barrier, which is another
-;; object wherever a jump out would leave something undone.
-(defstruct env (variables nil) (functions nil) (blocks nil) (tags nil) (fn nil) (barrier nil))
+;; function that the form is part of; the barrier, which is another
+;; object wherever a jump out would leave something undone; and the
+;; functions that a declaration made NOTINLINE there, each as it is known
+;; (KNOWN-AS).
+(defstruct env (variables nil) (functions nil) (blocks nil) (tags nil) (fn nil) (barrier nil) (notinline nil))
 
 ;; A form that is not what it should be. KIND is the type of the error that
 ;; the evaluator has for it: :ERROR, :PROGRAM or :CONTROL.
@@ -165,8 +167,14 @@
   (cond ((or (null name) (eq name t) (keywordp name)) (list :const name))
         ((clara:variable-kind name) (list :special name))
         (t (let ((found (assoc name (env-variables env))))
-             (cond ((or (null found) (eq (cdr found) :special)) (list :special name))
-                   ((consp (cdr found)) (convert (cddr found) env)) ; the form that SYMBOL-MACROLET gave the name
+             (cond ((null found)
+                    ;; nothing in sight binds the name: the form that DEFINE-SYMBOL-MACRO gave it, or the
+                    ;; dynamic variable
+                    (multiple-value-bind (form expanded) (expand name env)
+                      (if expanded (convert form env) (list :special name))))
+                   ((eq (cdr found) :special) (list :special name))
+                   ;; the form that SYMBOL-MACROLET gave the name
+                   ((consp (cdr found)) (convert (expand-symbol name (cddr found) env) env))
                    (t (use (cdr found) env) (list :ref (cdr found))))))))
 
 (defun count-parts (list)
@@ -192,9 +200,18 @@
     (error (condition) (values (list '%raise condition) t))))
 
 ;; The same for a macro of MACROLET, which is the function that makes it.
+;; It is called as every function that expands is, by the function that
+;; *MACROEXPAND-HOOK* holds: FUNCALL to begin with.
 (defun expand-with (expander form env)
-  (handler-case (funcall expander form (environment env))
+  (handler-case (funcall *macroexpand-hook* expander form (environment env))
     (error (condition) (list '%raise condition))))
+
+;; The form that a name of SYMBOL-MACROLET's stands for, which the hook
+;; hears of too when there is one.
+(defun expand-symbol (name form env)
+  (if (or (eq *macroexpand-hook* 'funcall) (eq *macroexpand-hook* #'funcall))
+      form
+      (expand-with (lambda (name environment) (declare (ignore name environment)) form) name env)))
 
 (defun convert-all (forms env)
   (mapcar (lambda (form) (convert form env)) forms))
@@ -203,6 +220,40 @@
   (cond ((atom forms) (list :const nil))
         ((atom (cdr forms)) (convert (car forms) env))
         (t (list :progn (convert-all forms env)))))
+
+;; What the compiler macro of a function makes of a call, or the call
+;; itself: when the function has none, when a declaration says NOTINLINE
+;; where the call stands, or says it everywhere and none says INLINE where
+;; the call stands, and when the macro gives the call back. NAME is what the function is known by, a symbol (KNOWN-AS), and
+;; FORM begins with that or with FUNCALL. A call through the symbol that a
+;; function (SETF name) lives in is given to the macro as the standard
+;; writes it, (funcall #'(setf name) ...). A macro that fails does it when
+;; the form is evaluated. Another Lisp that reads this file has compiler
+;; macros of its own for the names of the language, and none is asked.
+(defun compiler-expand (form name env)
+  #-clara (progn name env form)
+  #+clara
+  (let ((function (and (symbolp name) (compiler-macro-function name))))
+    (if (and function
+             (let ((said (assoc name (env-notinline env))))
+               (not (if said (cdr said) (get name 'cl::%notinline)))))
+        (let* ((reader (and (not (eq (car form) 'funcall)) (get name 'cl::%setf-of)))
+               (given (if reader (list* 'funcall (list 'function (list 'setf reader)) (cdr form)) form))
+               (made (expand-with function given env)))
+          (if (eq made given) form made))
+        form)))
+
+;; The same for (funcall #'name ...), when that names a function for
+;; everybody.
+(defun compiler-expand-funcall (form env)
+  (let ((named (cadr form)))
+    (if (and (consp named) (eq (car named) 'function) (consp (cdr named)) (null (cddr named))
+             (or (symbolp (cadr named)) (setf-name-p (cadr named))))
+        (let ((known (known-as (cadr named))))
+          (if (assoc known (env-functions env) :test #'equal)
+              form
+              (compiler-expand form known env)))
+        form)))
 
 ;; A call of the function that a name has for everybody: an instruction of
 ;; its own when the machine has one for that function and that many
@@ -223,8 +274,11 @@
                     (use (cdr local) env)
                     (list :call (list :ref (cdr local)) (convert-all (cdr form) env)))
                    ((and (eq operator 'funcall) (consp (cdr form)))
-                    ;; the function is called from here, and not by FUNCALL for us
-                    (list :call (convert (cadr form) env) (convert-all (cddr form) env)))
+                    (let ((made (compiler-expand-funcall form env)))
+                      (if (eq made form)
+                          ;; the function is called from here, and not by FUNCALL for us
+                          (list :call (convert (cadr form) env) (convert-all (cddr form) env))
+                          (convert made env))))
                    (t (let ((special (assoc operator *special-forms*)))
                         (cond (special
                                (let ((parts (count-parts (cdr form))))
@@ -232,10 +286,13 @@
                                            (and (caddr special) (> parts (caddr special))))
                                    (problem :program "~S has the wrong number of parts for ~S" form operator)))
                                (funcall (cadddr special) form env))
-                              (t (multiple-value-bind (expansion expanded) (expand form env)
-                                   (if expanded
-                                       (convert expansion env)
-                                       (convert-call operator (cdr form) env))))))))))
+                              (t (let ((made (compiler-expand form operator env)))
+                                   (if (eq made form)
+                                       (multiple-value-bind (expansion expanded) (expand form env)
+                                         (if expanded
+                                             (convert expansion env)
+                                             (convert-call operator (cdr form) env)))
+                                       (convert made env))))))))))
           ((and (consp operator) (eq (car operator) 'lambda))
            (list :call (list :closure (convert-function nil (cadr operator) (cddr operator) env))
                  (convert-all (cdr form) env)))
@@ -297,10 +354,31 @@
     (unless (clara:variable-kind name)
       (setf (env-variables env) (cons (cons name :special) (env-variables env))))))
 
+;; (DECLARE (NOTINLINE name...)) says of a body that the compiler macro of
+;; a name is not to be asked there, and (DECLARE (INLINE name...)) that it
+;; is, whatever a declaration around the body or one for the whole world
+;; says: ENV keeps (name . true) for the first and (name) for the second,
+;; the innermost first. ENV is the caller's to change.
+(defun declare-inlining (body env)
+  (loop
+    (let ((form (car body)))
+      (cond ((and (stringp form) (consp (cdr body))))
+            ((and (consp form) (eq (car form) 'declare))
+             (dolist (declaration (cdr form))
+               (when (and (consp declaration) (member (car declaration) '(notinline inline)))
+                 (dolist (name (cdr declaration))
+                   (when (or (symbolp name) (setf-name-p name))
+                     (setf (env-notinline env)
+                           (cons (cons (known-as name) (eq (car declaration) 'notinline))
+                                 (env-notinline env))))))))
+            (t (return)))
+      (setq body (cdr body)))))
+
 ;; The forms of a body, converted where the names that its declarations
 ;; make special are the dynamic variables. ENV is the caller's to change.
 (defun convert-body (body env)
   (declare-special (body-specials body) env)
+  (declare-inlining body env)
   (convert-progn (body-forms body) env))
 
 ;;; Lambda lists
@@ -394,6 +472,7 @@
       (let ((value (convert (cadr parameter) inner)))
         (push (list :aux (bind-name (car parameter) inner nil specials) value) steps)))
     (declare-special specials inner)
+    (declare-inlining body inner)
     (setf (fn-steps fn) (reverse steps)
           (fn-body fn) (if name
                            (convert-block (if (consp name) (cadr name) name) (body-forms body) inner)
@@ -459,12 +538,17 @@
           (problem :error "SETQ has no value for ~S" name))
         (unless (and (symbolp name) (not (eq (clara:variable-kind name) :constant)))
           (problem :error "~S cannot be set: it is not a variable" name))
-        (let ((found (if (clara:variable-kind name) nil (assoc name (env-variables env)))))
+        (let* ((kind (clara:variable-kind name))
+               (found (if kind nil (assoc name (env-variables env))))
+               ;; a name of DEFINE-SYMBOL-MACRO's that nothing in sight binds, and its form
+               (global (if (or kind found) nil (multiple-value-list (expand name env)))))
           (when (and found (eq (cdr found) :special))
             (setq found nil))
           (cond ((and found (consp (cdr found)))
                  ;; a name of SYMBOL-MACROLET's: the form that it stands for is the place
-                 (push (convert (list 'setf (cddr found) (cadr rest)) env) nodes))
+                 (push (convert (list 'setf (expand-symbol name (cddr found) env) (cadr rest)) env) nodes))
+                ((cadr global)
+                 (push (convert (list 'setf (car global) (cadr rest)) env) nodes))
                 (found
                  (let ((value (convert (cadr rest) env)))
                    (use (cdr found) env)
