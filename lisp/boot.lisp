@@ -131,7 +131,11 @@
           call-arguments-limit lambda-parameters-limit multiple-values-limit lambda-list-keywords
           floating-point-underflow floating-point-inexact
           hash-table-size hash-table-rehash-size hash-table-rehash-threshold
-          trace untrace list-length special-operator-p load-time-value))
+          trace untrace list-length special-operator-p load-time-value
+          style-warning *load-verbose* *load-print*
+          compile-file compile-file-pathname *compile-file-pathname* *compile-file-truename*
+          *compile-verbose* *compile-print*
+          *modules* provide require with-compilation-unit))
 
 ;;; Control
 
@@ -3820,6 +3824,11 @@
   (:report %said))
 (define-condition simple-error (simple-condition error) ())
 (define-condition simple-warning (simple-condition warning) ())
+;; A STYLE-WARNING is a warning about how a program is written, which a
+;; handler can tell from a warning that matters and muffle by itself.
+;; Nothing of the system signals one: a program does, and COMPILE-FILE
+;; counts it apart.
+(define-condition style-warning (warning) ())
 (define-condition type-error (error)
   ((datum :initarg :datum :reader type-error-datum)
    (expected-type :initarg :expected-type :reader type-error-expected-type)))
@@ -4295,14 +4304,18 @@
       left)))
 
 ;; What is written reaches its stream at once, so there is nothing to
-;; finish, and nothing that could still be taken back. A stream of bytes
-;; has nothing to finish either.
+;; finish, and nothing that could still be taken back. A file is the one
+;; exception: its stream keeps what is written until CLOSE, so FINISH-OUTPUT
+;; and FORCE-OUTPUT write the file as it stands, and the stream stays open
+;; (%WRITE-NOW, below).
 (defun finish-output (&optional stream)
   (or (%bytes-p stream) (%output stream))
+  (%write-now stream)
   nil)
 
 (defun force-output (&optional stream)
   (or (%bytes-p stream) (%output stream))
+  (%write-now stream)
   nil)
 
 (defun clear-output (&optional stream)
@@ -5405,10 +5418,43 @@
 ;; pathname are merged with it first; a stream was opened with a name that
 ;; was merged then. A logical pathname is translated.
 (defun %file-name (name)
-  (if (and (stringp name) (eq *default-pathname-defaults* %no-defaults)
-           (not (%logical-prefix name 0 (length name))))
-      name
-      (%physical-text (%file-pathname name))))
+  (%without-up
+   (if (and (stringp name) (eq *default-pathname-defaults* %no-defaults)
+            (not (%logical-prefix name 0 (length name))))
+       name
+       (%physical-text (%file-pathname name)))))
+
+;; A name without its ".." parts: each goes together with the directory
+;; before it, so "/a/b/../c.txt" is "/a/c.txt". No directory of a disk
+;; lists an entry "..", and a file system is asked for the name that is
+;; left. A ".." with no directory before it would lead above the top of
+;; its volume, which is a FILE-ERROR. A pathname keeps its :UP, and so
+;; does what MERGE-PATHNAMES makes: only the name that goes to the file
+;; system loses it.
+(defun %without-up (text)
+  (if (not (search ".." text))
+      text
+      (let* ((length (length text))
+             (slash (position #\/ text))
+             (colon (position #\: text :end (or slash length)))
+             (start (if colon (1+ colon) 0))
+             (kept nil)
+             (up nil))
+        (dolist (part (%name-parts text start))
+          (cond ((not (string= part "..")) (setq kept (cons part kept)))
+                ((null kept)
+                 (%file-error text "~A leads above the top of its volume: it has a .. with no directory before it"
+                              text))
+                (t (setq kept (cdr kept) up t))))
+        (if (not up)
+            text
+            (let ((name (%string-append (subseq text 0 start)
+                                        (if (and (< start length) (char= (char text start) #\/)) "/" ""))))
+              (do ((rest (reverse kept) (cdr rest))) ((null rest))
+                (setq name (%string-append name (car rest) (if (cdr rest) "/" ""))))
+              (if (and kept (char= (char text (1- length)) #\/))
+                  (%string-append name "/")
+                  name))))))
 
 ;; The pathname that a file function was given, with what it leaves out
 ;; filled in: a logical pathname is still one.
@@ -6104,7 +6150,7 @@
                         (remove-duplicates found :test #'string= :from-end t)
                         found)))))))
 
-;; What a stream that OPEN made knows of its file is a vector of seven, in
+;; What a stream that OPEN made knows of its file is a vector of eight, in
 ;; the stream's slot OF:
 ;;
 ;;   0  the pathname that it was opened with
@@ -6113,6 +6159,8 @@
 ;;   2  true when those integers can be negative
 ;;   3  NIL for a stream that is read, T for one that is written to, and
 ;;      :IO for one that is both
+;;   7  for a stream that is written to, the function that writes the file
+;;      with what the stream holds now (FINISH-OUTPUT), and otherwise NIL
 ;;
 ;; and then, for a stream of bytes:
 ;;
@@ -6139,6 +6187,17 @@
 ;; type has integers below zero: one byte, two, four or eight, and for a
 ;; longer integer as many as it needs. NIL for a type of characters.
 (defun %element-width (type)
+  (multiple-value-bind (bits signed) (%element-bits type type)
+    (if bits
+        (values (cond ((<= bits 8) 1) ((<= bits 16) 2) ((<= bits 32) 4) ((<= bits 64) 8) (t (ceiling bits 8)))
+                signed))))
+
+;; How many bits an integer of a type takes, the sign among them, and
+;; whether the type has integers below zero. NIL for a type of characters.
+;; An OR of such types takes what its widest part takes, and a bit more
+;; when another part brings the sign. WHOLE is the type that OPEN was
+;; given, for the words of a refusal.
+(defun %element-bits (type whole)
   (let ((bits nil) (signed nil))
     (cond ((or (eq type :default) (eq type 'character) (eq type 'base-char) (eq type 'standard-char)))
           ((or (eq type 'unsigned-byte) (eq type 'bit)) (setq bits 8))
@@ -6152,11 +6211,22 @@
                 (consp (cddr type)) (integerp (caddr type)) (null (cdddr type)))
            (setq signed (minusp (cadr type))
                  bits (+ (max (integer-length (cadr type)) (integer-length (caddr type))) (if signed 1 0))))
-          (t (error "OPEN makes a stream of characters or of integers that have a size, such as (UNSIGNED-BYTE 8), and ~S is neither"
-                    type)))
-    (if bits
-        (values (cond ((<= bits 8) 1) ((<= bits 16) 2) ((<= bits 32) 4) ((<= bits 64) 8) (t (ceiling bits 8)))
-                signed))))
+          ((and (consp type) (eq (car type) 'or) (consp (cdr type)))
+           (let ((widest 0))
+             (dolist (part (cdr type))
+               (multiple-value-bind (part-bits part-signed) (%element-bits part whole)
+                 (unless part-bits
+                   (%element-refused whole))
+                 (if part-signed (setq signed t))
+                 ;; Without a sign of its own a part needs one bit more beside a part that has one.
+                 (setq widest (max widest (if part-signed part-bits (1+ part-bits))))))
+             (setq bits (if signed widest (1- widest)))))
+          (t (%element-refused whole)))
+    (values bits signed)))
+
+(defun %element-refused (type)
+  (error "OPEN makes a stream of characters or of integers that have a size, such as (UNSIGNED-BYTE 8), and ~S is neither"
+         type))
 
 ;; The type of the integers of a stream of bytes, from what it knows of its
 ;; file.
@@ -6196,6 +6266,7 @@
                                        (setf (%stream-parts stream) (cons string (%stream-parts stream)))))
           (%stream-close stream) (lambda ()
                                    (%as-file-error name (%write-file name (get-output-stream-string stream)))))
+    (%set-aref state 7 (lambda () (%as-file-error name (%write-file name (%written-text stream)))))
     stream))
 
 ;; Everything that was written to such a stream, as one string, which is
@@ -6255,6 +6326,7 @@
           ;; CLOSE takes the text from the stream first: the one here is what was read and written.
           (%stream-close stream) (lambda ()
                                    (%as-file-error name (%write-file name text))))
+    (%set-aref state 7 (lambda () (%as-file-error name (%write-file name text))))
     stream))
 
 ;; A stream of bytes for the file of a name. With LOAD it begins with the
@@ -6266,10 +6338,21 @@
     (%set-aref state 4 buffer)
     (%set-aref state 5 (length buffer))
     (%set-aref state 6 (if at-end (length buffer) 0))
-    (if (aref state 3)
-        (setf (%stream-close stream) (lambda ()
-                                       (%as-file-error name (%write-bytes name (aref state 4) (aref state 5))))))
+    (when (aref state 3)
+      (setf (%stream-close stream) (lambda ()
+                                     (%as-file-error name (%write-bytes name (aref state 4) (aref state 5)))))
+      (%set-aref state 7 (%stream-close stream)))
     stream))
+
+;; FINISH-OUTPUT and FORCE-OUTPUT on a stream that OPEN made, or one that
+;; leads to it: the file is written with what the stream holds now, as
+;; CLOSE would write it, and the stream stays open. So a second stream
+;; reads what the first wrote, and a CLOSE with :ABORT afterwards leaves
+;; the file as it was written here. The file is written whole each time.
+(defun %write-now (stream)
+  (let ((file (%file-stream (if (%stream-p stream) stream (%output stream)))))
+    (if (and file (%stream-open file) (aref (%stream-of file) 7))
+        (funcall (aref (%stream-of file) 7)))))
 
 ;; :IF-EXISTS :RENAME: the file that is there stays, under its name with
 ;; ".bak" behind it, in place of a file that was kept so before.
@@ -6349,7 +6432,7 @@
              ;; A stream that was opened by a logical pathname says so (PATHNAME, LOGICAL-PATHNAME).
              (state (vector (if (stringp (%pathname-host asked)) asked (pathname name)) width signed
                             (cond ((eq direction :output) t) ((eq direction :io) :io))
-                            nil 0 0)))
+                            nil 0 0 nil)))
         (cond ((and (not there) (null if-does-not-exist)) nil)
               ;; A file that is not there for a stream that reads it is the file system's to refuse: it says why.
               ((and (not there) (eq if-does-not-exist :error) (not (eq direction :input)))
@@ -6754,26 +6837,117 @@
 ;; LOAD was given, a logical pathname when that was one, and
 ;; *LOAD-TRUENAME* the one name that the file has (TRUENAME): a program
 ;; finds what lies beside it that way. Both are NIL while nothing is
-;; loaded.
+;; loaded, and while LOAD reads a stream that is no file's.
 (defvar *load-pathname* nil)
 (defvar *load-truename* nil)
 
-;; A file that no disk has and the kernel did not read is a FILE-ERROR,
-;; in the words that the kernel has for it. The kernel knows its files by
-;; their own names, and by those names behind /clara/ too.
-(defun load (name)
-  (let* ((asked (%file-pathname name))
-         (name (%file-name name))
-         (found (%probe name))
-         (*load-pathname* (if (stringp (%pathname-host asked)) asked (pathname name)))
-         (*load-truename* (if found (pathname (or (%true-name name) found)) *load-pathname*)))
-    (cond (found (%load-text (funcall (car %files) name) name))
-          ((clara.unsafe:system-file (if (and (>= (length name) 7) (string-equal "/clara/" name :end2 7))
-                                         (subseq name 7)
-                                         name))
-           (%load name))
-          (t (%file-error name "LOAD finds no file ~S: no disk has it, and \\clara had none of that name at boot"
-                          name)))))
+;; What LOAD says while it works, when nobody tells it with :VERBOSE and
+;; :PRINT: nothing, as both start.
+(defvar *load-verbose* nil)
+(defvar *load-print* nil)
+
+;; The first line of a compiled file (COMPILE-FILE, below). LOAD knows a
+;; compiled file by it, whatever the file is called.
+(defvar %compiled-mark ";;; ClaraOS compiled file 1")
+
+;; The objects that a compiled file makes by a form because they have no
+;; text of their own, by their numbers, while LOAD reads that file.
+(defvar %loaded-objects nil)
+
+(defun %load-object (number object)
+  (setf (gethash number %loaded-objects) object)
+  object)
+
+(defun %loaded (number)
+  (multiple-value-bind (object found) (if %loaded-objects (gethash number %loaded-objects))
+    (unless found
+      (error "a compiled file names its object ~D before the form that makes it" number))
+    object))
+
+;; A compiled file is read in the standard syntax, with every symbol's
+;; package written out, whatever *PACKAGE* and *READTABLE* are while it is
+;; loaded: COMPILE-FILE wrote it so.
+(defun %read-compiled (stream end)
+  (with-standard-io-syntax
+    (let ((*package* (find-package "KEYWORD")))
+      (read stream nil end))))
+
+(defun %compiled-text-p (text)
+  (let ((length (length %compiled-mark)))
+    (and (>= (length text) length) (string= text %compiled-mark :end1 length))))
+
+;; The forms of a stream, read and evaluated one after the other until its
+;; end. *PACKAGE* and *READTABLE* are bound meanwhile, so that what a form
+;; sets them to ends with the stream. With PRINT the values of each form
+;; are written, behind a semicolon.
+(defun %load-forms (stream print compiled)
+  (let ((*package* *package*)
+        (*readtable* *readtable*)
+        (%loaded-objects (if compiled (make-hash-table) %loaded-objects))
+        (end (list nil)))
+    (loop
+      (let ((form (if compiled (%read-compiled stream end) (read stream nil end))))
+        (if (eq form end)
+            (return t))
+        (let ((values (multiple-value-list (eval form))))
+          (when print
+            (fresh-line)
+            (write-string "; ")
+            (do ((rest values (cdr rest))) ((null rest))
+              (prin1 (car rest))
+              (if (cdr rest) (write-string ", ")))
+            (terpri)))))))
+
+(defun %load-says (what)
+  (fresh-line)
+  (write-string "; loading ")
+  (prin1 what)
+  (terpri))
+
+;; (load name) reads the forms of a file and evaluates them, and answers
+;; T. NAME is a string, a pathname or a stream: a stream that OPEN made
+;; stands for its file, and any other stream is read to its end. A
+;; compiled file is loaded as its source would be, and LOAD tells the two
+;; apart by the file's first line.
+;;
+;; :VERBOSE writes a line that says what is loaded, and :PRINT writes the
+;; values of every form; both lines begin with a semicolon and go to
+;; *STANDARD-OUTPUT*. With :IF-DOES-NOT-EXIST NIL a file that is not there
+;; answers NIL. Without it such a file is a FILE-ERROR, in the words that
+;; the kernel has for it: no disk has it and the kernel did not read it.
+;; The kernel knows its files by their own names, and by those names
+;; behind /clara/ too. A file's text is UTF-8, which is all that
+;; :EXTERNAL-FORMAT can ask for.
+(defun load (name &key (verbose *load-verbose*) (print *load-print*) (if-does-not-exist t)
+                       (external-format :default))
+  (unless (or (eq external-format :default) (eq external-format :utf-8))
+    (error "LOAD reads text as UTF-8: :EXTERNAL-FORMAT can say :DEFAULT or :UTF-8, and not ~S" external-format))
+  (if (and (%stream-p name) (not (%file-stream name)))
+      (let ((*load-pathname* nil) (*load-truename* nil))
+        (if verbose (%load-says name))
+        (%load-forms name print nil))
+      (let* ((asked (%file-pathname name))
+             (name (%file-name name))
+             (found (%probe name))
+             (*load-pathname* (if (stringp (%pathname-host asked)) asked (pathname name)))
+             (*load-truename* (if found (pathname (or (%true-name name) found)) *load-pathname*)))
+        (cond (found
+               (if verbose (%load-says *load-truename*))
+               (let ((text (funcall (car %files) name)))
+                 (cond ((%compiled-text-p text)
+                        (with-input-from-string (in text) (%load-forms in print t)))
+                       (print
+                        (with-input-from-string (in text) (%load-forms in print nil)))
+                       (t (%load-text text name))))
+               t)
+              ((clara.unsafe:system-file (if (and (>= (length name) 7) (string-equal "/clara/" name :end2 7))
+                                             (subseq name 7)
+                                             name))
+               (if verbose (%load-says *load-pathname*))
+               (%load name))
+              (if-does-not-exist
+               (%file-error name "LOAD finds no file ~S: no disk has it, and \\clara had none of that name at boot"
+                            name))))))
 
 ;; LOAD-LOGICAL-PATHNAME-TRANSLATIONS defines a logical host that is not
 ;; defined yet, from the file SYS:SITE;host.TRANSLATIONS, which holds the
@@ -7520,6 +7694,331 @@
     (fresh-line)
     (format t "the heap is ~D KiB long, with ~D KiB of it free, after ~D collections~%"
             size free collections)))
+
+;;; System construction
+;;;
+;;; COMPILE-FILE makes a compiled file of a source file, and LOAD takes
+;;; either. The kernel compiles every form that it evaluates, a loaded
+;;; one too (The compiler, above), so a compiled file has no code in it.
+;;; It is a text, and it holds what the source means once it is read:
+;;;
+;;; - Every form as the reader took it while COMPILE-FILE ran, by the
+;;;   *PACKAGE* and the *READTABLE* of that moment, with whatever #. made.
+;;;   Each symbol is written with its package, so the file means the same
+;;;   wherever it is loaded.
+;;; - EVAL-WHEN settled, as the standard has it for a file compiler: what
+;;;   it asks for at compile time has happened, and what it asks for at
+;;;   load time is in the file.
+;;; - An object that has no text of its own, an instance of a class or a
+;;;   structure, as the form that MAKE-LOAD-FORM gives for it. LOAD makes
+;;;   the object by that form, once, before the first form that names it.
+;;;   A symbol without a package is made the same way, so it stays one
+;;;   symbol throughout the file.
+;;;
+;;; A macro is expanded when the file is loaded, as in a source. The one
+;;; exception is a macro call at the top level: COMPILE-FILE expands it to
+;;; look for a PROGN or an EVAL-WHEN in what it becomes, and then takes the
+;;; parts one by one. So a macro has to be defined where the file is
+;;; loaded, and a file that defines one with DEFMACRO takes it along.
+
+;; While COMPILE-FILE runs, the pathname that it was given, merged with
+;; the defaults, and the one name of that file. NIL otherwise.
+(defvar *compile-file-pathname* nil)
+(defvar *compile-file-truename* nil)
+
+;; What COMPILE-FILE says while it works, when nobody tells it with
+;; :VERBOSE and :PRINT: nothing, as both start.
+(defvar *compile-verbose* nil)
+(defvar *compile-print* nil)
+
+;; The type of a compiled file's name.
+(defvar %compiled-type "fasl")
+
+;; (compile-file-pathname "a.lisp") is the pathname of the file that
+;; COMPILE-FILE would write for that source: the source's own, with the
+;; type of a compiled file. :OUTPUT-FILE names another, and what it leaves
+;; out comes from that pathname.
+(defun compile-file-pathname (input-file &key (output-file nil named) &allow-other-keys)
+  (let ((default (make-pathname :type %compiled-type :defaults (%file-pathname input-file))))
+    (if (and named output-file)
+        (merge-pathnames (if (%stream-p output-file) (pathname output-file) output-file) default)
+        default)))
+
+;; What a compiled file can hold as the printer writes it: numbers,
+;; characters, strings, pathnames, symbols that have a package, and the
+;; arrays that are no plain vectors.
+(defun %dump-plain-p (object)
+  (or (numberp object) (characterp object) (stringp object) (pathnamep object)
+      (and (symbolp object) (symbol-package object) t)
+      (and (arrayp object) (not (simple-vector-p object)))))
+
+;; The objects that have no text, each with its number in the file and
+;; how far the file has come with it:
+;;   :MAKING    the form that makes it is not written yet
+;;   :SETTING   it is made, and what its second form names is being made
+;;   :WAITING   it is made, and its second form waits for another object
+;;   :DONE      both forms are written
+(defvar %dump-table nil)
+
+;; The second forms that wait, the first that waited first: each is a list
+;; of the object's entry, the form and the entries that it waits for.
+(defvar %dump-waiting nil)
+
+;; Calls FUNCTION with every object in a form that has no text. A list
+;; that leads back into itself has no text either, and no end: SLOW goes
+;; down the list at half the pace, and the walk meets it only in a circle.
+(defun %dump-walk (object function)
+  (cond ((consp object)
+         (do ((rest object (cdr rest))
+              (slow object)
+              (second nil (not second)))
+             ((atom rest) (if rest (%dump-walk rest function)))
+           (%dump-walk (car rest) function)
+           (if second
+               (setq slow (cdr slow)))
+           (if (eq (cdr rest) slow)
+               (error "COMPILE-FILE has no text for a list that leads back into itself"))))
+        ((%dump-plain-p object))
+        ((simple-vector-p object)
+         (dotimes (i (length object))
+           (%dump-walk (aref object i) function)))
+        (t (funcall function object))))
+
+;; A form's text in a compiled file, and the end of its line.
+(defun %dump-out (form out)
+  (with-standard-io-syntax
+    (let ((*package* (find-package "KEYWORD")))
+      (%dump-text form out)))
+  (terpri out))
+
+(defun %dump-text (object out)
+  (cond ((consp object)
+         (write-char #\( out)
+         (loop
+           (%dump-text (car object) out)
+           (setq object (cdr object))
+           (cond ((null object) (return))
+                 ((atom object)
+                  (write-string " . " out)
+                  (%dump-text object out)
+                  (return))
+                 (t (write-char #\Space out))))
+         (write-char #\) out))
+        ((%dump-plain-p object) (prin1 object out))
+        ((simple-vector-p object)
+         (write-string "#(" out)
+         (dotimes (i (length object))
+           (if (> i 0) (write-char #\Space out))
+           (%dump-text (aref object i) out))
+         (write-char #\) out))
+        (t (write-string "#.(COMMON-LISP::%LOADED " out)
+           (prin1 (car (gethash object %dump-table)) out)
+           (write-char #\) out))))
+
+;; Makes sure that the file makes every object without a text that a form
+;; names, before the form itself is written.
+(defun %dump-prepare (form out)
+  (%dump-walk form (lambda (object)
+                     (unless (gethash object %dump-table)
+                       (%dump-object object out)))))
+
+;; An object without a text gets the next number, and the file gets the
+;; form that makes it: MAKE-SYMBOL for a symbol without a package, the
+;; package of that name for a package, and for anything else the first
+;; form that MAKE-LOAD-FORM gives. The second form, which fills the object
+;; in, follows as soon as everything that it names is there.
+(defun %dump-object (object out)
+  (let ((entry (cons (hash-table-count %dump-table) :making)))
+    (setf (gethash object %dump-table) entry)
+    (multiple-value-bind (creation initialization)
+        (cond ((symbolp object) `(make-symbol ,(symbol-name object)))
+              ((packagep object) `(%package ,(package-name object)))
+              (t (make-load-form object)))
+      (%dump-prepare creation out)
+      (%dump-out (list '%load-object (car entry) creation) out)
+      (rplacd entry :setting)
+      (if initialization
+          (%dump-prepare initialization out))
+      (let ((waits nil))
+        (if initialization
+            (%dump-walk initialization
+                        (lambda (other)
+                          (let ((its (gethash other %dump-table)))
+                            (if (and (not (eq its entry)) (member (cdr its) '(:making :waiting))
+                                     (not (member its waits)))
+                                (setq waits (cons its waits)))))))
+        (cond (waits
+               (rplacd entry :waiting)
+               (setq %dump-waiting (append %dump-waiting (list (list entry initialization waits)))))
+              (t (if initialization
+                     (%dump-out initialization out))
+                 (rplacd entry :done)
+                 (%dump-waited out nil)))))))
+
+;; Writes the second forms that waited for objects which are all there by
+;; now, the first that waited first, and again until none is left that can
+;; go. With ALL the rest goes too: forms that wait for each other.
+(defun %dump-waited (out all)
+  (loop
+    (let ((ready (dolist (waiting %dump-waiting (if all (car %dump-waiting)))
+                   (if (every (lambda (entry) (eq (cdr entry) :done)) (caddr waiting))
+                       (return waiting)))))
+      (unless ready
+        (return))
+      (setq %dump-waiting (remove ready %dump-waiting))
+      (%dump-out (cadr ready) out)
+      (rplacd (car ready) :done))))
+
+;; A form of the source goes into the compiled file: first whatever it
+;; names that has no text, then the form.
+(defun %dump-form (form out)
+  (%dump-prepare form out)
+  (%dump-waited out t)
+  (%dump-out form out))
+
+;; The macros that tell the rest of a file something: COMPILE-FILE
+;; evaluates a form of theirs as it meets it, as the standard asks, and
+;; the form goes into the compiled file as well.
+(defvar %compile-time-macros
+  '(in-package defpackage defmacro declaim deftype defsetf define-setf-expander define-modify-macro
+    define-symbol-macro define-compiler-macro))
+
+;; What a macro call at the top level becomes in the end, when that is a
+;; form whose parts COMPILE-FILE takes one by one, and NIL when it is not.
+;; A macro of the system's is never looked into: its form goes into the
+;; file as it is written, and means the same in every version.
+(defun %top-level-expansion (form)
+  (loop
+    (let ((head (if (consp form) (car form))))
+      (cond ((not (and head (symbolp head))) (return nil))
+            ((member head '(progn eval-when)) (return form))
+            ((or (member head %compile-time-macros) (special-operator-p head) (%system-name-p head)
+                 (not (macro-function head)))
+             (return nil))
+            (t (setq form (macroexpand-1 form)))))))
+
+;; A form at the top level of a file that is compiled. TOO says that the
+;; forms are evaluated at compile time as well as written to the file: an
+;; EVAL-WHEN around them asked for that.
+(defun %compile-top-level (form too out)
+  (let ((head (if (consp form) (car form))))
+    (cond ((or (eq head 'progn)
+               (and (eq head 'locally) (not (and (consp (cadr form)) (eq (car (cadr form)) 'declare)))))
+           (dolist (each (cdr form))
+             (%compile-top-level each too out)))
+          ((eq head 'eval-when)
+           (let* ((situations (cadr form))
+                  (compile (or (member :compile-toplevel situations) (member 'compile situations)))
+                  (load (or (member :load-toplevel situations) (member 'load situations)))
+                  (execute (or (member :execute situations) (member 'eval situations))))
+             (cond (load
+                    (dolist (each (cddr form))
+                      (%compile-top-level each (if (or compile (and execute too)) t) out)))
+                   ((or compile (and execute too))
+                    (eval (cons 'progn (cddr form)))))))
+          ((and head (symbolp head) (member head %compile-time-macros))
+           (eval form)
+           (%dump-form form out))
+          (t (let ((expansion (%top-level-expansion form)))
+               (cond (expansion (%compile-top-level expansion too out))
+                     (t (if too (eval form))
+                        (%dump-form form out))))))))
+
+;; (compile-file "a.lisp") writes the compiled file of a source file and
+;; answers three values: the one name of the file that it wrote, whether
+;; anything warned, and whether anything warned that was no STYLE-WARNING.
+;; :OUTPUT-FILE names the file to write; without it the file lies beside
+;; the source, with the type that COMPILE-FILE-PATHNAME says. :VERBOSE
+;; writes a line that says what is compiled, and :PRINT a line for each
+;; form at the top level; both begin with a semicolon and go to
+;; *STANDARD-OUTPUT*. A source that is not there is a FILE-ERROR.
+(defun compile-file (input-file &key (output-file nil named) (verbose *compile-verbose*) (print *compile-print*)
+                                     (external-format :default))
+  (unless (or (eq external-format :default) (eq external-format :utf-8))
+    (error "COMPILE-FILE reads text as UTF-8: :EXTERNAL-FORMAT can say :DEFAULT or :UTF-8, and not ~S"
+           external-format))
+  (let ((source (%file-pathname input-file))
+        (output (if named
+                    (compile-file-pathname input-file :output-file output-file)
+                    (compile-file-pathname input-file)))
+        (text (make-string-output-stream))
+        (warned nil)
+        (failed nil))
+    (with-open-file (in source)
+      (let ((*compile-file-pathname* source)
+            (*compile-file-truename* (truename source))
+            (*package* *package*)
+            (*readtable* *readtable*)
+            (%dump-table (make-hash-table :test 'eq))
+            (%dump-waiting nil)
+            (end (list nil)))
+        (when verbose
+          (fresh-line)
+          (write-string "; compiling ")
+          (prin1 *compile-file-truename*)
+          (terpri))
+        (handler-bind ((warning (lambda (condition)
+                                  (setq warned t)
+                                  (unless (%of-type (%condition-type condition) 'style-warning)
+                                    (setq failed t)))))
+          (loop
+            (let ((form (read in nil end)))
+              (if (eq form end)
+                  (return))
+              (when print
+                (fresh-line)
+                (write-string "; ")
+                (let ((*print-length* 2) (*print-level* 2))
+                  (prin1 form))
+                (terpri))
+              (%compile-top-level form nil text))))))
+    (with-open-file (out output :direction :output :if-exists :supersede)
+      (write-string %compiled-mark out)
+      (terpri out)
+      (write-string (get-output-stream-string text) out))
+    (values (truename output) warned failed)))
+
+;; (with-compilation-unit (:override t) form...) evaluates its forms as
+;; PROGN does. The standard lets a compiler hold its warnings back until
+;; the forms are done; COMPILE-FILE here holds nothing back, so there is
+;; nothing more to do. :OVERRIDE and its value are the one option.
+(defmacro with-compilation-unit (options &body body)
+  (let ((values nil))
+    (do ((rest options (cddr rest))) ((null rest))
+      (unless (and (eq (car rest) :override) (consp (cdr rest)))
+        (error "WITH-COMPILATION-UNIT takes the option :OVERRIDE and a value for it, and ~S is neither"
+               (car rest)))
+      (setq values (cons (cadr rest) values)))
+    `(progn ,@(reverse values) (progn ,@body))))
+
+;;; Modules
+;;;
+;;; A module is a name that a program provides once it is loaded:
+;;; (provide "name") puts it on the list *MODULES*, and (require "name")
+;;; is content when it is there. A name is a string, or a symbol or a
+;;; character for the string of its name, and letters of either case make
+;;; different names.
+
+(defvar *modules* nil)
+
+(defun provide (module-name)
+  (let ((name (string module-name)))
+    (unless (member name *modules* :test #'string=)
+      (setq *modules* (cons name *modules*)))
+    t))
+
+;; (require "name" "file.lisp") loads the file, or each file of a list,
+;; unless the module is provided already. Without a file REQUIRE has
+;; nowhere to look for a module that is not there, and says so.
+(defun require (module-name &optional pathname-list)
+  (let ((name (string module-name)))
+    (unless (member name *modules* :test #'string=)
+      (if (null pathname-list)
+          (error "REQUIRE finds no module ~A: nothing has provided it, and REQUIRE got no file to load it from"
+                 name))
+      (dolist (file (if (listp pathname-list) pathname-list (list pathname-list)))
+        (load file)))
+    nil))
 
 ;;; The variables of a prompt
 ;;;

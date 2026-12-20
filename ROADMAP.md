@@ -9948,7 +9948,8 @@ Infrastructure, done:
     there, OPEN.OUTPUT.30 and OPEN.IO.30.
   - What it leaves: FINISH-OUTPUT writes nothing before CLOSE (#589),
     an `:element-type` that is an OR of ranges is refused (#594), and a
-    stream still holds its whole file (#545).
+    stream still holds its whole file (#545). 0.0.213 and 0.0.214
+    settled the first two.
   - Checks: five new entries in tools/session.txt, three texts in the
     self-test and a session in the manual. 8 planted mistakes, all
     noticed.
@@ -9961,6 +9962,7 @@ Infrastructure, done:
   class that DEFCLASS or DEFSTRUCT made. Issue #556.
   - Nothing here compiles to a file (#581), so nothing of the system's
     calls them. Programs written for other Lisps define the methods.
+    Since 0.0.209 COMPILE-FILE calls MAKE-LOAD-FORM.
   - ALLOCATE-INSTANCE makes a structure too, with NIL in every slot.
   - SLOT-VALUE does not reach into a structure (#592), so the form that
     fills one sets each slot by its place.
@@ -10026,6 +10028,7 @@ Infrastructure, done:
     system's stays `/clara/boot.lisp`.
   - Two names of one file have EQUAL truenames.
   - What it leaves: a name with `..` in it finds no file (#588).
+    0.0.212 settled it.
   - Checks: one new entry in tools/session.txt, and three answers there
     that changed. 3 planted mistakes, all noticed.
 
@@ -10054,6 +10057,100 @@ Infrastructure, done:
     long on both kernels, and the world has 62 functions more. With
     the kernels that check themselves, `make test-x86_64` and
     `make test-aarch64-gic2` pass.
+
+- **STYLE-WARNING** (2026-12-19, version 0.0.207). The one condition
+  type of the standard that was missing: a kind of WARNING, for a
+  remark about style. A program names it, signals it and builds types
+  of its own on it. Issue #579.
+  - Nothing of the system signals one: the compiler makes no remarks
+    about style.
+  - Checks: two new entries in tools/language.txt, a compiled text in
+    the self-test, and an entry of tools/session.txt that muffles one. 1
+    planted mistake, noticed.
+
+- **LOAD takes its keywords and any stream** (2026-12-19, version
+  0.0.208). `:verbose`, `:print`, `:if-does-not-exist` and
+  `:external-format`, with `*LOAD-VERBOSE*` and `*LOAD-PRINT*`. A
+  stream that is no file's is read to its end. Issue #580.
+  - `:verbose` writes `; loading #P"/hello.lisp"`, and `:print` the
+    values of each form behind a semicolon. Both variables start as
+    NIL, as SBCL's do.
+  - `:external-format` takes `:default` and `:utf-8`, which is how a
+    file's text is read.
+  - With `:print`, and for a compiled file, LOAD reads the forms one by
+    one in Lisp, and an error does not say the line. Any other file is
+    loaded by the kernel as before, and its errors say the line.
+  - Checks: two new entries in tools/language.txt, one in
+    tools/session.txt, a compiled text in the self-test and a session in
+    the manual. 6 planted mistakes, all noticed.
+
+- **COMPILE-FILE** (2026-12-19, version 0.0.209). COMPILE-FILE writes
+  a compiled file, COMPILE-FILE-PATHNAME names it, and LOAD takes it.
+  With them `*COMPILE-FILE-PATHNAME*`, `*COMPILE-FILE-TRUENAME*`,
+  `*COMPILE-VERBOSE*` and `*COMPILE-PRINT*`. Issue #581.
+  - A compiled file is a text, of the type `fasl`. The kernel compiles
+    every form that it evaluates, so there is no code to keep. The
+    first line says what the file is, and LOAD knows it by that line.
+  - The forms are written as the reader took them, every symbol with
+    its package. EVAL-WHEN is settled as the standard has it for a
+    file.
+  - An instance or a structure in a form goes in as the two forms that
+    MAKE-LOAD-FORM gives, in the order that the standard asks for. The
+    14 tests MAKE-LOAD-FORM.ORDER of the suite pass.
+  - What it leaves: a macro is expanded when the file is loaded, so one
+    that is there only at compile time is missing then (#607).
+    MACROLET at the top level is one form (#608). A list
+    that leads back into itself, a hash table and a function have no
+    text in a compiled file (#609).
+  - Checks: one new entry in tools/language.txt, one in
+    tools/session.txt, a compiled text in the self-test and a session in
+    the manual. 14 planted mistakes, all noticed.
+
+- **PROVIDE, REQUIRE and `*MODULES*`** (2026-12-19, version 0.0.210).
+  `(provide "name")` puts a name on `*MODULES*`, and `(require "name"
+  "file.lisp")` loads the file unless the name is there. Issue #582.
+  - Without a file, REQUIRE signals an error for a module that nothing
+    provided. Nothing looks for a module on a disk, and Parker is not
+    asked.
+  - Letters of either case make different names, as in SBCL.
+  - Checks: one new entry in tools/language.txt, one in
+    tools/session.txt, and a compiled text in the self-test that
+    WITH-COMPILATION-UNIT shares. 4 planted mistakes, all noticed.
+
+- **WITH-COMPILATION-UNIT** (2026-12-19, version 0.0.211). It
+  evaluates its forms as PROGN does and takes `:override`. COMPILE-FILE
+  holds no warning back, so there is nothing to gather. Issue #583.
+  - Checks: one new entry in tools/language.txt, and a form in an entry
+    of tools/session.txt and in a text of the self-test. 2 planted
+    mistakes, both noticed.
+
+- **`..` in the name of a file** (2026-12-19, version 0.0.212). The
+  file functions take a `..` out of a name together with the directory
+  before it, before they ask the file system: `/letters/2026/../a.txt`
+  is `/letters/a.txt`. Issue #588.
+  - A name that leads above the top of its volume is a FILE-ERROR.
+  - A pathname keeps its `:up`, and MERGE-PATHNAMES leaves it.
+  - The directory before a `..` is not looked for: the name alone
+    says where the file is.
+  - Checks: an entry in tools/session.txt and a compiled text in the
+    self-test. 3 planted mistakes, all noticed.
+
+- **FINISH-OUTPUT writes the file** (2026-12-19, version 0.0.213).
+  FINISH-OUTPUT and FORCE-OUTPUT write a file as it stands, and its
+  stream stays open: a second stream reads what the first has written
+  so far. Issue #589.
+  - The file is written whole each time. A CLOSE with `:abort t`
+    afterwards leaves it as it was written then.
+  - What it leaves: a stream still holds its whole file (#545).
+  - Checks: an entry in tools/session.txt. 2 planted mistakes, both
+    noticed.
+
+- **An OR of ranges as an element type** (2026-12-19, version
+  0.0.214). OPEN takes an `:element-type` that is an OR of types of
+  integers: the stream is as wide as the widest of them, and signed
+  when one of them is. Issue #594.
+  - Checks: an entry in tools/session.txt and a compiled text in the
+    self-test. 3 planted mistakes, all noticed.
 
 Infrastructure, for sessions with budget left over:
 

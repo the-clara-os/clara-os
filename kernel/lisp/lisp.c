@@ -5146,6 +5146,45 @@ static const struct {
       " \"/a/b.c\" \"/x/*.*\" \"/y/*.*\") (error () :no-fit))))))",
       "(#P\"/x/b/c.bak\" #P\"/dst/bar-baz.txt\" #P\"2:/z/b.c\" #P\"/b/c/x/d.e\" #P\"/q/r.s\""
       " #P\"/z/b+c+d.f\" :NO-FIT)" },
+    /* STYLE-WARNING is a kind of warning that a handler can tell from the others (issue #579) */
+    { "(list (handler-case (warn 'style-warning) (style-warning () :style)) (handler-case (warn \"w\")"
+      " (style-warning () :style) (warning () :warning)) (handler-case (signal 'style-warning) (warning ()"
+      " :a-warning)) (handler-bind ((style-warning #'muffle-warning)) (warn 'style-warning)))",
+      "(:STYLE :WARNING :A-WARNING NIL)" },
+    /* LOAD reads a stream that is no file's to its end, and :PRINT writes each form's values (issue #580) */
+    { "(let ((*load-truename* :outside)) (list (with-output-to-string (*standard-output*)"
+      " (with-input-from-string (in \"(+ 1 2) (values 3 4) *load-truename*\") (load in :print t)))"
+      " (with-input-from-string (in \"\") (load in :verbose nil :if-does-not-exist nil)) (handler-case"
+      " (load (make-string-input-stream \"\") :external-format :latin-1) (error () :refused))"
+      " *load-verbose* *load-print*))",
+      "(\"; 3\n; 3, 4\n; NIL\n\" T :REFUSED NIL NIL)" },
+    /* what COMPILE-FILE writes: every symbol with its package, and EVAL-WHEN settled for a file (issue #581) */
+    { "(let ((cl::%dump-table (make-hash-table :test 'eq)) (cl::%dump-waiting nil)) (list"
+      " (with-output-to-string (out) (cl::%dump-form '(car \"b\" #\\c 5/2 (:d . list) #(nil t)) out))"
+      " (with-output-to-string (out) (cl::%compile-top-level '(progn (eval-when (:load-toplevel) 1)"
+      " (eval-when (:execute) 2) (eval-when (:compile-toplevel :load-toplevel) 3) (eval-when"
+      " (:compile-toplevel) 4)) nil out)) (handler-case (cl::%dump-form '#1=(1 2 . #1#) nil) (error ()"
+      " :no-text)) (compile-file-pathname \"/a/b.lisp\") (compile-file-pathname \"/a/b.lisp\" :output-file"
+      " \"c\") *compile-file-pathname* *compile-file-truename* *compile-verbose* *compile-print*))",
+      "(\"(COMMON-LISP:CAR \\\"b\\\" #\\\\c 5/2 (:D . COMMON-LISP:LIST) #(COMMON-LISP:NIL"
+      " COMMON-LISP:T))\n\" \"1\n3\n\" :NO-TEXT #P\"/a/b.fasl\" #P\"/a/c.fasl\" NIL NIL NIL NIL)" },
+    /* a module is a name on *MODULES*, and WITH-COMPILATION-UNIT is PROGN with :OVERRIDE (issues #582 and #583) */
+    { "(let ((*modules* nil)) (list (provide :row) (provide \"ROW\") (provide #\\r) *modules* (require"
+      " \"ROW\") (handler-case (require \"row\") (error () :not-provided)) (multiple-value-list"
+      " (with-compilation-unit (:override nil) 1 (values 2 3))) (block out (with-compilation-unit ()"
+      " (return-from out 4)))))",
+      "(T T T (\"r\" \"ROW\") NIL :NOT-PROVIDED (2 3) 4)" },
+    /* a .. goes with the directory before it, and above the top is a FILE-ERROR (issue #588) */
+    { "(list (cl::%without-up \"/a/b/../c.txt\") (cl::%without-up \"1:/a/../b/\") (cl::%without-up"
+      " \"a/b/../../c\") (cl::%without-up \"/a/b..c/d\") (cl::%without-up \"/a/..\") (handler-case"
+      " (cl::%without-up \"/a/../../b\") (file-error (c) (file-error-pathname c))))",
+      "(\"/a/c.txt\" \"1:/b/\" \"c\" \"/a/b..c/d\" \"/\" #P\"/a/../../b\")" },
+    /* an OR of ranges is as wide as its widest part, and signed when a part is (issue #594) */
+    { "(list (multiple-value-list (cl::%element-width '(or (integer 0 1) (integer 100 200))))"
+      " (multiple-value-list (cl::%element-width '(or (integer 0 70000) (integer -1 0))))"
+      " (multiple-value-list (cl::%element-width '(or (mod 256) (integer -128 127)))) (handler-case"
+      " (cl::%element-width '(or (integer 0 1) character)) (error () :refused)))",
+      "((1 NIL) (4 T) (2 T) :REFUSED)" },
 };
 
 /* The texts of the table above that give something else when what is

@@ -5453,3 +5453,31 @@ error: TRANSLATE-PATHNAME: #P"/a/b.c" is none of the pathnames that #P"/x/*.*" s
 error: "/a/b" names no logical pathname: a string that begins with a logical host and a colon does, and a stream that was opened by one
 > (logical-pathname-translations "NOSUCHHOST")
 error: there is no logical host NOSUCHHOST: (SETF LOGICAL-PATHNAME-TRANSLATIONS) defines one
+> (list (subtypep 'style-warning 'warning) (handler-case (warn 'style-warning) (style-warning () :style)
+  (warning () :warning)) (handler-case (warn "w") (style-warning () :style) (warning () :warning)) (typep
+  (make-condition 'style-warning) 'error))
+(T :STYLE :WARNING NIL)
+> (progn (define-condition lang-style (style-warning) ()) (list (handler-case (warn 'lang-style) (style-warning
+  () :style)) (handler-bind ((style-warning #'muffle-warning)) (warn 'lang-style)) (handler-case (signal
+  'lang-style) (warning () :warning))))
+(:STYLE NIL :WARNING)
+> (list (with-input-from-string (in
+  "(defparameter *lang-loaded* (list *load-pathname* *load-truename*)) (in-package \"KEYWORD\")") (load in))
+  *lang-loaded* (eq *package* (find-package "KEYWORD")) *load-verbose* *load-print* (load "/lang/never.lisp"
+  :if-does-not-exist nil))
+(T (NIL NIL) NIL NIL NIL NIL)
+> (list (handler-case (load "/lang/never.lisp") (file-error () :file-error)) (handler-case
+  (with-input-from-string (in "1") (load in :never t)) (program-error () :program-error))
+  (with-input-from-string (in "") (load in :verbose nil :print nil :external-format :default)))
+(:FILE-ERROR :PROGRAM-ERROR T)
+> (list *compile-file-pathname* *compile-file-truename* *compile-print* (pathname-type (compile-file-pathname
+  "/lang/a.lisp" :output-file "/lang/b.out")) (handler-case (compile-file "/lang/never.lisp") (file-error ()
+  :file-error)))
+(NIL NIL NIL "out" :FILE-ERROR)
+> (list (with-compilation-unit ()) (multiple-value-list (with-compilation-unit (:override t) (values 10 17)))
+  (let ((x nil)) (list (block done (with-compilation-unit (:override nil) (setq x 1) (return-from done 2) (setq
+  x 2))) x)))
+(NIL (10 17) (2 1))
+> (let ((*modules* nil)) (list (provide "FOO") (provide "FOO") (provide :bar) (provide #\Z) *modules* (require
+  "FOO") (require :bar) (handler-case (require "lang-never") (error () :error))))
+(T T T T ("Z" "BAR" "FOO") NIL NIL :ERROR)

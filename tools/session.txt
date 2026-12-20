@@ -808,11 +808,70 @@ NIL
         (translate-logical-pathname "notes:er;a.b") (logical-pathname-translations "NOTES")
         (handler-case (load-logical-pathname-translations "never") (file-error (c) (file-error-pathname c))))
 (("SYS:SITE;" T) #P"SYS:SITE;NOTES.TRANSLATIONS" T NIL #P"/deep/er/a.b" ((#P"NOTES:**;*.*.*" #P"/deep/**/*.*")) #P"/clara/site/never.translations")
+> (list (with-open-file (out "/deep/er/brick.lisp" :direction :output)      ; LOAD says what it loads with :VERBOSE and
+          (print '(defun brick () :loaded) out) (print '(values 1 2) out) (pathname out)) ; each form's values with
+        (with-output-to-string (*standard-output*) (load "/deep/er/brick.lisp" :verbose t :print t)) ; :PRINT
+        (brick) (load "/deep/er/none.lisp" :if-does-not-exist nil)
+        (handler-case (load "/deep/er/none.lisp") (file-error (c) (file-error-pathname c)))
+        (let ((*load-truename* :outside))                                  ; any stream is read to its end, and has
+          (with-input-from-string (in "(defun stream-brick () '#.(list *load-truename* 'read))") (load in))) ; no name
+        (stream-brick) *load-verbose* *load-print*)
+(#P"/deep/er/brick.lisp" "; loading #P\"/deep/er/brick.lisp\"
+; BRICK
+; 1, 2
+" :LOADED NIL #P"/deep/er/none.lisp" T (NIL READ) NIL NIL)
+> (progn (defstruct rivet x)                                               ; COMPILE-FILE writes a text that LOAD takes
+         (defmethod make-load-form ((r rivet) &optional e) (make-load-form-saving-slots r :environment e))
+         (defvar *rivet* (make-rivet :x 7))
+         (with-open-file (out "/deep/er/brick.lisp" :direction :output :if-exists :supersede)
+           (write-line "(eval-when (:compile-toplevel) (warn 'style-warning) (defvar *brick-compiled* *compile-file-truename*))" out)
+           (write-line "(eval-when (:load-toplevel :execute) (defvar *brick-loaded* (list *load-truename* '#1=#:one '#1#)))" out)
+           (write-line "(defmacro brick-twice (x) (list '* 2 x))" out)    ; a macro of the file's is there for the rest
+           (write-line "(defun brick () (list '#.*rivet* '#.*rivet* '(1 . 2) '#.(macroexpand-1 '(brick-twice 3))))" out)
+           (write-line "(in-package \"CLARA\")" out))                     ; and its IN-PACKAGE ends with the file
+         (fmakunbound 'brick)
+         (list (handler-bind ((style-warning #'muffle-warning)) (multiple-value-list (compile-file "/deep/er/brick.lisp")))
+               (package-name *package*) *brick-compiled* (boundp '*brick-loaded*) (fboundp 'brick)  ; what EVAL-WHEN asks for at compile time happens
+               (compile-file-pathname "/deep/er/brick.lisp" :output-file "other") *compile-file-truename*
+               (let ((*package* (find-package "CLARA"))) (load "/deep/er/brick.fasl")) ; every symbol is written with its
+               *brick-loaded* (eq (cadr *brick-loaded*) (caddr *brick-loaded*))        ; package, and an object that has no
+               (let ((made (brick)))                                                   ; text is made once, by its form
+                 (list (rivet-x (car made)) (eq (car made) (cadr made)) (eq (car made) *rivet*) (cddr made)))
+               (with-open-file (in "/deep/er/brick.fasl") (read-line in))))
+((#P"/deep/er/brick.fasl" T NIL) "COMMON-LISP-USER" #P"/deep/er/brick.lisp" NIL NIL #P"/deep/er/other.fasl" NIL T (#P"/deep/er/brick.fasl" #:ONE #:ONE) T (7 T NIL ((1 . 2) (* 2 3))) ";;; ClaraOS compiled file 1")
+> (let ((*modules* *modules*))                                             ; a module is a name that a program provides
+    (with-open-file (out "/deep/er/brick.lisp" :direction :output :if-exists :supersede)
+      (print '(provide :brick) out))
+    (list *modules* (require "BRICK" "/deep/er/brick.lisp") *modules* (provide "BRICK") (require :brick) *modules*
+          (handler-case (require "brick") (error () :another-name))
+          (handler-case (require "never") (error (c) (princ-to-string c)))
+          (multiple-value-list (with-compilation-unit (:override t) (values-list *modules*) (values 1 2)))))
+(NIL NIL ("BRICK") T NIL ("BRICK") :ANOTHER-NAME "REQUIRE finds no module never: nothing has provided it, and REQUIRE got no file to load it from" (1 2))
+> (list (probe-file "/deep/er/../er/brick.lisp") (directory "/deep/other/../er/b*.lisp") ; a .. goes with the directory
+        (handler-case (probe-file "/../deep") (file-error (c) (file-error-pathname c)))   ; before it
+        (merge-pathnames "../b.txt" "/a/c/d.txt")
+        (with-open-file (out "/deep/er/now.txt" :direction :output)       ; FINISH-OUTPUT writes the file as it stands
+          (write-line "so far" out) (finish-output out)
+          (list (with-open-file (in "/deep/er/now.txt") (read-line in))
+                (progn (write-line "and on" out) (force-output out)
+                       (with-open-file (in "/deep/er/now.txt") (list (read-line in) (read-line in))))))
+        (mapcar (lambda (type)                                            ; an OR of ranges is as wide as its widest
+                  (with-open-file (out "/deep/er/now.bin" :direction :output :if-exists :supersede :element-type type)
+                    (stream-element-type out)))                           ; part, and signed when a part is
+                '((or (integer 0 1) (integer 100 200)) (or (integer 0 70000) (integer -1 0)))))
+(#P"/deep/er/brick.lisp" (#P"/deep/er/brick.lisp") #P"/../deep" #P"/a/c/../b.txt" ("so far" ("so far" "and on")) ((UNSIGNED-BYTE 8) (SIGNED-BYTE 32)))
 > (list (mapcar #'delete-file (append (remove nil (directory "/deep/**/*.*") :key #'pathname-name) ; a directory has no name
                                       (directory "/both.*") (directory "SYS:SITE;*.*")))
         (mapcar #'clara.fat:remove-directory '("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site"))
-        (directory "/deep/**/") (probe-file "/clara/site/"))
-((T T T T T T) ("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site") NIL NIL)
+        (directory "/deep/**/") (probe-file "/clara/site/")
+        (let ((made nil))                                                 ; and the names that those files defined
+          (do-symbols (name *package*)                                    ; leave the world with them
+            (if (and (eq (symbol-package name) *package*)
+                     (or (search "BRICK" (symbol-name name)) (search "RIVET" (symbol-name name))))
+                (push name made)))
+          (mapc #'unintern made)
+          (list (length made) (find-symbol "BRICK") (find-symbol "*RIVET*"))))
+((T T T T T T T T T T) ("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site") NIL NIL (12 NIL NIL))
 > (with-open-file (out "/clara/stress" :direction :output) (write-line "a collection at every safe point" out))
 "a collection at every safe point"
 > (with-open-file (out "/EFI/BOOT" :direction :output :if-exists :supersede) (write-line "never" out))

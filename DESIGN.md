@@ -10160,7 +10160,8 @@ is.
   refuses bytes**, each in words that name the functions to use.
   READ-SEQUENCE and WRITE-SEQUENCE take either kind. FINISH-OUTPUT,
   FORCE-OUTPUT and CLEAR-OUTPUT take a stream of bytes and do nothing,
-  as they do for any stream.
+  as they do for any stream. Since 0.0.213 the first two write a
+  file's stream to its file (#589).
 - **A stream that is written to writes over what is there once you
   move it back.** A stream of text keeps what you wrote as a list of
   strings until then, as before. From the first move it keeps one
@@ -11008,6 +11009,7 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   methods**: a class gives `(find-class 'name)`; an instance, a
   structure and a condition give an error that says what to do.
   Nothing here compiles to a file (#581), so the system never asks.
+  Since 0.0.209 COMPILE-FILE asks.
 - **MAKE-LOAD-FORM-SAVING-SLOTS** gives `(allocate-instance (find-class
   'name))` and a PROGN that fills each slot which has a value.
 - **ALLOCATE-INSTANCE makes a structure too**, with NIL in every slot:
@@ -11090,6 +11092,7 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 - **A directory that is reached by its short name alone** stays as it
   was written: no list has it under that name.
 - **`..` is not worked out** (#588). A name with it finds no file.
+  Since 0.0.212 the file functions take it out of the name.
 
 ### DIRECTORY's stars (#541, 0.0.206)
 
@@ -11110,8 +11113,8 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 
 ### What I left
 
-- A name with `..` in it finds no file: #588.
-- FINISH-OUTPUT writes nothing before CLOSE: #589.
+- A name with `..` in it finds no file: #588, settled in 0.0.212.
+- FINISH-OUTPUT writes nothing before CLOSE: #589, settled in 0.0.213.
 - Bytes do not go through a concatenated, an echo or a broadcast
   stream: #590. 12 tests.
 - A generic function that gets too few arguments signals no
@@ -11119,9 +11122,11 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 - SLOT-VALUE and SLOT-EXISTS-P do not reach into a structure or a
   condition: #592.
 - Four tests want a directory that another chapter makes: #593.
-- OPEN refuses an `:element-type` that is an OR of ranges: #594.
+- OPEN refuses an `:element-type` that is an OR of ranges: #594,
+  settled in 0.0.214.
 - DECODE-UNIVERSAL-TIME takes no ratio as a time zone: #209.
-- A stream holds its whole file: #545. COMPILE-FILE: #581.
+- A stream holds its whole file: #545. COMPILE-FILE: #581, there
+  since 0.0.209.
 
 ### How I checked
 
@@ -11158,6 +11163,126 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   collections take 2,470 and 2,500 ms on this kernel and 2,420 and
   2,460 ms on main's, which is one boot's spread. The world has 62
   functions more.
+
+## System construction: STYLE-WARNING, LOAD's keywords, COMPILE-FILE, modules and WITH-COMPILATION-UNIT; three bugs of files (decided for issues #579 to #583, #588, #589 and #594, 2026-12-19, 0.0.207 to 0.0.214)
+
+### STYLE-WARNING (#579, 0.0.207)
+
+- **The type is there and nothing signals it**: the issue's first way.
+  The compiler here makes no remarks about style, and remarks that
+  nobody asked for would change what a session shows.
+
+### LOAD (#580, 0.0.208)
+
+- **LOAD is one function in Lisp with two ways to load.** A source
+  without `:print` goes to the kernel as before (`%load-text`), which
+  says the file and the line of a form that fails. With `:print`, for
+  a compiled file and for a stream that is no file's, `%load-forms`
+  reads and evaluates the forms one by one.
+- **`:verbose` writes `; loading #P"..."` and `:print` writes `; value,
+  value`**, to `*STANDARD-OUTPUT*`. The standard leaves the words
+  open. The suite looks for a semicolon.
+- **`*LOAD-VERBOSE*` and `*LOAD-PRINT*` start as NIL**, as SBCL's do: a
+  session shows what a file prints and nothing else.
+- **`:external-format` takes `:default` and `:utf-8`** and refuses
+  anything else: a file's text is UTF-8.
+- **A stream that is no file's** is read to its end with
+  `*LOAD-PATHNAME*` and `*LOAD-TRUENAME*` NIL.
+
+### COMPILE-FILE (#581, 0.0.209)
+
+- **A compiled file is a text**: the issue's first way. The kernel
+  compiles every form that it evaluates, a loaded one too. Code in a
+  file would be for one kind of processor, and every object that the
+  code names would need a form on the disk. A text loads on both.
+- **What COMPILE-FILE does that reading does not** is what a program
+  can tell: EVAL-WHEN is settled as the standard has it for a file
+  (CLHS 3.2.3.1), the forms are read by the `*PACKAGE*` and the
+  `*READTABLE*` of the moment of compiling, and `#.` has happened.
+- **Every symbol is written with its package.** The file is read in
+  the standard syntax with KEYWORD as the package, so it means the
+  same whatever `*PACKAGE*` and `*READTABLE*` are when it is loaded.
+  A writer of its own does that (`%dump-text`): the printer leaves a
+  package out when the symbol can be read without it.
+- **The first line is `;;; ClaraOS compiled file 1`**, and LOAD knows
+  a compiled file by it, whatever the file is called. The type is
+  `fasl`, which is what programs look for. The number is for a later
+  form of the file.
+- **Macros stay as they are written.** A macro of the system's means
+  the same in every version, so its form goes into the file as it is.
+  A macro of the program's at the top level is expanded only to see
+  whether it becomes a PROGN or an EVAL-WHEN, whose parts are then
+  taken one by one. A walker that expands every form inside would have
+  to know every special operator, and the compiler has that knowledge
+  only where it makes code.
+- **Ten macros are evaluated at compile time and written as well**
+  (`%compile-time-macros`): IN-PACKAGE, DEFPACKAGE, DEFMACRO, DECLAIM,
+  DEFTYPE, DEFSETF and four more that define what the rest of a file
+  is read or expanded by. The standard asks for it.
+- **An object without a text** is written as `(%load-object n form)`,
+  with the first form of MAKE-LOAD-FORM, and named as `#.(%loaded n)`
+  after that. The second form follows as soon as every object that it
+  names is made, which is the standard's order (CLHS 3.2.4.4). Objects
+  whose second forms wait for each other go in the order they were
+  met. A symbol without a package and a package are made the same
+  way.
+- **The three values**: the truename of the file, whether anything
+  warned, and whether anything warned that was no STYLE-WARNING. A
+  handler counts and declines, so WARN still writes its warning.
+- **`*COMPILE-VERBOSE*` and `*COMPILE-PRINT*` start as NIL.** SBCL's
+  `*COMPILE-VERBOSE*` is T. A line for every file that a program
+  compiles would be in every session that compiles one.
+
+### Modules (#582, 0.0.210)
+
+- **REQUIRE without a file signals an error** for a module that
+  nothing provided: the issue's first way, and what SBCL does. Parker
+  installs packages with a signature and an order of files, and a
+  REQUIRE that reached into it would install without the user asking.
+- **A name is compared with STRING=.** `(provide :brick)` provides
+  `"BRICK"`.
+
+### WITH-COMPILATION-UNIT (#583, 0.0.211)
+
+- **PROGN and `:override`**: the issue's first way. Any other option
+  is an error when the macro is expanded.
+
+### `..` in a name (#588, 0.0.212)
+
+- **The file functions take `..` out of the name**: the issue's first
+  way. `%file-name` is where every file function gets the name that
+  the file system is asked for, so one place does it for all of them.
+- **The name alone decides.** `/a/b/../c.txt` is `/a/c.txt` whether
+  `/a/b` is there or not. FAT's own `..` entries would say the same
+  for a directory that is there, and no link here leads elsewhere.
+- **Above the top is a FILE-ERROR**, as MAKE-PATHNAME has it for
+  `(:absolute :up)`.
+
+### FINISH-OUTPUT (#589, 0.0.213)
+
+- **FINISH-OUTPUT and FORCE-OUTPUT write the file whole**: the issue's
+  first way. A stream keeps a function that writes its file as it
+  stands (slot 7 of its vector), which CLOSE's own writing made
+  possible. The second way waits for #545.
+- **`:abort t` after that** leaves the file as FINISH-OUTPUT wrote it:
+  what reached the disk is not taken back.
+
+### An OR of ranges (#594, 0.0.214)
+
+- **The widest part decides**: the issue's first way. `%element-bits`
+  counts the bits of each part, and a part without a sign takes one
+  more beside a part that has one. SUBTYPEP is not there yet when
+  lisp/boot.lisp is loaded.
+
+### What I left
+
+- COMPILE-FILE expands no macro inside a form: #607.
+- MACROLET, SYMBOL-MACROLET and a LOCALLY with a declaration are one
+  form at the top level: #608.
+- A list that leads back into itself, a hash table and a function
+  have no text in a compiled file: #609.
+- Three tests of the chapter on system construction want
+  GET-MACRO-CHARACTER: #507, below.
 
 ## Conventions
 

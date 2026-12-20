@@ -4234,13 +4234,42 @@ Rules:
     `zone`, which takes anything that is no whole number of hours for
     Greenwich. The host tests set that variable to nonsense and write
     a file.
-  - A file is written at CLOSE (issue #589): a session that looks for
-    a file looks after the WITH-OPEN-FILE.
+  - A file is written at CLOSE, and whole when FINISH-OUTPUT or
+    FORCE-OUTPUT asks (0.0.213): a session that looks for a file looks
+    after the WITH-OPEN-FILE or after one of the two.
+  - `%file-name` takes `..` out of a name before a file system sees it
+    (`%without-up`, 0.0.212). A file function that gets its name
+    another way has to call it too.
+- System construction since 0.0.207 (issues #579 to #583; DESIGN.md
+  has what I decided, "System construction: ...").
+  - A compiled file is a text. Its first line is `%compiled-mark`
+    (lisp/boot.lisp), and LOAD knows the file by it. A change to what
+    COMPILE-FILE writes that an older LOAD cannot read gets the next
+    number in that line.
+  - `%load-object` and `%loaded` are in every compiled file that holds
+    an object without a text. They keep their names and arguments: a
+    file on somebody's disk calls them.
+  - `%compile-time-macros` lists the macros that COMPILE-FILE evaluates
+    as it meets them. A new macro that tells the rest of a file how it
+    is read or expanded goes there.
+  - COMPILE-FILE writes symbols with `%dump-text`, and not with the
+    printer, so that every symbol has its package. What the printer
+    writes for a number, a string, a character, a pathname and an array
+    goes through PRIN1 in the standard syntax.
+  - LOAD without `:print` hands a source to the kernel (`%load-text`),
+    whose errors say the file and the line. A change to how a source is
+    loaded goes into both ways, `%load-text` in C and `%load-forms`.
+  - Nothing signals a STYLE-WARNING, and `*LOAD-VERBOSE*`,
+    `*LOAD-PRINT*`, `*COMPILE-VERBOSE*` and `*COMPILE-PRINT*` start as
+    NIL: a session shows what it shows today.
+  - The entries that compile and load a file are in tools/session.txt,
+    under `/deep/er`, and clean up after themselves.
+    tools/language.txt has what SBCL answers alike without a file.
 - Bytes and the place of a stream (issue #505; DESIGN.md has what I
   decided, "Bytes, and where a stream is").
   - A stream that OPEN made keeps what it knows of its file in a
-    vector of seven, in its slot `of`. The comment above
-    `%element-width` (lisp/boot.lisp, "Files") lists the seven. A stream
+    vector of eight, in its slot `of`. The comment above
+    `%element-width` (lisp/boot.lisp, "Files") lists the eight. A stream
     of bytes has no text and no function to write with, so `%input` and
     `%output` refuse it, in words that name READ-BYTE and WRITE-BYTE.
   - A function for streams that takes a stream of bytes as well asks
