@@ -163,7 +163,7 @@ lisp lisp_rational_divide(lisp a, lisp b)
     int sign = lisp_integer_sign(n);
 
     if (!sign)
-        return lisp_fail_as("DIVISION-BY-ZERO", NULL, 0, "division by zero");
+        return lisp_division_by_zero();
     if (sign < 0) {
         n = lisp_integer_negate(n);
         d = lisp_integer_negate(d);

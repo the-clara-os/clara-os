@@ -227,6 +227,7 @@ struct thread {
     struct thread *sleeper; /* the next thread that waits for a tick */
     uint64_t until;       /* the tick at which its wait is over */
     int woken;            /* thread_wake was called, and its thread_wait has not said so yet */
+    uint64_t ran;         /* how many ticks of the timer found it with the processor */
     int finished;
     int interrupts_off;
 };
@@ -468,6 +469,16 @@ uint64_t timer_ticks(void)
     return ticks;
 }
 
+uint64_t thread_run_ticks(void)
+{
+    uint64_t ran;
+
+    pthread_mutex_lock(&g_threads);
+    ran = g_self ? g_self->ran : 0;
+    pthread_mutex_unlock(&g_threads);
+    return ran;
+}
+
 uint64_t timer_clock(void)
 {
     return (uint64_t)time(NULL);
@@ -485,6 +496,8 @@ static void *timer(void *arg)
         arch_interrupts_off();
         pthread_mutex_lock(&g_threads);
         g_ticks++;
+        if (g_running)
+            g_running->ran++;
         for (struct thread *t = g_sleepers; t; t = t->sleeper)
             if (g_ticks >= t->until)
                 pthread_cond_signal(&t->changed);

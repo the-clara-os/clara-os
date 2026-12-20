@@ -11,7 +11,8 @@
  *   #36rZZ: an integer or a ratio in the base that is named, from 2 to 36
  *   'form and #'form
  *   `form, and inside it ,form and ,@form: lists for the evaluator, which
- *     knows what a backquote stands for (eval.c)
+ *     knows what a backquote stands for (eval.c); a vector is
+ *     `,(apply #'vector `(...)) there (backquoted_vector)
  *   ; to the end of the line, and #| |# around anything, as comments
  *   #+feature form and #-feature form: the form is there or is not,
  *     by whether *FEATURES* has the feature
@@ -29,7 +30,8 @@
  * What the # syntax has besides is refused, each with the name of what is
  * not there yet, and not taken for something else: the same text must not
  * mean one thing here and another under SBCL. Those are pathnames (#P).
- * So is a vector inside a backquote.
+ * So are a structure and an array of several dimensions inside a
+ * backquote.
  *
  * The text is all in memory, so the reader never waits. Where the text
  * ends in the middle of a form it says LISP_READ_SHORT, and whoever can
@@ -151,12 +153,167 @@ static int is_blank(int64_t c)
     return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f';
 }
 
-/* The characters a token stops at, the end of the text among them: blanks
- * and the ones that mean something on their own (CLHS 2.1.4). A # stops
- * nothing: it only means something at the start. */
-static int ends_token(int64_t c)
+/* What a character is to the reader (CLHS 2.1.4): one of a name, a blank,
+ * an escape for the next character or for everything up to the next of its
+ * kind, or a macro character, which begins something of its own and may
+ * end a name that stands before it. */
+enum syntax { CONSTITUENT, BLANK, SINGLE_ESCAPE, MULTIPLE_ESCAPE, MACRO };
+
+struct meaning {
+    enum syntax syntax;
+    int64_t as;      /* a macro character: the one of ( ) ' " ; ` , # whose work it does, or 0 when Lisp does it */
+    int terminating; /* a macro character: it ends a name */
+    lisp entry;      /* what the readtable says of the character: NIL when it says nothing */
+};
+
+/* What a character means in the standard readtable. */
+static void standard_meaning(int64_t c, struct meaning *m)
 {
-    return c < 0 || is_blank(c) || c == '(' || c == ')' || c == '\'' || c == '"' || c == ';' || c == '`' || c == ',';
+    m->entry = LISP_NIL;
+    m->as = 0;
+    m->terminating = 0;
+    if (is_blank(c))
+        m->syntax = BLANK;
+    else if (c == '\\')
+        m->syntax = SINGLE_ESCAPE;
+    else if (c == '|')
+        m->syntax = MULTIPLE_ESCAPE;
+    else if (c == '(' || c == ')' || c == '\'' || c == '"' || c == ';' || c == '`' || c == ',' || c == '#') {
+        m->syntax = MACRO;
+        m->as = c;
+        m->terminating = c != '#'; /* a # stops nothing: it only means something at the start */
+    } else
+        m->syntax = CONSTITUENT;
+}
+
+/* What a readtable's table has for a character. The table is a vector of
+ * 129: an entry for each character of ASCII, and a list of (character .
+ * entry) for the others (lisp/boot.lisp, "Readtables"). */
+static lisp entry_of(lisp table, int64_t c)
+{
+    struct lisp_array a;
+
+    if (table == LISP_NIL || c < 0 || !lisp_array(table, &a) || a.rank != 1 || a.active < 129)
+        return LISP_NIL;
+    if (c < 128)
+        return lisp_array_element(&a, (uint64_t)c);
+    for (lisp l = lisp_array_element(&a, 128); lisp_is_cons(l); l = lisp_as_cons(l)->cdr) {
+        lisp pair = lisp_as_cons(l)->car;
+
+        if (lisp_is_cons(pair) && lisp_as_cons(pair)->car == lisp_character((uint32_t)c))
+            return lisp_as_cons(pair)->cdr;
+    }
+    return LISP_NIL;
+}
+
+/* What a character means under a readtable's table. An entry is
+ *
+ *   NIL                    the character means what the standard says
+ *   a character            it means what that character means in the standard
+ *   (x . non-terminating)  a macro character: x is one of ( ) ' " ; ` , #, whose work the reader does itself,
+ *                          or the function of Lisp's that does it
+ *   a vector of four       a dispatching macro character: whether it is non-terminating, a list of
+ *                          (sub-character . function), whether the other sub-characters mean what they
+ *                          mean after a #, and a function that only Lisp looks at
+ *
+ * A character keeps what it is in a name whatever its entry says: a blank
+ * that becomes a constituent is still no character of a name (CLHS
+ * 2.1.4.2), which read_token sees to. */
+static void meaning_under(lisp table, int64_t c, struct meaning *m)
+{
+    lisp entry = entry_of(table, c);
+    struct lisp_array a;
+
+    standard_meaning(c, m);
+    if (entry == LISP_NIL)
+        return;
+    if (lisp_is_character(entry))
+        standard_meaning(lisp_character_code(entry), m);
+    else if (lisp_is_cons(entry)) {
+        lisp what = lisp_as_cons(entry)->car;
+
+        m->syntax = MACRO;
+        m->as = lisp_is_character(what) ? lisp_character_code(what) : 0;
+        m->terminating = lisp_as_cons(entry)->cdr == LISP_NIL;
+    } else if (lisp_array(entry, &a) && a.rank == 1 && a.active >= 3) {
+        m->syntax = MACRO;
+        m->as = lisp_array_element(&a, 2) != LISP_NIL ? '#' : 0;
+        m->terminating = lisp_array_element(&a, 0) == LISP_NIL;
+    } else
+        return;
+    m->entry = entry;
+}
+
+static void meaning_of(const struct lisp_reader *r, int64_t c, struct meaning *m)
+{
+    if (r->table == LISP_NIL)
+        standard_meaning(c, m);
+    else
+        meaning_under(r->table, c, m);
+}
+
+/* Whether a character is one of a name under a readtable's table, or
+ * means what it always meant: the printer asks, since a name with a
+ * character that the table has made something else needs bars. */
+int lisp_constituent_under(lisp table, uint32_t c)
+{
+    struct meaning m;
+
+    meaning_under(table, c, &m);
+    return m.entry == LISP_NIL || m.syntax == CONSTITUENT;
+}
+
+/* The function that a dispatching macro character has for a sub-character
+ * (SET-DISPATCH-MACRO-CHARACTER), or NIL. */
+static lisp dispatch_function(lisp entry, int64_t sub)
+{
+    struct lisp_array a;
+
+    if (entry == LISP_NIL || lisp_is_character(entry) || lisp_is_cons(entry) || sub < 0 || !lisp_array(entry, &a) ||
+        a.rank != 1 || a.active < 3)
+        return LISP_NIL;
+    for (lisp l = lisp_array_element(&a, 1); lisp_is_cons(l); l = lisp_as_cons(l)->cdr) {
+        lisp pair = lisp_as_cons(l)->car;
+
+        if (lisp_is_cons(pair) && lisp_as_cons(pair)->car == lisp_character((uint32_t)sub))
+            return lisp_as_cons(pair)->cdr;
+    }
+    return LISP_NIL;
+}
+
+static int blank(const struct lisp_reader *r, int64_t c)
+{
+    struct meaning m;
+
+    if (r->table == LISP_NIL)
+        return is_blank(c);
+    meaning_under(r->table, c, &m);
+    return m.syntax == BLANK;
+}
+
+static int escapes(const struct lisp_reader *r, int64_t c)
+{
+    struct meaning m;
+
+    if (r->table == LISP_NIL)
+        return c == '\\';
+    meaning_under(r->table, c, &m);
+    return m.syntax == SINGLE_ESCAPE;
+}
+
+/* The characters a token stops at, the end of the text among them: blanks
+ * and the macro characters that end a name (CLHS 2.1.4). A # stops
+ * nothing: it only means something at the start. */
+static int ends_token(const struct lisp_reader *r, int64_t c)
+{
+    struct meaning m;
+
+    if (r->table == LISP_NIL)
+        return c < 0 || is_blank(c) || c == '(' || c == ')' || c == '\'' || c == '"' || c == ';' || c == '`' || c == ',';
+    if (c < 0)
+        return 1;
+    meaning_under(r->table, c, &m);
+    return m.syntax == BLANK || (m.syntax == MACRO && m.terminating);
 }
 
 /* Is the next byte this one? Only for ASCII, which is a byte in UTF-8. */
@@ -171,15 +328,18 @@ static void skip(struct lisp_reader *r)
     for (;;) {
         const uint8_t *before = r->at;
         int64_t c = next(r);
+        struct meaning m;
 
-        if (is_blank(c))
+        meaning_of(r, c, &m);
+        if (m.syntax == BLANK)
             continue;
-        if (c == ';') {
-            while (c >= 0 && c != '\n')
+        if (m.syntax == MACRO && m.as == ';') {
+            do
                 c = next(r);
+            while (c >= 0 && c != '\n');
             continue;
         }
-        if (c == '#' && looking_at(r, '|')) {
+        if (m.syntax == MACRO && m.as == '#' && looking_at(r, '|') && dispatch_function(m.entry, '|') == LISP_NIL) {
             /* #| |# comments can hold one another. */
             unsigned open = 1;
 
@@ -221,22 +381,24 @@ static void read_token(struct lisp_reader *r, struct token *t)
     for (;;) {
         const uint8_t *before = r->at;
         int64_t c = next(r);
+        struct meaning m;
 
         if (bars && c < 0) {
             short_of(r, "the text ends between two bars");
             return;
         }
-        if (!bars && ends_token(c)) {
+        if (!bars && ends_token(r, c)) {
             r->at = before;
             return;
         }
-        if (c == '|') {
+        meaning_of(r, c, &m);
+        if (m.syntax == MULTIPLE_ESCAPE) {
             bars = !bars;
             t->escaped = 1;
             t->named = 1;
             continue;
         }
-        if (c == '\\') {
+        if (m.syntax == SINGLE_ESCAPE) {
             t->escaped = 1;
             c = next(r);
             if (c < 0) {
@@ -244,6 +406,10 @@ static void read_token(struct lisp_reader *r, struct token *t)
                 return;
             }
         } else if (!bars) {
+            if (is_blank(c)) { /* which a readtable made part of a name: it still is no character of one */
+                fail(r, before, "a blank that the readtable has made a character of a name, which it cannot be");
+                return;
+            }
             if (c < ' ' || c == 0x7f) {
                 fail(r, before, "a control character that is not a blank");
                 return;
@@ -508,7 +674,7 @@ static int read_long_number(struct lisp_reader *r, unsigned base, int point, lis
     }
     dot = point && !lower && s != r->end && *s == '.';
     if ((uint64_t)(s - start) + (unsigned)dot <= LISP_TOKEN_MAX || !(dot ? tens : based) || lower == s ||
-        (s + dot != r->end && !ends_token(s[dot])))
+        (s + dot != r->end && !ends_token(r, s[dot])))
         return 0; /* a token like any other, or a name, which may not be that long */
     r->at = s + dot;
     if (r->suppress)
@@ -530,22 +696,46 @@ static int read_long_number(struct lisp_reader *r, unsigned base, int point, lis
     return 1;
 }
 
-/* What the readtable in *READTABLE* does with the letters of a name. A
- * readtable is a structure of one slot (lisp/boot.lisp, "Readtables"),
- * which holds :UPCASE, :DOWNCASE, :PRESERVE or :INVERT: READTABLE-CASE
- * lets nothing else in. Before the variable has a value, and with anything
- * else in it, letters are capitals, as the standard readtable has them. */
-enum lisp_letters lisp_letters(void)
+/* The readtable in *READTABLE*, a structure of two slots (lisp/boot.lisp,
+ * "Readtables"): what it does with the letters of a name, and its table
+ * of what single characters mean. NULL before the variable has a value,
+ * and with anything else in it. A world that an older kernel saved has
+ * readtables of one slot, the first. */
+static const struct lisp_structure *readtable(void)
 {
-    lisp table = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*READTABLE*", 1))->value, how;
+    lisp table = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "*READTABLE*", 1))->value;
     const struct lisp_structure *s;
-    const struct lisp_string *name;
 
     if (!lisp_is(table, LISP_STRUCTURE))
-        return LISP_UPCASE;
+        return NULL;
     s = lisp_as_structure(table);
-    if (!lisp_is_cons(s->type) || lisp_length(s->header) != 1 ||
+    if (!lisp_is_cons(s->type) || lisp_length(s->header) < 1 ||
         lisp_as_cons(s->type)->car != lisp_symbol_in(lisp_roots.common_lisp, "READTABLE", 1))
+        return NULL;
+    return s;
+}
+
+/* What the readtable says of single characters: its table (entry_of), or
+ * NIL when every character means what the standard says. */
+lisp lisp_reader_table(void)
+{
+    const struct lisp_structure *s = readtable();
+
+    return s && lisp_length(s->header) > 1 ? s->slots[1] : LISP_NIL;
+}
+
+/* What the readtable in *READTABLE* does with the letters of a name: its
+ * first slot holds :UPCASE, :DOWNCASE, :PRESERVE or :INVERT, and
+ * READTABLE-CASE lets nothing else in. Without a readtable there, and
+ * with anything else in the slot, letters are capitals, as the standard
+ * readtable has them. */
+enum lisp_letters lisp_letters(void)
+{
+    const struct lisp_structure *s = readtable();
+    const struct lisp_string *name;
+    lisp how;
+
+    if (!s)
         return LISP_UPCASE;
     how = s->slots[0];
     if (!lisp_is_symbol(how) || how == LISP_NIL || lisp_as_symbol(how)->package != lisp_roots.keyword)
@@ -762,16 +952,18 @@ static lisp read_quoted(struct lisp_reader *r, lisp symbol, const uint8_t *quote
 
 /* Between double quotes. A backslash takes the next character as it is,
  * which is how a string holds a double quote or a backslash. The text is
- * gone through twice: to count the characters, and to copy them. */
-static lisp read_string(struct lisp_reader *r)
+ * gone through twice: to count the characters, and to copy them. `quote`
+ * is the character that began the string, which ends it too: a double
+ * quote, or a character that a readtable gave its work. */
+static lisp read_string(struct lisp_reader *r, int64_t quote)
 {
     const uint8_t *start = r->at;
     uint64_t length = 0;
     int64_t c;
     lisp string;
 
-    while ((c = next(r)) != '"') {
-        if (c == '\\')
+    while ((c = next(r)) != quote) {
+        if (escapes(r, c))
             c = next(r);
         if (c < 0)
             return short_of(r, "the text ends inside a string");
@@ -781,7 +973,7 @@ static lisp read_string(struct lisp_reader *r)
     r->at = start;
     for (uint64_t i = 0; i < length; i++) {
         c = next(r);
-        if (c == '\\')
+        if (escapes(r, c))
             c = next(r);
         lisp_as_string(string)->chars[i] = (uint32_t)c;
     }
@@ -863,7 +1055,7 @@ static int read_after(struct lisp_reader *r, const uint8_t *sharp, lisp *form)
  * time. Says 0 when that is full, and then an exit is under way. */
 static int hold(struct lisp_reader *r)
 {
-    if (!lisp_push(r->labels) || !lisp_push(r->aside))
+    if (!lisp_push(r->labels) || !lisp_push(r->aside) || !lisp_push(r->string) || !lisp_push(r->table))
         return 0;
     for (unsigned i = 0; i < r->lists; i++)
         if (!lisp_push(r->held[i]))
@@ -1087,6 +1279,20 @@ static lisp property(lisp name, const char *indicator)
     return LISP_NIL;
 }
 
+/* Whether what was read inside a backquote has a comma in it, at any
+ * depth: a (UNQUOTE x) or a (UNQUOTE-SPLICING x), or the UNQUOTE that
+ * (a . ,b) is read with. */
+static int holds_comma(lisp form)
+{
+    for (; lisp_is_cons(form); form = lisp_as_cons(form)->cdr) {
+        lisp item = lisp_as_cons(form)->car;
+
+        if (item == lisp_roots.unquote || item == lisp_roots.splice || holds_comma(item))
+            return 1;
+    }
+    return 0;
+}
+
 /* #S(name slot value ...): what the constructor of the structure makes of
  * the values, the one that takes each slot by a keyword, which DEFSTRUCT
  * leaves under %CONSTRUCTOR on the name (lisp/boot.lisp). A slot is named
@@ -1104,8 +1310,8 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
         return LISP_NIL;
     if (r->dry)
         return r->passed++, form; /* as it is written: no constructor is called */
-    if (r->backquotes)
-        return fail(r, start, "a structure inside a backquote, which the reader does not know yet");
+    if (r->backquotes && holds_comma(form))
+        return fail(r, start, "a structure with a comma in it inside a backquote, which the reader does not know yet");
     if (lisp_is_cons(form) && lisp_is_symbol(lisp_as_cons(form)->car))
         constructor = property(lisp_as_cons(form)->car, "%CONSTRUCTOR");
     if (!lisp_is_symbol(constructor) || constructor == LISP_NIL || lisp_as_symbol(constructor)->function == LISP_UNBOUND)
@@ -1286,6 +1492,30 @@ static lisp read_bits(struct lisp_reader *r, const uint8_t *start, const struct 
     return lisp_make_array(storage, lisp_cons(lisp_fixnum((int64_t)size), LISP_NIL), LISP_ARRAY_BIT);
 }
 
+/* A vector inside a backquote. `#(a ,b) means `,(apply #'vector `(a ,b)),
+ * in the standard's own words (CLHS 2.4.6): the list is the backquote's
+ * to fill in, and the vector is made of it when the form is evaluated, a
+ * new one each time, with a comma in it or without, as a list inside a
+ * backquote is. So the evaluator and the compiler need to know nothing
+ * of it, and the printers write the form back as a vector
+ * (kernel/lisp/print.c, lisp/pprint.lisp). With a number between the #
+ * and the list it is `,(%vector-of-length 3 `(a ,b)) (lisp/boot.lisp). */
+static lisp backquoted_vector(lisp list, int sized, uint64_t size)
+{
+    lisp cl = lisp_roots.common_lisp;
+    lisp filled = lisp_cons(lisp_roots.quasiquote, lisp_cons(list, LISP_NIL));
+    lisp call;
+
+    if (sized)
+        call = lisp_cons(lisp_symbol_in(cl, "%VECTOR-OF-LENGTH", 0),
+                         lisp_cons(lisp_fixnum((int64_t)size), lisp_cons(filled, LISP_NIL)));
+    else
+        call = lisp_cons(lisp_symbol_in(cl, "APPLY", 1),
+                         lisp_cons(lisp_cons(lisp_roots.function, lisp_cons(lisp_symbol_in(cl, "VECTOR", 1), LISP_NIL)),
+                                   lisp_cons(filled, LISP_NIL)));
+    return lisp_cons(lisp_roots.unquote, lisp_cons(call, LISP_NIL));
+}
+
 /* What follows a #, after the number that some of it has in between:
  * #3(a), #16rFF, #1A(a), #1= and #1#. */
 static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
@@ -1321,7 +1551,7 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
         if (failed(r) || r->suppress)
             return LISP_NIL;
         if (r->backquotes)
-            return fail(r, start, "a vector inside a backquote, which the reader does not know yet");
+            return backquoted_vector(form, numbered, number);
         return read_vector(r, start, form, numbered, number);
     case ':':
         read_token(r, &t);
@@ -1373,8 +1603,10 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
             return LISP_NIL;
         if (!numbered)
             return fail(r, start, "#A without the number of its dimensions between the two");
-        if (r->backquotes)
-            return fail(r, start, "an array inside a backquote, which the reader does not know yet");
+        if (r->backquotes && number == 1 && (lisp_is_cons(form) || form == LISP_NIL))
+            return backquoted_vector(form, 0, 0);
+        if (r->backquotes && holds_comma(form))
+            return fail(r, start, "an array with a comma in it inside a backquote, which the reader does not know yet");
         return number == 1 ? read_vector(r, start, form, 0, 0) : read_array(r, start, form, number);
     case '=':
         return read_labelled(r, start, number);
@@ -1521,12 +1753,142 @@ static enum item read_conditional(struct lisp_reader *r, const uint8_t *start, l
     return kept ? FORM : read_item(r, form);
 }
 
+/* How many characters the text has from one place to another, and the
+ * place that many characters on. */
+static uint64_t characters(const uint8_t *from, const uint8_t *to)
+{
+    uint64_t count = 0;
+
+    for (; from < to; from++)
+        count += (*from & 0xc0) != 0x80;
+    return count;
+}
+
+static const uint8_t *forward(const uint8_t *at, const uint8_t *end, uint64_t count)
+{
+    for (; count && at < end; count--)
+        for (at++; at < end && (*at & 0xc0) == 0x80; at++)
+            ;
+    return at;
+}
+
+/* The sub-character that follows a dispatching macro character, past the
+ * digits between the two, as a capital: -1 where the text ends first, and
+ * for a character that is not ASCII. Nothing is read. */
+static int64_t sub_character(const struct lisp_reader *r)
+{
+    const uint8_t *p = r->at;
+
+    while (p != r->end && *p >= '0' && *p <= '9')
+        p++;
+    if (p == r->end || *p >= 0x80)
+        return -1;
+    return *p >= 'a' && *p <= 'z' ? *p - ('a' - 'A') : *p;
+}
+
+/* A macro character whose work Lisp does (SET-MACRO-CHARACTER,
+ * SET-DISPATCH-MACRO-CHARACTER). Its function wants a stream to read on
+ * from, and the reader has a text. %READER-MACRO (lisp/boot.lisp) makes a
+ * stream of the text as a string, which stands behind the character, calls
+ * the function, and says how far the stream was read and what the function
+ * gave: (place . values), or something else when the stream ended first.
+ * The reader goes on from that place. A function that gives no value has
+ * read a comment, and the next thing in the text is read.
+ *
+ * The string is the one that whoever reads has the text as (r->source), or
+ * one that the reader makes of the text from the form's beginning on, for
+ * the form that is being read and no longer: Lisp runs between two forms
+ * of a file, and nothing holds the string then.
+ *
+ * The function may be called more than once for one place in a text: when
+ * the text comes back longer, and by a reader that only looks whether a
+ * form is all there (whole). The standard lets a reader do that: such a
+ * function is to do nothing but read (CLHS 2.1.4.4). */
+static enum item read_by_lisp(struct lisp_reader *r, const uint8_t *start, int64_t c, const struct meaning *m, lisp *form)
+{
+    lisp *base = lisp_stack(), helper = lisp_symbol_in(lisp_roots.common_lisp, "%READER-MACRO", 0);
+    lisp function, sub = LISP_NIL, number = LISP_NIL, gave = LISP_NIL;
+    uint64_t from, at, end, behind;
+
+    if (lisp_is_cons(m->entry))
+        function = lisp_as_cons(m->entry)->car;
+    else {
+        /* A dispatching character: digits, and then the character that says which function it is. */
+        int64_t s = next(r), typed;
+        uint64_t n = 0;
+        int numbered = 0;
+
+        for (; s >= '0' && s <= '9'; s = next(r), numbered = 1)
+            if ((n = n * 10 + (uint64_t)(s - '0')) >> 32) {
+                fail(r, start, "a number after a dispatching macro character that is larger than anything it could mean");
+                return FORM;
+            }
+        if (s < 0) {
+            short_of(r, "the text ends after a dispatching macro character");
+            return FORM;
+        }
+        typed = s; /* the function gets the character as it stands in the text, and is looked for by its capital */
+        if (s >= 'a' && s <= 'z')
+            s -= 'a' - 'A';
+        function = dispatch_function(m->entry, s);
+        if (function == LISP_NIL) {
+            fail(r, start, "a dispatching macro character followed by a character that it has no function for");
+            return FORM;
+        }
+        sub = lisp_character((uint32_t)typed);
+        if (numbered)
+            number = lisp_fixnum((int64_t)n);
+    }
+    if (lisp_as_symbol(helper)->function == LISP_UNBOUND) {
+        fail(r, start, "a macro character whose function Lisp has, before Lisp can call one");
+        return FORM;
+    }
+    if (r->string == LISP_NIL) {
+        r->origin = r->from;
+        r->string = lisp_string_from_utf8(r->origin, (size_t)(r->end - r->origin));
+    }
+    from = characters(r->origin, start);
+    at = from + characters(start, r->at);
+    end = at + characters(r->at, r->end);
+    if (hold(r) && lisp_push(function) && lisp_push(lisp_character((uint32_t)c)) && lisp_push(r->string) &&
+        lisp_push(lisp_fixnum((int64_t)from)) && lisp_push(lisp_fixnum((int64_t)at)) &&
+        lisp_push(lisp_fixnum((int64_t)end)) && lisp_push(r->suppress ? lisp_roots.t : LISP_NIL) && lisp_push(sub) &&
+        lisp_push(number))
+        gave = lisp_apply(helper, 9, lisp_stack() - 9);
+    lisp_stack_drop(base);
+    if (lisp_unwinding()) {
+        fail(r, start, "the function of a macro character did not come back");
+        return FORM;
+    }
+    if (!lisp_is_cons(gave) || !lisp_is_fixnum(lisp_as_cons(gave)->car)) {
+        short_of(r, "the text ends inside what a macro character began");
+        return FORM;
+    }
+    behind = (uint64_t)lisp_fixnum_value(lisp_as_cons(gave)->car);
+    if (behind < at || behind > end) {
+        fail(r, start, "the function of a macro character left its stream before the character, or past the text");
+        return FORM;
+    }
+    r->at = forward(r->at, r->end, behind - at);
+    gave = lisp_as_cons(gave)->cdr;
+    if (!lisp_is_cons(gave))
+        return read_item(r, form); /* a comment, to the reader */
+    *form = r->suppress ? LISP_NIL : lisp_as_cons(gave)->car;
+    /* A list or a vector that Lisp made is nothing that a label is looked for in (made). */
+    if (r->open && (lisp_is_cons(*form) || lisp_is(*form, LISP_VECTOR)))
+        r->labels = lisp_cons(lisp_cons(LISP_NIL, lisp_cons(*form, LISP_NIL)), r->labels);
+    return FORM;
+}
+
 /* The next thing in the text. A form is stored; a closing parenthesis, a
  * dot on its own and the end of the text are for the caller to make sense
- * of. */
+ * of. What a character begins is what the readtable says it begins
+ * (meaning_of): a character that was given the work of another does that
+ * work here. */
 static enum item read_item(struct lisp_reader *r, lisp *form)
 {
     const uint8_t *start;
+    struct meaning m;
     int64_t c;
 
     skip(r);
@@ -1534,7 +1896,14 @@ static enum item read_item(struct lisp_reader *r, lisp *form)
     c = next(r);
     if (c < 0)
         return END;
-    switch (c) {
+    meaning_of(r, c, &m);
+    if (m.syntax != MACRO) {
+        r->at = start;
+        return read_atom(r, form);
+    }
+    switch (m.as) {
+    case 0:
+        return read_by_lisp(r, start, c, &m, form);
     case '(':
         *form = read_list(r, start);
         return FORM;
@@ -1544,9 +1913,11 @@ static enum item read_item(struct lisp_reader *r, lisp *form)
         *form = read_quoted(r, lisp_roots.quote, start);
         return FORM;
     case '"':
-        *form = read_string(r);
+        *form = read_string(r, c);
         return FORM;
     case '#':
+        if (dispatch_function(m.entry, sub_character(r)) != LISP_NIL)
+            return read_by_lisp(r, start, c, &m, form);
         if (looking_at(r, '+') || looking_at(r, '-'))
             return read_conditional(r, start, form);
         *form = read_sharp(r, start);
@@ -1593,6 +1964,8 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->passed = 0;
     r->labels = r->aside = r->given = r->again = LISP_NIL;
     r->from = r->text;
+    r->table = r->source = r->string = LISP_NIL;
+    r->origin = r->text;
 }
 
 /* The next form of the text. After LISP_READ_SHORT or LISP_READ_ERROR,
@@ -1607,7 +1980,10 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->backquotes = 0;
     r->suppress = r->passing;
     r->letters = lisp_letters(); /* a form can change the readtable for the forms after it, */
+    r->table = lisp_reader_table();
     r->base = read_base();       /* and the base that integers are read in */
+    r->string = r->source;       /* a string that the reader made itself was for the form before this one */
+    r->origin = r->text;
     r->lists = r->open = r->handing = 0;
     r->whole = 0;
     r->passed = 0;
@@ -1640,7 +2016,7 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
  * the blanks that there are. */
 void lisp_read_blank(struct lisp_reader *r)
 {
-    if (r->at != r->end && is_blank(*r->at))
+    if (r->at != r->end && blank(r, *r->at))
         r->at++;
 }
 

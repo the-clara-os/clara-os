@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CLARA_VERSION "0.0.206"
+#define CLARA_VERSION "0.0.229"
 
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  (1ULL << PAGE_SHIFT)
@@ -185,6 +185,7 @@ void thread_switch(struct frame *f); /* from the architecture's exception code, 
 uint64_t thread_stack_guard(void);   /* the unmapped page under the running thread's stack */
 const char *thread_name(void);       /* the running thread's */
 struct thread *thread_self(void);    /* the running thread */
+uint64_t thread_run_ticks(void);     /* how many ticks of the timer found the running thread at work */
 void thread_selftest(void);
 void lock_acquire(struct lock *l);   /* waits its turn; never in an interrupt handler */
 void lock_release(struct lock *l);

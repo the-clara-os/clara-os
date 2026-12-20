@@ -364,6 +364,18 @@ static int is_number(lisp x)
             return lisp_wants("an integer", "INTEGER", x); \
     } while (0)
 
+/* A part that a string has not got: a TYPE-ERROR of the bound that is wrong. The start is one of the integers
+ * from 0 to the length, and the end one of those from the start to the length, which is the type that the
+ * condition has. %NO-PART makes the same one for the functions in Lisp (lisp/boot.lisp). */
+static lisp no_part(lisp string, lisp start, lisp end, uint64_t length)
+{
+    if (!lisp_is_fixnum(start) || lisp_fixnum_value(start) < 0 || (uint64_t)lisp_fixnum_value(start) > length)
+        return lisp_type_error(start, lisp_type("(INTEGER 0 #)", (int64_t)length), "~S has no part from ~S to ~S", string,
+                               start, end);
+    return lisp_type_error(end, lisp_type("(INTEGER # #)", (int64_t)lisp_fixnum_value(start), (int64_t)length),
+                           "~S has no part from ~S to ~S", string, start, end);
+}
+
 /* What went wrong with a sum of floats, as the error that SBCL makes of
  * it, where the processor stops at these three. */
 static lisp float_failed(enum lisp_float_error error)
@@ -372,7 +384,7 @@ static lisp float_failed(enum lisp_float_error error)
     case LISP_FLOAT_OVERFLOW:
         return lisp_fail_as("FLOATING-POINT-OVERFLOW", NULL, 0, "the result is too large for a float of its kind");
     case LISP_FLOAT_DIVISION_BY_ZERO:
-        return lisp_fail_as("DIVISION-BY-ZERO", NULL, 0, "division by zero");
+        return lisp_division_by_zero();
     default:
         return lisp_fail_as("FLOATING-POINT-INVALID-OPERATION", NULL, 0, "zero divided by zero is no number");
     }
@@ -660,6 +672,7 @@ static lisp quotient_and_remainder(unsigned argc, lisp *argv, enum lisp_rounding
 
     REAL(argv[0]);
     REAL(divisor);
+    lisp_dividing(argv[0], divisor);
     if (lisp_is_rational(argv[0]) && lisp_is_rational(divisor)) {
         if (lisp_is_integer(argv[0]) && lisp_is_integer(divisor)
                 ? !lisp_integer_divide(argv[0], divisor, down, whole, &remainder)
@@ -746,6 +759,7 @@ PRIMITIVE(p_divide)
     NUMBER(argv[0]);
     for (unsigned i = argc > 1; i < argc; i++) {
         NUMBER(argv[i]);
+        lisp_dividing(n, argv[i]);
         n = sum_of('/', n, argv[i]);
         if (n == NIL)
             return NIL;
@@ -2443,7 +2457,7 @@ static lisp compare_strings(const char *name, unsigned how, unsigned argc, lisp 
             end = lisp_fixnum((int64_t)lisp_length(s->header));
         if (!lisp_is_fixnum(start) || !lisp_is_fixnum(end) || lisp_fixnum_value(start) < 0 ||
             lisp_fixnum_value(start) > lisp_fixnum_value(end) || (uint64_t)lisp_fixnum_value(end) > lisp_length(s->header))
-            return lisp_fail("~S has no part from ~S to ~S", string[k], start, end);
+            return no_part(string[k], start, end, lisp_length(s->header));
         chars[k] = s->chars;
         bound[2 * k] = (uint64_t)lisp_fixnum_value(start);
         bound[2 * k + 1] = (uint64_t)lisp_fixnum_value(end);
@@ -4037,7 +4051,7 @@ PRIMITIVE(p_export) /* a symbol or a list of them, and the package */
 
         SYMBOL(symbol);
         if (!lisp_export(package, symbol))
-            return lisp_fail("EXPORT: ~S is not a symbol of the package ~A's own", symbol,
+            return lisp_fail("EXPORT: ~S is not a symbol that the package ~A has", symbol,
                              lisp_as_package(package)->name);
         symbols = lisp_is_cons(symbols) ? lisp_as_cons(symbols)->cdr : NIL;
     }
@@ -5383,6 +5397,17 @@ PRIMITIVE(p_plain)
     return string;
 }
 
+/* (%shared-p object): whether the printer would write a label now, a #n= and a #n#: *PRINT-CIRCLE* is true, and
+ * the object holds something twice as far as it is written. The pretty printer gives out no labels, and asks
+ * before it breaks an object into lines (lisp/pprint.lisp). */
+PRIMITIVE(p_shared_p)
+{
+    struct lisp_print_how how;
+
+    lisp_print_how(&how);
+    return lisp_print_shares(argv[0], &how) ? lisp_roots.t : NIL;
+}
+
 /* (%console-write string): to the substrate's own console, the serial
  * port and the screen as the boot report has them. That is where Lisp
  * writes until the console in Lisp has started. */
@@ -5409,7 +5434,7 @@ PRIMITIVE(p_substring)
     if (!lisp_is(argv[0], LISP_STRING))
         return lisp_wants("a string", "STRING", argv[0]);
     if (!lisp_is_fixnum(argv[1]) || !lisp_is_fixnum(argv[2]) || start > end || end > lisp_length(s->header))
-        return lisp_fail("~S has no part from ~S to ~S", argv[0], argv[1], argv[2]);
+        return no_part(argv[0], argv[1], argv[2], lisp_length(s->header));
     return lisp_make_string(s->chars + start, end - start);
 }
 
@@ -5521,6 +5546,7 @@ PRIMITIVE(p_read_from_string)
     lisp_reader_init(&r, text.at, text.length);
     r.at = past(r.at, r.end, start);
     r.end = past(r.at, r.end, end - start);
+    r.source = argv[0]; /* the function of a macro character reads on from the string itself (read_by_lisp) */
     r.dry = how == T ? LISP_DRY_WRITTEN : 0;
     if (lisp_is_cons(how))
         r.given = how;
@@ -5761,6 +5787,16 @@ PRIMITIVE(p_get_internal_real_time)
     return lisp_fixnum((int64_t)timer_ticks());
 }
 
+/* (get-internal-run-time): how long the calling thread has been at work, in the same ticks: the ones that came
+ * while it had the processor. What it waited, asleep, for a lock, for a key or for its turn, is not in it. A
+ * tick counts whole for the thread that it finds, so the time is right to a tick or two for work that lasts,
+ * and work that always ends between two ticks goes uncounted. */
+PRIMITIVE(p_get_internal_run_time)
+{
+    (void)argv;
+    return lisp_fixnum((int64_t)thread_run_ticks());
+}
+
 /* (get-universal-time): how many seconds have gone by since 1900 began in
  * Greenwich, which is how Common Lisp counts the time of day: what the
  * firmware's clock said when the machine was started, and the ticks
@@ -5786,6 +5822,22 @@ PRIMITIVE(p_lisp_implementation_version)
 {
     (void)argv;
     return lisp_string_from_utf8(CLARA_VERSION, strlen(CLARA_VERSION));
+}
+
+/* Where a program runs. The machine is one of the two architectures, by the name that *FEATURES* has for it.
+ * The software is this system, so SOFTWARE-TYPE and SOFTWARE-VERSION are the two functions above under other
+ * names. Which processor this is, which computer and where it stands, nobody has told the system: NIL, which the
+ * standard lets each of the seven answer. */
+PRIMITIVE(p_machine_type)
+{
+    (void)argv;
+    return lisp_string_from_utf8(arch_feature, strlen(arch_feature));
+}
+
+PRIMITIVE(p_not_told)
+{
+    (void)argv;
+    return NIL;
 }
 
 const struct lisp_primitive lisp_primitives[] = {
@@ -6033,6 +6085,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%PRIN1-TO-STRING", p_plain_prin1, 1, 1 },
     { "%PRINC-TO-STRING", p_plain_princ, 1, 1 },
     { "%PLAIN", p_plain, 1, 1 },
+    { "%SHARED-P", p_shared_p, 1, 1 },
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },
@@ -6069,11 +6122,20 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CLARA:SIGNAL-EVENT", lisp_p_signal_event, 1, 2 },
     { "CLARA:WAIT-EVENT", lisp_p_wait_event, 1, 2 },
     { "CLARA:VARIABLE-KIND", lisp_p_variable_kind, 1, 1 },
+    { "%MARK-SYMBOL-MACRO", lisp_p_mark_symbol_macro, 1, 1 },
     { "CLARA:BACKTRACE", lisp_p_backtrace, 0, 0 },
     { "GET-INTERNAL-REAL-TIME", p_get_internal_real_time, 0, 0 },
+    { "GET-INTERNAL-RUN-TIME", p_get_internal_run_time, 0, 0 },
     { "GET-UNIVERSAL-TIME", p_get_universal_time, 0, 0 },
     { "LISP-IMPLEMENTATION-TYPE", p_lisp_implementation_type, 0, 0 },
     { "LISP-IMPLEMENTATION-VERSION", p_lisp_implementation_version, 0, 0 },
+    { "MACHINE-TYPE", p_machine_type, 0, 0 },
+    { "MACHINE-VERSION", p_not_told, 0, 0 },
+    { "MACHINE-INSTANCE", p_not_told, 0, 0 },
+    { "SOFTWARE-TYPE", p_lisp_implementation_type, 0, 0 },
+    { "SOFTWARE-VERSION", p_lisp_implementation_version, 0, 0 },
+    { "SHORT-SITE-NAME", p_not_told, 0, 0 },
+    { "LONG-SITE-NAME", p_not_told, 0, 0 },
     /* what only a driver should touch (unsafe.c) */
     { "CLARA.UNSAFE:MEMORY-8", lisp_p_memory_8, 1, 1 },
     { "CLARA.UNSAFE:MEMORY-16", lisp_p_memory_16, 1, 1 },

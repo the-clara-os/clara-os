@@ -387,6 +387,13 @@ static const struct {
     { "`(a ,b ,@c . ,d)", "`(A ,B ,@C . ,D)" },
     { "`(a `(b ,(c ,d)))", "`(A `(B ,(C ,D)))" },
     { "`(a ,.b)", "`(A ,@B)" },
+    /* a vector inside a backquote is a form that makes one, and is written back as it was read (issue #587) */
+    { "`#(a ,b)", "`#(A ,B)" },
+    { "`(a #(b c) #(d ,@e) #())", "`(A #(B C) #(D ,@E) #())" },
+    { "`#1A(a ,b)", "`#(A ,B)" },
+    { "`(a `#(b ,(c ,d)))", "`(A `#(B ,(C ,D)))" },
+    { "`,(apply #'vector `(a ,b))", "`#(A ,B)" },
+    { "`,(apply #'list `(a ,b))", "`,(APPLY #'LIST `(A ,B))" }, /* only VECTOR makes one */
     /* what is there on one Lisp and not on another */
     { "(a #+clara b #-clara c #+(or nope (not clara)) d #-(and clara nope) e)", "(A B E)" },
     { "#+nope (sb-thread:x #\\nosuchname 1.5 no:where \"s\") a", "A" },
@@ -508,7 +515,8 @@ static const struct {
     { "##", LISP_READ_ERROR },
     { "#S(nothing-of-the-kind :a 1)", LISP_READ_ERROR },
     { "#S 5", LISP_READ_ERROR },
-    { "`#1A(a ,b)", LISP_READ_ERROR },
+    { "`#2A((a ,b))", LISP_READ_ERROR }, /* a comma in an array of several dimensions, and in a structure */
+    { "`#S(nothing-of-the-kind :a ,b)", LISP_READ_ERROR },
     { "#1=", LISP_READ_SHORT },
     { "#1A", LISP_READ_SHORT },
     { "#12", LISP_READ_SHORT },
@@ -522,7 +530,6 @@ static const struct {
     { ",a", LISP_READ_ERROR },
     { ",@a", LISP_READ_ERROR },
     { "`(a ,,b)", LISP_READ_ERROR }, /* two commas to one backquote */
-    { "`#(a ,b)", LISP_READ_ERROR },
     { "`", LISP_READ_SHORT },
     { "`(a ,", LISP_READ_SHORT },
     { "#\\nosuchname", LISP_READ_ERROR },
@@ -1393,6 +1400,15 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
     " (defun wrongly () (handler-bind ((error (lambda (c) (return-from wrongly (names 3))))) (list (misused))))" \
     " (list (outer 1) (caught 5) (wrongly) (clara:join-thread (clara:make-thread (lambda () (names 3))))))"
 
+/* A hook hears of what the evaluator expands as it walks: the call of a macro, and a name that stands for a
+ * form. Compiled, the text is expanded before the hook is bound, and the hook hears nothing. */
+#define HOOK_HEARD \
+    "(progn (defmacro ev-twice (x) (list '* 2 x)) (defvar *ev-heard*) (setq *ev-heard* nil)" \
+    " (let ((cell (list 1)) (*macroexpand-hook* (lambda (expander form env) (setq *ev-heard*" \
+    " (cons (if (consp form) (car form) form) *ev-heard*)) (funcall expander form env))))" \
+    " (list (ev-twice 4) (symbol-macrolet ((ev-here (car cell))) ev-here)" \
+    " (mapcar (lambda (name) (if (member name *ev-heard*) t)) '(ev-twice ev-here)))))"
+
 /* Texts and what evaluating them has to give. They are evaluated in
  * order, in a package of the self-test's own, and a text can use what an
  * earlier one defined. The first part needs nothing but the substrate;
@@ -1951,6 +1967,8 @@ static const struct {
     { "(swap 1)", "error: #<MACRO SWAP> got too few arguments" },
     { "`(1 ,(+ 1 1) ,@(list 3 4) . 5)", "(1 2 3 4 . 5)" },
     { "`(a . ,(+ 1 2))", "(A . 3)" },
+    { "`#(1 ,(+ 1 1))", "#(1 2)" }, /* a vector inside a backquote (issue #587) */
+    { "`(a #(b c) #(,@(list 1 2) 3))", "(A #(B C) #(1 2 3))" },
     { "(let ((x '(b c))) `(a ,@x d ,x ,@nil))", "(A B C D (B C))" },
     { "``(a ,,(+ 1 2))", "`(A ,3)" },
     { "(defmacro with-pair ((a b) pair &body body) `(let ((,a (car ,pair)) (,b (cdr ,pair))) ,@body))",
@@ -1992,7 +2010,7 @@ static const struct {
     { "(list (case #\\b (#\\a 1) ((#\\b #\\c) 2)) (case 7 ((1 #\\a) 'mixed) (7 'seven)) (case \"a\" (\"a\" 'same) (t 'other))"
       " (case -3 ((1 2) 'plus) ((-3 -4) 'minus)))",
       "(2 SEVEN OTHER MINUS)" },
-    { "(ecase 5 (1 'one))", "error: 5 fell through an ECASE form" },
+    { "(ecase 5 (1 'one))", "error: 5 fell through an ECASE form, whose keys are (1)" },
     { "(let ((sum 0)) (dolist (x '(1 2 3) sum) (setq sum (+ sum x))))", "6" },
     { "(dolist (x '(1 2 3)) (if (= x 2) (return x)))", "2" },
     { "(let ((l nil)) (dotimes (i 4 l) (push i l)))", "(3 2 1 0)" },
@@ -2907,6 +2925,8 @@ static const struct {
     /* the calls that led to where a thread is: none that the evaluator walks */
     { CALLS_SHOWN, "((NIL NIL NIL) (2 (3 4) NIL) (NIL NIL) (3 NIL))" },
     { CALLS_NAMED, "((1 NIL) NIL NIL NIL)" },
+    /* *MACROEXPAND-HOOK*: the evaluator expands through it (issue #512) */
+    { HOOK_HEARD, "(8 1 (T T))" },
     /* #.: the value of a form, evaluated while the text is read, once the text of the form around it is all
        there and not before; refused while *READ-EVAL* is NIL; and what the form ends with instead of a value is
        what comes out of the read: a condition of its own, or a THROW with its values */
@@ -3948,6 +3968,8 @@ static const struct {
     /* the calls of compiled functions are followed, each to the one that it came from */
     { CALLS_SHOWN, "(((1) NIL (1 (1))) (2 (3 4) (1 2 3 4)) ((1 :B 2) (1 :B 2 :C (1 :B 2))) (3 (1 :B 4 :C 3)))" },
     { CALLS_NAMED, "((1 (NAMES INNER OUTER)) (NAMES NIL FAILING) (NAMES NIL MISUSED) (NAMES NIL))" },
+    /* the compiler has expanded the whole text before the hook is bound */
+    { HOOK_HEARD, "(8 1 (NIL NIL))" },
 };
 
 /* Texts for the evaluator once there is a compiler: what COMPILE and its
@@ -3968,7 +3990,7 @@ static const struct {
     { "(funcall (compile nil '(lambda (a &optional (b 2) &key (c (+ a b))) (list a b c))) 1)",
       "(1 2 3)" },
     { "(compile nil (compile nil '(lambda () 1)))",
-      "#<FUNCTION (LAMBDA NIL)>" },
+      "#<FUNCTION (LAMBDA NIL)> NIL NIL" },
     /* the second names of eight special forms mean the same to the compiler (MACRO-FUNCTION, lisp/boot.lisp) */
     { "(funcall (compile nil (list 'lambda '(n) (macroexpand-1 '(multiple-value-bind (q r) (floor n 2) (handler-case"
       " (error \"x\") (error () (list q r))))))) 7)",
@@ -4421,8 +4443,7 @@ static const struct {
       " :radix nil)) (let ((*print-level* 0)) (write-to-string '(1) :level nil)))",
       "(\"#xFF\" \"abc\" \"a\" \"(1 # ...)\" \"G\" \"#<(SIMPLE-VECTOR 1\" \"1010a\" \"1\" \"255\" \"(1)\")" },
     /* a keyword of theirs with a value that its variable cannot hold is a TYPE-ERROR; the five of the pretty printer
-       are taken, and the object is written as ever while lisp/pprint.lisp is not loaded; and :CIRCLE is taken when
-       it asks for nothing */
+       are taken, and the object is written as ever while lisp/pprint.lisp is not loaded; and :CIRCLE is taken */
     { "(list (handler-case (write-to-string 1 :base 1) (type-error (c) (list (type-error-datum c)"
       " (type-error-expected-type c)))) (handler-case (write-to-string 1 :case :up) (type-error (c) (list"
       " (type-error-datum c) (type-error-expected-type c)))) (handler-case (write-to-string 1 :level -1)"
@@ -4432,7 +4453,7 @@ static const struct {
       " t) (error (c) (princ-to-string c))) (handler-case (write-to-string 1 :bogus t) (error (c)"
       " (princ-to-string c))) (handler-case (write-to-string 1 :base) (error (c) (princ-to-string c))))",
       "((1 (INTEGER 2 36)) (:UP (MEMBER :UPCASE :DOWNCASE :CAPITALIZE)) (-1 (OR NULL (INTEGER 0))) X \"(1 2)\""
-      " \"WRITE-TO-STRING does not look for what an object holds twice, which :CIRCLE T is for\" \"#<FUNCTION"
+      " \"1\" \"#<FUNCTION"
       " WRITE-TO-STRING> does not take the keyword argument :BOGUS\" \"#<FUNCTION WRITE-TO-STRING> got an odd"
       " number of keyword arguments\")" },
     /* a variable that holds what it cannot hold counts as what the standard gives it: the printer refuses nothing, since every error is said with it; and a keyword of WRITE may say again what its variable holds */
@@ -4462,8 +4483,8 @@ static const struct {
       " \"10 (setq *read-base* 8) 10 10\") (list (read in) (eval (read in)) (read in) (read in)))))",
       "((255 16 482 10 1.5 -10 15 3 12 255 |1E2.|) (T T T NIL T T) (15 T 18 1.8) (5 T (2 3)) (35 36 T) 10 10 T (16 8 8 8))" },
     /* WITH-STANDARD-IO-SYNTAX binds the ten to what the standard gives them, whatever they hold around it, and the
-       four of the pretty printer, which changes nothing while lisp/pprint.lisp is not loaded; the two that nothing
-       here reads are not there */
+       four of the pretty printer, which changes nothing while lisp/pprint.lisp is not loaded; the one that nothing
+       here reads is not there */
     { "(list (with-standard-io-syntax (list *print-base* *print-radix* *print-case* *print-escape*"
       " *print-gensym* *print-array* *print-level* *print-length* *print-readably* *read-base*)) (let"
       " ((*print-base* 2) (*print-radix* t) (*print-case* :downcase) (*print-escape* nil) (*print-gensym* nil)"
@@ -4477,7 +4498,7 @@ static const struct {
       " (with-standard-io-syntax (list *print-pretty* *print-right-margin* *print-miser-width*"
       " *print-lines*)))))",
       "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL"
-      " NIL 10) (NIL T T T T T NIL) (\"(1 2 3 4 5 6)\" (NIL NIL NIL NIL)))" },
+      " NIL 10) (T T T T T T NIL) (\"(1 2 3 4 5 6)\" (NIL NIL NIL NIL)))" },
     /* a function that writes an object for the printer is called with the variables as the printer had them where it came to the object: the escape of ~A or of ~S, the tens of ~D whatever *PRINT-BASE* holds, a base that WRITE named, and of *PRINT-LEVEL* what is left below the object */
     { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
       " (symbol-function 'cl::%object-text) #'not)) (m (make-marked))) (unwind-protect (progn"
@@ -5146,6 +5167,311 @@ static const struct {
       " \"/a/b.c\" \"/x/*.*\" \"/y/*.*\") (error () :no-fit))))))",
       "(#P\"/x/b/c.bak\" #P\"/dst/bar-baz.txt\" #P\"2:/z/b.c\" #P\"/b/c/x/d.e\" #P\"/q/r.s\""
       " #P\"/z/b+c+d.f\" :NO-FIT)" },
+    /* STYLE-WARNING is a kind of warning that a handler can tell from the others (issue #579) */
+    { "(list (handler-case (warn 'style-warning) (style-warning () :style)) (handler-case (warn \"w\")"
+      " (style-warning () :style) (warning () :warning)) (handler-case (signal 'style-warning) (warning ()"
+      " :a-warning)) (handler-bind ((style-warning #'muffle-warning)) (warn 'style-warning)))",
+      "(:STYLE :WARNING :A-WARNING NIL)" },
+    /* LOAD reads a stream that is no file's to its end, and :PRINT writes each form's values (issue #580) */
+    { "(let ((*load-truename* :outside)) (list (with-output-to-string (*standard-output*)"
+      " (with-input-from-string (in \"(+ 1 2) (values 3 4) *load-truename*\") (load in :print t)))"
+      " (with-input-from-string (in \"\") (load in :verbose nil :if-does-not-exist nil)) (handler-case"
+      " (load (make-string-input-stream \"\") :external-format :latin-1) (error () :refused))"
+      " *load-verbose* *load-print*))",
+      "(\"; 3\n; 3, 4\n; NIL\n\" T :REFUSED NIL NIL)" },
+    /* what COMPILE-FILE writes: every symbol with its package, and EVAL-WHEN settled for a file (issue #581) */
+    { "(let ((cl::%dump-table (make-hash-table :test 'eq)) (cl::%dump-waiting nil)) (list"
+      " (with-output-to-string (out) (cl::%dump-form '(car \"b\" #\\c 5/2 (:d . list) #(nil t)) out))"
+      " (with-output-to-string (out) (cl::%compile-top-level '(progn (eval-when (:load-toplevel) 1)"
+      " (eval-when (:execute) 2) (eval-when (:compile-toplevel :load-toplevel) 3) (eval-when"
+      " (:compile-toplevel) 4)) nil out)) (handler-case (cl::%dump-form '#1=(1 2 . #1#) nil) (error ()"
+      " :no-text)) (compile-file-pathname \"/a/b.lisp\") (compile-file-pathname \"/a/b.lisp\" :output-file"
+      " \"c\") *compile-file-pathname* *compile-file-truename* *compile-verbose* *compile-print*))",
+      "(\"(COMMON-LISP:CAR \\\"b\\\" #\\\\c 5/2 (:D . COMMON-LISP:LIST) #(COMMON-LISP:NIL"
+      " COMMON-LISP:T))\n\" \"1\n3\n\" :NO-TEXT #P\"/a/b.fasl\" #P\"/a/c.fasl\" NIL NIL NIL NIL)" },
+    /* a module is a name on *MODULES*, and WITH-COMPILATION-UNIT is PROGN with :OVERRIDE (issues #582 and #583) */
+    { "(let ((*modules* nil)) (list (provide :row) (provide \"ROW\") (provide #\\r) *modules* (require"
+      " \"ROW\") (handler-case (require \"row\") (error () :not-provided)) (multiple-value-list"
+      " (with-compilation-unit (:override nil) 1 (values 2 3))) (block out (with-compilation-unit ()"
+      " (return-from out 4)))))",
+      "(T T T (\"r\" \"ROW\") NIL :NOT-PROVIDED (2 3) 4)" },
+    /* a .. goes with the directory before it, and above the top is a FILE-ERROR (issue #588) */
+    { "(list (cl::%without-up \"/a/b/../c.txt\") (cl::%without-up \"1:/a/../b/\") (cl::%without-up"
+      " \"a/b/../../c\") (cl::%without-up \"/a/b..c/d\") (cl::%without-up \"/a/..\") (handler-case"
+      " (cl::%without-up \"/a/../../b\") (file-error (c) (file-error-pathname c))))",
+      "(\"/a/c.txt\" \"1:/b/\" \"c\" \"/a/b..c/d\" \"/\" #P\"/a/../../b\")" },
+    /* an OR of ranges is as wide as its widest part, and signed when a part is (issue #594) */
+    { "(list (multiple-value-list (cl::%element-width '(or (integer 0 1) (integer 100 200))))"
+      " (multiple-value-list (cl::%element-width '(or (integer 0 70000) (integer -1 0))))"
+      " (multiple-value-list (cl::%element-width '(or (mod 256) (integer -128 127)))) (handler-case"
+      " (cl::%element-width '(or (integer 0 1) character)) (error () :refused)))",
+      "((1 NIL) (4 T) (2 T) :REFUSED)" },
+    /* a macro character's function reads on from the text behind the character, and the reader goes on behind what
+       it read (issue #507) */
+    { "(let ((*readtable* (copy-readtable))) (set-macro-character #\\? (lambda (s c) (list c (read s t nil"
+      " t)))) (set-macro-character #\\% (lambda (s c) (declare (ignore c)) (read-line s nil) (values)))"
+      " (list (multiple-value-list (read-from-string (concatenate 'string \"(a ?(b ?c) % no\" (string"
+      " #\\Newline) \" d) e\"))) (nth-value 1 (get-macro-character #\\?)) (handler-case (read-from-string"
+      " \"(a ?\") (end-of-file () :short)) (let ((*read-suppress* t)) (multiple-value-list"
+      " (read-from-string \"?(1 2) 3\"))) (read-from-string \"(#+no-such-feature ?a ?b)\")))",
+      "(((A (#\\? (B (#\\? C))) D) 20) NIL :SHORT (NIL 7) ((#\\? B)))" },
+    /* a non-terminating macro character stands inside a name, and a function that gives no value has read a comment */
+    { "(let ((*readtable* (copy-readtable))) (set-macro-character #\\? (lambda (s c) (declare (ignore s c))"
+      " 17) t) (set-macro-character #\\! (lambda (s c) (declare (ignore s c)) (values))) (list"
+      " (multiple-value-list (read-from-string \"?a\")) (multiple-value-list (read-from-string \"a?b\"))"
+      " (read-from-string \"(1 ! 2 !)\") (multiple-value-list (get-macro-character #\\a)) (nth-value 1"
+      " (get-macro-character #\\?))))",
+      "((17 1) (A?B 3) (1 2) (NIL NIL) T)" },
+    /* the functions of the standard macro characters have names, and a character that is given one does that
+       character's work */
+    { "(let ((*readtable* (copy-readtable))) (set-macro-character #\\! (get-macro-character #\\'))"
+      " (set-macro-character #\\] (get-macro-character #\\))) (set-macro-character #\\[ (lambda (s c)"
+      " (declare (ignore c)) (read-delimited-list #\\] s t))) (list (read-from-string \"(!a [1 [2] 3])\")"
+      " (multiple-value-list (get-macro-character #\\!)) (multiple-value-list (get-macro-character #\\#))"
+      " (funcall (get-macro-character #\\() (make-string-input-stream \"1 2) 3\") #\\() (funcall"
+      " (get-macro-character #\\\") (make-string-input-stream \"ab\\\" c\") #\\\") (multiple-value-list"
+      " (funcall (get-macro-character #\\;) (make-string-input-stream \"no\") #\\;))))",
+      "(('A (1 (2) 3)) (COMMON-LISP::%READ-AS-QUOTE NIL) (COMMON-LISP::%READ-AS-SHARP T) (1 2) \"ab\" NIL)" },
+    /* a dispatching macro character, one sub-character more for #, and the functions of the sub-characters that #
+       has */
+    { "(let ((*readtable* (copy-readtable))) (make-dispatch-macro-character #\\!)"
+      " (set-dispatch-macro-character #\\! #\\x (lambda (s c n) (list c n (read s t nil t))))"
+      " (set-dispatch-macro-character #\\# #\\$ (lambda (s c n) (declare (ignore c)) (list :dollar n (read"
+      " s t nil t)))) (set-macro-character #\\& (get-macro-character #\\!)) (list (read-from-string \"(!12x"
+      " a !Xb #3$c #'d #(1) #b11 &7x e)\") (handler-case (read-from-string \"!y\") (reader-error ()"
+      " :reader-error)) (handler-case (read-from-string \"!1\") (end-of-file () :short)) (funcall"
+      " (get-dispatch-macro-character #\\# #\\') (make-string-input-stream \"car x\") #\\' nil)"
+      " (get-dispatch-macro-character #\\! #\\y) (get-dispatch-macro-character #\\# #\\1) (handler-case"
+      " (get-dispatch-macro-character #\\a #\\a) (error () :no-dispatching-character)) (handler-case"
+      " (set-dispatch-macro-character #\\# #\\1 #'list) (error () :a-digit))))",
+      "(((#\\x 12 A) (#\\X NIL B) (:DOLLAR 3 C) #'D #(1) 3 (#\\x 7 E)) :READER-ERROR :SHORT #'CAR NIL NIL"
+      " :NO-DISPATCHING-CHARACTER :A-DIGIT)" },
+    /* SET-SYNTAX-FROM-CHAR: a character takes another's place in the reader and stays what it is inside a name */
+    { "(let ((*readtable* (copy-readtable nil))) (set-syntax-from-char #\\a #\\;) (set-syntax-from-char"
+      " #\\b #\\() (set-syntax-from-char #\\c #\\)) (set-syntax-from-char #\\d #\\\") (set-syntax-from-char"
+      " #\\e #\\\\) (set-syntax-from-char #\\f #\\|) (set-syntax-from-char #\\g #\\#) (set-syntax-from-char"
+      " #\\( #\\X) (list (read-from-string \"bd d eb fqf g'x g|no|# 1c\") (symbol-name (read-from-string"
+      " \"(\")) (read-from-string \"0a2\") (let ((*readtable* (copy-readtable nil))) (set-syntax-from-char"
+      " #\\Space #\\X) (handler-case (read-from-string \" Z\") (reader-error () :reader-error))) (let"
+      " ((*readtable* (copy-readtable nil))) (set-syntax-from-char #\\: #\\X) (set-syntax-from-char #\\k"
+      " #\\:) (list (read-from-string \"cl:car\") (symbol-name (read-from-string \"akb\"))))))",
+      "((\" \" |b| |q| #'X 1) \"(\" 0 :READER-ERROR (CAR \"AKB\"))" },
+    /* the printer puts a name between bars when the readtable makes something else of one of its characters; a copy
+       keeps what a readtable was told, and the standard one is not to be changed */
+    { "(let* ((*readtable* (copy-readtable)) (name (intern \"A?B\")) (plain (prin1-to-string name)))"
+      " (set-macro-character #\\? (lambda (s c) (declare (ignore s c)) :q)) (prog1 (list plain"
+      " (prin1-to-string name) (eq (read-from-string (prin1-to-string name)) name) (let ((*readtable*"
+      " (copy-readtable))) (read-from-string \"(a?b)\")) (equal (let ((*readtable* (copy-readtable nil)))"
+      " (read-from-string \"(a?b)\")) (list name)) (let ((other (copy-readtable))) (set-macro-character"
+      " #\\? (lambda (s c) (declare (ignore s c)) :r) nil other) (list (read-from-string \"?\") (let"
+      " ((*readtable* other)) (read-from-string \"?\")))) (handler-case (set-macro-character #\\? #'list"
+      " nil nil) (error () :the-standard-readtable)) (handler-case (set-syntax-from-char #\\a #\\b nil)"
+      " (error () :no-readtable))) (unintern name)))",
+      "(\"A?B\" \"|A?B|\" T (A :Q B) T (:Q :R) :THE-STANDARD-READTABLE :NO-READTABLE)" },
+    /* PEEK-CHAR and READ go by the readtable's blanks, and READ from a stream hands the function a stream that
+       stands at the same place */
+    { "(let ((*readtable* (copy-readtable))) (set-syntax-from-char #\\x #\\Space) (set-macro-character #\\?"
+      " (lambda (s c) (declare (ignore c)) (list :q (read s t nil t)))) (list (with-input-from-string (in"
+      " \"xxa\") (peek-char t in)) (with-input-from-string (in \"abxcd\") (list (read in) (read-char in)))"
+      " (with-input-from-string (in \"(1 ?(2\") (handler-case (read in) (end-of-file () :end-of-file)))"
+      " (with-input-from-string (in \"?(a ?b) c\") (list (read in) (read in))) (multiple-value-list"
+      " (read-from-string \"y ?ab c\" t nil :start 2 :end 5))))",
+      "(#\\a (AB #\\c) :END-OF-FILE ((:Q (A (:Q B))) C) ((:Q AB) 5))" },
+    /* the function that # has for a sub-character of the standard reads on from a stream as if the #, the number and
+       the sub-character had been read (issue #507) */
+    { "(list (with-input-from-string (s \"ff\") (funcall (get-dispatch-macro-character #\\# #\\R) s #\\R"
+      " 16)) (with-input-from-string (s \"101 rest\") (funcall (get-dispatch-macro-character #\\# #\\b) s"
+      " #\\b nil)) (with-input-from-string (s \"1 2) rest\") (funcall (get-dispatch-macro-character #\\#"
+      " #\\() s #\\( 3)))",
+      "(255 5 #(1 2 2))" },
+    /* NIL takes the function of a sub-character away again, and a sub-character of the standard then means what it
+       meant (issue #507) */
+    { "(let ((*readtable* (copy-readtable nil))) (set-dispatch-macro-character #\\# #\\' (lambda (s c n)"
+      " (declare (ignore s c n)) :mine)) (list (read-from-string \"#'car\") (progn"
+      " (set-dispatch-macro-character #\\# #\\' nil) (functionp (get-dispatch-macro-character #\\# #\\')))"
+      " (equal (read-from-string \"#'car\") '(function car))))",
+      "(:MINE T T)" },
+    /* a vector with a comma in it inside a backquote reads back from what either printer writes of it, and a #1A is
+       one too (issue #587) */
+    { "(let ((form '`(a #(b ,c ,@d) e)) (x 4)) (list (equal (read-from-string (prin1-to-string form)) form)"
+      " (equal (read-from-string (let ((*print-pretty* t)) (prin1-to-string form))) form) (let"
+      " ((*print-pretty* t)) (prin1-to-string form)) `#1A(1 ,x) (handler-case `#1(a ,x) (error ()"
+      " :refused))))",
+      "(T T \"`(A #(B ,C ,@D) E)\" #(1 4) :REFUSED)" },
+    /* the function that the reader calls for a macro character of Lisp's stays a name inside COMMON-LISP (issue
+       #507) */
+    { "(let ((*readtable* (copy-readtable nil))) (set-macro-character #\\$ (lambda (s c) (declare (ignore s"
+      " c)) 1)) (list (read-from-string \"$\") (nth-value 1 (find-symbol \"%READER-MACRO\""
+      " \"COMMON-LISP\"))))",
+      "(1 :INTERNAL)" },
+    /* CCASE stores what STORE-VALUE is given in the place and goes through its clauses again, and evaluates the
+       forms inside the place once (issue #435) */
+    { "(let ((x 3) (v (vector 9 2)) (i 0)) (list (handler-bind ((type-error (lambda (c) (store-value (1-"
+      " (type-error-datum c)) c)))) (ccase x (1 'one))) x (handler-bind ((type-error (lambda (c)"
+      " (store-value 2 c)))) (ccase (aref v (progn (incf i) 0)) (2 'two))) v i (handler-case (ccase x (t"
+      " :all)) (type-error (c) (type-error-expected-type c))) (handler-case (ecase x ((2 3) :more)"
+      " (otherwise :all)) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))))",
+      "(ONE 1 TWO #(2 2) 1 (MEMBER T) (1 (MEMBER 2 3 OTHERWISE)))" },
+    /* a condition of the type in *BREAK-ON-SIGNALS* comes to BREAK before a handler is asked, one of the substrate's
+       too; the variable is NIL meanwhile, and CONTINUE goes on to the handlers (issue #435) */
+    { "(let* ((out (make-string-output-stream)) (*debug-io* (make-two-way-stream (make-string-input-stream"
+      " \"\") out)) (seen :unset)) (list (restart-case (let ((*break-on-signals* 'error)) (handler-case"
+      " (error \"no ~A\" 1) (error () :handled))) (abort () :stopped)) (get-output-stream-string out) (let"
+      " ((*break-on-signals* 'warning)) (handler-case (error \"no\") (error () :handled))) (restart-case"
+      " (let ((*break-on-signals* 'type-error)) (handler-case (car 1) (error () :handled))) (abort ()"
+      " :stopped-in-c)) (restart-case (let ((*break-on-signals* t)) (handler-bind ((condition (lambda (c)"
+      " (declare (ignore c)) (throw 'out :handled)))) (catch 'out (signal \"x\")))) (abort ()"
+      " :stopped-for-any)) (let ((cl::%debugger (lambda (c) (declare (ignore c)) (setq seen"
+      " *break-on-signals*) (continue))) (*break-on-signals* 'error)) (handler-case (error \"no\") (error"
+      " () :went-on-to-the-handler))) seen))",
+      "(:STOPPED \"break: *BREAK-ON-SIGNALS* is ERROR, and a condition of that type was signalled: no 1\""
+      " :HANDLED :STOPPED-IN-C :STOPPED-FOR-ANY :WENT-ON-TO-THE-HANDLER NIL)" },
+    /* a program says how a place of its own is written, with DEFINE-SETF-EXPANDER, the long DEFSETF and DEFINE-
+       MODIFY-MACRO, and the macros that read a place and write it go by that; GET-SETF-EXPANSION gives the five
+       values of any place (issue #513) */
+    { "(prog1 (progn (defun st-last-of (l) (car (last l))) (define-setf-expander st-last-of (l &environment"
+      " env) (multiple-value-bind (vars vals stores writer reader) (get-setf-expansion l env) (declare"
+      " (ignore stores writer)) (let ((store (gensym))) (values vars vals (list store) `(progn (rplaca"
+      " (last ,reader) ,store) ,store) `(st-last-of ,reader))))) (defun st-second (l) (cadr l)) (defsetf"
+      " st-second (l) (new) `(progn (rplaca (cdr ,l) ,new) ,new)) (define-modify-macro st-maxf (&optional"
+      " (other 0) &rest more) max) (let ((l (list 1 2 3)) (i 0)) (list (setf (st-last-of l) 9) (incf"
+      " (st-last-of (progn (incf i) l)) 10) (push :p (st-second l)) (st-maxf (car l) 5 7) (rotatef"
+      " (st-last-of l) (car l)) l i (multiple-value-bind (temps forms stores writer reader)"
+      " (get-setf-expansion '(st-second (f x))) (declare (ignore writer)) (list (length temps) forms"
+      " (length stores) (eq (car reader) 'st-second))) (multiple-value-bind (temps forms stores writer"
+      " reader) (get-setf-expansion '(st-plain 1)) (declare (ignore temps stores)) (list forms (equal (cadr"
+      " writer) '(function (setf st-plain))) (eq (car reader) 'st-plain)))))) (mapc #'unintern '(st-last-of"
+      " st-second st-maxf st-plain)))",
+      "(9 19 (:P . 2) 7 NIL (19 (:P . 2) 7) 1 (1 ((F X)) 1 T) ((1) T T))" },
+    /* a compiler macro, which the compiler asks about a call of the name's function for everybody, written (name
+       ...), (funcall #'name ...) or as a SETF of a place: not where a declaration says NOTINLINE, not for a function
+       of FLET, not for (funcall 'name ...); a local INLINE wins over a NOTINLINE for the whole world, a macro that
+       fails does so when its call runs, and (setf compiler-macro-function) takes it away (issue #514) */
+    { "(prog1 (progn (defun st-tag (x) (list :function x)) (define-compiler-macro st-tag (&whole form x)"
+      " \"folds\" (cond ((eql x 0) form) ((eql x 9) (error \"no nine\")) (t `(list :compiler-macro ,x))))"
+      " (defun (setf st-tag) (new l) (rplaca l (list :function new)) new) (define-compiler-macro (setf"
+      " st-tag) (new l) `(let ((n ,new)) (rplaca ,l (list :compiler-macro n)) n)) (flet ((run (body &rest"
+      " arguments) (apply (compile nil body) arguments))) (list (run '(lambda (a) (st-tag a)) 1) (run"
+      " '(lambda () (st-tag 0))) (run '(lambda (a) (declare (notinline st-tag)) (st-tag a)) 2) (run"
+      " '(lambda (a) (funcall #'st-tag a)) 3) (run '(lambda (a) (funcall 'st-tag a)) 4) (run '(lambda (a)"
+      " (flet ((st-tag (x) (list :local x))) (st-tag a))) 5) (run '(lambda (l) (setf (st-tag l) 6) l) (list"
+      " 0)) (run '(lambda (l) (declare (notinline (setf st-tag))) (setf (st-tag l) 7) l) (list 0)) (progn"
+      " (proclaim '(notinline st-tag)) (list (run '(lambda () (st-tag 8))) (run '(lambda () (declare"
+      " (inline st-tag)) (st-tag 8))))) (progn (declaim (inline st-tag)) (let ((f (compile nil '(lambda"
+      " (go) (if go (st-tag 9) :not-called))))) (list (funcall f nil) (handler-case (funcall f t) (error"
+      " (c) (princ-to-string c)))))) (progn (setf"
+      " (compiler-macro-function 'st-tag) nil) (run '(lambda () (st-tag 10)))) (compiler-macro-function"
+      " 'st-tag) (functionp (compiler-macro-function '(setf st-tag) nil))))) (mapc #'unintern '(st-tag)))",
+      "((:COMPILER-MACRO 1) (:FUNCTION 0) (:FUNCTION 2) (:COMPILER-MACRO 3) (:FUNCTION 4) (:LOCAL 5)"
+      " ((:COMPILER-MACRO 6)) ((:FUNCTION 7)) ((:FUNCTION 8) (:COMPILER-MACRO 8)) (:NOT-CALLED \"no nine\")"
+      " (:FUNCTION 10) NIL T)" },
+    /* a name of DEFINE-SYMBOL-MACRO's stands for its form wherever nothing binds it, walked and compiled: read, set
+       with SETQ and as a place, hidden by a binding and by SYMBOL-MACROLET; MACROEXPAND-1 gives the form as it was
+       written; a special variable cannot become one, and DEFVAR and DEFCONSTANT refuse one (issue #511) */
+    { "(prog1 (progn (defvar *st-cell* (list 1 2)) (define-symbol-macro st-head (car *st-cell*))"
+      " (define-symbol-macro st-count (values (incf (cadr *st-cell*)))) (list st-head (setq st-head 5)"
+      " (incf st-head) (let ((st-head :let)) st-head) (symbol-macrolet ((st-head :local)) st-head) ((lambda"
+      " (st-head) st-head) :parameter) st-count st-count (prin1-to-string (macroexpand-1 'st-count))"
+      " (prin1-to-string (multiple-value-list (macroexpand-1 'st-head))) (funcall (compile nil '(lambda (x)"
+      " (setq st-head x) (list st-head st-count (let ((st-head :let)) st-head)))) 9) (copy-list *st-cell*)"
+      " (boundp 'st-head) (handler-case (eval '(define-symbol-macro *st-cell* 1)) (program-error ()"
+      " :program-error)) (handler-case (defvar st-head 1) (error (c) (princ-to-string c))) (handler-case"
+      " (defconstant st-head 1) (error () :refused)) (handler-case (eval '(define-symbol-macro :st-key 1))"
+      " (program-error (c) (princ-to-string c))) (progn (setf (symbol-plist 'st-count) nil) (handler-case"
+      " (eval 'st-count) (unbound-variable () :a-variable-again))))) (mapc #'unintern '(st-head st-count"
+      " *st-cell*)))",
+      "(1 5 6 :LET :LOCAL :PARAMETER 3 4 \"(VALUES (INCF (CADR *ST-CELL*)))\" \"((CAR *ST-CELL*) T)\" (9 5"
+      " :LET) (9 5) NIL :PROGRAM-ERROR \"ST-HEAD is a symbol macro, and cannot be made a variable or a"
+      " constant\" :REFUSED \":ST-KEY is a constant, and cannot be a symbol macro\" :A-VARIABLE-AGAIN)" },
+    /* every expansion goes through the function that *MACROEXPAND-HOOK* holds, which gets the function that expands,
+       the form and the environment: a macro's, and the one of a name that stands for a form, for MACROEXPAND-1 and
+       for EVAL; the variable holds FUNCALL to begin with, and a hook can give another form (issue #512; what the
+       compiler expands under a hook is in tools/session.txt, since the compiler of this text is walked and the hook
+       would hear of its own macros) */
+    { "(prog1 (progn (defvar *st-heard* nil) (defmacro st-twice (x) (list '* 2 x)) (define-symbol-macro"
+      " st-name (list :expanded)) (setf (symbol-function 'st-hook) (compile nil '(lambda (expander form"
+      " env) (setq *st-heard* (cons (if (consp form) (car form) form) *st-heard*)) (funcall expander form"
+      " env)))) (flet ((heard (name) (prog1 (and (member name *st-heard*) t) (setq *st-heard* nil)))) (list"
+      " (eq *macroexpand-hook* 'funcall) (let ((*macroexpand-hook* 'st-hook)) (macroexpand-1 '(st-twice"
+      " 4))) (heard 'st-twice) (let ((*macroexpand-hook* #'st-hook)) (macroexpand-1 'st-name)) (heard"
+      " 'st-name) (let ((*macroexpand-hook* 'st-hook)) (macroexpand-1 '(car x))) (heard 'car)"
+      " (macroexpand-1 '(st-twice 4)) *st-heard* (mapcar #'prin1-to-string (let ((*macroexpand-hook*"
+      " (compile nil '(lambda (expander form env) (declare (ignore expander env)) (list 'quote form)))))"
+      " (list (macroexpand-1 '(st-twice 5)) (macroexpand-1 'st-name) (macroexpand-1 '(car x)))))))) (mapc"
+      " #'unintern '(st-twice st-name st-hook *st-heard*)))",
+      "(T (* 2 4) T (LIST :EXPANDED) T (CAR X) NIL (* 2 4) NIL (\"'(ST-TWICE 5)\" \"'ST-NAME\" \"(CAR"
+      " X)\"))" },
+    /* a division by zero says which function divided and the two numbers it had (ARITHMETIC-ERROR-OPERATION,
+       ARITHMETIC-ERROR-OPERANDS): the function that the program called, also for a ratio, a float and a complex
+       number; EXPT says itself for zero to a negative power; an overflow, and a division by zero that a float's own
+       arithmetic finds, say NIL for both, also right after another function divided; the readers take nothing but an
+       ARITHMETIC-ERROR, */
+    { "(flet ((seen (function &rest numbers) (handler-case (apply function numbers) (arithmetic-error (c)"
+      " (list (arithmetic-error-operation c) (arithmetic-error-operands c)))))) (list (seen #'/ 1 0) (seen"
+      " #'/ 0) (seen #'/ 6 3 0) (seen #'floor 7 0) (seen #'truncate 7 0) (seen #'ceiling 7 0) (seen #'round"
+      " 7 0) (seen #'mod 7 0) (seen #'rem 7 0) (seen #'ffloor 7 0) (seen #'/ 1/2 0) (seen #'floor 1/2 0)"
+      " (seen #'/ 1.5 0) (seen #'/ 2 0.0) (seen #'floor 7.5 0) (seen #'/ #c(1 2) 0) (seen #'expt 0 -1)"
+      " (progn (floor 9 2) (seen #'expt 0.0 -1)) (progn (/ 9 3) (seen #'log 0)) (seen #'exp 1000.0) (seen"
+      " #'/ (expt 10 30) 0) (seen #'/ 8 2) (handler-case (arithmetic-error-operation 5) (type-error ()"
+      " :type-error)) (handler-case (arithmetic-error-operands (make-condition 'simple-error)) (type-error"
+      " (c) (type-error-expected-type c))) (let ((made (make-condition 'division-by-zero))) (list"
+      " (arithmetic-error-operation made) (arithmetic-error-operands made)))))",
+      "((/ (1 0)) (/ (1 0)) (/ (2 0)) (FLOOR (7 0)) (TRUNCATE (7 0)) (CEILING (7 0)) (ROUND (7 0)) (MOD (7"
+      " 0)) (REM (7 0)) (FFLOOR (7 0)) (/ (1/2 0)) (FLOOR (1/2 0)) (/ (1.5 0)) (/ (2 0.0)) (FLOOR (7.5 0))"
+      " (/ (#C(1 2) 0)) (EXPT (0 -1)) (NIL NIL) (NIL NIL) (NIL NIL) (/ (1000000000000000000000000000000 0))"
+      " 4 :TYPE-ERROR ARITHMETIC-ERROR (NIL NIL))" },
+    /* SLEEP takes a part of a second, a ratio or a float, and waits until the tick of the timer at or after it; a
+       time below zero and what is no real number are TYPE-ERRORs, */
+    { "(flet ((ticks (time) (let ((start (get-internal-real-time))) (sleep time) (-"
+      " (get-internal-real-time) start)))) (list (<= 3 (ticks 3/100) 200) (<= 3 (ticks 0.025) 200) (<= 3"
+      " (ticks 0.025d0) 200) (<= 1 (ticks 1/1000) 200) (<= 0 (ticks 0) 200) (<= 0 (ticks 0.0) 200)"
+      " (handler-case (sleep -1/2) (type-error (c) (let ((type (type-error-expected-type c))) (cons"
+      " (symbol-name (car type)) (cdr type))))) (handler-case (sleep -0.5) (type-error (c)"
+      " (type-error-datum c))) (handler-case (sleep 'soon) (type-error () :type-error)) (handler-case"
+      " (sleep (expt 10 200)) (type-error () :type-error))))",
+      "(T T T T T T (\"REAL\" 0 1099511627776) -0.5 :TYPE-ERROR :TYPE-ERROR)" },
+    /* a :START or an :END that names no part of a sequence is a TYPE-ERROR of the bound that is wrong: the start,
+       one of the integers from 0 to the length, or else the end, one of those from the start to the length; for a
+       list that was not measured the type has no upper end; the words are the ones that were, */
+    { "(flet ((seen (thunk) (handler-case (funcall thunk) (type-error (c) (list (type-error-datum c)"
+      " (type-error-expected-type c)))))) (list (seen (lambda () (subseq \"abc\" 2 5))) (seen (lambda ()"
+      " (subseq \"abc\" 4))) (seen (lambda () (subseq \"abc\" -1 2))) (seen (lambda () (subseq \"abc\" 2"
+      " 1))) (seen (lambda () (remove 1 '(1 2) :start 3))) (seen (lambda () (fill (vector 0 0 0) 'x :start"
+      " 'a))) (seen (lambda () (fill (vector 0 0 0) 'x :end -1))) (seen (lambda () (find 1 '(1 2 3) :start"
+      " 4))) (seen (lambda () (position 9 '(1 2 3) :end 4))) (seen (lambda () (find 1 '(1 2) :start 'a)))"
+      " (seen (lambda () (find 1 '(1 2) :start 1 :end 0))) (seen (lambda () (subseq '(1 2 3) -1))) (seen"
+      " (lambda () (string= \"abc\" \"abc\" :end1 4))) (seen (lambda () (string< \"abc\" \"abd\" :start1 2"
+      " :end1 1))) (seen (lambda () (string-lessp \"a\" \"b\" :start2 nil))) (seen (lambda ()"
+      " (make-string-input-stream \"abc\" 4))) (seen (lambda () (make-string-input-stream \"abc\" 2 1)))"
+      " (handler-case (subseq \"abc\" 2 5) (error (c) (princ-to-string c))) (handler-case"
+      " (make-string-input-stream \"abc\" 2 1) (error (c) (princ-to-string c)))))",
+      "((5 (INTEGER 2 3)) (4 (INTEGER 0 3)) (-1 (INTEGER 0 3)) (1 (INTEGER 2 3)) (3 (INTEGER 0 2)) (A"
+      " (INTEGER 0 3)) (-1 (INTEGER 0 3)) (4 (INTEGER 0 3)) (4 (INTEGER 0 3)) (A (INTEGER 0)) (0 (INTEGER"
+      " 1)) (-1 (INTEGER 0)) (4 (INTEGER 0 3)) (1 (INTEGER 2 3)) (NIL (INTEGER 0 1)) (4 (INTEGER 0 3)) (1"
+      " (INTEGER 2 3)) \"\\\"abc\\\" has no part from 2 to 5\" \"the characters from 2 to 1 are no part of"
+      " \\\"abc\\\"\")" },
+    /* GET-INTERNAL-RUN-TIME counts the ticks that found the calling thread at work: an integer that never goes back
+       and never passes the clock's, and an argument is a PROGRAM-ERROR, */
+    { "(let ((a (get-internal-run-time))) (list (integerp a) (>= a 0) (<= a (get-internal-run-time)) (<="
+      " (get-internal-run-time) (get-internal-real-time)) (dotimes (i 1000 :never-back) (let ((now"
+      " (get-internal-run-time))) (if (< now a) (return :went-back)) (setq a now))) (handler-case (eval"
+      " '(get-internal-run-time 1)) (program-error () :program-error))))",
+      "(T T T T :NEVER-BACK :PROGRAM-ERROR)" },
+    /* *PRINT-CIRCLE*: what an object holds twice is written once, behind #n=, and is #n# after that, so a list that
+       is its own rest has an end; a number and a symbol in a package get no label, the label stands before a # of
+       *PRINT-LEVEL*, what a condition says is written without, and WRITE takes :CIRCLE, */
+    { "(let ((x (list 1 2)) (y (list 'quote 'a)) (v (vector 0 0)) (s (make-symbol \"S\"))) (rplacd (cdr x)"
+      " x) (setf (aref v 1) v) (list (let ((*print-circle* t)) (list (prin1-to-string x) (prin1-to-string"
+      " (list y y s s (cdr x))) (prin1-to-string v) (princ-to-string (list 1.5 1.5 'a 'a \"s\" (list y)"
+      " (cons y y))) (let ((*print-level* 1)) (prin1-to-string (list y y))) (let ((*print-length* 2))"
+      " (prin1-to-string (list y 2 y))) (handler-case (subseq (vector y y) 1 5) (error (c) (princ-to-string"
+      " c))) (handler-case (error \"~S\" (list y y)) (error (c) (princ-to-string c)))"
+      " (with-standard-io-syntax *print-circle*) (write-to-string (list y y) :circle nil) (write-to-string"
+      " (list y y)))) *print-circle* (write-to-string (list y y) :circle t) (let ((*print-length* 5))"
+      " (prin1-to-string x))))",
+      "((\"#1=(1 2 . #1#)\" \"(#1='A #1# #2=#:S #2# #3=(2 1 . #3#))\" \"#1=#(0 #1#)\" \"(1.5 1.5 A A s"
+      " (#1='A) (#1# . #1#))\" \"(#1=# #1#)\" \"('A 2 ...)\" \"#('A 'A) has no part from 1 to 5\" \"('A"
+      " 'A)\" NIL \"('A 'A)\" \"(#1='A #1#)\") NIL \"(#1='A #1#)\" \"(1 2 1 2 1 ...)\")" },
 };
 
 /* The texts of the table above that give something else when what is
@@ -5176,6 +5502,12 @@ static const struct {
       "\"this machine has no I/O ports\"" },
     /* which of the two this is, for #+ and #- */
     { "*features*", "(:CLARA :X86-64)", "(:CLARA :ARM64)" },
+    /* and for a program that asks where it runs: the machine by that name, the software this system, and NIL for
+       what nobody told it */
+    { "(list (machine-type) (machine-version) (machine-instance) (software-type) (software-version)"
+      " (short-site-name) (long-site-name))",
+      "(\"X86-64\" NIL NIL \"ClaraOS\" \"" CLARA_VERSION "\" NIL NIL)",
+      "(\"ARM64\" NIL NIL \"ClaraOS\" \"" CLARA_VERSION "\" NIL NIL)" },
     /* the time of day, where the firmware has a clock: later than the beginning of 2026, and not going backwards */
     { "(handler-case (let ((now (get-universal-time))) (list (> now 3976214400) (<= now (get-universal-time))))"
       " (error (c) (format nil \"~A\" c)))",

@@ -15,7 +15,7 @@
 ;;; What this file adds to the language. A name read here is internal to
 ;;; COMMON-LISP until it is exported, and only an external one is the
 ;;; symbol that the other packages mean by it.
-(export '(when unless and or cond case ecase otherwise return prog1 psetq
+(export '(when unless and or cond case ecase ccase otherwise return prog1 psetq
           variable structure compiler-macro type
           dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
@@ -80,11 +80,14 @@
           handler-bind restart-case restart-bind with-simple-restart with-condition-restarts
           restart restart-name find-restart compute-restarts invoke-restart invoke-restart-interactively
           abort continue muffle-warning store-value use-value
-          cerror assert break invoke-debugger *debugger-hook*
+          cerror assert break invoke-debugger *debugger-hook* *break-on-signals*
+          define-setf-expander get-setf-expansion define-modify-macro
+          define-compiler-macro compiler-macro-function inline notinline define-symbol-macro
           condition warning serious-condition storage-condition
           simple-condition simple-error simple-warning
           type-error simple-type-error program-error control-error cell-error
           unbound-variable undefined-function arithmetic-error division-by-zero
+          arithmetic-error-operation arithmetic-error-operands
           floating-point-overflow floating-point-invalid-operation
           simple-condition-format-control simple-condition-format-arguments
           type-error-datum type-error-expected-type cell-error-name
@@ -100,10 +103,11 @@
           read-sequence write-sequence
           make-synonym-stream synonym-stream-symbol
           make-two-way-stream two-way-stream-input-stream two-way-stream-output-stream
-          make-broadcast-stream broadcast-stream-streams
+          make-broadcast-stream broadcast-stream-streams dribble
           write-string write-char write-line terpri fresh-line
           prin1 princ print write write-to-string format formatter finish-output force-output clear-output
           *print-escape* *print-readably* *print-base* *print-radix* *print-case* *print-gensym* *print-array*
+          *print-circle*
           *print-level* *print-length* print-not-readable print-not-readable-object
           *print-pretty* *print-right-margin* *print-miser-width* *print-lines* *print-pprint-dispatch*
           make-string-output-stream get-output-stream-string with-output-to-string
@@ -111,6 +115,8 @@
           read-char unread-char peek-char read-char-no-hang listen clear-input read-line
           read read-preserving-whitespace read-from-string *read-eval* *read-suppress* *read-base*
           read-delimited-list *readtable* readtable readtablep copy-readtable readtable-case
+          set-macro-character get-macro-character make-dispatch-macro-character
+          set-dispatch-macro-character get-dispatch-macro-character set-syntax-from-char
           with-standard-io-syntax
           y-or-n-p yes-or-no-p
           open close with-open-file probe-file directory delete-file rename-file
@@ -131,7 +137,11 @@
           call-arguments-limit lambda-parameters-limit multiple-values-limit lambda-list-keywords
           floating-point-underflow floating-point-inexact
           hash-table-size hash-table-rehash-size hash-table-rehash-threshold
-          trace untrace list-length special-operator-p load-time-value))
+          trace untrace list-length special-operator-p load-time-value
+          style-warning *load-verbose* *load-print*
+          compile-file compile-file-pathname *compile-file-pathname* *compile-file-truename*
+          *compile-verbose* *compile-print*
+          *modules* provide require with-compilation-unit))
 
 ;;; Control
 
@@ -241,12 +251,46 @@
                                  (or (cdr clause) '(nil)))))
                        clauses)))))
 
+;; ECASE and CCASE have no clause for whatever is left: T and OTHERWISE in
+;; the place of a clause's keys are keys there, like any other symbol.
+(defun %keyed-clauses (clauses)
+  (mapcar (lambda (clause)
+            (if (or (eq (car clause) t) (eq (car clause) 'otherwise))
+                (cons (list (car clause)) (cdr clause))
+                clause))
+          clauses))
+
+(defun %all-keys (clauses)
+  (apply #'append (mapcar (lambda (clause) (if (listp (car clause)) (car clause) (list (car clause)))) clauses)))
+
+;; (ecase key clause...) is CASE, and a key that no clause is for is a
+;; TYPE-ERROR: the type that was expected is (MEMBER key...), with every
+;; key of the form (%NO-CLAUSE, below).
 (defmacro ecase (key &rest clauses)
-  (let ((value (gensym)))
+  (let ((value (gensym)) (keyed (%keyed-clauses clauses)))
     `(let ((,value ,key))
        (case ,value
-         ,@clauses
-         (t (error "~S fell through an ECASE form" ,value))))))
+         ,@keyed
+         (t (error (%no-clause ,value "an ECASE" 'member ',(%all-keys keyed))))))))
+
+;; (ccase place clause...) is ECASE for a place. Its error comes with the
+;; restart STORE-VALUE: what that is invoked with is stored in the place,
+;; and the clauses are gone through again with what the place holds then.
+;; The forms inside the place are evaluated once, before all that, so the
+;; value goes where the key came from (%PLACE, below).
+(defmacro ccase (place &rest clauses &environment environment)
+  (multiple-value-bind (bindings read) (%place place environment)
+    (let ((value (gensym)) (block (gensym)) (again (gensym)) (keyed (%keyed-clauses clauses)))
+      `(let* ,bindings
+         (block ,block
+           (tagbody
+             ,again
+             (return-from ,block
+               (let ((,value ,read))
+                 (case ,value
+                   ,@keyed
+                   (t (setf ,read (%no-clause-for ',place ,value "a CCASE" 'member ',(%all-keys keyed)))
+                      (go ,again)))))))))))
 
 ;;; Loops
 
@@ -402,13 +446,6 @@
 (defmacro nth-value (n form)
   `(nth ,n (multiple-value-list ,form)))
 
-(defmacro multiple-value-setq (variables form)
-  (let ((values (mapcar (lambda (variable) (declare (ignore variable)) (gensym))
-                        variables)))
-    `(multiple-value-bind ,values ,form
-       (setq ,@(mapcan #'list variables values))
-       ,(car values))))
-
 ;;; Lists
 
 (defun identity (x) x)
@@ -473,8 +510,11 @@
 ;;; text into lines while *PRINT-PRETTY* is true. They are here for the
 ;;; same reason, and nothing asks them until that file is loaded.
 ;;;
-;;; The last of the standard's printer is not here, and says so when it is
-;;; asked for: *PRINT-CIRCLE* (issue #439).
+;;; *PRINT-CIRCLE* is the last of the standard's: what an object holds
+;;; twice is written once, behind #n=, and is #n# after that, so a list
+;;; that leads back into itself has an end and reads back as it was. The
+;;; printer in C gives out the labels; the pretty printer hands it an
+;;; object that needs one (lisp/pprint.lisp).
 (defvar *print-escape* t)     ; for the reader, with quotes, bars and packages; NIL writes for a person
 (defvar *print-readably* nil) ; only what reads back as the same object: anything else is PRINT-NOT-READABLE
 (defvar *print-base* 10)      ; the base that an integer is written in, from 2 to 36
@@ -485,6 +525,7 @@
 (defvar *print-level* nil)    ; how deep lists, vectors, arrays and structures are written: # stands for a deeper one
 (defvar *print-length* nil)   ; how many elements of each are written: ... stands for the rest
 (defvar *print-pretty* nil)   ; a text that is too long for its line is broken where it may be, and indented
+(defvar *print-circle* nil)   ; what an object holds twice is written once: #1=(a . #1#) for a list that is its own rest
 (defvar *print-right-margin* nil) ; how many characters a line may have then: NIL is 80
 (defvar *print-miser-width* nil)  ; a block with this many columns or fewer writes one element to a line
 (defvar *print-lines* nil)    ; how many lines are written at the most then: two dots stand for the rest
@@ -507,7 +548,8 @@
 ;; words of its own.
 (defmacro %plainly (&body body)
   `(let ((*print-escape* t) (*print-readably* nil) (*print-base* 10) (*print-radix* nil) (*print-case* :upcase)
-         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil) (*print-pretty* nil))
+         (*print-gensym* t) (*print-array* t) (*print-level* nil) (*print-length* nil) (*print-pretty* nil)
+         (*print-circle* nil))
      ,@body))
 
 ;; A TYPE-ERROR that says in words what was wrong: what was given, the type
@@ -1124,13 +1166,31 @@
        (error "~A takes :TEST or :TEST-NOT, and not both" ',name)
        (or ,test-not ,test #'eql)))
 
+;; The TYPE-ERROR for a part that a sequence has not got. Its datum is
+;; the bound that is wrong: the start, which is an integer from 0 to the
+;; length, or else the end, an integer from the start to the length. The
+;; type is those integers, as ELT's is the places of a sequence. LENGTH
+;; is NIL for a list that nobody measured, and the type has no upper end
+;; then. SHOWN is the end that the words name. The substrate makes the
+;; same condition for a string (no_part, kernel/lisp/builtin.c).
+;; %WRONG-BOUND is the datum and the type, for the functions that have
+;; words of their own.
+(defun %wrong-bound (start end length)
+  (if (and (integerp start) (>= start 0) (or (null length) (<= start length)))
+      (list end (if length (list 'integer start length) (list 'integer start)))
+      (list start (if length (list 'integer 0 length) (list 'integer 0)))))
+
+(defun %no-part (sequence start end length shown)
+  (let ((wrong (%wrong-bound start end length)))
+    (%type-error (car wrong) (cadr wrong) "~S has no part from ~S to ~S" sequence start shown)))
+
 ;; Where the part ends that START and END name, which have to name one.
 (defun %part-end (sequence start end)
   (let ((length (length sequence)))
     (if (and (integerp start) (or (null end) (integerp end))
              (<= 0 start (or end length) length))
         (or end length)
-        (error "~S has no part from ~S to ~S" sequence start (or end length)))))
+        (%no-part sequence start end length (or end length)))))
 
 (defun %seek (name element count item test negate sequence start end from-end key)
   (cond ((listp sequence)
@@ -1141,25 +1201,37 @@
          (unless (or (and (eq start 0) (null end))
                      (and (integerp start) (>= start 0)
                           (or (null end) (and (integerp end) (>= end start)))))
-           (error "~S has no part from ~S to ~S" sequence start (or end (length sequence))))
-         (let ((index 0) (found nil) (found-at nil) (passed 0))
+           (%no-part sequence start end nil (or end (length sequence))))
+         (let ((index 0) (found nil) (found-at nil) (passed 0) (backwards (and count from-end)))
            (do ((rest sequence (cdr rest)))
                ((or (atom rest) (and end (>= index end)))
-                (if (< index (or end start))
-                    (error "~S has no part from ~S to ~S" sequence start (or end index))))
-             (when (and (>= index start) (%passes item test key (car rest) negate))
-               (if count
-                   (setq passed (1+ passed))
-                   (progn
-                     (setq found (car rest) found-at index)
-                     (unless from-end (return)))))
+                (if (< index (or end start)) ; the list ended first, and INDEX is its length
+                    (%no-part sequence start end index (or end index))))
+             (cond ((< index start))
+                   ;; COUNT from the end: the elements of the part are kept, the last one first.
+                   (backwards (setq found (cons (car rest) found)))
+                   ((%passes item test key (car rest) negate)
+                    (if count
+                        (setq passed (1+ passed))
+                        (progn
+                          (setq found (car rest) found-at index)
+                          (unless from-end (return))))))
              (setq index (1+ index)))
+           (when backwards
+             (do ((rest found (cdr rest))) ((null rest))
+               (if (%passes item test key (car rest) negate)
+                   (setq passed (1+ passed)))))
            (cond (count passed)
                  (element found)
                  (t found-at))))
         ((vectorp sequence)
          (let ((end (%part-end sequence start end)))
-           (cond (count
+           (cond ((and count from-end)
+                  (let ((passed 0))
+                    (do ((index (1- end) (1- index))) ((< index start) passed)
+                      (if (%passes item test key (aref sequence index) negate)
+                          (setq passed (1+ passed))))))
+                 (count
                   (let ((passed 0))
                     (do ((index start (1+ index))) ((>= index end) passed)
                       (if (%passes item test key (aref sequence index) negate)
@@ -1193,8 +1265,9 @@
 (defun position-if-not (predicate sequence &key (start 0) end key from-end)
   (%seek 'position-if-not nil nil predicate nil t sequence start end from-end key))
 
-;; COUNT takes :FROM-END as the others do, and the number is the same either
-;; way.
+;; COUNT takes :FROM-END as the others do. The number is the same either
+;; way; the test and the key are asked about the last element first, which
+;; a function that counts its calls can tell.
 (defun count (item sequence &key test test-not (start 0) end key from-end)
   (%seek 'count nil t item (%test count test test-not) (if test-not t) sequence start end from-end key))
 
@@ -1880,7 +1953,10 @@
         ((or (floatp base) (not (integerp power)))
          (%power base power))
         ((< power 0)
-         (/ (expt base (- power))))
+         (if (eql base 0)
+             (error (%make-condition 'division-by-zero "division by zero"
+                                     (list 'operation 'expt 'operands (list base power))))
+             (/ (expt base (- power)))))
         ((%fixnump power)
          (let ((result 1))
            (do () ((= power 0) result)
@@ -2757,7 +2833,7 @@
          (%substring sequence start (or end (length sequence))))
         ((listp sequence)
          (unless (and (integerp start) (>= start 0) (or (null end) (integerp end)))
-           (error "~S has no part from ~S to ~S" sequence start (or end (length sequence))))
+           (%no-part sequence start end nil (or end (length sequence))))
          (let ((kept nil) (rest (nthcdr start sequence)) (index start))
            (do () ((or (null rest) (and end (>= index end))) (reverse kept))
              (setq kept (cons (car rest) kept)
@@ -2783,9 +2859,140 @@
 ;;; SETF knows a place by the function that reads it: DEFSETF names the
 ;;; function that writes it, which takes the same arguments and then the
 ;;; new value, and returns that value.
+;;;
+;;; A program can say more of a place of its own than that: how it is
+;;; read and written, in five values, which the standard calls its setf
+;;; expansion. They are the variables for the forms inside the place, those
+;;; forms, the variables for the new values, the form that writes the
+;;; place with all those variables, and the form that reads it. The
+;;; function that makes the five of a place and an environment is the
+;;; name's expander, kept under %EXPANDER: DEFINE-SETF-EXPANDER makes one
+;;; of a body, and the long form of DEFSETF one of a body that gives the
+;;; writing form alone. SETF and the macros that read a place and write it
+;;; ask for a program's expander first (%SETF, %PLACE), and keep their own
+;;; ways for the places of the language, of which GET-SETF-EXPANSION makes
+;;; the five values when a program asks.
 
-(defmacro defsetf (reader writer)
-  `(progn (%put ',reader '%writer ',writer) ',reader))
+;; A macro's lambda list without its &ENVIRONMENT and the variable behind
+;; it, and that variable, NIL for none.
+(defun %environment-of (lambda-list)
+  (let ((kept nil) (variable nil) (rest lambda-list))
+    (loop
+      (cond ((atom rest) (return (values (append (reverse kept) rest) variable)))
+            ((eq (car rest) '&environment)
+             (unless (and (consp (cdr rest)) (symbolp (cadr rest)) (cadr rest) (null variable))
+               (error "~S has an &ENVIRONMENT without the one variable that belongs behind it" lambda-list))
+             (setq variable (cadr rest)
+                   rest (cddr rest)))
+            (t (setq kept (cons (car rest) kept)
+                     rest (cdr rest)))))))
+
+;; The body of an expander: the text that says what it is for, the
+;; declarations, and the forms. A string that nothing follows is a form.
+(defun %expander-body (body)
+  (let ((text nil) (declarations nil))
+    (loop
+      (cond ((and (stringp (car body)) (cdr body) (null text))
+             (setq text (car body)))
+            ((and (consp (car body)) (eq (car (car body)) 'declare))
+             (setq declarations (append declarations (list (car body)))))
+            (t (return (values text declarations body))))
+      (setq body (cdr body)))))
+
+;; What a form that defines how a place is written does with the name:
+;; the name has the expander or the writer, never both, and DOCUMENTATION
+;; has the text once there is one (lisp/clos.lisp).
+(defun %defines-place (name expander writer text)
+  `((%put ',name '%expander ,expander)
+    (%put ',name '%writer ',writer)
+    ,@(if text `((if (fboundp 'documentation) (funcall (function (setf documentation)) ,text ',name 'setf))))
+    ',name))
+
+;; (defsetf reader writer) names the function or the macro that writes
+;; the place. (defsetf reader lambda-list (new...) form...) says it with a
+;; body, the long form: the body gets a variable for each form inside the
+;; place, as the lambda list takes them, and one for each new value, and
+;; gives the form that writes the place with them. It stands in a block
+;; of the reader's name.
+(defmacro defsetf (reader writer &rest more)
+  (if (and (listp writer) more (listp (car more)))
+      (multiple-value-bind (lambda-list environment) (%environment-of writer)
+        (multiple-value-bind (text declarations forms) (%expander-body (cdr more))
+          (let ((place (gensym)) (given (or environment (gensym))))
+            `(progn
+               ,@(%defines-place
+                  reader
+                  `(lambda (,place ,given)
+                     (declare (ignorable ,given))
+                     (%long-setf ,place
+                                 ,(length (car more))
+                                 (lambda (,@(car more) ,@lambda-list)
+                                   ,@declarations
+                                   (block ,reader ,@forms))))
+                  nil text)))))
+      `(progn ,@(%defines-place reader nil writer (car more)))))
+
+;; The five values of a place whose writing form a long DEFSETF makes:
+;; the forms inside the place are evaluated once, in order, and the
+;; function of the body is called with the variables that stand for the
+;; new values and for those forms. A keyword stands for itself, so that
+;; the lambda list can take it as one.
+(defun %long-setf (place stores maker)
+  (let ((temps nil) (forms nil) (arguments nil) (news nil))
+    (dolist (form (cdr place))
+      (if (keywordp form)
+          (setq arguments (cons form arguments))
+          (let ((temp (gensym)))
+            (setq temps (cons temp temps)
+                  forms (cons form forms)
+                  arguments (cons temp arguments)))))
+    (dotimes (i stores)
+      (setq news (cons (gensym) news)))
+    (setq arguments (reverse arguments))
+    (values (reverse temps) (reverse forms) news
+            (apply maker (append news arguments))
+            (cons (car place) arguments))))
+
+;; The function of a form and an environment that a body makes when its
+;; lambda list is a macro's: the lambda list takes the parts of the form,
+;; unevaluated, which PARTS gives of it, with the whole form behind &WHOLE
+;; and the environment behind &ENVIRONMENT, and the forms of the body
+;; stand in a block of that name. The second value is the text that says
+;; what the body is for. DEFINE-SETF-EXPANDER and DEFINE-COMPILER-MACRO
+;; make their functions this way.
+(defun %expander-function (block lambda-list body parts)
+  (multiple-value-bind (lambda-list environment) (%environment-of lambda-list)
+    (multiple-value-bind (text declarations forms) (%expander-body body)
+      (let* ((whole (and (consp lambda-list) (eq (car lambda-list) '&whole) (consp (cdr lambda-list))))
+             (form (if whole (cadr lambda-list) (gensym)))
+             (given (or environment (gensym))))
+        (values `(lambda (,form ,given)
+                   (declare (ignorable ,form ,given))
+                   (destructuring-bind ,(if whole (cddr lambda-list) lambda-list) (,parts ,form)
+                     ,@declarations
+                     (block ,block ,@forms)))
+                text)))))
+
+;; (define-setf-expander reader lambda-list form...): the forms give the
+;; five values of a place (reader ...), whose parts the lambda list takes
+;; as a macro's takes the parts of its call.
+(defmacro define-setf-expander (reader lambda-list &body body)
+  (multiple-value-bind (expander text) (%expander-function reader lambda-list body 'cdr)
+    `(progn ,@(%defines-place reader expander nil text))))
+
+;; What %PLACE makes of a place that has an expander: a form that reads
+;; the place when it is evaluated, and that SETF writes with the form
+;; which the expander gave, the variables for the new values bound around
+;; it. So every macro that takes a place apart with %PLACE and writes it
+;; with SETF knows a program's places.
+(defmacro %expanded-place (reader stores writer)
+  (declare (ignore stores writer))
+  reader)
+
+(defun %store-in (stores value writer)
+  (if (and stores (null (cdr stores)))
+      `(let ((,(car stores) ,value)) ,writer)
+      `(multiple-value-bind ,stores ,value ,writer)))
 
 ;; A place that begins with a name which has no such writer, and is no
 ;; macro's, is written by the function (SETF name): it is given the new
@@ -2819,6 +3026,11 @@
   (cond ((symbolp place) `(setq ,place ,value))
         ((atom place) (error "SETF cannot store into ~S" place))
         ((not (symbolp (car place))) (error "SETF does not know the place ~S" place))
+        ((eq (car place) '%expanded-place) (%store-in (caddr place) value (cadddr place)))
+        ((%known (car place) environment '%expander)
+         (multiple-value-bind (temps forms stores writer) (funcall (get (car place) '%expander) place environment)
+           `(let* ,(mapcar #'list temps forms)
+              ,(%store-in stores value writer))))
         ((%known (car place) environment '%writer)
          `(,(get (car place) '%writer) ,@(cdr place) ,value))
         ((%known (car place) environment '%inside)
@@ -2892,7 +3104,14 @@
 ;; not the variables that stand for them. A place that SETF knows by its
 ;; name is left as it is, as SETF leaves it.
 (defun %place (place environment)
-  (cond ((and (consp place) (symbolp (car place))
+  (cond ((and (consp place) (eq (car place) '%expanded-place))
+         (values nil place))
+        ;; A place of a program's own, with an expander.
+        ((and (consp place) (symbolp (car place)) (%known (car place) environment '%expander))
+         (multiple-value-bind (temps forms stores writer reader)
+             (funcall (get (car place) '%expander) place environment)
+           (values (mapcar #'list temps forms) (list '%expanded-place reader stores writer))))
+        ((and (consp place) (symbolp (car place))
               (or (%known (car place) environment '%writer) (%known (car place) environment '%inside)))
          (%place-parts place))
         ;; A field of the integer in a place: the place inside stays one,
@@ -2914,13 +3133,21 @@
                    ((atom place) (values nil place))
                    (t (%place-parts place)))))))
 
+;; INCF and DECF evaluate the forms inside the place, then the amount, and
+;; read the place only then (CLHS 5.1.3): (INCF X (SETF X 1)) is 2.
 (defmacro incf (place &optional (delta 1) &environment environment)
   (multiple-value-bind (bindings read) (%place place environment)
-    `(let* ,bindings (setf ,read (+ ,read ,delta)))))
+    (if (numberp delta)
+        `(let* ,bindings (setf ,read (+ ,read ,delta)))
+        (let ((by (gensym)))
+          `(let* (,@bindings (,by ,delta)) (setf ,read (+ ,read ,by)))))))
 
 (defmacro decf (place &optional (delta 1) &environment environment)
   (multiple-value-bind (bindings read) (%place place environment)
-    `(let* ,bindings (setf ,read (- ,read ,delta)))))
+    (if (numberp delta)
+        `(let* ,bindings (setf ,read (- ,read ,delta)))
+        (let ((by (gensym)))
+          `(let* (,@bindings (,by ,delta)) (setf ,read (- ,read ,by)))))))
 
 (defmacro push (item place &environment environment)
   (multiple-value-bind (bindings read) (%place place environment)
@@ -2958,6 +3185,47 @@
 (defun %gensyms (list)
   (mapcar (lambda (item) (declare (ignore item)) (gensym)) list))
 
+;; (get-setf-expansion place environment): the five values of a place.
+;; Those of a program's expander are what it gave. A place of the
+;; language's is taken apart as SETF takes it, and the form that writes
+;; it is a SETF of what is left, or the call of the function (SETF name)
+;; when that is all there is to write it with.
+(defun get-setf-expansion (place &optional environment)
+  (multiple-value-bind (bindings read) (%place place environment)
+    (let ((temps (mapcar #'car bindings)) (forms (mapcar #'cadr bindings)))
+      (if (and (consp read) (eq (car read) '%expanded-place))
+          (values temps forms (caddr read) (cadddr read) (cadr read))
+          (let ((store (gensym)))
+            (values temps forms (list store)
+                    (cond ((symbolp read) `(setq ,read ,store))
+                          ((and (consp read) (symbolp (car read))
+                                (not (%known (car read) environment '%writer))
+                                (not (%known (car read) environment '%inside))
+                                (not (%field-place-p read environment))
+                                (not (%getf-place-p read environment)))
+                           `(funcall (function (setf ,(car read))) ,store ,@(cdr read)))
+                          (t `(setf ,read ,store)))
+                    read))))))
+
+;; (define-modify-macro name lambda-list function): a macro that reads a
+;; place, calls the function with what it holds and with the arguments
+;; that the lambda list takes, and writes what comes of it back, as INCF
+;; does with +. The lambda list has &OPTIONAL and &REST and no more.
+(defmacro define-modify-macro (name lambda-list function &optional documentation)
+  (let ((place (gensym)) (environment (gensym)) (arguments nil) (rest nil) (after-rest nil))
+    (dolist (item lambda-list)
+      (cond ((eq item '&optional))
+            ((eq item '&rest) (setq after-rest t))
+            ((member item lambda-list-keywords)
+             (error "the lambda list of DEFINE-MODIFY-MACRO takes &OPTIONAL and &REST, and ~S is neither" item))
+            (after-rest (setq rest item))
+            (t (setq arguments (cons (if (consp item) (car item) item) arguments)))))
+    `(defmacro ,name (,place ,@lambda-list &environment ,environment)
+       ,@(if documentation (list documentation))
+       (multiple-value-bind (bindings read) (%place ,place ,environment)
+         (list 'let* bindings
+               (list 'setf read (list* ',function read ,@(reverse arguments) ,rest)))))))
+
 ;; PSETF is SETF with every value made before any place is written.
 (defmacro psetf (&rest pairs &environment environment)
   (let ((places nil) (forms nil))
@@ -2971,6 +3239,21 @@
         `(let* (,@bindings ,@(mapcar #'list values forms))
            ,@(mapcar (lambda (read value) `(setf ,read ,value)) reads values)
            nil)))))
+
+;; MULTIPLE-VALUE-SETQ gives each variable one of the values of a form,
+;; and answers the first of them. A name that SYMBOL-MACROLET made stands
+;; for a place, and is written as SETF writes one: the forms inside every
+;; such place are evaluated before the form with the values. Without a
+;; variable the form is evaluated all the same, for its first value.
+(defmacro multiple-value-setq (variables form &environment environment)
+  (if (null variables)
+      `(values ,form)
+      (multiple-value-bind (bindings reads) (%places variables environment)
+        (let ((values (%gensyms variables)))
+          `(let* ,bindings
+             (multiple-value-bind ,values ,form
+               ,@(mapcar (lambda (read value) `(setf ,read ,value)) reads values)
+               ,(car values)))))))
 
 ;; ROTATEF gives every place the value of the one after it, and the last
 ;; the value of the first.
@@ -3207,10 +3490,132 @@
       (unless (symbolp name)
         (error "a variable is a symbol, and ~S is none" name))
       (eval `(defvar ,name))))
+  ;; NOTINLINE keeps the compiler from a name's compiler macro everywhere,
+  ;; and INLINE lets it use the macro again (Compiler macros, below).
+  (when (or (eq (car declaration) 'notinline) (eq (car declaration) 'inline))
+    (dolist (name (cdr declaration))
+      (let ((symbol (%function-symbol name)))
+        (unless symbol
+          (error "~S is not the name of a function" name))
+        (%put symbol '%notinline (eq (car declaration) 'notinline)))))
   nil)
 
 (defmacro declaim (&rest declarations)
   `(progn ,@(mapcar (lambda (declaration) `(proclaim ',declaration)) declarations)))
+
+;;; *MACROEXPAND-HOOK*
+;;;
+;;; Every expansion goes through the function that *MACROEXPAND-HOOK*
+;;; holds: a macro's, a compiler macro's, and the one of a name that
+;;; stands for a form. The hook gets the function that expands, the form
+;;; and the environment, and what it gives is the expansion. The variable
+;;; holds FUNCALL to begin with, and the substrate and the compiler call
+;;; nothing else while it does (kernel/lisp/eval.c, lisp/compiler.lisp).
+;;; For any other hook the substrate calls %HOOKED-EXPANSION with what it
+;;; would have expanded by: a macro, a special form that expands, the
+;;; function of a macro of MACROLET's that the compiler made, or for a
+;;; name that stands for a form a list of that form. The function that
+;;; the hook gets of it expands without the hook, as the function that
+;;; MACRO-FUNCTION gives does.
+;;;
+;;; The function is made while the variable holds FUNCALL again. Before
+;;; this file is compiled the evaluator walks this function too, and its
+;;; COND is a macro call: with the hook still in force, expanding it would
+;;; come back here for the same COND, without end.
+(defun %hooked-expansion (what form environment)
+  (let ((hook *macroexpand-hook*))
+    (funcall hook
+             (let ((*macroexpand-hook* 'funcall))
+               (cond ((consp what)
+                      (let ((expansion (car what)))
+                        (lambda (form environment)
+                          (declare (ignore form environment))
+                          expansion)))
+                     ((not (%expands what)) what)
+                     ((%expander what))
+                     (t (lambda (form environment)
+                          (%expand what form environment)))))
+             form environment)))
+
+;;; Symbol macros for everybody
+;;;
+;;; (define-symbol-macro name form) makes the name stand for the form
+;;; wherever nothing binds it: SYMBOL-MACROLET for the whole world. The
+;;; name keeps a cons under %SYMBOL-MACRO, of the form as it is written
+;;; and a list of one copy of it, and a mark that says so; the evaluator,
+;;; MACROEXPAND-1 and SETQ go by the mark (kernel/lisp/eval.c), and the
+;;; compiler asks MACROEXPAND-1 (lisp/compiler.lisp). The copy is the
+;;; evaluator's, which puts the expansion of a macro call where the call
+;;; was: what is quoted in the form is not copied, since nothing expands
+;;; there. A special variable or a constant cannot be a symbol macro, and
+;;; DEFVAR, DEFPARAMETER and DEFCONSTANT refuse a name that is one.
+
+(defun %copy-form (form)
+  (if (or (atom form) (eq (car form) 'quote))
+      form
+      (cons (%copy-form (car form)) (%copy-form (cdr form)))))
+
+(defun %define-symbol-macro (name form)
+  (unless (symbolp name)
+    (error (%make-condition 'program-error
+                            (format nil "a symbol macro is a symbol, and ~S is none" name) nil)))
+  (when (clara::variable-kind name)
+    (error (%make-condition 'program-error
+                            (format nil "~S is a ~A, and cannot be a symbol macro"
+                                    name (if (eq (clara::variable-kind name) :constant) "constant" "special variable"))
+                            nil)))
+  (%put name '%symbol-macro (cons form (list (%copy-form form))))
+  (%mark-symbol-macro name)
+  name)
+
+(defmacro define-symbol-macro (name form)
+  `(%define-symbol-macro ',name ',form))
+
+;;; Compiler macros
+;;;
+;;; A compiler macro is another way to write the call of a function, for
+;;; the compiler alone: (define-compiler-macro name lambda-list form...)
+;;; makes a function of a form and an environment that gives the form to
+;;; compile in the call's place, or the call itself when it has nothing
+;;; better. The compiler asks it where it meets a call of the name's
+;;; function for everybody, (name ...) or (funcall #'name ...), unless a
+;;; declaration says NOTINLINE there, or PROCLAIM said it for the whole
+;;; world and no declaration there says INLINE (lisp/compiler.lisp); the
+;;; evaluator never does. So the form that it gives has to mean what the
+;;; call means.
+;;; The function is kept with the symbol whose function the name stands
+;;; for, which is the name itself, or for (SETF name) the symbol that the
+;;; function of that name lives in.
+
+(defun %compiler-macro-symbol (name)
+  (or (%function-symbol name) (error "~S is not the name of a function" name)))
+
+(defun compiler-macro-function (name &optional environment)
+  (declare (ignore environment))
+  (get (%compiler-macro-symbol name) '%compiler-macro))
+
+(defun (setf compiler-macro-function) (function name &optional environment)
+  (declare (ignore environment))
+  (unless (or (null function) (functionp function))
+    (error "the compiler macro of ~S is to be ~S: a function can be, or NIL for none" name function))
+  (%put (%compiler-macro-symbol name) '%compiler-macro function)
+  function)
+
+;; The arguments of a call as a compiler macro is given it: those of
+;; (name argument...), and those of (funcall #'name argument...).
+(defun %call-arguments (form)
+  (if (and (eq (car form) 'funcall) (consp (cdr form)))
+      (cddr form)
+      (cdr form)))
+
+(defmacro define-compiler-macro (name lambda-list &body body)
+  (multiple-value-bind (expander text)
+      (%expander-function (if (consp name) (cadr name) name) lambda-list body '%call-arguments)
+    `(progn
+       (funcall (function (setf compiler-macro-function)) ,expander ',name)
+       ,@(if text `((if (fboundp 'documentation)
+                        (funcall (function (setf documentation)) ,text ',name 'compiler-macro))))
+       ',name)))
 
 ;; PROGV binds variables that are known only as the program runs: the
 ;; symbols of one list, dynamically, to the values of another, for as long
@@ -3820,6 +4225,11 @@
   (:report %said))
 (define-condition simple-error (simple-condition error) ())
 (define-condition simple-warning (simple-condition warning) ())
+;; A STYLE-WARNING is a warning about how a program is written, which a
+;; handler can tell from a warning that matters and muffle by itself.
+;; Nothing of the system signals one: a program does, and COMPILE-FILE
+;; counts it apart.
+(define-condition style-warning (warning) ())
 (define-condition type-error (error)
   ((datum :initarg :datum :reader type-error-datum)
    (expected-type :initarg :expected-type :reader type-error-expected-type)))
@@ -3830,7 +4240,29 @@
   ((name :initarg :name :reader cell-error-name)))
 (define-condition unbound-variable (cell-error) ())
 (define-condition undefined-function (cell-error) ())
-(define-condition arithmetic-error (error) ())
+;; An ARITHMETIC-ERROR keeps the function that failed and the numbers that
+;; it had. The substrate fills both for a division by zero in /, FLOOR,
+;; TRUNCATE, CEILING, ROUND, their four kin with an F, MOD and REM
+;; (lisp_division_by_zero, kernel/lisp/eval.c), and EXPT for zero to a
+;; negative power; for every other arithmetic error both are NIL. The two
+;; readers are written by hand, since the substrate makes its overflows
+;; with no slots at all, and a reader that DEFINE-CONDITION writes fails on
+;; a slot that is not there.
+(define-condition arithmetic-error (error)
+  ((operation :initarg :operation :initform nil)
+   (operands :initarg :operands :initform nil)))
+
+(defun %arithmetic-slot (condition name)
+  (unless (let ((type (%type-of condition)))
+            (and (symbolp type) (%of-type type 'arithmetic-error)))
+    (error 'type-error :datum condition :expected-type 'arithmetic-error))
+  (cadr (%supplied (%condition-slots condition) name)))
+
+(defun arithmetic-error-operation (condition)
+  (%arithmetic-slot condition 'operation))
+
+(defun arithmetic-error-operands (condition)
+  (%arithmetic-slot condition 'operands))
 (define-condition division-by-zero (arithmetic-error) ())
 (define-condition floating-point-overflow (arithmetic-error) ())
 (define-condition floating-point-invalid-operation (arithmetic-error) ())
@@ -4166,14 +4598,9 @@
 ;; the variable itself would be taken for the standard's value.
 ;;
 ;; :PRETTY, :LINES, :MISER-WIDTH, :RIGHT-MARGIN and :PPRINT-DISPATCH are the
-;; pretty printer's (lisp/pprint.lisp). The sixteenth, :CIRCLE, speaks to a
-;; printer that looks for what it meets twice (issue #439): NIL is how
-;; this printer writes, so NIL is taken and anything else is refused.
+;; pretty printer's (lisp/pprint.lisp), and :CIRCLE is *PRINT-CIRCLE*.
 ;;
 ;; %WRITTEN writes to STREAM, or gives the text when there is none.
-(defun %unwritten (who keyword value words)
-  (if value
-      (error "~A ~A, which ~S ~S is for" who words keyword value)))
 
 (defun %written (object stream array base letters circle escape gensym length level lines miser-width
                  pprint-dispatch pretty radix readably right-margin who)
@@ -4198,8 +4625,8 @@
       (%type-error level '(or null (integer 0))
                    "~A writes as deep as an integer from 0 on says, or all the way for NIL, and ~S is neither"
                    who level))
-  (%unwritten who :circle circle "does not look for what an object holds twice")
-  (let ((*print-array* array) (*print-base* base) (*print-case* letters) (*print-escape* escape)
+  (let ((*print-array* array) (*print-base* base) (*print-case* letters) (*print-circle* circle)
+        (*print-escape* escape)
         (*print-gensym* gensym) (*print-length* length) (*print-level* level) (*print-radix* radix)
         (*print-readably* readably) (*print-lines* lines) (*print-miser-width* miser-width)
         (*print-pprint-dispatch* pprint-dispatch) (*print-pretty* pretty) (*print-right-margin* right-margin))
@@ -4214,7 +4641,7 @@
           ((or escape readably) (prin1-to-string object))
           (t (princ-to-string object)))))
 
-(defun write-to-string (object &key (array *print-array*) (base *print-base*) (case *print-case*) circle
+(defun write-to-string (object &key (array *print-array*) (base *print-base*) (case *print-case*) (circle *print-circle*)
                                     (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
                                     (level *print-level*) (lines *print-lines*) (miser-width *print-miser-width*)
                                     (pprint-dispatch *print-pprint-dispatch*) (pretty *print-pretty*)
@@ -4223,7 +4650,7 @@
   (%written object nil array base case circle escape gensym length level lines miser-width pprint-dispatch pretty
             radix readably right-margin 'write-to-string))
 
-(defun write (object &key stream (array *print-array*) (base *print-base*) (case *print-case*) circle
+(defun write (object &key stream (array *print-array*) (base *print-base*) (case *print-case*) (circle *print-circle*)
                           (escape *print-escape*) (gensym *print-gensym*) (length *print-length*)
                           (level *print-level*) (lines *print-lines*) (miser-width *print-miser-width*)
                           (pprint-dispatch *print-pprint-dispatch*) (pretty *print-pretty*)
@@ -4295,14 +4722,18 @@
       left)))
 
 ;; What is written reaches its stream at once, so there is nothing to
-;; finish, and nothing that could still be taken back. A stream of bytes
-;; has nothing to finish either.
+;; finish, and nothing that could still be taken back. A file is the one
+;; exception: its stream keeps what is written until CLOSE, so FINISH-OUTPUT
+;; and FORCE-OUTPUT write the file as it stands, and the stream stays open
+;; (%WRITE-NOW, below).
 (defun finish-output (&optional stream)
   (or (%bytes-p stream) (%output stream))
+  (%write-now stream)
   nil)
 
 (defun force-output (&optional stream)
   (or (%bytes-p stream) (%output stream))
+  (%write-now stream)
   nil)
 
 (defun clear-output (&optional stream)
@@ -4367,7 +4798,8 @@
     (%type-error string 'string "a string stream reads from a string, and ~S is not one" string))
   (let ((end (or end (length string))))
     (unless (and (integerp start) (integerp end) (<= 0 start end (length string)))
-      (error "the characters from ~S to ~S are no part of ~S" start end string))
+      (let ((wrong (%wrong-bound start end (length string))))
+        (%type-error (car wrong) (cadr wrong) "the characters from ~S to ~S are no part of ~S" start end string)))
     (make-%stream :text (if (simple-string-p string) string (subseq string 0))
                   :at start :end end :kind 'string-stream :of start)))
 
@@ -4531,7 +4963,7 @@
       (if (or (< (%stream-at stream) (%stream-end stream)) (%waits stream))
           (let* ((at (%stream-at stream)) (character (char (%stream-text stream) at)))
             (when (cond ((null peek-type) t)
-                        ((eq peek-type t) (not (%blank-p character)))
+                        ((eq peek-type t) (not (%whitespace-p character)))
                         (t (char= character peek-type)))
               (return character))
             (%read-to stream (1+ at)))
@@ -4755,6 +5187,53 @@
 (defun echo-stream-output-stream (stream)
   (cdr (%made-of stream 'echo-stream)))
 
+;;; DRIBBLE: the record of a prompt
+;;;
+;;; (dribble "file") begins a record: what the prompt reads and what is
+;;; written there go into the file as well, behind what the file has.
+;;; (dribble) ends the record. A prompt reads lines from *STANDARD-INPUT*
+;;; and writes to *STANDARD-OUTPUT* (lisp/listener.lisp), so the record is
+;;; two streams in the place of those two. One writes what it is given to
+;;; the stream that was there and to the file. The other reads a line from
+;;; the stream that was there and writes it to the file. A line that was
+;;; typed ended with a new line, so the first stream begins a line after
+;;; it, as the terminal does, and FRESH-LINE adds none.
+;;;
+;;; The two take the place of the others where the caller has them: for
+;;; the prompt of a window, which binds both, in that window alone. What
+;;; reaches the terminal another way is not in the record: the lines of
+;;; the debugger and a warning.
+;;;
+;;; %DRIBBLES has, for every record that is open, the two streams, the
+;;; file, and the two streams that were there before.
+(defvar %dribbles nil)
+
+(defun dribble (&optional pathname &key (if-exists :append))
+  (let ((record (assoc *standard-output* %dribbles)))
+    (when record
+      (setq *standard-output* (nth 3 record)
+            *standard-input* (nth 4 record)
+            %dribbles (remove record %dribbles))
+      (close (nth 2 record)))
+    (when pathname
+      (let* ((file (open pathname :direction :output :if-exists if-exists :if-does-not-exist :create))
+             (output *standard-output*)
+             (input *standard-input*)
+             (both (make-%stream :write (lambda (string)
+                                          (write-string string output)
+                                          (write-string string file))))
+             (typed (make-%stream :text ""
+                                  :read (lambda ()
+                                          (let ((line (read-line input nil)))
+                                            (when line
+                                              (write-line line file)
+                                              (setf (%stream-fresh both) t))
+                                            line)))))
+        (setq %dribbles (cons (list both typed file output input) %dribbles)
+              *standard-output* both
+              *standard-input* typed)))
+    (values)))
+
 ;;; What a stream says of itself
 
 (defun open-stream-p (stream)
@@ -4794,25 +5273,44 @@
 
 ;;; Readtables
 ;;;
-;;; A readtable says how the reader takes the characters of a text. Here it
-;;; says one thing: what becomes of the letters of a name that nothing
-;;; escaped (READTABLE-CASE). The reader asks as it makes a symbol of a
-;;; token, and the printer as it writes one (lisp_letters in
-;;; kernel/lisp/read.c, print_name in kernel/lisp/print.c). Every character
-;;; means what the reader in C takes it to mean: no function gives one
-;;; another meaning yet. The structure has one slot. read.c and print.c
-;;; know it by its name and that slot, so the three change together.
+;;; A readtable says how the reader takes the characters of a text. It
+;;; says two things. One is what becomes of the letters of a name that
+;;; nothing escaped (READTABLE-CASE): the reader asks as it makes a symbol
+;;; of a token, and the printer as it writes one (lisp_letters in
+;;; kernel/lisp/read.c, print_name in kernel/lisp/print.c). The other is
+;;; what single characters mean, where that is not what the standard says
+;;; (SET-MACRO-CHARACTER, SET-SYNTAX-FROM-CHAR and the functions of a
+;;; dispatching macro character). SYNTAX is NIL in a readtable that says
+;;; nothing of the kind. Otherwise it is a vector of 129: an entry for
+;;; each character of ASCII, and then a list of (character . entry) for
+;;; the others. An entry is
+;;;
+;;;   NIL                    the character means what the standard says
+;;;   a character            it means what that character means in the standard
+;;;   (x . non-terminating)  a macro character: x is one of ( ) ' " ; ` , #, whose work the reader does
+;;;                          itself, or the function that does it
+;;;   a vector of four       a dispatching macro character: whether it is non-terminating, a list of
+;;;                          (sub-character . function), whether the other sub-characters mean what they
+;;;                          mean after a #, and the function that GET-MACRO-CHARACTER gives for it, once
+;;;                          it was asked for
+;;;
+;;; The reader is the one in C, and asks the table at every character
+;;; (meaning_under in read.c). It reads a text and not a stream, so for a
+;;; function of Lisp's it calls %READER-MACRO below, which makes the stream
+;;; that the function reads on from. The structure has two slots. read.c
+;;; and print.c know it by its name and those slots, so the three change
+;;; together.
 ;;;
 ;;; *READTABLE* begins with a readtable that a program may change. The
 ;;; standard readtable is another: WITH-STANDARD-IO-SYNTAX binds it,
 ;;; (COPY-READTABLE NIL) copies it, and nothing changes it.
 
-(defstruct (readtable (:conc-name %readtable-) (:constructor %make-readtable (letters)) (:copier nil)
+(defstruct (readtable (:conc-name %readtable-) (:constructor %make-readtable (letters syntax)) (:copier nil)
                       (:predicate readtablep))
-  letters)
+  letters syntax)
 
-(defvar %standard-readtable (%make-readtable :upcase))
-(defvar *readtable* (%make-readtable :upcase))
+(defvar %standard-readtable (%make-readtable :upcase nil))
+(defvar *readtable* (%make-readtable :upcase nil))
 
 (defun %the-readtable (object)
   (unless (readtablep object)
@@ -4838,10 +5336,262 @@
 ;; A readtable like FROM, which is the one in *READTABLE* unless another is
 ;; given, and the standard one for NIL: a new one, or TO made like FROM.
 (defun copy-readtable (&optional (from *readtable*) to)
-  (let ((how (%readtable-letters (if from (%the-readtable from) %standard-readtable))))
+  (let* ((from (if from (%the-readtable from) %standard-readtable))
+         (how (%readtable-letters from))
+         (syntax (%copy-syntax (%readtable-syntax from))))
     (cond (to (setf (readtable-case to) how)
+              (setf (%readtable-syntax to) syntax)
               to)
-          (t (%make-readtable how)))))
+          (t (%make-readtable how syntax)))))
+
+;; An entry of a readtable's table, and the table, made again: what one
+;; readtable is told later, the other is not.
+(defun %copy-entry (entry)
+  (cond ((consp entry) (cons (car entry) (cdr entry)))
+        ((vectorp entry) (vector (svref entry 0) (copy-alist (svref entry 1)) (svref entry 2) nil))
+        (t entry)))
+
+(defun %copy-syntax (syntax)
+  (when syntax
+    (let ((copy (make-array 129 :initial-element nil)))
+      (dotimes (code 128)
+        (setf (svref copy code) (%copy-entry (svref syntax code))))
+      (setf (svref copy 128)
+            (mapcar (lambda (pair) (cons (car pair) (%copy-entry (cdr pair)))) (svref syntax 128)))
+      copy)))
+
+;; A readtable designator: NIL is the standard readtable.
+(defun %readtable-of (readtable)
+  (if readtable (%the-readtable readtable) %standard-readtable))
+
+(defun %the-syntax-character (object)
+  (unless (characterp object)
+    (%type-error object 'character "a readtable says what a character means, and ~S is not one" object))
+  object)
+
+;; What READTABLE says of CHARACTER: an entry, as above.
+(defun %syntax-entry (readtable character)
+  (let ((syntax (%readtable-syntax readtable)) (code (char-code character)))
+    (cond ((null syntax) nil)
+          ((< code 128) (svref syntax code))
+          (t (cdr (assoc character (svref syntax 128)))))))
+
+(defun %set-syntax-entry (readtable character entry)
+  (if (eq readtable %standard-readtable)
+      (error "the standard readtable is not to be changed: COPY-READTABLE makes one that can be"))
+  (let ((syntax (or (%readtable-syntax readtable)
+                    (setf (%readtable-syntax readtable) (make-array 129 :initial-element nil))))
+        (code (char-code character)))
+    (if (< code 128)
+        (setf (svref syntax code) entry)
+        (let ((pair (assoc character (svref syntax 128))))
+          (if pair
+              (setf (cdr pair) entry)
+              (setf (svref syntax 128) (cons (cons character entry) (svref syntax 128))))))
+    entry))
+
+;; A blank under the readtable in *READTABLE*: what PEEK-CHAR passes over
+;; when it is asked to, and what READ takes along behind a form.
+(defun %whitespace-p (character)
+  (let ((entry (and (readtablep *readtable*) (%syntax-entry *readtable* character))))
+    (cond ((null entry) (%blank-p character))
+          ((characterp entry) (%blank-p entry))
+          (t nil))))
+
+;; The macro characters of the standard readtable, each with the name of
+;; the function that GET-MACRO-CHARACTER gives for it. The reader does the
+;; work of the eight itself and calls none of these. They are for a
+;; program that hands the work to another character, as in
+;; (SET-MACRO-CHARACTER #\! (GET-MACRO-CHARACTER #\')), which the table
+;; then says as (#\' . NIL); and for one that calls such a function from a
+;; function of its own, which then reads on from the stream as if the
+;; character had just been read (%READ-AS). They are functions with names,
+;; and the list has the names: lisp/boot.lisp is loaded twice when a
+;; machine starts from its files, and a function that the first load made
+;; and a list kept would be one that the evaluator still walks.
+(defvar %standard-macros
+  '((#\( . %read-as-open) (#\) . %read-as-close) (#\' . %read-as-quote) (#\" . %read-as-double-quote)
+    (#\; . %read-as-semicolon) (#\` . %read-as-backquote) (#\, . %read-as-comma) (#\# . %read-as-sharp)))
+
+(defun %read-as-open (stream char) (declare (ignore char)) (%read-as stream #\())
+(defun %read-as-close (stream char) (declare (ignore char)) (%read-as stream #\)))
+(defun %read-as-quote (stream char) (declare (ignore char)) (%read-as stream #\'))
+(defun %read-as-double-quote (stream char) (declare (ignore char)) (%read-as stream #\"))
+(defun %read-as-semicolon (stream char) (declare (ignore char)) (%read-as stream #\;))
+(defun %read-as-backquote (stream char) (declare (ignore char)) (%read-as stream #\`))
+(defun %read-as-comma (stream char) (declare (ignore char)) (%read-as stream #\,))
+(defun %read-as-sharp (stream char) (declare (ignore char)) (%read-as stream #\#))
+
+;; The standard macro character whose function FUNCTION is, by its name or
+;; as the function itself, or NIL.
+(defun %standard-macro-of (function)
+  (dolist (pair %standard-macros)
+    (if (or (eq function (cdr pair)) (eq function (symbol-function (cdr pair))))
+        (return (car pair)))))
+
+;; What the standard macro character STANDARD begins, read from STREAM,
+;; which stands behind the character. A comment gives no value.
+(defun %read-as (stream standard)
+  (cond ((char= standard #\;)
+         (read-line stream nil)
+         (values))
+        ((and (char= standard #\#) (eql (peek-char nil stream nil) #\|))
+         (read-char stream)
+         (%pass-comment stream)
+         (values))
+        (t (%read stream t nil t (string standard)))))
+
+;; The function that GET-DISPATCH-MACRO-CHARACTER gives for a sub-character
+;; that means something after a # in the standard, or NIL. It reads on
+;; from the stream as if the #, the number and the sub-character had just
+;; been read. It is made at every call: nothing keeps it, for the reason
+;; above.
+(defun %standard-dispatch (sub)
+  (when (find sub "\\'(*:.BOXRCASP=#+-|")
+    (lambda (stream char number)
+      (declare (ignore char))
+      (%read-sharp stream sub number))))
+
+(defun %read-sharp (stream sub number)
+  (cond ((char= sub #\|)
+         (%pass-comment stream)
+         (values))
+        (t (%read stream t nil t (if number
+                                     (%string-append "#" (princ-to-string number) (string sub))
+                                     (%string-append "#" (string sub)))))))
+
+;; The function of a macro character and whether the character is
+;; non-terminating, which is to say that it may stand inside a name: NIL
+;; and NIL for a character that is none.
+(defun get-macro-character (char &optional (readtable *readtable*))
+  (let ((entry (%syntax-entry (%readtable-of readtable) (%the-syntax-character char))))
+    (cond ((consp entry)
+           (values (if (characterp (car entry)) (cdr (assoc (car entry) %standard-macros)) (car entry))
+                   (cdr entry)))
+          ((vectorp entry)
+           (values (or (svref entry 3)
+                       (setf (svref entry 3)
+                             (lambda (stream char) (declare (ignore char)) (%read-dispatch stream entry))))
+                   (svref entry 0)))
+          (t (let ((pair (assoc (or entry char) %standard-macros)))
+               (if pair
+                   (values (cdr pair) (char= (car pair) #\#))
+                   (values nil nil)))))))
+
+;; CHAR is a macro character from here on: the reader calls NEW-FUNCTION
+;; with the stream and the character when it comes to one, and what the
+;; function gives is what was read; no value, and the reader goes on as
+;; after a comment. With NON-TERMINATING-P the character may stand inside
+;; a name, as # does.
+(defun set-macro-character (char new-function &optional non-terminating-p (readtable *readtable*))
+  (%the-syntax-character char)
+  (unless (or (functionp new-function) (and new-function (symbolp new-function)))
+    (%type-error new-function '(or function symbol)
+                 "the reader calls a function for a macro character, and ~S is not one" new-function))
+  (%set-syntax-entry (%readtable-of readtable) char
+                     (cons (or (%standard-macro-of new-function) new-function) (and non-terminating-p t)))
+  t)
+
+;; CHAR is a dispatching macro character from here on, with no function
+;; for any sub-character yet.
+(defun make-dispatch-macro-character (char &optional non-terminating-p (readtable *readtable*))
+  (%set-syntax-entry (%readtable-of readtable) (%the-syntax-character char)
+                     (vector (and non-terminating-p t) nil nil nil))
+  t)
+
+;; What READTABLE has for the dispatching macro character DISP-CHAR: a
+;; vector of four, which is made here for a character that means what #
+;; means in the standard and has been told nothing more.
+(defun %dispatch-entry (readtable disp-char)
+  (let ((entry (%syntax-entry readtable (%the-syntax-character disp-char))))
+    (cond ((vectorp entry) entry)
+          ((eql (cond ((null entry) disp-char) ((characterp entry) entry) (t (car entry))) #\#)
+           (vector (if (consp entry) (cdr entry) t) nil t nil))
+          (t (error "~S is not a dispatching macro character" disp-char)))))
+
+;; A sub-character as the reader looks for it: a small letter of ASCII
+;; counts as its capital (kernel/lisp/read.c).
+(defun %sub-character (sub-char)
+  (%the-syntax-character sub-char)
+  (if (char<= #\a sub-char #\z) (char-upcase sub-char) sub-char))
+
+;; The function that the reader calls for SUB-CHAR after DISP-CHAR, with
+;; the stream, the sub-character and the number that stood between the
+;; two, or NIL. NIL for NEW-FUNCTION takes the function away again.
+(defun set-dispatch-macro-character (disp-char sub-char new-function &optional (readtable *readtable*))
+  (let* ((readtable (%readtable-of readtable))
+         (entry (%dispatch-entry readtable disp-char))
+         (sub (%sub-character sub-char)))
+    (if (digit-char-p sub)
+        (error "~S is a digit, which is part of the number after ~S and no sub-character" sub-char disp-char))
+    (unless (or (null new-function) (functionp new-function) (symbolp new-function))
+      (%type-error new-function '(or function symbol)
+                   "the reader calls a function for a sub-character, and ~S is not one" new-function))
+    (%set-syntax-entry readtable disp-char entry)
+    (let ((pair (assoc sub (svref entry 1))))
+      (if pair
+          (setf (cdr pair) new-function)
+          (setf (svref entry 1) (cons (cons sub new-function) (svref entry 1)))))
+    t))
+
+(defun get-dispatch-macro-character (disp-char sub-char &optional (readtable *readtable*))
+  (let* ((entry (%dispatch-entry (%readtable-of readtable) disp-char))
+         (sub (%sub-character sub-char))
+         (pair (assoc sub (svref entry 1))))
+    (cond ((and pair (cdr pair)))
+          ((svref entry 2) (%standard-dispatch sub)))))
+
+;; What a dispatching macro character does, as a function: GET-MACRO-CHARACTER
+;; gives one for it that calls this with the character's entry, so the
+;; function goes on knowing the sub-characters when a program gives it to
+;; another character. The number and the sub-character are read from the
+;; stream. A sub-character that has no function of its own means what it
+;; means after a #, where the entry says so.
+(defun %read-dispatch (stream entry)
+  (let ((number nil) (sub (read-char stream t nil t)))
+    (loop
+      (let ((digit (digit-char-p sub)))
+        (unless digit
+          (return))
+        (setq number (+ (* 10 (or number 0)) digit)
+              sub (read-char stream t nil t))))
+    (let ((function (cdr (assoc (%sub-character sub) (svref entry 1)))))
+      (cond (function (funcall function stream sub number))
+            ((svref entry 2) (%read-sharp stream sub number))
+            (t (error (%make-condition 'reader-error
+                                       (format nil "a dispatching macro character has no function for ~S" sub)
+                                       (list 'stream stream))))))))
+
+;; TO-CHAR means in TO-READTABLE what FROM-CHAR means in FROM-READTABLE,
+;; the standard one unless another is given: a blank, an escape, a
+;; character of a name, or a macro character with its function, and with
+;; all the functions of its sub-characters when it is a dispatching one.
+;; What a character is inside a name stays with it: a colon still parts a
+;; package from a name, and a blank that is made a character of a name is
+;; one that no name can have (CLHS 2.1.4.2).
+(defun set-syntax-from-char (to-char from-char &optional (to-readtable *readtable*) from-readtable)
+  (%the-syntax-character to-char)
+  (let ((entry (%syntax-entry (%readtable-of from-readtable) (%the-syntax-character from-char))))
+    (%set-syntax-entry (%the-readtable to-readtable) to-char
+                       (cond (entry (%copy-entry entry))
+                             ((char= to-char from-char) nil)
+                             (t from-char))))
+  t)
+
+;; What the reader makes of `#3(a ,b), a vector with a number before it
+;; inside a backquote (backquoted_vector,
+;; kernel/lisp/read.c): the vector of that length that begins with the
+;; items of the list and has the last of them in the places that are left,
+;; as #3(a b) is read.
+(defun %vector-of-length (length list)
+  (let ((given (length list)))
+    (cond ((> given length)
+           (error "a vector of ~S items was written with ~S in it" length given))
+          ((and (= given 0) (> length 0))
+           (error "a vector that is to have ~S items, and nothing to fill it with" length))
+          (t (let ((vector (make-array length :initial-element (car (last list)))))
+               (replace vector list)
+               vector)))))
 
 ;; Whether the reader evaluates the form after a #. (kernel/lisp/read.c).
 ;; Whoever reads a text that is nobody's program, what came over a network
@@ -4863,10 +5613,10 @@
 
 ;; The variables that say how the reader reads and the printer writes, as
 ;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; nineteen here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
+;; twenty here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
 ;; run, *READTABLE* is the standard readtable, *READ-EVAL* is T,
 ;; *READ-SUPPRESS* is NIL, and *READ-BASE* and *PRINT-BASE* are 10. The
-;; printer's other eight are as they are when the system starts, but for
+;; printer's other nine are as they are when the system starts, but for
 ;; one: *PRINT-READABLY* is T, so the body writes what reads back or fails
 ;; with PRINT-NOT-READABLE. That is what the macro is for: a text that is
 ;; written inside it is read back the same inside it, whatever the program
@@ -4875,15 +5625,14 @@
 ;; *PRINT-MISER-WIDTH* and *PRINT-RIGHT-MARGIN* are NIL, and
 ;; *PRINT-PPRINT-DISPATCH* is the table that the pretty printer begins
 ;; with, which SET-PPRINT-DISPATCH refuses to change.
-;; What the other two would say, this printer and this reader do in the
-;; standard's way whatever is bound: nothing is looked for that an object
-;; holds twice, and a float with no letter is a single one (issues #439
-;; and #408).
+;; What one more would say, this reader does in the standard's way
+;; whatever is bound: a float with no letter is a single one (issue #408).
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
          (*print-array* t)
          (*print-base* 10)
          (*print-case* :upcase)
+         (*print-circle* nil)
          (*print-escape* t)
          (*print-gensym* t)
          (*print-length* nil)
@@ -5405,10 +6154,43 @@
 ;; pathname are merged with it first; a stream was opened with a name that
 ;; was merged then. A logical pathname is translated.
 (defun %file-name (name)
-  (if (and (stringp name) (eq *default-pathname-defaults* %no-defaults)
-           (not (%logical-prefix name 0 (length name))))
-      name
-      (%physical-text (%file-pathname name))))
+  (%without-up
+   (if (and (stringp name) (eq *default-pathname-defaults* %no-defaults)
+            (not (%logical-prefix name 0 (length name))))
+       name
+       (%physical-text (%file-pathname name)))))
+
+;; A name without its ".." parts: each goes together with the directory
+;; before it, so "/a/b/../c.txt" is "/a/c.txt". No directory of a disk
+;; lists an entry "..", and a file system is asked for the name that is
+;; left. A ".." with no directory before it would lead above the top of
+;; its volume, which is a FILE-ERROR. A pathname keeps its :UP, and so
+;; does what MERGE-PATHNAMES makes: only the name that goes to the file
+;; system loses it.
+(defun %without-up (text)
+  (if (not (search ".." text))
+      text
+      (let* ((length (length text))
+             (slash (position #\/ text))
+             (colon (position #\: text :end (or slash length)))
+             (start (if colon (1+ colon) 0))
+             (kept nil)
+             (up nil))
+        (dolist (part (%name-parts text start))
+          (cond ((not (string= part "..")) (setq kept (cons part kept)))
+                ((null kept)
+                 (%file-error text "~A leads above the top of its volume: it has a .. with no directory before it"
+                              text))
+                (t (setq kept (cdr kept) up t))))
+        (if (not up)
+            text
+            (let ((name (%string-append (subseq text 0 start)
+                                        (if (and (< start length) (char= (char text start) #\/)) "/" ""))))
+              (do ((rest (reverse kept) (cdr rest))) ((null rest))
+                (setq name (%string-append name (car rest) (if (cdr rest) "/" ""))))
+              (if (and kept (char= (char text (1- length)) #\/))
+                  (%string-append name "/")
+                  name))))))
 
 ;; The pathname that a file function was given, with what it leaves out
 ;; filled in: a logical pathname is still one.
@@ -5482,7 +6264,8 @@
     (if (stringp thing)
         (let ((end (or end (length thing))))
           (unless (and (integerp start) (integerp end) (<= 0 start end (length thing)))
-            (error "the characters from ~S to ~S are no part of ~S" start end thing))
+            (let ((wrong (%wrong-bound start end (length thing))))
+              (%type-error (car wrong) (cadr wrong) "the characters from ~S to ~S are no part of ~S" start end thing)))
           (let* ((colon (%logical-prefix thing start end))
                  (beside (or host
                              (and (null colon) (stringp (%pathname-host defaults))
@@ -6104,7 +6887,7 @@
                         (remove-duplicates found :test #'string= :from-end t)
                         found)))))))
 
-;; What a stream that OPEN made knows of its file is a vector of seven, in
+;; What a stream that OPEN made knows of its file is a vector of eight, in
 ;; the stream's slot OF:
 ;;
 ;;   0  the pathname that it was opened with
@@ -6113,6 +6896,8 @@
 ;;   2  true when those integers can be negative
 ;;   3  NIL for a stream that is read, T for one that is written to, and
 ;;      :IO for one that is both
+;;   7  for a stream that is written to, the function that writes the file
+;;      with what the stream holds now (FINISH-OUTPUT), and otherwise NIL
 ;;
 ;; and then, for a stream of bytes:
 ;;
@@ -6139,6 +6924,17 @@
 ;; type has integers below zero: one byte, two, four or eight, and for a
 ;; longer integer as many as it needs. NIL for a type of characters.
 (defun %element-width (type)
+  (multiple-value-bind (bits signed) (%element-bits type type)
+    (if bits
+        (values (cond ((<= bits 8) 1) ((<= bits 16) 2) ((<= bits 32) 4) ((<= bits 64) 8) (t (ceiling bits 8)))
+                signed))))
+
+;; How many bits an integer of a type takes, the sign among them, and
+;; whether the type has integers below zero. NIL for a type of characters.
+;; An OR of such types takes what its widest part takes, and a bit more
+;; when another part brings the sign. WHOLE is the type that OPEN was
+;; given, for the words of a refusal.
+(defun %element-bits (type whole)
   (let ((bits nil) (signed nil))
     (cond ((or (eq type :default) (eq type 'character) (eq type 'base-char) (eq type 'standard-char)))
           ((or (eq type 'unsigned-byte) (eq type 'bit)) (setq bits 8))
@@ -6152,11 +6948,22 @@
                 (consp (cddr type)) (integerp (caddr type)) (null (cdddr type)))
            (setq signed (minusp (cadr type))
                  bits (+ (max (integer-length (cadr type)) (integer-length (caddr type))) (if signed 1 0))))
-          (t (error "OPEN makes a stream of characters or of integers that have a size, such as (UNSIGNED-BYTE 8), and ~S is neither"
-                    type)))
-    (if bits
-        (values (cond ((<= bits 8) 1) ((<= bits 16) 2) ((<= bits 32) 4) ((<= bits 64) 8) (t (ceiling bits 8)))
-                signed))))
+          ((and (consp type) (eq (car type) 'or) (consp (cdr type)))
+           (let ((widest 0))
+             (dolist (part (cdr type))
+               (multiple-value-bind (part-bits part-signed) (%element-bits part whole)
+                 (unless part-bits
+                   (%element-refused whole))
+                 (if part-signed (setq signed t))
+                 ;; Without a sign of its own a part needs one bit more beside a part that has one.
+                 (setq widest (max widest (if part-signed part-bits (1+ part-bits))))))
+             (setq bits (if signed widest (1- widest)))))
+          (t (%element-refused whole)))
+    (values bits signed)))
+
+(defun %element-refused (type)
+  (error "OPEN makes a stream of characters or of integers that have a size, such as (UNSIGNED-BYTE 8), and ~S is neither"
+         type))
 
 ;; The type of the integers of a stream of bytes, from what it knows of its
 ;; file.
@@ -6196,6 +7003,7 @@
                                        (setf (%stream-parts stream) (cons string (%stream-parts stream)))))
           (%stream-close stream) (lambda ()
                                    (%as-file-error name (%write-file name (get-output-stream-string stream)))))
+    (%set-aref state 7 (lambda () (%as-file-error name (%write-file name (%written-text stream)))))
     stream))
 
 ;; Everything that was written to such a stream, as one string, which is
@@ -6255,6 +7063,7 @@
           ;; CLOSE takes the text from the stream first: the one here is what was read and written.
           (%stream-close stream) (lambda ()
                                    (%as-file-error name (%write-file name text))))
+    (%set-aref state 7 (lambda () (%as-file-error name (%write-file name text))))
     stream))
 
 ;; A stream of bytes for the file of a name. With LOAD it begins with the
@@ -6266,10 +7075,21 @@
     (%set-aref state 4 buffer)
     (%set-aref state 5 (length buffer))
     (%set-aref state 6 (if at-end (length buffer) 0))
-    (if (aref state 3)
-        (setf (%stream-close stream) (lambda ()
-                                       (%as-file-error name (%write-bytes name (aref state 4) (aref state 5))))))
+    (when (aref state 3)
+      (setf (%stream-close stream) (lambda ()
+                                     (%as-file-error name (%write-bytes name (aref state 4) (aref state 5)))))
+      (%set-aref state 7 (%stream-close stream)))
     stream))
+
+;; FINISH-OUTPUT and FORCE-OUTPUT on a stream that OPEN made, or one that
+;; leads to it: the file is written with what the stream holds now, as
+;; CLOSE would write it, and the stream stays open. So a second stream
+;; reads what the first wrote, and a CLOSE with :ABORT afterwards leaves
+;; the file as it was written here. The file is written whole each time.
+(defun %write-now (stream)
+  (let ((file (%file-stream (if (%stream-p stream) stream (%output stream)))))
+    (if (and file (%stream-open file) (aref (%stream-of file) 7))
+        (funcall (aref (%stream-of file) 7)))))
 
 ;; :IF-EXISTS :RENAME: the file that is there stays, under its name with
 ;; ".bak" behind it, in place of a file that was kept so before.
@@ -6349,7 +7169,7 @@
              ;; A stream that was opened by a logical pathname says so (PATHNAME, LOGICAL-PATHNAME).
              (state (vector (if (stringp (%pathname-host asked)) asked (pathname name)) width signed
                             (cond ((eq direction :output) t) ((eq direction :io) :io))
-                            nil 0 0)))
+                            nil 0 0 nil)))
         (cond ((and (not there) (null if-does-not-exist)) nil)
               ;; A file that is not there for a stream that reads it is the file system's to refuse: it says why.
               ((and (not there) (eq if-does-not-exist :error) (not (eq direction :input)))
@@ -6754,26 +7574,117 @@
 ;; LOAD was given, a logical pathname when that was one, and
 ;; *LOAD-TRUENAME* the one name that the file has (TRUENAME): a program
 ;; finds what lies beside it that way. Both are NIL while nothing is
-;; loaded.
+;; loaded, and while LOAD reads a stream that is no file's.
 (defvar *load-pathname* nil)
 (defvar *load-truename* nil)
 
-;; A file that no disk has and the kernel did not read is a FILE-ERROR,
-;; in the words that the kernel has for it. The kernel knows its files by
-;; their own names, and by those names behind /clara/ too.
-(defun load (name)
-  (let* ((asked (%file-pathname name))
-         (name (%file-name name))
-         (found (%probe name))
-         (*load-pathname* (if (stringp (%pathname-host asked)) asked (pathname name)))
-         (*load-truename* (if found (pathname (or (%true-name name) found)) *load-pathname*)))
-    (cond (found (%load-text (funcall (car %files) name) name))
-          ((clara.unsafe:system-file (if (and (>= (length name) 7) (string-equal "/clara/" name :end2 7))
-                                         (subseq name 7)
-                                         name))
-           (%load name))
-          (t (%file-error name "LOAD finds no file ~S: no disk has it, and \\clara had none of that name at boot"
-                          name)))))
+;; What LOAD says while it works, when nobody tells it with :VERBOSE and
+;; :PRINT: nothing, as both start.
+(defvar *load-verbose* nil)
+(defvar *load-print* nil)
+
+;; The first line of a compiled file (COMPILE-FILE, below). LOAD knows a
+;; compiled file by it, whatever the file is called.
+(defvar %compiled-mark ";;; ClaraOS compiled file 1")
+
+;; The objects that a compiled file makes by a form because they have no
+;; text of their own, by their numbers, while LOAD reads that file.
+(defvar %loaded-objects nil)
+
+(defun %load-object (number object)
+  (setf (gethash number %loaded-objects) object)
+  object)
+
+(defun %loaded (number)
+  (multiple-value-bind (object found) (if %loaded-objects (gethash number %loaded-objects))
+    (unless found
+      (error "a compiled file names its object ~D before the form that makes it" number))
+    object))
+
+;; A compiled file is read in the standard syntax, with every symbol's
+;; package written out, whatever *PACKAGE* and *READTABLE* are while it is
+;; loaded: COMPILE-FILE wrote it so.
+(defun %read-compiled (stream end)
+  (with-standard-io-syntax
+    (let ((*package* (find-package "KEYWORD")))
+      (read stream nil end))))
+
+(defun %compiled-text-p (text)
+  (let ((length (length %compiled-mark)))
+    (and (>= (length text) length) (string= text %compiled-mark :end1 length))))
+
+;; The forms of a stream, read and evaluated one after the other until its
+;; end. *PACKAGE* and *READTABLE* are bound meanwhile, so that what a form
+;; sets them to ends with the stream. With PRINT the values of each form
+;; are written, behind a semicolon.
+(defun %load-forms (stream print compiled)
+  (let ((*package* *package*)
+        (*readtable* *readtable*)
+        (%loaded-objects (if compiled (make-hash-table) %loaded-objects))
+        (end (list nil)))
+    (loop
+      (let ((form (if compiled (%read-compiled stream end) (read stream nil end))))
+        (if (eq form end)
+            (return t))
+        (let ((values (multiple-value-list (eval form))))
+          (when print
+            (fresh-line)
+            (write-string "; ")
+            (do ((rest values (cdr rest))) ((null rest))
+              (prin1 (car rest))
+              (if (cdr rest) (write-string ", ")))
+            (terpri)))))))
+
+(defun %load-says (what)
+  (fresh-line)
+  (write-string "; loading ")
+  (prin1 what)
+  (terpri))
+
+;; (load name) reads the forms of a file and evaluates them, and answers
+;; T. NAME is a string, a pathname or a stream: a stream that OPEN made
+;; stands for its file, and any other stream is read to its end. A
+;; compiled file is loaded as its source would be, and LOAD tells the two
+;; apart by the file's first line.
+;;
+;; :VERBOSE writes a line that says what is loaded, and :PRINT writes the
+;; values of every form; both lines begin with a semicolon and go to
+;; *STANDARD-OUTPUT*. With :IF-DOES-NOT-EXIST NIL a file that is not there
+;; answers NIL. Without it such a file is a FILE-ERROR, in the words that
+;; the kernel has for it: no disk has it and the kernel did not read it.
+;; The kernel knows its files by their own names, and by those names
+;; behind /clara/ too. A file's text is UTF-8, which is all that
+;; :EXTERNAL-FORMAT can ask for.
+(defun load (name &key (verbose *load-verbose*) (print *load-print*) (if-does-not-exist t)
+                       (external-format :default))
+  (unless (or (eq external-format :default) (eq external-format :utf-8))
+    (error "LOAD reads text as UTF-8: :EXTERNAL-FORMAT can say :DEFAULT or :UTF-8, and not ~S" external-format))
+  (if (and (%stream-p name) (not (%file-stream name)))
+      (let ((*load-pathname* nil) (*load-truename* nil))
+        (if verbose (%load-says name))
+        (%load-forms name print nil))
+      (let* ((asked (%file-pathname name))
+             (name (%file-name name))
+             (found (%probe name))
+             (*load-pathname* (if (stringp (%pathname-host asked)) asked (pathname name)))
+             (*load-truename* (if found (pathname (or (%true-name name) found)) *load-pathname*)))
+        (cond (found
+               (if verbose (%load-says *load-truename*))
+               (let ((text (funcall (car %files) name)))
+                 (cond ((%compiled-text-p text)
+                        (with-input-from-string (in text) (%load-forms in print t)))
+                       (print
+                        (with-input-from-string (in text) (%load-forms in print nil)))
+                       (t (%load-text text name))))
+               t)
+              ((clara.unsafe:system-file (if (and (>= (length name) 7) (string-equal "/clara/" name :end2 7))
+                                             (subseq name 7)
+                                             name))
+               (if verbose (%load-says *load-pathname*))
+               (%load name))
+              (if-does-not-exist
+               (%file-error name "LOAD finds no file ~S: no disk has it, and \\clara had none of that name at boot"
+                            name))))))
 
 ;; LOAD-LOGICAL-PATHNAME-TRANSLATIONS defines a logical host that is not
 ;; defined yet, from the file SYS:SITE;host.TRANSLATIONS, which holds the
@@ -6891,14 +7802,18 @@
 ;; (compile 'name) makes the function of that name a compiled one, and
 ;; (compile 'name definition) gives the name the definition, compiled;
 ;; either gives the name, which is a symbol or (SETF symbol).
-;; (compile nil definition) gives the function.
+;; (compile nil definition) gives the function. Two more values say
+;; whether anything warned while the compiler worked, and whether anything
+;; warned that was no STYLE-WARNING, as COMPILE-FILE's do (%WARNINGS-OF,
+;; below).
 (defun compile (name &optional definition)
   (let ((symbol (%function-symbol name)))
-    (cond ((null name) (%compiled definition nil))
-          ((null symbol)
-           (error "COMPILE takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
-          (t (%set-symbol-function symbol (%compiled (or definition (%function-of symbol)) name))
-             name))))
+    (if (and name (null symbol))
+        (error "COMPILE takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
+    (%warnings-of (lambda ()
+                    (cond ((null name) (%compiled definition nil))
+                          (t (%set-symbol-function symbol (%compiled (or definition (%function-of symbol)) name))
+                             name))))))
 
 ;; The instructions of a function, written out: of a compiled function, or
 ;; of what a function, the function of a name or a LAMBDA form is when it
@@ -7155,9 +8070,38 @@
                               (error (condition) (princ-to-string condition)))
                             (list 'stream stream)))))
 
+;; The reader in C has come to a macro character whose function Lisp has
+;; (read_by_lisp in kernel/lisp/read.c). STRING holds the text that it
+;; reads, from FROM, where the character stands, to END, and the reader
+;; has read up to AT. The function reads on from a stream that stands
+;; there: FUNCTION with the stream and CHAR, or with the stream, SUB and
+;; NUMBER when CHAR is a dispatching one. The answer is where the stream
+;; stands afterwards, and behind that the value when the function gave one:
+;; (place) or (place value). :SHORT when the function came to the end of
+;; the stream and that was an error: the text may go on, and whoever has
+;; more of it comes back with all of it. So a function may be called more
+;; than once for one place in a text, which the standard lets a reader do
+;; (CLHS 2.1.4.4). The stream is one of this function's making, and not the
+;; one that READ was called with: that one has the same characters to
+;; give, and is moved on when the form is read.
+(defun %reader-macro (function char string from at end suppress sub number)
+  (let ((stream (make-string-input-stream string from end)))
+    (setf (%stream-at stream) at)
+    (block nil
+      (handler-bind ((end-of-file (lambda (condition)
+                                    (if (eq (stream-error-stream condition) stream)
+                                        (return :short)))))
+        (let* ((*read-suppress* suppress)
+               (values (multiple-value-list (if sub
+                                                (funcall function stream sub number)
+                                                (funcall function stream char)))))
+          (cons (%stream-at stream) (if values (list (car values)))))))))
+
 ;; PRESERVE leaves the blank behind the form to be read, which READ takes
-;; along.
-(defun %read (stream eof-error-p eof-value preserve)
+;; along. PREFIX is for the function of a standard macro character that a
+;; program calls itself (%READ-AS): the characters that were read from the
+;; stream already, which the form begins with.
+(defun %read (stream eof-error-p eof-value preserve &optional prefix)
   (let ((stream (%input stream)) (size 512))
     (loop
       (%whole-line stream)
@@ -7169,8 +8113,12 @@
               (multiple-value-bind (form position)
                   (handler-bind ((error (lambda (condition)
                                           (declare (ignore condition))
-                                          (%pass-over stream))))
-                    (%read-from-string (subseq text at to) 0 nil nil nil :short stream))
+                                          (unless prefix
+                                            (%pass-over stream)))))
+                    (%read-from-string (if prefix (%string-append prefix (subseq text at to)) (subseq text at to))
+                                       0 nil nil nil :short stream))
+                (if (and prefix (integerp position))
+                    (setq position (- position (length prefix))))
                 (cond ((eq position :short)
                        (cond ((< to end) (setq size (* 2 (- to at))))
                              ((%more-lines stream))
@@ -7183,7 +8131,7 @@
                       (t
                        (let ((behind (+ at position)))
                          (%read-to stream
-                                   (if (and (not preserve) (< behind end) (%blank-p (char text behind)))
+                                   (if (and (not preserve) (< behind end) (%whitespace-p (char text behind)))
                                        (1+ behind)
                                        behind)))
                        (return form))))))))))
@@ -7209,26 +8157,45 @@
                (setq open (1+ open) c nil)))
         (setq last c)))))
 
+;; The standard macro character whose work CHARACTER does under the
+;; readtable in *READTABLE*, the character itself where the readtable says
+;; nothing of it, or NIL.
+(defun %does-the-work-of (character)
+  (let ((entry (and (readtablep *readtable*) (%syntax-entry *readtable* character))))
+    (cond ((null entry) character)
+          ((characterp entry) entry)
+          ((consp entry) (and (characterp (car entry)) (car entry)))
+          ((svref entry 2) #\#))))
+
 ;; The forms up to CHAR, as a list: (READ-DELIMITED-LIST #\]) reads
 ;; "1 2 3 ]" as (1 2 3). CHAR ends the list where a form could begin:
 ;; after a blank, or after a character that ends a name, as a closing
 ;; parenthesis does. A comment counts as a blank there, of a line or
-;; between #| and |#. The stream ending first is an END-OF-FILE.
+;; between #| and |#, and so does what a macro character of the program's
+;; reads when its function gives no value: that function is called here,
+;; since READ would go on to the next form and find CHAR in its way. The
+;; stream ending first is an END-OF-FILE.
 (defun read-delimited-list (char &optional stream recursive-p)
   (declare (ignore recursive-p))
   (unless (characterp char)
     (%type-error char 'character "READ-DELIMITED-LIST reads up to a character, and ~S is not one" char))
   (let ((forms nil))
     (loop
-      (let ((next (peek-char t stream)))
+      (let* ((next (peek-char t stream))
+             (work (%does-the-work-of next))
+             (entry (and (readtablep *readtable*) (%syntax-entry *readtable* next))))
         (cond ((char= next char)
                (read-char stream)
                (return (reverse forms)))
-              ((char= next #\;) (read-line stream))
-              ((and (char= next #\#) (progn (read-char stream) (eql (peek-char nil stream nil nil) #\|)))
+              ((eql work #\;) (read-line stream))
+              ((and (eql work #\#) (progn (read-char stream) (eql (peek-char nil stream nil nil) #\|)))
                (read-char stream)
                (%pass-comment stream))
-              (t (if (char= next #\#) (unread-char #\# stream))
+              ((and (consp entry) (not (characterp (car entry))))
+               (let ((values (multiple-value-list (funcall (car entry) stream (read-char stream)))))
+                 (if values
+                     (setq forms (cons (car values) forms)))))
+              (t (if (eql work #\#) (unread-char next stream))
                  (setq forms (cons (read-preserving-whitespace stream t nil t) forms))))))))
 
 ;; A restart: its name; what it says for itself, a string, a function of a
@@ -7405,6 +8372,36 @@
   (let ((restart (find-restart 'use-value condition)))
     (if restart (invoke-restart restart value))))
 
+;; What ECASE, CCASE, ETYPECASE and CTYPECASE say of a value that none of
+;; their clauses is for: a TYPE-ERROR. The type that was expected is the
+;; one that the clauses take between them, (MEMBER key...) or (OR
+;; type...).
+(defun %no-clause (value form kind items)
+  (let ((what (if (eq kind 'member) "keys" "types")))
+    (%make-condition 'type-error
+                     (%plainly (if items
+                                   (format nil "~S fell through ~A form, whose ~A are ~S" value form what items)
+                                   (format nil "~S fell through ~A form, which has no ~A" value form what)))
+                     (list 'datum value 'expected-type (cons kind items)))))
+
+;; What the restart STORE-VALUE of a place asks for when it is invoked
+;; without a value, which the debugger does: a form on the terminal, whose
+;; value it is to be.
+(defun %value-from-terminal ()
+  (fresh-line *query-io*)
+  (write-string "Type a form to be evaluated: " *query-io*)
+  (list (eval (read-from-string (read-line *query-io*)))))
+
+;; The error of a CCASE or a CTYPECASE, with the restart STORE-VALUE: what
+;; the restart is invoked with comes back, for the form to store in its
+;; place before it goes through its clauses again.
+(defun %no-clause-for (place value form kind items)
+  (restart-case (error (%no-clause value form kind items))
+    (store-value (new)
+      :report (lambda (stream) (format stream "Store another value in ~S." place))
+      :interactive %value-from-terminal
+      new)))
+
 ;; The debugger is Lisp that is loaded after this file (lisp/listener.lisp),
 ;; and it says that it is there with CLARA:PROVIDE-DEBUGGER, which it gives
 ;; its function: that is called with the condition, lets somebody look at
@@ -7447,6 +8444,22 @@
 (defun break (&optional (control "BREAK was called") &rest arguments)
   (restart-case (%give-up "break" (apply #'%condition 'simple-condition control arguments))
     (continue () :report "Return from BREAK." nil)))
+
+;; *BREAK-ON-SIGNALS* is a type, and NIL is the type of nothing. A
+;; condition of that type stops the program as BREAK does, before any
+;; handler is asked, whoever signals it: SIGNAL, ERROR, WARN, or the
+;; substrate, which calls this with every condition while the variable is
+;; not NIL (lisp_signal, kernel/lisp/eval.c). CONTINUE goes on to the
+;; handlers. The variable is NIL meanwhile, so what the debugger signals
+;; for itself stops nothing.
+(defvar *break-on-signals* nil)
+
+(defun %break-on-signal (condition)
+  (let ((type *break-on-signals*) (*break-on-signals* nil))
+    (when (if (and (symbolp type) (or (eq type t) (get type '%condition)))
+              (%of-type (%condition-type condition) type)
+              (typep condition type))
+      (break "*BREAK-ON-SIGNALS* is ~S, and a condition of that type was signalled: ~A" type condition))))
 
 ;; An error that a program can go on from: CONTINUE is offered with it,
 ;; and says for itself what FORMAT makes of the first string and the
@@ -7520,6 +8533,344 @@
     (fresh-line)
     (format t "the heap is ~D KiB long, with ~D KiB of it free, after ~D collections~%"
             size free collections)))
+
+;;; System construction
+;;;
+;;; COMPILE-FILE makes a compiled file of a source file, and LOAD takes
+;;; either. The kernel compiles every form that it evaluates, a loaded
+;;; one too (The compiler, above), so a compiled file has no code in it.
+;;; It is a text, and it holds what the source means once it is read:
+;;;
+;;; - Every form as the reader took it while COMPILE-FILE ran, by the
+;;;   *PACKAGE* and the *READTABLE* of that moment, with whatever #. made.
+;;;   Each symbol is written with its package, so the file means the same
+;;;   wherever it is loaded.
+;;; - EVAL-WHEN settled, as the standard has it for a file compiler: what
+;;;   it asks for at compile time has happened, and what it asks for at
+;;;   load time is in the file.
+;;; - An object that has no text of its own, an instance of a class or a
+;;;   structure, as the form that MAKE-LOAD-FORM gives for it. LOAD makes
+;;;   the object by that form, once, before the first form that names it.
+;;;   A symbol without a package is made the same way, so it stays one
+;;;   symbol throughout the file.
+;;;
+;;; A macro is expanded when the file is loaded, as in a source. The one
+;;; exception is a macro call at the top level: COMPILE-FILE expands it to
+;;; look for a PROGN or an EVAL-WHEN in what it becomes, and then takes the
+;;; parts one by one. So a macro has to be defined where the file is
+;;; loaded, and a file that defines one with DEFMACRO takes it along.
+
+;; While COMPILE-FILE runs, the pathname that it was given, merged with
+;; the defaults, and the one name of that file. NIL otherwise.
+(defvar *compile-file-pathname* nil)
+(defvar *compile-file-truename* nil)
+
+;; What COMPILE-FILE says while it works, when nobody tells it with
+;; :VERBOSE and :PRINT: nothing, as both start.
+(defvar *compile-verbose* nil)
+(defvar *compile-print* nil)
+
+;; The type of a compiled file's name.
+(defvar %compiled-type "fasl")
+
+;; (compile-file-pathname "a.lisp") is the pathname of the file that
+;; COMPILE-FILE would write for that source: the source's own, with the
+;; type of a compiled file. :OUTPUT-FILE names another, and what it leaves
+;; out comes from that pathname.
+(defun compile-file-pathname (input-file &key (output-file nil named) &allow-other-keys)
+  (let ((default (make-pathname :type %compiled-type :defaults (%file-pathname input-file))))
+    (if (and named output-file)
+        (merge-pathnames (if (%stream-p output-file) (pathname output-file) output-file) default)
+        default)))
+
+;; What a compiled file can hold as the printer writes it: numbers,
+;; characters, strings, pathnames, symbols that have a package, and the
+;; arrays that are no plain vectors.
+(defun %dump-plain-p (object)
+  (or (numberp object) (characterp object) (stringp object) (pathnamep object)
+      (and (symbolp object) (symbol-package object) t)
+      (and (arrayp object) (not (simple-vector-p object)))))
+
+;; The objects that have no text, each with its number in the file and
+;; how far the file has come with it:
+;;   :MAKING    the form that makes it is not written yet
+;;   :SETTING   it is made, and what its second form names is being made
+;;   :WAITING   it is made, and its second form waits for another object
+;;   :DONE      both forms are written
+(defvar %dump-table nil)
+
+;; The second forms that wait, the first that waited first: each is a list
+;; of the object's entry, the form and the entries that it waits for.
+(defvar %dump-waiting nil)
+
+;; Calls FUNCTION with every object in a form that has no text. A list
+;; that leads back into itself has no text either, and no end: SLOW goes
+;; down the list at half the pace, and the walk meets it only in a circle.
+(defun %dump-walk (object function)
+  (cond ((consp object)
+         (do ((rest object (cdr rest))
+              (slow object)
+              (second nil (not second)))
+             ((atom rest) (if rest (%dump-walk rest function)))
+           (%dump-walk (car rest) function)
+           (if second
+               (setq slow (cdr slow)))
+           (if (eq (cdr rest) slow)
+               (error "COMPILE-FILE has no text for a list that leads back into itself"))))
+        ((%dump-plain-p object))
+        ((simple-vector-p object)
+         (dotimes (i (length object))
+           (%dump-walk (aref object i) function)))
+        (t (funcall function object))))
+
+;; A form's text in a compiled file, and the end of its line.
+(defun %dump-out (form out)
+  (with-standard-io-syntax
+    (let ((*package* (find-package "KEYWORD")))
+      (%dump-text form out)))
+  (terpri out))
+
+(defun %dump-text (object out)
+  (cond ((consp object)
+         (write-char #\( out)
+         (loop
+           (%dump-text (car object) out)
+           (setq object (cdr object))
+           (cond ((null object) (return))
+                 ((atom object)
+                  (write-string " . " out)
+                  (%dump-text object out)
+                  (return))
+                 (t (write-char #\Space out))))
+         (write-char #\) out))
+        ((%dump-plain-p object) (prin1 object out))
+        ((simple-vector-p object)
+         (write-string "#(" out)
+         (dotimes (i (length object))
+           (if (> i 0) (write-char #\Space out))
+           (%dump-text (aref object i) out))
+         (write-char #\) out))
+        (t (write-string "#.(COMMON-LISP::%LOADED " out)
+           (prin1 (car (gethash object %dump-table)) out)
+           (write-char #\) out))))
+
+;; Makes sure that the file makes every object without a text that a form
+;; names, before the form itself is written.
+(defun %dump-prepare (form out)
+  (%dump-walk form (lambda (object)
+                     (unless (gethash object %dump-table)
+                       (%dump-object object out)))))
+
+;; An object without a text gets the next number, and the file gets the
+;; form that makes it: MAKE-SYMBOL for a symbol without a package, the
+;; package of that name for a package, and for anything else the first
+;; form that MAKE-LOAD-FORM gives. The second form, which fills the object
+;; in, follows as soon as everything that it names is there.
+(defun %dump-object (object out)
+  (let ((entry (cons (hash-table-count %dump-table) :making)))
+    (setf (gethash object %dump-table) entry)
+    (multiple-value-bind (creation initialization)
+        (cond ((symbolp object) `(make-symbol ,(symbol-name object)))
+              ((packagep object) `(%package ,(package-name object)))
+              (t (make-load-form object)))
+      (%dump-prepare creation out)
+      (%dump-out (list '%load-object (car entry) creation) out)
+      (rplacd entry :setting)
+      (if initialization
+          (%dump-prepare initialization out))
+      (let ((waits nil))
+        (if initialization
+            (%dump-walk initialization
+                        (lambda (other)
+                          (let ((its (gethash other %dump-table)))
+                            (if (and (not (eq its entry)) (member (cdr its) '(:making :waiting))
+                                     (not (member its waits)))
+                                (setq waits (cons its waits)))))))
+        (cond (waits
+               (rplacd entry :waiting)
+               (setq %dump-waiting (append %dump-waiting (list (list entry initialization waits)))))
+              (t (if initialization
+                     (%dump-out initialization out))
+                 (rplacd entry :done)
+                 (%dump-waited out nil)))))))
+
+;; Writes the second forms that waited for objects which are all there by
+;; now, the first that waited first, and again until none is left that can
+;; go. With ALL the rest goes too: forms that wait for each other.
+(defun %dump-waited (out all)
+  (loop
+    (let ((ready (dolist (waiting %dump-waiting (if all (car %dump-waiting)))
+                   (if (every (lambda (entry) (eq (cdr entry) :done)) (caddr waiting))
+                       (return waiting)))))
+      (unless ready
+        (return))
+      (setq %dump-waiting (remove ready %dump-waiting))
+      (%dump-out (cadr ready) out)
+      (rplacd (car ready) :done))))
+
+;; A form of the source goes into the compiled file: first whatever it
+;; names that has no text, then the form.
+(defun %dump-form (form out)
+  (%dump-prepare form out)
+  (%dump-waited out t)
+  (%dump-out form out))
+
+;; The macros that tell the rest of a file something: COMPILE-FILE
+;; evaluates a form of theirs as it meets it, as the standard asks, and
+;; the form goes into the compiled file as well.
+(defvar %compile-time-macros
+  '(in-package defpackage defmacro declaim deftype defsetf define-setf-expander define-modify-macro
+    define-symbol-macro define-compiler-macro))
+
+;; What a macro call at the top level becomes in the end, when that is a
+;; form whose parts COMPILE-FILE takes one by one, and NIL when it is not.
+;; A macro of the system's is never looked into: its form goes into the
+;; file as it is written, and means the same in every version.
+(defun %top-level-expansion (form)
+  (loop
+    (let ((head (if (consp form) (car form))))
+      (cond ((not (and head (symbolp head))) (return nil))
+            ((member head '(progn eval-when)) (return form))
+            ((or (member head %compile-time-macros) (special-operator-p head) (%system-name-p head)
+                 (not (macro-function head)))
+             (return nil))
+            (t (setq form (macroexpand-1 form)))))))
+
+;; A form at the top level of a file that is compiled. TOO says that the
+;; forms are evaluated at compile time as well as written to the file: an
+;; EVAL-WHEN around them asked for that.
+(defun %compile-top-level (form too out)
+  (let ((head (if (consp form) (car form))))
+    (cond ((or (eq head 'progn)
+               (and (eq head 'locally) (not (and (consp (cadr form)) (eq (car (cadr form)) 'declare)))))
+           (dolist (each (cdr form))
+             (%compile-top-level each too out)))
+          ((eq head 'eval-when)
+           (let* ((situations (cadr form))
+                  (compile (or (member :compile-toplevel situations) (member 'compile situations)))
+                  (load (or (member :load-toplevel situations) (member 'load situations)))
+                  (execute (or (member :execute situations) (member 'eval situations))))
+             (cond (load
+                    (dolist (each (cddr form))
+                      (%compile-top-level each (if (or compile (and execute too)) t) out)))
+                   ((or compile (and execute too))
+                    (eval (cons 'progn (cddr form)))))))
+          ((and head (symbolp head) (member head %compile-time-macros))
+           (eval form)
+           (%dump-form form out))
+          (t (let ((expansion (%top-level-expansion form)))
+               (cond (expansion (%compile-top-level expansion too out))
+                     (t (if too (eval form))
+                        (%dump-form form out))))))))
+
+;; What a function of no arguments gives, whether anything warned while
+;; it ran, and whether anything warned that was no STYLE-WARNING: the three
+;; values of COMPILE.
+(defun %warnings-of (work)
+  (let* ((warned nil)
+         (failed nil)
+         (value (handler-bind ((warning (lambda (condition)
+                                          (setq warned t)
+                                          (unless (%of-type (%condition-type condition) 'style-warning)
+                                            (setq failed t)))))
+                  (funcall work))))
+    (values value warned failed)))
+
+;; (compile-file "a.lisp") writes the compiled file of a source file and
+;; answers three values: the one name of the file that it wrote, whether
+;; anything warned, and whether anything warned that was no STYLE-WARNING.
+;; :OUTPUT-FILE names the file to write; without it the file lies beside
+;; the source, with the type that COMPILE-FILE-PATHNAME says. :VERBOSE
+;; writes a line that says what is compiled, and :PRINT a line for each
+;; form at the top level; both begin with a semicolon and go to
+;; *STANDARD-OUTPUT*. A source that is not there is a FILE-ERROR.
+(defun compile-file (input-file &key (output-file nil named) (verbose *compile-verbose*) (print *compile-print*)
+                                     (external-format :default))
+  (unless (or (eq external-format :default) (eq external-format :utf-8))
+    (error "COMPILE-FILE reads text as UTF-8: :EXTERNAL-FORMAT can say :DEFAULT or :UTF-8, and not ~S"
+           external-format))
+  (let ((source (%file-pathname input-file))
+        (output (if named
+                    (compile-file-pathname input-file :output-file output-file)
+                    (compile-file-pathname input-file)))
+        (text (make-string-output-stream))
+        (warned nil)
+        (failed nil))
+    (with-open-file (in source)
+      (let ((*compile-file-pathname* source)
+            (*compile-file-truename* (truename source))
+            (*package* *package*)
+            (*readtable* *readtable*)
+            (%dump-table (make-hash-table :test 'eq))
+            (%dump-waiting nil)
+            (end (list nil)))
+        (when verbose
+          (fresh-line)
+          (write-string "; compiling ")
+          (prin1 *compile-file-truename*)
+          (terpri))
+        (handler-bind ((warning (lambda (condition)
+                                  (setq warned t)
+                                  (unless (%of-type (%condition-type condition) 'style-warning)
+                                    (setq failed t)))))
+          (loop
+            (let ((form (read in nil end)))
+              (if (eq form end)
+                  (return))
+              (when print
+                (fresh-line)
+                (write-string "; ")
+                (let ((*print-length* 2) (*print-level* 2))
+                  (prin1 form))
+                (terpri))
+              (%compile-top-level form nil text))))))
+    (with-open-file (out output :direction :output :if-exists :supersede)
+      (write-string %compiled-mark out)
+      (terpri out)
+      (write-string (get-output-stream-string text) out))
+    (values (truename output) warned failed)))
+
+;; (with-compilation-unit (:override t) form...) evaluates its forms as
+;; PROGN does. The standard lets a compiler hold its warnings back until
+;; the forms are done; COMPILE-FILE here holds nothing back, so there is
+;; nothing more to do. :OVERRIDE and its value are the one option.
+(defmacro with-compilation-unit (options &body body)
+  (let ((values nil))
+    (do ((rest options (cddr rest))) ((null rest))
+      (unless (and (eq (car rest) :override) (consp (cdr rest)))
+        (error "WITH-COMPILATION-UNIT takes the option :OVERRIDE and a value for it, and ~S is neither"
+               (car rest)))
+      (setq values (cons (cadr rest) values)))
+    `(progn ,@(reverse values) (progn ,@body))))
+
+;;; Modules
+;;;
+;;; A module is a name that a program provides once it is loaded:
+;;; (provide "name") puts it on the list *MODULES*, and (require "name")
+;;; is content when it is there. A name is a string, or a symbol or a
+;;; character for the string of its name, and letters of either case make
+;;; different names.
+
+(defvar *modules* nil)
+
+(defun provide (module-name)
+  (let ((name (string module-name)))
+    (unless (member name *modules* :test #'string=)
+      (setq *modules* (cons name *modules*)))
+    t))
+
+;; (require "name" "file.lisp") loads the file, or each file of a list,
+;; unless the module is provided already. Without a file REQUIRE has
+;; nowhere to look for a module that is not there, and says so.
+(defun require (module-name &optional pathname-list)
+  (let ((name (string module-name)))
+    (unless (member name *modules* :test #'string=)
+      (if (null pathname-list)
+          (error "REQUIRE finds no module ~A: nothing has provided it, and REQUIRE got no file to load it from"
+                 name))
+      (dolist (file (if (listp pathname-list) pathname-list (list pathname-list)))
+        (load file)))
+    nil))
 
 ;;; The variables of a prompt
 ;;;

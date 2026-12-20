@@ -230,19 +230,25 @@ lisp lisp_current_package(void)
     return lisp_as_symbol(lisp_roots.package)->value;
 }
 
-/* One of the package's own symbols becomes external: the packages that
- * use this one find it by name from now on. Says whether it could be
- * done, which it cannot for a symbol the package does not have or only
- * inherits. Whether the name is already taken in a package that uses this
- * one is not looked at. */
+/* One of the package's symbols becomes external: the packages that use
+ * this one find it by name from now on. A symbol that the package only
+ * inherits becomes one of its own first, as the standard has it (CLHS,
+ * EXPORT). Says whether it could be done, which it cannot for a symbol
+ * that the package does not have. Whether the name is already taken in a
+ * package that uses this one is not looked at. */
 int lisp_export(lisp package, lisp symbol)
 {
     struct lisp_package *p = lisp_as_package(package);
     const struct lisp_string *name = lisp_as_string(lisp_as_symbol(symbol)->name);
     uint64_t length = lisp_length(name->header);
+    lisp found;
 
     if (table_find(p->external, name->chars, length) == symbol)
         return 1;
+    if (lisp_find_symbol(package, name->chars, length, &found) == LISP_INHERITED && found == symbol) {
+        p->external = table_add(p->external, symbol);
+        return 1;
+    }
     if (table_find(p->internal, name->chars, length) != symbol)
         return 0;
     table_remove(p->internal, symbol);

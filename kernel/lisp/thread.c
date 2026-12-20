@@ -518,15 +518,35 @@ LISP_PRIMITIVE(lisp_p_thread_yield)
 }
 
 /* How many ticks a time is that Lisp gives in units of which there are
- * that many to a second, rounded up; 0 after failing. */
+ * that many to a second, rounded up; 0 after failing. The time is a real
+ * number that is not negative: an integer, a ratio or a float, which is
+ * taken as the rational that it is, so that no part of a tick is lost
+ * before the rounding. */
 static int ticks_of(lisp time, uint64_t per_second, uint64_t *ticks)
 {
-    if (!lisp_is_fixnum(time) || lisp_fixnum_value(time) < 0 || lisp_fixnum_value(time) > (int64_t)1 << 40) {
-        lisp_wants("a time, an integer that is not negative", "(INTEGER 0 1099511627776)", time);
-        return 0;
+    const int64_t most = (int64_t)1 << 40;
+    lisp exact = time, whole, rest;
+
+    if (lisp_is_fixnum(time) && lisp_fixnum_value(time) >= 0 && lisp_fixnum_value(time) <= most) {
+        *ticks = ((uint64_t)lisp_fixnum_value(time) * TIMER_HZ + per_second - 1) / per_second;
+        return 1;
     }
-    *ticks = ((uint64_t)lisp_fixnum_value(time) * TIMER_HZ + per_second - 1) / per_second;
-    return 1;
+    if (lisp_is(time, LISP_RATIO) || lisp_is_float(time)) {
+        if (lisp_is_float(time))
+            exact = lisp_is(time, LISP_DOUBLE) ? lisp_rational_of_float(1, lisp_as_double(time)->bits)
+                                               : lisp_rational_of_float(0, lisp_single_bits(time));
+        if (exact == NIL)
+            return 0; /* the heap is full, which is said */
+        if (lisp_rational_compare(exact, lisp_fixnum(0)) >= 0 && lisp_rational_compare(exact, lisp_fixnum(most)) <= 0) {
+            exact = lisp_rational_multiply(exact, lisp_fixnum(TIMER_HZ));
+            if (exact == NIL || !lisp_rational_divide_whole(exact, lisp_fixnum((int64_t)per_second), 1, &whole, &rest))
+                return 0;
+            *ticks = (uint64_t)lisp_fixnum_value(whole) + (lisp_rational_compare(rest, lisp_fixnum(0)) != 0);
+            return 1;
+        }
+    }
+    lisp_wants("a time, a real number that is not negative", "(REAL 0 1099511627776)", time);
+    return 0;
 }
 
 /* (sleep seconds): the other threads run meanwhile. */

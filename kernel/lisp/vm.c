@@ -838,12 +838,20 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
                 lisp_fail("~S cannot be made a variable", symbol);
                 goto unwind;
             }
+            if (symbol_macro(symbol)) {
+                is_symbol_macro(symbol);
+                goto unwind;
+            }
             lisp_symbol_flag(symbol, LISP_SPECIAL);
             *g_sp++ = lisp_as_symbol(symbol)->value == LISP_UNBOUND ? lisp_roots.t : LISP_NIL;
             break;
         case OP_DEFCONSTANT: /* value -> the symbol a, a constant with that value */
             symbol = constants[a];
             value = g_sp[-1];
+            if (symbol_macro(symbol)) {
+                is_symbol_macro(symbol);
+                goto unwind;
+            }
             if (constant(symbol)) {
                 if (!lisp_eql(lisp_as_symbol(symbol)->value, value)) {
                     lisp_fail("~S is a constant already, and its value is ~S", symbol, lisp_as_symbol(symbol)->value);
