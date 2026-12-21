@@ -289,13 +289,15 @@ ansi: $(ANSI)/clara
 # 30 MiB when nothing says: the world that the session saves grows with
 # the language, and at 0.0.229 it left 2.8 MiB of those 30 free, less with
 # the kernels that check themselves (issue #570). So the volume of 12 has
-# clusters of 16 KiB. A first boot is given three minutes, where
+# clusters of 16 KiB. A first boot is given five minutes, where
 # a boot has a minute and a half unless its line says otherwise (TIMEOUT=,
 # tools/boottest.sh): it makes the world of the files, and its session is
 # the longest that all three machines are typed. Where CI emulates x86_64
 # on one of its slow runners that boot came to its end less than a second
 # after the minute and a half was over, with every answer as the session
-# has it (issue #213). After every boot the host's own checker of FAT
+# has it (issue #213). With three minutes, the same boot was 173 s and
+# 175 s on such runners, and 103 s to 158 s on the others (issue #626).
+# After every boot the host's own checker of FAT
 # volumes looks at the disk. Five of the boots that follow start from a
 # 300 MiB disk. tools/mkdisk.py makes it of a first session's disk, with
 # every file of it (--grow): tools/run.sh gives a machine a larger disk
@@ -439,13 +441,23 @@ ansi: $(ANSI)/clara
 # for what compiled code holds, before the rest of the world is in the heap
 # for every collection to go through. tools/stress.txt
 # then has the collector do the same for a few forms at the prompt, one of
-# them typed on the keyboard. Where AArch64 is emulated, on CI, that boot
-# takes minutes, and more of them with every piece of the language. It is
-# given thirty-five, which with the first boot's three and the job's other
-# steps is less than the forty-five minutes of its job (issue #578). The
-# kernel that checks itself is given twenty-five three times over
-# (PATIENCE), seventy-five, which is all that the ninety minutes of its
-# job have room for (issue #506). A world that was saved is compiled
+# them typed on the keyboard. Where AArch64 is emulated, on CI, all of that
+# in one boot was 1,998 s of its 2,100 s on a slow runner, and it is longer
+# with every piece of the language (issue #578). So it is two boots, and
+# the first words of the file say which half a boot does (STRESS=,
+# tools/mkdisk.py --stress, kernel/lisp/lisp.c). "the evaluator" is
+# aarch64-stress: boot.lisp and the texts of the evaluator, and a short
+# session (tools/stress-evaluator.txt). "compiled code" is
+# aarch64-stress-code: the texts in compiled code and in code for the
+# processor, and tools/stress.txt. Each half is a part of its own, with a
+# job of its own on CI, and each is given thirty-five minutes, which with
+# the first boot's five and the job's other steps is less than the
+# forty-five minutes of its job. The kernel that checks itself is given
+# 1,400 s three times over (PATIENCE), seventy minutes, which with the first
+# boot's fifteen is less than the ninety minutes of its job (issue #506).
+# There the half for compiled code is the long one: 2,289 s on the runner
+# of 2026-12-21, where the half for the evaluator took 786 s.
+# A world that was saved is compiled
 # through and through, and the second boot of each machine has to say so:
 # none of its functions is left for the evaluator to walk, and the machine
 # runs the three that the first session compiled for it, and no other: the
@@ -459,24 +471,25 @@ $(STICK): tools/mkdisk.py
 	printf 'A stick of USB.\n' > $(BUILD)/stick/hello.txt
 	python3 -I tools/mkdisk.py --fat 16 --table mbr $(BUILD)/stick $@
 
-# The boots are in four parts, and each part is a target by itself as well,
+# The boots are in five parts, and each part is a target by itself as well,
 # for CI, which gives each a job of its own and runs them all at once, in a
 # tree where no other part has run (.github/workflows/ci.yml and
-# sanitizers.yml, issue #373): test-x86_64, test-aarch64, test-aarch64-gic2
-# and test-aarch64-stress. The first three are the three machines, each with
-# all of its boots: its first session, and the boots after it, most of which
-# start from the disk that the session left. The fourth is the boot that
-# collects at every safe point, which by itself takes as long as the twelve
-# boots of AArch64 together where the machines are emulated: it starts from
+# sanitizers.yml, issue #373): test-x86_64, test-aarch64, test-aarch64-gic2,
+# test-aarch64-stress and test-aarch64-stress-code. The first three are the
+# three machines, each with all of its boots: its first session, and the
+# boots after it, most of which start from the disk that the session left.
+# The fourth and the fifth are the two halves of the boot that collects at
+# every safe point, which in one boot took longer than the twelve boots of
+# AArch64 together where the machines are emulated: each half starts from
 # the disk of the first AArch64 session, so its part boots that session
 # once more, for the disk.
-# `make test` is all four, one boot after the other: the first sessions of
+# `make test` is all five, one boot after the other: the first sessions of
 # the three machines, so that a session which a change has broken says so
 # within minutes, then the rest of each part in turn, with the first AArch64
 # session booted once. A boot's line stands in one place, in one of the
 # pieces below, which `make test` and the parts are both made of: a new boot
 # goes into the piece of its machine, and is then a part of both.
-PARTS := test-x86_64 test-aarch64 test-aarch64-gic2 test-aarch64-stress
+PARTS := test-x86_64 test-aarch64 test-aarch64-gic2 test-aarch64-stress test-aarch64-stress-code
 .PHONY: $(PARTS)
 test $(PARTS): export WORK :=
 test $(PARTS): export SOUND := capture
@@ -493,13 +506,13 @@ WITH_STICKS := SESSION=tools/usb.txt STICKS='$(STICK) $(STICK) $(STICK)'
 BEHIND_A_HUB := -device usb-hub,bus=usb-bus.0,port=1 -device usb-kbd,bus=usb-bus.0,port=1.1 -device usb-storage,bus=usb-bus.0,port=1.2,drive=stick1 -device usb-storage,bus=usb-bus.0,port=2,drive=stick2
 RESUME := SESSION=tools/resumed.txt EXPECT='^lisp: the heap is an image;;^type: 13 files of outlines came with the system;;^lisp: and with it [0-9]* KiB of code for the processor;;^lisp:   of the functions .* and 0 are walked;;^lisp:   the processor runs [1-9][0-9]* of the compiled ones itself, .* and the machine 3[^0-9]*$$'
 define FIRST_X86_64
-	TIMEOUT=180 tools/boottest.sh x86_64
+	TIMEOUT=300 tools/boottest.sh x86_64
 endef
 define FIRST_AARCH64
-	TIMEOUT=180 MKDISK="--fat 16 --table mbr --size 48" tools/boottest.sh aarch64 -machine gic-version=3
+	TIMEOUT=300 MKDISK="--fat 16 --table mbr --size 48" tools/boottest.sh aarch64 -machine gic-version=3
 endef
 define FIRST_GIC2
-	NAME=aarch64-gic2 NO_HVF=1 TIMEOUT=180 MKDISK="--fat 12 --table none --size 48" tools/boottest.sh aarch64 -machine gic-version=2
+	NAME=aarch64-gic2 NO_HVF=1 TIMEOUT=300 MKDISK="--fat 12 --table none --size 48" tools/boottest.sh aarch64 -machine gic-version=2
 endef
 define AFTER_X86_64
 	NAME=x86_64-resumed DISK=$(BUILD)/boot-x86_64.img $(RESUME) tools/boottest.sh x86_64
@@ -568,9 +581,17 @@ define AFTER_GIC2
 	NAME=aarch64-gic2-utm NO_HVF=1 DISK=$(BUILD)/grown-aarch64-gic2.img $(call AS_UTM,$(NEWEST)) \
 		tools/boottest.sh aarch64 -machine gic-version=2
 endef
+STRESSED := TIMEOUT=$(if $(SANITIZE),1400,2100) DISK=$(BUILD)/boot-aarch64.img SPOIL=1
 define STRESS
-	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=$(if $(SANITIZE),1500,2100) DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \
-		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at every safe point: boot.lisp once more in [0-9]\{4,\}, [0-9]* texts once more in [0-9]\{5,\};;^lisp: a collection at the safe points of compiled code, [0-9]* to a text: [0-9]* texts once more in [0-9]\{4,\};;^lisp: a collection at the safe points of code for the processor, [0-9]* to a text: [0-9]* texts in [0-9]\{3,\}' \
+	NAME=aarch64-stress SESSION=tools/stress-evaluator.txt STRESS='the evaluator' $(STRESSED) \
+		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at every safe point: boot.lisp once more in [0-9]\{4,\}, [0-9]* texts once more in [0-9]\{5,\}' \
+		REFUSE='^lisp: a collection at the safe points of' \
+		tools/boottest.sh aarch64 -machine gic-version=3
+endef
+define STRESS_CODE
+	NAME=aarch64-stress-code SESSION=tools/stress.txt STRESS='compiled code' $(STRESSED) \
+		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at the safe points of compiled code, [0-9]* to a text: [0-9]* texts once more in [0-9]\{4,\};;^lisp: a collection at the safe points of code for the processor, [0-9]* to a text: [0-9]* texts in [0-9]\{3,\}' \
+		REFUSE='^lisp: a collection at every safe point' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 endef
 test-x86_64: all $(BUILD)/system-other/stamp $(STICK)
@@ -585,6 +606,9 @@ test-aarch64-gic2: all
 test-aarch64-stress: all
 	$(FIRST_AARCH64)
 	$(STRESS)
+test-aarch64-stress-code: all
+	$(FIRST_AARCH64)
+	$(STRESS_CODE)
 test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp $(BUILD)/system-broken/stamp $(STICK)
 	$(FIRST_X86_64)
 	$(FIRST_AARCH64)
@@ -593,6 +617,7 @@ test: all $(if $(SANITIZE),,host-test release-test) $(BUILD)/system-other/stamp 
 	$(AFTER_AARCH64)
 	$(AFTER_GIC2)
 	$(STRESS)
+	$(STRESS_CODE)
 
 image: all
 	tools/mkimage.sh

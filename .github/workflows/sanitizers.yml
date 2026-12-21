@@ -8,7 +8,7 @@
 # them, with the same sessions: whatever any of them brings the C of a
 # kernel to do that C leaves undefined ends its boot. This is all of the
 # C, the code for each processor included, on the machines that it is
-# written for. The boots run in the four parts that the Makefile has them
+# written for. The boots run in the five parts that the Makefile has them
 # in, each in a job of its own and all at once, as CI's do (ci.yml, issue
 # #373): in one job they had come to take fifty minutes of its hour on a
 # slow runner (issue #327).
@@ -46,15 +46,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [x86_64, aarch64, aarch64-gic2, aarch64-stress]
+        part: [x86_64, aarch64, aarch64-gic2, aarch64-stress, aarch64-stress-code]
     runs-on: ubuntu-latest
     # A part of CI's has forty-five minutes for the same boots on kernels
     # without the checks. These boots take longer where the machines are
     # emulated, and the one that collects at every safe point most of all:
-    # 2,411 s on a slow runner (issue #506). That boot has twenty-five
-    # minutes three times over, seventy-five (`TIMEOUT` in its line of the
-    # Makefile, and `PATIENCE`), so each part has ninety: a boot that
-    # stands still ends with its own report, and not as `cancel`.
+    # 2,411 s on a slow runner (issue #506), and 3,330 s later, when it
+    # was one boot. It is two boots, and each has 1,400 s three times
+    # over, seventy minutes (`TIMEOUT` in its line of the Makefile, and
+    # `PATIENCE`), after a first boot that has fifteen. The half for
+    # compiled code is the long one: 2,289 s on the runner of 2026-12-21,
+    # where the half for the evaluator took 786 s. So each part has
+    # ninety: a boot that stands still ends with its own report, and not
+    # as `cancel`.
     timeout-minutes: 90
 
     steps:

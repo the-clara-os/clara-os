@@ -30,8 +30,13 @@
 #                 whatever is on it: the world that another boot saved, or the
 #                 image that `make image` makes for UTM)
 #        SPOIL=1 (and change a byte of the world that was saved on it first)
+#        STRESS="the evaluator" (and write those words into the file
+#                 \clara\stress of that disk first: they say which half of
+#                 the slow test of the collector the kernel does)
 #        EXPECT="pattern" (a line that the boot report has to have; several
 #                 patterns with ;; between them are a line each)
+#        REFUSE="pattern" (a line that the boot report must not have; several
+#                 patterns go the same way)
 #        WORK=build/work.img (give the machine a copy of that disk as well, the
 #                 way tools/run.sh gives a user's machine a disk of the user's
 #                 own; afterwards the host looks at the volume on it too)
@@ -173,6 +178,7 @@ elif [ ! "$DISK" -ef "$boot" ]; then
     cp -c "$DISK" "$boot" 2> /dev/null || cp "$DISK" "$boot"
 fi
 [ -z "${SPOIL:-}" ] || python3 -I tools/mkdisk.py --spoil "$boot"
+[ -z "${STRESS:-}" ] || python3 -I tools/mkdisk.py --stress "$STRESS" "$boot"
 
 # A disk of the user's own, when the machine is to have one: a copy of it
 # as well, so that the disk that was named is never written to, and the
@@ -468,6 +474,18 @@ expected() {
         done
 }
 
+# The lines that the boot report must not have, when some were named.
+refused() {
+    [ -n "${REFUSE:-}" ] || return 0
+    REFUSE="$REFUSE" awk 'BEGIN { n = split(ENVIRON["REFUSE"], pattern, ";;"); for (i = 1; i <= n; i++) print pattern[i] }' |
+        while IFS= read -r pattern; do
+            if grep -q "$pattern" "$log"; then
+                echo "boottest $name: FAILED, the boot report has a line '$pattern'"
+                exit 1
+            fi
+        done
+}
+
 i=0
 while [ "$i" -lt $((timeout * 4)) ]; do
     if grep -q "$marker" "$log"; then
@@ -487,6 +505,7 @@ while [ "$i" -lt $((timeout * 4)) ]; do
             exit 1
         fi
         expected || exit 1
+        refused || exit 1
         if ! check_sound; then
             echo "boottest $name: FAILED, the machine did not play what $session says (above: -to be heard, +heard, by tools/heard.py $wav)"
             exit 1
