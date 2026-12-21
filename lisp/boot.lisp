@@ -20,7 +20,7 @@
           dolist dotimes do do* loop loop-finish do-symbols
           multiple-value-list multiple-value-setq nth-value
           setf defsetf incf decf push pop pushnew psetf rotatef shiftf
-          defstruct in-package defpackage make-package gentemp apropos apropos-list
+          defstruct in-package defpackage make-package delete-package gentemp apropos apropos-list
           rename-package find-all-symbols do-external-symbols do-all-symbols with-package-iterator
           ** *** ++ +++ // ///
           identity cadr cddr caar cdar
@@ -83,6 +83,7 @@
           cerror assert break invoke-debugger *debugger-hook* *break-on-signals*
           define-setf-expander get-setf-expansion define-modify-macro
           define-compiler-macro compiler-macro-function inline notinline define-symbol-macro
+          declaration dynamic-extent ftype ignorable ignore optimize safety space speed debug compilation-speed
           condition warning serious-condition storage-condition
           simple-condition simple-error simple-warning
           type-error simple-type-error program-error control-error cell-error
@@ -3485,6 +3486,10 @@
 (defun proclaim (declaration)
   (unless (and (consp declaration) (symbolp (car declaration)))
     (error "PROCLAIM takes a declaration, a list that begins with its name, and ~S is none" declaration))
+  ;; a declaration is a list to its end, whatever it declares
+  (do ((rest declaration (cdr rest))) ((atom rest))
+    (when (and (cdr rest) (atom (cdr rest)))
+      (%type-error (cdr rest) 'list "PROCLAIM takes a declaration, a list, and ~S ends in ~S" declaration (cdr rest))))
   (when (eq (car declaration) 'special)
     (dolist (name (cdr declaration))
       (unless (symbolp name)
@@ -3636,8 +3641,44 @@
 (defmacro in-package (name)
   `(setq *package* (%package ',name)))
 
+;; The CONTINUE of this part is for a PACKAGE-ERROR, and for a program
+;; that asks with no condition at all: another error of the same call has
+;; nothing to go on with. TYPEP is not there yet when this file is loaded
+;; (lisp/clos.lisp), so the type is asked as the substrate asks it.
+(defun %package-error-p (condition)
+  (or (null condition) (%of-type (%condition-type condition) 'package-error)))
+
+;; A name that another package has is a PACKAGE-ERROR that a program can
+;; go on from (CONTINUE): with the package that has the name, when it is
+;; the name itself, and without a nickname that another package has.
 (defun make-package (name &key nicknames use)
-  (%make-package (string name) (mapcar #'string nicknames) (mapcar #'%package use)))
+  (let ((name (string name)) (nicknames (mapcar #'string nicknames)) (use (mapcar #'%package use)))
+    (restart-case (%make-package name nicknames use)
+      (continue ()
+        :test %package-error-p
+        :report "Go on with the package that has the name, or without a nickname that another package has."
+        (or (find-package name)
+            (%make-package name (remove-if #'find-package nicknames) use))))))
+
+;; DELETE-PACKAGE: the package is one no longer, and has no name from then
+;; on. T, or NIL for a package that was deleted before. Two of its errors
+;; are PACKAGE-ERRORs that a program can go on from (CONTINUE), as the
+;; language says: a package that others use is then taken out of them and
+;; deleted, and a name that no package has deletes nothing, which is NIL.
+(defun delete-package (package)
+  (let ((found (if (packagep package) package (find-package package))))
+    (restart-case (%delete-package (or found package))
+      (continue ()
+        :test %package-error-p
+        :report (lambda (stream)
+                  (if found
+                      (format stream "Take the package ~A out of the packages that use it, and delete it."
+                              (package-name found))
+                      (write-string "Go on, with nothing deleted." stream)))
+        (when found
+          (dolist (user (package-used-by-list found))
+            (unuse-package found user))
+          (%delete-package found))))))
 
 ;; RENAME-PACKAGE gives a package another name and other nicknames, and
 ;; takes the old ones away. The new name is a string, a symbol or a
@@ -3697,15 +3738,20 @@
 ;; then does what its options say in the order of the standard: the
 ;; symbols that shadow first, then the packages to use, then the symbols
 ;; to take in and to make, and the ones to offer last. A symbol that an
-;; option takes from another package has to be there.
+;; option takes from another package has to be there: one that is not is a
+;; PACKAGE-ERROR that a program can go on from (CONTINUE), and the symbol
+;; is made in that package then, as SBCL has it.
 (defun %symbol-in (name from)
   (multiple-value-bind (symbol how) (find-symbol (string name) (%package from))
     (if how
         symbol
-        (error (%make-condition 'package-error
-                                (format nil "DEFPACKAGE: the package ~A has no symbol named ~A"
-                                        (package-name (%package from)) (string name))
-                                (list 'package (%package from)))))))
+        (restart-case (error (%make-condition 'package-error
+                                              (format nil "DEFPACKAGE: the package ~A has no symbol named ~A"
+                                                      (package-name (%package from)) (string name))
+                                              (list 'package (%package from))))
+          (continue ()
+            :report "Make the symbol in that package and go on."
+            (intern (string name) (%package from)))))))
 
 ;; The symbols that the clauses of an option name: a clause is a package
 ;; and the names of symbols there.
@@ -3715,10 +3761,30 @@
       (dolist (name (cdr clause))
         (setq symbols (cons (%symbol-in name (car clause)) symbols))))))
 
+;; A definition that cannot be is a PROGRAM-ERROR, and nothing is made of
+;; it: an option that is written once and comes twice, and a name that two
+;; options would bring into the package in two ways.
+(defun %wrong-package (control &rest arguments)
+  (error (%make-condition 'program-error (apply #'format nil control arguments) nil)))
+
+;; NAMES and OTHERS are the names after two options, WHICH and OTHER, that
+;; cannot both name one symbol.
+(defun %apart (package which names other others)
+  (dolist (name names)
+    (when (member (string name) others :test #'string=)
+      (%wrong-package "DEFPACKAGE of ~A names ~A after ~S and after ~S, and a symbol comes into a package one way"
+                      package (string name) which other))))
+
 (defun %defpackage (name options)
   (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil)
-        (text nil))
+        (text nil) (said nil))
     (dolist (option options)
+      (unless (consp option)
+        (%wrong-package "DEFPACKAGE with ~S, which is no option of a package" option))
+      (when (member (car option) '(:size :documentation))
+        (when (member (car option) said)
+          (%wrong-package "DEFPACKAGE of ~A with ~S twice" (string name) (car option)))
+        (setq said (cons (car option) said)))
       (case (car option)
         (:nicknames (setq nicknames (append nicknames (cdr option))))
         (:use (setq use (append use (cdr option))))
@@ -3729,7 +3795,21 @@
         (:intern (setq interns (append interns (cdr option))))
         (:size nil)
         (:documentation (setq text (car (cdr option))))
-        (t (error "DEFPACKAGE with ~S, which is not here yet" (car option)))))
+        (t (%wrong-package "DEFPACKAGE with ~S, which is not here yet" (car option)))))
+    ;; the four ways into the package are for different names, and what is
+    ;; made here is not what is offered
+    (let ((shadowed (mapcar #'string shadow))
+          (shadowing (mapcar #'string (apply #'append (mapcar #'cdr shadowing))))
+          (imported (mapcar #'string (apply #'append (mapcar #'cdr imports))))
+          (made (mapcar #'string interns))
+          (name (string name)))
+      (%apart name :shadow shadowed :shadowing-import-from shadowing)
+      (%apart name :shadow shadowed :import-from imported)
+      (%apart name :shadow shadowed :intern made)
+      (%apart name :shadowing-import-from shadowing :import-from imported)
+      (%apart name :shadowing-import-from shadowing :intern made)
+      (%apart name :import-from imported :intern made)
+      (%apart name :export (mapcar #'string exports) :intern made))
     ;; What the options name in other packages is found before the package
     ;; is made: a form that names what is not there makes nothing.
     (let* ((shadowing (%symbols-in (reverse shadowing)))

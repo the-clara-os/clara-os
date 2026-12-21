@@ -6417,3 +6417,219 @@ T
   (let ((*print-circle* t)) (warn "~S" (list x x))) (warning (c) (let ((*print-circle* nil)) (princ-to-string
   c))))))
 ("((1) (1))" "((1) (1))")
+> (handler-case (macroexpand '(loop for x in '(a b c) for x in '(d e f) collect x)) (program-error ()
+  :program-error))
+:PROGRAM-ERROR
+> (loop for x in '(a b c) for x in '(d e f) collect x)
+error: LOOP: two clauses name the variable X
+> (handler-case (macroexpand '(loop for (x . x) in '((a b)) collect x)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop with a = 1 and a = 2 return a)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for k being the hash-keys of (make-hash-table) using (hash-value k) count
+  t)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (loop for (nil . nil) in '((1 . 2) (3 . 4)) count t)
+2
+> (loop with foo = '(a b) for x in '(c d) collect x into foo finally (return foo))
+error: LOOP: INTO cannot gather into FOO, which is a variable of the loop already
+> (handler-case (macroexpand '(loop with foo = 10 for x in '(a b c) count x into foo finally (return foo)))
+  (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for i from 1 to 10 maximize i into i)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (loop for i from 1 to 10 collect i always (< i 20))
+error: LOOP: two clauses give the loop its value
+> (handler-case (macroexpand '(loop for i from 1 to 10 always (< i 20) collect i)) (program-error ()
+  :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for i from 1 to 10 thereis (> i 20) collect i)) (program-error ()
+  :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for i from 1 to 10 sum i never (> i 20))) (program-error () :program-error))
+:PROGRAM-ERROR
+> (loop for i from 1 to 10 collect i into seen always (< i 20))
+T
+> (loop for i in '(1 2) always i thereis (and (= i 2) :two))
+:TWO
+> (loop for i from 1 to 3 thereis nil never nil)
+T
+> (handler-case (macroexpand '(loop for i below 3 collect i sum i)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for i below 3 collect i frob)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for x in)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for (a b) from 1 to 3 count t)) (program-error () :program-error))
+:PROGRAM-ERROR
+> (loop with a t = 1 return a)
+1
+> (loop for x t in '(1 2 3) collect x)
+(1 2 3)
+> (loop with a t and b t return (list a b))
+(NIL NIL)
+> (loop with a of-type fixnum return a)
+0
+> (loop with a of-type float return a)
+0.0
+> (loop with a fixnum and b float and c return (list a b c))
+(0 0.0 NIL)
+> (loop with (a b c) of-type (fixnum float t) return (list a b c))
+(0 0.0 NIL)
+> (loop with (a . b) of-type (fixnum . double-float) return (list a b))
+(0 0.0d0)
+> (loop with (a b) of-type float return (list a b))
+(0.0 0.0)
+> (loop with a of-type (integer 0 9) and b of-type list return (list a b))
+(0 NIL)
+> (loop with a fixnum = 5 return a)
+5
+> (loop for i in nil sum i of-type double-float)
+0.0d0
+> (loop for i in nil sum i of-type single-float)
+0.0
+> (loop for i in '(1 2 3) sum i float)
+6.0
+> (loop for x in '(1 2 3) sum x into s of-type double-float finally (return s))
+6.0d0
+> (let (z) (list (loop for x from 1 to 10 count (< x 5) into foo float finally (setq z foo)) z))
+(NIL 4.0)
+> (loop for x in '(1 2 3) count x of-type float)
+3.0
+> (loop for x in nil maximize x of-type float)
+0.0
+> (loop for x in '(1 2 3) maximize x of-type float)
+3
+> (loop for k t being the hash-keys of (let ((h (make-hash-table))) (setf (gethash 1 h) 'a (gethash 2 h) 'b) h)
+  sum k)
+3
+> (loop for i fixnum from 1 to 3 collect i)
+(1 2 3)
+> (let ((i 0)) (loop for nil from 10 to 15 collect (incf i)))
+(1 2 3 4 5 6)
+> (loop for nil below 3 count t)
+3
+> (let ((i 0)) (loop for nil from 10 downto 5 collect (incf i)))
+(1 2 3 4 5 6)
+> (loop for i from 1 to 10 minimize i maximize (- i))
+1
+> (loop for i from 1 to 10 maximize (- i) minimize i)
+-1
+> (loop for i from 5 downto 1 maximize i minimize (- i))
+-1
+> (loop for i from 1 to 4 maximize i into top minimize (* 2 i) into top finally (return top))
+4
+> (handler-case (macroexpand '(loop for i from 1 to 2 sum i into x maximize i into x)) (program-error ()
+  :program-error))
+:PROGRAM-ERROR
+> (let ((it 'z)) (loop for x in '(a b c d) when x collect it and collect it))
+(A Z B Z C Z D Z)
+> (let ((it 'z)) (loop for x in '(a nil) when x collect it else collect it))
+(A Z)
+> (let ((it 'z)) (loop for x in '(a b) when x when (symbolp x) collect it and collect it))
+(T Z T Z)
+> (let ((it 'z)) (loop for x in '(a b) unless (null x) collect it))
+(NIL NIL)
+> (loop for x in '(3 nil 4) when x collect it and count it)
+error: LOOP: the value cannot be gathered in two ways
+> (handler-case (loop for x in '(a . b) collect x) (type-error (c) (list :type-error (type-error-datum c)
+  (type-error-expected-type c))))
+(:TYPE-ERROR B LIST)
+> (loop for x in '(a . b) collect x)
+error: LOOP: a list that FOR walks with IN ends in NIL, and this one ends in B
+> (handler-case (loop for x in '(a b . c) by #'cddr collect x) (type-error () :type-error))
+:TYPE-ERROR
+> (loop for x on '(a b . c) collect x)
+((A B . C) (B . C))
+> (loop for x from 1 to 5 do (progn) finally (return x))
+6
+> (loop for x from 10 downto 0 do (progn) finally (return x))
+-1
+> (mapcar (lambda (form) (handler-case (eval form) (program-error () :program-error) (error () :another-error)))
+  '((defpackage "TWICE-603" (:documentation "one") (:documentation "two")) (defpackage "TWICE-603" (:size 1)
+  (:size 2)) (defpackage "TWICE-603" (:shadow "A") (:intern "A")) (defpackage "TWICE-603" (:export "A") (:intern
+  "A")) (defpackage "TWICE-603" (:shadow "CAR") (:import-from "COMMON-LISP" "CAR")) (defpackage "TWICE-603"
+  (:shadowing-import-from "COMMON-LISP" "CAR") (:import-from "COMMON-LISP" "CAR")) (defpackage "TWICE-603"
+  (:shadowing-import-from "COMMON-LISP" "CAR") (:intern "CAR")) (defpackage "TWICE-603" (:no-such-option))))
+(:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (find-package "TWICE-603")
+NIL
+> (defpackage "TWICE-603" (:size 1) (:size 2))
+error: DEFPACKAGE of TWICE-603 with :SIZE twice
+> (defpackage "TWICE-603" (:shadow "A") (:intern "A"))
+error: DEFPACKAGE of TWICE-603 names A after :SHADOW and after :INTERN, and a symbol comes into a package one way
+> (let* ((p (make-package "GONE-604" :use nil)) (s (intern "KEPT" p))) (list (delete-package p) (packagep p)
+  (package-name p) (package-nicknames p) (delete-package p) (symbol-package s) (prin1-to-string s) (find-package
+  "GONE-604")))
+(T T NIL NIL NIL NIL "#:KEPT" NIL)
+> (let ((p (make-package "GONE-604" :use nil :nicknames '("AWAY-604")))) (delete-package p) (list (find-package
+  "AWAY-604") (package-name (make-package "GONE-604" :use nil)) (delete-package "GONE-604")))
+(NIL "GONE-604" T)
+> (progn (make-package "HERE-605" :use nil) (prog1 (list (handler-case (make-package "HERE-605") (package-error
+  (c) (list :package-error (package-name (find-package (package-error-package c))))) (error () :another-error))
+  (catch :asked (handler-bind ((package-error (lambda (c) (when (find-restart 'continue c) (throw :asked
+  :continue))))) (make-package "HERE-605")))) (delete-package "HERE-605")))
+((:PACKAGE-ERROR "HERE-605") :CONTINUE)
+> (progn (make-package "HERE-605" :use nil) (prog1 (handler-bind ((package-error #'continue)) (eq (make-package
+  "HERE-605") (find-package "HERE-605"))) (delete-package "HERE-605")))
+T
+> (progn (make-package "HERE-605" :use nil) (prog1 (list (handler-case (make-package "THERE-605" :nicknames
+  '("HERE-605")) (package-error () :package-error) (error () :another-error)) (find-package "THERE-605"))
+  (delete-package "HERE-605")))
+(:PACKAGE-ERROR NIL)
+> (list (handler-case (delete-package "NOWHERE-605") (package-error () :package-error) (error ()
+  :another-error)) (handler-bind ((package-error #'continue)) (delete-package "NOWHERE-605")))
+(:PACKAGE-ERROR NIL)
+> (let* ((p (make-package "USED-605" :use nil)) (q (make-package "USER-605" :use (list p)))) (prog1 (list
+  (handler-case (delete-package p) (package-error () :package-error) (error () :another-error)) (package-name p)
+  (handler-bind ((package-error #'continue)) (delete-package p)) (package-use-list q) (package-name p))
+  (delete-package q)))
+(:PACKAGE-ERROR "USED-605" T NIL NIL)
+> (progn (make-package "FROM-605" :use nil) (prog1 (list (handler-case (eval '(defpackage "INTO-605" (:use)
+  (:import-from "FROM-605" "MISSING"))) (package-error () :package-error) (error () :another-error)) (catch
+  :asked (handler-bind ((package-error (lambda (c) (when (find-restart 'continue c) (throw :asked :continue)))))
+  (eval '(defpackage "INTO-605" (:use) (:import-from "FROM-605" "MISSING")))))) (when (find-package "INTO-605")
+  (delete-package "INTO-605")) (delete-package "FROM-605")))
+(:PACKAGE-ERROR :CONTINUE)
+> (progn (make-package "FROM-605" :use nil) (prog1 (handler-bind ((package-error #'continue)) (eval '(defpackage
+  "INTO-605" (:use) (:import-from "FROM-605" "MISSING"))) (multiple-value-bind (symbol how) (find-symbol
+  "MISSING" "INTO-605") (list how (package-name (symbol-package symbol))))) (delete-package "INTO-605")
+  (delete-package "FROM-605")))
+(:INTERNAL "FROM-605")
+> (delete-package "NOWHERE-605")
+error: there is no package named NOWHERE-605
+> (mapcar (lambda (name) (nth-value 1 (find-symbol name "COMMON-LISP"))) '("DECLARATION" "DYNAMIC-EXTENT"
+  "FTYPE" "IGNORABLE" "IGNORE" "OPTIMIZE" "SAFETY" "SPACE" "SPEED" "DEBUG" "COMPILATION-SPEED" "INLINE"
+  "NOTINLINE"))
+(:EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL)
+> (mapcar (lambda (form) (handler-case (eval form) (type-error () :type-error) (error () :another-error)))
+  '((proclaim '(optimize . 1)) (proclaim '(inline car . cdr)) (proclaim '(special . x-606)) (proclaim '(optimize
+  (speed 1)))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR NIL)
+> (proclaim '(inline car . cdr))
+error: PROCLAIM takes a declaration, a list, and (INLINE CAR . CDR) ends in CDR
+> (locally (declare (optimize (speed 1) (safety 1) (space 1) (debug 1) (compilation-speed 1))) (let ((x-606 1)
+  (y-606 2)) (declare (ignorable x-606) (ignore y-606) (dynamic-extent x-606)) x-606))
+1
+> (handler-case (macroexpand '(loop for i from 1 to 3 collect i into seen for seen = i)) (program-error ()
+  :program-error))
+:PROGRAM-ERROR
+> (handler-case (macroexpand '(loop for i from 1 to 3 count i into total for (a total) = '(1 2) finally (return
+  total))) (program-error () :program-error))
+:PROGRAM-ERROR
+> (loop for i from 1 to 3 collect i into seen collect (* 2 i) into seen finally (return seen))
+(1 2 2 4 3 6)
+> (loop with ((a b) c) of-type ((float fixnum) double-float) return (list a b c))
+(0.0 0 0.0d0)
+> (loop with (a (b c)) of-type (fixnum (float double-float)) return (list a b c))
+(0 0.0 0.0d0)
+> (let* ((p (make-package "CLARA.OUT-604" :use nil)) (s (intern "OUT" p)) (i (intern "IN" p))) (export s p)
+  (delete-package p) (list (symbol-package s) (symbol-package i) (prin1-to-string s)))
+(NIL NIL "#:OUT")
+> (let ((p (make-package "CLARA.ASKED-605" :use nil))) (prog1 (eq p (handler-bind ((package-error (lambda (c)
+  (declare (ignore c)) (continue)))) (make-package "CLARA.ASKED-605"))) (delete-package p)))
+T
+> (let* ((home (make-package "CLARA.HOME-604" :use nil)) (p (make-package "CLARA.GUEST-604" :use nil)) (s
+  (intern "STAYS" home))) (import s p) (delete-package p) (prog1 (list (package-name (symbol-package s))
+  (prin1-to-string s)) (delete-package home)))
+("CLARA.HOME-604" "CLARA.HOME-604::STAYS")

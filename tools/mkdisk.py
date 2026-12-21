@@ -19,10 +19,12 @@ chapter 5, for the tables), with long names where a name needs one, and it
 is the same bytes every time for the same files. tools/mkimage.sh makes
 the disk for UTM, with macOS's own tools.
 
---size says how many mebibytes the disk has, for a volume of the kind 32
-with more room than the few that the tests boot from: a machine saves its
-world on its disk, which is as large as the heap has grown, and the one
-that was saved before is there until the new one is whole. --grow puts
+--size says how many mebibytes the disk has, for a volume with more room
+than the few that the tests boot from: a machine saves its world on its
+disk, which is as large as the heap has grown, and the one that was saved
+before is there until the new one is whole. A volume of the kind 12 or 16
+keeps the clusters that its usual size has for as long as it can count
+them, and has clusters twice as long for each doubling after. --grow puts
 the files of a disk's volume on a new disk of that size, 1024 when
 nothing says, for a machine whose disk is too small: every file and every
 directory of the old volume, held against it once more when the new disk
@@ -65,11 +67,22 @@ KINDS = {
 
 
 
-def cluster_sectors(sectors):
-    """How many sectors a cluster has on a volume of the kind 32 with that
-    many sectors: the table of the overview (page 20), which is what the
-    programs that make such volumes go by. Half a kilobyte up to 260 MiB,
-    four kilobytes up to 8 GiB, and twice that for each doubling after."""
+def cluster_sectors(sectors, kind=32):
+    """How many sectors a cluster has on a volume of that kind with that
+    many sectors. For the kind 32, the table of the overview (page 20),
+    which is what the programs that make such volumes go by: half a
+    kilobyte up to 260 MiB, four kilobytes up to 8 GiB, and twice that for
+    each doubling after. For the two older kinds, the clusters of the usual
+    size (KINDS) while the volume has no more of them than its kind can
+    count, 4,084 and 65,524, and twice as long for each doubling after: a
+    cluster has 128 sectors at most."""
+    if kind != 32:
+        each = KINDS[kind]["cluster"]
+        while sectors // each > {12: 4084, 16: 65524}[kind]:
+            each *= 2
+        if each > 128:
+            sys.exit("tools/mkdisk.py: a FAT%d volume cannot have %d sectors" % (kind, sectors))
+        return each
     for most, each in ((532480, 1), (16777216, 8), (33554432, 16), (67108864, 32)):
         if sectors <= most:
             return each
@@ -179,7 +192,7 @@ class Volume:
         self.sectors, self.each, self.reserved = k["sectors"], k["cluster"], k["reserved"]
         if sectors is not None:
             # Another size than the usual one, with the clusters that such a size has.
-            self.sectors, self.each = sectors, cluster_sectors(sectors)
+            self.sectors, self.each = sectors, cluster_sectors(sectors, kind)
         self.root_entries = k["root"]
         self.root_sectors = (32 * self.root_entries + SECTOR - 1) // SECTOR
         # A table has to have an entry for every cluster, and the clusters
@@ -615,7 +628,7 @@ def main(arguments):
             return print("\n".join(systems(arguments[0])))
         else:
             rest.append(argument)
-    if kind not in KINDS or table not in ("gpt", "mbr", "none") or len(rest) != 2 or (size is not None and kind != 32):
+    if kind not in KINDS or table not in ("gpt", "mbr", "none") or len(rest) != 2:
         sys.exit(__doc__.strip().split("\n\n")[1])
     if growing:
         return grow(rest[0], rest[1], 1024 if size is None else size)

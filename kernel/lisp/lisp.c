@@ -1897,7 +1897,7 @@ static const struct {
       "(T NIL NIL T NIL LISTED)" },
     { "(let ((p (make-package \"CLARA.GONE\"))) (intern \"KEPT\" p) (delete-package \"CLARA.GONE\") (cl::%collect)"
       "  (list (find-symbol \"KEPT\" p) (symbol-name (intern \"KEPT\" (make-package \"CLARA.GONE\"))) (delete-package \"CLARA.GONE\")))",
-      "(CLARA.GONE::KEPT \"KEPT\" T)" },
+      "(#:KEPT \"KEPT\" T)" },
     { "(progn (make-package \"CLARA.LEANS\" :use (list (make-package \"CLARA.GONE\")))"
       "  (list (handler-case (delete-package \"CLARA.GONE\") (error (c) (princ-to-string c)))"
       "        (delete-package \"CLARA.LEANS\") (delete-package \"CLARA.GONE\")))",
@@ -3958,6 +3958,55 @@ static const struct {
       "((2.0 0.5) (-3.0 1) (2.0 1) (3.0 -1) (-2.0 -0.5) (-3.0 -1) (2.0d0 0.7000000000000002d0) (2.0 1) (4.0 -1)"
       " (2.0 0.5) (2.0d0 1.0d0) (4.0 -1/2) (-0.0 -0.3) (-0.0 -1) (-0.0 0) (-0.0 0.0) (0.0 0.3) (1.0e30 0.0)"
       " (1.4285714e29 1) :TOO-LARGE :BY-ZERO \"1\")" },
+    /* DEFPACKAGE refuses what cannot be before it makes anything, with a PROGRAM-ERROR (issue #603): an option that
+       is written once and comes twice, and a name that two options would bring into the package. */
+    { "(list (mapcar (lambda (form) (handler-case (eval form) (program-error () :program-error) (error ()"
+      " :another-error))) '((defpackage \"CLARA.GONE\" (:size 1) (:size 2)) (defpackage \"CLARA.GONE\""
+      " (:documentation \"one\") (:documentation \"two\")) (defpackage \"CLARA.GONE\" (:shadow \"A\")"
+      " (:intern \"A\")) (defpackage \"CLARA.GONE\" (:export \"A\") (:intern \"A\")) (defpackage"
+      " \"CLARA.GONE\" (:shadow \"CAR\") (:import-from \"COMMON-LISP\" \"CAR\")))) (find-package"
+      " \"CLARA.GONE\"))",
+      "((:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR) NIL)" },
+    /* A package that was deleted has no name and no nicknames, its symbols are in no package, and the printer has
+       words for it (issue #604). */
+    { "(let* ((p (make-package \"CLARA.GONE\" :use nil :nicknames '(\"CLARA.AWAY\"))) (s (intern \"KEPT\""
+      " p))) (delete-package p) (list (package-name p) (package-nicknames p) (find-package \"CLARA.AWAY\")"
+      " (symbol-package s) (prin1-to-string s) (prin1-to-string p)))",
+      "(NIL NIL NIL NIL \"#:KEPT\" \"#<PACKAGE (deleted)>\")" },
+    /* MAKE-PACKAGE of a name that a package has is a PACKAGE-ERROR with a CONTINUE, which gives that package and
+       leaves out a nickname that is taken (issue #605). */
+    { "(let ((p (make-package \"CLARA.GONE\" :use nil))) (prog1 (list (handler-case (make-package"
+      " \"CLARA.GONE\") (package-error (c) (package-error-package c))) (eq p (handler-bind ((package-error"
+      " #'continue)) (make-package \"CLARA.GONE\"))) (let ((q (handler-bind ((package-error #'continue))"
+      " (make-package \"CLARA.LEANS\" :use nil :nicknames '(\"CLARA.GONE\" \"CLARA.AWAY\"))))) (prog1 (list"
+      " (eq q p) (package-nicknames q)) (delete-package q)))) (delete-package p)))",
+      "(\"CLARA.GONE\" T (NIL (\"CLARA.AWAY\")))" },
+    /* DELETE-PACKAGE has a CONTINUE for its two PACKAGE-ERRORs: a package that others use is taken out of them and
+       deleted, and a name that no package has deletes nothing. The five packages of the system have none. */
+    { "(let* ((p (make-package \"CLARA.GONE\" :use nil)) (q (make-package \"CLARA.LEANS\" :use (list p))))"
+      " (prog1 (list (handler-bind ((package-error #'continue)) (delete-package p)) (package-use-list q)"
+      " (package-name p) (handler-bind ((package-error #'continue)) (delete-package \"CLARA.NEVER\"))"
+      " (handler-case (handler-bind ((error #'continue)) (delete-package \"COMMON-LISP\")) (package-error"
+      " () :package-error) (error () :stays))) (delete-package q)))",
+      "(T NIL NIL NIL :STAYS)" },
+    /* DEFPACKAGE that takes a symbol from a package that has none of the name is a PACKAGE-ERROR with a CONTINUE,
+       which makes the symbol there (issue #605). */
+    { "(let ((from (make-package \"CLARA.LENT\" :use nil))) (prog1 (list (handler-case (eval '(defpackage"
+      " \"CLARA.GONE\" (:use) (:import-from \"CLARA.LENT\" \"MISSING\"))) (package-error (c) (eq"
+      " (package-error-package c) from))) (progn (handler-bind ((package-error #'continue)) (eval"
+      " '(defpackage \"CLARA.GONE\" (:use) (:import-from \"CLARA.LENT\" \"MISSING\"))))"
+      " (multiple-value-bind (symbol how) (find-symbol \"MISSING\" \"CLARA.GONE\") (list how (eq"
+      " (symbol-package symbol) from))))) (delete-package \"CLARA.GONE\") (delete-package from)))",
+      "(T (:INTERNAL T))" },
+    /* The words of the standard's declarations are symbols of COMMON-LISP, and PROCLAIM wants a list to its end
+       (issue #606). */
+    { "(list (mapcar (lambda (name) (nth-value 1 (find-symbol name \"COMMON-LISP\"))) '(\"DECLARATION\""
+      " \"DYNAMIC-EXTENT\" \"FTYPE\" \"IGNORABLE\" \"IGNORE\" \"OPTIMIZE\" \"SAFETY\" \"SPACE\" \"SPEED\""
+      " \"DEBUG\" \"COMPILATION-SPEED\")) (mapcar (lambda (form) (handler-case (eval form) (type-error (c)"
+      " (type-error-datum c)))) '((proclaim '(optimize . 1)) (proclaim '(inline car . cdr)) (proclaim"
+      " '(optimize (speed 1))))))",
+      "((:EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL"
+      " :EXTERNAL :EXTERNAL) (1 CDR NIL))" },
 };
 
 /* The texts above that mean something else once they are compiled, with

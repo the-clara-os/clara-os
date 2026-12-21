@@ -143,7 +143,7 @@ OK
 ^M sendkey y
 (MOVED-OVER OK NIL "/crate/a.txt")
 > (list 'volumes (until (equal (clara.windows:window-title (clara.windows:focused-window)) "Jaid")) ; Backspace, in the first
-        (until (and (says 0 " 1:/   29 MiB, the system's, / is here") (says 1 " 2:/   33 MiB" t)   ; directory of a volume:
+        (until (and (says 0 " 1:/   46 MiB, the system's, / is here") (says 1 " 2:/   33 MiB" t)   ; directory of a volume:
                     (says 6 " 2 volumes: Enter opens" t))))                                        ; the volumes
 ^M sendkey backspace
 (VOLUMES OK OK)

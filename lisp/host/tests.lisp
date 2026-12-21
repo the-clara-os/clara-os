@@ -2036,22 +2036,33 @@
                           (list (written nil) (written 5) (written #\\a)))))"))
   ;; How methods are put together (DEFINE-METHOD-COMBINATION, and the ten combinations that the
   ;; language begins with). A method whose words before its parameters have no place among the methods
-  ;; of its generic function is refused when it is defined, where SBCL takes it and fails at the first
-  ;; call that it fits: in the standard way, under a combination of the short form, and under one of
-  ;; the long form, whose groups are asked. The generic function is left as it was.
-  (check '("error: a method of DUES with nothing before its parameters: it can be + or :AROUND")
-         (ours "(defmethod dues ((s string)) 1)"))
-  (check '("error: a method of DUES with (+ :AROUND) before its parameters: it can be + or :AROUND")
-         (ours "(defmethod dues + :around ((s string)) 1)"))
-  (check '("error: a method of REACH with (MAX) before its parameters: it can be LONGEST or :AROUND")
-         (ours "(defmethod reach max ((n integer)) n)"))
-  (check '("error: a method of BY-NAME with (+) before its parameters: it can be :BEFORE, :AFTER or :AROUND")
-         (ours "(defmethod by-name + ((n integer)) n)"))
-  (check '("error: a method of TURNS with (:BEFORE) before its parameters: the method combination ROUNDS has no group for such a method")
-         (ours "(defmethod turns :before ((n integer)) n)"))
+  ;; of its generic function is taken when it is defined, as the language says, and a call that it fits
+  ;; is refused: in the standard way, under a combination of the short form, and under one of the long
+  ;; form, whose groups are asked. A call that it does not fit goes as before, and REMOVE-METHOD takes
+  ;; the method away again.
+  (check '("#<STANDARD-METHOD DUES (STRING)>"
+           "error: DUES has the method #<STANDARD-METHOD DUES (STRING)>, with nothing before its parameters: it can be + or :AROUND")
+         (ours "(defmethod dues ((s string)) 1) (dues \"five\")"))
+  (ours "(remove-method #'dues (find-method #'dues '() (list (find-class 'string))))")
+  (check '("#<STANDARD-METHOD DUES + :AROUND (STRING)>"
+           "error: DUES has the method #<STANDARD-METHOD DUES + :AROUND (STRING)>, with (+ :AROUND) before its parameters: it can be + or :AROUND")
+         (ours "(defmethod dues + :around ((s string)) 1) (dues \"five\")"))
+  (ours "(remove-method #'dues (find-method #'dues '(+ :around) (list (find-class 'string))))")
+  (check '("#<STANDARD-METHOD REACH MAX (SYMBOL)>"
+           "error: REACH has the method #<STANDARD-METHOD REACH MAX (SYMBOL)>, with (MAX) before its parameters: it can be LONGEST or :AROUND")
+         (ours "(defmethod reach max ((n symbol)) n) (reach 'far)"))
+  (ours "(remove-method #'reach (find-method #'reach '(max) (list (find-class 'symbol))))")
+  (check '("#<STANDARD-METHOD BY-NAME + (SYMBOL)>"
+           "error: BY-NAME has the method #<STANDARD-METHOD BY-NAME + (SYMBOL)>, with (+) before its parameters: it can be :BEFORE, :AFTER or :AROUND")
+         (ours "(defmethod by-name + ((n symbol)) n) (by-name 'far)"))
+  (ours "(remove-method #'by-name (find-method #'by-name '(+) (list (find-class 'symbol))))")
+  (check '("#<STANDARD-METHOD TURNS :BEFORE (SYMBOL)>"
+           "error: TURNS has the method #<STANDARD-METHOD TURNS :BEFORE (SYMBOL)>, with (:BEFORE) before its parameters: the method combination ROUNDS has no group for such a method")
+         (ours "(defmethod turns :before ((n symbol)) n) (turns 'far)"))
+  (ours "(remove-method #'turns (find-method #'turns '(:before) (list (find-class 'symbol))))")
   (check '("error: DUES has no method for the arguments (\"five\")") (ours "(dues \"five\")"))
   (check '("(5 100)" "5" "(INTEGER NUMBER ANYTHING)") (ours "(list (reach 5) (reach 500)) (by-name 5) (turns 5)"))
-  ;; SBCL's side of that, so that the lines above stay true: it takes the method, and the call fails.
+  ;; SBCL's side of that: it takes the method as well, and the call fails.
   (check '(0 t)
          (multiple-value-bind (lines error)
              (answer-of "(defgeneric taken (n) (:method-combination +)) (defmethod taken ((n integer)) n) (taken 5)" *theirs*)
@@ -2070,8 +2081,7 @@
   ;; DEFGENERIC says how the methods are put together also by saying nothing: defined again without
   ;; the option, a generic function is back at STANDARD, where SBCL leaves it what it was. And the
   ;; methods that have no place under the combination that a DEFGENERIC names go, where SBCL keeps
-  ;; them and fails at every call that one of them fits: no call could get past one, nothing here
-  ;; takes a method away, and a world that is made again of what was typed refuses them. The other
+  ;; them and fails at every call that one of them fits: no call could get past one. The other
   ;; methods stay.
   (ours "(defgeneric back (n) (:method-combination list)) (defmethod back list ((n integer)) n)
          (defmethod back :around ((n integer)) (list 'around (call-next-method)))")
@@ -2860,6 +2870,10 @@
   (check "FORMAT finds a ~W between a ~< and its ~> in \"~< ~W ~>\", where there can be none" (ours "~< ~W ~>" nil))
   (check "FORMAT finds a directive in the prefix of a ~< to ~:> in \"~<~A~;~A~:>\", which is text and no more"
          (ours "~<~A~;~A~:>" '(1 2)))
+  ;; A width below nought asks for no width, as nought does, where SBCL refuses it: the ANSI suite has
+  ;; a program that works a width out get its text (issue #602). What is beside the text stays.
+  (check "1234|101|ABC  |\"ABC\"  |XYZ|1,234,567" (ours "~-1d|~vb|~v,,2a|~v,,2s|~-100a|~-5:d" 1234 -7 5 -4 "ABC" -4 "ABC" 'xyz 1234567))
+  (check nil (ignore-errors (format nil "~-1d" 1234)))
   ;; What is no integer is written by ~X as by ~A, with the radix in *PRINT-BASE*: the integers inside
   ;; it are in that radix, as SBCL writes them (issue #203).
   (check "(FF TEN) (11111111 TEN)" (ours "~x ~2r" '(255 ten) '(255 ten)))

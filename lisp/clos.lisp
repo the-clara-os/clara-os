@@ -81,13 +81,13 @@
            "GENERIC-FUNCTION-METHOD-COMBINATION" "GENERIC-FUNCTION-ARGUMENT-PRECEDENCE-ORDER"
            "METHOD-GENERIC-FUNCTION" "METHOD-SPECIALIZERS" "METHOD-LAMBDA-LIST"
            "ENSURE-CLASS" "ENSURE-CLASS-USING-CLASS" "VALIDATE-SUPERCLASS"
-           "FINALIZE-INHERITANCE" "CLASS-FINALIZED-P" "CLASS-PROTOTYPE"
+           "FINALIZE-INHERITANCE" "CLASS-FINALIZED-P" "CLASS-PROTOTYPE" "FORWARD-REFERENCED-CLASS"
            "COMPUTE-CLASS-PRECEDENCE-LIST" "COMPUTE-SLOTS" "COMPUTE-EFFECTIVE-SLOT-DEFINITION"
            "COMPUTE-DEFAULT-INITARGS"
            "SLOT-VALUE-USING-CLASS" "SLOT-BOUNDP-USING-CLASS" "SLOT-MAKUNBOUND-USING-CLASS"))
 
 ;;; What the substrate knows, and SBCL in its place: the host tests define
-;;; these thirteen themselves, from what SBCL knows, before they read on
+;;; these seventeen themselves, from what SBCL knows, before they read on
 ;;; (lisp/host/objects.lisp).
 ;;;
 ;;; KIND-OF is what an object is to the substrate, as the name of a class:
@@ -114,6 +114,8 @@
 ;;; printer writes them when it asks nobody. ADDRESS-OF is where an
 ;;; object lies in the heap, a number that it keeps for as long as it is
 ;;; there, and NIL for an integer or a character, which lie nowhere.
+;;; WRONG-PROGRAM signals a PROGRAM-ERROR that says the words it is given:
+;;; a definition, or a call, that the language says cannot be.
 #+clara
 (progn
   (defun kind-of (object)
@@ -177,6 +179,11 @@
 
   (defun place-parts (place environment)
     (cl::%place place environment))
+
+  ;; A definition or a call that the language says cannot be: the
+  ;; PROGRAM-ERROR that it asks for, with the words of this file in it.
+  (defun wrong-program (control &rest arguments)
+    (error (cl::%make-condition 'program-error (apply #'format nil control arguments) nil)))
 
   ;; What the printer itself writes of an object, for the method that a
   ;; program's method hands on to. The printer bound its variables for the
@@ -462,6 +469,68 @@
         (setf (class-layout class) layout)))
     (setf (class-settled class) *epoch*)))
 
+;; A class can be defined before a class that it is a kind of. The name
+;; of that one has a stand-in among the classes above it, a class of
+;; CLARA.MOP:FORWARD-REFERENCED-CLASS that no name has, until the class
+;; is defined: the next look at the class below puts it in the stand-in's
+;; place. A class with a stand-in above it, however far above, waits: it
+;; is a class and has a name, and what it keeps is not worked out, so it
+;; has no instances yet.
+(defun stand-in-p (class)
+  (eq (class-kind class) 'clara.mop:forward-referenced-class))
+
+;; The class of a name that a definition says its class is a kind of, or
+;; a stand-in for a name that has no class yet.
+(defun class-above (name)
+  (or (find-class name nil)
+      (if (and name (symbolp name))
+          (make-class :name name :kind 'clara.mop:forward-referenced-class)
+          (find-class name))))
+
+;; Whether NEW can be defined as a kind of SUPER.
+(defun check-above (new super)
+  (unless (eq (class-kind super) 'standard-class)
+    (error "~S cannot be defined as a kind of ~S: only a class that DEFCLASS defined can have a class below it"
+           (class-name new) (class-name super)))
+  (when (or (class-metaclass new) (class-metaclass super))
+    (unless (clara.mop:validate-superclass new super)
+      (error "~S, a class of ~S, cannot be defined as a kind of ~S, a class of ~S: a method of CLARA.MOP:VALIDATE-SUPERCLASS for the two says when it can"
+             (class-name new) (class-name (class-of new)) (class-name super) (class-name (class-of super))))))
+
+;; The instances of a class that is there stay what they are: they do not
+;; become classes, and classes do not stop being classes. ORDER is the
+;; class and the classes above it as they are to be.
+(defun check-meta (class order)
+  (let ((meta (if (member (get 'standard-class '%class) order) t nil)))
+    (unless (eq meta (class-meta class))
+      (error "~S is defined already, ~:[and not ~;~]as a kind of STANDARD-CLASS: its instances cannot ~:[become~;stop being~] classes"
+             (class-name class) (class-meta class) (class-meta class)))))
+
+;; The classes ABOVE, which CLASS is or is to be a kind of, and every class
+;; above those: a stand-in whose class is there now gives its place to the
+;; class, which is held against the class below it as a definition would.
+;; Says the name of a class that is still not defined, or NIL.
+(defun missing-above (class above)
+  (let ((seen nil))
+    (labels ((walk (below list)
+               (do ((rest list (cdr rest))) ((null rest))
+                 (when (stand-in-p (car rest))
+                   (let ((found (find-class (class-name (car rest)) nil)))
+                     (unless found
+                       (return-from missing-above (class-name (car rest))))
+                     (check-above below found)
+                     (setf (car rest) found)))
+                 (unless (member (car rest) seen)
+                   (setq seen (cons (car rest) seen))
+                   (walk (car rest) (class-direct-superclasses (car rest)))))))
+      (walk class above)
+      nil)))
+
+(defun refuse-waiting (class)
+  (let ((missing (missing-above class (class-direct-superclasses class))))
+    (when missing
+      (error "the class ~S cannot be used yet: ~S, a class above it, is not defined" (class-name class) missing))))
+
 ;; What a class keeps is worked out: the classes above it in their order,
 ;; and what its instances hold. A class of a class of a program's is
 ;; worked out by FINALIZE-INHERITANCE, which that class can have methods
@@ -469,6 +538,7 @@
 ;; before those methods run: one of them that asks the class meanwhile is
 ;; told what is there so far, and does not come here again.
 (defun finalize (class)
+  (refuse-waiting class)
   (cond ((class-metaclass class)
          (let ((was (class-epoch class)) (done nil))
            (setf (class-epoch class) *epoch*)
@@ -479,7 +549,10 @@
              (unless done
                (setf (class-epoch class) was)))))
         (t
-         (setf (class-precedence-list class) (precedence class (class-direct-superclasses class)))
+         (let ((order (precedence class (class-direct-superclasses class))))
+           (when (class-layout class) ; it has been worked out before, and may have instances
+             (check-meta class order))
+           (setf (class-precedence-list class) order))
          (when (eq (class-kind class) 'standard-class)
            (settle class
                    (mapcar (lambda (group) (merged-slot (cdr group))) (slots-by-name class))
@@ -558,6 +631,7 @@
                (string-stream stream) (file-stream stream) (synonym-stream stream) (two-way-stream stream)
                (broadcast-stream stream) (concatenated-stream stream) (echo-stream stream)
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
+               (clara.mop:forward-referenced-class class)
                (generic-function function) (standard-generic-function generic-function)
                (method t) (standard-method method) (method-combination t)))
   (define-class (car row) 'built-in-class (mapcar #'find-class (cdr row))))
@@ -1853,8 +1927,8 @@
 (defun refuse-function (name)
   (when (and (function-named name) (not (generic-named name)))
     (if (system-name-p name)
-        (error "~S is a function of the system's, and cannot be made a generic function" name)
-        (error "~S is an ordinary function or a macro: FMAKUNBOUND takes it away first" name))))
+        (wrong-program "~S is a function of the system's, and cannot be made a generic function" name)
+        (wrong-program "~S is an ordinary function or a macro: FMAKUNBOUND takes it away first" name))))
 
 (defun ensure-generic (name lambda-list maker explicit)
   (let ((generic (generic-named name)) (counts (parameter-counts lambda-list)))
@@ -1912,10 +1986,12 @@
       (return nil))))
 
 ;; What a method needs to be one of a generic function's: parameters that
-;; go with the generic function's, and words before them that the method
-;; combination has a place for. A generic function whose parameters nobody
-;; has said takes those of its first method.
-(defun check-method (generic qualifiers lambda-list)
+;; go with the generic function's. The words before them are not looked at
+;; here: a method that the method combination has no place for is taken,
+;; as the language says, and a call that it fits is refused (MISPLACED). A
+;; generic function whose parameters nobody has said takes those of its
+;; first method.
+(defun check-method (generic lambda-list)
   (let ((name (standard-generic-function-name generic))
         (counts (parameter-counts lambda-list))
         (unsaid (standard-generic-function-unsaid generic)))
@@ -1925,9 +2001,6 @@
                      (goes-with-p lambda-list (standard-generic-function-lambda-list generic))))
       (error "a method of ~S with the parameters ~S: the generic function has ~S"
              name lambda-list (standard-generic-function-lambda-list generic)))
-    (let ((combination (find-combination (standard-generic-function-combination generic))))
-      (unless (place-p combination qualifiers)
-        (error "a method of ~S with ~A before its parameters: ~A" name (written qualifiers) (places combination))))
     (when unsaid
       (setf (standard-generic-function-lambda-list generic) (implied-parameters lambda-list)
             (standard-generic-function-required generic) (car counts)
@@ -1955,7 +2028,7 @@
 
 (defun define-method (name qualifiers lambda-list specializers function next maker &optional documentation)
   (let ((generic (ensure-generic name lambda-list maker nil)))
-    (check-method generic qualifiers lambda-list)
+    (check-method generic lambda-list)
     (install-method generic
                     (make-standard-method :generic-function generic :qualifiers qualifiers
                                           :specializers (mapcar #'specializer-of specializers)
@@ -2127,10 +2200,11 @@
          (format nil "it can be ~S or :AROUND" (method-combination-name combination)))
         (t "it can be :BEFORE, :AFTER or :AROUND")))
 
-;; A method that fits a call and has no place among the others: the
-;; combination was defined again since the method was, or a function that
-;; it asks was not there then. A DEFGENERIC of the generic function lets
-;; go of such a method.
+;; A method that fits a call and has no place among the others: it was
+;; defined with words before its parameters that the combination does not
+;; know, or the combination was defined again since. The language has the
+;; definition take such a method and the call refuse it. A DEFGENERIC of
+;; the generic function lets go of such a method.
 (defun misplaced (generic method)
   (error "~S has the method ~S, with ~A before its parameters: ~A"
          (standard-generic-function-name generic) method
@@ -2326,17 +2400,18 @@
 ;; or when there is none, the :BEFORE methods, the most specific first,
 ;; then the most specific method without a word before its parameters,
 ;; which gives the values and can call on the next such method, and then
-;; the :AFTER methods, the most specific last. A generic function with
-;; STANDARD has no method with another word there: none is taken when it
-;; is defined, and DEFGENERIC lets go of the ones that it finds.
+;; the :AFTER methods, the most specific last. A method with another word
+;; there, or with more than one, has no place (MISPLACED).
 (defun standard-effective (generic methods)
   (let ((around nil) (before nil) (primary nil) (after nil))
     (dolist (method methods)
-      (let ((qualifier (car (standard-method-qualifiers method))))
-        (cond ((eq qualifier :around) (setq around (cons method around)))
+      (let* ((qualifiers (standard-method-qualifiers method)) (qualifier (car qualifiers)))
+        (cond ((null qualifiers) (setq primary (cons method primary)))
+              ((cdr qualifiers) (misplaced generic method))
+              ((eq qualifier :around) (setq around (cons method around)))
               ((eq qualifier :before) (setq before (cons (list method) before)))
               ((eq qualifier :after) (setq after (cons (list method) after)))
-              (t (setq primary (cons method primary))))))
+              (t (misplaced generic method)))))
     (setq around (reverse around) before (reverse before) primary (reverse primary))
     (if (null primary)
         (lambda (arguments)
@@ -2380,15 +2455,15 @@
   (let ((unknown nil) (said nil) (allowed nil))
     (do ((rest rest (cddr rest))) ((null rest))
       (when (null (cdr rest))
-        (error "~S got an odd number of keyword arguments" (standard-generic-function-name generic)))
+        (wrong-program "~S got an odd number of keyword arguments" (standard-generic-function-name generic)))
       (cond ((eq (car rest) :allow-other-keys)
              (unless said
                (setq said t allowed (cadr rest))))
             ((member (car rest) keys))
             ((null unknown) (setq unknown rest))))
     (when (and unknown (not allowed))
-      (error "~S does not take the keyword argument ~S for these arguments"
-             (standard-generic-function-name generic) (car unknown)))))
+      (wrong-program "~S does not take the keyword argument ~S for these arguments"
+                     (standard-generic-function-name generic) (car unknown)))))
 
 ;; What the methods that fit some arguments come to, as one function of the
 ;; arguments in a list. The keywords of the call are looked at first, where
@@ -2568,8 +2643,8 @@
         (setq required (append required (list parameter))))
       (unless (and (= (length order) (length required))
                    (every (lambda (parameter) (member parameter order)) required))
-        (error "~A of ~S with (:ARGUMENT-PRECEDENCE-ORDER~{ ~S~}): it names each of ~S once, the parameters that must get an argument"
-               who name order required))
+        (wrong-program "~A of ~S with (:ARGUMENT-PRECEDENCE-ORDER~{ ~S~}): it names each of ~S once, the parameters that must get an argument"
+                       who name order required))
       (mapcar (lambda (parameter) (position parameter required)) order))))
 
 ;; What DEFGENERIC writes after :METHOD-COMBINATION: the name of one that
@@ -2585,16 +2660,15 @@
                        nil)
                       (t ":MOST-SPECIFIC-FIRST or :MOST-SPECIFIC-LAST"))))
     (when takes
-      (error "DEFGENERIC of ~S: the method combination ~S takes ~A after its name, and not~{ ~S~}"
-             name (car said) takes (cdr said)))))
+      (wrong-program "DEFGENERIC of ~S: the method combination ~S takes ~A after its name, and not~{ ~S~}"
+                     name (car said) takes (cdr said)))))
 
 ;; What DEFGENERIC comes to. It says how the methods are put together and
 ;; in which order the arguments count, also by saying nothing: a generic
 ;; function that is defined again without either goes back to STANDARD
 ;; and to left to right. The methods that it has stay, but for the ones
 ;; that have no place under the combination that it has now, which go:
-;; no call could get past one, nothing else takes a method away, and a
-;; world that is made again of what was typed refuses them as well.
+;; no call that one of them fits could get past it.
 (defun define-generic (name lambda-list maker combination order &optional documentation)
   (let ((places (precedence-places name lambda-list order)))
     (check-combination name combination)
@@ -2616,18 +2690,18 @@
              (setq methods (append methods (list `(defmethod ,name ,@(cdr option))))))
             ((and (consp option) (eq (car option) :documentation))
              (when documentation
-               (error "DEFGENERIC of ~S with ~S twice" name (car option)))
+               (wrong-program "DEFGENERIC of ~S with ~S twice" name (car option)))
              (setq documentation (a-text (cadr option) "DEFGENERIC of" name)))
             ((and (consp option) (eq (car option) 'declare)))
             ((and (consp option) (member (car option) '(:method-combination :argument-precedence-order)))
              (cond ((null (cdr option))
-                    (error "DEFGENERIC of ~S: ~S names nothing" name option))
+                    (wrong-program "DEFGENERIC of ~S: ~S names nothing" name option))
                    ((if (eq (car option) :method-combination) combination order)
-                    (error "DEFGENERIC of ~S with ~S twice" name (car option))))
+                    (wrong-program "DEFGENERIC of ~S with ~S twice" name (car option))))
              (if (eq (car option) :method-combination)
                  (setq combination (cdr option))
                  (setq order (cdr option))))
-            (t (error "DEFGENERIC with ~S, which is not here yet" option))))
+            (t (wrong-program "DEFGENERIC with ~S, which is not here yet" option))))
     `(progn
        (define-generic ',name ',lambda-list ,(maker-form name) ',(or combination '(standard)) ',order ,documentation)
        ,@methods
@@ -2770,18 +2844,25 @@
 
 ;; A slot as DEFCLASS writes it, a name or (name option value...): the
 ;; form that makes what is kept of it, and the forms for the functions
-;; that read it and write it.
+;; that read it and write it. An option that says one thing of the slot is
+;; written once: of two, nothing would say which one counts.
 (defun slot-form (slot)
   (let ((name (if (consp slot) (car slot) slot)) (initargs nil) (initform nil) (function nil) (allocation :instance)
-        (type t) (readers nil) (writers nil) (documentation nil))
+        (type t) (readers nil) (writers nil) (documentation nil) (said nil))
     (do ((options (if (consp slot) (cdr slot)) (cddr options))) ((null options))
+      (when (null (cdr options))
+        (wrong-program "DEFCLASS: the slot ~S with ~S and nothing after it" name (car options)))
+      (when (member (car options) '(:initform :allocation :type :documentation))
+        (when (member (car options) said)
+          (wrong-program "DEFCLASS: the slot ~S with ~S twice" name (car options)))
+        (setq said (cons (car options) said)))
       (case (car options)
         (:initarg (setq initargs (append initargs (list (cadr options)))))
         (:initform (setq initform (cadr options)
                          function `(lambda () ,(cadr options))))
         (:allocation
          (unless (member (cadr options) '(:instance :class))
-           (error "DEFCLASS: a slot is kept by each :INSTANCE or by the :CLASS, and not by ~S" (cadr options)))
+           (wrong-program "DEFCLASS: a slot is kept by each :INSTANCE or by the :CLASS, and not by ~S" (cadr options)))
          (setq allocation (cadr options)))
         (:type (setq type (cadr options)))
         (:reader (setq readers (append readers (list (cadr options)))))
@@ -2789,10 +2870,8 @@
         (:accessor (setq readers (append readers (list (cadr options)))
                          writers (append writers (list (list 'setf (cadr options))))))
         (:documentation
-         (when documentation
-           (error "DEFCLASS: the slot ~S with :DOCUMENTATION twice" name))
          (setq documentation (a-text (cadr options) "DEFCLASS: the slot" name)))
-        (t (error "DEFCLASS with the slot option ~S, which is not here yet" (car options)))))
+        (t (wrong-program "DEFCLASS with the slot option ~S, which is not here yet" (car options)))))
     `(list ',name ',initargs ,function ,allocation ',initform ',type ',readers ',writers ,documentation)))
 
 (defun accessor-forms (slot)
@@ -2823,20 +2902,33 @@
 ;; STANDARD-CLASS that a program defined. Such a class is made through the
 ;; protocol, by CLARA.MOP:ENSURE-CLASS, and is given every other option as
 ;; a keyword and what the option wrote after it, a list: what it makes of
-;; them is its own affair. STANDARD-CLASS itself takes none.
+;; them is its own affair. STANDARD-CLASS itself takes none. A slot is
+;; named once, an option of these three is written once, and so is a
+;; keyword after :DEFAULT-INITARGS.
 (defmacro defclass (name superclasses slots &rest options)
-  (let ((defaults nil) (metaclass 'standard-class) (documentation nil) (more nil))
+  (let ((defaults nil) (metaclass 'standard-class) (documentation nil) (more nil) (said nil) (names nil))
+    (dolist (slot slots)
+      (let ((slot (if (consp slot) (car slot) slot)))
+        (when (member slot names)
+          (wrong-program "DEFCLASS of ~S with the slot ~S twice" name slot))
+        (setq names (cons slot names))))
     (dolist (option options)
+      (when (and (consp option) (member (car option) '(:default-initargs :documentation :metaclass)))
+        (when (member (car option) said)
+          (wrong-program "DEFCLASS of ~S with ~S twice" name (car option)))
+        (setq said (cons (car option) said)))
       (cond ((not (and (consp option) (symbolp (car option))))
-             (error "DEFCLASS with ~S, which is no option of a class" option))
+             (wrong-program "DEFCLASS with ~S, which is no option of a class" option))
             ((eq (car option) :default-initargs)
-             (do ((rest (cdr option) (cddr rest))) ((null rest))
+             (do ((rest (cdr option) (cddr rest)) (keys nil (cons (car rest) keys))) ((null rest))
+               (when (member (car rest) keys)
+                 (wrong-program "DEFCLASS of ~S with ~S twice after :DEFAULT-INITARGS" name (car rest)))
                (setq defaults (append defaults (list `(list ,(car rest) ',(cadr rest) (lambda () ,(cadr rest))))))))
             ((eq (car option) :documentation)
              (setq documentation (list :documentation (a-text (cadr option) "DEFCLASS of" name))))
             ((eq (car option) :metaclass)
              (unless (and (consp (cdr option)) (symbolp (cadr option)) (cadr option) (null (cddr option)))
-               (error "DEFCLASS with ~S: the name of one class comes after :METACLASS" option))
+               (wrong-program "DEFCLASS with ~S: the name of one class comes after :METACLASS" option))
              (setq metaclass (cadr option)))
             (t (setq more (append more (list (car option) (cdr option)))))))
     (cond ((not (eq metaclass 'standard-class))
@@ -2845,8 +2937,8 @@
                                     :direct-default-initargs (list ,@defaults)
                                     ,@(mapcar (lambda (one) `',one) (append documentation more))))
           (more
-           (error "DEFCLASS with ~S, which STANDARD-CLASS does not take: a class of another class can, one with (:METACLASS name)"
-                  (cons (car more) (cadr more))))
+           (wrong-program "DEFCLASS with ~S, which STANDARD-CLASS does not take: a class of another class can, one with (:METACLASS name)"
+                          (cons (car more) (cadr more))))
           (t
            `(ensure-class ',name ',superclasses
                           (list ,@(mapcar #'slot-form slots))
@@ -2878,23 +2970,20 @@
 ;; type readers writers text), the defaults of its keywords, and the methods
 ;; that read and write its slots, each (name :READER-or-:WRITER function
 ;; maker). AGAIN is true of a class that was defined before. All that can
-;; be refused is looked at before anything changes.
+;; be refused is looked at before anything changes. A class above that is
+;; not defined yet has a stand-in in ABOVE, and what can only be said of
+;; the class itself is looked at when it is there (MISSING-ABOVE).
 (defun define-anew (new above slots defaults accessors again)
-  (let ((name (class-name new)))
+  (let ((waits (missing-above new above)))
     (dolist (super above)
-      (unless (eq (class-kind super) 'standard-class)
-        (error "~S cannot be defined as a kind of ~S: only a class that DEFCLASS defined can have a class below it"
-               name (class-name super)))
-      (when (or (class-metaclass new) (class-metaclass super))
-        (unless (clara.mop:validate-superclass new super)
-          (error "~S, a class of ~S, cannot be defined as a kind of ~S, a class of ~S: a method of CLARA.MOP:VALIDATE-SUPERCLASS for the two says when it can"
-                 name (class-name (class-of new)) (class-name super) (class-name (class-of super))))))
+      (unless (stand-in-p super)
+        (check-above new super)))
     ;; the order of the classes above, which may not be there to be had,
     ;; and the names of the functions for its slots, which may be an ordinary function's
-    (let ((meta (if (member (get 'standard-class '%class) (precedence new above)) t nil)))
-      (when (and again (not (eq meta (class-meta new))))
-        (error "~S is defined already, ~:[and not ~;~]as a kind of STANDARD-CLASS: its instances cannot ~:[become~;stop being~] classes"
-               name (class-meta new) (class-meta new))))
+    (unless waits
+      (let ((order (precedence new above)))
+        (when again
+          (check-meta new order))))
     (dolist (accessor accessors)
       (refuse-function (car accessor)))
     (when again
@@ -2913,7 +3002,10 @@
                                  :readers (nth 6 slot) :writers (nth 7 slot) :documentation (nth 8 slot))))
                   slots)
           (class-direct-default-initargs new) defaults)
-    (finalize new)
+    ;; a class that waits for a class above it is worked out when that one is there (FRESH)
+    (if waits
+        (setf (class-epoch new) nil)
+        (finalize new))
     new))
 
 ;; The methods that read and write the slots of a class, once the class
@@ -2931,7 +3023,7 @@
 ;; What DEFCLASS comes to for a class of STANDARD-CLASS.
 (defun ensure-class (name superclasses slots defaults accessors &optional (documentation nil documented))
   (let ((class (find-class name nil))
-        (above (mapcar #'find-class (or superclasses '(standard-object)))))
+        (above (mapcar #'class-above (or superclasses '(standard-object)))))
     (unless (and name (symbolp name))
       (error "~S cannot be the name of a class" name))
     (when class
@@ -3388,6 +3480,7 @@
 
 (defmethod clara.mop:finalize-inheritance ((class standard-class))
   (cond ((class-metaclass class)
+         (refuse-waiting class)
          (let ((above (given-by 'clara.mop:compute-class-precedence-list class
                                 (clara.mop:compute-class-precedence-list class) #'class-p)))
            (unless (eq (car above) class)
@@ -3460,10 +3553,11 @@
   (unbind-slot class (holder-of object) object (slot-name (a-slot slot))))
 
 ;; Every class here is worked out when it is defined, and again when it
-;; is next looked at after another was defined again.
+;; is next looked at after another was defined again: all but a class that
+;; waits for a class above it, one that is not defined yet.
 (defun clara.mop:class-finalized-p (class)
-  (a-class class)
-  t)
+  (let ((class (any-class class)))
+    (if (or (stand-in-p class) (missing-above class (class-direct-superclasses class))) nil t)))
 
 ;; An instance of the class that nothing filled, the same one each time.
 (defun clara.mop:class-prototype (class)
@@ -3595,6 +3689,13 @@
       (fresh object)
       (error "~S is not a class" object)))
 
+;; What a definition itself said of a class is there to be asked while the
+;; class waits for a class above it.
+(defun any-class (object)
+  (if (class-p object)
+      object
+      (error "~S is not a class" object)))
+
 (defun a-slot (object)
   (if (slot-p object)
       object
@@ -3606,13 +3707,13 @@
       (error "~S is not a method" object)))
 
 (defun clara.mop:class-direct-superclasses (class)
-  (copy-list (class-direct-superclasses (a-class class))))
+  (copy-list (class-direct-superclasses (any-class class))))
 
 (defun clara.mop:class-precedence-list (class)
   (copy-list (class-precedence-list (a-class class))))
 
 (defun clara.mop:class-direct-slots (class)
-  (copy-list (class-direct-slots (a-class class))))
+  (copy-list (class-direct-slots (any-class class))))
 
 (defun clara.mop:class-slots (class)
   (copy-list (class-slots (a-class class))))
@@ -3620,7 +3721,7 @@
 ;; The default of a keyword is (keyword form function): the form as it was
 ;; written, and a function of no arguments that evaluates it.
 (defun clara.mop:class-direct-default-initargs (class)
-  (mapcar #'copy-list (class-direct-default-initargs (a-class class))))
+  (mapcar #'copy-list (class-direct-default-initargs (any-class class))))
 
 (defun clara.mop:class-default-initargs (class)
   (mapcar #'copy-list (class-default-initargs (a-class class))))
@@ -3835,7 +3936,7 @@
       (error "~S is a method of ~S: REMOVE-METHOD takes it out of there first"
              method (standard-generic-function-name home)))
     (unless home
-      (check-method kept (standard-method-qualifiers method) (standard-method-lambda-list method))
+      (check-method kept (standard-method-lambda-list method))
       (install-method kept method))
     (standard-generic-function-function kept)))
 

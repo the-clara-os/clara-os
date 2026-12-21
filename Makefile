@@ -284,7 +284,12 @@ ansi: $(ANSI)/clara
 # first boot writes files to the volume and ends by saving the world there
 # (tools/session.txt), and the second boot, from a copy of that disk, has
 # to find the image, start from it, and answer for what the first one
-# defined (tools/resumed.txt). A first boot is given three minutes, where
+# defined (tools/resumed.txt). The disks of the two older kinds have
+# 48 MiB (MKDISK=, --size), where tools/mkdisk.py makes such a volume of
+# 30 MiB when nothing says: the world that the session saves grows with
+# the language, and at 0.0.229 it left 2.8 MiB of those 30 free, less with
+# the kernels that check themselves (issue #570). So the volume of 12 has
+# clusters of 16 KiB. A first boot is given three minutes, where
 # a boot has a minute and a half unless its line says otherwise (TIMEOUT=,
 # tools/boottest.sh): it makes the world of the files, and its session is
 # the longest that all three machines are typed. Where CI emulates x86_64
@@ -435,9 +440,12 @@ ansi: $(ANSI)/clara
 # for every collection to go through. tools/stress.txt
 # then has the collector do the same for a few forms at the prompt, one of
 # them typed on the keyboard. Where AArch64 is emulated, on CI, that boot
-# takes minutes, so it is given twenty-five; the kernel that checks itself
-# has them three times over (PATIENCE), seventy-five, which is less than
-# the ninety minutes of its job (issue #506). A world that was saved is compiled
+# takes minutes, and more of them with every piece of the language. It is
+# given thirty-five, which with the first boot's three and the job's other
+# steps is less than the forty-five minutes of its job (issue #578). The
+# kernel that checks itself is given twenty-five three times over
+# (PATIENCE), seventy-five, which is all that the ninety minutes of its
+# job have room for (issue #506). A world that was saved is compiled
 # through and through, and the second boot of each machine has to say so:
 # none of its functions is left for the evaluator to walk, and the machine
 # runs the three that the first session compiled for it, and no other: the
@@ -488,10 +496,10 @@ define FIRST_X86_64
 	TIMEOUT=180 tools/boottest.sh x86_64
 endef
 define FIRST_AARCH64
-	TIMEOUT=180 MKDISK="--fat 16 --table mbr" tools/boottest.sh aarch64 -machine gic-version=3
+	TIMEOUT=180 MKDISK="--fat 16 --table mbr --size 48" tools/boottest.sh aarch64 -machine gic-version=3
 endef
 define FIRST_GIC2
-	NAME=aarch64-gic2 NO_HVF=1 TIMEOUT=180 MKDISK="--fat 12 --table none" tools/boottest.sh aarch64 -machine gic-version=2
+	NAME=aarch64-gic2 NO_HVF=1 TIMEOUT=180 MKDISK="--fat 12 --table none --size 48" tools/boottest.sh aarch64 -machine gic-version=2
 endef
 define AFTER_X86_64
 	NAME=x86_64-resumed DISK=$(BUILD)/boot-x86_64.img $(RESUME) tools/boottest.sh x86_64
@@ -561,7 +569,7 @@ define AFTER_GIC2
 		tools/boottest.sh aarch64 -machine gic-version=2
 endef
 define STRESS
-	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=1500 DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \
+	NAME=aarch64-stress SESSION=tools/stress.txt TIMEOUT=$(if $(SANITIZE),1500,2100) DISK=$(BUILD)/boot-aarch64.img SPOIL=1 \
 		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at every safe point: boot.lisp once more in [0-9]\{4,\}, [0-9]* texts once more in [0-9]\{5,\};;^lisp: a collection at the safe points of compiled code, [0-9]* to a text: [0-9]* texts once more in [0-9]\{4,\};;^lisp: a collection at the safe points of code for the processor, [0-9]* to a text: [0-9]* texts in [0-9]\{3,\}' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 endef
