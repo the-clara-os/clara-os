@@ -1,0 +1,4 @@
+> (setq clara.listener:*record* nil)
+NIL
+> (list (+ 40 2) (cl::%collect-every 0))
+(42 0)

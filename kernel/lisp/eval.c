@@ -2907,8 +2907,8 @@ static uint32_t fold(uint32_t c)
     return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
 }
 
-/* Did the handoff read a file of that name from \clara? */
-int lisp_boot_file(const char *name)
+/* The file of that name that the handoff read from \clara, or NULL. */
+const struct boot_file *lisp_boot_file_named(const char *name)
 {
     for (const struct boot_file *f = g_files; f; f = f->next) {
         uint64_t i = 0;
@@ -2916,9 +2916,15 @@ int lisp_boot_file(const char *name)
         while (name[i] && fold((uint8_t)name[i]) == fold((uint8_t)f->name[i]))
             i++;
         if (!name[i] && !f->name[i])
-            return 1;
+            return f;
     }
-    return 0;
+    return NULL;
+}
+
+/* Did the handoff read a file of that name from \clara? */
+int lisp_boot_file(const char *name)
+{
+    return lisp_boot_file_named(name) != NULL;
 }
 
 /* The file of that name among them, the name a string of Lisp's, or NULL. */

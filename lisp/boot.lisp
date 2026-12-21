@@ -7664,8 +7664,11 @@
 (defvar *load-print* nil)
 
 ;; The first line of a compiled file (COMPILE-FILE, below). LOAD knows a
-;; compiled file by it, whatever the file is called.
-(defvar %compiled-mark ";;; ClaraOS compiled file 1")
+;; compiled file by its words, whatever the file is called and whatever
+;; the number is: a file that an older COMPILE-FILE wrote loads too. The
+;; number says which form of the file it is. Form 2 calls %LOAD-TABLE and
+;; %LOAD-ARRAY, which a LOAD of form 1 does not have.
+(defvar %compiled-mark ";;; ClaraOS compiled file 2")
 
 ;; The objects that a compiled file makes by a form because they have no
 ;; text of their own, by their numbers, while LOAD reads that file.
@@ -7690,8 +7693,25 @@
       (read stream nil end))))
 
 (defun %compiled-text-p (text)
-  (let ((length (length %compiled-mark)))
-    (and (>= (length text) length) (string= text %compiled-mark :end1 length))))
+  (let ((length (+ (position #\Space %compiled-mark :from-end t) 1)))
+    (and (>= (length text) length) (string= text %compiled-mark :end1 length :end2 length))))
+
+;; What a compiled file calls to fill a hash table and an array that
+;; COMPILE-FILE found in a source (System construction, below): PAIRS has
+;; a key and its value in turn, and ELEMENTS the elements in the order of
+;; ROW-MAJOR-AREF.
+(defun %load-table (table pairs)
+  (loop
+    (if (null pairs)
+        (return table))
+    (setf (gethash (car pairs) table) (car (cdr pairs)))
+    (setq pairs (cdr (cdr pairs)))))
+
+(defun %load-array (array elements)
+  (let ((index 0))
+    (dolist (element elements array)
+      (setf (row-major-aref array index) element)
+      (setq index (+ index 1)))))
 
 ;; The forms of a stream, read and evaluated one after the other until its
 ;; end. *PACKAGE* and *READTABLE* are bound meanwhile, so that what a form
@@ -8632,13 +8652,25 @@
 ;;;   structure, as the form that MAKE-LOAD-FORM gives for it. LOAD makes
 ;;;   the object by that form, once, before the first form that names it.
 ;;;   A symbol without a package is made the same way, so it stays one
-;;;   symbol throughout the file.
+;;;   symbol throughout the file. A hash table is made that way too, and
+;;;   an array that holds objects and is no plain vector: the file has a
+;;;   form that makes each one and a form that fills it.
+;;; - A cons or a plain vector that a form holds twice, once, with the
+;;;   reader's #n= before it and #n# where it comes again. So a list that
+;;;   leads back into itself has a text.
 ;;;
-;;; A macro is expanded when the file is loaded, as in a source. The one
-;;; exception is a macro call at the top level: COMPILE-FILE expands it to
-;;; look for a PROGN or an EVAL-WHEN in what it becomes, and then takes the
-;;; parts one by one. So a macro has to be defined where the file is
-;;; loaded, and a file that defines one with DEFMACRO takes it along.
+;;; A macro of the system's is expanded when the file is loaded, as in a
+;;; source: its form goes into the file as it is written, and means the
+;;; same in every version of the system. A macro of a program is expanded
+;;; while COMPILE-FILE runs, as the standard asks. At the top level
+;;; COMPILE-FILE expands the call itself, and takes what it becomes as a
+;;; form at the top level. For a call inside a form, COMPILE-FILE compiles
+;;; the form once, hears from *MACROEXPAND-HOOK* what each call becomes,
+;;; and writes the form with those calls replaced (%DUMP-EXPANDED). So a
+;;; compiled file does not name a macro that is there at compile time
+;;; alone. A MACROLET, a SYMBOL-MACROLET or a LOCALLY at the top level
+;;; leaves its forms at the top level, and each form goes on inside a
+;;; MACROLET, SYMBOL-MACROLET or LOCALLY of its own.
 
 ;; While COMPILE-FILE runs, the pathname that it was given, merged with
 ;; the defaults, and the one name of that file. NIL otherwise.
@@ -8665,11 +8697,11 @@
 
 ;; What a compiled file can hold as the printer writes it: numbers,
 ;; characters, strings, pathnames, symbols that have a package, and the
-;; arrays that are no plain vectors.
+;; arrays that hold only numbers, characters or bits.
 (defun %dump-plain-p (object)
   (or (numberp object) (characterp object) (stringp object) (pathnamep object)
       (and (symbolp object) (symbol-package object) t)
-      (and (arrayp object) (not (simple-vector-p object)))))
+      (and (arrayp object) (not (eq (array-element-type object) t)))))
 
 ;; The objects that have no text, each with its number in the file and
 ;; how far the file has come with it:
@@ -8683,53 +8715,104 @@
 ;; of the object's entry, the form and the entries that it waits for.
 (defvar %dump-waiting nil)
 
-;; Calls FUNCTION with every object in a form that has no text. A list
-;; that leads back into itself has no text either, and no end: SLOW goes
-;; down the list at half the pace, and the walk meets it only in a circle.
-(defun %dump-walk (object function)
+;; Calls FUNCTION with every object in a form that has no text. SEEN has
+;; the conses and the plain vectors that the walk went through: a list
+;; that leads back into itself ends there.
+(defun %dump-walk (object function &optional (seen (make-hash-table :test 'eq)))
   (cond ((consp object)
-         (do ((rest object (cdr rest))
-              (slow object)
-              (second nil (not second)))
-             ((atom rest) (if rest (%dump-walk rest function)))
-           (%dump-walk (car rest) function)
-           (if second
-               (setq slow (cdr slow)))
-           (if (eq (cdr rest) slow)
-               (error "COMPILE-FILE has no text for a list that leads back into itself"))))
+         (loop
+           (if (gethash object seen)
+               (return))
+           (setf (gethash object seen) t)
+           (%dump-walk (car object) function seen)
+           (setq object (cdr object))
+           (unless (consp object)
+             (if object
+                 (%dump-walk object function seen))
+             (return))))
         ((%dump-plain-p object))
         ((simple-vector-p object)
-         (dotimes (i (length object))
-           (%dump-walk (aref object i) function)))
+         (unless (gethash object seen)
+           (setf (gethash object seen) t)
+           (dotimes (i (length object))
+             (%dump-walk (aref object i) function seen))))
         (t (funcall function object))))
+
+;; The conses and the plain vectors that the form which is written holds
+;; twice, or NIL when it holds none: each with T until it is written, and
+;; with the number of its label from then on. And the last number given.
+(defvar %dump-labels nil)
+(defvar %dump-label 0)
+
+;; Finds those: whatever the walk comes to a second time.
+(defun %dump-mark (object seen)
+  (loop
+    (cond ((not (or (consp object) (simple-vector-p object)))
+           (return))
+          ((gethash object seen)
+           (unless %dump-labels
+             (setq %dump-labels (make-hash-table :test 'eq)))
+           (setf (gethash object %dump-labels) t)
+           (return))
+          ((consp object)
+           (setf (gethash object seen) t)
+           (%dump-mark (car object) seen)
+           (setq object (cdr object)))
+          (t (setf (gethash object seen) t)
+             (dotimes (i (length object))
+               (%dump-mark (aref object i) seen))
+             (return)))))
 
 ;; A form's text in a compiled file, and the end of its line.
 (defun %dump-out (form out)
-  (with-standard-io-syntax
-    (let ((*package* (find-package "KEYWORD")))
-      (%dump-text form out)))
+  (let ((%dump-labels nil)
+        (%dump-label 0))
+    (%dump-mark form (make-hash-table :test 'eq))
+    (with-standard-io-syntax
+      (let ((*package* (find-package "KEYWORD")))
+        (%dump-text form out))))
   (terpri out))
+
+;; Writes the label of a cons or a vector that the form holds twice: #n=
+;; the first time, and then the object follows, or #n# when the object
+;; is written already, which is true then.
+(defun %dump-labelled (object out)
+  (let ((label (if %dump-labels (gethash object %dump-labels))))
+    (cond ((null label) nil)
+          ((eq label t)
+           (setq %dump-label (+ %dump-label 1))
+           (setf (gethash object %dump-labels) %dump-label)
+           (write-char #\# out)
+           (prin1 %dump-label out)
+           (write-char #\= out)
+           nil)
+          (t (write-char #\# out)
+             (prin1 label out)
+             (write-char #\# out)
+             t))))
 
 (defun %dump-text (object out)
   (cond ((consp object)
-         (write-char #\( out)
-         (loop
-           (%dump-text (car object) out)
-           (setq object (cdr object))
-           (cond ((null object) (return))
-                 ((atom object)
-                  (write-string " . " out)
-                  (%dump-text object out)
-                  (return))
-                 (t (write-char #\Space out))))
-         (write-char #\) out))
+         (unless (%dump-labelled object out)
+           (write-char #\( out)
+           (loop
+             (%dump-text (car object) out)
+             (setq object (cdr object))
+             (cond ((null object) (return))
+                   ((or (atom object) (and %dump-labels (gethash object %dump-labels)))
+                    (write-string " . " out)
+                    (%dump-text object out)
+                    (return))
+                   (t (write-char #\Space out))))
+           (write-char #\) out)))
         ((%dump-plain-p object) (prin1 object out))
         ((simple-vector-p object)
-         (write-string "#(" out)
-         (dotimes (i (length object))
-           (if (> i 0) (write-char #\Space out))
-           (%dump-text (aref object i) out))
-         (write-char #\) out))
+         (unless (%dump-labelled object out)
+           (write-string "#(" out)
+           (dotimes (i (length object))
+             (if (> i 0) (write-char #\Space out))
+             (%dump-text (aref object i) out))
+           (write-char #\) out)))
         (t (write-string "#.(COMMON-LISP::%LOADED " out)
            (prin1 (car (gethash object %dump-table)) out)
            (write-char #\) out))))
@@ -8741,17 +8824,41 @@
                      (unless (gethash object %dump-table)
                        (%dump-object object out)))))
 
+;; The two forms for a hash table: one that makes a table with the same
+;; test, and one that puts every key in with its value.
+(defun %dump-table-forms (table)
+  (let ((pairs nil))
+    (maphash (lambda (key value)
+               (setq pairs (cons key (cons value pairs))))
+             table)
+    (values `(make-hash-table :test ',(hash-table-test table))
+            (if pairs
+                `(%load-table ',table ',pairs)))))
+
+;; The two forms for an array that holds objects: one that makes an array
+;; of the same dimensions, and one that puts every element in.
+(defun %dump-array-forms (array)
+  (let ((elements nil))
+    (dotimes (i (array-total-size array))
+      (setq elements (cons (row-major-aref array i) elements)))
+    (values `(make-array ',(array-dimensions array))
+            (if elements
+                `(%load-array ',array ',(reverse elements))))))
+
 ;; An object without a text gets the next number, and the file gets the
 ;; form that makes it: MAKE-SYMBOL for a symbol without a package, the
-;; package of that name for a package, and for anything else the first
-;; form that MAKE-LOAD-FORM gives. The second form, which fills the object
-;; in, follows as soon as everything that it names is there.
+;; package of that name for a package, the forms above for a hash table
+;; and an array, and for anything else the first form that MAKE-LOAD-FORM
+;; gives. The second form, which fills the object in, follows as soon as
+;; everything that it names is there.
 (defun %dump-object (object out)
   (let ((entry (cons (hash-table-count %dump-table) :making)))
     (setf (gethash object %dump-table) entry)
     (multiple-value-bind (creation initialization)
         (cond ((symbolp object) `(make-symbol ,(symbol-name object)))
               ((packagep object) `(%package ,(package-name object)))
+              ((hash-table-p object) (%dump-table-forms object))
+              ((arrayp object) (%dump-array-forms object))
               (t (make-load-form object)))
       (%dump-prepare creation out)
       (%dump-out (list '%load-object (car entry) creation) out)
@@ -8802,29 +8909,156 @@
   '(in-package defpackage defmacro declaim deftype defsetf define-setf-expander define-modify-macro
     define-symbol-macro define-compiler-macro))
 
-;; What a macro call at the top level becomes in the end, when that is a
-;; form whose parts COMPILE-FILE takes one by one, and NIL when it is not.
-;; A macro of the system's is never looked into: its form goes into the
-;; file as it is written, and means the same in every version.
-(defun %top-level-expansion (form)
+;; What a form at the top level becomes once the macros of a program at
+;; its head are expanded, by the macros that ENVIRONMENT has in sight,
+;; and whether any was. A macro of the system's is never looked into: its
+;; form goes into the file as it is written, and means the same in every
+;; version.
+(defun %top-level-expansion (form environment)
+  (let ((expanded nil))
+    (loop
+      (let ((head (if (consp form) (car form))))
+        (if (or (not (and head (symbolp head)))
+                (member head %compile-time-macros) (special-operator-p head) (%system-name-p head)
+                (not (macro-function head environment)))
+            (return (values form expanded)))
+        (setq form (macroexpand-1 form environment)
+              expanded t)))))
+
+;; The declarations that a body begins with, and the forms after them.
+(defun %declarations-first (body)
+  (let ((declarations nil))
+    (loop
+      (if (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
+          (setq declarations (cons (car body) declarations)
+                body (cdr body))
+          (return (values (reverse declarations) body))))))
+
+;; A form inside the MACROLET, SYMBOL-MACROLET and LOCALLY forms that
+;; stand around it at the top level of a file. WRAPPERS has each of them
+;; without its body, the outermost first.
+(defun %wrapped (form wrappers)
+  (dolist (wrapper (reverse wrappers) form)
+    (setq form (append wrapper (list form)))))
+
+;; The environment of the place where the call stands, as a constant:
+;; COMPILE-FILE asks for the macros that the forms around a form at the
+;; top level put in sight.
+(defmacro %environment-here (&environment environment)
+  (list 'quote environment))
+
+;; Whether a form names a macro of a program anywhere: only such a form
+;; is compiled to learn what its macro calls become.
+(defun %names-macro-p (form seen)
   (loop
-    (let ((head (if (consp form) (car form))))
-      (cond ((not (and head (symbolp head))) (return nil))
-            ((member head '(progn eval-when)) (return form))
-            ((or (member head %compile-time-macros) (special-operator-p head) (%system-name-p head)
-                 (not (macro-function head)))
-             (return nil))
-            (t (setq form (macroexpand-1 form)))))))
+    (cond ((consp form)
+           (if (gethash form seen)
+               (return nil))
+           (setf (gethash form seen) t)
+           (if (%names-macro-p (car form) seen)
+               (return t))
+           (setq form (cdr form)))
+          ((and form (symbolp form))
+           (return (and (macro-function form) (not (%system-name-p form)) t)))
+          (t (return nil)))))
+
+;; A copy of FORM in which every call that CALLS knows stands replaced by
+;; what the call became, and that looked through the same way. DONE has
+;; the copy of every cons, so a cons that the form holds twice is one
+;; cons in the copy too, and a list that leads back into itself ends. A
+;; call that its own expansion holds, as a constant, stays there as it is.
+;; So does everything in a QUOTE: a macro can put one form into its
+;; expansion twice, to be evaluated and as a constant, and the constant
+;; stays as the source has it.
+(defun %dump-replaced (form calls done)
+  (cond ((atom form) form)
+        ((eq (car form) 'quote) form)
+        ((gethash form done))
+        (t (multiple-value-bind (expansion found) (gethash form calls)
+             (cond (found
+                    (setf (gethash form done) form)
+                    (setf (gethash form done) (%dump-replaced expansion calls done)))
+                   (t (let* ((copy (cons nil nil))
+                             (last copy))
+                        (setf (gethash form done) copy)
+                        (loop
+                          (rplaca last (%dump-replaced (car form) calls done))
+                          (setq form (cdr form))
+                          (cond ((atom form)
+                                 (rplacd last form)
+                                 (return))
+                                ((or (gethash form done) (nth-value 1 (gethash form calls)))
+                                 (rplacd last (%dump-replaced form calls done))
+                                 (return))
+                                (t (let ((next (cons nil nil)))
+                                     (setf (gethash form done) next)
+                                     (rplacd last next)
+                                     (setq last next)))))
+                        copy)))))))
+
+;; FORM as it goes into a compiled file: with every call of a macro of a
+;; program replaced by what the call becomes. The compiler compiles the
+;; form once, for nothing but the expansions, which *MACROEXPAND-HOOK*
+;; hears of: every macro call that is evaluated, wherever it stands, with
+;; the environment of that place. A macro of the system's and a compiler
+;; macro stay as they are written. The form of a LOAD-TIME-VALUE is
+;; compiled there and not evaluated. A call whose macro signals an error
+;; stays as it is written, and so does a call that the compiler never
+;; came to because it stopped at an error. When an expansion holds a
+;; function, which has no text, the whole form goes into the file as it
+;; is written, and its macros are expanded when the file is loaded.
+(defun %dump-expanded (form)
+  (if (and %compiler (%names-macro-p form (make-hash-table :test 'eq)))
+      (let ((calls (make-hash-table :test 'eq))
+            (hook *macroexpand-hook*))
+        (handler-case
+            (let ((*macroexpand-hook*
+                    (lambda (expander call environment)
+                      (if (and (consp call) (eq (car call) 'load-time-value))
+                          (car (cdr call))
+                          (let ((expansion (funcall hook expander call environment)))
+                            (if (and (consp call) (symbolp (car call)) (not (%system-name-p (car call)))
+                                     (macro-function (car call) environment)
+                                     (not (eq expander (compiler-macro-function (car call)))))
+                                (setf (gethash call calls) expansion))
+                            expansion)))))
+              (funcall (car %compiler) (list 'lambda nil form) nil))
+          (error () nil))
+        (if (= (hash-table-count calls) 0)
+            form
+            (let ((made (%dump-replaced form calls (make-hash-table :test 'eq)))
+                  (plain t))
+              (%dump-walk made (lambda (object)
+                                 (if (functionp object)
+                                     (setq plain nil))))
+              (if plain made form))))
+      form))
 
 ;; A form at the top level of a file that is compiled. TOO says that the
 ;; forms are evaluated at compile time as well as written to the file: an
-;; EVAL-WHEN around them asked for that.
-(defun %compile-top-level (form too out)
+;; EVAL-WHEN around them asked for that. WRAPPERS has the MACROLET,
+;; SYMBOL-MACROLET and LOCALLY forms that stand around the form, each
+;; without its body, and ENVIRONMENT what they put in sight: the forms of
+;; such a body are forms at the top level too, and each is evaluated and
+;; written inside those forms again.
+(defun %compile-top-level (form too out &optional wrappers environment)
   (let ((head (if (consp form) (car form))))
-    (cond ((or (eq head 'progn)
-               (and (eq head 'locally) (not (and (consp (cadr form)) (eq (car (cadr form)) 'declare)))))
+    (cond ((eq head 'progn)
            (dolist (each (cdr form))
-             (%compile-top-level each too out)))
+             (%compile-top-level each too out wrappers environment)))
+          ((eq head 'locally)
+           (multiple-value-bind (declarations body) (%declarations-first (cdr form))
+             (let ((inner (if declarations
+                              (append wrappers (list (cons 'locally declarations)))
+                              wrappers)))
+               (dolist (each body)
+                 (%compile-top-level each too out inner environment)))))
+          ((or (eq head 'macrolet) (eq head 'symbol-macrolet))
+           (multiple-value-bind (declarations body) (%declarations-first (cddr form))
+             (let* ((inner (append wrappers (list (list* head (cadr form) declarations))))
+                    (inside (eval (%wrapped '(%environment-here) inner))))
+               (dolist (each body)
+                 (%compile-top-level each too out inner inside)))))
           ((eq head 'eval-when)
            (let* ((situations (cadr form))
                   (compile (or (member :compile-toplevel situations) (member 'compile situations)))
@@ -8832,16 +9066,18 @@
                   (execute (or (member :execute situations) (member 'eval situations))))
              (cond (load
                     (dolist (each (cddr form))
-                      (%compile-top-level each (if (or compile (and execute too)) t) out)))
+                      (%compile-top-level each (if (or compile (and execute too)) t) out wrappers environment)))
                    ((or compile (and execute too))
-                    (eval (cons 'progn (cddr form)))))))
+                    (eval (%wrapped (cons 'progn (cddr form)) wrappers))))))
           ((and head (symbolp head) (member head %compile-time-macros))
-           (eval form)
-           (%dump-form form out))
-          (t (let ((expansion (%top-level-expansion form)))
-               (cond (expansion (%compile-top-level expansion too out))
-                     (t (if too (eval form))
-                        (%dump-form form out))))))))
+           (let ((whole (%wrapped form wrappers)))
+             (eval whole)
+             (%dump-form (%dump-expanded whole) out)))
+          (t (multiple-value-bind (expansion expanded) (%top-level-expansion form environment)
+               (cond (expanded (%compile-top-level expansion too out wrappers environment))
+                     (t (let ((whole (%wrapped form wrappers)))
+                          (if too (eval whole))
+                          (%dump-form (%dump-expanded whole) out)))))))))
 
 ;; What a function of no arguments gives, whether anything warned while
 ;; it ran, and whether anything warned that was no STYLE-WARNING: the three

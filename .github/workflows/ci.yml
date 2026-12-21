@@ -32,13 +32,14 @@
 # `make test` is not run as one thing here: its parts run at once, each in a
 # job of its own, on a runner of its own (issue #373). `host` has what needs
 # no machine: the tests of the Lisp files, the build laid out as a release,
-# and the website. The boots are the four parts that the Makefile has them
-# in, `make test-x86_64`, `make test-aarch64`, `make test-aarch64-gic2` and
-# `make test-aarch64-stress`, each in a job that builds the kernels for
-# itself and starts from nothing that another job left. So what a pull
-# request waits for is the longest part and not all of them one after the
-# other: the twelve boots of AArch64, or the boot that collects at every
-# safe point with the session before it. When one part fails, the others
+# and the website. The boots are the five parts that the Makefile has them
+# in, `make test-x86_64`, `make test-aarch64`, `make test-aarch64-gic2`,
+# `make test-aarch64-stress` and `make test-aarch64-stress-code`, each in a
+# job that builds the kernels for itself and starts from nothing that
+# another job left. So what a pull request waits for is the longest part
+# and not all of them one after the other: the twelve boots of AArch64, or
+# one half of the boot that collects at every safe point with the session
+# before it. When one part fails, the others
 # still run to their ends, and that part alone is started again (`gh run
 # rerun <id> --failed`). `build-and-boot`, the check that the ruleset on
 # main asks for, is the last job: it waits for the others, and passes when
@@ -95,22 +96,23 @@ jobs:
       - name: Build the Website
         run: make site
 
-  # The boots, in the four parts of the Makefile. A part that fails leaves
+  # The boots, in the five parts of the Makefile. A part that fails leaves
   # the others to run to their ends (fail-fast).
   boots:
     name: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: [x86_64, aarch64, aarch64-gic2, aarch64-stress]
+        part: [x86_64, aarch64, aarch64-gic2, aarch64-stress, aarch64-stress-code]
     runs-on: ubuntu-latest
     # One run in three is on a runner that is a third slower than the
     # others, and there the one job that had all of this did not fit in
     # the thirty minutes that it had (issue #93). Each part has the
     # forty-five that the job was given then. The times that the boots of
-    # a part are given add up to half an hour at most, for the twelve of
-    # AArch64, so a part in which every boot keeps to its time is over
-    # before that.
+    # a part are given add up to forty minutes at most: the twelve boots
+    # of AArch64 have thirty-seven, and each half of the boot that collects
+    # at every safe point has forty with the session before it. So a part
+    # in which every boot keeps to its time is over before that.
     timeout-minutes: 45
 
     steps:

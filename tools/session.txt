@@ -890,7 +890,7 @@ NIL
                (let ((made (brick)))                                                   ; text is made once, by its form
                  (list (rivet-x (car made)) (eq (car made) (cadr made)) (eq (car made) *rivet*) (cddr made)))
                (with-open-file (in "/deep/er/brick.fasl") (read-line in))))
-((#P"/deep/er/brick.fasl" T NIL) "COMMON-LISP-USER" #P"/deep/er/brick.lisp" NIL NIL #P"/deep/er/other.fasl" NIL T (#P"/deep/er/brick.fasl" #:ONE #:ONE) T (7 T NIL ((1 . 2) (* 2 3))) ";;; ClaraOS compiled file 1")
+((#P"/deep/er/brick.fasl" T NIL) "COMMON-LISP-USER" #P"/deep/er/brick.lisp" NIL NIL #P"/deep/er/other.fasl" NIL T (#P"/deep/er/brick.fasl" #:ONE #:ONE) T (7 T NIL ((1 . 2) (* 2 3))) ";;; ClaraOS compiled file 2")
 > (progn (with-open-file (out "/deep/er/places.lisp" :direction :output :if-exists :supersede) ; a file says how its places are written,
            (write-line "(defun tail-of (l) (car (last l)))" out)                              ; and the rest of it is compiled by that
            (write-line "(define-setf-expander tail-of (l &environment e) (multiple-value-bind (temps forms stores writer reader) (get-setf-expansion l e) (declare (ignore stores writer)) (let ((new (gensym))) (values temps forms (list new) `(progn (rplaca (last ,reader) ,new) ,new) `(tail-of ,reader)))))" out)
@@ -904,6 +904,56 @@ NIL
            (mapc #'unintern '(tail-of second-of twice doublef places))
            (delete-file "/deep/er/places.lisp") (delete-file "/deep/er/places.fasl")))
 ((1 6 60) (1 2 (0 . 3)))
+> (progn (defvar *ltv-count* 0)                                                 ; COMPILE-FILE expands a macro of the program's
+         (with-open-file (out "/deep/er/quad.lisp" :direction :output :if-exists :supersede) ; inside a form, so the compiled
+           (write-line "(eval-when (:compile-toplevel) (defmacro double-it (x) (list '* 2 x)))" out) ; file loads without the
+           (write-line "(eval-when (:compile-toplevel) (defmacro quote-and-run (form) (list 'list (list 'quote form) form)))" out) ; macro
+           (write-line "(defun quad () (when t (quote-and-run (double-it 2))))" out)       ; a quoted form stays as it is
+           (write-line "(defvar *made-at-load* (load-time-value (list (double-it 1) (incf *ltv-count*))))" out)
+           (write-line "(defmacro eight () (double-it 4))" out)                  ; a macro's own body is expanded too
+           (write-line "(defmacro head-of (x) (list 'funcall #'car x))" out)     ; a function has no text: such a call
+           (write-line "(defun head-item (l) (head-of l))" out)                   ; stays, and LOAD expands it
+           (write-line "(defun never () (double-it 2) (double-it))" out))        ; and so does a call that its macro refuses
+         (compile-file "/deep/er/quad.lisp")
+         (fmakunbound 'double-it) (fmakunbound 'quote-and-run)
+         (load "/deep/er/quad.fasl")
+         (prog1 (list (equal (quad) '((double-it 2) 4)) *made-at-load* (macroexpand-1 '(eight)) (head-item '(a b))
+                      (with-open-file (in "/deep/er/quad.fasl") (read-line in) (list (read-line in) (dotimes (i 4 (read-line in)) (read-line in)))))
+           (delete-file "/deep/er/quad.lisp") (delete-file "/deep/er/quad.fasl")
+           (mapc #'unintern '(double-it quote-and-run quad *made-at-load* *ltv-count* eight head-of head-item never))))
+(T (2 1) 8 A ("(COMMON-LISP:DEFUN COMMON-LISP-USER::QUAD COMMON-LISP:NIL (COMMON-LISP:WHEN COMMON-LISP:T (COMMON-LISP:LIST (COMMON-LISP:QUOTE (COMMON-LISP-USER::DOUBLE-IT 2)) (COMMON-LISP:* 2 2))))" "(COMMON-LISP:DEFUN COMMON-LISP-USER::NEVER COMMON-LISP:NIL (COMMON-LISP:* 2 2) (COMMON-LISP-USER::DOUBLE-IT))"))
+> (progn (with-open-file (out "/deep/er/trio.lisp" :direction :output :if-exists :supersede) ; the forms inside a MACROLET, a
+           (write-line "(macrolet ((trio () 3)) (eval-when (:compile-toplevel) (defvar *trio-compiled* (trio))) (eval-when (:load-toplevel) (defvar *trio-loaded* (trio))) (eval-when (:compile-toplevel :load-toplevel) (defvar *trio-both* (trio))) (defvar *always* (trio)))" out)
+           (write-line "(symbol-macrolet ((sextet 6)) (locally (declare (optimize speed)) (eval-when (:compile-toplevel) (defvar *sextet-compiled* sextet)) (defvar *sextet* sextet)))" out)
+           (write-line "(macrolet ((at-compile-time (form) (list 'eval-when '(:compile-toplevel) form))) (at-compile-time (defvar *by-local-macro* 1)))" out)
+           (write-line "(defun loud (x) (list :function x))" out)
+           (write-line "(define-compiler-macro loud (&whole form x) (if (stringp x) (string-upcase x) form))" out)
+           (write-line "(locally (declare (notinline loud)) (defvar *quiet* (loud \"a\")))" out))
+         (compile-file "/deep/er/trio.lisp")                                      ; SYMBOL-MACROLET and a LOCALLY are top-level forms
+         (let ((before (mapcar #'boundp '(*trio-compiled* *trio-loaded* *trio-both* *always* *sextet-compiled* *sextet* *by-local-macro*))))
+           (load "/deep/er/trio.fasl")
+           (prog1 (list before (mapcar #'symbol-value '(*trio-compiled* *trio-loaded* *trio-both* *always* *sextet-compiled* *sextet* *by-local-macro* *quiet*)))
+             (delete-file "/deep/er/trio.lisp") (delete-file "/deep/er/trio.fasl")
+             (mapc #'unintern '(*trio-compiled* *trio-loaded* *trio-both* *always* *sextet-compiled* *sextet* *by-local-macro* *quiet* loud)))))
+((T NIL T NIL T NIL T) (3 3 3 3 6 6 1 (:FUNCTION "a")))
+> (progn (with-open-file (out "/deep/er/loop.lisp" :direction :output :if-exists :supersede) ; a compiled file holds a circular list,
+           (write-line "(defvar *loop* '#1=(a b . #1#))" out)                    ; a hash table and an array of any objects
+           (write-line "(defvar *shelf* '#.(let ((shelf (make-hash-table :test 'equal))) (setf (gethash \"self\" shelf) shelf (gethash '(1) shelf) 'one) shelf))" out)
+           (write-line "(defvar *grid* '#.(let ((grid (make-array '(2 2) :initial-element 0))) (setf (aref grid 0 0) grid (aref grid 0 1) (vector (make-hash-table)) (aref grid 1 1) (make-hash-table)) grid))" out))
+         (load (compile-file "/deep/er/loop.lisp"))
+         (prog1 (list (car *loop*) (eq (cddr *loop*) *loop*)
+                      (hash-table-test *shelf*) (eq (gethash "self" *shelf*) *shelf*) (gethash '(1) *shelf*) (hash-table-count *shelf*)
+                      (array-dimensions *grid*) (eq (aref *grid* 0 0) *grid*) (hash-table-p (aref *grid* 1 1)) (hash-table-p (aref (aref *grid* 0 1) 0)) (aref *grid* 1 0)
+                      (with-open-file (in "/deep/er/loop.fasl") (read-line in) (read-line in)))
+           (delete-file "/deep/er/loop.lisp") (delete-file "/deep/er/loop.fasl")
+           (mapc #'unintern '(*loop* *shelf* *grid*))))
+(A T EQUAL T ONE 2 (2 2) T T T 0 "(COMMON-LISP:DEFVAR COMMON-LISP-USER::*LOOP* (COMMON-LISP:QUOTE #1=(COMMON-LISP-USER::A COMMON-LISP-USER::B . #1#)))")
+> (progn (with-open-file (out "/deep/er/old.fasl" :direction :output :if-exists :supersede) ; LOAD takes a compiled file of form 1 too,
+           (write-line ";;; ClaraOS compiled file 1" out)                        ; and reads it in the standard syntax
+           (write-line "(COMMON-LISP:DEFVAR COMMON-LISP-USER::*OLD-FORM* 10)" out))
+         (let ((*read-base* 16)) (load "/deep/er/old.fasl"))
+         (prog1 *old-form* (delete-file "/deep/er/old.fasl") (unintern '*old-form*)))
+10
 > (progn (defun shout (x) (list :function x))
          (define-compiler-macro shout (&whole form x) "upcases a string as it is compiled"
            (if (stringp x) (string-upcase x) form))

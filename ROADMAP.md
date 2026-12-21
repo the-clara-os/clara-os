@@ -10797,6 +10797,78 @@ Infrastructure, done:
     test-aarch64-gic2` pass. Seven of 52 errors that I put into the code
     passed, and ten more transcript entries find them at this time.
     Three other errors stop the host tests with no message (#624).
+- **COMPILE-FILE expands the macros of a program** (2026-12-21, version
+  0.0.241). A compiled file kept each macro call, and LOAD expanded it.
+  Thus a file did not load in a system that did not have the macro.
+  Issue #607.
+  - COMPILE-FILE compiles each form that names a macro of a program. It
+    reads the expansions from `*MACROEXPAND-HOOK*` and writes the form
+    with the expansions in it. This is the first alternative of the
+    issue, and the compiler is the walker.
+  - The macros of the system and the compiler macros stay in the file
+    as the source has them. A form in a QUOTE stays as it is.
+  - COMPILE-FILE does not evaluate the form of a LOAD-TIME-VALUE.
+  - A form with an expansion that contains a function goes into the
+    file as the source has it. A macro call that signals an error stays
+    as the source has it too.
+- **The forms in a MACROLET at the top level of a file** (2026-12-21,
+  version 0.0.242). COMPILE-FILE read a MACROLET, a SYMBOL-MACROLET and
+  a LOCALLY at the top level as one form. An EVAL-WHEN in them had no
+  effect. Issue #608.
+  - COMPILE-FILE reads the forms in the three one at a time, the first
+    alternative of the issue. An EVAL-WHEN there has its effect at
+    compile time and at load time, and it can call the local macros.
+- **A circular list, a hash table and an array in a compiled file**
+  (2026-12-21, version 0.0.243). COMPILE-FILE signaled an error for a
+  source with a list that contains itself, and for a source with a hash
+  table. Issue #609.
+  - A list or a simple vector that a form contains two times has a
+    label in the file, `#1=` and `#1#`. This is the first alternative
+    of the issue.
+  - A hash table and an array of objects go into the file as two forms.
+    One makes the object, and one fills it.
+  - The first line of a compiled file says form 2. LOAD accepts form 1
+    too.
+  - What stays: a function has no text in a compiled file.
+  - Checks, for the three entries: four new entries in
+    tools/session.txt and one changed text in the self-test. SBCL gives
+    the same values for the transcripts of the three issues. It also
+    gives the same values for local macros, a form in a QUOTE,
+    LOAD-TIME-VALUE and an object that a form contains two times. The
+    manual has the new rules in "Compiled files and modules".
+  - More time for CI goes with these three entries. The first boot of
+    each machine has 300 s, and had 180 s (#626). The GC stress boot is
+    two boots, each in a CI job of its own. With 0.0.240 the one boot
+    used 1,998 s of its 2,100 s on a slow runner. Each half has 2,100
+    s.
+  - A first load of ASDF 3.3.7 goes with them too (#358). 251 of its
+    258 forms at the top level load. Four of the other seven are work
+    for a port, and three are defects of ClaraOS (#627 and #628). With
+    temporary replacements for the seven, `asdf:load-system` loads a
+    system of two files.
+  - All three entries together: the ANSI suite passes 21,378 of 21,953
+    tests in the container. These are the 21,377 tests of 0.0.240 and
+    SUBTYPEP.AND.4, which stopped at the time limit in the CI run of
+    main. The host tests have 140,844 checks. `make test` has 24 boots.
+  - The times, emulated, with main in the same minutes. The first
+    x86_64 boot is 140 s and 126 s, and 140 s and 125 s for main. The
+    one GC stress boot of main is 1,378 s and 1,382 s. The first half
+    is 623 s and 627 s, and the second half is 828 s and 830 s. The two
+    halves together are 5% more than the one boot, because each half
+    starts the kernel and loads the world. 500 collections are 2,480 ms
+    in the two kernels, after the first boot of each. The collector is
+    at the same address in the two kernels.
+  - With the kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass. A run of the two workflows on a
+    probe branch did the five parts before the pull request.
+  - I put 30 errors into the new code of lisp/boot.lisp, one at a time.
+    The session entries found 20 of them. After more checks in the
+    entries, they find 29. The one that stays is a compiler macro for a
+    name that is a macro too. A stress boot with other words in
+    `\clara\stress` does not pass: `REFUSE=` finds the lines of the
+    other half.
+  - Copies of Julio's two disks accept 0.0.243 as an upgrade, and the 13
+    Lisp files on them load.
 
 Infrastructure, for sessions with budget left over:
 

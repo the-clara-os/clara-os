@@ -6,6 +6,7 @@ usage: tools/mkdisk.py [--fat 12|16|32] [--table gpt|mbr|none] [--size MiB] <dir
        tools/mkdisk.py [--size MiB] --grow <image> <image of the larger disk>
        tools/mkdisk.py --volume <image> <file>
        tools/mkdisk.py --spoil <image>
+       tools/mkdisk.py --stress <text> <image>
        tools/mkdisk.py --systems <image>
 
 The machines of `make test` used to boot from a directory of the host's
@@ -35,7 +36,10 @@ program that looks at a volume and knows nothing of partitions, such as
 the host's own checker of FAT volumes (tools/boottest.sh). --spoil changes
 one byte of the world that a kernel saved on such a disk
 (\\clara\\clara.image), for a boot that has to notice and start from the
-files instead. --systems prints the names of the systems that a disk holds,
+files instead. --stress writes other words into the file \\clara\\stress of
+such a disk, which asks a kernel for its slow test of the collector: the
+first words of the file say which half of that test a boot does
+(kernel/lisp/lisp.c). --systems prints the names of the systems that a disk holds,
 one to a line: the directories of \\clara that have a manifest, which is
 what makes a system whole (tools/system.py). tools/run.sh asks that of the
 disk that it keeps for a machine, to know whether the build is another
@@ -608,6 +612,26 @@ def spoil(image):
         f.write(bytes([disk[at] ^ 0xFF]))
 
 
+def stress(image, text):
+    """The file \\clara\\stress asks for something else: TEXT goes where the
+    words of the file are, with blanks after it up to the length that the
+    file has, so nothing of the directory changes. The file is the one that
+    a session wrote (tools/session.txt), and it is shorter than a cluster."""
+    reader = Reader(image)
+    clara = reader.within(reader.entries(), "clara")
+    found = reader.within(reader.listing(clara[2]), "stress") if clara and clara[1] else None
+    if not found or found[1] & 16 or found[2] < 2:
+        sys.exit("tools/mkdisk.py: %s has no file \\clara\\stress" % image)
+    words = text.encode("ascii")
+    if not len(words) < found[3] <= reader.each * SECTOR:
+        sys.exit("tools/mkdisk.py: the file \\clara\\stress of %s has %d bytes, and no room for %r" % (image, found[3], text))
+    at = reader.start + reader.data + (found[2] - 2) * reader.each * SECTOR
+    reader.file.close()
+    with open(image, "r+b") as f:
+        f.seek(at)
+        f.write(words.ljust(found[3] - 1) + b"\n")
+
+
 def main(arguments):
     kind, table, size, growing, rest = 32, "gpt", None, False, []
     while arguments:
@@ -622,6 +646,8 @@ def main(arguments):
             growing = True
         elif argument == "--spoil" and len(arguments) == 1:
             return spoil(arguments.pop(0))
+        elif argument == "--stress" and len(arguments) == 2:
+            return stress(arguments[1], arguments[0])
         elif argument == "--volume" and len(arguments) == 2:
             return volume_of(arguments[0], arguments[1])
         elif argument == "--systems" and len(arguments) == 1:

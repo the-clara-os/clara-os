@@ -166,7 +166,7 @@ You only need SBCL for the tests.
 | `make run-aarch64` | Boots ClaraOS in a QEMU window with the serial port on your terminal. On Apple silicon QEMU virtualizes the processor, so it starts at once. |
 | `make run-x86_64` | The same on x86_64. QEMU emulates the processor, so the firmware takes a few seconds. |
 | `make test` | Runs the Lisp tests under SBCL, then boots both architectures without a window. It types a scripted session at each prompt and compares the answers. It takes about fifteen minutes. |
-| `make test-x86_64` | Runs one machine's boots alone. The others are `test-aarch64`, `test-aarch64-gic2` and `test-aarch64-stress`. CI runs the four in parallel. |
+| `make test-x86_64` | Runs one machine's boots alone. The others are `test-aarch64`, `test-aarch64-gic2`, `test-aarch64-stress` and `test-aarch64-stress-code`. CI runs the five in parallel. |
 | `make test SANITIZE=undefined` | Runs the same boots on kernels built with clang's undefined-behavior checks. A failed check panics and names the line. |
 | `make sanitize` | Runs the C that needs no machine as a program on your computer, under the address and undefined-behavior sanitizers. On Ubuntu it also needs `libclang-rt-dev`. |
 | `make ansi` | Runs the ANSI Common Lisp test suite against ClaraOS's Lisp and writes the results to `build/ansi/summary.md`. The first run needs git and a network connection to fetch the suite. |

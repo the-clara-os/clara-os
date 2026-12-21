@@ -662,11 +662,22 @@ Rules:
   that world with the devices that UTM gives a machine (`UTM=1`,
   tools/utm.txt; below, under USB), and a machine of each processor with
   a hub, a keyboard behind it and disks of USB (x86_64-usb, aarch64-usb,
-  tools/usb.txt; below, under USB). Then AArch64 once more for
-  the collector at every safe point of the evaluator (aarch64-stress). Its
-  disk is the one that the first AArch64 session left, with two things on it
+  tools/usb.txt; below, under USB). Then AArch64 two more times for the
+  GC stress boot, which is two boots from 0.0.243 (2026-12-21). The
+  first words of the file `\clara\stress` select the half:
+  - `the evaluator` selects the texts in the evaluator. This is
+    aarch64-stress, and its session is tools/stress-evaluator.txt.
+  - `compiled code` selects the texts in compiled code and in processor
+    code. This is aarch64-stress-code, and its session is
+    tools/stress.txt.
+  - Other words select the two halves in one boot, as before 0.0.243.
+  tools/boottest.sh writes the words into the disk image when `STRESS=`
+  has them (tools/mkdisk.py `--stress`). Put a new step of the GC stress
+  boot into one half (`more_asked` and `new_world`, kernel/lisp/lisp.c),
+  and put its line into the EXPECT of that half in the Makefile. The
+  disk of each half is the one that the first AArch64 session left, with two things on it
   for that boot: the saved world with a byte changed, which the kernel has
-  to refuse, and a file `\clara\stress`, which tools/session.txt writes and
+  to refuse, and the file `\clara\stress`, which tools/session.txt writes and
   which makes the kernel load boot.lisp again and repeat the evaluator's
   self-test with a collection at every safe point, in `new_world`, before
   the rest of the world is in the heap: a collection goes through 270 KiB
@@ -728,29 +739,29 @@ Rules:
   session types. QEMU's hvf has no version 2, and UTM uses version 3.
   tools/boottest.sh passes any further arguments on to QEMU, which is how to
   try another machine: `tools/boottest.sh aarch64 -smp 4 -cpu max`.
-- The boots of `make test` are in four parts, each a target of its own
-  (issue #373): `make test-x86_64`, `make test-aarch64` and `make
+- The boots of `make test` are in five parts, each a target of its own
+  (issue #373, and five from 0.0.243): `make test-x86_64`, `make test-aarch64` and `make
   test-aarch64-gic2` are the three machines, each with its first session
-  and every boot after it, and `make test-aarch64-stress` is the boot that
-  collects at every safe point, with the first AArch64 session before it
-  for the disk that it starts from. CI runs each part in a job of its own,
-  all four at once, in a tree where nothing but the build has run (below).
+  and every boot after it. `make test-aarch64-stress` and `make
+  test-aarch64-stress-code` are the two halves of the GC stress boot, each
+  with the first AArch64 session before it for its disk. CI runs each part in a job of its own,
+  all five at once, in a tree where nothing but the build has run (below).
   So a part takes nothing that another part made: a boot that starts from
   what another boot left goes into that boot's part, and what a part needs
   of the build is among its prerequisites (the other systems, the stick).
   In the Makefile a boot's line stands once, in a piece (`define`):
   FIRST_X86_64, FIRST_AARCH64 and FIRST_GIC2 are the first sessions,
   AFTER_X86_64, AFTER_AARCH64 and AFTER_GIC2 the boots after them, and
-  STRESS the one that collects. `make test` and the parts are made of the
+  STRESS and STRESS_CODE the two halves of the GC stress boot. `make test` and the parts are made of the
   pieces, so a new boot goes into the piece of its machine and is in both;
   a new piece is put into `make test` and into a part. `make test` runs the
   three first sessions, then the rest of each machine in turn, then the
-  boot that collects: a session that a change broke says so in the first
+  two halves of the GC stress boot: a session that a change broke says so in the first
   minutes, and the first AArch64 session boots once. To see that the two
   still run the same lines after a change there: `make -n test` and `make
-  -n test-x86_64 test-aarch64 test-aarch64-gic2 test-aarch64-stress`
-  differ in what `make test` does before the boots and in one more first
-  AArch64 session, and in nothing else. make prints a line that comes out
+  -n test-x86_64 test-aarch64 test-aarch64-gic2 test-aarch64-stress
+  test-aarch64-stress-code` differ in what `make test` does before the
+  boots and in two more first AArch64 sessions, and in nothing else. make prints a line that comes out
   of a piece on one line, where the recipe has it on several.
 - A system and its directory (the Makefile, tools/system.py,
   kernel/system.c, kernel/boot.c). A build has a name, `$(SYSTEM)` in the
@@ -3655,8 +3666,9 @@ Rules:
   line at every key, which the first commit of 0.0.79 had, took that
   boot from 410 seconds to 723 on CI, and the same boot of the kernel
   that checks itself past its job's hour. After a change to what a key
-  at the first prompt goes through, hold the time of aarch64-stress
-  against main's on the Mac, 38 seconds, before CI does it. RECALL is asked with the key, the
+  at the first prompt goes through, hold the time of aarch64-stress-code
+  against main's on the Mac before CI does it (that session was in
+  aarch64-stress before 0.0.243). RECALL is asked with the key, the
   line and the place, and gives a line and a place, two values; what it
   gives is typed (`typeable`) unless it is the line itself. The codes of
   the arrows are lisp/input.lisp's, which is loaded after
@@ -3814,8 +3826,8 @@ Rules:
   tools/resumed.txt's to show, on all three machines, in the world that
   came back, whose boots take seconds. It is not tools/session.txt's:
   that session is typed at three machines, and on a slow runner of CI the
-  first x86_64 boot takes a minute and a half of the three that a first
-  boot is given (issue #213, `TIMEOUT=180` in the Makefile's lines),
+  first x86_64 boot took 175 s of the 180 s that a first boot had (issue
+  #626: a first boot has `TIMEOUT=300` in the Makefile's lines from 0.0.243),
   so nothing that waits, and no function that has to be compiled for it,
   goes into that session for a thing that another boot can show. A
   session never shows the time. It holds the bar against
@@ -4436,6 +4448,31 @@ Rules:
   - The entries that compile and load a file are in tools/session.txt,
     under `/deep/er`, and clean up after themselves.
     tools/language.txt has what SBCL answers alike without a file.
+  - COMPILE-FILE expands the macros of a program in a form from 0.0.241
+    (issues #607 to #609, and DESIGN.md, "Compiled files: macros in a
+    form, ..."). `%dump-expanded` compiles the form one time and reads
+    each expansion from `*MACROEXPAND-HOOK*`. Thus each macro expansion
+    of the compiler must go through that hook. The macros of the system
+    and the compiler macros stay in the file as the source has them.
+  - `%dump-replaced` puts the expansions into a copy of the form, and it
+    does not go into a QUOTE. A macro can put one form into its
+    expansion two times, as code and as a constant.
+  - `%compile-top-level` reads the forms in a PROGN, a LOCALLY, a
+    MACROLET and a SYMBOL-MACROLET one at a time. `%wrapped` puts each
+    form back into the forms around it before COMPILE-FILE evaluates or
+    writes the form.
+  - A list or a simple vector that a form contains two times has a
+    label in the file, `#1=` and `#1#` (`%dump-mark`). A hash table and
+    an array of objects go into the file as calls of `%load-table` and
+    `%load-array`. These two keep their names and arguments, as
+    `%load-object` does.
+  - The first line of a compiled file says form 2 from 0.0.243. LOAD
+    accepts each number (`%compiled-text-p`), thus a file of form 1
+    loads.
+  - A text of the self-test in kernel/lisp/lisp.c writes a list that
+    contains itself with `%dump-form`. The session entries for these
+    three issues are in tools/session.txt, after the entry for
+    `places.lisp`.
 - Bytes and the place of a stream (issue #505; DESIGN.md has what I
   decided, "Bytes, and where a stream is").
   - A stream that OPEN made keeps what it knows of its file in a
@@ -5376,8 +5413,8 @@ Rules:
   Ubuntu for every pull request and every push to main, `make test` in
   parts, each in a job of its own and all of them at once (issue #373):
   `host` has what needs no machine, `make host-test`, `make release-test`
-  and `make site`, and four jobs have the boots, `x86_64`, `aarch64`,
-  `aarch64-gic2` and `aarch64-stress`, each with the part of that name
+  and `make site`, and five jobs have the boots, `x86_64`, `aarch64`,
+  `aarch64-gic2`, `aarch64-stress` and `aarch64-stress-code`, each with the part of that name
   (`make test-x86_64` and so on, above). Every job builds for itself, on a
   runner of its own. `build-and-boot`, the check that the ruleset asks
   for, is one more job, the last: it waits for the others, and fails
@@ -5393,8 +5430,11 @@ Rules:
   thing that does: one run in three is on a runner that takes a quarter
   to a third longer than the others, where the first x86_64 boot, which
   makes the world of the files and is typed all of tools/session.txt,
-  takes a minute and a half. So the first boot of each machine is given three
-  (`TIMEOUT=180` in the Makefile's lines, issue #213). The manual's
+  takes a minute and a half. So the first boot of each machine was given three
+  (`TIMEOUT=180` in the Makefile's lines, issue #213). It has five minutes
+  from 0.0.243 (`TIMEOUT=300`, issue #626). With 0.0.240 the first x86_64
+  boot was 173 s and 175 s on slow runners, and the first AArch64 boot
+  was 138 s. The manual's
   first boot has three minutes too (issue #563, Julio's ask of
   2026-12-17). Its session grows with the manual: at 0.0.186 CI took 73
   to 82 s of the 90 for it, and a runner one tenth slower stopped the
@@ -5407,8 +5447,9 @@ Rules:
   has forty-five minutes (`timeout-minutes`, issue #93: what the one job
   had that ran everything until issue #373, thirty until 2026-11-30,
   which a slow runner came to need more than): the times that the boots
-  of a part are given add up to thirty-five minutes at most, for the
-  twelve of AArch64.
+  of a part are given add up to forty minutes at most. That is each half
+  of the GC stress boot with the first session before it. The twelve
+  boots of AArch64 add up to thirty-seven minutes.
   The host tests end themselves after three minutes (the watchdog at the
   top of lisp/host/tests.lisp; two until 0.0.88, issue #122): they take a
   minute and a half on the Mac, a hundred seconds on a quick runner and
@@ -5429,10 +5470,17 @@ Rules:
   It had 1,500 s after that (issue #359, `TIMEOUT=` in its line of the
   Makefile), and used 1,170 s on a slow runner with 0.0.199. It has
   2,100 s from issue #578, because its time increases with each language
-  item in Lisp. The kernel that checks itself has 1,500 s multiplied by
+  item in Lisp. With 0.0.240 it used 1,998 s on a slow runner. From
+  0.0.243 it is two boots, each in a job of its own, and each half has
+  2,100 s. A new language item makes the halves longer, and the limit
+  stays. The kernel that checks itself had 1,500 s multiplied by
   three, 4,500 s, from issue #506 (Julio selected more time,
-  2026-12-13). It keeps that limit, because 2,100 s multiplied by three
-  is more than the ninety minutes of its job. The numbers in the line of
+  2026-12-13). From 0.0.243 each half has 1,400 s multiplied by three,
+  4,200 s. With the 900 s of the first session, that is 85 of the ninety
+  minutes of its job. With 0.0.240 the one boot used 1,880 s, and 2,874 s
+  on a slow runner. In the run of 2026-12-21 the half for compiled code
+  used 2,289 s and the half for the evaluator used 786 s. Thus the half
+  for compiled code is the nearest to its limit there. The numbers in the line of
   that boot, "boot.lisp once more in N, M texts once more in K", are
   collections and not milliseconds. Issue #578 has the time of each
   part. It had 900 three times over, and the boot took
@@ -5467,7 +5515,7 @@ Rules:
   pull request and every push to main, `ubsan` and `asan-ubsan`, none of
   their jobs a check that the ruleset asks for, issue #241: look
   at them all the same, `gh pr checks` lists them beside CI's). The first
-  is `make test SANITIZE=undefined`, in four jobs at once, one for each
+  is `make test SANITIZE=undefined`, in five jobs at once, one for each
   part of the boots as in CI (`make test-x86_64 SANITIZE=undefined` and so
   on, issue #373; in one job they had come to take fifty minutes of its
   hour on a slow runner, issue #327): both kernels built with clang's

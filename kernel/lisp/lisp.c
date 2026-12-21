@@ -5228,16 +5228,17 @@ static const struct {
       " (load (make-string-input-stream \"\") :external-format :latin-1) (error () :refused))"
       " *load-verbose* *load-print*))",
       "(\"; 3\n; 3, 4\n; NIL\n\" T :REFUSED NIL NIL)" },
-    /* what COMPILE-FILE writes: every symbol with its package, and EVAL-WHEN settled for a file (issue #581) */
+    /* what COMPILE-FILE writes: every symbol with its package, EVAL-WHEN settled for a file (issue #581), and a
+     * label for a list that leads back into itself (issue #609) */
     { "(let ((cl::%dump-table (make-hash-table :test 'eq)) (cl::%dump-waiting nil)) (list"
       " (with-output-to-string (out) (cl::%dump-form '(car \"b\" #\\c 5/2 (:d . list) #(nil t)) out))"
       " (with-output-to-string (out) (cl::%compile-top-level '(progn (eval-when (:load-toplevel) 1)"
       " (eval-when (:execute) 2) (eval-when (:compile-toplevel :load-toplevel) 3) (eval-when"
-      " (:compile-toplevel) 4)) nil out)) (handler-case (cl::%dump-form '#1=(1 2 . #1#) nil) (error ()"
-      " :no-text)) (compile-file-pathname \"/a/b.lisp\") (compile-file-pathname \"/a/b.lisp\" :output-file"
+      " (:compile-toplevel) 4)) nil out)) (with-output-to-string (out) (cl::%dump-form '#1=(1 2 . #1#) out))"
+      " (compile-file-pathname \"/a/b.lisp\") (compile-file-pathname \"/a/b.lisp\" :output-file"
       " \"c\") *compile-file-pathname* *compile-file-truename* *compile-verbose* *compile-print*))",
       "(\"(COMMON-LISP:CAR \\\"b\\\" #\\\\c 5/2 (:D . COMMON-LISP:LIST) #(COMMON-LISP:NIL"
-      " COMMON-LISP:T))\n\" \"1\n3\n\" :NO-TEXT #P\"/a/b.fasl\" #P\"/a/c.fasl\" NIL NIL NIL NIL)" },
+      " COMMON-LISP:T))\n\" \"1\n3\n\" \"#1=(1 2 . #1#)\n\" #P\"/a/b.fasl\" #P\"/a/c.fasl\" NIL NIL NIL NIL)" },
     /* a module is a name on *MODULES*, and WITH-COMPILATION-UNIT is PROGN with :OVERRIDE (issues #582 and #583) */
     { "(let ((*modules* nil)) (list (provide :row) (provide \"ROW\") (provide #\\r) *modules* (require"
       " \"ROW\") (handler-case (require \"row\") (error () :not-provided)) (multiple-value-list"
@@ -6061,6 +6062,32 @@ static void load(const char *file)
  * evaluator tested with it; then the compiler, the first file of the
  * world, and tested with the same texts; and then the other files that
  * are the beginning of the world. */
+/* What a file \clara\stress on the boot volume asks for (new_world). The file has two halves to ask
+ * for, and its first words say which: "the evaluator" is the first half alone, "compiled code" is the
+ * second half alone, and each other text is the two halves. The boot test asks for each half in a
+ * boot of its own (the Makefile, tools/mkdisk.py --stress), because the two halves together are the
+ * longest boot that there is where the machine is emulated. */
+enum { MORE_EVALUATOR = 1, MORE_CODE = 2 };
+
+static int more_asked(void)
+{
+    static const struct {
+        const char *words;
+        int         more;
+    } halves[] = { { "the evaluator", MORE_EVALUATOR }, { "compiled code", MORE_CODE } };
+    const struct boot_file *file = lisp_boot_file_named("stress");
+
+    if (!file)
+        return 0;
+    for (size_t h = 0; h < sizeof halves / sizeof halves[0]; h++) {
+        size_t length = strlen(halves[h].words);
+
+        if (file->size >= length && !memcmp(file->data, halves[h].words, length))
+            return halves[h].more;
+    }
+    return MORE_EVALUATOR | MORE_CODE;
+}
+
 static void new_world(void)
 {
     static const char *const world[] = { "compiler.lisp", "native.lisp",   "clos.lisp",    "pprint.lisp",
@@ -6095,9 +6122,12 @@ static void new_world(void)
      * Here the heap has the language in it and nothing else yet, and such
      * a collection is as short as it will ever be: afterwards it goes
      * through the whole world every time. The boot test asks for this, on
-     * one of its machines (tools/session.txt writes the file). */
-    more = lisp_boot_file("stress");
-    if (more) {
+     * one of its machines (tools/session.txt writes the file). That is the
+     * first half of what the file can ask for (more_asked). The second
+     * half is the same for compiled code and for code for the processor,
+     * in the two self-tests below. */
+    more = more_asked();
+    if (more & MORE_EVALUATOR) {
         uint64_t between;
 
         lisp_heap_state(&heap);
@@ -6115,7 +6145,7 @@ static void new_world(void)
     /* The compiler, and its self-test at once, while the heap is small: with more asked for, every
      * safe point of compiled code is a collection there. */
     load(world[0]);
-    compiler_selftest(more);
+    compiler_selftest(more & MORE_CODE);
     /* The compiler has said that it is there, so from here on LOAD compiles
      * every form that it reads, and EVAL the form that it is given
      * (lisp_eval_form, eval.c). The two files that the evaluator has walked
@@ -6178,7 +6208,7 @@ static void new_world(void)
     /* The texts a fourth time, which the processor now runs, and with more asked for a fifth, with a
      * collection at the safe points of its code: here, while the heap holds the language and the two
      * that make code, and a collection is as short as it will be for such code. */
-    native_selftest(more);
+    native_selftest(more & MORE_CODE);
     ticks = timer_ticks();
     for (unsigned i = 2; i < sizeof world / sizeof world[0]; i++)
         load(world[i]);

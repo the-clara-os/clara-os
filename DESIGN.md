@@ -11219,14 +11219,15 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 - **The first line is `;;; ClaraOS compiled file 1`**, and LOAD knows
   a compiled file by it, whatever the file is called. The type is
   `fasl`, which is what programs look for. The number is for a later
-  form of the file.
+  form of the file. Form 2 came with 0.0.243 (#609, below).
 - **Macros stay as they are written.** A macro of the system's means
   the same in every version, so its form goes into the file as it is.
   A macro of the program's at the top level is expanded only to see
   whether it becomes a PROGN or an EVAL-WHEN, whose parts are then
   taken one by one. A walker that expands every form inside would have
   to know every special operator, and the compiler has that knowledge
-  only where it makes code.
+  only where it makes code. From 0.0.241 COMPILE-FILE expands the macros
+  of a program, and the compiler finds the calls (#607, below).
 - **Ten macros are evaluated at compile time and written as well**
   (`%compile-time-macros`): IN-PACKAGE, DEFPACKAGE, DEFMACRO, DECLAIM,
   DEFTYPE, DEFSETF and four more that define what the rest of a file
@@ -11288,11 +11289,13 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 
 ### What I left
 
-- COMPILE-FILE expands no macro inside a form: #607.
+- COMPILE-FILE expands no macro inside a form: #607. 0.0.241 changed
+  that.
 - MACROLET, SYMBOL-MACROLET and a LOCALLY with a declaration are one
-  form at the top level: #608.
+  form at the top level: #608. 0.0.242 changed that.
 - A list that leads back into itself, a hash table and a function
-  have no text in a compiled file: #609.
+  have no text in a compiled file: #609. From 0.0.243 only a function
+  has no text.
 - Three tests of the chapter on system construction want
   GET-MACRO-CHARACTER: #507, below.
 
@@ -12198,6 +12201,114 @@ decision. These are the alternatives that I selected.
   the two disks of Julio accepts 0.0.240 as an upgrade from 0.0.206. The
   thirteen files of Julio load, and the session of Julio gives the same
   answers as in 0.0.229.
+
+## Compiled files: macros in a form, forms in a MACROLET and objects with no text. More time for CI (decisions for issues #607, #608, #609 and #626, 2026-12-21, 0.0.241 to 0.0.243)
+
+### Macros in a form (#607, 0.0.241)
+
+- **The compiler finds the macro calls**: the first alternative of the
+  issue, with no new walker. COMPILE-FILE compiles each form one time
+  and discards the code. Each expansion in ClaraOS goes through
+  `*MACROEXPAND-HOOK*`. A hook of COMPILE-FILE records each call and its
+  expansion. `%dump-replaced` then writes a copy of the form with the
+  expansions in the positions of the calls.
+- **Only the macros of a program.** A macro of the system has the same
+  effect in each version, and its expansion can name internal functions
+  that change. A compiler macro is an optimization, and LOAD applies
+  it. The file keeps the two as the source has them.
+- **A form in a QUOTE stays as it is.** A macro can put one form into its
+  expansion two times, as code and as a constant. The copy does not go
+  into a QUOTE.
+- **LOAD-TIME-VALUE**: the hook gives the compiler the form, and
+  COMPILE-FILE does not evaluate it. The file keeps the
+  LOAD-TIME-VALUE, with the macros in its form expanded.
+- **A form with an expansion that contains a function goes into the
+  file as the source has it.** A function has no text. LOAD expands the
+  macros of such a form, as it did before 0.0.241.
+- **A macro call that signals an error stays in the file as the source
+  has it**, and LOAD gives the error. The other calls of the form are
+  expanded. The compiler of ClaraOS does not stop at such a call.
+- **COMPILE-FILE compiles only a form that names a macro of a
+  program.** `%names-macro-p` looks for such a name in the form. A file
+  that has no macro of its own compiles in the same time as before.
+
+### Forms in a MACROLET (#608, 0.0.242)
+
+- **The forms in a MACROLET, a SYMBOL-MACROLET and a LOCALLY at the top
+  level are top-level forms**: the first alternative of the issue.
+  `%compile-top-level` keeps a list of the forms around the position.
+  `%wrapped` puts each inner form back into them before COMPILE-FILE
+  evaluates or writes the form.
+- **A local macro at the top level**: COMPILE-FILE expands it with the
+  environment of its position. A small macro, `%environment-here`,
+  gives `%top-level-expansion` that environment. COMPILE-FILE evaluates
+  it in the forms around the position.
+- **The declarations of a LOCALLY** go around each form of its body.
+
+### Objects with no text (#609, 0.0.243)
+
+- **A label for a list or a simple vector that a form contains two
+  times**: the first alternative of the issue. `%dump-text` writes
+  `#1=` and `#1#`, and the reader makes one object again. A list that
+  contains itself has a label too. A form with no such object has no
+  label, thus most files do not change.
+- **A hash table is two forms**: MAKE-HASH-TABLE with the same test, and
+  `%load-table` with the keys and the values. The second form comes
+  after the first, thus a hash table can contain itself.
+- **An array of objects is two forms too**: MAKE-ARRAY with the same
+  dimensions, and `%load-array` with the elements. The title of the
+  issue does not name arrays, but its text does. A simple vector stays
+  a text, `#(...)`. The array in the file has no fill pointer and is
+  not adjustable. The standard lets an implementation do that (CLHS
+  3.2.4.2.2).
+- **The first line says form 2.** A LOAD of 0.0.240 does not have
+  `%load-table` and `%load-array`. LOAD accepts each number, thus a
+  file of form 1 loads as before.
+- **A function has no text**, as before. For a source that contains a
+  function as a constant, COMPILE-FILE signals the error of
+  MAKE-LOAD-FORM.
+
+### More time for CI (#626, and the GC stress boot)
+
+- **The first boot of each machine has 300 s**, and not 180 s: the
+  first alternative of #626. With 0.0.240 the first x86_64 boot was 173
+  s and 175 s on slow runners. A shorter first session, the second
+  alternative, moves entries between sessions each time the session
+  becomes longer.
+- **The GC stress boot is two boots**, each in a CI job of its own. With
+  0.0.240 the one boot was 1,998 s of its 2,100 s on a slow runner, and
+  its time increases with each language item. The first half collects
+  at each safe point of the evaluator. The second half does the same
+  for compiled code and for processor code, and then types the session.
+  Each half has 2,100 s, and the job limit of 45 minutes does not
+  change.
+- **The file `\clara\stress` selects the half** with its first words,
+  `the evaluator` or `compiled code`. tools/boottest.sh writes the words
+  into the disk image (`STRESS=`, tools/mkdisk.py `--stress`). Other
+  words select the two halves in one boot, thus a disk from an older
+  session does the full boot.
+- **The alternative that I did not select**: more time again, 3,000 s
+  and a job of 60 minutes. That moves the limit, and the time continues
+  to increase.
+- **The kernels with the sanitizers**: each half has 1,400 s multiplied by
+  three, 4,200 s. The one boot had 4,500 s. With 0.0.240 it used 1,880 s,
+  and 2,874 s on a slow runner. With the 900 s of the first session, a
+  job has 85 minutes of boots in its 90 minutes.
+- **Those kernels get less from the two halves.** In the run of
+  2026-12-21, the half for the evaluator used 786 s and the half for
+  compiled code used 2,289 s. That is 55% of the limit. The one boot
+  used 64% of its limit on a slow runner. The alternative is 1,500 s
+  again for each half, and 100 minutes for the job. The limit of the
+  job is a decision for Julio.
+
+### What stays
+
+- LOAD and EVAL compile the body of an EVAL-WHEN, a MACROLET, a
+  SYMBOL-MACROLET and a LOCALLY as one form. A macro that the body
+  defines is not there for the next form of the body (#627).
+- The reader function of a DEFINE-CONDITION replaces a generic function
+  of the same name (#628).
+- ASDF 3.3.7 does not load as it is. The first load is in #358.
 
 ## Conventions
 
