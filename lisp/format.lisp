@@ -384,9 +384,11 @@
 
 ;; TEXT in a field of MINCOL characters at the least: MINPAD copies of PAD
 ;; beside it, and then COLINC more at a time until the field is as wide as
-;; that. The padding is on the left of the text when LEFT says so.
+;; that. The padding is on the left of the text when LEFT says so. A
+;; MINCOL below nought asks for no width at all, as nought does: a program
+;; that works a width out and comes to less than nothing gets its text.
 (defun field (job text mincol colinc minpad pad left)
-  (when (or (< colinc 1) (minusp mincol))
+  (when (< colinc 1)
     (error "FORMAT cannot make a field of ~D characters that grows by ~D, as ~S asks" mincol colinc (job-control job)))
   (let* ((padding (max minpad 0)) (width (+ (length text) padding)))
     (loop

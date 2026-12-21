@@ -577,6 +577,7 @@ int  lisp_export(lisp package, lisp symbol); /* one of the package's own becomes
 void lisp_unexport(lisp package, lisp symbol); /* an external symbol of the package's becomes internal again */
 void lisp_import(lisp package, lisp symbol); /* a symbol becomes one of the package's own, which has none of that name */
 void lisp_unintern(lisp package, lisp symbol); /* one of the package's own symbols leaves it */
+void lisp_disown(lisp package); /* the symbols with their home in the package have none from now on */
 lisp lisp_intern_own(lisp package, const uint32_t *name, uint64_t length); /* the package's own symbol of that name,
                                                 made if need be: never one that it takes from a package it uses */
 lisp lisp_current_package(void);

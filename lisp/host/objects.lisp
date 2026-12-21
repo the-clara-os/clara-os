@@ -4,7 +4,7 @@
 ;;;; own under the same names. The tests read that file into the package
 ;;;; CLARA.CLOS with those names hidden behind symbols of that package
 ;;;; (lisp/host/tests.lisp), so the two live side by side and can be held
-;;;; against each other. What the file asks of the kernel, sixteen functions,
+;;;; against each other. What the file asks of the kernel, seventeen functions,
 ;;;; is answered here from what SBCL knows: this file is loaded after the
 ;;;; package is made and before the rest of lisp/clos.lisp is read.
 ;;;;
@@ -129,6 +129,16 @@
 (defun place-parts (place environment)
   (declare (ignore environment))
   (values nil place))
+
+;; A definition or a call that the language says cannot be. On the machine
+;; the kernel makes a PROGRAM-ERROR with the words of lisp/clos.lisp in it;
+;; here that is a condition of that type which says them.
+(cl:define-condition wrong-program-error (cl:program-error)
+  ((words :initarg :words :reader wrong-program-words))
+  (:report (lambda (condition stream) (write-string (wrong-program-words condition) stream))))
+
+(defun wrong-program (control &rest arguments)
+  (cl:error 'wrong-program-error :words (apply #'format nil control arguments)))
 
 (defun install-function (name function)
   (setf (fdefinition name) function))

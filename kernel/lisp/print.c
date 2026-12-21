@@ -500,7 +500,9 @@ static void print_name(struct printer *p, lisp string)
  * name alone. Otherwise its package comes first, with one colon when the
  * symbol is external there and two when it is not. A keyword has the
  * colon and no package, and a symbol in no package has #: instead, unless
- * *PRINT-GENSYM* takes that away. */
+ * *PRINT-GENSYM* takes that away. DELETE-PACKAGE leaves the symbols of
+ * its package in no package; a symbol that comes into a deleted package
+ * after that is written the same way, for its package has no name. */
 static void print_symbol(struct printer *p, lisp x)
 {
     const struct lisp_symbol *symbol = lisp_as_symbol(x);
@@ -512,7 +514,7 @@ static void print_symbol(struct printer *p, lisp x)
         ;
     else if (symbol->package == lisp_roots.keyword)
         put_char(p, ':');
-    else if (symbol->package == LISP_NIL)
+    else if (symbol->package == LISP_NIL || lisp_as_package(symbol->package)->name == LISP_NIL)
         put_text(p, p->gensym ? "#:" : "");
     else if (lisp_find_symbol(lisp_current_package(), name->chars, length, &found) == LISP_ABSENT || found != x) {
         print_name(p, lisp_as_package(symbol->package)->name);
@@ -1156,9 +1158,13 @@ static void print_object(struct printer *p, lisp x)
         put_text(p, "#<");
         put_word(p, "PACKAGE");
         put_char(p, ' ');
-        p->escape++;
-        print_object(p, lisp_as_package(x)->name);
-        p->escape--;
+        if (lisp_as_package(x)->name == LISP_NIL)
+            put_text(p, "(deleted)"); /* DELETE-PACKAGE took its name (builtin.c) */
+        else {
+            p->escape++;
+            print_object(p, lisp_as_package(x)->name);
+            p->escape--;
+        }
         put_char(p, '>');
     } else if (lisp_is(x, LISP_FUNCTION))
         print_function(p, x);

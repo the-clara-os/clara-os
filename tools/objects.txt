@@ -2122,3 +2122,78 @@ MLF-COIN
 > (list (handler-case (allocate-instance (find-class 'integer)) (error () :refused)) (handler-case
   (make-load-form (make-mlf-coin)) (error () :no-form)))
 (:REFUSED :NO-FORM)
+> (defclass doubled-599 () (a b a))
+error: DEFCLASS of DOUBLED-599 with the slot A twice
+> (defclass doubled-599 () ((s :initform 0 :initform 2)))
+error: DEFCLASS: the slot S with :INITFORM twice
+> (defclass doubled-599 () ((s :type fixnum :type character)))
+error: DEFCLASS: the slot S with :TYPE twice
+> (defclass doubled-599 () ((s :allocation :class :allocation :class)))
+error: DEFCLASS: the slot S with :ALLOCATION twice
+> (defclass doubled-599 () ((s :initarg :s)) (:default-initargs :s 1 :s 2))
+error: DEFCLASS of DOUBLED-599 with :S twice after :DEFAULT-INITARGS
+> (defclass doubled-599 () () (:documentation "one") (:documentation "two"))
+error: DEFCLASS of DOUBLED-599 with :DOCUMENTATION twice
+> (defclass doubled-599 () ((s :initform)))
+error: DEFCLASS: the slot S with :INITFORM and nothing after it
+> (mapcar (lambda (form) (handler-case (eval form) (program-error () :program-error) (error () :another-error)))
+  '((defclass doubled-599 () (a b a)) (defclass doubled-599 () ((s :documentation "one" :documentation "two")))
+  (defclass doubled-599 () ((s :no-such-option 1))) (defclass doubled-599 () () (:no-such-option 1)) (defclass
+  doubled-599 () () (:default-initargs :a 1) (:default-initargs :b 2))))
+(:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (mapcar (lambda (form) (handler-case (eval form) (program-error () :program-error) (error () :another-error)))
+  '((defgeneric doubled-599 (x) (:documentation "one") (:documentation "two")) (defgeneric car ()) (defgeneric
+  doubled-599 (x y) (:argument-precedence-order x y x)) (defgeneric doubled-599 (x) (:no-such-option 1))
+  (defgeneric doubled-599 (x) (:method-combination + :nowhere))))
+(:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (list (find-class 'doubled-599 nil) (fboundp 'doubled-599))
+(NIL NIL)
+> (progn (defgeneric keyed-599 (x &key a) (:method ((x t) &key a) (list x a))) (list (keyed-599 1 :a 2)
+  (handler-case (keyed-599 1 :b 2) (program-error () :program-error) (error () :another-error)) (handler-case
+  (keyed-599 1 :a) (program-error () :program-error) (error () :another-error))))
+((1 2) :PROGRAM-ERROR :PROGRAM-ERROR)
+> (progn (defun plain-599 (x) x) (list (handler-case (eval '(defmethod plain-599 ((x t)) x)) (program-error ()
+  :program-error) (error () :another-error)) (handler-case (eval '(defclass holder-599 () ((s :reader
+  plain-599)))) (program-error () :program-error) (error () :another-error)) (plain-599 5)))
+(:PROGRAM-ERROR :PROGRAM-ERROR 5)
+> (list (class-name (defclass later-600 (latest-600) ((b :initform 2)))) (class-name (defclass lower-600
+  (later-600) ((c :initform 3)))) (handler-case (make-instance 'lower-600) (error () :not-yet))
+  (clara.mop:class-finalized-p (find-class 'later-600)) (mapcar #'class-name
+  (clara.mop:class-direct-superclasses (find-class 'later-600))))
+(LATER-600 LOWER-600 :NOT-YET NIL (LATEST-600))
+> (make-instance 'later-600)
+error: the class LATER-600 cannot be used yet: LATEST-600, a class above it, is not defined
+> (progn (defgeneric named-600 (x) (:method ((x later-600)) :later) (:method ((x t)) :other)) (named-600 5))
+:OTHER
+> (progn (defclass latest-600 () ((a :initform 7))) (let ((i (make-instance 'lower-600))) (list (slot-value i
+  'a) (slot-value i 'b) (slot-value i 'c) (named-600 i) (typep i 'latest-600) (subtypep 'later-600 'latest-600)
+  (subseq (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'lower-600))) 0 3))))
+(7 2 3 :LATER T T (LOWER-600 LATER-600 LATEST-600))
+> (progn (make-instance 'later-600) (list (clara.mop:class-finalized-p (find-class 'later-600)) (mapcar
+  #'class-name (clara.mop:class-direct-superclasses (find-class 'later-600))) (subseq (mapcar #'class-name
+  (clara.mop:class-precedence-list (find-class 'later-600))) 0 2)))
+(T (LATEST-600) (LATER-600 LATEST-600))
+> (handler-case (progn (defclass first-600 (second-600 third-600) ()) (defclass fourth-600 () ()) (defclass
+  fifth-600 () ()) (defclass second-600 (fourth-600 fifth-600) ()) (defclass third-600 (fifth-600 fourth-600)
+  ()) (make-instance 'first-600)) (error () :no-order))
+:NO-ORDER
+> (progn (defgeneric sum-601 (x) (:method-combination +) (:method + ((x integer)) x) (:method + ((x number)) 1)
+  (:method ((x symbol)) 0) (:method nonsense ((x string)) 0)) (list (sum-601 5) (sum-601 1.5) (handler-case
+  (sum-601 'a) (error () :refused)) (handler-case (sum-601 "a") (error () :refused)) (length
+  (clara.mop:generic-function-methods #'sum-601))))
+(6 1 :REFUSED :REFUSED 4)
+> (sum-601 'a)
+error: SUM-601 has the method #<STANDARD-METHOD SUM-601 (SYMBOL)>, with nothing before its parameters: it can be + or :AROUND
+> (progn (defgeneric plain-601 (x) (:method ((x t)) :plain) (:method nonsense ((x integer)) :nonsense)) (list
+  (plain-601 'a) (handler-case (plain-601 5) (error () :refused))))
+(:PLAIN :REFUSED)
+> (plain-601 5)
+error: PLAIN-601 has the method #<STANDARD-METHOD PLAIN-601 NONSENSE (INTEGER)>, with (NONSENSE) before its parameters: it can be :BEFORE, :AFTER or :AROUND
+> (progn (remove-method #'plain-601 (find-method #'plain-601 '(nonsense) (list (find-class 'integer))))
+  (plain-601 5))
+:PLAIN
+> (progn (defclass kite-600 (frame-600) ()) (defstruct frame-600 a) (make-instance 'kite-600))
+error: KITE-600 cannot be defined as a kind of FRAME-600: only a class that DEFCLASS defined can have a class below it
+> (progn (defgeneric twice-601 (x)) (defmethod twice-601 ((x integer)) x) (defmethod twice-601 :before :after
+  ((x integer)) x) (twice-601 1))
+error: TWICE-601 has the method #<STANDARD-METHOD TWICE-601 :BEFORE :AFTER (INTEGER)>, with (:BEFORE :AFTER) before its parameters: it can be :BEFORE, :AFTER or :AROUND

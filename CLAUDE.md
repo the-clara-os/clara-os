@@ -1902,7 +1902,12 @@ Rules:
     it calls, into the comment at the top of the file, into the
     manual's table, and gets forms in tools/language.txt, where SBCL's
     LOOP answers them and so does what the file makes of them, run by
-    SBCL. The tags of the TAGBODY are symbols of CLARA.LOOP, and
+    SBCL. LOOP rejects a loop that is not possible through `refuse`,
+    with a PROGRAM-ERROR when it expands the loop (issue #596), and not
+    with a plain ERROR. An entry of tools/language.txt that starts with
+    `error: LOOP ` has the text, and the file in SBCL must give the same
+    text, character by character. The tags of the TAGBODY are symbols of
+    CLARA.LOOP, and
     LOOP-FINISH in lisp/boot.lisp is a GO to one of them, `end`.
   - tools/language.txt is a transcript like tools/format.txt, typed at a
     kernel after it and answered by SBCL in the host tests
@@ -2227,16 +2232,18 @@ Rules:
   defines, and the tests say so. The list is also what site/build.py
   reads for the manual's lists of names. Everything else in the file is
   the subset, as in any file of the world, and its own names are internal
-  to CLARA.CLOS. What it asks of the kernel is sixteen functions at its
+  to CLARA.CLOS. What it asks of the kernel is seventeen functions at its
   top, under `#+clara`, the only place where it names a symbol of
   lisp/boot.lisp's or the substrate's (`cl::%type-of`,
   `cl::%function-structure`, `cl::%set-function-structure`,
   `cl::%structure`, `cl::%condition`, `cl::%setf-name`, `cl::%printed`,
   `cl::%address`, `cl::%plain`, for a structure that is made empty
   and filled, `cl::%make-structure`, `cl::%structure-ref` and
-  `cl::%structure-set`, and for ETYPECASE and CTYPECASE, since 0.0.218,
-  `cl::%no-clause`, `cl::%no-clause-for` and `cl::%place`); under SBCL
-  lisp/host/objects.lisp defines the sixteen, from what SBCL knows. A
+  `cl::%structure-set`, for ETYPECASE and CTYPECASE, since 0.0.218,
+  `cl::%no-clause`, `cl::%no-clause-for` and `cl::%place`, and for the
+  PROGRAM-ERROR of an incorrect definition, from 0.0.233,
+  `cl::%make-condition`); under SBCL
+  lisp/host/objects.lisp defines the seventeen, from what SBCL knows. A
   `cl::%` name anywhere else in the file stops SBCL's reader, which may
   not intern a symbol in COMMON-LISP, and only `make host-test` says so:
   no boot reads the file under SBCL. Run `make host-test` after every
@@ -2244,6 +2251,25 @@ Rules:
   lisp/boot.lisp that lisp/host/tests.lisp reads with `read-from-boot`
   (PARSE-INTEGER and `%part-end` are two): a helper that such a function
   calls has to be read there too, or made there.
+- An incorrect DEFCLASS, DEFGENERIC or DEFMETHOD form is a
+  PROGRAM-ERROR, through `wrong-program` (issue #599). Examples are a
+  slot or an option two times, an option that does not exist, and a
+  keyword that no method accepts. An error with its cause in the world
+  stays a plain ERROR: a class that is not there, a class sequence that
+  is not possible. A new error of the first type calls `wrong-program`,
+  and gets an entry in tools/objects.txt with its text.
+- You can define a class before its superclass (issue #600). Until the
+  superclass is there, a stand-in has its position in the direct
+  superclasses. The stand-in comes from `class-above`, and is a class of
+  the type CLARA.MOP:FORWARD-REFERENCED-CLASS that FIND-CLASS does not
+  find. The class waits: `finalize` calls `missing-above` first. That
+  function replaces each stand-in with its class when the class is
+  there. It does the checks of DEFCLASS for the subclass
+  (`check-above`), and names a class that is not there. Thus a function
+  that calculates a class (`fresh`, `a-class`) rejects a class that
+  waits. The readers of the data of a definition use `any-class`, which
+  does not reject it. A class with `:metaclass` cannot wait (issue
+  #621).
 - SBCL's own object system is the second opinion on that file, the piece
   of its tests that nobody here wrote. tools/objects.txt is a transcript
   that is answered three times: by lisp/clos.lisp under SBCL, to the
@@ -2615,17 +2641,17 @@ Rules:
   MAKE-METHOD binds again. So a form is compiled by EVAL at the call
   that first comes to those methods, and kept in `combined` under the
   list of them; a call of a generic function with STANDARD evaluates
-  nothing, as before. What stands before a method's parameters is held
-  against the combination three times: when the method is defined
-  (`place-p`, from `define-method`), when a DEFGENERIC is evaluated,
-  which lets go of the methods that have no place under the combination
-  it names (`define-generic`), and when the methods are put together
-  (`misplaced`, from `short-form` and `sorted-into`), for a method whose
-  combination was defined again since, or whose group asks a function
-  that was not there. `standard-effective` asks nothing: no such method
-  gets into a generic function with STANDARD, and one that it had goes
-  when it is given STANDARD. A change to which words a combination
-  takes is a change to all three. `standard` is a
+  nothing, as before. The system compares the qualifiers of a method
+  with the combination two times, and not at the definition of the
+  method. DEFMETHOD accepts all qualifiers from 0.0.235 (issue #601), as
+  the standard and SBCL do. An evaluated DEFGENERIC removes the methods
+  that do not agree with the combination that it names (`place-p`, from
+  `define-generic`). The system also examines the methods of a call when
+  it puts them together (`misplaced`, from `short-form`, `sorted-into`
+  and `standard-effective`). A call that such a method is applicable to
+  is the error that names the method, and other calls are correct. A
+  change to the qualifiers that a combination accepts is a change to the
+  two positions. `standard` is a
   name that the file exports, like `call-method` and `make-method`:
   under SBCL each is a symbol of CLARA.CLOS, and what the tests type for
   lisp/clos.lisp reads them so. The nine operators are Common Lisp's own
@@ -2635,9 +2661,10 @@ Rules:
   everything that they answer alike, the errors that both have among it.
   What they put differently is asked of lisp/clos.lisp alone in the host
   tests, with SBCL's side beside it where a comment says what SBCL does,
-  and of a kernel in tools/resumed.txt and the manual: a method that is
-  refused when it is defined, where SBCL takes it and fails at the call;
-  a DEFGENERIC without the option, which is STANDARD here and what it
+  and of a kernel in tools/resumed.txt and the manual: the text of the
+  error for a method that does not agree with the combination, which is
+  different in each system; a DEFGENERIC without the option, which is
+  STANDARD here and what it
   was there, and which lets go of the methods without a place here and
   keeps them there; an option of DEFGENERIC twice, and an option of the
   short form that is none, which SBCL takes; and a variable of
@@ -4662,7 +4689,25 @@ Rules:
   nothing points to them any more. The five that the substrate holds in
   `lisp_roots` are refused, and so is one that another package uses. An
   object of a deleted package is still a package, so whatever has one in a
-  variable, a thread whose `*package*` it is, goes on as before.
+  variable, a thread whose `*package*` it is, goes on as before. It has
+  no name and no nicknames from 0.0.238. PACKAGE-NAME gives NIL, and a
+  program can use that as the indication. The symbols that had their
+  home there have no home package (`lisp_disown`, symbol.c), and the
+  printer writes `#<PACKAGE (deleted)>`. The functions that accept a
+  package continue to accept it (issue #622).
+- MAKE-PACKAGE and DELETE-PACKAGE are functions of lisp/boot.lisp that
+  call the primitives `%make-package` and `%delete-package`. Each gives
+  a CONTINUE restart with its PACKAGE-ERROR (issue #605). DEFPACKAGE
+  gives one for a symbol that is not there (`%symbol-in`). Each CONTINUE
+  does what SBCL does, and tools/language.txt has the answers. A restart
+  in lisp/boot.lisp gets the type of its condition from the substrate
+  (`%package-error-p`: `%of-type` of `%condition-type`). It must not
+  call TYPEP, which comes with lisp/clos.lisp. The self-test texts run
+  before that file loads, and one of them stopped the first boot because
+  of this. `:test` in RESTART-CASE wants the name of a function, not
+  `#'name`. DEFPACKAGE examines all its options before it makes the
+  package (`%defpackage`, `%apart`), and an error there is a
+  PROGRAM-ERROR (`%wrong-package`, issue #603).
 - A package uses another after it is made (`use-package`,
   `unuse-package`, builtin.c). USE-PACKAGE refuses a package that offers
   a name which the using package has for another symbol, before it
@@ -5153,8 +5198,12 @@ Rules:
   more of a disk. The upgrade boot ran out of the x86_64 disk first,
   and starts from the 300 MiB disk since issue #539. At 0.0.186 the
   first x86_64 session leaves 8.9 MiB of its 34 MiB free with those
-  kernels. The first AArch64 sessions run out next: they leave 3.3 and
-  3.2 MiB of their 30 MiB (issue #570 has what room is left).
+  kernels. The first AArch64 sessions were next: 3.3 and 3.2 MiB of
+  their 30 MiB stayed free, and 2.8 MiB at 0.0.229. They have disks of
+  48 MiB from 0.0.240 (issue #570, `MKDISK="... --size 48"` in the
+  Makefile). 20.1 and 20.6 MiB are free after the session, and 19.2 and
+  19.8 MiB with those kernels. `build/fsck-<name>.log` keeps the line of
+  the disk checker for each boot.
 - The boot `aarch64-network` has a disk of 48 MiB (`MKDISK="--size
   48"`, Makefile) since 0.0.183. It saves its world before it takes the
   other system, and how long that world is depends on where a
@@ -5171,8 +5220,13 @@ Rules:
   tools/mkdisk.py). Both had 24 MiB until the pretty printer's world
   (0.0.180, 13.8 MiB) found 13.6 MiB of room on the FAT12 volume beside
   the kernels that check themselves; `make test` still had 0.7 MiB
-  left there, and `make sanitize` boots no kernel. They have 30 MiB
-  now. A stick of the tests is a volume of the kind 16, so
+  left there, and `make sanitize` boots no kernel. They had 30 MiB after
+  that, and have 48 MiB from 0.0.240 (issue #570). `tools/mkdisk.py
+  --size` accepts the kinds 12 and 16 too, and makes the clusters of
+  such a volume two times as large until the kind can count them. Thus
+  the FAT12 volume of 48 MiB has clusters of 16 KiB. The disks without
+  `--size` did not change. A stick of the tests is
+  a volume of the kind 16, so
   tools/usb.txt, tools/volumes.txt, the Makefile's `EXPECT` and the
   manual's sample name its size: 63488 sectors, 31 MiB, and 29 MiB of
   volume. A FAT12 volume has fewer than 4,085 clusters, which is 31.9
@@ -5372,11 +5426,16 @@ Rules:
   safe point was the nearest to its limit: 887 of its 900 s on a slow
   runner on 2026-12-05, and the day after twice stopped there, with
   two forms of its session to go and with one, and once through in 889.
-  It has 1,500 s since (issue #359, `TIMEOUT=` in its line of the
-  Makefile), and grows with every piece of the language that is
-  written in Lisp. The kernel that checks itself has the same 1,500
-  three times over, 4,500 s, since issue #506 (Julio's choice of more
-  time, 2026-12-13). It had 900 three times over, and the boot took
+  It had 1,500 s after that (issue #359, `TIMEOUT=` in its line of the
+  Makefile), and used 1,170 s on a slow runner with 0.0.199. It has
+  2,100 s from issue #578, because its time increases with each language
+  item in Lisp. The kernel that checks itself has 1,500 s multiplied by
+  three, 4,500 s, from issue #506 (Julio selected more time,
+  2026-12-13). It keeps that limit, because 2,100 s multiplied by three
+  is more than the ninety minutes of its job. The numbers in the line of
+  that boot, "boot.lisp once more in N, M texts once more in K", are
+  collections and not milliseconds. Issue #578 has the time of each
+  part. It had 900 three times over, and the boot took
   2,411 of those 2,700 s on a slow runner with 0.0.151. A `TIMEOUT`
   there times `PATIENCE` has to stay under the ninety minutes of the
   sanitizers' job (`timeout-minutes` in sanitizers.yml), with five

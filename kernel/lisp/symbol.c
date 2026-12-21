@@ -300,6 +300,23 @@ void lisp_unintern(lisp package, lisp symbol)
         lisp_as_symbol(symbol)->package = LISP_NIL;
 }
 
+/* The symbols that had their home in the package have none from now on
+ * (DELETE-PACKAGE, builtin.c). A symbol that the package took from
+ * another one keeps its home there. */
+void lisp_disown(lisp package)
+{
+    const struct lisp_package *p = lisp_as_package(package);
+    const lisp tables[] = { p->internal, p->external };
+
+    for (unsigned t = 0; t < 2; t++) {
+        const struct lisp_vector *v = lisp_as_vector(tables[t]);
+
+        for (uint64_t i = 1; i < lisp_length(v->header); i++)
+            if (v->items[i] && lisp_as_symbol(v->items[i])->package == package)
+                lisp_as_symbol(v->items[i])->package = LISP_NIL;
+    }
+}
+
 /* The package's own symbol of that name, made if it has none. INTERN
  * takes the symbol of a package that is used where there is one; SHADOW
  * wants one that is the package's own. */

@@ -3480,7 +3480,8 @@ PRIMITIVE(p_make_package) /* name, a list of nicknames, a list of the packages i
                                   lisp_is_cons(names) ? NULL : "LIST", names);
             name = lisp_as_string(lisp_as_cons(names)->car);
             if (lisp_find_package(name->chars, lisp_length(name->header)))
-                return lisp_fail("there is a package named ~A already", lisp_as_cons(names)->car);
+                return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", lisp_as_cons(names)->car,
+                                    "there is a package named ~A already", lisp_as_cons(names)->car);
         }
     for (lisp uses = argv[2]; uses != NIL; uses = lisp_as_cons(uses)->cdr)
         if (!lisp_is_cons(uses) || !lisp_is(lisp_as_cons(uses)->car, LISP_PACKAGE))
@@ -3522,9 +3523,13 @@ PRIMITIVE(p_find_symbol)
 
 /* The package is one no longer: no name finds it, and what was defined in
  * it goes with the last thing that holds one of its symbols, a function
- * that is still running for one. T, or NIL for a package that was deleted
- * before. The five that the substrate holds itself stay, and so does a
- * package that another one uses. */
+ * that is still running for one. It has no name and no nicknames from
+ * then on, which is how a program tells that the package it holds was
+ * deleted (PACKAGE-NAME is NIL), and the printer has words for it
+ * (print.c). The symbols that had their home there are in no package, as
+ * SBCL has it. T, or NIL for a package that was deleted before. The five that the substrate holds itself stay, and so does a
+ * package that another one uses: DELETE-PACKAGE of lisp/boot.lisp, which
+ * calls this, takes it out of those first when a program says CONTINUE. */
 PRIMITIVE(p_delete_package)
 {
     lisp package = package_of(argv[0]);
@@ -3544,6 +3549,9 @@ PRIMITIVE(p_delete_package)
     for (lisp *link = &lisp_roots.packages; *link != NIL; link = &lisp_as_cons(*link)->cdr)
         if (lisp_as_cons(*link)->car == package) {
             *link = lisp_as_cons(*link)->cdr;
+            lisp_as_package(package)->name = NIL;
+            lisp_as_package(package)->nicknames = NIL;
+            lisp_disown(package);
             return T;
         }
     return NIL;
@@ -6025,7 +6033,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "GENSYM", p_gensym, 0, 1 },
     { "FIND-PACKAGE", p_find_package, 1, 1 },
     { "PACKAGE-NAME", p_package_name, 1, 1 },
-    { "DELETE-PACKAGE", p_delete_package, 1, 1 },
+    { "%DELETE-PACKAGE", p_delete_package, 1, 1 },
     { "LIST-ALL-PACKAGES", p_list_all_packages, 0, 0 },
     { "PACKAGE-USED-BY-LIST", p_package_used_by_list, 1, 1 },
     { "PACKAGE-USE-LIST", p_package_use_list, 1, 1 },

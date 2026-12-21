@@ -10583,6 +10583,220 @@ Infrastructure, done:
     functions of the kernel where SBCL reads it, a structure of the
     session had the name of a class in tools/objects.txt, and two
     examples of the manual had names of later examples.
+- **LOOP rejects a loop that is not possible, with a PROGRAM-ERROR**
+  (2026-12-20, version 0.0.230). LOOP accepted a loop that named a
+  variable two times, collected `into` a variable of the loop, or gave
+  its value in two clauses. Issue #596.
+  - LOOP rejects each of these when it expands the loop: `LOOP: two
+    clauses name the variable X`, `LOOP: INTO cannot gather into FOO,
+    which is a variable of the loop already`, `LOOP: two clauses give
+    the loop its value`. A pattern such as `(x . x)` is the same error.
+    A hash table key and value with one name are the same error.
+  - Each error of lisp/loop.lisp is a PROGRAM-ERROR, the second
+    alternative of the issue and the behavior of SBCL. One function,
+    REFUSE, signals them all.
+  - ALWAYS, NEVER and THEREIS continue to go together. A clause that
+    collects `into` a variable can be adjacent to them. LOOP rejects
+    only two clauses that give the loop its value.
+  - 38 more tests of the ANSI suite pass.
+- **LOOP reads a type after a variable** (2026-12-20, version 0.0.231).
+  `fixnum`, `float`, `t` and `nil` can be immediately after a variable,
+  and each type can be after `of-type`. Issue #597.
+  - A `with` variable that has a type and no value starts at the zero of
+    the type. That is 0 for an integer type, 0.0 for `float`, 0.0d0 for
+    `double-float`, and NIL for all other types. A list of types goes
+    with a list of variables, `(a b c) of-type (fixnum float t)`.
+  - A sum and a count with a type are numbers of that type. `sum i
+    of-type double-float` with no items gives 0.0d0, and `count x into n
+    float` counts in floats. MAXIMIZE and MINIMIZE keep the number that
+    they got, as SBCL does.
+  - LOOP does not compare a value with the type in other positions.
+  - 16 more tests of the ANSI suite pass.
+- **LOOP: NIL for a counter, MINIMIZE with MAXIMIZE, `it`, and a list
+  with an atom at its end** (2026-12-20, version 0.0.232). Four small
+  items of the standard. Issue #598.
+  - `for nil from 10 to 15` counts and does not keep the number.
+  - MINIMIZE and MAXIMIZE collect one value together, because the two
+    keep a number.
+  - `it` is the value of the test in the clause immediately after the
+    test, and in no other position. After `and`, `it` is the variable of
+    the program.
+  - `for x in '(a . b)` is a TYPE-ERROR when the loop comes to the atom,
+    as with ENDP. Before, the loop stopped with no message.
+  - One item stays, by design: a counter that `finally` returns is the
+    value that stopped the loop, 6 after `from 1 to 5`, as in SBCL.
+    LOOP.1.40 to .43 want 5, and the suite identifies them as a problem
+    in the text of the standard.
+  - 12 more tests of the ANSI suite pass. With the two entries above,
+    the iteration chapter passes 839 of 843.
+  - Checks, for the three: 65 new entries in tools/language.txt, for
+    which SBCL gives the same answers. lisp/loop.lisp in SBCL gives the
+    same text for each error, character by character.
+- **DEFCLASS and DEFGENERIC reject an incorrect form with a
+  PROGRAM-ERROR** (2026-12-20, version 0.0.233). DEFCLASS accepted a
+  slot or an option two times, and the errors of the object system were
+  plain errors. Issue #599.
+  - New errors of DEFCLASS: a slot two times. `:initform`,
+    `:allocation`, `:type` or `:documentation` two times in a slot. A
+    slot option with no value after it. `:default-initargs`,
+    `:documentation` or `:metaclass` two times. A keyword two times
+    after `:default-initargs`.
+  - These errors and the older errors are PROGRAM-ERRORs, the first
+    alternative of the issue. They are: An incorrect DEFCLASS or
+    DEFGENERIC form. A DEFMETHOD or a reader for the name of a function
+    that is not generic. A call with a keyword that no method accepts. A
+    call with an odd number of keyword arguments.
+  - lisp/clos.lisp signals them through WRONG-PROGRAM, the seventeenth
+    function that lisp/host/objects.lisp gives SBCL for that file.
+  - Two differences from SBCL: ClaraOS rejects `:allocation :nowhere`,
+    and SBCL makes the class. A `:documentation` that is not a string is
+    a plain error here and a TYPE-ERROR in SBCL.
+  - 32 more tests of the ANSI suite pass: DEFCLASS.ERROR.1 to .22, nine
+    of DEFGENERIC.ERROR and DEFMETHOD.ERROR.15.
+- **A class before its superclass** (2026-12-20, version 0.0.234).
+  ClaraOS rejected `(defclass kayak (vessel) ...)` until VESSEL had a
+  definition. Thus the files of a program had only one possible
+  sequence. Issue #600.
+  - DEFCLASS makes the class, and the class waits. A stand-in has the
+    position of the superclass in the direct superclasses. It is a class
+    of the type CLARA.MOP:FORWARD-REFERENCED-CLASS, as in SBCL.
+  - A class that waits has a name, and you can write methods for it.
+    MAKE-INSTANCE of it, or of a subclass, is an error that names the
+    superclass that is not there. CLARA.MOP:CLASS-FINALIZED-P gives NIL.
+  - After you define the superclass, the subsequent use of the waiting
+    class calculates its precedence list and its slots. It also does the
+    checks that DEFCLASS did not do before. Thus that first use rejects
+    a class sequence that is not possible, and a structure as the
+    superclass.
+  - A class that you define again with a superclass that is not there
+    waits too. ClaraOS updates its instances when you can use the class.
+  - What stays: FIND-CLASS of the name that is not there is an error,
+    and SUBTYPEP rejects a class that waits. A class with `:metaclass`
+    cannot wait (#621).
+  - 4 more tests of the ANSI suite pass: DEFCLASS.FORWARD-REF.1 to .4.
+- **The call rejects a method that does not agree with its method
+  combination** (2026-12-20, version 0.0.235). A generic function with
+  `+` or a different short combination rejected a method with other
+  qualifiers at the definition of the method. Issue #601.
+  - DEFMETHOD accepts the method, the first alternative of the issue. A
+    call that the method is applicable to is an error that names it:
+    `SUM has the method #<STANDARD-METHOD SUM (SYMBOL)>, with nothing
+    before its parameters: it can be + or :AROUND`. A call that the
+    method is not applicable to is correct.
+  - The standard combination does the same for a method with a qualifier
+    that is not `:before`, `:after` or `:around`, or with more than one
+    qualifier.
+  - REMOVE-METHOD removes such a method. A second DEFGENERIC continues
+    to remove it.
+  - 20 more tests of the ANSI suite pass: two for each of the nine short
+    combinations, one more for `append`, and
+    DEFINE-METHOD-COMBINATION-LONG.01.2.
+  - Checks, for the three: 25 new entries in tools/objects.txt.
+    lisp/clos.lisp in SBCL gives the same text for each answer, and the
+    CLOS of SBCL gives the same answers. Four changed lines in
+    tools/resumed.txt. A session in the manual for the class that waits.
+- **FORMAT: a width that is less than zero is no width** (2026-12-20,
+  version 0.0.236). ClaraOS rejected `(format nil "~vD" -5 42)`. Issue
+  #602.
+  - `~A`, `~S`, `~D`, `~B`, `~O`, `~X` and `~R` ignore a width that is
+    less than zero, the third alternative of the issue. SBCL rejects it,
+    and the suite wants the text.
+  - FORMAT continues to reject a width step that is less than one,
+    `~5,0A`.
+  - `~F` in a field that is too narrow for a digit on each side of the
+    point stays as SBCL writes it. Eight tests of the suite want a
+    different text.
+  - 34 more tests of the ANSI suite pass.
+  - Checks: two in lisp/host/tests.lisp, with the other positions where
+    lisp/format.lisp is different from SBCL by design.
+- **DEFPACKAGE rejects a definition that is not possible** (2026-12-20,
+  version 0.0.237). DEFPACKAGE accepted an option two times, and a name
+  that two options put into the package. Issue #603.
+  - These are PROGRAM-ERRORs, the first alternative of the issue:
+    `:size` or `:documentation` two times. An option that DEFPACKAGE
+    does not know. A name after two of `:shadow`,
+    `:shadowing-import-from`, `:import-from` and `:intern`. A name after
+    `:export` and `:intern`.
+  - DEFPACKAGE examines the options before it makes the package. A
+    definition that it rejects makes no package.
+  - 11 more tests of the ANSI suite pass: DEFPACKAGE.13 to .23.
+- **A deleted package has no name** (2026-12-20, version 0.0.238).
+  PACKAGE-NAME gave the name that a package had before DELETE-PACKAGE.
+  Issue #604.
+  - DELETE-PACKAGE removes the name and the nicknames from the package,
+    the first alternative of the issue. PACKAGE-NAME gives NIL, and a
+    program can use that as the indication. The printer writes
+    `#<PACKAGE (deleted)>`.
+  - The symbols that had their home in the package have no home package,
+    as in SBCL. SYMBOL-PACKAGE gives NIL, and the printer writes
+    `#:NAME`.
+  - What stays: INTERN, USE-PACKAGE, EXPORT and the reader accept a
+    deleted package (#622).
+  - 11 more tests of the ANSI suite pass: the eight DELETE-PACKAGE tests
+    of the issue, DELETE-PACKAGE.5, PACKAGE-NAME.13 and
+    PRINT.SYMBOL.PREFIX.8.
+- **CONTINUE for three package errors** (2026-12-20, version 0.0.239).
+  MAKE-PACKAGE, DEFPACKAGE and DELETE-PACKAGE gave only the ABORT
+  restart. The standard wants an error that a program can continue from.
+  Issue #605.
+  - MAKE-PACKAGE with a name that a package has: CONTINUE gives that
+    package. It does not add a nickname that a different package has.
+  - DELETE-PACKAGE of a package that other packages use: CONTINUE
+    removes it from each of them and deletes it. DELETE-PACKAGE of a
+    name that no package has: CONTINUE deletes nothing and gives NIL.
+  - DEFPACKAGE that imports a symbol from a package that has no symbol
+    of that name: CONTINUE makes the symbol there and imports it. SBCL
+    does the same.
+  - The restart is there for a PACKAGE-ERROR and for no other error of
+    the call. The MAKE-PACKAGE error for a name that a package has is a
+    PACKAGE-ERROR. DELETE-PACKAGE continues to reject the five system
+    packages, with no restart.
+  - What stays: a name conflict in USE-PACKAGE, IMPORT and UNINTERN
+    gives no restart (#532).
+  - 7 more tests of the ANSI suite pass: MAKE-PACKAGE.ERROR.1 to .4,
+    DEFPACKAGE.24 and .25, and DELETE-PACKAGE.6.
+- **The declaration names of the standard, and a check in PROCLAIM**
+  (2026-12-20, version 0.0.240). Eleven declaration names were not
+  symbols of COMMON-LISP, and PROCLAIM accepted a declaration with a dot
+  before its last item. Issue #606.
+  - DECLARATION, DYNAMIC-EXTENT, FTYPE, IGNORABLE, IGNORE, OPTIMIZE,
+    SPEED, SAFETY, SPACE, DEBUG and COMPILATION-SPEED are external in
+    COMMON-LISP. INLINE and NOTINLINE, the other two names of the issue,
+    were external from 0.0.220.
+  - PROCLAIM wants a proper list: `(proclaim '(optimize . 3))` is a
+    TYPE-ERROR. ClaraOS reads the declarations as before, and they have
+    no effect.
+  - What stays: a declaration that the system does not know gives no
+    warning, and a name can be a type and a declaration (#623).
+    DECLARATION.4 to .11 wait for that.
+  - 18 more tests of the ANSI suite pass: eleven symbols and seven of
+    PROCLAIM.ERROR.
+  - Checks, for the four package and declaration entries: 21 new entries
+    in tools/language.txt, for which SBCL gives the same answers. Six
+    texts in the self-test. The self-test found that a restart of mine
+    called TYPEP before lisp/clos.lisp loaded. Three lines in the
+    package session of the manual.
+  - Two issues about the tests go with these eleven. The disks of the
+    first two AArch64 sessions are 48 MiB, because 30 MiB had only 2.8
+    MiB free. tools/mkdisk.py accepts `--size` for FAT12 and FAT16, and
+    makes the clusters larger when necessary (#570). The boot that
+    collects at each safe point has 35 minutes with the usual kernels.
+    It had 25 minutes, and used 19.5 minutes on a slow runner (#578).
+  - All eleven entries together: the ANSI suite passes 21,377 of 21,953
+    tests (0.0.229: 21,174). That is 203 more, and no test that passed
+    on main fails. The host tests have 140,830 checks. The first x86_64
+    boot is 102 s on the Mac, and the same boot of main is 106 s in the
+    same hour. The boot that collects at each safe point, emulated while
+    other checks operated, is 1,519 and 1,522 s. For main it is 1,499 s,
+    and one boot stopped at its limit of 1,500 s. That is 1.4% more
+    time, for 2.5% more collections in a world that has 16 more
+    functions. 500 collections are 2,830 to 3,850 ms, and 3,020 to 3,830
+    ms for main, three boots of each. The difference between the kernels
+    is smaller than the difference between two boots. With the kernels
+    that check themselves, `make test-x86_64` and `make
+    test-aarch64-gic2` pass. Seven of 52 errors that I put into the code
+    passed, and ten more transcript entries find them at this time.
+    Three other errors stop the host tests with no message (#624).
 
 Infrastructure, for sessions with budget left over:
 

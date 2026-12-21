@@ -2543,6 +2543,9 @@ architectures (kernel/vm.c).
   ask a function that is not defined yet, and a combination can be
   defined again while generic functions with methods have it. So the
   call looks again, and names the method that is in the way.
+  This changed in 0.0.235: DEFMETHOD accepts such a method, and only
+  the call rejects it (issue #601, "Eleven language items and two test
+  issues", below).
 - DEFGENERIC says how the methods are put together, and in which order
   the arguments count (`:argument-precedence-order`), also by saying
   nothing: a generic function that is defined again without the option
@@ -11922,6 +11925,279 @@ two.
   held when it grew. The entry named its object a third time, at the
   end of the list, which brought the label back; it names another
   object there now, and the mistake is noticed.
+
+## Eleven language items and two test issues: a loop that is not possible, a class that waits, a deleted package (decisions for issues #596 to #606, #570 and #578, 2026-12-20, 0.0.230 to 0.0.240)
+
+Thirteen issues are in one pull request, in the sequence that Julio
+gave. In eleven issues, the ANSI suite and SBCL agree, and ClaraOS gave
+a different answer. Each of these has a version. Two issues are about
+the tests and have no version. Each issue gave alternatives and no
+decision. These are the alternatives that I selected.
+
+### LOOP (#596, #597 and #598, 0.0.230 to 0.0.232)
+
+- **Each LOOP error is a PROGRAM-ERROR**: the second alternative of
+  #596, and the behavior of SBCL. The standard wants a PROGRAM-ERROR for
+  three conditions. A program that handles those three wants the same
+  type for the others. One function, `refuse`, signals them all. In
+  SBCL, where the host tests load lisp/loop.lisp, the condition is a
+  type of that file with the same text.
+- **A loop names a variable one time.** `add-variable` keeps the names
+  of the loop (`*names*`), and LOOP rejects a second clause with a name.
+  Examples are two FOR, two WITH, a pattern such as `(x . x)`, and a
+  hash table key and value. INTO uses the same list, and thus it cannot
+  use a WITH variable. Two clauses that collect into one variable in the
+  same manner continue to be one variable.
+- **Two clauses that give the loop its value.** ALWAYS, NEVER and
+  THEREIS set `*judged*`. LOOP rejects a clause that collects without
+  INTO when one of them is in the loop, in each sequence. The three
+  continue to go together.
+- **A type gives the start value of a number** (#597). `pass-type` reads
+  `of-type` and a type, or `fixnum`, `float`, `t` and `nil` with no
+  `of-type`. `zero-of` knows a type by its name, or by the first name of
+  a list: 0, 0.0, 0.0d0, and NIL for all other types. LOOP does not
+  compare a value with a type. SBCL declares the variable, and a type
+  declaration has no effect in ClaraOS.
+- **The four items of #598**, its first alternative. NIL counts in a
+  variable that the loop does not show. MINIMIZE and MAXIMIZE are one
+  type of collection. LOOP binds `it` for the clause immediately after
+  the test, and for no other clause. FOR with IN stops as ENDP does
+  (`no-list`), with a TYPE-ERROR that has the atom as its datum and LIST
+  as the type.
+- **The fifth item stays as in SBCL.** A counter that `finally` returns
+  is the value that stopped the loop. The suite wants the last value in
+  the limits, and identifies its four tests as a problem in the text of
+  the standard. To pass them, each loop that counts must do the test of
+  the subsequent value before it assigns that value.
+
+### DEFCLASS and DEFGENERIC reject an incorrect form with a PROGRAM-ERROR (#599, 0.0.233)
+
+- **New checks, and one type for an incorrect form**: the first
+  alternative of the issue. A definition with an incorrect form is a
+  PROGRAM-ERROR. An error with its cause in the world stays a plain
+  error. Examples are a class that is not there, a class sequence that
+  is not possible, and a metaclass that does not accept the superclass.
+- **Through a shim.** lisp/clos.lisp also loads in SBCL, and can name
+  `cl::%make-condition` only at its top. Thus `wrong-program` is the
+  seventeenth function there, and lisp/host/objects.lisp gives SBCL a
+  PROGRAM-ERROR type with the same text.
+- **A call is a program too.** A keyword that no method accepts, and an
+  odd number of keyword arguments, are PROGRAM-ERRORs, as the standard
+  tells for a call.
+- **One difference from SBCL.** ClaraOS rejects `:allocation :nowhere`.
+  SBCL makes the class, and the slot has no storage.
+
+### A class before its superclass (#600, 0.0.234)
+
+- **A stand-in, as in SBCL**: the first alternative of the issue. For a
+  name without a class, `class-above` gives DEFCLASS a class of the type
+  CLARA.MOP:FORWARD-REFERENCED-CLASS that has the name and nothing else.
+  The stand-in is in the direct superclasses of the class that named it,
+  and in no other position. FIND-CLASS does not find it. Thus the name
+  is not a type and not a method parameter, and you cannot make an
+  instance of it. That part of the SBCL behavior is #621.
+- **The first use calculates the class that waits.** `finalize` calls
+  `missing-above` first. That function examines the superclasses and
+  replaces each stand-in with the class of that name when there is one.
+  It names a class that is not there, and `refuse-waiting` makes the
+  error from that name. Thus a new class does not tell other classes
+  that it is there, and a class does not know its subclasses.
+- **The checks of DEFCLASS move to that moment.** ClaraOS does these
+  checks when it calculates the class the first time. The checks are a
+  structure or a built-in class as the superclass (`check-above`), the
+  metaclass (`check-meta`), and the class sequence. The first
+  MAKE-INSTANCE names an error that DEFCLASS named before.
+- **A second definition can make a class wait.** A class that gets a
+  superclass that is not there keeps its instances as they are. ClaraOS
+  updates them when you can use the class again, with the same count
+  that updates each instance.
+- **A class with `:metaclass` cannot wait.** CLARA.MOP:ENSURE-CLASS
+  makes it from classes, not names, and VALIDATE-SUPERCLASS wants the
+  two classes. #621.
+
+### The call rejects a method that does not agree with its combination (#601, 0.0.235)
+
+- **The call, and not the definition**: the first alternative of the
+  issue. In "Objects", for 0.0.71, I made the definition reject such a
+  method, because the best position for an error message is where the
+  error is. The standard tells for the short form that the error occurs
+  when the system combines the methods. The suite defines the method
+  before its handler starts, and SBCL waits for the call. A file that a
+  different Lisp loads must load here.
+- **One rule for each combination.** DEFMETHOD compares the lambda list
+  with the generic function and does not examine the qualifiers
+  (`check-method`). `misplaced` names the method when the system
+  combines the methods of a call. `short-form` calls it, `sorted-into`
+  calls it for the long form, and `standard-effective` calls it for a
+  method with a different qualifier, or with two.
+- **Only a call that the method is applicable to is an error.** The
+  other calls of the generic function are correct, and the suite does
+  this test with `append`.
+- **A second DEFGENERIC continues to remove** the methods that do not
+  agree. SBCL keeps them.
+
+### FORMAT: a width that is less than zero (#602, 0.0.236)
+
+- **No width**: the third alternative of the issue. `field` in
+  lisp/format.lisp ignores a width that is less than zero, for `~A`,
+  `~S`, `~D`, `~B`, `~O`, `~X` and `~R`. SBCL signals an error. The
+  behavior that the suite wants has no cost. A width from `V` is a
+  number that a program calculated, and FORMAT writes a text that is too
+  wide as it is.
+- **`~F` stays as SBCL writes it.** The field can be too narrow for a
+  digit on each side of the point. Then the suite wants `0.` and `.0`,
+  and SBCL writes the digits that go in. ClaraOS writes floats as SBCL
+  writes them, to the character. Eight tests are not sufficient cause
+  for a second rule.
+
+### Packages (#603, #604 and #605, 0.0.237 to 0.0.239)
+
+- **DEFPACKAGE examines the options first** (#603, first alternative).
+  `%defpackage` reads all options. Then it compares the names of
+  `:shadow`, `:shadowing-import-from`, `:import-from` and `:intern` with
+  each other, and `:export` with `:intern` (`%apart`). It makes the
+  package only after that. Thus a definition that it rejects makes no
+  package.
+- **A deleted package has no name** (#604, first alternative).
+  `p_delete_package` sets the name and the nicknames to NIL. The symbols
+  that had their home there have no home package (`lisp_disown`,
+  symbol.c), as in SBCL. The standard does not specify their home. A
+  symbol with a home that has no name gives one result in the printer
+  and a different result in SYMBOL-PACKAGE. The printer writes
+  `#<PACKAGE (deleted)>`, the text of SBCL without the address.
+- **The functions continue to accept a deleted package.** The second
+  alternative of the issue is #622. It changes each package function
+  through `package_of`.
+- **CONTINUE, in Lisp** (#605). MAKE-PACKAGE and DELETE-PACKAGE are
+  functions of lisp/boot.lisp that call the primitives `%make-package`
+  and `%delete-package`, because Lisp code makes a restart. Each restart
+  is there for a PACKAGE-ERROR, and for a program that calls CONTINUE
+  with no condition (`%package-error-p`). A TYPE-ERROR of the same call
+  has no CONTINUE. The test uses the substrate function, because TYPEP
+  comes with lisp/clos.lisp.
+- **Each CONTINUE does what SBCL does**, and the transcript has the
+  answers. MAKE-PACKAGE gives the package that has the name, and does
+  not add a nickname that a different package has. DELETE-PACKAGE
+  removes the package from the packages that use it and deletes it. For
+  a name without a package it deletes nothing. DEFPACKAGE makes the
+  symbol in the package that did not have it.
+- **DELETE-PACKAGE rejects the five system packages** as before, with a
+  plain error and no restart.
+
+### Declarations (#606, 0.0.240)
+
+- **The names, and a check in PROCLAIM**: the first two alternatives of
+  the issue. Eleven declaration names are external in COMMON-LISP.
+  PROCLAIM signals a TYPE-ERROR for a declaration that is not a proper
+  list, with the last item as its datum.
+- **No warning for a declaration that the system does not know.** The
+  third alternative is #623. For that, PROCLAIM must keep the names of
+  `declaration`, and three functions that read declarations must use
+  them.
+
+### The disks of the first AArch64 sessions (#570)
+
+- **48 MiB, through `--size`.** tools/mkdisk.py accepted `--size` only
+  for a FAT32 volume. It accepts it for FAT12 and FAT16 at this time,
+  and makes the clusters two times as large until the FAT type can count
+  them. A FAT12 volume has 4,084 clusters at most, and thus 48 MiB has
+  clusters of 16 KiB. The tool rejects a size that makes clusters larger
+  than 64 KiB. The first two sessions use 48 MiB in the Makefile, as the
+  network boot does from #539.
+- **The sizes that a person sees stay.** A USB disk of the tests and the
+  disks without `--size` did not change. Thus the manual and
+  tools/usb.txt did not change. tools/volumes.txt names the system
+  volume, which is 46 MiB at this time.
+- **Alternatives that I did not select**: No change, with 2.8 MiB free
+  at 0.0.229 and less with each language item. A shorter world (#538),
+  which is more work than a test issue. Larger disks only for the
+  kernels that check themselves, which gives the two run types two disk
+  types.
+- **The free space.** After its session, the FAT16 disk has 20.1 MiB
+  free and the FAT12 disk has 20.6 MiB. The FAT16 disk of 30 MiB had 2.8
+  MiB at 0.0.229. With the kernels that check themselves, the values are
+  19.2 and 19.8 MiB.
+
+### The time of the boot that collects at each safe point (#578)
+
+- **More time: 2,100 s with the usual kernels.** Julio selected more
+  time two times before (#359, #506). The boot used 1,170 of 1,500 s on
+  a slow runner at 0.0.199, and the time increases with each language
+  item in Lisp. 35 minutes go into the 45 minutes of the `boots` job,
+  with the build and the other steps.
+- **The kernels that check themselves keep 1,500 s, multiplied by
+  three.** 2,100 s multiplied by three is 105 minutes, and the job has
+  90 minutes (`timeout-minutes` in sanitizers.yml). Julio changes that
+  file, and the pull request gives a value that is sufficient.
+- **Where the time goes.** In an emulated boot of 0.0.229 with the time
+  of each line, the self-test texts in the evaluator are 51% of the
+  boot. The compiled and the translated texts with the files of the
+  world are 17%, and the typed session is 31%. The numbers in the line
+  that the kernel writes are collections, not milliseconds. I read them
+  incorrectly at first.
+- **The collections are not in a small number of texts.** The 788 texts
+  of `evaluations` make 122,676 of the 129,788 collections of that part,
+  and the largest text makes 8,449. 25 texts make more than 1,000 each.
+  A limit of 1,000 collections for each text decreases them by 23%, and
+  a limit of 500 decreases them by 39%. Each limit also removes a check.
+- **The branch and main.** Four boots operated at the same time, two of
+  each kernel, emulated, with other checks on the Mac. The branch used
+  1,519 and 1,522 s. Main used 1,499 s, and one boot of main stopped at
+  its limit of 1,500 s. That is 1.4% more time, for 2.5% more
+  collections. The boot of main at its limit on a busy computer is the
+  cause to give more time.
+- **Alternatives that I did not select**: A collection at each second
+  safe point, which decreases the time and the number of examined points
+  by half. Fewer texts. No change.
+
+### What stays
+
+- FIND-CLASS and SUBTYPEP for a class that waits, and a class with
+  `:metaclass` before its superclass: #621.
+- INTERN, USE-PACKAGE, EXPORT and the reader accept a deleted package:
+  #622.
+- A declaration that the system does not know gives no warning, and a
+  name can be a type and a declaration: #623.
+- A name conflict in USE-PACKAGE, IMPORT and UNINTERN gives no restart:
+  #532, which was open.
+- LOOP.1.40 to .43 and eight tests of `~F`, where SBCL and the suite are
+  different and ClaraOS agrees with SBCL.
+- The host tests stop with no message when SBCL cannot print the text of
+  an error: #624.
+
+### How I tested it
+
+- **With SBCL.** 86 new entries in tools/language.txt, 65 of LOOP and 21
+  of packages and declarations, and 25 in tools/objects.txt, for which
+  the CLOS of SBCL gives the same answers. lisp/loop.lisp and
+  lisp/clos.lisp in SBCL give the same text for each error, character by
+  character. Where ClaraOS is different from SBCL by design,
+  lisp/host/tests.lisp tests only lisp/format.lisp and lisp/clos.lisp.
+- **At a kernel.** Six texts in the self-test, which the kernel walks,
+  compiles and translates. Two changed forms of tools/resumed.txt. Nine
+  forms in three sessions of the manual. The self-test stopped the first
+  boot one time: a restart of mine called TYPEP, which lisp/boot.lisp
+  does not have.
+- **The ANSI suite.** 203 more tests pass, and no test that passed on
+  main fails. They are 66 of LOOP, 32 of DEFCLASS and DEFGENERIC, 4 of
+  classes that wait, 20 of method combinations, 34 of FORMAT, 29 of
+  packages and 18 of declarations.
+- **Errors that I put into the code.** I put in 52, one at a time, each
+  in a copy of the tree. The checks found 45. Seven passed: an INTO
+  variable that the loop did not keep, a type for a pattern in a
+  pattern, a structure as the superclass of a class that waits, a method
+  with two qualifiers in the standard combination, CONTINUE with no
+  condition, and two in the C code that removes the home of the symbols
+  of a deleted package. Ten more entries in the two transcripts find all
+  seven. Three of the 45 stop the host tests with no message, because
+  SBCL cannot print the text of the error: #624.
+- **The full run.** `make test` passes its 23 boots. The host tests have
+  140,830 checks in SBCL 2.6.10, and 140,822 in the SBCL of the CI
+  container. With the kernels that check themselves, `make test-x86_64`,
+  `make test-aarch64-gic2` and the first AArch64 boot pass. A copy of
+  the two disks of Julio accepts 0.0.240 as an upgrade from 0.0.206. The
+  thirteen files of Julio load, and the session of Julio gives the same
+  answers as in 0.0.229.
 
 ## Conventions
 
