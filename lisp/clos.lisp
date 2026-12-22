@@ -154,6 +154,31 @@
     (let ((known (get name 'cl::%condition)))
       (if known (car known) :none)))
 
+  ;; The slots of a condition (lisp/boot.lisp): the names that
+  ;; DEFINE-CONDITION gave its type and the types above it, and what the
+  ;; condition holds for one of them, with whether it holds anything.
+  (defun condition-slot-names (object)
+    (mapcar #'car (cl::%slots (cl::%condition-type object))))
+
+  (defun condition-slot (object name)
+    (let ((found (cl::%supplied (cl::%condition-slots object) name)))
+      (values (cadr found) (if found t nil))))
+
+  (defun set-condition-slot (object name value)
+    (let ((found (cl::%supplied (cl::%condition-slots object) name)))
+      (if found
+          (rplaca (cdr found) value)
+          (cl::%set-condition-slots object (list* name value (cl::%condition-slots object))))
+      value))
+
+  (defun unbind-condition-slot (object name)
+    (let ((kept nil))
+      (do ((rest (cl::%condition-slots object) (cddr rest))) ((null rest))
+        (unless (eq (car rest) name)
+          (setq kept (list* (cadr rest) (car rest) kept))))
+      (cl::%set-condition-slots object (reverse kept))
+      object))
+
   (defun function-symbol (name)
     (if (consp name) (cl::%setf-name (cadr name)) name))
 
@@ -179,6 +204,12 @@
 
   (defun place-parts (place environment)
     (cl::%place place environment))
+
+  ;; A name that (PROCLAIM '(DECLARATION name)) made a declaration is
+  ;; not the name of a type as well: the error for a form that defines
+  ;; one (lisp/boot.lisp, issue #623).
+  (defun no-declaration (name what)
+    (cl::%no-declaration name what))
 
   ;; A definition or a call that the language says cannot be: the
   ;; PROGRAM-ERROR that it asks for, with the words of this file in it.
@@ -814,9 +845,12 @@
 ;; What is said of the elements of an array, as the kind of array that
 ;; holds them: CHARACTER for a type of characters, which is a string, BIT
 ;; for a type of bits, T for any other, and NIL for * or nothing, which
-;; is any of the three.
-(defun element-kind (written)
-  (cond ((or (null written) (eq written '*)) nil)
+;; is any of them. The element type NIL is a kind of its own, NO-ELEMENT:
+;; an array that holds nothing. GIVEN says that the type was written, so
+;; a NIL there is the type NIL (issue #613).
+(defun element-kind (written &optional given)
+  (cond ((eq written '*) nil)
+        ((null written) (if given 'no-element nil))
         ((or (eq written t) (number-type-p written)) t)
         ((subtypep written 'bit) 'bit)
         ((subtypep written 'character) 'character)
@@ -874,12 +908,20 @@
     (cons (list 'cons
                 (if (or (null arguments) (eq (car arguments) '*)) t (canonical (car arguments)))
                 (if (or (null (cdr arguments)) (eq (cadr arguments) '*)) t (canonical (cadr arguments)))))
-    (vector (list 'array (element-kind (car arguments)) nil (size (cadr arguments))))
+    (vector (list 'array (element-kind (car arguments) (consp arguments)) nil (size (cadr arguments))))
     (simple-vector (list 'array t t (size (car arguments))))
-    (array (list 'array (element-kind (car arguments)) nil (shape (cadr arguments) (consp (cdr arguments)))))
-    (simple-array (list 'array (element-kind (car arguments)) t (shape (cadr arguments) (consp (cdr arguments)))))
-    ((string base-string) (list 'array 'character nil (size (car arguments))))
-    ((simple-string simple-base-string) (list 'array 'character t (size (car arguments))))
+    (array (list 'array (element-kind (car arguments) (consp arguments)) nil
+                 (shape (cadr arguments) (consp (cdr arguments)))))
+    (simple-array (list 'array (element-kind (car arguments) (consp arguments)) t
+                        (shape (cadr arguments) (consp (cdr arguments)))))
+    ;; A string is a vector of characters, or a vector of the element type NIL, which holds nothing: NIL is
+    ;; a subtype of CHARACTER (issue #613). A base string is a vector of characters and nothing else.
+    (string (list 'or (list 'array 'character nil (size (car arguments)))
+                  (list 'array 'no-element nil (size (car arguments)))))
+    (simple-string (list 'or (list 'array 'character t (size (car arguments)))
+                         (list 'array 'no-element t (size (car arguments)))))
+    (base-string (list 'array 'character nil (size (car arguments))))
+    (simple-base-string (list 'array 'character t (size (car arguments))))
     (bit-vector (list 'array 'bit nil (size (car arguments))))
     (simple-bit-vector (list 'array 'bit t (size (car arguments))))
     ;; There is one kind of character, so every character is a BASE-CHAR and none is an EXTENDED-CHAR.
@@ -915,7 +957,7 @@
              (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
              (array (let ((shape (cadddr form)))
                       (and (arrayp object)
-                           (or (null (cadr form)) (eq (cadr form) (element-kind-of object)))
+                           (or (null (cadr form)) (eq (cadr form) (or (element-kind-of object) 'no-element)))
                            (or (null (caddr form)) (simple-p object))
                            (cond ((null shape) t)
                                  ((eq shape '*) (vectorp object))
@@ -951,6 +993,7 @@
 ;; be left out is * when it is, as in the types of the language's own,
 ;; inside such a list as well.
 (defun define-type (name function)
+  (no-declaration name 'deftype)
   (cond ((not (and name (symbolp name)))
          (error "~S cannot be the name of a type" name))
         ((system-name-p name)
@@ -1131,6 +1174,7 @@
   (list nil (cons nil nil) (cons nil nil) (cons nil nil) nil
         (list (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
               (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
+              (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil))
               (cons (cons nil nil) (cons nil nil)) (cons (cons nil nil) (cons nil nil)))
         nil 0))
 
@@ -1283,7 +1327,7 @@
                                   (if (member kind elements)
                                       (cons (cons t nil) (cons many nil))
                                       (cons (cons nil nil) (cons nil nil))))
-                                '(character character t t bit bit))))
+                                '(character character t t bit bit no-element no-element))))
            (others () (put set 6 (list (cons (list class) nil))))
            ;; The floats are the single ones and the double ones and no others, the rational numbers are
            ;; the integers and the ratios, the numbers that are REAL are those and the floats, and the
@@ -1309,10 +1353,11 @@
             (null (symbols (cons nil nil) (cons nil (list nil))))
             (cons (conses))
             (list (symbols (cons nil nil) (cons nil (list nil))) (conses))
-            (sequence (symbols (cons nil nil) (cons nil (list nil))) (conses) (arrays '(character t bit) nil) (others))
-            (array (arrays '(character t bit) t))
-            (vector (arrays '(character t bit) nil))
-            (string (arrays '(character) nil))
+            (sequence (symbols (cons nil nil) (cons nil (list nil))) (conses)
+                      (arrays '(character t bit no-element) nil) (others))
+            (array (arrays '(character t bit no-element) t))
+            (vector (arrays '(character t bit no-element) nil))
+            (string (arrays '(character no-element) nil))
             (bit-vector (arrays '(bit) nil))
             (t (others)))
           (others)))
@@ -1361,7 +1406,7 @@
                                                      ((consp shape) (cons (cons nil nil) (ranks (cadr shape) over)))
                                                      (t (cons (cons t nil) (cons t nil))))
                                                (cons (cons nil nil) (cons nil nil))))
-                                         '(character character t t bit bit)))
+                                         '(character character t t bit bit no-element no-element)))
                       set))
              (complex (let ((set (nothing)))
                         (put set 7 (cadr form))
@@ -1397,12 +1442,72 @@
 ;;; part. The last is the number itself for a rational: Common Lisp has no
 ;;; complex number that is a rational, so (coerce 1 'complex) is 1.
 
+;; COERCE cannot make the object into the type: a TYPE-ERROR, whose datum is
+;; the object and whose type is the one that was asked for (issue #492).
+(defun cannot-be-made (object type)
+  (error 'simple-type-error :datum object :expected-type type
+         :format-control "~S cannot be made into the type ~S" :format-arguments (list object type)))
+
 (defun elements (sequence)
   (if (listp sequence)
       sequence
       (let ((result nil))
         (dotimes (index (length sequence) (reverse result))
           (push (aref sequence index) result)))))
+
+;; A type whose objects are all vectors, and that names more kinds of
+;; vector than one and not all of them: (OR (VECTOR CHARACTER) (VECTOR T))
+;; does not say which kind to make, where VECTOR and (ARRAY * (*)) stand
+;; for a vector of anything. The kinds are a string, a vector of bits and
+;; a vector of anything. COERCE and the functions that make a sequence of
+;; a type refuse such a type (issue #614, since 0.0.253).
+(defun several-kinds-p (type)
+  (and (subtypep type 'vector)
+       (not (subtypep type 'string))
+       (not (subtypep type 'bit-vector))
+       (not (subtypep type '(vector t)))
+       (or (subtypep (list 'and type 'string) nil)
+           (subtypep (list 'and type 'bit-vector) nil)
+           (subtypep (list 'and type '(vector t)) nil))
+       t))
+
+;; The kind of sequence that a type names, LIST, STRING, BIT-VECTOR or
+;; VECTOR, for MAKE-SEQUENCE, MAP, MERGE and CONCATENATE (%KIND,
+;; lisp/boot.lisp), which ask here about a type that is none of the names
+;; that they know (issue #501, since 0.0.252). It is the kind that SUBTYPEP
+;; says every object of the type is of, and NIL for a type that names no
+;; kind of sequence, or that SUBTYPEP does not know. A size that no
+;; sequence of the type has is refused, when SUBTYPEP is sure of that: an
+;; empty list for a type without NIL, a list with elements for a type of
+;; NIL alone, and a vector of the kind with so many elements that is not
+;; of the type. NAME is the function that asks, for the words.
+(defun sequence-kind (name type size)
+  (let ((kind (handler-case
+                  (cond ((subtypep type nil) nil)
+                        ((subtypep type 'list) 'list)
+                        ((subtypep type 'string) 'string)
+                        ((subtypep type 'bit-vector) 'bit-vector)
+                        ((not (subtypep type 'vector)) nil)
+                        ((several-kinds-p type) 'several)
+                        (t 'vector))
+                (error () nil))))
+    (when (eq kind 'several)
+      (error 'simple-type-error :datum type :expected-type '(member list vector string)
+             :format-control "~A makes one kind of vector, and the type ~S names more kinds than one"
+             :format-arguments (list name type)))
+    (when (and kind size
+               (if (eq kind 'list)
+                   (if (eql size 0) (not (typep nil type)) (subtypep type 'null))
+                   (multiple-value-bind (fits sure)
+                       (subtypep (list 'simple-array (case kind (string 'character) (bit-vector 'bit) (t t))
+                                       (list size))
+                                 type)
+                     (and sure (not fits)
+                          ;; a string that holds nothing is the only vector of the element type NIL
+                          (not (and (eq kind 'string) (eql size 0) (subtypep '(simple-array nil (0)) type)))))))
+      (error 'simple-type-error :datum size :expected-type (list 'not (list 'eql size))
+             :format-control "~A cannot make a ~S of ~S elements" :format-arguments (list name type size)))
+    kind))
 
 ;; Each clause asks what the object is before it asks what the type is:
 ;; SUBTYPEP is the dear question of the two, and a number is asked about
@@ -1415,12 +1520,18 @@
            (let* ((elements (elements object)) (string (make-string (length elements))) (index 0))
              (dolist (element elements string)
                (unless (characterp element)
-                 (error "~S cannot be made into the type ~S: ~S is no character" object type element))
+                 (error 'simple-type-error :datum object :expected-type type
+                        :format-control "~S cannot be made into the type ~S: ~S is no character"
+                        :format-arguments (list object type element)))
                (setf (char string index) element
                      index (1+ index)))))
           ((and sequence (subtypep type 'bit-vector))
            (let ((elements (elements object)))
              (make-array (length elements) :element-type 'bit :initial-contents elements)))
+          ((and sequence (several-kinds-p type))
+           (error 'simple-type-error :datum object :expected-type type
+                  :format-control "~S cannot be made into the type ~S, which names more kinds of vector than one"
+                  :format-arguments (list object type)))
           ((and sequence (subtypep type 'array))
            (let* ((elements (elements object)) (vector (make-array (length elements))) (index 0))
              (dolist (element elements vector)
@@ -1448,14 +1559,14 @@
            (complex (float (realpart object) 1.0) (float (imagpart object) 1.0)))
           ((and (realp object) (subtypep type 'complex))
            (complex object))
-          (t (error "~S cannot be made into the type ~S" object type)))))
+          (t (cannot-be-made object type)))))
 
 (defun coerce (object type)
   (if (typep object type)
       object
       (let ((made (made-of object type)))
         (unless (or (typep made type) (and (rationalp object) (eql made object)))
-          (error "~S cannot be made into the type ~S" object type))
+          (cannot-be-made object type))
         made)))
 
 ;; TYPE-OF answers as SBCL does (Julio's issue #325). An integer that is
@@ -1500,6 +1611,10 @@
                     (if simple
                         (list 'simple-array 'character dimensions)
                         (list 'vector 'character (car dimensions))))
+                   ((null elements)
+                    (if simple
+                        (list 'simple-array nil dimensions)
+                        (list 'vector nil (car dimensions))))
                    ((eq elements 'bit) (list (if simple 'simple-bit-vector 'bit-vector) (car dimensions)))
                    ((and simple (eq elements t)) (list 'simple-vector (car dimensions)))
                    (t (list 'vector elements (car dimensions))))))
@@ -1707,15 +1822,47 @@
   (cond ((standard-object-p object) (current object) object)
         ((and (class-p object) (class-self object)) (class-now object) (class-self object))))
 
+;; A structure and a condition have slots too, which are no part of the
+;; protocol (issue #592, since 0.0.256). A slot of a structure is the place
+;; that DEFSTRUCT gave it, by its name, a read-only one too, and it always
+;; has a value. A slot of a condition is one that DEFINE-CONDITION named
+;; for its type or for a type above it, and it has a value when the
+;; condition was given one. What kind of the two a class is of, or NIL.
+(defun plain-kind (class)
+  (cond ((eq (class-kind class) 'structure-class) 'structure)
+        ((listp (condition-parents (class-name class))) 'condition)))
+
+(defun plain-slot (class operation object name value)
+  (let ((kind (plain-kind class)))
+    (cond ((eq kind 'structure)
+           (let* ((type (class-name class)) (index (position name (cdr (structure-slots type)))))
+             (cond ((null index) (slot-missing class object name operation value))
+                   ((eq operation 'slot-value) (structure-slot object type index))
+                   ((eq operation 'setf) (set-structure-slot object type index value))
+                   ((eq operation 'slot-boundp) t)
+                   (t (error "the slot ~S of ~S cannot be without a value: a slot of a structure always has one"
+                             name object)))))
+          ((eq kind 'condition)
+           (cond ((not (member name (condition-slot-names object)))
+                  (slot-missing class object name operation value))
+                 ((eq operation 'slot-value)
+                  (multiple-value-bind (held bound) (condition-slot object name)
+                    (if bound held (values (slot-unbound class object name)))))
+                 ((eq operation 'setf) (set-condition-slot object name value))
+                 ((eq operation 'slot-boundp) (nth-value 1 (condition-slot object name)))
+                 (t (unbind-condition-slot object name))))
+          (t (slot-missing class object name operation value)))))
+
 ;; One of the four for an object that is no instance of a class of
 ;; STANDARD-CLASS. Such a class is asked through the generic functions of
 ;; the protocol, which get the slot as the class keeps it; a class with
-;; slots of its own has them beside it; and nothing else has a slot.
+;; slots of its own has them beside it; a structure and a condition have
+;; theirs (PLAIN-SLOT); and nothing else has a slot.
 (defun other-slot (operation object name value)
   (let* ((holder (holder object))
          (class (if holder (standard-object-class holder) (class-of object))))
     (cond ((null holder)
-           (slot-missing class object name operation value))
+           (plain-slot class operation object name value))
           ((class-metaclass class)
            (let ((slot (find-slot name (class-slots class))))
              (cond ((null slot) (slot-missing class object name operation value))
@@ -1766,8 +1913,11 @@
 
 (defun slot-exists-p (object name)
   (let ((holder (holder object)))
-    (and holder
-         (if (find-slot name (class-slots (standard-object-class holder))) t nil))))
+    (if holder
+        (if (find-slot name (class-slots (standard-object-class holder))) t nil)
+        (let* ((class (class-of object)) (kind (plain-kind class)))
+          (cond ((eq kind 'structure) (if (member name (cdr (structure-slots (class-name class)))) t nil))
+                ((eq kind 'condition) (if (member name (condition-slot-names object)) t nil)))))))
 
 (defmacro with-slots (slots instance &body body)
   (let ((object (gensym)))
@@ -2079,13 +2229,21 @@
       (mapcar (lambda (place) (nth place list)) order)
       list))
 
+;; A call with fewer arguments than the generic function's parameters
+;; that must get one is a PROGRAM-ERROR, as it is for a function that is
+;; no generic function (issue #591, since 0.0.251). DISPATCH asks before
+;; it looks for methods, so the answer is the same whatever the generic
+;; function has kept from the calls before.
+(defun too-few (generic arguments)
+  (wrong-program "~S was called with ~D argument~:P, and takes ~D at the least"
+                 (standard-generic-function-name generic) (length arguments)
+                 (standard-generic-function-required generic)))
+
 (defun applicable (generic arguments)
   (let ((lists nil) (rest arguments) (order (standard-generic-function-order generic)))
     (dotimes (index (standard-generic-function-required generic))
       (when (null rest)
-        (error "~S was called with ~S arguments, and takes ~S at the least"
-               (standard-generic-function-name generic) (length arguments)
-               (standard-generic-function-required generic)))
+        (too-few generic arguments))
       (setq lists (cons (class-precedence-list (fresh (class-in-call (car rest)))) lists)
             rest (cdr rest)))
     (setq lists (reverse lists))
@@ -2489,9 +2647,7 @@
   (let ((classes nil) (rest arguments))
     (dotimes (index depth)
       (when (null rest)
-        (error "~S was called with ~S arguments, and takes ~S at the least"
-               (standard-generic-function-name generic) (length arguments)
-               (standard-generic-function-required generic)))
+        (too-few generic arguments))
       (setq classes (cons (class-in-call (car rest)) classes)
             rest (cdr rest)))
     classes))
@@ -2511,6 +2667,9 @@
     (setf (standard-generic-function-cache generic) nil
           (standard-generic-function-combined generic) nil
           (standard-generic-function-epoch generic) *epoch*))
+  (let ((required (standard-generic-function-required generic)))
+    (when (and (plusp required) (null (nthcdr (1- required) arguments)))
+      (too-few generic arguments)))
   (if (standard-generic-function-particular generic)
       (funcall (effective generic arguments) arguments)
       (let ((depth (standard-generic-function-depth generic)))
@@ -3026,6 +3185,7 @@
         (above (mapcar #'class-above (or superclasses '(standard-object)))))
     (unless (and name (symbolp name))
       (error "~S cannot be the name of a class" name))
+    (no-declaration name 'defclass)
     (when class
       (refuse-other-class class name (get 'standard-class '%class)))
     (let ((new (or class (make-class :name name :kind 'standard-class))))
@@ -4040,8 +4200,9 @@
 ;; value, quoted: whoever loads the two puts the new instance where the
 ;; object is named. :SLOT-NAMES keeps it to the slots in a list.
 ;;
-;; SLOT-VALUE does not reach into a structure, so the second form of a
-;; structure sets each slot by its place, read-only or not.
+;; The second form of a structure sets each slot by its place, read-only
+;; or not: that is older than SLOT-VALUE of a structure (issue #592), and
+;; does what that does.
 (defun make-load-form-saving-slots (object &key (slot-names nil named) environment)
   (declare (ignore environment))
   (let* ((class (class-of object))
@@ -4398,6 +4559,22 @@
 (defun cl::%object-text (object)
   (with-output-to-string (stream)
     (print-object object stream)))
+
+;; Whether a symbol is the name of a type: one of DEFTYPE's, of a class,
+;; or one that the language gives. PROCLAIM asks, which does not make
+;; such a name a declaration, and so does whoever reads a declaration
+;; that begins with one: (FIXNUM X) stands for (TYPE FIXNUM X)
+;; (lisp/boot.lisp, issue #623).
+#+clara
+(defun cl::%type-name-p (name)
+  (and (symbolp name)
+       (if (or (get name 'deftype) (find-class name nil) (ignore-errors (canonical name) t)) t)))
+
+;; What MAKE-SEQUENCE and its like ask about a type that they do not know
+;; by name (%KIND, lisp/boot.lisp).
+#+clara
+(defun cl::%kind-asked (name type size)
+  (sequence-kind name type size))
 
 ;; From here on a method of PRINT-OBJECT is a program's (ASKED-FOR-P).
 (setq *loaded* t)

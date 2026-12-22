@@ -64,11 +64,13 @@
     (t 't)))
 
 ;; What the elements of an array can be, as the kernel has it: one of
-;; three kinds. SBCL has more kinds of array than that, and an array of
-;; another kind counts as one that holds anything.
+;; three kinds, or NIL for an array that holds nothing. SBCL has more
+;; kinds of array than that, and an array of another kind counts as one
+;; that holds anything.
 (defun element-kind-of (array)
   (let ((type (cl:array-element-type array)))
-    (cond ((eq type 'cl:bit) 'bit)
+    (cond ((null type) nil)
+          ((eq type 'cl:bit) 'bit)
           ((and type (cl:subtypep type 'cl:character)) 'character)
           (t t))))
 
@@ -107,6 +109,21 @@
 (defun function-named (name)
   (and (fboundp name) (fdefinition name)))
 
+;; The slots of a condition, which SBCL keeps as slots of its own.
+(defun condition-slot-names (object)
+  (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots (cl:class-of object))))
+
+(defun condition-slot (object name)
+  (if (cl:slot-boundp object name)
+      (values (cl:slot-value object name) t)
+      (values nil nil)))
+
+(defun set-condition-slot (object name value)
+  (setf (cl:slot-value object name) value))
+
+(defun unbind-condition-slot (object name)
+  (cl:slot-makunbound object name))
+
 ;; What ETYPECASE and CTYPECASE ask of lisp/boot.lisp on the machine: the
 ;; TYPE-ERROR of a key that no clause is for, the same with the restart
 ;; STORE-VALUE around it, and a place as bindings for the forms inside it
@@ -139,6 +156,11 @@
 
 (defun wrong-program (control &rest arguments)
   (cl:error 'wrong-program-error :words (apply #'format nil control arguments)))
+
+;; Under SBCL no name is a declaration's by this system's PROCLAIM.
+(defun no-declaration (name what)
+  (declare (ignore what))
+  name)
 
 (defun install-function (name function)
   (setf (fdefinition name) function))

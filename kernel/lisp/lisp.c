@@ -2141,11 +2141,11 @@ static const struct {
       "(2 2 (1 B 3) (1 0 0) #(1 A B) \"ab\" (1 2 X) \"bca\" (2 1) (1 2 3) #(1 2) \"aa\" #(0) ((1 3) (1 2 3)))" },
     { "(list (handler-case (elt '(1 2) 2) (simple-type-error (c) (list (princ-to-string c) (type-error-datum c)"
       " (simple-condition-format-control c) (simple-condition-format-arguments c))))"
-      " (handler-case (make-sequence '(array t (*)) 2) (error (c) (princ-to-string c)))"
+      " (handler-case (make-sequence 'function 2) (error (c) (princ-to-string c)))"
       " (handler-case (make-sequence '(vector t 3) 2) (error (c) (princ-to-string c)))"
       " (handler-case (make-list -1) (error (c) (princ-to-string c))))",
       "((\"(1 2) has no element 2\" 2 \"~S has no element ~S\" ((1 2) 2))"
-      " \"MAKE-SEQUENCE makes a list, a vector or a string, and the type (ARRAY T (*)) names none of them\""
+      " \"MAKE-SEQUENCE makes a list, a vector or a string, and the type FUNCTION names none of them\""
       " \"MAKE-SEQUENCE cannot make a (VECTOR T 3) of 2 elements\""
       " \"MAKE-LIST takes a count, an integer that is not negative, and -1 is not one\")" },
     { "(member 2 '(1 2 3))", "(2 3)" },
@@ -2788,7 +2788,7 @@ static const struct {
       " '((not) (not error warning) (or . error) (or error . warning) (satisfies identity) (member a) string (error)))",
       "(REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED)" },
     { "(error 'no-such-type)", "error: NO-SUCH-TYPE is not the name of a type of condition" },
-    { "(error 5)", "error: 5 is not a condition, nor the name of a type of one, nor a string to make one of" },
+    { "(error 5)", "error: 5 is not a condition, nor the name of a type of one, nor a string or a function to make one of" },
     { "(define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)"
       " (unit :initform 'litres :reader fuel-unit)))",
       "LOW-FUEL" },
@@ -3497,6 +3497,13 @@ static const struct {
       " (list (boundp '*declaimed*) (clara:variable-kind '*declaimed*) (let ((*declaimed* 1)) (symbol-value"
       " '*declaimed*))))",
       "(NIL :SPECIAL 1)" },
+    /* a declaration that nobody knows (issue #623): the evaluator says so one time for a name, as the compiler
+       does, once lisp/clos.lisp has said which names are types, and until then nothing is said. The name goes
+       when the text ends, so that the next time is the first time again (%SELF-TEST, from the prompt). */
+    { "(let ((seen 0)) (handler-bind ((style-warning (lambda (c) (setq seen (+ seen 1)) (muffle-warning c))))"
+      " (dotimes (i 2) (let ((x i)) (declare (sloth-623 x)) x))) (unintern 'sloth-623)"
+      " (= seen (if (fboundp 'cl::%type-name-p) 1 0)))",
+      "T" },
     /* a name is filled in from another: the directory, and what follows the last point, when it has none of
        its own. (The rest of MERGE-PATHNAMES is among the compiled texts, where a pathname's many calls cost the
        GC stress boot nothing.) */
@@ -4226,7 +4233,7 @@ static const struct {
       " (handler-case (peek (vector 8)) (error (c) (princ-to-string c)))) (setf (symbol-function 'svref) *svref*))",
       "\"#<MACRO SVREF> is not a function, and cannot be called like one\"" },
     { "(list (peek (vector 3)) (eq #'svref *svref*) (handler-case (peek 5) (error (c) (princ-to-string c))))",
-      "(3 T \"SVREF wants a vector, and 5 is not one\")" },
+      "(3 T \"SVREF wants a simple vector, and 5 is not one\")" },
     /* how long a form took goes to where things are written, and its values come back */
     { "(let* ((values nil) (said (with-output-to-string (*trace-output*) (setq values (multiple-value-list (time (floor 7 2))))))) (list values (subseq said (- (length said) 14))))",
       "((3 1) \" milliseconds\n\")" },
@@ -4547,7 +4554,7 @@ static const struct {
       " (with-standard-io-syntax (list *print-pretty* *print-right-margin* *print-miser-width*"
       " *print-lines*)))))",
       "((10 NIL :UPCASE T T T NIL NIL T 10) (\"(10 CAR \\\"s\\\" #(1) #:G)\" 10) (10 NIL :UPCASE T T T NIL NIL"
-      " NIL 10) (T T T T T T NIL) (\"(1 2 3 4 5 6)\" (NIL NIL NIL NIL)))" },
+      " NIL 10) (T T T T T T T) (\"(1 2 3 4 5 6)\" (NIL NIL NIL NIL)))" },
     /* a function that writes an object for the printer is called with the variables as the printer had them where it came to the object: the escape of ~A or of ~S, the tens of ~D whatever *PRINT-BASE* holds, a base that WRITE named, and of *PRINT-LEVEL* what is left below the object */
     { "(progn (defstruct marked a) (cl::%put 'marked 'cl::%printed t) (let ((old (if (fboundp 'cl::%object-text)"
       " (symbol-function 'cl::%object-text) #'not)) (m (make-marked))) (unwind-protect (progn"

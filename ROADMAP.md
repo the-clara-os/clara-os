@@ -10869,6 +10869,131 @@ Infrastructure, done:
     other half.
   - Copies of Julio's two disks accept 0.0.243 as an upgrade, and the 13
     Lisp files on them load.
+- **A Ctrl-C while the listener reads a line** (2026-12-21, version
+  0.0.244). A sanitizer job of main failed: a Ctrl-C that came while
+  the listener read a line left the listener.
+  - `answer-lines` handles the condition around the full turn, writes
+    the error and continues. `*` keeps its value.
+- **A call of an object that is no function is a TYPE-ERROR**
+  (2026-12-21, version 0.0.245). `(funcall 5)`, PARSE-INTEGER, COERCE
+  and other functions signaled a plain error for a wrong argument.
+  Issue #492.
+  - The evaluator signals a TYPE-ERROR for the call, with the object
+    and the type `(OR FUNCTION SYMBOL)`: the third alternative of the
+    issue.
+  - PARSE-INTEGER, the STRING-TRIM functions, NCONC, FMAKUNBOUND,
+    COMPILE, COERCE and the `~{` of FORMAT signal a TYPE-ERROR.
+  - `(endp 5)`, `(copy-list 5)`, `(values-list 5)` and `(svref "abc"
+    0)` are TYPE-ERRORs. ClaraOS accepted them.
+- **FIND, POSITION and COUNT on a list that ends in an atom**
+  (2026-12-21, version 0.0.246). They walked such a list to its last
+  cons and signaled nothing. Issue #335.
+  - A walk that comes to the atom signals a TYPE-ERROR with the atom
+    and the type LIST. A walk that stops before it gives its answer.
+- **A function as the text of a condition** (2026-12-21, version
+  0.0.247). ERROR, WARN, CERROR, SIGNAL, BREAK and ASSERT accepted a
+  control string only. Issue #469.
+  - They accept a function, such as one that FORMATTER makes.
+- **A vector of the element type NIL is a string** (2026-12-21,
+  version 0.0.248). The standard says that it is, and ten tests of the
+  suite ask for it. Issue #613.
+  - SUBTYPEP, TYPEP, STRINGP, SIMPLE-STRING-P, TYPE-OF, the printer and
+    the string functions know such a vector as a string. That is more
+    than the first alternative of the issue, which changes SUBTYPEP
+    only.
+  - `(make-string 0 :element-type nil)` makes one.
+  - What stays: a read of an element of such a vector gives a NUL
+    character (#630). STRING gives a copy of a string that is not
+    simple (#631).
+- **`*READ-DEFAULT-FLOAT-FORMAT*`** (2026-12-21, version 0.0.249). The
+  variable was not there, and a number with no letter was a single
+  float. Issue #408.
+  - The reader, the printer and `~E` go by the variable.
+    WITH-STANDARD-IO-SYNTAX binds it, and thus binds all twenty-one
+    variables.
+  - What stays: `~E` keeps the first power of ten when its digits round
+    up to the subsequent power (#635). FORMAT.E.26 makes its floats by
+    chance, and it fails in approximately one run in three for this.
+- **VALUES, THE and APPLY are places** (2026-12-21, version 0.0.250).
+  SETF did not know the three places that the standard names. Issue
+  #616.
+  - Each has an expander in lisp/boot.lisp, the first alternative of
+    the issue. PSETF, ROTATEF and SHIFTF take a VALUES place.
+  - APPLY accepts each name that a function writes, and not only AREF,
+    BIT and SBIT.
+  - What stays: PSETF evaluates the forms of all its places before the
+    first new value (#633).
+- **A generic function with too few arguments** (2026-12-21, version
+  0.0.251). The call signaled an error that was no PROGRAM-ERROR.
+  Issue #591.
+  - It is a PROGRAM-ERROR, and the words say "1 argument" for one: the
+    second alternative of the issue.
+- **The type of a new sequence** (2026-12-21, version 0.0.252).
+  MAKE-SEQUENCE, MERGE, MAP and CONCATENATE knew a small number of type
+  names. Issue #501.
+  - The four functions ask SUBTYPEP about a type that they do not know
+    by name: the first alternative of the issue. A class, a type of
+    DEFTYPE and `(array t (*))` are examples.
+- **A type with two kinds of vector** (2026-12-21, version 0.0.253).
+  COERCE accepted such a type and made a vector of one kind. Issue
+  #614.
+  - COERCE and the four functions above signal a TYPE-ERROR for it: the
+    first alternative of the issue.
+- **Bytes through the streams that stand for others** (2026-12-21,
+  version 0.0.254). READ-BYTE and WRITE-BYTE wanted a stream that OPEN
+  made. Issue #590.
+  - A concatenated stream, an echo stream, a two-way stream, a
+    broadcast stream and a synonym stream hand bytes on. This is for
+    the two functions and for READ-SEQUENCE and WRITE-SEQUENCE.
+  - What stays: STREAM-ELEMENT-TYPE of a broadcast stream with no
+    streams is CHARACTER (#632).
+- **Declarations** (2026-12-21, version 0.0.255). A declaration that
+  the system does not know gave no warning. A name was the name of a
+  type and of a declaration. Issue #623.
+  - `(declaim (declaration name))` makes a name a declaration. A
+    declaration with a different name gets a STYLE-WARNING, one time
+    for each name. That is the second alternative of the issue, with a
+    STYLE-WARNING where the issue says WARNING: a file with such a
+    declaration continues to compile.
+  - DEFTYPE, DEFSTRUCT, DEFCLASS and DEFINE-CONDITION reject the name
+    of a declaration, and PROCLAIM rejects the name of a type.
+- **The slots of a structure and of a condition** (2026-12-21, version
+  0.0.256). SLOT-VALUE and SLOT-EXISTS-P did not go into a structure or
+  a condition. Issue #592.
+  - SLOT-VALUE, its SETF, SLOT-BOUNDP, SLOT-EXISTS-P and WITH-SLOTS
+    know the slots of a structure, and the slots that DEFINE-CONDITION
+    gave a condition. This is the third alternative of the issue.
+  - The suite: four tests of the chapter `streams` want a directory
+    that the chapter `files` makes. The runner gives the chapter the
+    form that makes it (#593, no version).
+  - Checks, for these entries: 22 new entries in
+    tools/language.txt, 13 in tools/session.txt, five in
+    tools/objects.txt and one in tools/format.txt. One new text is in
+    the self-test, and one text there changed. SBCL gives the answers
+    of tools/language.txt, tools/objects.txt and tools/format.txt. The
+    manual has each new rule.
+  - All entries together: the ANSI suite passes 21,597 of 21,953 tests
+    in each run in the container. These are the 21,377 tests of 0.0.243
+    and 220 more. FORMAT.E.26 is one more test in approximately two
+    runs of three (#635). The host tests have 140,901 checks.
+    `make test` has 24 boots.
+  - The times, emulated, with main in the same minutes. The first x86_64
+    boot is 109 s and 108 s, and 103 s and 102 s for main: the session
+    has 13 more entries. The half of the GC stress boot for the
+    evaluator is 518 s and 526 s, and 501 s and 505 s for main.
+    lisp/boot.lisp has 12% more collections there (12,730 and 11,372),
+    and the texts have 0.5% more. The half for compiled code is 486 s
+    and 484 s, and 481 s and 483 s for main. 500 collections are 2,410
+    ms, and 2,380 ms for main. The kernel is 6 KiB larger, and the
+    collector is 4 KiB higher in it.
+  - With the kernels that check themselves, `make test-x86_64` and
+    `make test-aarch64-gic2` pass.
+  - I put 99 errors into the new code, one at a time: 77 in the Lisp
+    files and 22 in the C. The new entries find 76 and 21. One of the
+    other two changes nothing that a program can see. The new text of
+    the self-test finds the second in the resumed boot.
+  - Copies of Julio's two disks accept 0.0.256 as an upgrade, and the 13
+    Lisp files on them load.
 
 Infrastructure, for sessions with budget left over:
 

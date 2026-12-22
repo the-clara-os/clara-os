@@ -12310,6 +12310,285 @@ decision. These are the alternatives that I selected.
   of the same name (#628).
 - ASDF 3.3.7 does not load as it is. The first load is in #358.
 
+## Thirteen issues: type errors, three places, bytes through streams, the slots of a structure (decisions for issues #492, #335, #469, #613, #408, #616, #591, #501, #614, #590, #623, #592 and #593, 2026-12-21, 0.0.244 to 0.0.256)
+
+Thirteen issues are in one pull request, in the sequence that Julio
+gave. Twelve issues change the language, and each of these has a
+version. #593 is about the tests and has no version. The pull request
+also corrects the listener, because a sanitizer job on main failed.
+Where an issue gave alternatives, these are the alternatives that I
+selected.
+
+### A Ctrl-C while the listener reads (0.0.244)
+
+- **The failure.** The Sanitizers run of main (64206a0) failed in its
+  x86_64 job. The session types a loop and then Ctrl-C. That Ctrl-C came
+  after the loop stopped, while the listener read the subsequent line.
+  No handler was there. The condition left the listener, and the kernel
+  started the listener again with the condition as its argument. A `b`
+  in the debugger then showed one more frame than the session expects.
+- **The correction.** `answer-lines` (lisp/listener.lisp) handles a
+  SERIOUS-CONDITION around a full turn, and the turn includes the read.
+  It writes the error as the prompt does, and continues with an empty
+  line. `*` keeps its value.
+- **The check.** A session with `#.(loop)` and Ctrl-C failed on the
+  kernel of main and passes with the correction. tools/session.txt has
+  that entry. The second attempt of the failed job passed with no
+  change, which agrees with a race.
+
+### TYPE-ERRORs (#492, 0.0.245, and #335, 0.0.246)
+
+- **A call of an object that is no function is a TYPE-ERROR**: the
+  third alternative of #492. `lisp_apply` (kernel/lisp/eval.c) signals
+  it for FUNCALL, APPLY and each function that calls a function. The
+  datum is the object, and the type is `(OR FUNCTION SYMBOL)`. A symbol
+  with no function is an UNDEFINED-FUNCTION, as before.
+- **The refusals in the Lisp files are TYPE-ERRORs too.** These
+  are PARSE-INTEGER, the three STRING-TRIM functions, NCONC,
+  FMAKUNBOUND, COMPILE, COERCE and the `~{` of FORMAT. In
+  lisp/boot.lisp they use `%type-error`. lisp/clos.lisp and
+  lisp/format.lisp load in SBCL too, thus they signal a
+  SIMPLE-TYPE-ERROR.
+- **The five calls that ClaraOS accepted are errors.** `(endp 5)`,
+  `(copy-list 5)` and `(values-list 5)` want a LIST. `(svref "abc" 0)`
+  wants a SIMPLE-VECTOR, and SVREF is a primitive of its own
+  (`p_svref`). The fifth, a LOOP with `in 5`, was a TYPE-ERROR
+  before this change.
+- **What stays a plain error**: a call of the function of a macro with
+  arguments that are not a form and an environment.
+- **FIND, POSITION and COUNT on a list that ends in an atom** (#335).
+  `%seek` signals a TYPE-ERROR when the walk comes to that end. The
+  datum is the atom and the type is LIST. A walk that stops before the
+  end gives its answer: `(find 1 '(1 2 . 3))` is 1, and an `:end` that
+  is in the list stops the walk. SBCL signals the error for the `:end`
+  too.
+
+### A function as the text of a condition (#469, 0.0.247)
+
+- **One place in C and one in Lisp.** `condition_of`
+  (kernel/lisp/builtin.c) and `%said` (lisp/boot.lisp) accept a
+  function where they accepted a string. ERROR, WARN, CERROR, SIGNAL,
+  BREAK and ASSERT go through them. The report calls the function with
+  the stream and the arguments, as FORMAT does.
+
+### A vector of the element type NIL is a string (#613, 0.0.248)
+
+- **More than the first alternative.** The first alternative changes
+  SUBTYPEP only. Then `(typep x 'string)` is true and `(stringp x)` is
+  false for the same object. I changed the two together: STRINGP,
+  SIMPLE-STRING-P, TYPEP, TYPE-OF, CLASS-OF, the printer and the string
+  functions know such a vector as a string.
+- **The elements are in a string.** `struct lisp_array` has a field
+  `text` (kernel/lisp/lisp.h). A vector of the element type NIL has a
+  string of NUL characters as its storage, and `string_of_nothing`
+  knows it. A world from before 0.0.248 has a vector there, and such an
+  object stays no string.
+- **STRING and SIMPLE-STRING are an OR** in the canonical form of
+  lisp/clos.lisp: the characters, or `no-element`. BASE-STRING stays a
+  vector of characters only. Thus `(subtypep 'string '(vector
+  character))` is false, as the suite and the standard want.
+- **`(string x)` gives the object itself** for such a vector. For each
+  other string that is not simple it gives a copy, as before, because
+  callers in the kernel want a simple string.
+- **What stays**: a program can read an element of such a vector that
+  is not empty, and gets a NUL character (#630). STRING gives a copy of
+  each other string that is not simple, and the standard wants the
+  object (#631).
+
+### `*READ-DEFAULT-FLOAT-FORMAT*` (#408, 0.0.249)
+
+- **The reader and the printer ask one function**, `lisp_float_usual`
+  (kernel/lisp/read.c). It is true when the variable is DOUBLE-FLOAT or
+  LONG-FLOAT. A number with no letter, or with an `e`, is of that kind.
+  The printer writes no letter for that kind, and `d` or `f` for the
+  other kind. `~E` writes the same letter (`marker-of`,
+  lisp/format.lisp).
+- **WITH-STANDARD-IO-SYNTAX binds it** to SINGLE-FLOAT, and thus binds
+  all twenty-one variables of the standard.
+- **A value that is no float type** makes the reader and the printer
+  go by SINGLE-FLOAT. They signal no error for it.
+
+### Three places (#616, 0.0.250)
+
+- **An expander for each**, with DEFINE-SETF-EXPANDER in
+  lisp/boot.lisp: the first alternative.
+- **VALUES** asks GET-SETF-EXPANSION for each place in it and takes
+  one new value for each place. A place in it that takes more values
+  than one, such as a second VALUES, takes one value and NIL for its
+  others (CLHS 5.1.2.3).
+- **PSETF, ROTATEF and SHIFTF take such a place.** They bind as many
+  variables as the place has stores (`%value-names`, `%bound`,
+  `%given`).
+- **THE** puts a THE of the type around the new values.
+- **APPLY accepts each name that a function writes**, and not only
+  AREF, BIT and SBIT. The function is the one that the short form of
+  DEFSETF named, or `(setf name)`. A name with an expander, or with the
+  long form of DEFSETF, is an error. A function that does not have
+  the form `#'name` is an error too.
+- **What stays**: PSETF evaluates the forms of all its places before
+  the first new value (#633). PSETF.ORDER.2 of the suite wants the
+  sequence of SETF. It failed before this change too.
+
+### A generic function with too few arguments (#591, 0.0.251)
+
+- **A PROGRAM-ERROR, and the words say "1 argument"**: the second
+  alternative. One function, `too-few`, signals it for `applicable`,
+  `classes-of` and `dispatch` (lisp/clos.lisp).
+- **`dispatch` does the check first**, before it looks at the calls
+  that it kept. Without that, a call with too few arguments after a
+  good call found a method and signaled a different error.
+
+### The type of a new sequence (#501, 0.0.252, and #614, 0.0.253)
+
+- **`%kind` asks SUBTYPEP about a type that it does not know by name**:
+  the first alternative of #501. `sequence-kind` (lisp/clos.lisp) says
+  LIST, STRING, BIT-VECTOR or VECTOR. Before lisp/clos.lisp loads,
+  `%kind` knows the names only, as before.
+- **A type with two kinds of vector is a TYPE-ERROR**: the first
+  alternative of #614, for COERCE and for the four functions.
+  `several-kinds-p` finds it. `(or (vector t 10) (vector t 5))` is one
+  kind, and the four functions accept it.
+- **A size that the type does not have is a TYPE-ERROR** when SUBTYPEP
+  is sure. When SUBTYPEP is not sure, the function makes the sequence.
+- **SBCL does less here.** It rejects a type of DEFTYPE that expands to
+  an OR, and `(or (vector t 10) (vector t 5))`, as "too hairy". The
+  suite wants the two.
+
+### Bytes through the streams that stand for others (#590, 0.0.254)
+
+- **READ-BYTE and WRITE-BYTE hand the byte on**: the first alternative.
+  A concatenated stream reads from its first stream that has a byte. An
+  echo stream writes each byte that it reads. A broadcast stream writes
+  to each of its streams.
+- **`%byte-end` finds the stream of bytes** that a stream reads from or
+  writes to, through synonym, two-way, echo, concatenated and broadcast
+  streams. `%bytes-p` takes a direction, because an echo stream and a
+  two-way stream have two ends. READ-SEQUENCE, WRITE-SEQUENCE and
+  STREAM-ELEMENT-TYPE use the two.
+- **What stays**: STREAM-ELEMENT-TYPE of a broadcast stream with no
+  streams is CHARACTER, and the standard wants T (#632). No test of the
+  suite asks for it.
+
+### Declarations (#623, 0.0.255)
+
+- **The second alternative, with a STYLE-WARNING.** PROCLAIM keeps the
+  names that `declaration` gives it. A declaration with a name that the
+  system does not know gets a warning. The four forms that define a
+  type reject the name of a declaration, and `declaration` rejects the
+  name of a type.
+- **A STYLE-WARNING, and not a WARNING.** COMPILE and COMPILE-FILE
+  count a WARNING as a failure. With a WARNING, a file from a different
+  Lisp that has such a declaration does not compile. The suite accepts
+  the two types.
+- **One time for each name.** The evaluator reads the declarations of a
+  body each time the body runs. The name gets a flag in its header
+  (`LISP_DECLARATION`, kernel/lisp/lisp.h), and `declarations`
+  (kernel/lisp/eval.c) calls Lisp only for a name with no flag. The ten
+  names of the standard have the flag from the start.
+- **The name of a type is no unknown declaration**: `(fixnum x)` is
+  `(type fixnum x)`. `%unknown-declaration` asks lisp/clos.lisp
+  (`%type-name-p`). Before that file loads, nothing gets a warning.
+- **SBCL signals a WARNING.** Thus the entries about the warning are in
+  tools/session.txt and not in tools/language.txt.
+- **The check of the evaluator runs for the self-test only.** In a
+  full world EVAL and LOAD compile each form, and the compiler does the
+  check. The evaluator does it for a form that the kernel gives it. One
+  text of the self-test has an unknown declaration. `(cl::%self-test)`
+  in the resumed boot gives that text to the evaluator in a full world.
+
+### The slots of a structure and of a condition (#592, 0.0.256)
+
+- **The third alternative**: SLOT-VALUE, its SETF, SLOT-BOUNDP,
+  SLOT-EXISTS-P and WITH-SLOTS for a structure and for a condition.
+- **A structure**: a slot is the place that DEFSTRUCT gave it, with the
+  slots of an included type. `(setf slot-value)` writes a read-only
+  slot, as in SBCL. SLOT-MAKUNBOUND is an error, because a slot of a structure
+  always has a value.
+- **A condition**: the slots are those that DEFINE-CONDITION named for
+  the type and the types above it. A slot with no value is an
+  UNBOUND-SLOT. SETF and SLOT-MAKUNBOUND change the condition
+  (`%set-condition-slots`, kernel/lisp/builtin.c).
+- **A condition of the system has no slots by name.** `(slot-value c
+  'datum)` of a TYPE-ERROR finds no slot. The standard gives no names
+  for them.
+- **MAKE-LOAD-FORM-SAVING-SLOTS does not change.** Its second form for
+  a structure sets each slot with a function of the system.
+
+### The four tests that want a directory (#593)
+
+- **One form for the chapter `streams`** (`LEFT`, tools/ansi/run.py).
+  The runner gives each chapter a disk of its own. In the suite's own
+  run, ENSURE-DIRECTORIES-EXIST.8 of `files` makes `scratch/`, and four
+  tests of `streams` write a file there. The runner gives the chapter
+  the form that makes the directory, after the common files and before
+  the files of the chapter.
+- **Not the third alternative of the issue**, a `scratch/` in each
+  image. With that, ENSURE-DIRECTORIES-EXIST.8 finds the directory and
+  no longer tests that it makes one.
+
+### What stays
+
+- A read of an element of a vector of the element type NIL gives a NUL
+  character (#630).
+- STRING gives a copy of a string that is not simple (#631).
+- STREAM-ELEMENT-TYPE of a broadcast stream with no streams is
+  CHARACTER (#632).
+- PSETF evaluates the forms of all its places before the first new
+  value (#633). PSETF.ORDER.2, PSETF.7 and PSETF.8 fail for this.
+- `~E` keeps the first power of ten when its digits round up to the
+  subsequent power (#635). SBCL writes the same text. `"~,2,,0e"` of
+  9.992084e17 gives `"1.00e+18"`, and the standard gives `"0.10e+19"`.
+  FORMAT.E.26 makes 20 floats by chance, and it fails in approximately
+  one run in three for this. Before 0.0.249 it failed in each run.
+  The ANSI job of a pull request fails when this test passed in the
+  last run of main and does not pass in its run. Start the job again.
+- Eight tests of EXP and EXPT want a FLOATING-POINT-UNDERFLOW. They are
+  not about a TYPE-ERROR, and they have no issue.
+- The tests with two `:allow-other-keys` in one call are #309.
+
+### How I verified it
+
+- **The ANSI suite** passes 21,597 of 21,953 tests in each run in the
+  container. These are the 21,377 tests of 0.0.243 and 220 more. One
+  test that the thirteen issues name does not pass each time:
+  FORMAT.E.26 of #408 passes in approximately two runs of three (#635).
+  All the other tests that the issues name pass.
+- **`make test`** passes with its 24 boots, in 1,127 s. The host
+  tests have 140,901 checks with SBCL 2.6.10 and 140,893 checks with
+  SBCL 2.6.0 in the container of CI.
+- **The kernels that check themselves** pass `make test-x86_64` and
+  `make test-aarch64-gic2`.
+- **Planted errors.** I put 77 errors into the new Lisp and 22 into
+  the new C, one at a time. The new entries found 60 of the 77 at
+  first, and 76 after more checks in the entries. The one that stays
+  changes nothing that a program can see. The entries find 21 of the
+  22. The last one is in the check of the evaluator. The new text of
+  the self-test finds it: the resumed boot of that kernel stops.
+- **A text of the self-test stopped each first boot.** My text read
+  `integer` in the package of the self-test. COMMON-LISP exports that
+  name later, when `%TYPE-OF` answers with it first. The text made a
+  second symbol, and five later texts printed `COMMON-LISP:INTEGER`.
+  The text reads `function` now. CLAUDE.md has the rule.
+- **The world that tools/session.txt saves has an SVREF of its own.**
+  The boot that types tools/language.txt starts from that world. The
+  check of SVREF is in tools/session.txt, before that definition.
+- **SBCL 2.6.0 writes `~E` of 1.5d0 as `1.4999999999999997e+0`.** The
+  container of CI has that version. The `~E` form of #408 is in
+  tools/format.txt, with 2.5d0.
+- **The times**, emulated, with main in the same minutes. The first
+  x86_64 boot is 109 s and 108 s, and 103 s and 102 s for main: the
+  session has 13 more entries. The half of the GC stress boot for the
+  evaluator is 518 s and 526 s, and 501 s and 505 s for main.
+  lisp/boot.lisp has 12% more collections there (12,730 and 11,372), and
+  the texts have 0.5% more. The half for compiled code is 486 s and 484
+  s, and 481 s and 483 s for main. 500 collections are 2,410 ms, and
+  2,380 ms for main. The kernel is 6 KiB larger, and the collector is 4
+  KiB higher in it.
+- **The disks of Julio.** A copy of the machine disk of Julio has
+  0.0.206. It accepts 0.0.256 as an upgrade and comes to its prompt. The
+  13 Lisp files on the two disks load, and COMPILE-FILE and LOAD work
+  for a new file there.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

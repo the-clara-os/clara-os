@@ -77,6 +77,8 @@ struct lisp_cons {
 #define LISP_SPECIAL  1u /* every binding of it is dynamic: DEFVAR and its kin said so */
 #define LISP_CONSTANT 2u /* its value cannot be changed: T, NIL, the keywords, DEFCONSTANT */
 #define LISP_SYMBOL_MACRO 4u /* it stands for a form wherever nothing binds it: DEFINE-SYMBOL-MACRO */
+#define LISP_DECLARATION 8u /* a declaration of this name is passed over without a word: one of the standard's, the
+                               name of a type, one that PROCLAIM made a declaration, or one that was warned of */
 
 struct lisp_symbol {
     lisp header;
@@ -550,6 +552,8 @@ struct lisp_array {
     unsigned rank;             /* how many dimensions */
     enum lisp_array_kind kind; /* what an element can be */
     int simple;                /* it has no fill pointer, cannot grow and shares no other array's elements */
+    int text;                  /* its elements lie in a simple string: an array of characters, or a vector of the
+                                  element type NIL, which is a kind of string that holds nothing (issue #613) */
 };
 int      lisp_array(lisp x, struct lisp_array *a);         /* builtin.c: is it an array? and if so, all of the above */
 lisp     lisp_array_element(const struct lisp_array *a, uint64_t i); /* its ith element, counted row by row */
@@ -684,14 +688,17 @@ int      lisp_float_compare(int wide, uint64_t a, uint64_t b); /* below zero, ze
 int      lisp_float_compare_integer(int wide, uint64_t a, int64_t n); /* the same against an integer, exactly */
 uint64_t lisp_float_whole(int wide, uint64_t a, enum lisp_rounding how); /* without what follows its point */
 int      lisp_float_integer(int wide, uint64_t a, int64_t *n); /* such a float as an integer; 0 when it is no fixnum */
-unsigned lisp_float_text(int wide, uint64_t bits, char *text); /* as the printer writes it; how many characters */
+unsigned lisp_float_text(int wide, uint64_t bits, int usual, char *text); /* as the printer writes it, where `usual`
+                                           is the kind that has no letter; how many characters */
+int      lisp_float_usual(void); /* the kind that *READ-DEFAULT-FLOAT-FORMAT* names: true for a double float (read.c) */
 enum { LISP_FLOAT_PLACES = 400, /* how far from the point the digits of a float can be asked to stop, */
        LISP_FLOAT_DIGITS = 40 }; /* and room for its digits, which are no more than the 17 that say a double float */
 unsigned lisp_float_digits(int wide, uint64_t bits, int cut, int position, int relative, char *digits, unsigned room,
                            int *power); /* the digits of a float above zero, the fewest that read back as it, or with
                                            `cut` as far as a place: 0.digits times ten to *power; how many there are */
-enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int *wide, uint64_t *bits); /* a token
-                                                           that lisp_number_syntax called a float */
+enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int usual, int *wide, uint64_t *bits);
+                                        /* a token that lisp_number_syntax called a float; `usual` is the kind
+                                           that it is with an E or with no letter */
 /* The functions whose answer is no fraction, each of a double float and as the nearest double float. */
 enum lisp_float_function {
     LISP_FLOAT_ROOT, /* the square root, of a float that is not below zero */
@@ -1151,6 +1158,8 @@ LISP_PRIMITIVE(lisp_p_compiled_function_p);
 LISP_PRIMITIVE(lisp_p_function_lambda_expression);
 LISP_PRIMITIVE(lisp_p_variable_kind);
 LISP_PRIMITIVE(lisp_p_mark_symbol_macro);
+LISP_PRIMITIVE(lisp_p_mark_declaration);
+LISP_PRIMITIVE(lisp_p_known_declaration);
 LISP_PRIMITIVE(lisp_p_backtrace);
 LISP_PRIMITIVE(lisp_p_native_layout);
 LISP_PRIMITIVE(lisp_p_install_native_code);

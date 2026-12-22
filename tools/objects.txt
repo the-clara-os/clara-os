@@ -1892,7 +1892,7 @@ error: DEFINE-METHOD-COMBINATION of WRONGLY with the :DOCUMENTATION 12, which is
 > (defclass told-twice () ((a :documentation "A's text." :documentation "again")))
 error: DEFCLASS: the slot A with :DOCUMENTATION twice
 > (documentation 'sweep)
-error: DOCUMENTATION was called with 1 arguments, and takes 2 at the least
+error: DOCUMENTATION was called with 1 argument, and takes 2 at the least
 > (defgeneric floorage (shape))
 #<STANDARD-GENERIC-FUNCTION FLOORAGE (0)>
 > (defmethod floorage ((n integer)) (* n n))
@@ -2197,3 +2197,25 @@ error: KITE-600 cannot be defined as a kind of FRAME-600: only a class that DEFC
 > (progn (defgeneric twice-601 (x)) (defmethod twice-601 ((x integer)) x) (defmethod twice-601 :before :after
   ((x integer)) x) (twice-601 1))
 error: TWICE-601 has the method #<STANDARD-METHOD TWICE-601 :BEFORE :AFTER (INTEGER)>, with (:BEFORE :AFTER) before its parameters: it can be :BEFORE, :AFTER or :AROUND
+> (progn (defgeneric pair-591 (a b &optional c)) (defmethod pair-591 (a b &optional c) (list a b c)) (list
+  (pair-591 1 2) (handler-case (pair-591 1) (program-error () :program-error)) (handler-case (pair-591)
+  (program-error () :program-error)) (handler-case (compute-applicable-methods #'pair-591 '(1)) (program-error
+  () :program-error)) (pair-591 1 2 3)))
+((1 2 NIL) :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR (1 2 3))
+> (pair-591 1)
+error: PAIR-591 was called with 1 argument, and takes 2 at the least
+> (pair-591)
+error: PAIR-591 was called with 0 arguments, and takes 2 at the least
+> (progn (define-condition low-592 (error) ((level :initarg :level) (tank :initarg :tank :initform 'main)))
+  (defstruct coin-592 value (side nil :read-only t)) (let ((c (make-condition 'low-592 :level 1)) (c2
+  (make-condition 'low-592)) (coin (make-coin-592 :value 5))) (list (slot-value c 'level) (slot-value c 'tank)
+  (slot-exists-p c 'level) (slot-exists-p c 'depth) (setf (slot-value c 'level) 2) (slot-boundp c 'level) (progn
+  (slot-makunbound c 'tank) (slot-boundp c 'tank)) (handler-case (slot-value c 'tank) (unbound-slot (u)
+  (cell-error-name u))) (handler-case (slot-value c 'depth) (unbound-slot () :unbound) (error () :missing))
+  (with-slots (level) c (incf level)) (list (slot-boundp c2 'level) (setf (slot-value c2 'level) 9) (slot-value
+  c2 'level)) (slot-value coin 'value) (slot-boundp coin 'value) (slot-exists-p coin 'side) (slot-exists-p coin
+  'edge) (setf (slot-value coin 'value) 6) (coin-592-value coin) (with-slots (value side) coin (list value
+  side)) (slot-exists-p 5 'value) (slot-exists-p "abc" 'value))))
+(1 MAIN T NIL 2 T NIL TANK :MISSING 3 (NIL 9 9) 5 T T NIL 6 6 (6 NIL) NIL NIL)
+> (slot-value (make-coin-592) 'edge)
+error: #S(COIN-592 :VALUE NIL :SIDE NIL) has no slot named EDGE

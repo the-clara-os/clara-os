@@ -403,6 +403,8 @@ error: FORMAT wants a number for a parameter of the ~< in "~10,'x<~a~>|~3,vd|", 
 "1.00|2.500|002.50|     -2.50|-*****2.50|+3.00|+3.00|0.00"
 > (format nil "~F ~E ~G ~$" -0.0 0.0 0.0 -1.5)
 "-0.0 0.0e+0 0.     -1.50"
+> (let ((*read-default-float-format* 'double-float)) (format nil "~E ~E ~E|~10,2E" 2.5d0 1.5f0 1.5d10 1.5f0))
+"2.5e+0 1.5f+0 1.5e+10|   1.50f+0"
 > (format nil "~F|~10F|~E|~$|~10$" "abc" 'sym "x" "y" nil)
 "abc|SYM       |x|y|NIL"
 > (format nil "~v,vF" 8 2 3.14159)

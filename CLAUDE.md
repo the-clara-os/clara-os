@@ -65,7 +65,7 @@ Build with `make` (Homebrew's llvm and lld under /opt/homebrew/opt when they
 are there, otherwise clang and lld-link from the PATH; `LLVM=` and `LLD=`
 name other directories). `make test` runs the host tests of the Lisp
 files under SBCL (`make host-test`, a minute and a half), then boots both
-architectures headless under QEMU, twenty-three boots in some ten minutes,
+architectures headless under QEMU, twenty-four boots in some ten minutes,
 types a session at each kernel, and saves what each screen shows to
 build/screen-<name>.png; look at those images when a change touches the
 display. `make run-aarch64` and `make run-x86_64` open a QEMU window with
@@ -866,7 +866,9 @@ Rules:
   what is typed with CLARA:READ-TYPED, and keeps the cons that the
   reader fills beside the text that is still to be read (`given` in
   `answer-lines` and in `debugger`): whatever drops that text drops the
-  cons with it. READ-FROM-STRING says where it stopped behind the blank
+  cons with it. `answer-lines` handles a SERIOUS-CONDITION around a full
+  turn, and the turn includes the read of the line (0.0.244). A Ctrl-C
+  that comes while the listener reads does not leave the listener. READ-FROM-STRING says where it stopped behind the blank
   after a form, so a piece that is cut out there has the blank
   (`form-end`, `trimmed`). `%READ-FROM-STRING` takes two arguments from
   a world that an older kernel saved, and answers those as it did. A world
@@ -1447,6 +1449,12 @@ Rules:
   and CONCATENATE; a size of NIL asks it about the type alone, before
   the size is known, which is how MAP refuses a type before it calls
   its function.
+  `%kind` knows the names by sight. For each other type it asks
+  `%kind-asked` (lisp/clos.lisp), after that file loads (issues #501
+  and #614, since 0.0.252). SUBTYPEP says which kind the type is
+  (`sequence-kind`). A type with two kinds of vector is a TYPE-ERROR
+  (`several-kinds-p`), and COERCE asks the same function. Do not add a
+  name to `%kind` for a type that SUBTYPEP knows.
   A list is never asked for its length where a
   walk will do: that it has not got a part shows when the walk comes to
   its end first, so `%part-end`, which measures, is for strings and
@@ -2501,12 +2509,39 @@ Rules:
   calls no function of FORMATTER's, which has nothing to work with
   until the file is loaded.
 - WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
-  variables of the reader and the printer that there are: fourteen of
-  the standard's twenty-one since 0.0.155. A variable of either that is
-  added, a `*PRINT-CIRCLE*`, a `*READ-DEFAULT-FLOAT-FORMAT*`, is bound
+  variables of the reader and the printer: all twenty-one of the
+  standard's since 0.0.249, when `*READ-DEFAULT-FLOAT-FORMAT*` came
+  (issue #408). A variable of either that is added is bound
   there to the value that the standard gives it, in the same change,
   with a form in tools/language.txt that binds it otherwise around the
   macro.
+- `*READ-DEFAULT-FLOAT-FORMAT*` has one reader in C and one in Lisp.
+  `lisp_float_usual` (kernel/lisp/read.c) says if a number with no
+  letter is a double float. The reader and the printer ask it. `~E`
+  asks `marker-of` (lisp/format.lisp). Do not read the variable at a
+  third place. A value that is no float type means SINGLE-FLOAT, and
+  nothing signals an error for it.
+- A text of the self-test (`evaluations`, kernel/lisp/lisp.c) has two
+  rules since 0.0.256.
+  - It gives the same answer in a world with lisp/boot.lisp only and in
+    a full world. The first boot runs it in the first, and
+    `(cl::%self-test)` runs it in the second (tools/resumed.txt).
+    `(make-sequence '(array t (*)) 2)` was an error in the first and a
+    vector in the second, and the resumed boot stopped.
+  - It does not read the name of a type that COMMON-LISP does not
+    export at that time. `%TYPE-OF` exports INTEGER the first time that
+    it answers with it. A text that reads `integer` before that makes
+    a second symbol, and each later text prints `COMMON-LISP:INTEGER`.
+    Every first boot then stops. FUNCTION is external from the start.
+- An entry of tools/language.txt does not call SVREF. The boot that
+  types the file starts from the world that tools/session.txt saved,
+  and that session defines an SVREF of its own. A check of SVREF goes
+  into tools/session.txt, before that definition. An entry there has
+  no `~E` and no `~G` of a float. The SBCL of the CI container (2.6.0)
+  writes `~E` of 1.5d0 as `1.4999999999999997e+0`. Such a form goes
+  into tools/format.txt, with a number that the two versions of SBCL
+  write the same (2.5d0). Run `make host-test` in the container before
+  a pull request that adds a float to a transcript.
 - An instance follows its class at two places and no others: a look at a
   slot (`current`) and a call of a generic function with it
   (`class-in-call`, from `dispatch` and `applicable`). CLASS-OF changes
@@ -4360,6 +4395,42 @@ Rules:
   (`convert-variable`, `c-setq`). Whatever makes a symbol special
   refuses one with the flag (`define_variable`, `sf_defconstant`,
   `OP_DEFVAR`, `OP_DEFCONSTANT`).
+- Declarations since 0.0.255 (issue #623). DESIGN.md has the decisions
+  in "Declarations (#623, 0.0.255)". A symbol has a fourth flag,
+  `LISP_DECLARATION` (kernel/lisp/lisp.h). A declaration with such a
+  name says nothing and gets no warning.
+  - The ten names of the standard have the flag from the start
+    (kernel/lisp/eval.c). `%mark-declaration` gives it to a name that
+    PROCLAIM gets with DECLARATION, to the name of a type, and to a
+    name after its one STYLE-WARNING.
+  - The evaluator (`declarations`, kernel/lisp/eval.c), the compiler
+    (lisp/compiler.lisp) and PROCLAIM give a declaration with no flag
+    to `%unknown-declaration` (lisp/boot.lisp). Nothing else says the
+    warning.
+  - Each form that defines a type calls `%no-declaration` first, and
+    PROCLAIM asks `%names-type`. A new form that defines a type does
+    the same.
+  - An entry about the warning goes into tools/session.txt. SBCL
+    signals a WARNING for such a declaration, and the host twin of
+    `no-declaration` (lisp/host/objects.lisp) does nothing.
+  - EVAL and LOAD compile in a full world, so the check of the
+    evaluator runs there only for `(cl::%self-test)`. One text of the
+    self-test holds it, the one with `sloth-623`.
+- A vector of the element type NIL is a string since 0.0.248 (issue
+  #613). Its storage is a string of NUL characters (`string_of_nothing`,
+  kernel/lisp/builtin.c). STRINGP, TYPEP, TYPE-OF, the printer and the
+  string functions know it as a string. In the canonical form of
+  lisp/clos.lisp, STRING and SIMPLE-STRING are an OR of the characters
+  and `no-element`. BASE-STRING is the characters only. A write is an
+  error, and CHAR refuses such a vector (`no_characters`). A read gives
+  a NUL character (#630).
+- The slots of a structure and of a condition since 0.0.256 (issue
+  #592). `plain-kind` says if a class is one of the two, and
+  `plain-slot` does the operation (lisp/clos.lisp). SLOT-VALUE, its
+  SETF, SLOT-BOUNDP, SLOT-MAKUNBOUND, SLOT-EXISTS-P and WITH-SLOTS go
+  through them. A condition of the system has no slots by name. A new
+  operation on a slot asks `plain-kind` before it wants a standard
+  object.
 - Compiler macros since 0.0.220 (issue #514; DESIGN.md, "Compiler
   macros"). `convert-cons` (lisp/compiler.lisp) asks `compiler-expand`
   about a call of a function for everybody and `compiler-expand-funcall`
@@ -4483,6 +4554,12 @@ Rules:
   - A function for streams that takes a stream of bytes as well asks
     `%bytes-p` before it calls `%input` or `%output`, as READ-SEQUENCE,
     WRITE-SEQUENCE and FINISH-OUTPUT do.
+  - `%bytes-p` takes a second argument since 0.0.254 (issue #590): true
+    for the end that a program writes. An echo stream and a two-way stream
+    have two ends. `%byte-end` finds the stream of bytes behind a
+    synonym, two-way, echo, concatenated or broadcast stream. READ-BYTE
+    and WRITE-BYTE hand the byte on to it. A new kind of stream that
+    stands for others gets a branch in `%byte-end`.
   - A place is counted in bytes, and in integers for a stream of
     bytes. `%bytes-between` and `%character-at` go between bytes and
     characters of a text.
@@ -5592,7 +5669,10 @@ Rules:
   as a form at a prompt is. tools/ansi/run.py gives every chapter a
   process, as many at once as the computer has processors, and hands it
   tools/ansi/rt.lisp, the files that the suite loads before its first
-  chapter, and the chapter's own, a form to a record. The program
+  chapter, and the chapter's own, a form to a record. A chapter that
+  wants what a different chapter left on the disk gets the form for it
+  from `LEFT` there. `streams` gets the form that makes `scratch/`
+  (issue #593). The program
   answers any such file, which is also the quickest way to ask the
   language something without a boot: `ANSI_RECORDS=<file> build/ansi/clara
   lisp/boot.lisp lisp/compiler.lisp lisp/clos.lisp lisp/pprint.lisp
@@ -5665,6 +5745,10 @@ Rules:
   summary's "No longer passing" before you take a failed job for the
   change's doing, and read its list of the slowest tests for one that
   comes near twenty.
+  A test with floats that chance makes is a trap of the same type.
+  FORMAT.E.26 writes 20 such floats with `~E`, and it fails in
+  approximately one run in three since 0.0.249 (issue #635). When the
+  job fails for this test only, start the job again.
   A test that fills the heap. Eight tests end with a STORAGE-CONDITION,
   because SUBTYPEP fills the heap (issue #490). After a full heap the
   kernel refuses whatever is long until it collects again (issue #491),

@@ -6633,3 +6633,100 @@ T
   (intern "STAYS" home))) (import s p) (delete-package p) (prog1 (list (package-name (symbol-package s))
   (prin1-to-string s)) (delete-package home)))
 ("CLARA.HOME-604" "CLARA.HOME-604::STAYS")
+> (flet ((kind (form) (handler-case (eval form) (type-error (c) (if (typep (type-error-datum c)
+  (type-error-expected-type c)) :datum-of-type (type-error-datum c))) (error () :another)))) (mapcar #'kind
+  '((funcall 5) (apply 5 nil) (mapcar 5 '(1 2)) (every 5 '(a b)) (endp 5) (copy-list 5) (values-list 5) (nconc 5
+  '(1)) (parse-integer 5) (string-trim 5 "a") (fmakunbound 5) (format nil "~{~A~}" 'a) (coerce 5 'list))))
+(5 5 5 5 5 5 5 5 5 5 5 A 5)
+> (flet ((kind (form) (handler-case (eval form) (type-error (c) (if (typep (type-error-datum c)
+  (type-error-expected-type c)) :datum-of-type (type-error-datum c))) (error () :another)))) (mapcar #'kind
+  '((values-list '(a b c . d)) (fmakunbound '(setf)) (fmakunbound '(x)) (coerce "ab" 'character) (format nil
+  "~:{~A~}" '(x)) (compile 5) (vector-pop 5) (fill-pointer 5))))
+(D (SETF) (X) "ab" X 5 5 5)
+> (list (handler-case (funcall 'no-function-492) (undefined-function (c) (cell-error-name c))) (handler-case
+  (apply 'no-function-492 '(1)) (undefined-function (c) (cell-error-name c))) (handler-case (funcall 'when t)
+  (undefined-function (c) (cell-error-name c))) (handler-case (apply 'quote '(1)) (undefined-function (c)
+  (cell-error-name c))))
+(NO-FUNCTION-492 NO-FUNCTION-492 WHEN QUOTE)
+> (flet ((kind (form) (handler-case (eval form) (type-error (c) (if (typep (type-error-datum c)
+  (type-error-expected-type c)) :datum-of-type (type-error-datum c))) (error () :another)))) (mapcar #'kind
+  '((find 3 '(1 2 . 3)) (find 4 '(1 2 . 3)) (position 4 '(1 2 . 3)) (count 1 '(1 2 . 3)) (find-if #'evenp '(1 3
+  . 5)) (position-if-not #'oddp '(1 3 . 5)) (find 5 '(1 2 3)) (count 1 '(1 2 1) :start 1))))
+(3 3 3 3 5 5 NIL 1)
+> (list (handler-case (error (formatter "~A is bad") 1) (error (c) (princ-to-string c))) (block top
+  (handler-bind ((warning (lambda (c) (return-from top (princ-to-string c))))) (warn (formatter "~A is low")
+  'fuel))) (block top (handler-bind ((condition (lambda (c) (return-from top (princ-to-string c))))) (signal
+  (formatter "~A went by") 'it))) (princ-to-string (make-condition 'simple-error :format-control (formatter
+  "~A is bad") :format-arguments '(1))) (handler-case (assert nil () (formatter "~A fails") 'this) (error (c)
+  (princ-to-string c))) (handler-case (error (formatter "~A is bad") 1) (error (c) (list (functionp
+  (simple-condition-format-control c)) (simple-condition-format-arguments c)))))
+("1 is bad" "FUEL is low" "IT went by" "1 is bad" "THIS fails" (T (1)))
+> (list (let ((*read-default-float-format* 'double-float)) (list (read-from-string "1.5") (read-from-string
+  "1.5e0") (read-from-string "1.5f0") (read-from-string "1.5s0") (prin1-to-string 1.5d0) (prin1-to-string 1.5f0)
+  (prin1-to-string 1.5d10) (prin1-to-string 1.5e10))) (let ((*read-default-float-format* 'long-float)) (list
+  (read-from-string "1.5") (prin1-to-string 1.5d0) (prin1-to-string 1.5))) (let ((*read-default-float-format*
+  'short-float)) (list (read-from-string "1.5") (prin1-to-string 1.5d0) (prin1-to-string 1.5))) (list
+  (read-from-string "1.5") (prin1-to-string 1.5d0) (prin1-to-string 1.5) *read-default-float-format*) (let
+  ((*read-default-float-format* 'double-float)) (with-standard-io-syntax (list *read-default-float-format*
+  (prin1-to-string 1.5d0) (read-from-string "1.5")))))
+((1.5d0 1.5d0 1.5 1.5 "1.5" "1.5f0" "1.5e10" "1.5f10") (1.5d0 "1.5" "1.5f0") (1.5 "1.5d0" "1.5") (1.5 "1.5d0" "1.5" SINGLE-FLOAT) (SINGLE-FLOAT "1.5d0" 1.5))
+> (let ((a 1) (b 2) (c (list 1 2))) (list (multiple-value-list (setf (values a b) (values 10 20 30))) a b
+  (multiple-value-list (setf (values a (car c)) (floor 7 2))) a c (multiple-value-list (setf (values) (values)))
+  (multiple-value-list (setf (values a b) 5)) a b))
+((10 20) 10 20 (3 1) 3 (1 2) NIL (5 NIL) 5 NIL)
+> (let ((a t) (b t) (c t) (d t) (e t) (f t)) (list (multiple-value-list (setf (values a (values b c) (values d)
+  (values e f)) (values 0 1 2 3 4 5 6))) (list a b c d e f)))
+((0 1 2 3) (0 1 NIL 2 3 NIL))
+> (let ((a (vector nil nil)) (i 0) x y z) (setf (values (aref a (progn (setf x (incf i)) 0)) (aref a (progn
+  (setf y (incf i)) 1))) (progn (setf z (incf i)) (values 'foo 'bar))) (list a i x y z))
+(#(FOO BAR) 3 1 2 3)
+> (let ((a 1) (b 2) (c 3) (d 4) u x) (rotatef (values a b) (values c d)) (psetf (values u x) (values a b)) (list
+  a b c d u x (multiple-value-list (shiftf (values a b) (values c d) (values 5 6))) a b c d))
+(3 4 1 2 3 4 (3 4) 1 2 5 6)
+> (let ((n 0) a b c d) (psetf (values a b) (values (incf n) (incf n)) (values c d) (values (incf n) (incf n)))
+  (list a b c d))
+(1 2 3 4)
+> (let ((x 1) (l (list 'a)) (y 2)) (list (setf (the fixnum x) 3) x (setf (the symbol (car l)) 'b) l (incf (the
+  fixnum y) 2) y))
+(3 3 B (B) 4 4)
+> (let ((v (vector 1 2 3)) (a (make-array '(2 2) :initial-element 0)) (bits (copy-seq #*0000000000)) (i 0))
+  (list (setf (apply #'aref v '(1)) 9) (copy-seq v) (setf (apply #'aref a 1 1 nil) 'a) a (setf (apply #'bit bits
+  4 nil) 1) (setf (apply #'sbit bits '(5)) 1) bits (setf (apply #'aref (progn (incf i) v) (list (incf i))) (incf
+  i)) v i))
+(9 #(1 9 3) A #2A((0 0) (0 A)) 1 1 #*0000110000 3 #(1 9 3) 3)
+> (deftype row-501 (&optional (size '*)) `(vector t ,size))
+ROW-501
+> (list (make-sequence 'row-501 2 :initial-element 0) (make-sequence '(row-501 2) 2 :initial-element 0)
+  (concatenate 'row-501 '(1) #(2)) (coerce '(1 2) 'row-501) (merge 'row-501 (list 1 3) (list 2 4) #'<)
+  (make-sequence '(array t (*)) 2 :initial-element 'a) (coerce '(1 0) '(array t (*))) (map '(array character
+  (*)) #'char-upcase "ab") (concatenate '(simple-array character (*)) "a" "b") (merge '(simple-array character
+  (*)) (list #\a) (list #\b) #'char<) (coerce '(#\a) '(simple-array character (*))) (make-sequence '(and list
+  (not null)) 1))
+(#(0 0) #(0 0) #(1 2) #(1 2) #(1 2 3 4) #(A A) #(1 0) "AB" "ab" "ab" "a" (NIL))
+> (flet ((kind (form) (handler-case (eval form) (type-error () :type-error) (error () :another)))) (mapcar
+  #'kind '((make-sequence '(row-501 3) 2) (make-sequence '(array t (4)) 3) (make-sequence 'integer 0) (merge
+  '(vector * 2) (list 1) (list 2 3) #'<) (concatenate '(array t (1)) '(1) '(2)) (make-sequence '(array t 2)
+  3))))
+(:TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR :TYPE-ERROR)
+> (flet ((kind (form) (handler-case (eval form) (error () :refused)))) (mapcar #'kind '((make-sequence '(or
+  (vector bit) (vector t)) 10 :initial-element 0) (coerce '(#\a #\b) '(or (vector character) (vector t)))
+  (make-sequence '(and list (not null)) 0))))
+(:REFUSED :REFUSED :REFUSED)
+> (list (read-byte (make-concatenated-stream) nil :end) (write-byte 65 (make-broadcast-stream)) (handler-case
+  (read-byte (make-concatenated-stream)) (end-of-file () :end-of-file)))
+(:END 65 :END-OF-FILE)
+> (progn (proclaim '(declaration author-623)) (deftype kind-623 () 'integer))
+KIND-623
+> (let ((count 0)) (handler-bind ((warning (lambda (c) (incf count) (muffle-warning c)))) (list (locally
+  (declare (author-623 "emma")) 1) count)))
+(1 0)
+> (list (handler-case (eval '(deftype author-623 () 'integer)) (error () :refused)) (handler-case (eval
+  '(defstruct author-623 a)) (error () :refused)) (handler-case (eval '(defclass author-623 () ())) (error ()
+  :refused)) (handler-case (eval '(define-condition author-623 (condition) ())) (error () :refused))
+  (handler-case (proclaim '(declaration kind-623)) (error () :refused)) (handler-case (proclaim '(declaration
+  fixnum)) (error () :refused)) (handler-case (proclaim '(declaration 5)) (error () :refused)))
+(:REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED)
+> (let ((count 0)) (handler-bind ((warning (lambda (c) (incf count) (muffle-warning c)))) (list (eval '(let ((x
+  1)) (declare (fixnum x) (type integer x) (ignorable x) (optimize speed) ((integer 0 5) x) (bit x)
+  (dynamic-extent x) (author-623 x)) x)) count)))
+(1 0)

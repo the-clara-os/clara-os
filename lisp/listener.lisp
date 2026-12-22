@@ -160,24 +160,36 @@
 ;; prompt (READ-CHAR): the next line that is typed is the next to be read.
 ;; Every listener begins with the ten variables of a prompt at NIL and
 ;; keeps its own from there, so * in one window is that window's last value.
+;;
+;; Ctrl-C can arrive after Enter and before ANSWER evaluates the form: while
+;; the reader reads the line, or while a form after #. runs. A full heap can
+;; stop the reader there too. The listener reports such a condition, drops
+;; the line and continues with its ten variables. Before 0.0.244 the
+;; condition left the listener, and the kernel started a new one.
 (defun answer-lines ()
   (let ((text "") (given (list nil))
         (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil))
     (loop
-      (write-string (if (zerop (length text)) "> " "  "))
-      (clear-input *standard-input*)
-      (let ((line (handler-case (let ((*begun* text))
-                                  (read-line *standard-input* nil))
-                    (clara:keyboard-interrupt () :given-up))))
-        (cond ((null line)
-               (terpri)
-               (when (plusp (length text))
-                 (write-line "the input ended in the middle of a form"))
-               (return))
-              ((eq line :given-up)
-               (setq text "" given (list nil)))
-              (t
-               (setq text (read-and-answer (concatenate 'string text line (string #\Newline)) given))))))))
+      (handler-case
+          (loop
+            (write-string (if (zerop (length text)) "> " "  "))
+            (clear-input *standard-input*)
+            (let ((line (handler-case (let ((*begun* text))
+                                        (read-line *standard-input* nil))
+                          (clara:keyboard-interrupt () :given-up))))
+              (cond ((null line)
+                     (terpri)
+                     (when (plusp (length text))
+                       (write-line "the input ended in the middle of a form"))
+                     (return-from answer-lines))
+                    ((eq line :given-up)
+                     (setq text "" given (list nil)))
+                    (t
+                     (setq text (read-and-answer (concatenate 'string text line (string #\Newline)) given))))))
+        (serious-condition (condition)
+          (fresh-line)
+          (format t "error: ~A~%" condition)
+          (setq text "" given (list nil)))))))
 
 ;; The listener of the console. CONDITION is for the substrate, which
 ;; starts it again when a condition has come all the way out of it, and

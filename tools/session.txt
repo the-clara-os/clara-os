@@ -149,6 +149,11 @@ error: interrupted from the keyboard
 error: interrupted from the keyboard
 > *sum*
 (NIL 4194306)
+> #.(loop)                                                               ; Ctrl-C while the reader runs a form: the listener reports it,
+^C
+error: interrupted from the keyboard
+> (eq * *sum*)                                                           ; continues, and keeps its *
+T
 > (let* ((long (1- (ash 1 4194304))) (wide (ash long 4194304))) (loop (setq *sum* (floor wide long))))
 ^C
 error: interrupted from the keyboard
@@ -954,6 +959,74 @@ NIL
          (let ((*read-base* 16)) (load "/deep/er/old.fasl"))
          (prog1 *old-form* (delete-file "/deep/er/old.fasl") (unintern '*old-form*)))
 10
+> (let ((none (make-array 0 :element-type nil)) (some (make-array 3 :element-type nil))) ; a vector of the element type NIL is a
+    (list none (stringp none) (simple-string-p some) (typep some 'string) (type-of none) ; string, and holds no character (#613)
+          (string= none "") (equal none "") (concatenate 'string none "ab") (eq (string none) none)
+          (typep some '(array nil (*))) (typep "" '(array nil (*))) (length (make-string 2 :element-type nil))
+          (mapcar (lambda (pair) (multiple-value-list (subtypep (first pair) (second pair))))
+                  '(((array nil (*)) string) ((simple-array nil (5)) (simple-string 5)) (string (vector character))))
+          (handler-case (char some 0) (type-error (c) (type-error-expected-type c)))
+          (handler-case (setf (aref some 0) #\a) (type-error (c) (type-error-datum c)))
+          (let ((grown (make-array 2 :element-type nil :fill-pointer 1))) (list (stringp grown) (simple-string-p grown)))))
+("" T T T (SIMPLE-ARRAY NIL (0)) T T "ab" T T NIL 2 ((T T) (T T) (NIL T)) (VECTOR CHARACTER) #\a (T NIL))
+> (progn (deftype rows-501 (size) `(or (vector t ,size) (vector t 5)))          ; the functions that make a sequence ask SUBTYPEP
+         (list (map '(rows-501 3) #'identity '(1 2 3)) (map '(or (vector t 10) (vector t 5)) #'1+ '(1 2 3 4 5)) ; which kind a type
+               (make-sequence (find-class 'string) 2 :initial-element #\a)      ; names (#501, #614): a type of DEFTYPE, a
+               (merge (find-class 'list) (list 1) (list 2) #'<)                 ; class, an OR of the same kind
+               (handler-case (make-sequence '(or (vector bit) (vector t)) 2 :initial-element 0) (type-error (c) (princ-to-string c)))
+               (handler-case (coerce '(#\a) '(or (vector character) (vector t))) (type-error (c) (princ-to-string c)))
+               (handler-case (make-sequence '(rows-501 3) 4) (type-error (c) (princ-to-string c)))))
+(#(1 2 3) #(2 3 4 5 6) "aa" (1 2) "MAKE-SEQUENCE makes one kind of vector, and the type (OR (VECTOR BIT) (VECTOR T)) names more kinds than one" "(#\\a) cannot be made into the type (OR (VECTOR CHARACTER) (VECTOR T)), which names more kinds of vector than one" "MAKE-SEQUENCE cannot make a (ROWS-501 3) of 4 elements")
+> (flet ((bytes (path)                                                          ; bytes go through a concatenated stream, an echo
+           (with-open-file (in path :element-type '(unsigned-byte 8))           ; stream, a two-way stream and a broadcast stream
+             (loop for byte = (read-byte in nil) while byte collect byte))))    ; (#590)
+    (with-open-file (out "/deep/er/b.bin" :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+      (write-sequence '(1 5 9) out))
+    (prog1 (list (with-open-file (one "/deep/er/b.bin" :element-type '(unsigned-byte 8))
+                   (with-open-file (two "/deep/er/b.bin" :element-type '(unsigned-byte 8))
+                     (let ((both (make-concatenated-stream one two)))
+                       (list (stream-element-type both) (loop repeat 7 collect (read-byte both nil :end))))))
+                 (with-open-file (one "/deep/er/b.bin" :element-type '(unsigned-byte 8))
+                   (let ((alone (make-concatenated-stream one)) (pair (vector 0 0)))
+                     (list (read-byte alone) (stream-element-type alone)
+                           (read-sequence pair (make-two-way-stream one (make-broadcast-stream))) pair)))
+                 (with-open-file (in "/deep/er/b.bin" :element-type '(unsigned-byte 8))
+                   (with-open-file (out "/deep/er/c.bin" :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+                     (let ((echo (make-echo-stream in out)) (two-way (make-two-way-stream in out))
+                           (all (make-broadcast-stream out out)) (three (vector 0 0 0)))
+                       (list (read-byte echo) (read-sequence three two-way) three (write-byte 7 all)
+                             (write-sequence #(9) all) (stream-element-type all) (write-sequence #(8) echo)))))
+                 (bytes "/deep/er/c.bin")
+                 (handler-case (read-byte (make-concatenated-stream (make-string-input-stream "a"))) (error () :refused)))
+      (delete-file "/deep/er/b.bin") (delete-file "/deep/er/c.bin")))
+(((UNSIGNED-BYTE 8) (1 5 9 1 5 9 :END)) (1 (UNSIGNED-BYTE 8) 2 #(5 9)) (1 2 #(5 9 0) 7 #(9) (UNSIGNED-BYTE 8) #(8)) (1 7 7 9 9 8) :REFUSED)
+> (let ((heard nil))                                                            ; a declaration that the system does not know is a
+    (handler-bind ((warning (lambda (c) (push (list (typep c 'style-warning) (princ-to-string c)) heard) (muffle-warning c))))
+      (list (dotimes (i 2) (eval '(locally (declare (kite-623 1)) 1)))          ; STYLE-WARNING, one time for each name (#623), and
+            (multiple-value-bind (made warned failed) (compile nil '(lambda (x) (declare (crane-623 x)) x)) ; no failure for COMPILE
+              (list (functionp made) warned failed))
+            (progn (proclaim '(heron-623 1)) (proclaim '(heron-623 2)) :proclaimed) ; PROCLAIM says it too
+            (reverse heard))))
+(NIL (T T NIL) :PROCLAIMED ((T "the declaration (KITE-623 1) is none that this system knows, and says nothing here") (T "the declaration (CRANE-623 X) is none that this system knows, and says nothing here") (T "the declaration (HERON-623 1) is none that this system knows, and says nothing here")))
+> (progn (proclaim '(declaration note-623)) (deftype note-623 () 'integer))     ; a name is not a declaration and a type
+error: DEFTYPE cannot define NOTE-623: it is the name of a declaration, and a name is not that and the name of a type
+> (defstruct note-623 a)
+error: DEFSTRUCT cannot define NOTE-623: it is the name of a declaration, and a name is not that and the name of a type
+> (defclass note-623 () ())
+error: DEFCLASS cannot define NOTE-623: it is the name of a declaration, and a name is not that and the name of a type
+> (define-condition note-623 (error) ())
+error: DEFINE-CONDITION cannot define NOTE-623: it is the name of a declaration, and a name is not that and the name of a type
+> (progn (deftype grade-623 () 'integer) (proclaim '(declaration grade-623)))
+error: PROCLAIM cannot make GRADE-623 the name of a declaration: it is the name of a type
+> (progn (defun (setf nth-616) (new list n) (setf (nth n list) new))            ; SETF of APPLY takes each function that has a
+         (let ((l (list 1 2 3)) (h (make-hash-table)) (v (vector 1 2)))         ; writer (#616), and not only AREF, BIT and SBIT
+           (list (setf (apply #'nth-616 l '(2)) 9) l (setf (apply #'gethash 'k (list h)) 5) (gethash 'k h)
+                 (incf (apply #'aref v '(1)) 5) v
+                 (handler-case (macroexpand '(setf (apply #'(lambda (x) x) '(1)) 1)) (error (c) (princ-to-string c))))))
+(9 (1 2 9) 5 5 7 #(1 7) "SETF takes a place (APPLY #'name ...), and (APPLY #'(LAMBDA (X) X) '(1)) has no name there, or nothing behind it")
+> (mapcar (lambda (form) (handler-case (eval form) (type-error (c) (princ-to-string c)))) ; the words of six TYPE-ERRORs (#492, #335)
+          '((funcall 5) (copy-list 5) (endp 5) (svref "abc" 0) (values-list 5) (find 4 '(1 2 . 3))))
+("5 is not a function" "COPY-LIST copies a list, and 5 is not one" "ENDP wants a list, and 5 is not one" "SVREF wants a simple vector, and \"abc\" is not one" "VALUES-LIST wants a list, and 5 is not one" "FIND wants a list that ends with NIL, and (1 2 . 3) ends with 3")
 > (progn (defun shout (x) (list :function x))
          (define-compiler-macro shout (&whole form x) "upcases a string as it is compiled"
            (if (stringp x) (string-upcase x) form))

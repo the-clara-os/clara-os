@@ -198,7 +198,7 @@ static int nests(lisp x)
 
     return lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) ||
            (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) &&
-            !(a.rank == 1 && (a.kind == LISP_ARRAY_CHARACTER || a.kind == LISP_ARRAY_BIT)));
+            !(a.rank == 1 && (a.text || a.kind == LISP_ARRAY_BIT)));
 }
 
 /* Is the object that is being written at a level that *PRINT-LEVEL* shuts
@@ -540,11 +540,13 @@ static void print_character(struct printer *p, uint32_t code)
 }
 
 /* A float, with the fewest digits that read back as the same one (float.c).
- * It is written the same for a person as for the reader. */
+ * It is written the same for a person as for the reader: without a letter
+ * when it is of the kind that *READ-DEFAULT-FLOAT-FORMAT* names, and with
+ * its own letter when it is of the other kind (issue #408). */
 static void print_float(struct printer *p, int wide, uint64_t bits)
 {
     char text[LISP_FLOAT_TEXT];
-    unsigned length = lisp_float_text(wide, bits, text);
+    unsigned length = lisp_float_text(wide, bits, lisp_float_usual(), text);
 
     for (unsigned i = 0; i < length; i++)
         put_char(p, (uint8_t)text[i]);
@@ -1031,7 +1033,7 @@ static void print_array_briefly(struct printer *p, lisp x, const struct lisp_arr
     static const char *const kinds[] = { "T", "CHARACTER", "BIT", "NIL" };
 
     put_text(p, "#<(");
-    if (!a || (a->rank == 1 && a->kind != LISP_ARRAY_CHARACTER)) {
+    if (!a || (a->rank == 1 && !a->text)) {
         /* a vector, with its one dimension, which a fill pointer does not shorten */
         uint64_t length = !a                            ? lisp_length(lisp_as_vector(x)->header)
                           : lisp_is_cons(a->dimensions) ? (uint64_t)lisp_fixnum_value(lisp_as_cons(a->dimensions)->car)
@@ -1079,7 +1081,7 @@ static void print_array(struct printer *p, const struct lisp_array *a)
         put_number(p, a->rank, 10);
         put_char(p, 'A');
         print_part(p, a, a->dimensions, 0, a->total);
-    } else if (a->kind == LISP_ARRAY_CHARACTER)
+    } else if (a->text)
         print_row(p, a, 0, a->active, ROW_STRING);
     else if (a->kind == LISP_ARRAY_BIT) {
         put_text(p, "#*");
@@ -1149,7 +1151,7 @@ static void print_object(struct printer *p, lisp x)
         }
         put_char(p, ')');
     } else if (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)) {
-        if (p->array || (a.rank == 1 && a.kind == LISP_ARRAY_CHARACTER))
+        if (p->array || (a.rank == 1 && a.text))
             print_array(p, &a);
         else
             print_array_briefly(p, x, &a);

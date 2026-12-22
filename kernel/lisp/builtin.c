@@ -183,8 +183,8 @@ static int equal_arrays(lisp a, lisp b)
 {
     struct lisp_array x, y;
 
-    if (!lisp_array(a, &x) || !lisp_array(b, &y) || x.rank != 1 || y.rank != 1 || x.kind != y.kind ||
-        (x.kind != LISP_ARRAY_CHARACTER && x.kind != LISP_ARRAY_BIT) || x.active != y.active)
+    if (!lisp_array(a, &x) || !lisp_array(b, &y) || x.rank != 1 || y.rank != 1 || x.active != y.active ||
+        !((x.text && y.text) || (x.kind == LISP_ARRAY_BIT && y.kind == LISP_ARRAY_BIT)))
         return 0;
     for (uint64_t i = 0; i < x.active; i++)
         if (lisp_array_element(&x, i) != lisp_array_element(&y, i))
@@ -286,16 +286,33 @@ static int is_array(lisp x)
     return lisp_array(x, &a);
 }
 
-PREDICATE(p_stringp, lisp_is(x, LISP_STRING) || vector_with_header(x, LISP_ARRAY_CHARACTER, 0, 0))
+/* A vector of the element type NIL is a string: NIL is a subtype of CHARACTER (CLHS, System Class STRING).
+ * It holds nothing, and it is simple when it has no fill pointer and cannot grow (issue #613). */
+static int string_of_nothing(lisp x, int simple)
+{
+    struct lisp_array a;
+
+    return lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) && a.rank == 1 && a.kind == LISP_ARRAY_NIL && a.text &&
+           (!simple || a.simple);
+}
+
+PREDICATE(p_stringp, lisp_is(x, LISP_STRING) || vector_with_header(x, LISP_ARRAY_CHARACTER, 0, 0) ||
+                         string_of_nothing(x, 0))
 PREDICATE(p_vectorp, lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRING) || vector_with_header(x, LISP_ARRAY_T, 1, 0))
 PREDICATE(p_arrayp, is_array(x))
 PREDICATE(p_simple_vector_p, lisp_is(x, LISP_VECTOR))
-PREDICATE(p_simple_string_p, lisp_is(x, LISP_STRING))
+PREDICATE(p_simple_string_p, lisp_is(x, LISP_STRING) || string_of_nothing(x, 1))
 PREDICATE(p_bit_vector_p, vector_with_header(x, LISP_ARRAY_BIT, 0, 0))
 PREDICATE(p_simple_bit_vector_p, vector_with_header(x, LISP_ARRAY_BIT, 0, 1))
-PREDICATE(p_functionp, lisp_is(x, LISP_FUNCTION) && (lisp_function_kind(x) == LISP_PRIMITIVE ||
-                                                     lisp_function_kind(x) == LISP_CLOSURE ||
-                                                     lisp_function_kind(x) == LISP_COMPILED))
+/* What FUNCTIONP says: a macro and a special operator are objects of the same kind, and no functions. */
+static int is_function(lisp x)
+{
+    return lisp_is(x, LISP_FUNCTION) && (lisp_function_kind(x) == LISP_PRIMITIVE ||
+                                         lisp_function_kind(x) == LISP_CLOSURE ||
+                                         lisp_function_kind(x) == LISP_COMPILED);
+}
+
+PREDICATE(p_functionp, is_function(x))
 PREDICATE(p_packagep, lisp_is(x, LISP_PACKAGE))
 
 /* (constantp form): whether a form has the same value whenever it is
@@ -2367,9 +2384,11 @@ static lisp string_of(lisp x)
     return 0;
 }
 
+/* (string x). A string with a fill pointer comes back as a simple string of what counts in it, which is what the
+ * functions that take a name want of it. A vector of the element type NIL, which holds nothing, is itself. */
 PRIMITIVE(p_string)
 {
-    lisp string = string_of(argv[0]);
+    lisp string = string_of_nothing(argv[0], 0) ? argv[0] : string_of(argv[0]);
 
     return string ? string : NIL;
 }
@@ -2852,13 +2871,21 @@ static uint32_t *string_places(lisp x, uint64_t *room)
     return lisp_as_string(a.storage)->chars + a.first;
 }
 
+/* What CHAR says of a string that it cannot read. A vector of the element type NIL is a string since 0.0.248
+ * (issue #613), and it holds no character, so it is refused in other words. */
+static lisp no_characters(lisp x)
+{
+    return string_of_nothing(x, 0) ? lisp_wants("a string that holds characters", "(VECTOR CHARACTER)", x)
+                                   : lisp_wants("a string", "STRING", x);
+}
+
 PRIMITIVE(p_char)
 {
     uint64_t i, room;
     const uint32_t *chars = string_places(argv[0], &room);
 
     if (!chars)
-        return lisp_wants("a string", "STRING", argv[0]);
+        return no_characters(argv[0]);
     if (!index_in(argv[1], room, &i))
         return NIL;
     return lisp_character(chars[i]);
@@ -2870,7 +2897,7 @@ PRIMITIVE(p_set_char) /* string index character */
     uint32_t *chars = string_places(argv[0], &room);
 
     if (!chars)
-        return lisp_wants("a string", "STRING", argv[0]);
+        return no_characters(argv[0]);
     if (!lisp_is_character(argv[2]))
         return lisp_wants("a character", "CHARACTER", argv[2]);
     if (!index_in(argv[1], room, &i))
@@ -2961,6 +2988,7 @@ int lisp_array(lisp x, struct lisp_array *a)
         a->rank = 1;
         a->kind = lisp_is(x, LISP_STRING) ? LISP_ARRAY_CHARACTER : LISP_ARRAY_T;
         a->simple = 1;
+        a->text = lisp_is(x, LISP_STRING);
         return 1;
     }
     if (!(s = array_header(x)))
@@ -2996,7 +3024,10 @@ int lisp_array(lisp x, struct lisp_array *a)
         if (away == ARRAY_DISPLACED || !(s = array_header(elements)))
             return 0;
     }
-    if (lisp_is(a->storage, LISP_STRING) != (a->kind == LISP_ARRAY_CHARACTER))
+    /* The elements of an array of characters lie in a string, and those of every other array in a vector. A
+     * vector of the element type NIL has a string too since 0.0.248, and a vector in a world from before. */
+    a->text = lisp_is(a->storage, LISP_STRING);
+    if (a->kind == LISP_ARRAY_NIL ? a->text && a->rank != 1 : a->text != (a->kind == LISP_ARRAY_CHARACTER))
         return 0;
     room = lisp_length(*(lisp *)lisp_object(a->storage));
     if (a->first > room)
@@ -3010,7 +3041,7 @@ int lisp_array(lisp x, struct lisp_array *a)
 
 lisp lisp_array_element(const struct lisp_array *a, uint64_t i)
 {
-    return a->kind == LISP_ARRAY_CHARACTER ? lisp_character(lisp_as_string(a->storage)->chars[a->first + i])
+    return a->text ? lisp_character(lisp_as_string(a->storage)->chars[a->first + i])
                                            : lisp_as_vector(a->storage)->items[a->first + i];
 }
 
@@ -3018,7 +3049,7 @@ int lisp_string_chars(lisp x, const uint32_t **chars, uint64_t *length)
 {
     struct lisp_array a;
 
-    if (!lisp_array(x, &a) || a.rank != 1 || a.kind != LISP_ARRAY_CHARACTER)
+    if (!lisp_array(x, &a) || a.rank != 1 || !a.text)
         return 0;
     *chars = lisp_as_string(a.storage)->chars + a.first;
     *length = a.active;
@@ -3129,6 +3160,17 @@ static lisp array_store(const struct lisp_array *a, uint64_t place, lisp value)
     else
         lisp_as_vector(a->storage)->items[a->first + place] = value;
     return value;
+}
+
+PRIMITIVE(p_aref); /* SVREF below reads through it */
+
+/* SVREF reads a simple vector. A string, a bit vector and a vector with a fill pointer are arrays that AREF
+ * reads: for SVREF each is a TYPE-ERROR (issue #492). */
+PRIMITIVE(p_svref)
+{
+    if (!lisp_is(argv[0], LISP_VECTOR))
+        return lisp_wants("a simple vector", "SIMPLE-VECTOR", argv[0]);
+    return p_aref(argc, argv);
 }
 
 PRIMITIVE(p_aref) /* an array and a subscript for each of its dimensions */
@@ -4323,12 +4365,12 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
     /* What EQUAL takes for one key has one number: a string that is no simple one has the number of the simple
      * string with its characters, and a vector of bits the number of its bits. */
     if (test == HASH_EQUAL && lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) && a.rank == 1 &&
-        (a.kind == LISP_ARRAY_CHARACTER || a.kind == LISP_ARRAY_BIT)) {
+        (a.text || a.kind == LISP_ARRAY_BIT)) {
         for (uint64_t i = 0; i < a.active; i++)
-            h = (h ^ (a.kind == LISP_ARRAY_CHARACTER ? lisp_as_string(a.storage)->chars[a.first + i]
-                                                     : (uint32_t)lisp_fixnum_value(lisp_array_element(&a, i)))) *
+            h = (h ^ (a.text ? lisp_as_string(a.storage)->chars[a.first + i]
+                             : (uint32_t)lisp_fixnum_value(lisp_array_element(&a, i)))) *
                 0x100000001b3ULL;
-        return mixed(a.kind == LISP_ARRAY_CHARACTER ? h : h ^ 0x62697473ULL);
+        return mixed(a.text ? h : h ^ 0x62697473ULL);
     }
     /* Two pathnames that are EQUAL have the same five parts before the version, and EQUALP takes them as EQUAL
      * does. The namestring of a logical pathname says its version, so it is no number for the two. */
@@ -4714,7 +4756,7 @@ PRIMITIVE(p_type_of)
         : lisp_is(x, LISP_STRING)     ? 5
         : lisp_is(x, LISP_VECTOR)     ? 6
         : lisp_is(x, LISP_STRUCTURE)  ? (a.rank != 1 ? 13 /* an array with a header: by its shape and its kind */
-                                         : a.kind == LISP_ARRAY_CHARACTER ? 5 : a.kind == LISP_ARRAY_BIT ? 12 : 6)
+                                         : a.text ? 5 : a.kind == LISP_ARRAY_BIT ? 12 : 6)
         : lisp_is(x, LISP_FUNCTION)   ? 7
         : lisp_is(x, LISP_PACKAGE)    ? 8
         : lisp_is_single(x)           ? 9
@@ -4827,12 +4869,15 @@ PRIMITIVE(p_values)
 PRIMITIVE(p_values_list)
 {
     unsigned n = 0;
+    lisp list;
 
-    for (lisp list = argv[0]; lisp_is_cons(list); list = lisp_as_cons(list)->cdr) {
+    for (list = argv[0]; lisp_is_cons(list); list = lisp_as_cons(list)->cdr) {
         if (n == LISP_VALUES_MAX)
             return lisp_fail("VALUES-LIST with more than ~A values", lisp_fixnum(LISP_VALUES_MAX));
         lisp_values.value[n++] = lisp_as_cons(list)->car;
     }
+    if (list != NIL) /* no list, or a list that ends with something else: a TYPE-ERROR (issue #492) */
+        return list == argv[0] ? lisp_wants("a list", "LIST", list) : lisp_wants_end(argv[0], list);
     lisp_values.count = n;
     return n ? lisp_values.value[0] : NIL;
 }
@@ -5231,7 +5276,8 @@ PRIMITIVE(p_format)
     lisp string, beyond;
 
     if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
-        return lisp_fail("FORMAT wants a control string or a function to go by, and ~S is not one", argv[0]);
+        return lisp_type_error(argv[0], lisp_type("(OR STRING FUNCTION)"),
+                               "FORMAT wants a control string or a function to go by, and ~S is not one", argv[0]);
     string = format_string(&argv[0], argc - 1, argv + 1, &beyond);
     return string ? string : beyond ? beyond : NIL;
 }
@@ -5650,19 +5696,31 @@ PRIMITIVE(p_condition_slots)
                                             : lisp_wants("a condition", "CONDITION", argv[0]);
 }
 
+/* (%set-condition-slots condition plist): the slots that have a value, and the values, from here on. SLOT-VALUE
+ * writes a slot of a condition with it (lisp/clos.lisp, issue #592). */
+PRIMITIVE(p_set_condition_slots)
+{
+    if (!lisp_is(argv[0], LISP_CONDITION))
+        return lisp_wants("a condition", "CONDITION", argv[0]);
+    lisp_as_condition(argv[0])->slots = argv[1];
+    return argv[1];
+}
+
 /* What ERROR, SIGNAL and WARN make of their arguments, or 0 after failing.
  * A condition is itself. A string is the control string of a condition of
  * the simple type, and what FORMAT makes of it and of the arguments is
- * what the condition says. The name of a type goes to MAKE-CONDITION
- * (lisp/boot.lisp) with the arguments, which name slots and give their
- * values. */
+ * what the condition says. A function stands for a control string, as it
+ * does for FORMAT (issue #469): FORMAT in Lisp calls it one time, here,
+ * and the condition keeps the text. The name of a type goes to
+ * MAKE-CONDITION (lisp/boot.lisp) with the arguments, which name slots and
+ * give their values. */
 static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
 {
     lisp cl = lisp_roots.common_lisp, datum = argv[0] = lisp_plain(argv[0]), said, beyond, arguments = NIL;
 
     if (lisp_is(datum, LISP_CONDITION) && argc == 1)
         return datum;
-    if (lisp_is(datum, LISP_STRING)) {
+    if (lisp_is(datum, LISP_STRING) || is_function(datum)) {
         struct lisp_print_how plain;
         unsigned bound = lisp_bound();
 
@@ -5671,7 +5729,9 @@ static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
         lisp_print_plainly(&plain, 1);
         if (!lisp_print_bind(&plain))
             return 0;
-        if (!(said = format_string(&argv[0], argc - 1, argv + 1, &beyond)) && beyond)
+        if (!lisp_is(datum, LISP_STRING))
+            said = format_in_lisp(argc, argv, datum);
+        else if (!(said = format_string(&argv[0], argc - 1, argv + 1, &beyond)) && beyond)
             said = format_in_lisp(argc, argv, beyond);
         lisp_unbind(bound);
         if (!said)
@@ -5686,7 +5746,15 @@ static lisp condition_of(unsigned argc, lisp *argv, lisp simple)
         datum = lisp_apply(lisp_symbol_in(cl, "MAKE-CONDITION", 1), argc, argv);
         return lisp_unwinding() ? 0 : datum;
     }
-    lisp_fail("~S is not a condition, nor the name of a type of one, nor a string to make one of", datum);
+    /* A TYPE-ERROR for what can be none of them (issue #492). A condition that came with arguments and NIL
+     * are of the type that is wanted: each stays an error of no special type. */
+    if (lisp_is(datum, LISP_CONDITION) || lisp_is_symbol(datum))
+        lisp_fail("~S is not a condition, nor the name of a type of one, nor a string or a function to make one of",
+                  datum);
+    else
+        lisp_type_error(datum, lisp_type("(OR STRING FUNCTION SYMBOL CONDITION)"),
+                        "~S is not a condition, nor the name of a type of one, nor a string or a function to make one of",
+                        datum);
     return 0;
 }
 
@@ -6006,7 +6074,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%SET-CHAR", p_set_char, 3, 3 },
     { "%MAKE-STRING", p_make_string, 2, 2 },
     { "AREF", p_aref, 1, LISP_MANY },
-    { "SVREF", p_aref, 2, 2 },
+    { "SVREF", p_svref, 2, 2 },
     { "%SET-AREF", p_set_aref, 2, LISP_MANY },
     { "%ARRAY-REF", p_array_ref, 2, 2 },
     { "%ARRAY-SET", p_array_set, 3, 3 },
@@ -6106,6 +6174,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%MAKE-CONDITION", p_make_condition, 3, 3 },
     { "%CONDITION-TYPE", p_condition_type, 1, 1 },
     { "%CONDITION-SLOTS", p_condition_slots, 1, 1 },
+    { "%SET-CONDITION-SLOTS", p_set_condition_slots, 2, 2 },
     { "%ROOM", p_room, 0, 0 },
     { "%COLLECT", p_collect, 0, 0 },
     { "%COLLECT-EVERY", p_collect_every, 1, 1 },
@@ -6131,6 +6200,8 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CLARA:WAIT-EVENT", lisp_p_wait_event, 1, 2 },
     { "CLARA:VARIABLE-KIND", lisp_p_variable_kind, 1, 1 },
     { "%MARK-SYMBOL-MACRO", lisp_p_mark_symbol_macro, 1, 1 },
+    { "%MARK-DECLARATION", lisp_p_mark_declaration, 1, 1 },
+    { "%KNOWN-DECLARATION", lisp_p_known_declaration, 1, 1 },
     { "CLARA:BACKTRACE", lisp_p_backtrace, 0, 0 },
     { "GET-INTERNAL-REAL-TIME", p_get_internal_real_time, 0, 0 },
     { "GET-INTERNAL-RUN-TIME", p_get_internal_run_time, 0, 0 },

@@ -365,6 +365,11 @@
       (cond ((and (stringp form) (consp (cdr body))))
             ((and (consp form) (eq (car form) 'declare))
              (dolist (declaration (cdr form))
+               ;; a declaration that this system does not know gets a warning (lisp/boot.lisp, issue #623)
+               #+clara
+               (unless (and (consp declaration)
+                            (or (consp (car declaration)) (cl::%known-declaration (car declaration))))
+                 (cl::%unknown-declaration declaration))
                (when (and (consp declaration) (member (car declaration) '(notinline inline)))
                  (dolist (name (cdr declaration))
                    (when (or (symbolp name) (setf-name-p name))

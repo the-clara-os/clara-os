@@ -1082,6 +1082,8 @@
   (:shadow "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"))
 
 (defun clara.trim-tests::%substring (string start end) (subseq string start end))
+(defun clara.trim-tests::%type-error (datum expected control &rest arguments)
+  (error 'simple-type-error :datum datum :expected-type expected :format-control control :format-arguments arguments))
 
 (let* ((text (file-text "lisp/boot.lisp"))
        (start (search (format nil "~%(defun %trim ") text))
@@ -2720,7 +2722,9 @@
             (failed "(typep object '~A) for ~A~%   lisp/clos.lisp answers ~S~%   and SBCL ~S" type objects mine others)))))))
 
 ;; Where the types of lisp/clos.lisp are not SBCL's, on purpose or for what is not there yet, they
-;; are asked alone: a string is a vector of characters and nothing else; a MEMBER is held against a
+;; are asked alone: a string is a vector of characters or a vector of nothing since 0.0.248 (#613),
+;; so the three questions about strings have the answer of SBCL, which has it for its base strings;
+;; a MEMBER is held against a
 ;; function of SATISFIES and against KEYWORD object by object, where SBCL does not know; a range of
 ;; REAL or RATIONAL is known for its integers only, and an array that is no vector by how many
 ;; dimensions it has and not by how long each is, so some questions about either are not known
@@ -2730,7 +2734,7 @@
          (answer-of text *ours*))
        (theirs (text)
          (answer-of text *theirs*)))
-  (check '("((T T) (T T) (T T) (T T) (NIL T))")
+  (check '("((NIL T) (NIL T) (NIL T) (T T) (NIL T))")
          (ours "(list (sub 'string '(vector character)) (sub '(string 3) '(vector character 3)) (sub 'string '(array character (*)))
                       (sub '(member 2 4) '(satisfies evenp)) (sub '(member a :b) 'keyword))"))
   (check '("((NIL T) (NIL T) (NIL T) (NIL NIL) (NIL NIL))")
