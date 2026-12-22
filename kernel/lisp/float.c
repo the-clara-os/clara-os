@@ -493,13 +493,14 @@ static void integer_subtract(struct integer *a, const struct integer *b)
 
 /* The float that the digits of a token spell: lisp_number_syntax (read.c)
  * has said that it is one, [sign] [digits] [. [digits]] [letter [sign]
- * digits], with the letter in upper case. E, S and F are for a single
- * float, as no letter is, D and L for a double one, which is how SBCL
- * reads them. The float is the nearest one to the number that is written,
+ * digits], with the letter in upper case. S and F are for a single float,
+ * D and L for a double one, and an E or no letter for the kind that USUAL
+ * says, true for a double one: what *READ-DEFAULT-FLOAT-FORMAT* names
+ * (issue #408). The float is the nearest one to the number that is written,
  * whatever the count of its digits: the digits are a whole number, which
  * is multiplied by a power of ten or divided by one, exactly, and the
  * first sixty-four bits of that go to pack with a mark for the rest. */
-enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int *wide, uint64_t *bits)
+enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int usual, int *wide, uint64_t *bits)
 {
     enum { FAR = 400 }; /* as many places before the point, or after it, are outside both formats by a long way */
     struct parts p = { 0, 0, 0 };
@@ -507,7 +508,7 @@ enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, in
     uint64_t i = 0;
     int digits = 0, after = 0, point = 0, power = 0, power_negative = 0, apart;
 
-    *wide = 0;
+    *wide = usual;
     integer_set(&number, 0);
     if (i < length && (token[i] == '+' || token[i] == '-'))
         p.negative = token[i++] == '-';
@@ -523,7 +524,8 @@ enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, in
         }
     }
     if (i < length) {
-        *wide = token[i] == 'D' || token[i] == 'L';
+        if (token[i] != 'E')
+            *wide = token[i] == 'D' || token[i] == 'L';
         i++;
         if (i < length && (token[i] == '+' || token[i] == '-'))
             power_negative = token[i++] == '-';
@@ -727,11 +729,13 @@ static unsigned shortest(int wide, uint64_t bits, char *digits, int *power)
 /* A float as SBCL writes it, which reads back as the same float: 0.001,
  * 1234567.0 and whatever lies between them with every digit in its place,
  * and anything smaller or larger with one digit before the point and a
- * power of ten after an e, 1.0e-4 and 1.2345678e7. A double float has a d
- * there, and d0 where a single one has nothing, since a number without a
- * letter is read as a single one. Returns how many characters that is; the
- * longest is a double float below a thousandth, 24 of them. */
-unsigned lisp_float_text(int wide, uint64_t bits, char *text)
+ * power of ten after an e, 1.0e-4 and 1.2345678e7. That is a float of the
+ * kind that USUAL says, true for a double one, which is the kind that a
+ * number without a letter is read as (*READ-DEFAULT-FLOAT-FORMAT*, issue
+ * #408). A float of the other kind has its own letter there, a d or an f,
+ * and d0 or f0 where the first has nothing. Returns how many characters
+ * that is; the longest is a double float below a thousandth, 24 of them. */
+unsigned lisp_float_text(int wide, uint64_t bits, int usual, char *text)
 {
     char digits[20];
     unsigned count, length = 0;
@@ -765,11 +769,11 @@ unsigned lisp_float_text(int wide, uint64_t bits, char *text)
             text[length++] = '0';
     }
     shown = plain ? 0 : power - 1;
-    if (wide || shown) {
+    if (wide != usual || shown) {
         char number[8];
         unsigned n = 0, size = shown < 0 ? (unsigned)-shown : (unsigned)shown;
 
-        text[length++] = wide ? 'd' : 'e';
+        text[length++] = wide == usual ? 'e' : wide ? 'd' : 'f';
         if (shown < 0)
             text[length++] = '-';
         do

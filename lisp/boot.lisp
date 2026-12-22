@@ -115,6 +115,7 @@
           make-string-input-stream with-input-from-string with-open-stream
           read-char unread-char peek-char read-char-no-hang listen clear-input read-line
           read read-preserving-whitespace read-from-string *read-eval* *read-suppress* *read-base*
+          *read-default-float-format*
           read-delimited-list *readtable* readtable readtablep copy-readtable readtable-case
           set-macro-character get-macro-character make-dispatch-macro-character
           set-dispatch-macro-character get-dispatch-macro-character set-syntax-from-char
@@ -495,7 +496,12 @@
 (defun ninth (list) (car (cddddr (cddddr list))))
 (defun tenth (list) (cadr (cddddr (cddddr list))))
 
-(defun endp (list) (null list))
+;; ENDP is true of NIL and false of a cons. Anything else is no list, and a
+;; TYPE-ERROR (issue #492).
+(defun endp (list)
+  (cond ((null list) t)
+        ((consp list) nil)
+        (t (%type-error list 'list "ENDP wants a list, and ~S is not one" list))))
 
 ;;; The variables of the printer, and the base of the reader
 ;;;
@@ -538,6 +544,12 @@
 ;; #b, #o, #x and #nr in its own base. The reader asks at the start of
 ;; every form (kernel/lisp/read.c).
 (defvar *read-base* 10)
+;; The kind of float that a number with no letter is, or with an E, and
+;; that is written without a letter (issue #408, since 0.0.249):
+;; SINGLE-FLOAT or SHORT-FLOAT for a single float, DOUBLE-FLOAT or
+;; LONG-FLOAT for a double one. The reader and the printer ask the
+;; variable (lisp_float_usual, kernel/lisp/read.c).
+(defvar *read-default-float-format* 'single-float)
 
 ;; What a condition says is for a person, and is read wherever the
 ;; condition ends up: at a prompt, in a log, in another thread. It is made
@@ -667,6 +679,8 @@
       (setq tail list list next))))
 
 (defun copy-list (list)
+  (unless (listp list)
+    (%type-error list 'list "COPY-LIST copies a list, and ~S is not one" list))
   (let* ((head (list nil)) (tail head))
     (do () ((atom list) (rplacd tail list) (cdr head))
       (setq tail (cdr (rplacd tail (list (car list))))
@@ -688,7 +702,7 @@
     (do ((rest lists (cdr rest))) ((null rest) result)
       (let ((list (car rest)))
         (when (and list (atom list) (cdr rest))
-          (error "NCONC joins lists, and ~S is none" list))
+          (%type-error list 'list "NCONC joins lists, and ~S is none" list))
         (if end
             (rplacd end list)
             (setq result list))
@@ -1198,7 +1212,9 @@
          ;; A list is walked once, and its length is nobody's business. That
          ;; it has not got the whole part shows when the walk comes to its
          ;; end before the part's, and never when what is looked for came
-         ;; first: a program may name an end that is past the list.
+         ;; first: a program may name an end that is past the list. A walk
+         ;; that stops at an end which is not NIL has no list in its hands,
+         ;; and that end is the datum of a TYPE-ERROR (issue #335).
          (unless (or (and (eq start 0) (null end))
                      (and (integerp start) (>= start 0)
                           (or (null end) (and (integerp end) (>= end start)))))
@@ -1206,8 +1222,11 @@
          (let ((index 0) (found nil) (found-at nil) (passed 0) (backwards (and count from-end)))
            (do ((rest sequence (cdr rest)))
                ((or (atom rest) (and end (>= index end)))
-                (if (< index (or end start)) ; the list ended first, and INDEX is its length
-                    (%no-part sequence start end index (or end index))))
+                (cond ((and rest (atom rest) (not (and end (>= index end))))
+                       (%type-error rest 'list "~A wants a list that ends with NIL, and ~S ends with ~S"
+                                    name sequence rest))
+                      ((< index (or end start)) ; the list ended first, and INDEX is its length
+                       (%no-part sequence start end index (or end index)))))
              (cond ((< index start))
                    ;; COUNT from the end: the elements of the part are kept, the last one first.
                    (backwards (setq found (cons (car rest) found)))
@@ -1786,6 +1805,11 @@
 ;; refused, and so is a size that the type does not allow: the 3 of
 ;; (VECTOR T 3), the none of NULL, the one or more of CONS. A size of NIL
 ;; is one that is not known yet, and only the type is looked at.
+;;
+;; A type that is none of the names is SUBTYPEP's to say, once
+;; lisp/clos.lisp is loaded (issue #501, since 0.0.252): a class, a type
+;; of DEFTYPE's, (ARRAY T (*)), an OR of types. %KIND-ASKED is that file's,
+;; and gives the kind, or NIL for a type that names no kind of sequence.
 (defun %kind (name type size)
   (let* ((word (if (consp type) (car type) type))
          (rest (if (consp type) (cdr type)))
@@ -1805,14 +1829,15 @@
                        ((eq word 'vector) (cadr rest))
                        ((eq kind 'list) nil)
                        (t (car rest)))))
-    (unless kind
-      (%type-error type '(member list vector string)
-                   "~A makes a list, a vector or a string, and the type ~S names none of them" name type))
-    (unless (or (null size)
-                (if (eq word 'cons) (> size 0) (or (null wanted) (eq wanted '*) (eql wanted size))))
-      (%type-error size (if (eq word 'cons) '(integer 1) (list 'eql wanted))
-                   "~A cannot make a ~S of ~S elements" name type size))
-    kind))
+    (cond (kind
+           (unless (or (null size)
+                       (if (eq word 'cons) (> size 0) (or (null wanted) (eq wanted '*) (eql wanted size))))
+             (%type-error size (if (eq word 'cons) '(integer 1) (list 'eql wanted))
+                          "~A cannot make a ~S of ~S elements" name type size))
+           kind)
+          ((if (fboundp '%kind-asked) (%kind-asked name type size)))
+          (t (%type-error type '(member list vector string)
+                          "~A makes a list, a vector or a string, and the type ~S names none of them" name type)))))
 
 (defun make-sequence (type size &key (initial-element nil given))
   (let ((kind (%kind 'make-sequence type (%size 'make-sequence size))))
@@ -2309,7 +2334,8 @@
 ;; itself and no copy of it, as in SBCL.
 (defun %trim (name bag string left right)
   (unless (or (listp bag) (vectorp bag))
-    (error "~A takes the characters to take off as a list, a string or a vector, and ~S is none" name bag))
+    (%type-error bag 'sequence "~A takes the characters to take off as a list, a string or a vector, and ~S is none"
+                 name bag))
   (let* ((string (string string)) (start 0) (end (length string)))
     (if left
         (do () ((or (= start end) (not (find (char string start) bag :test #'char=))))
@@ -2403,9 +2429,9 @@
 ;; string holds: an integer that no fixnum holds comes out a bignum.
 (defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
   (unless (stringp string)
-    (error "PARSE-INTEGER takes a string, and ~S is not one" string))
+    (%type-error string 'string "PARSE-INTEGER takes a string, and ~S is not one" string))
   (unless (and (integerp radix) (<= 2 radix 36))
-    (error "PARSE-INTEGER takes a radix, an integer from 2 to 36, and ~S is not one" radix))
+    (%type-error radix '(integer 2 36) "PARSE-INTEGER takes a radix, an integer from 2 to 36, and ~S is not one" radix))
   (let* ((end (%part-end string start end))
          (index (%past-blanks string start end))
          (minus (and (< index end) (char= (char string index) #\-)))
@@ -2433,10 +2459,16 @@
 ;; a string with: a program gets the same string here and there. There is
 ;; one kind of character, so :ELEMENT-TYPE can only name a type of
 ;; characters, and changes nothing.
-(defun make-string (length &key (initial-element (code-char 0)) (element-type 'character))
-  (unless (eq (upgraded-array-element-type element-type) 'character)
-    (error "MAKE-STRING makes a string of characters, and ~S is no type of them" element-type))
-  (%make-string length initial-element))
+;; The element type NIL makes a vector of that type, which is a string that
+;; holds nothing (issue #613).
+(defun make-string (length &key (initial-element (code-char 0) elementp) (element-type 'character))
+  (let ((kind (upgraded-array-element-type element-type)))
+    (cond ((eq kind 'character) (%make-string length initial-element))
+          ((null kind)
+           (if elementp
+               (make-array length :element-type nil :initial-element initial-element)
+               (make-array length :element-type nil)))
+          (t (error "MAKE-STRING makes a string of characters, and ~S is no type of them" element-type)))))
 
 ;;; Arrays
 ;;;
@@ -2592,6 +2624,11 @@
     (let* ((elements (cond (to (%displaced 'make-array to offset kind total))
                            ((eq kind 'character)
                             (%make-string total (%filling 'make-array kind elementp element)))
+                           ;; A vector of the element type NIL is a string that holds nothing (issue #613):
+                           ;; its places lie in a string, which no program reads or writes.
+                           ((and vector (null kind))
+                            (%filling 'make-array kind elementp element)
+                            (%make-string total (code-char 0)))
                            (t (%make-vector total (%filling 'make-array kind elementp element)))))
            (array (if (and vector (member kind '(t character)) (not fill-pointer) (not adjustable) (not to))
                       elements
@@ -3208,6 +3245,55 @@
                           (t `(setf ,read ,store)))
                     read))))))
 
+;; Three places that the standard names have an expander of the language's
+;; own (issue #616, since 0.0.250).
+;;
+;; (values place...) is as many places as it has, written together (CLHS
+;; 5.1.2.3): the forms inside every place are evaluated first, in order,
+;; then the form with the new values, and each place takes one of them, or
+;; NIL when the form has fewer. A place inside that takes more values than
+;; one, which another (VALUES ...) does, takes one here and NIL for its
+;; others. The SETF gives the values that the places took.
+(define-setf-expander values (&rest places &environment environment)
+  (let ((temps nil) (forms nil) (stores nil) (writers nil) (readers nil))
+    (dolist (place places)
+      (multiple-value-bind (more-temps more-forms more-stores writer reader) (get-setf-expansion place environment)
+        (setq temps (append temps more-temps (cdr more-stores))
+              forms (append forms more-forms (mapcar (lambda (store) (declare (ignore store)) nil) (cdr more-stores)))
+              stores (append stores (list (if more-stores (car more-stores) (gensym))))
+              writers (append writers (list writer))
+              readers (append readers (list reader)))))
+    (values temps forms stores (cons 'values writers) (cons 'values readers))))
+
+;; (the type place) is the place inside it (CLHS 5.1.2.4), and the new
+;; value stands in a THE of the type.
+(define-setf-expander the (type place &environment environment)
+  (multiple-value-bind (temps forms stores writer reader) (get-setf-expansion place environment)
+    (values temps forms stores
+            `(multiple-value-bind ,stores (the ,type (values ,@stores)) ,writer)
+            `(the ,type ,reader))))
+
+;; (apply #'name argument... list) is the place (name argument... and the
+;; elements of the list) (CLHS 5.1.2.5), for a function that is named with
+;; #'. The standard asks for AREF, BIT and SBIT. Here it is any name whose
+;; place a function writes: the one that DEFSETF named, which takes the
+;; new value last, or the function (SETF name), which takes it first.
+(define-setf-expander apply (&whole place function &rest arguments &environment environment)
+  (if (not (and (consp function) (eq (car function) 'function) (consp (cdr function)) (null (cddr function))
+                (symbolp (cadr function)) arguments))
+      (error "SETF takes a place (APPLY #'name ...), and ~S has no name there, or nothing behind it" place))
+  (let* ((name (cadr function)) (temps (%gensyms arguments)) (new (gensym))
+         (writer (%known name environment '%writer)))
+    (if (or (%known name environment '%expander) (%known name environment '%inside)
+            (%known name environment '%deposits) (and (eq name 'getf) (not (%local-in 'getf environment)))
+            (and writer (or (not (fboundp writer)) (macro-function writer) (special-operator-p writer))))
+        (error "SETF does not know the place ~S: no function writes the place of ~S" place name))
+    (values temps arguments (list new)
+            (if writer
+                `(apply (function ,writer) (append (list* ,@temps) (list ,new)))
+                `(apply (function (setf ,name)) ,new ,@temps))
+            `(apply (function ,name) ,@temps))))
+
 ;; (define-modify-macro name lambda-list function): a macro that reads a
 ;; place, calls the function with what it holds and with the arguments
 ;; that the lambda list takes, and writes what comes of it back, as INCF
@@ -3227,6 +3313,26 @@
          (list 'let* bindings
                (list 'setf read (list* ',function read ,@(reverse arguments) ,rest)))))))
 
+;; The variables for what a place holds, or for what it is given: one, and
+;; for a place with an expander as many as that has stores, which is
+;; another count for (VALUES place...). %BOUND binds them to the values of
+;; a form around forms, innermost for the last place, and %GIVEN is the
+;; form that hands them to a SETF of the place.
+(defun %value-names (read)
+  (if (and (consp read) (eq (car read) '%expanded-place))
+      (%gensyms (caddr read))
+      (list (gensym))))
+
+(defun %bound (names forms body)
+  (do ((names (reverse names) (cdr names)) (forms (reverse forms) (cdr forms)))
+      ((null names) body)
+    (setq body (list (if (and (car names) (null (cdar names)))
+                         `(let ((,(caar names) ,(car forms))) ,@body)
+                         `(multiple-value-bind ,(car names) ,(car forms) ,@body))))))
+
+(defun %given (names)
+  (if (and names (null (cdr names))) (car names) (cons 'values names)))
+
 ;; PSETF is SETF with every value made before any place is written.
 (defmacro psetf (&rest pairs &environment environment)
   (let ((places nil) (forms nil))
@@ -3236,10 +3342,11 @@
       (setq places (append places (list (car rest)))
             forms (append forms (list (cadr rest)))))
     (multiple-value-bind (bindings reads) (%places places environment)
-      (let ((values (%gensyms forms)))
-        `(let* (,@bindings ,@(mapcar #'list values forms))
-           ,@(mapcar (lambda (read value) `(setf ,read ,value)) reads values)
-           nil)))))
+      (let ((values (mapcar #'%value-names reads)))
+        `(let* ,bindings
+           ,@(%bound values forms
+                     `(,@(mapcar (lambda (read names) `(setf ,read ,(%given names))) reads values)
+                       nil)))))))
 
 ;; MULTIPLE-VALUE-SETQ gives each variable one of the values of a form,
 ;; and answers the first of them. A name that SYMBOL-MACROLET made stands
@@ -3260,24 +3367,26 @@
 ;; the value of the first.
 (defmacro rotatef (&rest places &environment environment)
   (multiple-value-bind (bindings reads) (%places places environment)
-    (let ((values (%gensyms reads)))
-      `(let* (,@bindings ,@(mapcar #'list values reads))
-         ,@(mapcar (lambda (read value) `(setf ,read ,value))
-                   reads (append (cdr values) (list (car values))))
-         nil))))
+    (let ((values (mapcar #'%value-names reads)))
+      `(let* ,bindings
+         ,@(%bound values reads
+                   `(,@(mapcar (lambda (read names) `(setf ,read ,(%given names)))
+                               reads (append (cdr values) (list (car values))))
+                     nil))))))
 
 ;; SHIFTF does the same but for the last place, which gets a new value,
 ;; the last of the forms, and gives what the first place held.
 (defmacro shiftf (place &rest more &environment environment)
-  (let ((places (cons place (reverse (cdr (reverse more))))) (new (gensym)))
+  (let ((places (cons place (reverse (cdr (reverse more))))))
     (if (null more)
         (error "SHIFTF takes a place and a new value, and ~S has none" place))
     (multiple-value-bind (bindings reads) (%places places environment)
-      (let ((values (%gensyms reads)))
-        `(let* (,@bindings ,@(mapcar #'list values reads) (,new ,(car (last more))))
-           ,@(mapcar (lambda (read value) `(setf ,read ,value))
-                     reads (append (cdr values) (list new)))
-           ,(car values))))))
+      (let* ((values (mapcar #'%value-names reads)) (news (%value-names (car (last reads)))))
+        `(let* ,bindings
+           ,@(%bound (append values (list news)) (append reads (list (car (last more))))
+                     `(,@(mapcar (lambda (read names) `(setf ,read ,(%given names)))
+                                 reads (append (cdr values) (list news)))
+                       ,(%given (car values)))))))))
 
 (defun %set-car (cons value) (rplaca cons value) value)
 (defun %set-cdr (cons value) (rplacd cons value) value)
@@ -3483,13 +3592,50 @@
 ;;; PROCLAIM takes a declaration for the whole world and DECLAIM is the
 ;;; macro for it, which does not evaluate what it is given. Both make a
 ;;; variable special everywhere, as DEFVAR does, and pass over the rest.
+;;;
+;;; The rest is what the standard names, which does nothing here, the
+;;; name of a type, which stands for (TYPE name ...), and a name that
+;;; (PROCLAIM '(DECLARATION name)) made a declaration. Any other
+;;; declaration gets a STYLE-WARNING, in a DECLARE and in a PROCLAIM
+;;; (issue #623, since 0.0.255), one time for each name: a body is read
+;;; every time that it runs, and the warning is not for every time. It is
+;;; a STYLE-WARNING so that a file with such a declaration compiles all
+;;; the same (COMPILE-FILE's third value). The evaluator and the compiler
+;;; ask %UNKNOWN-DECLARATION, which is defined where WARN is, below, and
+;;; a name that says nothing more carries a mark that the evaluator sees
+;;; (%MARK-DECLARATION, kernel/lisp/eval.c).
+;;;
+;;; A name is not the name of a declaration and the name of a type: the
+;;; four forms that define a type refuse a name that DECLARATION was
+;;; given (%NO-DECLARATION), and DECLARATION refuses the name of a type.
+(defun %no-declaration (name what)
+  (if (and (symbolp name) (get name '%declaration))
+      (error "~A cannot define ~S: it is the name of a declaration, and a name is not that and the name of a type"
+             what name))
+  name)
+
+(defun %names-type (name)
+  (if (fboundp '%type-name-p)
+      (%type-name-p name)
+      (or (get name '%structure) (get name '%condition))))
+
 (defun proclaim (declaration)
-  (unless (and (consp declaration) (symbolp (car declaration)))
+  (unless (and (consp declaration) (or (symbolp (car declaration)) (consp (car declaration))))
     (error "PROCLAIM takes a declaration, a list that begins with its name, and ~S is none" declaration))
   ;; a declaration is a list to its end, whatever it declares
   (do ((rest declaration (cdr rest))) ((atom rest))
     (when (and (cdr rest) (atom (cdr rest)))
       (%type-error (cdr rest) 'list "PROCLAIM takes a declaration, a list, and ~S ends in ~S" declaration (cdr rest))))
+  (when (eq (car declaration) 'declaration)
+    (dolist (name (cdr declaration))
+      (unless (symbolp name)
+        (error "the name of a declaration is a symbol, and ~S is none" name))
+      (if (and name (not (get name '%declaration)) (%names-type name))
+          (error "PROCLAIM cannot make ~S the name of a declaration: it is the name of a type" name))
+      (%put name '%declaration t)
+      (%mark-declaration name)))
+  (if (and (symbolp (car declaration)) (not (%known-declaration (car declaration))) (fboundp '%unknown-declaration))
+      (%unknown-declaration declaration))
   (when (eq (car declaration) 'special)
     (dolist (name (cdr declaration))
       (unless (symbolp name)
@@ -4151,6 +4297,8 @@
   (let ((form (%defstruct (if (consp name) (car name) name)
                           (if (consp name) (cdr name))
                           (if (stringp (car slots)) (cdr slots) slots))))
+    ;; a name that is a declaration's is not a type's as well (issue #623)
+    (setq form `(progn (%no-declaration ',(if (consp name) (car name) name) 'defstruct) ,form))
     (if (stringp (car slots))
         `(prog1 ,form
            (setf (documentation ',(if (consp name) (car name) name) 'structure) ,(car slots)))
@@ -4204,7 +4352,7 @@
           ((stringp report) report)
           ((eq report '%said)
            (let ((control (getf values 'format-control)))
-             (if (stringp control)
+             (if (or (stringp control) (functionp control)) ; a function stands for a control string (issue #469)
                  (%plainly (apply #'format nil control (getf values 'format-arguments))))))
           (t (let ((condition (%make-condition type nil values)))
                (%plainly
@@ -4284,6 +4432,7 @@
             ((not (eq (car option) :documentation))
              (error "DEFINE-CONDITION with ~S, which is not here yet" (car option)))))
     `(progn
+       (%no-declaration ',name 'define-condition)
        (%put ',name '%condition
              (list ',(or parents '(condition)) ,@(mapcar #'%slot-form slots)))
        (%put ',name '%report ,report)
@@ -4538,7 +4687,7 @@
       stream
       (let ((end (and (%stream-p stream) (%leads-to stream t))))
         (unless (and end (%stream-write end))
-          (if (and end (%bytes-p end))
+          (if (and end (%bytes-p end t))
               (error "~S is a stream of bytes: WRITE-BYTE and WRITE-SEQUENCE write to it, and nothing writes characters there"
                      stream))
           (%type-error stream '(and stream (satisfies output-stream-p))
@@ -4555,7 +4704,7 @@
       stream
       (let ((end (and (%stream-p stream) (%leads-to stream nil))))
         (unless (and end (or (%stream-read end) (%stream-text end)))
-          (if (and end (%bytes-p end))
+          (if (and end (%bytes-p end nil))
               (error "~S is a stream of bytes: READ-BYTE and READ-SEQUENCE read from it, and nothing reads characters there"
                      stream))
           (%type-error stream '(and stream (satisfies input-stream-p))
@@ -4807,17 +4956,17 @@
 ;; and FORCE-OUTPUT write the file as it stands, and the stream stays open
 ;; (%WRITE-NOW, below).
 (defun finish-output (&optional stream)
-  (or (%bytes-p stream) (%output stream))
+  (or (%bytes-p stream t) (%output stream))
   (%write-now stream)
   nil)
 
 (defun force-output (&optional stream)
-  (or (%bytes-p stream) (%output stream))
+  (or (%bytes-p stream t) (%output stream))
   (%write-now stream)
   nil)
 
 (defun clear-output (&optional stream)
-  (or (%bytes-p stream) (%output stream))
+  (or (%bytes-p stream t) (%output stream))
   nil)
 
 (defun make-string-output-stream (&key element-type)
@@ -5101,10 +5250,11 @@
 ;; The elements of SEQUENCE from START to END are the next characters of
 ;; the stream, as far as it has any: the place behind the last one that was
 ;; put there. The stream is waited for until the part is full or the stream
-;; is at its end. A stream of bytes gives its integers (%READ-BYTES).
+;; is at its end. A stream of bytes gives its integers (%READ-BYTES), and
+;; so does a stream that reads from one.
 (defun read-sequence (sequence stream &key (start 0) end)
   (let ((end (%part-end (%sequence 'read-sequence sequence) start end)))
-    (if (%bytes-p stream)
+    (if (%bytes-p stream nil)
         (%read-bytes sequence stream start end)
         (let ((stream (%input (%the-stream stream))) (index start))
           (loop
@@ -5120,11 +5270,11 @@
 
 ;; The elements of SEQUENCE from START to END, which are characters, are
 ;; written to the stream. A stream of bytes takes integers
-;; (%WRITE-BYTES-OF).
+;; (%WRITE-BYTES-OF), and so does a stream that writes to one.
 (defun write-sequence (sequence stream &key (start 0) end)
   (let ((end (%part-end (%sequence 'write-sequence sequence) start end)))
     (%the-stream stream)
-    (cond ((%bytes-p stream)
+    (cond ((%bytes-p stream t)
            (%write-bytes-of sequence stream start end))
           ((stringp sequence)
            (if (and (eql start 0) (= end (length sequence)))
@@ -5343,11 +5493,13 @@
             ((%stream-read end) t)))))
 
 ;; A stream gives and takes characters, and a stream of bytes the integers
-;; that OPEN was asked for, in the size that a file keeps them in.
+;; that OPEN was asked for, in the size that a file keeps them in. A stream
+;; that stands for others says what the one that it reads from now gives,
+;; or the one that it writes to takes (%BYTE-END).
 (defun stream-element-type (stream)
   (%the-stream stream)
-  (let ((file (%file-stream stream)))
-    (if (and file (aref (%stream-of file) 1))
+  (let ((file (or (%byte-end stream nil) (%byte-end stream t))))
+    (if file
         (%element-type (%stream-of file))
         'character)))
 
@@ -5692,10 +5844,11 @@
 (defvar *read-suppress* nil)
 
 ;; The variables that say how the reader reads and the printer writes, as
-;; the standard has them when a Lisp starts. Of its twenty-one there are
-;; twenty here. *PACKAGE* is COMMON-LISP-USER while the forms of the body
-;; run, *READTABLE* is the standard readtable, *READ-EVAL* is T,
-;; *READ-SUPPRESS* is NIL, and *READ-BASE* and *PRINT-BASE* are 10. The
+;; the standard has them when a Lisp starts, all twenty-one of them.
+;; *PACKAGE* is COMMON-LISP-USER while the forms of the body run,
+;; *READTABLE* is the standard readtable, *READ-EVAL* is T,
+;; *READ-SUPPRESS* is NIL, *READ-BASE* and *PRINT-BASE* are 10, and
+;; *READ-DEFAULT-FLOAT-FORMAT* is SINGLE-FLOAT (issue #408). The
 ;; printer's other nine are as they are when the system starts, but for
 ;; one: *PRINT-READABLY* is T, so the body writes what reads back or fails
 ;; with PRINT-NOT-READABLE. That is what the macro is for: a text that is
@@ -5705,8 +5858,6 @@
 ;; *PRINT-MISER-WIDTH* and *PRINT-RIGHT-MARGIN* are NIL, and
 ;; *PRINT-PPRINT-DISPATCH* is the table that the pretty printer begins
 ;; with, which SET-PPRINT-DISPATCH refuses to change.
-;; What one more would say, this reader does in the standard's way
-;; whatever is bound: a float with no letter is a single one (issue #408).
 (defmacro with-standard-io-syntax (&body body)
   `(let ((*package* (find-package "COMMON-LISP-USER"))
          (*print-array* t)
@@ -5725,6 +5876,7 @@
          (*print-readably* t)
          (*print-right-margin* nil)
          (*read-base* 10)
+         (*read-default-float-format* 'single-float)
          (*read-eval* t)
          (*read-suppress* nil)
          (*readtable* %standard-readtable))
@@ -7307,6 +7459,10 @@
 
 ;; The stream of bytes that STREAM is, or leads to through synonym streams
 ;; and two-way streams, for WHO to read from or, with OUTPUT, to write to.
+;; A stream that stands for several others is given back as it is: a
+;; concatenated stream or an echo stream to read from, a broadcast stream
+;; or an echo stream to write to. READ-BYTE and WRITE-BYTE hand the byte
+;; on to its streams, which say what they are (issue #590, since 0.0.254).
 (defun %byte-stream (stream output who)
   (let ((steps 0))
     (loop
@@ -7319,8 +7475,14 @@
                (setq stream (if output (cdr (%stream-of stream)) (car (%stream-of stream)))))
               (t (return))))
       (setq steps (1+ steps)))
-    (let ((state (if (eq (%stream-kind stream) 'file-stream) (%stream-of stream))))
-      (cond ((not (and state (aref state 1)))
+    (let* ((kind (%stream-kind stream))
+           (state (if (eq kind 'file-stream) (%stream-of stream))))
+      (cond ((or (eq kind 'echo-stream) (eq kind (if output 'broadcast-stream 'concatenated-stream)))
+             (unless (%stream-open stream)
+               (error (if output
+                          "a stream that is closed takes nothing more"
+                          "a stream that is closed gives nothing more"))))
+            ((not (and state (aref state 1)))
              (error "~A ~A a stream of bytes, which OPEN makes with an :ELEMENT-TYPE such as (UNSIGNED-BYTE 8), and ~S is not one"
                     who (if output "writes to" "reads from") stream))
             ((not (%stream-open stream))
@@ -7332,16 +7494,56 @@
                     who (if output "writes to" "reads from") (if output ":OUTPUT" ":INPUT") stream))))
     stream))
 
-;; Does STREAM lead to a stream of bytes?
-(defun %bytes-p (stream)
-  (let ((file (%file-stream stream)))
-    (if (and file (aref (%stream-of file) 1)) t)))
+;; The stream of bytes that STREAM reads from now, or with OUTPUT writes
+;; to: the stream that OPEN made with a type of integers which STREAM is
+;; or stands for. A synonym stream stands for the stream of its variable,
+;; a two-way stream and an echo stream for the one of their two streams,
+;; a concatenated stream for the first of its streams that is not read to
+;; its end, and a broadcast stream for the last of its streams. NIL when
+;; that is no stream of bytes.
+(defun %byte-end (stream output)
+  (let ((steps 0))
+    (loop
+      (unless (and (%stream-p stream) (< steps 64))
+        (return nil))
+      (let ((kind (%stream-kind stream)) (of (%stream-of stream)))
+        (cond ((eq kind 'file-stream) (return (if (aref of 1) stream)))
+              ((eq kind 'synonym-stream) (setq stream (symbol-value of)))
+              ((or (eq kind 'two-way-stream) (eq kind 'echo-stream)) (setq stream (if output (cdr of) (car of))))
+              ((and (eq kind 'concatenated-stream) (not output)) (setq stream (car of)))
+              ((and (eq kind 'broadcast-stream) output) (setq stream (car (last of))))
+              (t (return nil))))
+      (setq steps (1+ steps)))))
+
+;; Does STREAM give bytes when it is read, or with OUTPUT take them?
+(defun %bytes-p (stream output)
+  (if (%byte-end stream output) t))
 
 ;; READ-BYTE gives the next integer of a stream of bytes. An integer of
-;; more than one byte has its lowest byte first in the file.
+;; more than one byte has its lowest byte first in the file. A
+;; concatenated stream gives the next integer of the first of its streams
+;; that has one, and an echo stream writes the integer that it read to
+;; its other stream.
 (defun read-byte (stream &optional (eof-error-p t) eof-value)
   (let* ((stream (%byte-stream stream nil 'read-byte))
-         (state (%stream-of stream))
+         (kind (%stream-kind stream)))
+    (cond ((eq kind 'concatenated-stream)
+           (loop
+             (let ((parts (%stream-of stream)))
+               (unless parts
+                 (return (%at-end stream eof-error-p eof-value)))
+               (let ((byte (read-byte (car parts) nil)))
+                 (if byte
+                     (return byte)
+                     (setf (%stream-of stream) (cdr parts)))))))
+          ((eq kind 'echo-stream)
+           (let ((byte (read-byte (car (%stream-of stream)) nil)))
+             (cond (byte (write-byte byte (cdr (%stream-of stream))))
+                   (t (%at-end stream eof-error-p eof-value)))))
+          (t (%read-file-byte stream eof-error-p eof-value)))))
+
+(defun %read-file-byte (stream eof-error-p eof-value)
+  (let* ((state (%stream-of stream))
          (width (aref state 1))
          (at (aref state 6)))
     (if (> (+ at width) (aref state 5))
@@ -7355,10 +7557,21 @@
               value)))))
 
 ;; WRITE-BYTE writes an integer at the place of a stream of bytes, over
-;; what is there or past the end.
+;; what is there or past the end. A broadcast stream writes it to each of
+;; its streams, and to nobody when it has none, and an echo stream to the
+;; stream that it writes to.
 (defun write-byte (byte stream)
   (let* ((stream (%byte-stream stream t 'write-byte))
-         (state (%stream-of stream))
+         (kind (%stream-kind stream)))
+    (cond ((eq kind 'broadcast-stream)
+           (dolist (part (%stream-of stream) byte)
+             (write-byte byte part)))
+          ((eq kind 'echo-stream)
+           (write-byte byte (cdr (%stream-of stream))))
+          (t (%write-file-byte byte stream)))))
+
+(defun %write-file-byte (byte stream)
+  (let* ((state (%stream-of stream))
          (width (aref state 1))
          (bits (* 8 width))
          (at (aref state 6))
@@ -7819,7 +8032,8 @@
         ((and (consp definition) (eq (car definition) 'lambda))
          (funcall (car %compiler) definition name))
         ((not (functionp definition))
-         (error "COMPILE takes a function or a LAMBDA form, and ~S is neither" definition))
+         (%type-error definition '(or function (cons (eql lambda)))
+                      "COMPILE takes a function or a LAMBDA form, and ~S is neither" definition))
         ((compiled-function-p definition) definition)
         (t (multiple-value-bind (form closure own) (function-lambda-expression definition)
              (if closure
@@ -7883,7 +8097,8 @@
   (let ((symbol (%function-symbol name)))
     (cond ((null name))
           ((null symbol)
-           (error "FMAKUNBOUND takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
+           (%type-error name '(or symbol (cons (eql setf) (cons symbol null)))
+                        "FMAKUNBOUND takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
           ((fboundp symbol)
            (when (%system-name-p name)
              (error "~S is a function of the system's, and cannot be taken away" name))
@@ -7909,7 +8124,8 @@
 (defun compile (name &optional definition)
   (let ((symbol (%function-symbol name)))
     (if (and name (null symbol))
-        (error "COMPILE takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
+        (%type-error name '(or symbol (cons (eql setf) (cons symbol null)))
+                     "COMPILE takes the name of a function, a symbol or (SETF symbol), and ~S is not one" name))
     (%warnings-of (lambda ()
                     (cond ((null name) (%compiled definition nil))
                           (t (%set-symbol-function symbol (%compiled (or definition (%function-of symbol)) name))
@@ -8590,6 +8806,28 @@
       (princ condition stream)
       (terpri stream))
     nil))
+
+;; A declaration whose name carries no mark (Declarations, above): the
+;; evaluator, the compiler and PROCLAIM hand it here. The name of a type
+;; gets the mark and nothing is said. Anything else gets a STYLE-WARNING,
+;; and its name the mark, so that it is said one time. Before
+;; lisp/clos.lisp is loaded nobody knows which names are types, and
+;; nothing is said.
+(defun %unknown-declaration (declaration)
+  (let ((name (if (consp declaration) (car declaration) declaration)))
+    (cond ((consp name))
+          ((and (symbolp name) (%known-declaration name)))
+          ((not (fboundp '%type-name-p)))
+          ((and (symbolp name) (%type-name-p name))
+           (%mark-declaration name))
+          (t
+           (if (symbolp name)
+               (%mark-declaration name))
+           (warn (%make-condition
+                  'style-warning
+                  (%plainly (format nil "the declaration ~S is none that this system knows, and says nothing here"
+                                    declaration))
+                  nil))))))
 
 ;; (assert test [(place...) [datum argument...]]): NIL when the test is
 ;; true. When it is not, an error, the one that the datum and the arguments

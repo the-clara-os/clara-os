@@ -90,6 +90,7 @@ struct known {
     lisp global_symbol_macro;                            /* %SYMBOL-MACRO, under which a name of DEFINE-SYMBOL-MACRO's
                                                             keeps its form */
     lisp macroexpand_hook, funcall, hooked_expansion;    /* *MACROEXPAND-HOOK*, FUNCALL and %HOOKED-EXPANSION */
+    lisp unknown_declaration;                            /* %UNKNOWN-DECLARATION, which warns of one (issue #623) */
 };
 extern struct known S;
 

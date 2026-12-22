@@ -22,6 +22,12 @@ Lisp's own with a LET around it, and ClaraOS, which cannot shadow a name yet, wo
 new definitions of Common Lisp's. Nothing else stands in for anything: where the suite's own files
 ask for more of Common Lisp than there is, the tests that needed it fail.
 
+The suite's own run goes through the chapters in one Lisp and in one directory, so a chapter finds on
+the disk what the chapters before it left there. Here a chapter has a disk of its own, and is handed
+one form for each thing that it would have found, before its own files (LEFT, issue #593): the
+directory scratch/, which a test of the chapter on files makes and four tests of the chapter on
+streams write a file into.
+
 A form has twenty seconds (rt.lisp); one that takes longer is interrupted and has run out of time. A
 process that ends before its last record has met a form that the program does not survive, and one
 that says nothing for a minute has met a form that it does not come back from. That record is
@@ -64,6 +70,10 @@ A_LOAD = re.compile(r'\((load|compile-and-load\*?)\s+"([^"]+)"\s*\)')
 SHADOWING = ("auxiliary/ansi-aux-macros.lsp", re.compile(r"\(defmacro\s+(handler-case|handler-bind)\s"))
 OWN = [open(os.path.join(HERE, "rt.lisp"), "rb").read(), b"(in-package :cl-test)"]  # the first records of every process
 ARM = b"(regression-test::arm)\n"   # before every form of the suite: its twenty seconds begin
+# What a chapter finds on the disk in the suite's own run and not on a disk of its own, as the forms that make it.
+# ENSURE-DIRECTORIES-EXIST.8 of files/ makes scratch/; INPUT-STREAM-P.4, OUTPUT-STREAM-P.4 and OPEN-STREAM-P.3 and
+# .5 of streams/ write scratch/foo.txt.
+LEFT = {"streams": [b'(ensure-directories-exist (merge-pathnames "scratch/" regression-test::*sandbox-path*))']}
 SILENCE = 60                        # seconds without a line: the process is taken for stuck
 PROCESSES = 400                     # for one chapter, before the run is given up
 OUT_OF_TIME = "interrupted from the keyboard"  # what ClaraOS says of a form that rt.lisp's clock interrupted
@@ -186,6 +196,8 @@ class Chapter:
         self.loaded = set()
         for path in common:
             self.add(suite, path, "")
+        self.left = [Record(text) for text in LEFT.get(name, [])]  # what the chapters before it left on the disk
+        self.records += self.left
         for path in suite.loads(name + "/load.lsp"):
             self.add(suite, path, name)
         self.todo = list(range(len(self.records)))  # the records that the next process is handed
@@ -268,6 +280,10 @@ class Chapter:
             if self.records[index].answer != "ok":
                 stop("%s: tools/ansi/rt.lisp did not load in ClaraOS (%s): %s.log"
                      % (self.name, self.records[index].answer, self.path))
+        for record in self.left:
+            if record.answer not in (None, "ok"):
+                stop("%s: what the chapters before it leave on the disk was not made (%s): %s.log"
+                     % (self.name, record.answer, self.path))
         if at == len(self.todo):
             if "ansi: every record is answered" not in said:
                 stop("%s: the program ended after its last record and did not say so: %s.log" % (self.name, self.path))
@@ -357,7 +373,7 @@ def main():
             running.remove(chapter)
             if chapter.done:
                 print("%-22s %5d forms, %5d tests ran, %5.1f seconds%s"
-                      % (chapter.name, len(chapter.records) - len(OWN), len(chapter.tests), chapter.seconds,
+                      % (chapter.name, len(chapter.records) - len(OWN) - len(chapter.left), len(chapter.tests), chapter.seconds,
                          ", %d processes" % chapter.processes if chapter.processes > 1 else ""), flush=True)
             elif chapter.processes == PROCESSES:
                 stop("%s: %d processes, and not at its end: %s.log" % (chapter.name, PROCESSES, chapter.path))

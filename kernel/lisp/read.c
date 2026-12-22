@@ -537,6 +537,28 @@ static unsigned read_base(void)
                : 10;
 }
 
+/* The kind of float that a number with an E or with no letter is, and
+ * that the printer writes without a letter: what
+ * *READ-DEFAULT-FLOAT-FORMAT* names (issue #408). True for a double float,
+ * which DOUBLE-FLOAT and LONG-FLOAT name here. SINGLE-FLOAT and
+ * SHORT-FLOAT name a single one, and so does anything else in the
+ * variable, and the variable before it has a value: an error is told in
+ * print, so the printer refuses nothing that a variable holds. The three
+ * symbols are found once in a boot, as *READ-BASE* is. */
+int lisp_float_usual(void)
+{
+    static lisp variable, wide, wider;
+    lisp value;
+
+    if (!variable) {
+        wide = lisp_symbol_in(lisp_roots.common_lisp, "DOUBLE-FLOAT", 1);
+        wider = lisp_symbol_in(lisp_roots.common_lisp, "LONG-FLOAT", 1);
+        variable = lisp_symbol_in(lisp_roots.common_lisp, "*READ-DEFAULT-FLOAT-FORMAT*", 1);
+    }
+    value = lisp_as_symbol(variable)->value;
+    return value == wide || value == wider;
+}
+
 /* Digits of a base and nothing else, with a sign before them or without:
  * an integer where integers are read in that base. */
 static int digits_in(const uint32_t *s, uint64_t length, unsigned base)
@@ -814,15 +836,17 @@ static lisp read_symbol(struct lisp_reader *r, const struct token *t, const uint
     return symbol;
 }
 
-/* The float that a token spells (float.c): a single one, or a double one
- * when the letter before its exponent is a D or an L. One that is further
- * from zero than its kind goes fails the read. */
+/* The float that a token spells (float.c): a single one when the letter
+ * before its exponent is an S or an F, a double one when it is a D or an
+ * L, and the kind that *READ-DEFAULT-FLOAT-FORMAT* names when it is an E
+ * or when there is no letter. One that is further from zero than its kind
+ * goes fails the read. */
 static lisp read_float(struct lisp_reader *r, const uint8_t *where, const uint32_t *s, uint64_t length)
 {
     uint64_t bits;
     int wide;
 
-    if (lisp_float_read(s, length, &wide, &bits) != LISP_FLOAT_FINE)
+    if (lisp_float_read(s, length, lisp_float_usual(), &wide, &bits) != LISP_FLOAT_FINE)
         return fail(r, where, "a floating-point number too large for a float of its kind");
     return wide ? lisp_double(bits) : lisp_single((uint32_t)bits);
 }

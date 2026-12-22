@@ -809,6 +809,35 @@ LISP_PRIMITIVE(lisp_p_mark_symbol_macro)
     return argv[0];
 }
 
+/* (%mark-declaration symbol): from here on a declaration of that name is passed over without a word, and
+ * (%known-declaration symbol) asks whether one is (issue #623). lisp/boot.lisp marks the name of a type, a
+ * name that (PROCLAIM '(DECLARATION name)) gave, and a name that it has warned of. */
+LISP_PRIMITIVE(lisp_p_mark_declaration)
+{
+    (void)argc;
+    if (lisp_is_symbol(argv[0]))
+        lisp_symbol_flag(argv[0], LISP_DECLARATION);
+    return argv[0];
+}
+
+LISP_PRIMITIVE(lisp_p_known_declaration)
+{
+    (void)argc;
+    return lisp_is_symbol(argv[0]) && (lisp_symbol_flags(argv[0]) & LISP_DECLARATION) ? lisp_roots.t : LISP_NIL;
+}
+
+/* A declaration that is none of the standard's, no type and no name that PROCLAIM was given: %UNKNOWN-DECLARATION
+ * of lisp/boot.lisp is told, once that is there, and warns of it. Seldom, so it is kept out of its caller. */
+static COLD void unknown_declaration(lisp declaration)
+{
+    lisp *base = g_sp;
+
+    if (lisp_as_symbol(S.unknown_declaration)->function == LISP_UNBOUND || !lisp_push(declaration))
+        return;
+    lisp_apply(S.unknown_declaration, 1, base);
+    g_sp = base;
+}
+
 COLD lisp control_error(const char *control, ...)
 {
     va_list ap;
@@ -1480,8 +1509,20 @@ static lisp declarations(lisp body, lisp *e)
         if (car(form) != S.declare || !lisp_is_cons(form))
             break;
         for (lisp d = cdr(form); lisp_is_cons(d); d = lisp_as_cons(d)->cdr) {
-            if (car(lisp_as_cons(d)->car) != S.special)
+            lisp which = car(lisp_as_cons(d)->car);
+
+            if (which != S.special) {
+                /* a name that says nothing here and is not known to say nothing gets a warning, once
+                   (issue #623); a list in its place is a type */
+                if (lisp_is_symbol(which) ? !(lisp_symbol_flags(which) & LISP_DECLARATION) : !lisp_is_cons(which)) {
+                    unknown_declaration(lisp_as_cons(d)->car);
+                    if (g_unwind.to) {
+                        g_sp = pairs;
+                        return LISP_NIL;
+                    }
+                }
                 continue;
+            }
             for (lisp n = cdr(lisp_as_cons(d)->car); lisp_is_cons(n); n = lisp_as_cons(n)->cdr) {
                 lisp name = lisp_as_cons(n)->car;
 
@@ -2790,16 +2831,21 @@ static lisp wrong_count(const struct lisp_primitive *p, unsigned argc)
 lisp lisp_apply(lisp f, unsigned argc, lisp *argv)
 {
     const struct lisp_primitive *p;
+    lisp name = LISP_NIL;
+    int named = 0;
 
     if (!safe_point())
         return LISP_NIL;
     if (lisp_is_symbol(f)) {
         if (lisp_as_symbol(f)->function == LISP_UNBOUND)
             return undefined_function(f);
+        name = f;
+        named = 1;
         f = lisp_as_symbol(f)->function;
     }
+    /* A TYPE-ERROR: a function or the name of one can be called, and nothing else (issue #492). */
     if (!lisp_is(f, LISP_FUNCTION))
-        return lisp_fail("~S is not a function", f);
+        return lisp_type_error(f, lisp_type("(OR FUNCTION SYMBOL)"), "~S is not a function", f);
     switch (lisp_function_kind(f)) {
     case LISP_PRIMITIVE:
         p = &lisp_primitives[lisp_fixnum_value(lisp_as_function(f)->code)];
@@ -2813,6 +2859,12 @@ lisp lisp_apply(lisp f, unsigned argc, lisp *argv)
     case LISP_COMPILED:
         return lisp_call_compiled(f, argc, argv);
     default:
+        /* A macro or a special operator. Its name names no function, which is an UNDEFINED-FUNCTION with the
+         * name (CLHS, FUNCALL). The object itself is of the type FUNCTION for TYPEP, so a call of it stays an
+         * error of no special type. */
+        if (named)
+            return lisp_fail_as("UNDEFINED-FUNCTION", "NAME", name,
+                                "~S is not a function, and cannot be called like one", f);
         return lisp_fail("~S is not a function, and cannot be called like one", f);
     }
 }
@@ -3154,6 +3206,15 @@ void lisp_eval_init(const struct boot_file *files)
     /* The variable that every expansion goes by, special from the start and FUNCALL outside every binding. */
     S.funcall = lisp_symbol_in(cl, "FUNCALL", 1);
     S.hooked_expansion = lisp_symbol_in(cl, "%HOOKED-EXPANSION", 0);
+    S.unknown_declaration = lisp_symbol_in(cl, "%UNKNOWN-DECLARATION", 0);
+    {
+        /* the declarations of the standard: nothing is said of one that does nothing here */
+        static const char *const known[] = { "SPECIAL", "IGNORE",   "IGNORABLE", "TYPE",           "FTYPE",
+                                             "INLINE",  "NOTINLINE", "OPTIMIZE",  "DYNAMIC-EXTENT", "DECLARATION" };
+
+        for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++)
+            lisp_symbol_flag(lisp_symbol_in(cl, known[i], 1), LISP_DECLARATION);
+    }
     S.macroexpand_hook = lisp_symbol_in(cl, "*MACROEXPAND-HOOK*", 1);
     if (lisp_as_symbol(S.macroexpand_hook)->value == LISP_UNBOUND)
         lisp_as_symbol(S.macroexpand_hook)->value = S.funcall;

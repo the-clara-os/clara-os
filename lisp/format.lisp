@@ -775,7 +775,9 @@
                    (t (call-on job string))))
            (items (list)
              (unless (listp list)
-               (error "FORMAT wants a list to go through for the ~~{ in ~S, and ~S is not one" control list))
+               (error 'simple-type-error :datum list :expected-type 'list
+                      :format-control "FORMAT wants a list to go through for the ~~{ in ~S, and ~S is not one"
+                      :format-arguments (list control list)))
              list))
       (cond ((not (directive-colon directive))
              (unless (directive-at directive)
@@ -1167,7 +1169,15 @@
 
 ;; ~w,d,e,k,overflowchar,padchar,exptcharE: a float as digits and a power
 ;; of ten, K digits before the point, the power in E digits at the least.
-;; The letter before the power is e for a single float and d for a double.
+;; The letter before the power is the one that PRIN1 writes there: an e
+;; for a float of the kind that *READ-DEFAULT-FLOAT-FORMAT* names, and an
+;; f or a d for a single float or a double one of the other kind.
+(defun marker-of (number)
+  (let ((wide (typep number 'double-float)))
+    (cond ((eq wide (and (member *read-default-float-format* '(double-float long-float)) t)) #\e)
+          (wide #\d)
+          (t #\f))))
+
 (defun exponential (job number w d e k ovf pad marker at)
   (let* ((negative (signed-p number)) (x (abs number)) (power (power-of x)) (expt (- power k))
          (estr (princ-to-string (abs expt))) (elen (if e (max (length estr) e) (length estr))) (spaceleft nil))
@@ -1203,7 +1213,7 @@
                    (emit job text)
                    (when tpoint
                      (emit job "0"))
-                   (emit job (string (or marker (if (typep number 'double-float) #\d #\e))))
+                   (emit job (string (or marker (marker-of number))))
                    (emit job (if (minusp expt) "-" "+"))
                    (when e
                      (emit-many job (- e (length estr)) #\0))
