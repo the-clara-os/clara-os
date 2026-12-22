@@ -5745,6 +5745,10 @@ Rules:
   summary's "No longer passing" before you take a failed job for the
   change's doing, and read its list of the slowest tests for one that
   comes near twenty.
+  A test with floats that chance makes is a trap of the same type.
+  FORMAT.E.26 writes 20 such floats with `~E`, and it fails in
+  approximately one run in three since 0.0.249 (issue #635). When the
+  job fails for this test only, start the job again.
   A test that fills the heap. Eight tests end with a STORAGE-CONDITION,
   because SUBTYPEP fills the heap (issue #490). After a full heap the
   kernel refuses whatever is long until it collects again (issue #491),

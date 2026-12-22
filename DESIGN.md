@@ -12535,15 +12535,24 @@ selected.
   CHARACTER (#632).
 - PSETF evaluates the forms of all its places before the first new
   value (#633). PSETF.ORDER.2, PSETF.7 and PSETF.8 fail for this.
+- `~E` keeps the first power of ten when its digits round up to the
+  subsequent power (#635). SBCL writes the same text. `"~,2,,0e"` of
+  9.992084e17 gives `"1.00e+18"`, and the standard gives `"0.10e+19"`.
+  FORMAT.E.26 makes 20 floats by chance, and it fails in approximately
+  one run in three for this. Before 0.0.249 it failed in each run.
+  The ANSI job of a pull request fails when this test passed in the
+  last run of main and does not pass in its run. Start the job again.
 - Eight tests of EXP and EXPT want a FLOATING-POINT-UNDERFLOW. They are
   not about a TYPE-ERROR, and they have no issue.
 - The tests with two `:allow-other-keys` in one call are #309.
 
 ### How I verified it
 
-- **The ANSI suite** passes 21,598 of 21,953 tests in the container.
-  These are the 21,377 tests of 0.0.243 and 221 more. Each test
-  that the thirteen issues name passes.
+- **The ANSI suite** passes 21,597 of 21,953 tests in each run in the
+  container. These are the 21,377 tests of 0.0.243 and 220 more. One
+  test that the thirteen issues name does not pass each time:
+  FORMAT.E.26 of #408 passes in approximately two runs of three (#635).
+  All the other tests that the issues name pass.
 - **`make test`** passes with its 24 boots, in 1,127 s. The host
   tests have 140,901 checks with SBCL 2.6.10 and 140,893 checks with
   SBCL 2.6.0 in the container of CI.

@@ -10911,6 +10911,9 @@ Infrastructure, done:
   - The reader, the printer and `~E` go by the variable.
     WITH-STANDARD-IO-SYNTAX binds it, and thus binds all twenty-one
     variables.
+  - What stays: `~E` keeps the first power of ten when its digits round
+    up to the subsequent power (#635). FORMAT.E.26 makes its floats by
+    chance, and it fails in approximately one run in three for this.
 - **VALUES, THE and APPLY are places** (2026-12-21, version 0.0.250).
   SETF did not know the three places that the standard names. Issue
   #616.
@@ -10969,10 +10972,11 @@ Infrastructure, done:
     the self-test, and one text there changed. SBCL gives the answers
     of tools/language.txt, tools/objects.txt and tools/format.txt. The
     manual has each new rule.
-  - All entries together: the ANSI suite passes 21,598 of 21,953 tests
-    in the container. These are the 21,377 tests of 0.0.243 and
-    221 more. The host tests have 140,901 checks. `make test`
-    has 24 boots.
+  - All entries together: the ANSI suite passes 21,597 of 21,953 tests
+    in each run in the container. These are the 21,377 tests of 0.0.243
+    and 220 more. FORMAT.E.26 is one more test in approximately two
+    runs of three (#635). The host tests have 140,901 checks.
+    `make test` has 24 boots.
   - The times, emulated, with main in the same minutes. The first x86_64
     boot is 109 s and 108 s, and 103 s and 102 s for main: the session
     has 13 more entries. The half of the GC stress boot for the
