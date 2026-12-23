@@ -502,26 +502,52 @@
   (let ((stream (cl::%output stream)))
     (and *print-pretty* (state-of stream))))
 
-;; *PRINT-CIRCLE*: the labels, #n= and #n#, are the printer's to give out
-;; (kernel/lisp/print.c), and the pretty printer gives none. So while the
-;; variable is true, an object that holds something twice is handed to the
-;; printer whole, which writes it on one line and as it writes a list,
-;; whatever the block would have written around it. The printer is asked
-;; once for a piece of writing, at the outermost object: what is inside an
-;; object that holds nothing twice holds nothing twice either.
-(defvar *asked* nil)
+;; *PRINT-CIRCLE*: the labels, #n= and #n#, come from one table for a
+;; piece of writing, which the printer keeps (kernel/lisp/print.c, "A
+;; piece of writing") and which everything that writes the piece shares:
+;; the printer, a method of PRINT-OBJECT, and the pretty printer here
+;; (issue #620). The variable CL::%CIRCLE holds the table while the piece
+;; is written. The outermost writer binds it and writes the piece twice,
+;; as SBCL does: once to nowhere, to note what the piece holds, and once
+;; to write. So the forms of a PPRINT-LOGICAL-BLOCK run twice while
+;; *PRINT-CIRCLE* is true.
 
-(defun twice-p (object)
-  (and *print-circle* (not *asked*) (cl::%shared-p object)))
+;; WRITE, a function of a stream, writes a piece. It is called once when
+;; a piece is under way already, or when the variable is NIL.
+(defun as-a-piece (stream write)
+  (if (and *print-circle* (null cl::%circle))
+      (let ((cl::%circle (cl::%circle-record)))
+        (funcall write (make-broadcast-stream))
+        (cl::%circle-writing cl::%circle)
+        (funcall write stream))
+      (funcall write stream)))
+
+;; What the table says of an object that is written part by part here.
+;; True when the object is done with: its #n# is written, or the round
+;; that notes has come to it before. The #n= of an object that is there
+;; twice is written first.
+(defun met (object stream)
+  (let ((label (cl::%circle-met object)))
+    (cond ((null label) nil)
+          ((eq label t) t)
+          ((plusp label) (write-string (format nil "#~D=" label) stream) nil)
+          (t (write-string (format nil "#~D#" (- label)) stream) t))))
+
+;; The object that PRETTY-WRITE has asked the table about, and that it
+;; hands to a block: the block does not ask again.
+(defvar *met* nil)
 
 ;; One block on a stream that is the pretty printer's already. What is no
 ;; list is written as WRITE writes it, without prefix and suffix, and a
-;; list that lies deeper than *PRINT-LEVEL* allows is a #. Inside the
+;; list that lies deeper than *PRINT-LEVEL* allows is a #. A list that is
+;; there twice is its #n# in place of the block, and its #n= comes before
+;; the # and before the prefix, as the printer has them. Inside the
 ;; block *PRINT-LEVEL* is one less, which is how the printer counts depth
 ;; where Lisp runs in the middle of its work (kernel/lisp/print.c).
 (defun in-block (stream state object prefix per-line-p suffix body)
   (cond ((not (listp object))
          (put-object object stream))
+        ((and (consp object) (not (eq object *met*)) (met object stream)))
         ((and (not *print-readably*) (eql *print-level* 0))
          (write-string "#" stream))
         (t
@@ -540,20 +566,19 @@
 (defun call-in-block (stream object prefix per-line-p suffix body)
   (let* ((stream (cl::%output stream))
          (state (state-of stream)))
-    (cond (state
-           (in-block stream state object prefix per-line-p suffix body))
-          ((and (consp object) (twice-p object))
-           (plain object stream))
-          (t
+    (if state
+        (in-block stream state object prefix per-line-p suffix body)
+        (as-a-piece
+         stream
+         (lambda (stream)
            (let* ((state (make-pretty stream (line-length) (or (cl::%stream-column stream) 0) (lines)))
-                  (pretty (clara:make-stream :write-string (lambda (string) (take state string))))
-                  (*asked* t))
+                  (pretty (clara:make-stream :write-string (lambda (string) (take state string)))))
              (unwind-protect
                   (let ((cl::%pretty (cons (cons pretty state) cl::%pretty)))
                     (catch state          ; which OUTPUT-LINE throws to when *PRINT-LINES* lines are written
                       (in-block pretty state object prefix per-line-p suffix body)
                       (finish state)))
-               (setf (pretty-closed state) t)))))
+               (setf (pretty-closed state) t))))))
     nil))
 
 ;; A prefix or a suffix, which has to be a string.
@@ -564,7 +589,9 @@
 
 ;; Whether PPRINT-POP has an element to give. What is left of a list that
 ;; does not end in NIL is written after a dot, and three dots stand for
-;; what *PRINT-LENGTH* leaves out; the block ends there either way.
+;; what *PRINT-LENGTH* leaves out; the block ends there either way. With
+;; *PRINT-CIRCLE*, what is left of a list is written after a dot too when
+;; it is an object that is there twice, with its label: (1 . #1=(2 . #1#)).
 (defun more-p (list count stream)
   (cond ((not (listp list))
          (write-string ". " stream)
@@ -572,6 +599,10 @@
          nil)
         ((and (not *print-readably*) (eql count *print-length*))
          (write-string "..." stream)
+         nil)
+        ((and list (plusp count) (cl::%circle-rest list))
+         (write-string ". " stream)
+         (put-object list (cl::%output stream))
          nil)
         (t t)))
 
@@ -835,30 +866,36 @@
 ;; An object as *PRINT-PRETTY* has it written: by the function that the
 ;; table names for it; a list as PPRINT-FILL writes one, or behind its
 ;; shorthand, 'X for (QUOTE X); a vector the same way; and anything else
-;; as the printer writes it, which is also what an object is that needs a
-;; label of *PRINT-CIRCLE* (TWICE-P). STREAM is one that can be written to.
-(defun pretty-write (object stream)
-  (let* ((plainly (twice-p object))
-         (entry (and (not plainly) (entry-for object *print-pprint-dispatch*)))
-         (*asked* t))
-    (cond (plainly (plain object stream))
-          (entry (funcall (caddr entry) stream object))
+;; as the printer writes it. An object that is written part by part here
+;; gets its label of *PRINT-CIRCLE* here (MET), and the printer gives the
+;; others theirs. STREAM is one that can be written to.
+(defun write-parts (object stream)
+  (let ((entry (entry-for object *print-pprint-dispatch*)))
+    (cond (entry
+           (unless (met object stream)
+             (let ((*met* object))
+               (funcall (caddr entry) stream object))))
           ((consp object)
-           (let ((mark (shorthand object)))
-             (multiple-value-bind (vector items) (vector-in-backquote object)
-               (cond (vector
-                      (write-string "#" stream)
-                      (if items
-                          (pprint-fill stream items)
-                          (write-string "()" stream)))
-                     (mark
-                      (write-string mark stream)
-                      (pretty-write (cadr object) stream))
-                     (t (pprint-fill stream object))))))
+           (unless (met object stream)
+             (let ((mark (shorthand object)) (*met* object))
+               (multiple-value-bind (vector items) (vector-in-backquote object)
+                 (cond (vector
+                        (write-string "#" stream)
+                        (if items
+                            (pprint-fill stream items)
+                            (write-string "()" stream)))
+                       (mark
+                        (write-string mark stream)
+                        (write-parts (cadr object) stream))
+                       (t (pprint-fill stream object)))))))
           ((and (vectorp object) (not (stringp object)) (not (bit-vector-p object))
                 *print-array* (not *print-readably*))
-           (write-vector object stream))
+           (unless (met object stream)
+             (write-vector object stream)))
           (t (plain object stream)))))
+
+(defun pretty-write (object stream)
+  (as-a-piece stream (lambda (stream) (write-parts object stream))))
 
 ;; An object as WRITE writes it.
 (defun put-object (object stream)

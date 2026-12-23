@@ -13083,6 +13083,322 @@ the alternatives that I selected.
   AArch64 boot. I did not run 500 collections, because this work
   changes no C.
 
+## The ANSI tests that had no issue, and ten issues (decisions for issues #642 to #648, #309, #633, #569, #636, #630, #631, #632, #620, #516, #520, #532 and #651, 2026-12-23, 0.0.268 to 0.0.286)
+
+Julio named two pieces of work. The first piece is the tests of the
+ANSI suite that failed and had no issue. These are 82 tests of the
+reader with one cause, and six families of 11 to 28 tests. The second
+piece has ten issues.
+They are in one pull request. I filed an issue for each family before
+I changed it, and each issue has a version. Where an issue gave
+alternatives, these are the alternatives that I selected.
+
+### The names of the graphic characters (#642, 0.0.268)
+
+- **The kernel has the 94 names.** `lisp_graphic_names`
+  (kernel/lisp/read.c) is a table of the names of Unicode for the
+  codes 33 to 126, with `_` for each space. CHAR-NAME reads it, and
+  NAME-CHAR and `#\` find a name in it with no regard to the case of
+  the letters.
+- **The alternative was a table in the program that answers the
+  suite.** The suite makes the name of a test from CHAR-NAME, and the
+  names must be those that SBCL makes. A table in the tool keeps the
+  language as it was. I selected the kernel because a program that
+  SBCL runs can print `#\LATIN_SMALL_LETTER_A`, and ClaraOS must read
+  it. Decision 1 of the pull request is about this.
+- **A character of a different script gets no name.** The table is for
+  the standard characters only.
+
+### Conditions (#643, 0.0.269)
+
+- **A slot keeps a list of its initargs.** `%initargs` gives the list,
+  and `%first-key` finds the first keyword of a call that is in the
+  list. SBCL fills the slot from the first one also.
+- **A class stands for its name.** `%condition-name` gives the name of
+  a class of a type of condition. MAKE-CONDITION calls it, and
+  `clause_name` (kernel/lisp/eval.c) does the same for a clause of
+  HANDLER-CASE.
+- **An error in a report function stays in `%said`.** The function
+  runs in a HANDLER-CASE. The condition then has no text, and the
+  printer writes it as `#<NAME>`. The standard does not say what must
+  occur. SBCL lets the handlers get the condition, and the suite has a
+  test for that.
+- **UNBOUND-SLOT is a CELL-ERROR and no SIMPLE-CONDITION.** The system
+  makes its text from the name and the instance.
+- **MAKE-CONDITION with an OR or an AND stays refused** (#650). SBCL
+  refuses the two also.
+
+### `(setf find-class)` (#644, 0.0.270)
+
+- **The function writes the table that FIND-CLASS reads.** NIL takes
+  the name out of the table. The class keeps its CLASS-NAME, as the
+  standard says.
+- **`proper-class` is the check.** An object that is no class is a
+  TYPE-ERROR.
+- **I did not select the check for the classes of the system.** A
+  program can give INTEGER a different class. SBCL has a package lock
+  for this, and ClaraOS has no such lock.
+
+### STEP, FUNCTION-KEYWORDS and the symbols of COMMON-LISP (#645, 0.0.271)
+
+- **STEP evaluates its form in an empty LET.** The form is then not at
+  the top level, as the standard says. The standard leaves the stepper
+  to the system. SBCL does the same for code that it did not compile
+  for its stepper.
+- **FUNCTION-KEYWORDS reads the lambda list of the method.** It gives
+  the keyword of each `&key` parameter, also for the form `((:sea
+  c))`.
+- **The names of the slots of `%ARRAY` are internal symbols.** The
+  kernel interned them as external symbols, and the suite counts the
+  external symbols of COMMON-LISP.
+- **DECLARE is not FBOUNDP.** `lisp_is_declare` (kernel/lisp/eval.c)
+  is the check. The evaluator keeps DECLARE as the name of a form that
+  it knows.
+- **The key of a method combination is `clara.clos::%method-combination`.**
+  The suite makes sure that a symbol of COMMON-LISP has no property
+  below a symbol of COMMON-LISP or a keyword.
+
+### EQUALP (#646, 0.0.272)
+
+- **`tables_equalp` (kernel/lisp/builtin.c) compares two hash
+  tables.** It asks the second table for each key of the first one.
+  The test of the tables finds the key, and EQUALP compares the
+  values.
+- **An instance is a structure in the kernel.** EQUALP goes through
+  the slots of a structure. It now stops at a structure whose class is
+  a STANDARD-OBJECT, and compares with EQ.
+
+### NIL as the name of a local function (#647, 0.0.273)
+
+- **`lisp_setf_symbol` and the compiler take NIL in a binding of FLET,
+  LABELS and MACROLET.** A definition at the top level stays refused:
+  `(defun nil ...)` is an error of the person in most cases.
+- **A call `(nil)` looks for a local function first.** With no local
+  function of that name, the error is the same as before.
+
+### The first `:allow-other-keys` (#309, 0.0.274)
+
+- **Three places had the rule "one true `:allow-other-keys` is
+  sufficient".** They are the evaluator, the machine (kernel/lisp/vm.c)
+  and `check-keys` of the compiler. Each one now stops at the first
+  `:allow-other-keys` of the call.
+
+### The reader (#648, 0.0.275)
+
+- **`#nA` takes each sequence as its contents.** For `#1A`, the reader
+  copies the elements up to the fill pointer into a simple vector.
+- **A label is a FIXNUM.** The reader refuses a number that is larger, as
+  before. The reader compares labels as numbers, and a FIXNUM is
+  sufficient for each text that a machine can hold.
+- **`same` in tools/ansi/rt.lisp compares two pathnames with EQUAL.**
+  This is the rule of the suite's own `equalp-with-case`. Nothing of
+  Common Lisp is in the tool to make a test pass: the comparison is
+  the suite's.
+
+### PSETF (#633, 0.0.276)
+
+- **`%psetq` makes the expansion.** For each pair it binds the
+  temporary variables of the place, then the new value. The writes
+  come after all the pairs.
+- **PSETQ cannot use DO.** DO expands into PSETQ. `%psetq` uses a loop
+  of TAGBODY.
+- **`%place-name-p` finds a symbol macro.** PSETQ with only ordinary
+  variables stays a form of SETQ on temporary variables.
+
+### The text of a definition (#569, 0.0.277)
+
+- **The kernel's forms call `%DEFINED-TEXT`.** `defined_text`
+  (kernel/lisp/eval.c) calls it for DEFVAR, DEFPARAMETER and
+  DEFCONSTANT with a text. `body_text` finds the text of a DEFMACRO.
+  The compiler does the same with `*defined-text*`.
+- **Before the system loads lisp/clos.lisp, it does not keep the
+  text.** `%DEFINED-TEXT` asks if `(setf documentation)` is there.
+- **A macro that the evaluator walks keeps its text below its name.**
+  MACRO-FUNCTION makes a new function for such a macro on each call,
+  thus the function cannot hold the text (`walked-macro-p`).
+- **A DEFMACRO tells also that it has no text.** A second definition
+  with no text must take the first text away, as for DEFUN.
+
+### SUBTYPEP: shapes of arrays and FUNCTION types (#636, 0.0.278)
+
+- **A kind of array is a set of ranks, and for each rank a set of
+  boxes.** A box has, for each dimension, a set of lengths that are in
+  and a set of lengths that are out. `boxes-and` and `boxes-not`
+  calculate with boxes, as #304 does for ranges. `(array t (2 *))` is
+  one box with the length 2 in the first dimension.
+- **Vectors stay as they were.** A vector type is a set of lengths
+  since 0.0.257. The boxes are for the ranks 0 and 2 and above.
+- **Two FUNCTION types compare as in SBCL 2.6.10.** The type of each
+  argument of the first one must be a subtype of the type of the same
+  argument of the second one. The values compare the same way. This
+  is not the rule of the type theory, where arguments go the other
+  way. I selected the rule of SBCL because the host tests hold
+  SUBTYPEP against SBCL for each pair.
+- **With `&rest` or `&key`, the answer is NIL and NIL.** SBCL gives
+  that answer for most such pairs. For five types, the host tests
+  permit the answer NIL and NIL where SBCL knows more.
+- **TYPEP refuses a FUNCTION type with arguments,** as the standard
+  says.
+
+### A vector of the element type NIL (#630, 0.0.279)
+
+- **`nothing_to_read` signals a TYPE-ERROR.** The datum is the array,
+  and the expected type is `(NOT (ARRAY NIL))`. AREF and
+  ROW-MAJOR-AREF call it, and ELT reads a vector through AREF.
+- **The text of the error does not show the array.** The printer reads
+  the storage of such a vector, which is NUL characters. The first
+  text showed them, and the serial log of a boot became a binary file.
+- **The functions that read all of a string stay as they were.**
+  COPY-SEQ, SUBSEQ, CONCATENATE, the string functions in C and the
+  printer read the storage. This is the second alternative of the
+  issue. Decision 5 of the pull request is about this.
+
+### STRING (#631, 0.0.280)
+
+- **`p_string` gives each string as it is.** `%name-string` gives a
+  simple string for a name. The 24 places in lisp/boot.lisp that make
+  a symbol, a package or a file name from a designator call it.
+
+### An empty broadcast stream (#632, 0.0.281)
+
+- **`%takes-all-p` is true for a broadcast stream with no streams.**
+  STREAM-ELEMENT-TYPE gives T for it.
+
+### One table of labels for a piece of output (#620, 0.0.282)
+
+- **The table is in a record that the variable `CL::%CIRCLE` holds.**
+  The record has the table, the room, the count of labels and the
+  count of calls. The table is a vector of threes: the object, its
+  state, and the call and round that saw it first.
+- **The outermost call makes the record.** `written`
+  (kernel/lisp/builtin.c) binds `%CIRCLE` for an object that has parts,
+  and runs the rounds two times: one time to find and one time to
+  write. `as-a-piece` (lisp/pprint.lisp) does the same for the
+  outermost PPRINT-LOGICAL-BLOCK.
+- **An inner call uses the record that is there.** The C printer calls
+  Lisp for the text of an instance. The method calls the printer
+  again, and that call finds `%CIRCLE` bound.
+- **Each call has a number, and each round of a call has a number.**
+  The C printer goes through an object in rounds. A second look at an
+  object in a later round of the same call is not a second occurrence.
+  `met_by_all` makes this decision.
+- **The labels have the order of the text.** When the object has a part two
+  times, the printer asks Lisp for one text at a time (`lisp_circle_in_order`)
+  and starts the round again after each one. This costs one more round
+  for each object that Lisp writes.
+- **A method of PRINT-OBJECT runs two times.** The first run finds what
+  the method writes, and its text goes to a broadcast stream with no
+  streams. A method with a side effect has that effect two times.
+  SBCL does the same. Decision 8 of the pull request is about this.
+- **FORMAT gives each argument a table of its own.** With
+  `*PRINT-CIRCLE*` true and no record, FORMAT goes to lisp/format.lisp
+  for each control string, and each directive there calls the printer
+  from the outside.
+- **The table of one call stays in three places.** These are `%plain`
+  at the top level, FORMAT in C before the system loads
+  lisp/format.lisp, and a heap with no room for a record.
+
+### `()` as a pattern (#516, 0.0.283)
+
+- **`bind_parameter` (kernel/lisp/eval.c) and `bind-pattern` of the
+  compiler take `()` as a list with no parameters.** An element that
+  is not NIL is "too many arguments".
+
+### A token of any length (#520, 0.0.284)
+
+- **The reader keeps a token in 255 characters of its own, and then in
+  the heap.** `longer` (kernel/lisp/read.c) makes a string with two
+  times the room and copies the token. The reader holds the string
+  where the collector finds it.
+- **A float keeps 768 digits.** That is more than the 767 digits that
+  the nearest double float can need. A digit after them that is not
+  zero sets a mark, and the mark decides a tie.
+- **The size of the reader's record stays.** `lisp_reader_init` points
+  the token at the room in the record.
+
+### A restart for a name conflict (#532, 0.0.285)
+
+- **The functions in C signal `clara:name-conflict`.** They are
+  `%USE-PACKAGE`, `%IMPORT` and `%UNINTERN` now. The functions of
+  lisp/boot.lisp call them in a RESTART-CASE.
+- **One restart, `clara:resolve-conflict`.** It takes the symbol to
+  keep. The function makes that symbol a shadowing symbol of the
+  package and continues. SBCL has the same restart and two more for
+  each function.
+- **The names are in CLARA.** The standard asks for a restart and
+  names none.
+- **The files of the system use the functions in C until
+  RESTART-CASE is there.**
+
+### The self-test and the collector (#651, 0.0.286)
+
+- **The check was at its limit.** The subsequent collection comes when
+  the program made as much as the heap had in use. 20,000 lists are
+  1,440,000 bytes, and a kernel of 0.0.267 had 1,478,968 bytes in use.
+- **`stops_to_collect` makes lists for two times the heap in use.** It
+  asks `%ROOM`. The count grows with the system, and no person must
+  change it.
+- **The texts of the check have the names I, N and GROW.** These
+  texts are read in COMMON-LISP-USER, and a new name stays there in
+  each world. The three names were there before. My first texts left
+  four more symbols in a new world. The check of Julio's disks showed
+  three of them.
+
+### What I left
+
+- CLASS-NAME and `(setf class-name)` are no generic functions (#649).
+  The object system calls CLASS-NAME in many places.
+- MAKE-CONDITION with an OR or an AND of types (#650).
+- EXPORT does not look for a conflict (#534).
+- The rows of the table of ANSI tests that Julio did not name: the
+  printer, SHARED-INITIALIZE, EXP and SXHASH. They have no issue.
+
+### How I verified it
+
+- **The ANSI suite** passes 21,883 of 21,953 tests in the container.
+  These are the 21,681 tests of 0.0.267 and 202 more. No test of main
+  stopped. I compared the two runs test by test.
+- **`make test`** passes with its 24 boots, in 1,140 s. The first
+  x86_64 boot is 104 s. The two halves of the GC stress boot
+  are 105 s and 68 s.
+- **The host tests** have 146,490 checks with SBCL 2.6.10 and
+  142,480 checks with SBCL 2.6.0 in the container of CI. SBCL 2.6.0
+  does not know three FUNCTION types as the second type, and the
+  check accepts its answer for them.
+- **A kernel answered the new entries** on x86_64 and on the two
+  AArch64 machines: 20 in tools/language.txt, seven in
+  tools/objects.txt and ten in tools/session.txt. SBCL answers the
+  entries of tools/language.txt to the character.
+- **Planted errors.** I put 26 errors into the new code, one at a
+  time, and a kernel with each error answered the new entries. The
+  first run found 20. One error did not compile, and I wrote it
+  again. Five errors were in code that only the evaluator or the
+  reader of a long token uses: a session does not go there. I added
+  five texts to the self-test, and the checks find all 26.
+- **The check for a collection (#651).** I measured the heap with a
+  temporary line in the self-test. Main has 1,478,968 bytes in use,
+  and this branch has 1,513,312. The lists were 1,440,000 bytes. With
+  the count of lists divided by ten, the new check stops the boot.
+- **500 collections, emulated,** in a first boot of each tree, one
+  boot after the other. Each tree gave nine results: 2,420 to
+  2,440 ms with this branch, and 2,410 to 2,470 ms with main. `lisp_collect` and `look_into_the_waiting` have the same
+  addresses in the two kernels.
+- **The kernels that check themselves** pass on the Mac: `make
+  sanitize` (212 s), `make test-x86_64 SANITIZE=undefined` (541 s) and
+  `make test-aarch64-gic2 SANITIZE=undefined` (176 s).
+- **The disks of Julio.** A copy of the machine disk has 0.0.206. It
+  accepts 0.0.286 as an upgrade: `/home/init.lisp` loads 3 forms and
+  `/home/defined.lisp` loads 61 forms, and the 13 Lisp files on the
+  two disks load. The same copy gives the same answers with main,
+  with one difference: three variables of Julio's files have their
+  text for DOCUMENTATION (#569). COMMON-LISP-USER has the same 179
+  symbols with the two builds. The first run showed three more
+  symbols with this branch, which the texts of #651 left there.
+- **What I did not do.** I did not run the GC stress boot emulated
+  and side by side with main. I did not run the planted errors
+  against the host tests or the ANSI suite. A boot with the new
+  entries was the check for each error.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

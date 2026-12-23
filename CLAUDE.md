@@ -1747,6 +1747,30 @@ Rules:
     tools/session.txt, which only a kernel answers, or into the
     evaluator's texts, which have `asking` for what is asked on the
     terminal.
+  - Which file gets a new entry. An entry that SBCL answers with the
+    same text goes into tools/language.txt. An entry about the object
+    system goes into tools/objects.txt, where lisp/clos.lisp under
+    SBCL answers also. An instance is a structure of SBCL there, thus
+    EQUALP of two instances is true in that world, and such an entry
+    goes into tools/language.txt. An entry that only a kernel answers
+    goes into tools/session.txt. Ask SBCL about each entry before it
+    goes into a file, and take the answer of a kernel from a boot.
+  - The evaluator's texts run before lisp/clos.lisp is loaded: TYPEP
+    and COERCE are not there. The program that answers the ANSI suite
+    (build/ansi/clara) runs the reader's texts and not the
+    evaluator's. Boot a kernel after a change to the evaluator's
+    texts.
+  - The self-test asks for a collection after compiled code made two
+    times the heap in use (`stops_to_collect`, kernel/lisp/lisp.c,
+    issue #651). A count that is written in a test is at its limit one
+    day: 20,000 lists passed by 39 KB in 0.0.267, and 100 more lines
+    in lisp/boot.lisp stopped each boot.
+  - A text that the self-test evaluates outside its own package is
+    read in COMMON-LISP-USER, and a name that it invents stays there
+    in each world (`stops_to_collect`: I, N and GROW, which were there
+    before). The first texts of #651 left LISTS, FREE, DEEP and SIZE.
+    To see the names, list the symbols of COMMON-LISP-USER in a new
+    world of main and of the branch.
   - Lisp runs for the reader, for a form after `#.` and for the
     constructor of a `#S` (kernel/lisp/read.c). Before it does, the
     text of the form has to be all there (`whole`), and what the reader
@@ -2998,6 +3022,12 @@ Rules:
   (`classes-tidy`), or a NOT of an AND of classes fills the heap (issue
   #490). A MEMBER or an EQL of an object that is no number, character
   or symbol is in the last part of a set (`named-objects`, `*named*`).
+  An array that is no vector is a set of boxes since 0.0.278 (issue
+  #636): a box has, for each dimension, the lengths that are in and
+  the lengths that are out (`boxes-and`, `boxes-not`, `shapes`). Two
+  FUNCTION types compare in `functions-inside`, by the rule of SBCL
+  2.6.10 and not by the rule of the type theory: the host tests hold
+  each pair against SBCL.
   A FUNCTION type with arguments is the form `function-of`: TYPEP
   refuses it, and SUBTYPEP takes it as some of the functions. A range
   of SINGLE-FLOAT or DOUBLE-FLOAT takes an end of its own kind only, as
@@ -4422,11 +4452,28 @@ Rules:
   into, or to where it stops, holds for both passes or the labels are
   wrong; a new place where an object may stand goes through
   `print_nested`. A part of an object's own text, a name or a
-  namestring, goes through `print_object` and gets no label. The
-  pretty printer hands an object that holds something twice to the
-  printer (`twice-p` in lisp/pprint.lisp); its own labels are #620. A
+  namestring, goes through `print_object` and gets no label. A
   test of a list that leads back into itself under `*PRINT-PRETTY*`
   binds `*PRINT-LENGTH*` or `*PRINT-LEVEL*`, so that a mistake ends.
+- One piece of output has one table of labels since 0.0.282 (issue
+  #620). The table is in a record that `CL::%CIRCLE` holds
+  (`lisp_circle_record`, kernel/lisp/print.c).
+  - The outermost call makes the record and runs two times: `written`
+    in kernel/lisp/builtin.c for the printer, and `as-a-piece` in
+    lisp/pprint.lisp for a PPRINT-LOGICAL-BLOCK. The first run finds,
+    and the second run writes.
+  - A call inside finds `%CIRCLE` bound and uses the record. Each call
+    has a number, and each round of a call has a number
+    (`lisp_circle_next`). `met_by_all` decides with the two numbers if
+    a second look at an object is a second occurrence.
+  - A method of PRINT-OBJECT and the forms of a block run two times
+    while `*PRINT-CIRCLE*` is true. A test with a method that counts
+    its calls must know this.
+  - Lisp asks with `%CIRCLE-MET` and `%CIRCLE-REST`. A new function
+    that writes parts of an object calls them, or the object gets no
+    label there.
+  - `%CIRCLE` is an internal symbol. As an external symbol it fails
+    NO-EXTRA-SYMBOLS-EXPORTED-FROM-COMMON-LISP of the ANSI suite.
 - GET-INTERNAL-RUN-TIME since 0.0.227 (issue #585): `thread_tick`
   (kernel/thread.c) counts each tick for the thread it finds running,
   and `thread_run_ticks()` gives the running thread's count. The host
@@ -4501,8 +4548,14 @@ Rules:
   string functions know it as a string. In the canonical form of
   lisp/clos.lisp, STRING and SIMPLE-STRING are an OR of the characters
   and `no-element`. BASE-STRING is the characters only. A write is an
-  error, and CHAR refuses such a vector (`no_characters`). A read gives
-  a NUL character (#630).
+  error, and CHAR refuses such a vector (`no_characters`). A read of
+  an element with AREF, ROW-MAJOR-AREF or ELT is a TYPE-ERROR since
+  0.0.279 (`nothing_to_read`, issue #630). The functions that read all
+  of a string, and the printer, read the storage.
+  - The text of an error must not show such a vector. The printer
+    writes its NUL characters, and the log of the boot becomes a binary
+    file. tools/boottest.sh then stops with `file: unbound variable`,
+    because its `grep` answers "Binary file".
 - The slots of a structure and of a condition since 0.0.256 (issue
   #592). `plain-kind` says if a class is one of the two, and
   `plain-slot` does the operation (lisp/clos.lisp). SLOT-VALUE, its
@@ -4932,8 +4985,15 @@ Rules:
 - A package uses another after it is made (`use-package`,
   `unuse-package`, builtin.c). USE-PACKAGE refuses a package that offers
   a name which the using package has for another symbol, before it
-  changes anything. It offers no restart, takes a list one package at a
-  time, and refuses KEYWORD. What is wrong with a package is a
+  changes anything. It takes a list one package at a
+  time, and refuses KEYWORD. A name conflict is a `clara:name-conflict`
+  since 0.0.285 (issue #532): the functions in C are `%USE-PACKAGE`,
+  `%IMPORT` and `%UNINTERN`, and USE-PACKAGE, IMPORT and UNINTERN of
+  lisp/boot.lisp call them in a RESTART-CASE with the restart
+  `clara:resolve-conflict`. The condition is defined in the part of
+  lisp/boot.lisp for CLARA, and the two names are also in the export
+  list of lisp/host/clara.lisp: the host tests compare the two lists.
+  What is wrong with a package is a
   PACKAGE-ERROR, from C with `lisp_fail_as("PACKAGE-ERROR", "PACKAGE",
   package, ...)` and from Lisp with `%package` in lisp/boot.lisp: the
   ANSI suite handles it by name.
@@ -4967,7 +5027,10 @@ Rules:
   NAME-CHAR are in C (builtin.c): `compare_characters` is one loop for
   the twelve. CHAR-NAME and NAME-CHAR go by `lisp_character_names`
   (read.c), the reader's and the printer's table. A new name goes
-  there, once.
+  there, once. The 94 graphic characters of ASCII have the names of
+  Unicode since 0.0.268 (`lisp_graphic_names`, issue #642). The ANSI
+  suite makes names of tests from CHAR-NAME, and they must be the names
+  that SBCL makes.
 - FLOOR, CEILING, TRUNCATE and ROUND, the four with an F before them,
   MOD and REM are one function in builtin.c (`quotient_and_remainder`),
   which is told the way to round (`enum lisp_rounding`) and what to
@@ -5117,10 +5180,13 @@ Rules:
     nothing of the two kinds. `word-of` in lisp/native.lisp takes
     integers of up to 60 bits.
   - The reader takes an integer of any number of digits from the text
-    itself (`read_long_number` in read.c), since a token holds 255
-    characters (`LISP_TOKEN_MAX`): a name, a float and a number with a
-    letter in it stay inside a token. A ratio that long is read there
-    too, and each part of a complex number is read as any other number.
+    itself (`read_long_number` in read.c). A ratio that long is read
+    there too, and each part of a complex number is read as any other
+    number. A token keeps 255 characters in the reader
+    (`LISP_TOKEN_MAX`) and continues in the heap since 0.0.284
+    (`longer`, issue #520): a name and a float can have any length. A
+    float keeps 768 digits and a mark for a digit after them that is
+    not zero (kernel/lisp/float.c).
   - The printer asks `lisp_integer_digits` for the digits and writes the
     sign itself. FORMAT's `~D`, `~B`, `~O`, `~X` and `~R` go through
     the printer, so they take any integer.

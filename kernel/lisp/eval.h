@@ -91,6 +91,8 @@ struct known {
                                                             keeps its form */
     lisp macroexpand_hook, funcall, hooked_expansion;    /* *MACROEXPAND-HOOK*, FUNCALL and %HOOKED-EXPANSION */
     lisp unknown_declaration;                            /* %UNKNOWN-DECLARATION, which warns of one (issue #623) */
+    lisp defined_text, variable;                         /* %DEFINED-TEXT, which keeps the text of a definition, and
+                                                            VARIABLE, the kind of three of them (issue #569) */
 };
 extern struct known S;
 

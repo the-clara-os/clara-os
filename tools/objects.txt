@@ -2248,3 +2248,34 @@ error: PAIR-591 was called with 0 arguments, and takes 2 at the least
 (1 MAIN T NIL 2 T NIL TANK :MISSING 3 (NIL 9 9) 5 T T NIL 6 6 (6 NIL) NIL NIL)
 > (slot-value (make-coin-592) 'edge)
 error: #S(COIN-592 :VALUE NIL :SIDE NIL) has no slot named EDGE
+> (defclass crate-find () ())
+#<STANDARD-CLASS CRATE-FIND>
+> (let ((crate (find-class 'crate-find))) (list (eq (setf (find-class 'box-find) crate) crate) (eq (find-class
+  'box-find) crate) (setf (find-class 'crate-find) nil) (find-class 'crate-find nil) (class-name crate) (typep
+  (make-instance crate) crate) (eq (defclass crate-find () ()) crate) (handler-case (setf (find-class 'crate-find)
+  (eval 5)) (error () :refused)) (setf (find-class 'box-find) nil) (find-class 'box-find nil)))
+(T T NIL NIL CRATE-FIND T NIL :REFUSED NIL NIL)
+> (progn (defgeneric keys-given (a &key)) (defmethod keys-given ((a integer) &key b ((:sea c)) (d 4)) (list a b
+  c d)) (list (multiple-value-list (function-keywords (find-method #'keys-given nil (list (find-class
+  'integer))))) (fboundp 'declare)))
+(((:B :SEA :D) NIL) NIL)
+> (flet ((sub (a b) (multiple-value-list (subtypep a b)))) (list (sub '(array t (2 3)) '(array t (2 *))) (sub
+  '(array t (2 3)) 'vector) (sub '(array bit (2 2)) '(array t (2 2))) (sub '(array t (2 *)) '(array t (2 3)))
+  (sub '(and (array t (2 *)) (array t (* 3))) '(array t (2 3))) (sub 'function '(function (integer) t)) (sub
+  '(function (integer) t) '(function (t) t)) (sub '(function (integer) fixnum) '(function (integer) integer))
+  (sub '(function (integer &rest t) t) '(function (integer) t))))
+((T T) (NIL T) (NIL T) (NIL T) (T T) (NIL T) (T T) (T T) (NIL NIL))
+> (defclass box-620 () ((in :initarg :in)))
+#<STANDARD-CLASS BOX-620>
+> (defmethod print-object ((b box-620) s) (format s "#<BOX ~S>" (slot-value b 'in)))
+#<STANDARD-METHOD PRINT-OBJECT (BOX-620 T)>
+> (let ((*print-circle* t) (x (list 1))) (list (prin1-to-string (list x (make-instance 'box-620 :in x)))
+  (prin1-to-string (list (make-instance 'box-620 :in x) x)) (let ((b (make-instance 'box-620 :in nil))) (setf
+  (slot-value b 'in) (list b)) (prin1-to-string b)) (format nil "~S ~S" x x) (let ((*print-pretty* t))
+  (with-output-to-string (s) (pprint-logical-block (s (list x x) :prefix "<" :suffix ">") (loop
+  (pprint-exit-if-list-exhausted) (write (pprint-pop) :stream s) (pprint-exit-if-list-exhausted) (write-char
+  #\Space s))))) (let ((*print-pretty* t) (*print-right-margin* 20) (y (list 'alpha 'beta 'gamma)))
+  (prin1-to-string (list y y y)))))
+("(#1=(1) #<BOX #1#>)" "(#<BOX #1=(1)> #1#)" "#1=#<BOX (#1#)>" "(1) (1)" "<#1=(1) #1#>" "(#1=(ALPHA BETA
+     GAMMA)
+ #1# #1#)")

@@ -18,7 +18,6 @@
 static void language(void)
 {
     struct lisp_heap heap;
-    struct text printed;
     uint64_t collections, between;
     unsigned texts;
     int64_t depth;
@@ -47,20 +46,7 @@ static void language(void)
     texts = eval_texts(&depth, own_form("clara.compiler:evaluate"), 0);
     kprintf("lisp: the compiler compiled itself and boot.lisp, and then the %u texts as before\n", texts);
 
-    lisp_collect();
-    lisp_heap_state(&heap);
-    collections = heap.collections;
-    evaluate_text("(funcall (compile nil '(lambda () (dotimes (i 20000) (list i i i)))))", &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: compiled code made 20000 lists and did not once stop to collect");
-    collections = heap.collections;
-    evaluate_text("(funcall (compile nil '(lambda () (labels ((grow (n) (if (= n 0) (list 1 2 3)"
-                  " (progn (grow (- n 1)) (grow (- n 1)))))) (grow 15)))))",
-                  &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: a compiled function called itself 60000 times and did not once stop to collect");
+    stops_to_collect("compiled code");
     heap_report();
 }
 

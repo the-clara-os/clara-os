@@ -1181,6 +1181,44 @@ error: SLEEP wants a time, a real number that is not negative, and -1 is not one
 (A (INTEGER 0 3))
 > (handler-case (find 1 '(1 2 3) :start 4) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
 (4 (INTEGER 0 3))
+> (list (handler-case (fboundp 5) (type-error (c) (type-error-expected-type c))) (nth-value 1 (find-symbol
+  "%ARRAY" "COMMON-LISP")) (step (+ 1 2)) (handler-case (read-from-string "#99999999999999999999=(a)")
+  (reader-error () :refused)) (handler-case (read-from-string (concatenate 'string (make-string 400
+  :initial-element #\9) ".5d0")) (reader-error () :too-large)))
+((OR SYMBOL (CONS (EQL SETF) (CONS SYMBOL NULL))) :INTERNAL 3 :REFUSED :TOO-LARGE)
+> (destructuring-bind (a () b) '(1 (3) 2) (list a b))
+error: DESTRUCTURING-BIND got too many arguments
+> (let ((nothing (make-array 2 :element-type nil))) (flet ((try (thunk) (handler-case (funcall thunk) (type-error
+  (c) (list (eq (type-error-datum c) nothing) (type-error-expected-type c)))))) (list (try (lambda () (aref
+  nothing 0))) (try (lambda () (elt nothing 1))) (try (lambda () (row-major-aref nothing 0))) (try (lambda ()
+  (map 'list #'identity nothing))) (length nothing) (length (copy-seq nothing)))))
+((T (NOT (ARRAY NIL))) (T (NOT (ARRAY NIL))) (T (NOT (ARRAY NIL))) (T (NOT (ARRAY NIL))) 2 2)
+> (aref (make-array 2 :element-type nil) 0)
+error: this array holds no element that can be read: its elements are of the type NIL
+> (let ((a (make-package "CONFLICT-A" :use nil)) (b (make-package "CONFLICT-B" :use nil))) (intern "X" a) (intern
+  "Y" a) (export (intern "Y" b) b) (flet ((keep (symbol) (lambda (c) (declare (ignore c)) (invoke-restart
+  'clara:resolve-conflict symbol)))) (list (handler-case (import (intern "X" b) a) (clara:name-conflict (c)
+  (list (type-of c) (package-name (package-error-package c))))) (handler-bind ((clara:name-conflict (keep
+  (intern "X" b)))) (import (intern "X" b) a)) (eq (find-symbol "X" a) (find-symbol "X" b)) (handler-case
+  (use-package b a) (package-error () :conflict)) (handler-bind ((clara:name-conflict (keep (find-symbol "Y"
+  a)))) (use-package b a)) (eq (find-symbol "Y" a) (find-symbol "Y" b)) (length (package-shadowing-symbols
+  a)))))
+((CLARA:NAME-CONFLICT "CONFLICT-A") T T :CONFLICT T NIL 2)
+> (let ((a (find-package "CONFLICT-A")) (c (make-package "CONFLICT-C" :use nil)) (d (make-package "CONFLICT-D"
+  :use nil))) (shadow "V" a) (export (intern "V" c) c) (export (intern "V" d) d) (use-package (list c d) a)
+  (list (handler-case (unintern (find-symbol "V" a) a) (clara:name-conflict () :conflict)) (handler-bind
+  ((clara:name-conflict (lambda (c) (declare (ignore c)) (invoke-restart 'clara:resolve-conflict (find-symbol
+  "V" d))))) (unintern (find-symbol "V" a) a)) (eq (find-symbol "V" a) (find-symbol "V" d))))
+(:CONFLICT T T)
+> (import (intern "W" "CONFLICT-B") (progn (intern "W" "CONFLICT-A") "CONFLICT-A"))
+error: IMPORT: the package CONFLICT-A has the symbol CONFLICT-A::W of that name already, and CONFLICT-B::W would be a second one
+> (unintern (progn (shadow "V" "CONFLICT-B") (use-package '("CONFLICT-C" "CONFLICT-D") "CONFLICT-B") (find-symbol
+  "V" "CONFLICT-B")) "CONFLICT-B")
+error: UNINTERN: without CONFLICT-B::V the name would stand for two symbols in the package CONFLICT-B, CONFLICT-C:V and CONFLICT-D:V
+> (use-package "CONFLICT-C" "CONFLICT-D")
+error: the package CONFLICT-D cannot use the package CONFLICT-C: V would name two symbols there, CONFLICT-D:V and CONFLICT-C:V
+> (mapcar #'delete-package '("CONFLICT-A" "CONFLICT-B" "CONFLICT-C" "CONFLICT-D"))
+(T T T T)
 > (subseq "abc" 2 5)
 error: "abc" has no part from 2 to 5
 > (list (software-type) (equal (software-version) (lisp-implementation-version))   ; where a program runs
@@ -1263,9 +1301,11 @@ T
 (#1=(A) #1# #(#1#) "s" '#1# (1 . #1#))
 > (car (list (read-from-string "#1=(a #1# . #1#)")))                       ; and reads back as it was
 #1=(A #1# . #1#)
-> (let ((*print-pretty* t) (*print-right-margin* 20) (x (list 'alpha 'beta 'gamma)))   ; the pretty printer leaves
+> (let ((*print-pretty* t) (*print-right-margin* 20) (x (list 'alpha 'beta 'gamma)))   ; the pretty printer has the labels too
     (list (prin1-to-string (list x x x)) (count #\Newline (prin1-to-string (list x (copy-list x))))))
-("(#1=(ALPHA BETA GAMMA) #1# #1#)" 1)
+("(#1=(ALPHA BETA
+     GAMMA)
+ #1# #1#)" 1)
 > (let ((x (list 1))) (handler-case (elt (list x x) 5) (error (c) (princ-to-string c))))
 "((1) (1)) has no element 5"
 > (setq *print-circle* nil)

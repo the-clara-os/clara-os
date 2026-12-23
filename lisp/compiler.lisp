@@ -635,7 +635,7 @@
 ;; SETF writes a place with, which is given the new value first.
 (defun setf-name-p (name)
   (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (null (cddr name))
-       (cadr name) (symbolp (cadr name))))
+       (symbolp (cadr name))))
 
 ;; What the machine and the functions in sight know a function by. The
 ;; function (SETF name) lives in a symbol of its own, which the name keeps
@@ -650,10 +650,14 @@
       #-clara name
       name))
 
-;; The name of a definition: a macro's is a symbol.
-(defun function-name (definition &optional macro)
+;; The name of a definition: a macro's is a symbol. NIL names a function
+;; or a macro of FLET, LABELS and MACROLET, as every symbol does, and
+;; (SETF NIL) a function there: DEFUN and DEFMACRO refuse the two, since
+;; the name is Common Lisp's.
+(defun function-name (definition &optional macro local)
   (let ((name (car definition)))
-    (unless (or (and name (symbolp name)) (and (not macro) (setf-name-p name)))
+    (unless (or (and (symbolp name) (or name local))
+                (and (not macro) (setf-name-p name) (or (cadr name) local)))
       (problem :error "~S cannot be the name of a function" name))
     name))
 
@@ -663,7 +667,7 @@
 (defun c-flet (form env)
   (let ((inner (copy-env env)) (bindings nil))
     (dolist (definition (cadr form))
-      (let* ((name (function-name definition))
+      (let* ((name (function-name definition nil t))
              (function (convert-function name (cadr definition) (cddr definition) env))
              (variable (make-var :name name :fn (env-fn env) :slot (new-slot (env-fn env)))))
         (setf (env-functions inner) (cons (cons (known-as name) variable) (env-functions inner)))
@@ -673,7 +677,7 @@
 (defun c-labels (form env)
   (let ((inner (copy-env env)) (variables nil) (bindings nil))
     (dolist (definition (cadr form))
-      (let ((variable (make-var :name (function-name definition) :fn (env-fn env)
+      (let ((variable (make-var :name (function-name definition nil t) :fn (env-fn env)
                                 :slot (new-slot (env-fn env)) :assigned t)))
         (setf (env-functions inner) (cons (cons (known-as (car definition)) variable) (env-functions inner)))
         (push variable variables)))
@@ -700,7 +704,7 @@
         (outside (make-env :functions (remove-if-not (lambda (entry) (consp (cdr entry))) (env-functions env))
                            :variables (remove-if-not (lambda (entry) (consp (cdr entry))) (env-variables env)))))
     (dolist (definition (cadr form))
-      (let ((name (function-name definition t)))
+      (let ((name (function-name definition t t)))
         (setf (env-functions inner)
               (cons (list* name :macro
                            (clara.unsafe:make-compiled-function
@@ -799,7 +803,10 @@
                                                        (format nil "#<MACRO ~S>" name) environment)
                      (problem (condition)
                        (list (list (gensym) (list '%fail (problem-kind condition) (problem-text condition))))))))
-    (convert-function name (list form environment) (list (list* 'let* bindings body)) env)))
+    ;; the text that the body of the macro begins with is the text of the function that expands it (issue #569)
+    (convert-function name (list form environment)
+                      (append (if (body-text body) (list (body-text body))) (list (list* 'let* bindings body)))
+                      env)))
 
 ;; DEFMACRO: the function is made where the form stands, so that it sees
 ;; the variables there, and becomes the macro of the name.
@@ -807,10 +814,23 @@
   (let ((name (function-name (cdr form) t)))
     (list :defmacro name (list :closure (convert-expander name (caddr form) (cdddr form) env)))))
 
+;; The text of a DEFVAR, a DEFPARAMETER or a DEFCONSTANT, the string after
+;; the value (issue #569): the definition tells %DEFINED-TEXT of
+;; lisp/boot.lisp, as the evaluator does, and its value stays the name.
+;; Where this file is read by another Lisp there is no such function, and
+;; nothing to add.
+(defvar *defined-text* (find-symbol "%DEFINED-TEXT" (find-package "COMMON-LISP")))
+
+(defun with-text (node form env)
+  (let ((text (cadddr form)))
+    (if (and *defined-text* (stringp text))
+        (list :progn (list (convert (list *defined-text* (list 'quote (cadr form)) ''variable text) env) node))
+        node)))
+
 (defun convert-defvar (form env always)
   (unless (symbolp (cadr form))
     (problem :error "~S cannot be made a variable" (cadr form)))
-  (list :defvar (cadr form) (if (consp (cddr form)) (convert (caddr form) env)) always))
+  (with-text (list :defvar (cadr form) (if (consp (cddr form)) (convert (caddr form) env)) always) form env))
 
 (defun c-defvar (form env)
   (convert-defvar form env nil))
@@ -821,7 +841,7 @@
 (defun c-defconstant (form env)
   (unless (symbolp (cadr form))
     (problem :error "~S cannot be made a constant" (cadr form)))
-  (list :defconstant (cadr form) (convert (caddr form) env)))
+  (with-text (list :defconstant (cadr form) (convert (caddr form) env)) form env))
 
 ;; Backquote. The form that makes what the backquoted X stands for: a copy
 ;; of it in which every ,form is the value of the form and the items of the
@@ -873,11 +893,17 @@
 ;; and NIL anywhere else, where such a variable is refused. That variable
 ;; is bound before the others, wherever it stands in the list, so that a
 ;; default before it can ask the environment.
+;; () in the place of a parameter is the empty pattern (issue #516): it
+;; binds nothing, and what stands in its place has to be the empty list.
 (defun bind-pattern (parameter form bindings who)
-  (if (consp parameter)
-      (let ((inner (gensym)))
-        (append (reverse (destructure-bindings parameter inner inner who)) (cons (list inner form) bindings)))
-      (cons (list parameter form) bindings)))
+  (cond ((consp parameter)
+         (let ((inner (gensym)))
+           (append (reverse (destructure-bindings parameter inner inner who)) (cons (list inner form) bindings))))
+        ((null parameter)
+         (cons (list (gensym)
+                     (list 'if form (list '%fail :program (format nil "~A got too many arguments" who)) nil))
+               bindings))
+        (t (cons (list parameter form) bindings))))
 
 (defun destructure-bindings (pattern source whole who &optional environment)
   (let ((rest (gensym)) (stage 0) (bindings nil) (keys nil) (keyed nil) (allow nil) (all nil) (asked nil))
@@ -973,8 +999,10 @@
 (defun check-keys (plist keys allow who)
   (cond ((oddp (count-parts plist)) t)
         (t (do ((rest plist (cddr rest))) ((atom rest))
-             (when (and (eq (car rest) :allow-other-keys) (cadr rest))
-               (setq allow t)))
+             (when (eq (car rest) :allow-other-keys) ; the first one that the list has counts
+               (when (cadr rest)
+                 (setq allow t))
+               (return)))
            (unless allow
              (do ((rest plist (cddr rest))) ((atom rest))
                (unless (or (member (car rest) keys) (eq (car rest) :allow-other-keys))

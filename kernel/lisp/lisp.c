@@ -155,6 +155,8 @@ static lisp own_form(const char *text)
 #define DIGITS_64  "1234567890123456789012345678901234567890123456789012345678901234"
 #define DIGITS_63  "123456789012345678901234567890123456789012345678901234567890123"
 #define DIGITS_256 DIGITS_64 DIGITS_64 DIGITS_64 DIGITS_64
+#define ZEROES_64  "0000000000000000000000000000000000000000000000000000000000000000"
+#define ZEROES_256 ZEROES_64 ZEROES_64 ZEROES_64 ZEROES_64
 #define HEX_64     "fedcba9876543210FEDCBA9876543210fedcba9876543210FEDCBA9876543210"
 #define NAME_64    "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL"
 #define NAME_63    "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK"
@@ -235,8 +237,20 @@ static const struct {
     { "#C(" DIGITS_256 " -1)", "#C(" DIGITS_256 " -1)" },
     { "(#+nope #C(1 2) #-nope #C(3 4) #+nope #C(a b c))", "(#C(3 4))" },
     { "(#+nope " DIGITS_256 "/3 #+nope #x" HEX_64 HEX_64 HEX_64 HEX_64 "/" HEX_64 " a)", "(A)" },
-    /* a name of as many characters as a token holds */
+    /* a name of as many characters as the reader's own room for a token holds, and names of more, which go on in
+       the heap: one of letters, and one of digits with a letter behind them */
     { NAME_64 NAME_64 NAME_64 NAME_63, NAME_64 NAME_64 NAME_64 NAME_63 },
+    { NAME_64 NAME_64 NAME_64 NAME_64, NAME_64 NAME_64 NAME_64 NAME_64 },
+    { DIGITS_256 "x", "|" DIGITS_256 "X|" }, /* in bars, as a name that can be a number of a later standard is */
+    /* a float of more digits than a float keeps: the digits that decide it are the first ones */
+    { "1." DIGITS_256 DIGITS_256 DIGITS_256 DIGITS_256 "d0", "1.1234567890123457d0" },
+    { "1" DIGITS_256 ".5d-256", "1.1234567890123457d0" },
+    /* the digits after those are a mark when one of them is not zero: 54 digits write the place half way between
+       1 and the next double float, which reads as the even one of the two, and a 1 after 768 zeroes more makes it
+       the next one */
+    { "1.00000000000000011102230246251565404236316680908203125" ZEROES_256 ZEROES_256 ZEROES_256 "0d0", "1.0d0" },
+    { "1.00000000000000011102230246251565404236316680908203125" ZEROES_256 ZEROES_256 ZEROES_256 "1d0",
+      "1.0000000000000002d0" },
     /* floats: single ones, and double ones with a D or an L before the exponent; what comes back is the fewest
        digits that read as the same float, as SBCL writes them */
     { "1.5", "1.5" },
@@ -448,10 +462,8 @@ static const struct {
     { "#b1/2", LISP_READ_ERROR },
     { DIGITS_256 "/0", LISP_READ_ERROR },
     { "#x" HEX_64 HEX_64 HEX_64 HEX_64 "/g", LISP_READ_ERROR },
-    /* more characters than a token holds, in anything but an integer: a name, digits with a letter behind them
-       (a name too), a float, and digits that are not all digits of the base */
-    { NAME_64 NAME_64 NAME_64 NAME_64, LISP_READ_ERROR },
-    { DIGITS_256 "x", LISP_READ_ERROR },
+    /* many digits that are no number: a float further from zero than its kind goes, and digits that are not all
+       digits of the base */
     { DIGITS_256 ".5", LISP_READ_ERROR },
     { "#b" DIGITS_256, LISP_READ_ERROR },
     { "#8r" DIGITS_256, LISP_READ_ERROR },
@@ -3924,7 +3936,8 @@ static const struct {
       "(T NIL T T NIL T NIL T NIL T NIL T NIL NIL T NIL T NIL T NIL T NIL T NIL T NIL T T (1 CHARACTER) \"c\" B"
       " :TOO-FEW)" },
     /* CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR (issue #383): a character has a name when it is not one to be
-       seen, the reader's or U+ and its number, and NAME-CHAR takes either in letters large or small */
+       seen, the reader's or U+ and its number, and NAME-CHAR takes either in letters large or small. The 94
+       characters of ASCII that are seen have the names that Unicode gives them */
     { "(list (character #\\a) (character \"b\") (character 'c) (handler-case (character \"ab\") (type-error (c)"
       " (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (character 65) (type-error (c)"
       " (type-error-datum c))) (handler-case (character 'ab) (type-error (c) (type-error-datum c))) (char-int"
@@ -3935,8 +3948,43 @@ static const struct {
       " (char-name (code-char 27))) (handler-case (char-name \"a\") (type-error (c) (type-error-datum c)))"
       " (handler-case (name-char 5) (type-error (c) (type-error-datum c))) (handler-case (char-int 65)"
       " (type-error (c) (type-error-datum c))))",
-      "(#\\a #\\b #\\C (\"ab\" CHARACTER) 65 AB 65 T \"Space\" \"Newline\" NIL \"U+1\" \"Rubout\" \"U+9F\" NIL"
+      "(#\\a #\\b #\\C (\"ab\" CHARACTER) 65 AB 65 T \"Space\" \"Newline\" \"LATIN_SMALL_LETTER_A\" \"U+1\" \"Rubout\""
+      " \"U+9F\" NIL"
       " #\\Space #\\Newline #\\Tab #\\A #\\λ NIL NIL #\\Escape \"a\" 5 65)" },
+    /* a token of more characters than the reader's own room holds (issue #520) goes on in the heap, in room that
+       doubles: a name of 576 characters is one symbol, with small letters where a backslash says so, and a float
+       of 1,025 digits is the float that its first digits make */
+    { "(list (length (symbol-name '" NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 "))"
+      " (eq '" NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 " 'abcdefghijklmnopqrstuvwxyz"
+      "abcdefghijklmnopqrstuvwxyzabcdefghijkl" NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 ")"
+      " (char (symbol-name '" NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 "\\q" NAME_64 ") 320) (= 1." DIGITS_256
+      DIGITS_256 DIGITS_256 DIGITS_256 "d0 1.1234567890123457d0) (eql 1." DIGITS_256 DIGITS_256 DIGITS_256
+      DIGITS_256 " 1.1234568) (= 1" DIGITS_256 DIGITS_256 ".5d-512 1.1234567890123457d0))",
+      "(576 T #\\q T T T)" },
+    /* the room in the heap keeps what each letter of the token was, each time that it doubles: a readtable that
+       wants small letters gets all 576 of them small */
+    { "(let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) :downcase) (let ((name"
+      " (symbol-name (read-from-string \"" NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64 NAME_64
+      "\")))) (list (length name) (char name 0) (char name 200) (char name 400) (char name 575) (string= name"
+      " (string-downcase name)))))",
+      "(576 #\\a #\\i #\\q #\\l T)" },
+    /* NIL is a name that FLET, LABELS and MACROLET bind as they bind every symbol (issue #647) */
+    { "(list (flet ((nil () 'a)) (nil)) (labels ((nil (n) (if (= n 0) 'done (nil (- n 1))))) (nil 3)) (macrolet"
+      " ((nil () ''m)) (nil)) (flet ((nil (n) (+ n 1))) (funcall #'nil 1)))",
+      "(A DONE M 2)" },
+    /* the first :ALLOW-OTHER-KEYS of a call is the one that counts (issue #309): a true one after a false one does
+       not let another key in, and a false one after a true one does not keep it out */
+    { "(flet ((paint (thing &key color) (list thing color))) (list (handler-case (paint 5 :allow-other-keys nil"
+      " :colour 1 :allow-other-keys t) (program-error () :refused)) (paint 5 :allow-other-keys t :colour 1"
+      " :allow-other-keys nil) (handler-case (funcall (lambda (&key color) color) :allow-other-keys nil :colour 1"
+      " :allow-other-keys t) (program-error () :refused)) (funcall (lambda (&key color) color) :allow-other-keys t"
+      " :colour 1 :allow-other-keys nil :color 2)))",
+      "(:REFUSED (5 NIL) :REFUSED 2)" },
+    /* () in a pattern is the empty pattern (issue #516): it takes the empty list, and nothing else */
+    { "(defmacro apart-516 (a () b) (list 'list a b)) (list (destructuring-bind (a () b) '(1 nil 2) (list a b))"
+      " (handler-case (destructuring-bind (a () b) (list 1 '(3) 2) (list a b)) (program-error () :refused))"
+      " (apart-516 1 () 2) (handler-case (macroexpand '(apart-516 1 (3) 2)) (program-error () :refused)))",
+      "((1 2) :REFUSED (1 2) :REFUSED)" },
     /* ROUND and CEILING (issue #405): ROUND goes to the nearest integer and to the even one of two that are as near,
        CEILING up, and what is left over is the number less the quotient times the divisor, of integers, ratios and
        floats */
@@ -5895,6 +5943,44 @@ static void collector_selftest(void)
  * left alone meanwhile. They are Lisp that the evaluator walks, a
  * collection at each of their calls takes minutes where the machine is
  * emulated, and the evaluator has been through that already. */
+/* Code that the compiler made has to stop and collect when enough has been made, and not only where
+ * it calls a function in Lisp. Two programs show that. The first is a loop that makes lists and calls
+ * nothing in Lisp. The second never jumps backwards: a function calls itself twice at every level,
+ * and each call is a safe point. The next collection comes when as much has been made as is in use
+ * (lisp_collect, heap.c). So each program makes twice that much or more: 30 lists of three conses
+ * for each KiB in use. A count that is written here is too small on the day that the files of the
+ * system have grown enough. WHOSE says what runs the code. */
+static void stops_to_collect(const char *whose)
+{
+    struct lisp_heap heap;
+    struct text printed;
+    uint64_t collections;
+
+    lisp_collect();
+    lisp_heap_state(&heap);
+    collections = heap.collections;
+    /* The texts are read in COMMON-LISP-USER, and a name that they invent stays there in every world: they have
+       the names I, N and GROW, which the texts before them had, and no other. N is the size of the heap and I is
+       what is free of it, in KiB. */
+    evaluate_text("(funcall (compile nil '(lambda (n) (dotimes (i n) (list i i i))))"
+                  " (multiple-value-bind (n i) (cl::%room) (* 30 (- n i))))",
+                  &printed, 0);
+    lisp_heap_state(&heap);
+    if (heap.collections == collections)
+        panic("lisp self-test: %s made lists, twice what the heap held, and did not once stop to collect", whose);
+    lisp_collect();
+    lisp_heap_state(&heap);
+    collections = heap.collections;
+    evaluate_text("(funcall (compile nil '(lambda (i) (labels ((grow (n) (if (= n 0) (list 1 2 3)"
+                  " (progn (grow (- n 1)) (grow (- n 1)))))) (grow i))))"
+                  " (multiple-value-bind (n i) (cl::%room) (integer-length (* 30 (- n i)))))",
+                  &printed, 0);
+    lisp_heap_state(&heap);
+    if (heap.collections == collections)
+        panic("lisp self-test: %s called itself to make lists, twice what the heap held, and did not once stop"
+              " to collect", whose);
+}
+
 static void compiler_selftest(int more)
 {
     struct lisp_heap heap;
@@ -6001,20 +6087,8 @@ static void native_selftest(int more)
     lisp_values.value[0] = LISP_NIL;
     kprintf("lisp: code for the processor passed: %u texts in %llu functions and %llu ms, one called itself %lld deep\n",
             texts, code.made - before.made, ticks * (1000 / TIMER_HZ), (long long)depth);
-    lisp_collect();
+    stops_to_collect("code for the processor");
     lisp_heap_state(&heap);
-    collections = heap.collections;
-    evaluate_text("(funcall (compile nil '(lambda () (dotimes (i 20000) (list i i i)))))", &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: code for the processor made 20000 lists and did not once stop to collect");
-    collections = heap.collections;
-    evaluate_text("(funcall (compile nil '(lambda () (labels ((grow (n) (if (= n 0) (list 1 2 3)"
-                  " (progn (grow (- n 1)) (grow (- n 1)))))) (grow 15)))))",
-                  &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: code for the processor called itself 60000 times and did not once stop to collect");
     if (more) {
         collections = heap.collections;
         texts = eval_texts(&depth, own_form("clara.compiler:evaluate"), WATCHED_NATIVE);
@@ -6110,7 +6184,6 @@ static void new_world(void)
     struct lisp_functions functions;
     struct lisp_code_state code;
     struct lisp_heap heap;
-    struct text printed;
     unsigned texts;
     int64_t depth;
     int more;
@@ -6173,22 +6246,7 @@ static void new_world(void)
     /* A safe point of compiled code is a look at a word (safe_point, eval.h), and whoever has something
      * for the thread says so there. The allocator does when enough has been made: a loop of compiled
      * code that makes lists and calls nothing in Lisp has to stop and collect all the same. */
-    lisp_collect();
-    lisp_heap_state(&heap);
-    collections = heap.collections;
-    evaluate_text("(funcall (compile nil '(lambda () (dotimes (i 20000) (list i i i)))))", &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: compiled code made 20000 lists and did not once stop to collect");
-    /* The same for code that never jumps backwards: a function that calls itself twice at every level,
-     * some thirty thousand calls, each a safe point of the machine's own (call, vm.c). */
-    collections = heap.collections;
-    evaluate_text("(funcall (compile nil '(lambda () (labels ((grow (n) (if (= n 0) (list 1 2 3)"
-                  " (progn (grow (- n 1)) (grow (- n 1)))))) (grow 15)))))",
-                  &printed, 0);
-    lisp_heap_state(&heap);
-    if (heap.collections == collections)
-        panic("lisp self-test: a compiled function called itself 60000 times and did not once stop to collect");
+    stops_to_collect("compiled code");
     /* What makes code for the processor of what the compiler makes (lisp/native.lisp), and of the files
      * that say how a processor's instructions are written the one for this machine's, which has the name
      * that *FEATURES* has for the machine, in small letters. They are compiled like any file, and so

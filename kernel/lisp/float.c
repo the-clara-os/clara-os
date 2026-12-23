@@ -369,10 +369,11 @@ int lisp_float_integer(int wide, uint64_t a, int64_t *n)
 }
 
 /* A whole number of any length up to PIECES pieces. The longest that is
- * made here is a divisor of the reader's: ten to the power 655, for a
- * token of 255 digits that begins four hundred places after the point,
- * moved up by 63 bits, which is 2,239 bits. The writer's are half that. */
-enum { PIECES = 80 };
+ * made here is a divisor of the reader's: ten to the power 1,168, for the
+ * 768 digits that the reader keeps of a number that begins four hundred
+ * places after the point (lisp_float_read), moved up by 63 bits, which is
+ * 3,944 bits. The writer's are far shorter. */
+enum { PIECES = 128 };
 struct integer {
     unsigned used; /* how many pieces count: the highest of them is not zero */
     uint32_t piece[PIECES];
@@ -499,14 +500,20 @@ static void integer_subtract(struct integer *a, const struct integer *b)
  * (issue #408). The float is the nearest one to the number that is written,
  * whatever the count of its digits: the digits are a whole number, which
  * is multiplied by a power of ten or divided by one, exactly, and the
- * first sixty-four bits of that go to pack with a mark for the rest. */
+ * first sixty-four bits of that go to pack with a mark for the rest. A
+ * number can have any count of digits (issue #520). The first 768 that
+ * count decide the float: the place between two double floats that is
+ * the longest to write has 767 digits. A digit after those is a place
+ * when it stands before the point, and a mark for the rest when it is
+ * not zero. */
 enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, int usual, int *wide, uint64_t *bits)
 {
     enum { FAR = 400 }; /* as many places before the point, or after it, are outside both formats by a long way */
+    enum { KEPT = 768 }; /* the digits that decide a float */
     struct parts p = { 0, 0, 0 };
     struct integer number, divisor;
     uint64_t i = 0;
-    int digits = 0, after = 0, point = 0, power = 0, power_negative = 0, apart;
+    int digits = 0, after = 0, point = 0, power = 0, power_negative = 0, apart, places = 0, more = 0;
 
     *wide = usual;
     integer_set(&number, 0);
@@ -517,7 +524,14 @@ enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, in
             point = 1;
             continue;
         }
-        after += point;
+        if (digits == KEPT) {
+            more |= token[i] != '0';
+            if (!point && places < 100000)
+                places++;
+            continue;
+        }
+        if (point && after < 100000)
+            after++;
         if (digits || token[i] != '0') { /* the zeroes that a number begins with count for nothing */
             integer_times(&number, 10, token[i] - '0');
             digits++;
@@ -533,7 +547,7 @@ enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, in
             if (power < 100000) /* further than any float goes, and no more is asked of it */
                 power = power * 10 + (int)(token[i] - '0');
     }
-    power = (power_negative ? -power : power) - after;
+    power = (power_negative ? -power : power) - after + places;
     if (!digits || digits + power < -FAR) { /* zero: nothing but zeroes, or far less than half of the smallest */
         pack(*wide, p, bits);
         return LISP_FLOAT_FINE;
@@ -562,7 +576,7 @@ enum lisp_float_error lisp_float_read(const uint32_t *token, uint64_t length, in
         if (bit)
             integer_halve(&divisor);
     }
-    p.fraction |= number.used != 0;
+    p.fraction |= number.used != 0 || more;
     return pack(*wide, p, bits) ? LISP_FLOAT_FINE : LISP_FLOAT_OVERFLOW;
 }
 

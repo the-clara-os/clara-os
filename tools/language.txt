@@ -6770,3 +6770,73 @@ KIND-623
   1)) (declare (fixnum x) (type integer x) (ignorable x) (optimize speed) ((integer 0 5) x) (bit x)
   (dynamic-extent x) (author-623 x)) x)) count)))
 (1 0)
+> (list (char-name #\a) (char-name #\~) (name-char "latin_capital_letter_q") (name-char "HYPHEN-MINUS")
+  (read-from-string "#\\Tilde") (read-from-string "#\\LATIN_SMALL_LETTER_A") (name-char "LATIN_SMALL_LETTER_")
+  (loop for code from 33 to 126 always (eql (name-char (char-name (code-char code))) (code-char code))))
+("LATIN_SMALL_LETTER_A" "TILDE" #\Q #\- #\~ #\a NIL T)
+> (list (flet ((nil () 'a)) (nil)) (labels ((nil (n) (if (zerop n) 'done (nil (1- n))))) (nil 3)) (macrolet
+  ((nil () ''m)) (nil)) (flet (((setf nil) (new) (list new))) (setf (nil) 10)) (handler-case (fboundp (eval 5))
+  (type-error () :type-error)) (fboundp 'declare))
+(A DONE M (10) :TYPE-ERROR NIL)
+> (defun paint-309 (thing &key color) (list thing color))
+PAINT-309
+> (list (handler-case (eval '(paint-309 5 :allow-other-keys nil :colour 1 :allow-other-keys t)) (program-error ()
+  :refused)) (eval '(paint-309 5 :allow-other-keys t :colour 1 :allow-other-keys nil)) (handler-case (funcall
+  (compile nil '(lambda (&key a) a)) :allow-other-keys nil :b 1 :allow-other-keys t) (program-error ()
+  :refused)))
+(:REFUSED (5 NIL) :REFUSED)
+> (list (read-from-string "#1a#*0110") (read-from-string "#1a#.(make-array 3 :fill-pointer 2 :initial-element
+  7)") (read-from-string "#1a\"abc\"") (read-from-string "(#4294967296=(a) #4294967296#)"))
+(#(0 1 1 0) #(7 7) #(#\a #\b #\c) ((A) (A)))
+> (list (let ((x (vector nil nil nil nil)) (i 0)) (psetf (aref x (incf i)) (incf i) (aref x (incf i)) (incf i
+  10)) (list x i)) (let ((c (list 1 2))) (symbol-macrolet ((x (car c)) (y (cadr c))) (psetq x y y x)) c) (let
+  ((a 1) (b 2)) (psetq a b b a) (list a b)))
+((#(NIL 2 NIL 13) 13) (2 1) (2 1))
+> (list (destructuring-bind (a () b) '(1 nil 2) (list a b)) (macrolet ((m (a () b) (list 'list a b))) (m 1 () 2))
+  (handler-case (destructuring-bind (a () b) (list 1 '(3) 2) (list a b)) (error () :refused))
+  (funcall (compile nil '(lambda (l) (destructuring-bind (a () b) l (list a b)))) '(1 nil 2)))
+((1 2) (1 2) :REFUSED (1 2))
+> (defvar *kept-569* 1 "A variable's text.")
+*KEPT-569*
+> (defmacro twice-569 (x) "Twice a form." (list 'progn x x))
+TWICE-569
+> (defconstant +kept-569+ 5 "A constant's text.")
++KEPT-569+
+> (list (documentation '*kept-569* 'variable) (documentation 'twice-569 'function) (documentation '+kept-569+
+  'variable) (progn (defparameter *again-569* 2 "A parameter.") (documentation '*again-569* 'variable)) (progn
+  (defmacro twice-569 (x) (list 'progn x x)) (documentation 'twice-569 'function)))
+("A variable's text." "Twice a form." "A constant's text." "A parameter." NIL)
+> (let ((s (make-array 3 :element-type 'character :fill-pointer 2 :initial-element #\a)) (base (make-string 4
+  :initial-element #\b))) (list (eq s (string s)) (let ((d (make-array 2 :element-type 'character :displaced-to
+  base :displaced-index-offset 1))) (eq d (string d))) (package-name (make-package s)) (delete-package "aa")
+  (string 'a) (string #\b)))
+(T T "aa" T "A" "b")
+> (list (stream-element-type (make-broadcast-stream)) (stream-element-type (make-broadcast-stream
+  (make-string-output-stream))))
+(T CHARACTER)
+> (list (length (symbol-name (read-from-string (make-string 600 :initial-element #\a)))) (read-from-string
+  (concatenate 'string "1." (make-string 300 :initial-element #\0))) (read-from-string (concatenate 'string
+  "1.0" (make-string 1000 :initial-element #\0) "1d0")) (read-from-string (concatenate 'string "0."
+  (make-string 400 :initial-element #\0) "25e402")) (integer-length (read-from-string (concatenate 'string "#x"
+  (make-string 400 :initial-element #\f)))))
+(600 1.0 1.0d0 25.0 1600)
+> (define-condition parcel-lost (error) ((where :initarg :where :initarg :place :reader parcel-where)))
+PARCEL-LOST
+> (define-condition says-badly (error) () (:report (lambda (c s) (declare (ignore c s)) (error "no"))))
+SAYS-BADLY
+> (list (parcel-where (make-condition 'parcel-lost :place 'depot)) (parcel-where (make-condition 'parcel-lost
+  :where 'van :where 'depot)) (parcel-where (make-condition (find-class 'parcel-lost) :where 'van))
+  (handler-case (error 'says-badly) (says-badly () 'handled)) (handler-case (warn (make-condition
+  'simple-warning :format-control "w") :format-control "x") (type-error () :type-error))
+  (subtypep 'unbound-slot 'simple-condition) (type-of (make-condition 'print-not-readable))
+  (handler-case (make-condition (eval 5)) (type-error () :type-error)))
+(DEPOT VAN VAN HANDLED :TYPE-ERROR NIL PRINT-NOT-READABLE :TYPE-ERROR)
+> (list (let ((a (make-hash-table)) (b (make-hash-table))) (setf (gethash 1 a) "x" (gethash 1 b) "X") (list
+  (equalp a b) (progn (setf (gethash 2 b) 0) (equalp a b)))) (equalp (make-hash-table :test 'eq)
+  (make-hash-table :test 'eql)) (let ((s (gensym))) (setf (get s 'k 0) 5) (incf (get s 'k 0)) (get s 'k)))
+((T NIL) NIL 6)
+> (defclass coin-equalp () ((value :initarg :value)))
+#<STANDARD-CLASS COIN-EQUALP>
+> (let ((coin (make-instance 'coin-equalp :value 1))) (list (equalp coin (make-instance 'coin-equalp :value 1))
+  (equalp coin coin)))
+(NIL T)
