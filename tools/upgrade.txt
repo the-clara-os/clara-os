@@ -64,7 +64,7 @@ WRITTEN-DOWN
 (";;;; What was defined at the prompt, as it was typed. ClaraOS writes a form" NIL)
 > (with-open-file (out "/home/init.lisp" :direction :output)
     (write-line "(defvar *from-init* (list 'loaded 'before (boundp '*jobs*)))" out)
-    (write-line "(this-is-not-defined-anywhere)" out)
+    (write-line "(progn (push 'tried *from-init*) (this-is-not-defined-anywhere))" out)  ; evaluated once (#475)
     (write-line "(labels ((deeper (n) (+ 1 (deeper n)))) (deeper 1))" out)
     (write-line "(defvar *early* (list 'had (later-on)))" out)           ; a form before what it needs, which is tried
     (write-line "(defvar *unread* (no-such-package:name))" out)          ; again; one that cannot be read, and the
@@ -75,6 +75,27 @@ WRITTEN-DOWN
 "Tidy"
 > (list (clara.windows:move-down "REPL") (clara.windows:move-up "Tidy") (clara.windows:move-up "tidy") (clara.windows:move-up "Tidy"))
 (("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Parker") ("Restart" "Tidy" "Shut Down") ("Tidy" "Restart" "Shut Down") ("Tidy" "Restart" "Shut Down"))
+> (setq *read-base* 8)                                                   ; a definition that is typed while the prompt
+8
+> (defun ten-in-eights () 10)                                            ; reads in eights is written down as the form
+TEN-IN-EIGHTS
+> (clara.windows:install-application "Hello" "/clara/hello.lisp")        ; that it is (#509), and the file of an
+"Hello"
+> (let ((thread (clara.windows:launch "Hello")))                         ; application is read as the standard says
+    (prog1 (clara:thread-alive-p thread)                                 ; all the same, with its 160 and its 48 (#510)
+      (clara:destroy-thread thread)
+      (ignore-errors (clara:join-thread thread))))
+T
+> (setq *read-base* 10.)
+10
+> (setf (readtable-case *readtable*) :preserve)
+:PRESERVE
+> (DEFUN Mixed () 1)
+Mixed
+> (SETF (READTABLE-CASE *READTABLE*) :UPCASE)
+:UPCASE
+> (defun greeting () (package-name (symbol-package 'hello::hello)))      ; and one that names a symbol of the package
+GREETING
 > (clara.system:upgrade :from (first (clara.fat:volumes)))
 error: that volume holds no ClaraOS other than this one, {{system}}
 > (clara.system:upgrade)
@@ -87,9 +108,13 @@ clara: starting the machine again
 > (list (fact 5) (doubled 21) (unless-zero 4 'not-zero) (point-y (make-point :x 3)) (package-name (find-package "PLAY")))
 (120 42 NOT-ZERO 0 "PLAY")
 > (list *from-init* *jobs* (fboundp 'not-written-down) (handler-case (error 'low-fuel :left 3) (low-fuel (c) (fuel-left c))))
-((LOADED BEFORE NIL) CHANGED-AND-NOT-DEFINED-AGAIN NIL 3)
+((TRIED LOADED BEFORE NIL) CHANGED-AND-NOT-DEFINED-AGAIN NIL 3)
 > (list *early* (boundp '*unread*) (find-package "NO-SUCH-PACKAGE"))
 ((HAD WHAT-STANDS-FURTHER-DOWN) NIL NIL)
+> (list (ten-in-eights) (written-down "(DEFUN TEN-IN-EIGHTS NIL 8)")     ; what the prompt read in eights and in the
+        (fboundp '|Mixed|) (fboundp 'mixed) (written-down "(DEFUN |Mixed| NIL 1)")  ; letters as they were typed
+        (greeting) (written-down "(clara.windows:load-application \"Hello\")"))    ; and what needs a file loaded (#472)
+(8 1 T NIL 1 "HELLO" 1)
 > (list (drain *tank* 4) (drain (make-point :x 1) 2) (handler-case (drain *tank* 0) (low-fuel (c) (fuel-left c))) *tank*)
 (6 (A-POINT 1 2) 6 #<TANK main at 6>)
 > (list (clara.windows:running-p) (clara.windows:window-title *window*) (> (length clara.system::*report*) 10))
@@ -103,7 +128,7 @@ NIL
         (clara.type:font-name clara.windows::*letters*))                 ; settings is as it was set there
 (95 ("Mono" 13) "Mono")
 > (list (clara.windows:applications) (clara.windows:commands) (clara.windows:move-down "Tidy"))
-(("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Parker") ("Tidy" "Restart" "Shut Down") ("Restart" "Tidy" "Shut Down"))
+(("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Parker" "Hello") ("Tidy" "Restart" "Shut Down") ("Restart" "Tidy" "Shut Down"))
 > (list *from-a-file* (written-down "(load (concatenate 'string \"/clara/\" \"kept.lisp\"))") (written-down "(default-of 4)") (written-down "(defun default-of (value) value)"))
 ("written by ClaraOS" 1 0 1)
 > (list (with-open-file (in "/letters/first.txt") (read-line in)) (with-open-file (in "/clara/kept.lisp") (read-line in)))
@@ -118,7 +143,7 @@ clara: starting the machine again
 > (list (clara.system:system) (getf (clara.unsafe:start-state) :resumed) (getf (clara.unsafe:start-state) :trial) (since-the-upgrade))
 ("{{version}}-other" T NIL DEFINED-IN-THE-NEW-SYSTEM)
 > (list (clara.windows:applications) (clara.windows:commands) (mapcar #'clara.windows:window-title (clara.windows:windows)))
-(("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Parker") ("Tidy" "Restart" "Shut Down") ("REPL"))
+(("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Parker" "Hello") ("Tidy" "Restart" "Shut Down") ("REPL"))
 > (setq clara.system:*releases* nil)
 NIL
 > (clara.system:upgrade)

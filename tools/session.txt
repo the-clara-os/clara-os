@@ -977,6 +977,13 @@ NIL
                (handler-case (coerce '(#\a) '(or (vector character) (vector t))) (type-error (c) (princ-to-string c)))
                (handler-case (make-sequence '(rows-501 3) 4) (type-error (c) (princ-to-string c)))))
 (#(1 2 3) #(2 3 4 5 6) "aa" (1 2) "MAKE-SEQUENCE makes one kind of vector, and the type (OR (VECTOR BIT) (VECTOR T)) names more kinds than one" "(#\\a) cannot be made into the type (OR (VECTOR CHARACTER) (VECTOR T)), which names more kinds of vector than one" "MAKE-SEQUENCE cannot make a (ROWS-501 3) of 4 elements")
+> (flet ((name (form) (handler-case (eval form) (cell-error (c) (cell-error-name c)))))   ; an error for a name that is not
+    (list (name '(find-class 'no-such-class)) (name '(typep 5 '(no-such-type 1)))           ; there keeps the name, and the
+          (name '(defgeneric joined-475 (x) (:method-combination no-such-combination)))     ; loader of /home can wait for
+          (name '(defstruct (wagon-475 (:include no-such-structure)) load))                 ; it (#475)
+          (name '(make-condition 'no-such-condition))
+          (fboundp 'joined-475) (find-class 'wagon-475 nil)))
+(NO-SUCH-CLASS NO-SUCH-TYPE NO-SUCH-COMBINATION NO-SUCH-STRUCTURE NO-SUCH-CONDITION NIL NIL)
 > (flet ((bytes (path)                                                          ; bytes go through a concatenated stream, an echo
            (with-open-file (in path :element-type '(unsigned-byte 8))           ; stream, a two-way stream and a broadcast stream
              (loop for byte = (read-byte in nil) while byte collect byte))))    ; (#590)

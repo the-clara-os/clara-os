@@ -2892,7 +2892,8 @@ architectures (kernel/vm.c).
   no vector and no further: there some answers are NIL and NIL that
   the standard wants known (#304). Since 0.0.145 such an array is known
   by its number of dimensions too ("Arrays, bit vectors, and TYPE-OF as
-  SBCL answers it", below).
+  SBCL answers it", below). Since 0.0.257 SUBTYPEP counts out the
+  ratios and the floats of a range ("SUBTYPEP with ranges", below).
 - CHECK-TYPE signals a SIMPLE-TYPE-ERROR, which is a type of the
   language's that came with it: the error holds the value and the type
   for a handler, and says the place, the value and the type, or what
@@ -5255,7 +5256,8 @@ things to choose: which floats, who does the sums, and what is written.
   (`class-set`, lisp/clos.lisp), since no list of classes says that two
   classes are all there is of a third. The floats of a range are not
   counted out, so a set has the floats of a class or none, and some
-  questions about ranges are answered "not known" (issue #304). COERCE
+  questions about ranges are answered "not known" (issue #304; the
+  floats of a range are counted out since 0.0.257). COERCE
   makes the nearest float of a number.
 - **What is not there** has an issue each. SQRT, EXP, LOG and their kin
   were not, and with them a power with a float in it, until 0.0.95
@@ -6828,6 +6830,9 @@ taken, and why not the others, is here.
   goes well after a failure is loaded as it was before. What it costs:
   a form that fails with forms after it may be evaluated a second
   time, and what it did before it failed it then does again (#475).
+  Since 0.0.261 a form is tried again only when its error named what
+  was missing ("The loader of /home evaluates a form that fails one time",
+  below).
   The minute that a file is given is for the rounds too.
 - **The report says what failed in the end**, once for each form, with
   the reason that it had last, and nothing of the tries. A form that
@@ -6837,7 +6842,8 @@ taken, and why not the others, is here.
   anew: the form is passed over alone now, and the forms after it are
   loaded. The issue's second and third ways are about that form itself,
   to load the application's file first or not to write such a form
-  down, and are #472.
+  down, and are #472. Since 0.0.260 the file has a line that loads the
+  application's file first.
 - **The functions are in lisp/boot.lisp**, where the issues put them
   and where the other functions on sequences are, and the boot that
   collects at every safe point pays for the size of that file: every
@@ -6893,13 +6899,13 @@ taken, and why not the others, is here.
   for it.
 - **What it left.** Five things are still open, each with an issue:
   - A world made anew still lacks a definition that names an
-    application's package (#472).
+    application's package (#472; done in 0.0.260).
   - MAKE-SEQUENCE with MERGE, MAP and CONCATENATE each keep a list of
     their own for the names of sequence types. The standard asks
     SUBTYPEP (#474; one function for the four since 0.0.147, and
     SUBTYPEP is #501).
   - The loader evaluates a form of /home a second time when it fails
-    with forms after it (#475).
+    with forms after it (#475; done in 0.0.261).
   - Every sequence function refuses a wrong bound with a plain error
     (#488).
   - The printer and the reader have eighteen variables to go (#468;
@@ -7036,7 +7042,8 @@ lisp/boot.lisp: 4611686018427387903 and -4611686018427387904.
 - **A SUBTYPEP that fills the heap.** With CONSTANTP there, eight tests
   reach SUBTYPEP with a NOT of an AND, and it uses all the memory there
   is (#490). They end with a STORAGE-CONDITION, as they ended with an
-  error before.
+  error before. Since 0.0.258 SUBTYPEP makes its lists of classes
+  short, and the tests pass.
 - **A heap that stays full.** After such an error the kernel refuses
   whatever is long until it collects again, and four tests after the
   first of the eight were refused the words of their own error (#491).
@@ -8195,13 +8202,16 @@ ten of the seventeen variables that were missing.
   `loaded-function` (lisp/windows.lisp) loads an application's file with
   LOAD. After `(setq *read-base* 8)` at a prompt, Jaid fails to start:
   its `48` is no number then. The first way of #510 binds base ten and a
-  copy of the standard readtable there.
+  copy of the standard readtable there. That is done in 0.0.263.
 - **The system writes a definition down as you typed it** (#509). One
   that you type while `*READ-BASE*` is 8 answers 8 for its `10` in this
   world and 10 after a restart. defined.lisp says the package of a form
   and nothing of the base or the case.
 - **Why I left them.** Each is a choice about what a prompt's `setq`
   means, with more than one good answer. #509 and #510 have the ways.
+  Since 0.0.262 and 0.0.263 the system reads its own files with the
+  standard reader ("A definition from a prompt with another reader",
+  below).
 
 ### How I checked it
 
@@ -8740,7 +8750,8 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   a ratio for an end: `(rational 1/3 2/3)`. TYPEP holds a number against
   the ends as the numbers that they are. SUBTYPEP knows that the
   rationals are the integers and the ratios. It does not count out the
-  ratios of a range, as it does not count out the floats (#304).
+  ratios of a range, as it does not count out the floats (#304). Since
+  0.0.257 it counts out both.
 - **COERCE** makes a float of a ratio, and leaves a ratio a ratio for
   `rational`, `real`, `number` and T.
 - **Where an integer is wanted**, a count, an index or a code, a ratio is
@@ -8795,10 +8806,11 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   are complex numbers here.
 - SUBTYPEP says "not known" of two ranges of rationals: `(subtypep
   '(rational 0 1) '(rational 0 2))` is NIL and NIL here, T and T there
-  (#304). It is never certain of a wrong answer.
+  (#304). It is never certain of a wrong answer. Since 0.0.257 the
+  answer is T and T.
 - `(typep 0.5 '(single-float 1/3))` is T here. SBCL refuses a rational as
   the end of a range of SINGLE-FLOAT or DOUBLE-FLOAT. That was so for an
-  integer before (#524).
+  integer before (#524). Since 0.0.259 ClaraOS refuses that end too.
 - The expected type of a TYPE-ERROR is NUMBER here where SBCL says REAL,
   for `(< 1/2 "x")` and `(floor 1/2 'a)`. Every number here is real
   until #437. Since 0.0.160 it is REAL here too.
@@ -8814,8 +8826,8 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
 
 - #523: ARITHMETIC-ERROR-OPERATION and ARITHMETIC-ERROR-OPERANDS.
 - #524: a range of SINGLE-FLOAT or DOUBLE-FLOAT takes an end that
-  SBCL refuses.
-- #304 has what SUBTYPEP does not know of a range.
+  SBCL refuses (done in 0.0.259).
+- #304 has what SUBTYPEP does not know of a range (done in 0.0.257).
 - #409: SLEEP takes whole seconds, and #209: a time zone is a whole
   number of hours. A ratio can say both now.
 - Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING
@@ -11445,6 +11457,7 @@ reader that asks a table at every character. This is that reader.
   the terminal and the editor colour by those (#612).
 - A readtable that is set at the prompt reaches the files that the
   system loads for itself (#510, which was there for `*READ-BASE*`).
+  Since 0.0.263 it does not.
 - A character with the syntax of `)` closes a list here. In SBCL only
   `)` itself does, and such a character is always an error.
 
@@ -12588,6 +12601,263 @@ selected.
   0.0.206. It accepts 0.0.256 as an upgrade and comes to its prompt. The
   13 Lisp files on the two disks load, and COMPILE-FILE and LOAD work
   for a new file there.
+
+## SUBTYPEP with ranges, and four errors of the work kept as text (decisions for issues #304, #490, #524, #472, #475, #509 and #510, 2026-12-22, 0.0.257 to 0.0.263)
+
+Seven issues are in one pull request, in the sequence that Julio gave.
+Each issue has a version. Three issues are about SUBTYPEP and the
+types. Four issues are about the text that the system keeps in /home.
+Where an issue gave alternatives, these are the alternatives that I
+selected.
+
+### SUBTYPEP knows a range (#304, 0.0.257)
+
+- **The ratios and the floats of a range are spans.** A span is `(low
+  . high)`. An end is NIL for no end, or `(rational . side)`. The side
+  says if the end itself is in the span. A set has three new parts for
+  them: the ratios, the single floats and the double floats.
+- **The two zeros of the floats are apart from the spans.** A part for
+  floats is `(zeros . spans)`. The zeros are two bits, for 0.0 and for
+  -0.0. A range that has zero has the two zeros, as TYPEP says.
+- **The model is dense, as the model of SBCL is.** A span with two
+  different ends is never empty. `(single-float (1.0) (1.0000001))` has
+  no float. SUBTYPEP says that the type is not empty, and SBCL says the
+  same. A span of one number is exact: it is empty when the kind
+  cannot have that number (`tidy`, `float-at-p`).
+- **A MEMBER or an EQL can name any object.** SUBTYPEP collects the
+  objects that are no real numbers, characters or symbols from the two
+  types first (`named-objects`, `*named*`). The last part of a set
+  lists the objects that are in it, and TYPEP says that for each type.
+  The other parts then stand for all other objects.
+- **A FUNCTION type with arguments has a form of its own**
+  (`function-of`). SUBTYPEP refused such a type. It now takes the type
+  as some of the functions. The type is in FUNCTION, and it is in a
+  type with the same text (`same-form-p`). Two such types with
+  different texts are "not known", and SBCL knows more there. TYPEP
+  refuses such a type, as before.
+- **An array of more than one dimension.** The issue says that
+  SUBTYPEP knows such an array as no vector only. Since 0.0.145 it
+  knows the array by its number of dimensions, and the example of the
+  issue has its answer. SUBTYPEP does not count out the lengths in a
+  shape: `(subtypep '(array t (2 3)) '(array t (2 *)))` is "not known"
+  (#636).
+
+### A NOT of an AND of classes (#490, 0.0.258)
+
+- **SUBTYPEP makes the lists of classes short after each operation**
+  (`classes-tidy`). A list that can have no object goes. A list that
+  another list contains goes. In a list, a class goes when another
+  class of the list says the same or more (`term-tidy`).
+- **Two classes are apart when no object can be of the two**
+  (`apart-p`). Neither class is below the other, and no class of a
+  program can be below the two.
+- **There is no limit on the number of lists.** The alternative was a
+  limit, with the answer "not known" above it. The ten tests that the
+  issue names need no limit. The slowest of them, SUBTYPEP.AND.4, is
+  2.0 s in the container.
+- **The guard in tools/ansi/rt.lisp stays.** It collects after a test
+  that ends with a STORAGE-CONDITION, and #491 is open.
+
+### The end of a range of floats (#524, 0.0.259)
+
+- **A range of SINGLE-FLOAT takes a single float for an end, and a
+  range of DOUBLE-FLOAT takes a double float.** `*` is an end as
+  before, and so is such a float in a list. Any other end is an error
+  that says what to write. SBCL refuses the same ends.
+- **SHORT-FLOAT and LONG-FLOAT follow.** They are other names for the
+  two types. FLOAT, REAL and RATIONAL take the ends that they took.
+
+### A definition that needs the package of an application (#472, 0.0.260)
+
+- **The first alternative of the issue.** `note` writes a line
+  `(clara.windows:load-application "NAME")` into defined.lisp for each
+  application whose file made a package that the form needs. A new
+  world loads the file there, and reads the form after it.
+- **What a form needs** (`needs`). It needs the packages of its
+  symbols and the package of the prompt that read it. A DEFPACKAGE
+  also needs the packages that it names after `:use`, `:import-from`
+  and `:shadowing-import-from`. The
+  launcher knows which packages a file made
+  (CLARA.WINDOWS:PACKAGE-APPLICATION).
+- **Where the line is** (`needing`). It is after the form that
+  installs the application, when the file has that form. Otherwise it
+  is before the first form. The applications of the system and of
+  Parker's packages are in the list before the system loads the text.
+  The
+  file has the line once for each application.
+- **CLARA.WINDOWS:LOAD-APPLICATION is a new function.** It loads the
+  file of an application without a launch, and gives the name.
+- **REMOVE-APPLICATION at a prompt removes the line** (`taken-back`).
+  Nothing else does. A line that no form needs any more loads a file
+  that nobody asked for. The manual tells the user to remove it.
+- **The line loads the application when the system makes the world.**
+  The first launch did that before. A new world is slower by that
+  file, and the first launch is faster by it.
+- **init.lisp gets no line.** It is the text of its writer, and the
+  manual says to write the line there.
+- **The other alternatives.** One was not to write such a form down:
+  that loses a definition. One was that the launcher tries the forms
+  that the loader passed over. Then a launch changes the definitions
+  of the world, a long time after the report of the start.
+
+### The loader of /home evaluates a form that fails one time (#475, 0.0.261)
+
+- **The first alternative of the issue.** The loader evaluates a form
+  again only when its condition names what was not there, and that is
+  there by now (`wanting`, `arrived-p`, `ready-p`).
+- **A form can wait for four kinds of name.** They are the function
+  of an UNDEFINED-FUNCTION, the value of an UNBOUND-VARIABLE and the
+  package of a PACKAGE-ERROR. The fourth is the name of any other
+  CELL-ERROR. That name is
+  a class, a type, a method combination, a structure that a DEFSTRUCT
+  includes, or a type of condition (`clara.clos::there-p`).
+- **Those errors are CELL-ERRORs now.** Four errors go through
+  `missing` (lisp/clos.lisp). Two are the error of FIND-CLASS and the
+  error for a type with arguments that TYPEP does not know. Two are
+  the errors for a method combination that is not there and for a
+  class that waits for a class above it. DEFSTRUCT with `:include` and the slots
+  of a type of condition have the same condition in lisp/boot.lisp.
+  The words of each error did not change. SBCL also signals a
+  CELL-ERROR for a class that is not there.
+- **The loader reads a form again in each round when it did not
+  evaluate the form.** That is a form that the reader refused, a form whose package is not
+  there, and an IN-PACKAGE line.
+- **What it costs.** The loader does not try a form again that signals
+  an error of its own, `(error "no table yet")`, because something is
+  not there. The issue says this for its first alternative. Before 0.0.261 the
+  second round loaded such a form.
+- **The loader evaluates a form that waited two times**, as before. What it
+  did before it failed, it does again. The example of the issue gives
+  12 where it gave 22.
+- **The other alternatives.** One was a second try only after a form
+  further down went well: the loader still evaluates the form of the
+  issue two times. One was a report of the forms that ran two times.
+
+### A definition from a prompt with another reader (#509, 0.0.262)
+
+- **defined.lisp is the text of the system, and the standard reader
+  reads it.** The loader of a new world reads the file inside
+  CLARA:WITH-STANDARD-READER, and so does each function that looks
+  through the file (`as-written` with `own`). The base and the case
+  that a prompt set do not change what the file means.
+- **A text goes into the file as the user typed it when the standard
+  reader gives the same form** (`same-reading-p`, `alike`). That is so for
+  almost every form, and the comments stay.
+- **Otherwise the form goes into the file as the printer writes it**
+  inside WITH-STANDARD-IO-SYNTAX, in the package of the form, with
+  `*PRINT-CIRCLE*` true (`kept`). `(defun ten () 10)` from a prompt in
+  base 8 is `(DEFUN TEN NIL 8)` in the file. This is the first
+  alternative of the issue, for the forms that need it only.
+- **The system does not write down a form that has no text that reads
+  back.** The printer signals PRINT-NOT-READABLE, and the console has the line
+  "home: what was defined could not be written down". That is the
+  third alternative, for such a form only.
+- **The loader evaluates a form of the file in the world as it is.** A
+  form that sets `*READ-BASE*` sets it for the prompts. The loader
+  reads the forms after it in base ten.
+- **init.lisp is the text of its writer.** The system reads it as LOAD
+  reads a file, by the variables. A form of init.lisp can set the base
+  or the readtable for the prompts.
+- **The second alternative** was a line in the file for the base and
+  the case between the forms. A macro character of a program has no
+  such line, and each later system must read the lines.
+- **What it costs.**
+  - A form that the printer writes loses its comments and its lines.
+    The printer writes a `#.` in it as the value that it had.
+  - The comparison uses the reader as it is after the evaluation. The
+    system compares a definition that changes the reader itself with
+    the new reader.
+  - A defined.lisp of an older system can have forms from a prompt in
+    another base, with an init.lisp that sets that base. The system
+    read that file by what init.lisp set. It reads the file in base ten
+    now.
+  - The first lines of a new file say "as it was typed". They stay,
+    because each file that is there has them.
+
+### The system reads its own files with the standard reader (#510, 0.0.263)
+
+- **The first alternative of the issue.** CLARA:WITH-STANDARD-READER
+  binds `*READ-BASE*` to 10, `*READ-DEFAULT-FLOAT-FORMAT*` to
+  SINGLE-FLOAT, `*READ-EVAL*` to T, `*READ-SUPPRESS*` to NIL and
+  `*READTABLE*` to a copy of the standard readtable. The launcher loads
+  the file of an application inside it (`loaded-function`), and Parker
+  loads the files of a package inside it (`bring`).
+- **The two also bind `*PACKAGE*` to COMMON-LISP-USER.** The issue does
+  not ask for this. LOAD binds `*PACKAGE*` to the value that it has,
+  and that was the package of the prompt that launched the
+  application. A file without an IN-PACKAGE line had its symbols in
+  that package.
+- **The macro does not bind `*PACKAGE*` or a variable of the printer.**
+  A program that reads a text in a package of its own can use the
+  macro.
+- **The copy of the readtable is new for each file.** A file that
+  changes its readtable changes the copy, as with LOAD. A macro
+  character that a prompt defined does not reach the file (the comment
+  of the issue, from #507).
+- **The second alternative** was that each listener binds the
+  variables of the reader and the printer. Then a `setq` at a prompt
+  is for that prompt only. That changes what 0.0.126 decided for the
+  printer (#468), and this issue does not need it.
+- **What stays as it was.** LOAD and REQUIRE of a program go by the
+  variables, as in SBCL. Jaid loads a file that the user selects with
+  LOAD, and Emma evaluates by the variables.
+
+### What I left
+
+- SUBTYPEP does not count out the lengths in the shape of an array of
+  more than one dimension. It knows little of two FUNCTION types. The
+  two are #636.
+- Eight tests of the chapter `types-and-classes` do not pass. They did
+  not pass before, and the seven issues do not name them. One of them,
+  SUBTYPEP-COMPLEX.8, has no more time than a form gets. SBCL gives the
+  answers that ClaraOS gives for its types.
+- `(subtypep 'package 'structure-object)` is T here and NIL in SBCL. A
+  package is a structure here.
+- A line `(clara.windows:load-application "NAME")` stays in
+  defined.lisp when no form needs it any more.
+- FORMAT.E.26 fails in approximately one run in three (#635). This
+  work does not change it.
+
+### How I verified it
+
+- **The ANSI suite** passes 21,679 of 21,953 tests in the container.
+  These are the 21,597 tests of 0.0.256 and 82 more, all in the chapter
+  `types-and-classes`: 619 of its 627 tests pass. No test of main
+  stopped. FORMAT.E.26 is one more test in approximately two runs of
+  three (#635).
+- **Chance wrote 10,500 pairs of types** for the two SUBTYPEPs. Where
+  the two are certain, they agree, with one exception: `(subtypep
+  'package 'structure-object)`.
+- **`make test`** passes with its 24 boots, in 1,143 s. After that run
+  I changed one entry of tools/objects.txt, two host tests and one
+  comment in lisp/system.lisp. The host tests and the seven x86_64
+  boots of `make test` passed again.
+- **The host tests** have 141,029 checks with SBCL 2.6.10 and 141,021
+  checks with SBCL 2.6.0 in the container of CI.
+- **SBCL 2.6.0 answers three questions differently.** `(subtypep
+  '(float 1/3 1/3) nil)` is NIL and T there. SBCL 2.6.10 and ClaraOS
+  answer T and T, because no float is 1/3. The entries that the two
+  systems answer have no range of floats that ends at such a ratio.
+  The host tests ask ClaraOS alone about those. CLAUDE.md has the
+  rule.
+- **A kernel answered the new entries** on AArch64 and on x86_64. One
+  session wrote an init.lisp with five forms before what they need and
+  one form with an error of its own, and made the world anew. The five
+  forms loaded, and the sixth ran one time.
+- **The upgrade boot** types a definition in base 8 and one with the
+  case `:preserve`, and launches an application in base 8. Then it
+  makes the world anew with the new system. The new world gives 8 for
+  the first definition and has the second with its case.
+- **The disks of Julio.** A copy of the machine disk has 0.0.206. It
+  accepts 0.0.263 as an upgrade: `/home/init.lisp` loads 3 forms and
+  `/home/defined.lisp` loads 61 forms, and the loader passes over no
+  form. The 13 Lisp files on the two disks load. The two files of
+  /home set no base and no readtable.
+- **What I did not do.** I did not run the kernels that check
+  themselves on the Mac, and I planted no errors. This work changes no
+  C, and CI runs the sanitizers. I did not run main in the same
+  minutes for the times. The first x86_64 boot is 105 s here, and the
+  two halves of the GC stress boot are 99 s and 66 s.
 
 ## Conventions
 

@@ -439,6 +439,23 @@
 ;;; read and to change, and what this cannot read of it any more is left
 ;;; as it is.
 ;;;
+;;; defined.lisp is the system's own to read, and it is read as the
+;;; standard has the reader, whatever somebody set at a prompt
+;;; (AS-WRITTEN, Julio's issues #509 and #510): what a form of it means
+;;; does not hang on the *READ-BASE* or the readtable of the day. So a
+;;; form goes into it as it was typed only when the standard's reader
+;;; takes that text as the prompt took it, and otherwise as the printer
+;;; writes the form by the standard's values (KEPT). init.lisp is its
+;;; writer's: it is read as a LOAD reads a file, and a form of it that
+;;; sets the reader sets it for the prompts.
+;;;
+;;; A form that names a symbol of a package which the file of an
+;;; application made needs that file, and a new world loads no such file
+;;; before somebody picks the application. So the file says what it
+;;; needs: (clara.windows:load-application "NAME"), a form like any other,
+;;; which stands before whatever needs it (NEEDS, NEEDING, Julio's issue
+;;; #472).
+;;;
 ;;; A form of the file that cannot be read is a form all the same: one
 ;;; whose text names a package that is not there, an application's whose
 ;;; file is loaded when the application is first launched (Julio's issue
@@ -550,6 +567,20 @@
         (and (not (eq form *nothing*)) position))
     (error () nil)))
 
+;; Whether a file of that name is the one that the system writes.
+(defun own-p (name)
+  (string-equal name (home-file "defined.lisp")))
+
+;; The form of a text that begins at START, as it is written: the form,
+;; where it ends, and whether a form after #. is in it
+;; (CLARA:READ-AS-WRITTEN); *NOTHING* when no form is left. With OWN the
+;; text is defined.lisp's, and the reader is the standard's, in the
+;; package that *PACKAGE* holds (CLARA:WITH-STANDARD-READER).
+(defun as-written (text start own)
+  (if own
+      (clara:with-standard-reader (clara:read-as-written text nil *nothing* :start start))
+      (clara:read-as-written text nil *nothing* :start start)))
+
 ;; The forms of a text that is defined.lisp, in order, each as (start end
 ;; package key): where it begins in the text, with what lies before it,
 ;; and ends; the name of the package it is read in; and what it defines.
@@ -562,8 +593,9 @@
 ;;
 ;; The text is looked at here, and nothing of it is to run for that: a
 ;; form after #. is evaluated when its definition is, and at no other
-;; time. So the forms are read as they are written (CLARA:READ-AS-WRITTEN).
-(defun records (text)
+;; time. So the forms are read as they are written (AS-WRITTEN), and with
+;; OWN as the standard's reader takes them.
+(defun records (text &optional own)
   (let ((package "COMMON-LISP-USER") (start 0) (found nil) (whole t))
     (loop
       (let ((in (find-package package)) (form nil) (position nil))
@@ -571,7 +603,7 @@
           (setq whole nil)
           (return))
         (handler-case (multiple-value-setq (form position)
-                        (let ((*package* in)) (clara:read-as-written text nil *nothing* :start start)))
+                        (let ((*package* in)) (as-written text start own)))
           (error ()
             (setq form nil
                   position (end-of-unread text start))))
@@ -638,19 +670,132 @@
         (setq *known* (cons (cons file text) *known*)))
     text))
 
+;; Whether two forms that were read of one text are the same form. What
+;; the reader makes anew each time is held by what it is: a list by its
+;; items, a string by its characters, a vector by its elements, and a
+;; symbol that is in no package by its name. LEFT is a list of one number,
+;; which counts the conses down: a form that goes round in itself, after a
+;; #1=, is not gone through for ever, and is not the same.
+(defun alike (one other left)
+  (loop
+    (cond ((consp one)
+           (rplaca left (1- (car left)))
+           (unless (and (consp other) (> (car left) 0) (alike (car one) (car other) left))
+             (return nil))
+           (setq one (cdr one)
+                 other (cdr other)))
+          ((symbolp one)
+           (return (and (symbolp other)
+                        (or (eq one other)
+                            (and (null (symbol-package one)) (null (symbol-package other))
+                                 (string= (symbol-name one) (symbol-name other)))))))
+          ((stringp one)
+           (return (and (stringp other) (string= one other))))
+          ((and (vectorp one) (not (bit-vector-p one)))
+           (return (and (vectorp other) (not (stringp other)) (not (bit-vector-p other))
+                        (= (length one) (length other))
+                        (dotimes (i (length one) t)
+                          (unless (alike (aref one i) (aref other i) left)
+                            (return nil))))))
+          (t
+           (return (equal one other))))))
+
+;; Whether a new world reads TEXT as this prompt does, in the package IN:
+;; the form as the standard's reader takes it, held against the form as
+;; the reader takes it by what is set here. Both are read as they are
+;; written, so nothing is evaluated for it. A text that either cannot
+;; read is not the same to the two.
+(defun same-reading-p (text in)
+  (let ((*package* in))
+    (handler-case
+        (alike (as-written text 0 t) (as-written text 0 nil) (list (+ 100 (* 16 (length text)))))
+      (error () nil))))
+
+;; What goes into defined.lisp of a form that was typed: the text as it
+;; was typed, when a new world reads it as the prompt did. A prompt reads
+;; by what somebody set there, a *READ-BASE*, the case of the readtable, a
+;; macro character, and a new world reads the file as the standard says.
+;; A text that means something else there is not written down: the form
+;; is, as the printer writes it by the standard's values in the form's
+;; package (Julio's issue #509), with a label where the form has one
+;; object twice. So (defun ten () 10) that was typed while *READ-BASE* was
+;; 8 is (DEFUN TEN NIL 8) in the file. A form that has no such text, with
+;; a function in it, is an error here, which RECORD says.
+(defun kept (form text package)
+  (let ((in (find-package package)))
+    (if (or (null in) (same-reading-p text in))
+        text
+        (with-standard-io-syntax
+          (let ((*package* in) (*print-circle* t))
+            (prin1-to-string form))))))
+
+;; The packages that the symbols of a form are in, added to FOUND. LEFT
+;; counts the conses down, as in ALIKE.
+(defun homes (form found left)
+  (loop
+    (cond ((and (consp form) (> (car left) 0))
+           (rplaca left (1- (car left)))
+           (setq found (homes (car form) found left)
+                 form (cdr form)))
+          (t
+           (return (if (and form (symbolp form) (symbol-package form))
+                       (adjoin (symbol-package form) found)
+                       found))))))
+
+;; The applications whose files a new world must have loaded before it can
+;; read FORM and evaluate it, by their names: the ones whose files made a
+;; package that the form has a symbol of, or the package that the form was
+;; read in, or one that a DEFPACKAGE names to use or to import from. The
+;; launcher knows which packages a file made (CLARA.WINDOWS:PACKAGE-APPLICATION).
+(defun needs (form package)
+  (let ((packages (homes form (list (find-package package)) (list 50000))) (names nil))
+    (when (and (consp form) (eq (car form) 'defpackage))
+      (dolist (option (ignore-errors (cdr (cdr form))))
+        (when (and (consp option) (member (car option) '(:use :import-from :shadowing-import-from)))
+          (dolist (named (if (eq (car option) :use) (cdr option) (list (car (cdr option)))))
+            (setq packages (adjoin (ignore-errors (find-package named)) packages))))))
+    (dolist (package packages (reverse names))
+      (let ((name (and package (clara.windows:package-application package))))
+        (when (and name (not (member name names :test #'string=)))
+          (setq names (cons name names)))))))
+
+;; A text that is defined.lisp, with a line in it that has the file of the
+;; application NAME loaded, when it has no such line yet. The line stands
+;; behind the form that installs the application, when the text has one,
+;; and otherwise before the first form: an application of the system's or
+;; of a package's is in the launcher's list before the text is loaded.
+(defun needing (text name)
+  (let ((records (records text t)) (line (standard-text "(clara.windows:load-application ~S)" name)))
+    (if (find (standard-text "LOAD-APPLICATION ~S" name) records :key #'fourth :test #'equal)
+        text
+        (let* ((installs (find (standard-text "INSTALL-APPLICATION ~S" name) records :key #'fourth :test #'equal))
+               (top (form-start text 0 (length text))))
+          (cond (installs
+                 (let ((end (form-end text (first installs) (second installs))))
+                   (concatenate 'string (subseq text 0 end) (format nil "~%~%~A" line) (subseq text end))))
+                ((< top (length text))
+                 (concatenate 'string (subseq text 0 top) (format nil "~A~%~%" line) (subseq text top)))
+                (t
+                 (concatenate 'string text (format nil "~%~A~%" line))))))))
+
 ;; TEXT, a form that was read in the package of that name, goes into
 ;; defined.lisp: where an earlier form of the same name is, or at the end,
 ;; after a line that says which package it is read in when that is not
 ;; the package of what stands before it. What it defines is seen in the
 ;; form as it is written, like the forms of the file (RECORDS): whoever
-;; typed it has had its forms after #. evaluated.
-(defun note (text package)
+;; typed it has had its forms after #. evaluated. NEEDS are the
+;; applications whose files the form needs, and the file gets a line for
+;; each that it has none for (NEEDING).
+(defun note (text package &optional needs)
   (let* ((name (home-file "defined.lisp"))
          (there (there-p (home) "defined.lisp"))
-         (old (if there (clara.fat:file-text name) *first-lines*))
+         (was (if there (clara.fat:file-text name) *first-lines*))
+         (old (let ((file was))
+                (dolist (need needs file)
+                  (setq file (needing file need)))))
          (in (find-package package))
-         (key (and in (key-of (let ((*package* in)) (clara:read-as-written text)) in))))
-    (multiple-value-bind (records last) (records old)
+         (key (and in (key-of (let ((*package* in)) (as-written text 0 t)) in))))
+    (multiple-value-bind (records last) (records old t)
       (let* ((same (and key (find-if (lambda (record)
                                        (and (string= (third record) package) (equal (fourth record) key)))
                                      records)))
@@ -663,10 +808,11 @@
                                        (format nil "~%(cl:in-package ~S)~%" package))
                                    (format nil "~%~A~%" text)))))
         (write-text name new)
-        ;; The world has this form, having evaluated it. It has the rest of
-        ;; the file when the file was what the world last saw of it; what
-        ;; somebody wrote into it since is still to be loaded.
-        (when (or (not there) (equal old (known "defined.lisp")))
+        ;; The world has this form, having evaluated it, and the files that
+        ;; it needs. It has the rest of the file when the file was what the
+        ;; world last saw of it; what somebody wrote into it since is still
+        ;; to be loaded.
+        (when (or (not there) (equal was (known "defined.lisp")))
           (know "defined.lisp" new))))))
 
 ;; A form that takes back what another form put into the world for good:
@@ -683,7 +829,9 @@
   (and (consp form)
        (cond ((eq (car form) 'clara.windows:remove-application)
               (list (standard-text "DEFINE-APPLICATION ~S" (car (cdr form)))
-                    (standard-text "INSTALL-APPLICATION ~S" (car (cdr form)))))
+                    (standard-text "INSTALL-APPLICATION ~S" (car (cdr form)))
+                    ;; and the line that asks for its file, for a form that needs it (NEEDING)
+                    (standard-text "LOAD-APPLICATION ~S" (car (cdr form)))))
              ((eq (car form) 'clara.windows:remove-command)
               (list (standard-text "DEFINE-COMMAND ~S" (car (cdr form)))))
              ((and (eq (car form) 'fmakunbound) (consp (cdr form))
@@ -716,7 +864,7 @@
   (when (there-p (home) "defined.lisp")
     (let* ((name (home-file "defined.lisp")) (old (clara.fat:file-text name)) (new old))
       ;; From the last one back, so that the places of the ones before stay what they were.
-      (dolist (record (reverse (records old)))
+      (dolist (record (reverse (records old t)))
         (when (taken-p (fourth record) keys)
           (let* ((start (form-start new (first record) (second record)))
                  (end (form-end new (first record) (second record)))
@@ -735,7 +883,8 @@
 ;; something is written down, on the volume that the machine was started
 ;; from, and one that takes such a thing back takes it out of what was
 ;; written down; one at a time. That it could not be done is said, and is
-;; no error of the form's.
+;; no error of the form's. What is written is the text that a new world
+;; reads as this form (KEPT), with what the form needs (NEEDS).
 (defun record (form text package)
   (when *boot-volume*
     (let ((keys (taken-back form)))
@@ -745,7 +894,7 @@
               (on-volume (*boot-volume*)
                 (if keys
                     (forget keys)
-                    (note (trimmed text) package))))
+                    (note (kept form (trimmed text) package) package (needs form package)))))
           (error (condition)
             (say (if keys
                      "home: what was taken back could not be taken out of ~A: ~A"
@@ -777,41 +926,96 @@
 ;; The forms of a text that is one of the two files, each as the name of
 ;; the package that it is read in and its text: what a world that has
 ;; loaded the text has of it.
-(defun pieces (text)
+(defun pieces (text &optional own)
   (mapcar (lambda (record)
             (cons (third record)
                   (subseq text (form-start text (first record) (second record))
                           (form-end text (first record) (second record)))))
-          (records text)))
+          (records text own)))
 
 ;; The form of a text between START and END as READ gives it, for whoever
 ;; is about to evaluate it. FORM is how it is written there. When that
 ;; has a form after #. in it, which PASSED says, the text is read again,
 ;; and the form is evaluated then, the one time. *NOTHING* comes of a text
 ;; that has no form after all, a #+ that such a form did not hold for.
-(defun as-read (form passed text start end)
-  (if passed
-      (let ((*read-suppress* nil))
-        (read-from-string text nil *nothing* :start start :end end))
-      form))
+;; With OWN the text is defined.lisp's, and is read as the standard has
+;; the reader (AS-WRITTEN).
+(defun as-read (form passed text start end own)
+  (cond ((not passed)
+         form)
+        (own
+         (clara:with-standard-reader (read-from-string text nil *nothing* :start start :end end)))
+        (t
+         (let ((*read-suppress* nil))
+           (read-from-string text nil *nothing* :start start :end end)))))
+
+;; Whether a name is there by now that lisp/clos.lisp said was not: a
+;; class, a type or a method combination (CLARA.CLOS::THERE-P). That
+;; function is looked up when it is asked, and FIND-CLASS is asked as
+;; well: the tests under SBCL load this file before that one, and have
+;; SBCL's classes beside its own.
+(defun name-there-p (name)
+  (or (find-class name nil)
+      (let ((asks (and (find-package "CLARA.CLOS") (find-symbol "THERE-P" "CLARA.CLOS"))))
+        (and asks (fboundp asks) (funcall asks name)))))
+
+;; Whether what a condition says was not there is there now: the function
+;; of an UNDEFINED-FUNCTION, the value of an UNBOUND-VARIABLE, what
+;; another CELL-ERROR names, a class, a type or a method combination,
+;; which is what lisp/clos.lisp signals for one that is not there
+;; (CLARA.CLOS::THERE-P), with the structure that a DEFSTRUCT includes and
+;; a type of condition (lisp/boot.lisp), and the package of a
+;; PACKAGE-ERROR. A slot without a value is nothing to wait for.
+(defun arrived-p (condition)
+  (ignore-errors
+    (cond ((typep condition 'undefined-function) (fboundp (cell-error-name condition)))
+          ((typep condition 'unbound-variable) (boundp (cell-error-name condition)))
+          ((typep condition 'unbound-slot) nil)
+          ((typep condition 'cell-error) (name-there-p (cell-error-name condition)))
+          ((typep condition 'package-error) (find-package (package-error-package condition))))))
+
+;; What a form that failed waits for, from the condition that it failed
+;; with: the condition, when it says that something with a name was not
+;; there, and that is not there. NIL for every other condition: nothing
+;; that comes later makes such a form go well, and to evaluate it again
+;; would only do again what it did before it failed (Julio's issue #475).
+(defun wanting (condition)
+  (and (or (typep condition 'cell-error) (typep condition 'package-error))
+       (not (arrived-p condition))
+       condition))
+
+;; Whether a form that was passed over is to be tried now, from what
+;; LOAD-FORMS keeps of what it waits for: T for a form that was never
+;; evaluated, which is read again; a condition for one that failed for
+;; want of something, when that is there by now; and NIL for one that is
+;; not tried again.
+(defun ready-p (wants)
+  (if (eq wants t)
+      t
+      (and wants (arrived-p wants))))
 
 ;; A form that was passed over, read again in its package and evaluated,
 ;; when the rest of the file has been gone through. ONE is what LOAD-FORMS
 ;; keeps of such a form. NIL when it went well this time, and otherwise why
-;; it did not: the condition, or that its package is still not there.
-(defun try-again (text one)
-  (let ((in (find-package (first one))))
+;; it did not: the condition, or that its package is still not there. The
+;; second value is what the form waits for from here on (READY-P): a form
+;; that still cannot be read was not evaluated, and neither was one whose
+;; package is not there, and a form that names a package did nothing.
+(defun try-again (text one own)
+  (let ((in (find-package (first one))) (wants t))
     (if in
         (handler-case
             (let* ((*package* in)
-                   (form (let ((*read-suppress* nil))
-                           (read-from-string text nil *nothing* :start (second one) :end (third one)))))
-              (unless (eq form *nothing*)
-                (evaluate form))
-              nil)
+                   (read (multiple-value-list (as-written text (second one) own))))
+              ;; from here on the form is evaluated, with what stands after a #. in it
+              (setq wants (and (consp (first read)) (eq (car (first read)) 'in-package)))
+              (let ((form (as-read (first read) (third read) text (second one) (third one) own)))
+                (unless (eq form *nothing*)
+                  (evaluate form)))
+              (values nil nil))
           (serious-condition (condition)
-            condition))
-        (format nil "its package, ~A, is not there" (first one)))))
+            (values condition (or wants (wanting condition)))))
+        (values (format nil "its package, ~A, is not there" (first one)) t))))
 
 ;; The forms of a file, evaluated one after the other, as COMMON-LISP-USER
 ;; finds them. A form that fails is passed over, and the forms after it
@@ -827,12 +1031,17 @@
 ;; was first, or one that names a package which a form further down makes.
 ;; The forms are tried in the order of the file, each read in its own
 ;; package (TRY-AGAIN), round after round for as long as a round takes one
-;; of them. A form is tried again only when another has gone well since it
-;; failed: nothing else has changed for it. Of each such form is kept
-;; (package start end reason went counted): the name of the package that
-;; it is read in, where it stands in the text, why it was passed over, how
-;; many forms had gone well by then, and whether it is counted when it
-;; goes well.
+;; of them. A form that was evaluated and failed is evaluated again only
+;; when it failed for want of something that had a name, a function, a
+;; variable, a class, a type, a method combination or a package, and that
+;; is there by now (WANTING, READY-P; Julio's issue #475): what it did
+;; before it failed, it then does a second time, and a form that fails
+;; for any other reason would do that for nothing. A form that was not
+;; evaluated, one that cannot be read or whose package is not there, is
+;; read again in every round. Of each such form is kept (package start
+;; end reason wants counted): the name of the package that it is read
+;; in, where it stands in the text, why it was passed over, what it
+;; waits for, and whether it is counted when it goes well.
 ;;
 ;; The values: how many forms went well; what did not in the end, each as
 ;; the beginning of its text and the reason, in the order of the file; and
@@ -845,19 +1054,22 @@
 ;; that name a package.
 ;;
 ;; A form is read as it is written, to see where it ends and whether the
-;; world has it (CLARA:READ-AS-WRITTEN). Nothing of a form that is passed
-;; over is evaluated that way, and of one that is not, a form after #. is
+;; world has it (AS-WRITTEN). Nothing of a form that is passed over is
+;; evaluated that way, and of one that is not, a form after #. is
 ;; evaluated when the form itself is, where what it fails with is the
-;; form's failure (AS-READ).
+;; form's failure (AS-READ). The forms of defined.lisp are read as the
+;; standard has the reader, and evaluated as the world is: a form that
+;; sets *READ-BASE* sets it for the prompts, and not for the forms after
+;; it in the file.
 (defun load-forms (name &optional had)
-  (let ((text (on-volume (*boot-volume*) (clara.fat:file-text name))) (start 0) (count 0) (went 0)
-        (waiting nil) (rest nil)
-        (skip (and had (pieces had))) (missing nil)
-        (*package* (find-package "COMMON-LISP-USER")))
+  (let* ((text (on-volume (*boot-volume*) (clara.fat:file-text name))) (start 0) (count 0)
+         (waiting nil) (rest nil) (own (own-p name))
+         (skip (and had (pieces had own))) (missing nil)
+         (*package* (find-package "COMMON-LISP-USER")))
     (loop
       (let ((package (package-name *package*)) (form nil) (position nil) (passed nil) (refused nil))
         (handler-case (multiple-value-setq (form position passed)
-                        (clara:read-as-written text nil *nothing* :start start))
+                        (as-written text start own))
           (error (condition)
             (setq refused condition
                   position (end-of-unread text start))))
@@ -870,13 +1082,12 @@
                (names-package (and (consp form) (eq (car form) 'in-package)))
                (old (and skip
                          (find-if (lambda (one) (and (string= (car one) package) (string= (cdr one) piece))) skip)))
-               (in package) (reason nil))
+               (in package) (reason nil) (wants t))
           (cond (names-package
                  (handler-case
                      (progn
-                       (evaluate (as-read form passed text start position))
-                       (setq missing nil
-                             went (1+ went))
+                       (evaluate (as-read form passed text start position own))
+                       (setq missing nil)
                        (unless had
                          (setq count (1+ count))))
                    (serious-condition (condition)
@@ -891,26 +1102,28 @@
                  (setq reason refused))
                 (t
                  (handler-case
-                     (let ((form (as-read form passed text start position)))
+                     (let ((form (as-read form passed text start position own)))
                        (unless (eq form *nothing*)
                          (evaluate form)
-                         (setq count (1+ count)
-                               went (1+ went))))
+                         (setq count (1+ count))))
                    (serious-condition (condition)
-                     (setq reason condition)))))
+                     (setq reason condition
+                           wants (wanting condition))))))
           (when reason
-            (setq waiting (cons (list in start position reason went (not (and names-package had))) waiting))))
+            (setq waiting (cons (list in start position reason wants (not (and names-package had))) waiting))))
         (setq start position)))
     (setq waiting (reverse waiting))
     (loop
       (let ((took nil) (still nil))
         (dolist (one waiting)
-          (let ((reason (if (> went (nth 4 one)) (try-again text one) (fourth one))))
+          (multiple-value-bind (reason wants)
+              (if (ready-p (nth 4 one))
+                  (try-again text one own)
+                  (values (fourth one) (nth 4 one)))
             (cond (reason
-                   (setq still (cons (list (first one) (second one) (third one) reason went (nth 5 one)) still)))
+                   (setq still (cons (list (first one) (second one) (third one) reason wants (nth 5 one)) still)))
                   (t
-                   (setq took t
-                         went (1+ went))
+                   (setq took t)
                    (when (nth 5 one)
                      (setq count (1+ count)))))))
         (setq waiting (reverse still))

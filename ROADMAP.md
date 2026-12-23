@@ -10994,6 +10994,109 @@ Infrastructure, done:
     the self-test finds the second in the resumed boot.
   - Copies of Julio's two disks accept 0.0.256 as an upgrade, and the 13
     Lisp files on them load.
+- **SUBTYPEP knows the ratios and the floats of a range** (2026-12-22,
+  version 0.0.257). SUBTYPEP answered "not known" for two ranges of
+  REAL, RATIONAL or a float type, and for a MEMBER of a string that is
+  beside another type. Issue #304.
+  - A set has the ratios, the single floats and the double floats of a
+    type as spans. It has the two zeros of each kind of float apart. `(subtypep
+    '(real 0 9) '(real 0 20))` is T and T.
+  - A MEMBER or an EQL of any object has its place in a set. `(subtypep
+    '(or (member "s") integer) 'integer)` is NIL and T.
+  - SUBTYPEP takes a FUNCTION type with arguments. It knows that the
+    type is in FUNCTION and in a type with the same text.
+  - What stays: SUBTYPEP does not count out the lengths in the shape
+    of an array of more than one dimension. It knows no more of two
+    FUNCTION types. The two are #636.
+- **A NOT of an AND of classes does not fill the heap** (2026-12-22,
+  version 0.0.258). SUBTYPEP used all the memory for such a type, and
+  ten tests of the suite ended with a STORAGE-CONDITION or without
+  time. Issue #490.
+  - SUBTYPEP makes its lists of classes short after each operation. A
+    list that can have no object goes, and so does a list that another
+    list contains.
+  - There is no limit on the number of lists. The slowest of the ten
+    tests, SUBTYPEP.AND.4, is 2.0 s in the container.
+- **A range of SINGLE-FLOAT or DOUBLE-FLOAT takes an end of its kind
+  only** (2026-12-22, version 0.0.259). `(typep 0.5 '(single-float 0
+  1))` was T, and SBCL refuses that type. Issue #524.
+  - An end is a float of the kind, such a float in a list, or `*`. Any
+    other end is an error that says what to write.
+  - FLOAT, REAL and RATIONAL take the ends that they took.
+- **A definition that needs the package of an application is in a new
+  world** (2026-12-22, version 0.0.260). A new world
+  passed over a definition with a symbol of an application's package,
+  because no launch loaded the
+  application's file before. Issue #472.
+  - The system writes a line `(clara.windows:load-application "NAME")`
+    into `/home/defined.lisp` before such a definition. A new world
+    loads the application's file there. This is the first alternative
+    of the issue.
+  - CLARA.WINDOWS:LOAD-APPLICATION loads the file of an application
+    without a launch. CLARA.WINDOWS:PACKAGE-APPLICATION gives the
+    application whose file made a package.
+  - `clara.windows:remove-application` at a prompt removes the line.
+- **The loader of /home evaluates a form that fails one time**
+  (2026-12-22, version 0.0.261). The loader evaluated a form a second time when it
+  failed and a later form went well, whatever the reason was. Issue
+  #475.
+  - The loader evaluates a form again only when its error names what
+    was not there, and that is there by now. That is a function, the
+    value of a variable, a class, a type, a method combination, a
+    structure, a type of condition or a package. This is the first alternative of
+    the issue.
+  - An error for a name that is not there is a CELL-ERROR that keeps
+    the name. That is so for a class, a type, a method combination, a
+    structure and a type of condition. The words of the errors did not change.
+  - The example of the issue gives 12 where it gave 22.
+  - What it costs: the loader does not try a form again that signals an
+    error of its own because something is not there.
+- **A definition from a prompt with another reader means the same
+  after a restart** (2026-12-22, version 0.0.262). `(defun ten () 10)`
+  from a prompt with a `*READ-BASE*` of 8 gave 8 in its world and 10
+  in a new world. Issue #509.
+  - The system reads `/home/defined.lisp` with the standard reader,
+    whatever a prompt set.
+  - A definition goes into the file as the user typed it when the
+    standard reader gives the same form. Otherwise it goes into the file as the
+    printer writes it for that reader: `(DEFUN TEN NIL 8)`. This is the
+    first alternative of the issue, for the forms that need it only.
+  - `/home/init.lisp` stays the text of its writer, and the system
+    reads it as LOAD reads a file.
+- **The system reads its own files with the standard reader**
+  (2026-12-22, version 0.0.263). After `(setq *read-base* 8)` at a
+  prompt, an application failed to start, because the launcher read
+  its file in base 8. Issue #510.
+  - The launcher and Parker load a file in base ten, with a copy of
+    the standard readtable, in COMMON-LISP-USER. This is the first
+    alternative of the issue. A macro character that a prompt defined
+    does not reach those files either.
+  - CLARA:WITH-STANDARD-READER binds the variables of the reader for
+    the forms in it, for a program that loads a file of its own.
+  - Checks, for these entries: nine new entries in tools/objects.txt,
+    which SBCL also answers, one in tools/session.txt and ten in
+    tools/upgrade.txt. The upgrade boot types a definition in base 8 and one
+    with the case `:preserve`, and launches an application in base 8.
+    Then it asks the new world for the definitions. The host tests
+    have new checks for each of the seven issues. The manual has each
+    new rule.
+  - All entries together: the ANSI suite passes 21,679 of 21,953 tests
+    in the container. These are the 21,597 tests of 0.0.256 and 82
+    more, all in the chapter `types-and-classes`. FORMAT.E.26 is one
+    more test in approximately two runs of three (#635). The host tests
+    have 141,029 checks. `make test` has 24 boots.
+  - Chance wrote 10,500 pairs of types for the two SUBTYPEPs. Where
+    the two are certain, they agree, with one exception: `(subtypep
+    'package 'structure-object)` is T here, because a package is a
+    structure here.
+  - A copy of Julio's machine disk accepts 0.0.263 as an upgrade from
+    0.0.206. `/home/init.lisp` loads 3 forms and `/home/defined.lisp`
+    loads 61 forms, and the 13 Lisp files on the two disks load.
+  - The first x86_64 boot is 105 s, and the two halves of the GC stress
+    boot are 99 s and 66 s. I did not run main in the same minutes.
+  - I did not run the kernels that check themselves on the Mac, and I
+    planted no errors. This work changes no C, and CI runs the
+    sanitizers.
 
 Infrastructure, for sessions with budget left over:
 

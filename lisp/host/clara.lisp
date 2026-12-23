@@ -25,7 +25,7 @@
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
            "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
-           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER"))
+           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER" "WITH-STANDARD-READER"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -484,6 +484,16 @@
         (read-from-string string eof-error-p eof-value
                           :start start :end end :preserve-whitespace preserve-whitespace)
       (values form position *passed*))))
+
+;; WITH-STANDARD-READER, as lisp/boot.lisp has it: the variables of the
+;; reader as the standard has them, and *PACKAGE* as it is.
+(defmacro with-standard-reader (&body body)
+  `(let ((*read-base* 10)
+         (*read-default-float-format* 'single-float)
+         (*read-eval* t)
+         (*read-suppress* nil)
+         (*readtable* (copy-readtable nil)))
+     ,@body))
 
 ;; READ-TYPED: GIVEN has what the forms after #. gave when the text was
 ;; read before and stopped short, and those are not evaluated again. It
