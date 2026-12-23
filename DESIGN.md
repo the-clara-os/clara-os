@@ -11264,6 +11264,9 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   nothing provided: the issue's first way, and what SBCL does. Parker
   installs packages with a signature and an order of files, and a
   REQUIRE that reached into it would install without the user asking.
+  From 0.0.267 REQUIRE first asks the functions of
+  `clara:*module-provider-functions*`, as SBCL does. Parker is still
+  not asked.
 - **A name is compared with STRING=.** `(provide :brick)` provides
   `"BRICK"`.
 
@@ -12318,10 +12321,12 @@ decision. These are the alternatives that I selected.
 
 - LOAD and EVAL compile the body of an EVAL-WHEN, a MACROLET, a
   SYMBOL-MACROLET and a LOCALLY as one form. A macro that the body
-  defines is not there for the next form of the body (#627).
+  defines is not there for the next form of the body (#627, done in
+  0.0.265).
 - The reader function of a DEFINE-CONDITION replaces a generic function
-  of the same name (#628).
-- ASDF 3.3.7 does not load as it is. The first load is in #358.
+  of the same name (#628, done in 0.0.266).
+- ASDF 3.3.7 does not load as it is. The first load is in #358. The
+  package `asdf` is the port, from 0.0.267.
 
 ## Thirteen issues: type errors, three places, bytes through streams, the slots of a structure (decisions for issues #492, #335, #469, #613, #408, #616, #591, #501, #614, #590, #623, #592 and #593, 2026-12-21, 0.0.244 to 0.0.256)
 
@@ -12549,7 +12554,7 @@ selected.
 - PSETF evaluates the forms of all its places before the first new
   value (#633). PSETF.ORDER.2, PSETF.7 and PSETF.8 fail for this.
 - `~E` keeps the first power of ten when its digits round up to the
-  subsequent power (#635). SBCL writes the same text. `"~,2,,0e"` of
+  subsequent power (#635, done in 0.0.264). SBCL writes the same text. `"~,2,,0e"` of
   9.992084e17 gives `"1.00e+18"`, and the standard gives `"0.10e+19"`.
   FORMAT.E.26 makes 20 floats by chance, and it fails in approximately
   one run in three for this. Before 0.0.249 it failed in each run.
@@ -12815,8 +12820,8 @@ selected.
   package is a structure here.
 - A line `(clara.windows:load-application "NAME")` stays in
   defined.lisp when no form needs it any more.
-- FORMAT.E.26 fails in approximately one run in three (#635). This
-  work does not change it.
+- FORMAT.E.26 fails in approximately one run in three (#635, done in
+  0.0.264). This work does not change it.
 
 ### How I verified it
 
@@ -12858,6 +12863,225 @@ selected.
   C, and CI runs the sanitizers. I did not run main in the same
   minutes for the times. The first x86_64 boot is 105 s here, and the
   two halves of the GC stress boot are 99 s and 66 s.
+
+## `~E` and a power of ten, forms at the top level, readers of a condition, and ASDF as a package (decisions for issues #635, #627 and #628 and for the port of ASDF, #358, 2026-12-23, 0.0.264 to 0.0.267)
+
+Julio named two pieces of work: #635, and then #627, #628 and the port
+of ASDF. They are in one pull request. Each issue has a version, and
+the port has the fourth. Where an issue gave alternatives, these are
+the alternatives that I selected.
+
+### `~E` writes the subsequent power of ten (#635, 0.0.264)
+
+- **`~E` gets the power after it has the digits.** `fraction-text`
+  gives a fifth value when the rounded digits are a 1 at the
+  subsequent power of ten. The text then goes with that power.
+  `exponential` calculates the digits of the power and the room of
+  the field after it has that value (`exponent-of`).
+- **This is the first alternative of the issue.** The second
+  alternative was "as it is". `~G` has the correction where it writes
+  as `~E` does. Where `~G` writes as `~F` does, the standard gives the
+  rule with the power of the float before `~G` rounds it, and nothing
+  changes.
+- **lisp/format.lisp is not SBCL at this one place.** SBCL writes
+  `"10.00e+0"` for `(format nil "~,2e" 9.996)`. The file follows SBCL
+  for each other float.
+- **SBCL stays the second opinion.** A float that rounds up to a power
+  of ten must have the text of that power of ten. The host tests ask
+  SBCL for the text of the float and for the text of the power of ten.
+  When the two texts are one number and not one text, the float rounds
+  up, and lisp/format.lisp must give the second text. 4,000 floats
+  that chance writes near a power of ten go through that check.
+- **The control strings that chance writes have no such float** for
+  `~E` and `~G` (`any-float-with-a-power`). The digits of such a float
+  begin with 95 or more. The two systems must give one text for a
+  control string, and they do not for such a float.
+- **A directive that asks for no digit stays as SBCL writes it.**
+  `~,0,,0E` has no digit before the point and no digit after it. SBCL
+  and ClaraOS write `"1.e+1"` for 5.0 there.
+- **A small float in a narrow field is not part of this.** `(format
+  nil "~7e" 5.0e-17)` writes zeros in SBCL and here (#638). The fifth
+  value is true only for a 1 at the subsequent power, thus those texts
+  did not change.
+
+### EVAL and LOAD take the forms at the top level one at a time (#627, 0.0.265)
+
+- **One function does it for EVAL, for LOAD and for the prompt.**
+  `evaluate` in lisp/compiler.lisp took the forms of a PROGN one at a
+  time. It now does the same for an EVAL-WHEN that says `:execute`, a
+  LOCALLY, a MACROLET and a SYMBOL-MACROLET (`top-level-parts`). This
+  is the first alternative of the issue, and it is what SBCL does.
+- **The compiler gets each form inside its wrappers again.** It gets
+  a form in a MACROLET as `(macrolet (...) form)`. Thus it compiles
+  each macro of the MACROLET one time for each form in it. I did not
+  measure that cost: such a form at the top level is rare.
+- **The macros of a MACROLET expand the head of a form in it.**
+  `evaluate-inside` keeps the environment of the
+  compiler for the wrappers (`macrolet-env`, `symbol-macrolet-env`).
+  A local macro that hides a macro of the same name is the one that
+  expands.
+- **An EVAL in the code of such a form does not see the wrappers.**
+  EVAL starts with no wrappers each time.
+- **A form that is not correct goes to the compiler whole.** The
+  compiler then signals the error that it signalled before.
+- **`evaluate` keeps its one parameter and its frame.** My first
+  version had helper functions between `evaluate` and the code of the
+  form. The debugger then showed two more frames for each form from a
+  prompt. The second version gave `evaluate` two optional parameters,
+  and the manual's backtrace showed them. The forms inside wrappers go
+  through `evaluate-inside`, and only they have one more frame.
+- **COMPILE-FILE has its own function for the same steps**
+  (`%compile-top-level`, lisp/boot.lisp, from 0.0.242). I did not join
+  the two: lisp/compiler.lisp names nothing of lisp/boot.lisp that
+  starts with `%`.
+
+### A reader of a condition is a method (#628, 0.0.266)
+
+- **This is the first alternative of the issue**, with one limit. The
+  ANSI suite wants a generic function (CONDITION-27-READER-IS-GENERIC),
+  and SBCL makes one. The second alternative made a method only when
+  a generic function had the name.
+- **The limit: conditions from before the object system.**
+  lisp/boot.lisp, lisp/compiler.lisp, lisp/native.lisp and
+  lisp/clos.lisp define their conditions before the system has all of
+  lisp/clos.lisp. Their readers stay ordinary functions. The standard
+  calls TYPE-ERROR-DATUM a function, and SBCL has an ordinary function
+  there too.
+- **DEFINE-CONDITION uses the code of DEFCLASS.** The macro asks
+  `%condition-accessors` for two forms. `accessor-forms` and
+  `define-accessors` make the methods, and the class of the type of
+  condition keeps them. A second definition removes the methods of
+  the first (`forget-accessors`).
+- **`:writer` and the SETF of an `:accessor` are new.** They write the
+  slot as `(setf slot-value)` does from 0.0.256.
+- **DEFINE-CONDITION refuses a name with an ordinary function, and
+  changes nothing.** SBCL also refuses the name, but it defines the readers
+  before that one. Before 0.0.266 DEFINE-CONDITION replaced the
+  function with no message.
+- **A reader with no value for its slot signals UNBOUND-SLOT**, as
+  SLOT-VALUE does. Before, it was a plain error with the same text.
+
+### ASDF as a package (#358, 0.0.267)
+
+- **ASDF is a package of Parker, not a part of the system.** A
+  package is the established way to add software to ClaraOS. The
+  system does not load 717 KB of Lisp that most machines do not use,
+  and the manual does not list the names of ASDF.
+- **The package loads ASDF into each world from the files.** That is
+  what `load asdf.lisp` in the file `package` means for each package.
+  The alternative was a small file that loads ASDF at the first
+  `(require "asdf")`. Then Parker does not know the packages of ASDF
+  and cannot take them out. The load is 550 ms in the program on the
+  Mac, and it adds 9 s to the emulated network boot.
+- **A tool makes the file.** packages/asdf/asdf.lisp is the file of
+  the ASDF project after tools/asdf-port.py. The tool has 21 changes.
+  It stops when a change does not find its text, or when the file is
+  not ASDF 3.3.7. Nobody edits the file by hand. The file of the ASDF
+  project is not in the repository, because CI has no network for it.
+- **ClaraOS is an operating system of its own for UIOP**, as Mezzano
+  is: `:os-clara`, and not `:os-unix`. My first load of ASDF on
+  2026-12-21 used `:unix`. With `:unix`, UIOP runs `rm -rf` to delete
+  a directory tree, and ClaraOS runs no programs. Without it, UIOP
+  deletes the tree in Lisp, and that works.
+- **What UIOP gets from ClaraOS:** no environment variables, no
+  command line, and the current directory from
+  `*default-pathname-defaults*`. It also gets
+  `clara.fat:remove-directory`, `clara:backtrace`, and one file for the
+  compiled files of a system. A compiled file is a text here.
+- **What UIOP does not get:** `uiop:run-program` and `uiop:quit`
+  signal ASDF's "not implemented" error. To quit is to stop the
+  machine, and I did not connect that.
+- **REQUIRE asks a list of functions**
+  (`clara:*module-provider-functions*`). SBCL, Clozure CL and Mezzano
+  have a variable of that name, and ASDF knows it. This changes my
+  decision of 0.0.210 that REQUIRE without a file is an error: it is
+  an error only when no function loads the module. Parker is still not
+  asked, and REQUIRE installs nothing.
+- **The merge publishes the package.** The Website workflow puts
+  packages/ at `https://claraos.org/packages/` with the release, and
+  signs the index with the release key. ASDF has the MIT license, and
+  the file keeps its license text and says that it is a changed copy.
+
+### What a package brings leaves with it (Parker, 0.0.267)
+
+- **An uninstall of ASDF left 38 of its 40 packages of the language.**
+  Parker deleted them in the sequence in which the file made them, and
+  the language refuses to delete a package that another one uses.
+  `delete-packages` now tries again while a pass deletes a package.
+- **Features, modules and functions for REQUIRE are the package's
+  too.** `bring` records what the files added to `*FEATURES*`, to
+  `*MODULES*` and to `clara:*module-provider-functions*`, and `unload`
+  removes those. Without this, `#+asdf` was true and `(require
+  "asdf")` was content after the uninstall of ASDF.
+- **Nobody asked for this.** The network boot showed it when it took
+  ASDF out. I did not make it an issue, because the port is not
+  correct without it.
+
+### What I left
+
+- `~E` with a width and no digit count writes zeros for a float below
+  0.1, and 0.1 for 0.05. SBCL does the same for the first (#638).
+- A type of condition with a second definition and other parents can
+  keep its first class (#639). It does when a program asked for the
+  class before the second definition. The defect is older than this
+  work. From 0.0.266 the readers go by that class too.
+- The port is 21 changes to a file of the ASDF project. The ASDF
+  project can take them (#640). I did not run the test suite of ASDF.
+- This work does not have Quicklisp and Ultralisp (#358). As far as I
+  know, Quicklisp has its own network code for each Lisp, and it gets
+  its files with HTTP. I did not read its source for this work.
+- `(uiop:hostname)` is NIL, because MACHINE-INSTANCE is NIL.
+- FAT keeps the time of a file in steps of two seconds. ASDF can miss
+  a change to a source within two seconds of its compiled file.
+- An older `/home/defined.lisp` with a DEFUN and then a
+  DEFINE-CONDITION reader of the same name does not load that
+  DEFINE-CONDITION. The two disks of Julio have no such file.
+
+### How I verified it
+
+- **The ANSI suite** passes 21,681 of 21,953 tests in the container.
+  These are the 21,680 tests of 0.0.263 and one more,
+  CONDITION-27-READER-IS-GENERIC. No test of main stopped. The body of
+  FORMAT.E.26 fails in 0 of 300 runs from one state of RANDOM, and in
+  102 of 300 runs with 0.0.263.
+- **`make test`** passes with its 24 boots, in 1,151 s. The first
+  x86_64 boot is 106 s. The two halves of the GC stress boot
+  are 103 s and 68 s.
+- **The host tests** have 145,104 checks with SBCL 2.6.10 and
+  141,094 checks with SBCL 2.6.0 in the container of CI.
+- **A kernel answered the new entries** on x86_64 and on the two
+  AArch64 machines. The network boot installed ASDF through Parker
+  from the web server of the test. It loaded a system with a
+  dependency from `/home/common-lisp/`, asked REQUIRE for a system,
+  and took ASDF out. No package, feature or module of ASDF stayed.
+- **ASDF in the program that answers the ANSI suite** loaded a system
+  with a dependency and a module, two times. It loaded the system
+  again after a change to a source. `test-system`, `compile-bundle-op`
+  and a package-inferred system operate. ASDF signals its conditions
+  for a component that is not there. A second load of asdf.lisp is an
+  upgrade with no error.
+- **Planted errors.** I put 26 errors into the new code, one at
+  a time. The new checks find 25. The other one changed nothing: its condition could not be false, and I removed the condition. The first
+  run found 12 of 14 in lisp/compiler.lisp, and I added two entries
+  for the other two.
+- **The network boot emulated:** 86 s, and 77 s
+  with main, side by side. CI runs that boot emulated, in 135 s of
+  its 300 s.
+- **The GC stress boot emulated**, with two trees of main and two of
+  the branch at the same time. The half for the evaluator is 578 s
+  and 584 s (main: 579 s and 579 s). The half for compiled code is
+  618 s and 616 s (main: 621 s and 616 s).
+- **The kernels that check themselves** pass on the Mac: `make
+  sanitize` (215 s), `make test-x86_64 SANITIZE=undefined` (575 s) and
+  `make test-aarch64-gic2 SANITIZE=undefined` (189 s).
+- **The disks of Julio.** A copy of the machine disk has 0.0.206. It
+  accepts 0.0.267 as an upgrade: `/home/init.lisp` loads 3 forms and
+  `/home/defined.lisp` loads 61 forms, and the 13 Lisp files on the
+  two disks load. The same copy gives the same answers with 0.0.263.
+- **What I did not do.** I did not run the test suite of the ASDF
+  project. I did not try ASDF on x86_64: the network boot is an
+  AArch64 boot. I did not run 500 collections, because this work
+  changes no C.
 
 ## Conventions
 

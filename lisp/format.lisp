@@ -1071,7 +1071,10 @@
 ;;; and what a field too narrow does, is SBCL's way of reading the
 ;;; standard, step for step (its FLONUM-TO-STRING and the four functions
 ;;; of its FORMAT), so that the tests can hold every answer against
-;;; SBCL's. An integer is written as the single float it makes.
+;;; SBCL's. There is one exception: when the digits of a float round up
+;;; to the subsequent power of ten, ~E writes that power, as the standard
+;;; counts its digits, and SBCL keeps the first power (issue #635). An
+;;; integer is written as the single float it makes.
 
 ;; Whether a float has its sign set, which -0.0 has and MINUSP does not say.
 (defun signed-p (number)
@@ -1095,7 +1098,9 @@
 ;; it they are the fewest that say the float, or as many as a field of
 ;; WIDTH has room for. SCALE moves the point to the right, FMIN is the
 ;; fewest digits after it, and EXPONENT-ZERO is the power of ten that ~E
-;; writes beside the digits.
+;; writes beside the digits. The fifth value is true when the digits
+;; round up to the subsequent power of ten: the text then goes with that
+;; power, and ~E writes it (issue #635).
 (defun fraction-text (x width fdigits scale fmin exponent-zero)
   (multiple-value-bind (e string)
       (cond (fdigits
@@ -1106,7 +1111,15 @@
                (multiple-value-bind (e2 s2) (digits-to x (- (+ (or fmin 0) (or scale 0))) nil)
                  (if (>= (length s1) (length s2)) (values e1 s1) (values e2 s2)))))
             (t (clara:float-to-digits x)))
-    (let ((out (make-string-output-stream)) (length (length string)))
+    (let ((out (make-string-output-stream)) (length (length string))
+          ;; The digits rounded up when they are a one at the subsequent power: a float below
+          ;; a power of ten can round up to that power and no further. ~,0,,0E asks for no
+          ;; digit at all, and its text stays as SBCL writes it.
+          (raised (and exponent-zero (not (zerop x)) (= e (1+ exponent-zero))
+                       (plusp (length string)) (char= (char string 0) #\1)
+                       (not (and fdigits (< (max (+ fdigits (or scale 0)) (or fmin 0)) 1))))))
+      (when raised
+        (setq exponent-zero e))
       (when exponent-zero
         (setq e (if (zerop x) 0 (- e exponent-zero))))
       (unless (zerop x)
@@ -1126,7 +1139,8 @@
              (when fdigits
                (zeros out (+ fdigits e (- length))))))
       (let ((text (get-output-stream-string out)))
-        (values text (char= (char text 0) #\.) (char= (char text (1- (length text))) #\.) (position #\. text))))))
+        (values text (char= (char text 0) #\.) (char= (char text (1- (length text))) #\.) (position #\. text)
+                raised)))))
 
 ;; The power of ten that a float's first digit stands before: 1 for 1.5.
 (defun power-of (x)
@@ -1178,46 +1192,58 @@
           (wide #\d)
           (t #\f))))
 
+;; The power that ~E writes for a float whose first digit stands before
+;; POWER: the number, its digits, how many characters they take, and the
+;; room that a field of W characters then has for the digits of the float.
+(defun exponent-of (power k e w signed)
+  (let* ((expt (- power k)) (estr (princ-to-string (abs expt)))
+         (elen (if e (max (length estr) e) (length estr))))
+    (values expt estr elen (and w (- w 2 elen (if signed 1 0))))))
+
+;; When the digits round up to the subsequent power of ten, ~E writes that
+;; power: 9.996 with two digits after the point is "1.00e+1" (issue #635).
+;; SBCL writes "10.00e+0" there, so the host tests ask this file alone
+;; about such a float.
 (defun exponential (job number w d e k ovf pad marker at)
-  (let* ((negative (signed-p number)) (x (abs number)) (power (power-of x)) (expt (- power k))
-         (estr (princ-to-string (abs expt))) (elen (if e (max (length estr) e) (length estr))) (spaceleft nil))
-    (when w
-      (setq spaceleft (- w 2 elen))
-      (when (or at negative)
-        (decf spaceleft)))
-    (if (and w ovf e (> elen e))              ; the power does not fit its digits
-        (emit-many job w ovf)
-        (let* ((fdig (if d (if (plusp k) (1+ (- d k)) d) nil)) (fmin (if (minusp k) 1 fdig)))
-          (multiple-value-bind (text lpoint tpoint) (fraction-text x spaceleft fdig k fmin power)
-            (when (eql fdig 0)
-              (setq tpoint nil))
-            (when w
-              (setq spaceleft (- spaceleft (length text)))
-              (when lpoint
-                (if (or (> spaceleft 0) tpoint)
-                    (decf spaceleft)
-                    (setq lpoint nil)))
-              (when tpoint
-                (if (<= spaceleft 0)
-                    (setq tpoint nil)
-                    (decf spaceleft))))
-            (cond ((and w (< spaceleft 0) ovf)
-                   (emit-many job w ovf))
-                  (t
-                   (when w
-                     (emit-many job spaceleft pad))
-                   (cond (negative (emit job "-"))
-                         (at (emit job "+")))
-                   (when lpoint
-                     (emit job "0"))
-                   (emit job text)
-                   (when tpoint
-                     (emit job "0"))
-                   (emit job (string (or marker (marker-of number))))
-                   (emit job (if (minusp expt) "-" "+"))
-                   (when e
-                     (emit-many job (- e (length estr)) #\0))
-                   (emit job estr))))))))
+  (let* ((negative (signed-p number)) (x (abs number)) (power (power-of x))
+         (fdig (if d (if (plusp k) (1+ (- d k)) d) nil)) (fmin (if (minusp k) 1 fdig)))
+    (multiple-value-bind (expt estr elen spaceleft) (exponent-of power k e w (or at negative))
+      (multiple-value-bind (text lpoint tpoint point raised) (fraction-text x spaceleft fdig k fmin power)
+        (declare (ignore point))
+        (when raised
+          (multiple-value-setq (expt estr elen spaceleft) (exponent-of (1+ power) k e w (or at negative))))
+        (cond ((and w ovf e (> elen e))       ; the power does not fit its digits
+               (emit-many job w ovf))
+              (t
+               (when (eql fdig 0)
+                 (setq tpoint nil))
+               (when w
+                 (setq spaceleft (- spaceleft (length text)))
+                 (when lpoint
+                   (if (or (> spaceleft 0) tpoint)
+                       (decf spaceleft)
+                       (setq lpoint nil)))
+                 (when tpoint
+                   (if (<= spaceleft 0)
+                       (setq tpoint nil)
+                       (decf spaceleft))))
+               (cond ((and w (< spaceleft 0) ovf)
+                      (emit-many job w ovf))
+                     (t
+                      (when w
+                        (emit-many job spaceleft pad))
+                      (cond (negative (emit job "-"))
+                            (at (emit job "+")))
+                      (when lpoint
+                        (emit job "0"))
+                      (emit job text)
+                      (when tpoint
+                        (emit job "0"))
+                      (emit job (string (or marker (marker-of number))))
+                      (emit job (if (minusp expt) "-" "+"))
+                      (when e
+                        (emit-many job (- e (length estr)) #\0))
+                      (emit job estr)))))))))
 
 ;; ~w,d,e,k,overflowchar,padchar,exptcharG: as ~F writes it when the
 ;; digits asked for reach the float's last, with blanks where the power

@@ -1847,6 +1847,46 @@ NIL
 > (list (macrolet ((m (a . r) (declare (special r)) (list 'quote (list a (symbol-value 'r))))) (m 1 2 3))
   (macrolet ((m (&whole w a) (declare (special w)) (list 'quote (list a (symbol-value 'w))))) (m 1)))
 ((1 (2 3)) (1 (M 1)))
+> (list (eval '(eval-when (:execute) (defmacro ev-seven () 7) (ev-seven))) (eval '(macrolet () (defmacro ev-eight
+  () 8) (ev-eight))) (eval '(locally (defmacro ev-nine () 9) (ev-nine))) (eval '(symbol-macrolet () (defmacro
+  ev-ten () 10) (ev-ten))) (eval '(eval-when (:compile-toplevel :load-toplevel) (ev-none))))
+(7 8 9 10 NIL)
+> (list (eval '(macrolet ((ev-seven () 70) (ev-def (name value) `(defmacro ,name () ,value))) (ev-def ev-eleven 11)
+  (list (ev-seven) (ev-eleven)))) (ev-seven) (eval '(symbol-macrolet ((ev-s 12)) (locally (declare (special ev-v))
+  (defmacro ev-twelve () 'ev-s) (list ev-s (ev-twelve))))) (multiple-value-list (eval '(macrolet () (values 1 2)
+  (values 3 4)))) (multiple-value-list (eval '(eval-when (:execute)))))
+((70 11) 7 (12 12) (3 4) (NIL))
+> (list (eval '(macrolet ((ev-both () '(progn (defmacro ev-thirteen () 13) (ev-thirteen)))) (ev-both))) (eval
+  '(macrolet ((ev-o () 1)) (macrolet ((ev-o () 2)) (defmacro ev-fourteen () 14) (list (ev-o) (ev-fourteen)))))
+  (eval '(macrolet ((ev-o () 3)) (locally (defmacro ev-fifteen () '(ev-o)) (eval '(handler-case (ev-o) (error ()
+  :outside)))))))
+(13 (2 14) :OUTSIDE)
+> (progn (defmacro ev-wrap () '(list (ev-in))) (defun ev-cm () :function) (define-compiler-macro ev-cm () :macro)
+  (list (eval '(macrolet ((ev-in () 16)) (ev-wrap))) (eval '(locally (declare (notinline ev-cm)) (defmacro
+  ev-seventeen () 17) (list (ev-cm) (ev-seventeen))))))
+((16) (:FUNCTION 17))
+> (progn (defclass cr-part () ((name :initarg :name :reader cr-name))) (define-condition cr-bad-part (error)
+  ((name :initarg :name :reader cr-name))) (define-condition cr-bad-wheel (error) ((name :initarg :name :reader
+  cr-wheel))) (defclass cr-wheel () ((name :initarg :name :reader cr-wheel))) (list (cr-name (make-instance
+  'cr-part :name "wheel")) (cr-name (make-condition 'cr-bad-part :name "axle")) (cr-wheel (make-instance
+  'cr-wheel :name "rim")) (cr-wheel (make-condition 'cr-bad-wheel :name "hub")) (typep #'cr-name
+  'generic-function) (typep #'type-error-datum 'generic-function)))
+("wheel" "axle" "rim" "hub" T NIL)
+> (progn (define-condition cr-acc (error) ((x :initarg :x :accessor cr-acc-x :writer cr-acc-set) (y :initarg :y
+  :reader cr-y :reader cr-other))) (let ((c (make-condition 'cr-acc :x 1 :y 4))) (setf (cr-acc-x c) 2) (cr-acc-set
+  3 c) (list (cr-acc-x c) (cr-y c) (cr-other c) (typep #'(setf cr-acc-x) 'generic-function) (typep #'cr-acc-set
+  'generic-function) (handler-case (cr-y (make-condition 'cr-acc)) (unbound-slot () :unbound)) (handler-case (cr-y
+  5) (error () :no-method)))))
+(3 4 4 T T :UNBOUND :NO-METHOD)
+> (progn (define-condition cr-sub (cr-acc) ((z :initarg :z :reader cr-y))) (defmethod cr-other :around ((c
+  cr-acc)) (list :around (call-next-method))) (let ((c (make-condition 'cr-sub :y 1 :z 26))) (list (cr-y c)
+  (cr-other c))))
+(26 (:AROUND 1))
+> (progn (define-condition cr-acc (error) ((x :initarg :x) (y :initarg :y :reader cr-y))) (defun cr-plain (x) x)
+  (list (handler-case (cr-acc-x (make-condition 'cr-acc :x 1)) (error () :no-method)) (cr-y (make-condition
+  'cr-acc :y 2)) (cr-y (make-condition 'cr-sub :z 3)) (handler-case (eval '(define-condition cr-refused (error)
+  ((x :reader cr-plain)))) (program-error () :refused))))
+(:NO-METHOD 2 3 :REFUSED)
 > (let ((x 1)) (declare (special x)) (let ((x 2)) (list (flet ((f () x)) (declare (special x)) (list x (f)))
   (labels ((f () x)) (declare (special x)) (list x (f))) (macrolet ((m () 'x)) (declare (special x)) (list x
   (m))) (symbol-macrolet ((y x)) (declare (special x)) (list x y)))))

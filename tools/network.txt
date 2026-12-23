@@ -106,7 +106,7 @@ tls: this system trusts {{roots}} certificates to say who a machine is
 > (length (setq clara.parker:*sources* (list (list "https://releases.test:{{secure}}/packages/" "{{key}}"))))
 1
 > (list (clara.parker:available) (clara.parker:installed) (complaint (lambda () (clara.parker:install "moon"))))
-((("sun" "1.0.0" "The sun of ClaraOS over its horizon")) NIL "there is no package moon: the sources have (\"sun\")")
+((("asdf" "3.3.7" "ASDF 3.3.7, to build and load systems") ("sun" "1.0.0" "The sun of ClaraOS over its horizon")) NIL "there is no package moon: the sources have (\"asdf\" \"sun\")")
 > (clara.parker:install "sun")
 parker: sun 1.0.0 is installed, with the application Sun
 ("sun")
@@ -115,6 +115,32 @@ parker: sun 1.0.0 is installed, with the application Sun
 > (clara.parker:install "sun")
 parker: sun 1.0.0 is installed already: (clara.parker:update) looks for a newer one
 NIL
+> (clara.parker:install "asdf")
+parker: asdf 3.3.7 is installed
+("asdf")
+> (list (asdf:asdf-version) (uiop:implementation-type) (uiop:operating-system) (uiop:os-unix-p) (uiop:getenv "HOME") (and (member :asdf3.3 *features*) t) (and (member "asdf" *modules* :test #'string=) t) clara:*module-provider-functions*)
+("3.3.7" :CLARA :CLARA NIL NIL T T (ASDF/OPERATE:MODULE-PROVIDE-ASDF))
+> (flet ((file (name &rest lines) (ensure-directories-exist name) (with-open-file (out name :direction :output :if-exists :supersede) (dolist (line lines) (write-line line out)))))
+    (file "/home/common-lisp/mortar/mortar.asd" "(defsystem \"mortar\" :version \"0.1.0\" :components ((:file \"mortar\")))")
+    (file "/home/common-lisp/mortar/mortar.lisp" "(defpackage :mortar (:use :cl) (:export #:mix))" "(in-package :mortar)" "(defun mix (sand) (list :mortar sand))")
+    (file "/home/common-lisp/wall/wall.asd" "(defsystem \"wall\" :depends-on (\"mortar\") :serial t :components ((:file \"package\") (:file \"wall\")))")
+    (file "/home/common-lisp/wall/package.lisp" "(defpackage :wall (:use :cl) (:export #:build))")
+    (file "/home/common-lisp/wall/wall.lisp" "(in-package :wall)" "(defmacro course (n) `(list :course ,n))" "(defun build () (list (course 1) (mortar:mix :sand)))")
+    (list (asdf:load-system "wall") (asdf:component-version (asdf:find-system "mortar")) (sort (copy-list (asdf:already-loaded-systems)) #'string<)))
+(T "0.1.0" ("asdf" "asdf-package-system" "mortar" "uiop" "wall"))
+> (let ((made (asdf:output-files 'asdf:compile-op (asdf:find-component "wall" "wall"))))
+    (list (wall:build) (and (every #'probe-file made) t) (search "/home/.cache/common-lisp/" (namestring (first made))) (require "mortar")
+          (handler-case (asdf:load-system "no-wall") (asdf:missing-component (c) (princ-to-string c)))
+          (handler-case (uiop:run-program "ls") (error (c) (type-of c)))))
+(((:COURSE 1) (:MORTAR :SAND)) T 0 NIL "Component \"no-wall\" not found" UIOP/UTILITY:NOT-IMPLEMENTED-ERROR)
+> (progn (uiop:delete-directory-tree #p"/home/common-lisp/" :validate t) (uiop:delete-directory-tree #p"/home/.cache/" :validate t)
+         (list (probe-file "/home/common-lisp/") (probe-file "/home/.cache/") (clara.parker:installed) (clara.fat:names "/packages/")))
+(NIL NIL (("asdf" "3.3.7") ("sun" "1.0.0")) ("asdf/" "sun/"))
+> (list (clara.parker:uninstall "asdf") (clara.parker:installed) (find-package "ASDF") (find-package "UIOP") (and (find-package "WALL") t)
+        (remove-if-not (lambda (name) (or (eql 0 (search "ASDF" name)) (eql 0 (search "UIOP" name)))) (mapcar #'package-name (list-all-packages)))
+        clara:*module-provider-functions* (member :asdf *features*) (member :os-clara *features*) (member "asdf" *modules* :test #'string=))
+parker: asdf 3.3.7 is no longer installed
+("asdf" (("sun" "1.0.0")) NIL NIL T NIL NIL NIL NIL NIL)
 > (list (clara.windows:start) (clara:threadp (clara.windows:launch "Sun")) (mapcar #'clara.windows:window-title (clara.windows:windows)) (fboundp 'sun::rise))
 (T T ("Sun" "REPL") T)
 > (list (clara.windows:stop) (clara.parker:update))

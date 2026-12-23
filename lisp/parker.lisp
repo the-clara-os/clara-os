@@ -91,7 +91,10 @@
   name          ; of the package,
   version       ; and which version of it
   packages      ; the names of the packages of the language that loading its files made
-  applications) ; the names that it put into the launcher's list
+  applications  ; the names that it put into the launcher's list
+  features      ; what loading its files added to *FEATURES*,
+  modules       ; to *MODULES*,
+  providers)    ; and to CLARA:*MODULE-PROVIDER-FUNCTIONS*
 
 (defun say (control &rest arguments)
   (fresh-line)
@@ -316,14 +319,46 @@
 (defun find-loaded (name)
   (find-if (lambda (loaded) (string-equal name (loaded-name loaded))) *loaded*))
 
+;; The packages of the language of those names are deleted: a package
+;; that uses another one before that one, whatever the order of the names.
+;; The answer has each package that stays, with the reason: another
+;; package still uses it.
+(defun delete-packages (names)
+  (let ((left (remove-if-not #'find-package names)) (reasons nil) (progress t))
+    (loop
+      (unless (and left progress)
+        (return (reverse reasons)))
+      (setq progress nil
+            reasons nil)
+      (dolist (name left)
+        (handler-case (progn (delete-package name)
+                             (setq progress t))
+          (error (condition) (setq reasons (cons (cons name condition) reasons)))))
+      (setq left (remove-if-not #'find-package left)))))
+
+;; What is in NOW and was not in THEN.
+(defun added (now then)
+  (remove-if (lambda (thing) (member thing then :test #'equal)) now))
+
+;; The features, the modules and the functions for REQUIRE that the files
+;; of a package added leave the world.
+(defun take-back (features modules providers)
+  (setq *features* (remove-if (lambda (feature) (member feature features)) *features*)
+        *modules* (remove-if (lambda (module) (member module modules :test #'equal)) *modules*)
+        clara:*module-provider-functions*
+        (remove-if (lambda (provider) (member provider providers)) clara:*module-provider-functions*)))
+
 ;; A package that the disk has comes into this world: its files that are to
 ;; be loaded are, in their order, and its applications are in the launcher's
 ;; list from then on, each with its file, which the launcher loads when the
 ;; application is first picked. The packages of the language that are there
-;; afterwards and were not before are the package's; when a file fails,
-;; they go again, and nothing of the package is in the world.
+;; afterwards and were not before are the package's, and so is what its
+;; files added to *FEATURES*, to *MODULES* and to
+;; CLARA:*MODULE-PROVIDER-FUNCTIONS*; when a file fails, they go again,
+;; and nothing of the package is in the world.
 (defun bring (entry)
-  (let ((before (list-all-packages)) (directory (place (entry-name entry))) (made nil) (done nil))
+  (let ((before (list-all-packages)) (directory (place (entry-name entry))) (made nil) (done nil)
+        (features *features*) (modules *modules*) (providers clara:*module-provider-functions*))
     (dolist (application (entry-applications entry))
       (when (member (car application) (clara.windows:applications) :test #'string-equal)
         (error "the launcher's list has an application ~A already, which is not this package's" (car application))))
@@ -335,33 +370,37 @@
              (let ((*package* (find-package "COMMON-LISP-USER")))
                (clara:with-standard-reader (funcall *load* (concatenate 'string directory file)))))
            (setq done t))
-      (setq made (remove-if (lambda (package) (member package before)) (list-all-packages)))
+      (setq made (remove-if (lambda (package) (member package before)) (list-all-packages))
+            features (added *features* features)
+            modules (added *modules* modules)
+            providers (added clara:*module-provider-functions* providers))
       (unless done
-        (dolist (package made)
-          (ignore-errors (delete-package package)))))
+        (delete-packages (mapcar #'package-name made))
+        (take-back features modules providers)))
     (dolist (application (entry-applications entry))
       (clara.windows:install-application (car application) (concatenate 'string directory (cdr application))))
     (setq *loaded* (cons (make-loaded :name (entry-name entry) :version (entry-version entry)
                                       :packages (mapcar #'package-name made)
-                                      :applications (mapcar #'car (entry-applications entry)))
+                                      :applications (mapcar #'car (entry-applications entry))
+                                      :features features :modules modules :providers providers)
                          *loaded*))
     entry))
 
 ;; What this world has of the package of a name leaves it: its applications
 ;; are stopped and go from the launcher's list, with the packages of the
 ;; language that their files made, and the ones that its own files made are
-;; deleted. One that cannot be, because another still uses it, stays, and
-;; that is said.
+;; deleted. One that cannot be, because a package that is not this
+;; package's still uses it, stays, and that is said. What its files added
+;; to *FEATURES*, to *MODULES* and to CLARA:*MODULE-PROVIDER-FUNCTIONS*
+;; goes too.
 (defun unload (name)
   (let ((loaded (find-loaded name)))
     (when loaded
       (dolist (application (loaded-applications loaded))
         (ignore-errors (clara.windows:remove-application application)))
-      (dolist (package (loaded-packages loaded))
-        (when (find-package package)
-          (handler-case (delete-package package)
-            (error (condition)
-              (say "~A, a package of the language that ~A made, stays in this world: ~A" package (loaded-name loaded) condition)))))
+      (dolist (stays (delete-packages (loaded-packages loaded)))
+        (say "~A, a package of the language that ~A made, stays in this world: ~A" (car stays) (loaded-name loaded) (cdr stays)))
+      (take-back (loaded-features loaded) (loaded-modules loaded) (loaded-providers loaded))
       (setq *loaded* (remove loaded *loaded*)))))
 
 ;; The beginning of a text, for a line of the report: 84 characters of its

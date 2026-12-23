@@ -1995,6 +1995,30 @@
   (ours "(define-condition spill (error) ((n :initarg :n)))")
   (ours "(defmethod print-object ((c spill) stream) (write-string \"a spill: \" stream) (call-next-method))")
   (check '("\"a spill: #<SPILL :N 1>\"") (ours "(prin1-to-string (make-condition 'spill :n 1))"))
+  ;; The readers and the writers of a condition are methods (issue #628). On a machine DEFINE-CONDITION
+  ;; asks lisp/clos.lisp for them (tools/language.txt). Here the function that makes them is asked
+  ;; alone, with what ACCESSOR-FORMS writes for DEFCLASS: a type that is defined again loses the methods
+  ;; of its definition before, and a name that has an ordinary function is refused.
+  (ours "(defmacro spill-accessors (&rest slots)
+           `(clara.clos::define-condition-accessors 'spill (list ,@(mapcan #'clara.clos::accessor-forms slots))))")
+  (check '("(1 2 T T 2)")
+         (ours "(progn (spill-accessors (n :reader spilled :accessor spill-n))
+                       (let ((c (make-condition 'spill :n 1)))
+                         (list (spilled c) (setf (spill-n c) 2) (and (clara.clos::generic-named 'spilled) t)
+                               (and (clara.clos::generic-named '(setf spill-n)) t) (spilled c))))"))
+  (check '("(1 1)")
+         (ours "(mapcar (lambda (name) (length (clara.clos::standard-generic-function-methods (clara.clos::generic-named name))))
+                         '(spilled (setf spill-n)))"))
+  (check '("(1 0 1)")
+         (ours "(progn (defmethod spilled ((c integer)) c)
+                       (spill-accessors (n :reader spill-n))
+                       (mapcar (lambda (name) (length (clara.clos::standard-generic-function-methods (clara.clos::generic-named name))))
+                               '(spilled (setf spill-n) spill-n)))"))
+  (check '("error: SPILL-PLAIN is an ordinary function or a macro: FMAKUNBOUND takes it away first")
+         (ours "(progn (defun spill-plain (x) x) (clara.clos::refuse-accessors '(spill-fine spill-plain)))"))
+  (check '("error: CAR is a function of the system's, and cannot be made a generic function")
+         (ours "(clara.clos::refuse-accessors '(car))"))
+  (check '("SPILL") (ours "(clara.clos::define-condition-accessors 'spill nil)"))
   ;; What a generic function keeps is a structure that the function carries, and that structure stays
   ;; inside lisp/clos.lisp: a program is given the function, and gives it. What takes a generic function
   ;; says so when it is handed something else. The structure is written like the function, should the
@@ -3106,6 +3130,22 @@
                   (t (* 1.5 (chance 100000))))))
     (if (zerop (chance 4)) (- number) number)))
 
+;; A float for ~E or ~G: one whose digits cannot round up to the subsequent
+;; power of ten. SBCL keeps the first power there, and lisp/format.lisp
+;; writes the subsequent power (issue #635). The digits of such a float
+;; begin with 95 or more. The checks where lisp/format.lisp is asked alone
+;; have these floats.
+(defun rounds-up-p (number)
+  (let ((float (if (floatp number) (abs number) (float (abs number) 1.0))))
+    (and (plusp float)
+         (let ((digits (nth-value 1 (sb-impl::flonum-to-digits float))))
+           (and (> (length digits) 1) (char= (char digits 0) #\9) (char>= (char digits 1) #\5))))))
+
+(defun any-float-with-a-power ()
+  (loop (let ((number (any-float)))
+          (unless (rounds-up-p number)
+            (return number)))))
+
 ;; The parameters of such a directive: each is there or left out, and the
 ;; ones after the last that is there are not written.
 (defun float-parameters (&rest parameters)
@@ -3232,7 +3272,7 @@
                                  (float-parameters (chance 16) (chance 8) (1+ (chance 3)) (- (chance 7) 3) (any-pad) (any-pad)
                                                    (one-of "'e" "'x"))
                                  (one-of "" "" "@") (one-of "e" "g"))
-                         (lambda () (list (any-float)))))
+                         (lambda () (list (any-float-with-a-power)))))
       ((0 1 2) (control-piece (one-of "" " " ", " "ab" "x-y" "Tab" "  " "one two" "A" (string #\Newline) ": " "!")))
       (3 (with-object (format nil "~~~A~A" (any-modifiers) (one-of "a" "s" "A" "S"))))
       (4 (with-object (format nil "~~~D~A~A" (chance 12) (any-modifiers) (one-of "a" "s"))))
@@ -3294,6 +3334,67 @@
                 (t (control-piece "")))))
     (values (concatenate 'string (car pieces) (car end))
             (append (piece-arguments pieces) (piece-arguments end)))))
+
+;; ~E and the subsequent power of ten (issue #635). lisp/format.lisp is not SBCL here on purpose, and it
+;; is asked alone.
+(flet ((ours (control &rest arguments)
+         (handler-case (apply #'our-format control arguments)
+           (error (condition) (princ-to-string condition)))))
+  ;; ~E writes the subsequent power of ten when the digits of a float round up to it: the standard
+  ;; counts the digits before and after the point for each scale factor. SBCL keeps the first power
+  ;; (issue #635). ~G does the same where it writes as ~E does.
+  (check "1.00e+1|0.10e+19|0.01e+3|10.0e+1|-1.00e+1|1.00d+100|1.e+1"
+         (ours "~,2e|~,2,,0e|~,2,,-1e|~,2,,2e|~,2e|~,2e|~,0e" 9.996 9.992084e17 9.996 99.996 -9.996 9.996d99 9.5))
+  (when *sbcl-writes-floats-as-followed*
+    (check "10.00e+0|1.00e+18|0.10e+2|100.0e+0|-10.00e+0|10.00d+99|10.e+0"
+           (format nil "~,2e|~,2,,0e|~,2,,-1e|~,2,,2e|~,2e|~,2e|~,0e" 9.996 9.992084e17 9.996 99.996 -9.996 9.996d99 9.5)))
+  ;; The field and the digits of the power go with the power that is written.
+  (check "   1.00e-9|**********|1.e+1|1.0e+1| 1.00e+1|1.00e+001|+1.00e+1"
+         (ours "~10,2,1,,'*e|~10,2,1,,'*e|~5e|~6e|~8,2e|~,2,3e|~,2@e" 9.996e-10 9.996e9 9.9996 9.9996 9.996 9.996 9.996))
+  (check "1.00e+10|10.0    |9.99e+9" (ours "~,2g|~,2g|~,2g" 9.996e9 9.996 9.994e9))
+  ;; A directive that asks for no digit at all stays as SBCL writes it.
+  (check (format nil "~,0,,0e|~,0,,0e" 5.0 9.996) (ours "~,0,,0e|~,0,,0e" 5.0 9.996))
+  ;; SBCL stays the second opinion for such a float: the text is the one that SBCL writes for the power
+  ;; of ten itself. Chance writes floats near a power of ten and the parameters, and each text is the
+  ;; text of SBCL for the float, or for the power of ten when the two texts of SBCL are one number.
+  (when *sbcl-writes-floats-as-followed*
+    (let ((*chance* 20261223) (raised 0) (fixed 0))
+      (flet ((number-of (text float)
+               (let ((*read-default-float-format* (if (typep float 'double-float) 'double-float 'single-float)))
+                 (read-from-string text))))
+        (dotimes (i 4000)
+          (let* ((x (* (if (zerop (chance 4)) -1 1)
+                       (float (* (+ (* (1- (expt 10 (chance 6))) 1000) (1+ (chance 999))) (expt 10 (- (chance 40) 20)))
+                              (if (zerop (chance 2)) 1.0 1d0))))
+                 (power (values (sb-impl::flonum-to-digits (abs x))))
+                 (ten (float-sign x (float (expt 10 power) x)))
+                 (general (zerop (chance 3)))
+                 (k (if (zerop (chance 3)) nil (- (chance 7) 3)))
+                 (d (if (and (not general) (zerop (chance 5))) nil (+ (chance 8) (if (eql k 0) 1 0))))
+                 (w (if (zerop (chance 2)) nil (chance 16)))
+                 (e (if (zerop (chance 3)) (1+ (chance 3)) nil))
+                 (at (one-of "" "" "@"))
+                 (parameters (list w d e))
+                 (control (format nil "~~~{~@[~D~]~^,~}~A~A" (append parameters (list k)) at (if general "g" "e")))
+                 ;; ~G writes as ~E does, with one digit before the point unless the directive says how many.
+                 (as-e (format nil "~~~{~@[~D~]~^,~}~Ae" (append parameters (list (or k 1))) at))
+                 (ours (ours control x)))
+            (incf *checks*)
+            (cond ((and general (<= 0 (- d power) d))
+                   (incf fixed)
+                   (unless (equal ours (format nil control x))
+                     (failed "~S of ~S:~%   lisp/format.lisp makes ~S~%   and SBCL ~S" control x ours (format nil control x))))
+                  (t
+                   (let* ((theirs (format nil as-e x)) (of-ten (format nil as-e ten))
+                          (up (and (string/= theirs of-ten) (= (number-of theirs x) (number-of of-ten x))
+                                   (not (zerop (number-of theirs x))))))
+                     (when up
+                       (incf raised))
+                     (unless (equal ours (if up of-ten theirs))
+                       (failed "~S of ~S:~%   lisp/format.lisp makes ~S~%   SBCL makes ~S, and ~S of ~S"
+                               control x ours theirs of-ten ten))))))))
+      ;; Many of them round up, and many do not.
+      (check '(t t) (list (< 400 raised 3000) (> fixed 80))))))
 
 ;; Ten thousand of them. Where one side refuses, the other has to.
 (let ((*chance* 20261125) (*print-pretty* nil) (refused 0) (longest 0))
@@ -28276,6 +28377,14 @@ second
                                     "load after.lisp" "application more.lisp One More")
                     (list (list "app.lisp" "(the application)") (list "start.lisp" *app-file*) (list "more.lisp" "")
                           (list "after.lisp" *after-file*))))
+;; A package whose file makes two packages of the language, the second of which uses the first, and adds a
+;; feature, a module and a function for REQUIRE: what a package like ASDF does (issue #358).
+(defvar *kit-file* (format nil "(defpackage \"PARKER.KIT.BASE\" (:use \"COMMON-LISP\") (:export \"ONE\"))~%~
+                                (defpackage \"PARKER.KIT\" (:use \"COMMON-LISP\" \"PARKER.KIT.BASE\"))~%(in-package \"PARKER.KIT\")~%~
+                                (defun provide-kit (name) (equal name \"kit-part\"))~%~
+                                (push :parker-kit *features*)~%(provide \"parker-kit\")~%~
+                                (push 'provide-kit clara:*module-provider-functions*)~%"))
+(defvar *kit* (list "kit" "1.0.0" '("about A kit of the tests" "load kit.lisp") (list (list "kit.lisp" *kit-file*))))
 (defun lib-text ()
   (format nil "ClaraOS packages~%~A" (entry-of *lib*)))
 (defun app-text ()
@@ -28284,7 +28393,7 @@ second
 ;; The packages of the language that the tests' packages make go with the
 ;; world: the next machine is another one.
 (defun forget-world ()
-  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF"))
+  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE"))
     (when (find-package name)
       (delete-package name)))
   (setq clara.parker::*loaded* nil
@@ -28447,6 +28556,27 @@ second
                (and (find-package "PARKER.LIB") t) (in-order-p *machine-disk*))))
 (check '("no package lib is installed: the ones that are are NIL" nil)
        (list (condition-text (lambda () (clara.parker:uninstall "lib"))) (clara.parker:load-installed)))
+
+;; A package whose file makes two packages of the language, the second of which uses the first. Both are
+;; deleted when the package is taken out, in the order that the language allows, and nothing is said of
+;; either. The feature, the module and the function for REQUIRE that the file added go with them.
+(let ((features *features*) (modules *modules*) (providers clara:*module-provider-functions*))
+  (parker-machine (published (list *kit*)))
+  (check (list (format nil "parker: kit 1.0.0 is installed~%") '("kit") '("PARKER.KIT" "PARKER.KIT.BASE") '(:parker-kit) '("parker-kit")
+               t t nil)
+         (let ((names nil))
+           (list (said-by (lambda () (setq names (clara.parker:install "kit")))) names
+                 (sort (copy-list (clara.parker::loaded-packages (car clara.parker::*loaded*))) #'string<)
+                 (clara.parker::loaded-features (car clara.parker::*loaded*)) (clara.parker::loaded-modules (car clara.parker::*loaded*))
+                 (equal (clara.parker::loaded-providers (car clara.parker::*loaded*)) (list (intern "PROVIDE-KIT" "PARKER.KIT")))
+                 (and (member :parker-kit *features*) (member "parker-kit" *modules* :test #'equal)
+                      (member (intern "PROVIDE-KIT" "PARKER.KIT") clara:*module-provider-functions*) t)
+                 (funcall (car clara:*module-provider-functions*) "another"))))
+  (check (list (format nil "parker: kit 1.0.0 is no longer installed~%") "kit" nil nil nil t t t)
+         (let ((name nil))
+           (list (said-by (lambda () (setq name (clara.parker:uninstall "kit")))) name
+                 (find-package "PARKER.KIT") (find-package "PARKER.KIT.BASE") clara.parker::*loaded*
+                 (equal *features* features) (equal *modules* modules) (equal clara:*module-provider-functions* providers)))))
 
 ;; A package that the one to be installed needs, and that is there already,
 ;; is not fetched again; and one that two others need is installed once,

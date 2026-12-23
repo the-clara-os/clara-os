@@ -10843,7 +10843,8 @@ Infrastructure, done:
     s.
   - A first load of ASDF 3.3.7 goes with them too (#358). 251 of its
     258 forms at the top level load. Four of the other seven are work
-    for a port, and three are defects of ClaraOS (#627 and #628). With
+    for a port, and three are defects of ClaraOS (#627 and #628, done
+    in 0.0.265 and 0.0.266; the port is the package `asdf`, 0.0.267). With
     temporary replacements for the seven, `asdf:load-system` loads a
     system of two files.
   - All three entries together: the ANSI suite passes 21,378 of 21,953
@@ -10912,7 +10913,7 @@ Infrastructure, done:
     WITH-STANDARD-IO-SYNTAX binds it, and thus binds all twenty-one
     variables.
   - What stays: `~E` keeps the first power of ten when its digits round
-    up to the subsequent power (#635). FORMAT.E.26 makes its floats by
+    up to the subsequent power (#635, done in 0.0.264). FORMAT.E.26 makes its floats by
     chance, and it fails in approximately one run in three for this.
 - **VALUES, THE and APPLY are places** (2026-12-21, version 0.0.250).
   SETF did not know the three places that the standard names. Issue
@@ -11097,6 +11098,99 @@ Infrastructure, done:
   - I did not run the kernels that check themselves on the Mac, and I
     planted no errors. This work changes no C, and CI runs the
     sanitizers.
+- **`~E` writes the subsequent power of ten when its digits round
+  up** (2026-12-23, version 0.0.264). `(format nil "~,2e" 9.996)` gave
+  `"10.00e+0"`. The standard gives `"1.00e+1"`. Issue #635.
+  - `~E` gets the power of ten after it has the rounded digits. The
+    field and the digits of the power go with the power that it
+    writes. `~G` does the same where it writes as `~E` does. This is
+    the first alternative of the issue.
+  - SBCL keeps the first power. The host tests ask lisp/format.lisp
+    alone about such a float. Chance writes 4,000 floats near a power
+    of ten. Each text must be the text of SBCL for the float, or for
+    the power of ten when the float rounds up. The pieces that the two
+    systems answer have no such float.
+  - FORMAT.E.26 of the ANSI suite failed in approximately one run in
+    three, and it stopped the ANSI job of #637 two times. Its body
+    fails in 0 of 300 runs now, and in 102 of 300 runs with 0.0.263.
+  - What stays: `~E` with a width and no digit count writes zeros for
+    a float below 0.1, as SBCL does (#638).
+- **EVAL and LOAD take the forms at the top level one at a time**
+  (2026-12-23, version 0.0.265). `(eval '(eval-when (:execute)
+  (defmacro seven () 7) (seven)))` was an error, because EVAL compiled
+  the two forms as one. Issue #627.
+  - EVAL, LOAD and the prompt evaluate each form before they compile
+    the subsequent form. They do that for an EVAL-WHEN with `:execute`,
+    a LOCALLY, a MACROLET and a SYMBOL-MACROLET. Before, they did that
+    for a PROGN only. This is the first alternative of the issue.
+  - The compiler gets each form inside the MACROLET, SYMBOL-MACROLET
+    and LOCALLY forms around it again.
+  - A form that is not correct fails in the words that it had.
+- **A reader of a condition is a method** (2026-12-23, version 0.0.266).
+  A `:reader` of DEFINE-CONDITION replaced a generic function of the
+  same name, and DEFCLASS refused the name of such a reader. Issue
+  #628.
+  - DEFINE-CONDITION makes a method for each `:reader`, `:writer` and
+    `:accessor` of a slot, as DEFCLASS does. This is the first
+    alternative of the issue. `:writer` is new, and an `:accessor`
+    had no SETF before.
+  - DEFINE-CONDITION refuses a name that has an ordinary function, and
+    it changes nothing then. Before, it replaced the function.
+  - The conditions that the system defines before it loads the object
+    system keep ordinary functions: TYPE-ERROR-DATUM is one.
+  - CONDITION-27-READER-IS-GENERIC of the ANSI suite passes.
+  - What stays: a type of condition with a second definition and
+    other parents can keep its first class (#639).
+- **ASDF 3.3.7 runs on ClaraOS, as a package**
+  (2026-12-23, version 0.0.267). This is for issue #358, which stays
+  open for Quicklisp.
+  - `(clara.parker:install "asdf")` installs ASDF. `asdf:load-system`
+    finds a system below `/home/common-lisp/`, compiles its files into
+    `/home/.cache/common-lisp/`, and loads it after the systems that
+    it needs.
+  - tools/asdf-port.py makes packages/asdf/asdf.lisp from the file of
+    the ASDF project, with 21 changes. Most changes put ClaraOS beside
+    Mezzano, which ASDF supports. The 259 forms at the top level of
+    the file load. Before 0.0.265, 251 of 258 loaded.
+  - The system has one new variable. For a module that nothing
+    provided, REQUIRE asks the functions of
+    CLARA:*MODULE-PROVIDER-FUNCTIONS*, and ASDF puts a function there.
+    `(require "wall")` loads the system `wall`.
+  - What a package brings into a world leaves with it. Parker deletes
+    a package of the language that uses another one before that one.
+    It takes back what the files added to `*FEATURES*`, to `*MODULES*`
+    and to CLARA:*MODULE-PROVIDER-FUNCTIONS*. Before, an uninstall of
+    ASDF left 38 of its 40 packages.
+  - What ASDF cannot do on ClaraOS: `uiop:run-program`, `uiop:quit`,
+    an environment variable and a command line.
+  - What stays: the port is 21 changes to a file of another project
+    (#640), and Quicklisp (#358).
+  - Checks, for these four entries: eight new entries in
+    tools/language.txt, which SBCL also answers, four in
+    tools/session.txt and six in tools/network.txt. The network boot
+    installs ASDF from the web server of the test, loads a system with
+    a dependency, and takes ASDF out again. The manual has each new
+    rule, and a section "ASDF".
+  - All four entries together: the ANSI suite passes 21,681 of 21,953
+    tests in the container. These are the 21,680 tests of 0.0.263
+    and CONDITION-27-READER-IS-GENERIC, and FORMAT.E.26 passes in each
+    run. The host tests have 145,104 checks. `make test` has 24
+    boots.
+  - I put 26 errors into the new code, one at a time. The new
+    checks find 25. The other one changed nothing: its condition could not be false, and I removed the condition.
+  - The network boot is 86 s emulated, and 77 s with
+    0.0.263. In CI that boot uses 135 s of its 300 s.
+  - A copy of Julio's machine disk accepts 0.0.267 as an upgrade from
+    0.0.206. `/home/init.lisp` loads 3 forms and `/home/defined.lisp`
+    loads 61 forms, and the 13 Lisp files on the two disks load. The
+    same copy gives the same answers with 0.0.263.
+  - The first x86_64 boot is 106 s. The two halves of the GC stress
+    boot are 103 s and 68 s. Emulated and side by side with 0.0.263,
+    the halves are 578 s and 584 s (579 s and 579 s), and 618 s and
+    616 s (621 s and 616 s).
+  - The kernels that check themselves pass on the Mac: `make
+    sanitize`, `make test-x86_64 SANITIZE=undefined` and `make
+    test-aarch64-gic2 SANITIZE=undefined`.
 
 Infrastructure, for sessions with budget left over:
 

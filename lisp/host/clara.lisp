@@ -25,7 +25,8 @@
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
            "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
-           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER" "WITH-STANDARD-READER"))
+           "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER" "WITH-STANDARD-READER"
+           "*MODULE-PROVIDER-FUNCTIONS*"))
 
 (defpackage "CLARA.UNSAFE"
   (:use "COMMON-LISP")
@@ -550,6 +551,10 @@
 ;; when it is told no time zone; SBCL's own asks the host for that, so
 ;; whatever is to tell the same time on both hands the variable over.
 (defvar *time-zone* 0)
+
+;; The functions that REQUIRE asks on ClaraOS (lisp/boot.lisp). SBCL has
+;; its own REQUIRE, which asks SB-EXT:*MODULE-PROVIDER-FUNCTIONS*.
+(defvar *module-provider-functions* nil)
 
 ;;; CLARA.HOST: the machine that is not there
 
