@@ -2660,11 +2660,22 @@
 ;; what chance writes, which the two put differently: STRING, which is more kinds of string in SBCL
 ;; than (VECTOR CHARACTER); SEQUENCE, which a class of a program's can be a kind of there; and
 ;; GENERIC-FUNCTION, which is a kind of STANDARD-OBJECT there.
+;;
+;; Chance also writes ranges of ratios and floats, and MEMBER types of floats, ratios, strings and
+;; lists (issue #304). Some ends are numbers that no float says exactly, 1/3 and 7/10: both
+;; systems compare such an end as the number that it is.
 (defun one-of (&rest texts)
   (nth (chance (length texts)) texts))
 
+;; A range of numbers: each end is *, one of the numbers, or one of the numbers in a list.
+(defun any-range (name &rest numbers)
+  (flet ((end ()
+           (let ((number (nth (chance (length numbers)) numbers)))
+             (case (chance 6) (0 "*") (1 (format nil "(~A)" number)) (t number)))))
+    (format nil "(~A ~A ~A)" name (end) (end))))
+
 (defun any-type (depth)
-  (case (chance (if (plusp depth) 31 24))
+  (case (chance (if (plusp depth) 36 29))
     (0 "integer") (1 "fixnum")
     (2 (one-of "number" "real" "rational" "float" "single-float" "double-float" "short-float" "long-float")) (3 "bit")
     (4 (let ((low (- (chance 12) 4))) (format nil "(integer ~D ~D)" low (+ low (chance 8)))))
@@ -2684,15 +2695,29 @@
     (20 (one-of "parcel" "registered" "drawer" "chest" "coin" "leak" "drip" "standard-object" "structure-object" "function"
                 "error"))
     (21 "t") (22 "nil") (23 "boolean")
-    ((24 25) (format nil "(or ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))
-    ((26 27) (format nil "(and ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))
-    ((28 29) (format nil "(not ~A)" (any-type (1- depth))))
+    (24 (case (chance 3)
+          ;; (a ratio that no float is, 1/3 or 7/10, ends no range that has floats here: SBCL 2.6.0, which
+          ;; CI has, takes such an end for a float that might be there, and SBCL 2.6.10 knows that none is)
+          (0 (any-range "real" "-2" "0" "1" "3" "1/2" "5/2" "-0.5" "1.5" "0.7" "0.0" "2.5d0" "-0.0d0"))
+          (1 (any-range "rational" "-2" "0" "1" "3" "1/2" "5/2" "-3/4" "1/3" "7/10"))
+          (t (any-range "float" "-2" "0" "1" "3" "1/2" "-0.5" "1.5" "0.7" "0.0" "-0.0" "2.5d0" "0.0d0"))))
+    (25 (if (zerop (chance 2))
+            (any-range (one-of "single-float" "short-float") "-2.0" "0.0" "-0.0" "1.0" "1.5" "3.0")
+            (any-range (one-of "double-float" "long-float") "-2.0d0" "0.0d0" "-0.0d0" "1.0d0" "1.5d0" "3.0d0")))
+    (26 (one-of "(member 1.5 2)" "(eql 0.0)" "(eql -0.0)" "(member 0.0 -0.0)" "(member 1/2 3)" "(eql 2.5d0)"
+                "(member -0.0d0 1.5)" "(member 0.0d0 -0.0d0 0.0 -0.0)" "(eql 5/2)" "(member 1.0 1.0d0 1)" "ratio"))
+    (27 (one-of "(member \"s\")" "(member \"s\" 3)" "(eql (1 2))" "(member #c(1 2) a)" "(member \"s\" 1.5)"))
+    (28 (one-of "complex" "(complex rational)" "(complex single-float)" "(complex double-float)" "(complex float)"))
+    ((29 30) (format nil "(or ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))
+    ((31 32) (format nil "(and ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))
+    ((33 34) (format nil "(not ~A)" (any-type (1- depth))))
     (t (format nil "(cons ~A ~A)" (any-type (1- depth)) (any-type (1- depth))))))
 
 (flet ((read-in (package text)
          (let ((*package* package)) (read-from-string text))))
   (let ((ours-subtypep (find-symbol "SUBTYPEP" "CLARA.CLOS")) (ours-typep (find-symbol "TYPEP" "CLARA.CLOS"))
-        (objects "(list 5 -3 0 1 300 1.5 -0.0 2.5d0 #\\a 'a :b nil t \"abc\" \"\" (vector 1 2) (vector) '(1 . 2) '(1 2) '(a) #'car
+        (objects "(list 5 -3 0 1 300 1.5 -0.0 2.5d0 1/2 5/2 -3/4 0.0 1.0 3.0 -2.0d0 0.0d0 -0.0d0 1.5d0 #c(1 2) #c(1.5 2.5)
+                        #\\a 'a :b nil t \"abc\" \"\" (vector 1 2) (vector) '(1 . 2) '(1 2) '(a) #'car
                         #*101 #* (make-array '(2 2) :initial-element 0) (make-array nil :initial-element 0)
                         (make-array '(2 3) :element-type 'cl:bit :initial-element 0) (make-array 3 :fill-pointer 1 :initial-element 0)
                         (make-array 2 :element-type 'cl:bit :adjustable t :initial-element 0)
@@ -2725,11 +2750,12 @@
 ;; are asked alone: a string is a vector of characters or a vector of nothing since 0.0.248 (#613),
 ;; so the three questions about strings have the answer of SBCL, which has it for its base strings;
 ;; a MEMBER is held against a
-;; function of SATISFIES and against KEYWORD object by object, where SBCL does not know; a range of
-;; REAL or RATIONAL is known for its integers only, and an array that is no vector by how many
-;; dimensions it has and not by how long each is, so some questions about either are not known
-;; here that SBCL knows; a range that ends past the integers that there are is known as far as those
-;; go; and CHECK-TYPE says the type as it was written, which SBCL writes as it understands it.
+;; function of SATISFIES and against KEYWORD object by object, where SBCL does not know; an array
+;; that is no vector is known by how many dimensions it has and not by how long each is, so some
+;; questions about it are not known here that SBCL knows; a range that ends past the integers that
+;; there are is known as far as those go; and CHECK-TYPE says the type as it was written, which SBCL
+;; writes as it understands it. Since 0.0.257 (#304) SUBTYPEP counts the ratios and the floats of a
+;; range, so both systems answer the questions about ranges of REAL alike.
 (flet ((ours (text)
          (answer-of text *ours*))
        (theirs (text)
@@ -2740,7 +2766,7 @@
   (check '("((NIL T) (NIL T) (NIL T) (NIL NIL) (NIL NIL))")
          (theirs "(list (sub 'string '(vector character)) (sub '(string 3) '(vector character 3)) (sub 'string '(array character (*)))
                         (sub '(member 2 4) '(satisfies evenp)) (sub '(member a :b) 'keyword))"))
-  (check '("((NIL NIL) (T T) (NIL T) (T T) (NIL NIL) (NIL T) (NIL NIL))")
+  (check '("((NIL T) (T T) (NIL T) (T T) (NIL NIL) (NIL T) (T T))")
          (ours "(list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) 'real) (sub '(array t 2) '(array t 3)) (sub '(array t 2) 'array)
                       (sub '(array t (2 2)) 'vector) (sub 'vector '(array t (2 2))) (sub '(real 0 9) '(real 0 20)))"))
   (check '("((NIL T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T))")
@@ -2759,10 +2785,78 @@
          (ours "(handler-case (half-of -1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"))
   (check '("(-1 UNSIGNED-BYTE)")
          (theirs "(handler-case (half-of -1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"))
-  ;; an object of MEMBER that is no integer, character or symbol is one of endlessly many alike, and
-  ;; on the left with something else it is not known whether it is in the type on the right
-  (check '("((NIL NIL) (T T) (NIL T))")
+  ;; SUBTYPEP asks about an object of MEMBER that is no number, character or symbol by itself
+  ;; (0.0.257, #304), so both systems know whether it is in the type on the right. Two strings with
+  ;; the same letters are two objects, and two types
+  (dolist (text '("(list (sub '(or (member \"s\") integer) 'integer) (sub '(or (member \"s\") integer) 'atom) (sub '(member \"s\") 'integer))"
+                  "(list (sub '(cons (integer 1 1) (eql (1 2))) 'bit) (sub '(and string (not (member \"s\"))) 'string))"
+                  "(let ((one (copy-seq \"abc\")) (other (copy-seq \"abc\")))
+                     (list (sub (list 'member one) (list 'member other)) (sub (list 'and (list 'eql one) (list 'eql other)) nil)
+                           (sub (list 'member one) (list 'member one)) (sub t (list 'or (list 'not (list 'eql one)) (list 'not (list 'eql other))))))"))
+    (check (ours text) (theirs text)))
+  (check '("((NIL T) (T T) (NIL T))")
          (ours "(list (sub '(or (member \"s\") integer) 'integer) (sub '(or (member \"s\") integer) 'atom) (sub '(member \"s\") 'integer))"))
+  (check '("((NIL T) (T T) (T T) (T T))")
+         (ours "(let ((one (copy-seq \"abc\")) (other (copy-seq \"abc\")))
+                  (list (sub (list 'member one) (list 'member other)) (sub (list 'and (list 'eql one) (list 'eql other)) nil)
+                        (sub (list 'member one) (list 'member one)) (sub t (list 'or (list 'not (list 'eql one)) (list 'not (list 'eql other))))))"))
+  ;; the two zeros of a kind of float are two objects of one number: a range holds both or neither, and
+  ;; a MEMBER or an EQL holds the one that it names
+  (dolist (text '("(list (sub '(single-float -0.0 *) '(single-float 0.0 *)) (sub '(single-float 0.0 0.0) '(member 0.0))
+                         (sub '(single-float 0.0 0.0) '(member 0.0 -0.0)) (sub '(eql 0.0) '(eql -0.0)) (sub '(eql 0.0) '(eql 0.0d0))
+                         (sub '(float 0.0 *) '(or (float (0.0) *) (member -0.0 0.0 -0.0d0 0.0d0)))
+                         (sub '(single-float 0.0) '(or (single-float (0.0)) (member 0.0))))"
+                  ;; a span of one number holds a float when a float is that number exactly
+                  "(list (sub '(real 1 1) 'integer) (sub '(rational 1 1) 'integer)
+                         (sub '(float 0.7 1) '(float 7/10 1)) (sub '(single-float 1.5 1.5) '(eql 1.5))
+                         (sub '(single-float (1.0) (1.0000001)) nil))"))
+    (check (ours text) (theirs text)))
+  ;; and holds none when no float is: 1/3 and 7/10 are no floats. SBCL 2.6.10 gives these answers too.
+  ;; SBCL 2.6.0, which CI has, says NIL and T to each, so they are asked of this system alone
+  (check '("((T T) (T T) (T T))")
+         (ours "(list (sub '(float 1/3 1/3) nil) (sub '(real 1/3 1/3) 'ratio) (sub '(float 7/10 1) '(float (7/10) 1)))"))
+  (check '("((T T) (NIL T) (T T) (NIL T) (NIL T) (T T) (NIL T))")
+         (ours "(list (sub '(single-float -0.0 *) '(single-float 0.0 *)) (sub '(single-float 0.0 0.0) '(member 0.0))
+                      (sub '(single-float 0.0 0.0) '(member 0.0 -0.0)) (sub '(eql 0.0) '(eql -0.0)) (sub '(eql 0.0) '(eql 0.0d0))
+                      (sub '(float 0.0 *) '(or (float (0.0) *) (member -0.0 0.0 -0.0d0 0.0d0)))
+                      (sub '(single-float 0.0) '(or (single-float (0.0)) (member 0.0))))"))
+  ;; a NOT of an AND of types that are several classes no longer fills the heap (0.0.258, #490): the
+  ;; lists of classes stay short. The second form is the one of the ANSI suite's TAC-3.17
+  (dolist (text '("(list (sub 'integer '(not (and float real))) (sub '(not (real 5 10)) '(not (and (real 0 10) (real 5 15))))
+                         (sub 'integer '(not (and (or parcel drawer coin) (or leak error function)))))"
+                  "(list (sub '(and (or parcel drawer) (or (not parcel) (not drawer)) (or parcel coin) (or (not parcel) (not coin))
+                                    (or drawer coin) (or (not drawer) (not coin))) nil)
+                         (sub '(and (or leak coin function) (or leak coin function)) '(or leak coin function))
+                         (sub '(not (or leak coin function)) '(not (and (or leak coin function) (or leak coin function)))))"))
+    (check (ours text) (theirs text)))
+  (check '("((T T) (T T) (T T))")
+         (ours "(list (sub 'integer '(not (and float real))) (sub '(not (real 5 10)) '(not (and (real 0 10) (real 5 15))))
+                      (sub 'integer '(not (and (or parcel drawer coin) (or leak error function)))))"))
+  ;; a FUNCTION type with arguments holds functions and nothing else. SUBTYPEP does not compare the
+  ;; arguments of two such types, which SBCL does, and TYPEP refuses the type, as the standard says
+  (check '("((T T) (NIL T) (T T) (T T) (T T) (NIL NIL) (NIL NIL))")
+         (ours "(list (sub '(function (t) t) 'function) (sub t '(function (t) t)) (sub '(and (function (t) t) (not function)) nil)
+                      (sub '(function (t) t) '(function (t) t)) (sub nil '(function (t) t))
+                      (sub '(function (t) integer) '(function (t) real)) (sub 'function '(function (t) t)))"))
+  (check '("((T T) (NIL T) (T T) (T T) (T T) (T T) (NIL T))")
+         (theirs "(list (sub '(function (t) t) 'function) (sub t '(function (t) t)) (sub '(and (function (t) t) (not function)) nil)
+                        (sub '(function (t) t) '(function (t) t)) (sub nil '(function (t) t))
+                        (sub '(function (t) integer) '(function (t) real)) (sub 'function '(function (t) t)))"))
+  (check '("error: TYPEP cannot ask an object about (FUNCTION (T) T): a function does not say which arguments it takes")
+         (ours "(typep #'car '(function (t) t))"))
+  ;; a range of floats of one format ends at floats of that format (0.0.259, #524), as in SBCL. FLOAT
+  ;; and REAL take any real number
+  (check '("error: 0 cannot end a range of single floats: write a single float, a single float in a list, or *"
+           "error: 1/3 cannot end a range of single floats: write a single float, a single float in a list, or *"
+           "error: 0.0 cannot end a range of double floats: write a double float, a double float in a list, or *"
+           "error: (0.0d0) cannot end a range of single floats: write a single float, a single float in a list, or *"
+           "error: 1 cannot end a range of double floats: write a double float, a double float in a list, or *")
+         (append (ours "(typep 0.5 '(single-float 0 1))") (ours "(typep 0.5 '(single-float 1/3))")
+                 (ours "(typep 0.5d0 '(double-float 0.0 1.0))") (ours "(typep 0.5 '(short-float (0.0d0)))")
+                 (ours "(sub '(long-float 0.0d0 1) 'float)")))
+  (check '("(T T T T NIL (T T))")
+         (ours "(list (typep 0.5 '(float 0 1)) (typep 0.5 '(real 1/3)) (typep 0.5d0 '(float 0.0 1.0)) (typep 0.5 '(single-float 0.0 (1.0)))
+                      (typep 1.0d0 '(long-float 0.0d0 (1.0d0))) (sub '(single-float 0.0 1.0) '(float 0 1)))"))
   ;; a name that is a class cannot be given another meaning as a type, nor can what is no name
   (check '("error: PARCEL is a class, and cannot be defined as a type as well") (ours "(deftype parcel () 'cons)"))
   (check '("error: 5 cannot be the name of a type") (ours "(deftype 5 () 'cons)"))
@@ -2788,7 +2882,7 @@
            "error: -1 is not the length of a vector")
          (append (ours "(typep 5 '(array t five))") (ours "(typep 5 '(vector t -1))")))
   ;; two types that cannot be said in full are not one type for being written alike in part
-  (check '("((NIL T) (NIL NIL) (NIL NIL) (T T) (T T) (T T))")
+  (check '("((NIL T) (NIL T) (NIL NIL) (T T) (T T) (T T))")
          (ours "(list (sub '(unsigned-byte 65) '(unsigned-byte 64)) (sub '(real (0) (3)) '(real 1 2)) (sub '(array t (2 2)) '(array t (3 3)))
                       (sub '(unsigned-byte 64) '(unsigned-byte 64)) (sub '(real 1 2) '(real 1 2)) (sub '(array t (2 2)) '(array t (2 2))))")))
 
@@ -15213,6 +15307,23 @@
     (check '(nil nil) (list (find-package "CLARA.TESTS.NOTHING") (find-package "CLARA.TESTS.BROKEN")))))
 (dolist (name '("Nothing" "Broken" "Missing"))
   (clara.windows:remove-application name))
+;; The file of an application is the system's to read, and not the
+;; prompt's (Julio's issue #510): it is read as COMMON-LISP-USER finds it
+;; and as the standard has the reader, whatever is set where the launcher
+;; is asked. LOAD-APPLICATION loads the file and launches nothing.
+(clara.windows:install-application
+ "Reads" (write-scratch "reads.lisp"
+                        "(defpackage \"CLARA.TESTS.READS\" (:use \"COMMON-LISP\"))"
+                        "(setq clara.tests::*read-510* (list 48 (type-of 1.5) (symbol-name 'Mixed) (package-name *package*) *read-base*))"
+                        "(clara.windows:define-application \"Reads\" #'list)"))
+(defvar *read-510* nil)
+(check '("Reads" (48 single-float "MIXED" "COMMON-LISP-USER" 10) 8 nil)
+       (let ((*read-base* 8) (*read-default-float-format* 'double-float) (*package* (find-package "KEYWORD"))
+             (*readtable* (copy-readtable nil)))
+         (setf (readtable-case *readtable*) :preserve)
+         (list (clara.windows:load-application "reads") *read-510* *read-base*
+               (clara.windows::application-threads (clara.windows::find-application "Reads")))))
+(clara.windows:remove-application "Reads")
 ;; Two that are launched at once load the file once between them.
 (clara.windows:install-application "Hello" (hello-file "twice"))
 (let ((threads (mapcar (lambda (n) (clara:make-thread (lambda () (clara.windows:launch "Hello" n)))) '(1 2))))
@@ -19340,10 +19451,12 @@ second
 ;; round after round for as long as a round takes one of them: here *A*
 ;; waits for *B*, which waits for *C*, so the first round takes *B* and the
 ;; second *A*. A form in a package that a form further down makes is read
-;; in that package then. And a form that fails every time is said once,
-;; with the reason that it had last: *D* is tried in the two rounds that
-;; follow a form which went well, and not in a third, since nothing has
-;; gone well after it failed the last time.
+;; in that package then. A form is evaluated again when what it failed for
+;; want of is there, and not before: *A* is not tried in the first round,
+;; where *B* is still without a value. And *D*, which fails with an error
+;; of its own, is evaluated once and said with that reason (Julio's issue
+;; #475): before 0.0.261 it was tried in every round that followed a form
+;; which went well.
 (defvar *tries* nil)
 (one-disk (home-tree (list "defined.lisp"
                            (format nil "(defvar *a-there* (progn (push :a clara.tests::*tries*) (symbol-value '*b-there*)))~%~
@@ -19358,18 +19471,19 @@ second
 (clara.host:set-start-state)
 (setq *tries* nil)
 (let ((said (said-by-all #'clara.system:start)))
-  (check '((:a :b :d :a :b :d :a :d) 3 3 3 "CLARA.TESTS.LATER" nil)
+  (check '((:a :b :d :b :a) 3 3 3 "CLARA.TESTS.LATER" nil)
          (list (reverse *tries*) (symbol-value 'cl-user::*a-there*) (symbol-value 'cl-user::*b-there*)
                (symbol-value 'cl-user::*c-there*) (funcall (find-symbol "IN-LATER" "CLARA.TESTS.LATER"))
                (boundp 'cl-user::*d-there*)))
   (check t (and (search (format nil "home: /home/defined.lisp is loaded, 7 forms of it, and 1 was passed over:~%~
                                      home:   (defvar *d-there* (progn (push :d clara.tests::*tries*) ...~%~
-                                     home:     second reason~%")
+                                     home:     first reason~%")
                         said)
                 t)))
-;; A form is tried again when another has gone well since it failed, and
-;; not otherwise: nothing has changed for it. The last form of a file that
-;; fails is evaluated once, and one with a form after it twice.
+;; A form that fails for a reason of its own is evaluated once, whatever
+;; goes well after it: nothing that comes later makes it go well, and what
+;; it did before it failed it would only do again. (From 0.0.132 to 0.0.260
+;; the one with a form after it was evaluated twice.)
 (one-disk (home-tree (list "init.lisp" (format nil "(push :one clara.tests::*tries*)~%~
                                                     (progn (push :fails clara.tests::*tries*) (error \"no\"))~%"))
                      (list "defined.lisp" (format nil "(progn (push :fails-too clara.tests::*tries*) (error \"not this one\"))~%~
@@ -19377,13 +19491,211 @@ second
 (clara.host:set-start-state)
 (setq *tries* nil)
 (let ((said (said-by-all #'clara.system:start)))
-  (check '(:one :fails :fails-too :two :fails-too) (reverse *tries*))
+  (check '(:one :fails :fails-too :two) (reverse *tries*))
   (check t (and (search (format nil "home: /home/init.lisp is loaded, 1 form of it, and 1 was passed over:~%") said)
                 (search (format nil "home: /home/defined.lisp is loaded, 1 form of it, and 1 was passed over:~%~
                                      home:   (progn (push :fails-too clara.tests::*tries*) (error \"not this one\"))~%~
                                      home:     not this one~%")
                         said)
                 t)))
+
+;; The forms of the issue. The second needs a function that the fourth
+;; defines: it is evaluated again when the function is there, and has
+;; counted twice. The third needs a function that nothing defines: it is
+;; evaluated once, and had added its ten twice before. A class and a
+;; package that a form further down makes are waited for like a function
+;; and a variable.
+(one-disk (home-tree (list "init.lisp"
+                           (format nil "(defvar *tries-475* 0)~%~
+                                        (progn (setq *tries-475* (+ *tries-475* 1)) (funcall 'later-on-475))~%~
+                                        (progn (setq *tries-475* (+ *tries-475* 10)) (funcall 'never-defined-475))~%~
+                                        (defun later-on-475 () 'further-down)~%~
+                                        (defvar *class-475* (class-name (find-class 'later-class-475)))~%~
+                                        (defpackage \"CLARA.TESTS.USES-475\" (:use \"CLARA.TESTS.LATER-475\"))~%~
+                                        (defclass later-class-475 () ())~%~
+                                        (defpackage \"CLARA.TESTS.LATER-475\" (:use))~%"))))
+(clara.host:set-start-state)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '(12 cl-user::later-class-475 t)
+         (list (symbol-value 'cl-user::*tries-475*) (symbol-value 'cl-user::*class-475*)
+               (and (find-package "CLARA.TESTS.USES-475") t)))
+  (check t (and (search (format nil "home: /home/init.lisp is loaded, 7 forms of it, and 1 was passed over:~%~
+                                     home:   (progn (setq *tries-475* (+ *tries-475* 10)) (funcall 'never-defined-475))~%")
+                        said)
+                t)))
+;; A type that DEFTYPE defines further down, a method combination and a
+;; class above a class are waited for as well: lisp/clos.lisp says of each
+;; that it is not there with a CELL-ERROR that keeps the name. (The forms
+;; name the object system of ClaraOS, which stands beside SBCL's here.)
+(one-disk (home-tree (list "init.lisp"
+                           (format nil "(defvar *type-475* (clara.clos::typep 3 '(below-475 10)))~%~
+                                        (clara.clos::defgeneric combined-475 (x) (:method-combination later-combination-475))~%~
+                                        (clara.clos::defclass below-class-475 (above-class-475) ())~%~
+                                        (defvar *waits-475* (clara.clos::class-name (clara.clos::class-of (clara.clos::make-instance 'below-class-475))))~%~
+                                        (clara.clos::deftype below-475 (n) (list 'clara.clos::integer 0 n))~%~
+                                        (clara.clos::define-method-combination later-combination-475)~%~
+                                        (clara.clos::defclass above-class-475 () ())~%"))))
+(clara.host:set-start-state)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '(t t cl-user::below-class-475)
+         (list (symbol-value 'cl-user::*type-475*) (and (fboundp 'cl-user::combined-475) t)
+               (symbol-value 'cl-user::*waits-475*)))
+  (check t (and (search (format nil "home: /home/init.lisp is loaded, 7 forms~%") said) t)))
+(check '(nil t t t)
+       (list (clara.clos::there-p 'cl-user::nothing-of-this-name-475) (clara.clos::there-p 'cl-user::below-475)
+             (clara.clos::there-p 'cl-user::later-combination-475) (clara.clos::there-p 'cl-user::above-class-475)))
+;; What a condition says was not there, and whether it is there now.
+(flet ((failure (form)
+         (handler-case (eval form)
+           (error (condition) condition))))
+  (check '(nil t t nil nil nil t)
+         (list (and (clara.system::wanting (failure '(error "of its own"))) t)
+               (and (clara.system::wanting (failure '(funcall 'no-such-function-475))) t)
+               (and (clara.system::wanting (failure '(symbol-value 'no-such-variable-475))) t)
+               (and (clara.system::wanting (failure '(car 'not-a-list))) t)
+               (clara.system::ready-p nil)
+               (clara.system::ready-p (failure '(find-class 'no-such-class-475)))
+               (clara.system::ready-p t)))
+  (let ((waits (failure '(funcall 'later-function-475))))
+    (check nil (clara.system::ready-p waits))
+    (setf (symbol-function 'later-function-475) #'list)
+    (check t (and (clara.system::ready-p waits) t))))
+
+;; defined.lisp is the system's own to read, and is read as the standard
+;; has the reader (Julio's issues #509 and #510). So a definition goes
+;; into it as it was typed only when the standard's reader takes the text
+;; as the prompt took it. One that was typed while *READ-BASE* was 8 and
+;; has a 10 in it is written as the printer writes the form by the
+;; standard's values; one whose text means the same to both stays as it
+;; was typed, with its comment; and a form that is typed again in base ten
+;; takes the place of the first, by its name, as ever.
+(one-disk (machine-tree))
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)
+(flet ((typed (text &optional (base 10))
+         (let* ((*read-base* base)
+                (form (let ((*package* (find-package "COMMON-LISP-USER"))) (read-from-string text))))
+           (clara.system::record form text "COMMON-LISP-USER"))))
+  (typed "(defun ten-509 () 10)" 8)
+  (typed (format nil "(defun same-509 () ; as it was typed~%  '(1 2 \"three\" #:four))") 8)
+  (check (format nil "~A~%(DEFUN TEN-509 NIL 8)~%~%(defun same-509 () ; as it was typed~%  '(1 2 \"three\" #:four))~%"
+                 clara.system::*first-lines*)
+         (on-disk *machine-disk* "/home/defined.lisp"))
+  (typed "(defun ten-509 () 10)")
+  (check (format nil "~A~%(defun ten-509 () 10)~%~%(defun same-509 () ; as it was typed~%  '(1 2 \"three\" #:four))~%"
+                 clara.system::*first-lines*)
+         (on-disk *machine-disk* "/home/defined.lisp"))
+  (typed "(defun ten-509 () 10)" 8)
+  ;; A form that has no text which reads back is not written down, and that is said.
+  (check t (and (search "home: what was defined could not be written down in /home/defined.lisp"
+                        (said-by-all (lambda ()
+                                       (let ((*read-base* 8))
+                                         (clara.system::record (list 'defun 'cl-user::car-509 () #'car) "(defun car-509 () 10)"
+                                                               "COMMON-LISP-USER")))))
+                t)))
+;; A world that is made of that text has the function as it was defined.
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)
+(check 8 (funcall 'cl-user::ten-509))
+;; Whether a new world reads a text as the prompt does, and whether two
+;; forms that were read of one text are the same.
+(check '(t nil t nil nil)
+       (let ((in (find-package "COMMON-LISP-USER")))
+         (list (clara.system::same-reading-p "(defun f () 10)" in)
+               (let ((*read-base* 8)) (clara.system::same-reading-p "(defun f () 10)" in))
+               (let ((*read-base* 8)) (clara.system::same-reading-p "(defun f () '(1 2 7 #.(+ 1 2) \"10\"))" in))
+               (let ((*read-default-float-format* 'double-float)) (clara.system::same-reading-p "(defun f () 1.5)" in))
+               (clara.system::same-reading-p "(defun f () (no-such-package-509:f))" in))))
+(flet ((alike (one other)
+         (clara.system::alike one other (list 1000))))
+  (check '(t t nil nil t nil nil nil)
+         (list (alike '(a "b" #(1 (2)) 1.5 #\c) '(a "b" #(1 (2)) 1.5 #\c))
+               (alike '(#:g) '(#:g))
+               (alike '(a "b") '(a "B"))
+               (alike '(1) '(1.0))
+               (alike '(a . b) '(a . b))
+               (alike '(a b) '(a))
+               (alike '(#(1 2)) '(#(1 3)))
+               (alike '#1=(a . #1#) '#2=(a . #2#)))))   ; a form that goes round in itself is not gone through for ever
+;; The loader reads defined.lisp as the standard has the reader, whatever
+;; somebody set at a prompt, and evaluates its forms in the world as it
+;; is. init.lisp is its writer's, and is read as a LOAD reads a file. (The
+;; file is loaded in a thread of its own, which sees what a SETQ at a
+;; prompt left.)
+(one-disk (home-tree (list "init.lisp" "(defvar *init-509* (list 10 *read-base*))")
+                     (list "defined.lisp" "(defvar *defined-509* (list 10 *read-base*))")))
+(clara.host:set-start-state)
+(unwind-protect (progn (setf (sb-ext:symbol-global-value '*read-base*) 8)
+                       (said-by-all #'clara.system:start))
+  (setf (sb-ext:symbol-global-value '*read-base*) 10))
+(check '((8 8) (10 8)) (list (symbol-value 'cl-user::*init-509*) (symbol-value 'cl-user::*defined-509*)))
+
+;; A definition that names a symbol of a package which the file of an
+;; application made needs that file, and a new world loads no such file
+;; before somebody picks the application (Julio's issue #472). So the
+;; text says what it needs, in a line before its first form, once for an
+;; application: the form of that line loads the file and launches nothing.
+(one-disk (machine-tree))
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)
+(clara.windows:install-application
+ "Names" (write-scratch "names.lisp"
+                        "(defpackage \"CLARA.TESTS.NAMES\" (:use \"COMMON-LISP\") (:export \"READ-NAMES\"))"
+                        "(in-package \"CLARA.TESTS.NAMES\")"
+                        "(defun read-names () (list \"sara\"))"
+                        "(clara.windows:define-application \"Names\" #'read-names)"))
+(check '("Names" "Names" nil)
+       (list (clara.windows:load-application "names")
+             (clara.windows:package-application (find-package "CLARA.TESTS.NAMES"))
+             (clara.windows:package-application (find-package "COMMON-LISP-USER"))))
+(check '(("Names") ("Names") ("Names") nil nil)
+       (list (clara.system::needs (read-from-string "(defun f () (list 1 (clara.tests.names:read-names)))") "COMMON-LISP-USER")
+             (clara.system::needs '(defun f () 1) "CLARA.TESTS.NAMES")
+             (clara.system::needs '(defpackage "CLARA.TESTS.MINE-472" (:use "COMMON-LISP" "CLARA.TESTS.NAMES")) "COMMON-LISP-USER")
+             (clara.system::needs '(defun f () 1) "COMMON-LISP-USER")
+             (clara.system::needs '(defun f () '#1=(a . #1#)) "COMMON-LISP-USER")))
+(flet ((typed (text)
+         (clara.system::record (let ((*package* (find-package "COMMON-LISP-USER"))) (read-from-string text)) text
+                               "COMMON-LISP-USER")))
+  (typed "(defvar *one-472* 1)")
+  (typed "(defvar *names-472* (clara.tests.names:read-names))")
+  (typed "(defvar *two-472* 2)")
+  (typed "(defun names-472 () (clara.tests.names:read-names))")
+  (check (format nil "~A~%(clara.windows:load-application \"Names\")~%~%(defvar *one-472* 1)~%~%~
+                      (defvar *names-472* (clara.tests.names:read-names))~%~%(defvar *two-472* 2)~%~%~
+                      (defun names-472 () (clara.tests.names:read-names))~%"
+                 clara.system::*first-lines*)
+         (on-disk *machine-disk* "/home/defined.lisp"))
+  ;; A world that is made of the text: the application's file is still to be loaded there, and its package is not
+  ;; there. The line loads the file, and the definitions after it are read and evaluated in their places.
+  (clara.windows:unload-application "Names")
+  (check nil (find-package "CLARA.TESTS.NAMES"))
+  (clara.host:set-start-state)
+  (check t (and (search (format nil "home: /home/defined.lisp is loaded, 5 forms~%") (said-by-all #'clara.system:start)) t))
+  (check '(1 ("sara") 2 ("sara") nil)
+         (list (symbol-value 'cl-user::*one-472*) (symbol-value 'cl-user::*names-472*) (symbol-value 'cl-user::*two-472*)
+               (funcall 'cl-user::names-472) (clara.windows::application-threads (clara.windows::find-application "Names"))))
+  ;; An application that a form of the text installs is not in the launcher's list before that form: the line
+  ;; stands behind it. And the form that removes an application takes its line out with it.
+  (clara.windows:install-application
+   "More names" (write-scratch "more-names.lisp"
+                               "(defpackage \"CLARA.TESTS.MORE-NAMES\" (:use \"COMMON-LISP\") (:export \"MORE\"))"
+                               "(defun clara.tests.more-names:more () 2)"
+                               "(clara.windows:define-application \"More names\" #'clara.tests.more-names:more)"))
+  (typed (format nil "(clara.windows:install-application \"More names\" ~S)" (scratch "more-names.lisp")))
+  (clara.windows:load-application "More names")
+  (typed "(defvar *more-472* (clara.tests.more-names:more))")
+  (typed "(clara.windows:remove-application \"Names\")")
+  (check (format nil "~A~%(defvar *one-472* 1)~%~%~
+                      (defvar *names-472* (clara.tests.names:read-names))~%~%(defvar *two-472* 2)~%~%~
+                      (defun names-472 () (clara.tests.names:read-names))~%~%~
+                      (clara.windows:install-application \"More names\" ~S)~%~%~
+                      (clara.windows:load-application \"More names\")~%~%~
+                      (defvar *more-472* (clara.tests.more-names:more))~%"
+                 clara.system::*first-lines* (scratch "more-names.lisp"))
+         (on-disk *machine-disk* "/home/defined.lisp")))
+(clara.windows:unload-application "More names")
+(setq clara.windows::*applications* *defined-applications*)
 
 ;; A text that does not come to an end is given so long, and stopped: the
 ;; machine comes to its prompt all the same, and the file after it is
@@ -28163,6 +28475,16 @@ second
          (let ((installed (clara.parker:installed)) (brought *brought*))
            (said-by (lambda () (setq name (clara.parker:uninstall "lib"))))
            (list names installed brought name (clara.parker:installed)))))
+
+;; The files of a package are the system's to read, as COMMON-LISP-USER
+;; and the standard's reader find them, whatever is set where somebody
+;; asks for the package (Julio's issue #510): the 21 of start.lisp is
+;; twenty-one while *READ-BASE* is 8.
+(parker-machine (published (list *lib* *app*)))
+(check '(("lib" "app") (:app 42))
+       (let ((*read-base* 8) (*package* (find-package "KEYWORD")) (names nil))
+         (said-by (lambda () (setq names (clara.parker:install "app"))))
+         (list names (find-if #'consp *brought*))))
 
 ;; What is not installed, and what the disk and the world have of it
 ;; afterwards: nothing.

@@ -4267,7 +4267,11 @@
            (error "DEFSTRUCT takes :INITIAL-OFFSET only with a :TYPE, and ~S has none" name))
        (when include
          (unless (get include '%structure)
-           (error "DEFSTRUCT cannot include ~S, which is not the name of a structure" include))
+           ;; a CELL-ERROR, which keeps the name: the loader of /home asks later whether it is there
+           (error (%make-condition 'cell-error
+                                   (%plainly (format nil "DEFSTRUCT cannot include ~S, which is not the name of a structure"
+                                                     include))
+                                   (list 'name include))))
          (setq inherited (mapcar (lambda (slot) (or (assoc (car slot) overrides) slot))
                                  (get include '%slots))))
        (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
@@ -4327,7 +4331,9 @@
 (defun %slots (type)
   (let ((known (get type '%condition)))
     (unless known
-      (error "~S is not the name of a type of condition" type))
+      ;; a CELL-ERROR, which keeps the name, for the same reason as the one of DEFSTRUCT
+      (error (%make-condition 'cell-error (%plainly (format nil "~S is not the name of a type of condition" type))
+                              (list 'name type))))
     (append (cdr known) (mapcan #'%slots (car known)))))
 
 ;; The rest of a property list from the indicator on, when it is there.
@@ -9458,7 +9464,7 @@
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
           volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
-          read-as-written read-typed provide-pretty-printer))
+          read-as-written read-typed provide-pretty-printer with-standard-reader))
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New
@@ -9627,6 +9633,23 @@
   (multiple-value-bind (form position)
       (cl::%read-string string eof-error-p eof-value start end preserve-whitespace given)
     (values form position)))
+
+;; The reader as the standard has it, for the forms of the body: whoever
+;; reads a text that is the system's own to read, the file of an
+;; application or of a package, reads it so, whatever somebody set at a
+;; prompt (Julio's issue #510). *READ-BASE* is 10,
+;; *READ-DEFAULT-FLOAT-FORMAT* is SINGLE-FLOAT, *READ-EVAL* is T,
+;; *READ-SUPPRESS* is NIL, and *READTABLE* is a copy of the standard
+;; readtable, which the text may change for itself. *PACKAGE* stays what
+;; it is, and so do the variables of the printer: what a file writes as it
+;; is loaded is written like everything else.
+(defmacro with-standard-reader (&body body)
+  `(let ((*read-base* 10)
+         (*read-default-float-format* 'single-float)
+         (*read-eval* t)
+         (*read-suppress* nil)
+         (*readtable* (copy-readtable nil)))
+     ,@body))
 
 ;; The substrate calls this when a thread ends with a condition that
 ;; nothing handled: nobody may ever ask what became of the thread.

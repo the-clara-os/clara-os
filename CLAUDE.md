@@ -840,11 +840,22 @@ Rules:
   same, or a form that names a package which is not there costs the
   forms behind it again (Julio's issue #452). What was passed over is
   tried again when the rest of the file has been loaded, each form read
-  in its own package, when another form has gone well since it failed
-  (`try-again`, `went`; issue #269; DESIGN.md has what was decided for
-  both). So a form of a session or of a test that fails with forms
-  behind it may be evaluated more than once, and whatever counts what
-  such a form did counts on that. The report has what failed in the
+  in its own package (`try-again`; issues #269 and #475; DESIGN.md has
+  what was decided). A form that was evaluated and failed is evaluated
+  again only when its condition names what was missing and that is
+  there by now (`wanting`, `arrived-p`, `ready-p`): a function, the
+  value of a variable, a class, a type, a method combination, a
+  structure, a type of condition or a package. A form that was not
+  evaluated is read again in every round: one that cannot be read, and
+  one whose package is not there. So a form that fails with an error of
+  its own is evaluated once, and a form that waited for a name is
+  evaluated twice. An error that says that something with a name is not
+  there is a CELL-ERROR that keeps the name: `missing` in lisp/clos.lisp
+  with its twin in lisp/host/objects.lisp, and two errors in
+  lisp/boot.lisp. `clara.clos::there-p` knows each kind of name. A new
+  error of that kind goes through `missing` and gets a line in
+  `there-p`, or the loader does not try its form again. The report has
+  what failed in the
   end, with the reason that it had last; tools/upgrade.txt writes an
   init.lisp with a form before what it needs and one that cannot be
   read, and `UPGRADED` has its lines. A form takes the
@@ -859,6 +870,23 @@ Rules:
   `home:`, is asked for with `EXPECT=` (`UPGRADED` in the Makefile). The
   file's form is read by every later system, like the manifest's: forms,
   comments and `(cl:in-package "NAME")` lines, and nothing else. The
+  system reads defined.lisp with the standard reader, whatever a prompt
+  has set (`as-written` with `own`, CLARA:WITH-STANDARD-READER; issues
+  #509 and #510). It reads init.lisp as LOAD reads a file. Whatever
+  reads defined.lisp passes `own` (`own-p`). `record` writes a text as
+  it was typed only when the standard reader gives the same form
+  (`same-reading-p`). Otherwise it writes the form as the printer
+  writes it inside WITH-STANDARD-IO-SYNTAX (`kept`). `note` puts a line
+  `(clara.windows:load-application "NAME")` before a form that needs
+  the package of an application (`needs`, `needing`; issue #472), and
+  `taken-back` takes the line out for a REMOVE-APPLICATION. Whatever
+  loads a file for the system wraps the LOAD in
+  CLARA:WITH-STANDARD-READER and binds `*PACKAGE*` to COMMON-LISP-USER:
+  `loaded-function` in lisp/windows.lisp and `bring` in lisp/parker.lisp.
+  A readtable case cannot be tested under SBCL through
+  CLARA:READ-AS-WRITTEN, which binds its own readtable there:
+  tools/upgrade.txt types a definition under `:preserve` at a kernel.
+  The
   text is looked at with CLARA:READ-AS-WRITTEN, which evaluates nothing
   (`records`, `note`, `load-forms`): a form after `#.` in a definition
   runs when the definition is evaluated (`as-read`), and whatever else
@@ -2174,7 +2202,8 @@ Rules:
   host tests stop reading the sequences; ABS is in C, and EXPT hands a
   power with a float in it to the substrate (below). In lisp/clos.lisp the
   floats of a type are the form `vague`, a class and a range as it was
-  written, and `class-set` says that REAL is RATIONAL and the two kinds
+  written, which `form-set` counts out as spans since 0.0.257, and
+  `class-set` says that REAL is RATIONAL and the two kinds
   of float, that FLOAT is those two and that RATIONAL is the integers
   and the ratios, which no list of classes says;
   the names of the float types are among what chance writes for
@@ -2919,7 +2948,8 @@ Rules:
   into the file's `export`, or a program's `'(unsigned-byte 8)` is
   another symbol than the file's; under SBCL the tests hide it behind a
   symbol of CLARA.CLOS like the others. A set (`nothing`, `set-not`,
-  `set-or`, `set-and`, `set-empty`) has seven parts, and `put` writes
+  `set-or`, `set-and`, `set-empty`) has twelve parts since 0.0.257
+  (issue #304), which the comment above `fc-not` lists, and `put` writes
   one: SETF does not know a place that is deeper than CADDR, and a
   kernel has no STRING<, no MAP and no SOME over two lists, which SBCL
   has and the host tests therefore do not miss; type the new forms at a
@@ -2927,7 +2957,24 @@ Rules:
   without one (`over`), the other way round under a NOT. The integers
   of a set are ranges, `(low . high)` in order and apart, where NIL is
   an end that a range does not have: `((NIL))` is every integer, FIXNUM
-  is one range and BIGNUM the two on either side of it. tools/objects.txt asks both systems; the host
+  is one range and BIGNUM the two on either side of it. The ratios and
+  the floats of a set are spans, `(low . high)` with ends `(rational .
+  side)`, and a span of floats is cut to the floats of its kind
+  (`tidy`, `written-span`, `floats-in`). The model is dense, as SBCL's
+  is: no span of ratios or floats is empty between two different ends.
+  The classes of a set are pruned after every operation
+  (`classes-tidy`), or a NOT of an AND of classes fills the heap (issue
+  #490). A MEMBER or an EQL of an object that is no number, character
+  or symbol is in the last part of a set (`named-objects`, `*named*`).
+  A FUNCTION type with arguments is the form `function-of`: TYPEP
+  refuses it, and SUBTYPEP takes it as some of the functions. A range
+  of SINGLE-FLOAT or DOUBLE-FLOAT takes an end of its own kind only, as
+  in SBCL (issue #524). SBCL 2.6.0, which the container of CI has, and
+  SBCL 2.6.10 answer differently for a range of floats that ends at a
+  ratio that no float is: `(subtypep '(float 1/3 1/3) nil)` is NIL and T
+  in 2.6.0, and T and T in 2.6.10 and here. Keep such a type out of
+  tools/objects.txt and out of `any-type`. The host tests ask
+  lisp/clos.lisp alone about it. tools/objects.txt asks both systems; the host
   tests give both SUBTYPEPs 2000 pairs of types that chance writes
   (`any-type`) and both TYPEPs 300 types with objects of every kind:
   where both are certain they agree, and lisp/clos.lisp is never the
@@ -5749,8 +5796,9 @@ Rules:
   FORMAT.E.26 writes 20 such floats with `~E`, and it fails in
   approximately one run in three since 0.0.249 (issue #635). When the
   job fails for this test only, start the job again.
-  A test that fills the heap. Eight tests end with a STORAGE-CONDITION,
-  because SUBTYPEP fills the heap (issue #490). After a full heap the
+  A test that fills the heap. Eight tests ended with a
+  STORAGE-CONDITION until 0.0.258, because SUBTYPEP filled the heap
+  (issue #490). After a full heap the
   kernel refuses whatever is long until it collects again (issue #491),
   and the next tests would be refused the words of their own errors.
   So `run` in rt.lisp collects after a test that ends with a

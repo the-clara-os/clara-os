@@ -330,8 +330,10 @@
     (unwind-protect
          ;; on the disk that the machine was started from, wherever names are looked up by whoever asked
          (clara.system::on-volume ((clara.system:boot-volume))
+           ;; and as COMMON-LISP-USER and the standard's reader find them, whatever a prompt set (issue #510)
            (dolist (file (entry-loads entry))
-             (funcall *load* (concatenate 'string directory file)))
+             (let ((*package* (find-package "COMMON-LISP-USER")))
+               (clara:with-standard-reader (funcall *load* (concatenate 'string directory file)))))
            (setq done t))
       (setq made (remove-if (lambda (package) (member package before)) (list-all-packages)))
       (unless done

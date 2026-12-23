@@ -157,6 +157,17 @@
 (defun wrong-program (control &rest arguments)
   (cl:error 'wrong-program-error :words (apply #'format nil control arguments)))
 
+;; Something with a name that is not there: a class, a type, a method
+;; combination. On the machine the kernel makes a CELL-ERROR that keeps
+;; the name, with the words of lisp/clos.lisp in it; here that is a
+;; condition of that type which says them.
+(cl:define-condition missing-error (cl:cell-error)
+  ((words :initarg :words :reader missing-words))
+  (:report (lambda (condition stream) (write-string (missing-words condition) stream))))
+
+(defun missing (name control &rest arguments)
+  (cl:error 'missing-error :name name :words (apply #'format nil control arguments)))
+
 ;; Under SBCL no name is a declaration's by this system's PROCLAIM.
 (defun no-declaration (name what)
   (declare (ignore what))

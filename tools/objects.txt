@@ -1450,8 +1450,19 @@ WET
 (T NIL T NIL T NIL)
 > (typep 5 '(integer five nine))
 error: FIVE is not where a range of numbers ends: an integer is, (integer), and *
+> (typep 0.5 '(single-float 0 1))
+error: 0 cannot end a range of single floats: write a single float, a single float in a list, or *
+> (typep 0.5d0 '(double-float 0.0 1.0))
+error: 0.0 cannot end a range of double floats: write a double float, a double float in a list, or *
+> (typep 0.5 '(short-float (1/3)))
+error: (1/3) cannot end a range of single floats: write a single float, a single float in a list, or *
+> (list (typep 0.5 '(float 0 1)) (typep 0.5 '(real 1/3)) (typep 0.5d0 '(float 0.0 1.0)) (typep 0.5 '(single-float 0.0 (1.0)))
+        (typep 1.0d0 '(long-float 0.0d0 (1.0d0))))
+(T T T T NIL)
 > (typep 5 '(no-such-type 1))
 error: TYPEP does not know the type (NO-SUCH-TYPE 1) yet
+> (handler-case (find-class 'no-such-class) (cell-error (c) (cell-error-name c)))
+NO-SUCH-CLASS
 > (deftype digit () '(integer 0 9))
 DIGIT
 > (deftype below (&optional limit) (if (eq limit '*) 'integer (list 'integer 0 (- limit 1))))
@@ -1539,6 +1550,24 @@ SUB
         (sub 'digit '(below 10)) (sub '(below 10) 'digit) (sub 'digit '(below 9))
         (sub '(cons integer symbol) '(cons integer integer)) (sub '(cons integer integer) '(cons integer (or integer symbol))))
 ((T T) (NIL T) (T T) (T T) (NIL T) (T T) (T T) (T T) (T T) (T T) (T T) (NIL T) (NIL T) (T T))
+> (list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) '(real 0 20)) (sub '(rational 1/2 5/2) '(rational 0 3))
+        (sub '(float 0.0 1.0) '(float 0.0 2.0)) (sub '(single-float 0.0 1.0) 'double-float)
+        (sub '(float 0.0 (1.0)) '(float 0.0 1.0)) (sub '(float 0.0 1.0) '(float 0.0 (1.0))) (sub '(real 1 1) 'integer)
+        (sub '(rational 1 1) 'integer) (sub '(and (real 0 10) (real 5 15)) '(real 5 10))
+        (sub '(real 0 (9)) '(or (real 0 (3)) (real 3 (9)))) (sub '(float 0.7 1) '(float 7/10 1)))
+((NIL T) (T T) (T T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T) (T T) (T T) (NIL T))
+> (list (sub '(single-float -0.0 *) '(single-float 0.0 *)) (sub '(single-float 0.0 0.0) '(member 0.0))
+        (sub '(single-float 0.0 0.0) '(member 0.0 -0.0)) (sub '(eql 0.0) '(eql -0.0)) (sub '(single-float 1.5 1.5) '(eql 1.5))
+        (sub '(rational 1/2 1/2) '(eql 1/2)) (sub '(or (member "s") integer) 'integer)
+        (sub '(cons (integer 1 1) (eql (1 2))) 'bit))
+((T T) (NIL T) (T T) (NIL T) (T T) (T T) (NIL T) (NIL T))
+> (list (sub 'integer '(not (and float real))) (sub '(not (real 5 10)) '(not (and (real 0 10) (real 5 15))))
+        (sub 'integer '(not (and (or parcel drawer coin) (or leak error function))))
+        (sub '(and (or parcel drawer) (or (not parcel) (not drawer)) (or parcel coin) (or (not parcel) (not coin))
+                   (or drawer coin) (or (not drawer) (not coin))) nil))
+((T T) (T T) (T T) (T T))
+> (list (sub '(function (t) t) 'function) (sub t '(function (t) t)) (sub '(and (function (t) t) (not function)) nil))
+((T T) (NIL T) (T T))
 > (progn (defstruct pp-point x y) (defmethod print-object ((p pp-point) s) (pprint-logical-block (s nil :prefix
   "<" :suffix ">") (format s "~A ~_~A" (pp-point-x p) (pp-point-y p)))) (let ((points (list (make-pp-point :x 1
   :y 2) (make-pp-point :x 3 :y 4)))) (list (write-to-string points :pretty t :right-margin 30) (write-to-string

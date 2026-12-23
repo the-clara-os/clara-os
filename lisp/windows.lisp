@@ -75,7 +75,8 @@
            "MOVE-WINDOW" "RAISE-WINDOW" "RENAME-WINDOW" "NEXT-EVENT" "WINDOWS" "FOCUSED-WINDOW"
            "WINDOW-SIZE" "RESIZE-WINDOW" "NEW-SURFACE" "MINIMIZE-WINDOW" "MAXIMIZE-WINDOW" "RESTORE-WINDOW" "MINIMIZED-WINDOWS"
            "DEFINE-APPLICATION" "INSTALL-APPLICATION" "UNLOAD-APPLICATION" "REMOVE-APPLICATION"
-           "APPLICATIONS" "LAUNCH" "*APPLICATION-DIRECTORY*" "DEFINE-COMMAND" "REMOVE-COMMAND" "COMMANDS"
+           "APPLICATIONS" "LAUNCH" "LOAD-APPLICATION" "PACKAGE-APPLICATION" "*APPLICATION-DIRECTORY*"
+           "DEFINE-COMMAND" "REMOVE-COMMAND" "COMMANDS"
            "MOVE-UP" "MOVE-DOWN" "UNFINISHED" "*FONT*" "*TEXT-FONT*" "TEXT-FONT" "CLIPBOARD" "HIGHLIGHT" "*HIGHLIGHT*"
            "CARRY" "*CLOCK*" "DAY-AND-TIME" "REDRAW" "KEY-TYPED" "POINTER-MOVED"))
 (in-package "CLARA.WINDOWS")
@@ -1373,11 +1374,17 @@
 ;; The function of an application, its file loaded first when that is still
 ;; to be done. The packages that are there after the file and were not
 ;; before are the application's, also when the file failed halfway.
+;;
+;; The file is the system's to read, and not the prompt's: it is read as
+;; COMMON-LISP-USER finds it and as the standard has the reader, whatever
+;; somebody set at a prompt (CLARA:WITH-STANDARD-READER, Julio's issue
+;; #510). A *READ-BASE* of 8 made a name of the 48 in lisp/jaid.lisp.
 (defun loaded-function (application)
   (clara:with-lock-held (*loading*)
     (unless (application-function application)
       (let ((before (list-all-packages)))
-        (unwind-protect (load (application-path application))
+        (unwind-protect (let ((*package* (find-package "COMMON-LISP-USER")))
+                          (clara:with-standard-reader (load (application-path application))))
           (setf (application-packages application)
                 (append (remove-if (lambda (package) (member package before)) (list-all-packages))
                         (application-packages application)))))
@@ -1412,6 +1419,24 @@
               (cons thread (remove-if-not #'clara:thread-alive-p (application-threads application)))))
       (clara:wait-event ready)
       thread)))
+
+;; The file of the application of that name is loaded when it is still to
+;; be, and the application is not launched: for whoever needs what the
+;; file defines before somebody picks the application. A definition of
+;; /home/defined.lisp that names a symbol of one of the file's packages is
+;; such a one, and the line before it asks for the file with this
+;; (lisp/system.lisp, Julio's issue #472). The name of the application
+;; comes back, as the launcher's list has it.
+(defun load-application (name)
+  (let ((application (the-application name)))
+    (loaded-function application)
+    (application-name application)))
+
+;; The name of the application whose file made PACKAGE, or NIL for a
+;; package that no application's file made.
+(defun package-application (package)
+  (let ((found (find-if (lambda (application) (member package (application-packages application))) *applications*)))
+    (and found (application-name found))))
 
 ;; The application is stopped wherever it runs, and this waits until it has:
 ;; its windows are closed by then. What its file defined is forgotten with
