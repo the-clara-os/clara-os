@@ -232,15 +232,31 @@ lisp lisp_setf_symbol_of(lisp reader, int make)
 }
 
 /* The same for what stands where a function is named: 0 unless that is (SETF reader), a list of those two and
- * nothing more, with a symbol other than NIL for the reader. */
+ * nothing more, with a symbol for the reader. NIL is a symbol like the others here: FLET and LABELS can make a
+ * function (SETF NIL), and DEFUN refuses the name by itself (define, below). */
 lisp lisp_setf_symbol(lisp name, int make)
 {
     lisp reader = car(cdr(name));
 
-    if (car(name) != S.setf || !lisp_is_cons(cdr(name)) || cdr(cdr(name)) != LISP_NIL || !lisp_is_symbol(reader) ||
-        reader == LISP_NIL)
+    if (car(name) != S.setf || !lisp_is_cons(cdr(name)) || cdr(cdr(name)) != LISP_NIL || !lisp_is_symbol(reader))
         return 0;
     return lisp_setf_symbol_of(reader, make);
+}
+
+/* FBOUNDP asks (builtin.c): the row that the evaluator has for DECLARE is no function. */
+int lisp_is_declare(lisp symbol)
+{
+    return symbol == S.declare;
+}
+
+/* A class stands for its name in a clause of HANDLER-CASE: (find-class 'error) is the type ERROR there. The
+ * object system keeps the name first in the structure of a class (lisp/clos.lisp). */
+static lisp clause_name(lisp type)
+{
+    if (lisp_is(type, LISP_STRUCTURE) && lisp_length(lisp_as_structure(type)->header) &&
+        car(lisp_as_structure(type)->type) == lisp_symbol_in(lisp_roots.common_lisp, "CLASS", 1))
+        return lisp_as_structure(type)->slots[0];
+    return type;
 }
 
 /* Is a condition of that type one of this type too? DEFINE-CONDITION
@@ -270,8 +286,10 @@ static int is_a(lisp type, lisp of, unsigned depth)
  * condition_type: is that such a type? */
 static int condition_type(lisp type, unsigned depth)
 {
-    lisp rest = cdr(type);
+    lisp rest;
 
+    type = clause_name(type);
+    rest = cdr(type);
     if (!lisp_is_cons(type))
         return lisp_is_symbol(type) &&
                (type == lisp_roots.t || type == LISP_NIL || property(type, S.condition) != LISP_NIL);
@@ -304,8 +322,10 @@ int clause_type(lisp type)
 /* Is a condition of the type TYPE one that a clause for OF takes? */
 static int covers(lisp of, lisp type, unsigned depth)
 {
-    lisp rest = cdr(of);
+    lisp rest;
 
+    of = clause_name(of);
+    rest = cdr(of);
     if (!lisp_is_cons(of))
         return of != LISP_NIL && is_a(type, of, 0);
     if (depth == 16)
@@ -838,6 +858,37 @@ static COLD void unknown_declaration(lisp declaration)
     g_sp = base;
 }
 
+/* The text of a definition (issue #569). A DEFVAR, a DEFPARAMETER and a DEFCONSTANT can have one after the
+ * value, and a DEFMACRO at the head of its body. %DEFINED-TEXT of lisp/boot.lisp is told, once that is there:
+ * the name, what the name is defined as, and the text. DOCUMENTATION keeps it (lisp/clos.lisp). A macro tells
+ * also that it has no text, so that the text of a definition before this one goes. */
+static COLD void defined_text(lisp name, lisp kind, lisp text)
+{
+    lisp *base = g_sp;
+
+    if (g_unwind.to || lisp_as_symbol(S.defined_text)->function == LISP_UNBOUND)
+        return;
+    if (lisp_push(name) && lisp_push(kind) && lisp_push(text))
+        lisp_apply(S.defined_text, 3, base);
+    g_sp = base;
+    lisp_values.count = 1;
+}
+
+/* The string that documents a body, or NIL: the first of its forms that is no declaration, when a form
+ * follows it. A string that is the last form is the value of the body. */
+static lisp body_text(lisp body)
+{
+    for (; lisp_is_cons(body); body = lisp_as_cons(body)->cdr) {
+        lisp form = lisp_as_cons(body)->car;
+
+        if (lisp_is(form, LISP_STRING))
+            return lisp_is_cons(lisp_as_cons(body)->cdr) ? form : LISP_NIL;
+        if (car(form) != S.declare || !lisp_is_cons(form))
+            break;
+    }
+    return LISP_NIL;
+}
+
 COLD lisp control_error(const char *control, ...)
 {
     va_list ap;
@@ -1343,6 +1394,12 @@ static void bind_parameter(lisp f, lisp parameter, lisp value, lisp *e, lisp *pa
     lisp *argv;
     unsigned argc = 0;
 
+    if (macro && parameter == LISP_NIL) { /* () where a list is taken apart is the empty pattern (issue #516): it
+                                             binds nothing, and what stands in its place has to be the empty list */
+        if (value != LISP_NIL)
+            program_error("~S got too many arguments", f);
+        return;
+    }
     if (!macro || lisp_is_symbol(parameter)) {
         bind_variable(parameter, value, declared);
         return;
@@ -1389,8 +1446,11 @@ static void bind(lisp f, lisp list, unsigned argc, lisp *argv, lisp *e, int macr
             else if (argc - i > 128)
                 program_error("~S got more than 64 keyword arguments", f);
             for (k = i; k + 1 < argc; k += 2)
-                if (argv[k] == S.allow && argv[k + 1] != LISP_NIL)
-                    allow = 1;
+                if (argv[k] == S.allow) { /* the first one that the call says counts, as for every keyword */
+                    if (argv[k + 1] != LISP_NIL)
+                        allow = 1;
+                    break;
+                }
         } else if (parameter == S.allow_other_keys)
             allow = 1;
         else if (parameter == S.aux)
@@ -2139,7 +2199,7 @@ static lisp local_functions(lisp args, lisp env, enum lisp_function_kind kind, i
         lisp definition = lisp_as_cons(d)->car, name = car(definition);
         lisp symbol = lisp_is_symbol(name) ? name : kind == LISP_MACRO ? 0 : lisp_setf_symbol(name, 1);
 
-        if (!symbol || symbol == LISP_NIL) {
+        if (!symbol) { /* NIL is a name here, as every symbol is: (flet ((nil () 'a)) (nil)) */
             lisp_fail("~S cannot be the name of a function", name);
             goto out;
         }
@@ -2340,7 +2400,7 @@ static lisp sf_declare(lisp args, lisp env)
 static lisp define(lisp args, lisp env, enum lisp_function_kind kind)
 {
     lisp name = car(args), old;
-    lisp symbol = lisp_is_symbol(name) ? name : kind == LISP_MACRO ? 0 : lisp_setf_symbol(name, 1);
+    lisp symbol = lisp_is_symbol(name) ? name : kind == LISP_MACRO ? 0 : car(cdr(name)) == LISP_NIL ? 0 : lisp_setf_symbol(name, 1);
 
     if (!symbol || symbol == LISP_NIL)
         return lisp_fail("~S cannot be the name of a function", name);
@@ -2358,7 +2418,10 @@ static lisp sf_defun(lisp args, lisp env)
 
 static lisp sf_defmacro(lisp args, lisp env)
 {
-    return define(args, env, LISP_MACRO);
+    lisp name = define(args, env, LISP_MACRO);
+
+    defined_text(name, lisp_roots.function, body_text(cdr(cdr(args))));
+    return name;
 }
 
 /* DEFVAR and DEFPARAMETER: the variable is special from here on, and
@@ -2378,6 +2441,8 @@ static lisp define_variable(lisp args, lisp env, int always)
             return LISP_NIL;
         lisp_as_symbol(name)->value = value;
     }
+    if (lisp_is(car(cdr(cdr(args))), LISP_STRING))
+        defined_text(name, S.variable, car(cdr(cdr(args))));
     return name;
 }
 
@@ -2409,6 +2474,8 @@ static lisp sf_defconstant(lisp args, lisp env)
     }
     lisp_as_symbol(name)->value = value;
     lisp_symbol_flag(name, LISP_SPECIAL | LISP_CONSTANT);
+    if (lisp_is(car(cdr(cdr(args))), LISP_STRING))
+        defined_text(name, S.variable, car(cdr(cdr(args))));
     return name;
 }
 
@@ -3207,6 +3274,8 @@ void lisp_eval_init(const struct boot_file *files)
     S.funcall = lisp_symbol_in(cl, "FUNCALL", 1);
     S.hooked_expansion = lisp_symbol_in(cl, "%HOOKED-EXPANSION", 0);
     S.unknown_declaration = lisp_symbol_in(cl, "%UNKNOWN-DECLARATION", 0);
+    S.defined_text = lisp_symbol_in(cl, "%DEFINED-TEXT", 0);
+    S.variable = lisp_symbol_in(cl, "VARIABLE", 1);
     {
         /* the declarations of the standard: nothing is said of one that does nothing here */
         static const char *const known[] = { "SPECIAL", "IGNORE",   "IGNORABLE", "TYPE",           "FTYPE",

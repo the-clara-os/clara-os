@@ -589,7 +589,7 @@ lisp lisp_current_package(void);
 /* read.c: text into objects. The text is UTF-8 and all of it is in memory:
  * the reader never waits for more, it says that the text stopped short. */
 #define LISP_DEPTH     64  /* how deep lists may nest for the reader to read them and the printer to print them */
-#define LISP_TOKEN_MAX 255 /* characters in a symbol's name with its package, and in a number that is no integer */
+#define LISP_TOKEN_MAX 255 /* characters of a token that the reader keeps in itself: a longer one goes on in the heap */
 
 /* What a readtable does with the letters of a name that nothing escaped
  * (READTABLE-CASE): the reader as it makes a symbol of a token, and the
@@ -617,7 +617,9 @@ struct lisp_reader {
     unsigned passing;     /* 1 in a reader that passes over all it reads, as *READ-SUPPRESS* asks: set after lisp_reader_init */
     enum lisp_letters letters; /* what the readtable does with the letters of a name: asked at the start of every lisp_read */
     unsigned base;        /* the base that an integer is read in, 2 to 36 (*READ-BASE*): asked then too */
-    uint32_t token[LISP_TOKEN_MAX];
+    uint32_t *token;      /* the characters of the token in hand: `few`, or a string in the heap for a token of more
+                             characters than that (issue #520) */
+    uint32_t few[LISP_TOKEN_MAX];
     /* For #. and #S, which have Lisp run in the middle of a read, and for #n= and #n# (read.c): */
     const uint8_t *from;  /* where the form began that is being read */
     unsigned lists;       /* how many lists it is in the middle of, one inside the other, */
@@ -792,6 +794,11 @@ struct lisp_character_name {
 };
 extern const struct lisp_character_name lisp_character_names[];
 
+/* The names of the 94 standard characters that ink shows, ! first (read.c), and the character of such a name. */
+#define LISP_GRAPHIC_NAMES 94
+extern const char *const lisp_graphic_names[LISP_GRAPHIC_NAMES];
+int64_t lisp_graphic_named(const uint32_t *text, uint64_t length);
+
 /* print.c: an object as text. It comes out in UTF-8, a byte at a time.
  * lisp_print writes what the reader would read back as the same object,
  * where there is such a text; lisp_princ writes it for a person: a string
@@ -827,6 +834,9 @@ struct lisp_print_how {
     int64_t length;   /* *PRINT-LENGTH*: how many of each, or -1 for NIL */
     int pretty;       /* *PRINT-PRETTY*, a tenth, which the printer here does nothing about (lisp_print_pretty) */
     int circle;       /* *PRINT-CIRCLE*: what an object holds twice is written once, behind #n=, and is #n# after that */
+    lisp shared;      /* the table of the piece of writing that this is a part of (lisp_circle_record), or 0 */
+    uint32_t call;    /* which call of the printer this is, of all that write the piece, */
+    uint32_t round;   /* and which of its rounds: the caller numbers each (lisp_circle_next) */
 };
 void lisp_print_how(struct lisp_print_how *how);
 void lisp_print_plainly(struct lisp_print_how *how, int escape);
@@ -850,6 +860,7 @@ int  lisp_print_pretty(void);
 struct lisp_printing {
     lisp *found;
     lisp *texts;
+    int first; /* with both: the printer stops at the first object that has no text yet, and notes that one */
 };
 #define LISP_FOUND_ESCAPE   1u       /* in the number before a found object: *PRINT-ESCAPE*, */
 #define LISP_FOUND_READABLY 2u       /* *PRINT-READABLY* */
@@ -859,10 +870,25 @@ struct lisp_printing {
 lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
                    struct lisp_printing *ask);
 
-/* Whether the printer would give a label to something that the object
- * holds, written as HOW says: it comes to it twice, and *PRINT-CIRCLE* is
- * true there. The pretty printer asks (lisp/pprint.lisp). */
-int lisp_print_shares(lisp x, const struct lisp_print_how *how);
+/* One table of labels for a piece of writing (print.c, "A piece of
+ * writing"): the record that the variable %CIRCLE holds while the piece
+ * is written, which every call of the printer inside it notes in and
+ * asks. lisp_circle_record makes one for the round that notes, 0 with no
+ * room. lisp_circle_write begins the round that writes. lisp_circle_next
+ * gives the next number of a call, or of a round with ROUND.
+ * lisp_circle_in_order says whether the round that writes has a label to
+ * give: a caller then asks Lisp for one text at a time. lisp_circle_met
+ * and lisp_circle_rest are what Lisp asks of an object that it writes
+ * part by part (lisp/pprint.lisp). lisp_print_parts says whether an
+ * object can hold something twice. */
+lisp     lisp_circle_symbol(void);
+lisp     lisp_circle_record(void);
+void     lisp_circle_write(lisp record);
+uint32_t lisp_circle_next(lisp record, int round);
+int      lisp_circle_in_order(lisp record);
+lisp     lisp_circle_met(lisp record, lisp x);
+lisp     lisp_circle_rest(lisp record, lisp x);
+int      lisp_print_parts(lisp x);
 
 /* eval.c: the evaluator. A form may give several values or none: what
  * lisp_eval and lisp_apply return is the first, or NIL, and lisp_values
@@ -1005,6 +1031,7 @@ int lisp_local_in(lisp name, lisp env);     /* has a function or a macro of FLET
 lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function (SETF name) lives, for a name
                                                that is such a list: made if there is none yet and `make` says so,
                                                NIL if not; 0 when the name is no such list */
+int lisp_is_declare(lisp symbol);           /* is that the symbol DECLARE? */
 lisp lisp_setf_symbol_of(lisp reader, int make); /* the same for the symbol that follows SETF there */
 lisp lisp_load(lisp name);                  /* evaluate the forms of the boot file of that name */
 void lisp_load_text(const void *text, size_t size, lisp name); /* and of a text in UTF-8; the name is for what an

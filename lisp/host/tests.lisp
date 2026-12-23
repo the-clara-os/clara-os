@@ -2241,7 +2241,7 @@
   (check '("\"#<METHOD-COMBINATION LONGEST-OF> is a method combination.|  The largest of the values.|The values of the methods go to MAX.|\"")
          (ours "(described (clara.mop:generic-function-method-combination #'stretch-of))"))
   (check '("\"#<METHOD-COMBINATION BOTH-270> is a method combination.|  Both kinds.|Its groups of methods:|  AROUND  the methods that go round|  REST    the others|\"")
-         (ours "(described (get 'both-270 'method-combination))"))
+         (ours "(described (get 'both-270 'clara.clos::%method-combination))"))
   (check '("\"It names the function #<STANDARD-GENERIC-FUNCTION STRETCH-OF (2)>.|  How far a thing reaches.|\"")
          (ours "(described-after 'stretch-of)"))
   (check '("\"It names the class #<STANDARD-CLASS DOCKET>.|  A ticket for one seat.|\"")
@@ -2714,7 +2714,9 @@
                 "(simple-vector 2)" "(array t (*))" "(array character (3))" "(vector * 2)" "simple-array" "(simple-array t (*))"
                 "bit-vector" "simple-bit-vector" "(bit-vector 3)" "(simple-bit-vector 2)" "(vector bit)" "(array bit (*))"
                 "(array t 2)" "(array * 0)" "(array t nil)" "(simple-array t (* *))" "(array bit 2)" "(array * (* *))"
-                "(simple-array bit (3))" "(array character 2)"))
+                "(simple-array bit (3))" "(array character 2)" "(array t (2 3))" "(array t (2 *))" "(array * (* 3))"
+                "(simple-array t (2 3))" "(array bit (2 2))" "(array t (3 2))" "(array * (2 * 2))" "(array t (2 2))"
+                "(array character (* 2))" "(simple-array * (2 *))" "(array t (0 *))"))
     (19 (one-of "(member 1 2)" "(member a :b)" "(member #\\a 5 nil)" "(eql 3)" "(member :a :b)" "(member t nil)" "(eql nil)"))
     (20 (one-of "parcel" "registered" "drawer" "chest" "coin" "leak" "drip" "standard-object" "structure-object" "function"
                 "error"))
@@ -2770,13 +2772,48 @@
           (unless (equal mine others)
             (failed "(typep object '~A) for ~A~%   lisp/clos.lisp answers ~S~%   and SBCL ~S" type objects mine others)))))))
 
+;; Two FUNCTION types compare by their arguments and their values, as SBCL compares them (#636):
+;; each of these types against each of them has SBCL's answer, the certain ones and the others. A
+;; type that names arguments with &REST or &KEY among them is asked too: lisp/clos.lisp does not
+;; know some of the answers that SBCL knows for it, and what it knows is what SBCL knows. SBCL
+;; 2.6.0, which CI's container has, does not know three of the types as the second type of a pair,
+;; where SBCL 2.6.10 says no, and lisp/clos.lisp with it: for those an answer of SBCL that it does
+;; not know passes.
+(flet ((read-in (package text)
+         (let ((*package* package)) (read-from-string text))))
+  (let ((ours-subtypep (find-symbol "SUBTYPEP" "CLARA.CLOS"))
+        (types '("function" "(function * *)" "(function (integer) t)" "(function (t) t)" "(function (integer integer) t)"
+                 "(function (integer &optional t) t)" "(function (&optional integer) t)" "(function () t)"
+                 "(function (integer) integer)" "(function (integer) fixnum)" "(function (fixnum) integer)"
+                 "(function (integer) (values integer integer))" "(function (integer) (values integer &optional t))"
+                 "(function (integer) (values))" "(function (integer) nil)" "(function * integer)" "(function (&rest t) t)"
+                 "(function (&optional t &rest t) t)" "(function (symbol) t)"
+                 "(function (integer) (values integer &rest t))" "(function (integer) (values &rest t))"
+                 "(function (integer) *)" "(function (integer))" "(function (integer symbol) (values symbol integer))"
+                 "(function (integer &optional symbol) symbol)" "(function (fixnum &optional keyword) keyword)"
+                 "(function (integer) (values integer symbol))" "(function (integer) (values fixnum &optional symbol))"
+                 "(function () (values &optional integer))" "(function () symbol)" "(function () (values integer t))"))
+        (harder '("(function (&rest integer) t)" "(function (integer &rest t) t)" "(function (&key) t)"
+                  "(function (integer &key (a integer)) t)" "(function (integer &rest symbol) integer)"))
+        (later '("(function (integer) (values integer &optional t))" "(function (integer) (values integer symbol))"
+                 "(function (integer) (values fixnum &optional symbol))")))
+    (dolist (one (append types harder))
+      (dolist (other (append types harder))
+        (let ((ours (multiple-value-list (funcall ours-subtypep (read-in *ours* one) (read-in *ours* other))))
+              (theirs (multiple-value-list (subtypep (read-in *theirs* one) (read-in *theirs* other)))))
+          (incf *checks*)
+          (unless (or (equal ours theirs)
+                      (and (equal ours '(nil nil)) (or (member one harder) (member other harder)))
+                      (and (equal theirs '(nil nil)) (member other later :test #'equal)))
+            (failed "(subtypep '~A '~A)~%   lisp/clos.lisp answers ~S~%   and SBCL ~S" one other ours theirs)))))))
+
 ;; Where the types of lisp/clos.lisp are not SBCL's, on purpose or for what is not there yet, they
 ;; are asked alone: a string is a vector of characters or a vector of nothing since 0.0.248 (#613),
 ;; so the three questions about strings have the answer of SBCL, which has it for its base strings;
 ;; a MEMBER is held against a
 ;; function of SATISFIES and against KEYWORD object by object, where SBCL does not know; an array
-;; that is no vector is known by how many dimensions it has and not by how long each is, so some
-;; questions about it are not known here that SBCL knows; a range that ends past the integers that
+;; that is no vector is known by how long each of its dimensions is since 0.0.278 (#636), as SBCL
+;; knows it; a range that ends past the integers that
 ;; there are is known as far as those go; and CHECK-TYPE says the type as it was written, which SBCL
 ;; writes as it understands it. Since 0.0.257 (#304) SUBTYPEP counts the ratios and the floats of a
 ;; range, so both systems answer the questions about ranges of REAL alike.
@@ -2790,7 +2827,7 @@
   (check '("((NIL T) (NIL T) (NIL T) (NIL NIL) (NIL NIL))")
          (theirs "(list (sub 'string '(vector character)) (sub '(string 3) '(vector character 3)) (sub 'string '(array character (*)))
                         (sub '(member 2 4) '(satisfies evenp)) (sub '(member a :b) 'keyword))"))
-  (check '("((NIL T) (T T) (NIL T) (T T) (NIL NIL) (NIL T) (T T))")
+  (check '("((NIL T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T))")
          (ours "(list (sub '(real 0 9) '(integer 0 9)) (sub '(real 0 9) 'real) (sub '(array t 2) '(array t 3)) (sub '(array t 2) 'array)
                       (sub '(array t (2 2)) 'vector) (sub 'vector '(array t (2 2))) (sub '(real 0 9) '(real 0 20)))"))
   (check '("((NIL T) (T T) (NIL T) (T T) (NIL T) (NIL T) (T T))")
@@ -2856,9 +2893,9 @@
   (check '("((T T) (T T) (T T))")
          (ours "(list (sub 'integer '(not (and float real))) (sub '(not (real 5 10)) '(not (and (real 0 10) (real 5 15))))
                       (sub 'integer '(not (and (or parcel drawer coin) (or leak error function)))))"))
-  ;; a FUNCTION type with arguments holds functions and nothing else. SUBTYPEP does not compare the
-  ;; arguments of two such types, which SBCL does, and TYPEP refuses the type, as the standard says
-  (check '("((T T) (NIL T) (T T) (T T) (T T) (NIL NIL) (NIL NIL))")
+  ;; a FUNCTION type with arguments holds functions and nothing else. SUBTYPEP compares the arguments
+  ;; and the values of two such types as SBCL does (#636), and TYPEP refuses the type, as the standard says
+  (check '("((T T) (NIL T) (T T) (T T) (T T) (T T) (NIL T))")
          (ours "(list (sub '(function (t) t) 'function) (sub t '(function (t) t)) (sub '(and (function (t) t) (not function)) nil)
                       (sub '(function (t) t) '(function (t) t)) (sub nil '(function (t) t))
                       (sub '(function (t) integer) '(function (t) real)) (sub 'function '(function (t) t)))"))
@@ -2905,8 +2942,8 @@
   (check '("error: FIVE is not the shape of an array: a number of dimensions is, a list of lengths, and *"
            "error: -1 is not the length of a vector")
          (append (ours "(typep 5 '(array t five))") (ours "(typep 5 '(vector t -1))")))
-  ;; two types that cannot be said in full are not one type for being written alike in part
-  (check '("((NIL T) (NIL T) (NIL NIL) (T T) (T T) (T T))")
+  ;; two types that are written alike in part are not one type for that
+  (check '("((NIL T) (NIL T) (NIL T) (T T) (T T) (T T))")
          (ours "(list (sub '(unsigned-byte 65) '(unsigned-byte 64)) (sub '(real (0) (3)) '(real 1 2)) (sub '(array t (2 2)) '(array t (3 3)))
                       (sub '(unsigned-byte 64) '(unsigned-byte 64)) (sub '(real 1 2) '(real 1 2)) (sub '(array t (2 2)) '(array t (2 2))))")))
 

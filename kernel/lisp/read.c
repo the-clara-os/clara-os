@@ -68,14 +68,18 @@
 
 enum item { FORM, CLOSE, DOT, END }; /* what read_item came upon */
 
+enum { LETTER = 1, SMALL = 2 }; /* what a character of a token was */
+
 struct token {
     uint64_t length;   /* characters in r->token */
+    uint64_t room;     /* and how many r->token and `how` have room for */
     int escaped;       /* a \ or a | was in it: it is a symbol, whatever it looks like */
     unsigned colons;   /* package markers: colons that were not escaped */
     uint64_t colon[2]; /* where the first two are */
     int named;         /* a | stands after the last of them: a name is there, even one of no characters, :|| */
-    uint64_t letter[(LISP_TOKEN_MAX + 63) / 64]; /* a bit for each character: a letter that nothing escaped, */
-    uint64_t small[(LISP_TOKEN_MAX + 63) / 64];  /* and one that was written small, which is a capital in r->token */
+    uint8_t *how;      /* for each character: LETTER for a letter that nothing escaped, and SMALL with it for one
+                          that was written small, which is a capital in r->token. `few`, or bytes in the heap */
+    uint8_t few[LISP_TOKEN_MAX];
 };
 
 const struct lisp_character_name lisp_character_names[] = {
@@ -83,6 +87,54 @@ const struct lisp_character_name lisp_character_names[] = {
     { '\f', "Page" },   { '\b', "Backspace" }, { 0x7f, "Rubout" }, { 0x1b, "Escape" }, { 0, "Nul" },
     { 0, NULL },
 };
+
+/* The 94 standard characters that ink shows, ! to ~, by the names that Unicode gives them, with a low line for
+ * each blank, as SBCL writes them. CHAR-NAME answers with one, and NAME-CHAR and #\ take one in either case. The
+ * printer writes the character itself after #\ (print_character, print.c). */
+const char *const lisp_graphic_names[LISP_GRAPHIC_NAMES] = {
+    "EXCLAMATION_MARK", "QUOTATION_MARK", "NUMBER_SIGN", "DOLLAR_SIGN", "PERCENT_SIGN", "AMPERSAND", "APOSTROPHE",
+    "LEFT_PARENTHESIS", "RIGHT_PARENTHESIS", "ASTERISK", "PLUS_SIGN", "COMMA", "HYPHEN-MINUS", "FULL_STOP",
+    "SOLIDUS", "DIGIT_ZERO", "DIGIT_ONE", "DIGIT_TWO", "DIGIT_THREE", "DIGIT_FOUR", "DIGIT_FIVE", "DIGIT_SIX",
+    "DIGIT_SEVEN", "DIGIT_EIGHT", "DIGIT_NINE", "COLON", "SEMICOLON", "LESS-THAN_SIGN", "EQUALS_SIGN",
+    "GREATER-THAN_SIGN", "QUESTION_MARK", "COMMERCIAL_AT", "LATIN_CAPITAL_LETTER_A", "LATIN_CAPITAL_LETTER_B",
+    "LATIN_CAPITAL_LETTER_C", "LATIN_CAPITAL_LETTER_D", "LATIN_CAPITAL_LETTER_E", "LATIN_CAPITAL_LETTER_F",
+    "LATIN_CAPITAL_LETTER_G", "LATIN_CAPITAL_LETTER_H", "LATIN_CAPITAL_LETTER_I", "LATIN_CAPITAL_LETTER_J",
+    "LATIN_CAPITAL_LETTER_K", "LATIN_CAPITAL_LETTER_L", "LATIN_CAPITAL_LETTER_M", "LATIN_CAPITAL_LETTER_N",
+    "LATIN_CAPITAL_LETTER_O", "LATIN_CAPITAL_LETTER_P", "LATIN_CAPITAL_LETTER_Q", "LATIN_CAPITAL_LETTER_R",
+    "LATIN_CAPITAL_LETTER_S", "LATIN_CAPITAL_LETTER_T", "LATIN_CAPITAL_LETTER_U", "LATIN_CAPITAL_LETTER_V",
+    "LATIN_CAPITAL_LETTER_W", "LATIN_CAPITAL_LETTER_X", "LATIN_CAPITAL_LETTER_Y", "LATIN_CAPITAL_LETTER_Z",
+    "LEFT_SQUARE_BRACKET", "REVERSE_SOLIDUS", "RIGHT_SQUARE_BRACKET", "CIRCUMFLEX_ACCENT", "LOW_LINE",
+    "GRAVE_ACCENT", "LATIN_SMALL_LETTER_A", "LATIN_SMALL_LETTER_B", "LATIN_SMALL_LETTER_C", "LATIN_SMALL_LETTER_D",
+    "LATIN_SMALL_LETTER_E", "LATIN_SMALL_LETTER_F", "LATIN_SMALL_LETTER_G", "LATIN_SMALL_LETTER_H",
+    "LATIN_SMALL_LETTER_I", "LATIN_SMALL_LETTER_J", "LATIN_SMALL_LETTER_K", "LATIN_SMALL_LETTER_L",
+    "LATIN_SMALL_LETTER_M", "LATIN_SMALL_LETTER_N", "LATIN_SMALL_LETTER_O", "LATIN_SMALL_LETTER_P",
+    "LATIN_SMALL_LETTER_Q", "LATIN_SMALL_LETTER_R", "LATIN_SMALL_LETTER_S", "LATIN_SMALL_LETTER_T",
+    "LATIN_SMALL_LETTER_U", "LATIN_SMALL_LETTER_V", "LATIN_SMALL_LETTER_W", "LATIN_SMALL_LETTER_X",
+    "LATIN_SMALL_LETTER_Y", "LATIN_SMALL_LETTER_Z", "LEFT_CURLY_BRACKET", "VERTICAL_LINE", "RIGHT_CURLY_BRACKET",
+    "TILDE",
+};
+
+/* The standard character that has this graphic name, in either case, or -1. */
+int64_t lisp_graphic_named(const uint32_t *text, uint64_t length)
+{
+    for (uint32_t n = 0; n < LISP_GRAPHIC_NAMES; n++) {
+        const char *name = lisp_graphic_names[n];
+        uint64_t i = 0;
+
+        while (i < length && name[i]) {
+            uint32_t c = text[i];
+
+            if (c >= 'a' && c <= 'z')
+                c -= 'a' - 'A';
+            if (c != (uint8_t)name[i])
+                break;
+            i++;
+        }
+        if (i == length && !name[i])
+            return '!' + (int64_t)n;
+    }
+    return -1;
+}
 
 static enum item read_item(struct lisp_reader *r, lisp *form);
 
@@ -362,6 +414,29 @@ static void skip(struct lisp_reader *r)
     }
 }
 
+/* A token of more characters than the reader keeps in itself goes on in the heap (issue #520): a string for
+ * the characters and one for what each was, each time twice as long. Nothing collects between here and the
+ * symbol or the number that the token becomes, and the two strings are nobody's after that. Says 0 after
+ * failing. */
+static int longer(struct lisp_reader *r, struct token *t, const uint8_t *where)
+{
+    uint64_t room = 2 * t->room + 2;
+    lisp chars, how;
+
+    if (!lisp_heap_room(4 + room)) {
+        fail(r, where, "a name or a number of more characters than there is room for");
+        return 0;
+    }
+    chars = lisp_make_string(NULL, room);
+    how = lisp_make_string(NULL, (room + 3) / 4);
+    memcpy(lisp_as_string(chars)->chars, r->token, t->length * sizeof r->token[0]);
+    memcpy(lisp_as_string(how)->chars, t->how, t->length);
+    r->token = lisp_as_string(chars)->chars;
+    t->how = (uint8_t *)lisp_as_string(how)->chars;
+    t->room = room;
+    return 1;
+}
+
 /* A token into r->token: the characters up to one that ends it (CLHS 2.2,
  * steps 8 and 9). Letters fold to upper case, ASCII ones only, and the
  * token notes which ones they were and how each was written, for a
@@ -373,15 +448,17 @@ static void read_token(struct lisp_reader *r, struct token *t)
     int bars = 0;
 
     t->length = 0;
+    t->room = LISP_TOKEN_MAX;
+    t->how = t->few;
+    r->token = r->few;
     t->escaped = 0;
     t->colons = 0;
     t->named = 0;
-    for (unsigned i = 0; i < sizeof t->letter / sizeof t->letter[0]; i++)
-        t->letter[i] = t->small[i] = 0;
     for (;;) {
         const uint8_t *before = r->at;
         int64_t c = next(r);
         struct meaning m;
+        uint8_t how = 0;
 
         if (bars && c < 0) {
             short_of(r, "the text ends between two bars");
@@ -419,18 +496,17 @@ static void read_token(struct lisp_reader *r, struct token *t)
                     t->colon[t->colons] = t->length;
                 t->colons++;
                 t->named = 0;
-            } else if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && t->length < LISP_TOKEN_MAX) {
-                t->letter[t->length / 64] |= 1ULL << (t->length % 64);
+            } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                how = LETTER;
                 if (c >= 'a') {
-                    t->small[t->length / 64] |= 1ULL << (t->length % 64);
+                    how |= SMALL;
                     c -= 'a' - 'A';
                 }
             }
         }
-        if (t->length == LISP_TOKEN_MAX) {
-            fail(r, before, "more than 255 characters in a name, or in a number that is no integer");
+        if (t->length == t->room && !longer(r, t, before))
             return;
-        }
+        t->how[t->length] = how;
         r->token[t->length++] = (uint32_t)c;
     }
 }
@@ -621,8 +697,16 @@ static int read_integer(struct lisp_reader *r, const uint8_t *where, const uint3
             magnitude = magnitude * base + digit;
     }
     if (!fits || (magnitude == limit && !negative)) {
-        uint8_t digits[LISP_TOKEN_MAX]; /* as bytes, which is how integer.c takes them */
+        uint8_t few[LISP_TOKEN_MAX], *digits = few; /* as bytes, which is how integer.c takes them */
 
+        if (length - first > sizeof few) { /* more of them than a token had before issue #520: they go to the heap */
+            if (!lisp_heap_room(2 + length / 4)) {
+                *value = LISP_NIL;
+                fail(r, where, "an integer that the heap has no room for");
+                return 1;
+            }
+            digits = (uint8_t *)lisp_as_string(lisp_make_string(NULL, (length + 3) / 4))->chars;
+        }
         for (i = first; i < length; i++)
             digits[i - first] = (uint8_t)s[i];
         *value = lisp_integer_read(digits, length - first, base, negative);
@@ -669,7 +753,7 @@ static int read_ratio(struct lisp_reader *r, const uint8_t *where, const uint32_
  * base ten; up to where a token ends. Says whether that is what stands at
  * r->at, and has passed it then: in a form that is left out or passed over
  * that is all, and nothing is made of the digits. A float and a name of
- * that many characters are refused as ever (read_token). */
+ * that many characters are tokens, which go on in the heap (read_token). */
 static int read_long_number(struct lisp_reader *r, unsigned base, int point, lisp *value)
 {
     const uint8_t *start = r->at, *s = start, *digits, *lower = NULL;
@@ -697,7 +781,7 @@ static int read_long_number(struct lisp_reader *r, unsigned base, int point, lis
     dot = point && !lower && s != r->end && *s == '.';
     if ((uint64_t)(s - start) + (unsigned)dot <= LISP_TOKEN_MAX || !(dot ? tens : based) || lower == s ||
         (s + dot != r->end && !ends_token(r, s[dot])))
-        return 0; /* a token like any other, or a name, which may not be that long */
+        return 0; /* a token like any other */
     r->at = s + dot;
     if (r->suppress)
         *value = LISP_NIL;
@@ -789,15 +873,15 @@ static void letters_as_asked(struct lisp_reader *r, const struct token *t)
     if (r->letters == LISP_UPCASE)
         return;
     for (uint64_t i = 0; i < t->length; i++)
-        if (t->letter[i / 64] >> (i % 64) & 1) {
-            if (t->small[i / 64] >> (i % 64) & 1)
+        if (t->how[i] & LETTER) {
+            if (t->how[i] & SMALL)
                 smalls = 1;
             else
                 capitals = 1;
         }
     for (uint64_t i = 0; i < t->length; i++)
-        if (t->letter[i / 64] >> (i % 64) & 1) {
-            int small = (int)(t->small[i / 64] >> (i % 64) & 1);
+        if (t->how[i] & LETTER) {
+            int small = (t->how[i] & SMALL) != 0;
 
             if (r->letters == LISP_DOWNCASE || (r->letters == LISP_PRESERVE && small) ||
                 (r->letters == LISP_INVERT && (capitals && smalls ? small : !small)))
@@ -1006,7 +1090,8 @@ static lisp read_string(struct lisp_reader *r, int64_t quote)
 }
 
 /* #\ and one character, or the name of one: Space, Newline and the others
- * of lisp_character_names in either case, or U+ and its code point in
+ * of lisp_character_names in either case, the graphic name of a standard
+ * character (lisp_graphic_names), or U+ and its code point in
  * hexadecimal. */
 static lisp read_character(struct lisp_reader *r, const uint8_t *start)
 {
@@ -1040,6 +1125,18 @@ static lisp read_character(struct lisp_reader *r, const uint8_t *start)
             i++;
         if (i == t.length)
             return lisp_character(n->code);
+    }
+    if (t.length + 1 < LISP_TOKEN_MAX) {
+        /* the graphic name of a standard character, as in #\LATIN_SMALL_LETTER_A: the first character and the token */
+        uint32_t whole[LISP_TOKEN_MAX];
+        int64_t code;
+
+        whole[0] = (uint32_t)first;
+        for (uint64_t i = 0; i < t.length; i++)
+            whole[1 + i] = r->token[i];
+        code = lisp_graphic_named(whole, t.length + 1);
+        if (code >= 0)
+            return lisp_character((uint32_t)code);
     }
     if (r->suppress)
         return lisp_character(' ');
@@ -1320,7 +1417,8 @@ static int holds_comma(lisp form)
 /* #S(name slot value ...): what the constructor of the structure makes of
  * the values, the one that takes each slot by a keyword, which DEFSTRUCT
  * leaves under %CONSTRUCTOR on the name (lisp/boot.lisp). A slot is named
- * by a symbol of any package or by a string. */
+ * by a symbol of any package, by a string, or by a character, which
+ * stands for the string of that one character. */
 static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
 {
     lisp *base = lisp_stack(), form = LISP_NIL, constructor = LISP_NIL;
@@ -1349,12 +1447,15 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
     for (form = lisp_as_cons(form)->cdr; lisp_is_cons(form) && lisp_is_cons(lisp_as_cons(form)->cdr);
          form = lisp_as_cons(lisp_as_cons(form)->cdr)->cdr, argc += 2) {
         lisp slot = lisp_as_cons(form)->car, name = lisp_is_symbol(slot) ? lisp_as_symbol(slot)->name : slot;
+        uint32_t one = lisp_is_character(slot) ? lisp_character_code(slot) : 0;
 
-        if (!lisp_is(name, LISP_STRING)) {
+        if (!lisp_is(name, LISP_STRING) && !lisp_is_character(slot)) {
             lisp_stack_drop(base);
-            return fail(r, start, "a slot in a #S that is named by neither a symbol nor a string");
+            return fail(r, start, "a slot in a #S that is named by neither a symbol nor a string nor a character");
         }
-        slot = lisp_intern(lisp_roots.keyword, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header));
+        slot = lisp_is_character(slot)
+                   ? lisp_intern(lisp_roots.keyword, &one, 1)
+                   : lisp_intern(lisp_roots.keyword, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header));
         if (!lisp_push(slot) || !lisp_push(lisp_as_cons(lisp_as_cons(form)->cdr)->car))
             return made(r, start, base, LISP_NIL);
     }
@@ -1370,15 +1471,17 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
 
 /* A vector of what a list, a vector or a string holds, for #( and #1A.
  * With a length it is that long, and the last item is there as often as
- * it takes to fill it. */
+ * it takes to fill it. The vector after #1A can be of any kind, a bit
+ * vector or one with a fill pointer for two: its items are those up to
+ * the fill pointer, as they are for every function of sequences. */
 static lisp read_vector(struct lisp_reader *r, const uint8_t *start, lisp from, int sized, uint64_t size)
 {
-    const struct lisp_string *s = lisp_is(from, LISP_STRING) ? lisp_as_string(from) : NULL;
-    const struct lisp_vector *v = lisp_is(from, LISP_VECTOR) ? lisp_as_vector(from) : NULL;
-    uint64_t length = s ? lisp_length(s->header) : v ? lisp_length(v->header) : 0;
+    struct lisp_array a;
+    int array = !lisp_is_cons(from) && from != LISP_NIL && lisp_array(from, &a) && a.rank == 1;
+    uint64_t length = array ? a.active : 0;
     lisp vector, item = LISP_NIL;
 
-    if (!s && !v) {
+    if (!array) {
         for (item = from; lisp_is_cons(item); item = lisp_as_cons(item)->cdr)
             length++;
         if (item != LISP_NIL)
@@ -1395,8 +1498,8 @@ static lisp read_vector(struct lisp_reader *r, const uint8_t *start, lisp from, 
     vector = lisp_make_vector(size);
     for (uint64_t i = 0; i < size; i++) {
         if (i < length) {
-            item = s ? lisp_character(s->chars[i]) : v ? v->items[i] : lisp_as_cons(from)->car;
-            if (!s && !v)
+            item = array ? lisp_array_element(&a, i) : lisp_as_cons(from)->car;
+            if (!array)
                 from = lisp_as_cons(from)->cdr;
         }
         lisp_as_vector(vector)->items[i] = item;
@@ -1550,10 +1653,17 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
     struct token t;
     lisp form = LISP_NIL, *base;
 
-    /* The digits of what is left out or passed over are passed over, however many: nothing asks what they say. */
-    for (; c >= '0' && c <= '9'; c = next(r), numbered = 1)
-        if (!r->suppress && (number = number * 10 + (uint64_t)(c - '0')) >> 32)
+    /* The digits of what is left out or passed over are passed over, however many: nothing asks what they say.
+     * The number of a label, #n= and #n#, is only a name, and it can be any that is a fixnum. Each other number
+     * says how many or which, and one of 2^32 or more is larger than anything it could mean. */
+    for (; c >= '0' && c <= '9'; c = next(r), numbered = 1) {
+        if (!r->suppress && number > ((uint64_t)LISP_FIXNUM_MAX - (uint64_t)(c - '0')) / 10)
             return fail(r, start, "a number after a # that is larger than anything it could mean");
+        if (!r->suppress)
+            number = number * 10 + (uint64_t)(c - '0');
+    }
+    if (number >> 32 && c != '=' && c != '#')
+        return fail(r, start, "a number after a # that is larger than anything it could mean");
     if (c >= 'a' && c <= 'z')
         c -= 'a' - 'A';
     if (c < 0)
@@ -1983,6 +2093,7 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->suppress = r->passing = 0;
     r->letters = LISP_UPCASE;
     r->base = 10;
+    r->token = r->few;
     r->lists = r->open = r->handing = 0;
     r->dry = r->whole = 0;
     r->passed = 0;

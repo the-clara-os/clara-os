@@ -424,8 +424,11 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
             return 0;
         }
         for (k = 0; k < extra; k += 2)
-            if (more[k] == S.allow && more[k + 1] != LISP_NIL)
-                allow = 1;
+            if (more[k] == S.allow) { /* the first one that the call says counts, as for every keyword */
+                if (more[k + 1] != LISP_NIL)
+                    allow = 1;
+                break;
+            }
         for (j = 0; j < n; j++) {
             for (k = 0; k < extra && more[k] != keys->items[j]; k += 2)
                 ;

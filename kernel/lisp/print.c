@@ -97,6 +97,9 @@ struct printer {
     int64_t twice;   /* how many of them were come to again, */
     int64_t labels;  /* and how many of those have their #n= written */
     lisp told;       /* while noting: what is left of the texts that Lisp said, which only the round that writes takes off */
+    lisp shared;     /* the record of a piece of writing whose table this is, or 0 for a table of its own */
+    int writing;     /* with a record: the piece is in the round that writes */
+    uint32_t call, round; /* with a record: which call of the printer this is, and which of its rounds */
 };
 
 static void print_object(struct printer *p, lisp x);
@@ -225,11 +228,36 @@ static int too_deep(const struct printer *p, unsigned depth)
  * of them cannot be told apart in a text. Every other object is, a string
  * and a symbol in no package among them, as SBCL has it.
  *
- * The table is a vector of pairs that is found in by the address of the
+ * The table is a vector of threes that is found in by the address of the
  * object, which stays where it is (heap.c), and it is made anew when it is
  * half full. With no room for it an object is not kept, and is written as
- * it is without the variable. */
+ * it is without the variable.
+ *
+ * A piece of writing
+ *
+ * Lisp runs in the middle of a piece of writing: a method of PRINT-OBJECT
+ * writes the parts of its object, and the pretty printer writes a list
+ * element by element (lisp/pprint.lisp). Each of them calls the printer
+ * again. All those calls keep one table (issue #620), so a label that one
+ * of them gives is known to the others. The table is in a record that the
+ * variable %CIRCLE holds, and the outermost call binds the variable
+ * (builtin.c, lisp/pprint.lisp). It writes the piece twice, as SBCL does:
+ * once to note what the piece holds, with the text thrown away, and once
+ * to write.
+ *
+ * A call of the printer goes through its object in several rounds, so the
+ * third word behind an object says which call came to it first, or gave
+ * it its label, and in which round that was. A later round of that call
+ * takes the object as the first round took it. Another call, and a second
+ * time in the same round, come to an object that is there twice.
+ *
+ * The labels are numbered in the order of the text. So in the round that
+ * writes, a call asks Lisp for one text at a time (lisp_printing.first):
+ * it goes as far as the first object that Lisp writes and stops, Lisp
+ * writes that object, with the labels that are given so far, and the call
+ * goes from the beginning again with that text in place. */
 enum { ONCE = 1, TWICE = 2, LABEL = 2 }; /* behind an object in the table; LABEL + n is the label n, once #n= is written */
+enum { RECORD = 8, R_TABLE = 0, R_ROOM, R_HELD, R_WRITING, R_TWICE, R_LABELS, R_CALLS, R_ROUNDS }; /* a record */
 
 static void nowhere(void *to, char c)
 {
@@ -262,19 +290,20 @@ static lisp *kept(struct printer *p, lisp x, int make)
         uint64_t room = p->room ? 2 * p->room : 32;
         lisp grown;
 
-        if (!lisp_heap_room(2 * room + 2))
+        if (!lisp_heap_room(3 * room + 2))
             return NULL;
-        grown = lisp_make_vector(2 * room);
+        grown = lisp_make_vector(3 * room);
         items = lisp_as_vector(grown)->items;
         for (uint64_t i = 0; i < p->room; i++) {
-            lisp key = lisp_as_vector(p->seen)->items[2 * i];
+            lisp key = lisp_as_vector(p->seen)->items[3 * i];
 
             if (key == lisp_fixnum(0))
                 continue;
-            for (at = place(key, room); items[2 * at] != lisp_fixnum(0); at = (at + 1) & (room - 1))
+            for (at = place(key, room); items[3 * at] != lisp_fixnum(0); at = (at + 1) & (room - 1))
                 ;
-            items[2 * at] = key;
-            items[2 * at + 1] = lisp_as_vector(p->seen)->items[2 * i + 1];
+            items[3 * at] = key;
+            items[3 * at + 1] = lisp_as_vector(p->seen)->items[3 * i + 1];
+            items[3 * at + 2] = lisp_as_vector(p->seen)->items[3 * i + 2];
         }
         p->seen = grown;
         p->room = room;
@@ -282,14 +311,66 @@ static lisp *kept(struct printer *p, lisp x, int make)
     if (!p->seen)
         return NULL;
     items = lisp_as_vector(p->seen)->items;
-    for (at = place(x, p->room); items[2 * at] != lisp_fixnum(0); at = (at + 1) & (p->room - 1))
-        if (items[2 * at] == x)
-            return &items[2 * at + 1];
+    for (at = place(x, p->room); items[3 * at] != lisp_fixnum(0); at = (at + 1) & (p->room - 1))
+        if (items[3 * at] == x)
+            return &items[3 * at + 1];
     if (!make)
         return NULL;
-    items[2 * at] = x;
+    items[3 * at] = x;
     p->held++;
-    return &items[2 * at + 1];
+    return &items[3 * at + 1];
+}
+
+/* The same for a piece of writing that several calls of the printer write
+ * (above). STATE is the two words behind an object: what it is, and who
+ * came to it. Says 1 when the object is done with.
+ *
+ * The round that notes: an object that nobody came to is this call's, and
+ * a later round of this call comes to it for the first time again. Any
+ * other time the object is there twice.
+ *
+ * The round that writes: an object that is there twice gets its number
+ * from the call that comes to it first, which writes #n= before it in
+ * every one of its rounds. Any other time the object is #n#. */
+static lisp mine(const struct printer *p)
+{
+    return lisp_fixnum((int64_t)((uint64_t)p->call << 30 | p->round));
+}
+
+static int first_again(const struct printer *p, const lisp *state)
+{
+    return state[0] != lisp_fixnum(0) && state[1] != mine(p) &&
+           (uint64_t)lisp_fixnum_value(state[1]) >> 30 == p->call;
+}
+
+static int met_by_all(struct printer *p, lisp *state)
+{
+    if (!p->writing) {
+        if (state[0] == lisp_fixnum(0) || first_again(p, state)) {
+            if (state[0] == lisp_fixnum(0))
+                state[0] = lisp_fixnum(ONCE);
+            state[1] = mine(p);
+            return 0;
+        }
+        if (state[0] == lisp_fixnum(ONCE))
+            p->twice++;
+        state[0] = lisp_fixnum(TWICE);
+        return 1;
+    }
+    if (state[0] == lisp_fixnum(ONCE))
+        return 0;
+    put_char(p, '#');
+    if (state[0] == lisp_fixnum(TWICE))
+        state[0] = lisp_fixnum(LABEL + ++p->labels);
+    else if (!first_again(p, state)) {
+        put_number(p, (uint64_t)(lisp_fixnum_value(state[0]) - LABEL), 10);
+        put_char(p, '#');
+        return 1;
+    }
+    state[1] = mine(p);
+    put_number(p, (uint64_t)(lisp_fixnum_value(state[0]) - LABEL), 10);
+    put_char(p, '=');
+    return 0;
 }
 
 /* An object where one may stand that is there twice: an element, a slot,
@@ -301,8 +382,10 @@ static int met(struct printer *p, lisp x)
 {
     lisp *state;
 
-    if (!p->circle || !p->left || !told_apart(x) || !(state = kept(p, x, p->noting)))
+    if (!p->circle || !p->left || !told_apart(x) || !(state = kept(p, x, p->shared ? !p->writing : p->noting)))
         return 0;
+    if (p->shared)
+        return met_by_all(p, state);
     if (p->noting) {
         if (*state == lisp_fixnum(0)) {
             *state = lisp_fixnum(ONCE);
@@ -336,9 +419,17 @@ static int rest_met(struct printer *p, lisp rest)
 {
     lisp *state;
 
-    if (!p->circle || !(state = kept(p, rest, p->noting)))
+    if (!p->circle || !(state = kept(p, rest, p->shared ? !p->writing : p->noting)))
         return 0;
-    if (!p->noting)
+    if (p->shared && !p->writing) {
+        if (state[0] != lisp_fixnum(0) && !first_again(p, state))
+            return 1;
+        if (state[0] == lisp_fixnum(0))
+            state[0] = lisp_fixnum(ONCE);
+        state[1] = mine(p);
+        return 0;
+    }
+    if (p->shared || !p->noting)
         return *state != lisp_fixnum(ONCE);
     if (*state != lisp_fixnum(0))
         return 1;
@@ -711,12 +802,14 @@ static int left_to_lisp(struct printer *p, lisp x)
 
     if (p->ask && p->ask->found && p->noting) /* the round that notes leaves it out as well, and notes nothing for Lisp */
         return 1;
-    if (p->ask && p->ask->found) {
+    if (p->ask && p->ask->found && !(p->ask->first && texts && lisp_is_cons(*texts))) {
         uint64_t how = (p->how.escape ? LISP_FOUND_ESCAPE : 0) | (p->how.readably ? LISP_FOUND_READABLY : 0) |
                        (p->how.radix ? LISP_FOUND_RADIX : 0) | (uint64_t)p->how.base << 3 |
                        (uint64_t)(p->depth ? p->depth - 1 : 0) << 9;
 
         *p->ask->found = lisp_cons(lisp_fixnum((int64_t)how), lisp_cons(x, *p->ask->found)); /* to be asked for */
+        if (p->ask->first)
+            p->left = 0; /* and this round ends here: what comes after it in the text waits for its text */
         return 1;
     }
     if (texts && lisp_is_cons(*texts)) { /* the round that notes goes along a list of its own */
@@ -1203,7 +1296,7 @@ static void print_object(struct printer *p, lisp x)
 static struct printer printer_as(const struct lisp_print_how *how, struct lisp_printing *ask)
 {
     struct printer p = { nowhere, NULL, how->escape, 0, LIMIT, ask, 0, 0, -1, *how, how->gensym, how->array,
-                         how->level, how->length, 0, LISP_NIL, 0, 0, 0, 0, 0, 0, 0, LISP_NIL };
+                         how->level, how->length, 0, LISP_NIL, 0, 0, 0, 0, 0, 0, 0, LISP_NIL, 0, 0, 0, 0 };
 
     if (how->readably) { /* as if the three were true and the two were NIL (CLHS, *PRINT-READABLY*) */
         p.escape = p.gensym = p.array = 1;
@@ -1217,10 +1310,15 @@ static struct printer printer_as(const struct lisp_print_how *how, struct lisp_p
  * can hold something twice. Says how many objects were come to again, and
  * leaves the printer ready to write: without the labels when there are
  * none to give. */
+int lisp_print_parts(lisp x)
+{
+    return lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRUCTURE) || lisp_is(x, LISP_CONDITION) ||
+           lisp_is(x, LISP_FUNCTION);
+}
+
 static int64_t note(struct printer *p, lisp x)
 {
-    if (!p->how.circle || !(lisp_is_cons(x) || lisp_is(x, LISP_VECTOR) || lisp_is(x, LISP_STRUCTURE) ||
-                            lisp_is(x, LISP_CONDITION) || lisp_is(x, LISP_FUNCTION)))
+    if (!p->how.circle || !lisp_print_parts(x))
         return 0;
     p->circle = p->noting = 1;
     p->told = p->ask && p->ask->texts ? *p->ask->texts : LISP_NIL;
@@ -1233,11 +1331,48 @@ static int64_t note(struct printer *p, lisp x)
     return p->twice;
 }
 
+/* The table of a record, for a printer to work in, and back. No Lisp
+ * runs while a printer works, so the record waits. */
+static void record_in(struct printer *p, lisp record)
+{
+    const lisp *r = lisp_as_vector(record)->items;
+
+    p->shared = record;
+    p->seen = r[R_TABLE] == lisp_fixnum(0) ? 0 : r[R_TABLE];
+    p->room = (uint64_t)lisp_fixnum_value(r[R_ROOM]);
+    p->held = (uint64_t)lisp_fixnum_value(r[R_HELD]);
+    p->writing = r[R_WRITING] != lisp_fixnum(0);
+    p->twice = lisp_fixnum_value(r[R_TWICE]);
+    p->labels = lisp_fixnum_value(r[R_LABELS]);
+    p->circle = !p->writing || p->twice != 0; /* a piece that holds nothing twice is written without the table */
+}
+
+static void record_out(const struct printer *p)
+{
+    lisp *r = lisp_as_vector(p->shared)->items;
+
+    r[R_TABLE] = p->seen ? p->seen : lisp_fixnum(0);
+    r[R_ROOM] = lisp_fixnum((int64_t)p->room);
+    r[R_HELD] = lisp_fixnum((int64_t)p->held);
+    r[R_TWICE] = lisp_fixnum(p->twice);
+    r[R_LABELS] = lisp_fixnum(p->labels);
+}
+
 lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *to, char c), void *to,
                    struct lisp_printing *ask)
 {
     struct printer p = printer_as(how, ask);
 
+    if (how->circle && how->shared) { /* one round of one call, of a piece that more calls than this one write */
+        record_in(&p, how->shared);
+        p.call = how->call;
+        p.round = how->round;
+        p.put = put;
+        p.to = to;
+        print_nested(&p, x);
+        record_out(&p);
+        return p.unreadable;
+    }
     note(&p, x);
     p.put = put;
     p.to = to;
@@ -1245,11 +1380,95 @@ lisp lisp_print_as(lisp x, const struct lisp_print_how *how, void (*put)(void *t
     return p.unreadable;
 }
 
-int lisp_print_shares(lisp x, const struct lisp_print_how *how)
+lisp lisp_circle_record(void)
 {
-    struct printer p = printer_as(how, NULL);
+    return lisp_heap_room(RECORD + 2) ? lisp_make_vector(RECORD) : 0;
+}
 
-    return note(&p, x) != 0;
+void lisp_circle_write(lisp record)
+{
+    lisp_as_vector(record)->items[R_WRITING] = lisp_fixnum(1);
+}
+
+uint32_t lisp_circle_next(lisp record, int round)
+{
+    lisp *count = &lisp_as_vector(record)->items[round ? R_ROUNDS : R_CALLS];
+
+    *count = lisp_fixnum((lisp_fixnum_value(*count) + 1) & 0x3fffffff);
+    return (uint32_t)lisp_fixnum_value(*count);
+}
+
+int lisp_circle_in_order(lisp record)
+{
+    const lisp *r = lisp_as_vector(record)->items;
+
+    return r[R_WRITING] != lisp_fixnum(0) && r[R_TWICE] != lisp_fixnum(0);
+}
+
+/* What Lisp asks of an object that it writes part by part, a list of the
+ * pretty printer's: NIL to write it, T when the round that notes has come
+ * to it before, the number n to write #n= before it, and -n to write #n#
+ * in its place. Lisp goes through its object once in each of the two
+ * rounds, so it is the call 0 in the round 0, which never comes to an
+ * object for the first time again. */
+lisp lisp_circle_met(lisp record, lisp x)
+{
+    struct lisp_print_how how;
+    struct printer p;
+    lisp *state, said = LISP_NIL;
+
+    lisp_print_plainly(&how, 1);
+    p = printer_as(&how, NULL);
+    record_in(&p, record);
+    if (!p.circle || !told_apart(x) || !(state = kept(&p, x, !p.writing)))
+        ;
+    else if (!p.writing) {
+        if (state[0] == lisp_fixnum(0)) {
+            state[0] = lisp_fixnum(ONCE);
+            state[1] = lisp_fixnum(0);
+        } else {
+            if (state[0] == lisp_fixnum(ONCE))
+                p.twice++;
+            state[0] = lisp_fixnum(TWICE);
+            said = lisp_roots.t;
+        }
+    } else if (state[0] == lisp_fixnum(TWICE)) {
+        state[0] = lisp_fixnum(LABEL + ++p.labels);
+        state[1] = lisp_fixnum(0);
+        said = lisp_fixnum(p.labels);
+    } else if (state[0] != lisp_fixnum(ONCE))
+        said = lisp_fixnum(LABEL - lisp_fixnum_value(state[0]));
+    record_out(&p);
+    return said;
+}
+
+/* What is left of a list that Lisp writes element by element: is it an
+ * object of its own that is there twice, which goes behind a dot? The
+ * round that notes keeps a rest that it comes to first. */
+lisp lisp_circle_rest(lisp record, lisp x)
+{
+    struct lisp_print_how how;
+    struct printer p;
+    lisp *state, said = LISP_NIL;
+
+    lisp_print_plainly(&how, 1);
+    p = printer_as(&how, NULL);
+    record_in(&p, record);
+    if (!p.circle || !(state = kept(&p, x, !p.writing)))
+        ;
+    else if (p.writing)
+        said = state[0] != lisp_fixnum(ONCE) ? lisp_roots.t : LISP_NIL;
+    else if (state[0] == lisp_fixnum(0)) {
+        state[0] = lisp_fixnum(ONCE);
+        state[1] = lisp_fixnum(0);
+    } else {
+        if (state[0] == lisp_fixnum(ONCE))
+            p.twice++;
+        state[0] = lisp_fixnum(TWICE);
+        said = lisp_roots.t;
+    }
+    record_out(&p);
+    return said;
 }
 
 void lisp_print_plainly(struct lisp_print_how *how, int escape)
@@ -1263,6 +1482,8 @@ void lisp_print_plainly(struct lisp_print_how *how, int escape)
     how->level = how->length = -1;
     how->pretty = 0;
     how->circle = 0;
+    how->shared = 0;
+    how->call = how->round = 0;
 }
 
 void lisp_print(lisp x, void (*put)(void *to, char c), void *to)
@@ -1288,6 +1509,7 @@ void lisp_princ(lisp x, void (*put)(void *to, char c), void *to)
 static struct {
     lisp escape, readably, base, radix, letters, gensym, array, level, length, pretty, circle;
     lisp upcase, downcase, capitalize;
+    lisp shared; /* %CIRCLE, which holds the record of a piece of writing while the piece is written */
 } V;
 
 static void variables(void)
@@ -1307,6 +1529,7 @@ static void variables(void)
     V.upcase = lisp_symbol_in(lisp_roots.keyword, "UPCASE", 1);
     V.downcase = lisp_symbol_in(lisp_roots.keyword, "DOWNCASE", 1);
     V.capitalize = lisp_symbol_in(lisp_roots.keyword, "CAPITALIZE", 1);
+    V.shared = lisp_symbol_in(lisp_roots.common_lisp, "%CIRCLE", 0);
     V.escape = lisp_symbol_in(lisp_roots.common_lisp, "*PRINT-ESCAPE*", 1);
 }
 
@@ -1357,6 +1580,20 @@ void lisp_print_how(struct lisp_print_how *how)
     how->length = counted(V.length, 0, LISP_FIXNUM_MAX);
     how->pretty = said(V.pretty, 0);
     how->circle = said(V.circle, 0);
+    if (how->circle) { /* a call inside a piece of writing is a part of that piece */
+        lisp record = lisp_as_symbol(V.shared)->value;
+
+        if (record != LISP_UNBOUND && lisp_is(record, LISP_VECTOR) && lisp_length(lisp_as_vector(record)->header) == RECORD) {
+            how->shared = record;
+            how->call = lisp_circle_next(record, 0);
+        }
+    }
+}
+
+lisp lisp_circle_symbol(void)
+{
+    variables();
+    return V.shared;
 }
 
 /* Whether *PRINT-PRETTY* is true. The printer here breaks no line: a text

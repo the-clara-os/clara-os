@@ -2384,12 +2384,18 @@ static lisp string_of(lisp x)
     return 0;
 }
 
-/* (string x). A string with a fill pointer comes back as a simple string of what counts in it, which is what the
- * functions that take a name want of it. A vector of the element type NIL, which holds nothing, is itself. */
+/* (string x). A string is itself, whichever kind of string it is: one with a fill pointer, one that can grow,
+ * one that shares the characters of another, and a vector of the element type NIL, which holds nothing. The
+ * functions that take a name make a simple string of such a string themselves (lisp_plain). */
 PRIMITIVE(p_string)
 {
-    lisp string = string_of_nothing(argv[0], 0) ? argv[0] : string_of(argv[0]);
+    const uint32_t *chars;
+    uint64_t length;
+    lisp string;
 
+    if (string_of_nothing(argv[0], 0) || lisp_string_chars(argv[0], &chars, &length))
+        return argv[0];
+    string = string_of(argv[0]);
     return string ? string : NIL;
 }
 
@@ -2681,8 +2687,11 @@ PRIMITIVE(p_character)
  * a character which no ink shows, and the character that the reader takes
  * such a name for (lisp_character_names, read.c). A control character
  * that the table has no name for is U+ and its code in hexadecimal, as
- * the printer writes it. A character that ink shows has no name, and a
- * name that nothing has is NIL. NAME-CHAR takes a name in either case. */
+ * the printer writes it. A standard character that ink shows, ! to ~,
+ * has the name that Unicode gives it (lisp_graphic_names, read.c), as in
+ * SBCL: the ANSI test suite names 82 of its tests after CHAR-NAME. Every
+ * other character that ink shows has no name, and a name that nothing
+ * has is NIL. NAME-CHAR takes a name in either case. */
 PRIMITIVE(p_char_name)
 {
     static const char digits[] = "0123456789ABCDEF";
@@ -2700,6 +2709,15 @@ PRIMITIVE(p_char_name)
             }
             return lisp_make_string(name, length);
         }
+    if (code >= '!' && code < '!' + LISP_GRAPHIC_NAMES) {
+        const char *graphic = lisp_graphic_names[code - '!'];
+
+        while (graphic[length]) {
+            name[length] = (uint8_t)graphic[length];
+            length++;
+        }
+        return lisp_make_string(name, length);
+    }
     if (code >= ' ' && !(code >= 0x7f && code < 0xa0))
         return NIL;
     name[length++] = 'U';
@@ -2727,6 +2745,12 @@ PRIMITIVE(p_name_char)
             i++;
         if (i == length && !n->name[i])
             return lisp_character(n->code);
+    }
+    {
+        int64_t graphic = lisp_graphic_named(s->chars, length);
+
+        if (graphic >= 0)
+            return lisp_character((uint32_t)graphic);
     }
     if (length > 2 && upper(s->chars[0]) == 'U' && s->chars[1] == '+') {
         uint32_t code = 0;
@@ -2956,7 +2980,7 @@ static void array_names(void)
 {
     if (array_name)
         return;
-    array_name = lisp_symbol_in(lisp_roots.common_lisp, "%ARRAY", 1);
+    array_name = lisp_symbol_in(lisp_roots.common_lisp, "%ARRAY", 0);
     array_kinds[LISP_ARRAY_T] = lisp_roots.t;
     array_kinds[LISP_ARRAY_CHARACTER] = lisp_symbol_in(lisp_roots.common_lisp, "CHARACTER", 1);
     array_kinds[LISP_ARRAY_BIT] = lisp_symbol_in(lisp_roots.common_lisp, "BIT", 1);
@@ -3080,7 +3104,7 @@ static lisp array_type(void)
     array_names();
     if (!lisp_is_cons(lisp_as_symbol(array_name)->value)) {
         for (unsigned i = 0; i < sizeof slots / sizeof slots[0]; i++)
-            list = lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, slots[i], 1), list);
+            list = lisp_cons(lisp_symbol_in(lisp_roots.common_lisp, slots[i], 0), list); /* FILL-POINTER is exported with the language */
         lisp_as_symbol(array_name)->value = lisp_cons(array_name, list);
     }
     return lisp_as_symbol(array_name)->value;
@@ -3164,6 +3188,17 @@ static lisp array_store(const struct lisp_array *a, uint64_t place, lisp value)
 
 PRIMITIVE(p_aref); /* SVREF below reads through it */
 
+/* A read of an element of an array of the element type NIL (issue #630). The array holds no element that a
+ * program can read: the standard does not define the read (15.1.2.1), and it is a TYPE-ERROR here, as it is
+ * in SBCL. AREF, ELT, which reads a vector through AREF, and ROW-MAJOR-AREF say this. The functions that go
+ * through all of a string read its storage, which is NUL characters. */
+static lisp nothing_to_read(lisp array)
+{
+    /* The text does not show the array: the printer reads its storage, which is NUL characters. */
+    return lisp_type_error(array, lisp_type("(NOT (ARRAY NIL))"),
+                           "this array holds no element that can be read: its elements are of the type NIL");
+}
+
 /* SVREF reads a simple vector. A string, a bit vector and a vector with a fill pointer are arrays that AREF
  * reads: for SVREF each is a TYPE-ERROR (issue #492). */
 PRIMITIVE(p_svref)
@@ -3187,6 +3222,8 @@ PRIMITIVE(p_aref) /* an array and a subscript for each of its dimensions */
         return argc == 2 ? lisp_wants("a vector", "VECTOR", argv[0]) : lisp_wants("an array", "ARRAY", argv[0]);
     if (!array_place(argv[0], &a, argc - 1, argv + 1, &place))
         return NIL;
+    if (a.kind == LISP_ARRAY_NIL)
+        return nothing_to_read(argv[0]);
     return lisp_array_element(&a, place);
 }
 
@@ -3214,6 +3251,21 @@ PRIMITIVE(p_array_ref)
         return lisp_wants("an array", "ARRAY", argv[0]);
     if (!index_in(argv[1], a.total, &place))
         return NIL;
+    return lisp_array_element(&a, place);
+}
+
+/* (row-major-aref array place): %ARRAY-REF for a program, which reads no element of an array that holds none. */
+PRIMITIVE(p_row_major_aref)
+{
+    struct lisp_array a;
+    uint64_t place;
+
+    if (!lisp_array(argv[0], &a))
+        return lisp_wants("an array", "ARRAY", argv[0]);
+    if (!index_in(argv[1], a.total, &place))
+        return NIL;
+    if (a.kind == LISP_ARRAY_NIL)
+        return nothing_to_read(argv[0]);
     return lisp_array_element(&a, place);
 }
 
@@ -3357,8 +3409,10 @@ PRIMITIVE(p_fboundp)
     lisp symbol = argv[0];
 
     if (!lisp_is_symbol(symbol) && !(symbol = lisp_setf_symbol(symbol, 0)))
-        return lisp_wants("the name of a function",
-                          "(OR SYMBOL (CONS (EQL SETF) (CONS (AND SYMBOL (NOT NULL)) NULL)))", argv[0]);
+        return lisp_wants("the name of a function", "(OR SYMBOL (CONS (EQL SETF) (CONS SYMBOL NULL)))", argv[0]);
+    if (lisp_is_declare(symbol)) /* the evaluator has a row for DECLARE, which says where one belongs: no function,
+                                    no macro and no special operator has the name */
+        return NIL;
     return boolean(lisp_as_symbol(symbol)->function != LISP_UNBOUND);
 }
 
@@ -3671,7 +3725,7 @@ static int use_package(lisp used, lisp package)
             if (lisp_find_symbol(package, lisp_as_string(name)->chars, lisp_length(lisp_as_string(name)->header),
                                  &other) != LISP_ABSENT &&
                 other != offered->items[i] && !shadows(package, other)) {
-                lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                lisp_fail_as("CLARA:NAME-CONFLICT", "PACKAGE", package,
                              "the package ~A cannot use the package ~A: ~A would name two symbols there, ~S and ~S",
                              p->name, lisp_as_package(used)->name, name, other, offered->items[i]);
                 return 0;
@@ -3886,7 +3940,7 @@ static int import_symbol(lisp symbol, lisp package)
     name = lisp_as_string(lisp_as_symbol(symbol)->name);
     access = lisp_find_symbol(package, name->chars, lisp_length(name->header), &other);
     if (access != LISP_ABSENT && other != symbol) {
-        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+        lisp_fail_as("CLARA:NAME-CONFLICT", "PACKAGE", package,
                      "IMPORT: the package ~A has the symbol ~S of that name already, and ~S would be a second one",
                      lisp_as_package(package)->name, other, symbol);
         return 0;
@@ -4045,7 +4099,7 @@ PRIMITIVE(p_unintern)
             if (lisp_find_symbol(lisp_as_cons(uses)->car, name->chars, lisp_length(name->header), &found) ==
                 LISP_EXTERNAL) {
                 if (first && found != first)
-                    return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                    return lisp_fail_as("CLARA:NAME-CONFLICT", "PACKAGE", package,
                                         "UNINTERN: without ~S the name would stand for two symbols in the package ~A, "
                                         "~S and ~S",
                                         symbol, lisp_as_package(package)->name, first, found);
@@ -4227,6 +4281,11 @@ static int same_number(lisp a, lisp b)
     return !order(a, b);
 }
 
+static int tables_equalp(lisp a, lisp b);
+
+/* Two structures of one DEFSTRUCT are EQUALP when their slots are, the one after the other. Two hash tables
+ * are when they have the same test and the same keys with EQUALP values (tables_equalp, below). An instance
+ * of a class is no structure for the standard: it is EQUALP to itself only. */
 static int equalp(lisp a, lisp b)
 {
     struct lisp_array v, w;
@@ -4258,13 +4317,17 @@ static int equalp(lisp a, lisp b)
             return equal(a, b);
         if (lisp_is(a, LISP_STRUCTURE) && lisp_is(b, LISP_STRUCTURE)) {
             const struct lisp_structure *s = lisp_as_structure(a), *t = lisp_as_structure(b);
-            static lisp table; /* found once in a boot: a symbol of COMMON-LISP, which stays */
+            static lisp table, instance; /* found once in a boot: symbols of COMMON-LISP, which stay */
 
-            if (!table)
+            if (!table) {
+                instance = lisp_symbol_in(lisp_roots.common_lisp, "STANDARD-OBJECT", 1);
                 table = lisp_symbol_in(lisp_roots.common_lisp, "HASH-TABLE", 1);
+            }
             if (lisp_as_cons(s->type)->car != lisp_as_cons(t->type)->car || s->header != t->header ||
-                lisp_as_cons(s->type)->car == table || lisp_out_of_stack())
+                lisp_as_cons(s->type)->car == instance || lisp_out_of_stack())
                 return 0;
+            if (lisp_as_cons(s->type)->car == table)
+                return tables_equalp(a, b);
             for (uint64_t i = 0; i < lisp_length(s->header); i++)
                 if (!equalp(s->slots[i], t->slots[i]))
                     return 0;
@@ -4401,7 +4464,9 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
 
 static lisp hash_names[HASH_TESTS]; /* found once in a boot: symbols of COMMON-LISP, which stay */
 
-static struct lisp_structure *hash_table(lisp x, enum hash_test *test)
+/* The table that x is, and its test in *test when somebody wants it: NULL when x is no hash table, and nothing
+ * is said then. */
+static struct lisp_structure *table_of(lisp x, enum hash_test *test)
 {
     static const char *const names[HASH_TESTS] = { "EQ", "EQL", "EQUAL", "EQUALP" };
     static lisp name;
@@ -4422,8 +4487,16 @@ static struct lisp_structure *hash_table(lisp x, enum hash_test *test)
                     *test = (enum hash_test)i;
                 return s;
             }
-    lisp_wants("a hash table", "HASH-TABLE", x);
     return NULL;
+}
+
+static struct lisp_structure *hash_table(lisp x, enum hash_test *test)
+{
+    struct lisp_structure *s = table_of(x, test);
+
+    if (!s)
+        lisp_wants("a hash table", "HASH-TABLE", x);
+    return s;
 }
 
 /* Where the list of a key's number begins in a table, and, in *link, the
@@ -4449,6 +4522,33 @@ static lisp *hash_place(const struct lisp_structure *table, enum hash_test test,
     }
     *link = NIL;
     return place;
+}
+
+/* EQUALP of two hash tables: the same test, the same number of keys, and for each key of the one a value in
+ * the other that is EQUALP to its own. A key is looked for as the test of the tables has it. Nothing is made
+ * in the heap. Two tables that hold themselves end with the error for a full stack, as two structures that
+ * hold themselves do. */
+static int tables_equalp(lisp a, lisp b)
+{
+    enum hash_test test, other;
+    const struct lisp_structure *s = table_of(a, &test), *t = table_of(b, &other);
+    const struct lisp_vector *places;
+    lisp link;
+
+    if (!s || !t || test != other || s->slots[HASH_COUNT] != t->slots[HASH_COUNT] || lisp_out_of_stack())
+        return 0;
+    places = lisp_as_vector(s->slots[HASH_PLACES]);
+    for (uint64_t i = 0; i < lisp_length(places->header); i++)
+        for (lisp c = places->items[i]; lisp_is_cons(c); c = lisp_as_cons(c)->cdr) {
+            lisp pair = lisp_as_cons(c)->car;
+
+            if (!lisp_is_cons(pair))
+                return 0;
+            hash_place(t, test, lisp_as_cons(pair)->car, &link, NULL);
+            if (link == NIL || !equalp(lisp_as_cons(pair)->cdr, lisp_as_cons(lisp_as_cons(link)->car)->cdr))
+                return 0;
+        }
+    return 1;
 }
 
 PRIMITIVE(p_gethash) /* key table, and what to give when the table has not got the key */
@@ -5216,44 +5316,105 @@ static int format(void (*put)(void *to, char c), void *to, lisp control, unsigne
     return 1;
 }
 
-/* What FORMAT makes of a control string and its arguments, in a new
- * string; 0 after failing. The control string and the arguments are on
- * the value stack, since Lisp may run in the middle. A control string
- * with more in it than the five directives is 0 as well, with nothing
- * failed and the character that says so in *beyond, which is 0 otherwise. */
-static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *beyond)
+/* What is written: the object of PRIN1-TO-STRING, or the control string
+ * of FORMAT with its arguments. All of it is on the value stack, since
+ * Lisp may run in the middle. */
+struct written {
+    lisp *x;           /* the object, or NULL for a control string, */
+    lisp *control;     /* which has */
+    unsigned argc;     /* this many arguments */
+    const lisp *argv;
+    uint32_t beyond;   /* the character after a tilde that FORMAT stopped at, */
+    lisp refused;      /* and the first object that *PRINT-READABLY* shut out, or 0 */
+};
+
+/* One round of the printer over it, into SINK from its beginning. Says
+ * what format says: 0 after failing, and 2 for a control string with
+ * more in it than the five directives. A round of a piece of writing
+ * that more calls than this one write has a number of its own (print.c,
+ * "A piece of writing"). */
+static int round_of(struct written *w, struct sink *sink, struct lisp_printing *ask, const struct lisp_print_how *how)
+{
+    struct lisp_print_how now = *how;
+    lisp none;
+
+    if (now.shared)
+        now.round = lisp_circle_next(now.shared, 1);
+    sink->length = 0;
+    sink->code = 0;
+    sink->more = 0;
+    if (!w->x)
+        return format(sink_put, sink, *w->control, w->argc, w->argv, ask, &now, &w->beyond, &w->refused);
+    none = lisp_print_as(*w->x, &now, sink_put, sink, ask);
+    if (none && !w->refused)
+        w->refused = none;
+    return 1;
+}
+
+/* The text of what is written, in a new string; 0 after failing. A
+ * control string with more in it than the five directives is 0 as well,
+ * with nothing failed and the character that says so in *beyond, which is
+ * 0 otherwise. With *PRINT-READABLY*, an object that the printer has no
+ * text for which reads back fails the whole, before Lisp is asked for
+ * anything.
+ *
+ * The rounds are the ones that ask_for_texts says: one that counts and
+ * notes the objects that Lisp writes, the asking, one that counts with
+ * the texts in place, and one that stores. In the round that writes a
+ * piece of writing with labels, Lisp is asked for one text at a time: the
+ * first round stops at the first object that has no text yet, and comes
+ * again from the beginning with that text in place, until it finds none.
+ * So the labels that Lisp gives and the labels that the printer gives
+ * are numbered in the order of the text. */
+static lisp rounds(struct written *w, const struct lisp_print_how *how, lisp *beyond)
 {
     struct sink sink = { NULL, 0, 0, 0, 0 };
-    struct lisp_printing ask = { NULL, NULL };
-    struct lisp_print_how how;
-    lisp *base = lisp_stack(), string = 0, refused = 0;
-    uint32_t c = 0;
+    struct lisp_printing ask = { NULL, NULL, 0 };
+    lisp *base = lisp_stack(), string = 0;
+    int in_order = how->shared && lisp_circle_in_order(how->shared);
 
-    *beyond = 0;
+    if (beyond)
+        *beyond = 0;
+    w->refused = 0;
     if (!lisp_push(NIL) || !lisp_push(NIL) || !lisp_push(NIL))
         return 0;
-    lisp_print_how(&how); /* once: every round goes by the same answers, whatever Lisp does in between */
     ask.found = &base[0];
-    switch (format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused)) {
-    case 0:
-        goto out;
-    case 2:
-        *beyond = lisp_character(c);
-        goto out;
+    if (in_order) {
+        ask.texts = &base[2];
+        ask.first = 1;
     }
-    if (refused) {
-        not_readable(refused);
-        goto out;
+    for (;;) {
+        base[0] = NIL;
+        base[2] = base[1];
+        switch (round_of(w, &sink, &ask, how)) {
+        case 0:
+            goto out;
+        case 2:
+            if (beyond)
+                *beyond = lisp_character(w->beyond);
+            goto out;
+        }
+        if (w->refused) {
+            not_readable(w->refused);
+            goto out;
+        }
+        if (base[0] == NIL) /* nothing is left to ask for, and this round has counted */
+            break;
+        if (in_order)
+            base[1] = turned(base[1]); /* the newest text first, for ask_for_texts to put the next before it */
+        if (!ask_for_texts(base, how))
+            goto out;
+        if (in_order)
+            continue;
+        ask.found = NULL;
+        ask.texts = &base[2];
+        base[2] = base[1];
+        round_of(w, &sink, &ask, how);
+        break;
     }
     ask.found = NULL;
     ask.texts = &base[2];
-    if (base[0] != NIL) {
-        if (!ask_for_texts(base, &how))
-            goto out;
-        base[2] = base[1];
-        sink.length = 0;
-        format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused);
-    }
+    ask.first = 0;
     if (!lisp_heap_room(1 + (sink.length + 1) / 2)) {
         no_room();
         goto out;
@@ -5261,12 +5422,53 @@ static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *
     string = lisp_make_string(NULL, sink.length);
     sink.chars = lisp_as_string(string)->chars;
     sink.room = sink.length;
-    sink.length = 0;
     base[2] = base[1];
-    format(sink_put, &sink, *control, argc, argv, &ask, &how, &c, &refused);
+    round_of(w, &sink, &ask, how);
 out:
     lisp_stack_drop(base);
     return string;
+}
+
+/* The same for a caller that may be the outermost one of a piece of
+ * writing. While *PRINT-CIRCLE* is true, the outermost call for an object
+ * with parts makes the table that every call inside the piece shares, in
+ * the variable %CIRCLE, and writes the piece twice: once to note what it
+ * holds, with the text thrown away, and once to write (issue #620). A
+ * method of PRINT-OBJECT runs in each of the two. A control string is no
+ * such piece here: FORMAT in Lisp writes each of its arguments as a piece
+ * of its own (lisp/boot.lisp). */
+static lisp written(struct written *w, const struct lisp_print_how *given, lisp *beyond)
+{
+    struct lisp_print_how how = *given;
+    unsigned bound = lisp_bound();
+    lisp string;
+
+    if (!how.circle || how.shared || !w->x || !lisp_print_parts(*w->x) || !(how.shared = lisp_circle_record()))
+        return rounds(w, given, beyond);
+    lisp_bind(lisp_circle_symbol(), how.shared);
+    if (lisp_unwinding())
+        return 0;
+    how.call = lisp_circle_next(how.shared, 0);
+    string = rounds(w, &how, beyond);
+    if (string) {
+        lisp_circle_write(how.shared);
+        how.call = lisp_circle_next(how.shared, 0);
+        string = rounds(w, &how, beyond);
+    }
+    lisp_unbind(bound);
+    return string;
+}
+
+/* What FORMAT makes of a control string and its arguments, in a new
+ * string; 0 after failing, and 0 with a character in *beyond for a
+ * control string with more in it than the five directives. */
+static lisp format_string(lisp *control, unsigned argc, const lisp *argv, lisp *beyond)
+{
+    struct written w = { NULL, control, argc, argv, 0, 0 };
+    struct lisp_print_how how;
+
+    lisp_print_how(&how); /* once: every round goes by the same answers, whatever Lisp does in between */
+    return written(&w, &how, beyond);
 }
 
 /* A control string and its arguments: the text, or the character that
@@ -5316,45 +5518,12 @@ static lisp format_in_lisp(unsigned argc, const lisp *argv, lisp beyond)
 
 /* What the printer makes of an object, in a new string; 0 after failing.
  * The object is on the value stack, like the arguments of FORMAT. HOW is
- * how it is written. With *PRINT-READABLY*, an object that the printer has
- * no text for which reads back fails the whole, before Lisp is asked for
- * anything. */
+ * how it is written. */
 static lisp print_string(lisp *x, const struct lisp_print_how *how)
 {
-    struct sink sink = { NULL, 0, 0, 0, 0 };
-    struct lisp_printing ask = { NULL, NULL };
-    lisp *base = lisp_stack(), string = 0, refused;
+    struct written w = { x, NULL, 0, NULL, 0, 0 };
 
-    if (!lisp_push(NIL) || !lisp_push(NIL) || !lisp_push(NIL))
-        return 0;
-    ask.found = &base[0];
-    refused = lisp_print_as(*x, how, sink_put, &sink, &ask);
-    if (refused) {
-        not_readable(refused);
-        goto out;
-    }
-    ask.found = NULL;
-    ask.texts = &base[2];
-    if (base[0] != NIL) {
-        if (!ask_for_texts(base, how))
-            goto out;
-        base[2] = base[1];
-        sink.length = 0;
-        lisp_print_as(*x, how, sink_put, &sink, &ask);
-    }
-    if (!lisp_heap_room(1 + (sink.length + 1) / 2)) {
-        no_room();
-        goto out;
-    }
-    string = lisp_make_string(NULL, sink.length);
-    sink.chars = lisp_as_string(string)->chars;
-    sink.room = sink.length;
-    sink.length = 0;
-    base[2] = base[1];
-    lisp_print_as(*x, how, sink_put, &sink, &ask);
-out:
-    lisp_stack_drop(base);
-    return string;
+    return written(&w, how, NULL);
 }
 
 /* PRIN1-TO-STRING writes what reads back, whatever *PRINT-ESCAPE* is, and
@@ -5438,6 +5607,8 @@ PRIMITIVE(p_plain)
     lisp string, refused;
 
     lisp_print_how(&how);
+    if (how.shared) /* a part of a piece of writing: two rounds of one call (print.c) */
+        how.round = lisp_circle_next(how.shared, 1);
     refused = lisp_print_as(argv[0], &how, sink_put, &sink, NULL);
     if (refused)
         return not_readable(refused);
@@ -5447,19 +5618,59 @@ PRIMITIVE(p_plain)
     sink.chars = lisp_as_string(string)->chars;
     sink.room = sink.length;
     sink.length = 0;
+    if (how.shared)
+        how.round = lisp_circle_next(how.shared, 1);
     lisp_print_as(argv[0], &how, sink_put, &sink, NULL);
     return string;
 }
 
-/* (%shared-p object): whether the printer would write a label now, a #n= and a #n#: *PRINT-CIRCLE* is true, and
- * the object holds something twice as far as it is written. The pretty printer gives out no labels, and asks
- * before it breaks an object into lines (lisp/pprint.lisp). */
-PRIMITIVE(p_shared_p)
+/* The table of labels that the calls of the printer inside one piece of
+ * writing share (print.c, "A piece of writing"), for the pretty printer,
+ * which writes a list part by part and is the outermost caller of what it
+ * writes (lisp/pprint.lisp). (%circle-record) is a new record, for the
+ * variable %CIRCLE to hold while the piece is written: the round that
+ * notes comes first. (%circle-writing record) begins the round that
+ * writes. (%circle-met object) says what to do about an object in the
+ * piece that %CIRCLE holds: NIL to write it, T when the round that notes
+ * has come to it before, n to write #n= before it, and -n to write #n#
+ * in its place. (%circle-rest list) says whether what is left of a list
+ * is an object of its own that is there twice. */
+static lisp piece(void)
 {
     struct lisp_print_how how;
 
-    lisp_print_how(&how);
-    return lisp_print_shares(argv[0], &how) ? lisp_roots.t : NIL;
+    lisp_print_how(&how); /* the record that the printer would take, when *PRINT-CIRCLE* is true */
+    return how.shared;
+}
+
+PRIMITIVE(p_circle_record)
+{
+    lisp record = lisp_circle_record();
+
+    (void)argv;
+    return record ? record : no_room();
+}
+
+PRIMITIVE(p_circle_writing)
+{
+    if (!lisp_is(argv[0], LISP_VECTOR) || lisp_length(lisp_as_vector(argv[0])->header) != 8)
+        return lisp_fail("%CIRCLE-WRITING wants the record of a piece of writing, and ~S is not one", argv[0]);
+    lisp_circle_write(argv[0]);
+    return NIL;
+}
+
+PRIMITIVE(p_circle_met)
+{
+    lisp record = piece();
+
+    return record ? lisp_circle_met(record, argv[0]) : NIL;
+}
+
+PRIMITIVE(p_circle_rest)
+{
+    lisp record = piece();
+
+    return record ? lisp_circle_rest(record, argv[0]) : NIL;
 }
 
 /* (%console-write string): to the substrate's own console, the serial
@@ -6074,6 +6285,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%SET-CHAR", p_set_char, 3, 3 },
     { "%MAKE-STRING", p_make_string, 2, 2 },
     { "AREF", p_aref, 1, LISP_MANY },
+    { "ROW-MAJOR-AREF", p_row_major_aref, 2, 2 },
     { "SVREF", p_svref, 2, 2 },
     { "%SET-AREF", p_set_aref, 2, LISP_MANY },
     { "%ARRAY-REF", p_array_ref, 2, 2 },
@@ -6105,17 +6317,22 @@ const struct lisp_primitive lisp_primitives[] = {
     { "LIST-ALL-PACKAGES", p_list_all_packages, 0, 0 },
     { "PACKAGE-USED-BY-LIST", p_package_used_by_list, 1, 1 },
     { "PACKAGE-USE-LIST", p_package_use_list, 1, 1 },
+    /* USE-PACKAGE, IMPORT and UNINTERN are these functions until lisp/boot.lisp defines them again around the
+     * three with a %, with the restart for a name conflict (issue #532) */
     { "USE-PACKAGE", p_use_package, 1, 2 },
+    { "%USE-PACKAGE", p_use_package, 1, 2 },
     { "UNUSE-PACKAGE", p_unuse_package, 1, 2 },
     { "%PACKAGE-SYMBOLS", p_package_symbols, 1, 1 },
     { "%PACKAGE-PART", p_package_part, 2, 2 },
     { "PACKAGE-NICKNAMES", p_package_nicknames, 1, 1 },
     { "PACKAGE-SHADOWING-SYMBOLS", p_package_shadowing_symbols, 1, 1 },
     { "IMPORT", p_import, 1, 2 },
+    { "%IMPORT", p_import, 1, 2 },
     { "SHADOW", p_shadow, 1, 2 },
     { "SHADOWING-IMPORT", p_shadowing_import, 1, 2 },
     { "UNEXPORT", p_unexport, 1, 2 },
     { "UNINTERN", p_unintern, 1, 2 },
+    { "%UNINTERN", p_unintern, 1, 2 },
     { "%RENAME-PACKAGE", p_rename_package, 3, 3 },
     { "%MAKE-PACKAGE", p_make_package, 3, 3 },
     { "INTERN", p_intern, 1, 2 },
@@ -6161,7 +6378,10 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%PRIN1-TO-STRING", p_plain_prin1, 1, 1 },
     { "%PRINC-TO-STRING", p_plain_princ, 1, 1 },
     { "%PLAIN", p_plain, 1, 1 },
-    { "%SHARED-P", p_shared_p, 1, 1 },
+    { "%CIRCLE-RECORD", p_circle_record, 0, 0 },
+    { "%CIRCLE-WRITING", p_circle_writing, 1, 1 },
+    { "%CIRCLE-MET", p_circle_met, 1, 1 },
+    { "%CIRCLE-REST", p_circle_rest, 1, 1 },
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },

@@ -11191,6 +11191,212 @@ Infrastructure, done:
   - The kernels that check themselves pass on the Mac: `make
     sanitize`, `make test-x86_64 SANITIZE=undefined` and `make
     test-aarch64-gic2 SANITIZE=undefined`.
+- **A letter, a digit and a sign have a name**
+  (2026-12-23, version 0.0.268). `(char-name #\a)` gave NIL. It gives
+  `"LATIN_SMALL_LETTER_A"`. Issue #642.
+  - CHAR-NAME gives the name of Unicode, with `_` for each space, for
+    the 94 graphic characters of ASCII. NAME-CHAR and `#\` take these
+    names in capital or small letters. SBCL has the same names. This
+    is the first alternative of the issue.
+  - The ANSI suite makes the names of 82 tests of its chapter `reader`
+    from CHAR-NAME. With NIL, the names were not the names that the
+    suite has, and the tests counted as not answered.
+- **Conditions: two initargs for a slot, a class as a type, and a report
+  that fails** (2026-12-23, version 0.0.269). Six corrections. Issue
+  #643.
+  - A slot of DEFINE-CONDITION keeps each `:initarg` that it has.
+    Before, it kept the last one. The first keyword of a call that is
+    one of them fills the slot.
+  - MAKE-CONDITION and a clause of HANDLER-CASE take the class of a
+    type of condition.
+  - An error in the function of `:report` stays inside that function.
+    The condition then says nothing, and its handlers get it. Before,
+    the error replaced the condition.
+  - WARN with a condition and more arguments signals a TYPE-ERROR, and
+    MAKE-CONDITION of an object that is no type does also.
+  - TYPE-OF does not read a slot of the condition. UNBOUND-SLOT has
+    CELL-ERROR as its only direct supertype.
+  - What stays: MAKE-CONDITION refuses an OR and an AND of types
+    (#650).
+- **`(setf (find-class name) class)`** (2026-12-23, version 0.0.270).
+  The place was not there. Issue #644.
+  - The function gives a class one more name. With NIL it takes a name
+    away, and the class stays as it is and keeps its CLASS-NAME. It
+    refuses an object that is no class with a TYPE-ERROR. This is the
+    first alternative of the issue.
+  - A DEFCLASS for a name that lost its class makes a new class.
+- **STEP and FUNCTION-KEYWORDS, and four corrections to the symbols of
+  COMMON-LISP** (2026-12-23, version 0.0.271). Issue #645.
+  - STEP is a macro. It evaluates its form to the end and gives the
+    values of the form. A stepper is #458.
+  - FUNCTION-KEYWORDS gives the keywords of a method, and if the method
+    has `&allow-other-keys`.
+  - `%ARRAY` is an internal symbol. COMMON-LISP has 978 external
+    symbols.
+  - `(fboundp 'declare)` is NIL.
+  - A method combination is on the property list of its name below a
+    symbol of CLARA.CLOS. Before, the key was the symbol
+    METHOD-COMBINATION of COMMON-LISP.
+  - SETF of GET takes a default value, and ignores it.
+- **EQUALP compares two hash tables by their entries, and two instances
+  with EQ** (2026-12-23, version 0.0.272). Issue #646.
+  - Two hash tables are EQUALP when they have the same test and the
+    same number of entries. Each key of the first one must also have
+    an EQUALP value in the second one.
+  - Two instances of a class of DEFCLASS are EQUALP only when they are
+    EQ. Before, EQUALP went through their slots, as it does for a
+    structure. This is the first alternative of the issue.
+- **NIL is a name for a local function** (2026-12-23, version 0.0.273).
+  The evaluator refused `(flet ((nil () 'a)) (nil))`. Issue #647.
+  - FLET, LABELS and MACROLET take NIL and `(setf nil)` as a name. The
+    evaluator and the compiler do the same. A DEFUN of NIL stays
+    refused. This is the first alternative of the issue.
+  - The TYPE-ERROR of FBOUNDP has `(OR SYMBOL (CONS (EQL SETF) (CONS
+    SYMBOL NULL)))` as its expected type.
+- **Of two `:allow-other-keys` in a call, the first one counts**
+  (2026-12-23, version 0.0.274). `(paint 5 :allow-other-keys nil :colour
+  1 :allow-other-keys t)` went through. It is a PROGRAM-ERROR now, as in
+  SBCL. Issue #309.
+  - The evaluator, the machine of compiled code and the check of the
+    compiler look at the first `:allow-other-keys` of a call. A
+    generic function does the same.
+- **The reader: `#1A` of each vector, `#S` with a character as a slot
+  name, and a label of any size** (2026-12-23, version 0.0.275). Issue
+  #648.
+  - `#1A` takes a bit vector and a vector with a fill pointer as its
+    contents. `#S` takes a character as the name of a slot. A label
+    `#n=` can have each number up to the largest FIXNUM.
+  - The program that answers the ANSI suite compares two pathnames
+    with EQUAL, as the function of the suite does
+    (tools/ansi/rt.lisp). This change is in the tool, and not in the
+    language.
+- **PSETF evaluates one pair after the other**
+  (2026-12-23, version 0.0.276). PSETF evaluated the forms of all its
+  places before the first new value. Issue #633.
+  - PSETF evaluates the forms of a place and then its new value, pair
+    by pair, and writes all the places at the end. This is the first
+    alternative of the issue.
+  - PSETQ with a symbol macro among its variables goes through PSETF,
+    as the standard says.
+- **DEFVAR, DEFPARAMETER, DEFCONSTANT and DEFMACRO keep their text**
+  (2026-12-23, version 0.0.277). `(documentation '*kept* 'variable)`
+  gave NIL. Issue #569.
+  - The four forms tell the function `%DEFINED-TEXT` the name, the kind
+    and the text. DOCUMENTATION keeps the text. The evaluator and
+    compiled code do the same. This is the first alternative of the
+    issue.
+  - A DEFMACRO with no text takes away the text of the definition
+    before it. A variable keeps its text.
+  - What stays: the functions, the macros and the variables of the
+    system have no text. The system defines them before
+    lisp/clos.lisp is there to keep one.
+- **SUBTYPEP knows the lengths in the shape of an array, and compares
+  two FUNCTION types** (2026-12-23, version 0.0.278). `(subtypep '(array
+  t (2 3)) '(array t (2 *)))` gave NIL and NIL. Issue #636.
+  - An array that is no vector is a product of sets of lengths, one
+    set for each dimension. AND, OR and NOT of such types calculate
+    with boxes of these sets. This is the first alternative of the
+    issue.
+  - SUBTYPEP compares two FUNCTION types by their arguments and their
+    values, as SBCL 2.6.10 does. This is the second alternative of
+    the issue. With `&rest` or `&key` in one of the two, the answer is
+    NIL and NIL.
+  - The host tests ask SBCL about 11 more shapes with lengths in the
+    types that chance writes, and about 31 FUNCTION types, each
+    against each.
+- **A read of an element of a vector of the element type NIL is an
+  error** (2026-12-23, version 0.0.279). `(aref (make-array 2
+  :element-type nil) 0)` gave the character NUL. Issue #630.
+  - AREF, ROW-MAJOR-AREF and ELT signal a TYPE-ERROR. This is the
+    second alternative of the issue. The functions that read all of a
+    string, and the printer, read the storage as before.
+  - COERCE to such a type says that a vector of the type holds no
+    element.
+- **STRING gives a string as it is** (2026-12-23, version 0.0.280).
+  `(string s)` gave a copy of a string with a fill pointer. Issue #631.
+  - STRING gives the object for each string. The 24 callers in
+    lisp/boot.lisp that need a simple string call `%NAME-STRING`.
+    This is the first alternative of the issue.
+- **STREAM-ELEMENT-TYPE of a broadcast stream with no streams is T**
+  (2026-12-23, version 0.0.281). It was CHARACTER. Issue #632.
+- **The pretty printer and PRINT-OBJECT give out the labels of
+  `*PRINT-CIRCLE*`** (2026-12-23, version 0.0.282). A list with one
+  object two times had a label from the printer only. Issue #620.
+  - One piece of output has one table. The outermost call of the
+    printer, or the outermost PPRINT-LOGICAL-BLOCK, makes the table.
+    It runs one time to find the objects that are there two times,
+    and one time to write. These are the first two alternatives of
+    the issue.
+  - A method of PRINT-OBJECT and the forms of a PPRINT-LOGICAL-BLOCK
+    run two times while `*PRINT-CIRCLE*` is true. The text of the
+    first time goes nowhere. SBCL does the same.
+  - The labels have the order of the text, also when a method writes
+    an object that has a method of its own.
+  - The pretty printer breaks the lines of an object that has labels.
+    Before, the printer wrote such an object on one line.
+  - FORMAT writes each argument as a piece of its own, as SBCL does.
+  - PPRINT-POP.7 and PPRINT-POP.8 of the ANSI suite pass.
+- **`()` in the place of a parameter is an empty pattern**
+  (2026-12-23, version 0.0.283). The kernel refused `(destructuring-bind
+  (a () b) '(1 nil 2) ...)`. Issue #516.
+  - `()` binds nothing, and it refuses an element that is not NIL as a
+    list with too many elements. This is for DESTRUCTURING-BIND, for
+    the parameters of a macro and for compiled code. This is the first
+    alternative of the issue, and SBCL does the same.
+- **A name and a float can have any number of characters**
+  (2026-12-23, version 0.0.284). The reader refused a token of more than
+  255 characters. Issue #520.
+  - A token that is longer than the room of the reader continues in
+    the heap. This is the first alternative of the issue.
+  - A float gets the nearest value for all its digits. The reader
+    keeps the first 768 digits, and it knows if a digit after them is
+    not zero.
+- **A name conflict has a restart** (2026-12-23, version 0.0.285).
+  USE-PACKAGE, IMPORT and UNINTERN refused a second symbol of one name
+  and offered no correction. Issue #532.
+  - The three signal a `clara:name-conflict`, which is a
+    PACKAGE-ERROR. The restart `clara:resolve-conflict` takes the
+    symbol to keep. The debugger asks for the symbol. This is the
+    first alternative of the issue.
+  - The symbol that stays becomes a shadowing symbol of the package,
+    and the function continues. USE-PACKAGE then finds the subsequent
+    conflict.
+  - What stays: EXPORT does not look for a conflict (#534).
+- **The self-test asks for a collection after it makes two times the
+  heap** (2026-12-23, version 0.0.286). The kernel stopped in the
+  self-test when lisp/boot.lisp became approximately 100 lines longer.
+  Issue #651.
+  - The test made 20,000 lists and then asked if a collection
+    occurred. That is 1,440,000 bytes, and a kernel of 0.0.267 has
+    1,478,968 bytes in use at that point. The test passed by 39 KB.
+  - The test now asks how much the heap has in use, and makes 30
+    lists for each KiB. This is the first alternative of the issue.
+    One function, `stops_to_collect`, has the two checks for the
+    three places. Its texts leave no new symbol in COMMON-LISP-USER.
+  - Checks, for these 19 entries: 20 new entries in
+    tools/language.txt, which SBCL also answers, seven in
+    tools/objects.txt and ten in tools/session.txt. One entry of
+    tools/session.txt has a new answer. The self-test reads six more
+    texts and evaluates five more. The manual has each new rule.
+  - All 19 entries together: the ANSI suite passes 21,883 of 21,953
+    tests in the container. These are the 21,681 tests of 0.0.267 and
+    202 more. The host tests have 146,490 checks. `make test` has 24
+    boots.
+  - I put 26 errors into the new code, one at a time. The first run
+    found 20, and one error did not compile. I wrote that error again,
+    and I added five texts to the self-test for the other five. The
+    checks find all 26.
+  - A copy of Julio's machine disk accepts 0.0.286 as an upgrade from
+    0.0.206. `/home/init.lisp` loads 3 forms and `/home/defined.lisp`
+    loads 61 forms, and the 13 Lisp files on the two disks load.
+    The same copy gives the same answers with 0.0.267, and three
+    variables of Julio's files have their text for DOCUMENTATION.
+  - The first x86_64 boot is 104 s. The two halves of the GC stress
+    boot are 105 s and 68 s. Emulated, 500 collections are
+    2,420 to 2,440 ms, and 2,410 to 2,470 ms with 0.0.267.
+  - The kernels that check themselves pass on the Mac: `make
+    sanitize`, `make test-x86_64 SANITIZE=undefined` and `make
+    test-aarch64-gic2 SANITIZE=undefined`.
 
 Infrastructure, for sessions with budget left over:
 

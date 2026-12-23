@@ -48,7 +48,7 @@
           slot-unbound slot-missing unbound-slot unbound-slot-instance
           call-next-method next-method-p no-applicable-method no-next-method compute-applicable-methods
           find-method remove-method add-method ensure-generic-function
-          define-method-combination call-method make-method method-qualifiers
+          define-method-combination call-method make-method method-qualifiers function-keywords
           invalid-method-error method-combination-error method-combination standard
           class-of find-class class-name typep type-of typecase etypecase ctypecase
           subtypep deftype check-type coerce upgraded-complex-part-type
@@ -634,6 +634,23 @@
       (if errorp
           (missing name "there is no class named ~S" name))))
 
+;; (SETF (FIND-CLASS name) class) makes the name find a class, and with NIL
+;; it makes the name find none. The class keeps the name that it has, its
+;; instances stay instances of it and its methods stay: only what
+;; FIND-CLASS answers for the name changes. A structure's class and a
+;; condition's come back when they are asked for, because the type stays.
+(defun (setf find-class) (class name &optional errorp environment)
+  (declare (ignore errorp environment))
+  (unless (symbolp name)
+    (error 'simple-type-error :datum name :expected-type 'symbol
+           :format-control "~S cannot be the name of a class" :format-arguments (list name)))
+  (cond ((null class) (remprop name '%class))
+        ((class-p class) (setf (get name '%class) class))
+        (t (error 'simple-type-error :datum class :expected-type '(or class null)
+                  :format-control "~S is not a class, and (SETF FIND-CLASS) takes a class or NIL"
+                  :format-arguments (list class))))
+  class)
+
 ;; The class of what is no instance of a class that DEFCLASS defined,
 ;; from what the substrate says it is. It says INTEGER of an integer that
 ;; fits a word, which is a FIXNUM, and BIGNUM of a longer one: the two
@@ -1135,9 +1152,10 @@
 ;;;   the characters, the keywords and the other symbols, each as the ones
 ;;;     that are in it, (NIL . in), or the ones that are not, (T . out);
 ;;;   the conses, as products: (car . cdr), each a set, or T for all;
-;;;   the arrays, four kinds of them, strings and others, simple or not,
-;;;     each as (lengths . many): the lengths of its vectors, in or out
-;;;     as above, and whether its arrays that are no vectors are in it;
+;;;   the arrays, eight kinds of them, by what they hold and simple or
+;;;     not, each as (lengths . many): the lengths of its vectors, in or
+;;;     out as above, and its arrays that are no vectors, as boxes of
+;;;     lengths for each number of dimensions (below, "Boxes");
 ;;;   whatever else there is that is no number, by classes: a list of
 ;;;     (in . out), each standing for the objects that are of every class
 ;;;     of IN and of none of OUT;
@@ -1155,7 +1173,9 @@
 ;;;
 ;;; Some types have no set. Nobody knows what a function of SATISFIES
 ;;; says, and a FUNCTION type with arguments holds some functions and
-;;; not others. SUBTYPEP gives such a type a set that is too large, or
+;;; not others. Two FUNCTION types alone compare by their arguments and
+;;; their values (below, "FUNCTION types"). Among other types SUBTYPEP
+;;; gives such a type a set that is too large, or
 ;;; one that is too small, as the question needs it (OVER). The first
 ;;; type is inside the second for certain when even the too large first
 ;;; is inside the too small second. It is outside for certain when
@@ -1457,25 +1477,102 @@
 (defun integers-or (some others)
   (merged some others))
 
-;; The arrays of a set are six kinds: strings, vectors of anything and
-;; vectors of bits, each simple or not. A kind is two sets of numbers:
-;; the lengths of its vectors, and the numbers of dimensions of its
-;; arrays that are no vectors.
+;;; Boxes
+;;;
+;;; The arrays of a kind that are no vectors are (rest . shapes). SHAPES
+;;; lists (number . boxes) for some numbers of dimensions, and REST says
+;;; whether the arrays of every other number are in the set. A box is a
+;;; list with a set of lengths for each dimension, in or out as above. It
+;;; stands for the arrays whose every length is in the set of its
+;;; dimension, and the boxes of a number are together the arrays of that
+;;; number. So the shape (2 *) is one box, ((NIL 2) (T)), and an array
+;;; with no dimension is the one box that has no set, NIL (issue #636).
+
+(defun box-all (dimensions)
+  (let ((box nil))
+    (dotimes (i dimensions box)
+      (push (cons t nil) box))))
+
+;; The arrays that are in a box of each list. A box with a set that holds
+;; no length holds no array, and is left out.
+(defun boxes-and (some others)
+  (let ((result nil))
+    (dolist (one some)
+      (dolist (other others)
+        (let ((box (mapcar #'fc-and one other)))
+          (unless (or (some #'fc-empty-p box) (member box result :test #'equal))
+            (push box result)))))
+    (reverse result)))
+
+;; The arrays of so many dimensions that are in none of the boxes. An
+;; array is outside a box when one of its lengths is outside the set of
+;; its dimension and the lengths before it are inside theirs.
+(defun boxes-not (boxes dimensions)
+  (let ((result (list (box-all dimensions))))
+    (dolist (box boxes result)
+      (let ((outside nil) (before nil))
+        (do ((sets box (cdr sets)) (after (1- dimensions) (1- after)))
+            ((null sets))
+          (push (append (reverse before) (list (fc-not (car sets))) (box-all after)) outside)
+          (push (car sets) before))
+        (setq result (boxes-and result (reverse outside)))))))
+
+;; The boxes of a number of dimensions: the ones that are listed for it,
+;; or what REST says of every number that is not listed.
+(defun many-boxes (many dimensions)
+  (let ((entry (assoc dimensions (cdr many))))
+    (cond (entry (cdr entry))
+          ((car many) (list (box-all dimensions))))))
+
+;; The numbers of dimensions that either of two lists them.
+(defun many-numbers (many other)
+  (let ((numbers (mapcar #'car (cdr many))))
+    (dolist (entry (cdr other) numbers)
+      (unless (member (car entry) numbers)
+        (push (car entry) numbers)))))
+
+(defun many-not (many)
+  (cons (not (car many))
+        (mapcar (lambda (entry) (cons (car entry) (boxes-not (cdr entry) (car entry)))) (cdr many))))
+
+(defun many-or (many other)
+  (cons (if (or (car many) (car other)) t nil)
+        (mapcar (lambda (number)
+                  (let ((boxes (many-boxes many number)))
+                    (cons number
+                          (append boxes (remove-if (lambda (box) (member box boxes :test #'equal))
+                                                   (many-boxes other number))))))
+                (many-numbers many other))))
+
+(defun many-and (many other)
+  (cons (if (and (car many) (car other)) t nil)
+        (mapcar (lambda (number) (cons number (boxes-and (many-boxes many number) (many-boxes other number))))
+                (many-numbers many other))))
+
+(defun many-empty-p (many)
+  (and (null (car many)) (every (lambda (entry) (null (cdr entry))) (cdr many))))
+
+;; The arrays that are no vectors, of a shape as it is written: a number
+;; of dimensions, or a list with a length or * for each.
+(defun shapes (written)
+  (cons nil
+        (list (if (integerp written)
+                  (cons written (list (box-all written)))
+                  (cons (length written)
+                        (list (mapcar (lambda (size) (if (eq size '*) (cons t nil) (cons nil (list size))))
+                                      written)))))))
+
+;; The arrays of a set are eight kinds: strings, vectors of anything,
+;; vectors of bits and vectors of nothing, each simple or not. A kind is
+;; the lengths of its vectors, and its arrays that are no vectors.
 (defun arrays-not (arrays)
-  (mapcar (lambda (kind) (cons (fc-not (car kind)) (fc-not (cdr kind)))) arrays))
+  (mapcar (lambda (kind) (cons (fc-not (car kind)) (many-not (cdr kind)))) arrays))
 
 (defun arrays-or (some others)
-  (mapcar (lambda (kind other) (cons (fc-or (car kind) (car other)) (fc-or (cdr kind) (cdr other)))) some others))
+  (mapcar (lambda (kind other) (cons (fc-or (car kind) (car other)) (many-or (cdr kind) (cdr other)))) some others))
 
-;; The arrays that are no vectors, of a shape as it is written, by their
-;; number of dimensions. A shape that is a number, or so many *, is that
-;; number exactly. One with a length in it is fewer arrays than its
-;; number has: all of that number when the set may be too large, and
-;; none when it may be too small.
-(defun ranks (written over)
-  (cond ((integerp written) (cons nil (list written)))
-        ((or over (every (lambda (size) (eq size '*)) written)) (cons nil (list (length written))))
-        (t (cons nil nil))))
+(defun arrays-and (some others)
+  (mapcar (lambda (kind other) (cons (fc-and (car kind) (car other)) (many-and (cdr kind) (cdr other)))) some others))
 
 ;; The objects that the two types of a SUBTYPEP name one by one and that
 ;; no other part of a set can say (NAMED-OBJECTS). NIL when there are
@@ -1506,7 +1603,7 @@
   (list (integers-not (integers-or (integers-not (car set)) (integers-not (car other))))
         (fc-and (cadr set) (cadr other)) (fc-and (caddr set) (caddr other)) (fc-and (cadddr set) (cadddr other))
         (products-and (nth 4 set) (nth 4 other))
-        (arrays-not (arrays-or (arrays-not (nth 5 set)) (arrays-not (nth 5 other))))
+        (arrays-and (nth 5 set) (nth 5 other))
         (classes-and (nth 6 set) (nth 6 other))
         (logand (nth 7 set) (nth 7 other))
         (spans-and (nth 8 set) (nth 8 other) 'ratio)
@@ -1541,7 +1638,7 @@
     (when (or (car set) (/= (nth 7 set) 0) (nth 8 set) (nth 11 set)
               (/= (car (nth 9 set)) 0) (cdr (nth 9 set)) (/= (car (nth 10 set)) 0) (cdr (nth 10 set))
               (not (fc-empty-p (cadr set))) (not (fc-empty-p (caddr set))) (not (fc-empty-p (cadddr set)))
-              (some (lambda (kind) (not (and (fc-empty-p (car kind)) (fc-empty-p (cdr kind))))) (nth 5 set)))
+              (some (lambda (kind) (not (and (fc-empty-p (car kind)) (many-empty-p (cdr kind))))) (nth 5 set)))
       (return-from set-empty :not-empty))
     (dolist (product (nth 4 set))
       (let ((car (part-empty (car product))) (cdr (part-empty (cdr product))))
@@ -1667,7 +1764,7 @@
                                            (or (not (caddr form)) (evenp place)))
                                       (cond ((integerp shape) (cons (cons nil (list shape)) (cons nil nil)))
                                             ((eq shape '*) (cons (cons t nil) (cons nil nil)))
-                                            ((consp shape) (cons (cons nil nil) (ranks (cadr shape) over)))
+                                            ((consp shape) (cons (cons nil nil) (shapes (cadr shape))))
                                             (t (cons (cons t nil) (cons t nil))))
                                       (cons (cons nil nil) (cons nil nil))))
                                 '(character character t t bit bit no-element no-element)))
@@ -1711,6 +1808,128 @@
         ((eq (car form) 'cons) (and (askable-p (cadr form)) (askable-p (caddr form))))
         (t t)))
 
+;;; FUNCTION types
+;;;
+;;; Two FUNCTION types compare by what is written in them, as SBCL
+;;; compares them (issue #636). The first is inside the second when its
+;;; values are inside the values of the second, and each of its arguments
+;;; is inside the argument of the second at the same place. FUNCTION
+;;; alone, and a type that takes any arguments, has every other inside
+;;; it, and is inside no type that names an argument. SUBTYPEP does not
+;;; know the answer for two types that name arguments when one of them
+;;; has &REST or &KEY.
+
+;; The types of a list of arguments or of values, as it is written: the
+;; ones that must be there, the ones after &OPTIONAL, the one after
+;; &REST, or :NONE, and whether &KEY is there.
+(defun argument-types (written)
+  (let ((required nil) (optional nil) (rest :none) (keys nil) (state :required))
+    (dolist (one written)
+      (cond ((eq one '&optional) (setq state :optional))
+            ((eq one '&rest) (setq state :rest))
+            ((eq one '&key) (setq state :key keys t))
+            ((eq one '&allow-other-keys))
+            ((eq state :required) (push one required))
+            ((eq state :optional) (push one optional))
+            ((eq state :rest) (setq rest one))))
+    (list (reverse required) (reverse optional) rest keys)))
+
+;; The values of a FUNCTION type: :WILD for * and for T, which say
+;; nothing, :EMPTY for NIL, and otherwise the types that must be there,
+;; the ones after &OPTIONAL, and the type of every value after those. A
+;; VALUES form with &OPTIONAL or &REST in it says its values exactly, so
+;; the last type is NIL where no &REST is. Any other form says its first
+;; values: any value can come after them, and a value that can be NIL
+;; after the last one that cannot need not be there.
+(defun values-types (written)
+  (cond ((or (eq written '*) (eq written t)) :wild)
+        ((null written) :empty)
+        ((not (and (consp written) (eq (car written) 'values))) (list (list written) nil t))
+        ((or (member '&optional (cdr written)) (member '&rest (cdr written)))
+         (let ((types (argument-types (cdr written))))
+           (if (and (null (car types)) (every (lambda (type) (eq type t)) (cadr types)) (eq (caddr types) t))
+               :wild
+               (list (car types) (cadr types) (if (eq (caddr types) :none) nil (caddr types))))))
+        (t (let ((needed (position-if-not (lambda (type) (typep nil type)) (cdr written) :from-end t)))
+             (cond (needed (list (subseq (cdr written) 0 (1+ needed)) (subseq (cdr written) (1+ needed)) t))
+                   ((every (lambda (type) (eq type t)) (cdr written)) :wild)
+                   (t (list nil (cdr written) t)))))))
+
+;; A FUNCTION type in parts: whether it takes any arguments, the types
+;; of its arguments as above, and its values.
+(defun function-parts (form)
+  (let* ((written (if (eq (car form) 'function-of) (cadr form) '(* *)))
+         (arguments (car written))
+         (results (values-types (if (consp (cdr written)) (cadr written) '*))))
+    (if (eq arguments '*)
+        (list t nil nil :none nil results)
+        (let ((types (argument-types arguments)))
+          (if (and (null (car types)) (every (lambda (type) (eq type t)) (cadr types)) (eq (caddr types) t)
+                   (not (cadddr types)))
+              (list t nil nil :none nil results)
+              (cons nil (append types (list results))))))))
+
+(defun function-form-p (form)
+  (and (consp form)
+       (or (eq (car form) 'function-of)
+           (and (eq (car form) 'class) (eq (cadr form) (find-class 'function))))))
+
+;; Whether each type of a list is inside the type of another list at the
+;; same place, as far as the shorter list goes.
+(defun each-inside (some others)
+  (do ((some some (cdr some)) (others others (cdr others)))
+      ((or (null some) (null others)) (values t t))
+    (multiple-value-bind (inside sure) (subtypep (car some) (car others))
+      (unless inside
+        (return (values nil sure))))))
+
+;; Whether the values of one type are inside the values of another: as
+;; many must be there, each is inside the value at the same place, and
+;; where one list ends its last type stands for the values after it.
+(defun values-inside (one two)
+  (cond ((or (eq two :wild) (eq one :empty)) (values t t))
+        ((or (eq one :wild) (eq two :empty)) (values nil t))
+        ((< (length (car one)) (length (car two))) (values nil t))
+        (t (do ((some (append (car one) (cadr one)) (cdr some))
+                (others (append (car two) (cadr two)) (cdr others)))
+               ((and (null some) (null others)) (subtypep (caddr one) (caddr two)))
+             (multiple-value-bind (inside sure)
+                 (subtypep (if some (car some) (caddr one)) (if others (car others) (caddr two)))
+               (unless sure
+                 (return (values nil nil)))
+               (unless inside
+                 (return (values nil t))))))))
+
+(defun arguments-inside (one two)
+  (let ((required (cadr one)) (optional (caddr one)) (others (cadr two)) (more (caddr two)))
+    (cond ((car two) (values t t))
+          ;; any arguments, against a type that names some: outside it, but SBCL does not know that
+          ;; of a type with values against a type with &KEY, and neither does this
+          ((car one) (values nil (or (eq (nth 5 one) :wild) (not (nth 4 two)))))
+          ((or (nth 4 one) (nth 4 two) (not (eq (cadddr one) :none)) (not (eq (cadddr two) :none)))
+           (values nil nil))
+          ((or (> (+ (length required) (length optional)) (+ (length others) (length more)))
+               (< (length required) (length others)))
+           (values nil t))
+          ((and (= (length required) (length others)) (= (length optional) (length more)))
+           (multiple-value-bind (inside sure) (each-inside required others)
+             (if (and (not inside) sure)
+                 (values nil t)
+                 (multiple-value-bind (also also-sure) (each-inside optional more)
+                   (if (and inside also)
+                       (values t t)
+                       (values nil (and also-sure (not also))))))))
+          (t (each-inside (append required optional) (append others more))))))
+
+(defun functions-inside (one two)
+  (multiple-value-bind (inside sure) (values-inside (nth 5 one) (nth 5 two))
+    (if (and (not inside) sure)
+        (values nil t)
+        (multiple-value-bind (also also-sure) (arguments-inside one two)
+          (if (and inside also)
+              (values t t)
+              (values nil (and also-sure (not also))))))))
+
 ;; Whether two forms are one type. They are when they are EQUAL, but a
 ;; MEMBER names objects: two strings with the same letters are two.
 (defun same-form-p (one other)
@@ -1732,6 +1951,8 @@
            (values t t))
           ((and (consp one) (eq (car one) 'member))
            (values (every (lambda (object) (holds-p object two)) (cdr one)) t))
+          ((and (function-form-p one) (function-form-p two))
+           (functions-inside (function-parts one) (function-parts two)))
           (t (let ((*named* (if (and (askable-p one) (askable-p two))
                                 (named-objects one (named-objects two nil)))))
                (cond ((eq (set-empty (set-and (form-set one t) (set-not (form-set two nil)))) :empty)
@@ -1827,6 +2048,11 @@
            (elements object))
           ((and sequence (subtypep type 'string))
            (let* ((elements (elements object)) (string (make-string (length elements))) (index 0))
+             ;; a vector of the element type NIL holds no element, whatever the element is (issue #630)
+             (when (and elements (subtypep type '(array nil (*))))
+               (error 'simple-type-error :datum object :expected-type type
+                      :format-control "~S cannot be made into the type ~S: a vector of that type holds no element"
+                      :format-arguments (list object type)))
              (dolist (element elements string)
                (unless (characterp element)
                  (error 'simple-type-error :datum object :expected-type type
@@ -2616,7 +2842,7 @@
 ;;; arguments, once for each list of methods that a call comes to.
 
 (defun find-combination (name)
-  (or (and (symbolp name) (get name 'method-combination))
+  (or (and (symbolp name) (get name '%method-combination))
       (missing name "there is no method combination named ~S" name)))
 
 ;; Whether a name is there by now that MISSING said was not: a class, with
@@ -2625,7 +2851,7 @@
 ;; form that it passed over (lisp/system.lisp).
 (defun there-p (name)
   (and (symbolp name)
-       (or (find-class name nil) (get name 'deftype) (get name 'method-combination))
+       (or (find-class name nil) (get name 'deftype) (get name '%method-combination))
        t))
 
 ;; What stands before the parameters of a method, as an error says it.
@@ -2839,9 +3065,9 @@
 ;; A combination is defined, or defined again: the generic functions that
 ;; have it then put their methods together anew.
 (defun install-combination (name operator identity groups function)
-  (when (get name 'method-combination)
+  (when (get name '%method-combination)
     (setq *epoch* (1+ *epoch*)))
-  (setf (get name 'method-combination)
+  (setf (get name '%method-combination)
         (make-method-combination :name name :operator operator :identity identity
                                  :groups groups :function function))
   name)
@@ -3289,7 +3515,7 @@
   (when (and (system-name-p name) (not (keywordp name)))
     (error "~S is a name of the system's, and cannot be defined as a method combination" name))
   (install-combination name operator identity groups function)
-  (let ((combination (get name 'method-combination)))
+  (let ((combination (get name '%method-combination)))
     (setf (method-combination-documentation combination) documentation
           (method-combination-descriptions combination) descriptions))
   name)
@@ -3311,6 +3537,21 @@
   (unless (standard-method-p method)
     (error "~S is not a method" method))
   (standard-method-qualifiers method))
+
+;; FUNCTION-KEYWORDS: the keywords that the lambda list of a method names,
+;; in its order, and whether it says &ALLOW-OTHER-KEYS.
+(defun function-keywords (method)
+  (unless (standard-method-p method)
+    (error "~S is not a method" method))
+  (let ((keys nil) (allow nil) (stage 0))
+    (dolist (parameter (standard-method-lambda-list method))
+      (cond ((eq parameter '&key) (setq stage 1))
+            ((eq parameter '&allow-other-keys) (setq allow t))
+            ((eq parameter '&aux) (setq stage 2))
+            ((= stage 1)
+             (let ((spec (if (consp parameter) (car parameter) parameter)))
+               (setq keys (cons (if (consp spec) (car spec) (intern (symbol-name spec) "KEYWORD")) keys))))))
+    (values (reverse keys) allow)))
 
 (defun invalid-method-error (method control &rest arguments)
   (declare (ignore method))
@@ -3497,9 +3738,18 @@
       (setf (class-accessors new)
             (cons (cons (standard-method-generic-function method) method) (class-accessors new))))))
 
+;; The class that a name is the proper name of: the name finds the class,
+;; and the class has that name. DEFCLASS defines that class again, and it
+;; makes a new class when (SETF FIND-CLASS) or (SETF CLASS-NAME) took the
+;; name from the class or gave the name to a different class.
+(defun proper-class (name)
+  (let ((class (find-class name nil)))
+    (if (and class (eq (class-name class) name))
+        class)))
+
 ;; What DEFCLASS comes to for a class of STANDARD-CLASS.
 (defun ensure-class (name superclasses slots defaults accessors &optional (documentation nil documented))
-  (let ((class (find-class name nil))
+  (let ((class (proper-class name))
         (above (mapcar #'class-above (or superclasses '(standard-object)))))
     (unless (and name (symbolp name))
       (error "~S cannot be the name of a class" name))
@@ -3541,16 +3791,19 @@
 
 ;;; What the language itself defines with them
 
-(define-condition unbound-slot (cell-error simple-condition)
-  ((instance :initarg :instance :reader unbound-slot-instance)))
+;; The standard has UNBOUND-SLOT below CELL-ERROR and below no other type:
+;; what it says comes from its own report, not from a control string.
+(define-condition unbound-slot (cell-error)
+  ((instance :initarg :instance :reader unbound-slot-instance))
+  (:report (lambda (condition stream)
+             (format stream "the slot ~S of ~S has no value"
+                     (cell-error-name condition) (unbound-slot-instance condition)))))
 
 (defgeneric slot-unbound (class instance name))
 
 (defmethod slot-unbound (class instance name)
   (declare (ignore class))
-  (error 'unbound-slot :name name :instance instance
-                       :format-control "the slot ~S of ~S has no value"
-                       :format-arguments (list name instance)))
+  (error 'unbound-slot :name name :instance instance))
 
 (defgeneric slot-missing (class instance name operation &optional value))
 
@@ -3968,7 +4221,7 @@
 (defun clara.mop:ensure-class (name &rest keys)
   (unless (and name (symbolp name))
     (error "~S cannot be the name of a class" name))
-  (apply #'clara.mop:ensure-class-using-class (find-class name nil) name keys))
+  (apply #'clara.mop:ensure-class-using-class (proper-class name) name keys))
 
 ;; What a class keeps is worked out: FINALIZE comes here for a class of a
 ;; class of a program's, and a program can come here for any class. The
@@ -4113,6 +4366,16 @@
          (let ((function (ignore-errors (function-named name))))
            (if (functionp function) function)))))
 
+;; Is the name a macro that DEFMACRO made in a form that the evaluator
+;; walked? MACRO-FUNCTION gives a new function for such a macro each time
+;; (lisp/boot.lisp), so the text is kept under the name. DEFMACRO says the
+;; text of each definition, also that there is none (CL::%DEFINED-TEXT).
+(defun walked-macro-p (name)
+  #+clara (and (symbolp name)
+               (let ((macro (cl::%macro-in name nil)))
+                 (and macro (cl::%expands macro) (not (cl::%expander macro)))))
+  #-clara (progn name nil))
+
 ;; The class whose text a name has as a type or as a structure. As a
 ;; structure only the class of one counts.
 (defun class-as (name kind)
@@ -4133,12 +4396,14 @@
         ((packagep object) (if (eq kind 't) object))
         ((not (function-name-p object)) nil)
         ((eq kind 'function)
-         (let ((function (function-called object)))
-           (if function (values function 'function-text) (cons kind object))))
+         (if (walked-macro-p object)
+             (cons 'macro object)
+             (let ((function (function-called object)))
+               (if function (values function 'function-text) (cons kind object)))))
         ((eq kind 'compiler-macro) (cons kind object))
         ((not (symbolp object)) nil)
         ((eq kind 'method-combination)
-         (let ((combination (get object 'method-combination)))
+         (let ((combination (get object '%method-combination)))
            (if combination (values combination 'method-combination-documentation))))
         ((member kind '(type structure))
          (let ((class (class-as object kind)))
@@ -4645,7 +4910,7 @@
           ((get symbol 'deftype)
            (format stream "It names a type.~%")
            (say-text (documentation symbol 'type) stream))))
-  (let ((combination (get symbol 'method-combination)))
+  (let ((combination (get symbol '%method-combination)))
     (when combination
       (format stream "It names a method combination.~%")
       (say-text (method-combination-documentation combination) stream))))

@@ -68,7 +68,7 @@
 (defvar *sandbox-path* (or (ignore-errors (truename #P"sandbox/")) *default-pathname-defaults*))
 
 ;;; RT's EQUALP-WITH-CASE: conses by their parts, arrays by their
-;;; elements, and anything else with EQL. A vector is as long as its fill
+;;; elements, pathnames with EQUAL, and anything else with EQL. A vector is as long as its fill
 ;;; pointer says, and two arrays of another shape have the same
 ;;; dimensions. A list is followed along its CDRs without a call, so that
 ;;; a long one is no deeper than a short one.
@@ -93,6 +93,7 @@
               (dotimes (i (array-total-size x) t)
                 (unless (same (row-major-aref x i) (row-major-aref y i))
                   (return nil)))))
+        ((pathnamep x) (equal x y))
         (t (eql x y))))
 
 ;;; A line of the console that the runner reads: it begins with the

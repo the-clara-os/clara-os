@@ -139,7 +139,7 @@
           call-arguments-limit lambda-parameters-limit multiple-values-limit lambda-list-keywords
           floating-point-underflow floating-point-inexact
           hash-table-size hash-table-rehash-size hash-table-rehash-threshold
-          trace untrace list-length special-operator-p load-time-value
+          trace untrace step list-length special-operator-p load-time-value
           style-warning *load-verbose* *load-print*
           compile-file compile-file-pathname *compile-file-pathname* *compile-file-truename*
           *compile-verbose* *compile-print*
@@ -208,8 +208,9 @@
       '(&allow-other-keys &aux &body &environment &key &optional &rest &whole)))
 
 ;; DO sets its variables with PSETQ, so PSETQ goes round with a TAGBODY of
-;; its own.
-(defmacro psetq (&rest pairs)
+;; its own. %PSETQ is the form for variables. PSETQ is defined again
+;; after PSETF, for a name that stands for a place.
+(defun %psetq (pairs)
   (let ((bindings nil) (settings nil) (rest pairs))
     (tagbody
      next
@@ -220,6 +221,9 @@
                  rest (cddr rest)))
          (go next)))
     `(let ,(reverse bindings) (setq ,@settings) nil)))
+
+(defmacro psetq (&rest pairs)
+  (%psetq pairs))
 
 ;; The keys of a clause of CASE are compared with EQL. For a symbol and for
 ;; an integer that fits a word that is EQ, which compiled code does without
@@ -533,6 +537,7 @@
 (defvar *print-length* nil)   ; how many elements of each are written: ... stands for the rest
 (defvar *print-pretty* nil)   ; a text that is too long for its line is broken where it may be, and indented
 (defvar *print-circle* nil)   ; what an object holds twice is written once: #1=(a . #1#) for a list that is its own rest
+(defvar %circle nil)          ; while a piece of writing is written with it: the table of labels that all who write it share
 (defvar *print-right-margin* nil) ; how many characters a line may have then: NIL is 80
 (defvar *print-miser-width* nil)  ; a block with this many columns or fewer writes one element to a line
 (defvar *print-lines* nil)    ; how many lines are written at the most then: two dots stand for the rest
@@ -1023,6 +1028,11 @@
     (if (eq (car rest) indicator)
         (return (rplaca (cdr rest) value))))
   value)
+
+;; What SETF of GET calls. The place can have a third form, the default
+;; of GET: SETF evaluates it in its turn and the value goes nowhere.
+(defun %set-get (symbol indicator value &optional (new nil new-p))
+  (%put symbol indicator (if new-p new value)))
 
 ;; REMPROP takes an indicator and its value out of a symbol's property
 ;; list, and says whether it was there.
@@ -2693,9 +2703,6 @@
   (or (%subscripts 'array-row-major-index array subscripts)
       (error "~S has no element at the subscripts ~S" array subscripts)))
 
-(defun row-major-aref (array index)
-  (%array-ref array index))
-
 (defun fill-pointer (vector)
   (if (and (%structure-p vector '%array) (%structure-ref vector '%array 0))
       (%structure-ref vector '%array 0)
@@ -3333,20 +3340,40 @@
 (defun %given (names)
   (if (and names (null (cdr names))) (car names) (cons 'values names)))
 
-;; PSETF is SETF with every value made before any place is written.
+;; PSETF is SETF with every value made before any place is written. The
+;; forms inside a place and then the new value of the place are
+;; evaluated, one pair after the other from the left, as SETF evaluates
+;; them (issue #633). STEPS has a pair's bindings, the names for its
+;; value and the form of the value, the last pair first, which is the
+;; innermost.
 (defmacro psetf (&rest pairs &environment environment)
-  (let ((places nil) (forms nil))
+  (let ((steps nil) (writes nil))
     (do ((rest pairs (cddr rest))) ((null rest))
       (if (null (cdr rest))
           (error "PSETF takes a place and a value for it, and ~S has no value" (car rest)))
-      (setq places (append places (list (car rest)))
-            forms (append forms (list (cadr rest)))))
-    (multiple-value-bind (bindings reads) (%places places environment)
-      (let ((values (mapcar #'%value-names reads)))
-        `(let* ,bindings
-           ,@(%bound values forms
-                     `(,@(mapcar (lambda (read names) `(setf ,read ,(%given names))) reads values)
-                       nil)))))))
+      (multiple-value-bind (bindings reads) (%places (list (car rest)) environment)
+        (let ((names (%value-names (car reads))))
+          (setq steps (cons (list bindings names (cadr rest)) steps)
+                writes (cons `(setf ,(car reads) ,(%given names)) writes)))))
+    (let ((body (append (reverse writes) (list nil))))
+      (dolist (step steps)
+        (setq body (list `(let* ,(car step)
+                            ,@(%bound (list (cadr step)) (list (caddr step)) body)))))
+      (if (cdr body) `(progn ,@body) (car body)))))
+
+;; PSETQ of a name that SYMBOL-MACROLET or DEFINE-SYMBOL-MACRO made is
+;; PSETF of the place that the name stands for, as the standard has it:
+;; the forms inside the place are evaluated before the new values. DO
+;; sets its variables with PSETQ, so nothing here goes round with DO.
+(defun %place-name-p (pairs environment)
+  (cond ((null pairs) nil)
+        ((and (car pairs) (symbolp (car pairs)) (nth-value 1 (macroexpand-1 (car pairs) environment))) t)
+        (t (%place-name-p (cddr pairs) environment))))
+
+(defmacro psetq (&rest pairs &environment environment)
+  (if (%place-name-p pairs environment)
+      `(psetf ,@pairs)
+      (%psetq pairs)))
 
 ;; MULTIPLE-VALUE-SETQ gives each variable one of the values of a form,
 ;; and answers the first of them. A name that SYMBOL-MACROLET made stands
@@ -3424,7 +3451,7 @@
 (defsetf symbol-value set)
 (defsetf symbol-function %set-symbol-function)
 (defsetf symbol-plist %set-symbol-plist)
-(defsetf get %put)
+(defsetf get %set-get)
 (defsetf fill-pointer %set-fill-pointer)
 (defsetf row-major-aref %array-set)
 (defsetf bit %set-aref)
@@ -3777,11 +3804,21 @@
 
 ;;; Packages
 
+;; The simple string that a name stands for. STRING gives a string as it
+;; is, and that can be one with a fill pointer or one that shares the
+;; characters of another. The functions that keep a name, of a package or
+;; of a module, keep a simple string that no program changes afterwards.
+(defun %name-string (name)
+  (let ((string (string name)))
+    (if (simple-string-p string)
+        string
+        (%substring string 0 (length string)))))
+
 ;; The package that a name stands for. That there is none is a
 ;; PACKAGE-ERROR, which keeps the name that was asked for.
 (defun %package (name)
   (or (find-package name)
-      (error (%make-condition 'package-error (format nil "there is no package named ~A" (string name))
+      (error (%make-condition 'package-error (format nil "there is no package named ~A" (%name-string name))
                               (list 'package name)))))
 
 (defmacro in-package (name)
@@ -3798,7 +3835,7 @@
 ;; go on from (CONTINUE): with the package that has the name, when it is
 ;; the name itself, and without a nickname that another package has.
 (defun make-package (name &key nicknames use)
-  (let ((name (string name)) (nicknames (mapcar #'string nicknames)) (use (mapcar #'%package use)))
+  (let ((name (%name-string name)) (nicknames (mapcar #'%name-string nicknames)) (use (mapcar #'%package use)))
     (restart-case (%make-package name nicknames use)
       (continue ()
         :test %package-error-p
@@ -3830,12 +3867,12 @@
 ;; takes the old ones away. The new name is a string, a symbol or a
 ;; character, or a package, whose name it is.
 (defun rename-package (package name &optional nicknames)
-  (%rename-package package (if (packagep name) (package-name name) (string name)) (mapcar #'string nicknames)))
+  (%rename-package package (if (packagep name) (package-name name) (%name-string name)) (mapcar #'%name-string nicknames)))
 
 ;; FIND-ALL-SYMBOLS: every symbol of that name that some package has for
 ;; its own, each once.
 (defun find-all-symbols (name)
-  (let ((name (string name)) (found nil))
+  (let ((name (%name-string name)) (found nil))
     (dolist (package (list-all-packages) found)
       (multiple-value-bind (symbol how) (find-symbol name package)
         (if (and how (not (eq how :inherited)) (not (member symbol found)))
@@ -3888,16 +3925,16 @@
 ;; PACKAGE-ERROR that a program can go on from (CONTINUE), and the symbol
 ;; is made in that package then, as SBCL has it.
 (defun %symbol-in (name from)
-  (multiple-value-bind (symbol how) (find-symbol (string name) (%package from))
+  (multiple-value-bind (symbol how) (find-symbol (%name-string name) (%package from))
     (if how
         symbol
         (restart-case (error (%make-condition 'package-error
                                               (format nil "DEFPACKAGE: the package ~A has no symbol named ~A"
-                                                      (package-name (%package from)) (string name))
+                                                      (package-name (%package from)) (%name-string name))
                                               (list 'package (%package from))))
           (continue ()
             :report "Make the symbol in that package and go on."
-            (intern (string name) (%package from)))))))
+            (intern (%name-string name) (%package from)))))))
 
 ;; The symbols that the clauses of an option name: a clause is a package
 ;; and the names of symbols there.
@@ -3917,9 +3954,9 @@
 ;; cannot both name one symbol.
 (defun %apart (package which names other others)
   (dolist (name names)
-    (when (member (string name) others :test #'string=)
+    (when (member (%name-string name) others :test #'string=)
       (%wrong-package "DEFPACKAGE of ~A names ~A after ~S and after ~S, and a symbol comes into a package one way"
-                      package (string name) which other))))
+                      package (%name-string name) which other))))
 
 (defun %defpackage (name options)
   (let ((nicknames nil) (use nil) (exports nil) (shadow nil) (shadowing nil) (imports nil) (interns nil)
@@ -3929,7 +3966,7 @@
         (%wrong-package "DEFPACKAGE with ~S, which is no option of a package" option))
       (when (member (car option) '(:size :documentation))
         (when (member (car option) said)
-          (%wrong-package "DEFPACKAGE of ~A with ~S twice" (string name) (car option)))
+          (%wrong-package "DEFPACKAGE of ~A with ~S twice" (%name-string name) (car option)))
         (setq said (cons (car option) said)))
       (case (car option)
         (:nicknames (setq nicknames (append nicknames (cdr option))))
@@ -3944,18 +3981,18 @@
         (t (%wrong-package "DEFPACKAGE with ~S, which is not here yet" (car option)))))
     ;; the four ways into the package are for different names, and what is
     ;; made here is not what is offered
-    (let ((shadowed (mapcar #'string shadow))
-          (shadowing (mapcar #'string (apply #'append (mapcar #'cdr shadowing))))
-          (imported (mapcar #'string (apply #'append (mapcar #'cdr imports))))
-          (made (mapcar #'string interns))
-          (name (string name)))
+    (let ((shadowed (mapcar #'%name-string shadow))
+          (shadowing (mapcar #'%name-string (apply #'append (mapcar #'cdr shadowing))))
+          (imported (mapcar #'%name-string (apply #'append (mapcar #'cdr imports))))
+          (made (mapcar #'%name-string interns))
+          (name (%name-string name)))
       (%apart name :shadow shadowed :shadowing-import-from shadowing)
       (%apart name :shadow shadowed :import-from imported)
       (%apart name :shadow shadowed :intern made)
       (%apart name :shadowing-import-from shadowing :import-from imported)
       (%apart name :shadowing-import-from shadowing :intern made)
       (%apart name :import-from imported :intern made)
-      (%apart name :export (mapcar #'string exports) :intern made))
+      (%apart name :export (mapcar #'%name-string exports) :intern made))
     ;; What the options name in other packages is found before the package
     ;; is made: a form that names what is not there makes nothing.
     (let* ((shadowing (%symbols-in (reverse shadowing)))
@@ -3963,14 +4000,14 @@
            (use (mapcar #'%package use))
            (package (or (find-package name)
                         (make-package name :nicknames nicknames))))
-      (shadow (mapcar #'string shadow) package)
+      (shadow (mapcar #'%name-string shadow) package)
       (shadowing-import shadowing package)
       (use-package use package)
       (import imports package)
       (dolist (symbol interns)
-        (intern (string symbol) package))
+        (intern (%name-string symbol) package))
       (dolist (symbol exports)
-        (export (intern (string symbol) package) package))
+        (export (intern (%name-string symbol) package) package))
       ;; what :DOCUMENTATION wrote is the text of the package (DOCUMENTATION, lisp/clos.lisp)
       (when (and text (fboundp 'documentation))
         (setf (documentation package t) text))
@@ -4313,7 +4350,8 @@
 ;;; A type of condition is a name. DEFINE-CONDITION leaves what there is to
 ;;; know about it on the property list of the name, under %CONDITION: the
 ;;; parents of the type, and then its own slots, each as (name initarg
-;;; default), where the default is a function of no arguments, or NIL. The
+;;; default), where the default is a function of no arguments, or NIL, and
+;;; the initarg is a list when the slot has more than one :INITARG. The
 ;;; substrate looks at the parents to see whether a clause of a
 ;;; HANDLER-CASE takes a condition (kernel/lisp/eval.c). A condition is its
 ;;; type, what it says to a person, and the names of its slots with their
@@ -4326,7 +4364,9 @@
 ;;; function of the condition and a stream that writes it, by itself or by
 ;;; its name. The report of a type is under %REPORT on the property list of
 ;;; its name. A condition of a type that has nothing to say shows its type
-;;; and its slots.
+;;; and its slots. So does a condition whose report signals an error: the
+;;; report of a condition that MAKE-CONDITION made with no arguments reads
+;;; slots that have no value.
 
 (defun %slots (type)
   (let ((known (get type '%condition)))
@@ -4361,9 +4401,10 @@
              (if (or (stringp control) (functionp control)) ; a function stands for a control string (issue #469)
                  (%plainly (apply #'format nil control (getf values 'format-arguments))))))
           (t (let ((condition (%make-condition type nil values)))
-               (%plainly
-                 (with-output-to-string (stream)
-                   (funcall report condition stream))))))))
+               (handler-case (%plainly
+                               (with-output-to-string (stream)
+                                 (funcall report condition stream)))
+                 (error () nil)))))))
 
 ;; What (:DEFAULT-INITARGS key form ...) says for a type of condition and
 ;; for the types above it, the type's own first: a list of (key function),
@@ -4372,22 +4413,46 @@
   (append (get type '%default-initargs)
           (mapcan #'%default-initargs (car (get type '%condition)))))
 
+;; The keys that fill a slot: DEFINE-CONDITION keeps a symbol for one
+;; :INITARG and a list for several.
+(defun %initargs (slot)
+  (let ((named (cadr slot)))
+    (if (listp named) named (list named))))
+
+;; The rest of an argument list from the first key that is one of those:
+;; when several keys of one slot are given, the first from the left fills it.
+(defun %first-key (arguments keys)
+  (do ((rest arguments (cddr rest))) ((null rest) nil)
+    (if (member (car rest) keys) (return rest))))
+
+;; What MAKE-CONDITION makes a condition of: the name of a type, or a
+;; class of conditions, which stands for its name (the object system keeps
+;; the name first in a class, lisp/clos.lisp).
+(defun %condition-name (type)
+  (cond ((symbolp type) type)
+        ((%structure-p type 'class) (%structure-ref type 'class 0))
+        (t (error (%make-condition 'type-error
+                                   (%plainly (format nil "MAKE-CONDITION wants the name of a type of condition or a class of conditions, and ~S is not one"
+                                                     type))
+                                   (list 'datum type 'expected-type '(or symbol class)))))))
+
 ;; A key that MAKE-CONDITION was not given has the value of its form in
 ;; :DEFAULT-INITARGS, which is evaluated each time, and that of the type
 ;; nearest to the condition's own when several say one: the forms of the
 ;; others are not evaluated then.
 (defun make-condition (type &rest arguments)
+  (setq type (%condition-name type))
   (let ((slots (%slots type)) (values nil))
     (dolist (default (%default-initargs type))
       (unless (%supplied arguments (car default))
         (setq arguments (append arguments (list (car default) (funcall (cadr default)))))))
     (do ((rest arguments (cddr rest))) ((null rest))
-      (unless (some (lambda (slot) (eq (cadr slot) (car rest))) slots)
+      (unless (some (lambda (slot) (member (car rest) (%initargs slot))) slots)
         (error "a condition of the type ~S has no slot that ~S is the argument for"
                type (car rest))))
     (dolist (slot slots)
       (unless (%supplied values (car slot))
-        (let ((given (if (cadr slot) (%supplied arguments (cadr slot)))))
+        (let ((given (%first-key arguments (%initargs slot))))
           (cond (given
                  (setq values (append values (list (car slot) (cadr given)))))
                 ((caddr slot)
@@ -4403,15 +4468,15 @@
 ;; A slot as DEFINE-CONDITION writes it, a name or (name option value...):
 ;; the form that makes what is kept of it, and the functions that read it.
 (defun %slot-form (slot)
-  (let ((name (if (consp slot) (car slot) slot)) (initarg nil) (default nil))
+  (let ((name (if (consp slot) (car slot) slot)) (initargs nil) (default nil))
     (do ((options (if (consp slot) (cdr slot)) (cddr options))) ((null options))
       (case (car options)
-        (:initarg (setq initarg (cadr options)))
+        (:initarg (setq initargs (append initargs (list (cadr options)))))
         (:initform (setq default `(lambda () ,(cadr options))))
         ((:reader :writer :accessor :type :documentation))
         (t (error "DEFINE-CONDITION with the slot option ~S, which is not here yet"
                   (car options)))))
-    `(list ',name ',initarg ,default)))
+    `(list ',name ',(if (cdr initargs) initargs (car initargs)) ,default)))
 
 ;; The readers of a slot before the object system is loaded: each is an
 ;; ordinary function, as the readers of the language's own conditions
@@ -4922,7 +4987,10 @@
 ;; that makes a string is the most common one, and a call is a collection
 ;; in the boot that collects at every safe point.)
 ;; While *PRINT-PRETTY* is true every control string is lisp/format.lisp's,
-;; since an ~A may have a list to break into lines. And when the
+;; since an ~A may have a list to break into lines. So is every control
+;; string while *PRINT-CIRCLE* is true and no piece of writing is under
+;; way: that file writes each argument as a piece of its own, with labels
+;; of its own (kernel/lisp/print.c, "A piece of writing"). And when the
 ;; destination is a stream of the pretty printer's, that file writes to
 ;; the stream itself, where a ~_ says that a line may end: the text that
 ;; it gives back is empty then.
@@ -4936,7 +5004,9 @@
           (let ((stream (make-string-output-stream)))
             (apply control stream arguments)
             (get-output-stream-string stream)))
-      (let ((text (if (and *print-pretty* %formatter) #\W (apply #'%format control arguments))))
+      (let ((text (if (and (or *print-pretty* (and *print-circle* (null %circle))) %formatter)
+                      #\W
+                      (apply #'%format control arguments))))
         (unless (stringp text)
           (unless %formatter
             (error "FORMAT does not know the directive ~S in ~S" text control))
@@ -5515,12 +5585,21 @@
 ;; that OPEN was asked for, in the size that a file keeps them in. A stream
 ;; that stands for others says what the one that it reads from now gives,
 ;; or the one that it writes to takes (%BYTE-END).
+;; A broadcast stream with no streams takes every object and writes it
+;; nowhere: the standard gives it the element type T. It can be behind
+;; synonym streams.
+(defun %takes-all-p (stream)
+  (do ((steps 0 (1+ steps)))
+      ((not (and (%stream-p stream) (eq (%stream-kind stream) 'synonym-stream) (< steps 64)))
+       (and (%stream-p stream) (eq (%stream-kind stream) 'broadcast-stream) (null (%stream-of stream))))
+    (setq stream (symbol-value (%stream-of stream)))))
+
 (defun stream-element-type (stream)
   (%the-stream stream)
   (let ((file (or (%byte-end stream nil) (%byte-end stream t))))
-    (if file
-        (%element-type (%stream-of file))
-        'character)))
+    (cond (file (%element-type (%stream-of file)))
+          ((%takes-all-p stream) t)
+          (t 'character))))
 
 ;;; Readtables
 ;;;
@@ -8269,6 +8348,14 @@
       `(progn (mapc #'%untrace ',names) t)
       '(progn (mapc #'%untrace (%traced-names)) t)))
 
+;; STEP evaluates its form and gives the values of the form. The standard
+;; leaves to each system what a person sees on the way: here the form
+;; runs to its end with no stop, as SBCL's does for code that was not
+;; compiled for its stepper. The debugger is where a form can be looked
+;; into (lisp/system.lisp).
+(defmacro step (form)
+  `(let () ,form))
+
 ;; SPECIAL-OPERATOR-P is true of the standard's twenty-five special
 ;; operators and of no other name. Twenty-three of them are special
 ;; operators here; PROGV and LOAD-TIME-VALUE are macros, which the standard
@@ -8811,6 +8898,12 @@
 ;; and the program goes on. A handler that wants it neither written nor in
 ;; the way invokes MUFFLE-WARNING.
 (defun warn (datum &rest arguments)
+  ;; a condition comes alone: one with arguments after it is a TYPE-ERROR, as the standard has it for WARN
+  (if (and arguments (get (%type-of datum) '%condition))
+      (error (%make-condition 'type-error
+                              (%plainly (format nil "WARN got the condition ~S and the arguments ~S after it: a condition comes alone"
+                                                datum arguments))
+                              (list 'datum arguments 'expected-type 'null))))
   (let ((condition (apply #'%condition 'simple-warning datum arguments)))
     (unless (%of-type (%condition-type condition) 'warning)
       (error (%make-condition 'type-error
@@ -8825,6 +8918,58 @@
       (princ condition stream)
       (terpri stream))
     nil))
+
+;;; Name conflicts
+;;;
+;;; IMPORT, USE-PACKAGE and UNINTERN refuse to give a package two symbols
+;;; of one name: the substrate signals a CLARA:NAME-CONFLICT, which is a
+;;; PACKAGE-ERROR (kernel/lisp/builtin.c). The standard asks that such an
+;;; error can be corrected where it is signalled (issue #532). The
+;;; restart CLARA:RESOLVE-CONFLICT takes the symbol to keep, and the
+;;; debugger asks for it on the terminal. The symbol becomes the
+;;; package's own and hides every other symbol of its name there, as
+;;; SHADOWING-IMPORT has it, and the function goes on. For IMPORT, to keep
+;;; the symbol that the package has is to leave the other one out. The
+;;; three are the functions in C up to here, for the packages that this
+;;; file makes before RESTART-CASE is defined.
+;; The restart is for a name conflict, and for whoever asks about no
+;; condition at all.
+(defun %conflict-p (condition)
+  (or (null condition) (%of-type (%condition-type condition) 'clara::name-conflict)))
+
+(defun import (symbols &optional (package *package*))
+  (dolist (symbol (if (listp symbols) symbols (list symbols)) t)
+    (restart-case (%import (list symbol) package)
+      (clara::resolve-conflict (kept)
+        :report "Keep one of the two symbols: give the symbol to keep."
+        :interactive %value-from-terminal
+        :test %conflict-p
+        (if (eq kept symbol)
+            (shadowing-import (list symbol) package))))))
+
+;; After the symbol to keep is the package's own, the package is used
+;; again: the next name that two symbols have is the next conflict.
+(defun use-package (packages &optional (package *package*))
+  (dolist (used (if (listp packages) packages (list packages)) t)
+    (loop
+      (restart-case (return (%use-package used package))
+        (clara::resolve-conflict (kept)
+          :report "Keep one of the two symbols: give the symbol to keep."
+          :interactive %value-from-terminal
+          :test %conflict-p
+          (shadowing-import (list kept) package))))))
+
+;; The symbol to keep takes the place of the one that leaves. To keep the
+;; one that was to leave is to leave the package as it is.
+(defun unintern (symbol &optional (package *package*))
+  (restart-case (%unintern symbol package)
+    (clara::resolve-conflict (kept)
+      :report "Keep one of the two symbols: give the symbol to keep."
+      :interactive %value-from-terminal
+      :test %conflict-p
+      (unless (eq kept symbol)
+        (shadowing-import (list kept) package)
+        t))))
 
 ;; A declaration whose name carries no mark (Declarations, above): the
 ;; evaluator, the compiler and PROCLAIM hand it here. The name of a type
@@ -9416,6 +9561,19 @@
       (setq values (cons (cadr rest) values)))
     `(progn ,@(reverse values) (progn ,@body))))
 
+;;; The text of a definition
+;;;
+;;; A DEFVAR, a DEFPARAMETER and a DEFCONSTANT can have a text after the
+;;; value, and a DEFMACRO at the head of its body (issue #569). The
+;;; evaluator and compiled code hand the text here when they have defined
+;;; the name, with the kind of thing that the name is defined as, VARIABLE
+;;; or FUNCTION. DOCUMENTATION keeps it (lisp/clos.lisp). Before that file
+;;; is loaded there is nowhere to keep a text, and it is forgotten.
+(defun %defined-text (name kind text)
+  (if (fboundp '(setf documentation))
+      (funcall (fdefinition '(setf documentation)) text name kind))
+  name)
+
 ;;; Modules
 ;;;
 ;;; A module is a name that a program provides once it is loaded:
@@ -9427,7 +9585,7 @@
 (defvar *modules* nil)
 
 (defun provide (module-name)
-  (let ((name (string module-name)))
+  (let ((name (%name-string module-name)))
     (unless (member name *modules* :test #'string=)
       (setq *modules* (cons name *modules*)))
     t))
@@ -9440,7 +9598,7 @@
 ;; name. When none answers true, REQUIRE has nowhere to look for the
 ;; module, and says so.
 (defun require (module-name &optional pathname-list)
-  (let ((name (string module-name)))
+  (let ((name (%name-string module-name)))
     (unless (member name *modules* :test #'string=)
       (cond (pathname-list
              (dolist (file (if (listp pathname-list) pathname-list (list pathname-list)))
@@ -9482,7 +9640,8 @@
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
           volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
-          read-as-written read-typed provide-pretty-printer with-standard-reader *module-provider-functions*))
+          read-as-written read-typed provide-pretty-printer with-standard-reader *module-provider-functions*
+          name-conflict resolve-conflict))
 
 ;; The functions that REQUIRE asks for a module that nothing provided and
 ;; that has no file: each gets the name of the module as a string, and
@@ -9500,6 +9659,11 @@
 ;; What Ctrl-C on the console is, to the computation it stops and to
 ;; whoever was reading a line.
 (define-condition keyboard-interrupt (serious-condition) ())
+
+;; A package would come to have two symbols of one name: what IMPORT,
+;; USE-PACKAGE and UNINTERN signal then, with a restart that settles the
+;; two (Name conflicts, above).
+(define-condition name-conflict (package-error) ())
 
 ;; A stream that writes by calling WRITE-STRING with a string, and reads
 ;; by calling READ-LINE, which gives a line or NIL when no more will come.
