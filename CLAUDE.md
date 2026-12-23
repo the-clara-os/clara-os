@@ -65,7 +65,7 @@ Build with `make` (Homebrew's llvm and lld under /opt/homebrew/opt when they
 are there, otherwise clang and lld-link from the PATH; `LLVM=` and `LLD=`
 name other directories). `make test` runs the host tests of the Lisp
 files under SBCL (`make host-test`, a minute and a half), then boots both
-architectures headless under QEMU, twenty-four boots in some ten minutes,
+architectures headless under QEMU, twenty-five boots in some ten minutes,
 types a session at each kernel, and saves what each screen shows to
 build/screen-<name>.png; look at those images when a change touches the
 display. `make run-aarch64` and `make run-x86_64` open a QEMU window with
@@ -116,6 +116,15 @@ Rules:
   test then passes on a kernel that does not have the change.
 - A physical address is a `uint64_t`; `phys_ptr()` makes a pointer of one,
   which works because RAM is mapped at its own address (kernel/vm.c).
+- `vm_unmap` frees each table that has no entries after it removes a
+  page (`drop_tables`, issue #536). It does not free the root. A
+  pointer to an entry of a table is good only while the caller has the
+  lock. A page that the kernel maps and then unmaps costs no page
+  frame. `vm_selftest` counts the free frames before and after, and a
+  caller can do the same. Before 0.0.289 each table stayed: one frame
+  for each 2 MiB that the kernel mapped one time. Those frames lay
+  between the frames of the heap, and they cut the free memory into
+  pieces.
 - A fault is reported by the kernel itself, on serial and on the screen:
   read build/boot-<arch>.log. The report gives the place as an offset into
   the kernel image, and
@@ -4882,8 +4891,10 @@ Rules:
   and not as a machine that hangs: what finds it is a test that wants the
   thing seen at once, like the loop of `new_world` that makes lists in
   less than a tick and has to collect.
-- The collector (heap.c) runs at the evaluator's safe points and nowhere
-  else: making an object never collects. So the runtime's C code may keep
+- The collector (heap.c) runs at the evaluator's safe points, and where
+  a function calls `lisp_collect` (the next rule has those places). It
+  runs nowhere else: making an object never collects. So the runtime's
+  C code may keep
   objects in local variables while it makes others, and nothing in
   kernel/lisp/ may come to a safe point (a call of `lisp_apply`,
   `lisp_eval` or `lisp_call`, or a wait) while it holds an object that
@@ -4896,6 +4907,43 @@ Rules:
   evaluator keeps is listed in `lisp_eval_roots`, and a static lisp
   added there has to hold a Lisp value at all times, also when it means
   nothing.
+- From 0.0.287, two types of place call `lisp_collect`.
+  - The first is the place where the exit of a STORAGE-CONDITION ends
+    (issue #491). `lisp_exit_over` (eval.c) collects there. Its callers
+    are `sf_handler_case`, the record of a handler in the machine
+    (vm.c), and `top_level`. Each caller has the condition on the value
+    stack or in `lisp_values`. A new place where an exit ends calls it
+    also. Before the call, that place puts its objects where the
+    collector finds them.
+  - Do not move this collection to "the next safe point". A clause
+    that is a constant comes to no safe point. Compiled code that
+    calls only functions in C comes to none. An object that the
+    program makes before the collection lies at the end of the full
+    heap.
+  - The second is a top level between two forms (issue #538). It calls
+    `(cl::%collect-between)`. The listener and the debugger call it.
+    LOAD does not (#671).
+  - `lisp_collect` does nothing while a thread is away in a long sum
+    (`lisp_heap_hold`). The collection comes at the first safe point
+    after the sum is back. A function that calls `lisp_collect` cannot
+    be sure of the collection.
+- An object that a program makes while the heap is full lies at the
+  end of the heap. The heap stays that long while something holds the
+  object. When the heap stays long after a full heap, first find what
+  holds its last object. Put a line in `sweep` that prints the last
+  objects with a mark, and a line in `reach` that prints what reaches
+  them. On 2026-12-23 these two lines found three holders in one hour:
+  - The list of the values in `/`. The listener made it before the
+    collection.
+  - The variable of a clause in the compiled `answer`. Compiled code
+    keeps a variable until its function returns. lisp/listener.lisp
+    sets the variable to NIL.
+  - Short free blocks. The walk of the heap listed them with the
+    highest address first. `free_run` puts each block at the end of
+    its list now.
+
+  tools/memory.txt has the check. After each full heap, the heap at
+  the next prompt is as short as it was.
 - Lisp threads (kernel/lisp/thread.c). One of them at a time has the
   runtime, and nothing in kernel/lisp/ takes a lock: between two safe
   points a thread is alone in the heap. The evaluator's variables in
@@ -5153,24 +5201,53 @@ Rules:
     result before the next step, as `sum_of` in builtin.c does.
   - A result is made as long as it can come out and cut with
     `lisp_shorten`. Nothing in integer.c reaches a safe point, so it
-    holds on to nothing, and nothing else runs meanwhile: a product of
-    two integers of a million digits each holds the machine for seconds
-    (issue #533 has the ways out). Keep a safe point out of that file
-    unless every pointer in it is made safe first.
+    holds on to nothing. Keep a safe point out of that file unless
+    every pointer in it is made safe first.
+  - The other threads run during a long sum, from 0.0.291 (issue
+    #533). A long loop comes to `lisp_break_point` (eval.c) one time
+    for each row. There, a thread that waits for the runtime gets it
+    if a tick went by (`lisp_thread_turn`, thread.c). The collector
+    does not run while a sum is away (`lisp_heap_hold`, heap.c),
+    because the sum has objects in variables of C.
+  - A sum must not read data that a different thread can change. If
+    all threads share one variable, keep its value across the turn.
+    `lisp_break_point` does this for `g_division`.
+  - A thread waits for the sum only after it made two times the bytes
+    for a collection (`lisp_heap_safe_point`). A function that asks
+    for a collection during the sum gets it after the sum, and
+    continues. Examples are `(cl::%collect)`, the listener before a
+    prompt, and the exit of a STORAGE-CONDITION.
+  - My first version stopped each thread after such a request. The
+    listener at the serial port asks before each prompt. Then the
+    thread of the windows waited, and Ctrl-C in a window did not stop
+    a sum. The tests with threads of the session did not find this.
+    The entry that types `(sum)` in a window found it. To test the
+    threads during a sum, type the sum in a window: the threads of a
+    real machine are there.
   - The loops of integer.c that go through one integer for every piece
     of another, in `lisp_integer_multiply`, `divide_sizes`,
-    `lisp_integer_read` and `lisp_integer_digits`, ask `given_up()` once
+    `lisp_integer_read` and `digits_of`, ask `given_up()` once
     a row. When it says yes they return as after any failure: Ctrl-C at
     the console, or a stop, has the thread on its way out
     (`lisp_break_point`, eval.c, which is no safe point). A new loop of
     that kind asks too. A thread that is on its way out gets a yes at
     once, because the printer goes through an object twice.
-    `lisp_integer_digits` asks before it makes room as well. Nothing is
+    `digits_of` asks before it makes room as well. Nothing is
     collected inside a primitive, and the printer goes on to the next
     integer of a list after one gave up: a list of a hundred long
     integers left hundreds of megabytes, and x86_64 could not save its
     world after it. A function that makes megabytes before its loop
     asks first.
+  - A function in C gives back an object that it made for itself
+    (`lisp_give_back`, heap.c, issue #535). Do this when the object
+    can be long and one primitive can call the function many times.
+    `lisp_integer_put` and `lisp_integer_digits` give back the string
+    of digits and the copy of the integer. Give back only an object
+    that nothing else saw. No pointer to it can be on the value stack,
+    in a different object, or in a variable that the function uses
+    afterwards. Give the objects back in the opposite order of their
+    creation. Then the free block that they came from is one block
+    again.
     tools/session.txt types Ctrl-C into a sum of each kind. Each sets
     `*sum*` if it comes to an end, and it must not.
   - The instructions of kernel/lisp/vm.c and the code for the processor
@@ -5486,12 +5563,30 @@ Rules:
   are of four million bits, half a megabyte each.
   `(clara.unsafe:heap-image)` says how long the heap is: ask it before
   and after a new entry that makes something large.
-- The session collects right after its long sums, with `(plusp
-  (cl::%collect))`. Keep that entry behind the last of them. The sums
-  leave the heap 7 MiB longer, and the next collection is due when as
-  much again has been made as is in use. Without the entry, what the
-  entries after them defined lay behind those 7 MiB, and the first boot
-  saved its world 1.7 MiB longer (issue #538). The x86_64 boots share
+- The listener collects between two forms when the forms made a
+  quarter of the bytes in use (`(cl::%collect-between)`,
+  lisp/listener.lisp, issue #538). The debugger does the same. A new
+  top level that holds nothing of the form before calls it also.
+- tools/memory.txt is the session for a full heap. The boot
+  x86_64-memory types it on a machine of 128 MiB (`MEM=128M`), in the
+  world that the first x86_64 session saved. There a form fills the
+  heap in seconds, also on an emulated processor.
+  Try a new session in the world that its boot of `make test` starts
+  from, with the `DISK=` of that boot. I tried this session on a new
+  disk only. The package at the prompt of a new disk is
+  COMMON-LISP-USER, and the saved world has a different package. The
+  first `make test` failed at each entry. A session for a saved world
+  starts with `(cl:in-package "COMMON-LISP-USER")`.
+  Its first entry measures the heap (`*short*`), and each check
+  permits 4 MiB more. An entry that keeps a large object says so, as
+  `*half*` does at the end. An entry that fills the heap goes there
+  and not into tools/session.txt.
+- Until 0.0.289 the session collected after its long sums, with
+  `(plusp (cl::%collect))`. The sums leave the heap 7 MiB longer, and
+  the collector runs only after the program made as many bytes again
+  as are in use. Without that entry, the definitions of the
+  subsequent entries lay behind those 7 MiB, and the first boot saved
+  its world 1.7 MiB longer. The x86_64 boots share
   one disk of 34 MiB, and the upgrade boot of `make test
   SANITIZE=undefined` then had no room for its second system: "the
   volume is full: 2412 clusters are wanted, and 2408 are free", in the
@@ -5542,9 +5637,7 @@ Rules:
   starting the next sum (`lisp_break_point`, kernel/lisp/eval.c), and
   only the clock shows it: without that part the printer's second pass
   runs to its end, and the boot runs out of its time. With a list of two
-  it took 37 s more and the boot passed. Do not shorten the list. The
-  same list holds the look that `lisp_integer_digits` takes before it
-  makes room: without it x86_64 does not save its world at the end.
+  it took 37 s more and the boot passed. Do not shorten the list.
 - Whatever a session leaves to be done gets an issue before the session
   ends (Julio, 2026-11-22, of the calls at the end of M20's summary: "Make
   them into GitHub issues"): a shortcut, a provisional decision, a limit,
@@ -5943,11 +6036,12 @@ Rules:
   program from one state of RANDOM.
   A test that fills the heap. Eight tests ended with a
   STORAGE-CONDITION until 0.0.258, because SUBTYPEP filled the heap
-  (issue #490). After a full heap the
-  kernel refuses whatever is long until it collects again (issue #491),
-  and the next tests would be refused the words of their own errors.
-  So `run` in rt.lisp collects after a test that ends with a
-  STORAGE-CONDITION. Take that guard out when #491 is closed.
+  (issue #490). Until 0.0.286 the kernel refused each long object
+  after a full heap, until the subsequent collection. The next tests
+  did not get the words of their own errors, and `run` in rt.lisp
+  collected after such a test. From 0.0.287 the collector runs when a
+  handler has a STORAGE-CONDITION (issue #491), and `run` has no
+  guard.
   In the container `make ansi` needs git as well, which the list of
   CI's packages does not have.
   The workflow can only be started by hand once it is on main; a change

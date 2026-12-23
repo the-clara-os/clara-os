@@ -987,6 +987,7 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
                 *g_sp++ = lisp_as_cons(g_unwind.clause)->cdr;
                 g_unwind.tag = g_unwind.clause = LISP_NIL; /* nothing of an exit that is over is held on to */
                 g_unwind.handler = NULL;
+                lisp_exit_over(g_sp[-2]); /* after a full heap the collector runs: all of this call is on the stack */
                 pc = pad;
                 landed = 1;
                 break;

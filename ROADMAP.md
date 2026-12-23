@@ -11397,6 +11397,109 @@ Infrastructure, done:
   - The kernels that check themselves pass on the Mac: `make
     sanitize`, `make test-x86_64 SANITIZE=undefined` and `make
     test-aarch64-gic2 SANITIZE=undefined`.
+- **After a full heap, the collector runs when a handler has the
+  condition** (2026-12-23, version 0.0.287). A program that handled a
+  STORAGE-CONDITION had a heap that was almost full until the
+  subsequent collection. The kernel refused each long object: a string
+  of 100 characters, and the line that ROOM prints. Issue #491.
+  - The exit of a STORAGE-CONDITION ends at a HANDLER-CASE or at a top
+    level. The collector runs there (`lisp_exit_over`,
+    kernel/lisp/eval.c). This is the first alternative of the issue.
+    It is for each STORAGE-CONDITION, and not only for a full heap.
+  - The condition lies at the end of the heap. The listener and the
+    debugger let go of it after they print it, and they collect
+    before the next prompt. Then the heap is as short as it was.
+  - `run` in tools/ansi/rt.lisp does not collect after a test that
+    ends with a STORAGE-CONDITION.
+  - What stays: HANDLER-BIND does not get the condition of a full heap
+    (#434).
+- **The printer gives back the digits of an integer** (2026-12-23,
+  version 0.0.288). A long list of long integers filled the heap while
+  the printer wrote it, because the collector does not run in a
+  function in C. Issue #535.
+  - `lisp_give_back` (kernel/lisp/heap.c) frees one object that only
+    its maker knows. The printer gives back the string of digits and
+    the copy of the integer after it writes them
+    (`lisp_integer_put`, kernel/lisp/integer.c). This is the second
+    alternative of the issue.
+  - `take` cuts an object from a free block. When the maker gives
+    the object back, the two parts become one block again.
+- **The kernel frees a page table that has no entries** (2026-12-23,
+  version 0.0.289). After the heap was hundreds of megabytes long,
+  x86_64 had no page frames side by side for an image of the heap.
+  Issue #536.
+  - The cause was in kernel/vm.c. The heap takes its page frames one
+    at a time, and one table for each 512 of them. The tables stayed
+    when the heap gave the frames back, and no run of free frames was
+    longer than 2 MiB.
+  - `vm_unmap` frees each table that has no entries (`drop_tables`).
+    The self-test of the virtual memory counts the free page frames.
+  - `(clara.unsafe:heap-image)` has two messages: one for a heap that
+    is too full, and one for page frames that are not side by side.
+    This is the second alternative of the issue.
+- **The listener collects between two forms** (2026-12-23, version
+  0.0.290). An object that a program kept after a long computation
+  lay behind the garbage of that computation, and the heap stayed
+  that long. Issue #538.
+  - The listener and the debugger call `(cl::%collect-between)` before
+    each prompt. It collects when the forms made a quarter of the
+    bytes that the last collection left in use. This is the second
+    alternative of the issue.
+  - After a collection, a new short object goes into the free block
+    of its length that has the lowest address. Before, it went into
+    the highest. This is a part of the third alternative.
+  - tools/session.txt has no `(cl::%collect)` after its long sums.
+    The first session ends with a heap of 11,189 KiB and 653
+    collections. With 0.0.286 and without that entry, it ends with
+    12,091 KiB and 574 collections.
+  - What stays: LOAD does not collect between two forms of a file
+    (#671).
+- **The other threads run while a long sum runs** (2026-12-23,
+  version 0.0.291). A product of two integers of a million digits
+  held all the threads for seconds. Issue #533.
+  - A long sum gives the runtime to a thread that waits for it, one
+    time in each tick of the clock (`lisp_thread_turn`,
+    kernel/lisp/thread.c). This is the first alternative of the
+    issue in a narrower form: the sum does not come to a safe point.
+  - The collector does not run until the sum has the runtime again.
+    A thread that made two times the bytes for a collection waits
+    for the sum (`lisp_heap_safe_point`).
+  - During a product of two integers of 2,097,152 bits, a second
+    thread saw 539 of the 632 ticks of the clock. With 0.0.286 it saw
+    none.
+  - Ctrl-C in a window stops a sum now, because the thread of the
+    windows runs. tools/session.txt types `(sum)` and Ctrl-C in a
+    window.
+  - What stays: a thread that makes many objects waits for the sum as
+    before (#672).
+  - Checks, for these five entries: a new boot of `make test`,
+    x86_64-memory, has a machine of 128 MiB and types
+    tools/memory.txt. It fills the heap four times, prints seven
+    million digits and makes an image of the heap. tools/session.txt
+    has four new entries for the threads, and one of them types a
+    sum and Ctrl-C in a window. The self-test has four more texts and
+    five more checks of the heap and of the page tables.
+  - All five entries together: `make test` passes with 25 boots in
+    1,164 s. The host tests have 146,492 checks. The ANSI suite passes
+    21,883 of 21,953 tests in the container, the same tests as with
+    0.0.286.
+  - A kernel of 0.0.286 fails each new check of tools/memory.txt, and
+    three of the four new entries of tools/session.txt.
+  - I put 27 errors into the new code, one at a time. The first run
+    found 25. I added two entries to tools/memory.txt for the other
+    two, and the checks find all 27.
+  - The entry that types a sum in a window found a defect of my
+    first version. A request for a collection held each thread, and
+    the listener makes such a request before each prompt.
+  - A copy of Julio's machine disk accepts 0.0.291 as an upgrade from
+    0.0.206. `/home/init.lisp` loads 3 forms and `/home/defined.lisp`
+    loads 61 forms, and the 13 Lisp files on the two disks load.
+  - The first x86_64 boot is 106 s. The two halves of the GC stress
+    boot are 106 s and 69 s. Emulated, 500 collections are
+    2,420 to 2,610 ms, and 2,410 to 2,520 ms with 0.0.286.
+  - The kernels that check themselves pass on the Mac: `make
+    sanitize`, `make test-x86_64 SANITIZE=undefined` and `make
+    test-aarch64-gic2 SANITIZE=undefined`.
 
 Infrastructure, for sessions with budget left over:
 

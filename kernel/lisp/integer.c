@@ -28,9 +28,15 @@
  * long look up once for every row of pieces: has Ctrl-C been typed where
  * the thread reads, or has the thread been told to stop (given_up)? Then
  * the sum gives up, as it does when the heap is full, and what it made so
- * far is garbage. It is no safe point: no other thread runs meanwhile and
- * nothing is collected, since a sum holds objects that nothing else knows
- * of. So the other threads wait for a long sum as they did.
+ * far is garbage. It is no safe point: nothing is collected, since a sum
+ * holds objects that nothing else knows of. The other threads have their
+ * turn there all the same, when a tick has gone by and one of them waits
+ * (lisp_break_point, eval.c; issue #533), and whichever of them has made
+ * so much that a collection cannot wait (lisp_heap_safe_point, heap.c)
+ * waits until the sum has the runtime back. So
+ * nothing that a sum reads may be something that another thread can
+ * change: an integer never changes, and what the sum makes for itself
+ * nobody else has seen.
  *
  * The digits of an integer look up before they make room as well. The
  * printer comes to every integer of a list, and to each of them twice,
@@ -725,11 +731,22 @@ lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, in
 }
 
 /* The digits of an integer's size in a base from 2 to 36, the highest
- * first, as a string: for the printer, which writes the sign and whatever
- * says the base. The size is divided by the largest power of the base
- * that a piece holds, again and again, and what is left over each time is
- * so many digits, the lowest first: they are turned round at the end. */
-lisp lisp_integer_digits(lisp a, unsigned base)
+ * first, in a string that has room for the most that there can be: how
+ * many there are is stored in *counted, and the characters after them are
+ * zero. The size is divided by the largest power of the base that a piece
+ * holds, again and again, and what is left over each time is so many
+ * digits, the lowest first: they are turned round at the end.
+ *
+ * The copy of the size that is divided is in *copy, for the caller to
+ * give back (lisp_give_back, heap.c) once it has given the string back or
+ * cut it: the later of two objects goes first, so that a free block which
+ * both were cut from is whole again. After giving up both are given back
+ * here. Nothing else has seen either. The printer comes to every integer
+ * of a list, and to each of them twice, and nothing is collected before
+ * it is done: four thousand integers of fifteen thousand digits left
+ * 570 MiB that way, and the heap was full before their text was made
+ * (issue #535). */
+static lisp digits_of(lisp a, unsigned base, uint64_t *counted, struct lisp_bignum **copy)
 {
     struct whole w;
     struct lisp_bignum *rest;
@@ -752,15 +769,20 @@ lisp lisp_integer_digits(lisp a, unsigned base)
     rest = room_for(w.used);
     if (!rest)
         return NIL;
-    if (!lisp_heap_room(1 + (room + 1) / 2))
+    if (!lisp_heap_room(1 + (room + 1) / 2)) {
+        lisp_give_back(rest);
         return lisp_fail_as("STORAGE-CONDITION", NULL, 0, "the heap is full: there is no room for the digits of an integer that large");
+    }
     string = lisp_make_string(NULL, room);
     text = lisp_as_string(string);
     memcpy(rest->piece, w.piece, w.used * sizeof w.piece[0]);
     used = w.used;
     while (used) {
-        if (given_up())
+        if (given_up()) {
+            lisp_give_back(text);
+            lisp_give_back(rest);
             return NIL;
+        }
         left = divide_by_piece(rest->piece, used, power);
         while (used && !rest->piece[used - 1])
             used--;
@@ -779,8 +801,43 @@ lisp lisp_integer_digits(lisp a, unsigned base)
     }
     for (uint64_t i = count; i < room; i++)
         text->chars[i] = 0;
-    lisp_shorten(text, count);
+    *counted = count;
+    *copy = rest;
     return string;
+}
+
+/* The digits as a string of their own length: for whoever keeps them. The
+ * printer does not (lisp_integer_put). */
+lisp lisp_integer_digits(lisp a, unsigned base)
+{
+    struct lisp_bignum *copy;
+    uint64_t count;
+    lisp string = digits_of(a, base, &count, &copy);
+
+    if (string != NIL) {
+        lisp_shorten(lisp_as_string(string), count);
+        lisp_give_back(copy);
+    }
+    return string;
+}
+
+/* The digits, one after the other, to PUT: for the printer, which writes
+ * the sign and whatever says the base. The string that they were worked
+ * out in is given back, so that the next integer of a list is worked out
+ * in the same memory. Says 0 after failing, with the error under way. */
+int lisp_integer_put(lisp a, unsigned base, void (*put)(void *to, char c), void *to)
+{
+    struct lisp_bignum *copy;
+    uint64_t count;
+    lisp string = digits_of(a, base, &count, &copy);
+
+    if (string == NIL)
+        return 0;
+    for (uint64_t i = 0; i < count; i++)
+        put(to, (char)lisp_as_string(string)->chars[i]);
+    lisp_give_back(lisp_as_string(string));
+    lisp_give_back(copy);
+    return 1;
 }
 
 /* A number for a hash table to find an integer by: the same for two that

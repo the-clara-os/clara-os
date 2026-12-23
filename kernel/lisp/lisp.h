@@ -528,15 +528,20 @@ void     lisp_heap_compiled(void (*each)(struct lisp_function *f, void *with), v
 void     lisp_heap_state(struct lisp_heap *state);
 uint64_t lisp_collect(void);                               /* free what is not in use; how many bytes that was */
 void     lisp_reach(lisp x);                               /* from the collector's helpers: x is in use */
-int      lisp_heap_safe_point(void);                       /* collect if it is time; 0 when the heap is full even so */
+int      lisp_heap_safe_point(void);                       /* collect if it is time; 0 when the heap is full even so,
+                                                              -1 when a thread away in a sum keeps it from collecting */
 int      lisp_collecting_every(void);                      /* is every nth safe point to collect? */
 void     lisp_collect_if_full(void);                       /* collect, if the last time left the heap full */
+void     lisp_heap_hold(int by);                           /* 1: a thread is away in a sum and nothing is collected; -1: back */
+int      lisp_collect_between(void);                       /* between two forms of a top level: collect if much was made */
 uint64_t lisp_collect_every(uint64_t n);                   /* at every nth safe point; 0: when it is time. What it was */
 int      lisp_heap_restore(const void *from, uint64_t bytes); /* for an image: an empty heap becomes a copy of those bytes */
 void     lisp_heap_empty(void);                            /* and empty again */
 lisp     lisp_cons(lisp car, lisp cdr);
 void     lisp_shorten(void *object, uint64_t length);      /* an object that was just made is that long after all:
                                                               what it gives up is free at the next collection */
+void     lisp_give_back(void *object);                     /* an object that was just made, and that nothing else
+                                                              has seen, is free again at once */
 lisp     lisp_make_string(const uint32_t *chars, uint64_t length); /* chars may be NULL, to fill it in later */
 lisp     lisp_make_vector(uint64_t length);                /* of fixnum zeroes */
 
@@ -760,6 +765,7 @@ lisp lisp_integer_of_float(int wide, uint64_t bits); /* the integer that a float
 int  lisp_integer_compare_float(lisp a, int wide, uint64_t bits); /* as the numbers that they are */
 lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, int negative); /* what digits spell */
 lisp lisp_integer_digits(lisp a, unsigned base); /* the digits of its size, as a string */
+int  lisp_integer_put(lisp a, unsigned base, void (*put)(void *to, char c), void *to); /* the same, written out */
 uint64_t lisp_integer_hash(lisp a);              /* a number that is the same for the same integer */
 int  lisp_integer_word(lisp a, uint64_t *word);  /* as 64 bits, a negative one as its two's complement; 0 when longer */
 uint64_t lisp_integer_twos(lisp a);              /* how many times 2 divides an integer that is not zero */
@@ -991,8 +997,8 @@ void lisp_unbind(unsigned to);
 int  lisp_safe_point(void);                 /* for C that has waited: the evaluator's safe point. 0: return, an exit is
                                                under way */
 int  lisp_break_point(void);                /* for a long sum in C that holds objects: was the thread told to stop, or
-                                               Ctrl-C typed? 0: return, an exit is under way. Nothing is collected and
-                                               no other thread runs */
+                                               Ctrl-C typed? 0: return, an exit is under way. Nothing is collected,
+                                               and a thread that waits gets a turn (lisp_thread_turn) */
 int  lisp_unwinding(void);
 lisp lisp_fail(const char *control, ...);   /* an error: ~S and ~A take a lisp, ~X an integer for hexadecimal, ~Z a C
                                                string. Returns NIL, to be returned */
@@ -1063,6 +1069,9 @@ struct thread *lisp_first_thread(void (*main)(void));   /* the thread that the L
 enum lisp_turn lisp_thread_told(int may_stop);          /* told to stop, or Ctrl-C: and nothing else is done */
 enum lisp_turn lisp_thread_safe_point(int may_stop);    /* from the evaluator's safe point: let another thread have its
                                                            turn, and say whether this one is to stop, or was interrupted */
+void lisp_thread_turn(void);                            /* from a long sum in C: another thread has its turn, and nothing
+                                                           is collected until this one is back */
+enum lisp_turn lisp_thread_pass(int may_stop);          /* from a safe point that may not collect yet: give the turn up */
 void lisp_thread_roots(void);                           /* for the collector: what the other threads hold */
 void lisp_interrupt(enum lisp_interrupt source);        /* from its handler: the event of that source is signalled */
 

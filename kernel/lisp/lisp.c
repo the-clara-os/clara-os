@@ -633,6 +633,12 @@ static void table_selftest(void)
         }
 }
 
+static void count_digit(void *to, char c)
+{
+    (void)c;
+    ++*(unsigned *)to;
+}
+
 /* An object larger than a page, and then many pages: the heap has to map
  * what it grows into, and the frames have to come from the allocator. */
 static void heap_selftest(void)
@@ -649,6 +655,50 @@ static void heap_selftest(void)
     /* Page tables for the new part of the heap come out of the same frames. */
     if (frames - pmm_free_frames() < ITEMS * sizeof(lisp) / PAGE_SIZE)
         panic("lisp self-test: a vector of %u items took %llu page frames", ITEMS, frames - pmm_free_frames());
+    /* What a primitive gives back is free at once, with no collection (lisp_give_back, issue
+     * #535): the next object of that size lies where it lay. The second vector has free memory
+     * or the heap's end behind it, the first has an object behind it. */
+    {
+        lisp first = lisp_make_vector(ITEMS), second = lisp_make_vector(ITEMS);
+
+        lisp_give_back(lisp_as_vector(second));
+        if (lisp_make_vector(ITEMS) != second)
+            panic("lisp self-test: a vector that was given back is not where the next one lies");
+        lisp_give_back(lisp_as_vector(first));
+        if (lisp_make_vector(ITEMS) != first)
+            panic("lisp self-test: a vector that was given back in front of an object is not where the next one lies");
+    }
+    /* A long free block that an object was cut from is one block again when the object is given back:
+     * without that, each string of digits that the printer makes and gives back cut a piece off the
+     * longest free block, and the text that grew beside them found no block long enough. */
+    {
+        lisp wide = lisp_make_vector(4 * ITEMS), part;
+
+        lisp_make_vector(ITEMS); /* so that the wide one is not the last object of the heap */
+        lisp_give_back(lisp_as_vector(wide));
+        part = lisp_make_vector(ITEMS);
+        if (part != wide)
+            panic("lisp self-test: a vector was not cut from the free block that lies first");
+        lisp_give_back(lisp_as_vector(part));
+        if (lisp_make_vector(4 * ITEMS) != wide)
+            panic("lisp self-test: a free block that an object was cut from and given back to is not one block again");
+    }
+    /* The printer's way to the digits of an integer leaves nothing in the heap: it gives back the string
+     * of digits and the copy that the division wore down (lisp_integer_put, issue #535). */
+    {
+        struct lisp_heap before, after;
+        unsigned digits = 0;
+
+        v = lisp_as_vector(lisp_make_vector(1)); /* nothing lies between the integer and what is made after it */
+        v->items[0] = lisp_integer_shift(lisp_fixnum(1), 1500);
+        lisp_heap_state(&before);
+        if (!lisp_integer_put(v->items[0], 10, count_digit, &digits) || digits != 452)
+            panic("lisp self-test: two to the power of 1500 was written with %u digits", digits);
+        lisp_heap_state(&after);
+        if (after.size != before.size || after.free != before.free)
+            panic("lisp self-test: after the digits of an integer the heap is %lld bytes longer, and %lld more bytes of it are free",
+                  (long long)(after.size - before.size), (long long)(after.free - before.free));
+    }
 }
 
 /* Integers of any length (integer.c). No answer is written down here: a
@@ -3053,6 +3103,17 @@ static const struct {
     { "(let ((l nil)) (dotimes (i 600) (push (list i (format nil \"~D\" i)) l)) (cl::%collect)"
       " (list (length l) (car l) (car (last l))))",
       "(600 (599 \"599\") (0 \"0\"))" },
+    /* where the exit of a STORAGE-CONDITION ends, the collector runs and frees what the exit let go of
+     * (issue #491): no safe point is between the clause and the count here, least of all in compiled code */
+    { "(let ((before (nth-value 2 (cl::%room)))) (handler-case (make-array 4000000000) (storage-condition () nil))"
+      " (< before (nth-value 2 (cl::%room))))",
+      "T" },
+    /* the same when the condition comes out at the top level in C, which no listener is in front of here */
+    { "(setq *level* (nth-value 2 (cl::%room))) (make-array 4000000000)",
+      "error: the heap is full: there is no room for an object that large" },
+    { "(prog1 (< *level* (nth-value 2 (cl::%room))) (setq *level* 6))", "T" },
+    /* between two forms a listener collects when the forms made much, and not twice for the same (issue #538) */
+    { "(progn (cl::%collect-between) (cl::%collect-between))", "NIL" },
     /* streams: the printer makes a string, and a stream is where it goes */
     { "(with-output-to-string (s) (write-string \"a\" s) (prin1 \"b\" s) (princ \"c\" s) (write-char #\\d s) (terpri s)"
       " (format s \"~D~A\" 1 'e))",

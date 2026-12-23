@@ -1,0 +1,96 @@
+> (cl:in-package "COMMON-LISP-USER")
+#<PACKAGE "COMMON-LISP-USER">
+> (defun long () (values (cl::%room)))                                   ; how long the heap is, in KiB
+LONG
+> (defvar *short* (progn (cl::%collect) (long)))
+*SHORT*
+> (progn (make-array 2000000) nil)                                       ; 16 MiB that nothing holds, and then an object that stays:
+NIL
+> (defvar *kept* (make-array 130000))                                    ; the listener collects between the two forms (#538), so the
+*KEPT*
+> (< (long) (+ *short* 4096))                                            ; heap is not 16 MiB longer for good
+T
+> (setq clara.listener:*debugger* t)                                     ; the debugger collects between two forms as well
+T
+> (car 7)
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ CAR wants a list, and 7 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+^A (progn (make-array 2000000) nil)
+0] (progn (make-array 2000000) nil)
+NIL
+^A (defvar *kept-too* (make-array 130000))
+0] (defvar *kept-too* (make-array 130000))
+*KEPT-TOO*
+^A (< (long) (+ *short* 4096))
+0] (< (long) (+ *short* 4096))
+T
+^A top
+0] top
+> (setq clara.listener:*debugger* nil)
+NIL
+> (defvar *small* nil)
+*SMALL*
+> (let ((many (let ((all nil)) (dotimes (i 500000 all) (push i all) (cons i i))))) ; 8 MiB of conses that stay, with a hole beside each
+    (cl::%collect)                                                       ; one: a new short object goes into the lowest hole of
+    (setq *small* (list 1 2 3))                                          ; its length, and not into the highest (#538)
+    (length many))
+500000
+> (< (long) (+ *short* 4096))
+T
+> (defun fill-heap () (let ((all nil)) (loop (push (make-list 1000) all))))
+FILL-HEAP
+> (handler-case (fill-heap) (storage-condition () 'the-heap-was-full))   ; a handler takes the condition of a full heap (#491):
+THE-HEAP-WAS-FULL
+> (< (long) (+ *short* 4096))                                            ; at the next prompt the heap is as short as it was,
+T
+> (handler-case (fill-heap)                                              ; and what the computation held is free for the
+    (storage-condition () (length (make-string 1000000))))               ; handler itself
+1000000
+> (fill-heap)                                                            ; the same when the listener takes the condition
+error: the heap is full: what the collector could free is not enough to go on
+> (< (long) (+ *short* 4096))
+T
+> (setq clara.listener:*debugger* t)                                     ; and the same when the debugger takes it
+T
+> (car 7)
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ CAR wants a list, and 7 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+^A (fill-heap)
+0] (fill-heap)
+error: the heap is full: what the collector could free is not enough to go on
+^A (< (long) (+ *short* 4096))
+0] (< (long) (+ *short* 4096))
+T
+^A top
+0] top
+> (setq clara.listener:*debugger* nil)
+NIL
+> (length (prin1-to-string (make-list 4650 :initial-element (1- (ash 1 5000))))) ; 7 million digits: the printer gives back what
+7007551
+> (< (long) (+ *short* 4096))                                            ; it made for each integer (#535)
+T
+> (multiple-value-bind (memory bytes pages) (clara.unsafe:heap-image)    ; the page frames that the long heap had lie side by
+    (clara.unsafe:free-memory memory pages)                              ; side again (#536)
+    (< 1000 pages (/ bytes 4000)))
+T
+> (defvar *half* (make-array 6000000))                                   ; 46 MiB that stay: an image of the heap is as much
+*HALF*
+> (handler-case (clara.unsafe:heap-image)                                ; again, and the heap says no before the page frames do
+    (storage-condition (c) (subseq (princ-to-string c) 0 39)))
+"the heap is too full for an image of it"

@@ -13399,6 +13399,216 @@ alternatives, these are the alternatives that I selected.
   against the host tests or the ANSI suite. A boot with the new
   entries was the check for each error.
 
+## The heap after it was full, a long heap, and the threads during a long sum (decisions for issues #491, #535, #536, #538 and #533, 2026-12-23, 0.0.287 to 0.0.291)
+
+Julio named five issues. Each one is about the heap or about the
+threads, and each one has a version. They are in one pull request.
+Where an issue gave alternatives, these are the alternatives that I
+selected.
+
+### A collection after a full heap (#491, 0.0.287)
+
+- **The collector runs where the exit ends.** `lisp_exit_over`
+  (kernel/lisp/eval.c) has three callers: `sf_handler_case`, the
+  machine where a record of a handler takes the exit
+  (kernel/lisp/vm.c), and `top_level`. For a STORAGE-CONDITION it
+  calls `lisp_collect`. Each caller has the condition on the value
+  stack or in the values of the form.
+- **Not when the kernel makes the condition.** The exit comes to safe
+  points of its own, in the cleanup of an UNWIND-PROTECT. The
+  computation holds all its objects there.
+- **Not at the next safe point.** That was my first version. A clause
+  that is a constant comes to no safe point, and compiled code that
+  calls only functions in C comes to none. The listener then made the
+  list of the values at the end of the full heap, and `/` held the
+  heap at that length.
+- **For each STORAGE-CONDITION.** An object that the heap refused and
+  a full stack also leave garbage. The issue named the full heap
+  only. Decision 1 of the pull request is about this.
+- **The listener lets go of the condition.** The kernel made the
+  condition when the heap was full, so its text lies at the end of
+  the heap. Compiled code keeps a variable until its function
+  returns. So `answer` and `obey` (lisp/listener.lisp) set the
+  variable of their clause to NIL after they print the condition.
+  The collection before the next prompt then frees the end of the
+  heap.
+
+### An object that its maker gives back (#535, 0.0.288)
+
+- **`lisp_give_back` frees one object.** It is for an object that a
+  function in C made and that nobody else saw. The last object of the
+  heap moves the end of the heap back. A different object goes to the
+  list of free blocks.
+- **The parts of a free block become one block again.** `take` cuts
+  an object from the first long free block and puts the remainder at
+  the front of the list. When the object comes back, the two become
+  one block.
+  Without this, each string of digits cut a piece from the longest
+  free block.
+- **The printer writes the digits and gives back two objects.** They
+  are the string of digits and the copy of the integer that the
+  division used. `lisp_integer_put` (kernel/lisp/integer.c) does it.
+  `lisp_integer_digits` gives back the copy and returns the string.
+- **The first alternative was no string at all.** The digits come out
+  of the division with the last digit first, so they need a place to
+  wait. The third alternative was a collection inside the printer,
+  and the printer holds pointers that the collector does not find.
+
+### Page tables (#536, 0.0.289)
+
+- **The cause was in kernel/vm.c, and x86_64 only showed it.** The
+  heap takes one page frame at a time, and `vm_map` takes a frame for
+  a table from the same allocator after each 512 of them. `vm_unmap`
+  left the tables. After a heap of hundreds of megabytes, a table lay
+  after each 2 MiB of free frames, and `pmm_alloc` found no longer run.
+  On AArch64 the firmware leaves a different map of the memory, and a
+  long run stayed free.
+- **`drop_tables` frees a table with no entries.** `vm_unmap` calls
+  it for each page. It goes up from the lowest table and stops at the
+  first table that has an entry. It does not free the root. The
+  processor forgets the tables with the page: INVLPG and TLBI VAAE1
+  do that.
+- **The issue asked for the frames, and then for two messages.** The
+  heap's refusal says "the heap is too full for an image of it". The
+  allocator's refusal has the message that was there. Decision 3 of
+  the pull request is about the change to kernel/vm.c.
+
+### A collection between two forms (#538, 0.0.290)
+
+- **`%collect-between` is for a top level that holds nothing.** The
+  listener and the debugger call it after they print the values of a
+  form. It collects when the forms made a quarter of the bytes that
+  the last collection left in use.
+- **It counts all that the forms made.** A collection of the
+  collector itself comes in the middle of a form, where the form still
+  holds its objects. So `g_made` counts the bytes before that
+  collection also.
+- **A quarter.** With a half, a form of 16 MiB in a heap of 40 MiB in
+  use leaves its garbage for the next form. With a quarter, the first
+  session has 14 percent more collections: 653, and 574 with 0.0.286.
+  Its heap is 11,189 KiB long at the end, and 12,091 KiB with
+  0.0.286. Decision 4 of the pull request is about this number.
+- **LOAD does not call it.** A form of a file is in a call of LOAD,
+  and LOAD holds the stream and the forms before. I did not change
+  it (#671).
+- **The short free blocks have the lowest address first.** The walk
+  of the heap puts each free block at the end of its list
+  (`free_run`). Before, a short block went to the front, and the next
+  objects went into the highest free blocks of the heap. This is a
+  part of the third alternative. The long blocks had that order
+  before. tools/memory.txt has a computation that leaves 8 MiB of
+  conses with a hole adjacent to each. With the old order, a list of
+  three elements that the program keeps then holds the heap 12 MiB
+  longer.
+- **A long heap with short holes stays long.** A new object that is
+  longer than each hole goes to the end of the heap. The collector
+  does not move objects, and I did not change that.
+- **The fourth alternative stays open.** A collector that moves
+  objects is a different collector.
+
+### A turn for the other threads in a long sum (#533, 0.0.291)
+
+- **A sum is at a point where the other threads can run, and the
+  collector cannot.** `lisp_break_point` (kernel/lisp/eval.c) calls
+  `lisp_thread_turn` (kernel/lisp/thread.c) one time for each row of
+  a long loop. When a tick went by and a thread waits, that thread
+  gets the runtime. The sum holds objects in variables of C, so
+  `lisp_heap_hold` tells the heap, and `lisp_collect` does nothing
+  until the sum has the runtime again.
+- **This is the first alternative without the collection.** The issue
+  said that a safe point in the loops needs each pointer of a sum in a
+  place where the collector finds it. With no collection, no pointer
+  needs a new place. An object does not move.
+- **A thread that makes much waits for the sum.** The other threads
+  go on until they made two times the bytes for a collection. That is
+  room that the last collection saw, because the collector sets the
+  quantity to half of the room at most. Then `attend` gives the turn
+  up (`lisp_thread_pass`) until the sum is back. My first version made
+  each thread wait when a collection was due. Then a sum that came to
+  the time of a collection with its own result held all the threads
+  as before.
+- **A request for a collection holds no thread.** A function that
+  asks for a collection during a sum gets it after the sum, and goes
+  on. My second version held each thread from such a request on. The
+  listener at the serial port asks before each prompt. So the thread
+  of the windows waited, and Ctrl-C in a window did not stop the sum.
+  The entry of tools/session.txt that types `(sum)` in a window found
+  this. The entries with threads of their own did not.
+- **What a sum can see changed by a different thread.** An integer
+  does not change, and nobody else saw what the sum made. The numbers
+  of a division for the DIVISION-BY-ZERO condition are one variable
+  for all threads (`g_division`), and `lisp_break_point` keeps them
+  across the turn. The printer and the reader keep their state on the
+  stack of C.
+- **A boot that collects at each safe point does not let the other
+  threads run in a sum.** Each safe point there is the time of a
+  collection, so each thread gives its turn up.
+
+### What I left
+
+- LOAD does not collect between two forms of a file (#671).
+- During a long sum the collector does not run. A thread that makes
+  many objects waits for the sum, and `(cl::%collect)` frees nothing
+  (#672).
+- HANDLER-BIND does not get the condition of a full heap (#434).
+- The fourth alternative of #538, a collector that moves objects.
+
+### How I verified it
+
+- **`make test`** passes with its 25 boots, in 1,164 s. The first
+  x86_64 boot is 106 s, and the two halves of the GC stress boot are
+  106 s and 69 s. The new boot, x86_64-memory, is 7 s.
+- **The host tests** have 146,492 checks with SBCL 2.6.10, and
+  142,482 checks with SBCL 2.6.0 in the container of CI.
+- **The ANSI suite** passes 21,883 of 21,953 tests in the container.
+  These are the tests that pass with 0.0.286. `run` in
+  tools/ansi/rt.lisp has no guard for a full heap in this run.
+- **The same sessions with a kernel of main.** Each new check of
+  tools/memory.txt fails there. Three new entries of
+  tools/session.txt fail there also. Main answers NEVER for the
+  thread that counts the ticks. It answers `(T 1 T)` for the product
+  that a different thread stops, and `(STOPPED T T)` for the sum in a
+  window.
+- **Planted errors.** I put 27 errors into the new code, one at a
+  time. Four are for #536, five for #535, six for #491, six for #538
+  and six for #533. The first run found 25. The other two were the
+  variable of the debugger that holds the condition, and the sequence
+  of the short free blocks. I added an entry to tools/memory.txt for
+  each, and the checks find all 27. Eight errors change only an answer
+  of tools/memory.txt. I ran them again in a saved world, as `make
+  test` runs that session, and the session finds each one there.
+- **The entry with a window found a defect of mine.** My version held
+  each thread after a request for a collection. The entries with
+  threads of the session passed. The entry that types `(sum)` and
+  Ctrl-C in a window failed, and the cause was the request of the
+  listener before each prompt.
+- **`make test` found a second defect of mine.** I tried
+  tools/memory.txt on a new disk only. The saved world has a different
+  package at its prompt, and each entry failed in the first `make
+  test`. The session starts with `(cl:in-package "COMMON-LISP-USER")`
+  now.
+- **500 collections, emulated,** in a first boot of each tree, ten
+  boots of each in turn, three results from each boot. Three of the
+  ten boots were after my last change to kernel/lisp/heap.c. This
+  branch: 2,420 to 2,610 ms, and 2,473 ms as the mean. Main: 2,410 to
+  2,520 ms, and 2,449 ms as the mean. The mean is 1 percent more with
+  this branch, and two boots of one tree differ by more than that.
+  `lisp_collect` and `look_into_the_waiting` have the same addresses
+  in the two kernels.
+- **The kernels that check themselves** pass on the Mac: `make
+  sanitize` (210 s), `make test-x86_64 SANITIZE=undefined`
+  (558 s) and `make test-aarch64-gic2 SANITIZE=undefined`
+  (178 s).
+- **The disks of Julio.** A copy of the machine disk has 0.0.206. It
+  accepts 0.0.291 as an upgrade: `/home/init.lisp` loads 3 forms and
+  `/home/defined.lisp` loads 61 forms, and the 13 Lisp files on the
+  two disks load. The same copy gives the same answers with main. The
+  heap is 11,279 KiB long after the files, and 11,193 KiB with main.
+- **What I did not do.** I found no path that reads the numbers of a
+  division after a turn, and no test changes them in a second thread.
+  I measured the ticks that a second thread sees on AArch64 only. I
+  did not run the GC stress boot emulated and side by side with main.
+
 ## Conventions
 
 - C: lower_snake_case for functions and files. Kernel-wide symbols carry

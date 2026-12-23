@@ -72,9 +72,13 @@ static lisp *g_large;         /* the longer ones */
 static uint64_t g_free_words, g_large_words; /* in all the lists, and in g_large */
 
 static uint64_t g_since;           /* bytes of objects made since the last collection */
+static uint64_t g_made;            /* and before it, since the boot */
+static uint64_t g_between;         /* how many had been made when a top level last collected between two forms */
 static uint64_t g_trigger = FIRST; /* how many of those it takes for the next one */
 static uint64_t g_low;             /* with less room than this after a collection, the heap is full */
 static int g_full;                 /* the last collection left less than that */
+static int g_due;                  /* the next safe point collects, whether or not it is time */
+static unsigned g_held;            /* threads that are away in the middle of a sum in C: nothing is collected meanwhile */
 static uint64_t g_every, g_passed; /* collect at every g_every-th safe point, and how many have gone by */
 static uint64_t g_collections;
 
@@ -129,7 +133,7 @@ void lisp_heap_empty(void)
     g_bins = 0;
     g_large = NULL;
     g_free_words = g_large_words = 0;
-    g_since = 0;
+    g_since = g_made = g_between = 0;
 }
 
 /* How long an object of each type is: so many words, and for the types
@@ -317,6 +321,56 @@ void lisp_shorten(void *object, uint64_t length)
         words[i] = LISP_FREED;
     if (keeps < had)
         words[keeps] = lisp_header(LISP_FREE, had - keeps);
+}
+
+/* An object that a function made a moment ago, for itself, is given back:
+ * its memory is free from now on, where the collector would free it at
+ * the next safe point at the earliest. Nothing else may have seen the
+ * object: no other object, no stack and no variable holds it, and the
+ * caller forgets it here. It is for a function in C that makes one
+ * object after the other on its way and comes to no safe point: the
+ * printer made a copy and a string of digits for every long integer of a
+ * list, twice, and a long list filled the heap with them while its text
+ * would have fitted (issue #535).
+ *
+ * The object is as long as it was made: one that lisp_shorten has cut is
+ * not for here, since what it gave up would stay behind. When it is the
+ * last object of the heap, the heap ends before it again. Otherwise it is
+ * a free block, the first of its list, and the next object of its length
+ * is made in it.
+ *
+ * An object that was cut off the front of a long free block has the rest
+ * of that block behind it, as the first of the long ones (take). The two
+ * are one block again here. So objects that are given back in the order
+ * opposite to the one they were made in leave a long block as it was.
+ * Without that every integer of a list cut its string off the longest
+ * block anew, and a heap with one free block of 460 MiB had none of
+ * 240 MiB after four thousand of them. */
+void lisp_give_back(void *object)
+{
+    lisp *words = object, *behind;
+    uint64_t had = words_of(*words), bytes = had * sizeof(lisp);
+
+    if (!had || (*words & 0xff) == LISP_FREE || (uint64_t)(uintptr_t)(words + had) > g_next)
+        panic("lisp: %p was given back, and no object of the heap begins there", object);
+    for (uint64_t i = 0; i < had; i++)
+        words[i] = LISP_FREED;
+    behind = words + had;
+    if ((uint64_t)(uintptr_t)behind == g_next)
+        g_next = (uint64_t)(uintptr_t)words;
+    else {
+        if (behind == g_large) {
+            uint64_t more = lisp_length(behind[0]);
+
+            g_large = (lisp *)(uintptr_t)behind[1];
+            g_large_words -= more;
+            g_free_words -= more;
+            behind[0] = behind[1] = LISP_FREED;
+            had += more;
+        }
+        put_free(words, had);
+    }
+    g_since -= bytes < g_since ? bytes : g_since; /* as if it had not been made */
 }
 
 /* The memory that an object of any length could still be made in, in
@@ -524,22 +578,30 @@ __attribute__((aligned(1024))) static void look_into_the_waiting(void)
 }
 
 /* The free memory from start to end becomes one block, at the end of its
- * list: the lists come out with the lowest addresses first. */
-static lisp **free_run(uint64_t start, uint64_t end, lisp **last_large)
+ * list: the lists come out with the lowest addresses first. last[n] is
+ * where the list of the blocks of n words ends so far, and last[0] where
+ * the list of the long ones does. The short ones went to the front of
+ * their lists before, so the next objects were made in the highest free
+ * blocks of the heap: when a computation had left holes all over a long
+ * heap, the next short object that was kept lay at its far end, and the
+ * heap kept that length (issue #538; tools/memory.txt has such a
+ * computation). */
+static void free_run(uint64_t start, uint64_t end, lisp **last[BINS + 1])
 {
     lisp *block = (lisp *)(uintptr_t)start;
-    uint64_t words = (end - start) / sizeof(lisp);
+    uint64_t words = (end - start) / sizeof(lisp), list = words <= BINS ? words : 0;
 
-    if (words <= BINS) {
-        put_free(block, words);
-        return last_large;
-    }
     block[0] = lisp_header(LISP_FREE, words);
+    if (words < 2)
+        return; /* one word: in no list, and the next collection finds it */
     block[1] = 0;
-    *last_large = block;
-    g_large_words += words;
+    *last[list] = block;
+    last[list] = (lisp **)&block[1];
+    if (list)
+        g_bins |= 1ULL << words;
+    else
+        g_large_words += words;
     g_free_words += words;
-    return (lisp **)&block[1];
 }
 
 /* Walk the heap. An object that is marked stays, without its mark. Every
@@ -551,8 +613,11 @@ static lisp **free_run(uint64_t start, uint64_t end, lisp **last_large)
 static uint64_t sweep(void)
 {
     uint64_t at = VM_HEAP_BASE, run = 0, in_use = 0;
-    lisp **last_large = &g_large;
+    lisp **last[BINS + 1];
 
+    last[0] = &g_large;
+    for (unsigned n = 1; n <= BINS; n++)
+        last[n] = &g_bin[n];
     memset(g_bin, 0, sizeof g_bin);
     g_bins = 0;
     g_large = NULL;
@@ -567,7 +632,7 @@ static uint64_t sweep(void)
             *object = header & ~MARK_MASK;
             in_use += words * sizeof(lisp);
             if (run)
-                last_large = free_run(run, at, last_large);
+                free_run(run, at, last);
             run = 0;
         } else {
             if (!run)
@@ -605,6 +670,14 @@ __attribute__((aligned(4096))) uint64_t lisp_collect(void)
     const lisp *roots = (const lisp *)&lisp_roots;
     uint64_t before = g_next - VM_HEAP_BASE - g_free_words * sizeof(lisp), in_use;
 
+    if (g_held) {
+        /* A thread is away in the middle of a sum, with objects that nothing here finds (lisp_heap_hold):
+         * whoever asked gets the collection at the first safe point after that thread is back, and goes
+         * on without one until then. */
+        g_due = 1;
+        lisp_attention = 1;
+        return 0;
+    }
     lisp_reach(LISP_NIL);
     for (unsigned i = 0; i < sizeof lisp_roots / sizeof(lisp); i++)
         lisp_reach(roots[i]);
@@ -634,8 +707,10 @@ __attribute__((aligned(4096))) uint64_t lisp_collect(void)
      * not the room for that much. When the heap is full, a computation is about to be stopped, and a
      * quarter of what room there is has to do for what it does on its way out. */
     g_collections++;
+    g_made += g_since;
     g_since = 0;
     g_passed = 0;
+    g_due = 0;
     g_full = room() < g_low;
     g_trigger = in_use < FIRST ? FIRST : in_use;
     if (g_trigger > room() / 2)
@@ -648,15 +723,79 @@ __attribute__((aligned(4096))) uint64_t lisp_collect(void)
 /* The evaluator is at a safe point: everything it holds can be found.
  * Collect, if enough has been made since the last time, or if every nth
  * safe point is to collect. Says 0 when that was done and the heap is full
- * all the same, which is for the evaluator to make an error of. */
+ * all the same, which is for the evaluator to make an error of. Says -1
+ * when a thread is away in the middle of a sum (lisp_heap_hold) and the
+ * collection can wait no longer: nothing was collected, and the caller is
+ * to give its turn up and ask again, so that it makes nothing more until
+ * then. */
 int lisp_heap_safe_point(void)
 {
     if (g_every)
         lisp_attention = 1; /* the next safe point is to count as well */
-    if (g_since < g_trigger && (!g_every || ++g_passed < g_every))
+    if (!g_due && g_since < g_trigger && (!g_every || ++g_passed < g_every))
         return 1;
+    if (g_held) {
+        /* A thread is away in the middle of a long sum, and a collection would free what it holds: the
+         * collection waits for it. The other threads go on without one until twice as much has been made
+         * as it takes, which is room that the last collection saw (g_trigger is half of it at most).
+         * After that a thread gives its turn up. That somebody asked for a collection meanwhile holds
+         * nobody up: a listener asks before every prompt, and the thread of the windows, which is the
+         * one that hears Ctrl-C for a sum in a window, waited for the sum with it. */
+        if (!g_every && g_since < 2 * g_trigger)
+            return 1;
+        return -1;
+    }
+    if (g_due) {
+        /* Somebody asked for a collection while a thread was away in a sum (lisp_collect), a top level
+         * between two forms or the end of an exit that a full heap began. A heap that is full all the
+         * same is not said here: it is said when more has been made, so that whoever handled a full
+         * heap is not stopped again at once for having handled it. */
+        lisp_collect();
+        return 1;
+    }
     lisp_collect();
     return !g_full;
+}
+
+/* A thread in the middle of a sum in C gives the runtime to another
+ * (lisp_thread_turn, thread.c): by 1 before it does, by -1 when it has
+ * the runtime back. It holds objects in its variables that the collector
+ * knows nothing of, so for as long as any thread is away like that,
+ * nothing is collected (lisp_collect, lisp_heap_safe_point). The objects
+ * themselves stay where they are: none ever moves, and nobody else has
+ * seen them. A thread that makes little meanwhile is not held up by this:
+ * only when twice as much has been made as it takes for a collection does
+ * a thread wait for the sum, as every thread did for all of it before
+ * (issue #533). */
+void lisp_heap_hold(int by)
+{
+    g_held += (unsigned)by;
+}
+
+/* For a top level that is between two forms: collect, when the forms
+ * since it last did so here have made a quarter or more of what the last
+ * collection left in use. Says whether it did. The collector's own time
+ * comes when as much again has been made as is in use, and until then
+ * what a form left lies where it was made: whatever the next forms make
+ * and keep, a variable, a thread, a window, goes behind it, and the heap
+ * gives its end back only as far as nothing lies there. One vector that
+ * was kept after a computation of 16 MiB held the heap that much longer,
+ * and the world was saved that long (issue #538). Between two forms a top
+ * level holds nothing of the form before, and a person has not typed the
+ * next one yet.
+ *
+ * What counts is all that the forms made, also what was made before a
+ * collection of the collector's own: that one comes in the middle of a
+ * form, where the form still holds what is garbage at its end. */
+int lisp_collect_between(void)
+{
+    uint64_t collections = g_collections;
+
+    if (!g_due && g_made + g_since - g_between < g_trigger / 4)
+        return 0;
+    lisp_collect(); /* which only says that one is due while a thread is away in a sum (lisp_heap_hold) */
+    g_between = g_made;
+    return g_collections != collections;
 }
 
 /* Is every nth safe point to collect? For a safe point that returns before

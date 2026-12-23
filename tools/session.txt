@@ -176,8 +176,6 @@ error: interrupted from the keyboard
 error: interrupted from the keyboard
 > *sum*
 (NIL 4194306)
-> (plusp (cl::%collect))                                                 ; what the sums left is freed here, before anything is made behind it
-T
 > (list (fact 5) 'still 'here)
 (120 STILL HERE)
 > (defvar *threads* (length (clara:all-threads)))
@@ -203,6 +201,41 @@ SPINNING
 T
 > (clara:join-thread *spinner*)
 error: the thread #<THREAD "spinner"> was stopped
+> (let* ((seen 0)                                                        ; while one thread works out a long product, the others
+         (watcher (clara:make-thread                                     ; have their turns (#533): this one counts the ticks of
+                   (lambda ()                                            ; the clock that it sees, and before, it saw none until
+                     (let ((last 0))                                     ; the product was done
+                       (loop (let ((now (get-internal-real-time)))
+                               (unless (= now last) (setq last now seen (1+ seen)))))))
+                   :name "watcher"))
+         (answer (do ((bits 100000 (* bits 2))) ((> bits 2000000) 'never)
+                   (let ((long (1- (ash 1 bits))) (before seen))
+                     (* long long)
+                     (when (> (- seen before) 8) (return 'seen))))))
+    (clara:destroy-thread watcher)
+    (ignore-errors (clara:join-thread watcher))
+    answer)
+SEEN
+> (let* ((maker (clara:make-thread (lambda () (loop (make-list 1000))) :name "maker")) ; what the product holds meanwhile is not
+         (long (1- (ash 1 400000)))                                      ; collected, however much the others make, and a
+         (square (* long long))                                          ; thread that makes much waits for the product
+         (size (cl::%room)))
+    (clara:destroy-thread maker)
+    (ignore-errors (clara:join-thread maker))
+    (list (= square (1+ (- (ash 1 800000) (ash 1 400001)))) (< size 65536)))
+(T T)
+> (let* ((started nil) (done 0) (heard nil)                              ; Ctrl-C in a window comes from another thread, and a
+         (summer (clara:make-thread                                      ; product hears it in the middle; then the collector
+                  (lambda ()                                             ; runs again
+                    (let ((long (1- (ash 1 800000))))
+                      (handler-case (progn (setq started t) (loop (* long long) (incf done)))
+                        (clara:keyboard-interrupt () (setq heard t)))))
+                  :name "summer")))
+    (loop until started do (clara:thread-yield))
+    (clara:interrupt-thread summer)
+    (clara:join-thread summer)
+    (list heard done (plusp (cl::%collect))))
+(T 0 T)
 > (clara:wait-event (clara:make-event))
 ^C
 error: interrupted from the keyboard
@@ -1518,6 +1551,17 @@ OK
 ^M sendkey ctrl-c
 ^T (k)
 (STOPPED T)
+> (defvar *summed* nil)
+*SUMMED*
+> (defun sum () (k) (let ((long (1- (ash 1 2097152)))) (setq *summed* (plusp (* long long)))))  ; one product, of seconds
+SUM
+> (list 'summing (clara:wait-event *seen* 60000))                       ; during a long sum the other threads run: the one
+^T (sum)
+(SUMMING T)
+> (list 'stopped (clara:wait-event *seen* 60000) *summed*)              ; of the windows hears Ctrl-C, and the sum stops
+^M sendkey ctrl-c
+^T (k)
+(STOPPED T NIL)
 > (pointer-at 696 76 0)
 ^M mouse_move 676 46
 OK
@@ -1659,7 +1703,7 @@ OK
 ^T (k))
 (T OK T T)
 > (clara.terminal:history)                                               ; what was read in a window, the newest line first
-("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(busy)" "(k)")
+("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(sum)" "(k)" "(busy)" "(k)")
 > (defvar *window* (clara.windows:open-window "A picture" 200 120 :x 500 :y 400))
 *WINDOW*
 > (list (picture (clara.windows:window-surface *window*)) (clara.windows:show *window*) (clara.windows:show *window*)

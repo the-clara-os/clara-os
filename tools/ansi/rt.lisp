@@ -129,11 +129,6 @@
                                 "fail")
                 (clara:keyboard-interrupt () "timeout")
                 (serious-condition (c)
-                  ;; A heap that was full stays nearly full until the kernel collects again, and until
-                  ;; then the kernel refuses whatever is long, the words of the next tests' errors too
-                  ;; (#491). What this test held is garbage by now, so collect here.
-                  (when (typep c 'storage-condition)
-                    (cl::%collect))
                   (setq detail (or (ignore-errors (princ-to-string c)) "a condition that cannot be printed"))
                   "error"))))
     (setq *deadline* nil)

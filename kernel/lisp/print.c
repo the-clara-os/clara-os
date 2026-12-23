@@ -137,7 +137,8 @@ static void put_number(struct printer *p, uint64_t n, unsigned base)
 }
 
 /* The digits of an integer in a base, with its sign before them. Those of
- * a bignum are worked out into a string first (integer.c). */
+ * a bignum are worked out into a string first, which is given back when
+ * they are written (integer.c). */
 static void put_integer(struct printer *p, lisp x, unsigned base)
 {
     int64_t n = lisp_is_fixnum(x) ? lisp_fixnum_value(x) : lisp_integer_sign(x);
@@ -146,12 +147,8 @@ static void put_integer(struct printer *p, lisp x, unsigned base)
         put_char(p, '-');
     if (lisp_is_fixnum(x))
         put_number(p, n < 0 ? -(uint64_t)n : (uint64_t)n, base);
-    else {
-        lisp digits = lisp_integer_digits(x, base);
-
-        for (uint64_t i = 0; digits != LISP_NIL && i < lisp_length(lisp_as_string(digits)->header); i++)
-            put_char(p, (uint8_t)lisp_as_string(digits)->chars[i]);
-    }
+    else
+        lisp_integer_put(x, base, p->put, p->to); /* after failing nothing is written, and the error is under way */
 }
 
 /* An integer or a ratio in the base that *PRINT-BASE* names: a ratio is
