@@ -692,6 +692,10 @@
 ;; SYMBOL-MACROLETs, and nothing else, no variable and no function, which
 ;; have no values yet.
 (defun c-macrolet (form env)
+  (convert-body (cddr form) (macrolet-env form env)))
+
+;; What ENV has in sight inside the MACROLET that FORM is.
+(defun macrolet-env (form env)
   (let ((inner (copy-env env))
         (outside (make-env :functions (remove-if-not (lambda (entry) (consp (cdr entry))) (env-functions env))
                            :variables (remove-if-not (lambda (entry) (consp (cdr entry))) (env-variables env)))))
@@ -702,12 +706,16 @@
                            (clara.unsafe:make-compiled-function
                             (generate (convert-expander name (cadr definition) (cddr definition) outside))))
                     (env-functions inner)))))
-    (convert-body (cddr form) inner)))
+    inner))
 
 ;; SYMBOL-MACROLET: each name stands for its form in the body, where it is
 ;; evaluated and where it is set. Nothing is made for it: the name is in
 ;; sight as a variable that is a form, until something binds it again.
 (defun c-symbol-macrolet (form env)
+  (convert-body (cddr form) (symbol-macrolet-env form env)))
+
+;; What ENV has in sight inside the SYMBOL-MACROLET that FORM is.
+(defun symbol-macrolet-env (form env)
   (let ((inner (copy-env env)) (specials (body-specials (cddr form))))
     (dolist (binding (cadr form))
       (let ((name (if (consp binding) (car binding) nil)))
@@ -717,7 +725,7 @@
           (problem :program "~S cannot be the name of a symbol macro and a special variable of the same body" name))
         (setf (env-variables inner)
               (cons (list* name :symbol-macro (cadr binding)) (env-variables inner)))))
-    (convert-body (cddr form) inner)))
+    inner))
 
 ;; Where the stack is as deep as the values of a form are many, no jump
 ;; can leave: the forms there are behind a barrier.
@@ -1565,22 +1573,112 @@
       (funcall *translator* code))
     (clara.unsafe:make-compiled-function code)))
 
-;; The values of a form, like EVAL, with the form compiled first. A PROGN
-;; is taken a form at a time, and so is what a macro makes of the form:
-;; each is evaluated before the next is compiled, so that a DEFVAR or a
-;; DEFMACRO counts for the forms after it, as it does in a file.
+;; The values of a form, like EVAL, with the form compiled first. The
+;; forms at the top level are taken one at a time, as the forms of a file
+;; are (issue #627): the forms of a PROGN, of an EVAL-WHEN that says
+;; :EXECUTE, of a LOCALLY, a MACROLET and a SYMBOL-MACROLET, and what a
+;; macro makes of the form. Each is evaluated before the next is compiled,
+;; so that a DEFVAR or a DEFMACRO counts for the forms after it.
+;;
+;; This function calls the code of a form itself, and has the form as
+;; its one parameter: that is what the debugger shows of a form from a
+;; prompt. The forms inside a MACROLET, a SYMBOL-MACROLET or a LOCALLY
+;; with declarations go through EVALUATE-INSIDE.
 (defun evaluate (form)
-  (cond ((and (consp form) (eq (car form) 'progn))
-         (let ((values (list nil)))
-           (dolist (part (cdr form))
-             (setq values (multiple-value-list (evaluate part))))
-           (values-list values)))
-        ((and (consp form) (symbolp (car form)) (not (assoc (car form) *special-forms*)))
-         (multiple-value-bind (expansion expanded) (macroexpand-1 form)
-           (if expanded
-               (evaluate expansion)
-               (funcall (compile-lambda (list 'lambda nil form))))))
-        (t (funcall (compile-lambda (list 'lambda nil form))))))
+  (multiple-value-bind (parts wrappers env taken) (top-level-parts form nil nil)
+    (cond ((and taken wrappers)
+           (evaluate-inside parts wrappers env))
+          (taken
+           (let ((values (list nil)))
+             (dolist (part parts)
+               (setq values (multiple-value-list (evaluate part))))
+             (values-list values)))
+          ((and (consp form) (symbolp (car form)) (not (assoc (car form) *special-forms*)))
+           (multiple-value-bind (expansion expanded) (macroexpand-1 form)
+             (if expanded
+                 (evaluate expansion)
+                 (funcall (compile-lambda (list 'lambda nil form))))))
+          (t (funcall (compile-lambda (list 'lambda nil form)))))))
+
+;; The same for forms that stand inside MACROLET, SYMBOL-MACROLET and
+;; LOCALLY forms at the top level. WRAPPERS has those forms, each without
+;; its body and the outermost first. ENV has what they put in sight, or
+;; is NIL when all of them are LOCALLY forms. The compiler gets each form
+;; inside those forms again.
+(defun evaluate-inside (parts wrappers env)
+  (let ((values (list nil)))
+    (dolist (part parts)
+      (setq values
+            (multiple-value-list
+             (multiple-value-bind (inner-parts inner-wrappers inner-env taken) (top-level-parts part wrappers env)
+               (cond (taken
+                      (evaluate-inside inner-parts inner-wrappers inner-env))
+                     ((and (consp part) (symbolp (car part)) (not (assoc (car part) *special-forms*)))
+                      (multiple-value-bind (expansion expanded) (macroexpand-1 part (if env (environment env)))
+                        (if expanded
+                            (evaluate-inside (list expansion) wrappers env)
+                            (funcall (compile-lambda (list 'lambda nil (wrapped part wrappers)))))))
+                     (t (funcall (compile-lambda (list 'lambda nil (wrapped part wrappers))))))))))
+    (values-list values)))
+
+;; The forms that a form at the top level holds, and the wrappers and the
+;; ENV for them. The fourth value says that the form is one that holds
+;; forms at the top level. A PROGN does, as before. A form of the four
+;; others does when it is correct: one that is not goes to the compiler
+;; whole, and fails in its usual words.
+(defun top-level-parts (form wrappers env)
+  (let ((head (if (consp form) (car form))))
+    (cond ((eq head 'progn)
+           (values (cdr form) wrappers env t))
+          ((not (and (member head '(eval-when locally macrolet symbol-macrolet)) (ends-in-nil-p form)))
+           (values nil wrappers env nil))
+          ((eq head 'eval-when)
+           (cond ((not (and (consp (cdr form)) (ends-in-nil-p (cadr form))))
+                  (values nil wrappers env nil))
+                 ((or (member :execute (cadr form)) (member 'eval (cadr form)))
+                  (values (cddr form) wrappers env t))
+                 (t (values nil wrappers env t))))
+          ((eq head 'locally)
+           (multiple-value-bind (declarations body) (declarations-first (cdr form))
+             (values body
+                     (if declarations (append wrappers (list (cons 'locally declarations))) wrappers)
+                     env t)))
+          ((consp (cdr form))
+           (multiple-value-bind (declarations body) (declarations-first (cddr form))
+             (let* ((wrapper (list* head (cadr form) declarations))
+                    (inner (wrapper-env wrapper (or env (make-env)))))
+               (if inner
+                   (values body (append wrappers (list wrapper)) inner t)
+                   (values nil wrappers env nil)))))
+          (t (values nil wrappers env nil)))))
+
+;; A form inside its wrappers.
+(defun wrapped (form wrappers)
+  (dolist (wrapper (reverse wrappers) form)
+    (setq form (append wrapper (list form)))))
+
+(defun ends-in-nil-p (list)
+  (loop
+    (cond ((null list) (return t))
+          ((atom list) (return nil)))
+    (setq list (cdr list))))
+
+;; The declarations that a body begins with, and the forms after them.
+(defun declarations-first (body)
+  (let ((declarations nil))
+    (loop
+      (if (and (consp body) (consp (car body)) (eq (car (car body)) 'declare))
+          (setq declarations (cons (car body) declarations)
+                body (cdr body))
+          (return (values (reverse declarations) body))))))
+
+;; What a MACROLET or a SYMBOL-MACROLET without its body puts in sight, or
+;; NIL when the form is not correct.
+(defun wrapper-env (wrapper env)
+  (handler-case (if (eq (car wrapper) 'macrolet)
+                    (macrolet-env wrapper env)
+                    (symbol-macrolet-env wrapper env))
+    (error () nil)))
 
 ;;; The listing of a compiled function, for DISASSEMBLE
 

@@ -4408,21 +4408,33 @@
       (case (car options)
         (:initarg (setq initarg (cadr options)))
         (:initform (setq default `(lambda () ,(cadr options))))
-        ((:reader :accessor :type :documentation))
+        ((:reader :writer :accessor :type :documentation))
         (t (error "DEFINE-CONDITION with the slot option ~S, which is not here yet"
                   (car options)))))
     `(list ',name ',initarg ,default)))
 
+;; The readers of a slot before the object system is loaded: each is an
+;; ordinary function, as the readers of the language's own conditions
+;; are. Nothing writes a slot then.
 (defun %slot-readers (slot)
   (let ((readers nil))
     (do ((options (if (consp slot) (cdr slot)) (cddr options))) ((null options) readers)
+      (if (eq (car options) :writer)
+          (error "DEFINE-CONDITION with the slot option :WRITER, which is not here yet"))
       (if (member (car options) '(:reader :accessor))
           (setq readers (cons `(defun ,(cadr options) (condition)
                                  (%slot condition ',(car slot)))
                               readers))))))
 
+;; Once the object system is loaded (lisp/clos.lisp), each :READER,
+;; :WRITER and :ACCESSOR of a slot is a method of a generic function, as
+;; DEFCLASS makes one for a slot of a class (issue #628). The object
+;; system gives two forms, %CONDITION-ACCESSORS: the first refuses a name
+;; that has an ordinary function, before anything changes, and the second
+;; makes the methods.
 (defmacro define-condition (name parents slots &rest options)
-  (let ((report nil) (defaults nil))
+  (let ((report nil) (defaults nil)
+        (methods (if (fboundp '%condition-accessors) (%condition-accessors name slots))))
     (dolist (option options)
       (cond ((eq (car option) :report)
              (setq report (if (or (stringp (cadr option)) (symbolp (cadr option)))
@@ -4439,11 +4451,12 @@
              (error "DEFINE-CONDITION with ~S, which is not here yet" (car option)))))
     `(progn
        (%no-declaration ',name 'define-condition)
+       ,@(if methods (list (car methods)))
        (%put ',name '%condition
              (list ',(or parents '(condition)) ,@(mapcar #'%slot-form slots)))
        (%put ',name '%report ,report)
        (%put ',name '%default-initargs (list ,@defaults))
-       ,@(mapcan #'%slot-readers slots)
+       ,@(if methods (cdr methods) (mapcan #'%slot-readers slots))
        ',name)))
 
 ;; The types that Common Lisp begins with, as far as the substrate signals
@@ -9420,16 +9433,21 @@
     t))
 
 ;; (require "name" "file.lisp") loads the file, or each file of a list,
-;; unless the module is provided already. Without a file REQUIRE has
-;; nowhere to look for a module that is not there, and says so.
+;; unless the module is provided already. Without a file REQUIRE asks the
+;; functions of CLARA:*MODULE-PROVIDER-FUNCTIONS*, each with the name as
+;; a string, in their order, until one answers true: that function loaded
+;; the module. ASDF puts a function there that loads the system of the
+;; name. When none answers true, REQUIRE has nowhere to look for the
+;; module, and says so.
 (defun require (module-name &optional pathname-list)
   (let ((name (string module-name)))
     (unless (member name *modules* :test #'string=)
-      (if (null pathname-list)
-          (error "REQUIRE finds no module ~A: nothing has provided it, and REQUIRE got no file to load it from"
-                 name))
-      (dolist (file (if (listp pathname-list) pathname-list (list pathname-list)))
-        (load file)))
+      (cond (pathname-list
+             (dolist (file (if (listp pathname-list) pathname-list (list pathname-list)))
+               (load file)))
+            ((some (lambda (provider) (funcall provider name)) clara::*module-provider-functions*))
+            (t (error "REQUIRE finds no module ~A: nothing has provided it, and REQUIRE got no file to load it from"
+                      name))))
     nil))
 
 ;;; The variables of a prompt
@@ -9464,7 +9482,13 @@
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
           volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
-          read-as-written read-typed provide-pretty-printer with-standard-reader))
+          read-as-written read-typed provide-pretty-printer with-standard-reader *module-provider-functions*))
+
+;; The functions that REQUIRE asks for a module that nothing provided and
+;; that has no file: each gets the name of the module as a string, and
+;; answers true when it loaded the module. SBCL, Clozure CL and Mezzano
+;; have a variable of this name, and ASDF knows it.
+(defvar *module-provider-functions* nil)
 
 ;; Where this machine is, for the time of day: how many hours its place is
 ;; behind Greenwich, as DECODE-UNIVERSAL-TIME counts a time zone, 5 for New

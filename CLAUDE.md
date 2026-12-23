@@ -381,6 +381,23 @@ Rules:
   in `lisp_values` or in `g_unwind`. An exit that is over leaves nothing
   in `g_unwind`: the collector looks there, and a clause that stayed held
   on to its function and to all that the function's symbols lead to.
+- EVAL and LOAD take the forms at the top level one at a time since 0.0.265
+  (issue #627). These are the forms of a PROGN, an EVAL-WHEN with
+  `:execute`, a LOCALLY, a MACROLET and a SYMBOL-MACROLET, and the expansion
+  of a macro. `evaluate` in lisp/compiler.lisp does it for the two, and
+  `top-level-parts` says which forms a form holds.
+  - `evaluate` compiles each form inside its MACROLET, SYMBOL-MACROLET and
+    LOCALLY forms again (`wrapped`). A form of the four types that is not
+    correct goes to the compiler whole, and fails in its usual words.
+  - `evaluate` itself calls the code of a form. A function between the two
+    puts a frame into each backtrace, and the debugger entries of
+    tools/session.txt count the frames.
+  - `%compile-top-level` in lisp/boot.lisp has the same steps for
+    COMPILE-FILE. A change to the steps of one is a change to the two.
+  - The entries for EVAL are in tools/language.txt, which SBCL also answers.
+    The entry for LOAD is in tools/session.txt, after the entry for a
+    compiled file of form 1. It loads a source, the same source with
+    `:print`, and its compiled file.
 - A macro that compiled code makes is a function of the kind LISP_MACRO
   whose code is a compiled function of the whole form and of the
   environment that the form stands in (`convert-expander` in
@@ -2550,6 +2567,21 @@ Rules:
   asks `marker-of` (lisp/format.lisp). Do not read the variable at a
   third place. A value that is no float type means SINGLE-FLOAT, and
   nothing signals an error for it.
+- `~E` writes the subsequent power of ten when the digits of a float round
+  up to it (issue #635, 0.0.264). `(format nil "~,2e" 9.996)` is
+  `"1.00e+1"`, and SBCL writes `"10.00e+0"`. `fraction-text`
+  (lisp/format.lisp) gives a fifth value when the digits rounded up.
+  `exponential` gets the power and the room of the field after it has that
+  value. `~G` does the same where it writes as `~E` does. A directive that
+  asks for no digit at all, `~,0,,0E`, stays as SBCL writes it.
+  - The digits of such a float begin with 95 or more. An entry of
+    tools/format.txt has no such float for `~E` or `~G`, because SBCL
+    answers that file too. Chance gives the `~E` and `~G` pieces no such
+    float (`any-float-with-a-power`, lisp/host/tests.lisp).
+  - The checks for these floats ask lisp/format.lisp alone. Chance writes
+    4,000 floats near a power of ten. Each text must be the text of SBCL for
+    the float, or for the power of ten when the float rounds up.
+    tools/session.txt has the entry for a kernel.
 - A text of the self-test (`evaluations`, kernel/lisp/lisp.c) has two
   rules since 0.0.256.
   - It gives the same answer in a world with lisp/boot.lisp only and in
@@ -4649,6 +4681,15 @@ Rules:
   `*loaded*`, a variable of the world's like any other. What a start says
   of packages goes through `clara.system::tell`, so the report has it,
   and begins with `packages: `.
+- What a package brings into a world leaves with it (0.0.267, for ASDF).
+  `bring` records the packages of the language that the files made, and what
+  they added to `*FEATURES*`, to `*MODULES*` and to
+  `clara:*module-provider-functions*` (`added`). `unload` deletes the
+  packages with `delete-packages`, which deletes a package that uses another
+  one before that one. `take-back` removes the three additions. A package of
+  the language stays only when a package that is not the package's uses it,
+  and Parker says so. The package `kit` of the host tests makes two packages
+  of the language, a feature, a module and a function for REQUIRE.
 - The tests of Parker (lisp/host/tests.lisp, "Parker"). `published` is
   what a web server has of a source, signed with the tests' key, or wrong
   in the ways its options say; `installed-tree` what a disk has of a
@@ -4681,6 +4722,25 @@ Rules:
   in the first line of its file `package`, and a machine that has the
   package takes a change only when that number is higher
   (`clara.parker:update`).
+- ASDF is the package `asdf` (packages/asdf, for issue #358). Do not edit
+  packages/asdf/asdf.lisp. `python3 -I tools/asdf-port.py <asdf.lisp>
+  packages/asdf/asdf.lisp` makes it from the file that the ASDF project
+  publishes. `EDITS` in that tool lists each change with its reason. The
+  file of the ASDF project is not in the repository.
+  - The tool stops when a change does not find its text, and when the file
+    is not the version that `VERSION` and `SHA256` name. For a new version
+    of ASDF, change those two, correct each change that stops, and give
+    packages/asdf/package the new version.
+  - ASDF supports Mezzano, and most changes put `clara` beside `mezzano` in
+    a feature test. For UIOP, ClaraOS is an operating system of its own
+    (`:os-clara`) and not a Unix. Thus UIOP deletes a directory tree in
+    Lisp, and runs no `rm`.
+  - REQUIRE asks the functions of `clara:*module-provider-functions*` for a
+    module that nothing provided (lisp/boot.lisp, 0.0.267). ASDF puts
+    `module-provide-asdf` there.
+  - tools/network.txt installs the package from the web server of the test.
+    It loads a system with a dependency from `/home/common-lisp/`, and it
+    takes the package out again before the upgrade.
 - Ares, the web browser (lisp/ares.lisp, the package CLARA.ARES, Julio's
   issue #44; DESIGN.md has what was decided). It is an application in a
   file, installed by the last lines of lisp/terminal.lisp like Emma, so
@@ -5207,6 +5267,24 @@ Rules:
     not given before it looks at the slots. A change to how a
     condition is made goes through MAKE-CONDITION: ERROR, SIGNAL, WARN
     and CERROR call it.
+  - After the system loads lisp/clos.lisp, DEFINE-CONDITION makes a method
+    for each `:reader`, `:writer` and `:accessor` of a slot (issue #628,
+    0.0.266). The macro asks `%condition-accessors` (lisp/clos.lisp, under
+    `#+clara`) for two forms. The first form refuses a name that has an
+    ordinary function, before the macro changes a property
+    (`refuse-accessors`). The second form makes the methods with the
+    functions of DEFCLASS (`define-condition-accessors`, `accessor-forms`,
+    `define-accessors`). A second definition of a type removes the methods
+    of the first.
+  - Before the system loads lisp/clos.lisp, a reader is an ordinary function
+    and `:writer` is an error. The conditions of lisp/boot.lisp,
+    lisp/compiler.lisp, lisp/native.lisp and lisp/clos.lisp are from that
+    time, and TYPE-ERROR-DATUM stays an ordinary function.
+  - The entries are in tools/language.txt, which SBCL also answers. SBCL
+    defines the first reader of a definition that it then refuses, thus the
+    entry for a refusal that changes nothing is in tools/session.txt. The
+    host tests ask `define-condition-accessors` and `refuse-accessors`
+    alone.
   - DEFTYPE keeps a function of `&rest` that binds the parameters with
     DESTRUCTURING-BIND. `starred-parameters` in lisp/clos.lisp writes
     `'*` after a parameter that can be left out, in a list inside the
@@ -5793,9 +5871,10 @@ Rules:
   change's doing, and read its list of the slowest tests for one that
   comes near twenty.
   A test with floats that chance makes is a trap of the same type.
-  FORMAT.E.26 writes 20 such floats with `~E`, and it fails in
-  approximately one run in three since 0.0.249 (issue #635). When the
-  job fails for this test only, start the job again.
+  FORMAT.E.26 writes 20 such floats with `~E`, and it failed in
+  approximately one run in three from 0.0.249 to 0.0.263 (issue #635).
+  To find the rate of such a test, run its body 300 times in the
+  program from one state of RANDOM.
   A test that fills the heap. Eight tests ended with a
   STORAGE-CONDITION until 0.0.258, because SUBTYPEP filled the heap
   (issue #490). After a full heap the

@@ -3514,6 +3514,31 @@
         (setf (class-documentation new) documentation))
       new)))
 
+;;; The readers and the writers of a condition
+;;;
+;;; DEFINE-CONDITION makes a method for each :READER, :WRITER and
+;;; :ACCESSOR of a slot, as DEFCLASS does (issue #628). Thus a class and a
+;;; type of condition can have a reader of one name, and a program can
+;;; write methods of its own for that name. The conditions that are
+;;; defined before this file is loaded keep their ordinary functions:
+;;; the readers of the language's own conditions, TYPE-ERROR-DATUM for one.
+
+;; A name that has an ordinary function cannot be the name of a reader
+;; or a writer: DEFINE-CONDITION asks before it changes anything.
+(defun refuse-accessors (names)
+  (dolist (name names)
+    (refuse-function name)))
+
+;; The methods for the slots of a type of condition. ACCESSORS is what
+;; ACCESSOR-FORMS makes for DEFCLASS. A type that is defined again loses
+;; the methods of its definition before.
+(defun define-condition-accessors (type accessors)
+  (let ((class (if accessors (find-class type) (get type '%class))))
+    (when class
+      (forget-accessors class)
+      (define-accessors class accessors))
+    type))
+
 ;;; What the language itself defines with them
 
 (define-condition unbound-slot (cell-error simple-condition)
@@ -4877,6 +4902,14 @@
 (defun cl::%object-text (object)
   (with-output-to-string (stream)
     (print-object object stream)))
+
+;; The two forms that DEFINE-CONDITION puts into its expansion for the
+;; readers and the writers of its slots (lisp/boot.lisp, issue #628).
+#+clara
+(defun cl::%condition-accessors (type slots)
+  (let ((forms (mapcan #'accessor-forms slots)))
+    (list `(refuse-accessors ',(mapcar (lambda (form) (cadr (cadr form))) forms))
+          `(define-condition-accessors ',type (list ,@forms)))))
 
 ;; Whether a symbol is the name of a type: one of DEFTYPE's, of a class,
 ;; or one that the language gives. PROCLAIM asks, which does not make

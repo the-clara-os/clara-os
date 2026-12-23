@@ -120,6 +120,14 @@ FOREVER
 error: the stack is full: the forms are nested too deep, or a function calls itself without end
 > (define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)))
 LOW-FUEL
+> (progn (defun plain-reader (x) x)                                        ; a reader of a condition is a method, and
+         (list (typep #'fuel-left 'generic-function)                       ; DEFINE-CONDITION refuses a name that has an
+               (handler-case (eval '(define-condition refused-fuel (error) ; ordinary function before it changes anything
+                                      ((left :initarg :left :reader fine-reader :reader plain-reader))))
+                 (program-error (c) (princ-to-string c)))
+               (fboundp 'fine-reader) (handler-case (make-condition 'refused-fuel) (error () :no-type))
+               (fmakunbound 'plain-reader)))
+(T "PLAIN-READER is an ordinary function or a macro: FMAKUNBOUND takes it away first" NIL :NO-TYPE PLAIN-READER)
 > (defclass tank () ((level :initarg :level :initform 0 :accessor level) (name :initarg :name :reader tank-name)))
 #<STANDARD-CLASS TANK>
 > (defgeneric drain (thing amount))
@@ -221,6 +229,8 @@ and from a function
 THIS is one
 2 and 3
 (4)
+> (format nil "~,2e|~,2,,0e|~,2,,-1e|~,2g|~10,2,1,,'*e|~6e" 9.996 9.992084e17 9.996 9.996e9 9.996e-10 9.9996)
+"1.00e+1|0.10e+19|0.01e+3|1.00e+10|   1.00e-9|1.0e+1"
 > (format nil "~@? tr~:@P, ~:*~A and ~A" (formatter "~D") 1 2)
 "1 try, 1 and 2"
 > (handler-case (error "~D file~:P ~:[could not~;could~] be read: ~{~A~^, ~}" 2 nil '("a" "b")) (error (c) (format nil "~A" c)))
@@ -959,6 +969,17 @@ NIL
          (let ((*read-base* 16)) (load "/deep/er/old.fasl"))
          (prog1 *old-form* (delete-file "/deep/er/old.fasl") (unintern '*old-form*)))
 10
+> (progn (with-open-file (out "/deep/er/when.lisp" :direction :output :if-exists :supersede) ; LOAD takes the forms in an EVAL-WHEN
+           (write-line "(eval-when (:load-toplevel :execute) (defmacro when-six () 6) (defparameter *when-six* (when-six)))" out) ; and in a
+           (write-line "(macrolet ((seven () 7)) (defmacro when-seven () (seven)) (defparameter *when-seven* (when-seven)))" out)) ; MACROLET
+         (prog1 (list (load "/deep/er/when.lisp") *when-six* *when-seven*                                 ; one at a time (#627)
+                      (with-output-to-string (*standard-output*) (load "/deep/er/when.lisp" :print t))
+                      (load (compile-file "/deep/er/when.lisp")) *when-six* *when-seven*)
+           (delete-file "/deep/er/when.lisp") (delete-file "/deep/er/when.fasl")
+           (mapc #'unintern '(*when-six* *when-seven* when-six when-seven))))
+(T 6 7 "; *WHEN-SIX*
+; *WHEN-SEVEN*
+" T 6 7)
 > (let ((none (make-array 0 :element-type nil)) (some (make-array 3 :element-type nil))) ; a vector of the element type NIL is a
     (list none (stringp none) (simple-string-p some) (typep some 'string) (type-of none) ; string, and holds no character (#613)
           (string= none "") (equal none "") (concatenate 'string none "ab") (eq (string none) none)
@@ -1259,6 +1280,12 @@ NIL
           (handler-case (require "never") (error (c) (princ-to-string c)))
           (multiple-value-list (with-compilation-unit (:override t) (values-list *modules*) (values 1 2)))))
 (NIL NIL ("BRICK") T NIL ("BRICK") :ANOTHER-NAME "REQUIRE finds no module never: nothing has provided it, and REQUIRE got no file to load it from" (1 2))
+> (let ((asked nil) (clara:*module-provider-functions* clara:*module-provider-functions*)) ; REQUIRE asks the functions of
+    (push (lambda (name) (push (list :second name) asked) (string= name "mortar")) clara:*module-provider-functions*) ; that list in
+    (push (lambda (name) (push (list :first name) asked) nil) clara:*module-provider-functions*) ; their order, each with
+    (list (require "mortar") (handler-case (require :mortar) (error () :no-module))              ; the name as a string
+          (reverse asked) (length clara:*module-provider-functions*)))
+(NIL :NO-MODULE ((:FIRST "mortar") (:SECOND "mortar") (:FIRST "MORTAR") (:SECOND "MORTAR")) 2)
 > (list (probe-file "/deep/er/../er/brick.lisp") (directory "/deep/other/../er/b*.lisp") ; a .. goes with the directory
         (handler-case (probe-file "/../deep") (file-error (c) (file-error-pathname c)))   ; before it
         (merge-pathnames "../b.txt" "/a/c/d.txt")
