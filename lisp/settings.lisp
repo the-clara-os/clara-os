@@ -65,14 +65,20 @@
   (format nil "~S" value))
 
 ;; A time zone is so many hours behind Greenwich, and ahead of it when the
-;; number is less than nought (CLARA:*TIME-ZONE*).
+;; number is less than nought (CLARA:*TIME-ZONE*). One with a part of an
+;; hour in it, a ratio, is said in hours and minutes.
 (defun zone-words (zone)
-  (cond ((not (integerp zone)) (as-written zone))
+  (cond ((not (and (rationalp zone) (integerp (* 60 zone)))) (as-written zone))
         ((= zone 0) "Greenwich")
-        ((= zone 1) "1 hour behind Greenwich")
-        ((> zone 0) (format nil "~D hours behind Greenwich" zone))
-        ((= zone -1) "1 hour ahead of Greenwich")
-        (t (format nil "~D hours ahead of Greenwich" (- 0 zone)))))
+        (t (let* ((minutes (abs (* 60 zone)))
+                  (hours (floor minutes 60))
+                  (rest (- minutes (* 60 hours))))
+             (format nil "~{~A~^ and ~} ~A Greenwich"
+                     (append (cond ((= hours 0) nil)
+                                   ((= hours 1) (list "1 hour"))
+                                   (t (list (format nil "~D hours" hours))))
+                             (if (> rest 0) (list (format nil "~D minutes" rest))))
+                     (if (> zone 0) "behind" "ahead of"))))))
 
 ;;; Fonts
 ;;;

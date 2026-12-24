@@ -503,8 +503,15 @@ static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters lett
 static enum lisp_letters letters_of(struct printer *p)
 {
     if (p->letters < 0) {
-        p->letters = (int)lisp_letters();
-        p->table = lisp_reader_table();
+        if (p->how.readably) {
+            /* The standard readtable reads the text back, whatever *READTABLE* is (CLHS, *PRINT-READABLY*): its
+             * reader makes capitals, and none of its characters is changed (issue #654). */
+            p->letters = (int)LISP_UPCASE;
+            p->table = LISP_NIL;
+        } else {
+            p->letters = (int)lisp_letters();
+            p->table = lisp_reader_table();
+        }
     }
     return (enum lisp_letters)p->letters;
 }
@@ -611,11 +618,13 @@ static void print_symbol(struct printer *p, lisp x)
     print_name(p, symbol->name);
 }
 
+/* A character after #\: the character itself when ink or a blank shows it, the space too, which has a name
+ * (CLHS 22.1.3.2, issue #653), and the name of one that has a name and shows nothing. */
 static void print_character(struct printer *p, uint32_t code)
 {
     put_text(p, "#\\");
     for (const struct lisp_character_name *n = lisp_character_names; n->name; n++)
-        if (n->code == code) {
+        if (n->code == code && code != ' ') {
             put_text(p, n->name);
             return;
         }
@@ -1164,9 +1173,19 @@ static void print_array_briefly(struct printer *p, lisp x, const struct lisp_arr
     put_text(p, "}>");
 }
 
-static void print_array(struct printer *p, const struct lisp_array *a)
+/* #nA says the dimensions through the lists of the elements alone, and a list of no elements has nothing
+ * inside it: the reader takes each dimension after one of zero for zero. An array that has another number
+ * there, of the dimensions (0 2), has no text which reads back (CLHS 22.1.3.8, issue #655). */
+static void print_array(struct printer *p, lisp x, const struct lisp_array *a)
 {
     if (a->rank != 1) {
+        int empty = 0;
+
+        for (lisp d = a->dimensions; lisp_is_cons(d); d = lisp_as_cons(d)->cdr) {
+            if (empty && lisp_as_cons(d)->car != lisp_fixnum(0))
+                unreadable(p, x);
+            empty |= lisp_as_cons(d)->car == lisp_fixnum(0);
+        }
         put_char(p, '#');
         put_number(p, a->rank, 10);
         put_char(p, 'A');
@@ -1242,7 +1261,7 @@ static void print_object(struct printer *p, lisp x)
         put_char(p, ')');
     } else if (lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a)) {
         if (p->array || (a.rank == 1 && a.text))
-            print_array(p, &a);
+            print_array(p, x, &a);
         else
             print_array_briefly(p, x, &a);
     } else if (lisp_is(x, LISP_PACKAGE)) {

@@ -302,13 +302,21 @@
              (multiple-value-list (clara.time-tests::decode-universal-time 3976214400))))
 (check '("a time is a count of seconds since 1900 began, an integer that is not negative, and -1 is not one"
          "a time is a count of seconds since 1900 began, an integer that is not negative, and \"now\" is not one"
-         "a time zone is so many hours behind Greenwich, an integer from -24 to 24, and 25 is not one"
-         "a time zone is so many hours behind Greenwich, an integer from -24 to 24, and -25 is not one"
-         "a time zone is so many hours behind Greenwich, an integer from -24 to 24, and 11/2 is not one"
-         "a time zone is so many hours behind Greenwich, an integer from -24 to 24, and NIL is not one")
+         "a time zone is so many hours behind Greenwich, from -24 to 24, and 25 is not one"
+         "a time zone is so many hours behind Greenwich, from -24 to 24, and -25 is not one"
+         "a time zone is so many hours behind Greenwich, from -24 to 24, and 1/7 is not one"
+         "a time zone is so many hours behind Greenwich, from -24 to 24, and 5.0 is not one"
+         "a time zone is so many hours behind Greenwich, from -24 to 24, and NIL is not one")
        (mapcar (lambda (arguments)
                  (condition-text (lambda () (apply #'clara.time-tests::decode-universal-time arguments))))
-               '((-1 0) ("now" 0) (0 25) (0 -25) (0 11/2) (0 nil))))
+               '((-1 0) ("now" 0) (0 25) (0 -25) (0 1/7) (0 5.0) (0 nil))))
+;; A time zone with a part of an hour in it is a ratio, so many seconds of
+;; the hour (issue #209): SBCL's function takes the same ones.
+(check nil (let ((state (sb-ext:seed-random-state 209)))
+             (loop repeat 20000
+                   when (decoded-apart (random (expt 2 (1+ (random 61 state))) state)
+                                       (/ (- (random (1+ (* 48 3600)) state) (* 24 3600)) 3600))
+                     collect it)))
 
 ;;; Sequences. The functions of boot.lisp that take a list, a string or a
 ;;; vector are Lisp too, and SBCL's own are the second opinion on them, as
@@ -2049,17 +2057,42 @@
   ;; substrate is lisp/host/objects.lisp, which hands out numbers of its own. NIL lies where the heap
   ;; begins, and an integer or a character nowhere. SBCL writes an address of its own for all of them.
   (ours "(defclass somewhere () ())")
-  (check '("(T T T T (\"#<{400000000000}>\" \"#<>\" \"#<>\"))")
+  (check '("(T T T T (\"#< {400000000000}>\" \"#< >\" \"#< >\"))")
          (ours "(let ((one (make-instance 'somewhere)) (text (make-string 3)))
                   (flet ((written (object)
                            (with-output-to-string (stream) (print-unreadable-object (object stream :identity t)))))
                     (list (equal (prin1-to-string one) (format nil \"#<SOMEWHERE {~X}>\" (clara.clos::address-of one)))
-                          (equal (written text) (format nil \"#<{~X}>\" (clara.clos::address-of text)))
+                          (equal (written text) (format nil \"#< {~X}>\" (clara.clos::address-of text)))
                           (< #x400000000000 (clara.clos::address-of one) (clara.clos::address-of text))
                           ;; three hundred more, in whose addresses every digit comes up
-                          (every (lambda (object) (equal (written object) (format nil \"#<{~X}>\" (clara.clos::address-of object))))
+                          (every (lambda (object) (equal (written object) (format nil \"#< {~X}>\" (clara.clos::address-of object))))
                                  (loop repeat 300 collect (list 1)))
                           (list (written nil) (written 5) (written #\\a)))))"))
+  ;; Where this system and SBCL answer differently, and the ANSI suite wants this system's answer.
+  ;; SUBTYPEP for two COMPLEX types goes by the rule of the language and not by the sets of objects
+  ;; (issue #668). SHARED-INITIALIZE refuses a key that is no symbol (issue #658). A call with too
+  ;; many arguments is a PROGRAM-ERROR also when no method fits the arguments (issue #659).
+  (check '("((NIL T) (NIL T) (T T) (T T) T)")
+         (ours "(flet ((sub (a b) (multiple-value-list (subtypep a b))))
+                  (list (sub '(complex short-float) '(complex (float 0.0 1.0))) (sub '(complex integer) '(complex (real 0 1)))
+                        (sub '(complex single-float) '(complex float)) (sub '(complex rational) '(complex integer))
+                        (typep #c(1.0 2.0) '(complex (float 0.0 1.0)))))"))
+  ;; The same rule where no question goes to SUBTYPEP (PLAIN-KINDS and COMPLEX-INSIDE, lisp/clos.lisp): the
+  ;; integers of so many bits are rationals, and a first part type that has a kind of number by its name,
+  ;; where the second one has none of that kind, is no subtype. A type that says its kind in no name gets
+  ;; the question, and SUBTYPEP is not sure there.
+  (check '("((T T) (NIL T) (NIL T) (NIL NIL) RATIONAL RATIONAL)")
+         (ours "(flet ((sub (a b) (multiple-value-list (subtypep a b))))
+                  (list (sub '(complex (unsigned-byte 8)) '(complex ratio)) (sub '(complex single-float) '(complex double-float))
+                        (sub '(complex (signed-byte 16)) '(complex (single-float 0.0 1.0)))
+                        (sub '(complex (and integer (satisfies oddp))) '(complex single-float))
+                        (upgraded-complex-part-type '(signed-byte 16)) (upgraded-complex-part-type '(unsigned-byte 1))))"))
+  (ours "(defclass crate-of-658 () ((a :initarg :a)))")
+  (ours "(defgeneric two-of-659 (a &optional b))")
+  (ours "(defmethod two-of-659 ((a integer) &optional b) (list a b))")
+  (check '("(:PROGRAM-ERROR :PROGRAM-ERROR)")
+         (ours "(list (handler-case (shared-initialize (make-instance 'crate-of-658) t '(a b) 1) (program-error () :program-error))
+                      (handler-case (two-of-659 'x 2 3) (program-error () :program-error) (error () :another-error)))"))
   ;; How methods are put together (DEFINE-METHOD-COMBINATION, and the ten combinations that the
   ;; language begins with). A method whose words before its parameters have no place among the methods
   ;; of its generic function is taken when it is defined, as the language says, and a call that it fits
@@ -7775,7 +7808,14 @@
         (let ((date (clara.fat:write-date "/west.txt")))
           (check t (near date before))
           (check (* 5 3600) (- date (let ((clara:*time-zone* 0)) (clara.fat:write-date "/west.txt"))))))
-      (dolist (zone '("EST" 25 nil 1/2))
+      ;; A time zone with a part of an hour in it counts (issue #209): five hours and a half ahead of
+      ;; Greenwich the entry says a time of day that much later.
+      (let ((clara:*time-zone* -11/2) (before (get-universal-time)))
+        (put-text "/east.txt" "five hours and a half ahead")
+        (let ((date (clara.fat:write-date "/east.txt")))
+          (check t (near date before))
+          (check (* -11/2 3600) (- date (let ((clara:*time-zone* 0)) (clara.fat:write-date "/east.txt"))))))
+      (dolist (zone '("EST" 25 nil 1/7))
         (let ((clara:*time-zone* zone) (before (get-universal-time)))
           (put-text "/anywhere.txt" "whatever the variable holds")
           (check t (near (clara.fat:write-date "/anywhere.txt") before))
@@ -9707,11 +9747,12 @@
 ;; morning in Sydney.
 (defvar *new-year* (encode-universal-time 0 0 0 1 1 2026 0))
 (check 3976214400 *new-year*)
-(check '("Thu Jan 1 00:00" "Wed Dec 31 19:00" "Thu Jan 1 11:00" "Thu Jan 1 00:59" "Thu Jan 1 01:00" "Thu Nov 26 05:52"
-         "Thu Nov 26 00:52")
+(check '("Thu Jan 1 00:00" "Wed Dec 31 19:00" "Thu Jan 1 11:00" "Thu Jan 1 05:30" "Thu Jan 1 00:59" "Thu Jan 1 01:00"
+         "Thu Nov 26 05:52" "Thu Nov 26 00:52")
        (list (clara.windows:day-and-time *new-year*)
              (let ((clara:*time-zone* 5)) (clara.windows:day-and-time *new-year*))
              (let ((clara:*time-zone* -11)) (clara.windows:day-and-time *new-year*))
+             (let ((clara:*time-zone* -11/2)) (clara.windows:day-and-time *new-year*)) ; India (issue #209)
              (clara.windows:day-and-time (+ *new-year* 3599))
              (clara.windows:day-and-time (+ *new-year* 3600))
              (clara.windows:day-and-time (encode-universal-time 7 52 5 26 11 2026 0))
@@ -17620,6 +17661,10 @@ second
 (check '("12 hours behind Greenwich" "1 hour behind Greenwich" "Greenwich" "1 hour ahead of Greenwich"
          "14 hours ahead of Greenwich" "\"EST\"")
        (mapcar #'clara.settings::zone-words '(12 1 0 -1 -14 "EST")))
+;; One with a part of an hour in it is a ratio (issue #209), and is said in hours and minutes.
+(check '("5 hours and 30 minutes ahead of Greenwich" "45 minutes behind Greenwich" "1 hour and 15 minutes behind Greenwich"
+         "1/7")
+       (mapcar #'clara.settings::zone-words '(-11/2 3/4 5/4 1/7)))
 
 (new-desk :width 240 :height 160 :fonts '("Go-Regular.ttf" "Go-Mono.ttf"))
 (setq clara.windows::*applications* *defined-applications*)
@@ -20047,11 +20092,12 @@ second
                                 (:time-zone 0)~%(:name ")
                    (on-disk *machine-disk* "/clara/carried"))))
 ;; The time zone, which is where the machine was said to be for the time of
-;; day (lisp/boot.lisp): the account has it, so many whole hours behind
-;; Greenwich, and has no such line for what is no time zone.
-(check '(t t t t nil nil nil nil nil)
-       (mapcar #'clara.system::time-zone-p '(0 5 -24 24 25 -25 "five" nil (5))))
-(dolist (zone '(5 -11))
+;; day (lisp/boot.lisp): the account has it, so many hours behind
+;; Greenwich, whole or a ratio that comes to whole seconds (issue #209),
+;; and has no such line for what is no time zone.
+(check '(t t t t nil nil nil nil nil t t nil nil nil)
+       (mapcar #'clara.system::time-zone-p '(0 5 -24 24 25 -25 "five" nil (5) -11/2 1/3600 1/7 49/2 5.5)))
+(dolist (zone '(5 -11 -11/2))
   (let ((clara:*time-zone* zone))
     (clara.system::carry "0.0.1-new"))
   (check (list zone t)

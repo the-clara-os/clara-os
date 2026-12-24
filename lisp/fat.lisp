@@ -731,7 +731,7 @@
 ;; written and dated whatever the variable was set to.
 (defun zone ()
   (let ((zone clara:*time-zone*))
-    (if (and (integerp zone) (<= -24 zone 24)) zone 0)))
+    (if (and (rationalp zone) (<= -24 zone 24) (integerp (* 3600 zone))) zone 0)))
 
 ;; Now, as an entry keeps it: the day, which is the year since 1980 in
 ;; seven bits, the month in four and the day of the month in five; and the

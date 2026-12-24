@@ -2264,13 +2264,14 @@
 ;; which is 0 for a Monday and 6 for a Sunday, whether daylight saving time
 ;; is in force, which nothing here knows, so NIL, and the time zone.
 ;; TIME-ZONE is how many hours the place is behind Greenwich, 5 for New York
-;; in winter and -1 for Berlin; when none is given it is what
-;; CLARA:*TIME-ZONE* says.
+;; in winter, -1 for Berlin and -11/2 for India: a part of an hour is a
+;; ratio, so many seconds of it (issue #209). When none is given it is
+;; what CLARA:*TIME-ZONE* says.
 (defun decode-universal-time (time &optional (time-zone clara::*time-zone*))
   (unless (and (integerp time) (>= time 0))
     (error "a time is a count of seconds since 1900 began, an integer that is not negative, and ~S is not one" time))
-  (unless (and (integerp time-zone) (<= -24 time-zone 24))
-    (error "a time zone is so many hours behind Greenwich, an integer from -24 to 24, and ~S is not one" time-zone))
+  (unless (and (rationalp time-zone) (<= -24 time-zone 24) (integerp (* 3600 time-zone)))
+    (error "a time zone is so many hours behind Greenwich, from -24 to 24, and ~S is not one" time-zone))
   (let* ((there (- time (* 3600 time-zone)))
          (days (floor there 86400))
          (seconds (- there (* 86400 days)))
@@ -2299,7 +2300,7 @@
 ;; A year below 100 is the year that ends so and lies within fifty years of
 ;; this one, which the machine has to know. TIME-ZONE is how many hours the
 ;; place is behind Greenwich, and what CLARA:*TIME-ZONE* says when none is
-;; given; here it can be a part of an hour as well, so many seconds of it.
+;; given; it can be a part of an hour as well, so many seconds of it.
 (defun encode-universal-time (second minute hour date month year &optional (time-zone clara::*time-zone*))
   (unless (and (integerp second) (<= 0 second 59) (integerp minute) (<= 0 minute 59) (integerp hour) (<= 0 hour 23))
     (error "a time of day is a second and a minute from 0 to 59 and an hour from 0 to 23, and not ~S, ~S and ~S"
@@ -3052,12 +3053,16 @@
 ;; there is none. When the name has no such symbol yet, the form looks
 ;; for one as it runs, so a function can be written before the class
 ;; whose accessor it sets, and says that it does not know the place when
-;; there is still none.
+;; there is still none. That is an UNDEFINED-FUNCTION whose name is (SETF
+;; name), as the call of the symbol gives: the language has such a form
+;; call the function (SETF name) (CLHS 5.1.2.9).
 (defun %setf-function (name place)
   (let ((symbol (get name '%setf)))
     (if (and symbol (fboundp symbol))
         (symbol-function symbol)
-        (error "SETF does not know the place ~S" place))))
+        (error (%make-condition 'undefined-function
+                                (%plainly (format nil "SETF does not know the place ~S" place))
+                                (list 'name (list 'setf name)))))))
 
 ;; What SETF knows of a name, the writer that DEFSETF gave it or the place
 ;; inside it, is about the function that the name has everywhere. Where a
@@ -4425,12 +4430,54 @@
   (do ((rest arguments (cddr rest))) ((null rest) nil)
     (if (member (car rest) keys) (return rest))))
 
+;; The names of types of condition in a type that is written as a list,
+;; in the order in which they are written.
+(defun %condition-names-in (type)
+  (cond ((consp type)
+         (do ((rest (cdr type) (cdr rest)) (names nil))
+             ((atom rest) names)
+           (setq names (append names (%condition-names-in (car rest))))))
+        ((and type (symbolp type) (get type '%condition)) (list type))))
+
+;; A type of condition that is below each of the types that are named,
+;; with no slot of its own. It is made the first time that it is asked
+;; for, with a name that is in no package, and the first of the names
+;; keeps it.
+(defun %joined-condition (names)
+  (let ((known (assoc names (get (car names) '%joined) :test #'equal)))
+    (if known
+        (cdr known)
+        (let ((name (make-symbol (format nil "~{~A~^-AND-~}" names))))
+          (eval `(define-condition ,name ,names ()))
+          (%put (car names) '%joined (cons (cons names name) (get (car names) '%joined)))
+          name))))
+
+;; A type that is written as a list, an OR or an AND of types of
+;; condition, stands for one type of condition that is a subtype of it
+;; (CLHS 9.1.1 and MAKE-CONDITION, issue #650). It is the first name in
+;; the list that is such a subtype: the first type of an OR, and the type
+;; of an AND that is below the others. An AND of names with none below
+;; the others, (AND SIMPLE-ERROR TYPE-ERROR), stands for a type that is
+;; below each of them, which is made for it: a condition of it is of the
+;; type that was asked for. Any other list is refused, a TYPE-ERROR as
+;; for an object that is no type of condition.
+(defun %condition-below (type)
+  (let ((names (%condition-names-in type)))
+    (or (find-if (lambda (name) (subtypep name type)) names)
+        (if (and (eq (car type) 'and) names (equal names (cdr type)))
+            (%joined-condition names))
+        (error (%make-condition 'type-error
+                                (%plainly (format nil "MAKE-CONDITION wants a type of condition, and ~S does not stand for one type of condition"
+                                                  type))
+                                (list 'datum type 'expected-type '(or symbol class)))))))
+
 ;; What MAKE-CONDITION makes a condition of: the name of a type, or a
 ;; class of conditions, which stands for its name (the object system keeps
 ;; the name first in a class, lisp/clos.lisp).
 (defun %condition-name (type)
   (cond ((symbolp type) type)
         ((%structure-p type 'class) (%structure-ref type 'class 0))
+        ((consp type) (%condition-below type))
         (t (error (%make-condition 'type-error
                                    (%plainly (format nil "MAKE-CONDITION wants the name of a type of condition or a class of conditions, and ~S is not one"
                                                      type))
@@ -4655,6 +4702,21 @@
 
 (defun %random-state (words)
   (apply #'%make-structure '(random-state a b c d e f g h) words))
+
+;; The printer writes a state as #S(RANDOM-STATE :A ... :H ...), and the
+;; reader makes a state of that text again (CLHS 22.1.3.10, issue #656):
+;; #S calls the function that it finds under %CONSTRUCTOR, which takes
+;; each slot by its keyword, as the one that DEFSTRUCT leaves there
+;; (kernel/lisp/read.c). A slot is half of a word of 64 bits.
+(defun %read-random-state (&key (a 0) (b 0) (c 0) (d 0) (e 0) (f 0) (g 0) (h 0))
+  (let ((words (list a b c d e f g h)))
+    (dolist (word words)
+      (unless (and (integerp word) (<= 0 word 4294967295))
+        (%type-error word '(integer 0 4294967295)
+                     "~S is no slot of a random state, which is an integer from 0 to 4294967295" word)))
+    (%random-state words)))
+
+(%put 'random-state '%constructor '%read-random-state)
 
 ;; A state begun from a number, and from the clock as well when CLOCK says so.
 (defun %begun-random-state (number clock)
@@ -5058,18 +5120,39 @@
   (or (%bytes-p stream t) (%output stream))
   nil)
 
-(defun make-string-output-stream (&key element-type)
-  (declare (ignore element-type))
+;; A stream that keeps what is written to it, for GET-OUTPUT-STREAM-STRING.
+;; There is one kind of character, so :ELEMENT-TYPE changes nothing when
+;; it names a type of characters. The element type NIL makes a stream for
+;; a string that holds nothing (issues #613 and #665): the stream keeps
+;; such a string as the one that it writes to, GET-OUTPUT-STREAM-STRING
+;; gives one, and a character that is written to the stream is a
+;; TYPE-ERROR.
+(defun make-string-output-stream (&key (element-type 'character))
   (let ((stream (make-%stream :kind 'string-stream)))
-    (setf (%stream-write stream)
-          (lambda (string)
-            (setf (%stream-parts stream) (cons string (%stream-parts stream)))))
+    (if (null (upgraded-array-element-type element-type))
+        (setf (%stream-of stream) (make-string 0 :element-type nil)
+              (%stream-write stream)
+              (lambda (string)
+                (when (> (length string) 0)
+                  (%type-error (char string 0) nil
+                               "a string stream of the element type NIL takes no character, and ~S was written to it"
+                               (char string 0)))))
+        (setf (%stream-write stream)
+              (lambda (string)
+                (setf (%stream-parts stream) (cons string (%stream-parts stream))))))
     stream))
+
+;; Whether a string stream writes to a string that holds nothing.
+(defun %holds-nothing-p (stream)
+  (let ((string (%stream-of stream)))
+    (and (eq (%stream-kind stream) 'string-stream) (stringp string) (null (array-element-type string)))))
 
 (defun get-output-stream-string (stream)
   (let ((parts (reverse (%stream-parts stream))))
     (setf (%stream-parts stream) nil)
-    (%join parts)))
+    (if (%holds-nothing-p stream)
+        (make-string 0 :element-type nil)
+        (%join parts))))
 
 ;; A stream whose characters go to the end of STRING, which has a fill
 ;; pointer. The stream keeps the string, for FILE-POSITION.
@@ -5599,6 +5682,7 @@
   (let ((file (or (%byte-end stream nil) (%byte-end stream t))))
     (cond (file (%element-type (%stream-of file)))
           ((%takes-all-p stream) t)
+          ((%holds-nothing-p stream) nil)
           (t 'character))))
 
 ;;; Readtables
@@ -8921,8 +9005,8 @@
 
 ;;; Name conflicts
 ;;;
-;;; IMPORT, USE-PACKAGE and UNINTERN refuse to give a package two symbols
-;;; of one name: the substrate signals a CLARA:NAME-CONFLICT, which is a
+;;; IMPORT, USE-PACKAGE, UNINTERN and EXPORT refuse to give a package two
+;;; symbols of one name: the substrate signals a CLARA:NAME-CONFLICT, which is a
 ;;; PACKAGE-ERROR (kernel/lisp/builtin.c). The standard asks that such an
 ;;; error can be corrected where it is signalled (issue #532). The
 ;;; restart CLARA:RESOLVE-CONFLICT takes the symbol to keep, and the
@@ -8930,7 +9014,7 @@
 ;;; package's own and hides every other symbol of its name there, as
 ;;; SHADOWING-IMPORT has it, and the function goes on. For IMPORT, to keep
 ;;; the symbol that the package has is to leave the other one out. The
-;;; three are the functions in C up to here, for the packages that this
+;;; four are the functions in C up to here, for the packages that this
 ;;; file makes before RESTART-CASE is defined.
 ;; The restart is for a name conflict, and for whoever asks about no
 ;; condition at all.
@@ -8970,6 +9054,24 @@
       (unless (eq kept symbol)
         (shadowing-import (list kept) package)
         t))))
+
+;; EXPORT finds its conflict in a package that uses the package, and the
+;; condition has that package (issue #534). The symbol to keep becomes
+;; that package's own and hides the other one there. Then the symbols
+;; are exported again: one that is external by now is passed over, and
+;; the next name that two symbols have is the next conflict.
+(defun export (symbols &optional (package *package*))
+  (let ((where nil))
+    (loop
+      (restart-case
+          (return (handler-bind ((clara::name-conflict
+                                   (lambda (condition) (setq where (package-error-package condition)))))
+                    (%export symbols package)))
+        (clara::resolve-conflict (kept)
+          :report "Keep one of the two symbols: give the symbol to keep."
+          :interactive %value-from-terminal
+          :test %conflict-p
+          (shadowing-import (list kept) where))))))
 
 ;; A declaration whose name carries no mark (Declarations, above): the
 ;; evaluator, the compiler and PROCLAIM hand it here. The name of a type
@@ -9833,7 +9935,7 @@
 ;; is loaded is written like everything else.
 (defmacro with-standard-reader (&body body)
   `(let ((*read-base* 10)
-         (*read-default-float-format* 'single-float)
+         (*read-default-float-format* 'cl::single-float) ; a name of COMMON-LISP that lisp/clos.lisp exports later
          (*read-eval* t)
          (*read-suppress* nil)
          (*readtable* (copy-readtable nil)))

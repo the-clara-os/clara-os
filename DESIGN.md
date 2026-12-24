@@ -2577,7 +2577,7 @@ architectures (kernel/vm.c).
   when the method was defined; the call names it, and a DEFGENERIC of
   its generic function lets go of it. The methods that an earlier
   DEFGENERIC defined with `:method` stay as well, which is another
-  matter and issue #268.
+  matter and issue #268 (done in 0.0.313).
 - A combination that is defined again moves the number that a class
   moves when it is defined again, so every generic function works out
   anew what its methods come to, the ones with that combination among
@@ -4225,7 +4225,7 @@ architectures (kernel/vm.c).
   lisp/boot.lisp: the arithmetic of kernel/timer.c the other way round,
   with the day of the week from the fact that 1900 began on a Monday. A
   time zone is a whole number of hours there, since the language had no
-  ratios until 0.0.159 (#209 asks for the half hours), and daylight
+  ratios until 0.0.159 (#209, done in 0.0.312), and daylight
   saving time is never in force, since nothing knows
   when it is: both are what the standard's ninth and eighth value are for,
   and both are left as they are until the language can say more. There
@@ -8829,7 +8829,7 @@ or no ratios and a float for whoever wants a fraction. Julio asked for
   SBCL refuses (done in 0.0.259).
 - #304 has what SUBTYPEP does not know of a range (done in 0.0.257).
 - #409: SLEEP takes whole seconds, and #209: a time zone is a whole
-  number of hours. A ratio can say both now.
+  number of hours. A ratio can say both now (#209, done in 0.0.312).
 - Complex numbers are #437, which comes next (0.0.160). ROUND and CEILING
   were #405, which 0.0.174 closed; what takes a float apart was #406,
   which 0.0.181 closed, and ATAN was #415, which 0.0.182 closed.
@@ -9621,7 +9621,8 @@ tenth changes nothing in the system.
     offered from Lisp.
   - SBCL's restarts, which keep one symbol or the other. That is #532.
 - **EXPORT still does not look** at the packages that use the package
-  (#534). I put the check in, and the world did not load: lisp/clos.lisp
+  (#534, done in 0.0.310). I put the check in, and the world did not
+  load: lisp/clos.lisp
   exports NUMBER from COMMON-LISP after lisp/compiler.lisp has read a
   `number` of its own. The files of the world have to be put in order
   first, so the check came out again.
@@ -9877,7 +9878,8 @@ tenth changes nothing in the system.
 ### What I left
 
 - #532: a name conflict offers no restart.
-- #534: EXPORT does not look at the packages that use the package.
+- #534: EXPORT does not look at the packages that use the package
+  (done in 0.0.310).
 - #533: the other threads wait while a long sum runs, and a sum that
   was typed in a window does not hear Ctrl-C.
 - #535: a long list of long integers fills the heap while it is
@@ -11082,7 +11084,8 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 - **It came with this work** because FILE-WRITE-DATE makes a universal
   time of an entry's day and time.
 - **The time zone can be a ratio**, so many seconds of an hour.
-  DECODE-UNIVERSAL-TIME still takes whole hours (#209).
+  DECODE-UNIVERSAL-TIME still takes whole hours (#209, done in
+  0.0.312).
 - **A year below 100 lies within fifty years of now**, as the standard
   says, so it asks the clock. A time before 1900 is an error.
 
@@ -11100,7 +11103,8 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 - **A file that gets another name keeps its date.** A copy is new.
 - **No clock, no date**: the first of January 1980. A time zone that
   is no whole number of hours counts as Greenwich, so a file is
-  written whatever the variable holds.
+  written whatever the variable holds. (Since 0.0.312 a ratio that
+  comes to whole seconds counts as itself, #209.)
 - **FILE-AUTHOR is NIL.** FAT keeps no author.
 
 ### The one name of a file (#547, 0.0.205)
@@ -11148,7 +11152,8 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
 - Four tests want a directory that another chapter makes: #593.
 - OPEN refuses an `:element-type` that is an OR of ranges: #594,
   settled in 0.0.214.
-- DECODE-UNIVERSAL-TIME takes no ratio as a time zone: #209.
+- DECODE-UNIVERSAL-TIME takes no ratio as a time zone: #209 (done in
+  0.0.312).
 - A stream holds its whole file: #545. COMPILE-FILE: #581, there
   since 0.0.209.
 
@@ -13126,7 +13131,7 @@ alternatives, these are the alternatives that I selected.
 - **UNBOUND-SLOT is a CELL-ERROR and no SIMPLE-CONDITION.** The system
   makes its text from the name and the instance.
 - **MAKE-CONDITION with an OR or an AND stays refused** (#650). SBCL
-  refuses the two also.
+  refuses the two also. (Done in 0.0.311.)
 
 ### `(setf find-class)` (#644, 0.0.270)
 
@@ -13347,9 +13352,11 @@ alternatives, these are the alternatives that I selected.
 ### What I left
 
 - CLASS-NAME and `(setf class-name)` are no generic functions (#649).
-  The object system calls CLASS-NAME in many places.
-- MAKE-CONDITION with an OR or an AND of types (#650).
-- EXPORT does not look for a conflict (#534).
+  The object system calls CLASS-NAME in many places. (Done in
+  0.0.301.)
+- MAKE-CONDITION with an OR or an AND of types (#650, done in
+  0.0.311).
+- EXPORT does not look for a conflict (#534, done in 0.0.310).
 - The rows of the table of ANSI tests that Julio did not name: the
   printer, SHARED-INITIALIZE, EXP and SXHASH. They have no issue.
 
@@ -13608,6 +13615,416 @@ selected.
   division after a turn, and no test changes them in a second thread.
   I measured the ticks that a second thread sees on AArch64 only. I
   did not run the GC stress boot emulated and side by side with main.
+
+## The last tests of the ANSI suite (decisions for issues #653 to #670, #649, #650, #534, #209 and #268, 2026-12-23, 0.0.292 to 0.0.314)
+
+Julio named 23 issues. Together they are the 48 tests of the ANSI suite
+that can pass with no change to an earlier decision. They are in one
+pull request, and each issue has a version. Where an issue gave
+alternatives, these are the alternatives that I selected. The other 22
+tests that fail need a change to a decision, and Julio changed none.
+
+### The space as a character (#653, 0.0.292)
+
+- **The printer writes `#\ `.** `print_character` (kernel/lisp/print.c)
+  looks for a name first. The space is a graphic character, and the
+  standard wants the character itself for one (CLHS 22.1.3.2). SBCL
+  writes the same.
+- **The reader does not change.** It accepts `#\Space` and `#\ `.
+  CHAR-NAME gives "Space" as before.
+- **The cost.** A person does not easily see a space at the end of a
+  line. The transcripts have no such line in an answer.
+
+### A symbol with `*print-readably*` (#654, 0.0.293)
+
+- **The printer writes for the standard readtable.** The standard wants
+  a text that the standard readtable reads back. `letters_of` answers
+  `:upcase` and no table of changed characters while `*print-readably*`
+  is true. Then a symbol with a small letter gets bars with each case of
+  the current readtable.
+- **Only the letters change.** The package prefix and the other
+  variables of the printer go as before.
+
+### An array with a dimension of zero (#655, 0.0.294)
+
+- **PRINT-NOT-READABLE.** The text `#2A()` does not say the second
+  dimension of a (0 2) array. With `*print-readably*` true,
+  `print_array` signals PRINT-NOT-READABLE when a dimension of zero is
+  before a dimension that is not zero.
+- **No `#.` form.** The second alternative reads back only while
+  `*read-eval*` is true, and WITH-STANDARD-IO-SYNTAX is not the only
+  reader of such a text.
+- **No syntax of our own.** SBCL writes `#A((0 2) T)`. A text that only
+  one Lisp reads is not better than an error that the standard names.
+
+### The text of a random state (#656, 0.0.295)
+
+- **`#S` finds a constructor.** The reader calls the function that it
+  finds under `%constructor` for the name of a structure. RANDOM-STATE
+  had none, because DEFSTRUCT does not make the type.
+  `%read-random-state` (lisp/boot.lisp) is that function now.
+- **It does a check of each slot.** A slot is an integer from 0 to
+  4294967295. Each other value is a TYPE-ERROR, so a text cannot make a
+  state that RANDOM cannot use.
+- **The printer does not change.** The text was correct, and SBCL writes
+  the same form.
+
+### PRINT-UNREADABLE-OBJECT (#657, 0.0.296)
+
+- **The spaces of the standard.** The type has a space after it, also
+  when the body writes nothing. The identity has a space before it, also
+  when no type and no body are before it. SBCL writes each of these
+  spaces.
+- **No identity for an object with no address.** A small integer, a
+  character and a short float are no objects of the heap.
+  `write-identity` (lisp/clos.lisp) writes the space and no braces for
+  them: `#<FOO >`. SBCL writes `{0}` for the integer 0, which is no
+  address. Decision 5 of the pull request is about this.
+- **Two texts of the transcripts changed.** tools/objects.txt and
+  lisp/host/tests.lisp had the text with no space.
+
+### An initarg with no value (#658, 0.0.297)
+
+- **The two errors are PROGRAM-ERRORs.** MAKE-INSTANCE and CHANGE-CLASS
+  signal one for a keyword with no value and for a keyword that no slot
+  and no method takes. The words did not change.
+- **SHARED-INITIALIZE does the check too.** `check-pairs` refuses a
+  keyword with no value, and a key that is no symbol. SBCL accepts the
+  second. The suite wants the error (SHARED-INITIALIZE.ERROR.4), and a
+  function with `&key` refuses such a key also (CLHS 3.5.1.5).
+- **Not whether a slot takes the keyword.** SHARED-INITIALIZE does not
+  ask that, because a program can call it with keywords of its own
+  methods.
+
+### Too many arguments (#659, 0.0.298)
+
+- **The count is before NO-APPLICABLE-METHOD.** A method that fits a
+  call refuses too many arguments itself, because its parameters agree
+  with those of the generic function. So `too-many` counts only when no
+  method fits. The answer is the same as for a count before the methods,
+  and a call that has a method pays nothing.
+- **SBCL answers by the calls before.** Its first call with too many
+  arguments and no method signals the error for no applicable method.
+  The suite wants the PROGRAM-ERROR.
+
+### Shared slots (#660, 0.0.299)
+
+- **The initform of the class precedence list.** A subclass can make an
+  inherited slot shared and give no initform. `begin-shared` takes the
+  initform from the most specific class that gives one (CLHS 7.5.3).
+- **SHARED-INITIALIZE fills a shared slot with no value.** `fill-slots`
+  does for a shared slot what it does for a slot of the instance, when a
+  program calls SHARED-INITIALIZE, INITIALIZE-INSTANCE or
+  REINITIALIZE-INSTANCE.
+- **MAKE-INSTANCE does not.** CLHS 7.1.4 says that a shared slot gets
+  the value of its initform one time, at the definition of the class. So
+  `make` binds `*made*` to the new instance, and `fill-slots` passes
+  over the shared slots of that instance. An entry of tools/objects.txt
+  showed that my first version filled them.
+- **SBCL answers by its path there.** A MAKE-INSTANCE with a constant
+  class goes a different way in SBCL than a call through the generic
+  function. So the new entry of tools/objects.txt asks about a direct
+  SHARED-INITIALIZE only.
+
+### The class of a method (#661, 0.0.300)
+
+- **STANDARD-OBJECT is in the two lists.** STANDARD-METHOD and METHOD
+  are below STANDARD-OBJECT. The standard gives METHOD the list METHOD,
+  T, and the suite asks for more. SBCL answers as the suite.
+- **A method stays a structure.** #566 is about the classes of generic
+  functions and of methods, and this change does not come before it.
+
+### CLASS-NAME (#649, 0.0.301)
+
+- **Two generic functions, and a plain function for the system.** The
+  object system asks for the name of a class in many places, also before
+  it is complete. Those calls go to `class-proper-name`, which is the
+  reader of a slot of the class structure. CLASS-NAME is a generic
+  function with one method that calls it.
+- **`(setf class-name)` changes that slot only.** FIND-CLASS does not
+  find the class under the new name, as in SBCL. TYPE-OF then gives the
+  class itself, as it does for a class with no name.
+- **The slot has a new name.** The structure of a class had the slot
+  `name` with the reader `class-name`. The slot is `proper-name` now, so
+  that DEFSTRUCT does not make a function with the name of the generic
+  function.
+
+### ADD-METHOD and four more (#662, 0.0.302)
+
+- **Five generic functions with one method each.** ADD-METHOD,
+  FIND-METHOD, REMOVE-METHOD, METHOD-QUALIFIERS and FUNCTION-KEYWORDS.
+- **The object system calls plain functions.** DEFMETHOD calls
+  `added-method` and not ADD-METHOD. A method of a program for
+  ADD-METHOD thus does not change DEFMETHOD. In SBCL it does. The second
+  alternative of the issue says so, and I selected it because a defect
+  in such a method must not stop the object system. Decision 9 of the
+  pull request is about this.
+- **A program can write a method for each.** The suite asks only that
+  each is a generic function.
+
+### DEFTYPE (#663, 0.0.303)
+
+- **A block with the name of the type.** The macro puts its body into
+  `(block name ...)`, as DEFUN and DEFMACRO do.
+
+### IMAGPART (#664, 0.0.304)
+
+- **The float times 0.** The standard defines the imaginary part of a
+  real number as `(* 0 number)`. For a negative float that is -0.0. SBCL
+  answers 0.0. Julio selected the issue with its two tests, so ClaraOS
+  goes by the standard and by the suite.
+- **COERCE keeps its answers.** `(coerce -1.0 'complex)` is
+  `#C(-1.0 0.0)` as in SBCL, and COMPLEX with one argument also.
+  lisp/clos.lisp does not use IMAGPART there.
+
+### MAKE-STRING-OUTPUT-STREAM (#665, 0.0.305)
+
+- **The stream keeps an element type of NIL.** `%holds-nothing-p` asks
+  whether the type upgrades to NIL. Then the stream keeps a string of
+  the element type NIL, and its write function signals a TYPE-ERROR for
+  each character.
+- **Each other type makes a stream of characters.** There is one kind of
+  character, so BASE-CHAR and CHARACTER give the same stream.
+- **STREAM-ELEMENT-TYPE gives NIL for such a stream.** SBCL makes a
+  stream of characters there. The suite wants the string of the element
+  type NIL.
+
+### SXHASH of a symbol (#666, 0.0.306)
+
+- **The code comes from the name.** `hash` (kernel/lisp/builtin.c) has a
+  fifth mode, `HASH_SXHASH`, that only `p_sxhash` uses. It gives a
+  symbol the code of its name, as SBCL does.
+- **Not the name of the package too.** The second alternative gives two
+  symbols of one name in two packages two codes. The standard does not
+  ask for that, and a package can get a different name.
+- **The tables do not change.** A hash table gives a symbol its code as
+  before, so two symbols of one name are two keys.
+
+### SXHASH of the two zeros (#667, 0.0.307)
+
+- **One code for 0.0 and -0.0.** The same mode gives the two zeros of a
+  float type one code, also as the parts of a complex number. SBCL gives
+  two codes. Julio selected the issue with its three tests.
+- **The tables do not change.** An EQL or EQUAL table keeps 0.0 and -0.0
+  as two keys. A self-test row shows that.
+
+### SUBTYPEP of two COMPLEX types (#668, 0.0.308)
+
+- **The rule of the standard.** `(complex a)` is a subtype of
+  `(complex b)` in two cases (CLHS, SUBTYPEP): the two types of parts
+  upgrade to the same type, or `a` is a subtype of `b`. `complex-inside`
+  (lisp/clos.lisp) answers so.
+- **It differs from the sets.** TYPEP goes by the upgraded type of the
+  parts, so each `(complex integer)` is a `(complex (real 0 1))`. By the
+  rule the first type is no subtype of the second. SBCL answers by the
+  sets. Decision 13 of the pull request is about this.
+- **Only for two COMPLEX types.** An OR, an AND or a NOT with a COMPLEX
+  type in it goes by the sets as before. The rule has no answer for
+  those.
+- **`plain-kinds`.** UPGRADED-COMPLEX-PART-TYPE asked SUBTYPEP three
+  questions for each type. The usual names and a range of floats now get
+  their answer from a table. SUBTYPEP-COMPLEX.8 asks 1,000 questions:
+  760 ms before, and 40 ms now.
+- **The second commit: two more quick paths.** After the first commit
+  the test took 8.6 s in the container on the Mac. The runner of CI is
+  approximately three times slower, and the test ran out of its twenty
+  seconds there: CI had 21,930 of 21,953. `plain-kinds` now answers for
+  the integers of so many bits also, such as `(unsigned-byte 8)`.
+  `complex-inside` has one more case with no question to SUBTYPEP. In
+  that case the first part type has a kind of number by its name, and
+  the second one has none of that kind. That leaves 1,141 of the 13,924
+  pairs of the test for SUBTYPEP. The test takes 2.2 s to 2.5 s in the
+  container now.
+- **The answers did not change.** A session asked SUBTYPEP about 21,316
+  pairs of COMPLEX types, with the code of each commit. The two texts
+  are the same. A type that says its kind in no name still gets the
+  question: `(and integer (satisfies oddp))` can be empty, so SUBTYPEP
+  is not sure there.
+- **No change to the time limit of a test.** #401 has the limits of the
+  ANSI job, and a limit of CI is Julio's to change.
+
+### EXPORT of a symbol that the package does not have (#669, 0.0.309)
+
+- **A PACKAGE-ERROR with the package.** The words did not change.
+- **No restart.** The second alternative gives a restart that imports
+  the symbol. No test needs it, and #605 and #532 show the form if
+  somebody wants it.
+- **EXPORT looks first.** It goes through its symbols two times. The
+  first time it looks, and the second time it exports. So a list with a
+  symbol that it refuses changes nothing, as in SBCL. The manual says
+  that IMPORT and UNINTERN change nothing then, and EXPORT must not
+  differ.
+
+### EXPORT and the packages that use the package (#534, 0.0.310)
+
+- **The check.** `export_conflict` finds a package that uses the package
+  and has a different symbol of that name, which is no shadowing symbol
+  there. EXPORT signals a `clara:name-conflict` with that package.
+- **The restart.** `clara:resolve-conflict` takes the symbol to keep.
+  That symbol becomes a shadowing symbol of the package that uses, and
+  EXPORT starts again (lisp/boot.lisp).
+- **The files of the world have no such conflict.** lisp/clos.lisp
+  exports names from COMMON-LISP after other files read them. Four names
+  had a second symbol: lisp/compiler.lisp and lisp/native.lisp used
+  `number` and `keyword` as names of variables. I gave the variables
+  different names. The first alternative of the issue asks for this, and
+  the second and the third alternative hide such a conflict.
+- **A defect that the check found.** `clara:with-standard-reader` bound
+  `*read-default-float-format*` to a symbol `single-float` of the
+  package CLARA. It binds the symbol of COMMON-LISP now.
+- **A rule for a new file.** A file that the world loads before
+  lisp/clos.lisp must not use a name that lisp/clos.lisp exports from
+  COMMON-LISP. The kernel stops with the conflict when a file does, so
+  `make test` finds it.
+
+### MAKE-CONDITION with a list (#650, 0.0.311)
+
+- **An OR makes its first type.** `%condition-below` (lisp/boot.lisp)
+  takes the first name of a type of condition in the list that is a
+  subtype of the whole type.
+- **An AND makes the type below the others.** `(and error type-error)`
+  makes a TYPE-ERROR.
+- **An AND with no type below the others.**
+  `(and simple-error type-error)` names two types, and neither is below
+  the other. The issue wanted a refusal there. MAKE-CONDITION.4 wants a
+  condition of the two types. So `%joined-condition` makes a type below
+  each of them with DEFINE-CONDITION, one time, and keeps it. Its name
+  is in no package: `#:SIMPLE-ERROR-AND-TYPE-ERROR`. Decision 16 of the
+  pull request is about this.
+- **Each other list is a TYPE-ERROR.** `(and error integer)` names no
+  type of condition that is below it.
+
+### A time zone with a part of an hour (#209, 0.0.312)
+
+- **A rational number of hours.** The standard wants a rational multiple
+  of 1/3600 from -24 to 24. DECODE-UNIVERSAL-TIME accepts that now, as
+  ENCODE-UNIVERSAL-TIME did. It gives back the ratio as its ninth value.
+- **The variable too.** `clara:*time-zone*` takes the same values
+  (`time-zone-p`, lisp/system.lisp), so the account of a world keeps a
+  ratio. The dates of files (lisp/fat.lisp) and the clock of the windows
+  go by it.
+- **Settings says it and does not step to it.** `zone-words` says "5
+  hours and 30 minutes ahead of Greenwich". The arrows go an hour at a
+  time, and from a ratio to the nearest hour.
+- **Not the minutes in a second variable.** That was the second
+  alternative, from the time before the language had ratios.
+
+### A second DEFGENERIC of one name (#268, 0.0.313)
+
+- **A generic function keeps the methods of its DEFGENERIC.** The
+  structure has the slot `own`. The macro makes
+  `(own-method 'name (defmethod ...))` of each `:method` option.
+- **The subsequent DEFGENERIC removes them first.** `define-generic`
+  calls `forget-own-methods` before it compares the parameters with the
+  methods that stay. So DEFGENERIC.31 can give the function different
+  parameters, as in SBCL.
+- **A method of DEFMETHOD stays.** A class does the same with the
+  methods of its slots (`forget-accessors`).
+
+### The second run of a test (#670, 0.0.314)
+
+- **A test runs at its definition.** RT, the harness of the suite,
+  defines all the tests and then runs them. tools/ansi/rt.lisp runs each
+  test when the suite defines it, so that a failure cannot stop a
+  chapter. Two tests call a function that a later form of the suite
+  defines.
+- **A second run only after an UNDEFINED-FUNCTION.** `run` keeps such a
+  test in `*again*`. `(again)` is the last record of each chapter. It
+  runs those tests again and says "later" for each that passes.
+  tools/ansi/run.py counts "later" as a pass, and the summary lists the
+  tests.
+- **Not a second run for each failure.** My first version did that.
+  OPEN.IO.30 then passed, because its first run made the file that its
+  second run needs. That test is one of the 22 decided tests.
+- **SETF signals an UNDEFINED-FUNCTION.** DEFUN.4 writes to a place
+  before the suite defines `(setf name)`. `%setf-function`
+  (lisp/boot.lisp) signaled a simple error. It signals an
+  UNDEFINED-FUNCTION for `(setf name)` now, with the same words. Nothing
+  of Common Lisp went into the harness to make a test pass. Decision 19
+  of the pull request is about this.
+- **Not the second alternative.** A run of all the tests after the load
+  changes when each test runs, and thus what the 21,883 other tests see.
+
+### What I left
+
+- **The 22 decided tests.** FORMAT.F and FORMATTER.F (eight tests),
+  LOOP.1.40 to .43, OPEN.OUTPUT.30 and OPEN.IO.30, EXP.ERROR.8 to .11
+  and EXPT.ERROR.8 to .11. Each needs a change to an earlier decision.
+- **A process of the harness that starts again (#674).** The tests of a
+  chapter before that have no second run.
+- **Settings does not step to a part of an hour (#675).**
+- **The object system does not call its generic functions (#676).** A
+  method of a program for ADD-METHOD or CLASS-NAME does not change
+  DEFMETHOD or DEFCLASS.
+- **SUBTYPEP with an OR of COMPLEX types (#677).** It goes by the sets,
+  and two COMPLEX types go by the rule.
+
+### How I verified it
+
+- **`make test`** passes with 25 boots in 1,192 s. The first x86_64 boot
+  is 106 s, and the two halves of the GC stress boot are 111 s and 71 s.
+  With 0.0.291 they were 106 s, 106 s and 69 s.
+- **The self-test** has 23 more texts. A kernel runs them at each boot,
+  in a world with lisp/boot.lisp only.
+- **The transcripts** have 24 more entries: ten in tools/language.txt,
+  ten in tools/objects.txt and four in tools/session.txt. A kernel and
+  SBCL answer the entries of tools/language.txt the same.
+  tools/objects.txt has no form that the two systems answer differently.
+- **The host tests** have 146,548 checks with SBCL 2.6.10, and 142,538
+  checks with SBCL 2.6.0 in the container of CI. One new check compares
+  20,000 time zones that chance selected with SBCL.
+- **The ANSI suite** passes 21,931 of 21,953 tests in the container, in
+  each of the last three runs. 48 tests pass that did not, and 0 no
+  longer pass. The 22 tests that fail are the 22 decided tests. DEFUN.4
+  and CLASS-04.ERROR.3 pass at their second run, and no other test has a
+  second run that passes.
+- **The same forms in SBCL 2.6.10.** I asked the program that answers
+  the suite and SBCL the forms of each issue. The answers differ only
+  where the decisions say so. Those are an object with no address
+  (#657), a key that is no symbol (#658) and a method of a program for
+  ADD-METHOD (#662). The others are #664, #665, #667, #668 and #650.
+- **Planted errors.** I put 38 errors into the new code, one at a time:
+  each one takes a change back, or a part of it. A boot with the 24 new
+  entries ran first, and then the host tests. The first run found 35.
+  One error planted nothing, because its text was in two places. The
+  other two were a slot of a random state that is too large, and a ratio
+  in `time-zone-p`. I added a self-test text and a host check, and the
+  checks find all 38. The self-test finds 16, the new entries find 15
+  and the host tests find 7.
+- **The checks found four defects of mine.** A rename of `class-name`
+  changed `#'class-named` also, and the host tests stopped for each
+  class with a metaclass. My first version of #660 filled a shared slot
+  in MAKE-INSTANCE, and an old entry of tools/objects.txt failed. A
+  second run for each failed test made OPEN.IO.30 pass. And EXPORT
+  exported the first symbols of a list before it refused a later one. I
+  found that when I wrote the sentence for the manual, and SBCL showed
+  the difference.
+- **500 collections, emulated,** in a first boot of each tree, three
+  boots of each in turn, three results from each boot. This branch:
+  2,450 to 2,550 ms, and 2,502 ms as the mean. Main: 2,440 to 2,590 ms,
+  and 2,489 ms as the mean.
+- **The kernels that check themselves** pass on the Mac: `make sanitize`
+  (215 s), `make test-x86_64 SANITIZE=undefined` (570 s) and
+  `make test-aarch64-gic2 SANITIZE=undefined` (186 s).
+- **The disks of Julio.** A copy of the machine disk has 0.0.206. It
+  accepts 0.0.314 as an upgrade: `/home/init.lisp` loads 3 forms and
+  `/home/defined.lisp` loads 61 forms, and the 13 Lisp files on the two
+  disks load. The same copy gives the same answers with main.
+- **The second commit.** It changes `plain-kinds` and `complex-inside`,
+  one entry of tools/session.txt and one check of the host tests. On its
+  tree `make test` passes with 25 boots in 1,195 s. The first x86_64
+  boot is 106 s, and the two halves of the GC stress boot are 116 s and
+  72 s. The host tests have 146,549 checks with SBCL 2.6.10, and 142,539
+  in the container. The ANSI suite gives the same results as before in
+  two runs: 21,931 of 21,953. The checks find the two planted errors of
+  #668 again, and four new ones in the new lines.
+- **What I did not do.** I booted no kernel for the Settings window with
+  a ratio: the host tests have the words of the line. I did not measure
+  the cost of the generic function CLASS-NAME for a program, because the
+  object system does not call it. I did not run three checks again for
+  the second commit. They are the kernels that check themselves on the
+  Mac, the 500 collections and the disks of Julio. CI runs the kernels
+  that check themselves.
 
 ## Conventions
 

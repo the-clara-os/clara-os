@@ -62,7 +62,7 @@
 (defvar *names* (apply #'vector (mapcar #'car clara.compiler::*operations*)))
 
 (defun operation (name)
-  (get name 'clara.compiler::number))
+  (get name 'clara.compiler::opcode))
 
 (defun where (name)
   (or (getf *layout* name)
@@ -334,11 +334,11 @@
 ;; instruction itself would have left it. NUMBER is the second argument
 ;; when it never came into :B. With TARGET, the value was only wanted for a
 ;; jump, which is made here.
-(defun to-machine (later done word count &optional number target)
+(defun to-machine (later done word count &optional small target)
   (behind
     (place later)
-    (when number
-      (emit :const :b number))
+    (when small
+      (emit :const :b small))
     (emit :const :c word)
     (emit :call-local (step-with count))
     (emit :pop :a)
@@ -351,22 +351,22 @@
 ;; never fetched.
 (defun compare (name how word at)
   (let ((later (label)) (done (label)) (target (jump-after at))
-        (number (small-constant (car *pending*) 4096)))
-    (cond (number (pop *pending*)
+        (small (small-constant (car *pending*) 4096)))
+    (cond (small (pop *pending*)
                   (arguments 1))
           (t (arguments 2)))
     (still-original name later)
-    (if number
+    (if small
         (emit :jump-odd :a later)
         (both-fixnums later))
-    (cond (target (emit :jump-if (opposite how) :a (or number :b) target)
+    (cond (target (emit :jump-if (opposite how) :a (or small :b) target)
                   (setq *taken* 2))
-          (t (truth :jump-if how :a (or number :b))
+          (t (truth :jump-if how :a (or small :b))
              (value-made at)))
     (place done)
     (unless target
       (result))
-    (to-machine later done word 2 number target)))
+    (to-machine later done word 2 small target)))
 
 ;; A question that the processor answers by itself, of one argument or of
 ;; two: HOW says how the jump for "no" is written.

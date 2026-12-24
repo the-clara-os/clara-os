@@ -235,7 +235,9 @@ lisp lisp_current_package(void)
  * inherits becomes one of its own first, as the standard has it (CLHS,
  * EXPORT). Says whether it could be done, which it cannot for a symbol
  * that the package does not have. Whether the name is already taken in a
- * package that uses this one is not looked at. */
+ * package that uses this one is for the caller to look at (p_export,
+ * builtin.c): the substrate's own symbols are made before any package
+ * uses another. */
 int lisp_export(lisp package, lisp symbol)
 {
     struct lisp_package *p = lisp_as_package(package);

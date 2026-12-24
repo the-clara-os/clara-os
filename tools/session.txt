@@ -1502,6 +1502,8 @@ BUSY
         (clara.windows:day-and-time 3976214400)                         ; the time, at the place that the machine is
         (let ((clara:*time-zone* 5)) (clara.windows:day-and-time 3976214400))) ; said to be in
 ("clock" "Thu Jan 1 00:00" "Wed Dec 31 19:00")
+> (let ((clara:*time-zone* -11/2)) (clara.windows:day-and-time 3976214400)) ; India is five hours and a half ahead
+"Thu Jan 1 05:30"
 > (list (clara.windows:stop) (clara.windows:running-p)                 ; and the console has the screen again, cleared
         (= (clara.draw:pixel (clara.draw:screen) 700 300) (clara.draw:color 30 27 46)) (clara.windows:start))
 (T NIL T T)
@@ -1975,6 +1977,23 @@ OK
           (progn (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
           (clara.windows:unload-application "Emma") (find-package "CLARA.EMMA")))
 (T ("Emma" "REPL") OK "Emma" NIL)
+> (flet ((sub (a b) (multiple-value-list (subtypep a b)))) (list (sub '(complex short-float) '(complex (float
+  0.0 1.0))) (sub '(complex integer) '(complex (real 0 1))) (sub '(complex single-float) '(complex float)) (sub
+  '(complex rational) '(complex integer)) (typep #c(1.0 2.0) '(complex (float 0.0 1.0))) (sub '(complex
+  (unsigned-byte 8)) '(complex ratio)) (sub '(complex single-float) '(complex double-float)) (sub '(complex (and
+  integer (satisfies oddp))) '(complex single-float)) (upgraded-complex-part-type '(signed-byte 16))))
+((NIL T) (NIL T) (T T) (T T) T (T T) (NIL T) (NIL NIL) RATIONAL)
+> (let ((c (make-condition '(and simple-error type-error) :datum 5 :expected-type 'symbol :format-control
+  "~A is lost" :format-arguments '(it)))) (list (type-of (make-condition '(or program-error type-error))) (typep
+  c '(and simple-error type-error)) (type-error-datum c) (princ-to-string c) (symbol-name (type-of c)) (eq
+  (type-of c) (type-of (make-condition '(and simple-error type-error)))) (handler-case (make-condition '(and
+  error integer)) (type-error (e) (type-error-datum e)))))
+(PROGRAM-ERROR T 5 "IT is lost" "SIMPLE-ERROR-AND-TYPE-ERROR" T (AND ERROR INTEGER))
+> (progn (defclass crate-of-658 () ((a :initarg :a))) (defgeneric two-of-659 (a &optional b)) (defmethod
+  two-of-659 ((a integer) &optional b) (list a b)) (list (handler-case (shared-initialize (make-instance
+  'crate-of-658) t '(a b) 1) (program-error () :program-error)) (handler-case (two-of-659 'x 2 3) (program-error
+  () :program-error) (error () :another-error))))
+(:PROGRAM-ERROR :PROGRAM-ERROR)
 > (defpackage "PLAY" (:use "COMMON-LISP") (:export "BALL"))
 #<PACKAGE "PLAY">
 > (in-package "PLAY")

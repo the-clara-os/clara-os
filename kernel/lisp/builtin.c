@@ -1427,9 +1427,16 @@ PRIMITIVE(p_realpart)
     return real_part(argv[0]);
 }
 
+/* The imaginary part of a real number is that number times zero (CLHS, IMAGPART): of a rational the integer 0,
+ * and of a float the zero of its kind with its sign, which is -0.0 for a float below zero (issue #664). SBCL
+ * answers 0.0 for each float. */
 PRIMITIVE(p_imagpart)
 {
     NUMBER(argv[0]);
+    if (lisp_is_single(argv[0]))
+        return lisp_single(lisp_single_bits(argv[0]) & 0x80000000u);
+    if (lisp_is(argv[0], LISP_DOUBLE))
+        return lisp_double(lisp_as_double(argv[0])->bits & 0x8000000000000000ULL);
     return imaginary_part(argv[0]);
 }
 
@@ -4144,21 +4151,62 @@ PRIMITIVE(p_rename_package)
     return package;
 }
 
-PRIMITIVE(p_export) /* a symbol or a list of them, and the package */
+/* A package that uses PACKAGE and has, by the name of SYMBOL, another symbol that is no shadowing symbol
+ * there: the first such package, with its symbol in *other, or 0. To make SYMBOL external would give that
+ * package two symbols of one name, its own and the one that it inherits (CLHS 11.1.1.2.5, issue #534). */
+static lisp export_conflict(lisp package, lisp symbol, lisp *other)
 {
-    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), symbols = argv[0];
+    const struct lisp_string *name = lisp_as_string(lisp_as_symbol(symbol)->name);
+
+    for (lisp all = lisp_roots.packages; all != NIL; all = lisp_as_cons(all)->cdr) {
+        lisp user = lisp_as_cons(all)->car;
+
+        for (lisp uses = lisp_as_package(user)->uses; uses != NIL; uses = lisp_as_cons(uses)->cdr)
+            if (lisp_as_cons(uses)->car == package &&
+                lisp_find_symbol(user, name->chars, lisp_length(name->header), other) != LISP_ABSENT &&
+                *other != symbol && !shadows(user, *other))
+                return user;
+    }
+    return 0;
+}
+
+/* (export symbols [package]): a symbol or a list of them. A symbol that the package does not have is a
+ * PACKAGE-ERROR (issue #669), and a symbol whose name a package that uses this one has for another symbol is a
+ * CLARA:NAME-CONFLICT with that package in it, as SBCL has it. The files of the system make no such conflict:
+ * a name that a file exports from COMMON-LISP is no name of a symbol that an earlier file read into a package
+ * which uses COMMON-LISP. lisp/boot.lisp gives EXPORT the restart for the conflict. EXPORT goes through its
+ * symbols two times: the first time it looks, and the second time it exports. So it changes nothing when it
+ * refuses a symbol, as IMPORT and UNINTERN do, and as SBCL has it. */
+PRIMITIVE(p_export)
+{
+    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package();
+    int pass;
 
     if (!package)
         return NIL;
-    while (symbols != NIL) {
-        lisp symbol = lisp_is_cons(symbols) ? lisp_as_cons(symbols)->car : symbols;
+    for (pass = 0; pass < 2; pass++)
+        for (lisp symbols = argv[0]; symbols != NIL; symbols = lisp_is_cons(symbols) ? lisp_as_cons(symbols)->cdr : NIL) {
+            lisp symbol = lisp_is_cons(symbols) ? lisp_as_cons(symbols)->car : symbols, found, user, other;
+            const struct lisp_string *name;
 
-        SYMBOL(symbol);
-        if (!lisp_export(package, symbol))
-            return lisp_fail("EXPORT: ~S is not a symbol that the package ~A has", symbol,
-                             lisp_as_package(package)->name);
-        symbols = lisp_is_cons(symbols) ? lisp_as_cons(symbols)->cdr : NIL;
-    }
+            if (pass) {
+                lisp_export(package, symbol);
+                continue;
+            }
+            SYMBOL(symbol);
+            name = lisp_as_string(lisp_as_symbol(symbol)->name);
+            if (lisp_find_symbol(package, name->chars, lisp_length(name->header), &found) == LISP_ABSENT ||
+                found != symbol)
+                return lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package,
+                                    "EXPORT: ~S is not a symbol that the package ~A has", symbol,
+                                    lisp_as_package(package)->name);
+            if (lisp_find_symbol(package, name->chars, lisp_length(name->header), &found) != LISP_EXTERNAL &&
+                (user = export_conflict(package, symbol, &other)))
+                return lisp_fail_as("CLARA:NAME-CONFLICT", "PACKAGE", user,
+                                    "EXPORT: the package ~A uses the package ~A and has the symbol ~S of that name "
+                                    "already, and ~S would be a second one",
+                                    lisp_as_package(user)->name, lisp_as_package(package)->name, other, symbol);
+        }
     return T;
 }
 
@@ -4362,7 +4410,7 @@ PRIMITIVE(p_equalp)
  * of their letters, of the elements of a vector, and of a number's worth,
  * since 1 and 1.0 are one key there. */
 enum { HASH_TEST, HASH_COUNT, HASH_PLACES, HASH_SLOTS };
-enum hash_test { HASH_EQ, HASH_EQL, HASH_EQUAL, HASH_EQUALP, HASH_TESTS };
+enum hash_test { HASH_EQ, HASH_EQL, HASH_EQUAL, HASH_EQUALP, HASH_TESTS, HASH_SXHASH = HASH_TESTS };
 
 static uint64_t mixed(uint64_t x)
 {
@@ -4418,7 +4466,7 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
             h = mixed(h ^ (depth < 3 ? hash(lisp_as_cons(x)->car, test, depth + 1) : 0));
         return lisp_is_cons(x) || depth >= 3 ? h : mixed(h ^ hash(x, test, depth + 1));
     }
-    if (test == HASH_EQUAL && lisp_is(x, LISP_STRING)) {
+    if ((test == HASH_EQUAL || test == HASH_SXHASH) && lisp_is(x, LISP_STRING)) {
         const struct lisp_string *s = lisp_as_string(x);
 
         for (uint64_t i = 0; i < lisp_length(s->header); i++)
@@ -4427,7 +4475,7 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
     }
     /* What EQUAL takes for one key has one number: a string that is no simple one has the number of the simple
      * string with its characters, and a vector of bits the number of its bits. */
-    if (test == HASH_EQUAL && lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) && a.rank == 1 &&
+    if ((test == HASH_EQUAL || test == HASH_SXHASH) && lisp_is(x, LISP_STRUCTURE) && lisp_array(x, &a) && a.rank == 1 &&
         (a.text || a.kind == LISP_ARRAY_BIT)) {
         for (uint64_t i = 0; i < a.active; i++)
             h = (h ^ (a.text ? lisp_as_string(a.storage)->chars[a.first + i]
@@ -4451,6 +4499,21 @@ static uint64_t hash(lisp x, enum hash_test test, unsigned depth)
     }
     if (test == HASH_EQUALP && lisp_is(x, LISP_STRUCTURE))
         return mixed(lisp_as_cons(lisp_as_structure(x)->type)->car);
+    /* SXHASH has one number for two objects that are similar (CLHS 3.2.4.2.2), and those need not be EQUAL: two
+     * symbols of one name have the number of the name, whatever their packages are (issue #666), and the two
+     * zeros of a kind of float have one number, also as a part of a complex number (issue #667). A table of
+     * the test EQUAL keeps the address of a symbol and the bits of a float, which cost less. */
+    if (test == HASH_SXHASH && lisp_is_symbol(x)) {
+        const struct lisp_string *s = lisp_as_string(lisp_as_symbol(x)->name);
+
+        for (uint64_t i = 0; i < lisp_length(s->header); i++)
+            h = (h ^ s->chars[i]) * 0x100000001b3ULL;
+        return mixed(h ^ 0x73796d626f6cULL);
+    }
+    if (test == HASH_SXHASH && lisp_is_single(x) && !(uint32_t)(lisp_single_bits(x) << 1))
+        return mixed(lisp_single(0));
+    if (test == HASH_SXHASH && lisp_is(x, LISP_DOUBLE) && !(lisp_as_double(x)->bits << 1))
+        return mixed(0);
     if (lisp_is(x, LISP_DOUBLE))
         return mixed(lisp_as_double(x)->bits);
     if (lisp_is(x, LISP_BIGNUM))
@@ -4673,10 +4736,10 @@ PRIMITIVE(p_hash_table_test)
 }
 
 /* SXHASH: a number for an object that two objects have alike when they are
- * EQUAL, and that is no less than zero. */
+ * EQUAL, or similar, and that is no less than zero. */
 PRIMITIVE(p_sxhash)
 {
-    return lisp_fixnum((int64_t)(hash(argv[0], HASH_EQUAL, 0) & (uint64_t)LISP_FIXNUM_MAX));
+    return lisp_fixnum((int64_t)(hash(argv[0], HASH_SXHASH, 0) & (uint64_t)LISP_FIXNUM_MAX));
 }
 
 /* Numbers by chance (Julio's issue #283). A state is a structure of the
@@ -6346,6 +6409,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "INTERN", p_intern, 1, 2 },
     { "FIND-SYMBOL", p_find_symbol, 1, 2 },
     { "EXPORT", p_export, 1, 2 },
+    { "%EXPORT", p_export, 1, 2 },
     { "%MAKE-STRUCTURE", p_make_structure, 1, LISP_MANY },
     { "%STRUCTURE-P", p_structure_p, 2, 2 },
     { "%STRUCTURE-REF", p_structure_ref, 3, 3 },

@@ -349,8 +349,8 @@ static const struct {
     /* characters */
     { "#\\a", "#\\a" },
     { "#\\A", "#\\A" },
-    { "#\\space", "#\\Space" },
-    { "#\\ ", "#\\Space" },
+    { "#\\space", "#\\ " },
+    { "#\\ ", "#\\ " },
     { "#\\Newline", "#\\Newline" },
     { "#\\LINEFEED", "#\\Newline" },
     { "#\\tab", "#\\Tab" },
@@ -2321,7 +2321,13 @@ static const struct {
     { "(decode-universal-time -1)",
       "error: a time is a count of seconds since 1900 began, an integer that is not negative, and -1 is not one" },
     { "(decode-universal-time 0 25)",
-      "error: a time zone is so many hours behind Greenwich, an integer from -24 to 24, and 25 is not one" },
+      "error: a time zone is so many hours behind Greenwich, from -24 to 24, and 25 is not one" },
+    /* a part of an hour is a ratio, so many seconds of it: India is five hours and a half ahead (issue #209) */
+    { "(list (multiple-value-list (decode-universal-time 3976214400 -11/2)) (let ((clara:*time-zone* -11/2))"
+      " (multiple-value-list (decode-universal-time (encode-universal-time 0 30 5 1 1 2026)))))",
+      "((0 30 5 1 1 2026 3 NIL -11/2) (0 30 5 1 1 2026 3 NIL -11/2))" },
+    { "(decode-universal-time 0 1/7)",
+      "error: a time zone is so many hours behind Greenwich, from -24 to 24, and 1/7 is not one" },
     { "(getf '(a 1 b 2) 'b)", "2" },
     /* places */
     { "(let ((l (list 1 2 3))) (setf (car l) 'a (cadr l) 'b) (incf (nth 2 l) 10) l)", "(A B 13)" },
@@ -2680,7 +2686,7 @@ static const struct {
     { "(let ((s \"emma\")) (list (eq s (string-trim \" \" s)) (eq s (string-right-trim \"a\" s)) s))",
       "(T NIL \"emma\")" },
     { "(string-trim #\\Space \" a \")",
-      "error: STRING-TRIM takes the characters to take off as a list, a string or a vector, and #\\Space is none" },
+      "error: STRING-TRIM takes the characters to take off as a list, a string or a vector, and #\\  is none" },
     { "(string-left-trim '(\" \") \" a \")", "error: CHAR= wants a character, and \" \" is not one" },
     { "(string-right-trim \" \" 5)", "error: STRING wants a string, a symbol or a character, and 5 is not one" },
     /* what a character is worth as a digit in a radix, and the digit that is worth so much */
@@ -4011,7 +4017,7 @@ static const struct {
       " (type-error (c) (type-error-datum c))))",
       "(#\\a #\\b #\\C (\"ab\" CHARACTER) 65 AB 65 T \"Space\" \"Newline\" \"LATIN_SMALL_LETTER_A\" \"U+1\" \"Rubout\""
       " \"U+9F\" NIL"
-      " #\\Space #\\Newline #\\Tab #\\A #\\λ NIL NIL #\\Escape \"a\" 5 65)" },
+      " #\\  #\\Newline #\\Tab #\\A #\\λ NIL NIL #\\Escape \"a\" 5 65)" },
     /* a token of more characters than the reader's own room holds (issue #520) goes on in the heap, in room that
        doubles: a name of 576 characters is one symbol, with small letters where a backslash says so, and a float
        of 1,025 digits is the float that its first digits make */
@@ -4123,6 +4129,117 @@ static const struct {
       " '(optimize (speed 1))))))",
       "((:EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL :EXTERNAL"
       " :EXTERNAL :EXTERNAL) (1 CDR NIL))" },
+    /* with *PRINT-READABLY* a symbol is written for the standard readtable, whatever the case of the current
+       one is (issue #654) */
+    { "(let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) :invert) (list (let"
+      " ((*print-readably* t)) (list (prin1-to-string '|ab|) (prin1-to-string '|Ab|) (prin1-to-string"
+      " 'ab))) (prin1-to-string '|ab|)))",
+      "((\"|ab|\" \"|Ab|\" \"AB\") \"AB\")" },
+    /* with *PRINT-READABLY* an array with a dimension of zero before another dimension is a
+       PRINT-NOT-READABLE: its text would not say the dimensions after the zero (issue #655) */
+    { "(list (handler-case (let ((*print-readably* t)) (prin1-to-string (make-array '(0 2))))"
+      " (print-not-readable (c) (array-dimensions (print-not-readable-object c)))) (handler-case (let"
+      " ((*print-readably* t)) (prin1-to-string (make-array '(2 0 3)))) (print-not-readable ()"
+      " 'not-readable)) (let ((*print-readably* t)) (prin1-to-string (make-array '(2 0)))) (prin1-to-string"
+      " (make-array '(0 2))))",
+      "((0 2) NOT-READABLE \"#2A(() ())\" \"#2A()\")" },
+    /* IMAGPART of a real number is zero times the number: a float of the same kind, with the sign of the
+       number (issue #664) */
+    { "(list (imagpart -1.0) (imagpart 1.0) (imagpart -1.0d0) (imagpart -0.0) (imagpart 0.0) (imagpart -5)"
+      " (imagpart -1/2) (imagpart #C(1 2)) (eql (imagpart -1.0) (* 0 -1.0)))",
+      "(-0.0 0.0 -0.0d0 -0.0 0.0 0 0 2 T)" },
+    /* SXHASH goes by the name of a symbol, so two symbols of one name have one code, in any package and in
+       none (issue #666) */
+    { "(list (= (sxhash (make-symbol \"FOO\")) (sxhash (make-symbol \"FOO\"))) (= (sxhash 'car) (sxhash"
+      " :car)) (= (sxhash 'car) (sxhash 'cdr)) (= (sxhash (list 'a (make-symbol \"B\"))) (sxhash (list 'a"
+      " (make-symbol \"B\")))))",
+      "(T T NIL T)" },
+    /* SXHASH gives the two zeros of a float kind one code (issue #667); a table of EQUAL keeps them apart, as
+       EQUAL does */
+    { "(list (= (sxhash 0.0) (sxhash -0.0)) (= (sxhash 0.0d0) (sxhash -0.0d0)) (= (sxhash #C(0.0 0.0))"
+      " (sxhash #C(-0.0 0.0))) (= (sxhash #C(1.0 0.0)) (sxhash #C(1.0 -0.0))) (= (sxhash 0.0) (sxhash"
+      " 0.0d0)) (= (sxhash 1.0) (sxhash -1.0)) (let ((h (make-hash-table :test 'equal))) (setf (gethash 0.0"
+      " h) :plus (gethash -0.0 h) :minus) (list (gethash 0.0 h) (gethash -0.0 h) (hash-table-count h))))",
+      "(T T T T NIL NIL (:PLUS :MINUS 2))" },
+    /* EXPORT of a symbol that the package does not have is a PACKAGE-ERROR that names the package (issue #669) */
+    { "(let ((p (make-package \"EXPORT-669\" :use nil))) (prog1 (list (handler-case (export (intern"
+      " \"X-669\") p) (package-error (c) (eq (package-error-package c) p))) (export nil p) (export (intern"
+      " \"Y\" p) p) (nth-value 1 (find-symbol \"Y\" p))) (delete-package p)))",
+      "(T T T :EXTERNAL)" },
+    { "(export (make-symbol \"BAR\") \"COMMON-LISP-USER\")",
+      "error: EXPORT: #:BAR is not a symbol that the package COMMON-LISP-USER has" },
+    /* EXPORT looks at each symbol of a list before it exports one: a list with a symbol that it refuses
+       changes nothing */
+    { "(let ((p (make-package \"EXPORT-ALL\" :use nil))) (prog1 (list (handler-case (export (list (intern"
+      " \"A\" p) 'car) p) (package-error () :refused)) (nth-value 1 (find-symbol \"A\" p)) (export (list"
+      " (intern \"A\" p) (intern \"B\" p)) p) (nth-value 1 (find-symbol \"A\" p)) (nth-value 1 (find-symbol"
+      " \"B\" p))) (delete-package p)))",
+      "(:REFUSED :INTERNAL T :EXTERNAL :EXTERNAL)" },
+    /* EXPORT of a symbol whose name a package that uses this one has for another symbol is a conflict of
+       names, and nothing is exported (issue #534) */
+    { "(let ((a (make-package \"EXPORT-A\" :use nil)) (b (make-package \"EXPORT-B\" :use nil))) (intern"
+      " \"X\" b) (use-package a b) (prog1 (handler-case (export (intern \"X\" a) a) (package-error (c)"
+      " (list (package-name (package-error-package c)) (eq (find-symbol \"X\" b) (find-symbol \"X\" a))"
+      " (nth-value 1 (find-symbol \"X\" a))))) (delete-package b) (delete-package a)))",
+      "(\"EXPORT-B\" NIL :INTERNAL)" },
+    { "(let ((a (make-package \"EXPORT-A\" :use nil)) (b (make-package \"EXPORT-B\" :use nil))) (intern"
+      " \"X\" b) (use-package a b) (unwind-protect (export (intern \"X\" a) a) (delete-package b)"
+      " (delete-package a)))",
+      "error: EXPORT: the package EXPORT-B uses the package EXPORT-A and has the symbol EXPORT-B::X of"
+      " that name already, and EXPORT-A::X would be a second one" },
+    /* the restart RESOLVE-CONFLICT takes the symbol to keep: with the exported one, the package that uses this
+       one gets it as a shadowing symbol */
+    { "(let ((a (make-package \"EXPORT-A\" :use nil)) (b (make-package \"EXPORT-B\" :use nil))) (intern"
+      " \"X\" b) (use-package a b) (prog1 (list (handler-bind ((package-error (lambda (c) (invoke-restart"
+      " (find-restart 'clara::resolve-conflict c) (find-symbol \"X\" a))))) (export (intern \"X\" a) a))"
+      " (eq (find-symbol \"X\" b) (find-symbol \"X\" a)) (nth-value 1 (find-symbol \"X\" a))"
+      " (package-shadowing-symbols b)) (delete-package b) (delete-package a)))",
+      "(T T :EXTERNAL (#:X))" },
+    /* with its own one, that package keeps its symbol, and the rest of the list is exported */
+    { "(let ((a (make-package \"EXPORT-A\" :use nil)) (b (make-package \"EXPORT-B\" :use nil))) (intern"
+      " \"X\" b) (use-package a b) (prog1 (list (handler-bind ((package-error (lambda (c) (invoke-restart"
+      " (find-restart 'clara::resolve-conflict c) (find-symbol \"X\" b))))) (export (list (intern \"Y\" a)"
+      " (intern \"X\" a)) a)) (eq (find-symbol \"X\" b) (find-symbol \"X\" a)) (nth-value 1 (find-symbol"
+      " \"X\" a)) (nth-value 1 (find-symbol \"Y\" b)) (length (package-shadowing-symbols b)))"
+      " (delete-package b) (delete-package a)))",
+      "(T NIL :EXTERNAL :INHERITED 1)" },
+    /* a shadowing symbol of the package that uses this one is no conflict */
+    { "(let ((a (make-package \"EXPORT-A\" :use nil)) (b (make-package \"EXPORT-B\" :use nil))) (shadow"
+      " \"X\" b) (use-package a b) (prog1 (list (export (intern \"X\" a) a) (export (intern \"X\" a) a) (eq"
+      " (find-symbol \"X\" b) (find-symbol \"X\" a))) (delete-package b) (delete-package a)))",
+      "(T T NIL)" },
+    /* the reader of the system's own texts binds the float format of COMMON-LISP (found with issue #534) */
+    { "(clara::with-standard-reader (list (eq *read-default-float-format* 'single-float) (read-from-string"
+      " \"1.5\")))",
+      "(T 1.5)" },
+    /* a random state that the printer wrote with *PRINT-READABLY* reads back as a state that gives the same
+       numbers (issue #656) */
+    { "(let* ((a (make-random-state t)) (b (read-from-string (let ((*print-readably* t)) (prin1-to-string"
+      " a))))) (list (random-state-p b) (eq a b) (equalp a b) (= (random 1000000 a) (random 1000000 b))))",
+      "(T NIL T T)" },
+    /* a slot of such a text is an integer of 32 bits: the reader refuses each other value */
+    { "(read-from-string \"#S(RANDOM-STATE :A -1)\")",
+      "error: -1 is no slot of a random state, which is an integer from 0 to 4294967295" },
+    { "(list (handler-case (read-from-string \"#S(RANDOM-STATE :A 4294967296)\") (type-error (c)"
+      " (type-error-datum c))) (random-state-p (read-from-string \"#S(RANDOM-STATE :H 4294967295)\")))",
+      "(4294967296 T)" },
+    { "(list (handler-case (read-from-string \"#S(RANDOM-STATE :A x)\") (type-error (c) (list"
+      " (type-error-datum c) (type-error-expected-type c)))) (random-state-p (read-from-string"
+      " \"#S(RANDOM-STATE :A 1 :B 2)\")) (handler-case (read-from-string \"#S(RANDOM-STATE :Z 1)\") (error"
+      " () 'refused)))",
+      "((X (INTEGER 0 4294967295)) T REFUSED)" },
+    /* a string stream of the element type NIL gives a string that holds nothing, and takes no character (issue
+       #665) */
+    { "(let ((s (make-string-output-stream :element-type nil))) (list (array-element-type"
+      " (get-output-stream-string s)) (stream-element-type s) (write-string \"\" s) (handler-case"
+      " (write-char #\\a s) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))"
+      " (array-element-type (with-output-to-string (o nil :element-type 'base-char) (write-char #\\a o)))))",
+      "(NIL NIL \"\" (#\\a NIL) CHARACTER)" },
+    { "(write-char #\\a (make-string-output-stream :element-type nil))",
+      "error: a string stream of the element type NIL takes no character, and #\\a was written to it" },
+    /* SETF of a place with no writer is a call of the function (SETF name), which is not defined (issue #670) */
+    { "(handler-case (setf (no-such-place-2 1) 2) (undefined-function (c) (cell-error-name c)))",
+      "(SETF NO-SUCH-PLACE-2)" },
 };
 
 /* The texts above that mean something else once they are compiled, with
@@ -4465,7 +4582,7 @@ static const struct {
       " (with-input-from-string (s \"(a #.(car 5) b) next\") (list (handler-case (read s) (error () :refused)) (read s)))"
       " (with-input-from-string (s \"a b\") (list (read-preserving-whitespace s) (read-char s) (read s) (read s nil :end)))"
       " (multiple-value-list (cl::%read-from-string \"(a\" 0 nil nil nil :short)))",
-      "((:REFUSED NEXT) (:REFUSED NEXT) (:REFUSED NEXT) (A #\\Space B :END) (NIL :SHORT))" },
+      "((:REFUSED NEXT) (:REFUSED NEXT) (:REFUSED NEXT) (A #\\  B :END) (NIL :SHORT))" },
     /* READ hands the reader a part of a long text, and a longer one when the form goes on behind it: a list of 300 lines, which is longer than two parts, and a part that ends behind a new line that a backslash made a character of a name */
     { "(let ((n 0) (last nil))"
       " (with-input-from-string (s (with-output-to-string (o) (dotimes (i 40) (format o \"(~D \\\"a~%b\\\" |c~%d|)~%\" i))))"
@@ -4955,8 +5072,8 @@ static const struct {
       " (make-string-input-stream \"\") (make-string-input-stream \"\")) (type-error () :not-written-to))"
       " (handler-case (echo-stream-input-stream *standard-output*) (type-error (c) (type-error-expected-type"
       " c))))))))",
-      "((#\\f \"f\" NIL #\\f #\\o \"o\" #\\o :END \"o\") (#\\Space \"\" #\\a \"  \" #\\a \"a\") (\"one\" 4"
-      " (\"two\" T) \"two\") (FOO \"foo \" (BAR BAZ) \"(bar baz)\" #\\Space \" \") (3 \"abc--\" \"abc\" NIL"
+      "((#\\f \"f\" NIL #\\f #\\o \"o\" #\\o :END \"o\") (#\\  \"\" #\\a \"  \" #\\a \"a\") (\"one\" 4"
+      " (\"two\" T) \"two\") (FOO \"foo \" (BAR BAZ) \"(bar baz)\" #\\  \" \") (3 \"abc--\" \"abc\" NIL"
       " :END) (\"out\" NIL \"out12\" T #\\i T T T \"#<ECHO-STREAM \" T NIL T) :NOT-READ-FROM :NOT-WRITTEN-TO"
       " ECHO-STREAM)" },
     /* a pathname (issue #423): PATHNAME takes a name apart into its volume, its directories, its name and its type,
