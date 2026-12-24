@@ -6086,6 +6086,13 @@ Rules:
   summary's "No longer passing" before you take a failed job for the
   change's doing, and read its list of the slowest tests for one that
   comes near twenty.
+  SUBTYPEP-COMPLEX.8 was such a test in the first commit of the pull
+  request for issue #668. It took 8.6 s in the container on the Mac,
+  and it ran out of its twenty seconds on the runner. The runner is
+  approximately three times slower than that container. So a test that
+  starts to pass and takes more than 5 s in the container is too slow.
+  Make it quicker before the pull request opens. The test takes 2.2 s
+  to 2.5 s since the second commit.
   A test with floats that chance makes is a trap of the same type.
   FORMAT.E.26 writes 20 such floats with `~E`, and it failed in
   approximately one run in three from 0.0.249 to 0.0.263 (issue #635).

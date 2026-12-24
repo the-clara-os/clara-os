@@ -13825,6 +13825,21 @@ tests that fail need a change to a decision, and Julio changed none.
   questions for each type. The usual names and a range of floats now get
   their answer from a table. SUBTYPEP-COMPLEX.8 asks 1,000 questions:
   760 ms before, and 40 ms now.
+- **The second commit: two more quick paths.** After the first commit
+  the test took 8.6 s in the container on the Mac. The runner of CI is
+  approximately three times slower, and the test ran out of its twenty
+  seconds there: CI had 21,930 of 21,953. `plain-kinds` now answers for
+  the integers of so many bits also, such as `(unsigned-byte 8)`.
+  `complex-inside` has one more case with no question to SUBTYPEP. In
+  that case the first part type has a kind of number by its name, and
+  the second one has none of that kind. That leaves 1,141 of the 13,924
+  pairs of the test for SUBTYPEP. The test takes 2.2 s to 2.5 s in the
+  container now.
+- **The answers did not change.** A session asked SUBTYPEP about 21,316
+  pairs of COMPLEX types, with the code of each commit. The two texts
+  are the same. A type that says its kind in no name still gets the
+  question: `(and integer (satisfies oddp))` can be empty, so SUBTYPEP
+  is not sure there.
 - **No change to the time limit of a test.** #401 has the limits of the
   ANSI job, and a limit of CI is Julio's to change.
 
@@ -13995,10 +14010,21 @@ tests that fail need a change to a decision, and Julio changed none.
   accepts 0.0.314 as an upgrade: `/home/init.lisp` loads 3 forms and
   `/home/defined.lisp` loads 61 forms, and the 13 Lisp files on the two
   disks load. The same copy gives the same answers with main.
+- **The second commit.** It changes `plain-kinds` and `complex-inside`,
+  one entry of tools/session.txt and one check of the host tests. On its
+  tree `make test` passes with 25 boots in 1,195 s. The first x86_64
+  boot is 106 s, and the two halves of the GC stress boot are 116 s and
+  72 s. The host tests have 146,549 checks with SBCL 2.6.10, and 142,539
+  in the container. The ANSI suite gives the same results as before in
+  two runs: 21,931 of 21,953. The checks find the two planted errors of
+  #668 again, and four new ones in the new lines.
 - **What I did not do.** I booted no kernel for the Settings window with
   a ratio: the host tests have the words of the line. I did not measure
   the cost of the generic function CLASS-NAME for a program, because the
-  object system does not call it.
+  object system does not call it. I did not run three checks again for
+  the second commit. They are the kernels that check themselves on the
+  Mac, the 500 collections and the disks of Julio. CI runs the kernels
+  that check themselves.
 
 ## Conventions
 

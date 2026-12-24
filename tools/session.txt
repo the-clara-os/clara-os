@@ -1979,8 +1979,10 @@ OK
 (T ("Emma" "REPL") OK "Emma" NIL)
 > (flet ((sub (a b) (multiple-value-list (subtypep a b)))) (list (sub '(complex short-float) '(complex (float
   0.0 1.0))) (sub '(complex integer) '(complex (real 0 1))) (sub '(complex single-float) '(complex float)) (sub
-  '(complex rational) '(complex integer)) (typep #c(1.0 2.0) '(complex (float 0.0 1.0)))))
-((NIL T) (NIL T) (T T) (T T) T)
+  '(complex rational) '(complex integer)) (typep #c(1.0 2.0) '(complex (float 0.0 1.0))) (sub '(complex
+  (unsigned-byte 8)) '(complex ratio)) (sub '(complex single-float) '(complex double-float)) (sub '(complex (and
+  integer (satisfies oddp))) '(complex single-float)) (upgraded-complex-part-type '(signed-byte 16))))
+((NIL T) (NIL T) (T T) (T T) T (T T) (NIL T) (NIL NIL) RATIONAL)
 > (let ((c (make-condition '(and simple-error type-error) :datum 5 :expected-type 'symbol :format-control
   "~A is lost" :format-arguments '(it)))) (list (type-of (make-condition '(or program-error type-error))) (typep
   c '(and simple-error type-error)) (type-error-datum c) (princ-to-string c) (symbol-name (type-of c)) (eq

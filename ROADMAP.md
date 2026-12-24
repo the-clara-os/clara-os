@@ -11668,6 +11668,14 @@ Infrastructure, done:
   - `plain-kinds` answers for the usual names of types with no call of
     SUBTYPEP. The 1,000 questions of the test took 760 ms, and they take
     40 ms now.
+  - The first commit of the pull request was too slow for the runner of
+    CI. The test took 8.6 s in the container on the Mac, and it ran out
+    of its 20 seconds on the runner. The second commit has two more
+    quick paths. `plain-kinds` also answers for `(unsigned-byte 8)` and
+    its like. `complex-inside` has one more case with no question to
+    SUBTYPEP. In that case the first part type has a kind of number by
+    its name, and the second one has none of that kind. The test takes
+    2.2 s to 2.5 s in the container now.
   - SUBTYPEP-COMPLEX.8 passes.
   - What stays: an OR or an AND with COMPLEX types goes by the sets
     (#677).
@@ -11778,6 +11786,12 @@ Infrastructure, done:
   - The kernels that check themselves pass on the Mac: `make sanitize`,
     `make test-x86_64 SANITIZE=undefined` and
     `make test-aarch64-gic2 SANITIZE=undefined`.
+  - The second commit (the quick paths of #668): `make test` passes with
+    25 boots in 1,195 s, and the host tests have 146,549 checks. The
+    ANSI suite gives the same 21,931 of 21,953. The checks find six
+    planted errors in the code of #668, and four of those are new. The
+    kernels that check themselves, the 500 collections and the disk of
+    Julio are from the first commit.
 
 Infrastructure, for sessions with budget left over:
 

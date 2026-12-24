@@ -890,8 +890,9 @@
           (t 4))))
 
 ;; The kinds of a part type that says them by its name: a name of the
-;; language's for real numbers, or a range of floats that has its upper
-;; end in it and thus is not empty. NIL for any other type, which
+;; language's for real numbers, the integers of so many bits, or a range
+;; of floats that has its upper end in it and thus is not empty. NIL for
+;; any other type, which
 ;; COMPLEX-KINDS then asks SUBTYPEP about. It is here for the time:
 ;; (COMPLEX SINGLE-FLOAT) cost four questions to SUBTYPEP each time that a
 ;; program named it (issue #668). No DEFTYPE can give one of these names
@@ -904,6 +905,10 @@
            ((double-float long-float) 4)
            (float 6)
            (real 7)))
+        ;; the integers of so many bits: at least one bit, so there is one of them
+        ((and (consp part) (member (car part) '(unsigned-byte signed-byte))
+              (consp (cdr part)) (null (cddr part)))
+         (if (and (integerp (cadr part)) (> (cadr part) 0)) 1))
         ((and (consp part) (consp (cdr part)) (consp (cddr part)) (null (cdddr part)))
          (let* ((low (cadr part)) (high (caddr part))
                 (kind (case (car part)
@@ -2036,11 +2041,18 @@
 ;; SHORT-FLOAT) is a (COMPLEX (FLOAT 0.0 1.0)), which is each complex
 ;; number with float parts, and the rule says false for that pair. SBCL
 ;; answers true there.
+;;
+;; A first part type that has a kind of number by its name (PLAIN-KINDS),
+;; where the second one has none of that kind, is no subtype of it, and
+;; SUBTYPEP is not asked: of the 13,924 pairs of SUBTYPEP-COMPLEX.8 that
+;; leaves 1,141 for it, and the test ran out of its twenty seconds on the
+;; runner of CI before.
 (defun complex-inside (part other)
-  (if (= (complex-kinds part) (complex-kinds other))
-      (values t t)
-      (multiple-value-bind (inside sure) (subtypep part other)
-        (values inside (or inside sure)))))
+  (let ((kinds (complex-kinds part)) (others (complex-kinds other)))
+    (cond ((= kinds others) (values t t))
+          ((and (plain-kinds part) (/= 0 (logandc2 kinds others))) (values nil t))
+          (t (multiple-value-bind (inside sure) (subtypep part other)
+               (values inside (or inside sure)))))))
 
 (defun subtypep (type other &optional environment)
   (declare (ignore environment))

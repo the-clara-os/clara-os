@@ -2077,6 +2077,16 @@
                   (list (sub '(complex short-float) '(complex (float 0.0 1.0))) (sub '(complex integer) '(complex (real 0 1)))
                         (sub '(complex single-float) '(complex float)) (sub '(complex rational) '(complex integer))
                         (typep #c(1.0 2.0) '(complex (float 0.0 1.0)))))"))
+  ;; The same rule where no question goes to SUBTYPEP (PLAIN-KINDS and COMPLEX-INSIDE, lisp/clos.lisp): the
+  ;; integers of so many bits are rationals, and a first part type that has a kind of number by its name,
+  ;; where the second one has none of that kind, is no subtype. A type that says its kind in no name gets
+  ;; the question, and SUBTYPEP is not sure there.
+  (check '("((T T) (NIL T) (NIL T) (NIL NIL) RATIONAL RATIONAL)")
+         (ours "(flet ((sub (a b) (multiple-value-list (subtypep a b))))
+                  (list (sub '(complex (unsigned-byte 8)) '(complex ratio)) (sub '(complex single-float) '(complex double-float))
+                        (sub '(complex (signed-byte 16)) '(complex (single-float 0.0 1.0)))
+                        (sub '(complex (and integer (satisfies oddp))) '(complex single-float))
+                        (upgraded-complex-part-type '(signed-byte 16)) (upgraded-complex-part-type '(unsigned-byte 1))))"))
   (ours "(defclass crate-of-658 () ((a :initarg :a)))")
   (ours "(defgeneric two-of-659 (a &optional b))")
   (ours "(defmethod two-of-659 ((a integer) &optional b) (list a b))")
