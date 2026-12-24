@@ -14186,7 +14186,8 @@ alternatives, these are the alternatives that I selected.
 ### What I left
 
 - **The port of Quicklisp (#358).** The implementation part, the fetch
-  and the scheme are decisions of Julio.
+  and the scheme are decisions of Julio. He decided the scheme on
+  2026-12-24, and the next section is the port.
 - **The first `quickload` takes 52 s (#681).** I did not measure where
   the time goes.
 - **The console, a window and a file do not know their column (#682).**
@@ -14261,7 +14262,139 @@ alternatives, these are the alternatives that I selected.
   `make test-aarch64-gic2 SANITIZE=undefined`.
 - **What I did not verify.** No real mouse turned its wheel: QEMU gave
   the steps (`mouse_move 0 0 1`). No real machine showed the colours of
-  Emma. No kernel ran the first load of Quicklisp.
+  Emma. No kernel ran the first load of Quicklisp. For the port, a
+  kernel ran the installation: the next section.
+
+## Quicklisp, as a package (decisions for issue #358, 2026-12-24)
+
+Julio decided the scheme of a port on 2026-12-24: HTTPS for each
+address, and plain HTTP only by a variable. This is the port with that
+rule. It is a package of Parker. The system does not change, and it has
+no new version.
+
+### The package
+
+- **A package, and not a part of the system.** `packages/quicklisp`
+  needs the package `asdf`, and Parker installs the two together. A
+  machine that does not use Quicklisp has nothing of it.
+- **The repository has no copy of Quicklisp.** The quickstart file has
+  no licence text, and the client changes without us. The package has
+  three files of its own: `package`, `quicklisp.lisp` and `client.lisp`.
+- **One quickstart file, by its sum.** `(clara.quicklisp:install)` fetches
+  `quicklisp.lisp` by HTTPS and loads it only when its SHA-512 is the
+  one in the package. That file is from 2015-01-28 and has 57,144 bytes.
+  A new quickstart file needs a new version of the package.
+- **The quickstart file does the installation.** The package replaces
+  one function of that file, `qlqs-http:fetch`, and then calls its
+  `install`. The options of that function go through, but not a proxy.
+- **The client learns ClaraOS from a file in its own directory.** The
+  client loads each file of `local-init/` before its first fetch. The
+  package writes `local-init/clara.lisp` before the installation. That
+  file calls `clara.quicklisp:adopt`, and `adopt` loads `client.lisp`
+  of the package. `client.lisp` has a class for ClaraOS, three methods
+  and the function that fetches for the two schemes.
+- **The three methods.** The entries of a directory are as for Mezzano.
+  The init file is `init.lisp`, the file of `/home` that a new world
+  loads. An empty directory goes with `clara.fat:remove-directory`,
+  because DELETE-FILE of ClaraOS is for files only. All other functions
+  of the client work with their defaults.
+- **A new world loads the client.** The last form of `quicklisp.lisp`
+  loads `/home/quicklisp/setup.lisp` when the disk has it. Thus
+  `(ql:add-to-init-file)` is not necessary. An error there is Parker's
+  to report, as for each package. When the client is in the world
+  already, the form calls `adopt`. A package that Parker installs again
+  thus gives the client its new functions.
+- **The files go through `clara.fat`.** A fetch gives memory, and
+  `clara.fat:write-file` writes memory. The host tests also need this:
+  their disk is in memory, and OPEN is the host's there.
+
+### The scheme
+
+- **Each address goes by HTTPS.** This is alternative (a) of decision 1
+  of pull request #683, which Julio selected. `clara.quicklisp:address`
+  changes `http://` to `https://`, and a port 80 goes. Quicklisp writes
+  its addresses with `http://` in the client and in the files of a
+  dist.
+- **Plain HTTP is by a variable, for the hosts that it names.**
+  `clara.quicklisp:*plain-http*` is a list of host names, and it is
+  empty. `t` is all hosts. A list was my selection: one host without
+  HTTPS does not open the others.
+- **The package follows a moved address itself.** `clara.net:fetch`
+  gives the answer as it is (`:any t`), and the package applies the
+  rule to each new address. An address of HTTPS never leads on to plain
+  HTTP, also for a host that the variable names.
+- **A request that fails names the variable.** When Quicklisp wrote the
+  address with `http://` and the request by HTTPS fails, the error says
+  the two addresses and names `*plain-http*`.
+- **The client's own condition.** An answer that is not 200 signals
+  `ql-http:unexpected-http-status` when the client is in the world. The
+  client waits for that condition when it asks for a compressed file
+  first.
+- **One file has 128 MiB at most** (`clara.quicklisp:*limit*`). A
+  connection takes its memory as the file arrives.
+
+### What I left
+
+- **A trial against the hosts of Quicklisp.** The rule of the
+  repository permits a trial by hand only against the project's own
+  website and repository. Julio decides.
+- **Ultralisp.** `(ql-dist:install-dist "http://dist.ultralisp.org/"
+  :prompt nil)` asks `https://dist.ultralisp.org/`. No test has a copy
+  of Ultralisp, so I did not see that installation. Issue #358 stays
+  open.
+- **The integrity of an archive.** The client holds an archive only
+  against its size. HTTPS protects the archive on its way, and nothing
+  protects it at the host. That is the design of Quicklisp.
+- **The first `quickload` of a world takes about one minute (#681).**
+- **A client that `install` brought into a world stays there** after
+  `(clara.parker:uninstall "quicklisp")`, until the next start from the
+  files. Parker knows only the packages of the language that a load of
+  the package made.
+
+### How I verified it
+
+- **A kernel, by hand, with the test rig of the repository**
+  (tools/serve.py and tools/certs.py). The web server had the packages,
+  signed, and a copy of the files of Quicklisp of 2026-12-24. A script
+  changed `http://beta.quicklisp.org/` in those files to
+  `http://quicklisp.test:` and the HTTPS port. Parker installed
+  `quicklisp`, and `asdf` with it. `(clara.quicklisp:install)` with
+  `:client-url` and `:dist-url` took 2 s: the client of 2021-02-13 and
+  the dist of 2026-11-29. `(ql:quickload "alexandria")` took 69 s, and
+  `(ql:quickload "split-sequence")` took 1 s. Each fetch went by HTTPS.
+  A request by HTTPS to the port of plain HTTP failed, and the error
+  named the variable. With the host in `*plain-http*`, the same address
+  gave the file. A second start, from the files, loaded the client.
+  `alexandria` then loaded from the disk in 2 s, and
+  `(ql:uninstall "split-sequence")` removed its directory. Parker took
+  the package out, with the packages of the client. No request left
+  the Mac.
+- **The program that answers the ANSI suite** ran the same
+  installation, with a stand-in for `clara.net:fetch` that reads the
+  copy. These commands of the client also ran there: `uninstall`,
+  `update-client`, `update-all-dists`, `system-apropos-list`,
+  `who-depends-on`, `where-is-system`, `bundle-systems` and
+  `ql-dist:clean`.
+- **The host tests** have 12 new checks, 146,891 in all. They have a
+  quickstart file and a client of their own, and a web server that
+  answers from a list. They check the rule for an address, a fetch, the
+  moved addresses, each refusal, the memory, the installation and a new
+  world.
+- **The network boot** has six new entries in tools/network.txt. It
+  installs the package from the web server of the test. It fetches by
+  HTTPS, and by plain HTTP for a named host. It gets the two refusals,
+  and it takes the package out again. `(clara.quicklisp:install)` there finds
+  no machine of the name `beta.quicklisp.org`, because the name server
+  of the test knows no name outside the computer.
+- **`make test`** passes with 25 boots in 1,252 s.
+- **Planted errors.** I put 45 errors into the two Lisp files of the
+  package, one at a time. The first run found 44. No check had a
+  second installation after one that failed. I added that check, and
+  the second run found all 45.
+- **What I did not verify.** No ClaraOS machine asked a host of
+  Quicklisp or of Ultralisp. The ANSI suite and the kernels that check
+  themselves did not run again on the Mac. The system is the same as in
+  the first commit, and CI runs them.
 
 ## Conventions
 

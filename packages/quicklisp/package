@@ -1,0 +1,5 @@
+package quicklisp 1.0.0
+about Quicklisp, to fetch and load libraries
+system 0.0.334
+needs asdf
+load quicklisp.lisp

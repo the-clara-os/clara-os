@@ -29384,7 +29384,8 @@ second
 ;; The packages of the language that the tests' packages make go with the
 ;; world: the next machine is another one.
 (defun forget-world ()
-  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE"))
+  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE"
+                  "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP" "QLQS-HTTP" "QUICKLISP-QUICKSTART" "CLARA.QUICKLISP"))
     (when (find-package name)
       (delete-package name)))
   (setq clara.parker::*loaded* nil
@@ -30215,6 +30216,236 @@ needs now
              (list (mapcar #'clara.parker::entry-name entries)
                    (<= 1 (length (clara.parker::entry-about (car entries))) 44)
                    (equal (sort (mapcar #'car (clara.parker::entry-files (car entries))) #'string<) (sort (copy-list files) #'string<)))))))
+;; Quicklisp (packages/quicklisp, issue #358). The package has no copy of
+;; Quicklisp, so these tests have a quickstart file and a client of their
+;; own, which are as small as they can be. The web server of these tests
+;; answers each address from a list: (address status lines text). The
+;; client's part of Quicklisp is the file setup.lisp, which the quickstart
+;; file fetches and loads, as the true one does.
+(defvar *ql-web* nil)
+(defvar *ql-asked* nil)   ; the addresses that were asked, the last first
+(defun ql-fetch (address &key limit any)
+  (declare (ignore limit any))
+  (push address *ql-asked*)
+  (destructuring-bind (status lines text)
+      (cdr (or (assoc address *ql-web* :test #'string=) (error "there is no machine for ~A" address)))
+    (let* ((bytes (clara.unsafe:string-bytes text)) (pages (max 1 (ceiling bytes 4096)))
+           (memory (clara.unsafe:allocate-memory pages)))
+      (clara.unsafe:string-memory text memory)
+      (values memory bytes pages address status lines))))
+(defvar *ql-quickstart*
+  (format nil "(defpackage \"QLQS-HTTP\" (:use \"COMMON-LISP\"))~%~
+               (defun qlqs-http::urlstring (url) (second url))~%~
+               (defun qlqs-http::fetch (url file &rest options)~%  ~
+                 (error \"the quickstart file cannot fetch ~~A to ~~A with ~~A\" url file options))~%~
+               (defpackage \"QUICKLISP-QUICKSTART\" (:use \"COMMON-LISP\"))~%~
+               (defun quicklisp-quickstart::install (&rest options)~%  ~
+                 (push (list :options options) clara.tests::*brought*)~%  ~
+                 (qlqs-http::fetch (list :url \"http://beta.quicklisp.org/client/setup.lisp\") \"/home/quicklisp/setup.lisp\" :quietly t)~%  ~
+                 (funcall clara.quicklisp::*load* \"/home/quicklisp/setup.lisp\"))~%~
+               (write-line \"To continue with installation, evaluate: (quicklisp-quickstart:install)\")~%"))
+(defvar *ql-client*
+  (format nil "(defpackage \"QL-IMPL\" (:use \"COMMON-LISP\") (:export \"*IMPLEMENTATION*\"))~%~
+               (defpackage \"QL-IMPL-UTIL\" (:use \"COMMON-LISP\"))~%~
+               (defpackage \"QL-HTTP\" (:use \"COMMON-LISP\")~%  ~
+                 (:export \"*FETCH-SCHEME-FUNCTIONS*\" \"UNEXPECTED-HTTP-STATUS\" \"UNEXPECTED-HTTP-STATUS-CODE\"))~%~
+               (defclass ql-impl::lisp () ())~%~
+               (defvar ql-impl:*implementation* nil)~%~
+               (defvar ql-impl-util::*wild-entry* (make-pathname :name :wild :type :wild))~%~
+               (defgeneric ql-impl-util::%directory-entries (lisp directory))~%~
+               (defgeneric ql-impl-util::%init-file-name (lisp))~%~
+               (defgeneric ql-impl-util::%delete-directory (lisp entry))~%~
+               (defvar ql-http:*fetch-scheme-functions* nil)~%~
+               (define-condition ql-http:unexpected-http-status (error)~%  ~
+                 ((status-code :initarg :status-code :reader ql-http:unexpected-http-status-code) (url :initarg :url)))~%~
+               (funcall clara.quicklisp::*load* \"/home/quicklisp/local-init/clara.lisp\")~%~
+               (push :client clara.tests::*brought*)~%"))
+(defun ql-ok (text)
+  (list 200 '("HTTP/1.1 200 OK") text))
+(defun ql-moved (&optional place)
+  (list 302 (if place (list "HTTP/1.1 302 Found" (concatenate 'string "Location: " place)) (list "HTTP/1.1 302 Found")) ""))
+(setq *ql-web* (list (cons "https://beta.quicklisp.org/dist/quicklisp.txt" (ql-ok "name: quicklisp"))
+                     (cons "http://beta.quicklisp.org/dist/quicklisp.txt" (ql-ok "by plain HTTP"))
+                     (list "https://beta.quicklisp.org/moved" 301 '("HTTP/1.1 301 Moved" "Location: /dist/quicklisp.txt") "")
+                     (list "https://beta.quicklisp.org/moved-twice" 302 '("HTTP/1.1 302 Found" "location:   http://beta.quicklisp.org/moved") "")
+                     (cons "https://beta.quicklisp.org/down" (ql-moved "http://plain.test/x"))
+                     (cons "https://beta.quicklisp.org/round" (ql-moved "/round"))
+                     (cons "https://beta.quicklisp.org/odd" (ql-moved "elsewhere.txt"))
+                     (cons "https://beta.quicklisp.org/nowhere" (ql-moved))
+                     (list "https://beta.quicklisp.org/nothing.txt" 404 '("HTTP/1.1 404 Not Found") "there is no such file")
+                     (cons "https://beta.quicklisp.org/quicklisp.lisp" (ql-ok *ql-quickstart*))
+                     (cons "https://beta.quicklisp.org/client/setup.lisp" (ql-ok *ql-client*))))
+(parker-machine nil :tree (list (list "packages"
+                                      (list (list "quicklisp"
+                                                  (list (list "client.lisp"
+                                                              (sb-ext:octets-to-string (file-octets "packages/quicklisp/client.lisp")
+                                                                                       :external-format :utf-8))))))))
+(setf (symbol-function 'clara.net:fetch) #'ql-fetch)
+(load-source "packages/quicklisp/quicklisp.lisp")
+(setq clara.quicklisp::*load* #'load-from-disk)
+;; What a fetch gave: its first value, what it said, the addresses that it
+;; asked, and the text of the file afterwards.
+(defun ql-fetched (url &rest options)
+  (setq *ql-asked* nil)
+  (let* ((said (make-string-output-stream))
+         (lines (let ((*trace-output* said)) (apply #'clara.quicklisp:fetch url "/home/quicklisp/tmp/fetched.txt" options))))
+    (list lines (get-output-stream-string said) (reverse *ql-asked*)
+          (and (member "fetched.txt" (clara.fat:names "/home/quicklisp/tmp/") :test #'string=)
+               (clara.fat:file-text "/home/quicklisp/tmp/fetched.txt")))))
+(defun ql-refused (url &rest options)
+  (setq *ql-asked* nil)
+  (list (condition-text (lambda () (apply #'clara.quicklisp:fetch url "/home/quicklisp/tmp/refused.txt" :quietly t options)))
+        (reverse *ql-asked*) (clara.fat:names "/home/quicklisp/tmp/")))
+;; An address of plain HTTP becomes one of HTTPS, and a port 80 goes. An
+;; address stays when *PLAIN-HTTP* names its host, and when it does not
+;; begin with http://.
+(check '("https://beta.quicklisp.org/dist/quicklisp.txt" "https://Host.test/a?b" "https://host.test:8080" "https://host.test/a"
+         "https://[fec0::2]:8000/x" "https://[fec0::2]/" "ftp://host.test/a" "https://host.test" "http:/host.test"
+         ("http://host.test/a" "https://other.test/a" "http://[fec0::2]:80/") "http://other.test/a" "https://other.test/a")
+       (list (clara.quicklisp:address "http://beta.quicklisp.org/dist/quicklisp.txt") (clara.quicklisp:address "HTTP://Host.test:80/a?b")
+             (clara.quicklisp:address "http://host.test:8080") (clara.quicklisp:address "https://host.test/a")
+             (clara.quicklisp:address "http://[fec0::2]:8000/x") (clara.quicklisp:address "http://[fec0::2]:80/")
+             (clara.quicklisp:address "ftp://host.test/a") (clara.quicklisp:address "http://host.test") (clara.quicklisp:address "http:/host.test")
+             (let ((clara.quicklisp:*plain-http* '("HOST.test" "[fec0::2]")))
+               (list (clara.quicklisp:address "http://host.test/a") (clara.quicklisp:address "http://other.test/a")
+                     (clara.quicklisp:address "http://[fec0::2]:80/")))
+             (let ((clara.quicklisp:*plain-http* t)) (clara.quicklisp:address "http://other.test/a"))
+             (let ((clara.quicklisp:*plain-http* "other.test")) (clara.quicklisp:address "http://other.test/a"))))
+;; A fetch asks by HTTPS, writes the file, makes its directories, and says
+;; two lines unless it is told to be quiet. The memory goes back.
+(let ((pages (clara.host:allocated-pages)))
+  (check '((("HTTP/1.1 200 OK") "; Fetching https://beta.quicklisp.org/dist/quicklisp.txt
+; 15 bytes
+" ("https://beta.quicklisp.org/dist/quicklisp.txt") "name: quicklisp")
+           ("tmp/") 0)
+         (list (ql-fetched "http://beta.quicklisp.org/dist/quicklisp.txt") (clara.fat:names "/home/quicklisp/")
+               (- (clara.host:allocated-pages) pages)))
+  (check '((("HTTP/1.1 200 OK") "" ("https://beta.quicklisp.org/dist/quicklisp.txt") "name: quicklisp")
+           (("HTTP/1.1 200 OK") "; Fetching http://beta.quicklisp.org/dist/quicklisp.txt
+; 13 bytes
+" ("http://beta.quicklisp.org/dist/quicklisp.txt") "by plain HTTP")
+           (("HTTP/1.1 200 OK") "" ("http://beta.quicklisp.org/dist/quicklisp.txt") "by plain HTTP"))
+         (list (ql-fetched "https://beta.quicklisp.org/dist/quicklisp.txt" :quietly t :if-exists :rename-and-delete)
+               (let ((clara.quicklisp:*plain-http* '("beta.quicklisp.org"))) (ql-fetched "http://beta.quicklisp.org/dist/quicklisp.txt"))
+               (let ((clara.quicklisp:*plain-http* t)) (ql-fetched "http://beta.quicklisp.org/dist/quicklisp.txt" :quietly t))))
+  ;; An answer that sends the fetch on is followed, and each new address
+  ;; obeys the same rule. Without :FOLLOW-REDIRECTS the file is not written.
+  (check '((("HTTP/1.1 200 OK") ""
+            ("https://beta.quicklisp.org/moved-twice" "https://beta.quicklisp.org/moved" "https://beta.quicklisp.org/dist/quicklisp.txt")
+            "name: quicklisp")
+           (("HTTP/1.1 301 Moved" "Location: /dist/quicklisp.txt") nil))
+         (list (ql-fetched "http://beta.quicklisp.org/moved-twice" :quietly t)
+               (progn (clara.fat:remove-file "/home/quicklisp/tmp/fetched.txt")
+                      (let ((got (ql-fetched "http://beta.quicklisp.org/moved" :quietly t :follow-redirects nil)))
+                        (list (first got) (fourth got))))))
+  ;; What a fetch refuses: an address of HTTPS that leads on to plain HTTP,
+  ;; also for a host that *PLAIN-HTTP* names. An address that leads on too
+  ;; many times, or to no address. An answer that is not 200. A machine that
+  ;; does not answer by HTTPS: that error names the variable. No file is
+  ;; written, and the memory goes back.
+  (check '(("https://beta.quicklisp.org/down leads on to http://plain.test/x, where nothing is kept closed: it is not fetched from there"
+            ("https://beta.quicklisp.org/down") nil)
+           ("http://beta.quicklisp.org/round is somewhere else more often than 10 times" 11)
+           ("http://beta.quicklisp.org/round is somewhere else more often than 2 times" 3)
+           ("https://beta.quicklisp.org/odd leads on to elsewhere.txt, and that is no address that a fetch follows"
+            ("https://beta.quicklisp.org/odd") nil)
+           ("https://beta.quicklisp.org/nowhere answers 302" ("https://beta.quicklisp.org/nowhere") nil)
+           ("https://beta.quicklisp.org/nothing.txt answers 404" ("https://beta.quicklisp.org/nothing.txt") nil)
+           ("https://nowhere.test/x was asked by HTTPS in place of http://nowhere.test/x, and that failed: there is no machine for https://nowhere.test/x
+Plain HTTP is only for the hosts that CLARA.QUICKLISP:*PLAIN-HTTP* names." ("https://nowhere.test/x") nil)
+           ("there is no machine for https://nowhere.test/x" ("https://nowhere.test/x") nil)
+           ("there is no machine for http://nowhere.test/x" ("http://nowhere.test/x") nil)
+           0)
+         (list (let ((clara.quicklisp:*plain-http* '("plain.test"))) (ql-refused "http://beta.quicklisp.org/down"))
+               (let ((got (ql-refused "http://beta.quicklisp.org/round"))) (list (first got) (length (second got))))
+               (let ((got (ql-refused "http://beta.quicklisp.org/round" :maximum-redirects 2))) (list (first got) (length (second got))))
+               (ql-refused "http://beta.quicklisp.org/odd") (ql-refused "http://beta.quicklisp.org/nowhere")
+               (ql-refused "http://beta.quicklisp.org/nothing.txt") (ql-refused "http://nowhere.test/x")
+               (ql-refused "https://nowhere.test/x")
+               (let ((clara.quicklisp:*plain-http* t)) (ql-refused "http://nowhere.test/x"))
+               (- (clara.host:allocated-pages) pages))))
+;; Before the installation, the world has no client to adopt. An
+;; installation refuses a proxy and a path that names no directory. It
+;; loads only the quickstart file that the package knows: for another file
+;; it says the sum, loads nothing and writes nothing.
+(check (list "The Quicklisp client is not in this world: (clara.quicklisp:install) installs it"
+             "A fetch of ClaraOS does not go through a proxy: http://proxy.test:8080/ is not used"
+             "/home/ql is not the name of a directory: such a name ends with /"
+             (format nil "The file at https://beta.quicklisp.org/quicklisp.lisp is not the quickstart file that this package knows.~%~
+                          Its SHA-512 is ~A." (clara.host:sha-512-of (octets *ql-quickstart*)))
+             nil '("tmp/") '("https://beta.quicklisp.org/quicklisp.lisp") nil)
+       (progn (setq *ql-asked* nil)
+              (list (condition-text #'clara.quicklisp:adopt)
+                    (condition-text (lambda () (clara.quicklisp:install :proxy "http://proxy.test:8080/")))
+                    (condition-text (lambda () (clara.quicklisp:install :path "/home/ql")))
+                    (condition-text #'clara.quicklisp:install)
+                    (find-package "QUICKLISP-QUICKSTART") (clara.fat:names "/home/quicklisp/") *ql-asked* *brought*)))
+;; An installation that fails after the quickstart file is loaded leaves
+;; that file in the world, and says nothing of what the file said. A second
+;; installation does not fetch the file again.
+(defun ql-sum ()
+  (string-upcase (clara.host:sha-512-of (octets *ql-quickstart*))))
+(check '("" "https://beta.quicklisp.org/client/setup.lisp answers 404"
+         ("https://beta.quicklisp.org/quicklisp.lisp" "https://beta.quicklisp.org/client/setup.lisp") t ((:options nil)))
+       (let ((clara.quicklisp::*quickstart-sum* (ql-sum)) (text nil)
+             (*ql-web* (cons (list "https://beta.quicklisp.org/client/setup.lisp" 404 '("HTTP/1.1 404 Not Found") "") *ql-web*)))
+         (setq *ql-asked* nil)
+         (list (said-by (lambda () (setq text (condition-text #'clara.quicklisp:install)))) text (reverse *ql-asked*)
+               (and (find-package "QUICKLISP-QUICKSTART") t) (shiftf *brought* nil))))
+;; The installation: the quickstart file is loaded and what it says is not
+;; shown, its own INSTALL gets the options and fetches with the package's
+;; function, and the client finds the file that makes it know ClaraOS.
+(defun ql-value (package name)
+  (symbol-value (find-symbol name package)))
+(defun ql-client ()
+  (let ((implementation (ql-value "QL-IMPL" "*IMPLEMENTATION*")))
+    (list (symbol-name (type-of implementation)) (ql-value "QL-HTTP" "*FETCH-SCHEME-FUNCTIONS*")
+          (funcall (find-symbol "%INIT-FILE-NAME" "QL-IMPL-UTIL") implementation))))
+(check (list (format nil "  On ClaraOS, each new world loads Quicklisp from /home/quicklisp/:~%  (ql:add-to-init-file) is not necessary.~%")
+             '(:client (:options (:dist-url "http://beta.quicklisp.org/dist/quicklisp.txt")))
+             '("https://beta.quicklisp.org/client/setup.lisp")
+             '("CLARA" (("http" . clara.quicklisp:fetch) ("https" . clara.quicklisp:fetch)) "init.lisp")
+             '("local-init/" "setup.lisp" "tmp/") t)
+       (progn (setq *ql-asked* nil)
+              (list (let ((clara.quicklisp::*quickstart-sum* (ql-sum)))
+                      (said-by (lambda () (clara.quicklisp:install :dist-url "http://beta.quicklisp.org/dist/quicklisp.txt"))))
+                    *brought* (reverse *ql-asked*) (ql-client) (clara.fat:names "/home/quicklisp/")
+                    (string= (clara.fat:file-text "/home/quicklisp/local-init/clara.lisp") clara.quicklisp::*local-init*))))
+;; With the client in the world: a second installation is refused before
+;; it fetches, an answer that is not 200 is the client's own condition, and
+;; the client's function for an empty directory removes one.
+(check '("Quicklisp is in /home/quicklisp/ already: (load \"/home/quicklisp/setup.lisp\") brings it into this world" nil
+         ("UNEXPECTED-HTTP-STATUS" 404) ("local-init/" "setup.lisp" "tmp/"))
+       (progn (setq *ql-asked* nil)
+              (list (condition-text #'clara.quicklisp:install) *ql-asked*
+                    (handler-case (clara.quicklisp:fetch "http://beta.quicklisp.org/nothing.txt" "/home/quicklisp/tmp/refused.txt" :quietly t)
+                      (error (condition)
+                        (list (symbol-name (type-of condition))
+                              (funcall (find-symbol "UNEXPECTED-HTTP-STATUS-CODE" "QL-HTTP") condition))))
+                    (progn (clara.fat:make-directory "/home/quicklisp/empty")
+                           (funcall (find-symbol "%DELETE-DIRECTORY" "QL-IMPL-UTIL") (ql-value "QL-IMPL" "*IMPLEMENTATION*")
+                                    #p"/home/quicklisp/empty/")
+                           (clara.fat:names "/home/quicklisp/")))))
+;; A new world: the package's file loads the client that the disk has, and
+;; the client knows ClaraOS again. When the client is in the world already,
+;; the file does not load it a second time, and gives it the new functions.
+(defun ql-new-world (&rest gone)
+  (dolist (name gone)
+    (delete-package name))
+  (setq *brought* nil
+        *ql-asked* nil)
+  (handler-bind ((style-warning #'muffle-warning))
+    (load (source "packages/quicklisp/quicklisp.lisp")))
+  (list *brought* *ql-asked* (and (find-package "QL-IMPL") (ql-client))))
+(check '(((:client) nil ("CLARA" (("http" . clara.quicklisp:fetch) ("https" . clara.quicklisp:fetch)) "init.lisp"))
+         (nil nil ("CLARA" (("http" . clara.quicklisp:fetch) ("https" . clara.quicklisp:fetch)) "init.lisp")))
+       (list (ql-new-world "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP")
+             (progn (setf (symbol-value (find-symbol "*FETCH-SCHEME-FUNCTIONS*" "QL-HTTP")) nil)
+                    (ql-new-world))))
+;; And a disk without Quicklisp gives a new world no client.
+(check '(nil nil nil)
+       (progn (clara.fat:remove-file "/home/quicklisp/setup.lisp")
+              (ql-new-world "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP")))
 (forget-world)
 (web nil)
 (setf (symbol-function 'clara.unsafe:ed25519) *ed25519*)

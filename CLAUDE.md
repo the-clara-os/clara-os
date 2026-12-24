@@ -4925,6 +4925,31 @@ Rules:
   - tools/network.txt installs the package from the web server of the test.
     It loads a system with a dependency from `/home/common-lisp/`, and it
     takes the package out again before the upgrade.
+- Quicklisp is the package `quicklisp` (packages/quicklisp, for issue
+  #358). DESIGN.md has the decisions. The repository has no file of
+  Quicklisp, and none goes in.
+  - `(clara.quicklisp:install)` fetches the quickstart file and loads it
+    only when its SHA-512 is `*quickstart-sum*`. For a new quickstart
+    file, change the sum and give packages/quicklisp/package a new
+    version.
+  - Each address of Quicklisp goes by HTTPS (`clara.quicklisp:address`).
+    Plain HTTP is only for the hosts of `clara.quicklisp:*plain-http*`,
+    and that list is empty. This is Julio's decision of 2026-12-24. Do
+    not change the default.
+  - The client learns ClaraOS from `local-init/clara.lisp` in its own
+    directory. That file calls `clara.quicklisp:adopt`, which loads
+    client.lisp of the package. A method in client.lisp is for a
+    function of the client whose default does not work on ClaraOS.
+  - The package's file reads and writes with `clara.fat` and
+    `clara.unsafe`, and not with OPEN. The host tests have a made-up
+    disk, and `clara.quicklisp::*load*` is their function that reads it.
+  - No test asks a host of Quicklisp. The host tests have a quickstart
+    file and a client of their own (lisp/host/tests.lisp, "Quicklisp").
+    tools/network.txt installs the package from the web server of the
+    test, and fetches from that server by the rule. A trial of the full
+    installation by hand uses that server with a copy of the files of
+    Quicklisp. In that copy, each address leads to a name that ends in
+    `.test`.
 - Ares, the web browser (lisp/ares.lisp, the package CLARA.ARES, Julio's
   issue #44; DESIGN.md has what was decided). It is an application in a
   file, installed by the last lines of lisp/terminal.lisp like Emma, so

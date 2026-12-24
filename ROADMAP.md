@@ -11806,8 +11806,9 @@ Infrastructure, done:
     loads its 22 files. `(ql:quickload "alexandria")` loads the system.
     The stand-ins are the part for an implementation and a fetch from a
     folder of the computer. No test goes to the Internet.
-  - What stays: the port of Quicklisp is not in the system (#358). The
-    first `quickload` takes 52 s in that program (#681).
+  - What stays: the port of Quicklisp is not in this entry. The entry
+    "Quicklisp runs on ClaraOS, as a package" has it (#358). The first
+    `quickload` takes 52 s in that program (#681).
 - **Emma shows the kinds of a Lisp text in colours** (2026-12-24,
   version 0.0.316). Emma showed the parentheses in colours and all other
   text in one colour. Julio's issue #106.
@@ -12009,6 +12010,47 @@ Infrastructure, done:
   - The first load of Quicklisp ran in the program that answers the
     ANSI suite, with the files in a folder of the Mac. No ClaraOS
     machine asked a host of Quicklisp.
+- **Quicklisp runs on ClaraOS, as a package** (2026-12-24, issue #358;
+  the system is as it was). The first load of 0.0.315 was a trial with
+  stand-ins. This is the port. Julio decided its scheme: HTTPS for each
+  address, and plain HTTP only by a variable.
+  - `(clara.parker:install "quicklisp")` installs the package, and
+    `asdf` with it. `(clara.quicklisp:install)` installs Quicklisp in
+    `/home/quicklisp/`. `(ql:quickload "alexandria")` fetches a library
+    and loads it.
+  - The package has no copy of Quicklisp. It fetches the quickstart file
+    by HTTPS, and loads it only when its SHA-512 is the one that the
+    package knows.
+  - Quicklisp writes its addresses with `http://`. The package asks each
+    of them by HTTPS. `clara.quicklisp:*plain-http*` names the hosts
+    that plain HTTP is for, and it is empty.
+  - Each new world loads the client from the disk. The system does not
+    change, so its version stays 0.0.334.
+  - What stays: no ClaraOS machine asked a host of Quicklisp. The rule
+    for a trial by hand permits only the project's own website and
+    repository. No test has Ultralisp. The first `quickload` of a world
+    takes about one minute (#681). Issue #358 stays open for these.
+  - Checks: the host tests have 12 new checks, with a quickstart file
+    and a client of their own. tools/network.txt has six new entries.
+    The network boot installs the package from the web server of the
+    test, fetches by the rule, and takes the package out again. The
+    manual has a section "Quicklisp".
+  - A trial by hand ran the full installation in a kernel. It used the
+    web server of the test with a copy of the files of Quicklisp. The
+    installation took 2 s. The first `quickload` took 69 s, and the
+    next one took 1 s. A second start loaded the client from the disk.
+    No request left the Mac.
+  - `make test` passes with 25 boots in 1,252 s. The host tests have
+    146,891 checks. I put 45 errors into the package, one at a time.
+    The first run found 44. No check had a second installation after
+    one that failed. I added that check, and the second run found all
+    45.
+  - CI on the first commit passed, 14 checks of 14. In the kernel that
+    checks itself, the boot with a collection at the safe points of
+    compiled code took 3,166 s of its 4,200 s. On main it took 1,234 s.
+    The runner made the difference. The two boots differ by 242
+    collections in 47,948. The compiler compiled itself in 17.7 s
+    there, and in 8.7 s on main.
 
 Infrastructure, for sessions with budget left over:
 

@@ -106,7 +106,7 @@ tls: this system trusts {{roots}} certificates to say who a machine is
 > (length (setq clara.parker:*sources* (list (list "https://releases.test:{{secure}}/packages/" "{{key}}"))))
 1
 > (list (clara.parker:available) (clara.parker:installed) (complaint (lambda () (clara.parker:install "moon"))))
-((("asdf" "3.3.7" "ASDF 3.3.7, to build and load systems") ("sun" "1.0.0" "The sun of ClaraOS over its horizon")) NIL "there is no package moon: the sources have (\"asdf\" \"sun\")")
+((("asdf" "3.3.7" "ASDF 3.3.7, to build and load systems") ("quicklisp" "1.0.0" "Quicklisp, to fetch and load libraries") ("sun" "1.0.0" "The sun of ClaraOS over its horizon")) NIL "there is no package moon: the sources have (\"asdf\" \"quicklisp\" \"sun\")")
 > (clara.parker:install "sun")
 parker: sun 1.0.0 is installed, with the application Sun
 ("sun")
@@ -136,6 +136,28 @@ parker: asdf 3.3.7 is installed
 > (progn (uiop:delete-directory-tree #p"/home/common-lisp/" :validate t) (uiop:delete-directory-tree #p"/home/.cache/" :validate t)
          (list (probe-file "/home/common-lisp/") (probe-file "/home/.cache/") (clara.parker:installed) (clara.fat:names "/packages/")))
 (NIL NIL (("asdf" "3.3.7") ("sun" "1.0.0")) ("asdf/" "sun/"))
+> (clara.parker:install "quicklisp")
+parker: quicklisp 1.0.0 is installed
+("quicklisp")
+> (list (clara.parker:installed) (clara.fat:names "/packages/quicklisp/") (clara.quicklisp:address "http://beta.quicklisp.org/dist/quicklisp.txt") (find-package "QL"))
+((("asdf" "3.3.7") ("quicklisp" "1.0.0") ("sun" "1.0.0")) ("client.lisp" "package" "quicklisp.lisp") "https://beta.quicklisp.org/dist/quicklisp.txt" NIL)
+> (list (second (multiple-value-list (clara.quicklisp:fetch "http://releases.test:{{secure}}/moved/latest" "/home/fetched/latest.txt" :quietly t))) (clara.fat:file-text "/home/fetched/latest.txt")
+        (let ((clara.quicklisp:*plain-http* '("releases.test"))) (clara.quicklisp:fetch "http://releases.test:{{port}}/latest" "/home/fetched/plain.txt" :quietly t) (clara.fat:file-text "/home/fetched/plain.txt")))
+(#P"/home/fetched/latest.txt" "{{version}}-other
+" "{{version}}-other
+")
+> (list (complaint (lambda () (clara.quicklisp:fetch "http://releases.test:{{secure}}/nothing" "/home/fetched/nothing.txt" :quietly t)))
+        (complaint (lambda () (let ((clara.quicklisp:*plain-http* '("releases.test"))) (clara.quicklisp:fetch "https://releases.test:{{secure}}/open/latest" "/home/fetched/open.txt" :quietly t))))
+        (clara.fat:names "/home/fetched/"))
+("https://releases.test:{{secure}}/nothing answers 404" "https://releases.test:{{secure}}/open/latest leads on to http://releases.test:{{port}}/latest, where nothing is kept closed: it is not fetched from there" ("latest.txt" "plain.txt"))
+> (list (complaint #'clara.quicklisp:install)
+        (and (search "is not the quickstart file that this package knows" (complaint (lambda () (let ((clara.quicklisp:*quickstart* "https://releases.test:{{secure}}/latest")) (clara.quicklisp:install))))) t)
+        (find-package "QUICKLISP-QUICKSTART") (clara.fat:names "/home/quicklisp/"))
+("there is no machine of the name beta.quicklisp.org" T NIL NIL)
+> (progn (clara.fat:remove-file "/home/fetched/latest.txt") (clara.fat:remove-file "/home/fetched/plain.txt") (clara.fat:remove-directory "/home/fetched/")
+         (list (clara.parker:uninstall "quicklisp") (clara.parker:installed) (find-package "CLARA.QUICKLISP") (clara.fat:names "/packages/") (clara.fat:names "/home/")))
+parker: quicklisp 1.0.0 is no longer installed
+("quicklisp" (("asdf" "3.3.7") ("sun" "1.0.0")) NIL ("asdf/" "sun/") ("defined.lisp"))
 > (list (clara.parker:uninstall "asdf") (clara.parker:installed) (find-package "ASDF") (find-package "UIOP") (and (find-package "WALL") t)
         (remove-if-not (lambda (name) (or (eql 0 (search "ASDF" name)) (eql 0 (search "UIOP" name)))) (mapcar #'package-name (list-all-packages)))
         clara:*module-provider-functions* (member :asdf *features*) (member :os-clara *features*) (member "asdf" *modules* :test #'string=))

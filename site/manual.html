@@ -3867,10 +3867,11 @@ NIL
     <p><code>Parker</code> is in the list under <code>Applications</code>. Its window lists the packages that are installed and the ones that can be had, a row each: the name, the version that is here, the version that is offered, and what the package is.</p>
 <pre><code> package          here     offered  about
  asdf             -        3.3.7    ASDF 3.3.7, to build and load systems
+ quicklisp        -        1.0.0    Quicklisp, to fetch and load libraries
  sun              -        1.0.0    The sun of ClaraOS over its horizon
 
 
- 2 packages: Enter installs, Delete takes out, Ctrl-R asks again</code></pre>
+ 3 packages: Enter installs, Delete takes out, Ctrl-R asks again</code></pre>
     <table class="wrap">
       <tr><td>The arrows, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> and <kbd>Page Down</kbd>, or a click</td><td>pick another package.</td></tr>
       <tr><td>The wheel of a mouse</td><td>picks the package above or below, one for each step.</td></tr>
@@ -3884,7 +3885,7 @@ NIL
     <h3 id="parker-prompt">At a prompt</h3>
     <p>The same is done with five functions. The first three ask the network, so they are shown here and not typed by this page's tests:</p>
 <pre><code>&gt; (clara.parker:available)
-(("asdf" "3.3.7" "ASDF 3.3.7, to build and load systems") ("sun" "1.0.0" "The sun of ClaraOS over its horizon"))
+(("asdf" "3.3.7" "ASDF 3.3.7, to build and load systems") ("quicklisp" "1.0.0" "Quicklisp, to fetch and load libraries") ("sun" "1.0.0" "The sun of ClaraOS over its horizon"))
 &gt; (clara.parker:install "sun")
 parker: sun 1.0.0 is installed, with the application Sun
 ("sun")
@@ -3937,6 +3938,32 @@ T</code></pre>
       <li>ClaraOS runs no other programs, and it has no environment variables and no command line. Thus <code>uiop:run-program</code> and <code>uiop:quit</code> signal an error, and <code>(uiop:getenv "HOME")</code> is <code>NIL</code>.</li>
       <li>The package loads ASDF into each world that the system makes from the files, as each package does. A <a href="#image">world that you saved</a> has ASDF in it.</li>
       <li>The file of the package is in the repository of ClaraOS, <code>packages/asdf/asdf.lisp</code>. <code>tools/asdf-port.py</code> makes it from the file that the ASDF project publishes, and that tool lists each change.</li>
+    </ul>
+
+    <h3 id="quicklisp">Quicklisp</h3>
+    <p>Quicklisp fetches libraries of Common Lisp from the Internet and loads them with ASDF. The package <code>quicklisp</code> installs Quicklisp, and it makes Quicklisp fetch by HTTPS. Parker installs the package <code>asdf</code> first, because Quicklisp needs ASDF. These examples need the network too. Each of the two middle forms says more lines than this page shows:</p>
+<pre><code>&gt; (clara.parker:install "quicklisp")
+parker: asdf 3.3.7 is installed
+parker: quicklisp 1.0.0 is installed
+("asdf" "quicklisp")
+&gt; (clara.quicklisp:install)
+; Fetching https://beta.quicklisp.org/client/quicklisp.sexp
+; 839 bytes
+T
+&gt; (ql:quickload "alexandria")
+; Loading "alexandria"
+("alexandria")
+&gt; (alexandria:flatten '(1 (2 (3)) 4))
+(1 2 3 4)</code></pre>
+    <ul>
+      <li><code>(clara.quicklisp:install)</code> fetches the quickstart file of Quicklisp, <code>quicklisp.lisp</code>, and loads it only when its SHA-512 is the one that the package knows. That file then installs the Quicklisp client in <code>/home/quicklisp/</code>. The package has no copy of Quicklisp.</li>
+      <li>Quicklisp writes each address with <code>http://</code>. ClaraOS asks each of them by HTTPS: <code>(clara.quicklisp:address "http://beta.quicklisp.org/dist/quicklisp.txt")</code> gives <code>"https://beta.quicklisp.org/dist/quicklisp.txt"</code>, the address that a fetch asks. An address of HTTPS never leads on to an address of plain HTTP.</li>
+      <li>Plain HTTP is only for the hosts that <code>clara.quicklisp:*plain-http*</code> names, as in <code>(setq clara.quicklisp:*plain-http* '("lisp.example.org"))</code>. The list is empty until you fill it, and <code>t</code> is all hosts. Quicklisp holds an archive only against its size. Thus, on plain HTTP, nothing protects a library on its way to you.</li>
+      <li><code>ql:quickload</code> fetches a library and the libraries that it needs into <code>/home/quicklisp/</code>, and ASDF loads them. The first <code>quickload</code> in a world takes about one minute.</li>
+      <li>Each world that the system makes from the files loads the client from <code>/home/quicklisp/</code>, so <code>(ql:add-to-init-file)</code> is not necessary. A <a href="#image">world that you saved</a> has the client in it.</li>
+      <li><code>clara.quicklisp:install</code> takes the options of <code>quicklisp-quickstart:install</code>, but not a proxy: <code>:client-url</code>, <code>:client-version</code>, <code>:dist-url</code>, <code>:dist-version</code> and <code>:path</code>. A new world loads the client only from <code>/home/quicklisp/</code>.</li>
+      <li>You add another dist as on each Lisp. For Ultralisp, the form is <code>(ql-dist:install-dist "http://dist.ultralisp.org/" :prompt nil)</code>, and ClaraOS asks that address by HTTPS too.</li>
+      <li><code>(clara.parker:uninstall "quicklisp")</code> takes the package out, and the client that the package loaded leaves the world with it. A client that <code>install</code> brought into the world stays until the next start. The directory <code>/home/quicklisp/</code> stays, with the libraries that it has.</li>
     </ul>
 
     <h3 id="parker-sources">Where packages come from</h3>
