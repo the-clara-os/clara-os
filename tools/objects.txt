@@ -522,7 +522,7 @@ REFUSED
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream :identity t)))
 #<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
 > (let ((one (make-instance 'plain))) (list one (equal (prin1-to-string one) (prin1-to-string (make-instance 'plain)))))
-(#<{...}> NIL)
+(#< {...}> NIL)
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream)))
 #<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
 > (list (make-instance 'plain) (make-instance 'plain))
@@ -536,7 +536,7 @@ REFUSED
 > (flet ((written (object) (with-output-to-string (stream) (print-unreadable-object (object stream :type t :identity t)))))
     (list (written 5) (written #\a) (written 'thing) (equal (written 'thing) (written 'thing))
           (equal (written 'thing) (written 'other)) (let ((text "thing")) (equal (written text) (written text)))))
-("#<(INTEGER 0 4611686018427387903)>" "#<STANDARD-CHAR>" "#<SYMBOL {...}>" T NIL T)
+("#<(INTEGER 0 4611686018427387903) >" "#<STANDARD-CHAR >" "#<SYMBOL {...}>" T NIL T)
 > (let ((seen nil))
     (list (with-output-to-string (stream)
             (print-unreadable-object ((progn (push 'object seen) 'thing) (progn (push 'stream seen) stream)
@@ -2279,3 +2279,53 @@ error: #S(COIN-592 :VALUE NIL :SIDE NIL) has no slot named EDGE
 ("(#1=(1) #<BOX #1#>)" "(#<BOX #1=(1)> #1#)" "#1=#<BOX (#1#)>" "(1) (1)" "<#1=(1) #1#>" "(#1=(ALPHA BETA
      GAMMA)
  #1# #1#)")
+> (flet ((written (object type identity body) (with-output-to-string (stream) (if body (print-unreadable-object
+  (object stream :type type :identity identity) (princ "it" stream)) (print-unreadable-object (object stream
+  :type type :identity identity)))))) (list (written nil t nil nil) (written nil t nil t) (written nil nil nil
+  nil) (written nil nil nil t) (written 'thing t nil nil)))
+("#<NULL >" "#<NULL it>" "#<>" "#<it>" "#<SYMBOL >")
+> (progn (defclass crate-658 () ((a :initarg :a))) (flet ((refused (thunk) (handler-case (progn (funcall thunk)
+  :taken) (program-error () :program-error)))) (list (refused (lambda () (make-instance 'crate-658 :a)))
+  (refused (lambda () (shared-initialize (make-instance 'crate-658) t :a))) (refused (lambda ()
+  (reinitialize-instance (make-instance 'crate-658) :a))) (refused (lambda () (make-instance 'crate-658 :a 1
+  :b))) (refused (lambda () (shared-initialize (make-instance 'crate-658) t :a 1 :zzz 2))) (refused (lambda ()
+  (make-instance 'crate-658 :a 1))))))
+(:PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :PROGRAM-ERROR :TAKEN :TAKEN)
+> (progn (defgeneric two-659 (a &optional b)) (defmethod two-659 ((a integer) &optional b) (list a b)) (flet
+  ((asked (&rest arguments) (handler-case (apply #'two-659 arguments) (program-error () :program-error) (error
+  () :another-error)))) (list (asked 1 2) (asked 'x) (asked 1 2 3) (asked))))
+((1 2) :ANOTHER-ERROR :PROGRAM-ERROR :PROGRAM-ERROR)
+> (progn (defclass shelf-660 () ((a :allocation :instance :initform 'x))) (defclass rack-660 (shelf-660) ((a
+  :allocation :class))) (defclass bin-660 () ((b :initform 'foo :allocation :class))) (list (slot-boundp
+  (make-instance 'rack-660) 'a) (slot-value (make-instance 'rack-660) 'a) (let ((obj (make-instance 'bin-660)))
+  (slot-makunbound obj 'b) (list (slot-boundp obj 'b) (progn (shared-initialize obj t) (slot-value obj 'b))
+  (slot-value (make-instance 'bin-660) 'b)))))
+(T X (NIL FOO FOO))
+> (list (multiple-value-list (subtypep 'method 'standard-object)) (multiple-value-list (subtypep
+  'standard-method 'method)) (multiple-value-list (subtypep 'standard-method 'standard-object)) (typep
+  (find-method #'print-object nil (list (find-class 't) (find-class 't))) 'standard-object))
+((T T) (T T) (T T) T)
+> (progn (defclass crate-649 () ()) (list (typep #'class-name 'generic-function) (typep (fdefinition '(setf
+  class-name)) 'generic-function) (class-name (find-class 'crate-649)) (setf (class-name (find-class
+  'crate-649)) 'box-649) (class-name (find-class 'crate-649)) (setf (class-name (find-class 'crate-649))
+  'crate-649) (progn (defmethod class-name ((class (eql 649))) 'six-four-nine) (class-name 649))))
+(T T CRATE-649 BOX-649 BOX-649 CRATE-649 SIX-FOUR-NINE)
+> (list (mapcar (lambda (name) (typep (fdefinition name) 'generic-function)) '(add-method find-method
+  remove-method method-qualifiers function-keywords)) (progn (defmethod method-qualifiers ((method (eql 662)))
+  '(:six)) (method-qualifiers 662)))
+((T T T T T) (:SIX))
+> (progn (defgeneric area-662 (shape &key)) (let* ((m (defmethod area-662 :before ((n integer) &key) n)) (m2
+  (defmethod area-662 ((n integer) &key scale) (* n n scale)))) (list (method-qualifiers m) (multiple-value-list
+  (function-keywords m2)) (eq (find-method #'area-662 '(:before) (list (find-class 'integer))) m) (find-method
+  #'area-662 '(:after) (list (find-class 'integer)) nil) (eq (remove-method #'area-662 m) #'area-662)
+  (find-method #'area-662 '(:before) (list (find-class 'integer)) nil) (eq (add-method #'area-662 m) #'area-662)
+  (eq (find-method #'area-662 '(:before) (list (find-class 'integer))) m) (area-662 3 :scale 2))))
+((:BEFORE) ((:SCALE) NIL) T NIL T NIL T T 18)
+> (progn (defgeneric area-268 (shape) (:method ((n integer)) (* n n))) (defmethod area-268 ((s string)) (length
+  s)) (list (area-268 3) (area-268 "four") (progn (defgeneric area-268 (shape)) (handler-case (area-268 3)
+  (error () :no-method))) (area-268 "four")))
+(9 4 :NO-METHOD 4)
+> (progn (defgeneric pair-268 (x) (:method ((x symbol)) :first)) (defgeneric pair-268 (x y) (:method ((x t) (y
+  t)) (list x y))) (list (pair-268 1 2) (progn (defgeneric pair-268 (x y) (:method ((x symbol) (y t)) :second))
+  (handler-case (pair-268 1 2) (error () :no-method))) (pair-268 'a 2)))
+((1 2) :NO-METHOD :SECOND)

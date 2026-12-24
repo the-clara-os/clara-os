@@ -266,7 +266,8 @@
 (defstruct standard-object class layout slots)
 
 (defstruct class
-  name
+  proper-name                ; its name: CLASS-NAME is a generic function, for a program, and the object system reads
+                             ; the slot (issue #649)
   kind                       ; STANDARD-CLASS, BUILT-IN-CLASS or STRUCTURE-CLASS: what made it, and the name of the class
                              ; of this class, unless that is a class of a program's (METACLASS)
   direct-superclasses        ; the classes that it was defined as a kind of, in that order
@@ -316,8 +317,9 @@
   order                      ; the places of the arguments in the order in which their classes count: NIL for left to right
   combined                   ; (methods . function): what a list of methods comes to under another combination than STANDARD
   documentation              ; the text that DEFGENERIC wrote about it, or NIL
-  unsaid)                    ; true while nobody has said its parameters: ENSURE-GENERIC-FUNCTION made it without a
+  unsaid                     ; true while nobody has said its parameters: ENSURE-GENERIC-FUNCTION made it without a
                              ; lambda list, and its first method says them
+  own)                       ; the methods that its DEFGENERIC made with :METHOD, which go when the form is evaluated again
 
 (defstruct standard-method
   generic-function           ; the one that it was last a method of: METHOD-HOME says whether it still is
@@ -415,7 +417,7 @@
                              left)))
         (when (null free)
           (error "the classes above ~S cannot be put in an order: ~S each have to come before another of them"
-                 (class-name class) (mapcar #'class-name left)))
+                 (class-proper-name class) (mapcar #'class-proper-name left)))
         (let ((next (car free)))
           (when (cdr free)
             (dolist (placed result)
@@ -526,18 +528,18 @@
 (defun class-above (name)
   (or (find-class name nil)
       (if (and name (symbolp name))
-          (make-class :name name :kind 'clara.mop:forward-referenced-class)
+          (make-class :proper-name name :kind 'clara.mop:forward-referenced-class)
           (find-class name))))
 
 ;; Whether NEW can be defined as a kind of SUPER.
 (defun check-above (new super)
   (unless (eq (class-kind super) 'standard-class)
     (error "~S cannot be defined as a kind of ~S: only a class that DEFCLASS defined can have a class below it"
-           (class-name new) (class-name super)))
+           (class-proper-name new) (class-proper-name super)))
   (when (or (class-metaclass new) (class-metaclass super))
     (unless (clara.mop:validate-superclass new super)
       (error "~S, a class of ~S, cannot be defined as a kind of ~S, a class of ~S: a method of CLARA.MOP:VALIDATE-SUPERCLASS for the two says when it can"
-             (class-name new) (class-name (class-of new)) (class-name super) (class-name (class-of super))))))
+             (class-proper-name new) (class-proper-name (class-of new)) (class-proper-name super) (class-proper-name (class-of super))))))
 
 ;; The instances of a class that is there stay what they are: they do not
 ;; become classes, and classes do not stop being classes. ORDER is the
@@ -546,7 +548,7 @@
   (let ((meta (if (member (get 'standard-class '%class) order) t nil)))
     (unless (eq meta (class-meta class))
       (error "~S is defined already, ~:[and not ~;~]as a kind of STANDARD-CLASS: its instances cannot ~:[become~;stop being~] classes"
-             (class-name class) (class-meta class) (class-meta class)))))
+             (class-proper-name class) (class-meta class) (class-meta class)))))
 
 ;; The classes ABOVE, which CLASS is or is to be a kind of, and every class
 ;; above those: a stand-in whose class is there now gives its place to the
@@ -557,9 +559,9 @@
     (labels ((walk (below list)
                (do ((rest list (cdr rest))) ((null rest))
                  (when (stand-in-p (car rest))
-                   (let ((found (find-class (class-name (car rest)) nil)))
+                   (let ((found (find-class (class-proper-name (car rest)) nil)))
                      (unless found
-                       (return-from missing-above (class-name (car rest))))
+                       (return-from missing-above (class-proper-name (car rest))))
                      (check-above below found)
                      (setf (car rest) found)))
                  (unless (member (car rest) seen)
@@ -572,7 +574,22 @@
   (let ((missing (missing-above class (class-direct-superclasses class))))
     (when missing
       (missing missing "the class ~S cannot be used yet: ~S, a class above it, is not defined"
-               (class-name class) missing))))
+               (class-proper-name class) missing))))
+
+;; A shared slot of the class's own that has no value takes the first
+;; value that a class above says for it. The most specific class says
+;; where a slot is, and the first value comes from the most specific
+;; class that says one (CLHS 7.5.3, issue #660). The first value that the
+;; class itself says was taken where the slot was made (DEFINE-ANEW). This
+;; is asked when the class is worked out for the first time and when it
+;; is defined again, as that one is.
+(defun begin-shared (class)
+  (dolist (direct (class-direct-slots class))
+    (let ((cell (slot-cell direct)))
+      (when (and cell (eq (car cell) *unbound*))
+        (let ((slot (find-slot (slot-name direct) (class-slots class))))
+          (when (and slot (slot-initfunction slot))
+            (setf (car cell) (funcall (slot-initfunction slot)))))))))
 
 ;; What a class keeps is worked out: the classes above it in their order,
 ;; and what its instances hold. A class of a class of a program's is
@@ -597,9 +614,12 @@
              (check-meta class order))
            (setf (class-precedence-list class) order))
          (when (eq (class-kind class) 'standard-class)
-           (settle class
-                   (mapcar (lambda (group) (merged-slot (cdr group))) (slots-by-name class))
-                   (merged-defaults class)))
+           (let ((first (null (class-layout class))))
+             (settle class
+                     (mapcar (lambda (group) (merged-slot (cdr group))) (slots-by-name class))
+                     (merged-defaults class))
+             (when first
+               (begin-shared class))))
          (setf (class-epoch class) *epoch*)))
   class)
 
@@ -610,7 +630,7 @@
       (finalize class)))
 
 (defun define-class (name kind superclasses)
-  (let ((class (make-class :name name :kind kind :direct-superclasses superclasses)))
+  (let ((class (make-class :proper-name name :kind kind :direct-superclasses superclasses)))
     (finalize class)
     (setf (get name '%class) class)
     class))
@@ -693,7 +713,8 @@
                (class standard-object) (standard-class class) (built-in-class class) (structure-class class)
                (clara.mop:forward-referenced-class class)
                (generic-function function) (standard-generic-function generic-function)
-               (method t) (standard-method method) (method-combination t)))
+               ;; the standard has METHOD below T alone; SBCL and the ANSI suite have STANDARD-OBJECT above it (issue #661)
+               (method standard-object) (standard-method method) (method-combination t)))
   (define-class (car row) 'built-in-class (mapcar #'find-class (cdr row))))
 
 ;; STANDARD-CLASS is the class of every class that DEFCLASS defines, and a
@@ -868,6 +889,40 @@
           ((eq (kind-of part) 'single-float) 2)
           (t 4))))
 
+;; The kinds of a part type that says them by its name: a name of the
+;; language's for real numbers, or a range of floats that has its upper
+;; end in it and thus is not empty. NIL for any other type, which
+;; COMPLEX-KINDS then asks SUBTYPEP about. It is here for the time:
+;; (COMPLEX SINGLE-FLOAT) cost four questions to SUBTYPEP each time that a
+;; program named it (issue #668). No DEFTYPE can give one of these names
+;; another meaning (DEFINE-TYPE).
+(defun plain-kinds (part)
+  (cond ((symbolp part)
+         (case part
+           ((integer fixnum bignum bit unsigned-byte signed-byte rational ratio) 1)
+           ((single-float short-float) 2)
+           ((double-float long-float) 4)
+           (float 6)
+           (real 7)))
+        ((and (consp part) (consp (cdr part)) (consp (cddr part)) (null (cdddr part)))
+         (let* ((low (cadr part)) (high (caddr part))
+                (kind (case (car part)
+                        ((single-float short-float) 'single-float)
+                        ((double-float long-float) 'double-float)
+                        (float (if (floatp high) (kind-of high))))))
+           ;; the upper end is a float of the kind, and the lower end is *, or a float of the kind that is
+           ;; not above it, or one in a list that is below it. A range of FLOAT with a single float for
+           ;; its upper end has that number as a single float and as a double one.
+           (when (and kind (floatp high) (eq (kind-of high) kind)
+                      (or (eq low '*)
+                          (and (floatp low) (eq (kind-of low) kind) (<= low high))
+                          (and (consp low) (null (cdr low)) (floatp (car low)) (eq (kind-of (car low)) kind)
+                               (< (car low) high))))
+             (case (car part)
+               ((single-float short-float) 2)
+               ((double-float long-float) 4)
+               (t (if (eq kind 'single-float) 6))))))))
+
 ;; The kinds of complex numbers that are of the type (COMPLEX part), as
 ;; those bits together. Common Lisp has a complex number be of it when its
 ;; parts are of the type that the part's type is upgraded to, and SBCL
@@ -875,11 +930,13 @@
 ;; #C(1/2 2) is a (COMPLEX INTEGER). A type that is not known to hold real
 ;; numbers only is refused, as it is there.
 (defun complex-kinds (part)
-  (unless (subtypep part 'real)
-    (error "~S is not a type of real numbers, which the parts of a complex number are" part))
-  (flet ((kind-bit (kind value)
-           (if (subtypep (list 'and part kind) nil) 0 value)))
-    (+ (kind-bit 'rational 1) (kind-bit 'single-float 2) (kind-bit 'double-float 4))))
+  (or (plain-kinds part)
+      (progn
+        (unless (subtypep part 'real)
+          (error "~S is not a type of real numbers, which the parts of a complex number are" part))
+        (flet ((kind-bit (kind value)
+                 (if (subtypep (list 'and part kind) nil) 0 value)))
+          (+ (kind-bit 'rational 1) (kind-bit 'single-float 2) (kind-bit 'double-float 4))))))
 
 (defun upgraded-complex-part-type (type &optional environment)
   (declare (ignore environment))
@@ -1105,11 +1162,21 @@
             (t (push (car rest) kept))))
     (when documentation
       (setq body (cdr body)))
-    `(prog1 (define-type ',name
-              (lambda (&rest ,arguments)
-                (let ,outside
-                  (destructuring-bind ,(starred-parameters lambda-list) ,arguments ,@body))))
-       ,@(if documentation `((keep-text '(type . ,name) ,(car documentation)))))))
+    ;; the body is in a block that has the name of the type, as the body of DEFUN is (CLHS, DEFTYPE, issue
+    ;; #663); the declarations at its head stay outside that block
+    (let ((declarations nil))
+      (loop
+        (cond ((and (consp (car body)) (eq (car (car body)) 'declare))
+               (setq declarations (append declarations (list (car body)))
+                     body (cdr body)))
+              (t (return))))
+      `(prog1 (define-type ',name
+                (lambda (&rest ,arguments)
+                  (let ,outside
+                    (destructuring-bind ,(starred-parameters lambda-list) ,arguments
+                      ,@declarations
+                      (block ,name ,@body)))))
+         ,@(if documentation `((keep-text '(type . ,name) ,(car documentation))))))))
 
 ;; (check-type place type): nothing when the value of the place is of the
 ;; type, and an error that says what it is and what it should be when it
@@ -1615,7 +1682,7 @@
 ;; another: a class that DEFCLASS made can, and a type of condition.
 (defun open-kind (class)
   (cond ((eq (class-kind class) 'standard-class) 'standard-class)
-        ((listp (condition-parents (class-name class))) 'condition)))
+        ((listp (condition-parents (class-proper-name class))) 'condition)))
 
 ;; Whether there can be an object of every class of IN and of none of
 ;; OUT: :EMPTY, :NOT-EMPTY, or :UNKNOWN for two classes that only a class
@@ -1654,7 +1721,7 @@
 ;; The set of a class. The classes that the language begins with are
 ;; spread over the parts; any other is a class among the rest.
 (defun class-set (class)
-  (let ((set (nothing)) (name (class-name class)) (all (cons t nil)))
+  (let ((set (nothing)) (name (class-proper-name class)) (all (cons t nil)))
     (flet ((integers () (put set 0 (list (cons nil nil))))
            (symbols (keys rest) (put set 2 keys) (put set 3 rest))
            (conses () (put set 4 (list (cons t t))))
@@ -1773,7 +1840,7 @@
                (put set 7 (cadr form))
                set))
     ;; the ratios and the floats of a range, each kind that the class has
-    (vague (let ((set (nothing)) (name (class-name (cadr form)))
+    (vague (let ((set (nothing)) (name (class-proper-name (cadr form)))
                  (spans (written-span (caddr form) (cadddr form))))
              (when (member name '(rational real))
                (put set 8 (tidy spans 'ratio)))
@@ -1944,8 +2011,42 @@
              (return nil))))
         (t (equal one other))))
 
+;; A type with a name of DEFTYPE at its head, as the type that the name
+;; stands for.
+(defun expanded (type)
+  (loop
+    (let* ((name (if (consp type) (car type) type))
+           (expander (and name (symbolp name) (not (eq name t)) (get name 'deftype))))
+      (if expander
+          (setq type (apply expander (if (consp type) (cdr type))))
+          (return type)))))
+
+;; The part type of a type that is written (COMPLEX part), in a list, and
+;; NIL for any other type.
+(defun complex-part (type)
+  (if (and (consp type) (eq (car type) 'complex) (consp (cdr type)) (null (cddr type))
+           (not (eq (cadr type) '*)))
+      (cdr type)))
+
+;; SUBTYPEP for (COMPLEX part) and (COMPLEX other), by the rule that the
+;; language has for the two (CLHS, SUBTYPEP, issue #668): true when the
+;; first part type is a subtype of the second one, or when the two are
+;; upgraded to the same kinds of numbers, and false for any other pair.
+;; It is not the answer for the sets of objects: each (COMPLEX
+;; SHORT-FLOAT) is a (COMPLEX (FLOAT 0.0 1.0)), which is each complex
+;; number with float parts, and the rule says false for that pair. SBCL
+;; answers true there.
+(defun complex-inside (part other)
+  (if (= (complex-kinds part) (complex-kinds other))
+      (values t t)
+      (multiple-value-bind (inside sure) (subtypep part other)
+        (values inside (or inside sure)))))
+
 (defun subtypep (type other &optional environment)
   (declare (ignore environment))
+  (setq type (expanded type) other (expanded other))
+  (when (and (complex-part type) (complex-part other))
+    (return-from subtypep (complex-inside (cadr type) (cadr other))))
   (let ((one (canonical type)) (two (canonical other)))
     (cond ((or (same-form-p one two) (null one) (eq two t))
            (values t t))
@@ -2087,11 +2188,11 @@
           ((and (rationalp object) (subtypep type 'float))
            (float object))
           ((and (numberp object) (subtypep type '(complex single-float)))
-           (complex (float (realpart object) 1.0) (float (imagpart object) 1.0)))
+           (complex (float (realpart object) 1.0) (float (if (complexp object) (imagpart object) 0) 1.0)))
           ((and (numberp object) (subtypep type '(complex double-float)))
-           (complex (float (realpart object) 1.0d0) (float (imagpart object) 1.0d0)))
+           (complex (float (realpart object) 1.0d0) (float (if (complexp object) (imagpart object) 0) 1.0d0)))
           ((and (numberp object) (subtypep type '(complex float)))
-           (complex (float (realpart object) 1.0) (float (imagpart object) 1.0)))
+           (complex (float (realpart object) 1.0) (float (if (complexp object) (imagpart object) 0) 1.0)))
           ((and (realp object) (subtypep type 'complex))
            (complex object))
           (t (cannot-be-made object type)))))
@@ -2153,7 +2254,7 @@
                    ((eq elements 'bit) (list (if simple 'simple-bit-vector 'bit-vector) (car dimensions)))
                    ((and simple (eq elements t)) (list 'simple-vector (car dimensions)))
                    (t (list 'vector elements (car dimensions))))))
-          (t (let* ((class (class-of object)) (name (class-name class)))
+          (t (let* ((class (class-of object)) (name (class-proper-name class)))
                (if (and name (symbolp name) (eq (get name '%class) class))
                    name
                    class))))))
@@ -2365,12 +2466,12 @@
 ;; condition was given one. What kind of the two a class is of, or NIL.
 (defun plain-kind (class)
   (cond ((eq (class-kind class) 'structure-class) 'structure)
-        ((listp (condition-parents (class-name class))) 'condition)))
+        ((listp (condition-parents (class-proper-name class))) 'condition)))
 
 (defun plain-slot (class operation object name value)
   (let ((kind (plain-kind class)))
     (cond ((eq kind 'structure)
-           (let* ((type (class-name class)) (index (position name (cdr (structure-slots type)))))
+           (let* ((type (class-proper-name class)) (index (position name (cdr (structure-slots type)))))
              (cond ((null index) (slot-missing class object name operation value))
                    ((eq operation 'slot-value) (structure-slot object type index))
                    ((eq operation 'setf) (set-structure-slot object type index value))
@@ -2451,7 +2552,7 @@
     (if holder
         (if (find-slot name (class-slots (standard-object-class holder))) t nil)
         (let* ((class (class-of object)) (kind (plain-kind class)))
-          (cond ((eq kind 'structure) (if (member name (cdr (structure-slots (class-name class)))) t nil))
+          (cond ((eq kind 'structure) (if (member name (cdr (structure-slots (class-proper-name class)))) t nil))
                 ((eq kind 'condition) (if (member name (condition-slot-names object)) t nil)))))))
 
 (defmacro with-slots (slots instance &body body)
@@ -2478,12 +2579,20 @@
   (do ((rest initargs (cddr rest))) ((null rest) nil)
     (if (member (car rest) keys) (return rest))))
 
+;; The instance that MAKE-INSTANCE is at work on, for FILL-SLOTS.
+(defvar *made* nil)
+
 ;; What SHARED-INITIALIZE does when no method says otherwise: a slot gets
 ;; the value of the first keyword among the arguments that fills it; one
 ;; that is left without a value, and that NAMES has, T standing for every
 ;; slot, gets the value that its class says it begins with. A slot that the
-;; instances share got that value when the class was defined, and gets it
-;; at no other time.
+;; instances share got that value when the class was defined. When a
+;; program calls SHARED-INITIALIZE or INITIALIZE-INSTANCE for an instance
+;; whose shared slot has no value, the slot gets it again, as a slot of
+;; the instance does (issue #660). MAKE-INSTANCE does not fill such a
+;; slot: the language uses the form of a shared slot when the class is
+;; defined, and not when an instance is made (CLHS 7.1.4). SBCL does the
+;; same in the two cases.
 (defun fill-slots (instance names initargs)
   (dolist (slot (class-slots (class-now instance)))
     (let* ((name (slot-name slot))
@@ -2491,8 +2600,8 @@
       (cond (given
              (set-slot-value instance name (cadr given)))
             ((and (slot-initfunction slot)
-                  (eq (slot-allocation slot) :instance)
                   (or (eq names t) (member name names))
+                  (or (eq (slot-allocation slot) :instance) (not (eq instance *made*)))
                   (not (slot-boundp instance name)))
              (set-slot-value instance name (funcall (slot-initfunction slot)))))))
   instance)
@@ -2708,7 +2817,7 @@
     (tune generic)
     (when (and (eq (standard-generic-function-name generic) 'print-object)
                (class-p (car specializers)) (asked-for-p (car specializers)))
-      (printed-by-method (class-name (car specializers))))
+      (printed-by-method (class-proper-name (car specializers))))
     method))
 
 (defun define-method (name qualifiers lambda-list specializers function next maker &optional documentation)
@@ -2732,8 +2841,8 @@
 
 (defun asked-for-p (class)
   (or (eq (class-kind class) 'structure-class)
-      (listp (condition-parents (class-name class)))
-      (and *loaded* (member (class-name class) '(structure-object function t)))))
+      (listp (condition-parents (class-proper-name class)))
+      (and *loaded* (member (class-proper-name class) '(structure-object function t)))))
 
 ;; The methods of a generic function that fit some arguments, the most
 ;; specific first. A method fits when each argument that has to be there
@@ -2773,6 +2882,21 @@
   (wrong-program "~S was called with ~D argument~:P, and takes ~D at the least"
                  (standard-generic-function-name generic) (length arguments)
                  (standard-generic-function-required generic)))
+
+;; A call with more arguments than the parameters of the generic function
+;; take is a PROGRAM-ERROR too (issue #659). A method that fits such a
+;; call refuses it by itself, because its parameters agree with those of
+;; the generic function. So only a call that no method fits asks here,
+;; before NO-APPLICABLE-METHOD, and the answer is the same as for a count
+;; before the methods.
+(defun too-many (generic arguments)
+  (let ((most (+ (standard-generic-function-required generic) (standard-generic-function-optional generic))))
+    (when (and (not (standard-generic-function-unsaid generic))
+               (not (member '&rest (standard-generic-function-lambda-list generic)))
+               (not (member '&key (standard-generic-function-lambda-list generic)))
+               (nthcdr most arguments))
+      (wrong-program "~S was called with ~D argument~:P, and takes ~D at the most"
+                     (standard-generic-function-name generic) (length arguments) most))))
 
 (defun applicable (generic arguments)
   (let ((lists nil) (rest arguments) (order (standard-generic-function-order generic)))
@@ -3174,6 +3298,7 @@
   (let ((methods (applicable generic arguments)))
     (if (null methods)
         (lambda (arguments)
+          (too-many generic arguments)
           (apply #'no-applicable-method (standard-generic-function-function generic) arguments))
         (let ((function (if (eq (standard-generic-function-combination generic) 'standard)
                             (standard-effective generic methods)
@@ -3366,15 +3491,38 @@
       (wrong-program "DEFGENERIC of ~S: the method combination ~S takes ~A after its name, and not~{ ~S~}"
                      name (car said) takes (cdr said)))))
 
+;; The methods that a DEFGENERIC made with :METHOD are a part of that
+;; form, and they go when the form is evaluated again: a :METHOD that is
+;; not in the form now is not a method of the generic function (issue
+;; #268). One that REMOVE-METHOD took away since, or that a DEFMETHOD came
+;; in the place of, is not in the list of the methods and is left alone.
+(defun forget-own-methods (name)
+  (let ((generic (generic-named name)))
+    (when generic
+      (dolist (method (standard-generic-function-own generic))
+        (when (member method (standard-generic-function-methods generic))
+          (removed-method generic method)))
+      (setf (standard-generic-function-own generic) nil))))
+
+;; What DEFGENERIC does with each method that it made with :METHOD.
+(defun own-method (name method)
+  (let ((generic (generic-named name)))
+    (when generic
+      (push method (standard-generic-function-own generic)))
+    method))
+
 ;; What DEFGENERIC comes to. It says how the methods are put together and
 ;; in which order the arguments count, also by saying nothing: a generic
 ;; function that is defined again without either goes back to STANDARD
-;; and to left to right. The methods that it has stay, but for the ones
-;; that have no place under the combination that it has now, which go:
-;; no call that one of them fits could get past it.
+;; and to left to right. The methods that DEFMETHOD made stay, but for the
+;; ones that have no place under the combination that it has now, which
+;; go: no call that one of them fits could get past it. The methods that
+;; the DEFGENERIC before made go first, and thus they do not stop new
+;; parameters.
 (defun define-generic (name lambda-list maker combination order &optional documentation)
   (let ((places (precedence-places name lambda-list order)))
     (check-combination name combination)
+    (forget-own-methods name)
     (let ((generic (ensure-generic name lambda-list maker t))
           (known (find-combination (car combination))))
       (setf (standard-generic-function-combination generic) (car combination)
@@ -3390,7 +3538,7 @@
   (let ((methods nil) (combination nil) (order nil) (documentation nil))
     (dolist (option options)
       (cond ((and (consp option) (eq (car option) :method))
-             (setq methods (append methods (list `(defmethod ,name ,@(cdr option))))))
+             (setq methods (append methods (list `(own-method ',name (defmethod ,name ,@(cdr option)))))))
             ((and (consp option) (eq (car option) :documentation))
              (when documentation
                (wrong-program "DEFGENERIC of ~S with ~S twice" name (car option)))
@@ -3533,14 +3681,14 @@
 ;; For the body of a long form: what stands before the parameters of a
 ;; method, and the two ways for it to say that the methods cannot be put
 ;; together, because of one of them or as they are.
-(defun method-qualifiers (method)
+(defun qualifiers-of (method)
   (unless (standard-method-p method)
     (error "~S is not a method" method))
   (standard-method-qualifiers method))
 
 ;; FUNCTION-KEYWORDS: the keywords that the lambda list of a method names,
 ;; in its order, and whether it says &ALLOW-OTHER-KEYS.
-(defun function-keywords (method)
+(defun keywords-of (method)
   (unless (standard-method-p method)
     (error "~S is not a method" method))
   (let ((keys nil) (allow nil) (stage 0))
@@ -3681,7 +3829,7 @@
     (error "~S is a class already, and not one that DEFCLASS defined: it cannot be defined again" name))
   (unless (eq (class-of class) metaclass)
     (error "~S is a class already, of the class ~S: it cannot be defined again as one of ~S"
-           name (class-name (class-of class)) (class-name metaclass))))
+           name (class-proper-name (class-of class)) (class-proper-name metaclass))))
 
 ;; A class gets what a definition says of it: the classes that it is a
 ;; kind of, its slots, each (name initargs function allocation initform
@@ -3721,9 +3869,10 @@
                   slots)
           (class-direct-default-initargs new) defaults)
     ;; a class that waits for a class above it is worked out when that one is there (FRESH)
-    (if waits
-        (setf (class-epoch new) nil)
-        (finalize new))
+    (cond (waits (setf (class-epoch new) nil))
+          (t (finalize new)
+             (when (eq (class-kind new) 'standard-class)
+               (begin-shared new))))
     new))
 
 ;; The methods that read and write the slots of a class, once the class
@@ -3744,7 +3893,7 @@
 ;; name from the class or gave the name to a different class.
 (defun proper-class (name)
   (let ((class (find-class name nil)))
-    (if (and class (eq (class-name class) name))
+    (if (and class (eq (class-proper-name class) name))
         class)))
 
 ;; What DEFCLASS comes to for a class of STANDARD-CLASS.
@@ -3756,7 +3905,7 @@
     (no-declaration name 'defclass)
     (when class
       (refuse-other-class class name (get 'standard-class '%class)))
-    (let ((new (or class (make-class :name name :kind 'standard-class))))
+    (let ((new (or class (make-class :proper-name name :kind 'standard-class))))
       (define-anew new above slots defaults accessors (if class t nil))
       (setf (get name '%class) new)
       (define-accessors new accessors)
@@ -3831,7 +3980,21 @@
 
 (defgeneric shared-initialize (instance names &rest initargs &key &allow-other-keys))
 
+;; The arguments after the names are keywords and values in turn. A
+;; keyword with no value after it, and something in the place of a
+;; keyword that is no symbol, are a PROGRAM-ERROR, as they are for a
+;; function with &KEY (CLHS 3.5.1.5 and 3.5.1.6, issue #658). Whether a
+;; slot or a method takes a keyword is asked where an instance is made
+;; or changed (CHECK-INITARGS), and not here.
+(defun check-pairs (initargs)
+  (do ((rest initargs (cddr rest))) ((null rest))
+    (unless (symbolp (car rest))
+      (wrong-program "SHARED-INITIALIZE takes keywords and values in turn, and ~S is no symbol" (car rest)))
+    (when (null (cdr rest))
+      (wrong-program "SHARED-INITIALIZE takes keywords and values in turn, and ~S has no value" (car rest)))))
+
 (defmethod shared-initialize (instance names &rest initargs)
+  (check-pairs initargs)
   (fill-slots instance names initargs))
 
 (defgeneric initialize-instance (instance &rest initargs &key &allow-other-keys))
@@ -3853,24 +4016,25 @@
 ;; is made, or one of another class is given that class (FROM is the class
 ;; that it had), or one is brought up to its class (FROM is T).
 (defun done-with-keywords (class from verb)
-  (cond ((null from) (format nil "an instance of ~S ~A made" (class-name class) verb))
-        ((eq from t) (format nil "an instance of ~S ~A brought up to its class" (class-name class) verb))
-        (t (format nil "an instance of ~S ~A given the class ~S" (class-name from) verb (class-name class)))))
+  (cond ((null from) (format nil "an instance of ~S ~A made" (class-proper-name class) verb))
+        ((eq from t) (format nil "an instance of ~S ~A brought up to its class" (class-proper-name class) verb))
+        (t (format nil "an instance of ~S ~A given the class ~S" (class-proper-name from) verb (class-proper-name class)))))
 
 ;; An argument that fills no slot and that no method takes is a mistake,
 ;; a keyword that was typed wrongly more often than not. The methods are
-;; the ones that CALLS come to.
+;; the ones that CALLS come to. The two errors are a PROGRAM-ERROR
+;; (CLHS 7.1.2, issue #658).
 (defun check-initargs (class initargs calls &optional from)
   (let ((more :unasked))
     (do ((rest initargs (cddr rest))) ((null rest))
       (when (null (cdr rest))
-        (error "~A with keywords and values in turn, and ~S has no value"
+        (wrong-program "~A with keywords and values in turn, and ~S has no value"
                (done-with-keywords class from "is") (car rest)))
       (unless (or (member (car rest) (class-initargs class)) (eq (car rest) :allow-other-keys))
         (when (eq more :unasked)
           (setq more (if (getf initargs :allow-other-keys) t (method-keys calls))))
         (unless (or (eq more t) (member (car rest) more))
-          (error "~A with ~S: no slot is filled by it, and no method takes it"
+          (wrong-program "~A with ~S: no slot is filled by it, and no method takes it"
                  (done-with-keywords class from "cannot be") (car rest)))))))
 
 (defun with-defaults (class initargs)
@@ -3893,17 +4057,17 @@
   (cond ((eq (class-kind class) 'standard-class)
          (allocate (fresh class)))
         ((eq (class-kind class) 'structure-class)
-         (empty-structure (class-name class)))
+         (empty-structure (class-proper-name class)))
         (t
          (error "ALLOCATE-INSTANCE makes an instance of a class that DEFCLASS or DEFSTRUCT defined, and ~S is not one"
-                (class-name class)))))
+                (class-proper-name class)))))
 
 ;; What MAKE-INSTANCE does with a class.
 (defun make (class initargs)
   (let ((class (fresh class)))
     (unless (eq (class-kind class) 'standard-class)
       (error "MAKE-INSTANCE makes an instance of a class that DEFCLASS defined, and ~S is not one"
-             (class-name class)))
+             (class-proper-name class)))
     (let* ((asked (class-metaclass class))
            (initargs (with-defaults class initargs))
            (instance (if asked
@@ -3911,7 +4075,8 @@
                          (allocate class)))
            (calls (list (list 'initialize-instance instance) (list 'shared-initialize instance t))))
       (check-initargs class initargs (if asked (cons (list 'allocate-instance class) calls) calls))
-      (apply #'initialize-instance instance initargs)
+      (let ((*made* instance))
+        (apply #'initialize-instance instance initargs))
       instance)))
 
 ;; MAKE-INSTANCE is a generic function with two methods, one for every
@@ -3987,13 +4152,13 @@
 ;; is put back as it was.
 (defun change (instance class initargs)
   (when (class-p instance)
-    (error "CHANGE-CLASS cannot give a class another class: ~S stays one of ~S" instance (class-name (class-of instance))))
+    (error "CHANGE-CLASS cannot give a class another class: ~S stays one of ~S" instance (class-proper-name (class-of instance))))
   (unless (standard-object-p instance)
     (error "CHANGE-CLASS gives another class to an instance of a class that DEFCLASS defined, and ~S is not one"
            instance))
   (when (class-meta (fresh class))
     (error "CHANGE-CLASS cannot make a class of ~S: an instance of ~S is a class, and is made as one"
-           instance (class-name class)))
+           instance (class-proper-name class)))
   (let* ((from (current instance))
          (class (fresh class))
          (was (standard-object-layout instance))
@@ -4168,11 +4333,11 @@
   (declare (ignore names initargs))
   (let ((again (if (class-direct-superclasses class) t nil)))
     (when documented
-      (setf (class-documentation class) (a-text documentation "the class" (if named name (class-name class)))))
+      (setf (class-documentation class) (a-text documentation "the class" (if named name (class-proper-name class)))))
     (when named
       (unless (symbolp name)
         (error "~S cannot be the name of a class" name))
-      (setf (class-name class) name))
+      (setf (class-proper-name class) name))
     (when (or (not again) above-p slots-p defaults-p)
       (let* ((above (or (if (or above-p (not again))
                             (mapcar #'class-named direct-superclasses)
@@ -4190,7 +4355,7 @@
 (defun metaclass-named (designator name)
   (let ((class (fresh (class-named designator))))
     (unless (class-meta class)
-      (error "~S cannot be the class of the class ~S: it is no kind of STANDARD-CLASS" (class-name class) name))
+      (error "~S cannot be the class of the class ~S: it is no kind of STANDARD-CLASS" (class-proper-name class) name))
     class))
 
 (defun without-metaclass (keys)
@@ -4231,7 +4396,7 @@
 
 (defun given-by (name class value test)
   (unless (and (listp value) (every test value))
-    (error "~A gave ~S for the class ~S, which it cannot keep" name value (class-name class)))
+    (error "~A gave ~S for the class ~S, which it cannot keep" name value (class-proper-name class)))
   value)
 
 (defmethod clara.mop:finalize-inheritance ((class standard-class))
@@ -4241,7 +4406,7 @@
                                 (clara.mop:compute-class-precedence-list class) #'class-p)))
            (unless (eq (car above) class)
              (error "~A gave ~S for the class ~S, which does not begin with the class"
-                    'clara.mop:compute-class-precedence-list above (class-name class)))
+                    'clara.mop:compute-class-precedence-list above (class-proper-name class)))
            (setf (class-precedence-list class) above))
          (settle class
                  (given-by 'clara.mop:compute-slots class (clara.mop:compute-slots class) #'slot-p)
@@ -4565,23 +4730,30 @@
 
 ;; What tells an object from every other that is there: its address, in
 ;; hexadecimal between braces, {40000012A458}, the way SBCL writes one. It
-;; is the last thing before the > and has a space before it when something
-;; was written there. An integer or a character has no address and gets
-;; nothing. The digits are made here: FORMAT's ~X is in a file that is
-;; loaded after this one.
+;; is the last thing before the > and has a space before it when SPACE
+;; says so. An integer or a character has no address: it gets the space
+;; and nothing after it (issue #657). The digits are made here: FORMAT's
+;; ~X is in a file that is loaded after this one.
 (defun write-identity (object stream space)
   (let ((address (address-of object)) (digits nil))
+    (when space
+      (write-string " " stream))
     (when address
       (do ((left address (floor left 16))) ((< left 16) (push left digits))
         (push (mod left 16) digits))
-      (write-string (if space " {" "{") stream)
+      (write-string "{" stream)
       (dolist (digit digits)
         (write-char (char "0123456789ABCDEF" digit) stream))
       (write-string "}" stream))))
 
 ;; What is written between #< and > has no text that reads back, so with
 ;; *PRINT-READABLY* nothing is written, and the object is refused with
-;; PRINT-NOT-READABLE.
+;; PRINT-NOT-READABLE. The type has a space after it, also when the body
+;; writes nothing. The identity has a space before it when there is a
+;; body or no type, so the type and the identity alone have one space
+;; between them (CLHS, PRINT-UNREADABLE-OBJECT, issue #657). SBCL writes
+;; the same spaces: #<TYPE >, #< {address}>, #<TYPE {address}>, and
+;; #<TYPE body {address}>.
 (defmacro print-unreadable-object ((object stream &key type identity) &body body)
   (let ((thing (gensym)) (to (gensym)) (typed (gensym)) (told-apart (gensym)))
     `(let ((,thing ,object) (,to ,stream) (,typed ,type) (,told-apart ,identity))
@@ -4590,15 +4762,15 @@
        (write-string "#<" ,to)
        (when ,typed
          (prin1 (type-of ,thing) ,to)
-         ,@(if body `((write-string " " ,to))))
+         (write-string " " ,to))
        ,@body
        (when ,told-apart
-         (write-identity ,thing ,to ,(if body t typed)))
+         (write-identity ,thing ,to ,(if body t `(not ,typed))))
        (write-string ">" ,to)
        nil)))
 
 (defun specializer-name (specializer)
-  (if (consp specializer) specializer (class-name specializer)))
+  (if (consp specializer) specializer (class-proper-name specializer)))
 
 (defgeneric print-object (object stream))
 
@@ -4612,7 +4784,7 @@
 
 (defmethod print-object ((class class) stream)
   (print-unreadable-object (class stream)
-    (format stream "~S ~S" (class-name (class-of class)) (class-name class)))
+    (format stream "~S ~S" (class-proper-name (class-of class)) (class-proper-name class)))
   class)
 
 ;; The words of these four are written as names are, by ~A of a symbol: so
@@ -4664,7 +4836,7 @@
 
 ;; The method with those words before its parameters and for those
 ;; classes, each a class, the name of one, or (EQL object).
-(defun find-method (generic qualifiers specializers &optional (errorp t))
+(defun found-method (generic qualifiers specializers errorp)
   (let* ((kept (kept-by generic))
          (name (standard-generic-function-name kept))
          (required (standard-generic-function-required kept)))
@@ -4684,7 +4856,7 @@
 
 ;; A method that is not one of the generic function's is left alone. One
 ;; that DEFCLASS made for a slot is in its class's list as well.
-(defun remove-method (generic method)
+(defun removed-method (generic method)
   (let ((kept (kept-by generic)) (method (a-method method)))
     (when (member method (standard-generic-function-methods kept))
       (setf (standard-generic-function-methods kept) (remove method (standard-generic-function-methods kept)))
@@ -4698,7 +4870,7 @@
 ;; What DEFMETHOD does once it has made its method. A method of another
 ;; generic function is refused, and one of this generic function is there
 ;; already.
-(defun add-method (generic method)
+(defun added-method (generic method)
   (let* ((kept (kept-by generic)) (method (a-method method)) (home (method-home method)))
     (when (and home (not (eq home kept)))
       (error "~S is a method of ~S: REMOVE-METHOD takes it out of there first"
@@ -4707,6 +4879,48 @@
       (check-method kept (standard-method-lambda-list method))
       (install-method kept method))
     (standard-generic-function-function kept)))
+
+;; The standard has these seven as generic functions, and a program can
+;; give one a method of its own (issues #662 and #649). Each has one
+;; method here. The five for methods take any object, and the function
+;; under them says what is wrong with an object that is not what it
+;; takes. The object system itself calls none of the seven: DEFMETHOD,
+;; DEFGENERIC and a class that is defined again go to the functions under
+;; them, and the name of a class is read from its slot.
+(defgeneric method-qualifiers (method))
+
+(defmethod method-qualifiers (method)
+  (qualifiers-of method))
+
+(defgeneric function-keywords (method))
+
+(defmethod function-keywords (method)
+  (keywords-of method))
+
+(defgeneric find-method (generic qualifiers specializers &optional errorp))
+
+(defmethod find-method (generic qualifiers specializers &optional (errorp t))
+  (found-method generic qualifiers specializers errorp))
+
+(defgeneric remove-method (generic method))
+
+(defmethod remove-method (generic method)
+  (removed-method generic method))
+
+(defgeneric add-method (generic method))
+
+(defmethod add-method (generic method)
+  (added-method generic method))
+
+(defgeneric class-name (class))
+
+(defmethod class-name ((class class))
+  (class-proper-name class))
+
+(defgeneric (setf class-name) (name class))
+
+(defmethod (setf class-name) (name (class class))
+  (setf (class-proper-name class) name))
 
 ;; A class that ENSURE-GENERIC-FUNCTION is told to make a generic function
 ;; or its methods of: the one that every generic function and every method
@@ -4793,7 +5007,7 @@
 ;; The name that FIND-CLASS finds a class under, which is what a form can
 ;; say of it.
 (defun proper-name (class)
-  (let ((name (class-name class)))
+  (let ((name (class-proper-name class)))
     (unless (and name (symbolp name) (eq (find-class name nil) class))
       (error "~S is not the class that FIND-CLASS finds under the name ~S, so no form finds it again" class name))
     name))
@@ -4947,7 +5161,7 @@
         ((packagep object) (describe-package object stream))
         ((functionp object) (describe-function object stream))
         (t
-         (format stream "~S is an instance of the class ~S.~%" object (class-name (class-of object)))
+         (format stream "~S is an instance of the class ~S.~%" object (class-proper-name (class-of object)))
          (cond ((stringp object)
                 (format stream "It has ~D character~:P.~%" (length object)))
                ((vectorp object)
@@ -4966,15 +5180,15 @@
                 (say-text (class-documentation (class-of object)) stream))))))
 
 (defmethod describe-object ((object standard-object) stream)
-  (format stream "~S is an instance of the class ~S.~%" object (class-name (class-of object)))
+  (format stream "~S is an instance of the class ~S.~%" object (class-proper-name (class-of object)))
   (say-slots object "Its slots:" stream))
 
 (defmethod describe-object ((class class) stream)
-  (format stream "~S is a class, an instance of the class ~S.~%" class (class-name (class-of class)))
+  (format stream "~S is a class, an instance of the class ~S.~%" class (class-proper-name (class-of class)))
   (say-text (class-documentation class) stream)
   (when (class-direct-superclasses class)
-    (format stream "It is a kind of: ~{~S~^ ~}~%" (mapcar #'class-name (class-direct-superclasses class))))
-  (format stream "Its precedence list: ~{~S~^ ~}~%" (mapcar #'class-name (clara.mop:class-precedence-list class)))
+    (format stream "It is a kind of: ~{~S~^ ~}~%" (mapcar #'class-proper-name (class-direct-superclasses class))))
+  (format stream "Its precedence list: ~{~S~^ ~}~%" (mapcar #'class-proper-name (clara.mop:class-precedence-list class)))
   (let ((slots (clara.mop:class-slots class)))
     (when slots
       (format stream "Its instances have these slots:~%")

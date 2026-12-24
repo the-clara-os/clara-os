@@ -53,11 +53,15 @@
     (:car 0) (:cdr 0) (:cons -1) (:not 0) (:null 0) (:consp 0) (:atom 0) (:eq -1) (:+ -1) (:- -1) (:* -1) (:1+ 0)
     (:1- 0) (:< -1) (:> -1) (:<= -1) (:>= -1) (:= -1) (:aref -1) (:svref -1)))
 
-(let ((number 0))
+;; No name of this file is a name that lisp/clos.lisp exports from
+;; COMMON-LISP later, NUMBER and KEYWORD among them: EXPORT refuses a name
+;; that a package which uses COMMON-LISP has for a symbol of its own
+;; (issue #534).
+(let ((opcode 0))
   (dolist (row *operations*)
-    (setf (get (car row) 'number) number
+    (setf (get (car row) 'opcode) opcode
           (get (car row) 'effect) (cadr row))
-    (setq number (1+ number))))
+    (setq opcode (1+ opcode))))
 
 ;;; The functions in C that the machine has an instruction for, the
 ;;; commonest ones, each with that instruction. A call of one of them with
@@ -952,10 +956,10 @@
                      all t))
               ((= stage 3)
                (let* ((spec (if (consp parameter) (car parameter) parameter))
-                      (keyword (if (consp spec) (car spec) (keyword-of spec)))
+                      (key (if (consp spec) (car spec) (keyword-of spec)))
                       (found (gensym)))
-                 (push keyword keys)
-                 (push (list found (list '%call 'key-tail rest (list 'quote keyword))) bindings)
+                 (push key keys)
+                 (push (list found (list '%call 'key-tail rest (list 'quote key))) bindings)
                  (setq bindings
                        (bind-pattern (if (consp spec) (cadr spec) spec)
                                      (list 'if found (list '%call 'car (list '%call 'cdr found))
@@ -1076,7 +1080,7 @@
 
 (defun emit (name &optional (a 0) (b 0))
   (let ((effect (get name 'effect)))
-    (push (list (get name 'number) a b) *code*)
+    (push (list (get name 'opcode) a b) *code*)
     (setq *depth* (+ *depth* (cond ((eq effect :a) (- a))
                                    ((eq effect :b) (- 1 b))
                                    ((eq effect :spread) (1- a))
@@ -1428,7 +1432,7 @@
 ;; under the record for the values of the form.
 (defun g-handler-case (node mode)
   (let* ((clauses (caddr node)) (no-error (cadddr node)) (counter (nth 4 node))
-         (end (label)) (landing (label)) (depth *depth*) (places nil) (types nil) (number 0)
+         (end (label)) (landing (label)) (depth *depth*) (places nil) (types nil) (which 0)
          (inside (cond (no-error :multi) ((eq mode :effect) :one) ((eq mode :tail) :multi) (t mode))))
     (when no-error
       (gen no-error :one)
@@ -1436,9 +1440,9 @@
       (emit :set-local counter))
     (cond (clauses
            (dolist (clause clauses)
-             (push (cons (car clause) number) types)
+             (push (cons (car clause) which) types)
              (push (label) places)
-             (setq number (1+ number)))
+             (setq which (1+ which)))
            (emit :handler landing (constant (reverse types)))
            (setq *records* (1+ *records*))
            (gen (cadr node) inside)
@@ -1710,8 +1714,8 @@
 
 ;;; The listing of a compiled function, for DISASSEMBLE
 
-(defun padded (number width)
-  (let ((text (princ-to-string number)))
+(defun padded (value width)
+  (let ((text (princ-to-string value)))
     (concatenate 'string text (subseq "        " 0 (max 1 (- width (length text)))))))
 
 (defun code-title (code)

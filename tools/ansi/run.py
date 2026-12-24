@@ -28,6 +28,14 @@ one form for each thing that it would have found, before its own files (LEFT, is
 directory scratch/, which a test of the chapter on files makes and four tests of the chapter on
 streams write a file into.
 
+The suite's own harness defines every test and runs them after the load, so a test can call a function
+that the suite defines after it. Here a test runs where the suite defines it. A test that ended with an
+UNDEFINED-FUNCTION runs a second time after the last file of its chapter: the last record of a chapter is
+AGAIN, and rt.lisp then says "later" of each such test that passes. Such a test counts as passed, and the
+summary names it (issue #670). No other test has a second run. A process that began again after a form
+that ended the program knows only the tests that it ran itself: the tests of the processes before it have
+no second run and stay as they were.
+
 A form has twenty seconds (rt.lisp); one that takes longer is interrupted and has run out of time. A
 process that ends before its last record has met a form that the program does not survive, and one
 that says nothing for a minute has met a form that it does not come back from. That record is
@@ -35,7 +43,7 @@ written down as such, and the chapter goes on in another process, which is first
 records before it that ran no test, for what they define.
 
 A test of the suite's list is one of:
-  pass     its form gave the values that the test names
+  pass     its form gave the values that the test names, where the suite defines it or at its second run
   fail     it gave other values
   error    it ended with a condition, or its record could not be read or evaluated; the words follow
   timeout  it was interrupted after twenty seconds
@@ -70,6 +78,7 @@ A_LOAD = re.compile(r'\((load|compile-and-load\*?)\s+"([^"]+)"\s*\)')
 SHADOWING = ("auxiliary/ansi-aux-macros.lsp", re.compile(r"\(defmacro\s+(handler-case|handler-bind)\s"))
 OWN = [open(os.path.join(HERE, "rt.lisp"), "rb").read(), b"(in-package :cl-test)"]  # the first records of every process
 ARM = b"(regression-test::arm)\n"   # before every form of the suite: its twenty seconds begin
+AGAIN = b"(regression-test::again)"  # the last record of a chapter: the second run of the tests that met an undefined function
 # What a chapter finds on the disk in the suite's own run and not on a disk of its own, as the forms that make it.
 # ENSURE-DIRECTORIES-EXIST.8 of files/ makes scratch/; INPUT-STREAM-P.4, OUTPUT-STREAM-P.4 and OPEN-STREAM-P.3 and
 # .5 of streams/ write scratch/foo.txt.
@@ -200,6 +209,8 @@ class Chapter:
         self.records += self.left
         for path in suite.loads(name + "/load.lsp"):
             self.add(suite, path, name)
+        self.records.append(Record(AGAIN))
+        self.later = []                             # the tests that passed at their second run
         self.todo = list(range(len(self.records)))  # the records that the next process is handed
         self.processes = 0
         self.done = False
@@ -304,6 +315,9 @@ class Chapter:
     def keep(self, index, answer, tests):
         self.records[index].answer = answer
         for name, how, ticks, words in tests:
+            if how == "later":
+                self.later.append(name)
+                how = "pass"
             self.tests[name] = (how, ticks, words, index)
             self.records[index].tests.append(name)
 
@@ -373,7 +387,7 @@ def main():
             running.remove(chapter)
             if chapter.done:
                 print("%-22s %5d forms, %5d tests ran, %5.1f seconds%s"
-                      % (chapter.name, len(chapter.records) - len(OWN) - len(chapter.left), len(chapter.tests), chapter.seconds,
+                      % (chapter.name, len(chapter.records) - len(OWN) - len(chapter.left) - 1, len(chapter.tests), chapter.seconds,
                          ", %d processes" % chapter.processes if chapter.processes > 1 else ""), flush=True)
             elif chapter.processes == PROCESSES:
                 stop("%s: %d processes, and not at its end: %s.log" % (chapter.name, PROCESSES, chapter.path))
@@ -454,6 +468,12 @@ def report(suite, chapters, out, seconds, version, commit):
             text += ["", "Passing now:", "", " ".join("`%s`" % test for _, test in gained[:400])
                      + (" and %d more" % (len(gained) - 400) if len(gained) > 400 else "")]
 
+    later = [test for chapter in chapters for test in chapter.later]
+    if later:
+        text += ["", "### Tests that passed at their second run", "",
+                 "Each called a function that the suite defines after the test, and passed after the last file "
+                 "of its chapter.",
+                 "", " ".join("`%s`" % test for test in later[:200])]
     if reasons:
         text += ["", "### What stands in the way of the most tests", "",
                  "What ClaraOS said of the tests that ended with a condition, or whose form it could not read or evaluate.",

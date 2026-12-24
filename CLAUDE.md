@@ -2766,6 +2766,48 @@ Rules:
     object is of, and SUBTYPEP for a type below the object's class.
     tools/language.txt asks a kernel and SBCL for the answers, and
     PRINT-UNREADABLE-OBJECT writes them, so tools/objects.txt has two.
+- PRINT-UNREADABLE-OBJECT writes a space after the type and a space
+  before the identity, also when its body writes nothing, as SBCL
+  does. An object with no address, such as a small integer or a
+  character, gets the space and no braces: `#<FOO >`, where SBCL
+  writes `{0}` (issue #657, 0.0.296).
+- The printer and `*print-readably*` (issues #653 to #655, 0.0.292 to
+  0.0.294). The printer writes the space as `#\ `. While
+  `*print-readably*` is true, it writes a symbol for the standard
+  readtable (`letters_of`, print.c). An array with a dimension of zero
+  before one that is not zero is then a PRINT-NOT-READABLE.
+- The generic functions that the object system does not call (issues
+  #649 and #662, 0.0.301 and 0.0.302). CLASS-NAME, `(setf class-name)`,
+  ADD-METHOD, REMOVE-METHOD, FIND-METHOD, METHOD-QUALIFIERS and
+  FUNCTION-KEYWORDS are generic functions with one method each.
+  lisp/clos.lisp itself calls the plain functions `class-proper-name`,
+  `added-method`, `removed-method`, `found-method`, `qualifiers-of`
+  and `keywords-of`. Call those in new code of the object system, so
+  that a method of a program cannot stop it. The slot of the class
+  structure is `proper-name`: a slot `name` makes DEFSTRUCT define a
+  function CLASS-NAME.
+- Shared slots (issue #660, 0.0.299). SHARED-INITIALIZE fills a shared
+  slot with no value from its initform. MAKE-INSTANCE does not (CLHS
+  7.1.4): `make` binds `*made*` to the new instance, and `fill-slots`
+  passes over the shared slots of that instance. SBCL answers there
+  by the path of the call. So a transcript for the two systems asks
+  about a direct SHARED-INITIALIZE and not about a new instance.
+- A DEFGENERIC keeps the methods of its `:method` options in the slot
+  `own` of the generic function. The subsequent DEFGENERIC of that
+  name removes them before it looks at the parameters (issue #268,
+  0.0.313).
+- MAKE-CONDITION takes an OR and an AND of types of condition (issue
+  #650, 0.0.311). For an AND with no type below the others it makes a
+  type below each, one time (`%joined-condition`, lisp/boot.lisp). The
+  name of that type is in no package.
+- Where ClaraOS goes by the standard or the suite and SBCL does not
+  (issues #664, #667 and #668, 0.0.304 to 0.0.308). IMAGPART of a
+  negative float is -0.0. SXHASH gives 0.0 and -0.0 one code. SUBTYPEP
+  of two `(complex ...)` types goes by the upgraded types of the
+  parts. A transcript that the two systems answer has no such form.
+  SXHASH has a mode of its own in `hash` (`HASH_SXHASH`, builtin.c),
+  and a hash table does not use it. A table keeps two symbols of one
+  name and the two zeros apart.
 - Method combinations (Julio's issue #68; DESIGN.md has what was
   decided). A generic function keeps the name of its combination and
   what DEFGENERIC wrote after it (`combination`, `options`), and the
@@ -2812,9 +2854,9 @@ Rules:
   generic function has no parameter for, which is what it says itself
   here and in the standard, and NIL in SBCL when the generic function
   takes more arguments after it.
-  A DEFGENERIC that is evaluated again there has no `:method` in the
-  earlier one, since SBCL takes the methods of an earlier DEFGENERIC
-  away and this file leaves them (issue #268). The
+  A second DEFGENERIC of one name removes the methods that the
+  `:method` options of the first one made, as SBCL does (issue #268,
+  0.0.313). So a transcript can have such a form. The
   name of a generic function in the transcript is held against the whole
   file before it is used: one that is there already has methods, and the
   form answers something else in both systems alike.
@@ -4437,8 +4479,9 @@ Rules:
     standard's `:new-version`: that is decided, and two tests of the
     suite stop there. `:rename` keeps `name.bak`.
   - lisp/fat.lisp dates an entry by `clara:*time-zone*` through
-    `zone`, which takes anything that is no whole number of hours for
-    Greenwich. The host tests set that variable to nonsense and write
+    `zone`, which takes anything that is no time zone for Greenwich.
+    A time zone is a number of hours from -24 to 24, whole or a ratio
+    that comes to whole seconds (issue #209, 0.0.312). The host tests set that variable to nonsense and write
     a file.
   - A file is written at CLOSE, and whole when FINISH-OUTPUT or
     FORCE-OUTPUT asks (0.0.213): a session that looks for a file looks
@@ -5056,11 +5099,14 @@ Rules:
   anything. `may_lose` keeps the symbols of COMMON-LISP, CLARA and
   CLARA.UNSAFE, and `may_take` keeps a stranger out of KEYWORD: a new
   function that takes a symbol out of a package, or puts one in, asks
-  them first. EXPORT does not look at the packages that use the
-  package, and the files of the world count on that: lisp/clos.lisp
-  exports names from COMMON-LISP that lisp/compiler.lisp has read as
-  its own (issue #534). Do not put that check in before those files are
-  in order: the world does not load. DEFPACKAGE looks up what its
+  them first. EXPORT looks at the packages that use the
+  package (issue #534, 0.0.310), and the files of the world must make
+  no conflict. lisp/clos.lisp exports names from COMMON-LISP after
+  the world loads other files. A file that comes before lisp/clos.lisp
+  does not use one of those names, not for a variable either:
+  lisp/compiler.lisp had `number` and `keyword`. The kernel stops with
+  the conflict when a file does. EXPORT looks at each symbol of a list
+  before it exports one, so a list that it refuses changes nothing. DEFPACKAGE looks up what its
   options name in other packages before it makes the package.
 - A stream that reads from other streams is a text stream whose `%more`
   fetches from them (lisp/boot.lisp): a concatenated stream and an echo
@@ -5989,6 +6035,17 @@ Rules:
   only loads a file is that file's forms, and the suite's own
   HANDLER-CASE and HANDLER-BIND are left out, which need a package that
   shadows; with SHADOW in the language that one goes.
+  A test runs at its definition, and RT runs the tests after the load.
+  So a test can call a function that the suite defines later. `run`
+  keeps each test that ended with an UNDEFINED-FUNCTION (`*again*`).
+  `(again)`, the last record of a chapter, runs those tests a second
+  time. run.py counts the answer "later" as a pass and lists the tests
+  in summary.md (issue #670). Do not make the second run wider: with a
+  second run for each failure, OPEN.IO.30 passed because its first run
+  made a file. SETF signals an UNDEFINED-FUNCTION for `(setf name)`
+  when a place has no writer, and DEFUN.4 needs that. A process that
+  starts again in the middle of a chapter has no second run for the
+  tests before it (issue #674).
   A form has twenty seconds, after which a thread of rt.lisp's interrupts
   it as Ctrl-C would. A form that ends the program, or that the program
   does not come back from within a minute, costs its chapter a process,

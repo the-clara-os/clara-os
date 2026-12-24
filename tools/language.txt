@@ -6840,3 +6840,51 @@ SAYS-BADLY
 > (let ((coin (make-instance 'coin-equalp :value 1))) (list (equalp coin (make-instance 'coin-equalp :value 1))
   (equalp coin coin)))
 (NIL T)
+> (list (prin1-to-string #\Space) (prin1-to-string (list 'a #\Space "b c")) (princ-to-string #\Space) (format
+  nil "~S|~:C|~@C" #\Space #\Space #\Space) (eql (read-from-string (prin1-to-string #\Space)) #\Space)
+  (prin1-to-string #\Newline) (char-name #\Space))
+("#\\ " "(A #\\  \"b c\")" " " "#\\ |Space|#\\ " T "#\\Newline" "Space")
+> (flet ((readably (symbol case) (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*)
+  case) (list (write-to-string symbol :readably t) (write-to-string symbol))))) (list (readably '|ab| :upcase)
+  (readably '|ab| :downcase) (readably '|AB| :downcase) (readably '|ab| :invert) (readably '|Ab| :preserve)
+  (readably 'ab :preserve)))
+(("|ab|" "|ab|") ("|ab|" "AB") ("AB" "|AB|") ("|ab|" "AB") ("|Ab|" "Ab") ("AB" "AB"))
+> (let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) :invert) (let ((text
+  (write-to-string '|Zebra-654| :readably t))) (list text (with-standard-io-syntax (symbol-name (read-from-string
+  text))))))
+("|Zebra-654|" "Zebra-654")
+> (let* ((state (make-random-state t)) (copy (read-from-string (let ((*print-readably* t)) (prin1-to-string
+  state))))) (list (random-state-p copy) (eq copy state) (equalp copy state) (= (random 1000000 copy) (random
+  1000000 state)) (= (random 1.0 copy) (random 1.0 state))))
+(T NIL T T T)
+> (progn (deftype whole-663 () (return-from whole-663 'integer)) (deftype small-663 (&optional (n 10))
+  "small ones" (declare (ignorable n)) (if (> n 5) (return-from small-663 `(integer 0 ,n))) 'bit) (list (typep 3
+  'whole-663) (typep 7 'small-663) (typep 7 '(small-663 3)) (typep 1 '(small-663 3)) (documentation 'small-663
+  'type)))
+(T T NIL T "small ones")
+> (list (= (sxhash 'twin-666) (sxhash (make-symbol "TWIN-666"))) (= (sxhash :twin-666) (sxhash 'twin-666)) (=
+  (sxhash (make-symbol "A")) (sxhash (make-symbol "A"))) (let ((table (make-hash-table :test 'equal))) (setf
+  (gethash 'twin-666 table) 1 (gethash :twin-666 table) 2) (list (gethash 'twin-666 table) (gethash :twin-666
+  table) (hash-table-count table))))
+(T T T (1 2 2))
+> (let ((p (make-package "P-669" :use nil))) (unwind-protect (list (handler-case (export (intern "X-669"
+  "COMMON-LISP-USER") p) (package-error (c) (list :package-error (eq (package-error-package c) p)))) (export nil
+  p) (export (intern "Y" p) p) (nth-value 1 (find-symbol "Y" p))) (delete-package p)))
+((:PACKAGE-ERROR T) T T :EXTERNAL)
+> (let* ((a (make-package "A-534" :use nil)) (b (make-package "B-534" :use (list a)))) (unwind-protect (let
+  ((mine (intern "X" b)) (theirs (intern "X" a))) (list (eq mine theirs) (handler-case (export theirs a)
+  (package-error (c) (list :package-error (eq (package-error-package c) b)))) (nth-value 1 (find-symbol "X" a))
+  (eq (find-symbol "X" b) mine) (progn (shadow "X" b) (export theirs a)) (nth-value 1 (find-symbol "X" a)) (eq
+  (find-symbol "X" b) mine))) (delete-package b) (delete-package a)))
+(NIL (:PACKAGE-ERROR T) :INTERNAL T T :EXTERNAL T)
+> (list (multiple-value-list (decode-universal-time 3976214400 -11/2)) (encode-universal-time 0 30 5 1 1 2026
+  -11/2) (multiple-value-list (decode-universal-time 3976214400 1/3600)) (handler-case (decode-universal-time 0
+  1/7) (error () :error)))
+((0 30 5 1 1 2026 3 NIL -11/2) 3976214400 (59 59 23 31 12 2025 2 NIL 1/3600) :ERROR)
+> (list (upgraded-complex-part-type '(single-float 0.0 1.0)) (upgraded-complex-part-type '(float 0.0 1.0))
+  (upgraded-complex-part-type '(double-float (-1.0d0) 1.0d0)) (upgraded-complex-part-type '(float 1.0 1.0))
+  (upgraded-complex-part-type '(float (1.0) 1.0)) (multiple-value-list (subtypep '(complex single-float)
+  '(complex float))) (multiple-value-list (subtypep '(complex float) '(complex single-float)))
+  (multiple-value-list (subtypep '(complex rational) '(complex integer))) (multiple-value-list (subtypep
+  '(complex (single-float 0.0 1.0)) '(complex (single-float 0.0 2.0)))))
+(SINGLE-FLOAT FLOAT DOUBLE-FLOAT FLOAT NIL (T T) (NIL T) (T T) (T T))

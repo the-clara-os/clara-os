@@ -1330,9 +1330,10 @@
   (format out ")~%"))
 
 ;; Is it a time zone, as DECODE-UNIVERSAL-TIME takes one and the account
-;; writes one: so many whole hours behind Greenwich?
+;; writes one: so many hours behind Greenwich, where a part of an hour is
+;; a ratio, so many seconds of it?
 (defun time-zone-p (zone)
-  (and (integerp zone) (<= -24 zone 24)))
+  (and (rationalp zone) (<= -24 zone 24) (integerp (* 3600 zone))))
 
 ;; The account of this world, for the system TO, which is to take this
 ;; one's place.

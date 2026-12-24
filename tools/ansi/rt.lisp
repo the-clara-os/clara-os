@@ -6,7 +6,9 @@
 ;;;; Lisp than ClaraOS has, and without them not one test would be
 ;;;; defined. This file stands in for those four, in the Lisp that ClaraOS
 ;;;; has: the two packages, and a DEFTEST that runs its test at once and
-;;;; says on a line of the console how it went. Everything else of the
+;;;; says on a line of the console how it went. A test that called a
+;;;; function which the suite defines after it runs a second time after
+;;;; the last file of its chapter (AGAIN below). Everything else of the
 ;;;; suite is handed to ClaraOS as it is (tools/ansi/run.py).
 ;;;;
 ;;;; A test passes as it does in RT: its form is evaluated with EVAL, and
@@ -117,11 +119,14 @@
     (write-string part *console*))
   (write-char #\Newline *console*))
 
-(defun run (name form values)
+;;; One run of a test: how it went, what the condition said, how long it
+;;; took, and whether the condition was an UNDEFINED-FUNCTION.
+(defun attempt (name form values)
   (setq *test* name)
   (arm)
   (let* ((began (get-internal-real-time))
          (detail "")
+         (undefined nil)
          (how (handler-case (if (same (multiple-value-list (let ((*default-pathname-defaults* *sandbox-path*))
                                                              (eval form)))
                                       values)
@@ -129,11 +134,41 @@
                                 "fail")
                 (clara:keyboard-interrupt () "timeout")
                 (serious-condition (c)
-                  (setq detail (or (ignore-errors (princ-to-string c)) "a condition that cannot be printed"))
+                  (setq detail (or (ignore-errors (princ-to-string c)) "a condition that cannot be printed")
+                        undefined (typep c 'undefined-function))
                   "error"))))
     (setq *deadline* nil)
-    (say how name (- (get-internal-real-time) began) detail)
+    (values how detail (- (get-internal-real-time) began) undefined)))
+
+;;; RT defines all the tests of the suite and runs them after the load, so
+;;; a test can call a function that the suite defines after it. Here a
+;;; test runs where the suite defines it. One that ended with an
+;;; UNDEFINED-FUNCTION is kept, and AGAIN runs each of those a second
+;;; time: it is the last record of a chapter (tools/ansi/run.py), after
+;;; the chapter's last file. A test that passes then is said once more,
+;;; as "later", and the runner counts it as passed and names it in the
+;;; summary (issue #670). No other test has a second run: at the end of a
+;;; chapter the files on the disk and the definitions are not what they
+;;; were when the test first ran, and a test that failed for another
+;;; reason could pass there by accident. The second run of a test that
+;;; does not pass says nothing: what its first run said stays.
+(defvar *again* nil)                ; (name form values) of each such test, the last first
+
+(defun run (name form values)
+  (multiple-value-bind (how detail ticks undefined) (attempt name form values)
+    (when undefined
+      (push (list name form values) *again*))
+    (say how name ticks detail)
     name))
+
+(defun again ()
+  (let ((tests (reverse *again*)))
+    (setq *again* nil)
+    (dolist (test tests)
+      (multiple-value-bind (how detail ticks) (apply #'attempt test)
+        (declare (ignore detail))
+        (when (string= how "pass")
+          (say "later" (car test) ticks))))))
 
 ;;; (deftest name [property value]... form value...), RT's own form.
 (defmacro deftest (name &rest body)
