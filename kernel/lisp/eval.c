@@ -600,6 +600,31 @@ COLD lisp lisp_handle(void)
     return lisp_signal(condition, 1);
 }
 
+/* The exit that a condition began is over: a HANDLER-CASE has taken the
+ * condition, or it has come out at a top level. When the condition says
+ * that something was full, the collector runs, here: what the computation
+ * held is garbage from here on, and until it is freed the heap refuses
+ * whatever is long, a string of a hundred characters and the line that
+ * ROOM prints (issue #491). Before this the next collection came when a
+ * quarter of the room that was left had been used. The exit itself comes
+ * to safe points of its own, in the cleanup of an UNWIND-PROTECT, where
+ * the computation still holds what it held: so this is done when the exit
+ * is over, and not when the condition is made.
+ *
+ * It is done here and not at the next safe point, because a clause that
+ * is a constant comes to none, and neither does compiled code that calls
+ * functions in C only: what was made before the collection lay at the very
+ * end of the full heap, the values of the form that the listener keeps in
+ * /, and held the heap that long. Whoever calls is where a safe point can
+ * be: the condition and all else that it holds is where the collector
+ * finds it. The evaluator's HANDLER-CASE, the machine's (vm.c) and the top
+ * level call. */
+COLD void lisp_exit_over(lisp condition)
+{
+    if (lisp_is(condition, LISP_CONDITION) && is_a(lisp_as_condition(condition)->type, S.storage_condition, 0))
+        lisp_collect();
+}
+
 /* A condition of the type named, with its words. It gets a value for the
  * slot of that name unless slot is NULL, and the type that was wanted, in
  * the slot EXPECTED-TYPE, when expected points at one. */
@@ -653,7 +678,7 @@ lisp lisp_fail_as(const char *type, const char *slot, lisp value, const char *co
  * may have other numbers in its hands, the parts of a ratio or a float's bits. A division by zero that comes
  * up in any other function has neither, and both readers give NIL, as they do for every other arithmetic
  * error. */
-static struct {
+static struct division {
     const struct lisp_primitive *by; /* the function that said so, which has to be the one that fails */
     lisp a, b;
 } g_division;
@@ -1067,11 +1092,19 @@ static int told(enum lisp_turn turn)
 
 COLD int attend(void)
 {
+    int room;
+
     lisp_attention = 0;
     thread_safe_point();
     if (!told(lisp_thread_safe_point(!g_cleaning)))
         return 0;
-    if (!lisp_heap_safe_point())
+    /* A collection cannot wait any longer, and a thread is away in the middle of a long sum
+     * (lisp_break_point): this one gives its turn up until that thread is back, and makes nothing
+     * meanwhile. */
+    while ((room = lisp_heap_safe_point()) < 0)
+        if (!told(lisp_thread_pass(!g_cleaning)))
+            return 0;
+    if (!room)
         lisp_fail_as("STORAGE-CONDITION", NULL, 0,
                      "the heap is full: what the collector could free is not enough to go on");
     if (lisp_compiled_watching())
@@ -1088,16 +1121,29 @@ int lisp_safe_point(void)
 
 /* For a sum in C that takes long and holds objects that nothing else
  * knows of (integer.c, Julio's issue #518): the part of a safe point that
- * such a sum can come to. The thread is stopped or interrupted from the
- * keyboard as it is at a safe point, and not in the middle of a cleanup.
- * No other thread gets its turn and nothing is collected, and whatever
- * else waits to be looked at waits for the next safe point: the word that
- * says so stays as it is. A thread that is on its way out leaves the word
- * set, and the next long sum on that way gives up at its first row: the
- * printer goes through an object twice, once for the length of the text,
- * and the second time would take as long as the first was going to. */
+ * such a sum can come to. Another thread gets its turn when it waits for
+ * one and a tick has gone by (lisp_thread_turn, thread.c; issue #533).
+ * Then the thread is stopped or interrupted from the keyboard as it is at
+ * a safe point, and not in the middle of a cleanup. Nothing is collected,
+ * here or in the other threads meanwhile, and whatever else waits to be
+ * looked at waits for the next safe point: the word that says so stays as
+ * it is. A thread that is on its way out leaves the word set, and the
+ * next long sum on that way gives up at its first row: the printer goes
+ * through an object twice, once for the length of the text, and the
+ * second time would take as long as the first was going to.
+ *
+ * What the evaluator keeps for the thread is put away and brought back
+ * with the runtime. The two numbers of a division are the one thing here
+ * that is every thread's (g_division), and another thread may divide
+ * meanwhile: they are kept across the turn. */
 int lisp_break_point(void)
 {
+    if (!g_unwind.to) {
+        struct division kept = g_division;
+
+        lisp_thread_turn();
+        g_division = kept;
+    }
     if (!g_unwind.to && told(lisp_thread_told(!g_cleaning)))
         return 1;
     lisp_attention = 1;
@@ -2621,6 +2667,9 @@ static lisp sf_handler_case(lisp args, lisp env)
         g_unwind.tag = g_unwind.clause = LISP_NIL;
         g_unwind.handler = NULL;
         *g_sp++ = env;
+        *g_sp++ = condition; /* for as long as the collector may run */
+        lisp_exit_over(condition);
+        g_sp--;
         if (lisp_is_cons(car(cdr(clause)))) {
             bind_variable(car(car(cdr(clause))), condition, special_declarations(cdr(cdr(clause))));
             flush(base, base + 1);
@@ -3156,6 +3205,7 @@ static int top_level(lisp form, lisp function, unsigned argc, const lisp *argv)
     lisp_values.value[0] = g_unwind.tag;
     g_unwind.to = 0;
     g_unwind.tag = LISP_NIL;
+    lisp_exit_over(lisp_values.value[0]);
     lisp_collect_if_full(); /* what was being evaluated holds nothing any more */
     return 0;
 }

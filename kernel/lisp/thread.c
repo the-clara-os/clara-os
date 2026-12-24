@@ -15,7 +15,9 @@
  * The substrate still takes the processor away at any tick; what it gives
  * it to meanwhile is a thread that does not evaluate. The price is that a
  * function in C that takes long holds every Lisp thread up, as it holds
- * up the collector.
+ * up the collector. A long sum on integers is the exception: between two
+ * of its rows it lets the others have their turn, and only the collector
+ * waits for it (lisp_thread_turn).
  *
  * It follows that the collector, which runs in the thread that has the
  * runtime, finds every other Lisp thread standing at a safe point: it
@@ -165,6 +167,47 @@ enum lisp_turn lisp_thread_safe_point(int may_stop)
             enter(me);
         } else
             lisp_attention = 1; /* its turn comes with the next tick: look again */
+    }
+    return lisp_thread_told(may_stop);
+}
+
+/* From a long sum in C, between two of its rows (lisp_break_point,
+ * eval.c; issue #533). When a tick has gone by since this thread got the
+ * runtime and another waits for it, the other has its turn, as at a safe
+ * point. This is none: the sum holds objects in its variables that the
+ * collector knows nothing of. So the heap is told, and nothing is
+ * collected until this thread has the runtime back (lisp_heap_hold). What
+ * the evaluator holds for the thread is put away and brought back as at
+ * any wait, and the sum goes on where it was: no object moves, and what
+ * the sum made nobody else has seen. Before this a product of two
+ * integers of a million digits held every other thread for seconds: the
+ * clock in the bar stood still, and Ctrl-C in a window was not heard,
+ * since the window manager is one of those threads. */
+void lisp_thread_turn(void)
+{
+    struct context *me = g_running;
+
+    if (!me || !g_wanting || timer_ticks() == g_turn)
+        return;
+    lisp_heap_hold(1);
+    leave();
+    enter(me);
+    lisp_heap_hold(-1);
+}
+
+/* From the evaluator's safe point, when a collection cannot wait and a
+ * thread is away in the middle of such a sum: this thread gives its turn
+ * up, tick or no tick, and queues up behind the rest, so that it makes
+ * nothing more before the collection. The thread that is away waits for
+ * the runtime, so there is always one to give it to. Then the thread is
+ * asked what it was told meanwhile. */
+enum lisp_turn lisp_thread_pass(int may_stop)
+{
+    struct context *me = g_running;
+
+    if (me && g_wanting) {
+        leave();
+        enter(me);
     }
     return lisp_thread_told(may_stop);
 }

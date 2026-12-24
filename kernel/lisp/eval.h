@@ -109,6 +109,7 @@ lisp is_symbol_macro(lisp symbol);
 lisp control_error(const char *control, ...);
 lisp stack_is_full(void);
 lisp lisp_handle(void);                     /* g_unwind.to is SIGNALLING: the handlers are called. Returns NIL */
+void lisp_exit_over(lisp condition);        /* a HANDLER-CASE or a top level has it: after a full heap, collect */
 
 /* The values of the form that was evaluated last, all in lisp_values: with
  * one value, only the count is sure to be there until this is called. */

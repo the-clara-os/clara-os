@@ -89,11 +89,54 @@ void vm_map(uint64_t va, uint64_t pa, uint64_t pages, unsigned flags)
     lock_release(&g_lock);
 }
 
+/* The tables on the way down to va that map nothing any more go back to
+ * the allocator: the lowest one when no entry of it is in use, then the
+ * one above it when that was its last, and so on. The top-level table
+ * stays. A table is one page frame, and the frames of what it mapped lie
+ * on both sides of it: the heap takes its frames one at a time, and a
+ * table for every 512 of them from the same allocator in between. A table
+ * that stayed when the heap gave such frames back kept them from being one
+ * run again, and after a heap of hundreds of megabytes no run of free
+ * frames was longer than 2 MiB (issue #536).
+ *
+ * The look through a table ends at its first entry in use. The heap gives
+ * its pages back from the highest down, so that is the first entry of all
+ * until the table is empty. The processor forgets what it kept of the way
+ * down before the frame is anybody else's: both flushes drop the tables
+ * that were walked along with the page (INVLPG, TLBI VAAE1). */
+static void drop_tables(uint64_t va)
+{
+    uint64_t *entry[8] = {0}; /* entry[level]: in the table of that level, the entry that leads down to va */
+    uint64_t *table = phys_ptr(g_root);
+
+    for (int level = g_levels; level > 1; level--) {
+        entry[level] = &table[(va >> (PAGE_SHIFT + 9 * (level - 1))) & 511];
+        if (!(*entry[level] & PTE_PRESENT))
+            return;
+        table = phys_ptr(*entry[level] & PTE_ADDR);
+    }
+    for (int level = 2; level <= g_levels; level++) {
+        uint64_t page = *entry[level] & PTE_ADDR;
+        const uint64_t *below = phys_ptr(page);
+
+        for (unsigned i = 0; i < 512; i++)
+            if (below[i] & PTE_PRESENT)
+                return;
+        *entry[level] = 0;
+        if (g_live)
+            arch_tlb_flush(va);
+        pmm_free(page, 1);
+        g_tables--;
+    }
+}
+
 void vm_unmap(uint64_t va, uint64_t pages)
 {
     lock_acquire(&g_lock);
-    for (; pages--; va += PAGE_SIZE)
+    for (; pages--; va += PAGE_SIZE) {
         set_entry(va & ~(PAGE_SIZE - 1), 0);
+        drop_tables(va & ~(PAGE_SIZE - 1));
+    }
     lock_release(&g_lock);
 }
 
@@ -202,7 +245,7 @@ void vm_init(const struct boot_info *bi)
 void vm_selftest(void)
 {
     static const uint64_t where[2] = {VM_HEAP_BASE, VM_HEAP_BASE + VM_HEAP_SIZE - PAGE_SIZE};
-    uint64_t frame = pmm_alloc(1);
+    uint64_t frame = pmm_alloc(1), before = pmm_free_frames();
     volatile uint64_t *direct = phys_ptr(frame);
 
     if (!frame)
@@ -217,7 +260,19 @@ void vm_selftest(void)
         vm_unmap(where[i], 1);
         if (vm_lookup(where[i]))
             panic("vm self-test: %llx is still mapped", where[i]);
+        /* The tables that led to the page are free again with it (issue #536). */
+        if (pmm_free_frames() != before)
+            panic("vm self-test: the tables for %llx kept %llu page frames", where[i], before - pmm_free_frames());
     }
+    /* A table stays for as long as one page of it is mapped, wherever in the table that page is. */
+    vm_map(where[0], frame, 1, VM_WRITE);
+    vm_map(where[0] + 300 * PAGE_SIZE, frame, 1, VM_WRITE);
+    vm_unmap(where[0], 1);
+    if (vm_lookup(where[0] + 300 * PAGE_SIZE) != frame || pmm_free_frames() == before)
+        panic("vm self-test: a table went with the first of its two pages");
+    vm_unmap(where[0] + 300 * PAGE_SIZE, 1);
+    if (pmm_free_frames() != before)
+        panic("vm self-test: the tables of two pages kept %llu page frames", before - pmm_free_frames());
     pmm_free(frame, 1);
     if (vm_lookup(0) || vm_lookup(LOW_LIMIT - PAGE_SIZE) || vm_lookup((uint64_t)(uintptr_t)kernel_stack))
         panic("vm self-test: the null page, low memory or the stack's guard page is mapped");

@@ -118,11 +118,17 @@
               (setq well t))
           (serious-condition (condition)
             (fresh-line)
-            (format t "error: ~A" condition)))
+            (format t "error: ~A" condition)
+            ;; Compiled code keeps a variable until its function returns. The condition of a
+            ;; full heap lies at the end of the heap, and the collection below is to free it.
+            (setq condition nil)))
       (abort ()
         :report "Give up what was typed and go back to the prompt."
         nil))
     (fresh-line)
+    ;; Between two forms nothing of the form before is held here: what it left is freed before
+    ;; the next form makes something behind it (issue #538).
+    #+clara (cl::%collect-between)
     well))
 
 ;; The forms of a text, each answered as soon as it has been read. What is
@@ -576,11 +582,13 @@
                              (invoke-restart-interactively what))))
                   (serious-condition (stopped)
                     (fresh-line stream)
-                    (format stream "error: ~A" stopped)))
+                    (format stream "error: ~A" stopped)
+                    (setq stopped nil))) ; as in ANSWER, for the collection below
               (abort ()
                 :report (lambda (to) (format to "Reduce debugger level (to debug level ~D)." level))
                 nil))
             (fresh-line stream)
+            #+clara (cl::%collect-between)
             (when (and well *record*)
               (funcall *record* form (subseq text from position) package))))))))
 

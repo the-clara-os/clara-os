@@ -421,7 +421,16 @@ ansi: $(ANSI)/clara
 # grows with the object system, and a start from the files is twenty-five
 # seconds where CI emulates the machine. It is given three hundred seconds,
 # like the other long sessions: a form that is typed is a tenth of a
-# second there, and there are six hundred of them.) Then the directives of FORMAT
+# second there, and there are six hundred of them.) Then the heap when it
+# is full: a machine of 128 MiB (MEM=) in that same world is typed
+# tools/memory.txt. It fills the heap for a handler, for the listener and
+# for the debugger, prints seven million digits, and takes an image of the
+# heap. After each the heap has to be as short as it was before, and the
+# image wants its page frames side by side, which they were not on x86_64
+# once the heap had been long (issue #536). (The machine is that small
+# because x86_64 is emulated on most hosts, and a heap of that size is
+# full in a second or two there: the session is ten seconds where the Mac
+# emulates the machine.) Then the directives of FORMAT
 # (lisp/format.lisp), the same way: a machine in the world that the first
 # AArch64 session saved is typed tools/format.txt, which the host tests
 # have answered by that file under SBCL and by SBCL's own FORMAT, and
@@ -526,6 +535,8 @@ define AFTER_X86_64
 	NAME=x86_64-upgrade DISK=$(BUILD)/grown-x86_64.img SESSION=tools/upgrade.txt TIMEOUT=300 $(UPGRADED) \
 		tools/boottest.sh x86_64 $(call SECOND,other)
 	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=300 \
+		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
+	NAME=x86_64-memory DISK=$(BUILD)/boot-x86_64.img MEM=128M SESSION=tools/memory.txt TIMEOUT=300 \
 		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
 endef
 define AFTER_AARCH64

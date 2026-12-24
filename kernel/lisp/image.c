@@ -108,7 +108,14 @@ LISP_PRIMITIVE(lisp_p_heap_image)
     code = lisp_code_bytes();
     bytes = sizeof *image + sizeof *roots + heap.size + code;
     pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
-    if (!lisp_heap_room(pages * PAGE_SIZE / sizeof(lisp)) || !(memory = pmm_alloc(pages)))
+    /* Two things can say no, and each has a message of its own (issue #536): the heap, which
+     * would be full with that much memory gone, and the allocator, when no run of free page
+     * frames is as long as the image. */
+    if (!lisp_heap_room(pages * PAGE_SIZE / sizeof(lisp)))
+        return lisp_fail_as("STORAGE-CONDITION", NULL, 0,
+                            "the heap is too full for an image of it, which takes ~A page frames",
+                            lisp_fixnum((int64_t)pages));
+    if (!(memory = pmm_alloc(pages)))
         return lisp_fail_as("STORAGE-CONDITION", NULL, 0,
                             "there is no memory for an image of the heap: ~A page frames side by side",
                             lisp_fixnum((int64_t)pages));

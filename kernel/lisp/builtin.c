@@ -6043,6 +6043,14 @@ PRIMITIVE(p_collect)
     return lisp_fixnum((int64_t)lisp_collect());
 }
 
+/* (%collect-between): for a listener, between two forms that were typed.
+ * T when it collected (lisp_collect_between, heap.c). */
+PRIMITIVE(p_collect_between)
+{
+    (void)argv;
+    return boolean(lisp_collect_between());
+}
+
 PRIMITIVE(p_collect_every)
 {
     INTEGER(argv[0]);
@@ -6397,6 +6405,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%SET-CONDITION-SLOTS", p_set_condition_slots, 2, 2 },
     { "%ROOM", p_room, 0, 0 },
     { "%COLLECT", p_collect, 0, 0 },
+    { "%COLLECT-BETWEEN", p_collect_between, 0, 0 },
     { "%COLLECT-EVERY", p_collect_every, 1, 1 },
     { "%STACK-DEPTH", p_stack_depth, 0, 0 },
     { "%SELF-TEST", p_self_test, 0, 0 },
