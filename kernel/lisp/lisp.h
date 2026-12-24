@@ -1187,6 +1187,8 @@ LISP_PRIMITIVE(lisp_p_power_button);
 LISP_PRIMITIVE(lisp_p_memory_string);
 LISP_PRIMITIVE(lisp_p_string_bytes);
 LISP_PRIMITIVE(lisp_p_string_memory);
+LISP_PRIMITIVE(lisp_p_note_console);
+LISP_PRIMITIVE(lisp_p_console_noted);
 LISP_PRIMITIVE(lisp_p_heap_image);
 LISP_PRIMITIVE(lisp_p_make_compiled_function);
 LISP_PRIMITIVE(lisp_p_compiled_function_code);

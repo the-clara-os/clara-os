@@ -27,6 +27,44 @@ static void leave(int locked)
         lock_release(&g_lock);
 }
 
+/* What the console said, for a window that shows it (issue #245). Every
+ * byte that goes to the serial port is kept in a ring, the newest LOG of
+ * them, whoever wrote it: the substrate here, or the console in Lisp, which
+ * sends its bytes to the port itself (lisp/console.lisp) and notes them
+ * with console_note. g_noted counts every byte that was ever kept. A place
+ * in what the console said is such a count, and a reader says the count
+ * that it has read up to. Nothing locks the ring: a fault report writes
+ * with interrupts off, and two writers at one moment cost a log one byte. */
+enum { LOG = 65536 };
+static char g_log[LOG];
+static volatile uint64_t g_noted;
+
+void console_note(char c)
+{
+    uint64_t at = g_noted;
+
+    g_log[at % LOG] = c;
+    g_noted = at + 1;
+}
+
+/* Up to room of the bytes that were kept from the place from on, copied to
+ * to: how many they are. *start is the place of the first of them, which
+ * is later than from when the ring no longer has the byte at from. */
+uint64_t console_noted(uint64_t from, char *to, uint64_t room, uint64_t *start)
+{
+    uint64_t noted = g_noted, oldest = noted > LOG ? noted - LOG : 0, count;
+
+    if (from > noted)
+        from = noted;
+    if (from < oldest)
+        from = oldest;
+    count = noted - from < room ? noted - from : room;
+    for (uint64_t i = 0; i < count; i++)
+        to[i] = g_log[(from + i) % LOG];
+    *start = from;
+    return count;
+}
+
 /* Every character goes to the serial port and, once fbcon_init has found a
  * display, to the screen as well. Text is UTF-8, and the screen has one
  * cell for a character, whatever it is: the bytes that continue one are
@@ -34,6 +72,7 @@ static void leave(int locked)
  * font's sign for what it does not have. */
 static void put_char(char c)
 {
+    console_note(c);
     if (c == '\n')
         arch_serial_putc('\r');
     arch_serial_putc(c);

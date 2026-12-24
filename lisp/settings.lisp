@@ -421,6 +421,14 @@
   (case (car event)
     (:key (key panel (cadr event)))
     (:pointer (point panel (cadr event) (caddr event) (cadddr event)))
+    ;; The wheel of a mouse (Julio's issue #134): the setting that is picked goes one up for each step away
+    ;; from the hand, as with the arrow. A heading is passed over.
+    (:wheel (let ((steps (cadr event)))
+              (setf (panel-message panel) nil)
+              (dotimes (step (min (abs steps) (length (panel-lines panel))))
+                (if (plusp steps)
+                    (pick panel (1- (panel-picked panel)) t)
+                    (pick panel (1+ (panel-picked panel)) nil)))))
     (:close (setf (panel-done panel) t))))
 
 ;;; The application
@@ -451,7 +459,7 @@
          (font (if (eq font :fitting) (letters-for columns) font))
          (wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
-         (window (clara.windows:open-window "Settings" (* columns wide) (* (1+ rows) high) :x x :y y :events t))
+         (window (clara.windows:open-window "Settings" (* columns wide) (* (1+ rows) high) :x x :y y :events t :wheel t))
          (panel (make-panel :window window :surface (clara.windows:window-surface window)
                             :font font :wide wide :high high :columns columns :rows rows :lines lines
                             :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)

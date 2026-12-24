@@ -3553,6 +3553,18 @@ static lisp package_of(lisp x)
     return package;
 }
 
+/* A package for a function that changes it or looks a name up in it: one that was deleted is a
+ * PACKAGE-ERROR there (issue #622). The functions that only say what a package has give what an empty
+ * package has. 0, with the error under way, for no package and for one that was deleted. */
+static lisp live(lisp package)
+{
+    if (package && lisp_as_package(package)->name == NIL) {
+        lisp_fail_as("PACKAGE-ERROR", "PACKAGE", package, "the package ~S was deleted", package);
+        return 0;
+    }
+    return package;
+}
+
 PRIMITIVE(p_find_package)
 {
     lisp name, package;
@@ -3597,7 +3609,7 @@ PRIMITIVE(p_make_package) /* name, a list of nicknames, a list of the packages i
 static lisp find_symbol(unsigned argc, lisp *argv, int make)
 {
     static const char *const how[] = { NULL, "INTERNAL", "EXTERNAL", "INHERITED" };
-    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), symbol;
+    lisp package = live(argc > 1 ? package_of(argv[1]) : lisp_current_package()), symbol;
     const struct lisp_string *name = lisp_as_string(argv[0] = lisp_plain(argv[0]));
     enum lisp_access access;
 
@@ -3764,12 +3776,12 @@ static int unuse_package(lisp used, lisp package)
  * done. */
 static lisp for_each_package(unsigned argc, lisp *argv, int (*each)(lisp used, lisp package))
 {
-    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), names = argv[0];
+    lisp package = live(argc > 1 ? package_of(argv[1]) : lisp_current_package()), names = argv[0];
 
     if (!package)
         return NIL;
     while (names != NIL) {
-        lisp used = package_of(lisp_is_cons(names) ? lisp_as_cons(names)->car : names);
+        lisp used = live(package_of(lisp_is_cons(names) ? lisp_as_cons(names)->car : names));
 
         if (!used || !each(used, package))
             return NIL;
@@ -4050,7 +4062,7 @@ static int unexport_symbol(lisp symbol, lisp package)
  * refusal stays done. */
 static lisp for_each_symbol(unsigned argc, lisp *argv, int (*each)(lisp item, lisp package))
 {
-    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), items = argv[0];
+    lisp package = live(argc > 1 ? package_of(argv[1]) : lisp_current_package()), items = argv[0];
 
     if (!package)
         return NIL;
@@ -4088,7 +4100,7 @@ PRIMITIVE(p_unexport)
  * without it the name would stand for both. */
 PRIMITIVE(p_unintern)
 {
-    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package(), symbol = argv[0], found, first = 0;
+    lisp package = live(argc > 1 ? package_of(argv[1]) : lisp_current_package()), symbol = argv[0], found, first = 0;
     const struct lisp_string *name;
     enum lisp_access access;
 
@@ -4123,7 +4135,7 @@ PRIMITIVE(p_unintern)
  * names. */
 PRIMITIVE(p_rename_package)
 {
-    lisp package = package_of(argv[0]);
+    lisp package = live(package_of(argv[0]));
 
     if (!package)
         return NIL;
@@ -4179,7 +4191,7 @@ static lisp export_conflict(lisp package, lisp symbol, lisp *other)
  * refuses a symbol, as IMPORT and UNINTERN do, and as SBCL has it. */
 PRIMITIVE(p_export)
 {
-    lisp package = argc > 1 ? package_of(argv[1]) : lisp_current_package();
+    lisp package = live(argc > 1 ? package_of(argv[1]) : lisp_current_package());
     int pass;
 
     if (!package)
@@ -6553,6 +6565,8 @@ const struct lisp_primitive lisp_primitives[] = {
     { "CLARA.UNSAFE:MEMORY-STRING", lisp_p_memory_string, 2, 2 },
     { "CLARA.UNSAFE:STRING-BYTES", lisp_p_string_bytes, 1, 1 },
     { "CLARA.UNSAFE:STRING-MEMORY", lisp_p_string_memory, 2, 2 },
+    { "CLARA.UNSAFE:NOTE-CONSOLE", lisp_p_note_console, 1, 1 },
+    { "CLARA.UNSAFE:CONSOLE-NOTED", lisp_p_console_noted, 1, 1 },
     { "CLARA.UNSAFE:HEAP-IMAGE", lisp_p_heap_image, 0, 0 },
     { "CLARA.UNSAFE:MAKE-COMPILED-FUNCTION", lisp_p_make_compiled_function, 1, 1 },
     { "CLARA.UNSAFE:COMPILED-FUNCTION-CODE", lisp_p_compiled_function_code, 1, 1 },

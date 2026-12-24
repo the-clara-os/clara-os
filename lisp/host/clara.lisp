@@ -40,7 +40,7 @@
            "MAP-MEMORY" "PCI-CONFIGURATION" "MESSAGE-INTERRUPT" "KEYBOARD-BREAK" "MEMORY-STRING"
            "POWER-OFF" "RESET" "POWER-BUTTON" "SHA-512" "ED25519" "INTERNET-SUM" "START-STATE"
            "DIGEST" "HMAC" "AES-128-GCM-SEAL" "AES-128-GCM-OPEN" "X25519" "POWER-MOD" "ECDSA"
-           "STRING-BYTES" "STRING-MEMORY" "HEAP-IMAGE"
+           "STRING-BYTES" "STRING-MEMORY" "NOTE-CONSOLE" "CONSOLE-NOTED" "HEAP-IMAGE"
            "MAKE-COMPILED-FUNCTION" "COMPILED-FUNCTION-CODE"
            "NATIVE-LAYOUT" "INSTALL-NATIVE-CODE" "NATIVE-CODE-BYTES" "NATIVE-FUNCTION"
            "UNTRANSLATED-CODE" "NATIVE-FUNCTIONS"))
@@ -586,6 +586,10 @@
 (defvar *typed-lock* (sb-thread:make-mutex :name "typed"))
 (defvar *interrupts* nil)    ; (source . event)
 (defvar *serial-break* t)
+(defvar *console-said*       ; the bytes that the console sent to the serial port and that are kept: NOTE-CONSOLE
+  (make-array 1024 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+(defvar *console-gone* 0)    ; and how many bytes before them are kept no longer
+(defvar *console-lock* (sb-thread:make-mutex :name "what the console said"))
 (defvar *heap-image*         ; the bytes that HEAP-IMAGE gives for the heap
   (coerce (loop for i below 9000 collect (mod (* 7 i) 251)) '(vector (unsigned-byte 8))))
 
@@ -598,7 +602,8 @@
   (setq *devices* nil *ports* nil *framebuffer* nil *serial-device* nil
         *screen-cursor* nil *given-screen* nil *typed* nil *interrupts* nil *serial-break* t
         *mapped* nil *pci-configuration* nil *messages* nil *keyboard-breaks* 0
-        *power* nil *button* nil)
+        *power* nil *button* nil *console-gone* 0)
+  (setf (fill-pointer *console-said*) 0)
   nil)
 
 ;; SIZE bytes of registers at ADDRESS: READ is called with an offset and
@@ -1520,6 +1525,43 @@
          (index (clara.host::memory-index address (length octets))))
     (replace clara.host::*memory* octets :start1 index)
     (length octets)))
+
+;; What the console said (kernel/console.c; Julio's issue #245): the bytes
+;; of every text that it sent to the serial port, the newest 65536 of them.
+;; A place in it is a count of bytes since the machine was made, and
+;; (console-noted from) gives (next . text): a text of a thousand bytes at
+;; the most that begins at FROM, or at the oldest byte that is kept, and
+;; the place after it. The text is whole characters.
+(defun note-console (string)
+  (let ((octets (sb-ext:string-to-octets string :external-format :utf-8))
+        (said clara.host::*console-said*))
+    (sb-thread:with-mutex (clara.host::*console-lock*)
+      (loop for octet across octets
+            do (vector-push-extend octet said))
+      ;; The oldest go once there are twice as many as are kept.
+      (when (> (length said) 131072)
+        (let ((gone (- (length said) 65536)))
+          (replace said said :start2 gone)
+          (setf (fill-pointer said) 65536)
+          (incf clara.host::*console-gone* gone)))))
+  string)
+
+(defun console-noted (from)
+  (sb-thread:with-mutex (clara.host::*console-lock*)
+    (let* ((said clara.host::*console-said*) (gone clara.host::*console-gone*)
+           (noted (+ gone (length said)))
+           (start (max (min from noted) (- noted 65536) gone))
+           (end (min noted (+ start 1000))))
+      (flet ((at (place) (aref said (- place gone))))
+        (loop while (and (< start end) (= (logand (at start) #xc0) #x80))
+              do (incf start))
+        (loop for back from 1 to (min 3 (- end start))
+              for byte = (at (- end back))
+              do (unless (= (logand byte #xc0) #x80)
+                   (when (and (>= byte #xc0) (> (cond ((>= byte #xf0) 4) ((>= byte #xe0) 3) (t 2)) back))
+                     (decf end back))
+                   (return))))
+      (cons end (sb-ext:octets-to-string said :start (- start gone) :end (- end gone) :external-format :utf-8)))))
 
 ;; The heap, as an image of it in page frames that the caller gives back:
 ;; their address, how many bytes of them the image is, and how many page

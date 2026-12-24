@@ -2707,6 +2707,10 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
   (case (car event)
     (:key (key view (cadr event)))
     (:pointer (point view (cadr event) (caddr event) (cadddr event)))
+    ;; The wheel of a mouse (Julio's issue #134): the page moves three steps of the arrows for each step of the wheel,
+    ;; down in the window for a step away from the hand. RENDER keeps the page within its ends.
+    (:wheel (setf (view-message view) nil
+                  (view-top view) (- (view-top view) (* 3 +step+ (cadr event)))))
     (:resize (resize view (cadr event) (caddr event)))
     (:close (setf (view-done view) t))))
 
@@ -2721,7 +2725,7 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
   (let* ((screen (clara.draw:screen))
          (width (or width (max 240 (min 760 (- (clara.draw:surface-width screen) 48)))))
          (height (or height (max 160 (min 640 (- (clara.draw:surface-height screen) 136)))))
-         (window (clara.windows:open-window "Ares" width height :x x :y y :events t :resize t))
+         (window (clara.windows:open-window "Ares" width height :x x :y y :events t :wheel t :resize t))
          (colors (make-colors :paper (clara.draw:color 30 27 46) :ink (clara.draw:color 232 227 244)
                               :dim (clara.draw:color 165 159 186) :link (clara.draw:color 255 121 198)
                               :seen (clara.draw:color 189 147 249) :rule (clara.draw:color 74 68 102)

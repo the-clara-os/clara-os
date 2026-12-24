@@ -60,7 +60,7 @@
 (defpackage "CLARA.TERMINAL"
   (:use "COMMON-LISP")
   (:export "OPEN-TERMINAL" "TERMINAL-P" "TERMINAL-STREAM" "TERMINAL-WINDOW" "CLEAR" "*ROWS-KEPT*" "HISTORY" "*LINES-KEPT*"
-           "REPL"))
+           "REPL" "CONSOLE"))
 (in-package "CLARA.TERMINAL")
 
 (defstruct terminal
@@ -733,6 +733,46 @@
                        (null (lit terminal (car (car marked)) marked)))
               (setq marked nil))
             (mark terminal marked)))))))
+
+;; The left button went down in the window for the second or the third
+;; time in a row (Julio's issue #158). The second press highlights the
+;; word at that place (CLARA.SYNTAX:WORD): a cell that is no part of a word
+;; is highlighted by itself, and a place where the row says nothing
+;; highlights nothing. The
+;; third press highlights the line that the place is in, all its rows.
+;; What is highlighted next begins with another press.
+(defun clicked (terminal x y count)
+  (clara:with-lock-held ((terminal-lock terminal))
+    (let* ((row (max 0 (min (1- (terminal-rows terminal)) (floor y (terminal-high terminal)))))
+           (column (max 0 (min (1- (terminal-columns terminal)) (floor x (terminal-wide terminal)))))
+           (number (row-number terminal row))
+           (says (row-says terminal number)))
+      (setf (terminal-pressed terminal) nil)
+      (cond ((null says))
+            ((= count 3)
+             (let ((first number) (last number))
+               (loop
+                 (unless (nth-value 1 (row-says terminal (1- first)))
+                   (return))
+                 (setq first (1- first)))
+               (loop
+                 (unless (and (nth-value 1 (row-says terminal last)) (row-says terminal (1+ last)))
+                   (return))
+                 (setq last (1+ last)))
+               (let ((end (length (row-says terminal last))))
+                 (when (or (< first last) (plusp end))
+                   (mark terminal (cons (cons first 0) (cons last end)))))))
+            ((< column (length says))
+             (multiple-value-bind (from to) (clara.syntax:word says column)
+               (mark terminal (cons (cons number from) (cons number to)))))))))
+
+;; The wheel of a mouse turned over the window (Julio's issue #134): the
+;; window shows the rows that are three rows further back for each step
+;; away from the hand, and three further on for each step towards it.
+(defconstant +wheel-rows+ 3)
+
+(defun wheeled (terminal steps)
+  (scroll terminal (* +wheel-rows+ steps)))
 
 ;;; Reading
 ;;;
@@ -1440,6 +1480,8 @@
                                             :key (lambda (code) (key-typed terminal code))
                                             :pointer (lambda (x y buttons) (pointed terminal x y buttons))
                                             :drag (lambda (x y buttons) (dragged terminal x y buttons))
+                                            :click (lambda (x y count) (clicked terminal x y count))
+                                            :wheel (lambda (steps) (wheeled terminal steps))
                                             :resize (lambda (width height) (resize terminal width height)))))
     (setf (terminal-window terminal) window
           (terminal-surface terminal) (clara.windows:window-surface window)
@@ -1497,3 +1539,65 @@
 (clara.windows:install-application "Ares" "ares.lisp")
 (clara.windows:install-application "Settings" "settings.lisp")
 (clara.windows:install-application "Sara" "sara.lisp")
+
+;;; The Console
+;;;
+;;; An application that shows what the console says (Julio's issue #245):
+;;; the text that goes to the serial port, from the first line of the boot
+;;; report on, as far back as the system keeps it, and then each new line as
+;;; it is written. The console is where a form of Emma's Ctrl-E prints, and
+;;; where the system says what it does while the windows have the screen.
+;;; The window takes no input: a key types nothing there. Page Up and Page
+;;; Down and the wheel of a mouse show its older rows, and what is
+;;; highlighted is copied, as in any terminal. The close box ends it.
+
+(defvar *console-wait* 100)  ; how many milliseconds the Console waits before it asks again what the console said
+
+;; What the console said from the place FROM on is written to the terminal:
+;; the place after it comes back.
+(defun console-follow (terminal from)
+  (loop
+    (let ((noted (clara.unsafe:console-noted from)))
+      (when (= (car noted) from)
+        (return from))
+      (setq from (car noted))
+      (when (plusp (length (cdr noted)))
+        (write-text terminal (cdr noted))))))
+
+;; A terminal for what the console says, in a window of its own, and the
+;; event that its close box signals: two values. COLUMNS and ROWS are its
+;; size, 80 by 24 cells or what the screen has room for.
+(defun open-console (&key columns rows x y (font (clara.windows:text-font)))
+  (let* ((screen (clara.draw:screen))
+         (closed (clara:make-event "Console"))
+         (terminal (open-terminal
+                    "Console"
+                    :columns (or columns
+                                 (max 20 (min 80 (floor (- (clara.draw:surface-width screen) 48) (clara.draw:cell-width font)))))
+                    :rows (or rows
+                              (max 4 (min 24 (floor (- (clara.draw:surface-height screen) 120) (clara.draw:cell-height font)))))
+                    :x x :y y :font font
+                    :close (lambda () (clara:signal-event closed)))))
+    (values terminal closed)))
+
+;; One turn of the application: what the console said from the place FROM
+;; on is written, and what was typed in the window since the turn before
+;; is forgotten, because it is nobody's to read. The place after what was
+;; written comes back.
+(defun console-turn (terminal from)
+  (prog1 (console-follow terminal from)
+    (clara:with-lock-held ((terminal-keys-lock terminal))
+      (setf (terminal-keys terminal) nil))))
+
+;; The application: the window shows what the console said so far, and
+;; then what it says, until the close box ends it.
+(defun console (&rest options)
+  (multiple-value-bind (terminal closed) (apply #'open-console options)
+    (let ((from 0))
+      (loop
+        (setq from (console-turn terminal from))
+        (when (clara:wait-event closed *console-wait*)
+          (return))))
+    nil))
+
+(clara.windows:define-application "Console" #'console)

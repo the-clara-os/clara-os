@@ -93,6 +93,10 @@ struct known {
     lisp unknown_declaration;                            /* %UNKNOWN-DECLARATION, which warns of one (issue #623) */
     lisp defined_text, variable;                         /* %DEFINED-TEXT, which keeps the text of a definition, and
                                                             VARIABLE, the kind of three of them (issue #569) */
+    lisp traced, retraced;                               /* %TRACED, the names that TRACE watches, and %RETRACED,
+                                                            which keeps the trace of one at its DEFUN (issue #577) */
+    lisp own_place;                                      /* %OWN-PLACE-P: a place that SETF writes in a way of its
+                                                            own, and no function (SETF name) (issue #277) */
 };
 extern struct known S;
 

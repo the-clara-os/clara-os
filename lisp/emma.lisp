@@ -698,7 +698,9 @@
         (setq found (cons (list (- column left) :guide pixel) found))))))
 
 ;; The cells of each row of the text that are not ink on paper go into
-;; PAINTS: the parentheses of the lines in sight that count, what is
+;; PAINTS: the parentheses of the lines in sight that count, the strings,
+;; the comments, the keywords and the names of forms with a body, each in
+;; the colour of its kind (CLARA.SYNTAX:TINT, Julio's issue #106), what is
 ;; highlighted, the hint, and the guides: a row's guides come after its
 ;; other cells, and are drawn over whatever ground their cells have.
 (defun paint (editor)
@@ -714,14 +716,21 @@
                    (setq hint open))
                  (let ((pixel (clara.syntax:color level)))
                    (when (and pixel (>= index left) (< index (+ left columns)))
-                     (setq cells (cons (list (- index left) pixel) cells)))))))
+                     (setq cells (cons (list (- index left) pixel) cells))))))
+         (tinted (lambda (start end kind)
+                   ;; A piece of the line that is of a kind: its cells in the window, in the colour of the kind.
+                   (let ((pixel (clara.syntax:tint kind)))
+                     (when pixel
+                       (do ((index (max start left) (1+ index)))
+                           ((>= index (min end (+ left columns))))
+                         (setq cells (cons (list (- index left) pixel) cells))))))))
     (multiple-value-bind (from to) (marked editor)
       (dotimes (r rows)
         (setq cells nil)
         ;; The guides of the row go by what is open where its line begins, and the rest by the line.
         (let ((guides (and lines guide state (guide-cells editor (car lines) state guide))))
           (when lines
-            (setq state (clara.syntax:next-line (clara.syntax:scan (car lines) state number seen))))
+            (setq state (clara.syntax:next-line (clara.syntax:scan (car lines) state number seen tinted))))
           (let ((others (lit-cells editor cells (car lines) number from to)))
             (setf (svref paints r) (if guides (append others guides) others))))
         (setq lines (cdr lines)
@@ -845,6 +854,7 @@
     (when (and (not (editor-asking editor)) (or (moving-p code) (= code 11)))
       (setf (editor-mark editor) nil))
     (cond ((editor-asking editor) (answer-key editor code))
+          ((= code 1) (mark-all editor)) ; Ctrl-A
           ((= code 3) (copy editor))    ; Ctrl-C
           ((= code 24)                  ; Ctrl-X
            (when (copy editor)
@@ -916,6 +926,67 @@
       (setf (editor-pressed editor) (cons (editor-row editor) (editor-column editor)))
       (go-to editor (+ (editor-top editor) row) (+ (editor-left editor) (floor x (editor-wide editor)))))))
 
+;; Ctrl-A: all of the text is highlighted, and the cursor is at its end
+;; (Julio's issue #158).
+(defun mark-all (editor)
+  (go-to editor (+ (editor-row editor) (length (editor-below editor))) 0)
+  (setf (editor-column editor) (length (editor-line editor))
+        (editor-mark editor) (cons 0 0)))
+
+;; The left button went down on the text for the second or the third time
+;; in a row (Julio's issue #158). The second press highlights the word that
+;; the place is on (CLARA.SYNTAX:WORD), and the third the line that it is
+;; in, without its end. The cursor is at the end of what is highlighted. A
+;; place behind the end of a line highlights nothing at the second press,
+;; and a place under the last line nothing at all.
+(defun click (editor x y count)
+  (let ((row (floor y (editor-high editor))))
+    (when (and (not (editor-asking editor)) (< -1 row (editor-rows editor)))
+      (setf (editor-message editor) nil
+            (editor-cutting editor) nil
+            (editor-sure editor) nil
+            (editor-pressed editor) nil
+            (editor-mark editor) nil)
+      (let ((number (+ (editor-top editor) row))
+            (column (+ (editor-left editor) (max 0 (floor x (editor-wide editor))))))
+        (go-to editor number column)
+        (when (= (editor-row editor) number)
+          (let ((line (editor-line editor)))
+            (cond ((= count 3)
+                   (setf (editor-mark editor) (cons number 0)
+                         (editor-column editor) (length line)))
+                  ((< column (length line))
+                   (multiple-value-bind (from to) (clara.syntax:word line column)
+                     (setf (editor-mark editor) (cons number from)
+                           (editor-column editor) to))))))))))
+
+;; The wheel of a mouse turned over the window (Julio's issue #134): the
+;; text moves three rows down in the window for each step away from the
+;; hand, and three rows up for each step towards it, no further than its
+;; first line in the first row, or its last line in the last row when it
+;; has more lines than the window has rows. The cursor stays in its place
+;; in the text while that line is in the window. When the line leaves the
+;; window, the cursor goes to the nearest line that the window shows, and
+;; nothing is highlighted any more.
+(defconstant +wheel-rows+ 3)
+
+(defun wheel (editor steps)
+  (let* ((rows (editor-rows editor))
+         (lines (+ (editor-row editor) 1 (length (editor-below editor))))
+         (top (max 0 (min (max 0 (- lines rows)) (- (editor-top editor) (* +wheel-rows+ steps))))))
+    (unless (= top (editor-top editor))
+      (lift-cursor editor)
+      (scroll editor (- top (editor-top editor)))
+      (unless (<= top (editor-row editor) (+ top rows -1))
+        (setf (editor-mark editor) nil
+              (editor-pressed editor) nil)
+        (loop
+          (unless (and (< (editor-row editor) top) (down editor))
+            (return)))
+        (loop
+          (unless (and (> (editor-row editor) (+ top rows -1)) (up editor))
+            (return)))))))
+
 ;; The pointer was moved with that button held: the text from where the
 ;; button went down to where the pointer is now is highlighted, and the
 ;; cursor is at that end of it.
@@ -960,6 +1031,9 @@
                 (point editor x y buttons)))
     (:drag (destructuring-bind (x y buttons) (cdr event)
              (drag editor x y buttons)))
+    (:click (destructuring-bind (x y count) (cdr event)
+              (click editor x y count)))
+    (:wheel (wheel editor (cadr event)))
     (:resize (resize editor (cadr event) (caddr event)))
     (:close (key editor 17))))
 
@@ -983,7 +1057,8 @@
          (rows (or rows (max 3 (min 24 (floor (- (clara.draw:surface-height screen) 136) high)))))
          (holds (list nil))
          (window (clara.windows:open-window (title name) (* columns wide)
-                                            (* (1+ rows) high) :x x :y y :events t :drag t :resize t
+                                            (* (1+ rows) high) :x x :y y :events t :drag t :click t :wheel t
+                                            :resize t
                                             :unfinished (lambda ()
                                                           (and (car holds) (editor-changed (car holds))
                                                                "text that is not saved"))))

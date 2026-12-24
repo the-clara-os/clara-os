@@ -663,6 +663,11 @@
     (unless (or (and (symbolp name) (or name local))
                 (and (not macro) (setf-name-p name) (or (cadr name) local)))
       (problem :error "~S cannot be the name of a function" name))
+    ;; A place that SETF writes in a way of its own never calls such a function (issue #277).
+    #+clara
+    (when (and (consp name) (cl::%own-place-p (cadr name)))
+      (problem :program "~S cannot be defined: SETF writes the place (~S ...) in a way of its own, and never calls such a function"
+               name (cadr name)))
     name))
 
 ;; FLET and LABELS: a local function is a variable whose value is the
@@ -764,10 +769,18 @@
     (dolist (clause (cddr form))
       (cond ((eq (car clause) :no-error)
              (setq no-error (list :closure (convert-function nil (cadr clause) (cddr clause) env))))
-            (t (let* ((inner (copy-env env))
-                      (variable (if (consp (cadr clause))
-                                    (bind-name (car (cadr clause)) inner nil (body-specials (cddr clause))))))
-                 (push (list (car clause) variable (convert-body (cddr clause) inner)) clauses)))))
+            (t
+             ;; After its type a clause has a list of one variable or of none, and then forms (issue #465).
+             (unless (and (consp (cdr clause))
+                          (or (null (cadr clause))
+                              (and (consp (cadr clause)) (null (cdr (cadr clause)))
+                                   (car (cadr clause)) (symbolp (car (cadr clause))))))
+               (problem :program "HANDLER-CASE has the clause ~S: after its type a clause has a list of one variable or of none, and then forms"
+                        clause))
+             (let* ((inner (copy-env env))
+                    (variable (if (consp (cadr clause))
+                                  (bind-name (car (cadr clause)) inner nil (body-specials (cddr clause))))))
+               (push (list (car clause) variable (convert-body (cddr clause) inner)) clauses)))))
     (list :handler-case (convert (cadr form) env) (reverse clauses) no-error (new-slot (env-fn env)))))
 
 (defun c-eval-when (form env)
@@ -791,6 +804,10 @@
   (let* ((name (function-name (cdr form)))
          (set (list :fset (known-as name)
                     (list :closure (convert-function name (caddr form) (cdddr form) env)))))
+    ;; The value is the name, which %RETRACED gives: a name that is traced keeps its trace (issue #577).
+    #+clara
+    (list :progn (list set (convert (list 'cl::%retraced (list 'quote name)) env)))
+    #-clara
     (if (consp name)
         (list :progn (list set (list :const name)))
         set)))

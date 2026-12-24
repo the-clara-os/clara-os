@@ -4700,8 +4700,8 @@ program is, and it takes two ways, because this C is a kernel.
   walk. With `:from-end` the last one is asked for, and COUNT asks for
   all of them: both go through the whole part, so for them it has to be
   there, as in SBCL. A string and a vector know their length, and say at
-  once that a part is not there. SUBSEQ of a list is not held to any of
-  this yet: it gives what the list has (issue #330).
+  once that a part is not there. SUBSEQ of a list signals the same
+  errors from 0.0.327 (issue #330). Before, it gave what the list had.
 - A sequence that is made is of the kind that was given: REMOVE and its
   two kin, REVERSE and SUBSEQ give a new string of a string and a new
   vector of a vector. SORT and NREVERSE change a string or a vector where
@@ -10307,12 +10307,16 @@ printer. This is the second.
 - **A method of PRINT-OBJECT gets a string stream**, as before. The
   printer in C asks Lisp for the texts of such objects between two
   rounds through the object, before it knows where they will stand. So
-  a block in a method begins at column 0 (#559).
+  a block in a method begins at column 0 (#559). (Changed in 0.0.329:
+  the pretty printer calls the method with its own stream.)
 - **Where a line begins.** The pretty printer's stream begins at the
   column that the stream behind it is at. A string stream knows that
   from its text. Any other stream knows it only when nothing was
   written since its last new line (`%STREAM-COLUMN`). FORMAT has the
   same rule for `~T` since 0.0.62. Issue #561 is for the other streams.
+  (Changed in 0.0.330: a broadcast stream and an echo stream ask the
+  streams that they write to, as a synonym stream and a two-way stream
+  did before. #682 is for the console, a window and a file.)
 - **PRIN1, PRINC and PRINT write to the stream itself** while
   `*PRINT-PRETTY*` is true, and no longer make a string first. Inside a
   PPRINT-LOGICAL-BLOCK the stream is the pretty printer's, and a list
@@ -10946,7 +10950,8 @@ lisp/clos.lisp alone (lisp/host/tests.lisp).
   the old function, which the watcher calls, sees the new methods.
 - **`(trace)` lists only names that still have their watcher.** A
   DEFUN gives a name a new function, and the trace is gone with the
-  old one (#577). SBCL keeps such a trace.
+  old one (#577). SBCL keeps such a trace. (Changed in 0.0.331: the
+  trace stays, on the new function.)
 - **A function of the system's is refused** (#576). The
   watcher writes its lines with such functions, and a traced one of
   those would call itself without end. A name without a function is an
@@ -12091,7 +12096,9 @@ decision. These are the alternatives that I selected.
   `#<PACKAGE (deleted)>`, the text of SBCL without the address.
 - **The functions continue to accept a deleted package.** The second
   alternative of the issue is #622. It changes each package function
-  through `package_of`.
+  through `package_of`. (Changed in 0.0.332: the functions that change
+  a package or find a name in it refuse a deleted package, and so does
+  the reader.)
 - **CONTINUE, in Lisp** (#605). MAKE-PACKAGE and DELETE-PACKAGE are
   functions of lisp/boot.lisp that call the primitives `%make-package`
   and `%delete-package`, because Lisp code makes a restart. Each restart
@@ -12905,7 +12912,8 @@ the alternatives that I selected.
   `~,0,,0E` has no digit before the point and no digit after it. SBCL
   and ClaraOS write `"1.e+1"` for 5.0 there.
 - **A small float in a narrow field is not part of this.** `(format
-  nil "~7e" 5.0e-17)` writes zeros in SBCL and here (#638). The fifth
+  nil "~7e" 5.0e-17)` writes zeros in SBCL and here (#638; from 0.0.333
+  it writes `"5.0e-17"` here). The fifth
   value is true only for a 1 at the subsequent power, thus those texts
   did not change.
 
@@ -14025,6 +14033,235 @@ tests that fail need a change to a decision, and Julio changed none.
   the second commit. They are the kernels that check themselves on the
   Mac, the 500 collections and the disks of Julio. CI runs the kernels
   that check themselves.
+
+## Quicklisp's first load, the desktop requests and fifteen language bugs (decisions for issues #358, #680, #106, #149, #158, #134, #104, #245, #271 to #639, 2026-12-24, 0.0.315 to 0.0.334)
+
+Julio named three items of the list of work. The first is a first load
+of Quicklisp. The second is his desktop requests. The third is fifteen
+bugs of the language that the ANSI suite has no test for. They are in
+one pull request, and each issue has a version. Where an issue gave
+alternatives, these are the alternatives that I selected.
+
+### A `.` in a path (#680, 0.0.315), and the first load of Quicklisp (#358)
+
+- **The file system does not see the `.`.** `%without-up` removes each
+  `.` part from the name that goes to the file system. A pathname keeps
+  its `"."`, so PATHNAME-DIRECTORY answers as in SBCL. The reader of a
+  pathname does not change.
+- **The first load is a trial, and not a port.** `quicklisp.lisp` loads
+  on 0.0.314 with no change: 185 of 185 forms. The installer needs two
+  parts that the system does not have: the part of the client for an
+  implementation, and a function that fetches. The trial gave them as
+  stand-ins in a file of its own, outside the repository.
+- **The trial did not go to the Internet.** The rule of the repository
+  is that no test goes further than this computer. The files of
+  Quicklisp came to the Mac with HTTPS, and the stand-in read them from
+  a folder.
+- **HTTP or HTTPS is a decision for the port.** `clara.net:fetch` takes
+  the two schemes. The client keeps one function for each scheme
+  (`ql-http:*fetch-scheme-functions*`), and its own function speaks
+  HTTP only. The hosts of Quicklisp speak TLS 1.3 with the suites that
+  ClaraOS has. Julio decides which scheme a port uses (#358).
+
+### The kinds of a text in Emma (#106, 0.0.316)
+
+- **Four kinds.** A string, a comment, a keyword, and the first name of
+  a form that has a body. `body-after` (lisp/syntax.lisp) knew those
+  forms already, for the indentation.
+- **One scanner.** `scan` tells a second function the pieces that have a
+  kind. The parentheses and the kinds come from one pass over the text,
+  so they cannot disagree.
+- **One list of colours.** `clara.syntax:*tints*` is an alist from a
+  kind to its red, green and blue. A kind with no entry has the colour
+  of the text.
+- **The REPL window does not change.** Its rows are answers and typed
+  forms together, and a string of an answer is not a string of a
+  program.
+- **The reader of SBCL is the second opinion.** The host tests read
+  6,000 texts that chance makes, with a readtable that records each
+  piece, and hold the scanner against it.
+
+### Two and three presses (#158 and #149, 0.0.317)
+
+- **The window manager counts.** `count-press` holds the time and the
+  place of the last press. A press within `*double-click*`, 500 ms, at
+  the same place is the second or the third. A window gets `(:click x y
+  count)` after the `(:pointer ...)` of the press, when it asked with
+  `:click`.
+- **A word is a Lisp token.** `clara.syntax:word` gives the token at a
+  position. The other alternative of #158, the text between two blanks,
+  takes the parentheses with a name.
+- **Three presses are a line**, with all the rows that the line has in
+  the window.
+- **Ctrl-A is Emma's only.** A REPL window keeps as many as 100,000
+  rows, and all of them in the paste buffer has no use.
+- **Two presses on the title change the size** of a window that can
+  change its size, as its box does (#149).
+- **The tests have a clock.** `*now*` gives the time of a press in the
+  host tests, so that two presses of one check are not a double click by
+  accident.
+
+### The wheel (#134 and #149, 0.0.318)
+
+- **A new event for a window**, the first alternative of #134.
+  The wheel as arrow keys would move the cursor of Emma, and would
+  bring back an earlier form in a REPL window.
+- **The window under the pointer gets the steps**, with the focus or
+  without it, as on other systems. The list of applications, the bar
+  and the desk do nothing with the wheel.
+- **Three rows for a step** in a terminal and in Emma, and six lines in
+  Ares. A list moves its selection one line for a step: Jaid, Parker and
+  Settings.
+- **A wheel wakes nobody who waits for the pointer.** The steps go to
+  the window in sequence with the moves of the pointer.
+- **Two fingers on a touchpad** are the wheel in QEMU, and that is the
+  gesture of #149. A touchpad of a real machine is the PS/2 or I2C
+  driver that the system does not have.
+
+### Categories (#104, 0.0.319)
+
+- **One variable.** `clara.windows:*categories*` has the categories and
+  their applications. An application does not name its category, so a
+  program can change all of it in one place.
+- **Four categories at the start**: Development, Internet, Science and
+  System. An application that no category names keeps a line of its own
+  in the list.
+- **The pointer opens a category.** A press does the same. The
+  applications of the category show at the side of the list.
+- **Not among the settings.** `clara.system::*settings*` has the
+  variables that the window of Settings lists, and those go to the
+  subsequent system at an upgrade. The categories are not in that
+  window. A world that is saved keeps the variable, and
+  `/home/init.lisp` sets it for a new world, as for
+  `clara.syntax:*colors*`.
+
+### The Console (#245, 0.0.320)
+
+- **The kernel keeps the text.** A ring of 64 KiB in kernel/console.c
+  gets each byte that goes to the console. Text from before the Lisp
+  world, such as the report of the boot, is thus in the window too.
+- **The Lisp side adds its part.** lisp/console.lisp sends its text to
+  the serial port by itself, and tells the ring with
+  `clara.unsafe:note-console`.
+- **The window asks each 100 ms.** `clara.unsafe:console-noted` gives
+  the text from a position on, 1,024 bytes at the most and whole
+  characters. No thread waits in the kernel for the console.
+- **A terminal with no input.** The window is a terminal, so it has the
+  rows, Page Up, the wheel and the highlight of one.
+
+### The fifteen bugs (0.0.321 to 0.0.334)
+
+- **#271, 0.0.321: the second alternative.** DEFGENERIC holds the
+  arguments against the lambda list of the combination before a call
+  needs them. An error of the forms of the combination passes through.
+- **#273, 0.0.322: the standard.** A slot that was shared and is local
+  keeps the shared value (CLHS 4.3.6.1). The class keeps its earlier
+  layout for that.
+- **#276, 0.0.323: the words of a call**, for each place that no
+  function writes. A mistyped place says "the function (SETF LENGHT) is
+  not defined".
+- **#277, 0.0.324: refuse, for the system's places only.** SBCL refuses
+  with its package lock, which is the same set. A place of a program's
+  own keeps the rule that the writer of DEFSETF comes first.
+- **#310, 0.0.325 and #311, 0.0.326: the words.** No alternative.
+- **#330, 0.0.327: an error**, as for a vector and as in SBCL.
+- **#465, 0.0.328: a PROGRAM-ERROR**, from the evaluator and from the
+  compiler with the same words.
+- **#521: no change.** The correction of #520 (0.0.284) made it correct.
+- **#559, 0.0.329: the stream of the printer.** A method of a program
+  writes to it. The label of `*print-circle*` stays the printer's.
+- **#561, 0.0.330: the third alternative.** A stream that stands before
+  other streams asks them. A broadcast stream takes the first answer of
+  its streams, as SBCL does. The console, a window and a file are #682.
+- **#577, 0.0.331: keep the trace**, as SBCL does.
+- **#622, 0.0.332: the first and the third alternative.** A deleted
+  package is an error for the functions that put a name into a package
+  or find one there, and for the reader. DELETE-PACKAGE leaves the
+  symbols in the package.
+- **#638, 0.0.333: the first alternative.** Only a float below 0.1
+  changes, with a width and no number of digits.
+- **#639, 0.0.334: the class follows.** The class of the type gets the
+  new parents, and the conditions below it follow.
+
+### What I left
+
+- **The port of Quicklisp (#358).** The implementation part, the fetch
+  and the scheme are decisions of Julio.
+- **The first `quickload` takes 52 s (#681).** I did not measure where
+  the time goes.
+- **The console, a window and a file do not know their column (#682).**
+- **A touchpad of a real machine.** The system has no driver for one.
+- **Keys for the list of applications.** The list had none before, and
+  the categories add none.
+
+### How I verified it
+
+- **`make test`** passes with 25 boots in 1,246 s. The first x86_64 boot
+  is 124 s, and the two halves of the GC stress boot are 113 s and 71 s.
+  With 0.0.314 they were 106 s, 111 s and 71 s. The 43 new entries of
+  the first session are the 18 s of the first boot. With a session of
+  one entry, that boot is 47 s, and 46 s with 0.0.314.
+- **The self-test** has 11 more texts: three for the evaluator and
+  eight for the compiler. A kernel runs them at each boot. A name of a
+  program in such a text is in no package (`#1=#:name`). The package of
+  the self-test is a package of the system.
+- **The transcripts** have 61 more entries: 14 in tools/language.txt,
+  four in tools/objects.txt and 43 in tools/session.txt. A kernel and
+  SBCL answer the entries of tools/language.txt the same.
+- **The host tests** have 146,879 checks with SBCL 2.6.10, and 142,868
+  checks with SBCL 2.6.0 in the container of CI. For #106, a check
+  compares the kinds of 6,000 texts that chance made with the reader of
+  SBCL.
+- **The ANSI suite** passes 21,931 of 21,953 tests in the container. 0
+  tests pass that did not, and 0 no longer pass. The slowest test takes
+  1.7 s.
+- **The same forms in SBCL 2.6.10.** I asked the program that answers
+  the suite and SBCL the forms of each language bug. The answers differ
+  only where the decisions say so. Those are the digits of `~E` (#638)
+  and a condition below a type that a program defines again (#639),
+  where SBCL says "obsolete structure".
+- **Quicklisp.** The first load ran in the program that answers the
+  ANSI suite, with the files of Quicklisp in a folder of the Mac. No
+  kernel ran it. No ClaraOS machine asked a host of Quicklisp. The rule
+  for a trial by hand permits only the website and the repository of
+  the project. `openssl s_client` on the Mac showed TLS
+  1.3 with X25519 and TLS_AES_128_GCM_SHA256 for the two hosts, and
+  lisp/roots.pem has the roots of their chains.
+- **Planted errors.** I put 87 errors into the new code, one at a time:
+  each one takes a change back, or a part of it. A boot with the new
+  entries ran first, then the host tests, and then the first session.
+  The first run found 77 of 85. Two of the other eight were in code
+  that nothing called. A synonym stream and a two-way stream had the
+  correct column before 0.0.330, because `%output` gives the stream
+  that they lead to. A comparison with SBCL then showed that a
+  broadcast stream asked its last stream, where SBCL asks its streams
+  in their order. I corrected that. For the other six I added entries
+  and host checks. They are for the object system and `(setf car)`, for
+  EXPORT with a deleted package, and for the wheel with the list of
+  applications on the screen. They are also for the wheel during a
+  question of Jaid, for the text that the kernel itself writes to the
+  console, and for the keys that the Console forgets. With two more
+  errors for the new code, the checks find all 87. The 75 errors that
+  the first run found did not run again after these changes.
+- **The checks found five more defects of mine.** The evaluator took a
+  DEFUN of `(setf car)` that the compiler refused. `%system-name-p`
+  came after its first use in lisp/boot.lisp, and the file did not
+  load. Two older self-test texts used a deleted package. A name of a
+  self-test text in COMMON-LISP-USER stopped the boot with "still the
+  evaluator's to walk". And `make site` found that my heading for the
+  colours of Emma had the `id` of an older heading, "kinds".
+- **500 collections, emulated,** in a first boot of each tree, four
+  times each, the two trees at the same time. They take 2,540 to 2,560
+  ms with this work, and 2,560 to 2,600 ms with 0.0.314.
+- **A copy of Julio's machine disk** accepts 0.0.334 as an upgrade from
+  0.0.206. `/home/init.lisp` loads 3 forms and `/home/defined.lisp`
+  loads 61 forms. The 13 Lisp files on the two disks load.
+- **The kernels that check themselves** pass on the Mac:
+  `make sanitize`, `make test-x86_64 SANITIZE=undefined` and
+  `make test-aarch64-gic2 SANITIZE=undefined`.
+- **What I did not verify.** No real mouse turned its wheel: QEMU gave
+  the steps (`mouse_move 0 0 1`). No real machine showed the colours of
+  Emma. No kernel ran the first load of Quicklisp.
 
 ## Conventions
 

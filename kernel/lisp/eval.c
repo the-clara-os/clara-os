@@ -2232,6 +2232,31 @@ static lisp sf_throw(lisp args, lisp env)
  * made inside the frame, and can call one another. A function (SETF
  * reader) is in the frame under the symbol that such a function lives in,
  * which is what SETF calls and what FUNCTION looks for. */
+/* A place that SETF writes in a way of its own never calls a function (SETF name), and a definition of one is
+ * refused (issue #277), here as in the compiler and in the object system. %OWN-PLACE-P says which names have
+ * such a place (lisp/boot.lisp), when it is there. True when the name is refused: the error is signalled. */
+static int place_of_its_own(lisp name)
+{
+    lisp reader, answer, *base = g_sp;
+
+    if (!lisp_is_cons(name) || !lisp_is(lisp_as_symbol(S.own_place)->function, LISP_FUNCTION))
+        return 0;
+    reader = car(cdr(name));
+    if (!lisp_push(lisp_as_symbol(S.own_place)->function) || !lisp_push(reader)) {
+        g_sp = base;
+        return 1;
+    }
+    answer = lisp_apply(base[0], 1, base + 1);
+    g_sp = base;
+    if (g_unwind.to)
+        return 1;
+    if (answer == LISP_NIL)
+        return 0;
+    program_error("~S cannot be defined: SETF writes the place (~S ...) in a way of its own, and never calls such a"
+                  " function", name, reader);
+    return 1;
+}
+
 static lisp local_functions(lisp args, lisp env, enum lisp_function_kind kind, int inside)
 {
     lisp frame, value = LISP_NIL, body;
@@ -2249,6 +2274,8 @@ static lisp local_functions(lisp args, lisp env, enum lisp_function_kind kind, i
             lisp_fail("~S cannot be the name of a function", name);
             goto out;
         }
+        if (kind != LISP_MACRO && place_of_its_own(name))
+            goto out;
         lisp_as_vector(frame)->items[i] = symbol;
         lisp_as_vector(frame)->items[i + 1] = make_function(kind, name, cdr(definition), inside ? frame : env);
     }
@@ -2450,10 +2477,27 @@ static lisp define(lisp args, lisp env, enum lisp_function_kind kind)
 
     if (!symbol || symbol == LISP_NIL)
         return lisp_fail("~S cannot be the name of a function", name);
+    if (kind != LISP_MACRO && place_of_its_own(name))
+        return LISP_NIL;
     old = lisp_as_symbol(symbol)->function;
     if (old != LISP_UNBOUND && lisp_function_kind(old) == LISP_SPECIAL_OPERATOR)
         return lisp_fail("~S is a special operator, and stays one", name);
     lisp_set_function(symbol, make_function(kind, name, cdr(args), env));
+    /* A name that is traced keeps its trace (issue #577): %RETRACED puts a watcher around the new
+     * function (lisp/boot.lisp), as the form that the compiler makes of a DEFUN has it do. */
+    if (kind == LISP_CLOSURE) {
+        lisp traced = lisp_as_symbol(S.traced)->value;
+
+        if (traced != LISP_NIL && traced != LISP_UNBOUND && lisp_is(lisp_as_symbol(S.retraced)->function, LISP_FUNCTION)) {
+            lisp *base = g_sp;
+
+            if (lisp_push(lisp_as_symbol(S.retraced)->function) && lisp_push(name))
+                lisp_apply(base[0], 1, base + 1);
+            g_sp = base;
+            if (g_unwind.to)
+                return LISP_NIL;
+        }
+    }
     return name;
 }
 
@@ -2647,10 +2691,22 @@ static lisp sf_handler_case(lisp args, lisp env)
     for (lisp c = here.clauses; lisp_is_cons(c); c = lisp_as_cons(c)->cdr) {
         lisp type = car(lisp_as_cons(c)->car);
 
-        if (type == S.no_error)
+        if (type == S.no_error) {
             no_error = lisp_as_cons(c)->car;
-        else if (!clause_type(type))
-            return LISP_NIL;
+        } else {
+            /* After its type a clause has a list of one variable or of none, and then forms (issue
+             * #465): what else stands there was passed over, and a second variable was never bound. */
+            lisp rest = cdr(lisp_as_cons(c)->car), list = car(rest);
+
+            if (!clause_type(type))
+                return LISP_NIL;
+            if (!lisp_is_cons(rest) ||
+                !(list == LISP_NIL ||
+                  (lisp_is_cons(list) && cdr(list) == LISP_NIL && lisp_is_symbol(car(list)) && car(list) != LISP_NIL)))
+                return program_error("HANDLER-CASE has the clause ~S: after its type a clause has a list of one variable"
+                                     " or of none, and then forms",
+                                     lisp_as_cons(c)->car);
+        }
     }
     g_handlers = &here;
     value = eval_car(args, env);
@@ -3356,6 +3412,9 @@ void lisp_eval_init(const struct boot_file *files)
     S.debugger_hook = lisp_symbol_in(cl, "*DEBUGGER-HOOK*", 1);
     S.break_on_signals = lisp_symbol_in(cl, "*BREAK-ON-SIGNALS*", 1);
     S.break_on_signal = lisp_symbol_in(cl, "%BREAK-ON-SIGNAL", 0);
+    S.traced = lisp_symbol_in(cl, "%TRACED", 0);
+    S.retraced = lisp_symbol_in(cl, "%RETRACED", 0);
+    S.own_place = lisp_symbol_in(cl, "%OWN-PLACE-P", 0);
     for (unsigned i = 0; i < 4; i++) {
         symbol = i == 0 ? S.handlers : i == 1 ? S.restarts : i == 2 ? S.debugger_hook : S.break_on_signals;
         if (lisp_as_symbol(symbol)->value == LISP_UNBOUND)

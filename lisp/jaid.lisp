@@ -671,6 +671,11 @@
     (:pointer (point browser (caddr event) (cadddr event)))
     (:drag (drag browser (cadddr event)))
     (:drop (drop browser (caddr event) (cadddr event)))
+    ;; The wheel of a mouse (Julio's issue #134): the line that is picked goes a line up for each step away from the
+    ;; hand, as with the arrow. A question that waits for its answer keeps the list as it is.
+    (:wheel (unless (or (browser-asking browser) (browser-asked browser))
+              (setf (browser-message browser) nil)
+              (pick browser (- (browser-picked browser) (cadr event)))))
     (:resize (resize browser (cadr event) (caddr event)))
     (:close (setf (browser-done browser) t))))
 
@@ -687,7 +692,7 @@
          (wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
          (window (clara.windows:open-window (title place) (* columns wide) (* (1+ rows) high) :x x :y y
-                                            :events t :drag t :drop t :resize t))
+                                            :events t :drag t :drop t :wheel t :resize t))
          (browser (make-browser :window window :surface (clara.windows:window-surface window)
                                 :font font :wide wide :high high :columns columns :rows rows :directory place
                                 :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)

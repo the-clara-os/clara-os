@@ -2329,3 +2329,22 @@ error: #S(COIN-592 :VALUE NIL :SIDE NIL) has no slot named EDGE
   t)) (list x y))) (list (pair-268 1 2) (progn (defgeneric pair-268 (x y) (:method ((x symbol) (y t)) :second))
   (handler-case (pair-268 1 2) (error () :no-method))) (pair-268 'a 2)))
 ((1 2) :NO-METHOD :SECOND)
+> (progn (defgeneric show-310 (a b)) (let ((text (princ-to-string (defmethod show-310 ((f function) b) (list f
+  b))))) (list (and (search "(FUNCTION T)" text) t) (search "#'" text))))
+(T NIL)
+> (progn (defclass account-311 () ((balance :initform 0))) (handler-case (reinitialize-instance (make-instance
+  'account-311) :whatever 1) (program-error () :program-error)))
+:PROGRAM-ERROR
+> (progn (define-method-combination ranked-271 (&optional (order :most-specific-first)) ((methods * :order
+  order)) `(list ,@(mapcar (lambda (method) `(call-method ,method)) methods))) (defgeneric steps-271 (thing)
+  (:method-combination ranked-271 :most-specific-last :and-more) (:method ((n integer)) n)) (defgeneric
+  paces-271 (thing) (:method-combination ranked-271 :most-specific-last) (:method ((n integer)) n) (:method
+  ((n number)) (- n))) (list (handler-case (steps-271 5) (error () :error)) (paces-271 5)))
+(:ERROR (-5 5))
+> (progn (defclass shelf-273 () ((label :allocation :class :initform 'none) (tag :allocation :class) (books
+  :initform 0))) (let ((a (make-instance 'shelf-273)) (b (make-instance 'shelf-273))) (setf (slot-value a
+  'label) 'poetry) (defclass shelf-273 () ((label :initform 'unlabelled) (tag :initform 'fresh) (books
+  :initform 0))) (list (slot-value a 'label) (slot-value b 'label) (slot-boundp a 'tag) (slot-value
+  (make-instance 'shelf-273) 'label) (slot-value (make-instance 'shelf-273) 'tag) (progn (setf (slot-value a
+  'label) 'mine) (slot-value b 'label)))))
+(POETRY POETRY NIL UNLABELLED FRESH POETRY)

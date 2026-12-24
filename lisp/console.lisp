@@ -215,7 +215,9 @@
 ;;; Writing
 ;;;
 ;;; A string goes to both, a character at a time, and no other thread's
-;;; string gets in between.
+;;; string gets in between. What goes to the serial port is noted for the
+;;; window that shows what the console said (CLARA.UNSAFE:NOTE-CONSOLE,
+;;; Julio's issue #245; the Console application is in lisp/terminal.lisp).
 
 (defvar *lock* (clara:make-lock "console"))
 
@@ -227,6 +229,7 @@
         (serial-send-character code)
         (when *screen*
           (show code))))
+    (clara.unsafe:note-console string)
     (show-cursor))
   string)
 

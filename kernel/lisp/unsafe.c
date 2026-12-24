@@ -957,6 +957,50 @@ LISP_PRIMITIVE(lisp_p_memory_string)
     return lisp_string_from_utf8((const void *)(uintptr_t)addr, bytes);
 }
 
+/* (console-noted from): what the console said from the place FROM on, which
+ * is a count of bytes since the machine started (kernel/console.c; issue
+ * #245): (next . text), a text of a thousand bytes at the most, and the
+ * place after it, which is where to ask from the next time. The text is
+ * whole characters. A piece that begins inside a character begins after
+ * it, a character that the piece ends inside waits for the next time, and
+ * a byte that is no part of a character reads as a question mark. */
+LISP_PRIMITIVE(lisp_p_console_noted)
+{
+    char piece[1024];
+    char *text = piece;
+    uint64_t from, start, count;
+
+    (void)argc;
+    if (!number(argv[0], &from))
+        return NIL;
+    count = console_noted(from, piece, sizeof piece, &start);
+    while (count && ((uint8_t)*text & 0xc0) == 0x80) {
+        text++;
+        start++;
+        count--;
+    }
+    for (uint64_t back = 1; back <= 3 && back <= count; back++) {
+        uint8_t byte = (uint8_t)text[count - back];
+
+        if ((byte & 0xc0) == 0x80)
+            continue;
+        if (byte >= 0xc0 && (byte >= 0xf0 ? 4u : byte >= 0xe0 ? 3u : 2u) > back)
+            count -= back;
+        break;
+    }
+    for (;;) {
+        uint64_t good = lisp_utf8_length(text, count);
+
+        if (good >= count)
+            break;
+        text[good] = '?';
+    }
+    if (!lisp_heap_room(8 + (count + 1) / 2))
+        return lisp_fail_as("STORAGE-CONDITION", NULL, 0, "the heap is full: there is no room for ~A bytes of text",
+                            lisp_fixnum((int64_t)count));
+    return lisp_cons(lisp_fixnum((int64_t)(start + count)), lisp_string_from_utf8(text, count));
+}
+
 /* The other way. A string holds code points, and what a disk holds of a
  * text is UTF-8: (string-bytes string) is how many bytes the text takes
  * there, and (string-memory string address) writes them out from that
@@ -1002,6 +1046,27 @@ LISP_PRIMITIVE(lisp_p_string_bytes)
     if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
         return lisp_wants("a string", "STRING", argv[0]);
     return lisp_fixnum((int64_t)utf8_bytes(lisp_as_string(argv[0])));
+}
+
+/* (note-console string): the console in Lisp has sent that text to the
+ * serial port, and what the console said has it from now on, as UTF-8
+ * (kernel/console.c; issue #245). */
+LISP_PRIMITIVE(lisp_p_note_console)
+{
+    const struct lisp_string *s;
+    uint8_t bytes[4];
+
+    (void)argc;
+    if (!lisp_is(argv[0] = lisp_plain(argv[0]), LISP_STRING))
+        return lisp_wants("a string", "STRING", argv[0]);
+    s = lisp_as_string(argv[0]);
+    for (uint64_t i = 0; i < lisp_length(s->header); i++) {
+        unsigned count = utf8(s->chars[i], bytes);
+
+        for (unsigned j = 0; j < count; j++)
+            console_note((char)bytes[j]);
+    }
+    return argv[0];
 }
 
 LISP_PRIMITIVE(lisp_p_string_memory)

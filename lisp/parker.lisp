@@ -963,6 +963,11 @@
   (case (car event)
     (:key (key view (cadr event)))
     (:pointer (point view (caddr event) (cadddr event)))
+    ;; The wheel of a mouse (Julio's issue #134): the line that is picked goes a line up for each step away from the
+    ;; hand, as with the arrow. A question that waits for its answer keeps the list as it is.
+    (:wheel (unless (view-doomed view)
+              (setf (view-message view) nil)
+              (pick view (- (view-picked view) (cadr event)))))
     (:resize (resize view (cadr event) (caddr event)))
     (:close (setf (view-done view) t))))
 
@@ -976,7 +981,7 @@
   (let* ((wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
          (window (clara.windows:open-window "Parker" (* columns wide) (* (+ rows 2) high) :x x :y y :events t
-                                            :resize t))
+                                            :wheel t :resize t))
          (view (make-view :window window :surface (clara.windows:window-surface window)
                           :font font :wide wide :high high :columns columns :rows rows
                           :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)

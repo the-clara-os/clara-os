@@ -32,7 +32,7 @@
 (defpackage "CLARA.INPUT"
   (:use "COMMON-LISP")
   (:export "START" "DEVICES" "POINTER" "POINTER-CHANGED" "SET-POINTER-LIMITS" "KEY-CHARACTER"
-           "SEND-KEYS-TO" "SEND-POINTER-TO" "*REPEAT-DELAY*" "*REPEAT-INTERVAL*"
+           "SEND-KEYS-TO" "SEND-POINTER-TO" "SEND-WHEEL-TO" "*REPEAT-DELAY*" "*REPEAT-INTERVAL*"
            "+UP+" "+DOWN+" "+LEFT+" "+RIGHT+" "+HOME+" "+END+" "+PAGE-UP+" "+PAGE-DOWN+" "+INSERT+" "+F1+" "+ALT+"))
 (in-package "CLARA.INPUT")
 
@@ -114,7 +114,9 @@
 (defvar *buttons* 0)
 (defvar *keys-to* nil)     ; a function of a character's code, for what is typed; NIL means the console
 (defvar *pointer-to* nil)  ; a function of the pointer's place and its buttons, called when any has changed, or NIL
-(defvar *told* nil)        ; the changes that the function has not heard yet, the oldest first: (x y buttons)
+(defvar *wheel-to* nil)    ; a function of a number of steps, called when the wheel of a mouse has turned, or NIL
+(defvar *told* nil)        ; the changes that the functions have not heard yet, the oldest first: (x y buttons), and
+                           ;   (:wheel steps) for a wheel that turned
 (defvar *telling* nil)     ; a thread is telling them
 (defvar *inputs* nil)      ; the devices that START found and opened, each with the buttons that are down on it
 
@@ -128,6 +130,13 @@
 
 (defun send-pointer-to (function)
   (setq *pointer-to* function))
+
+;; The wheel of a mouse turns for FUNCTION from now on, which is called
+;; with the number of steps: above zero for a wheel that turned away from
+;; the hand, below zero for one that turned towards it. With NIL a wheel
+;; turns for nobody. Two fingers on a trackpad are a wheel to QEMU.
+(defun send-wheel-to (function)
+  (setq *wheel-to* function))
 
 (defun deliver (function &rest arguments)
   (handler-case (apply function arguments)
@@ -190,6 +199,19 @@
     (when mine
       (tell-pointer))))
 
+;; The wheel turned by so many steps (issue #134). The steps wait in the
+;; list of the pointer's changes, so the function for the wheel hears
+;; them after the moves and the buttons that came before them.
+(defun turn-wheel (steps)
+  (let ((mine nil))
+    (clara:with-lock-held (*lock*)
+      (setq *told* (append *told* (list (list :wheel steps))))
+      (unless *telling*
+        (setq *telling* t
+              mine t)))
+    (when mine
+      (tell-pointer))))
+
 ;; Whoever waits for the event finds that the function has been told. A
 ;; thread that is stopped while it tells leaves what is still in the list
 ;; to the thread of the next change, which tells it first.
@@ -206,9 +228,14 @@
                          done t)))
              (when done
                (return))
-             (when *pointer-to*
-               (deliver *pointer-to* (first next) (second next) (third next)))
-             (clara:signal-event *changed*)))
+             (cond ((eq (first next) :wheel)
+                    ;; a wheel moves no pointer: nobody who waits for the pointer is woken
+                    (when *wheel-to*
+                      (deliver *wheel-to* (second next))))
+                   (t
+                    (when *pointer-to*
+                      (deliver *pointer-to* (first next) (second next) (third next)))
+                    (clara:signal-event *changed*)))))
       (unless done
         (clara:with-lock-held (*lock*)
           (setq *telling* nil))))))
@@ -229,6 +256,7 @@
   held              ; the key that is down and types a character, the last of them
   repeating         ; it has been down long enough to type again and again
   (dx 0) (dy 0)     ; how far a mouse has moved since the last report,
+  (wheel 0)         ; how many steps its wheel has turned since then, away from the hand,
   ax ay             ; and where a pen is, as the tablet counts it, when that was said since
   (x-limits '(0 . 32767)) ; the least and the most a tablet counts along each axis
   (y-limits '(0 . 32767))
@@ -286,8 +314,11 @@
 
 ;; One event of a device. Type 1 is a key or a button, by its code: the
 ;; buttons of a mouse begin at #x110. Type 2 is a move along an axis, 0
-;; across and 1 down, by so much, and type 3 a place on an axis. Type 0
-;; ends what belongs together, and that is when the pointer moves.
+;; across and 1 down, by so much, and type 3 a place on an axis. Axis 8
+;; of type 2 is the wheel, by so many steps away from the hand (REL_WHEEL;
+;; QEMU's tablet has one too, and gets the wheel of the monitor's
+;; mouse_move). Type 0 ends what belongs together, and that is when the
+;; pointer moves and the wheel turns.
 (defun handle-event (input type code value)
   (case type
     (1 (cond ((< code 256)
@@ -299,17 +330,22 @@
                           (logand (input-buttons input) (- 7 bit))
                           (logior (input-buttons input) bit)))))))
     (2 (cond ((= code 0) (setf (input-dx input) (+ (input-dx input) value)))
-             ((= code 1) (setf (input-dy input) (+ (input-dy input) value)))))
+             ((= code 1) (setf (input-dy input) (+ (input-dy input) value)))
+             ((= code 8) (setf (input-wheel input) (+ (input-wheel input) value)))))
     (3 (cond ((= code 0) (setf (input-ax input) value))
              ((= code 1) (setf (input-ay input) value))))
     (0 (move-pointer input
                      (and (input-ax input) (scale (input-ax input) (input-x-limits input) *width*))
                      (and (input-ay input) (scale (input-ay input) (input-y-limits input) *height*))
                      (input-dx input) (input-dy input))
-       (setf (input-dx input) 0
-             (input-dy input) 0
-             (input-ax input) nil
-             (input-ay input) nil))))
+       (let ((steps (input-wheel input)))
+         (setf (input-dx input) 0
+               (input-dy input) 0
+               (input-wheel input) 0
+               (input-ax input) nil
+               (input-ay input) nil)
+         (when (/= steps 0)
+           (turn-wheel steps))))))
 
 ;;; The device's side
 ;;;
@@ -583,9 +619,13 @@
                          (handle-event input 1 (+ #x10f button) value))))
                     ((= page 1)
                      (let ((usage (usage-of field i)))
-                       (when (<= #x30 usage #x31)
-                         (setq pointer t)
-                         (handle-event input (if (field-relative field) 2 3) (- usage #x30) value))))))))))
+                       (cond ((<= #x30 usage #x31)
+                              (setq pointer t)
+                              (handle-event input (if (field-relative field) 2 3) (- usage #x30) value))
+                             ;; the wheel of a mouse, which says how far it turned
+                             ((and (= usage #x38) (field-relative field))
+                              (setq pointer t)
+                              (handle-event input 2 8 value)))))))))))
     (when (and keys (not too-many))
       (let ((before (input-keys input)) (now (reverse down)))
         (setf (input-keys input) now)
