@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CLARA_VERSION "0.0.314"
+#define CLARA_VERSION "0.0.334"
 
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  (1ULL << PAGE_SHIFT)
@@ -86,6 +86,8 @@ void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void kvprintf(const char *fmt, va_list ap) __attribute__((format(printf, 1, 0)));
 void panic(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 void console_serial_only(void); /* leave the screen alone from now on */
+void console_note(char c);      /* a byte went to the serial port: it is kept for a window that shows the console */
+uint64_t console_noted(uint64_t from, char *to, uint64_t room, uint64_t *start); /* the bytes that were kept from a place on */
 int  console_getc(void);          /* the next byte typed on the serial port, or -1: the reader does the waiting */
 void console_tick(void);          /* from the timer's interrupt: take in what has arrived on the serial port */
 extern volatile int console_break; /* Ctrl-C has arrived there, and nobody has acted on it yet */

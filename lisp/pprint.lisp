@@ -863,12 +863,43 @@
                      (listp (cadr filled))
                      (values t (cadr filled))))))))
 
+;; Does a method of PRINT-OBJECT write OBJECT? The printer asks the same
+;; of a structure and of a condition (written_by_lisp, kernel/lisp/print.c):
+;; the name of its type has CL::%PRINTED on its property list, or the name
+;; of a type above it has. An instance of a class is a structure of the
+;; type STANDARD-OBJECT, which has it.
+(defun printed-p (name)
+  (let ((depth 0))
+    (loop
+      (unless (and name (symbolp name) (< depth 64))
+        (return nil))
+      (when (get name 'cl::%printed)
+        (return t))
+      (setq name (get name 'cl::%includes)
+            depth (1+ depth)))))
+
+(defun condition-printed-p (type depth)
+  (or (printed-p type)
+      (and (symbolp type) (< depth 16)
+           (let ((known (get type 'cl::%condition)))
+             (and (consp known) (listp (car known))
+                  (some (lambda (parent) (condition-printed-p parent (1+ depth))) (car known)))))))
+
+(defun by-method-p (object)
+  (let ((name (cl::%type-of object)))
+    (and name (symbolp name) (fboundp 'print-object)
+         (cond ((get name 'cl::%condition) (condition-printed-p name 0))
+               ((get name 'cl::%structure) (printed-p name))))))
+
 ;; An object as *PRINT-PRETTY* has it written: by the function that the
 ;; table names for it; a list as PPRINT-FILL writes one, or behind its
-;; shorthand, 'X for (QUOTE X); a vector the same way; and anything else
-;; as the printer writes it. An object that is written part by part here
-;; gets its label of *PRINT-CIRCLE* here (MET), and the printer gives the
-;; others theirs. STREAM is one that can be written to.
+;; shorthand, 'X for (QUOTE X); a vector the same way; an object that a
+;; method of PRINT-OBJECT writes by that method, on this stream, so that a
+;; PPRINT-LOGICAL-BLOCK of the method is a block inside the one that the
+;; object stands in, and breaks its lines under the object (issue #559);
+;; and anything else as the printer writes it. An object that is written
+;; part by part here gets its label of *PRINT-CIRCLE* here (MET), and the
+;; printer gives the others theirs. STREAM is one that can be written to.
 (defun write-parts (object stream)
   (let ((entry (entry-for object *print-pprint-dispatch*)))
     (cond (entry
@@ -892,6 +923,10 @@
                 *print-array* (not *print-readably*))
            (unless (met object stream)
              (write-vector object stream)))
+          ((by-method-p object)
+           (unless (met object stream)
+             (let ((*met* object))
+               (print-object object stream))))
           (t (plain object stream)))))
 
 (defun pretty-write (object stream)

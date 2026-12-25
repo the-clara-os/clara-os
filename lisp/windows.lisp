@@ -78,7 +78,7 @@
            "APPLICATIONS" "LAUNCH" "LOAD-APPLICATION" "PACKAGE-APPLICATION" "*APPLICATION-DIRECTORY*"
            "DEFINE-COMMAND" "REMOVE-COMMAND" "COMMANDS"
            "MOVE-UP" "MOVE-DOWN" "UNFINISHED" "*FONT*" "*TEXT-FONT*" "TEXT-FONT" "CLIPBOARD" "HIGHLIGHT" "*HIGHLIGHT*"
-           "CARRY" "*CLOCK*" "DAY-AND-TIME" "REDRAW" "KEY-TYPED" "POINTER-MOVED"))
+           "CARRY" "*CLOCK*" "DAY-AND-TIME" "REDRAW" "KEY-TYPED" "POINTER-MOVED" "WHEEL-TURNED" "*DOUBLE-CLICK*" "*CATEGORIES*"))
 (in-package "CLARA.WINDOWS")
 
 (defstruct window
@@ -93,6 +93,10 @@
            ;   that went down on the inside: the place is counted from the inside's corner, and can lie outside it; or NIL
   drop     ; a function of a place and a text, called when the left button comes up on the inside while the pointer
            ;   carries that text, from this window or from another (CARRY); or NIL
+  click    ; a function of a place on the inside and a count, called when the left button goes down there for the second
+           ;   or the third time in a row, at one place and within *DOUBLE-CLICK*, after POINTER was told of it; or NIL
+  wheel    ; a function of a number of steps, called when the wheel of a mouse turns while the pointer is on the window:
+           ;   above zero for a wheel that turns away from the hand; or NIL
   close    ; a function of no arguments, called when the close box is clicked; without one there is no box
   resize   ; a function of a width and a height, called when the inside is wished to be that large, by an edge of the
            ;   frame or by the box that maximizes: the program answers with NEW-SURFACE. Without one the window keeps
@@ -145,7 +149,12 @@
 (defvar *launched* nil)     ; the threads that LAUNCH made
 (defvar *launching* nil)    ; in the thread of an application: the event that LAUNCH waits for, until its window is open
 (defvar *opened* 0)         ; how many windows were opened, for where the next one goes
-(defvar *menu* nil)         ; the launcher's list is open
+(defvar *menu* nil)         ; the launcher's list is open: T, or the name of the category whose sub-menu is open too
+(defvar *categories*        ; the categories of the launcher's list, each (name application ...): an application that one
+  '(("Development" "REPL" "Emma")   ; of them names is in the sub-menu of that category, the first that names it, and
+    ("Internet" "Ares")             ; not in the list itself. A category that has no application of the list has no
+    ("Science" "Sara")              ; line. With NIL the list has every application, as it had before 0.0.319
+    ("System" "Jaid" "Settings" "Console" "Parker"))) ;   (Julio's issue #104)
 (defvar *drag* nil)         ; (window dx . dy): the window that the pointer has by its frame, and where it took hold
 (defvar *held* nil)         ; (window x y dragged carried): the window on whose inside the left button went down and is down
                             ;   still, where on the screen that was, whether the pointer has been further from there since,
@@ -153,6 +162,11 @@
 (defvar *sizing* nil)       ; (window part width height dx dy): the window that the pointer has by an edge of its frame, which
                             ;   edge, how large its inside would be if the button came up now, and how far from the edge the
                             ;   pointer took hold
+(defvar *double-click* 500) ; so many milliseconds at the most lie between two presses of the left button that are a
+                            ;   double click, or between the second and a third. NIL: no press is the second of two
+(defvar *clicked* nil)      ; (time x y count): when the left button last went down, in milliseconds, where on the screen,
+                            ;   and the how-manieth press in a row that was
+(defvar *now* nil)          ; a function that says the time in milliseconds, for the tests; NIL is the machine's clock
 (defvar *pointer-x* 0)      ; where the pointer was last said to be,
 (defvar *pointer-y* 0)
 (defvar *buttons* 0)        ; and its buttons
@@ -446,28 +460,138 @@
     (clara.draw:draw-rectangle *back* (1- (window-x window)) (- (window-y window) +band+)
                                (+ (caddr *sizing*) 2) (+ (cadddr *sizing*) +band+ 1) *ink*)))
 
-;; The launcher's list: the applications, one to a line, under the bar,
-;; and under them the commands, with a line between the two.
-(defun menu-names ()
-  (append (mapcar #'application-name *applications*) (mapcar #'car *commands*)))
+;; The launcher's list: the categories that have applications, one to a
+;; line, under the bar; under them the applications that are in no
+;; category; and under those the commands, with a line between the
+;; applications and the commands. A category has a mark at the right-hand
+;; end of its line, and a sub-menu with its applications, which lies beside
+;; the list, from the category's line down, while the category is the one
+;; that is open (Julio's issue #104).
 
+;; Is NAME among NAMES, in letters of either case? NAMES is what somebody
+;; wrote into *CATEGORIES*: what is no list of strings names nothing.
+(defun named-p (name names)
+  (loop
+    (unless (consp names)
+      (return nil))
+    (when (and (stringp (car names)) (string-equal name (car names)))
+      (return t))
+    (setq names (cdr names))))
+
+;; The categories that have something to list, in their order: each (name
+;; application ...), with the applications of the list that it names, in the
+;; order of the list. An application is in the first category that names it.
+(defun categories ()
+  (let ((found nil) (taken nil) (rest *categories*))
+    (loop
+      (unless (consp rest)
+        (return))
+      (let ((category (car rest)) (members nil))
+        (when (and (consp category) (stringp (car category)))
+          (dolist (application *applications*)
+            (when (and (not (member application taken)) (named-p (application-name application) (cdr category)))
+              (setq members (cons application members)
+                    taken (cons application taken))))
+          (when members
+            (setq found (cons (cons (car category) (reverse members)) found)))))
+      (setq rest (cdr rest)))
+    (reverse found)))
+
+;; The lines of the list, from the top: (:CATEGORY name application ...),
+;; (:APPLICATION . application) for one that is in no category, and
+;; (:COMMAND . command).
+(defun menu-lines ()
+  (let* ((categories (categories)) (taken nil) (lines nil))
+    (dolist (category categories)
+      (setq taken (append (cdr category) taken)
+            lines (cons (cons :category category) lines)))
+    (dolist (application *applications*)
+      (unless (member application taken)
+        (setq lines (cons (cons :application application) lines))))
+    (dolist (command *commands*)
+      (setq lines (cons (cons :command command) lines)))
+    (reverse lines)))
+
+(defun line-name (line)
+  (case (car line)
+    (:category (cadr line))
+    (:application (application-name (cdr line)))
+    (t (car (cdr line)))))
+
+(defun menu-names ()
+  (mapcar #'line-name (menu-lines)))
+
+;; A category's line has room for its mark behind its name.
 (defun menu-width ()
   (let ((width +button+))
-    (dolist (name (menu-names) width)
-      (setq width (max width (+ 16 (label-width name)))))))
+    (dolist (line (menu-lines) width)
+      (setq width (max width (+ 16 (label-width (line-name line)) (if (eq (car line) :category) 16 0)))))))
+
+;; The sub-menu that is open: the applications of its category, where its
+;; upper left corner is, and how wide and how high it is: five values, or
+;; NIL when none is open. It lies beside the list, from the line of its
+;; category down, and no lower than the screen has room for.
+(defun sub-menu ()
+  (and (stringp *menu*)
+       (let ((index 0) (found nil))
+         (dolist (line (menu-lines))
+           (when (and (eq (car line) :category) (string= (cadr line) *menu*))
+             (setq found line)
+             (return))
+           (setq index (1+ index)))
+         (and found
+              (let* ((members (cddr found)) (width 64) (height (* +item+ (length members))))
+                (dolist (application members)
+                  (setq width (max width (+ 16 (label-width (application-name application))))))
+                (values members (menu-width)
+                        (max +bar+ (min (+ +bar+ (* +item+ index)) (- (clara.draw:surface-height *back*) height)))
+                        width height))))))
+
+;; The application of the open sub-menu that a place is on, or NIL.
+(defun sub-menu-at (x y)
+  (multiple-value-bind (members left top width height) (sub-menu)
+    (and members (<= left x) (< x (+ left width)) (<= top y) (< y (+ top height))
+         (nth (floor (- y top) +item+) members))))
 
 (defun menu-damaged ()
-  (damaged 0 +bar+ (menu-width) (+ +bar+ (* +item+ (length (menu-names))))))
+  (damaged 0 +bar+ (menu-width) (+ +bar+ (* +item+ (length (menu-lines)))))
+  (multiple-value-bind (members left top width height) (sub-menu)
+    (when members
+      (damaged left top (+ left width) (+ top height)))))
 
 (defun paint-menu ()
-  (let* ((names (menu-names)) (width (menu-width)) (height (* +item+ (length names))) (y +bar+))
+  (let* ((lines (menu-lines)) (width (menu-width)) (height (* +item+ (length lines))) (y +bar+) (above 0))
     (clara.draw:fill-rectangle *back* 0 +bar+ width height *paper*)
     (clara.draw:draw-rectangle *back* 0 +bar+ width height *ink*)
-    (dolist (name names)
-      (label 8 y +item+ name *ink*)
+    (dolist (line lines)
+      (label 8 y +item+ (line-name line) *ink*)
+      (when (eq (car line) :category)
+        (label (- width 16) y +item+ ">" *ink*))
+      (unless (eq (car line) :command)
+        (setq above (1+ above)))
       (setq y (+ y +item+)))
-    (when (and *applications* *commands*)
-      (clara.draw:fill-rectangle *back* 0 (+ +bar+ (* +item+ (length *applications*))) width 1 *ink*))))
+    (when (and (plusp above) (< above (length lines)))
+      (clara.draw:fill-rectangle *back* 0 (+ +bar+ (* +item+ above)) width 1 *ink*))
+    (multiple-value-bind (members left top wide high) (sub-menu)
+      (when members
+        (clara.draw:fill-rectangle *back* left top wide high *paper*)
+        (clara.draw:draw-rectangle *back* left top wide high *ink*)
+        (dolist (application members)
+          (label (+ left 8) top +item+ (application-name application) *ink*)
+          (setq top (+ top +item+)))))))
+
+;; The pointer moved while the list is open, with no button down. Over the
+;; line of a category, the sub-menu of that category is the one that is
+;; open. Over any other line of the list, none is. Anywhere else, on the
+;; sub-menu for one, nothing changes. The lock is held.
+(defun menu-hover (x y)
+  (let ((line (and (< -1 x (menu-width)) (>= y +bar+) (nth (floor (- y +bar+) +item+) (menu-lines)))))
+    (when line
+      (let ((open (if (eq (car line) :category) (cadr line) t)))
+        (unless (equal open *menu*)
+          (menu-damaged)
+          (setq *menu* open)
+          (menu-damaged))))))
 
 (defun paint-pointer ()
   (multiple-value-bind (edge fill width dx dy) (picture)
@@ -587,11 +711,19 @@
 ;; from the inside's corner, which can be a place outside the window. DROP
 ;; is a function of a place on the inside and a text, which is called when
 ;; the left button comes up there while the pointer carries that text
-;; (CARRY). With
+;; (CARRY). CLICK is a function of a place on the inside and a count,
+;; which is called when the left button goes down there for the second or
+;; the third time in a row: at one place, and no later than *DOUBLE-CLICK*
+;; milliseconds after the press before it. POINTER has been told of that
+;; press by then. WHEEL is a function of a number of steps, which is called
+;; when the wheel of a mouse turns while the pointer is on the window: above
+;; zero for a wheel that turns away from the hand, below zero for one that
+;; turns towards it. With
 ;; EVENTS the window has the three for itself, and keeps what
 ;; they are told until its program asks: NEXT-EVENT; with a DRAG that is
-;; not NIL it keeps the moves as well, and with a DROP what is let go on
-;; it. UNFINISHED is a
+;; not NIL it keeps the moves as well, with a DROP what is let go on
+;; it, with a CLICK the second and the third press, and with a WHEEL the
+;; steps of the wheel. UNFINISHED is a
 ;; function that says, when it is asked, what the window's program still
 ;; holds that would be lost if the window went now, in a few words, or NIL
 ;; for nothing: a text that is not saved. It is asked before the machine is
@@ -602,14 +734,15 @@
 ;; with NEW-SURFACE, in the thread that draws on it; with EVENTS and a
 ;; RESIZE that is not NIL the window keeps the wish for its program. A
 ;; window without RESIZE keeps the size that it is opened with.
-(defun open-window (title width height &key x y key pointer drag drop close resize events unfinished)
+(defun open-window (title width height &key x y key pointer drag drop click wheel close resize events unfinished)
   (unless (stringp title)
     (error "the title of a window is a string, and ~S is not one" title))
   (unless (and (integerp width) (>= width 24))
     (error "a window is 24 pixels wide or more, for its band to be got hold of, and ~S is not" width))
   (let* ((surface (clara.draw:allocate-surface width height))
          (window (make-window :title title :surface surface :width width :height height
-                              :key key :pointer pointer :drag drag :drop drop :close close :resize resize
+                              :key key :pointer pointer :drag drag :drop drop :click click :wheel wheel
+                              :close close :resize resize
                               :unfinished unfinished :thread (clara:current-thread)))
          (opened nil))
     (when events
@@ -619,6 +752,8 @@
             (window-pointer window) (lambda (x y buttons) (post window (list :pointer x y buttons)))
             (window-drag window) (and drag (lambda (x y buttons) (post-last window :drag (list x y buttons))))
             (window-drop window) (and drop (lambda (x y text) (post window (list :drop x y text))))
+            (window-click window) (and click (lambda (x y count) (post window (list :click x y count))))
+            (window-wheel window) (and wheel (lambda (steps) (post-steps window steps)))
             (window-resize window) (and resize (lambda (width height) (post-last window :resize (list width height))))
             (window-close window) (lambda () (post window (list :close)))))
     (setf (window-boxes window) (boxes window))
@@ -702,7 +837,11 @@
 ;;; close box. A window that was opened with a DRAG as well keeps
 ;;; (:DRAG x y buttons) for the pointer that has moved with the left button
 ;;; held down, and one that was opened with a DROP keeps (:DROP x y text)
-;;; for a text that the pointer carried and let go on its inside. Its
+;;; for a text that the pointer carried and let go on its inside. One that
+;;; was opened with a CLICK keeps (:CLICK x y count) for a press of the left
+;;; button that is the second or the third in a row, after the (:POINTER x y
+;;; buttons) of that press, and one that was opened with a WHEEL keeps
+;;; (:WHEEL steps) for the wheel of a mouse. Its
 ;;; program takes them one at a time, in a thread of its own, where it can
 ;;; draw. And one that was opened with a RESIZE keeps (:RESIZE width height)
 ;;; for the size that its inside is wished to have, which its program
@@ -730,6 +869,20 @@
     (if kept
         (clara:signal-event (window-happened window))
         (post window (cons kind says)))))
+
+;; The wheel turned by so many steps. The steps of a wheel that nobody has
+;; taken yet, and that nothing has happened since, are added to: a program
+;; that is busy finds one event, with all the steps.
+(defun post-steps (window steps)
+  (let ((kept nil))
+    (clara:with-lock-held ((window-events-lock window))
+      (let ((last (car (last (window-events window)))))
+        (when (and last (eq (car last) :wheel))
+          (rplaca (cdr last) (+ (cadr last) steps))
+          (setq kept t))))
+    (if kept
+        (clara:signal-event (window-happened window))
+        (post window (list :wheel steps)))))
 
 ;; The next thing that happened to WINDOW, waited for when nothing has: for
 ;; so many milliseconds, after which it is NIL, or for as long as it takes.
@@ -1066,6 +1219,28 @@
         (t (multiple-value-bind (window part) (window-at *pointer-x* *pointer-y*)
              (and window (or (eq part :right) (eq part :bottom) (eq part :corner)) part)))))
 
+;; The time, in milliseconds, for telling two presses that are a double
+;; click from two that are not.
+(defun milliseconds ()
+  (if *now*
+      (funcall *now*)
+      (floor (* 1000 (get-internal-real-time)) internal-time-units-per-second)))
+
+;; The left button went down at that place: the how-manieth press in a row
+;; is it? The second when the press before it was at the same place, as
+;; near as a hand keeps still (+SLACK+), and no longer ago than
+;; *DOUBLE-CLICK* milliseconds; the third when that one was the second. A
+;; fourth press is a first one again. The lock is held.
+(defun count-press (x y)
+  (let* ((now (milliseconds)) (last *clicked*)
+         (count (if (and last *double-click* (< (cadddr last) 3)
+                         (<= 0 (- now (car last)) *double-click*)
+                         (< (abs (- x (cadr last))) +slack+) (< (abs (- y (caddr last))) +slack+))
+                    (1+ (cadddr last))
+                    1)))
+    (setq *clicked* (list now x y count))
+    count))
+
 ;; What a window's program is to be told of the pointer, by FUNCTION, the
 ;; one that it has for that: a function that tells it, to be called once
 ;; the lock is free again, or NIL.
@@ -1081,21 +1256,40 @@
 ;; to the top, and then closes it,
 ;; minimizes it, wishes it as large as the screen or as it was, takes hold
 ;; of it or of the size that it has, or is its program's to know about.
+;; A second press in a row on the band of a window is the box that
+;; maximizes: the window is wished as large as the screen, or as it was
+;; (Julio's issue #149). A second or a third on the inside is told to a
+;; program that asked for it, after the press itself (issue #158).
 ;; What is to be done about it when the lock is free is returned, as a
 ;; function.
 (defun press (x y buttons)
+  (press-counted x y buttons (count-press x y)))
+
+(defun press-counted (x y buttons count)
   (cond (*menu*
-         (let* ((line (and (< x (menu-width)) (>= y +bar+) (floor (- y +bar+) +item+)))
-                (application (and line (nth line *applications*)))
-                (command (and line (>= line (length *applications*))
-                              (nth (- line (length *applications*)) *commands*))))
+         ;; A line of the open sub-menu launches its application. The line of a category opens the sub-menu of that
+         ;; category, and the list stays. Any other line launches its application or runs its command, and a press
+         ;; anywhere else shuts the list.
+         (let ((line (and (< -1 x (menu-width)) (>= y +bar+) (nth (floor (- y +bar+) +item+) (menu-lines))))
+               (picked (sub-menu-at x y)))
            (menu-damaged)
-           (setq *menu* nil)
-           (cond (application
-                  (let ((name (application-name application)))
+           (cond (picked
+                  (setq *menu* nil)
+                  (let ((name (application-name picked)))
                     (lambda () (launch name))))
-                 (command
-                  (lambda () (run-command command))))))
+                 ((and line (eq (car line) :category))
+                  (setq *menu* (cadr line))
+                  (menu-damaged)
+                  nil)
+                 (t
+                  (setq *menu* nil)
+                  (case (car line)
+                    (:application
+                     (let ((name (application-name (cdr line))))
+                       (lambda () (launch name))))
+                    (:command
+                     (let ((command (cdr line)))
+                       (lambda () (run-command command)))))))))
         ((< y +bar+)
          (if (< x +button+)
              (when (or *applications* *commands*)
@@ -1113,9 +1307,16 @@
              (case part
                (:inside
                 (setq *held* (list window x y nil nil))
-                (tell window (window-pointer window) x y buttons))
-               (:frame (setq *drag* (list* window (- x (window-x window)) (- y (window-y window))))
-                nil)
+                (let ((pressed (tell window (window-pointer window) x y buttons))
+                      (clicked (and (> count 1) (tell window (window-click window) x y count))))
+                  (if (and pressed clicked)
+                      (lambda () (funcall pressed) (funcall clicked))
+                      (or pressed clicked))))
+               (:frame
+                (if (and (= count 2) (< y (window-y window)) (window-resize window))
+                    (zoom window)
+                    (progn (setq *drag* (list* window (- x (window-x window)) (- y (window-y window))))
+                           nil)))
                (:minimize
                 (minimize window)
                 nil)
@@ -1167,6 +1368,8 @@
                   *pointer-y* y)
             (pointer-damaged))
           (setq *buttons* buttons)
+          (when (and *menu* moved (not down) (not was-down))
+            (menu-hover x y))
           (cond ((and down (not was-down))
                  (setq call (press x y buttons)))
                 (t
@@ -1217,6 +1420,24 @@
     (dolist (function let-go)
       (when function
         (funcall function)))
+    (when call
+      (funcall call)))
+  nil)
+
+;; From the drivers of mice: the wheel turned by so many steps, away from
+;; the hand when the number is above zero. The window that the pointer is
+;; on is told, when its program asked for the wheel, whether it has the
+;; focus or not: a hand turns the wheel over what it wants to move. With
+;; the launcher's list open, or over the bar or the desk, a wheel moves
+;; nothing (Julio's issues #134 and #149).
+(defun wheel-turned (steps)
+  (let ((call nil))
+    (clara:with-lock-held (*lock*)
+      (when (and *running* (not *menu*) (integerp steps) (/= steps 0))
+        (let ((window (window-at *pointer-x* *pointer-y*)))
+          (when (and window (window-wheel window))
+            (let ((function (window-wheel window)))
+              (setq call (lambda () (funcall function steps))))))))
     (when call
       (funcall call)))
   nil)
@@ -1780,6 +2001,7 @@
                 *launched* nil
                 *minimized* nil
                 *opened* 0
+                *clicked* nil
                 *menu* nil
                 *drag* nil
                 *held* nil
@@ -1796,6 +2018,7 @@
           (settle)
           (clara.input:send-keys-to #'key-typed)
           (clara.input:send-pointer-to #'pointer-moved)
+          (clara.input:send-wheel-to #'wheel-turned)
           ;; The thread looks whether it is the clock's before it does anything,
           ;; with the lock, so it finds itself here.
           (when *beat*
@@ -1831,6 +2054,7 @@
               *minimized* nil)
         (clara.input:send-keys-to nil)
         (clara.input:send-pointer-to nil)
+        (clara.input:send-wheel-to nil)
         (clara.draw:free-surface *back*)
         (setq *back* nil)))
     (when stopped

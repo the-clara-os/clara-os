@@ -2878,13 +2878,23 @@
   (cond ((stringp sequence)
          (%substring sequence start (or end (length sequence))))
         ((listp sequence)
-         (unless (and (integerp start) (>= start 0) (or (null end) (integerp end)))
+         (unless (and (integerp start) (>= start 0) (or (null end) (and (integerp end) (>= end start))))
            (%no-part sequence start end nil (or end (length sequence))))
-         (let ((kept nil) (rest (nthcdr start sequence)) (index start))
-           (do () ((or (null rest) (and end (>= index end))) (reverse kept))
+         ;; A part that the list has not got is an error, as it is for a vector (issue #330): the walk
+         ;; sees the end of the list, and nothing measures the list first.
+         (let ((kept nil) (rest sequence) (index 0))
+           (do () ((or (= index start) (null rest)))
+             (setq rest (cdr rest)
+                   index (1+ index)))
+           (when (< index start)
+             (%no-part sequence start end index (or end index)))
+           (do () ((or (null rest) (and end (>= index end))))
              (setq kept (cons (car rest) kept)
                    rest (cdr rest)
-                   index (1+ index)))))
+                   index (1+ index)))
+           (when (and end (< index end))
+             (%no-part sequence start end index end))
+           (reverse kept)))
         ((vectorp sequence)
          (let* ((end (%part-end sequence start end)) (part (%like sequence (- end start))))
            (do ((index start (1+ index))) ((>= index end) part)
@@ -3052,17 +3062,44 @@
 ;; form made, and says that the function (SETF name) is not defined when
 ;; there is none. When the name has no such symbol yet, the form looks
 ;; for one as it runs, so a function can be written before the class
-;; whose accessor it sets, and says that it does not know the place when
-;; there is still none. That is an UNDEFINED-FUNCTION whose name is (SETF
-;; name), as the call of the symbol gives: the language has such a form
-;; call the function (SETF name) (CLHS 5.1.2.9).
+;; whose accessor it sets, and says that the function (SETF name) is not
+;; defined when there is still none: the words that the call of the
+;; symbol says, so that a place that no function writes says one thing
+;; (issue #276). That is an UNDEFINED-FUNCTION whose name is (SETF name),
+;; as the call of the symbol gives: the language has such a form call the
+;; function (SETF name) (CLHS 5.1.2.9).
 (defun %setf-function (name place)
+  (declare (ignore place))
   (let ((symbol (get name '%setf)))
     (if (and symbol (fboundp symbol))
         (symbol-function symbol)
         (error (%make-condition 'undefined-function
-                                (%plainly (format nil "SETF does not know the place ~S" place))
+                                (%plainly (format nil "the function ~S is not defined" (list 'setf name)))
                                 (list 'name (list 'setf name)))))))
+
+;; Whether the name of a function, a symbol or (SETF symbol), is the
+;; system's: a name of COMMON-LISP's, a keyword, or a name of a package of
+;; the system's. FMAKUNBOUND and TRACE ask, and so does %OWN-PLACE-P, which
+;; the evaluator calls from the first (SETF name) of this file on.
+(defun %system-name-p (name)
+  (let* ((package (symbol-package (if (consp name) (car (cdr name)) name)))
+         (title (if package (package-name package) "")))
+    (or (string= title "COMMON-LISP") (string= title "KEYWORD")
+        (and (>= (length title) 5) (string= (subseq title 0 5) "CLARA")))))
+
+;; Is NAME a name of the system's whose place SETF writes in a way of its
+;; own: with the writer that DEFSETF named, an expander, or the place
+;; inside it? A function (SETF name) for such a name would never be
+;; called, so a definition of one is refused (issue #277): DEFUN, FLET and
+;; LABELS ask, in the evaluator (`place_of_its_own`, kernel/lisp/eval.c)
+;; and in the compiler (FUNCTION-NAME, lisp/compiler.lisp), and so do
+;; DEFGENERIC and DEFMETHOD (lisp/clos.lisp). A place of a program's own
+;; that has a writer of DEFSETF's is left as it was: the writer comes
+;; first.
+(defun %own-place-p (name)
+  (and (symbolp name) name (symbol-package name) (%system-name-p name)
+       (or (get name '%writer) (get name '%expander) (get name '%inside) (get name '%deposits) (eq name 'getf))
+       t))
 
 ;; What SETF knows of a name, the writer that DEFSETF gave it or the place
 ;; inside it, is about the function that the name has everywhere. Where a
@@ -4872,12 +4909,29 @@
 
 ;; The column that a stream which is written to is at: how many characters
 ;; its line has so far. A string stream knows, and so does a stream of the
-;; pretty printer's. Any other stream knows when nothing was written to it
-;; since its last new line, which is column 0, and the answer is NIL
+;; pretty printer's. A stream that stands in front of others asks the one
+;; behind it: a broadcast stream its streams in their order, until one
+;; knows, a synonym stream the stream of its variable, a two-way and an
+;; echo stream the one that they write to (issue #561). The pretty printer
+;; comes here with the stream that %OUTPUT gave, so a synonym stream and a
+;; two-way stream are asked only when they are behind a broadcast stream
+;; or an echo stream. Any other stream knows when nothing was written to
+;; it since its last new line, which is column 0, and the answer is NIL
 ;; otherwise. The pretty printer begins its first line by this.
 (defun %stream-column (stream)
-  (let ((pretty (assoc stream %pretty)))
+  (let ((pretty (assoc stream %pretty)) (kind (%stream-kind stream)))
     (cond (pretty (funcall %pretty-column (cdr pretty)))
+          ((and (eq kind 'broadcast-stream) (consp (%stream-of stream)))
+           (dolist (behind (%stream-of stream))
+             (let ((column (and (%stream-p behind) (%stream-column behind))))
+               (when column
+                 (return column)))))
+          ((and (eq kind 'synonym-stream) (symbolp (%stream-of stream)) (boundp (%stream-of stream))
+                (%stream-p (symbol-value (%stream-of stream))))
+           (%stream-column (symbol-value (%stream-of stream))))
+          ((and (or (eq kind 'two-way-stream) (eq kind 'echo-stream)) (consp (%stream-of stream))
+                (%stream-p (cdr (%stream-of stream))))
+           (%stream-column (cdr (%stream-of stream))))
           ((eq (%stream-kind stream) 'string-stream)
            (let ((string (%stream-of stream))
                  (column 0))
@@ -6574,15 +6628,18 @@
        name
        (%physical-text (%file-pathname name)))))
 
-;; A name without its ".." parts: each goes together with the directory
-;; before it, so "/a/b/../c.txt" is "/a/c.txt". No directory of a disk
-;; lists an entry "..", and a file system is asked for the name that is
-;; left. A ".." with no directory before it would lead above the top of
-;; its volume, which is a FILE-ERROR. A pathname keeps its :UP, and so
-;; does what MERGE-PATHNAMES makes: only the name that goes to the file
-;; system loses it.
+;; A name without its ".." and "." parts. A ".." goes together with the
+;; directory before it, so "/a/b/../c.txt" is "/a/c.txt". A "." is the
+;; directory that it stands in, so "/a/./c.txt" is "/a/c.txt" (issue
+;; #680: Quicklisp unpacks its client into "quicklisp/./"). No directory
+;; of a disk lists an entry ".." or ".", and a file system is asked for
+;; the name that is left. A ".." with no directory before it would lead
+;; above the top of its volume, which is a FILE-ERROR. A pathname keeps
+;; its :UP and its ".", and so does what MERGE-PATHNAMES makes: only the
+;; name that goes to the file system loses them.
 (defun %without-up (text)
-  (if (not (search ".." text))
+  (if (not (or (search ".." text) (search "./" text)
+               (and (> (length text) 0) (char= (char text (1- (length text))) #\.))))
       text
       (let* ((length (length text))
              (slash (position #\/ text))
@@ -6591,7 +6648,8 @@
              (kept nil)
              (up nil))
         (dolist (part (%name-parts text start))
-          (cond ((not (string= part "..")) (setq kept (cons part kept)))
+          (cond ((string= part ".") (setq up t))
+                ((not (string= part "..")) (setq kept (cons part kept)))
                 ((null kept)
                  (%file-error text "~A leads above the top of its volume: it has a .. with no directory before it"
                               text))
@@ -8287,15 +8345,6 @@
            (%fmakunbound symbol)))
     name))
 
-;; Whether the name of a function, a symbol or (SETF symbol), is the
-;; system's: a name of COMMON-LISP's, a keyword, or a name of a package of
-;; the system's.
-(defun %system-name-p (name)
-  (let* ((package (symbol-package (if (consp name) (car (cdr name)) name)))
-         (title (if package (package-name package) "")))
-    (or (string= title "COMMON-LISP") (string= title "KEYWORD")
-        (and (>= (length title) 5) (string= (subseq title 0 5) "CLARA")))))
-
 ;; (compile 'name) makes the function of that name a compiled one, and
 ;; (compile 'name definition) gives the name the definition, compiled;
 ;; either gives the name, which is a symbol or (SETF symbol).
@@ -8350,7 +8399,10 @@
 ;;; function that watches it carries the same one: DEFMETHOD and its kin
 ;;; still find the generic function under the name, and its new methods
 ;;; are traced with it. A DEFUN of a traced name gives the name a new
-;;; function, and the trace is gone with the old one.
+;;; function, and the trace goes on: the form that the compiler makes of
+;;; a DEFUN calls %RETRACED, which puts a watcher around the new function
+;;; (issue #577). A function that the name gets in another way, with (SETF
+;;; FDEFINITION) for one, ends the trace.
 ;;;
 ;;; %TRACED is the list of (name function watcher) for the names that are
 ;;; traced, in the order of their TRACEs. A function of the system's is
@@ -8413,6 +8465,20 @@
                (%set-fdefinition name watcher)
                (setq %traced (append %traced (list (list name function watcher)))))))
     name))
+
+;; A DEFUN gave NAME a function (C-DEFUN, lisp/compiler.lisp). When the
+;; name is traced, the new function gets a watcher, and the entry of the
+;; name has the two from now on. The name comes back, which is the value
+;; of the DEFUN.
+(defun %retraced (name)
+  (when %traced
+    (let ((entry (assoc name %traced :test #'equal)))
+      (when (and entry (fboundp name) (not (eq (fdefinition name) (caddr entry))))
+        (let* ((function (fdefinition name)) (watcher (%watcher name function)))
+          (%set-fdefinition name watcher)
+          (rplaca (cdr entry) function)
+          (rplaca (cddr entry) watcher)))))
+  name)
 
 (defun %untrace (name)
   (let ((entry (assoc name %traced :test #'equal)))

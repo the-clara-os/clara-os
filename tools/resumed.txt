@@ -175,7 +175,7 @@ NIL
 > (flet (((setf third-of) (value list) (list 'mine value list))) (setf (third-of '(1 2 3)) 4))
 (MINE 4 (1 2 3))
 > (setf (fourth-of (list 1 2 3 4)) 5)
-error: SETF does not know the place (FOURTH-OF (LIST 1 2 3 4))
+error: the function (SETF FOURTH-OF) is not defined
 > (list *jobs* *from-a-file* (clara:thread-alive-p *spinner*))
 (6 "written by ClaraOS" NIL)
 > (list (clara.net:address) (clara.net:resolve "10.0.2.2"))
@@ -235,7 +235,7 @@ T
 > (list (load "/clara/kept.lisp") (load "/clara/listener.lisp"))
 (T T)
 > (list (clara.windows:applications) (find-package "CLARA.EMMA") (package-name (find-package "CLARA.JAID")) (hi))
-(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") NIL "CLARA.JAID" THERE)
+(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") NIL "CLARA.JAID" THERE)
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))
 (KEYBOARDS AND POINTERS 3)
 > (clara.terminal:history)

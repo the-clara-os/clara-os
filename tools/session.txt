@@ -1372,6 +1372,56 @@ NIL
                     (stream-element-type out)))                           ; part, and signed when a part is
                 '((or (integer 0 1) (integer 100 200)) (or (integer 0 70000) (integer -1 0)))))
 (#P"/deep/er/brick.lisp" (#P"/deep/er/brick.lisp") #P"/../deep" #P"/a/c/../b.txt" ("so far" ("so far" "and on")) ((UNSIGNED-BYTE 8) (SIGNED-BYTE 32)))
+> (list (probe-file "/deep/./er/./brick.lisp") (directory "/deep/./er/b*.lisp")  ; a . is the directory that it stands in
+        (pathname-directory (merge-pathnames "./" "/deep/"))                    ; (issue #680), and a pathname keeps it
+        (ensure-directories-exist "/deep/./er/now.txt"))
+(#P"/deep/er/brick.lisp" (#P"/deep/er/brick.lisp") (:ABSOLUTE "deep" ".") "/deep/./er/now.txt")
+> (list (handler-case (setf (lenght (list 1)) 3) (error (c) (princ-to-string c)))      ; a place that no function writes is
+        (handler-case (eval '(defun (setf car) (value cell) (list value cell)))       ; a call of one that is not defined
+          (error (c) (princ-to-string c))))                                           ; (issue #276), and SETF has its own places (#277)
+("the function (SETF LENGHT) is not defined" "(SETF CAR) cannot be defined: SETF writes the place (CAR ...) in a way of its own, and never calls such a function")
+> (progn (defclass till-311 () ((balance :initform 0)))                               ; the words of three refusals of the
+         (define-method-combination graded-271 (&optional (order :most-specific-first)) ; object system (issues #311 and #271),
+             ((methods * :order order))                                               ; and a method's text with the name of a
+           `(list ,@(mapcar (lambda (method) `(call-method ,method)) methods)))       ; class that is one of a function (#310)
+         (defgeneric strides-271 (thing) (:method-combination graded-271 :most-specific-last :and-more)
+           (:method ((n integer)) n))
+         (defgeneric tell-310 (a b))
+         (list (handler-case (reinitialize-instance (make-instance 'till-311) :whatever 1) (error (c) (princ-to-string c)))
+               (handler-case (strides-271 5) (error (c) (princ-to-string c)))
+               (princ-to-string (defmethod tell-310 ((f function) b) (list f b)))))
+("an instance of TILL-311 cannot be given new values with :WHATEVER: no slot is filled by it, and no method takes it" "DEFGENERIC of STRIDES-271: the method combination GRADED-271 takes (&OPTIONAL (ORDER :MOST-SPECIFIC-FIRST)) after its name, and not :MOST-SPECIFIC-LAST :AND-MORE" "#<STANDARD-METHOD TELL-310 (FUNCTION T)>")
+> (list (format nil "~7e|~8e" 5.0e-17 4.31e-17) (format nil "~6e" 5.0e-3)             ; ~E with a width and no digit count
+        (format nil "~5e" 0.05) (format nil "~7e|~8e" 5.0e17 4.31e17))                ; has the digits of a small float (issue #638)
+("5.0e-17|4.31e-17" "5.0e-3" "5.e-2" "5.0e+17|4.31e+17")
+> (let ((gone (make-package "GONE-S622" :use nil)))                                   ; a deleted package takes no name, and
+    (delete-package gone)                                                             ; the reader reads none into it (issue #622)
+    (list (handler-case (intern "A" gone) (package-error (c) (princ-to-string c)))
+          (handler-case (let ((*package* gone)) (read-from-string "b")) (reader-error (c) (princ-to-string c)))))
+("the package #<PACKAGE (deleted)> was deleted" "*PACKAGE* was a package that was deleted, and no name is read into it: it is COMMON-LISP-USER from now on, at line 1, column 1")
+> (progn (define-condition st-s639 (error) ()) (define-condition below-s639 (st-s639) ()) ; a condition that is defined again
+         (defgeneric kind-s639 (c))                                                   ; with another parent takes the
+         (defmethod kind-s639 ((c warning)) :a-warning)                               ; conditions below it along (issue #639)
+         (defmethod kind-s639 ((c error)) :an-error)
+         (let ((before (kind-s639 (make-condition 'below-s639))))
+           (define-condition st-s639 (warning) ())
+           (list before (typep (make-condition 'below-s639) 'error) (typep (make-condition 'below-s639) 'warning)
+                 (kind-s639 (make-condition 'below-s639))
+                 (handler-case (signal 'below-s639) (warning () :a-warning) (error () :an-error)))))
+(:AN-ERROR NIL T :A-WARNING :A-WARNING)
+> (list (handler-case (eval '(handler-case (error "x") (error 5))) (program-error (c) (princ-to-string c))) ; a clause with
+        (handler-case (subseq '(1 2 3) 1 5) (error (c) (princ-to-string c))))         ; no list (#465), a part past the end (#330)
+("HANDLER-CASE has the clause (ERROR 5): after its type a clause has a list of one variable or of none, and then forms" "(1 2 3) has no part from 1 to 5")
+> (list (handler-case (eval '(defmethod (setf car) (value (cell cons)) (list value cell)))   ; the object system
+          (program-error (c) (princ-to-string c)))                                        ; refuses a place of SETF's
+        (handler-case (eval '(defgeneric (setf cdr) (value cell))) (program-error () :refused))) ; own too (issue #277)
+("(SETF CAR) cannot be defined: SETF writes the place (CAR ...) in a way of its own, and never calls such a function" :REFUSED)
+> (let ((end (car (clara.unsafe:console-noted (expt 2 40)))))                          ; what the kernel itself writes
+    (cl::%console-write (format nil "the kernel's own console~%"))                     ; to the console is kept for
+    (let ((noted (clara.unsafe:console-noted end)))                                   ; the Console too (issue #245)
+      (list (- (car noted) end) (search "the kernel's own console" (cdr noted)))))
+the kernel's own console
+(25 0)
 > (list (mapcar #'delete-file (append (remove nil (directory "/deep/**/*.*") :key #'pathname-name) ; a directory has no name
                                       (directory "/both.*") (directory "SYS:SITE;*.*")))
         (mapcar #'clara.fat:remove-directory '("/deep/er/still" "/deep/er" "/deep/other" "/deep" "/clara/site"))
@@ -1497,7 +1547,7 @@ K
 > (defun busy () (k) (loop))                                            ; says that it runs, and runs on: for a Ctrl-C to stop
 BUSY
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
-(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") T T)
+(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and
         (clara.windows:day-and-time 3976214400)                         ; the time, at the place that the machine is
         (let ((clara:*time-zone* 5)) (clara.windows:day-and-time 3976214400))) ; said to be in
@@ -1537,13 +1587,16 @@ OK
 > (list 'open (pointer-at 20 10 0))
 ^M mouse_button 0
 (OPEN OK)
-> (pointer-at 20 30 0)
+> (list (pointer-at 20 30 0) (until (equal clara.windows::*menu* "Development"))) ; the pointer on the line of the first
 ^M mouse_move 0 20
+(OK OK)
+> (pointer-at 130 30 0)                                                  ; category opens its sub-menu beside the list
+^M mouse_move 110 0
 OK
-> (until (= (length (clara.windows:windows)) 2))
+> (until (= (length (clara.windows:windows)) 2))                         ; (issue #104), whose first line is the REPL
 ^M mouse_button 1
 OK
-> (list 'launched (pointer-at 20 30 0) (where))
+> (list 'launched (pointer-at 130 30 0) (where))
 ^M mouse_button 0
 (LAUNCHED OK (64 88))
 > (list 'running (clara:wait-event *seen* 60000))                       ; what never ends says in the window that it runs,
@@ -1565,7 +1618,7 @@ SUM
 ^T (k)
 (STOPPED T NIL)
 > (pointer-at 696 76 0)
-^M mouse_move 676 46
+^M mouse_move 566 46
 OK
 > (until (= (length (clara.windows:windows)) 1))
 ^M mouse_button 1
@@ -1578,9 +1631,10 @@ OK
            (width (* 8 (length says))) (scratch (clara.draw:allocate-surface width 16)) (same t) ; of its level: (column
            (paper (clara.draw:color 30 27 46)))                                  ; level), and a third for the hint;
       (clara.draw:draw-text scratch 0 0 says (clara.draw:color 232 227 244) paper)
-      (dolist (tint tints)                                                       ; (column nil) is a guide in a blank
-        (if (cadr tint)
-            (clara.draw:draw-text scratch (* 8 (car tint)) 0 (string (char says (car tint))) (clara.syntax:color (cadr tint))
+      (dolist (tint tints)                                                       ; (column nil) is a guide in a blank,
+        (if (cadr tint)                                                          ; and (column kind) a kind of text
+            (clara.draw:draw-text scratch (* 8 (car tint)) 0 (string (char says (car tint)))
+                                  (if (keywordp (cadr tint)) (clara.syntax:tint (cadr tint)) (clara.syntax:color (cadr tint)))
                                   (if (cddr tint) (clara.syntax:hint) paper))
             (clara.draw:fill-rectangle scratch (* 8 (car tint)) 0 1 16 (clara.syntax:guide))))
       (dotimes (y 16)
@@ -1649,6 +1703,38 @@ OK
 > (list 'copied (until (shows 21 "> (k) " '(2 0) '(4 0))) (clara.windows:clipboard)) ; Ctrl-C copies it, and nothing stops
 ^M sendkey ctrl-c
 (COPIED OK "(k)")
+> (progn (defun ground-p (row column)                                    ; is that cell of the window on top on the ground
+           (= (clara.draw:pixel (clara.windows:window-surface (clara.windows:focused-window)) (* 8 column) (* 16 row))
+              (clara.windows:highlight)))                                 ; of what is highlighted? Two presses in a row are
+         (setq clara.windows:*double-click* 60000)                       ; a double click when they come within this time: a
+         (pointer-at 128 448 0))                                         ; minute here, since a runner of CI can be slow
+^M mouse_move -12 0
+OK
+> (pointer-at 128 448 1)                                                 ; the left button goes down on the k of row 21,
+^M mouse_button 1
+OK
+> (pointer-at 128 448 0)
+^M mouse_button 0
+OK
+> (list 'word (until (and (ground-p 21 3) (not (ground-p 21 2)) (not (ground-p 21 4))))) ; and again: the word (issue #158)
+^M mouse_button 1
+(WORD OK)
+> (pointer-at 128 448 0)
+^M mouse_button 0
+OK
+> (list 'line (until (lit 21 "> (k) " 0 5 '(2 0) '(4 0))))               ; a third time: the line
+^M mouse_button 1
+(LINE OK)
+> (pointer-at 128 448 0)
+^M mouse_button 0
+OK
+> (list 'plain (until (shows 21 "> (k) " '(2 0) '(4 0))))                ; and a fourth is a first one: nothing is highlighted
+^M mouse_button 1
+(PLAIN OK)
+> (progn (setq clara.windows:*double-click* 500) (pointer-at 140 448 0))
+^M mouse_button 0
+^M mouse_move 12 0
+OK
 > (until (shows 23 "> (k)" '(2 0 t) '(4 0)))                             ; Ctrl-V types what was copied, at the prompt,
 ^M sendkey ctrl-v
 OK
@@ -1769,6 +1855,25 @@ OK
 > (list 'put-back (cursor-at 9 0) (shows 0 "red roses"))                 ; and Ctrl-V puts it back
 ^M sendkey ctrl-v
 (PUT-BACK OK T)
+> (progn (setq clara.windows:*double-click* 60000) (pointer-at 148 128 0)) ; in Emma, on the second word of its first line:
+^M mouse_move -20 0
+OK
+> (list 'once (pointer-at 148 128 1) (cursor-at 6 0))                    ; one press puts the cursor there,
+^M mouse_button 1
+(ONCE OK OK)
+> (pointer-at 148 128 0)
+^M mouse_button 0
+OK
+> (list 'twice (until (lit 0 "red roses" 4 9)) (cursor-at 9 0))          ; and a second in a row highlights the word
+^M mouse_button 1
+(TWICE OK OK)
+> (list 'all (until (and (lit 0 "red roses " 0 10) (lit 1 "are red " 0 8))) (cursor-at 0 2)) ; Ctrl-A: all of the text
+^M mouse_button 0
+^M sendkey ctrl-a
+(ALL OK OK)
+> (progn (setq clara.windows:*double-click* 500) (pointer-at 168 128 0))
+^M mouse_move 20 0
+OK
 > (list 'another (clara:thread-alive-p (clara.windows:launch "Emma")) (fboundp 'hi))
 (ANOTHER T NIL)
 > (list 'begun (cursor-at 4 1))                                          ; Enter inside a form: where its next line begins,
@@ -1777,10 +1882,13 @@ OK
 > (list 'ended (cursor-at 0 2))                                          ; and after the line that closes it: at the margin
 ^T () 'there)
 (ENDED OK)
-> (list (shows 0 "(defun hi" '(0 0))                                     ; each pair in the colour of its level, and the
-        (shows 1 "    () 'there)" '(0 nil) '(4 1) '(5 1) '(13 0)))       ; guide of the first in the blanks under it
+> (defun kind (from to kind)                                             ; the cells of a row from FROM to before TO, in
+    (loop for column from from below to collect (list column kind)))     ; the colour of a kind of text (issue #106)
+KIND
+> (list (apply #'shows 0 "(defun hi" '(0 0) (kind 1 6 :form))            ; each pair in the colour of its level, the name
+        (shows 1 "    () 'there)" '(0 nil) '(4 1) '(5 1) '(13 0)))       ; of a form with a body in the colour of its kind,
 (T T)
-> (until (shows 0 "(defun hi" '(0 0 t)))                                 ; the cursor behind the last: the hint, under the first
+> (until (apply #'shows 0 "(defun hi" '(0 0 t) (kind 1 6 :form)))        ; the guide of the first pair in the blanks under it;
 ^M sendkey up
 ^M sendkey end
 OK
@@ -1789,8 +1897,27 @@ OK
 OK
 > (hi)
 THERE
+> (list 'kinds (until (apply #'shows 1 "    () 'there) \"s\" :k ; c" '(0 nil) '(4 1) '(5 1) '(13 0) ; a string, a keyword
+                             (append (kind 15 18 :string) (kind 19 21 :keyword)  ; and a comment behind the form, each in
+                                     (kind 22 25 :comment)))))                    ; the colour of its kind
+^T  "s" :k ; c
+(KINDS OK)
+> (let ((from (car (clara.unsafe:console-noted 1099511627776))))         ; what the console says is kept (issue #245), and
+    (princ "said here")                                                  ; read from a place on: this line of the serial
+    (search "said here" (cdr (clara.unsafe:console-noted from))))        ; port's, for one
+said here
+0
+> (defvar *console* (clara.windows:launch "Console"))                    ; the Console is a window that shows it: the row
+*CONSOLE*
+> (list (clara.windows:window-title (clara.windows:focused-window))      ; that the serial port's console is in is its
+        (progn (princ "CONSOLE-MARK") (until (shows 23 "CONSOLE-MARK")))) ; last row
+CONSOLE-MARK
+("Console" OK)
+> (progn (clara:destroy-thread *console*)                                ; and it goes with its thread
+         (until (not (equal (clara.windows:window-title (clara.windows:focused-window)) "Console"))))
+OK
 > (clara.windows:launch "Files")
-error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker")
+error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker")
 > (clara:thread-alive-p (clara.windows:launch "Jaid"))
 T
 > (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows))
@@ -1924,6 +2051,49 @@ OK
         (bar-is 'dim 'lit))                                              ; window to the top again
 ^M mouse_button 1
 (UNDER OK OK)
+> (progn (setq clara.windows:*double-click* 60000) (pointer-at 100 30 0)) ; the band of the window, where its title is:
+^M mouse_button 0
+^M mouse_move -174 20
+OK
+> (pointer-at 100 30 1)                                                  ; one press takes hold of the window,
+^M mouse_button 1
+OK
+> (pointer-at 100 30 0)
+^M mouse_button 0
+OK
+> (list 'twice (until (equal (size) (wide 2)))                           ; and a second in a row is the box that maximizes
+        (multiple-value-list (clara.windows:window-position (clara.terminal:terminal-window *wide*))) ; (issue #149)
+        (laid))
+^M mouse_button 1
+(TWICE OK (1 41) OK)
+> (pointer-at 110 30 0)                                                  ; a press at another place is a first one again,
+^M mouse_button 0
+^M mouse_move 10 0
+OK
+> (pointer-at 110 30 1)
+^M mouse_button 1
+OK
+> (pointer-at 110 30 0)
+^M mouse_button 0
+OK
+> (list 'as-it-was (until (equal (size) (wide 402))) (laid))             ; and two there wish the window back as it was
+^M mouse_button 1
+(AS-IT-WAS OK OK)
+> (progn (dotimes (i 60) (print i (clara.terminal:terminal-stream *wide*))) ; more rows than the window shows,
+         (pointer-at 110 100 0))                                         ; and the pointer on its inside
+^M mouse_button 0
+^M mouse_move 0 70
+OK
+> (list 'wheel (until (= (clara.terminal::terminal-back *wide*) 3)))     ; the wheel, a step away from the hand: three rows
+^M mouse_move 0 0 1
+(WHEEL OK)
+> (list 'wheel-back (until (= (clara.terminal::terminal-back *wide*) 0))) ; back (issue #134), and a step towards it
+^M mouse_move 0 0 -1
+(WHEEL-BACK OK)
+> (progn (clara.terminal:clear *wide*) (princ *digits* (clara.terminal:terminal-stream *wide*)) ; the window as it was
+         (setq clara.windows:*double-click* 500) (pointer-at 274 10 0))
+^M mouse_move 164 -90
+OK
 > (let ((window (clara.terminal:terminal-window *wide*)))                ; and by its name: the size that it had
     (list (pointer-at 274 10 0) (clara.windows:window-p (clara.windows:resize-window window 320 64)) (size)
           (until (and (shows 0 (subseq *digits* 40 80)) (shows 3 (subseq *digits* 160))))
@@ -1946,13 +2116,13 @@ OK
     (write-line "(clara.windows:define-application \"Hello\" #'hello)" out))
 "(clara.windows:define-application \"Hello\" #'hello)"
 > (list (clara.windows:install-application "Hello" "/clara/hello.lisp") (clara.windows:applications) (find-package "HELLO"))
-("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker" "Hello") NIL)
+("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker" "Hello") NIL)
 > (list (clara:thread-alive-p (clara.windows:launch "Hello" "Hello, world")) (package-name (find-package "HELLO"))
         (clara.windows:window-title (clara.windows:focused-window)))
 (T "HELLO" "Hello, world")
 > (list (clara.windows:remove-application "Hello") (find-package "HELLO") (clara.windows:applications)
         (length (clara.windows:windows)))
-("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") 1)
+("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") 1)
 > (let ((font (clara.type:font "Mono" 15 :bold t)) (sizes nil))          ; the applications in a font: the REPL and Jaid
     (setq clara.windows:*text-font* (list "Mono" 15 :bold t))            ; by what the variable says, and Emma by what it
     (dolist (launch (list (lambda () (clara.windows:launch "REPL"))      ; is told. Each is closed by its own key

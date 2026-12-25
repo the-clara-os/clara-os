@@ -1105,6 +1105,16 @@
   (multiple-value-bind (e string)
       (cond (fdigits
              (digits-to x (+ (min (- (+ fdigits (or scale 0))) (- (or fmin 0))) (or exponent-zero 0)) nil))
+            ;; ~E of a float below 0.1, in a field with no count of digits (issue #638): as many
+            ;; digits as the field has room for, counted from the first digit of the float, and the
+            ;; fewest that ~E writes, counted from there too. SBCL counts both from the point, where
+            ;; such a float has no digit, and writes zeros.
+            ((and width (> width 1) exponent-zero (minusp exponent-zero))
+             (let ((room (max 1 (+ (1- width) (if (and scale (minusp scale)) scale 0)))))
+               (multiple-value-bind (e1 s1) (digits-to x (- exponent-zero room) nil)
+                 (multiple-value-bind (e2 s2)
+                     (digits-to x (- exponent-zero (+ (or fmin 0) (or scale 0))) nil)
+                   (if (>= (length s1) (length s2)) (values e1 s1) (values e2 s2))))))
             ((and width (> width 1))
              (multiple-value-bind (e1 s1)
                  (digits-to x (max 1 (+ (1- width) (if (and scale (minusp scale)) scale 0))) t)

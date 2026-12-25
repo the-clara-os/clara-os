@@ -25,7 +25,7 @@
 (defpackage "CLARA.SYNTAX"
   (:use "COMMON-LISP")
   (:export "SCAN" "NEXT-LINE" "COLOR" "HINT" "*COLORS*" "*STRAY*" "*HINT*"
-           "INDENTATION" "DEPTH" "GUIDES" "GUIDE" "*GUIDE*" "*INDENTS*"))
+           "INDENTATION" "DEPTH" "GUIDES" "GUIDE" "*GUIDE*" "*INDENTS*" "WORD" "TINT" "*TINTS*"))
 (in-package "CLARA.SYNTAX")
 
 ;;; Colours
@@ -81,6 +81,22 @@
 (defun guide ()
   (pixel *guide*))
 
+;; The colours of what a text of Lisp is made of (Julio's issue #106), each
+;; (kind red green blue): a :STRING, with its double quotes; a :COMMENT,
+;; after a semicolon or between #| and |#; a :KEYWORD, which is a name that
+;; begins with a colon; and a :FORM, which is the name that a list begins
+;; with when the form of that name has a body, as DEFUN, LET and WHEN have
+;; (*INDENTS*). A kind that is not here is drawn like any other text, and
+;; with NIL nothing is coloured but the parentheses.
+(defvar *tints* '((:string 241 250 140) (:comment 123 136 176) (:keyword 189 147 249) (:form 139 233 253)))
+
+;; The pixel that text of that KIND is drawn in, or NIL when it is drawn
+;; like any other character.
+(defun tint (kind)
+  (and (consp *tints*)
+       (let ((known (assoc kind *tints*)))
+         (and known (pixel (cdr known))))))
+
 ;;; Going through a text
 ;;;
 ;;; What is known at a place of a text is a state: what the place is in, a
@@ -105,13 +121,25 @@
 ;; is (tag . index), with the TAG and the index of the call that went
 ;; through the opening one: a line of a text, or whatever else tells one
 ;; piece from another. The state after the last character comes back.
-(defun scan (text state tag function)
+;;
+;; TINTED, when there is one, is called for every piece of TEXT that is of
+;; a kind (*TINTS*), with three arguments: the index where the piece begins,
+;; the index after its end, and the kind. A string and a comment that go on
+;; from STATE, or go on after TEXT, are pieces as far as TEXT has them. A
+;; name is one piece, so a name that TEXT has only a part of is of no kind:
+;; a text is gone through a line at a time, and no name is in two lines.
+;; Two pieces of one kind that touch come as one.
+(defun scan (text state tag function &optional tinted)
   (let* ((mode (and state (state-mode state)))
          (pending (and state (state-pending state)))
          (opens (and state (state-opens state)))
-         (level (length opens)))
+         (level (length opens))
+         (kind nil) (from 0)   ; for TINTED: the kind of the piece that is under way, and where it began;
+         (name nil) (word nil) ;   where the name began that is under way, and what it may be: :KEYWORD or :HEAD;
+         (opened nil)          ;   the character before was an opening parenthesis that a name can follow;
+         (quoted nil))         ;   and the character before was a quote
     (dotimes (i (length text))
-      (let ((c (char text i)))
+      (let ((c (char text i)) (before mode) (begun pending) (held opens))
         (cond ((eq pending :escape)     ; the character after a backslash is taken as it is,
                (setq pending nil)
                (unless (or (eq mode :string) (eq mode :bars))
@@ -176,7 +204,39 @@
                      ((or (char= c #\Space) (char= c #\Newline) (char= c #\') (char= c #\`) (char= c #\,)
                           (char= c #\Tab) (char= c #\Return) (char= c #\Page))
                       (setq mode nil))
-                     (t (setq mode :token)))))))
+                     (t (setq mode :token)))))
+        (when tinted
+          ;; A name that ends before this character: the first thing of a list is a :FORM by its name.
+          (when (and name (not (or (eq mode :token) (eq mode :bars))))
+            (when (and (eq word :head) (body-after (bare-name text name i)))
+              (funcall tinted name i :form))
+            (setq name nil
+                  word nil))
+          ;; A name that begins with this character, and with nothing before it that changes what it is.
+          (when (and (null before) (null begun) (eq mode :token))
+            (setq name i
+                  word (cond ((char= c #\:) :keyword)
+                             (opened :head))))
+          ;; The kind of this character, and the piece that it belongs to.
+          (let ((now (cond ((or (eq before :string) (eq mode :string)) :string)
+                           ((or (eq mode :comment) (integerp mode) (integerp before)
+                                (and (eq before :comment) (not (char= c #\Newline))))
+                            :comment)
+                           ((and name (eq word :keyword)) :keyword))))
+            (unless (eq now kind)
+              (when kind
+                (funcall tinted from i kind))
+              (setq kind now
+                    ;; the # of a #| that begins a comment was the character before
+                    from (if (and (integerp mode) (null before) (> i 0)) (1- i) i))))
+          (setq opened (and (consp opens) (eq (cdr opens) held) (not quoted) (not (eq begun :sharp)))
+                quoted (and (char= c #\') (null begun) (or (null before) (eq before :token)))))))
+    (when tinted
+      ;; A name that goes on after TEXT, between two bars or after a backslash, is no form yet.
+      (when (and name (eq word :head) (eq mode :token) (null pending) (body-after (bare-name text name (length text))))
+        (funcall tinted name (length text) :form))
+      (when kind
+        (funcall tinted from (length text) kind)))
     (if (and state (eq mode (state-mode state)) (eq pending (state-pending state)) (eq opens (state-opens state)))
         state
         (and (or mode pending opens)
@@ -267,6 +327,31 @@
       (cond ((char= c #\\) (setq at (+ at 2)))
             ((char= c mark) (return (1+ at)))
             (t (setq at (1+ at)))))))
+
+;; Is CHARACTER a part of a word? A word is what Lisp reads as one name
+;; or one number: the characters between blanks, parentheses, quotes, a
+;; comma and the semicolon of a comment.
+(defun in-word-p (character)
+  (not (or (char= character #\Space) (char= character #\Tab) (char= character #\() (char= character #\))
+           (char= character #\") (char= character #\') (char= character #\`) (char= character #\,)
+           (char= character #\;))))
+
+;; The word of TEXT that the character at INDEX is in, for a double click
+;; (Julio's issue #158): two values, the index where the word starts and
+;; the index after its end. A character that is no part of a word is a
+;; word by itself.
+(defun word (text index)
+  (let ((from index) (to (1+ index)))
+    (when (in-word-p (char text index))
+      (loop
+        (unless (and (> from 0) (in-word-p (char text (1- from))))
+          (return))
+        (setq from (1- from)))
+      (loop
+        (unless (and (< to (length text)) (in-word-p (char text to)))
+          (return))
+        (setq to (1+ to))))
+    (values from to)))
 
 ;; Where the thing ends that begins at AT, which is no blank and not the
 ;; start of a comment: the index after it, END at the most. A thing is a
@@ -397,6 +482,16 @@
                       (setq start (1+ at))))
                   (and (< start after)
                        (string-downcase (subseq text start after)))))))))
+
+;; The name that the characters of TEXT from START to before END spell, in
+;; small letters and without its package.
+(defun bare-name (text start end)
+  (let ((from start))
+    (do ((at start (1+ at)))
+        ((= at end))
+      (when (char= (char text at) #\:)
+        (setq from (1+ at))))
+    (string-downcase (subseq text from end))))
 
 ;; How many things come before the body of a form that begins with NAME,
 ;; or NIL when it is a form without a body.

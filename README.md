@@ -105,11 +105,12 @@ at any size, with color emoji. These applications come with it:
 | Application | What it does |
 | --- | --- |
 | REPL | A Lisp prompt in a window, with history, scrollback and a debugger modeled on SBCL's. |
-| Emma | A text editor with rainbow parentheses, find, and cut, copy and paste. |
+| Emma | A text editor with syntax colours, rainbow parentheses, find, and cut, copy and paste. |
 | Jaid | A file browser. Copy and move files between directories and volumes with the keyboard or by dragging. |
 | Ares | A web browser for text: headings, lists, tables and links over HTTPS. It loads no images, scripts or style sheets. |
 | Settings | Your time zone, the volume and the fonts. |
 | Sara | A tiny language model. It's a GPT with 4,192 parameters that learns names one character at a time and makes up new ones while you watch: Andrej Karpathy's microGPT, rewritten for ClaraOS from the Common Lisp version in Mark Watson's *Loving Common Lisp*. |
+| Console | What the serial console says, in a window. |
 | Parker | The package manager. |
 
 **A network stack.** ClaraOS speaks ARP, IPv4, UDP, DHCP, DNS, TCP, HTTP and
@@ -130,7 +131,10 @@ Pick one in its window or run `(clara.parker:install "sun")`. A package can
 add an application to the launcher, functions for your own programs, or
 both. The package `asdf` is ASDF 3.3.7 for ClaraOS: after
 `(clara.parker:install "asdf")`, `(asdf:load-system "name")` loads a
-system from `/home/common-lisp/`.
+system from `/home/common-lisp/`. The package `quicklisp` is Quicklisp
+for ClaraOS: after `(clara.parker:install "quicklisp")` and
+`(clara.quicklisp:install)`, `(ql:quickload "alexandria")` fetches a
+library by HTTPS and loads it. Ultralisp installs as a second dist.
 
 **Sound.** `(clara.sound:tone 440 500)` plays a tone,
 `(clara.sound:play '(c4 e4 g4 (c5 2)))` plays notes by name, and

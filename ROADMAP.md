@@ -11792,6 +11792,271 @@ Infrastructure, done:
     planted errors in the code of #668, and four of those are new. The
     kernels that check themselves, the 500 collections and the disk of
     Julio are from the first commit.
+- **A `.` in a path is the directory that it is in** (2026-12-24,
+  version 0.0.315). A path with the part `.` named a file that the disk
+  did not have. The installer of Quicklisp makes such a path. Issue
+  #680, found by the first load of Quicklisp (#358).
+  - `%without-up` (lisp/boot.lisp) removes each `.` part from the name
+    that goes to the file system. It removes a `..` part with the
+    directory before it, as before. A pathname keeps its `"."`, as in
+    SBCL.
+  - Quicklisp, the first load (#358): `quicklisp.lisp` loads, 185 of 185
+    forms. With two stand-ins in a file of the test, the program that
+    answers the ANSI suite installs the client. ASDF 3.3.7 compiles and
+    loads its 22 files. `(ql:quickload "alexandria")` loads the system.
+    The stand-ins are the part for an implementation and a fetch from a
+    folder of the computer. No test goes to the Internet.
+  - What stays: the port of Quicklisp is not in this entry. The entry
+    "Quicklisp runs on ClaraOS, as a package" has it (#358). The first
+    `quickload` takes 52 s in that program (#681).
+- **Emma shows the kinds of a Lisp text in colours** (2026-12-24,
+  version 0.0.316). Emma showed the parentheses in colours and all other
+  text in one colour. Julio's issue #106.
+  - `scan` (lisp/syntax.lisp) tells a second function each piece that
+    has a kind. The kinds are `:string`, `:comment`, `:keyword` and
+    `:form`. A `:form` is the first name of a list that has a body, such
+    as `defun`, `let` or `with-open-file`.
+  - `clara.syntax:*tints*` has the colour of each kind, and
+    `(clara.syntax:tint kind)` gives it. A program can change the list.
+  - The window of the REPL shows the parentheses in colours, as before.
+  - The host tests hold the pieces against the reader of SBCL for 6,000
+    texts that chance makes.
+- **Two presses highlight a word, and three presses a line**
+  (2026-12-24, version 0.0.317). A second press of the button in a short
+  time did the same as the first. Julio's issues #158 and #149.
+  - The window manager counts the presses at one place that come within
+    `clara.windows:*double-click*`, 500 ms. A window gets the count when
+    OPEN-WINDOW had `:click`.
+  - In a terminal and in Emma, two presses highlight the Lisp word under
+    the pointer, and three presses highlight the line. Ctrl-A in Emma
+    highlights the text of the file.
+  - Two presses on the title of a window make the window as large as
+    the screen, when the window can change its size. Two more make it
+    as it was.
+- **The wheel of a mouse moves a text** (2026-12-24, version 0.0.318).
+  The system did not read the wheel. Two fingers on a touchpad come as
+  the wheel. Julio's issues #134 and #149.
+  - lisp/input.lisp reads the wheel of the virtio mouse, the virtio
+    tablet and a USB mouse. `clara.input:send-wheel-to` names the
+    function that gets the steps.
+  - The window under the pointer gets the steps, with or without the
+    focus, when OPEN-WINDOW had `:wheel`.
+  - One step is three rows in a terminal and in Emma, and six lines in
+    Ares. In Jaid, Parker and Settings, one step moves the selection one
+    line. Sara has no text that moves.
+- **The list of applications has categories** (2026-12-24, version
+  0.0.319). The list had one line for each application. Julio's issue
+  #104.
+  - `clara.windows:*categories*` is a list of categories, each a name
+    and the names of its applications. A category has one line in the
+    list, with a mark at its right. The pointer on that line, or a
+    press, opens the applications of the category at the side.
+  - The categories are Development (REPL, Emma), Internet (Ares),
+    Science (Sara) and System (Jaid, Settings, Console, Parker). An
+    application that no category names has a line of its own.
+  - With `nil` in the variable, the list is as it was.
+  - The variable is not among the settings. A world that is saved keeps
+    it, and `/home/init.lisp` can set it for a new world.
+- **The Console shows what the system says on the serial port**
+  (2026-12-24, version 0.0.320). Only a serial terminal showed that
+  text. Julio's issue #245.
+  - The kernel keeps the last 64 KiB that it sent to the console
+    (`console_note`, kernel/console.c), and lisp/console.lisp adds what
+    the Lisp side sends. `clara.unsafe:console-noted` reads the text
+    from a position on.
+  - The application Console shows the text in a window and follows it.
+    It takes no input: each turn (`console-turn`, lisp/terminal.lisp)
+    forgets the keys that the window got. Page Up, Page Down, the wheel
+    and the highlight are those of a terminal.
+- **DEFGENERIC says in its own words what a method combination does not
+  take** (2026-12-24, version 0.0.321). The arguments after the name of
+  a long-form combination went to its lambda list, and the error was the
+  one of a function call. Issue #271.
+  - DEFGENERIC holds the arguments against the lambda list of the
+    combination (lisp/clos.lisp). Its PROGRAM-ERROR names the generic
+    function, the combination and that lambda list.
+- **A slot that the instances shared keeps its value in each instance**
+  (2026-12-24, version 0.0.322). When a new DEFCLASS gave each instance
+  its own slot, the slot began with its initial form. Issue #273.
+  - The class keeps the shared slots of its earlier definition
+    (`former`). An instance that comes up to the new definition gets the
+    value that the instances shared, as the standard says (4.3.6.1). A
+    shared slot that had no value stays without one.
+- **A place that no function writes is an undefined function, in one
+  wording** (2026-12-24, version 0.0.323). SETF had two wordings for
+  such a place. Issue #276.
+  - `(setf (name ...) value)` for a name with no writer signals an
+    UNDEFINED-FUNCTION, "the function (SETF NAME) is not defined", and
+    CELL-ERROR-NAME gives `(setf name)`. These are the words of any call
+    of a function that is not there.
+- **DEFUN refuses a function `(setf car)`** (2026-12-24, version
+  0.0.324). DEFUN took the name, and SETF never called the function.
+  Issue #277.
+  - DEFUN, FLET, LABELS, DEFGENERIC and DEFMETHOD signal a PROGRAM-ERROR
+    for such a `(setf name)`. The name is the system's, and SETF writes
+    its place in a way of its own. `%own-place-p` (lisp/boot.lisp) is
+    the test, and the evaluator, the compiler and the object system ask
+    it.
+  - A place of a program's own can have a writer of DEFSETF and a
+    function `(setf name)`, as before. The writer comes first.
+- **The text of a method names the class FUNCTION** (2026-12-24,
+  version 0.0.325). The printer wrote a method with a parameter of the
+  class FUNCTION with `#'T`, because it wrote the classes as one list.
+  Issue #310.
+  - The printer of a method writes the names one by one:
+    `#<STANDARD-METHOD SHOW (FUNCTION T)>`.
+- **REINITIALIZE-INSTANCE says what it does** (2026-12-24, version
+  0.0.326). For an initarg that no slot and no method takes, the error
+  said that the instance "cannot be made". Issue #311.
+  - The error of REINITIALIZE-INSTANCE says that the instance "cannot be
+    given new values" with that initarg.
+- **SUBSEQ refuses a part past the end of a list** (2026-12-24, version
+  0.0.327). SUBSEQ of a list gave the elements that there were. Issue
+  #330.
+  - SUBSEQ signals an error when the list ends before the start or the
+    end of the part, and when the end is before the start. A vector had
+    these errors already.
+- **HANDLER-CASE looks at the list after the type of a clause**
+  (2026-12-24, version 0.0.328). A clause could have anything in the
+  place of its lambda list. Issue #465.
+  - A clause has a list of one variable, or an empty list, after its
+    type. For all else, the evaluator and the compiler signal a
+    PROGRAM-ERROR with the same words.
+  - `#*` with more than 255 bits (#521) is correct from 0.0.284. An
+    entry of tools/language.txt reads 300 and 5,000 bits back.
+- **A method of PRINT-OBJECT writes to the line of the pretty printer**
+  (2026-12-24, version 0.0.329). The pretty printer gave such a method a
+  stream of its own, so a block of the method did not know its column.
+  Issue #559.
+  - `write-parts` (lisp/pprint.lisp) calls PRINT-OBJECT with the
+    stream of the pretty printer for a structure, an instance or a
+    condition that a method writes. A block of the method breaks its
+    lines below the object.
+- **A broadcast stream and an echo stream know their column from the
+  stream below** (2026-12-24, version 0.0.330). The pretty printer began
+  its first line at column 0 on such a stream. Issue #561.
+  - `%stream-column` asks the streams of a broadcast stream in their
+    order and takes the first answer, as SBCL does. It asks the output
+    stream of an echo stream.
+  - A synonym stream and a two-way stream had the correct column
+    before, because `%output` gives the stream that they lead to.
+    `%stream-column` asks them now also when they are behind a
+    broadcast stream or an echo stream.
+  - What stays: the console, a window and a file do not know their
+    column (#682).
+- **A DEFUN of a traced name keeps the trace** (2026-12-24, version
+  0.0.331). The new function had no trace, and `(trace)` did not list
+  the name. Issue #577.
+  - `%retraced` (lisp/boot.lisp) puts the trace on the new function.
+    The evaluator calls it from DEFUN, and so does the form that the
+    compiler makes of a DEFUN.
+- **A deleted package takes no name** (2026-12-24, version 0.0.332).
+  INTERN, USE-PACKAGE, EXPORT and the reader changed a package that was
+  deleted. Issue #622.
+  - The functions that change a package, or find a name in it, signal a
+    PACKAGE-ERROR for a deleted package (`live`,
+    kernel/lisp/builtin.c). The functions that only read a package
+    answer as for an empty package.
+  - The reader signals a READER-ERROR when `*package*` is a deleted
+    package, and sets the variable to COMMON-LISP-USER, as SBCL does.
+- **`~E` with a width writes the digits of a small float** (2026-12-24,
+  version 0.0.333). With a width and no number of digits, `~E` wrote
+  zeros for a float below 0.1. Issue #638.
+  - `fraction-text` (lisp/format.lisp) counts the position of the last
+    digit from the first digit of such a float.
+    `(format nil "~7e" 5.0e-17)` is `"5.0e-17"`.
+  - SBCL writes the zeros. The host tests hold such a float against its
+    own value, and not against SBCL.
+- **A condition type that is defined again gets its new parents**
+  (2026-12-24, version 0.0.334). The class of the type kept the parents
+  of the first DEFINE-CONDITION. A handler and a method then went by the
+  old parents. Issue #639.
+  - DEFINE-CONDITION gives the class of the type its new parents, and
+    the conditions below it follow (lisp/clos.lisp).
+  - Checks, for these 20 entries: the self-test has 11 more texts.
+    tools/language.txt has 14 new entries, tools/objects.txt has four
+    and tools/session.txt has 43. The host tests have 330 more checks.
+  - All 20 entries together: `make test` passes with 25 boots in 1,246
+    s. The host tests have 146,879 checks. The ANSI suite passes 21,931
+    of 21,953 tests in the container: 0 tests pass that did not, and 0
+    no longer pass. These changes are not for the suite.
+  - I put 87 errors into the new code, one at a time. The first run
+    found 77 of 85. The other eight showed two things. A synonym stream
+    and a two-way stream had the correct column before 0.0.330. And a
+    broadcast stream asked its last stream, where SBCL asks its streams
+    in their order. I corrected the code and the texts. I added three
+    entries of tools/language.txt, two of tools/session.txt and five
+    host checks, and two more errors. The checks find all 87.
+  - The checks found five more defects of my first versions. The
+    evaluator took a DEFUN of `(setf car)` that the compiler refused.
+    `%system-name-p` came after its first use in lisp/boot.lisp. Two
+    older self-test texts used a deleted package. A name of a self-test
+    text in COMMON-LISP-USER stopped the boot. And `make site` found a
+    second `id="kinds"` in the manual.
+  - Settings had no wheel in my first version. I found that when I
+    wrote the entry of 0.0.318.
+  - A copy of Julio's machine disk accepts 0.0.334 as an upgrade from
+    0.0.206. `/home/init.lisp` loads 3 forms and `/home/defined.lisp`
+    loads 61 forms, and the 13 Lisp files on the two disks load.
+  - The first x86_64 boot is 124 s on the Mac, and 106 s with 0.0.314.
+    The 43 new entries of the first session are the difference: with a
+    session of one entry, that boot is 47 s, and 46 s with 0.0.314. The
+    two halves of the GC stress boot are 113 s and 71 s, and 111 s and
+    71 s with 0.0.314. Emulated, 500 collections are 2,540 to 2,560 ms,
+    and 2,560 to 2,600 ms with 0.0.314.
+  - The kernels that check themselves pass on the Mac: `make sanitize`,
+    `make test-x86_64 SANITIZE=undefined` and
+    `make test-aarch64-gic2 SANITIZE=undefined`.
+  - The first load of Quicklisp ran in the program that answers the
+    ANSI suite, with the files in a folder of the Mac. No ClaraOS
+    machine asked a host of Quicklisp.
+- **Quicklisp runs on ClaraOS, as a package** (2026-12-24, issue #358;
+  the system is as it was). The first load of 0.0.315 was a trial with
+  stand-ins. This is the port. Julio decided its scheme: HTTPS for each
+  address, and plain HTTP only by a variable.
+  - `(clara.parker:install "quicklisp")` installs the package, and
+    `asdf` with it. `(clara.quicklisp:install)` installs Quicklisp in
+    `/home/quicklisp/`. `(ql:quickload "alexandria")` fetches a library
+    and loads it.
+  - The package has no copy of Quicklisp. It fetches the quickstart file
+    by HTTPS, and loads it only when its SHA-512 is the one that the
+    package knows.
+  - Quicklisp writes its addresses with `http://`. The package asks each
+    of them by HTTPS. `clara.quicklisp:*plain-http*` names the hosts
+    that plain HTTP is for, and it is empty.
+  - Each new world loads the client from the disk. The system does not
+    change, so its version stays 0.0.334.
+  - A trial by hand asked the hosts themselves, by Julio's word for
+    that one trial (2026-12-24). A ClaraOS machine on the Mac installed
+    Quicklisp from `beta.quicklisp.org` in 3 s, and it loaded
+    alexandria. It installed Ultralisp from `dist.ultralisp.org`, and
+    it loaded split-sequence from that dist. The machine made 13
+    connections to the two hosts, each one by HTTPS. A second start
+    loaded the two libraries from the disk in 2 s.
+  - What stays: the first `quickload` after the installation of a dist
+    takes about one minute (#681). The client makes its index of the
+    dist then. No test has a second dist.
+  - Checks: the host tests have 12 new checks, with a quickstart file
+    and a client of their own. tools/network.txt has six new entries.
+    The network boot installs the package from the web server of the
+    test, fetches by the rule, and takes the package out again. The
+    manual has a section "Quicklisp".
+  - A trial by hand ran the full installation in a kernel. It used the
+    web server of the test with a copy of the files of Quicklisp. The
+    installation took 2 s. The first `quickload` took 69 s, and the
+    next one took 1 s. A second start loaded the client from the disk.
+    No request left the Mac.
+  - `make test` passes with 25 boots in 1,252 s. The host tests have
+    146,891 checks. I put 45 errors into the package, one at a time.
+    The first run found 44. No check had a second installation after
+    one that failed. I added that check, and the second run found all
+    45.
+  - CI on the first commit passed, 14 checks of 14. In the kernel that
+    checks itself, the boot with a collection at the safe points of
+    compiled code took 3,166 s of its 4,200 s. On main it took 1,234 s.
+    The runner made the difference. The two boots differ by 242
+    collections in 47,948. The compiler compiled itself in 17.7 s
+    there, and in 8.7 s on main.
 
 Infrastructure, for sessions with budget left over:
 

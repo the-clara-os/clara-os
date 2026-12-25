@@ -2808,6 +2808,84 @@ Rules:
   SXHASH has a mode of its own in `hash` (`HASH_SXHASH`, builtin.c),
   and a hash table does not use it. A table keeps two symbols of one
   name and the two zeros apart.
+- The self-test's own package is the system's (`CLARA.SELF-TEST`), so a
+  name that a text defines there is a name of the system's. TRACE
+  refuses a function of the system's, and DEFUN refuses `(setf name)`
+  for a place of the system's (issues #577 and #277). A text that
+  needs a name of a program's own writes it in no package: one time
+  with a label of the reader, `#1=#:name`, and then as `#1#`. Such a
+  text does not put its names into COMMON-LISP-USER. A function that
+  stays there
+  is one that the evaluator walks, and the boot stops with "functions
+  and macros are still the evaluator's to walk".
+- A function `(setf name)` for a place of the system's is refused
+  (issue #277, 0.0.324). `%own-place-p` (lisp/boot.lisp) is the one
+  test. The evaluator asks it in `define` and `local_functions`
+  (`place_of_its_own`, eval.c), the compiler in `function-name`, and
+  the object system in `refuse-function`. `%system-name-p` stands
+  before it in the file, because the evaluator calls it at the first
+  `(defun (setf ...))` of lisp/boot.lisp. A place that no function
+  writes says "the function (SETF NAME) is not defined", an
+  UNDEFINED-FUNCTION (issue #276, 0.0.323).
+- What the compiler does at a DEFUN, the evaluator does too. The
+  program that answers the ANSI suite walks a DEFUN that is typed at
+  it, and a kernel compiles one. A DEFUN of a traced name calls
+  `%retraced` from `define` (eval.c) and from the form that `c-defun`
+  makes (issue #577, 0.0.331). The check of a clause of HANDLER-CASE is
+  in `sf_handler_case` and in `c-handler-case`, with the same words
+  (issue #465, 0.0.328).
+- SBCL loads lisp/compiler.lisp, lisp/clos.lisp and lisp/format.lisp
+  in the host tests. A call there of a function of this system's
+  COMMON-LISP package, such as `cl::%own-place-p`, is behind `#+clara`:
+  the package lock of SBCL refuses the name.
+- A deleted package (issue #622, 0.0.332). `live` (builtin.c) signals
+  the PACKAGE-ERROR for the functions that change a package or find a
+  name in it. A function that only reads a package answers as for an
+  empty one. The reader refuses to read a name into a deleted
+  `*package*` and sets the variable to COMMON-LISP-USER (read.c). A
+  text or an entry that asks FIND-SYMBOL of a deleted package gets the
+  error.
+- `~E` with a width and no number of digits writes the digits of a
+  float below 0.1, where SBCL writes zeros (issue #638, 0.0.333). The
+  host tests hold such a float against its own value (`exact-of`). The
+  pieces that chance writes keep floats below 0.1 out of `~E` with a
+  width only. It is the second place where FORMAT and SBCL differ,
+  after #635.
+- A condition type that is defined again (issue #639, 0.0.334).
+  SBCL refuses to make a condition of a type below it, "obsolete
+  structure". An entry about the conditions below goes into
+  tools/session.txt, and tools/language.txt asks only about the type
+  itself.
+- The kinds of a text (issue #106, 0.0.316). `scan` (lisp/syntax.lisp)
+  is the one pass that finds the parentheses and the kinds. The host
+  tests hold it against the reader of SBCL (`read-kinds`,
+  `scanned-kinds`). A new kind gets its entry in `*tints*`, in `*kinds*`
+  of the tests and in `editor-tints`, which every check of Emma's
+  window uses.
+- Presses and the wheel (issues #158, #149 and #134, 0.0.317 and
+  0.0.318). The window manager counts the presses (`count-press`) with
+  the time of `milliseconds`. The host tests give that time themselves
+  (`*now*`, `*press-gap*`): two presses of one check are a double click
+  only when the check wants one. A window gets `(:click x y count)`
+  and `(:wheel steps)` when it asked with `:click` and `:wheel`. An
+  application that has something to move takes the wheel. One step is
+  three rows in a terminal and Emma, six lines in Ares, and one line
+  of the selection in Jaid, Parker and Settings. In a session,
+  `^M mouse_move 0 0 1` is one step of the wheel away from the hand.
+- The list of applications has categories (issue #104, 0.0.319).
+  `*menu*` is T, or the name of the category whose applications show.
+  The desk of the host tests has no categories (`new-desk`,
+  `:categories`), so the older checks see the flat list. A session
+  that launches an application goes through its category: the pointer
+  on the line of the category, then the press on the application.
+- The Console (issue #245, 0.0.320). The ring of the kernel
+  (`g_log`, console.c) has each byte that `put_char` sends.
+  lisp/console.lisp tells it the text that the Lisp side sends by
+  itself (`clara.unsafe:note-console`). A new path to the serial port
+  tells the ring too, or the window does not show its text.
+- tools/boottest.sh does not build. `make all` in the tree comes
+  before a boot by hand, or the boot answers with the kernel of the
+  last build.
 - Method combinations (Julio's issue #68; DESIGN.md has what was
   decided). A generic function keeps the name of its combination and
   what DEFGENERIC wrote after it (`combination`, `options`), and the
@@ -2924,9 +3002,10 @@ Rules:
   calls the symbol when the name has one as the form is expanded, also
   when it has no function yet, so that a function of FLET's is called;
   and has `%setf-function` look for it when the form runs otherwise,
-  with the error that an unknown place always had. So a text of the
-  self-test whose answer is that error uses a name that no other text
-  writes as `(setf name)`. FBOUNDP makes no symbol. DEFSETF comes first:
+  with the error of a call of a function that is not defined. The two
+  paths say the same from 0.0.323 (issue #276): "the function (SETF
+  NAME) is not defined", an UNDEFINED-FUNCTION with that name.
+  FBOUNDP makes no symbol. DEFSETF comes first:
   a reader with a writer of that kind never gets as far. After it comes
   the table of the places that are the car or the cdr of what another
   reader gives (`%inside`, lisp/boot.lisp): the names from CAAR to
@@ -4846,6 +4925,34 @@ Rules:
   - tools/network.txt installs the package from the web server of the test.
     It loads a system with a dependency from `/home/common-lisp/`, and it
     takes the package out again before the upgrade.
+- Quicklisp is the package `quicklisp` (packages/quicklisp, for issue
+  #358). DESIGN.md has the decisions. The repository has no file of
+  Quicklisp, and none goes in.
+  - `(clara.quicklisp:install)` fetches the quickstart file and loads it
+    only when its SHA-512 is `*quickstart-sum*`. For a new quickstart
+    file, change the sum and give packages/quicklisp/package a new
+    version.
+  - Each address of Quicklisp goes by HTTPS (`clara.quicklisp:address`).
+    Plain HTTP is only for the hosts of `clara.quicklisp:*plain-http*`,
+    and that list is empty. This is Julio's decision of 2026-12-24. Do
+    not change the default.
+  - The client learns ClaraOS from `local-init/clara.lisp` in its own
+    directory. That file calls `clara.quicklisp:adopt`, which loads
+    client.lisp of the package. A method in client.lisp is for a
+    function of the client whose default does not work on ClaraOS.
+  - The package's file reads and writes with `clara.fat` and
+    `clara.unsafe`, and not with OPEN. The host tests have a made-up
+    disk, and `clara.quicklisp::*load*` is their function that reads it.
+  - No test asks a host of Quicklisp. The host tests have a quickstart
+    file and a client of their own (lisp/host/tests.lisp, "Quicklisp").
+    tools/network.txt installs the package from the web server of the
+    test, and fetches from that server by the rule. A trial of the full
+    installation by hand uses that server with a copy of the files of
+    Quicklisp. In that copy, each address leads to a name that ends in
+    `.test`.
+  - A trial by hand against the hosts of Quicklisp or Ultralisp needs
+    Julio's word each time. Julio permitted one trial on 2026-12-24,
+    and DESIGN.md has the results.
 - Ares, the web browser (lisp/ares.lisp, the package CLARA.ARES, Julio's
   issue #44; DESIGN.md has what was decided). It is an application in a
   file, installed by the last lines of lisp/terminal.lisp like Emma, so
@@ -5054,12 +5161,14 @@ Rules:
   nothing points to them any more. The five that the substrate holds in
   `lisp_roots` are refused, and so is one that another package uses. An
   object of a deleted package is still a package, so whatever has one in a
-  variable, a thread whose `*package*` it is, goes on as before. It has
+  variable can ask about it. It has
   no name and no nicknames from 0.0.238. PACKAGE-NAME gives NIL, and a
   program can use that as the indication. The symbols that had their
   home there have no home package (`lisp_disown`, symbol.c), and the
-  printer writes `#<PACKAGE (deleted)>`. The functions that accept a
-  package continue to accept it (issue #622).
+  printer writes `#<PACKAGE (deleted)>`. From 0.0.332 (issue #622), the
+  functions that change a package or find a name in it refuse it, and
+  the reader reads no name into it: a thread whose `*package*` it is
+  gets a READER-ERROR, and COMMON-LISP-USER for its package.
 - MAKE-PACKAGE and DELETE-PACKAGE are functions of lisp/boot.lisp that
   call the primitives `%make-package` and `%delete-package`. Each gives
   a CONTINUE restart with its PACKAGE-ERROR (issue #605). DEFPACKAGE

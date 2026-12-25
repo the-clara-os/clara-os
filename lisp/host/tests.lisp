@@ -103,6 +103,8 @@
 (load-source "lisp/settings.lisp")
 (load-source "lisp/sara.lisp")
 (defvar *defined-applications* clara.windows::*applications*) ; what the files defined, for the tests to put back
+(defvar *defined-categories* clara.windows:*categories*)      ; the categories that the system comes with: the desks of
+(setq clara.windows:*categories* nil)                         ;   the tests have the ones that a test gives them
 (defvar *defined-commands* clara.windows::*commands*)
 ;; The window manager's clock has a thread that tells the time every second.
 ;; A thread that woke by itself in the middle of a test would draw on its
@@ -3216,6 +3218,21 @@
           (unless (rounds-up-p number)
             (return number)))))
 
+;; A float for ~E in a field with no count of digits: one that is zero, or
+;; 0.1 or more. SBCL writes zeros for a float below that, and
+;; lisp/format.lisp writes its digits (issue #638). The checks where
+;; lisp/format.lisp is asked alone have the floats below 0.1.
+(defun any-float-for-a-field ()
+  (loop (let ((number (any-float-with-a-power)))
+          (when (or (zerop number) (>= (abs number) 1/10))
+            (return number)))))
+
+;; Do the parameters of a float directive say a width and no count of digits?
+(defun field-alone-p (parameters)
+  (let ((comma (position #\, parameters)))
+    (and (plusp (length parameters)) (digit-char-p (char parameters 0))
+         (or (null comma) (= (1+ comma) (length parameters)) (char= (char parameters (1+ comma)) #\,)))))
+
 ;; The parameters of such a directive: each is there or left out, and the
 ;; ones after the last that is there are not written.
 (defun float-parameters (&rest parameters)
@@ -3338,11 +3355,11 @@
                              (format nil "~~~A~A$" (float-parameters (chance 5) (chance 4) (chance 14) (any-pad))
                                      (one-of "" "" ":" "@" ":@")))
                          (lambda () (list (any-float)))))
-      (21 (control-piece (format nil "~~~A~A~A"
-                                 (float-parameters (chance 16) (chance 8) (1+ (chance 3)) (- (chance 7) 3) (any-pad) (any-pad)
-                                                   (one-of "'e" "'x"))
-                                 (one-of "" "" "@") (one-of "e" "g"))
-                         (lambda () (list (any-float-with-a-power)))))
+      (21 (let* ((parameters (float-parameters (chance 16) (chance 8) (1+ (chance 3)) (- (chance 7) 3) (any-pad) (any-pad)
+                                               (one-of "'e" "'x")))
+                 (alone (field-alone-p parameters)))
+            (control-piece (format nil "~~~A~A~A" parameters (one-of "" "" "@") (one-of "e" "g"))
+                           (lambda () (list (if alone (any-float-for-a-field) (any-float-with-a-power)))))))
       ((0 1 2) (control-piece (one-of "" " " ", " "ab" "x-y" "Tab" "  " "one two" "A" (string #\Newline) ": " "!")))
       (3 (with-object (format nil "~~~A~A" (any-modifiers) (one-of "a" "s" "A" "S"))))
       (4 (with-object (format nil "~~~D~A~A" (chance 12) (any-modifiers) (one-of "a" "s"))))
@@ -3427,11 +3444,30 @@
   ;; SBCL stays the second opinion for such a float: the text is the one that SBCL writes for the power
   ;; of ten itself. Chance writes floats near a power of ten and the parameters, and each text is the
   ;; text of SBCL for the float, or for the power of ten when the two texts of SBCL are one number.
+  ;; ~E of a float below 0.1 in a field with no count of digits (issue #638): lisp/format.lisp counts the
+  ;; digits from the first digit of the float, and SBCL counts them from the point and writes zeros. The
+  ;; field has the digits that it has room for, and the float's own when those are fewer.
+  (check "5.0e-17|4.31e-17|5.0e-3|5.e-2|1.2346e-4|1.0e-10|12.3e-4|0.123e-2|.0123e-1| +8.01d-11"
+         (ours "~7e|~8e|~6e|~5e|~9e|~7e|~7,,,2e|~8,,,0e|~8,,,-1e|~10@e" 5.0e-17 4.31e-17 5.0e-3 0.05 0.000123456 1.0e-10
+               0.00123 0.00123 0.00123 8.01d-11))
   (when *sbcl-writes-floats-as-followed*
-    (let ((*chance* 20261223) (raised 0) (fixed 0))
+    (check "00000000000000000.e-17|000.e-3|10.e-2" (format nil "~7e|~6e|~5e" 5.0e-17 5.0e-3 0.05)))
+  (when *sbcl-writes-floats-as-followed*
+    (let ((*chance* 20261223) (raised 0) (fixed 0) (alone 0))
       (flet ((number-of (text float)
                (let ((*read-default-float-format* (if (typep float 'double-float) 'double-float 'single-float)))
-                 (read-from-string text))))
+                 (read-from-string text)))
+             ;; The number that a text of ~E says, to the last digit, and the half of what its last digit counts.
+             (exact-of (text)
+               (let* ((start (position-if (lambda (character) (or (digit-char-p character) (char= character #\.))) text))
+                      (mark (position-if #'alpha-char-p text))
+                      (point (position #\. text))
+                      (digits (remove #\. (subseq text start mark)))
+                      (after (- mark point 1))
+                      (power (parse-integer text :start (1+ mark)))
+                      (unit (expt 10 (- power after))))
+                 (values (* (if (find #\- text :end start) -1 1) (if (string= digits "") 0 (parse-integer digits)) unit)
+                         (/ unit 2)))))
         (dotimes (i 4000)
           (let* ((x (* (if (zerop (chance 4)) -1 1)
                        (float (* (+ (* (1- (expt 10 (chance 6))) 1000) (1+ (chance 999))) (expt 10 (- (chance 40) 20)))
@@ -3450,7 +3486,15 @@
                  (as-e (format nil "~~~{~@[~D~]~^,~}~Ae" (append parameters (list (or k 1))) at))
                  (ours (ours control x)))
             (incf *checks*)
-            (cond ((and general (<= 0 (- d power) d))
+            (cond ((and w (null d) (minusp power))
+                   ;; Such a float is asked of lisp/format.lisp alone: the text is the float, rounded at the
+                   ;; last digit that the text has, and a float that is no zero is not written as zeros.
+                   (incf alone)
+                   (multiple-value-bind (said half) (exact-of ours)
+                     (unless (and (/= said 0) (<= (abs (- said (rational x))) (* half 1001/1000)))
+                       (failed "~S of ~S:~%   lisp/format.lisp makes ~S, which is not the float as far as its digits go"
+                               control x ours))))
+                  ((and general (<= 0 (- d power) d))
                    (incf fixed)
                    (unless (equal ours (format nil control x))
                      (failed "~S of ~S:~%   lisp/format.lisp makes ~S~%   and SBCL ~S" control x ours (format nil control x))))
@@ -3464,7 +3508,7 @@
                        (failed "~S of ~S:~%   lisp/format.lisp makes ~S~%   SBCL makes ~S, and ~S of ~S"
                                control x ours theirs of-ten ten))))))))
       ;; Many of them round up, and many do not.
-      (check '(t t) (list (< 400 raised 3000) (> fixed 80))))))
+      (check '(t t t) (list (< 400 raised 3000) (> fixed 80) (> alone 60))))))
 
 ;; Ten thousand of them. Where one side refuses, the other has to.
 (let ((*chance* 20261125) (*print-pretty* nil) (refused 0) (longest 0))
@@ -6322,6 +6366,28 @@
     (check '((0 249 0) t) (events tablet (second vdevs) 3 1 600 0 0 0))
     (check '((0 0 0) t) (events tablet (second vdevs) 3 1 -5 0 0 0))     ; a tablet that counts past its own ends
     (check '((10 0 0) t) (events mouse (first vdevs) 2 0 10 0 0 0))     ; and the mouse goes on from where the pen was
+    ;; The wheel of a mouse turns for a function (Julio's issue #134): it hears the
+    ;; steps of a report as one number, above zero for a wheel that turns away from
+    ;; the hand, after the move of the same report. A tablet has a wheel too. A
+    ;; wheel moves no pointer, so nobody who waits for the pointer is woken, and a
+    ;; wheel that turns for no function turns for nobody. A function that fails is
+    ;; said, and the wheel goes on.
+    (let ((turned nil))
+      (check '((10 0 0) nil) (events mouse (first vdevs) 2 8 1 0 0 0))
+      (clara.input:send-wheel-to (lambda (steps) (push steps turned)))
+      (clara.input:send-pointer-to (lambda (x y buttons) (push (list x y buttons) turned)))
+      (check '((10 0 0) nil) (events mouse (first vdevs) 2 8 1 0 0 0))
+      (check '((10 0 0) nil) (events mouse (first vdevs) 2 8 -1 2 8 -1 0 0 0))
+      (check '((12 0 0) t) (events mouse (first vdevs) 2 8 3 2 0 2 0 0 0))
+      (check '((12 0 0) nil) (events tablet (second vdevs) 2 8 -1 0 0 0))
+      (check '((10 0 0) t) (events mouse (first vdevs) 2 0 -2 0 0 0))
+      (check '((10 0 0) -1 3 (12 0 0) -2 1) turned)
+      (clara.input:send-wheel-to (lambda (steps) (error "no wheel like ~D" steps)))
+      (check (format nil "input: what was typed or pointed at came to nothing: no wheel like 1~%")
+             (with-output-to-string (*standard-output*)
+               (check '((10 0 0) nil) (events mouse (first vdevs) 2 8 1 0 0 0))))
+      (clara.input:send-wheel-to nil)
+      (clara.input:send-pointer-to nil))
     ;; The pointer can be sent to a function, which is told of every change
     ;; of it, and before whoever waits for the event is. A function that
     ;; fails is said, and the pointer goes on.
@@ -8523,6 +8589,202 @@
   (check nil (clara.syntax:color 0)))
 (check '(nil nil) (list (clara.syntax:color -1) (clara.syntax:color "deep")))
 
+;; What a text of Lisp is made of (Julio's issue #106): a string, a comment,
+;; a keyword, and the name of a form that has a body are pieces of a kind,
+;; each with a colour of its own. SBCL's reader is the second opinion on
+;; where they are, behind a table of its own: every thing of the text is
+;; read by itself, and where it began and ended is what is held against
+;; SCAN. A string and a comment note themselves; a name is a keyword by its
+;; colon, and the name of a form by standing right behind the parenthesis of
+;; a list that is no vector and is not quoted.
+(defvar *pieces* nil)        ; what the reader has met, the last first: (start end kind)
+(defvar *kinds-text* "")     ; the text that it reads
+(defvar *thing-before* nil)  ; (what . end) of the thing that was read before the one that is being read
+(defvar *thing-read* nil)    ; what the thing was that a macro of the table read last: READ itself says NIL of all
+
+;; The things of STREAM up to its end, or up to the closing parenthesis of
+;; a list when CLOSING. HEAD is where the first thing has to begin for it to
+;; be the name of a form, or NIL when it cannot be one.
+(defun kinds-things (stream closing head)
+  (let ((previous nil))
+    (loop
+      (let ((c (peek-char t stream nil nil closing)))  ; a list is read inside another read
+        (cond ((null c)
+               (if closing (error 'end-of-file :stream stream) (return)))
+              ((char= c #\))
+               (read-char stream)
+               (when closing (return)))
+              ((and (char= c #\.)
+                    (let ((next (and (< (1+ (file-position stream)) (length *kinds-text*))
+                                     (char *kinds-text* (1+ (file-position stream))))))
+                      (or (null next) (find next (format nil " ()~%")))))
+               (read-char stream))             ; the dot of a dotted list
+              (t
+               (let* ((start (file-position stream))
+                      (lead (char *kinds-text* start))
+                      (what (let ((*thing-before* previous))
+                              (setq *thing-read* nil)
+                              ;; A name that its text ends in the middle of, between two bars, is a keyword
+                              ;; as far as it goes, and no form.
+                              (handler-case (read-preserving-whitespace stream t nil closing)
+                                (end-of-file (condition)
+                                  (when (and (null *thing-read*) (char= lead #\:))
+                                    (push (list start (length *kinds-text*) :keyword) *pieces*))
+                                  (error condition)))
+                              *thing-read*))
+                      (end (file-position stream)))
+                 (cond (what)                  ; a string, a comment, a list or a quote, which noted itself
+                       ((char= lead #\:)
+                        (push (list start end :keyword) *pieces*))
+                       ((and (eql start head) (not (find lead "(\"'`,#;|\\"))
+                             (clara.syntax::body-after (clara.syntax::bare-name *kinds-text* start end)))
+                        (push (list start end :form) *pieces*)))
+                 (setq previous (cons what end)
+                       head nil))))))))
+
+(defvar *kinds*
+  (let ((table (copy-readtable nil)) (standard (copy-readtable nil)))
+    (set-macro-character #\" (lambda (stream character)
+                               (let ((start (1- (file-position stream))))
+                                 (handler-case (funcall (get-macro-character #\" standard) stream character)
+                                   (end-of-file (condition)
+                                     (push (list start (length *kinds-text*) :string) *pieces*)
+                                     (error condition)))
+                                 (push (list start (file-position stream) :string) *pieces*)
+                                 (setq *thing-read* :string)))
+                         nil table)
+    (set-macro-character #\; (lambda (stream character)
+                               (declare (ignore character))
+                               (let ((start (1- (file-position stream))))
+                                 (multiple-value-bind (line no-end) (read-line stream nil "")
+                                   (declare (ignore line))
+                                   (push (list start (- (file-position stream) (if no-end 0 1)) :comment) *pieces*)))
+                               (setq *thing-read* :comment))
+                         nil table)
+    (set-dispatch-macro-character #\# #\| (lambda (stream character argument)
+                                            (let ((start (- (file-position stream) 2)))
+                                              (handler-case (funcall (get-dispatch-macro-character #\# #\| standard)
+                                                                     stream character argument)
+                                                (end-of-file (condition)
+                                                  (push (list start (length *kinds-text*) :comment) *pieces*)
+                                                  (error condition)))
+                                              (push (list start (file-position stream) :comment) *pieces*)
+                                              (setq *thing-read* :comment)))
+                                  table)
+    (set-macro-character #\( (lambda (stream character)
+                               (declare (ignore character))
+                               (let ((open (1- (file-position stream))))
+                                 (kinds-things stream t (and (not (and *thing-before* (eq (car *thing-before*) :quote)
+                                                                       (= (cdr *thing-before*) open)))
+                                                             (1+ open)))
+                                 (setq *thing-read* :list)))
+                         nil table)
+    (set-dispatch-macro-character #\# #\( (lambda (stream character argument)
+                                            (declare (ignore character argument))
+                                            (kinds-things stream t nil)
+                                            (setq *thing-read* :list))
+                                  table)
+    ;; A closing parenthesis that nothing opens is passed over, and what stands before a thing to quote it, to
+    ;; label it or to read it in another way is a thing by itself here: the thing after it is read by whoever reads on.
+    (set-macro-character #\) (lambda (stream character) (declare (ignore stream character)) (setq *thing-read* :other))
+                         nil table)
+    (set-macro-character #\' (lambda (stream character) (declare (ignore stream character)) (setq *thing-read* :quote))
+                         nil table)
+    (dolist (prefix '(#\` #\,))
+      (set-macro-character prefix (lambda (stream character) (declare (ignore stream character)) (setq *thing-read* :other))
+                           nil table))
+    (dolist (sub '(#\' #\+ #\- #\. #\= #\# #\A #\a))
+      (set-dispatch-macro-character #\# sub (lambda (stream character argument)
+                                              (declare (ignore stream character argument))
+                                              (setq *thing-read* :other))
+                                    table))
+    table))
+
+;; Pieces in their order, with two of one kind that touch as one: SCAN
+;; gives them so, since both are drawn in one colour.
+(defun joined-pieces (pieces)
+  (let ((joined nil))
+    (dolist (piece (sort (copy-list pieces) #'< :key #'first) (nreverse joined))
+      (if (and joined (= (second (car joined)) (first piece)) (eq (third (car joined)) (third piece)))
+          (setf (car joined) (list (first (car joined)) (second piece) (third piece)))
+          (push piece joined)))))
+
+;; What SBCL's reader makes of the pieces of TEXT, in their order, or
+;; :NO-LISP when it refuses the text for something else than its end.
+(defun read-kinds (text)
+  (let ((*pieces* nil) (*kinds-text* text) (*thing-before* nil) (*read-suppress* t) (*readtable* *kinds*))
+    (with-input-from-string (in text)
+      (handler-case (handler-bind ((warning #'muffle-warning))
+                      (kinds-things in nil nil))
+        (end-of-file () nil)
+        (error () (setq *pieces* :no-lisp))))
+    (if (listp *pieces*)
+        (joined-pieces *pieces*)
+        *pieces*)))
+
+;; And what SCAN makes of them.
+(defun scanned-kinds (text &optional state)
+  (let ((pieces nil))
+    (clara.syntax:scan text state :text nil (lambda (start end kind) (push (list start end kind) pieces)))
+    (joined-pieces pieces)))
+
+(check '((7 12 :string) (14 19 :comment)) (scanned-kinds "(print \"one\") ; two"))
+(check '((1 6 :form) (18 28 :string) (31 34 :comment))
+       (scanned-kinds "(defun f (&key (a \"a ; \\\" b\")) ; c"))
+(check '((0 9 :comment) (11 14 :form) (23 25 :keyword) (26 32 :comment))
+       (scanned-kinds (format nil "#| a ; |# (let ((a 1)) :k ; (let~%(b))")))
+;; The name of a form is the first thing of its list, right behind the
+;; parenthesis: in small or in capital letters, with its package or without.
+;; A list that is quoted and the vector of #( ) begin with no form, and a
+;; name that is no first thing is no form.
+(check '((1 5 :form) (7 14 :form) (23 37 :form) (44 54 :form) (59 65 :form))
+       (scanned-kinds "(WHEN (cl:when x) let (with-open-file (in) (clara:do-x) #'(lambda (x)) '(let) #(let) (1+ 2) ( let) (list let))"))
+(check '((11 14 :form) (17 22 :form)) (scanned-kinds "'(defun) `(let) (progn"))
+;; A keyword is a name that begins with a colon. A colon inside a name, a
+;; name between bars, the character of #\ and a name of no package are none.
+(check '((0 2 :keyword) (7 13 :keyword) (28 30 :keyword))
+       (scanned-kinds ":a a:b :|c d| |:e| #\\: #:f (:g)"))
+;; A string and a comment that go on from the text before, and on after this one.
+(let ((in-string (clara.syntax:scan "(a \"b" nil 0 nil)) (in-comment (clara.syntax:scan "#| a" nil 0 nil)))
+  (check '(((0 2 :string) (3 5 :keyword) (6 9 :string)) ((0 4 :comment) (5 7 :keyword)) ((0 4 :comment)))
+         (list (scanned-kinds "c\" :d \"e " in-string) (scanned-kinds " b|# :c" in-comment) (scanned-kinds "more" in-comment))))
+;; And SBCL's reader says the same: of texts that were written to be hard,
+;; and of a few thousand that are made of the pieces that matter, as they
+;; come.
+(dolist (text (list "(a (b) c)" (format nil "(a \"(\" ;)~% b)") "#\\( (x #\\) y)" "(a |b (| c)" "#| ( |# (x)" ")) ("
+                    "(a #| b #| c |# ( |# d)" "'(a . b) `(c ,@(d))" "#(1 2) #'(lambda ())" "(\\( a)" "a#|b (|"
+                    (format nil "(defun f (x)~%  (+ x 1))") "(a #\\Space) (#\\a)" "(a \"b\\\\\" c)" "(#2A((1) (2)) #1=(a) #1#)"
+                    "(a #|b|#) #||# (c)" "(|a\\|(| b)" "(a;b" "#|(" "\"(" "#\\"
+                    "(defun f (&key a) (list :a a)) ; done" "'(let) (let) #(let) `(let ,(when a) ,@(unless b))"
+                    "(cl:defun |let| :k|e y| (when) #'(lambda (x) :y))" (format nil "(let ((a \"x~%y\")) ; c~%  #| d~% e |# :f)")
+                    "#+sbcl (when :a) #-(or) (with-x) #.(do-it) (:k let) (let" "(\"a\" let) (; c" "(when\"a\"when;c"))
+  (check (read-kinds text) (scanned-kinds text)))
+(let ((state (sb-ext:seed-random-state 11)) (compared 0) (apart nil)
+      ;; A # stands here only where it says what the next character is: #x:y is no Lisp, and what a name is
+      ;; that follows such a letter is nobody's to say.
+      (parts (vector "(" ")" "(" ")" " " " " "a" ":k" "let" "defun" "do-x" "cl:when" "1" "\"" ";" "#|" "|#" "'" "`" ","
+                     "|" "\\" "#'" "#(" (string #\Newline) "x:y" "(let" "(a")))
+  (dotimes (round 6000)
+    (let ((text (apply #'concatenate 'string
+                       (loop repeat (1+ (random 10 state)) collect (svref parts (random (length parts) state))))))
+      (let ((read (read-kinds text)))
+        (unless (eq read :no-lisp)
+          (incf compared)
+          (unless (equal read (scanned-kinds text))
+            (push text apart))))))
+  (check '(nil t) (list (subseq apart 0 (min 3 (length apart))) (> compared 3000))))
+;; The colours of the kinds: each is a pixel, a kind that has none is drawn like any other text, and so is
+;; every kind when the variable holds no list.
+(check (list (clara.draw:color 241 250 140) (clara.draw:color 123 136 176) (clara.draw:color 189 147 249)
+             (clara.draw:color 139 233 253) nil)
+       (list (clara.syntax:tint :string) (clara.syntax:tint :comment) (clara.syntax:tint :keyword) (clara.syntax:tint :form)
+             (clara.syntax:tint :name)))
+(let ((clara.syntax:*tints* '((:string 1 2 3) (:comment 256 0 0) (:keyword . "red"))))
+  (check (list (clara.draw:color 1 2 3) nil nil nil)
+         (list (clara.syntax:tint :string) (clara.syntax:tint :comment) (clara.syntax:tint :keyword) (clara.syntax:tint :form))))
+(let ((clara.syntax:*tints* nil))
+  (check '(nil nil) (list (clara.syntax:tint :string) (clara.syntax:tint :form))))
+
 ;;; The listener, on strings.
 
 (defun listen-to (text)
@@ -9147,9 +9409,16 @@
              (return t))
            (sleep (if (< look 200) 0.001 0.005))))
 
+;; Two presses of a test are no double click (Julio's issues #149 and #158):
+;; the window manager's clock is this one, which is *PRESS-GAP* milliseconds
+;; later at every press. A test of the double click makes the gap short.
+(defvar *press-time* 0)
+(defvar *press-gap* 10000)
+(setq clara.windows::*now* (lambda () (setq *press-time* (+ *press-time* *press-gap*))))
+
 ;; A machine with a screen, what draws started on it, and the window manager
 ;; as a world has it that never ran one.
-(defun new-desk (&key (width 200) (height 140) applications commands (start t) (machine t) letters (files t) fonts)
+(defun new-desk (&key (width 200) (height 140) applications commands categories (start t) (machine t) letters (files t) fonts)
   (when machine
     (clara.host:reset-machine))
   ;; The letters of the bar, the list and the titles are the console's,
@@ -9178,6 +9447,7 @@
         clara.windows::*arranged* nil
         *bar-clock* nil                        ; no time was told yet on this desk
         clara.windows::*commands* commands
+        clara.windows:*categories* categories
         clara.windows::*applications*
         (mapcar (lambda (application)
                   (if (consp application)
@@ -9313,29 +9583,64 @@
                               ground))))
         (t +paper+)))
 
-;; The launcher's list, when it is open: its names, the applications and
-;; under them the commands, how wide and how high it is, and the row of the
-;; line across where the commands begin, when there are both. NIL when the
-;; list is shut.
+;; The launcher's list, when it is open: its names, which are the
+;; categories that have applications, the applications that are in no
+;; category and under them the commands; how wide and how high it is; the
+;; row of the line across where the commands begin, when there are both;
+;; how many of its first lines are categories, which have a mark; and the
+;; sub-menu that is open: its names, where its corner is, how wide and how
+;; high it is. NIL when the list is shut.
 (defun menu-facts ()
   (and clara.windows::*menu*
        (let* ((applications (clara.windows:applications))
               (commands (clara.windows:commands))
-              (names (append applications commands)))
-         (list names
-               (reduce #'max (mapcar (lambda (name) (+ 16 (label-wide name))) names) :initial-value 112)
-               (* 20 (length names))
-               (and applications commands (+ 20 (* 20 (length applications))))))))
+              (taken nil)
+              (categories (loop for category in (and (listp clara.windows:*categories*) clara.windows:*categories*)
+                                for members = (and (consp category) (stringp (car category))
+                                                   (loop for name in applications
+                                                         when (and (not (member name taken :test #'string=))
+                                                                   (loop for rest = (cdr category) then (cdr rest)
+                                                                         while (consp rest)
+                                                                           thereis (and (stringp (car rest))
+                                                                                        (string-equal (car rest) name))))
+                                                           collect name))
+                                do (setq taken (append members taken))
+                                when members
+                                  collect (cons (car category) members)))
+              (loose (remove-if (lambda (name) (member name taken :test #'string=)) applications))
+              (names (append (mapcar #'car categories) loose commands))
+              (width (reduce #'max (loop for name in names
+                                         for line from 0
+                                         collect (+ 16 (label-wide name) (if (< line (length categories)) 16 0)))
+                             :initial-value 112))
+              (open (and (stringp clara.windows::*menu*) (assoc clara.windows::*menu* categories :test #'string=))))
+         (list names width (* 20 (length names))
+               (and (or categories loose) commands (+ 20 (* 20 (+ (length categories) (length loose)))))
+               (length categories)
+               (and open
+                    (let ((high (* 20 (length (cdr open)))))
+                      (list (cdr open) width
+                            (max 20 (min (+ 20 (* 20 (position open categories))) (- *desk-height* high)))
+                            (reduce #'max (mapcar (lambda (name) (+ 16 (label-wide name))) (cdr open)) :initial-value 64)
+                            high)))))))
 
 ;; What the list puts at a place, by what MENU-FACTS said of it.
 (defun menu-rule (x y facts)
   (and facts
-       (destructuring-bind (names width height line) facts
-         (cond ((not (and (< -1 x width) (<= 20 y (+ 19 height)))) nil)
-               ((or (= x 0) (= x (1- width)) (= y 20) (= y (+ 19 height))) +ink+)
-               ((and line (= y line)) +ink+)
-               ((label-rule (nth (floor (- y 20) 20) names) (- x 8) (mod (- y 20) 20) 20 +ink+ +paper+))
-               (t +paper+)))))
+       (destructuring-bind (names width height line marked sub) facts
+         (or (and sub
+                  (destructuring-bind (members left top wide high) sub
+                    (and (<= left x (+ left wide -1)) (<= top y (+ top high -1))
+                         (cond ((or (= x left) (= x (+ left wide -1)) (= y top) (= y (+ top high -1))) +ink+)
+                               ((label-rule (nth (floor (- y top) 20) members) (- x left 8) (mod (- y top) 20) 20 +ink+ +paper+))
+                               (t +paper+)))))
+             (cond ((not (and (< -1 x width) (<= 20 y (+ 19 height)))) nil)
+                   ((or (= x 0) (= x (1- width)) (= y 20) (= y (+ 19 height))) +ink+)
+                   ((and line (= y line)) +ink+)
+                   ((label-rule (nth (floor (- y 20) 20) names) (- x 8) (mod (- y 20) 20) 20 +ink+ +paper+))
+                   ((and (< (floor (- y 20) 20) marked)
+                         (label-rule ">" (- x (- width 16)) (mod (- y 20) 20) 20 +ink+ +paper+)))
+                   (t +paper+))))))
 
 ;; The edge of WINDOW that a place is on, when its program gives it other
 ;; sizes: :RIGHT for the line down the right-hand side of its frame and the
@@ -10164,6 +10469,121 @@
 (clara.windows:pointer-moved 20 30 0)
 (check t (eventually (lambda () (eq (car *commanded*) 'alone))))
 (check '(nil 0) (list clara.windows::*menu* (wrong-pixels)))
+
+;; Categories (Julio's issue #104). The list has a line for each category
+;; that has applications of the list, with a mark behind its name; then
+;; the applications that are in no category; then the commands. A press on
+;; the line of a category opens its sub-menu beside the list, and so does
+;; the pointer when it moves over that line. A line of the sub-menu
+;; launches its application. An application is in the first category that
+;; names it, in letters of either case, and a category with no application
+;; of the list has no line.
+(new-desk :width 300 :height 220
+          :applications (list (cons "One" (picks 1)) (cons "Two" (picks 2)) (cons "Three" (picks 3)) (cons "Four" (picks 4))
+                              (cons "Five" (picks 5)))
+          :commands (list (cons "Left" (picks 'left)))
+          :categories '(("Odd" "One" "Three") ("None" "Nine") ("Even" "two") ("Again" "One" "Four")))
+(flet ((picked-p (what)
+         (eventually (lambda () (equal *picked* (list what)))))
+       (open-list ()
+         (clara.windows:pointer-moved 5 5 0)
+         (clara.windows:pointer-moved 5 5 1)
+         (clara.windows:pointer-moved 5 5 0))
+       (press-at (x y)
+         (setq *picked* nil)
+         (clara.windows:pointer-moved x y 1)
+         (clara.windows:pointer-moved x y 0)))
+  (check '(("Odd" "Even" "Again" "Five" "Left") (("Odd" "One" "Three") ("Even" "Two") ("Again" "Four")))
+         (list (clara.windows::menu-names)
+               (mapcar (lambda (category)
+                         (cons (car category) (mapcar #'clara.windows::application-name (cdr category))))
+                       (clara.windows::categories))))
+  (open-list)
+  (check '(t 0) (list clara.windows::*menu* (wrong-pixels)))
+  (press-at 20 30)                               ; the line of the first category: its sub-menu, and the list stays
+  (check '("Odd" nil 0) (list clara.windows::*menu* *picked* (wrong-pixels)))
+  (press-at 20 30)                               ; once more: it stays
+  (check '("Odd" 0) (list clara.windows::*menu* (wrong-pixels)))
+  (press-at 130 50)                              ; the second line of the sub-menu
+  (check '(t nil 0) (list (picked-p 3) clara.windows::*menu* (wrong-pixels)))
+  ;; The pointer over the line of a category opens its sub-menu, and over another line of the list shuts it.
+  ;; Over the sub-menu, the desk or the bar it changes nothing.
+  (open-list)
+  (clara.windows:pointer-moved 20 50 0)
+  (check '("Even" 0) (list clara.windows::*menu* (wrong-pixels)))
+  (clara.windows:pointer-moved 20 70 0)
+  (check '("Again" 0) (list clara.windows::*menu* (wrong-pixels)))
+  (clara.windows:pointer-moved 130 75 0)         ; on its sub-menu, which begins at the row of its line
+  (check '("Again" 0) (list clara.windows::*menu* (wrong-pixels)))
+  (press-at 130 75)
+  (check '(t nil 0) (list (picked-p 4) clara.windows::*menu* (wrong-pixels)))
+  (open-list)
+  (clara.windows:pointer-moved 20 50 0)
+  (clara.windows:pointer-moved 20 90 0)          ; the line of an application that is in no category
+  (check '(t 0) (list clara.windows::*menu* (wrong-pixels)))
+  (clara.windows:pointer-moved 20 50 0)
+  (clara.windows:pointer-moved 20 110 0)         ; and the line of a command
+  (check '(t 0) (list clara.windows::*menu* (wrong-pixels)))
+  (clara.windows:pointer-moved 20 50 0)
+  (clara.windows:pointer-moved 200 200 0)        ; the desk,
+  (clara.windows:pointer-moved 200 10 0)         ; and the bar
+  (check '("Even" 0) (list clara.windows::*menu* (wrong-pixels)))
+  (press-at 200 200)                             ; a press beside the list and the sub-menu shuts both
+  (check '(nil nil 0) (list clara.windows::*menu* *picked* (wrong-pixels)))
+  ;; The lines of the list that are no category do what they did.
+  (open-list)
+  (press-at 20 90)
+  (check '(t nil) (list (picked-p 5) clara.windows::*menu*))
+  (open-list)
+  (press-at 20 110)
+  (check '(t nil 0) (list (picked-p 'left) clara.windows::*menu* (wrong-pixels)))
+  ;; A line of the list that is moved is moved in its sub-menu.
+  (open-list)
+  (press-at 20 30)
+  (clara.windows:move-up "Three")
+  (clara.windows:move-up "Three")
+  (check '(("Three" "One") "Odd" 0)
+         (list (mapcar #'clara.windows::application-name (cdr (car (clara.windows::categories)))) clara.windows::*menu*
+               (wrong-pixels)))
+  (press-at 130 30)
+  (check '(t 0) (list (picked-p 3) (wrong-pixels)))
+  ;; Another value of the variable is another list: with NIL every application has a line, and what is no
+  ;; list of names is no category.
+  (setq clara.windows:*categories* '(("All" "one" "TWO" "Three" "Four" "Five")))
+  (open-list)
+  (press-at 20 30)
+  (check '(("All" "Left") "All" 0) (list (clara.windows::menu-names) clara.windows::*menu* (wrong-pixels)))
+  (press-at 200 200)
+  (dolist (junk '(nil "Odd" 5 ("x" 5 ("Odd" . "One") (7 "One") ("Dots" "One" . "Two"))))
+    (setq clara.windows:*categories* junk)
+    (open-list)
+    (check (list (if (consp junk) '("Dots" "Three" "Two" "Four" "Five" "Left") '("Three" "One" "Two" "Four" "Five" "Left")) 0)
+           (list (clara.windows::menu-names) (wrong-pixels)))
+    (press-at 200 200)))
+;; A sub-menu lies no lower than the screen has room for.
+(new-desk :width 300 :height 90
+          :applications (list (cons "One" (picks 1)) (cons "Two" (picks 2)) (cons "Three" (picks 3)) (cons "Four" (picks 4)))
+          :categories '(("First" "One") ("Rest" "Two" "Three" "Four")))
+(clara.windows:pointer-moved 5 5 1)
+(clara.windows:pointer-moved 5 5 0)
+(clara.windows:pointer-moved 20 50 0)
+(check '("Rest" (30 60) 0)
+       (list clara.windows::*menu* (multiple-value-bind (members left top width height) (clara.windows::sub-menu)
+                                     (declare (ignore members left width))
+                                     (list top height))
+             (wrong-pixels)))
+(setq *picked* nil)
+(clara.windows:pointer-moved 130 35 1)
+(clara.windows:pointer-moved 130 35 0)
+(check t (eventually (lambda () (equal *picked* '(2)))))
+;; The categories that the system comes with, and what its list has with them.
+(check '((("Development" "REPL" "Emma") ("Internet" "Ares") ("Science" "Sara") ("System" "Jaid" "Settings" "Console" "Parker"))
+         (("Development" "REPL" "Emma") ("Internet" "Ares") ("Science" "Sara") ("System" "Jaid" "Settings" "Console" "Parker")))
+       (let ((clara.windows:*categories* *defined-categories*) (clara.windows::*applications* *defined-applications*))
+         (list clara.windows:*categories*
+               (mapcar (lambda (category)
+                         (cons (car category) (mapcar #'clara.windows::application-name (cdr category))))
+                       (clara.windows::categories)))))
 
 ;; What the windows' programs have not finished: each window that was given
 ;; a function for it is asked, and the ones that answer in words are
@@ -12627,6 +13047,10 @@
 (defconstant +stray+ #xff5555)
 (defconstant +hint+ #x625a86)
 (defconstant +guide+ #x464064)          ; the line that leads down from a parenthesis which is still open
+(defconstant +string+ #xf1fa8c)         ; the kinds of text (Julio's issue #106): a string,
+(defconstant +comment+ #x7b88b0)        ;   a comment,
+(defconstant +keyword+ #xbd93f9)        ;   a keyword,
+(defconstant +form+ #x8be9fd)           ;   and the name of a form that has a body
 (defun level (number)
   (nth (mod number 6) *levels*))
 
@@ -14404,18 +14828,18 @@
 ;; after it lisp/parker.lisp: the five that are files have a function here
 ;; because the tests loaded the files.
 (check '(("REPL" nil) ("Emma" "emma.lisp") ("Jaid" "jaid.lisp") ("Ares" "ares.lisp") ("Settings" "settings.lisp")
-         ("Sara" "sara.lisp") ("Parker" nil))
+         ("Sara" "sara.lisp") ("Console" nil) ("Parker" nil))
        (mapcar (lambda (application)
                  (list (clara.windows::application-name application) (clara.windows::application-file application)))
                clara.windows::*applications*))
-(check '("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Parker") (clara.windows:applications))
+(check '("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") (clara.windows:applications))
 ;; The name that the file browser had before is no application's, and
 ;; whoever asks for it is told which ones there are.
-(check "there is no application \"Files\": the ones that there are are (\"REPL\" \"Emma\" \"Jaid\" \"Ares\" \"Settings\" \"Sara\" \"Parker\")"
+(check "there is no application \"Files\": the ones that there are are (\"REPL\" \"Emma\" \"Jaid\" \"Ares\" \"Settings\" \"Sara\" \"Console\" \"Parker\")"
        (handler-case (clara.windows:launch "Files")
          (error (condition) (let ((*print-pretty* nil)) (princ-to-string condition)))))
 (check (list #'clara.terminal:repl #'clara.emma:edit #'clara.jaid:browse #'clara.ares:browse #'clara.settings:settings
-             #'clara.sara:sara #'clara.parker:parker)
+             #'clara.sara:sara #'clara.terminal:console #'clara.parker:parker)
        (mapcar #'clara.windows::application-function clara.windows::*applications*))
 
 ;;; A terminal at another size (Julio's issue #99). Its window takes any
@@ -15148,6 +15572,158 @@
   (check (concatenate 'string "q" grin) (clara.windows:clipboard)))
 (setf (clara.windows:clipboard) "")
 
+;; A second press in a row highlights the word that the pointer is on, and a
+;; third the line, all its rows (Julio's issue #158). A word is what Lisp
+;; reads as one name: a parenthesis, a quote or a blank is highlighted by
+;; itself, and a place where the row says nothing highlights nothing. A
+;; fourth press is a first one, which highlights nothing.
+(new-desk :width 300 :height 220)
+(setq *terminal* (clara.terminal:open-terminal "Words" :columns 20 :rows 5)
+      *out* (clara.terminal:terminal-stream *terminal*)
+      *face* (clara.windows:window-surface (clara.terminal:terminal-window *terminal*))
+      *corner* (multiple-value-list (clara.windows:window-position (clara.terminal:terminal-window *terminal*))))
+(write-string (format nil "(defun add-two (n)~%  \"a b\" ;c~%~%0123456789012345678901234") *out*)
+(flet ((press-in (column row gap)
+         (let ((*press-gap* gap))
+           (pointer-in column row 0 3)
+           (pointer-in column row 1 3)
+           (pointer-in column row 0 3))))
+  (flet ((double-in (column row)
+           (press-in column row 10000)
+           (press-in column row 100))
+         (triple-in (column row)
+           (press-in column row 10000)
+           (press-in column row 100)
+           (press-in column row 100)))
+    (check '(("(defun add-two (n)" "  \"a b\" ;c" "" "01234567890123456789") (nil nil nil t))
+           (list (kept-rows) (loop for place below 4 collect (clara.terminal::kept-joined *terminal* place))))
+    (press-in 9 0 10000)
+    (check nil (marked))
+    (press-in 9 0 100)                           ; the second press, on the w of add-two
+    (check '(((0 . 7) 0 . 14) t 0) (list (marked) (lit-p 0 "(defun add-two (n)  " 7 14) (wrong-pixels)))
+    (press-in 9 0 100)                           ; the third: the line
+    (check '(((0 . 0) 0 . 18) t 0) (list (marked) (lit-p 0 "(defun add-two (n)  " 0 18) (wrong-pixels)))
+    (press-in 9 0 100)                           ; and the fourth is a first one
+    (check '(nil t) (list (marked) (lit-p 0 "(defun add-two (n)  " 0 0)))
+    (double-in 0 0)                              ; a parenthesis, by itself
+    (check '((0 . 0) 0 . 1) (marked))
+    (double-in 16 0)                             ; a name of one letter between two parentheses
+    (check '((0 . 16) 0 . 17) (marked))
+    (double-in 3 1)                              ; a word inside a string,
+    (check '(((1 . 3) 1 . 4) t) (list (marked) (lit-p 1 "  \"a b\" ;c          " 3 4)))
+    (double-in 4 1)                              ; and the blank beside it
+    (check '((1 . 4) 1 . 5) (marked))
+    (double-in 15 1)                             ; behind what the row says
+    (check nil (marked))
+    (double-in 3 2)                              ; a row that says nothing,
+    (check nil (marked))
+    (triple-in 3 2)                              ; whose line is nothing
+    (check nil (marked))
+    (triple-in 5 3)                              ; a line of two rows, by its first row
+    (check '(((3 . 0) 4 . 5) t t 0)
+           (list (marked) (lit-p 3 "01234567890123456789" 0 20) (lit-p 4 "01234               " 0 5) (wrong-pixels)))
+    (triple-in 2 4)                              ; and by its second
+    (check '((3 . 0) 4 . 5) (marked))
+    ;; Ctrl-C copies the word.
+    (double-in 9 0)
+    (clara.windows:key-typed 3)
+    (check '("add-two" nil) (list (clara.windows:clipboard) (marked)))
+    ;; A pointer that moves with the button of the second press held changes nothing, and the next press
+    ;; highlights nothing.
+    (press-in 9 0 10000)
+    (let ((*press-gap* 100))
+      (pointer-in 9 0 1 3)
+      (pointer-in 12 1 1)
+      (pointer-in 12 1 0))
+    (check '(((0 . 7) 0 . 14) 0) (list (marked) (wrong-pixels)))
+    (press-in 1 3 10000)
+    (check nil (marked))))
+(setf (clara.windows:clipboard) "")
+;; The wheel of a mouse turns over the window (Julio's issue #134): the
+;; rows go by three for each step, back for a step away from the hand, as
+;; far back as rows are kept and no further on than the last ones.
+(clara.terminal:clear *terminal*)
+(write-string (format nil "~{l~D~^~%~}" (loop for i below 12 collect i)) *out*)
+(pointer-in 2 2 0)
+(check '(0 t) (list (back) (rows-show-p "l7" "l8" "l9" "l10" "l11")))
+(clara.windows:wheel-turned 1)
+(check '(3 t 0) (list (back) (rows-show-p "l4" "l5" "l6" "l7" "l8") (wrong-pixels)))
+(clara.windows:wheel-turned 2)
+(check '(7 t) (list (back) (rows-show-p "l0" "l1" "l2" "l3" "l4")))
+(clara.windows:wheel-turned -1)
+(check '(4 t) (list (back) (rows-show-p "l3" "l4" "l5" "l6" "l7")))
+(clara.windows:wheel-turned -9)
+(check '(0 t 0) (list (back) (rows-show-p "l7" "l8" "l9" "l10" "l11") (wrong-pixels)))
+
+;; The Console (Julio's issue #245): a window that shows what the console
+;; says, which is what goes to the serial port. The system keeps the newest
+;; of it, and a place in it is a count of bytes since the machine was made:
+;; whoever shows it asks from the place that it has read up to, and is given
+;; a text of whole characters and the place after it.
+(new-desk :width 300 :height 220)
+(let ((from (car (clara.unsafe:console-noted (expt 2 40)))))        ; a place past the last is the last
+  (check (cons from "") (clara.unsafe:console-noted from))
+  (clara.console:write-text (format nil "one~%two"))
+  (check (list (cons (+ from 7) (format nil "one~%two")) (cons (+ from 7) "wo") (cons (+ from 7) ""))
+         (list (clara.unsafe:console-noted from) (clara.unsafe:console-noted (+ from 5)) (clara.unsafe:console-noted (+ from 7))))
+  ;; A text of more than a thousand bytes comes a piece at a time, and no piece ends inside a character:
+  ;; the picture is four bytes, and the piece that it has no room in ends before it.
+  (let ((long (concatenate 'string (make-string 998 :initial-element #\a) (text-of #x1F600) "b")))
+    (clara.console:write-text long)
+    (let* ((first (clara.unsafe:console-noted (+ from 7))) (second (clara.unsafe:console-noted (car first))))
+      (check (list (+ from 7 998) 998 (+ from 7 1003) (concatenate 'string (text-of #x1F600) "b") (cons (+ from 7 1003) ""))
+             (list (car first) (length (cdr first)) (car second) (cdr second) (clara.unsafe:console-noted (car second))))
+      ;; and a piece that is asked for from inside a character begins after it
+      (check (cons (+ from 7 1003) "b") (clara.unsafe:console-noted (+ from 7 998 2)))))
+  ;; The window: a terminal that is written what the console said from a place on, which takes no input.
+  (multiple-value-bind (terminal closed) (clara.terminal::open-console :columns 20 :rows 4)
+    (setq *terminal* terminal
+          *out* (clara.terminal:terminal-stream terminal)
+          *face* (clara.windows:window-surface (clara.terminal:terminal-window terminal))
+          *corner* (multiple-value-list (clara.windows:window-position (clara.terminal:terminal-window terminal))))
+    (check '("Console" nil) (list (clara.windows:window-title (clara.windows:focused-window)) (clara:wait-event closed 0)))
+    (let ((at (clara.terminal::console-follow terminal from)))
+      (check (list (+ from 7 1003) "one") (list at (car (kept-rows))))
+      (check 51 (length (kept-rows)))                       ; one, and the fifty whole rows of the long line
+      (clara.console:write-text (format nil "~%three~%four~%five~%"))
+      (setq at (clara.terminal::console-follow terminal at))
+      (check '(t 0) (list (rows-show-p "three" "four" "five" "") (wrong-pixels)))
+      (check at (clara.terminal::console-follow terminal at))) ; nothing new: nothing is written
+    ;; A turn of the application forgets what was typed in the window, which is nobody's to read.
+    (clara.windows:key-typed 97)
+    (clara.windows:key-typed 98)
+    (let ((typed (clara.terminal::terminal-keys terminal))
+          (at (car (clara.unsafe:console-noted (expt 2 40)))))
+      (check (list '(97 98) at nil)
+             (list typed (clara.terminal::console-turn terminal at) (clara.terminal::terminal-keys terminal))))
+    (clara.windows:close-window (clara.terminal:terminal-window terminal))))
+;; The application follows the console until the close box of its window is clicked. What is typed in the
+;; window is forgotten, and the wheel and Page Up show the older rows, as in any terminal.
+(new-desk :width 300 :height 220 :applications (list (cons "One" (lambda () 'done)) (cons "Console" #'clara.terminal:console)))
+(let ((clara.terminal::*console-wait* 5) (turn #'clara.terminal::console-turn) (turned nil))
+  (setf (symbol-function 'clara.terminal::console-turn)     ; the terminal of the application, which it keeps to itself
+        (lambda (terminal from) (setq turned terminal) (funcall turn terminal from)))
+  (clara.console:write-text (format nil "~%before~%"))
+  (let* ((thread (clara.windows:launch "Console" :columns 20 :rows 4 :x 40 :y 60))
+         (window (clara.windows:focused-window))
+         (face (clara.windows:window-surface window)))
+    (flet ((shows (&rest rows)                            ; the last rows of the window, which has four
+             (eventually (lambda ()
+                           (loop for row from (- 4 (length rows)) for says in rows
+                                 always (row-shows-p face row (format nil "~20A" says)))))))
+      (check '("Console" t) (list (clara.windows:window-title window) (shows "" "before" "" "")))
+      (clara.console:write-text (format nil "while it runs~%"))
+      (check t (shows "before" "while it runs" ""))
+      (clara.windows:key-typed 97)                           ; a key types nothing,
+      (clara.console:write-text (format nil "and on~%"))
+      (check '(t 0) (list (shows "before" "while it runs" "and on" "") (wrong-pixels)))
+      (check t (eventually (lambda () (and turned (null (clara.terminal::terminal-keys turned)))))) ; and is forgotten,
+      (multiple-value-bind (x y) (clara.windows:window-position window)
+        (click-at (+ x 155) (- y 10)))                       ; and the box closes the window
+      (check '(t nil) (list (eventually (lambda () (not (clara:thread-alive-p thread)))) (clara.windows:windows)))))
+  (setf (symbol-function 'clara.terminal::console-turn) turn))
+(setq clara.windows::*applications* *defined-applications*)
+
 ;;; What happens to a window, kept for its program: the keys that are typed
 ;;; while it has the focus, the buttons on its inside and its close box, in
 ;;; the order in which they happened.
@@ -15272,6 +15848,167 @@
   (clara.windows:pointer-moved 180 135 1)
   (clara.windows:pointer-moved 180 135 0)
   (check '((:pointer 10 10 1) (:pointer 30 15 0) nil) (loop repeat 3 collect (clara.windows:next-event kept 0)))
+  (clara.windows:close-window kept))
+
+;; A second and a third press in a row (Julio's issues #149 and #158). A
+;; window that asked is told, after the press itself: the press is the
+;; second when the one before it was at the same place, as near as a hand
+;; keeps still, and no longer ago than CLARA.WINDOWS:*DOUBLE-CLICK*
+;; milliseconds; the third when that one was the second; and a fourth is
+;; a first one again. A window that did not ask hears of the buttons, as
+;; ever. The clock of these presses is the tests' (*PRESS-GAP*).
+(new-desk :width 300 :height 220 :applications (list (cons "One" (lambda () 'done))))
+(let* ((heard nil) (wishes nil)
+       (plain (clara.windows:open-window "plain" 80 40 :x 20 :y 60
+                                         :pointer (lambda (x y buttons) (push (list :plain x y buttons) heard))))
+       (clicked (clara.windows:open-window "clicked" 80 40 :x 150 :y 120
+                                           :pointer (lambda (x y buttons) (push (list :pointer x y buttons) heard))
+                                           :click (lambda (x y count) (push (list :click x y count) heard))
+                                           :wheel (lambda (steps) (push (list :wheel steps) heard))
+                                           :resize (lambda (width height) (push (list width height) wishes)))))
+  (flet ((heard ()
+           (prog1 (reverse heard) (setq heard nil)))
+         (press-at (x y gap)
+           (let ((*press-gap* gap))
+             (clara.windows:pointer-moved x y 0)
+             (clara.windows:pointer-moved x y 1)
+             (clara.windows:pointer-moved x y 0))))
+    ;; Two presses that are seconds apart are two first presses.
+    (click-at 160 130)
+    (click-at 160 130)
+    (check '((:pointer 10 10 1) (:pointer 10 10 0) (:pointer 10 10 1) (:pointer 10 10 0)) (heard))
+    ;; Presses that follow each other quickly: the second, the third, and then a first one again.
+    (press-at 160 130 100)
+    (check '((:pointer 10 10 1) (:click 10 10 2) (:pointer 10 10 0)) (heard))
+    (press-at 160 130 100)
+    (check '((:pointer 10 10 1) (:click 10 10 3) (:pointer 10 10 0)) (heard))
+    (press-at 160 130 100)
+    (check '((:pointer 10 10 1) (:pointer 10 10 0)) (heard))
+    (press-at 160 130 100)
+    (check '((:pointer 10 10 1) (:click 10 10 2) (:pointer 10 10 0)) (heard))
+    ;; The time is counted from the press before, and 500 milliseconds are still a double click.
+    (click-at 160 130)
+    (press-at 160 130 500)
+    (press-at 160 130 501)
+    (check '((:pointer 10 10 1) (:pointer 10 10 0) (:pointer 10 10 1) (:click 10 10 2) (:pointer 10 10 0)
+             (:pointer 10 10 1) (:pointer 10 10 0))
+           (heard))
+    ;; Two pixels beside the press before is the same place, and three are another.
+    (press-at 162 128 100)
+    (press-at 165 128 100)
+    (check '((:pointer 12 8 1) (:click 12 8 2) (:pointer 12 8 0) (:pointer 15 8 1) (:pointer 15 8 0)) (heard))
+    ;; A variable says how long a double click may take, and with NIL no press is a second one.
+    (let ((clara.windows:*double-click* 50))
+      (click-at 160 130)
+      (press-at 160 130 51)
+      (press-at 160 130 50))
+    (let ((clara.windows:*double-click* nil))
+      (press-at 160 130 10))
+    (check '((:pointer 10 10 1) (:pointer 10 10 0) (:pointer 10 10 1) (:pointer 10 10 0)
+             (:pointer 10 10 1) (:click 10 10 2) (:pointer 10 10 0) (:pointer 10 10 1) (:pointer 10 10 0))
+           (heard))
+    ;; A window that did not ask for the second press hears the buttons alone.
+    (click-at 30 70)
+    (press-at 30 70 100)
+    (check '((:plain 10 10 1) (:plain 10 10 0) (:plain 10 10 1) (:plain 10 10 0)) (heard))
+    ;; A second press on the band of a window is the box that maximizes: the program is told the size of the
+    ;; screen under the bar, and the same again wishes the window back as it was. The first press took hold
+    ;; of the window and let go of it, and the second takes hold of nothing.
+    (click-at 170 110)
+    (check '(nil nil (150 120)) (list wishes clara.windows::*drag* (multiple-value-list (clara.windows:window-position clicked))))
+    (press-at 170 110 100)
+    (check '(((298 178)) nil nil 0) (list wishes clara.windows::*drag* (heard) (wrong-pixels)))
+    (clara.windows:new-surface clicked 298 178)
+    (check '((1 41) (298 178)) (window-place clicked))
+    (click-at 100 30)
+    (press-at 100 30 100)
+    (check '((80 40) ((1 41) (298 178))) (list (car wishes) (window-place clicked)))
+    (clara.windows:new-surface clicked 80 40)
+    (check '(((150 120) (80 40)) 0) (list (window-place clicked) (wrong-pixels)))
+    ;; A third press there is a first one: it takes hold of the window. And the band of a window whose program
+    ;; takes no other size is taken hold of at every press.
+    (click-at 170 110)
+    (press-at 170 110 100)
+    (setq wishes nil)
+    (let ((*press-gap* 100))
+      (clara.windows:pointer-moved 170 110 1)
+      (check '(nil "clicked") (list wishes (clara.windows:window-title (car clara.windows::*drag*))))
+      (clara.windows:pointer-moved 170 110 0))
+    (clara.windows:new-surface clicked 298 178)   ; the program answers the wish of the second press,
+    (clara.windows:restore-window clicked)        ; and the window is wished back as it was
+    (clara.windows:new-surface clicked 80 40)
+    (check '((150 120) (80 40)) (window-place clicked))
+    (click-at 40 50)
+    (let ((*press-gap* 100))
+      (clara.windows:pointer-moved 40 50 1)
+      (check "plain" (clara.windows:window-title (car clara.windows::*drag*)))
+      (clara.windows:pointer-moved 40 50 0))
+    (check '(nil 0) (list (heard) (wrong-pixels)))
+
+    ;; The wheel of a mouse (Julio's issues #134 and #149): the window that the pointer is on is told the steps,
+    ;; when it asked, whether it has the focus or not, and stays where it is among the windows. A window that
+    ;; did not ask, the desk, the bar and the launcher's list are told nothing.
+    (click-at 160 130)                            ; the one window on top, and then the other
+    (click-at 30 70)
+    (heard)
+    (clara.windows:pointer-moved 160 130 0)
+    (clara.windows:wheel-turned 2)
+    (clara.windows:wheel-turned -1)
+    (check '(((:wheel 2) (:wheel -1)) "plain") (list (heard) (clara.windows:window-title (clara.windows:focused-window))))
+    (clara.windows:pointer-moved 170 110 0)       ; the band of that window
+    (clara.windows:wheel-turned 1)
+    (clara.windows:pointer-moved 30 70 0)         ; the other window
+    (clara.windows:wheel-turned 1)
+    (clara.windows:pointer-moved 250 200 0)       ; the desk
+    (clara.windows:wheel-turned 1)
+    (clara.windows:pointer-moved 160 10 0)        ; the bar
+    (clara.windows:wheel-turned 1)
+    (clara.windows:pointer-moved 160 130 0)
+    (clara.windows:wheel-turned 0)                ; a wheel that did not turn
+    (check '(((:wheel 1)) ("plain" "clicked") 0)
+           (list (heard) (mapcar #'clara.windows:window-title (clara.windows:windows)) (wrong-pixels)))
+    (flet ((wheels ()                             ; what the windows heard of the wheel
+             (remove :wheel (heard) :key #'car :test-not #'eq)))
+      (clara.windows:pointer-moved 5 5 1)         ; the launcher's list is open: a wheel moves nothing
+      (clara.windows:pointer-moved 5 5 0)
+      (clara.windows:pointer-moved 160 130 0)
+      (clara.windows:wheel-turned 1)
+      (check '(t nil) (list (and clara.windows::*menu* t) (wheels)))
+      (clara.windows:pointer-moved 250 200 1)     ; the list shuts, and the wheel is the window's again
+      (clara.windows:pointer-moved 250 200 0)
+      (clara.windows:pointer-moved 160 130 0)
+      (clara.windows:wheel-turned 1)
+      (check '(nil ((:wheel 1)) 0) (list clara.windows::*menu* (wheels) (wrong-pixels)))))
+  (clara.windows:close-window plain)
+  (clara.windows:close-window clicked))
+;; A window that keeps what happens to it keeps the second and the third
+;; press when it asked for them, after the press itself, and the steps of
+;; the wheel: one event for all the steps that nobody has taken.
+(let ((kept (clara.windows:open-window "kept" 80 40 :x 150 :y 120 :events t :click t :wheel t)))
+  (clara.windows:pointer-moved 160 130 0)
+  (clara.windows:pointer-moved 160 130 1)
+  (clara.windows:pointer-moved 160 130 0)
+  (let ((*press-gap* 100))
+    (clara.windows:pointer-moved 160 130 1)
+    (clara.windows:pointer-moved 160 130 0))
+  (clara.windows:wheel-turned 1)
+  (clara.windows:wheel-turned 2)
+  (clara.windows:key-typed 65)
+  (clara.windows:wheel-turned -1)
+  (check '((:pointer 10 10 1) (:pointer 10 10 0) (:pointer 10 10 1) (:click 10 10 2) (:pointer 10 10 0)
+           (:wheel 3) (:key 65) (:wheel -1) nil)
+         (loop repeat 9 collect (clara.windows:next-event kept 0)))
+  (clara.windows:close-window kept))
+(let ((kept (clara.windows:open-window "kept" 80 40 :x 150 :y 120 :events t))) ; and one that did not ask keeps neither
+  (clara.windows:pointer-moved 160 130 0)
+  (let ((*press-gap* 100))
+    (clara.windows:pointer-moved 160 130 1)
+    (clara.windows:pointer-moved 160 130 0)
+    (clara.windows:pointer-moved 160 130 1)
+    (clara.windows:pointer-moved 160 130 0))
+  (clara.windows:wheel-turned 1)
+  (check '((:pointer 10 10 1) (:pointer 10 10 0) (:pointer 10 10 1) (:pointer 10 10 0) nil)
+         (loop repeat 5 collect (clara.windows:next-event kept 0)))
   (clara.windows:close-window kept))
 
 ;; What the pointer carries. The program of a window says what the pointer
@@ -15561,6 +16298,14 @@
 ;; the characters of the text between the mark and the cursor, counted
 ;; through the whole text, where the end of a line is a character too,
 ;; whose cell is the one behind the line's last.
+;; The colour of a kind of text, written out.
+(defun kind-tint (kind)
+  (ecase kind
+    (:string +string+)
+    (:comment +comment+)
+    (:keyword +keyword+)
+    (:form +form+)))
+
 (defun editor-tints (editor)
   (let* ((lines (clara.emma::all-lines editor))
          (starts (loop with at = 0 for line in lines collect at do (incf at (1+ (length line)))))
@@ -15581,6 +16326,18 @@
                            when (and (< -1 (- number top) rows) (< -1 (- column left) columns))
                              collect (list (- number top) (- column left) (if level (level level) +stray+)
                                            (and (eql index opening) +hint+)))))
+          ;; The strings, the comments, the keywords and the names of forms with a body, each in the colour of
+          ;; its kind (Julio's issue #106), by what SBCL's reader makes of the whole text.
+          (let ((kinds (read-kinds (format nil "~{~A~%~}" lines))))
+            (if (eq kinds :no-lisp)
+                (failed "the text of an editor is no Lisp, and the tests have no word on its strings and comments: ~S" lines)
+                (loop for (start end kind) in kinds
+                      do (loop for index from start below end
+                               for number = (position-if (lambda (start) (<= start index)) starts :from-end t)
+                               for column = (- index (nth number starts))
+                               when (and (< column (length (nth number lines)))
+                                         (< -1 (- number top) rows) (< -1 (- column left) columns))
+                                 do (push (list (- number top) (- column left) (kind-tint kind) nil) tints)))))
           (when anchor
             (loop for r below rows
                   for line = (nth (+ top r) lines)
@@ -15701,7 +16458,7 @@
          (list (clara.emma::editor-line editor) (clara.emma::editor-column editor) (editor-wrong editor)))
   ;; A key that is no character and none of the editor's does nothing.
   (let ((state (editor-state editor)))
-    (keys editor clara.input:+insert+ clara.input:+f1+ 27 1 (+ clara.input:+alt+ 97))
+    (keys editor clara.input:+insert+ clara.input:+f1+ 27 2 (+ clara.input:+alt+ 97))
     (check state (editor-state editor)))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 
@@ -15759,6 +16516,117 @@
                (clara.emma::editor-top editor) (clara.emma::editor-left editor)))
   (keys editor clara.input:+home+)
   (check '(0 0 0) (list (editor-wrong editor) (clara.emma::editor-left editor) (wrong-pixels)))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+
+;; The word that a character is in (CLARA.SYNTAX:WORD, Julio's issue #158):
+;; what Lisp reads as one name or one number. A parenthesis, a quote, a
+;; comma, a semicolon or a blank is a word by itself.
+(check '((0 1) (1 4) (1 4) (4 5) (5 10) (5 10) (11 12) (12 13) (13 14) (16 17) (0 3) (0 1) (1 2) (1 2) (2 3) (0 1))
+       (append (mapcar (lambda (index) (multiple-value-list (clara.syntax:word "(one two-2 \"a b\")" index)))
+                       '(0 1 3 4 5 9 11 12 13 16))
+               (list (multiple-value-list (clara.syntax:word "abc" 1)) (multiple-value-list (clara.syntax:word "'x" 0))
+                     (multiple-value-list (clara.syntax:word "'x" 1)) (multiple-value-list (clara.syntax:word "a;b" 1))
+                     (multiple-value-list (clara.syntax:word "a,b" 2)) (multiple-value-list (clara.syntax:word "`a" 0)))))
+
+;; In Emma, a second press in a row highlights the word that it is on, and a
+;; third the line that it is in, without its end; the cursor is at the end
+;; of what is highlighted (Julio's issue #158). Ctrl-A highlights all of the
+;; text.
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 4)))
+  (flet ((mark () (clara.emma::editor-mark editor)))
+    (keys editor "(one two-2 \"a b\")" 10 10 "  three ; four")
+    (clara.emma::point editor 44 5 1)            ; on the t of two-2,
+    (clara.emma::happened editor '(:click 44 5 2)) ; and once more
+    (clara.emma::point editor 44 5 0)
+    (check '((0 10) (0 . 5) nil 0) (list (cdr (editor-state editor)) (mark) (clara.emma::editor-pressed editor) (editor-wrong editor)))
+    (keys editor 3)
+    (check "two-2" (clara.windows:clipboard))
+    (clara.emma::drag editor 100 37 1)           ; a pointer that moves with that button held changes nothing
+    (check '((0 10) (0 . 5)) (list (cdr (editor-state editor)) (mark)))
+    (clara.emma::click editor 3 5 2)             ; a parenthesis, by itself
+    (check '((0 1) (0 . 0) 0) (list (cdr (editor-state editor)) (mark) (editor-wrong editor)))
+    (clara.emma::click editor 107 5 2)           ; the blank between two words of a string
+    (check '((0 14) (0 . 13)) (list (cdr (editor-state editor)) (mark)))
+    (clara.emma::click editor 164 5 2)           ; behind the end of a line: the cursor is at its end
+    (check '((0 17) nil 0) (list (cdr (editor-state editor)) (mark) (editor-wrong editor)))
+    (clara.emma::click editor 44 20 2)           ; a line with nothing in it
+    (check '((1 0) nil) (list (cdr (editor-state editor)) (mark)))
+    (clara.emma::click editor 44 37 3)           ; the third press: the line
+    (check '((2 14) (2 . 0) 0) (list (cdr (editor-state editor)) (mark) (editor-wrong editor)))
+    (keys editor 3)
+    (check "  three ; four" (clara.windows:clipboard))
+    (clara.emma::click editor 44 20 3)           ; of a line with nothing in it, nothing is highlighted
+    (check '((1 0) (nil) 0) (list (cdr (editor-state editor)) (multiple-value-list (clara.emma::marked editor)) (editor-wrong editor)))
+    (clara.emma::click editor 20 53 2)           ; under the last line: the cursor goes to that line,
+    (check '((2 2) nil) (list (cdr (editor-state editor)) (mark)))
+    (clara.emma::click editor 44 37 2)
+    (clara.emma::click editor 20 70 3)           ; and a press on the status row changes nothing
+    (check '((2 7) (2 . 2) 0) (list (cdr (editor-state editor)) (mark) (editor-wrong editor)))
+    ;; Ctrl-A: all of the text, with the cursor at its end. What is typed next takes its place.
+    (keys editor clara.input:+up+ 1)
+    (check '((2 14) (0 . 0) 0) (list (cdr (editor-state editor)) (mark) (editor-wrong editor)))
+    (keys editor 3)
+    (check (format nil "(one two-2 \"a b\")~%~%  three ; four") (clara.windows:clipboard))
+    (keys editor "x")
+    (check '(("x") 0 1) (editor-state editor))
+    ;; A question in the status row: a press on the text is not the answer's.
+    (keys editor 6)
+    (clara.emma::click editor 3 5 2)
+    (check '(nil (0 1)) (list (mark) (cdr (editor-state editor))))
+    (keys editor 27))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+(setf (clara.windows:clipboard) "")
+
+;; The wheel of a mouse turns over Emma (Julio's issue #134): the text
+;; moves by three rows for each step, down in the window for a step away
+;; from the hand, no further than its first line in the first row or its
+;; last line in the last row. The cursor keeps its place in the text while
+;; that line is in the window, and what is highlighted stays so. When the
+;; line leaves the window, the cursor goes to the nearest line in it, and
+;; nothing is highlighted any more.
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 4)))
+  (flet ((facts ()                               ; the window is drawn first: it follows the cursor then
+           (let ((wrong (editor-wrong editor)))
+             (list (clara.emma::editor-top editor) (cdr (editor-state editor)) (clara.emma::editor-mark editor) wrong))))
+    (keys editor "a0" 10 "a1" 10 "a2" 10 "a3" 10 "a4" 10 "a5" 10 "a6" 10 "a7" 10 "a8" 10 "a9")
+    (check '(6 (9 2) nil 0) (facts))
+    (clara.emma::wheel editor 1)
+    (check '(3 (6 2) nil 0) (facts))
+    (clara.emma::happened editor '(:wheel 1))
+    (check '(0 (3 2) nil 0) (facts))
+    (clara.emma::wheel editor 1)                 ; the first line is in the first row: no further
+    (check '(0 (3 2) nil 0) (facts))
+    (clara.emma::wheel editor -1)                ; the cursor's line is the first row then, and stays
+    (check '(3 (3 2) nil 0) (facts))
+    (clara.emma::wheel editor -5)                ; the last line in the last row, and the cursor comes along
+    (check '(6 (6 2) nil 0) (facts))
+    ;; What is highlighted stays while the cursor's line is in the window, and ends when the cursor moves.
+    (clara.emma::wheel editor 1)
+    (clara.emma::point editor 0 5 1)
+    (clara.emma::drag editor 16 5 1)
+    (clara.emma::point editor 16 5 0)
+    (check '(3 (3 2) (3 . 0) 0) (facts))
+    (clara.emma::wheel editor 1)
+    (check '(0 (3 2) (3 . 0) 0) (facts))
+    (clara.emma::wheel editor -2)
+    (check '(6 (6 2) nil 0) (facts))
+    ;; A text that the window has room for does not move.
+    (keys editor 1 "b0" 10 "b1")
+    (clara.emma::wheel editor 1)
+    (clara.emma::wheel editor -1)
+    (check '(0 (1 2) nil 0) (facts)))
+  ;; The window asked for the wheel and for the second press: its program finds both.
+  (let ((window (clara.emma::editor-window editor)))
+    (multiple-value-bind (x y) (clara.windows:window-position window)
+      (clara.windows:pointer-moved (+ x 12) (+ y 5) 0)
+      (clara.windows:wheel-turned -1)
+      (clara.windows:pointer-moved (+ x 12) (+ y 5) 1)
+      (clara.windows:pointer-moved (+ x 12) (+ y 5) 0)
+      (let ((*press-gap* 100))
+        (clara.windows:pointer-moved (+ x 12) (+ y 5) 1)
+        (clara.windows:pointer-moved (+ x 12) (+ y 5) 0))
+      (check '((:wheel -1) (:pointer 12 5 1) (:pointer 12 5 0) (:pointer 12 5 1) (:click 12 5 2) (:pointer 12 5 0) nil)
+             (loop repeat 7 collect (clara.windows:next-event window 0)))))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 
 ;; The pointer highlights text: its left button goes down at one place, and
@@ -16230,11 +17098,19 @@
     ;; next one, and a semicolon a comment of the rest of its line: what
     ;; the lines below are is worked out again.
     (keys editor clara.input:+up+ clara.input:+home+ "\"")
-    (check '(0 0) (list (wrong '("\"(a (b" "    c))") '(0 1) nil) (editor-wrong editor))) ; nothing is open: no guide
-    (keys editor clara.input:+end+ "\"")
-    (check 0 (wrong '("\"(a (b\"" "    c))") '(0 7) nil (list 1 5 +stray+) (list 1 6 +stray+)))
-    (keys editor clara.input:+home+ 127 clara.input:+end+ 8 clara.input:+home+ ";")
-    (check 0 (wrong '(";(a (b" "    c))") '(0 1) nil (list 1 5 +stray+) (list 1 6 +stray+)))
+    ;; The string and the comment are in the colours of their kinds (Julio's issue #106): a string goes on
+    ;; in the line below it for as long as nothing ends it.
+    (flet ((of-kind (row from to ink)
+             (loop for column from from below to collect (list row column ink))))
+      (check '(0 0) (list (apply #'wrong '("\"(a (b" "    c))") '(0 1) nil ; nothing is open: no guide
+                                 (append (of-kind 0 0 6 +string+) (of-kind 1 0 7 +string+)))
+                          (editor-wrong editor)))
+      (keys editor clara.input:+end+ "\"")
+      (check 0 (apply #'wrong '("\"(a (b\"" "    c))") '(0 7) nil (list 1 5 +stray+) (list 1 6 +stray+)
+                      (of-kind 0 0 7 +string+)))
+      (keys editor clara.input:+home+ 127 clara.input:+end+ 8 clara.input:+home+ ";")
+      (check 0 (apply #'wrong '(";(a (b" "    c))") '(0 1) nil (list 1 5 +stray+) (list 1 6 +stray+)
+                      (of-kind 0 0 6 +comment+))))
     (keys editor 8 "#\\( ")                     ; the two stand where the blanks of the second line end, and past them
     (check '(0 0) (list (wrong '("#\\( (a (b" "    c))") '(0 4) nil
                                (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0)))
@@ -16939,6 +17815,9 @@
     (check '(4 0 1) (picked 127))
     (check (list (concatenate 'string "delete " *shelf* "a.txt? y deletes it") t)
            (list (clara.jaid::status browser) (functionp (cdr (clara.jaid::browser-asked browser)))))
+    (clara.jaid::happened browser '(:wheel 1))                             ; the wheel leaves the question and the list
+    (check (list (concatenate 'string "delete " *shelf* "a.txt? y deletes it") 4)
+           (list (clara.jaid::status browser) (clara.jaid::browser-picked browser)))
     (browser-keys browser 110)                                               ; n, or any other key
     (check '(nil t) (list (clara.jaid::browser-asked browser) (and (probe-file (concatenate 'string *shelf* "a.txt")) t)))
     (browser-keys browser 127 121)
@@ -17072,7 +17951,14 @@
     (check t (clara.jaid::browser-done browser))
     (clara.jaid::happened browser (list :key clara.input:+down+))
     (clara.jaid::happened browser '(:pointer 5 4 1))
-    (check 0 (clara.jaid::browser-picked browser)))
+    (check 0 (clara.jaid::browser-picked browser))
+    ;; The wheel of a mouse moves the line that is picked, as the arrows do (Julio's issue #134): a line down
+    ;; for a step towards the hand, and no further than the list goes.
+    (clara.jaid::happened browser '(:wheel -1))
+    (check '(1 0) (list (clara.jaid::browser-picked browser) (browser-wrong browser)))
+    (clara.jaid::happened browser '(:wheel -5))
+    (clara.jaid::happened browser '(:wheel 1))
+    (check '(0 0) (list (clara.jaid::browser-picked browser) (browser-wrong browser))))
   (clara.windows:close-window (clara.jaid::browser-window browser)))
 ;; A name without the slash at its end is a directory's all the same; a
 ;; directory with nothing in it has the way up; and where nothing is listed
@@ -17247,6 +18133,8 @@
            (and (clara.jaid::browser-asking browser) (clara.jaid::status browser))))
     (typed clara.input:+down+ clara.input:+down+ 14)
     (check '("rename a.txt to: a.txt_" 0) (list (asks) (browser-wrong browser)))
+    (clara.jaid::happened browser '(:wheel -1))                             ; the wheel leaves a name that is asked for
+    (check '("rename a.txt to: a.txt_" 2 0) (list (asks) (clara.jaid::browser-picked browser) (browser-wrong browser)))
     (typed 8 127 8 "text")
     (check '("rename a.txt to: a.text_" 0) (list (asks) (browser-wrong browser)))
     (typed 27)                                                              ; Escape: nothing is renamed
@@ -17706,6 +18594,16 @@ second
                                  (picked clara.input:+page-down+) (picked clara.input:+page-up+)))
     (check '(8 10 8 0) (list (at 8) (picked clara.input:+down+) (picked clara.input:+up+) (panel-all-wrong panel nil)))
     (check '(8 0) (list (picked 65 clara.input:+f1+ 27 10) (panel-wrong panel nil)))   ; and keys that are none of its own
+    ;; The wheel of a mouse (Julio's issue #134) picks as the arrows do, a line for each step: a step away from
+    ;; the hand is the line above. It passes a heading, and stops at the first setting and at the last.
+    (flet ((wheeled (steps)
+             (clara.settings::happened panel (list :wheel steps))
+             (clara.settings::panel-picked panel)))
+      (at 1)
+      (check '(2 4 2 1 1 11 8 0)
+             (list (wheeled -1) (wheeled -1) (wheeled 1) (wheeled 1) (wheeled 3) (wheeled -40) (wheeled 2)
+                   (panel-all-wrong panel nil)))
+      (at 8))
     ;; The time zone, an hour at a time: to the right the clock is later.
     (at 1)
     (check '(-1 0) (list (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)
@@ -25369,6 +26267,16 @@ second
   (check t (pointer-p 192 479 4))
   (usb-report xhc tablet '(0 #xff #x7f 0 0 3))
   (check t (pointer-p 639 0 0))
+  ;; The wheel of the tablet says how far it turned, in a byte with a sign, and a function hears the
+  ;; steps (Julio's issue #134). The pointer stays where it is.
+  (let ((turned nil))
+    (clara.input:send-wheel-to (lambda (steps) (push steps turned)))
+    (usb-report xhc tablet '(0 #xff #x7f 0 0 2))
+    (usb-report xhc tablet '(0 #xff #x7f 0 0 #xfd))
+    (usb-report xhc tablet '(0 #xff #x7f 0 0 0))
+    (check t (eventually (lambda () (equal turned '(-3 2)))))
+    (clara.input:send-wheel-to nil)
+    (check t (pointer-p 639 0 0)))
   ;; A report that is shorter than the device said: what is not there is nothing.
   (usb-report xhc mouse '(2))
   (check t (pointer-p 639 0 2))
@@ -28476,7 +29384,8 @@ second
 ;; The packages of the language that the tests' packages make go with the
 ;; world: the next machine is another one.
 (defun forget-world ()
-  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE"))
+  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE"
+                  "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP" "QLQS-HTTP" "QUICKLISP-QUICKSTART" "CLARA.QUICKLISP"))
     (when (find-package name)
       (delete-package name)))
   (setq clara.parker::*loaded* nil
@@ -29206,6 +30115,11 @@ needs now
   (check '(1 t) (list (progn (clara.parker::happened view '(:pointer 5 40 1)) (clara.parker::view-picked view))
                       (progn (clara.parker::happened view '(:close)) (clara.parker::view-done view))))
   (check '(0 0) (list (view-wrong view) (wrong-pixels)))
+  ;; The wheel of a mouse moves the line that is picked, as the arrows do (Julio's issue #134).
+  (check '(2 0 1 0) (list (progn (clara.parker::happened view '(:wheel -1)) (clara.parker::view-picked view))
+                          (progn (clara.parker::happened view '(:wheel 9)) (clara.parker::view-picked view))
+                          (progn (clara.parker::happened view '(:wheel -1)) (clara.parker::view-picked view))
+                          (view-wrong view)))
   ;; Another size (Julio's issue #99): the list's part has the cells that the window has room for, under the row of
   ;; the headings and over the status, which lies across the window and down to its lower edge.
   (flet ((wished (width height)
@@ -29302,6 +30216,236 @@ needs now
              (list (mapcar #'clara.parker::entry-name entries)
                    (<= 1 (length (clara.parker::entry-about (car entries))) 44)
                    (equal (sort (mapcar #'car (clara.parker::entry-files (car entries))) #'string<) (sort (copy-list files) #'string<)))))))
+;; Quicklisp (packages/quicklisp, issue #358). The package has no copy of
+;; Quicklisp, so these tests have a quickstart file and a client of their
+;; own, which are as small as they can be. The web server of these tests
+;; answers each address from a list: (address status lines text). The
+;; client's part of Quicklisp is the file setup.lisp, which the quickstart
+;; file fetches and loads, as the true one does.
+(defvar *ql-web* nil)
+(defvar *ql-asked* nil)   ; the addresses that were asked, the last first
+(defun ql-fetch (address &key limit any)
+  (declare (ignore limit any))
+  (push address *ql-asked*)
+  (destructuring-bind (status lines text)
+      (cdr (or (assoc address *ql-web* :test #'string=) (error "there is no machine for ~A" address)))
+    (let* ((bytes (clara.unsafe:string-bytes text)) (pages (max 1 (ceiling bytes 4096)))
+           (memory (clara.unsafe:allocate-memory pages)))
+      (clara.unsafe:string-memory text memory)
+      (values memory bytes pages address status lines))))
+(defvar *ql-quickstart*
+  (format nil "(defpackage \"QLQS-HTTP\" (:use \"COMMON-LISP\"))~%~
+               (defun qlqs-http::urlstring (url) (second url))~%~
+               (defun qlqs-http::fetch (url file &rest options)~%  ~
+                 (error \"the quickstart file cannot fetch ~~A to ~~A with ~~A\" url file options))~%~
+               (defpackage \"QUICKLISP-QUICKSTART\" (:use \"COMMON-LISP\"))~%~
+               (defun quicklisp-quickstart::install (&rest options)~%  ~
+                 (push (list :options options) clara.tests::*brought*)~%  ~
+                 (qlqs-http::fetch (list :url \"http://beta.quicklisp.org/client/setup.lisp\") \"/home/quicklisp/setup.lisp\" :quietly t)~%  ~
+                 (funcall clara.quicklisp::*load* \"/home/quicklisp/setup.lisp\"))~%~
+               (write-line \"To continue with installation, evaluate: (quicklisp-quickstart:install)\")~%"))
+(defvar *ql-client*
+  (format nil "(defpackage \"QL-IMPL\" (:use \"COMMON-LISP\") (:export \"*IMPLEMENTATION*\"))~%~
+               (defpackage \"QL-IMPL-UTIL\" (:use \"COMMON-LISP\"))~%~
+               (defpackage \"QL-HTTP\" (:use \"COMMON-LISP\")~%  ~
+                 (:export \"*FETCH-SCHEME-FUNCTIONS*\" \"UNEXPECTED-HTTP-STATUS\" \"UNEXPECTED-HTTP-STATUS-CODE\"))~%~
+               (defclass ql-impl::lisp () ())~%~
+               (defvar ql-impl:*implementation* nil)~%~
+               (defvar ql-impl-util::*wild-entry* (make-pathname :name :wild :type :wild))~%~
+               (defgeneric ql-impl-util::%directory-entries (lisp directory))~%~
+               (defgeneric ql-impl-util::%init-file-name (lisp))~%~
+               (defgeneric ql-impl-util::%delete-directory (lisp entry))~%~
+               (defvar ql-http:*fetch-scheme-functions* nil)~%~
+               (define-condition ql-http:unexpected-http-status (error)~%  ~
+                 ((status-code :initarg :status-code :reader ql-http:unexpected-http-status-code) (url :initarg :url)))~%~
+               (funcall clara.quicklisp::*load* \"/home/quicklisp/local-init/clara.lisp\")~%~
+               (push :client clara.tests::*brought*)~%"))
+(defun ql-ok (text)
+  (list 200 '("HTTP/1.1 200 OK") text))
+(defun ql-moved (&optional place)
+  (list 302 (if place (list "HTTP/1.1 302 Found" (concatenate 'string "Location: " place)) (list "HTTP/1.1 302 Found")) ""))
+(setq *ql-web* (list (cons "https://beta.quicklisp.org/dist/quicklisp.txt" (ql-ok "name: quicklisp"))
+                     (cons "http://beta.quicklisp.org/dist/quicklisp.txt" (ql-ok "by plain HTTP"))
+                     (list "https://beta.quicklisp.org/moved" 301 '("HTTP/1.1 301 Moved" "Location: /dist/quicklisp.txt") "")
+                     (list "https://beta.quicklisp.org/moved-twice" 302 '("HTTP/1.1 302 Found" "location:   http://beta.quicklisp.org/moved") "")
+                     (cons "https://beta.quicklisp.org/down" (ql-moved "http://plain.test/x"))
+                     (cons "https://beta.quicklisp.org/round" (ql-moved "/round"))
+                     (cons "https://beta.quicklisp.org/odd" (ql-moved "elsewhere.txt"))
+                     (cons "https://beta.quicklisp.org/nowhere" (ql-moved))
+                     (list "https://beta.quicklisp.org/nothing.txt" 404 '("HTTP/1.1 404 Not Found") "there is no such file")
+                     (cons "https://beta.quicklisp.org/quicklisp.lisp" (ql-ok *ql-quickstart*))
+                     (cons "https://beta.quicklisp.org/client/setup.lisp" (ql-ok *ql-client*))))
+(parker-machine nil :tree (list (list "packages"
+                                      (list (list "quicklisp"
+                                                  (list (list "client.lisp"
+                                                              (sb-ext:octets-to-string (file-octets "packages/quicklisp/client.lisp")
+                                                                                       :external-format :utf-8))))))))
+(setf (symbol-function 'clara.net:fetch) #'ql-fetch)
+(load-source "packages/quicklisp/quicklisp.lisp")
+(setq clara.quicklisp::*load* #'load-from-disk)
+;; What a fetch gave: its first value, what it said, the addresses that it
+;; asked, and the text of the file afterwards.
+(defun ql-fetched (url &rest options)
+  (setq *ql-asked* nil)
+  (let* ((said (make-string-output-stream))
+         (lines (let ((*trace-output* said)) (apply #'clara.quicklisp:fetch url "/home/quicklisp/tmp/fetched.txt" options))))
+    (list lines (get-output-stream-string said) (reverse *ql-asked*)
+          (and (member "fetched.txt" (clara.fat:names "/home/quicklisp/tmp/") :test #'string=)
+               (clara.fat:file-text "/home/quicklisp/tmp/fetched.txt")))))
+(defun ql-refused (url &rest options)
+  (setq *ql-asked* nil)
+  (list (condition-text (lambda () (apply #'clara.quicklisp:fetch url "/home/quicklisp/tmp/refused.txt" :quietly t options)))
+        (reverse *ql-asked*) (clara.fat:names "/home/quicklisp/tmp/")))
+;; An address of plain HTTP becomes one of HTTPS, and a port 80 goes. An
+;; address stays when *PLAIN-HTTP* names its host, and when it does not
+;; begin with http://.
+(check '("https://beta.quicklisp.org/dist/quicklisp.txt" "https://Host.test/a?b" "https://host.test:8080" "https://host.test/a"
+         "https://[fec0::2]:8000/x" "https://[fec0::2]/" "ftp://host.test/a" "https://host.test" "http:/host.test"
+         ("http://host.test/a" "https://other.test/a" "http://[fec0::2]:80/") "http://other.test/a" "https://other.test/a")
+       (list (clara.quicklisp:address "http://beta.quicklisp.org/dist/quicklisp.txt") (clara.quicklisp:address "HTTP://Host.test:80/a?b")
+             (clara.quicklisp:address "http://host.test:8080") (clara.quicklisp:address "https://host.test/a")
+             (clara.quicklisp:address "http://[fec0::2]:8000/x") (clara.quicklisp:address "http://[fec0::2]:80/")
+             (clara.quicklisp:address "ftp://host.test/a") (clara.quicklisp:address "http://host.test") (clara.quicklisp:address "http:/host.test")
+             (let ((clara.quicklisp:*plain-http* '("HOST.test" "[fec0::2]")))
+               (list (clara.quicklisp:address "http://host.test/a") (clara.quicklisp:address "http://other.test/a")
+                     (clara.quicklisp:address "http://[fec0::2]:80/")))
+             (let ((clara.quicklisp:*plain-http* t)) (clara.quicklisp:address "http://other.test/a"))
+             (let ((clara.quicklisp:*plain-http* "other.test")) (clara.quicklisp:address "http://other.test/a"))))
+;; A fetch asks by HTTPS, writes the file, makes its directories, and says
+;; two lines unless it is told to be quiet. The memory goes back.
+(let ((pages (clara.host:allocated-pages)))
+  (check '((("HTTP/1.1 200 OK") "; Fetching https://beta.quicklisp.org/dist/quicklisp.txt
+; 15 bytes
+" ("https://beta.quicklisp.org/dist/quicklisp.txt") "name: quicklisp")
+           ("tmp/") 0)
+         (list (ql-fetched "http://beta.quicklisp.org/dist/quicklisp.txt") (clara.fat:names "/home/quicklisp/")
+               (- (clara.host:allocated-pages) pages)))
+  (check '((("HTTP/1.1 200 OK") "" ("https://beta.quicklisp.org/dist/quicklisp.txt") "name: quicklisp")
+           (("HTTP/1.1 200 OK") "; Fetching http://beta.quicklisp.org/dist/quicklisp.txt
+; 13 bytes
+" ("http://beta.quicklisp.org/dist/quicklisp.txt") "by plain HTTP")
+           (("HTTP/1.1 200 OK") "" ("http://beta.quicklisp.org/dist/quicklisp.txt") "by plain HTTP"))
+         (list (ql-fetched "https://beta.quicklisp.org/dist/quicklisp.txt" :quietly t :if-exists :rename-and-delete)
+               (let ((clara.quicklisp:*plain-http* '("beta.quicklisp.org"))) (ql-fetched "http://beta.quicklisp.org/dist/quicklisp.txt"))
+               (let ((clara.quicklisp:*plain-http* t)) (ql-fetched "http://beta.quicklisp.org/dist/quicklisp.txt" :quietly t))))
+  ;; An answer that sends the fetch on is followed, and each new address
+  ;; obeys the same rule. Without :FOLLOW-REDIRECTS the file is not written.
+  (check '((("HTTP/1.1 200 OK") ""
+            ("https://beta.quicklisp.org/moved-twice" "https://beta.quicklisp.org/moved" "https://beta.quicklisp.org/dist/quicklisp.txt")
+            "name: quicklisp")
+           (("HTTP/1.1 301 Moved" "Location: /dist/quicklisp.txt") nil))
+         (list (ql-fetched "http://beta.quicklisp.org/moved-twice" :quietly t)
+               (progn (clara.fat:remove-file "/home/quicklisp/tmp/fetched.txt")
+                      (let ((got (ql-fetched "http://beta.quicklisp.org/moved" :quietly t :follow-redirects nil)))
+                        (list (first got) (fourth got))))))
+  ;; What a fetch refuses: an address of HTTPS that leads on to plain HTTP,
+  ;; also for a host that *PLAIN-HTTP* names. An address that leads on too
+  ;; many times, or to no address. An answer that is not 200. A machine that
+  ;; does not answer by HTTPS: that error names the variable. No file is
+  ;; written, and the memory goes back.
+  (check '(("https://beta.quicklisp.org/down leads on to http://plain.test/x, where nothing is kept closed: it is not fetched from there"
+            ("https://beta.quicklisp.org/down") nil)
+           ("http://beta.quicklisp.org/round is somewhere else more often than 10 times" 11)
+           ("http://beta.quicklisp.org/round is somewhere else more often than 2 times" 3)
+           ("https://beta.quicklisp.org/odd leads on to elsewhere.txt, and that is no address that a fetch follows"
+            ("https://beta.quicklisp.org/odd") nil)
+           ("https://beta.quicklisp.org/nowhere answers 302" ("https://beta.quicklisp.org/nowhere") nil)
+           ("https://beta.quicklisp.org/nothing.txt answers 404" ("https://beta.quicklisp.org/nothing.txt") nil)
+           ("https://nowhere.test/x was asked by HTTPS in place of http://nowhere.test/x, and that failed: there is no machine for https://nowhere.test/x
+Plain HTTP is only for the hosts that CLARA.QUICKLISP:*PLAIN-HTTP* names." ("https://nowhere.test/x") nil)
+           ("there is no machine for https://nowhere.test/x" ("https://nowhere.test/x") nil)
+           ("there is no machine for http://nowhere.test/x" ("http://nowhere.test/x") nil)
+           0)
+         (list (let ((clara.quicklisp:*plain-http* '("plain.test"))) (ql-refused "http://beta.quicklisp.org/down"))
+               (let ((got (ql-refused "http://beta.quicklisp.org/round"))) (list (first got) (length (second got))))
+               (let ((got (ql-refused "http://beta.quicklisp.org/round" :maximum-redirects 2))) (list (first got) (length (second got))))
+               (ql-refused "http://beta.quicklisp.org/odd") (ql-refused "http://beta.quicklisp.org/nowhere")
+               (ql-refused "http://beta.quicklisp.org/nothing.txt") (ql-refused "http://nowhere.test/x")
+               (ql-refused "https://nowhere.test/x")
+               (let ((clara.quicklisp:*plain-http* t)) (ql-refused "http://nowhere.test/x"))
+               (- (clara.host:allocated-pages) pages))))
+;; Before the installation, the world has no client to adopt. An
+;; installation refuses a proxy and a path that names no directory. It
+;; loads only the quickstart file that the package knows: for another file
+;; it says the sum, loads nothing and writes nothing.
+(check (list "The Quicklisp client is not in this world: (clara.quicklisp:install) installs it"
+             "A fetch of ClaraOS does not go through a proxy: http://proxy.test:8080/ is not used"
+             "/home/ql is not the name of a directory: such a name ends with /"
+             (format nil "The file at https://beta.quicklisp.org/quicklisp.lisp is not the quickstart file that this package knows.~%~
+                          Its SHA-512 is ~A." (clara.host:sha-512-of (octets *ql-quickstart*)))
+             nil '("tmp/") '("https://beta.quicklisp.org/quicklisp.lisp") nil)
+       (progn (setq *ql-asked* nil)
+              (list (condition-text #'clara.quicklisp:adopt)
+                    (condition-text (lambda () (clara.quicklisp:install :proxy "http://proxy.test:8080/")))
+                    (condition-text (lambda () (clara.quicklisp:install :path "/home/ql")))
+                    (condition-text #'clara.quicklisp:install)
+                    (find-package "QUICKLISP-QUICKSTART") (clara.fat:names "/home/quicklisp/") *ql-asked* *brought*)))
+;; An installation that fails after the quickstart file is loaded leaves
+;; that file in the world, and says nothing of what the file said. A second
+;; installation does not fetch the file again.
+(defun ql-sum ()
+  (string-upcase (clara.host:sha-512-of (octets *ql-quickstart*))))
+(check '("" "https://beta.quicklisp.org/client/setup.lisp answers 404"
+         ("https://beta.quicklisp.org/quicklisp.lisp" "https://beta.quicklisp.org/client/setup.lisp") t ((:options nil)))
+       (let ((clara.quicklisp::*quickstart-sum* (ql-sum)) (text nil)
+             (*ql-web* (cons (list "https://beta.quicklisp.org/client/setup.lisp" 404 '("HTTP/1.1 404 Not Found") "") *ql-web*)))
+         (setq *ql-asked* nil)
+         (list (said-by (lambda () (setq text (condition-text #'clara.quicklisp:install)))) text (reverse *ql-asked*)
+               (and (find-package "QUICKLISP-QUICKSTART") t) (shiftf *brought* nil))))
+;; The installation: the quickstart file is loaded and what it says is not
+;; shown, its own INSTALL gets the options and fetches with the package's
+;; function, and the client finds the file that makes it know ClaraOS.
+(defun ql-value (package name)
+  (symbol-value (find-symbol name package)))
+(defun ql-client ()
+  (let ((implementation (ql-value "QL-IMPL" "*IMPLEMENTATION*")))
+    (list (symbol-name (type-of implementation)) (ql-value "QL-HTTP" "*FETCH-SCHEME-FUNCTIONS*")
+          (funcall (find-symbol "%INIT-FILE-NAME" "QL-IMPL-UTIL") implementation))))
+(check (list (format nil "  On ClaraOS, each new world loads Quicklisp from /home/quicklisp/:~%  (ql:add-to-init-file) is not necessary.~%")
+             '(:client (:options (:dist-url "http://beta.quicklisp.org/dist/quicklisp.txt")))
+             '("https://beta.quicklisp.org/client/setup.lisp")
+             '("CLARA" (("http" . clara.quicklisp:fetch) ("https" . clara.quicklisp:fetch)) "init.lisp")
+             '("local-init/" "setup.lisp" "tmp/") t)
+       (progn (setq *ql-asked* nil)
+              (list (let ((clara.quicklisp::*quickstart-sum* (ql-sum)))
+                      (said-by (lambda () (clara.quicklisp:install :dist-url "http://beta.quicklisp.org/dist/quicklisp.txt"))))
+                    *brought* (reverse *ql-asked*) (ql-client) (clara.fat:names "/home/quicklisp/")
+                    (string= (clara.fat:file-text "/home/quicklisp/local-init/clara.lisp") clara.quicklisp::*local-init*))))
+;; With the client in the world: a second installation is refused before
+;; it fetches, an answer that is not 200 is the client's own condition, and
+;; the client's function for an empty directory removes one.
+(check '("Quicklisp is in /home/quicklisp/ already: (load \"/home/quicklisp/setup.lisp\") brings it into this world" nil
+         ("UNEXPECTED-HTTP-STATUS" 404) ("local-init/" "setup.lisp" "tmp/"))
+       (progn (setq *ql-asked* nil)
+              (list (condition-text #'clara.quicklisp:install) *ql-asked*
+                    (handler-case (clara.quicklisp:fetch "http://beta.quicklisp.org/nothing.txt" "/home/quicklisp/tmp/refused.txt" :quietly t)
+                      (error (condition)
+                        (list (symbol-name (type-of condition))
+                              (funcall (find-symbol "UNEXPECTED-HTTP-STATUS-CODE" "QL-HTTP") condition))))
+                    (progn (clara.fat:make-directory "/home/quicklisp/empty")
+                           (funcall (find-symbol "%DELETE-DIRECTORY" "QL-IMPL-UTIL") (ql-value "QL-IMPL" "*IMPLEMENTATION*")
+                                    #p"/home/quicklisp/empty/")
+                           (clara.fat:names "/home/quicklisp/")))))
+;; A new world: the package's file loads the client that the disk has, and
+;; the client knows ClaraOS again. When the client is in the world already,
+;; the file does not load it a second time, and gives it the new functions.
+(defun ql-new-world (&rest gone)
+  (dolist (name gone)
+    (delete-package name))
+  (setq *brought* nil
+        *ql-asked* nil)
+  (handler-bind ((style-warning #'muffle-warning))
+    (load (source "packages/quicklisp/quicklisp.lisp")))
+  (list *brought* *ql-asked* (and (find-package "QL-IMPL") (ql-client))))
+(check '(((:client) nil ("CLARA" (("http" . clara.quicklisp:fetch) ("https" . clara.quicklisp:fetch)) "init.lisp"))
+         (nil nil ("CLARA" (("http" . clara.quicklisp:fetch) ("https" . clara.quicklisp:fetch)) "init.lisp")))
+       (list (ql-new-world "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP")
+             (progn (setf (symbol-value (find-symbol "*FETCH-SCHEME-FUNCTIONS*" "QL-HTTP")) nil)
+                    (ql-new-world))))
+;; And a disk without Quicklisp gives a new world no client.
+(check '(nil nil nil)
+       (progn (clara.fat:remove-file "/home/quicklisp/setup.lisp")
+              (ql-new-world "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP")))
 (forget-world)
 (web nil)
 (setf (symbol-function 'clara.unsafe:ed25519) *ed25519*)
@@ -30168,6 +31312,12 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
   (check '(nil 40 t) (list (clara.ares::view-done view) (progn (clara.ares::happened view (list :key clara.input:+down+)) (clara.ares::view-top view))
                            (progn (clara.ares::happened view '(:key 17)) (clara.ares::view-done view))))
   (setf (clara.ares::view-done view) nil)
+  ;; The wheel of a mouse moves the page three steps of the arrows for each of its own (Julio's issue #134), down
+  ;; in the window for a step away from the hand, and no further than the page goes.
+  (check (list (min (clara.ares::lowest view) 160) 0 0)
+         (list (progn (clara.ares::happened view '(:wheel -1)) (clara.ares::render view) (clara.ares::view-top view))
+               (progn (clara.ares::happened view '(:wheel 100)) (clara.ares::render view) (clara.ares::view-top view))
+               (screen-wrong view)))
   (check '(t t) (list (progn (clara.ares::happened view '(:pointer 100 10 1)) (clara.ares::view-asking view))
                       (progn (clara.ares::happened view '(:close)) (clara.ares::view-done view))))
   (check '(0 0) (list (third (ares-keys view 27)) (screen-wrong view)))

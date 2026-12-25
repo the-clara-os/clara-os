@@ -287,7 +287,10 @@
   meta                       ; true when its instances are classes: STANDARD-CLASS, and every class below it
   (settled 0)                ; the count at which its instances last got the slots that they have
   prototype                  ; an instance of it that nothing filled, once one was asked for
-  documentation)             ; the text that its definition wrote about it, or NIL
+  documentation              ; the text that its definition wrote about it, or NIL
+  former)                    ; (layout . shared) for each vector of names that its instances had before this one, with
+                             ; the slots that they had between them then: an instance that is brought up keeps the
+                             ; value of such a slot when it has the slot for itself now (issue #273)
 
 (defstruct slot
   name
@@ -489,7 +492,8 @@
 ;; class, or of a class above it, were told that they are obsolete since
 ;; this one was made.
 (defun settle (class slots defaults)
-  (let ((names nil) (shared nil) (initargs nil) (obsolete 0))
+  (let ((names nil) (shared nil) (initargs nil) (obsolete 0)
+        (layout-before (class-layout class)) (shared-before (class-shared class)))
     (dolist (above (class-precedence-list class))
       (setq obsolete (max obsolete (class-obsolete above))))
     (dolist (slot slots)
@@ -510,7 +514,10 @@
         (dolist (name names)
           (setf (svref layout index) name)
           (setq index (1+ index)))
-        (setf (class-layout class) layout)))
+        (setf (class-layout class) layout)
+        ;; The instances that have the vector of before had these slots between them.
+        (when (and layout-before shared-before)
+          (setf (class-former class) (cons (cons layout-before shared-before) (class-former class))))))
     (setf (class-settled class) *epoch*)))
 
 ;; A class can be defined before a class that it is a kind of. The name
@@ -2359,12 +2366,18 @@
          (values (standard-object-slots instance))
          (new (class-layout class))
          (slots (make-array (length new) :initial-element *unbound*))
+         (shared (cdr (assoc old (class-former class))))
          (added nil) (discarded nil) (held nil) (done nil))
     (dotimes (index (length new))
-      (let* ((name (svref new index)) (was (index-of old name)))
-        (if was
-            (setf (svref slots index) (svref values was))
-            (setq added (cons name added)))))
+      (let* ((name (svref new index)) (was (index-of old name)) (cell (if was nil (cdr (assoc name shared)))))
+        (cond (was
+               (setf (svref slots index) (svref values was)))
+              ;; A slot that the instances had between them, and that each has for itself now, keeps what
+              ;; it held, and is no new slot. One that had no value has none (CLHS 4.3.6.1, issue #273).
+              (cell
+               (setf (svref slots index) (car cell)))
+              (t
+               (setq added (cons name added))))))
     (dotimes (index (length old))
       (let ((name (svref old index)))
         (unless (index-of new name)
@@ -2731,6 +2744,11 @@
 ;; stays what it is; one of a program's own is taken away first, by
 ;; FMAKUNBOUND, when a generic function is what the name is to have.
 (defun refuse-function (name)
+  ;; A place that SETF writes in a way of its own never calls a function (SETF name) (issue #277).
+  #+clara
+  (when (and (consp name) (cl::%own-place-p (cadr name)))
+    (wrong-program "~S cannot be defined: SETF writes the place (~S ...) in a way of its own, and never calls such a function"
+                   name (cadr name)))
   (when (and (function-named name) (not (generic-named name)))
     (if (system-name-p name)
         (wrong-program "~S is a function of the system's, and cannot be made a generic function" name)
@@ -3617,6 +3635,24 @@
              combination specifier))
     (list (car specifier) which order required description)))
 
+;; A lambda list with NIL where a parameter begins with a form: what binds
+;; like LAMBDA-LIST and evaluates nothing of a program's.
+(defun bare-lambda-list (lambda-list)
+  (let ((plain t) (bare nil))
+    (dolist (parameter lambda-list (reverse bare))
+      (cond ((member parameter '(&optional &key &aux)) (setq plain nil))
+            ((member parameter lambda-list-keywords) nil))
+      (setq bare (cons (if (and (not plain) (consp parameter) (consp (cdr parameter)))
+                           (cons (car parameter) (cons nil (cddr parameter)))
+                           parameter)
+                       bare)))))
+
+;; What DEFGENERIC wrote after the name of a method combination of the
+;; long form does not fit the lambda list of the combination (issue #271).
+(defun refuse-options (name generic lambda-list options)
+  (wrong-program "DEFGENERIC of ~S: the method combination ~S takes ~S after its name, and not~{ ~S~}"
+                 (standard-generic-function-name generic) name lambda-list options))
+
 ;; DEFINE-METHOD-COMBINATION in its long form, (name lambda-list (group...)
 ;; form...): the forms make the form that the methods come to, with the
 ;; name of each group standing for the methods that are in it, and the
@@ -3645,6 +3681,10 @@
               (t (return)))))
     `(define-combination ',name nil nil ',(mapcar #'cadr specs)
        (lambda (,generic ,methods ,options)
+         ;; The lambda list takes what DEFGENERIC wrote after the name. It is tried by itself first, with
+         ;; nothing of the program in it, so that what it does not take is told from an error of the forms.
+         (handler-case (apply (lambda ,(bare-lambda-list lambda-list) nil) ,options)
+           (error () (refuse-options ',name ,generic ',lambda-list ,options)))
          (apply (lambda ,lambda-list
                   (let* ((,sorted (sorted-into ,generic ',name ,methods
                                                (list ,@(mapcar (lambda (spec)
@@ -3946,6 +3986,14 @@
 (defun define-condition-accessors (type accessors)
   (let ((class (if accessors (find-class type) (get type '%class))))
     (when class
+      ;; A type that is defined again with other parents: the class that was made for it has them from
+      ;; now on, and every class below it is worked out again when it is next asked for (issue #639).
+      (let* ((parents (condition-parents type))
+             (above (if (and (listp parents) parents) (mapcar #'find-class parents) (list (find-class 't)))))
+        (unless (equal above (class-direct-superclasses class))
+          (setq *epoch* (1+ *epoch*))
+          (setf (class-direct-superclasses class) above)
+          (finalize class)))
       (forget-accessors class)
       (define-accessors class accessors))
     type))
@@ -4026,9 +4074,11 @@
 
 ;; What is done with keywords, as an error says it: an instance of CLASS
 ;; is made, or one of another class is given that class (FROM is the class
-;; that it had), or one is brought up to its class (FROM is T).
+;; that it had), or one is brought up to its class (FROM is T), or one is
+;; given new values by REINITIALIZE-INSTANCE (FROM is :AGAIN, issue #311).
 (defun done-with-keywords (class from verb)
   (cond ((null from) (format nil "an instance of ~S ~A made" (class-proper-name class) verb))
+        ((eq from :again) (format nil "an instance of ~S ~A given new values" (class-proper-name class) verb))
         ((eq from t) (format nil "an instance of ~S ~A brought up to its class" (class-proper-name class) verb))
         (t (format nil "an instance of ~S ~A given the class ~S" (class-proper-name from) verb (class-proper-name class)))))
 
@@ -4119,7 +4169,8 @@
 
 (defmethod reinitialize-instance (instance &rest initargs)
   (check-initargs (class-now instance) initargs
-                  (list (list 'reinitialize-instance instance) (list 'shared-initialize instance nil)))
+                  (list (list 'reinitialize-instance instance) (list 'shared-initialize instance nil))
+                  :again)
   (apply #'shared-initialize instance nil initargs))
 
 ;;; An instance that is given another class, and one whose class changed
@@ -4815,7 +4866,15 @@
             (standard-generic-function-name (standard-method-generic-function method)))
     (dolist (qualifier (standard-method-qualifiers method))
       (format stream " ~S" qualifier))
-    (format stream " ~S" (mapcar #'specializer-name (standard-method-specializers method))))
+    ;; The names of the classes go out one after another: the printer writes the list (FUNCTION T) as
+    ;; #'T, and (QUOTE T) as 'T (issue #310).
+    (let ((names (mapcar #'specializer-name (standard-method-specializers method))))
+      (cond ((null names) (format stream " ~S" nil))
+            (t (write-string " (" stream)
+               (format stream "~S" (car names))
+               (dolist (name (cdr names))
+                 (format stream " ~S" name))
+               (write-string ")" stream)))))
   method)
 
 (defmethod print-object ((slot slot) stream)

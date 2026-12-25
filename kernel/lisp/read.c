@@ -899,8 +899,16 @@ static lisp read_symbol(struct lisp_reader *r, const struct token *t, const uint
     uint64_t name = t->colons ? t->colon[t->colons > 1] + 1 : 0; /* where the symbol's own name begins */
     lisp package, symbol;
 
-    if (!t->colons)
+    if (!t->colons) {
+        /* A name is not read into a package that was deleted (issue #622). The variable has the package
+         * of the user's from then on, so that the next form can be read. */
+        if (lisp_as_package(lisp_current_package())->name == LISP_NIL) {
+            lisp_as_symbol(lisp_roots.package)->value = lisp_roots.user;
+            return fail(r, where, "*PACKAGE* was a package that was deleted, and no name is read into it: it is"
+                                  " COMMON-LISP-USER from now on");
+        }
         return lisp_intern(lisp_current_package(), s, t->length);
+    }
     if (t->colons > 2 || (t->colons == 2 && t->colon[1] != t->colon[0] + 1))
         return fail(r, where, "colons in the wrong places: it is package:name, package::name or :name");
     if (name == t->length && !t->named)

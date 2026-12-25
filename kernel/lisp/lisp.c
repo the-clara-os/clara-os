@@ -1957,9 +1957,12 @@ static const struct {
       "  (list (delete-package p) (find-package \"CLARA.GONE\") (delete-package p) (packagep p)"
       "        (if (member p (list-all-packages)) 'listed) (if (member (find-package \"CLARA\") (list-all-packages)) 'listed)))",
       "(T NIL NIL T NIL LISTED)" },
-    { "(let ((p (make-package \"CLARA.GONE\"))) (intern \"KEPT\" p) (delete-package \"CLARA.GONE\") (cl::%collect)"
-      "  (list (find-symbol \"KEPT\" p) (symbol-name (intern \"KEPT\" (make-package \"CLARA.GONE\"))) (delete-package \"CLARA.GONE\")))",
-      "(#:KEPT \"KEPT\" T)" },
+    /* a symbol of a deleted package has no home, and the package gives no name any more (issue #622) */
+    { "(let* ((p (make-package \"CLARA.GONE\")) (kept (intern \"KEPT\" p))) (delete-package \"CLARA.GONE\")"
+      "  (cl::%collect)"
+      "  (list kept (handler-case (find-symbol \"KEPT\" p) (error () :refused))"
+      "        (symbol-name (intern \"KEPT\" (make-package \"CLARA.GONE\"))) (delete-package \"CLARA.GONE\")))",
+      "(#:KEPT :REFUSED \"KEPT\" T)" },
     { "(progn (make-package \"CLARA.LEANS\" :use (list (make-package \"CLARA.GONE\")))"
       "  (list (handler-case (delete-package \"CLARA.GONE\") (error (c) (princ-to-string c)))"
       "        (delete-package \"CLARA.LEANS\") (delete-package \"CLARA.GONE\")))",
@@ -2335,9 +2338,20 @@ static const struct {
     { "(let ((l '(1 2))) (list (pop l) l))", "(1 (2))" },
     { "(let ((i 0) (v (vector 0 0))) (incf (aref v (incf i))) (list i v))", "(1 #(0 1))" },
     { "(progn (setf (get 'thing 'colour) 'red) (get 'thing 'colour))", "RED" },
-    /* asking FBOUNDP for (SETF name) makes nothing of the name: the place is still one that SETF does not know */
+    /* a place that no function writes is a call of a function that is not defined, whether or not something
+       asked for (SETF name) before (issue #276) */
     { "(progn (fboundp '(setf no-such-place)) (setf (no-such-place 1) 2))",
-      "error: SETF does not know the place (NO-SUCH-PLACE 1)" },
+      "error: the function (SETF NO-SUCH-PLACE) is not defined" },
+    { "(handler-case (setf (never-a-place (list 1)) 2) (undefined-function (c) (cell-error-name c)))",
+      "(SETF NEVER-A-PLACE)" },
+    /* a function (SETF name) for a place of the system's is refused by DEFUN and by FLET, in the evaluator and
+       in the compiler (issue #277) */
+    { "(defun (setf car) (value cell) (list value cell))",
+      "error: (SETF CAR) cannot be defined: SETF writes the place (CAR ...) in a way of its own, and never calls"
+      " such a function" },
+    { "(flet (((setf cdr) (value cell) (list value cell))) (setf (cdr (list 1)) 2))",
+      "error: (SETF CDR) cannot be defined: SETF writes the place (CDR ...) in a way of its own, and never calls"
+      " such a function" },
     /* a place that a function (SETF name) writes, which is given the new value first: the one that is there
        when the SETF is expanded, or the one that is found when the form runs */
     { "(let ((c (list 1))) (cl::%set-symbol-function (cl::%setf-name 'first-of)"
@@ -3011,15 +3025,16 @@ static const struct {
       " (eq (cadr y) (aref (cadr y) 2)) (caddr y) (eq y (cdddr y))))",
       "(T C T A T T C T)" },
     /* a form after #. in the feature of a #+ or a #-: it is evaluated with KEYWORD for the package, the
-     * collector may come by, and the package is what it was afterwards, whether the form went well or not, and
-     * although the form did away with it */
+     * collector may come by, and the package is what it was afterwards, whether the form went well or not. When
+     * the form did away with that package, the name after it is not read (issue #622) */
     { "(let ((p *package*)) (list (read-from-string"
       " \"(#+#.(cl:progn (cl::%collect) '(:and)) a #-#.(cl:progn (cl::%collect) '(:and)) b)\")"
       " (handler-case (read-from-string \"(#+#.(cl:car 5) a b)\") (type-error () 'failed)) (eq p *package*)"
       " (let ((*package* (make-package \"ASIDE\")))"
-      " (read-from-string \"#+#.(cl:progn (cl:delete-package \\\"ASIDE\\\") (cl::%collect) '(:and)) a\")"
-      " (packagep *package*))))",
-      "((A) FAILED T T)" },
+      " (list (handler-case (read-from-string"
+      " \"#+#.(cl:progn (cl:delete-package \\\"ASIDE\\\") (cl::%collect) '(:and)) a\")"
+      " (error () :refused)) (package-name *package*)))))",
+      "((A) FAILED T (:REFUSED \"COMMON-LISP-USER\"))" },
     /* #S: a structure as the printer writes one, made by the constructor that DEFSTRUCT gave its type */
     { "(progn (defstruct spot x (y 2)) (let ((s (read-from-string (prin1-to-string (list (make-spot :x '(1)) (read-from-string \"#s(spot y 3)\"))))))"
       " (list s (spot-p (car s)) (spot-x (cadr s)) (handler-case (read-from-string \"#S(spot :z 1)\") (program-error () 'no-z)))))",
@@ -3904,11 +3919,13 @@ static const struct {
        SETF has a writer for; PUSHNEW to a place that only the environment explains; and a local macro and a local
        function, each of which hides the writer that SETF knows for its name, and a local macro that hides a place
        which SETF knows inside another; and two names in one specifier, and the variables of DESTRUCTURING-BIND,
-       under names that no other text gives a value */
+       under names that no other text gives a value. The name that has a writer of DEFSETF's and a function
+       (SETF name) is in no package: the self-test's own package is the system's, where such a function is
+       refused (issue #277) */
     { "(progn (defmacro global-text () 1) (defmacro peek-text (x) `(car ,x)) (defun poke-text (x v) (setf (cdr"
-      " x) (list v v)) v) (defsetf peek-text poke-text) (defun under-text (x) (car x)) (defsetf under-text"
-      " poke-text) (defun (setf under-text) (v x) (setf (cdr x) v)) (list (let ((x 1) (y 2)) (declare (ignorable"
-      " y) (special x)) (list (symbol-value 'x) y)) (let ((x 1) (y 2)) (declare (ignorable y)) (declare (special"
+      " x) (list v v)) v) (defsetf peek-text poke-text) (defun #1=#:under-text (x) (car x)) (defsetf #1#"
+      " poke-text) (defun (setf #1#) (v x) (setf (cdr x) v)) (list (let ((x 1) (y 2)) (declare (ignorable y)"
+      " (special x)) (list (symbol-value 'x) y)) (let ((x 1) (y 2)) (declare (ignorable y)) (declare (special"
       " x)) (list (symbol-value 'x) y)) (let ((x :lexical)) (list (let* ((x 1) (y x)) (declare (special x))"
       " (list x y)) (funcall (lambda (x &optional (y x)) (declare (special x)) (list x y)) 2) x)) (list (funcall"
       " (lambda (&optional (a 1 a-p)) (declare (special a-p)) (list a (symbol-value 'a-p)))) (funcall (lambda"
@@ -3932,14 +3949,13 @@ static const struct {
       " `(cdr ,x)))) (let ((l (list 1 2))) (list (incf (a l)) l))) (let ((l (list 1 2))) (list (incf (peek-text"
       " l)) l)) (macrolet ((written (form &environment e) (macroexpand form e)) (m (z) z)) (let ((x (list 1)))"
       " (list (pushnew 2 (written (m x))) x))) (let ((l (list 1 2))) (macrolet ((peek-text (x) `(cadr ,x)))"
-      " (list (incf (peek-text l)) (push 0 (peek-text l)) l))) (let ((m (list 1 2)) (n (list 1 2))) (flet"
-      " ((under-text (x) (cdr x))) (setf (under-text m) 7)) (setf (under-text n) 7) (list m n)) (macrolet ((cddr"
-      " (x) `(car ,x))) (let ((l (list 1 2 3)) (m (list 1 2 3))) (setf (cddr l) 9) (incf (cddr m)) (list l m)))"
-      " (handler-case (funcall (macro-function 'incf) '(incf (car x)) 5) (type-error (c) (type-error-datum c)))"
-      " (let ((first-text 1) (second-text 2)) (declare (special first-text second-text)) (list (symbol-value"
-      " 'first-text) (symbol-value 'second-text))) (destructuring-bind (apart-text (inner-text)) '(1 (2))"
-      " (declare (special apart-text inner-text)) (list (symbol-value 'apart-text) (symbol-value"
-      " 'inner-text)))))",
+      " (list (incf (peek-text l)) (push 0 (peek-text l)) l))) (let ((m (list 1 2)) (n (list 1 2))) (flet ((#1#"
+      " (x) (cdr x))) (setf (#1# m) 7)) (setf (#1# n) 7) (list m n)) (macrolet ((cddr (x) `(car ,x))) (let ((l"
+      " (list 1 2 3)) (m (list 1 2 3))) (setf (cddr l) 9) (incf (cddr m)) (list l m))) (handler-case (funcall"
+      " (macro-function 'incf) '(incf (car x)) 5) (type-error (c) (type-error-datum c))) (let ((first-text 1)"
+      " (second-text 2)) (declare (special first-text second-text)) (list (symbol-value 'first-text)"
+      " (symbol-value 'second-text))) (destructuring-bind (apart-text (inner-text)) '(1 (2)) (declare (special"
+      " apart-text inner-text)) (list (symbol-value 'apart-text) (symbol-value 'inner-text)))))",
       "((1 2) (1 2) ((1 1) (2 2) :LEXICAL) ((1 NIL) (2 T) (1 2) 3 5 7) ((1 (2 3)) (1 (M 1))) ((1 2) (1 2) (1 1)"
       " (1 1) (1 2)) (((GLOBAL-TEXT) NIL) NIL 2) 1 13 (2 T) (5 (OR NULL COMMON-LISP::%ENVIRONMENT)) #(1 2) (2 (2"
       " 2)) (2 (1 2 2)) ((2 1) (2 1)) (3 (0 . 3) (1 (0 . 3))) ((1 . 7) (1 7 7)) ((9 2 3) (2 2 3)) 5 (1 2) (1 2))" },
@@ -5483,6 +5499,51 @@ static const struct {
       " \"a/b/../../c\") (cl::%without-up \"/a/b..c/d\") (cl::%without-up \"/a/..\") (handler-case"
       " (cl::%without-up \"/a/../../b\") (file-error (c) (file-error-pathname c))))",
       "(\"/a/c.txt\" \"1:/b/\" \"c\" \"/a/b..c/d\" \"/\" #P\"/a/../../b\")" },
+    /* what the console said is kept, and read from a place on (issue #245) */
+    { "(let* ((end (car (clara.unsafe:console-noted 1099511627776))) (piece (clara.unsafe:console-noted (max 0 (-"
+      " end 40))))) (list (integerp end) (>= (car piece) end) (stringp (cdr piece)) (>= (car"
+      " (clara.unsafe:console-noted end)) end) (clara.unsafe:note-console \"\") (handler-case"
+      " (clara.unsafe:console-noted -1) (error () :refused)) (handler-case (clara.unsafe:note-console 7)"
+      " (error () :refused))))",
+      "(T T T T \"\" :REFUSED :REFUSED)" },
+    /* a . is the directory that it stands in (issue #680) */
+    { "(list (cl::%without-up \"/a/./c.txt\") (cl::%without-up \"1:/a/./\") (cl::%without-up \"./c\")"
+      " (cl::%without-up \"/a/.b/c.\") (cl::%without-up \"/a/./b/../c\") (cl::%without-up \"/a/.\"))",
+      "(\"/a/c.txt\" \"1:/a/\" \"c\" \"/a/.b/c.\" \"/a/c\" \"/a\")" },
+    /* a clause of HANDLER-CASE has a list of one variable or of none after its type (issue #465) */
+    { "(list (handler-case (eval '(handler-case (error \"x\") (error))) (error () :refused)) (handler-case"
+      " (eval '(handler-case (error \"x\") (error (a b) 'two))) (error () :refused)) (handler-case (error \"x\")"
+      " (error () 1 2)) (handler-case (error \"x\") (error ())))",
+      "(:REFUSED :REFUSED 2 NIL)" },
+    { "(handler-case 1 (error))",
+      "error: HANDLER-CASE has the clause (ERROR): after its type a clause has a list of one variable or of none,"
+      " and then forms" },
+    { "(handler-case 1 (error 5))",
+      "error: HANDLER-CASE has the clause (ERROR 5): after its type a clause has a list of one variable or of none,"
+      " and then forms" },
+    /* a DEFUN of a traced name keeps the trace on the new function, from the evaluator and from the compiler
+       (issue #577). The name is in no package: TRACE refuses a function of the system's, and the
+       self-test's own package is the system's */
+    { "(progn (untrace) (defun #1=#:sq (x) (* x x)) (trace #1#) (defun #1# (x) (* x x x)) (let ((names (trace))"
+      " (cube (let ((*trace-output* (make-broadcast-stream))) (#1# 2)))) (eval '(defun #1# (x) (* x x x x)))"
+      " (let ((still (trace)) (lines (count #\\Newline (with-output-to-string (*trace-output*) (#1# 2)))))"
+      " (untrace) (list names cube still lines (trace) (#1# 3)))))",
+      "((#:SQ) 8 (#:SQ) 2 NIL 81)" },
+    /* a deleted package takes no name and no change, and the reader reads no name into it (issue #622) */
+    { "(let ((gone (make-package \"GONE-622\" :use nil))) (delete-package gone) (list (handler-case (intern"
+      " \"A\" gone) (error () :refused)) (handler-case (find-symbol \"A\" gone) (error () :refused))"
+      " (handler-case (use-package \"COMMON-LISP\" gone) (error () :refused)) (handler-case (export 'car gone)"
+      " (error () :refused)) (handler-case (unintern 'car gone) (error () :refused)) (handler-case (import 'car"
+      " gone) (error () :refused)) (handler-case (shadow \"CAR\" gone) (error () :refused)) (handler-case"
+      " (rename-package gone \"BACK-622\") (error () :refused)) (package-use-list gone) (package-name gone) (let"
+      " ((*package* gone)) (list (handler-case (read-from-string \"b\") (error () :refused)) (package-name"
+      " *package*)))))",
+      "(:REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED :REFUSED NIL NIL (:REFUSED \"COMMON-LISP-USER\"))" },
+    /* a list has no part past its end, and none that ends before it begins (issue #330) */
+    { "(list (handler-case (subseq '(1 2 3) 1 5) (error () :refused)) (handler-case (subseq '(1 2 3) 4) (error"
+      " () :refused)) (handler-case (subseq '(1 2 3) 2 1) (error () :refused)) (subseq '(1 2 3) 1 3) (subseq '(1"
+      " 2 3) 3) (subseq nil 0))",
+      "(:REFUSED :REFUSED :REFUSED (2 3) NIL NIL)" },
     /* an OR of ranges is as wide as its widest part, and signed when a part is (issue #594) */
     { "(list (multiple-value-list (cl::%element-width '(or (integer 0 1) (integer 100 200))))"
       " (multiple-value-list (cl::%element-width '(or (integer 0 70000) (integer -1 0))))"
