@@ -635,6 +635,9 @@ architectures (kernel/vm.c).
   middle of a file, and what a program writes to a stream is kept until
   the stream is closed. There is no clock, so a file has no date but the
   first that the format knows.
+- A file that a stream adds to is not written whole since 0.0.349. The
+  new bytes go behind the file, in the same order: the bytes, then the
+  table, then the entry (`add-to-file`; "Files that grow", below).
 - Volumes are found by looking: a disk that is one volume from its first
   sector on, the partitions of a table in that sector, the partitions of
   a GUID partition table. Which of the three kinds of FAT a volume is
@@ -1900,7 +1903,8 @@ architectures (kernel/vm.c).
   answer where it always did, and the file that is fetched is in the same
   page frames at the end. lisp/net.lisp knows of TLS only that there are
   six functions for it, which lisp/tls.lisp hands over when it is loaded
-  (`clara.net:*secure*`).
+  (`clara.net:*secure*`). (Changed in 0.0.350: seven, with `:pack` for a
+  stream of lines.)
 - A file whose length nobody said is over when the connection is. On a
   connection that is kept closed the other side has to say that it is
   done, in a record like any other; an end without that word is an end
@@ -4212,7 +4216,10 @@ architectures (kernel/vm.c).
   so the bar is first drawn without one, and a world that was saved with
   such a function still starts.
 - The time is the one that there was: what the firmware's clock said in
-  the handoff, and the ticks since (kernel/timer.c). That is Greenwich's
+  the handoff, and the ticks since (kernel/timer.c). (Since 0.0.348 the
+  machine's own clock counts the seconds, and the ticks count only
+  between two reads of it: "The clock of the machine", below.) That is
+  Greenwich's
   time, and nothing tells a machine where it stands: the firmware of
   QEMU's machines says no time zone on either architecture, which was
   looked at. So it is a variable, `clara:*time-zone*`, counted as Common
@@ -5903,7 +5910,8 @@ the code it is in.
   (`request` in lisp/sound.lisp) are made as the disk's were, with a
   page of the card's own, so a thread that is stopped there would leave
   an answer for the next request to take. That is from reading, was not
-  tried, and is to be an issue of its own.
+  tried, and is to be an issue of its own. (It was #448. Since 0.0.346
+  the request is in a cleanup, as the disk's.)
 - **What fills a field of `kprintf` goes to the console and not through
   the buffer** (#243). `put_num` in kernel/console.c had 24 characters
   for a number and padded the number there, so `%030d` wrote six
@@ -10171,7 +10179,9 @@ is.
   answers with the size that the stream took, as it does there. Such a
   stream counts its place and its length in integers.
 - **The bytes are in memory whole, each as a character.** A file was
-  read whole and written whole before, and still is. A stream of bytes
+  read whole and written whole before, and still is. (Since 0.0.349 a
+  stream that only added to its file sends the new bytes: "Files that
+  grow", below.) A stream of bytes
   keeps them in a string, a character of the byte's code for each,
   which takes four bytes of the heap for a byte of the file. A
   megabyte takes 200 ms to write a byte at a time and 160 ms to read
@@ -10316,7 +10326,8 @@ printer. This is the second.
   same rule for `~T` since 0.0.62. Issue #561 is for the other streams.
   (Changed in 0.0.330: a broadcast stream and an echo stream ask the
   streams that they write to, as a synonym stream and a two-way stream
-  did before. #682 is for the console, a window and a file.)
+  did before. Changed in 0.0.337: each stream counts its own column,
+  and `~T` counts from it. That was #682.)
 - **PRIN1, PRINC and PRINT write to the stream itself** while
   `*PRINT-PRETTY*` is true, and no longer make a string first. Inside a
   PPRINT-LOGICAL-BLOCK the stream is the pretty printer's, and a list
@@ -10448,7 +10459,7 @@ in both.
 
 ### How I checked it
 
-ROADMAP.md has the numbers ("A float taken apart"). The second opinion
+ROADMAP.md has the numbers ("DECODE-FLOAT and its family"). The second opinion
 is SBCL 2.6.10: 157 forms, and 6,000 floats made by chance with every
 function asked of each. SBCL 2.6.0 in CI's container is no second
 opinion where the smallest floats are: it reads, writes and scales
@@ -10542,7 +10553,7 @@ until #549, #550 and #263 are done (they are, since 0.0.188).
 
 ### How I checked it
 
-ROADMAP.md has the numbers ("The arcs and the hyperbolic functions").
+ROADMAP.md has the numbers ("ASIN, ACOS, ATAN and the hyperbolic functions").
 The second opinion is SBCL 2.6.10 with calls that chance writes. Which
 of two double floats is the nearest is asked of exact arithmetic, never
 of SBCL: Python's `decimal` with 70 digits, for every answer of ours
@@ -10649,7 +10660,7 @@ and neither can STANDARD-OBJECT.
 
 ### How I checked it
 
-ROADMAP.md has the numbers ("Classes of classes"). The second opinion
+ROADMAP.md has the numbers ("Metaclasses"). The second opinion
 is SBCL's own object system: tools/objects.txt has 82 new
 entries, which lisp/clos.lisp answers to the letter under SBCL and at
 a kernel, and which SBCL answers alike with `sb-mop:` for
@@ -13505,7 +13516,8 @@ selected.
   0.0.286. Decision 4 of the pull request is about this number.
 - **LOAD does not call it.** A form of a file is in a call of LOAD,
   and LOAD holds the stream and the forms before. I did not change
-  it (#671).
+  it (#671). (Changed in 0.0.336: LOAD gives the collector its turn
+  after each form of a file.)
 - **The short free blocks have the lowest address first.** The walk
   of the heap puts each free block at the end of its list
   (`free_run`). Before, a short block went to the front, and the next
@@ -13561,7 +13573,8 @@ selected.
 
 ### What I left
 
-- LOAD does not collect between two forms of a file (#671).
+- LOAD does not collect between two forms of a file (#671). (It does
+  since 0.0.336.)
 - During a long sum the collector does not run. A thread that makes
   many objects waits for the sum, and `(cl::%collect)` frees nothing
   (#672).
@@ -13913,7 +13926,9 @@ tests that fail need a change to a decision, and Julio changed none.
   go by it.
 - **Settings says it and does not step to it.** `zone-words` says "5
   hours and 30 minutes ahead of Greenwich". The arrows go an hour at a
-  time, and from a ratio to the nearest hour.
+  time, and from a ratio to the nearest hour. (Changed in 0.0.338: the
+  arrows go through the zones with a part of an hour, and the words are
+  `5:30 ahead of Greenwich`.)
 - **Not the minutes in a second variable.** That was the second
   alternative, from the time before the language had ratios.
 
@@ -13959,13 +13974,17 @@ tests that fail need a change to a decision, and Julio changed none.
   LOOP.1.40 to .43, OPEN.OUTPUT.30 and OPEN.IO.30, EXP.ERROR.8 to .11
   and EXPT.ERROR.8 to .11. Each needs a change to an earlier decision.
 - **A process of the harness that starts again (#674).** The tests of a
-  chapter before that have no second run.
-- **Settings does not step to a part of an hour (#675).**
+  chapter before that have no second run. (They have one now: the
+  runner gives them to the new process.)
+- **Settings does not step to a part of an hour (#675).** (It does
+  since 0.0.338.)
 - **The object system does not call its generic functions (#676).** A
   method of a program for ADD-METHOD or CLASS-NAME does not change
-  DEFMETHOD or DEFCLASS.
+  DEFMETHOD or DEFCLASS. (Since 0.0.339 DEFMETHOD calls a program's
+  method of ADD-METHOD and of REMOVE-METHOD.)
 - **SUBTYPEP with an OR of COMPLEX types (#677).** It goes by the sets,
-  and two COMPLEX types go by the rule.
+  and two COMPLEX types go by the rule. (Decided on 2026-12-24: it
+  stays.)
 
 ### How I verified it
 
@@ -14173,6 +14192,7 @@ alternatives, these are the alternatives that I selected.
 - **#561, 0.0.330: the third alternative.** A stream that stands before
   other streams asks them. A broadcast stream takes the first answer of
   its streams, as SBCL does. The console, a window and a file are #682.
+  (They count their own column since 0.0.337.)
 - **#577, 0.0.331: keep the trace**, as SBCL does.
 - **#622, 0.0.332: the first and the third alternative.** A deleted
   package is an error for the functions that put a name into a package
@@ -14189,8 +14209,10 @@ alternatives, these are the alternatives that I selected.
   and the scheme are decisions of Julio. He decided the scheme on
   2026-12-24, and the next section is the port.
 - **The first `quickload` takes 52 s (#681).** I did not measure where
-  the time goes.
+  the time goes. (FORCE-OUTPUT wrote the whole file after each record.
+  It adds to the file since 0.0.349.)
 - **The console, a window and a file do not know their column (#682).**
+  (They do since 0.0.337.)
 - **A touchpad of a real machine.** The system has no driver for one.
 - **Keys for the list of applications.** The list had none before, and
   the categories add none.
@@ -14347,6 +14369,8 @@ no new version.
   protects it at the host. That is the design of Quicklisp.
 - **The first `quickload` after the installation of a dist takes about
   one minute (#681).** The client makes its index of the dist then.
+  (Since 0.0.349 that step takes about 2.4 s in the program for the
+  ANSI suite. The full flow did not run again.)
 - **A client that `install` brought into a world stays there** after
   `(clara.parker:uninstall "quicklisp")`, until the next start from the
   files. Parker knows only the packages of the language that a load of
@@ -14414,6 +14438,280 @@ no new version.
   themselves did not run again on the Mac. The system is the same as in
   the first commit, and CI runs them. No trial had a dist with a new
   version, so `ql:update-all-dists` fetched nothing.
+
+## Violet, the clock, files that grow, thirteen smaller changes and the rewrites (decisions for issues #679, #674, #671, #672, #682, #675 to #677, #153, #166, #322, #230, #529, #444, #448, #427, #207, #141, #681, #236 and #479 to #483, 2026-12-24, 0.0.335 to 0.0.350)
+
+Julio named 25 open issues of the list of work. They are in one pull
+request, and each issue that changes the system has a version. Where an
+issue gave alternatives, these are the alternatives that I selected.
+ROADMAP.md has what I measured.
+
+### The kept answers of SUBTYPEP (#679, 0.0.335)
+
+- **Make the slow part quicker**: the first alternative of the issue.
+  The limits of CI stay as they are. They are Julio's to change.
+- **Only closed types.** A closed type has numbers and the names of
+  `*closed-names*` (lisp/clos.lisp). A class, a structure, a DEFTYPE
+  name, MEMBER, EQL and SATISFIES are not closed, so no definition makes
+  a kept answer incorrect.
+- **The key is a copy.** A program can change the list that it gave.
+- **2,000 answers, then an empty table.** The table does not grow
+  without a limit.
+
+### The owed tests of the ANSI harness (#674)
+
+- **The runner gives the owed tests to the new process.** The new
+  process reads the record of each owed test again and keeps the test.
+  The harness learns nothing of Common Lisp for this: it records which
+  tests wait.
+- **A second run that ends the program keeps its first result.** The
+  summary names that test.
+
+### LOAD and the collector (#671, 0.0.336)
+
+- **The collector has its turn after each form.** This is what the
+  listener does since 0.0.290.
+- **Not for the system's own files.** A turn after each of their forms
+  makes the start of a new world slower, and their objects stay.
+
+### A thread that waits for a long sum (#672)
+
+- **No change**: the first alternative of the issue. A thread that
+  makes little runs during the sum, and the window manager is such a
+  thread. The manual says what waits.
+- The second alternative lets the collector run during a sum. The 33
+  functions of kernel/lisp/integer.c hold their objects in variables of
+  C, and each must give them to the collector. That is a change to
+  each function, with the GC stress boot as its check.
+- The third alternative gives the other threads more room. It moves the
+  wait and does not remove it.
+
+### The column of a stream (#682, 0.0.337)
+
+- **Each stream counts for itself.** WRITE-STRING counts the characters
+  after the last new line, and the count is in the stream. The console,
+  a window, a file and a stream of `clara:make-stream` thus know their
+  column with no function of their own.
+- **`~T` asks the stream.** FORMAT counted from the start of its call
+  before. SBCL asks the stream.
+- **The kernel's printer knows a stream by its number of slots.** The
+  two change together (kernel/lisp/print.c).
+
+### Time zones with a part of an hour in Settings (#675, 0.0.338)
+
+- **The whole hours and the zones of the world**: 40 values. Each
+  quarter of an hour is 105 values, and most of them are no place.
+- **The short words**: `5:30 ahead of Greenwich`. The line has 28
+  cells.
+- A zone that is not in the list stays as it is until the first arrow.
+
+### ADD-METHOD and REMOVE-METHOD in DEFMETHOD (#676, 0.0.339)
+
+- **Only when a program gave them a method.** The system has one method
+  for each of the two. `program-method-p` finds a second method. Without
+  one, DEFMETHOD calls no generic function.
+- **The order of the Metaobject Protocol.** ADD-METHOD runs first, and
+  it calls REMOVE-METHOD for the method that the new method replaces.
+- **CLASS-NAME and the four others stay.** The object system reads the
+  name of a class from its slot. A program's method for CLASS-NAME is
+  for the program's own calls.
+
+### SUBTYPEP with a COMPLEX type in an OR (#677)
+
+- **As it is.** Two COMPLEX types go by the rule of the standard, and a
+  COMPLEX type in an OR, an AND or a NOT goes by the sets of numbers.
+- The rule of the standard is not transitive. `(complex integer)` is a
+  subtype of `(complex real)`. `(complex real)` is a subtype of
+  `(complex (real 0 1))`, because the two upgrade to one type. But
+  `(complex integer)` is not a subtype of `(complex (real 0 1))`. No
+  model of sets gives these three answers.
+- The answers by the sets agree with TYPEP. The rule in an OR gives NIL
+  and T where TYPEP says that each object is of the type.
+- SBCL goes by the sets also for two COMPLEX types. Then
+  SUBTYPEP-COMPLEX.8 of the ANSI suite fails.
+
+### The console: Backspace, the cursor and the arrow keys (#153, #322 and #166, 0.0.340 to 0.0.342)
+
+- **Backspace goes to the row above** when the line came from there. The
+  console counts the rows that the line filled (`*joined*`).
+- **The next row starts for the cursor** when the line fills its row.
+  The console remembers that the row started only for the cursor
+  (`*begun*`), so Enter makes no empty row there.
+- **An escape sequence is one key, and the console drops it.** The
+  console has no history and no cursor in its line, so an arrow has no
+  work there. An Escape with nothing after it types nothing, as
+  before.
+- **The clock says when a sequence is over**: a quarter of a second
+  with no byte. One wait for the event of the port does not say it,
+  because the event can be set from a byte that was taken before.
+  A boot of `make test` on x86_64 cut a sequence that way one time in
+  four runs, with a wait of 50 milliseconds.
+
+### Emma's close box (#230 and #529, 0.0.343 and 0.0.344)
+
+- **The x gives the question up, then it closes.** This is what Escape
+  and then Ctrl-Q do. A text that is not saved says so first.
+- **While forms run, Emma takes what Jaid takes** while it loads a
+  file: Ctrl-C, a new size and the x.
+
+### A Ctrl-C after Enter (#444, 0.0.345)
+
+- **The listener says `error: interrupted from the keyboard`.** The line
+  was whole, so the Ctrl-C is for its form. The window says that the
+  line has its Enter (`clara.listener:*ended*`).
+
+### The request to the sound card (#448, 0.0.346)
+
+- **As the disk does it** (`ask`, lisp/disk.lisp): the request and the
+  wait are in the cleanup of an UNWIND-PROTECT, where nothing stops a
+  thread.
+
+### The bars of the printer (#427, 0.0.347)
+
+- **As SBCL in base 10.** A session compares the text of a symbol with
+  SBCL, and base 10 is the base of each such text.
+- **The rule of the standard in each other base.** SBCL writes `|7.5|`
+  as `7.5` in base 2, and its reader takes that text for a number. A
+  symbol must read back as a symbol.
+
+### The clock of the machine (#207, 0.0.348)
+
+- **A driver for the clock**: the second alternative of the issue.
+- **Not the firmware's GetTime while the system runs.** The kernel maps
+  the memory of the firmware as data. The code of the firmware would run
+  with the rights of the kernel.
+- **Not the network.** A machine without a network has a clock too.
+- **The firmware's time at the start stays the time.** The driver counts
+  the seconds from then on. The difference between the two goes to the
+  nearest quarter of an hour, so a time zone of the firmware stays and
+  the seconds of the handoff go.
+- **A machine whose firmware gave no time has no time**, as before. The
+  count of the device alone is not a time.
+- **One read a second at most**, when a program asks the time. On
+  x86_64 a read is about twenty port reads with interrupts off.
+
+### `make run` and an older build (#141)
+
+- **tools/run.sh does not give a machine a build that is older than its
+  system.** A machine that upgraded over the network is ahead of the
+  clone. The older build would replace the newer system.
+- **`OLDER=1` gives the build all the same**, for a person who went
+  back to an older commit.
+
+### Files that grow (#681, 0.0.349)
+
+- **Measure, and correct the system**: the first alternative of the
+  issue. The client calls FORCE-OUTPUT after each of 6,401 records,
+  and each call wrote the whole file. READ-LINE and the hash tables
+  were not the cause.
+- **The stream sends what is new, and the FAT driver adds it.**
+- **The stream knows how much of its text the file has.** The file
+  system counts each change to a directory of the volume (`stamp`). A
+  stream that finds a different count writes the file whole.
+- **The order on the disk**: the new bytes, then their clusters after
+  the last cluster of the file, then the new size in the entry. A
+  machine that stops on the way keeps the file as it was.
+- **A stream of `:io` writes whole**, as before.
+
+### Violet (#236, 0.0.350)
+
+- **One window for one server.** A row lists the conversations, and
+  Ctrl-N and Ctrl-P go through them. A window for each channel needs a
+  connection that many windows share.
+- **A thread reads the connection.** The window's thread draws and
+  takes the keys. The reader gives each line to it through a list with a
+  lock.
+- **TLS by default, at 6697.** Plain IRC is only for the servers of
+  `clara.violet:*plain*`, and that list is empty. This is the scheme
+  that Julio decided for Quicklisp on 2026-12-24.
+- **`clara.net:connect` takes `:secure t`.** TLS was only in `fetch`.
+  A program other than Violet can now have a stream of lines through
+  TLS. A session of TLS has a lock, because one thread reads and another
+  writes.
+- **A stream of lines keeps its connection** when bytes come that the
+  window has no room for. The other machine sends them again. A fetch
+  ends the connection there, as before: this is how it finds a file that
+  is too long.
+- **A connection that ends without the close of TLS is an error** for
+  READ-LINE. The last lines can be missing.
+- **No SASL, no server password, no answer to CTCP.** Each is an issue
+  (#688, #689, #690).
+- **A line that is not UTF-8 is not shown.** Violet says that it came.
+
+### The rewrites (#479 to #483)
+
+- **The manual in one pull request (#479)**: the first alternative of
+  the issue. A reader then has one voice in the whole manual.
+- **The manual's rules are those of the rule "Writing"**, with these
+  limits: 25 words in a sentence, no semicolon, no contraction.
+- **The community files keep their facts (#480).**
+- **A title names the change (#481).** A section of DESIGN.md that has
+  the old name of an entry keeps its name.
+- **The system's messages (#482): the second alternative.** A change
+  rewrites the messages of the area that it touches. All messages in one
+  version change each session and each transcript at one time.
+- **The three large documents (#483): the third alternative.** Shorten
+  first, then rewrite the part that stays. A rewrite of 2.3 MB of text
+  that nobody reads to its end costs more and helps less. The work is
+  not in this pull request: #694, #695 and #696 have it.
+
+### What I left
+
+- **Violet** (#688 to #693): SASL, a server password, an answer to
+  CTCP, a cursor that moves in the line that you type, a line that is
+  not UTF-8, more than one server.
+- **The empty row in a window** after Enter at a full row (#684, from
+  #322).
+- **Bars in a print base other than 10** that SBCL does not write
+  (#686), and the bars of SBCL for characters above U+00FF (#685).
+- **The rest of the cost of FORCE-OUTPUT** (#687): about 0.3 ms for each
+  call, and a stream of `:io`.
+- **The collector during a long sum (#672).**
+- **The three large documents (#483)**: #694, #695 and #696, one for
+  each document.
+- **Not tried**: Violet against a real IRC network, the flow of
+  Quicklisp against its hosts after 0.0.349, the pause of UTM, a Mac
+  that sleeps, a real machine.
+
+### How I verified it
+
+- **`make test`** passes with 25 boots in 1,281 s.
+- **The host tests** have 147,617 checks with SBCL 2.6.10. They
+  had 146,891.
+- **The transcripts** have 27 more entries. A kernel and SBCL
+  answer the entries of tools/language.txt the same.
+- **The ANSI suite** passes 21,931 of 21,953 tests in the container: 0
+  tests pass that did not, and 0 no longer pass.
+- **Planted errors**: 54, one at a time. The checks find 53. The one
+  that they do not find is the request to the sound card without its
+  cleanup (#448): no test stops a thread there. The first run found 46
+  of 53. One error was in code that main has, and it left the list. Five
+  showed a gap in a new check, and each gap has a check now: the LOAD
+  that reads its forms in Lisp, a class in the entry of SUBTYPEP, the
+  prompt of the debugger, the count of the times that a stream adds to
+  its file, and the moment of the new keys of TLS. Two errors came into
+  the list for checks that I added later. One is a stream of text that
+  writes its file whole. The other is one wait that ends an escape
+  sequence.
+- **The sanitizers**: `make sanitize` and the two boots with
+  `SANITIZE=undefined` pass on the Mac.
+- **Julio's disks**: The build ran as a system that the machine takes at
+  once, on fresh copies of his two disks (taken on 2026-12-24). His 13
+  `.lisp` files load from `/`, `/home/` and `2:/`. A file of 50,000
+  bytes grows through 101 calls of FORCE-OUTPUT on each volume. It has
+  the same bytes as a file that its stream writes one time. 6,401
+  records with a FORCE-OUTPUT after each take 5.2 s on `2:/`, and the
+  file has each record. `fsck_msdos` finds nothing to change on the two
+  volumes.
+- **The network boot** has an IRC server of its own (tools/serve.py). A
+  machine reads 8,000 lines through TLS and runs Violet against it.
+- **The clock**: a session stops each machine for 3 seconds
+  (`^P seconds`) and compares its time with the time of the Mac. With
+  the driver switched off, the boot fails.
+- **The manual**: a script compared each of the 18 pieces with its
+  original. The 240 kept blocks are the same bytes. Six agents compared
+  the facts of each piece with the original and corrected 46 places.
+  `make site` passes, and a kernel answers the transcripts as before.
 
 ## Conventions
 

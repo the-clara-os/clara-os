@@ -49,6 +49,7 @@ void kmain(struct boot_info *bi)
                 bi->clock.day, bi->clock.hour, bi->clock.minute, bi->clock.second);
     else
         kprintf("clock: the firmware does not say what time it is\n");
+    timer_find_clock(bi);
     arch_power_init();
 
     /* With a tick to take turns on, this flow of control becomes one

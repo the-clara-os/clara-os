@@ -188,7 +188,8 @@ struct acpi_fadt {
     uint8_t  pm1_event_length;  /* in bytes: the status register is the first half, the enable register the second */
     uint8_t  pm1_control_length;
     uint8_t  other_lengths[6];
-    uint8_t  unused[13];        /* latencies, flush sizes, the duty cycle, the alarms and the century */
+    uint8_t  unused[12];        /* latencies, flush sizes, the duty cycle and the alarms */
+    uint8_t  century;           /* which register of the PC's clock holds the century, or 0 when none does */
     uint16_t pc_boot_flags;
     uint8_t  reserved2;
     uint32_t flags;
@@ -201,6 +202,7 @@ struct acpi_fadt {
 } ACPI_PACKED;                  /* more fields follow, which the kernel does not read */
 
 #define ACPI_FADT_RESET_REGISTER (1u << 10) /* flags: the reset register is there */
+#define ACPI_FADT_PC_NO_CLOCK    (1u << 5)  /* pc_boot_flags: the machine has no clock behind the ports 0x70 and 0x71 */
 #define ACPI_FADT_ARM_PSCI       (1u << 0)  /* arm_boot_flags: the machine has PSCI, */
 #define ACPI_FADT_ARM_PSCI_HVC   (1u << 1)  /*   and it is called by HVC, not by SMC */
 

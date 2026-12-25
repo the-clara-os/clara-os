@@ -3,7 +3,8 @@
 for a directory, and somebody who knows names, both on this computer and
 on one port, which is whatever port is free; and, when it is given
 certificates, the same web server once more on another port, where it
-keeps its connections closed (TLS).
+keeps its connections closed (TLS). With certificates it is also a small
+IRC server, with TLS on one port and without TLS on another port.
 
 usage: serve.py <directory> <file to write the ports' numbers to> [<directory of certificates>]
 
@@ -15,7 +16,20 @@ two servers listen at 127.0.0.1 and at ::1, which is where QEMU hands
 what the machine sends to those addresses. The file gets the two ports' numbers on one line, the second
 being 0 without certificates, and a third: a port of this computer that
 was free, which QEMU is to hand on to a port of the machine's
-(tools/run.sh, FORWARD=), so that the machine can be spoken to.
+(tools/run.sh, FORWARD=), so that the machine can be spoken to. The
+fourth number and the fifth number are the ports of the IRC server, with
+TLS and without TLS: they are 0 without certificates.
+
+The IRC server is for the IRC client (lisp/violet.lisp). It knows the
+person who connects, julio, who greets that person in each channel, and
+echo, who says each message again. It answers these lines:
+
+    NICK <name>, USER ...   the welcome (001) and a PING
+    PING <text>             PONG
+    JOIN <channel>          the join, the topic (332), the names (353, 366), and a message from julio
+    PRIVMSG <target> :<t>   the same text from echo, to the same target
+    FLOOD <n>               n notices, "line <i> of <n>"
+    QUIT                    ERROR, and the end of the connection, which TLS says
 
 The web server hands out the files of the directory, and a few things
 that are no files, for what a fetch has to cope with:
@@ -58,7 +72,8 @@ import sys
 import threading
 import urllib.parse
 
-PORTS = [0, 0, 0]  # the port where nothing is kept closed, the one where everything is, and the one that leads to the machine
+PORTS = [0, 0, 0, 0, 0]  # the port where nothing is kept closed, the one where everything is, the one that leads to
+                         # the machine, and the two ports of the IRC server: with TLS, and without TLS
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -168,6 +183,63 @@ class Web6(Web):
     address_family = socket.AF_INET6
 
 
+class Chat(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        sys.stderr.write("an IRC connection ended with an error: %s\n" % (sys.exc_info()[1],))
+        sys.stderr.flush()
+
+
+class Talk(socketserver.StreamRequestHandler):
+    """One connection to the IRC server."""
+
+    def say(self, *lines):
+        self.wfile.write(b"".join(line.encode("utf-8") + b"\r\n" for line in lines))
+        self.wfile.flush()
+
+    def handle(self):
+        nick = "*"
+        try:
+            for raw in self.rfile:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                sys.stderr.write("irc: %s\n" % line)
+                sys.stderr.flush()
+                command, _, rest = line.partition(" ")
+                command = command.upper()
+                if command == "NICK":
+                    nick = rest.lstrip(":")
+                elif command == "USER":
+                    self.say(":irc.test 001 %s :Welcome to the IRC server of the rig, %s" % (nick, nick), "PING :rig")
+                elif command == "PING":
+                    self.say(":irc.test PONG irc.test " + rest)
+                elif command == "JOIN":
+                    self.say(":%s!u@machine JOIN %s" % (nick, rest),
+                             ":irc.test 332 %s %s :The channel of the rig" % (nick, rest),
+                             ":irc.test 353 %s = %s :@julio %s" % (nick, rest, nick),
+                             ":irc.test 366 %s %s :End of /NAMES list." % (nick, rest),
+                             ":julio!j@rig PRIVMSG %s :hello %s" % (rest, nick))
+                elif command == "PRIVMSG":
+                    target, _, text = rest.partition(" :")
+                    self.say(":echo!e@rig PRIVMSG %s :you said: %s" % (target, text))
+                elif command == "FLOOD":
+                    count = int(rest)
+                    self.say(*[":irc.test NOTICE %s :line %d of %d" % (nick, i, count) for i in range(count)])
+                elif command == "QUIT":
+                    self.say("ERROR :Closing link")
+                    break
+        except (OSError, ValueError):
+            pass
+        # TLS says that the connection is over: a client can then tell the end from a cut
+        if isinstance(self.connection, ssl.SSLSocket):
+            try:
+                self.connection.settimeout(5)
+                self.connection.unwrap()
+            except (OSError, ValueError):
+                pass
+
+
 def closed(certificates):
     """What keeps the connections of the second server closed: one context for each name that has a
     certificate, and the first of them picks the one that a connection asks for by name."""
@@ -253,6 +325,13 @@ def main(argv):
         secure.socket = keeps.wrap_socket(secure.socket, server_side=True)
         threading.Thread(target=secure.serve_forever, daemon=True).start()
         also.append((Web6, "::1", PORTS[1], keeps))
+        # the IRC server, with TLS and without TLS
+        for index, context in ((3, keeps), (4, None)):
+            chat = Chat(("127.0.0.1", 0), Talk)
+            PORTS[index] = chat.server_address[1]
+            if context:
+                chat.socket = context.wrap_socket(chat.socket, server_side=True)
+            threading.Thread(target=chat.serve_forever, daemon=True).start()
     # the same two servers once more, for what comes by IPv6: at the same ports, where a computer has them free
     for kind, address, port, keeps in also:
         try:
@@ -270,7 +349,7 @@ def main(argv):
     PORTS[2] = free.getsockname()[1]
     free.close()
     with open(argv[2] + ".new", "w") as out:
-        out.write("%d %d %d\n" % (PORTS[0], PORTS[1], PORTS[2]))
+        out.write("%d %d %d %d %d\n" % tuple(PORTS))
     os.replace(argv[2] + ".new", argv[2])
     web.serve_forever()
 

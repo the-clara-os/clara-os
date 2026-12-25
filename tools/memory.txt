@@ -10,6 +10,26 @@ NIL
 *KEPT*
 > (< (long) (+ *short* 4096))                                            ; heap is not 16 MiB longer for good
 T
+> (with-open-file (out "/long.lisp" :direction :output)                  ; LOAD collects between two forms of a file (#671): the
+    (write-line "(progn (make-array 2000000) nil)" out)                  ; same two forms in a file leave the heap as short
+    (write-line "(progn (setq *kept* (make-array 130000)) 'kept)" out)
+    'written)
+WRITTEN
+> (load "/long.lisp")
+T
+> (progn (cl::%collect) (< (long) (+ *short* 4096)))
+T
+> (with-open-file (out "/longer.lisp" :direction :output)                ; and so does a LOAD that reads the forms in Lisp. Its
+    (write-line "(progn (make-array 2000000) nil)" out)                  ; object fits in no gap that the heap has, so
+    (write-line "(progn (setq *kept* (make-array 400000)) 'kept)" out)   ; without the turn it stays behind the 16 MiB
+    'written)
+WRITTEN
+> (load "/longer.lisp" :print t)
+; NIL
+; KEPT
+T
+> (progn (cl::%collect) (prog1 (< (long) (+ *short* 8192)) (setq *kept* (make-array 130000))))
+T
 > (setq clara.listener:*debugger* t)                                     ; the debugger collects between two forms as well
 T
 > (car 7)

@@ -384,7 +384,12 @@ ansi: $(ANSI)/clara
 # browser (lisp/ares.lisp): the machine launches it at them by HTTPS,
 # follows a link and goes back with the keys, and lays the first page out
 # at its prompt, where the lines have to be the ones that the host tests
-# make of the same page. Then it has to refuse the release while it has no key or
+# make of the same page. tools/serve.py is also an IRC server, with TLS
+# at one port and without TLS at a second port. The machine reads 8,000
+# lines from it through TLS. It refuses the server under a name that the
+# certificate does not have. Then it launches the IRC client
+# (lisp/violet.lisp), which joins a channel, sends a line and leaves
+# (issue #236). Then it has to refuse the release while it has no key or
 # another one, take it, by HTTPS, and come up as the other system, with
 # the package loaded into the world that was made again, and take the
 # package out (tools/network.txt). Its disk has 48 MiB (MKDISK=): beside

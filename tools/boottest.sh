@@ -66,7 +66,9 @@
 #        CERTS=directory (and the same directory by HTTPS, on another port,
 #                 which is {{secure}} in the session: the certificates that
 #                 the server shows are the ones in that directory, which
-#                 tools/certs.py makes)
+#                 tools/certs.py makes. The server is then an IRC server
+#                 also: {{irc}} is its port with TLS, and {{irc-plain}}
+#                 is its port without TLS)
 #        SOUND=capture (what the machine plays is written into
 #                 build/sound-<name>.wav and nothing is heard: the default.
 #                 Where the session says what is to be heard, in lines that
@@ -127,7 +129,7 @@ export SOUND
 # packets say whether it did (issues #96 and #248). The network is the one
 # that tools/run.sh makes, which it calls `net`; a machine that was given
 # another with NET= keeps none.
-port=0 secure=0 knock=0 dump=
+port=0 secure=0 knock=0 irc=0 ircplain=0 dump=
 if [ -n "${SERVE:-}" ]; then
     [ -n "${NET+given}" ] || dump="-object filter-dump,id=packets,netdev=net,file=$packets,maxlen=128"
     rm -f "build/serve-$name.port"
@@ -139,7 +141,7 @@ if [ -n "${SERVE:-}" ]; then
         sleep 0.1
         n=$((n + 1))
     done
-    read -r port secure knock < "build/serve-$name.port" 2> /dev/null || port=0
+    read -r port secure knock irc ircplain < "build/serve-$name.port" 2> /dev/null || port=0
     if [ "$port" = 0 ]; then
         echo "boottest $name: FAILED, tools/serve.py did not start"
         cat "build/serve-$name.log"
@@ -160,6 +162,7 @@ if [ -n "$session" ]; then
     system=$(ls "${ESP:-build/esp}/clara" 2> /dev/null | head -1)
     version=$(sed -n 's/^#define CLARA_VERSION "\(.*\)"/\1/p' kernel/kernel.h)
     sed -e "s/{{system}}/$system/g" -e "s/{{version}}/$version/g" -e "s/{{port}}/$port/g" -e "s/{{secure}}/$secure/g" \
+        -e "s/{{irc}}/$irc/g" -e "s/{{irc-plain}}/$ircplain/g" \
         -e "s/{{hub}}/${HUB:-}/g" \
         -e "s/{{key}}/${KEY:-}/g" -e "s/{{roots}}/$(grep -c 'BEGIN CERTIFICATE' lisp/roots.pem)/g" \
         -e "s/{{now}}/$(($(date +%s) + 2208988800))/g" \
@@ -224,6 +227,10 @@ dd if=/dev/zero of="$scratch" bs=1024 count=1024 2> /dev/null
 #   ^M command  a command for the QEMU monitor, sent while the kernel
 #               evaluates the form in the line before it: "sendkey ctrl-c",
 #               "mouse_move 30 20".
+#   ^P seconds  the machine stands still for that many seconds while the
+#               kernel evaluates the form in the line before it: QEMU's
+#               monitor is told "stop", and "cont" after them. The seconds
+#               count for the time that the boot has.
 #   ^K          the line after it is typed on the keyboard, by sendkey, and
 #               not on the serial port. Such a line is short: a key is four
 #               events, with Shift eight, and the 64 that the keyboard's
@@ -256,6 +263,7 @@ dd if=/dev/zero of="$scratch" bs=1024 count=1024 2> /dev/null
 # as the machine has been started by then.
 #   $typing.N          what part N types on the serial port
 #   $typing.N.monitor  the commands it sends to the monitor first
+#   $typing.N.pause    or how many seconds it has the machine stand still
 #   $typing.N.after    the line that the kernel has to have printed
 #   $typing.N.boots    or how many times it has to have said that it reads
 #   $typing.N.grep     or a pattern that a line of what it printed has to fit
@@ -280,6 +288,7 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
                   print substr($0, 4) > (out "." part); next }
     /^\^M /     { if (!commands) begin_part(last)
                   print substr($0, 4) > (out "." part ".monitor"); commands = 1; next }
+    /^\^P [0-9]+$/ { begin_part(last); print substr($0, 4) > (out "." part ".pause"); commands = 1; next }
     /^\^T /     { if (!commands) begin_part(last)
                   for (i = 4; i <= length($0); i++)
                       print "sendkey " keyname(substr($0, i, 1)) > (out "." part ".monitor")
@@ -302,7 +311,7 @@ LC_ALL=C awk -v out="$typing" -v goes="$goes" '
                 { before = $0; form = 0 }
     END         { if (goes) exit 0 # the machine turns itself off, and nothing ends the reading
                   if (commands) {
-                      print "tools/boottest.sh: a session cannot end with a ^M or a ^T line: Ctrl-D would not wait for it" > "/dev/stderr"
+                      print "tools/boottest.sh: a session cannot end with a ^M, a ^P or a ^T line: Ctrl-D would not wait for it" > "/dev/stderr"
                       exit 2
                   }
                   printf "\004" > (out "." part) }' "${session:-/dev/null}"
@@ -337,6 +346,12 @@ nc -U "$sock" < "$orders" > "$answers" 2>&1 3>&- 4>&- &
 part=0 # the next one to type
 
 type_part() {
+    if [ -f "$typing.$part.pause" ]; then
+        echo stop >&4
+        sleep "$(cat "$typing.$part.pause")"
+        echo cont >&4
+        i=$((i + 4 * $(cat "$typing.$part.pause")))
+    fi
     [ ! -f "$typing.$part.monitor" ] || cat "$typing.$part.monitor" >&4
     [ ! -f "$typing.$part" ] || cat "$typing.$part" >&3
     part=$((part + 1))

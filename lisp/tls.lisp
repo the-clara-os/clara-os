@@ -845,7 +845,9 @@
   open             ; the greeting is over
   ended            ; the other side has said that it is done
   renew            ; the other side wants what is sent from here on closed with new keys
-  alert)           ; something went wrong after the greeting: what the other side is to be told of it
+  alert            ; something went wrong after the greeting: what the other side is to be told of it
+  (lock (clara:make-lock "tls"))) ; one thread at a time uses the keys and the memory to work in: a program
+                   ; that reads the lines of a connection in one thread and writes in another has two
 
 (defconstant +private+ 0)        ; this side's secret number, 32 bytes,
 (defconstant +public+ 32)        ; and what it makes of the point 9
@@ -918,7 +920,7 @@
 ;; and its bytes. Once there are keys, the bytes are closed, with the kind
 ;; behind them, and the record says that it is of the kind 23 whatever is
 ;; in it (5.2).
-(defun send-record (session kind from bytes)
+(defun send-record (session kind from bytes &optional (whole t))
   (let* ((page (session-page session)) (out (+ page +out+)))
     (when (> bytes 4000)
       (error "~D bytes are more than is said in one record" bytes))
@@ -931,7 +933,7 @@
            (clara.unsafe:aes-128-gcm-seal (+ page +our-key+) (nonce session (+ page +our-count+) (session-sent session))
                                           out 5 (+ out 5) (1+ bytes) (+ out 5) (+ out 6 bytes))
            (setf (session-sent session) (1+ (session-sent session)))
-           (clara.net::say-bytes (session-connection session) out (+ bytes 22)))
+           (clara.net::say-bytes (session-connection session) out (+ bytes 22) whole))
           (t
            (put-one out kind)
            (put-two (+ out 1) (if (session-begun session) #x0303 #x0301))
@@ -988,8 +990,9 @@
     (clara:with-lock-held ((clara.net::connection-lock connection))
       (let* ((memory (clara.net::connection-memory connection))
              (have (- (clara.net::connection-held connection) (session-at session)))
-             (record (+ memory (session-at session))))
-        (when (>= have 5)
+             (record (and memory (+ memory (session-at session)))))
+        ;; a connection that somebody closed has no memory, and no record
+        (when (and memory (>= have 5))
           (let ((kind (one record)) (bytes (two (+ record 3))))
             ;; what is no record of TLS's at all, before anything is closed: the other side speaks something else
             (unless (or (session-opening session) (and (<= 20 kind 22) (= (one (+ record 1)) 3)))
@@ -1396,16 +1399,51 @@
         (setf (session-alert session) (or *alert* 80))
         (close-session session)))))
 
-;; A text is said over the connection, closed.
-(defun say (session text)
+;; The other side asked for new keys on this side (RFC 8446, 4.6.3): this
+;; side says that its keys change, and they change. With the lock of the
+;; session.
+(defun answer-renew (session)
+  (when (session-renew session)
+    (let* ((page (session-page session)) (at (+ page +signed+)))
+      (put-one at 24)
+      (put-three (+ at 1) 1)
+      (put-one (+ at 4) 0)
+      (send-record session 22 at 5)
+      (renew session (+ page +ours+) (+ page +our-key+) (+ page +our-count+))
+      (setf (session-sent session) 0
+            (session-renew session) nil))))
+
+;; TLS encrypts a text and sends it over the connection. With WHOLE, the
+;; function returns when the other side has all of it. Without WHOLE, it
+;; returns when the connection has the bytes to send, as a stream does.
+(defun say (session text &optional (whole t))
   (let* ((bytes (clara.unsafe:string-bytes text)) (page (clara.unsafe:allocate-memory 1)))
     (when (> bytes 4000)
       (error "~D bytes are more than is said at once" bytes))
     (unwind-protect
-         (progn
+         (clara:with-lock-held ((session-lock session))
+           (unless (session-page session)
+             (error "the TLS connection to ~A is closed" (host-of session)))
+           (answer-renew session)
            (clara.unsafe:string-memory text page)
-           (send-record session 23 page bytes))
+           (send-record session 23 page bytes whole))
       (clara.unsafe:free-memory page 1))))
+
+;; A stream read the first TAKEN bytes of the decrypted text
+;; (lisp/net.lisp, PACK). The decrypted bytes that are left move to the
+;; start of MEMORY, and the records that are not decrypted yet move to the
+;; place immediately after them. FILLED is the end of the last byte that
+;; arrived. The answer is the number of bytes that the records moved.
+;; With the lock of the connection.
+(defun pack-session (session memory taken filled)
+  (let* ((plain (- (session-plain session) taken)) (at (session-at session)) (moved (- at plain)))
+    (when (> plain 0)
+      (clara.unsafe:copy-memory memory (+ memory taken) plain))
+    (when (and (> moved 0) (> filled at))
+      (clara.unsafe:copy-memory (+ memory plain) (+ memory at) (- filled at)))
+    (setf (session-plain session) plain
+          (session-at session) plain)
+    moved))
 
 ;; Whatever has arrived is opened: every record that is whole, up to the
 ;; one in which the other side says that it is done.
@@ -1413,44 +1451,42 @@
   (let ((*alert* nil) (fine nil))
     (when (session-alert session)
       (error "the connection to ~A is one on which something went wrong" (host-of session)))
-    (unwind-protect
-         (progn
-           (loop
-             (unless (and (not (session-ended session)) (take-record session))
-               (return))
-             (later-messages session))
-           (setq fine t))
-      (unless fine
-        (setf (session-alert session) (or *alert* 80))))))
+    (clara:with-lock-held ((session-lock session))
+      ;; Another thread closed the session: its keys are wiped, and there is nothing to decrypt with.
+      (unless (session-page session)
+        (error "the TLS connection to ~A is closed" (host-of session)))
+      (unwind-protect
+           (progn
+             (loop
+               (unless (and (not (session-ended session)) (take-record session))
+                 (return))
+               (later-messages session))
+             (setq fine t))
+        (unless fine
+          (setf (session-alert session) (or *alert* 80)))))))
 
 ;; The connection is over, as far as this side goes: the other side is told
 ;; so, or told what went wrong, and what was kept of the connection is
 ;; wiped and given back.
 (defun close-session (session)
-  (let ((page (session-page session)))
-    (when page
-      (unwind-protect
-           (ignore-errors
-             (cond ((eq (session-alert session) :none))
-                   ;; a side that has said nothing yet has nothing to take back
-                   ((not (session-begun session)))
-                   ((session-alert session)
-                    (send-alert session 2 (session-alert session)))
-                   ((session-open session)
-                    (when (session-renew session)
-                      (let ((at (+ page +signed+)))
-                        (put-one at 24)
-                        (put-three (+ at 1) 1)
-                        (put-one (+ at 4) 0)
-                        (send-record session 22 at 5)
-                        (renew session (+ page +ours+) (+ page +our-key+) (+ page +our-count+))
-                        (setf (session-sent session) 0)))
-                    (send-alert session 1 0))))
-        (clear page 8192)
-        (setf (session-page session) nil)
-        (clara.unsafe:free-memory page 2)
-        (clara.unsafe:free-memory (session-hand session) +hand-pages+)))
-    nil))
+  (clara:with-lock-held ((session-lock session))
+    (let ((page (session-page session)))
+      (when page
+        (unwind-protect
+             (ignore-errors
+               (cond ((eq (session-alert session) :none))
+                     ;; a side that has said nothing yet has nothing to take back
+                     ((not (session-begun session)))
+                     ((session-alert session)
+                      (send-alert session 2 (session-alert session)))
+                     ((session-open session)
+                      (answer-renew session)
+                      (send-alert session 1 0))))
+          (clear page 8192)
+          (setf (session-page session) nil)
+          (clara.unsafe:free-memory page 2)
+          (clara.unsafe:free-memory (session-hand session) +hand-pages+)))))
+  nil)
 
 ;; A start: what an earlier one read lies in memory that is no longer this
 ;; system's, and is read again when it is wanted.
@@ -1462,4 +1498,5 @@
   nil)
 
 (setq clara.net:*secure* (list :open #'open-session :say #'say :take #'take
-                               :held #'session-plain :ended #'session-ended :close #'close-session))
+                               :held #'session-plain :ended #'session-ended :close #'close-session
+                               :pack #'pack-session))

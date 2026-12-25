@@ -32,9 +32,14 @@ The suite's own harness defines every test and runs them after the load, so a te
 that the suite defines after it. Here a test runs where the suite defines it. A test that ended with an
 UNDEFINED-FUNCTION runs a second time after the last file of its chapter: the last record of a chapter is
 AGAIN, and rt.lisp then says "later" of each such test that passes. Such a test counts as passed, and the
-summary names it (issue #670). No other test has a second run. A process that began again after a form
-that ended the program knows only the tests that it ran itself: the tests of the processes before it have
-no second run and stay as they were.
+summary names it (issue #670). No other test has a second run.
+
+A process that began again after a form that ended the program gets the tests that the processes before
+it kept (issue #674). rt.lisp says "owed" for each test that it keeps and "again" before each second run.
+The new process reads the record of each owed test again, with the names of the owed tests around it, and
+rt.lisp then keeps those tests and runs nothing. When a second run ends the program, the test of that run
+stays as it was, and the next process does the second runs after it. The summary names the chapters that
+began again, and each test that had no second run.
 
 A form has twenty seconds (rt.lisp); one that takes longer is interrupted and has run out of time. A
 process that ends before its last record has met a form that the program does not survive, and one
@@ -79,6 +84,7 @@ SHADOWING = ("auxiliary/ansi-aux-macros.lsp", re.compile(r"\(defmacro\s+(handler
 OWN = [open(os.path.join(HERE, "rt.lisp"), "rb").read(), b"(in-package :cl-test)"]  # the first records of every process
 ARM = b"(regression-test::arm)\n"   # before every form of the suite: its twenty seconds begin
 AGAIN = b"(regression-test::again)"  # the last record of a chapter: the second run of the tests that met an undefined function
+OWED = b"(let ((regression-test::*owed* '(%s))) %s\n)"  # a record that a new process reads again, to keep its owed tests
 # What a chapter finds on the disk in the suite's own run and not on a disk of its own, as the forms that make it.
 # ENSURE-DIRECTORIES-EXIST.8 of files/ makes scratch/; INPUT-STREAM-P.4, OUTPUT-STREAM-P.4 and OPEN-STREAM-P.3 and
 # .5 of streams/ write scratch/foo.txt.
@@ -211,6 +217,8 @@ class Chapter:
             self.add(suite, path, name)
         self.records.append(Record(AGAIN))
         self.later = []                             # the tests that passed at their second run
+        self.owed = collections.OrderedDict()       # a test that waits for its second run -> its record
+        self.unpaid = []                            # the tests whose second run ended the program
         self.todo = list(range(len(self.records)))  # the records that the next process is handed
         self.processes = 0
         self.done = False
@@ -244,6 +252,11 @@ class Chapter:
         with open(self.path + ".records", "wb") as f:
             for index in self.todo:
                 text = self.records[index].text if index < len(OWN) else ARM + self.records[index].text
+                names = [name for name, record in self.owed.items() if record == index]
+                if names and self.records[index].answer is not None:
+                    # A record of an earlier process: rt.lisp keeps its owed tests and runs nothing.
+                    quoted = " ".join('"%s"' % name.replace("\\", "\\\\").replace('"', '\\"') for name in names)
+                    text = ARM + OWED % (quoted.encode("utf-8"), self.records[index].text)
                 f.write(b"%d %d\n" % (index, len(text)) + text + b"\n")
         self.log = open(self.path + ".log", "wb")
         self.process = subprocess.Popen([program] + lisp, stdout=self.log, stderr=subprocess.STDOUT,
@@ -309,17 +322,38 @@ class Chapter:
             panic = [line for line in said.split("\n") if line.startswith("panic:")]
             self.keep(index, "crash " + (panic[-1] if panic else "the program ended with status %s" % self.process.returncode),
                       tests)
-        # The next process: the records so far that ran no test, for what they define, and then the rest.
-        self.todo = [i for i in self.todo[:at] if not self.records[i].tests] + self.todo[at + 1:]
+        # The next process: the records so far that ran no test, for what they define, the records of the
+        # tests that wait for their second run, and then the rest.
+        last = len(self.records) - 1
+        if index == last:
+            # A second run ended the program: the test of that run stays as it was, and each test before
+            # it had its second run.
+            tried = [name for name, how, _, _ in tests if how == "again"]
+            if tried and tried[-1] in self.owed:
+                self.unpaid.append(tried[-1])
+            for name in tried:
+                self.owed.pop(name, None)
+        owed = set(self.owed.values())
+        self.todo = [i for i in self.todo[:at] if not self.records[i].tests or i in owed] + self.todo[at + 1:]
+        if index == last and self.owed:
+            self.records[last].answer = None
+            self.todo.append(last)
 
     def keep(self, index, answer, tests):
         self.records[index].answer = answer
         for name, how, ticks, words in tests:
+            if how == "owed":
+                self.owed[name] = index
+                continue
+            if how == "again":
+                continue
             if how == "later":
                 self.later.append(name)
+                self.owed.pop(name, None)
                 how = "pass"
             self.tests[name] = (how, ticks, words, index)
-            self.records[index].tests.append(name)
+            if name not in self.records[index].tests:
+                self.records[index].tests.append(name)
 
     def outcome(self, test, named):
         """What became of a test of the suite's list: one of KINDS, and what ClaraOS said."""
@@ -468,6 +502,16 @@ def report(suite, chapters, out, seconds, version, commit):
             text += ["", "Passing now:", "", " ".join("`%s`" % test for _, test in gained[:400])
                      + (" and %d more" % (len(gained) - 400) if len(gained) > 400 else "")]
 
+    again = ["%s (%d processes)" % (chapter.name, chapter.processes) for chapter in chapters if chapter.processes > 1]
+    if again:
+        text += ["", "### Chapters that began again", "",
+                 "A form ended the program, or the program did not answer for a minute, and a new process "
+                 "went on after that form.", "", ", ".join(again)]
+    unpaid = [test for chapter in chapters for test in chapter.unpaid]
+    if unpaid:
+        text += ["", "### Tests that had no second run", "",
+                 "Each called a function that the suite defines after the test. Its second run ended the "
+                 "program, so its first result stays.", "", " ".join("`%s`" % test for test in unpaid[:200])]
     later = [test for chapter in chapters for test in chapter.later]
     if later:
         text += ["", "### Tests that passed at their second run", "",

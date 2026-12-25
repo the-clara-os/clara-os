@@ -958,7 +958,7 @@ Infrastructure, done:
   opens a machine's disk like any other and files can be carried to it and
   back.
 
-- **A disk of the user's own** (2026-11-19, version 0.0.22). `WORK=file`
+- **Work disks** (2026-11-19, version 0.0.22). `WORK=file`
   gives the machine of `make run-*` a second disk (tools/run.sh): a file
   that no build makes again, attached behind the boot disk, so that names
   are still looked up on the system's volume. A file that is not there is
@@ -981,7 +981,7 @@ Infrastructure, done:
   is looked up on such a volume now, nor on what is no volume
   (`the-volume`, lisp/fat.lisp).
 
-- **A disk that is open on the Mac** (2026-11-19, version 0.0.23). A work
+- **Work disks that macOS has open** (2026-11-19, version 0.0.23). A work
   disk that macOS had made, a `.dmg` of a gibibyte, would not start with
   `WORK=` once it had been opened in the Finder, which the manual invites:
   QEMU does not start with a disk that the host has open, and says only
@@ -993,7 +993,7 @@ Infrastructure, done:
   do, says that a disk left open is ejected, and has the lock in its table
   of what goes wrong.
 
-- **ClaraOS, published** (2026-11-20, version 0.0.31). The newest ClaraOS
+- **Releases at claraos.org** (2026-11-20, version 0.0.31). The newest ClaraOS
   is at `https://claraos.org/releases/`, and a machine takes it from
   there: `(clara.system:upgrade)` on a machine with no other disk that
   holds a system says where it looks, asks which system is the newest,
@@ -1040,7 +1040,7 @@ Infrastructure, done:
   of memory at the text that asks for four thousand million characters,
   which is a panic.
 
-- **A page frame that the firmware reads** (2026-11-22, version 0.0.44).
+- **A fix for restarts that hang on x86_64** (2026-11-22, version 0.0.44).
   An x86_64 machine that was told to start again sometimes said so and
   was never heard from again: the boot of `make test` that upgrades, at
   its second start, on CI and nowhere else. Once in the first run of
@@ -1089,8 +1089,7 @@ Infrastructure, done:
   a long list would cost. A part that is not there is an error in the
   words of SUBSEQ's, also where what is looked for comes before the end
   that was named: that one case SBCL lets pass for a list, and the manual
-  said that it is an error here, until 0.0.80 ("A part past the end of a
-  list", below, which settled issue #82 SBCL's way). The answers of the evaluator's
+  said that it is an error here, until 0.0.80 ("FIND and POSITION with an `:end` past the end of a list", below, which settled issue #82 SBCL's way). The answers of the evaluator's
   self-test are SBCL's, taken from a list of 63 forms that was typed at
   both, which the kernel answered as SBCL did the first time it was
   booted, the errors apart: eleven texts, which every boot from the files
@@ -1110,7 +1109,7 @@ Infrastructure, done:
   trust; anything at all looked into; no test when none is named; and the
   name left out of what boot.lisp exports.
 
-- **The manual's way back to its top** (2026-11-22, issue #39; the system
+- **A back-to-top link in the manual** (2026-11-22, issue #39; the system
   is as it was, and so is its version). Once the first screen of the user
   manual has gone by, a sun comes up at the lower right of the window with
   the console font's arrow in it, and a click on it leads to the top of
@@ -1125,10 +1124,9 @@ Infrastructure, done:
   twice, so the two links to the list of the system's files led into the
   compiler's chapter; `make site` now stops at an id that is there twice
   and at a link into a page that names none. And three of the manual's
-  tables were wider than a phone's window, which was issue #97 ("The
-  manual's tables in a phone's window", below).
+  tables were wider than a phone's window, which was issue #97 ("Manual tables on a phone", below).
 
-- **The Listener is the REPL** (2026-11-22, version 0.0.49). The first
+- **Listener renamed to REPL** (2026-11-22, version 0.0.49). The first
   application, the prompt in a window, was named Listener and is named
   REPL (issue #40): in the list under `Applications`, on its window, for
   its thread, and as a function, `clara.terminal:repl`, which was
@@ -1154,7 +1152,7 @@ Infrastructure, done:
   function left under its old name, at either of which the host tests
   stop before their first check.
 
-- **The Editor is Emma** (2026-11-23, version 0.0.50). The text editor
+- **Editor renamed to Emma** (2026-11-23, version 0.0.50). The text editor
   was named Editor and is named Emma (issue #41): in the list under
   `Applications`, for its threads, as its file, lisp/emma.lisp, which was
   lisp/editor.lisp, and as its package, CLARA.EMMA, which was
@@ -1202,7 +1200,7 @@ Infrastructure, done:
   host tests noticed all eleven, and passed with a comment changed, which
   was the control.
 
-- **The launcher's list, rearranged** (2026-11-23, version 0.0.51). A
+- **MOVE-UP and MOVE-DOWN for the list of applications** (2026-11-23, version 0.0.51). A
   line of the list under `Applications` can be moved (issue #42, "Perhaps
   `move-up` and `move-down` functions"): `(clara.windows:move-up
   "Galculator")` and `clara.windows:move-down` take the line of that name
@@ -1455,7 +1453,7 @@ Infrastructure, done:
   already was, and white space forgotten at the end of a line that the
   same guard never looks at.
 
-- **Files is Jaid** (2026-11-24, version 0.0.54). The file browser was
+- **Files renamed to Jaid** (2026-11-24, version 0.0.54). The file browser was
   named Files and is named Jaid (issue #45): in the list under
   `Applications`, for its threads, as its file, lisp/jaid.lisp, which was
   lisp/files.lisp, and as its package, CLARA.JAID, which was CLARA.FILES,
@@ -1513,7 +1511,7 @@ Infrastructure, done:
   too, a command of the old name in the way, and both names kept. The
   host tests noticed all twenty, and passed with a comment changed, which
   was the control.
-- **Room for the saved world** (2026-11-24, version 0.0.55). A world that
+- **Disk space for the saved world** (2026-11-24, version 0.0.55). A world that
   had been worked in for three hours could not be saved a second time,
   and its machine could be neither shut down nor started again (issue
   #140): a file is written beside the one that it replaces, the world had
@@ -1602,7 +1600,7 @@ Infrastructure, done:
   volumes of a whole run has such a question. What it left is issue #142:
   the disk that `make image` makes for UTM is 64 MiB as before, and
   nothing but a line typed by hand makes a larger one of it.
-- **The REPL looks back** (2026-11-24, version 0.0.56). What left a REPL
+- **REPL scrollback** (2026-11-24, version 0.0.56). What left a REPL
   window by its top was gone (issue #46: "Let the REPL scroll up,
   infinitely preferably"). A terminal keeps what its rows say now
   (lisp/terminal.lisp): the row that is being written as a string, and
@@ -1684,7 +1682,7 @@ Infrastructure, done:
   #147, the screen of the first prompt; and a line each on #134, the
   wheel, which has something to move here now, and on #99, since a window
   that changes its width has rows of the old one.
-- **Parentheses in colours** (2026-11-24, version 0.0.57). What was typed
+- **Rainbow parentheses** (2026-11-24, version 0.0.57). What was typed
   at a REPL's prompt and what Emma showed was in one colour, and which
   parenthesis closed which was for the eye to count (issue #47:
   "parentheses should be matched using a variety of colors, to assist
@@ -1954,7 +1952,7 @@ Infrastructure, done:
   #77, since a line at a prompt is still changed at its end and nowhere
   else, on #99, since the rows say where a line went on now, and on
   #149, whose double click is #158's.
-- **The REPL remembers** (2026-11-25, version 0.0.59). A line that was
+- **REPL history** (2026-11-25, version 0.0.59). A line that was
   typed at a REPL's prompt was gone once it was read, and a form was
   evaluated a second time by typing it a second time (issue #49: "Command
   history function, with up and down arrow lookup"). The lines are
@@ -2072,7 +2070,7 @@ Infrastructure, done:
   says; and a line each on #77, since a line that came back is changed at
   its end like any other, and on #164, since a long line comes back at
   the pace at which one is pasted.
-- **The letters of a window** (2026-11-25, version 0.0.60). A font has been
+- **Fonts for the text windows** (2026-11-25, version 0.0.60). A font has been
   a family at a size, bold, italic, underlined or struck through, since M18,
   for whatever draws, and Ares writes a page that way. The windows that are
   grids of text had none of it: the REPL's, Emma's, Jaid's and Parker's were
@@ -2201,7 +2199,7 @@ Infrastructure, done:
   the disk that a stopped thread leaves refusing, which is a bug and was
   always there.
 
-- **A deployment that waits and tries again** (2026-11-25, issue #102; the
+- **Website deployment retries** (2026-11-25, issue #102; the
   system is as it was, and so is its version). The website's workflow
   uploads the site as an artifact of its run, and its last step, the
   deployment, asked GitHub for the run's artifacts a quarter to half a
@@ -2433,8 +2431,7 @@ Infrastructure, done:
   has not. DESIGN.md has what was decided ("The directives of FORMAT"),
   the manual a chapter with a table of them ("Text by a pattern").
   What it does not do: `~F ~E ~G` and `~$`, since there are no numbers
-  with a fraction (issue #200; they are there since 0.0.108, "Numbers
-  with a fraction, written by a pattern" below), and the pretty printer's `~_ ~I ~/ ~:T`
+  with a fraction (issue #200; they are there since 0.0.108, "The FORMAT directives `~F`, `~E`, `~G` and `~$`" below), and the pretty printer's `~_ ~I ~/ ~:T`
   and `~<` to `~:>`, since there is none (issue #201; they are there
   since 0.0.180, "The pretty printer" below); they are refused
   as an unknown directive is. `~T` counts from where a call began to
@@ -2445,7 +2442,7 @@ Infrastructure, done:
   `*print-base*` (issue #203; they are in the radix since 0.0.155, "The
   printer goes by its variables" below). A control string is a string: no function,
   and no FORMATTER to make one (issue #204; both are there since
-  0.0.126, "A function where a control string goes, and FORMATTER"
+  0.0.126, "FORMATTER, and a function as a control string"
   below). And `~(` knows the letters
   that `char-upcase` knows, which are those of ASCII (issue #205). A loop
   whose body takes no argument, `(format nil "~{x~}" '(1))`, goes round
@@ -2782,7 +2779,7 @@ Infrastructure, done:
   draws, the list, the bar, a frame, the pointer, were all noticed. A
   scratch array of 32-bit numbers in the host's copy of a rectangle,
   which the profile also pointed at, was tried and gained nothing.
-- **Finding** (2026-11-27, version 0.0.65). Emma finds text, which Julio's
+- **Find in Emma** (2026-11-27, version 0.0.65). Emma finds text, which Julio's
   issue #59 asks for: "Add ability to find text in Emma editor". Ctrl-F
   asks `Find: ` in the row under the text, and Enter looks for what was
   typed there, from the cursor to the end of the text and then from the
@@ -2825,12 +2822,11 @@ Infrastructure, done:
   small letters of both strings and has a loop of its own for where one
   begins in the other: the comparisons of characters that are not there
   are issue #231, and those of strings #232, which are there since
-  0.0.97 ("The comparisons of strings" below). And the functions that
+  0.0.97 ("STRING< and the other string comparisons" below). And the functions that
   Julio has typed since the last slice, from Practical Common Lisp, call
   `parse-integer` and `y-or-n-p`, which are not there either (issues
   #233 and #234), behind `*query-io*`, which is his own #222: all three
-  are there since 0.0.93 ("Where a question is asked", "The integer in a
-  string" and "Questions", below).
+  are there since 0.0.93 ("`*QUERY-IO*`", "PARSE-INTEGER" and "Y-OR-N-P and YES-OR-NO-P", below).
   What it costs. Nothing until a key asks for it. A look through all of
   lisp/net.lisp, 2783 lines and 130 KiB, takes 3.6 thousandths of a
   second at a kernel that the Mac runs itself, and each line is copied
@@ -3180,7 +3176,7 @@ Infrastructure, done:
   without its U+FE0F is not one picture (#257); and, found beside it,
   the characters that are there to be passed over and are no part of
   emoji are still a box (#258).
-- **The address of an instance** (2026-11-28, version 0.0.68). An instance
+- **Instances print with their address** (2026-11-28, version 0.0.68). An instance
   is written with the address at which it lies, `#<ACCOUNT
   {400000141968}>`, which is Julio's issue #65: two instances of a class
   looked the same wherever they were written, `(#<ACCOUNT> #<ACCOUNT>)`,
@@ -3270,7 +3266,7 @@ Infrastructure, done:
   functions without a name look alike, and so do two locks, and a
   method is written without one (#260); and nothing takes an
   address that was written back to its object (#261).
-- **A generic function is a function** (2026-11-28, version 0.0.69). What
+- **DEFGENERIC returns a function** (2026-11-28, version 0.0.69). What
   `defgeneric` gives back can be called, and is the function that the
   name has, which is Julio's issue #66. It gave back an object that
   said what the generic function is, beside an ordinary function
@@ -3381,7 +3377,7 @@ Infrastructure, done:
   `function` is asked for a generic function only, when the methods
   before it call on, and never for an ordinary function, which the
   printer writes itself: that is of #73's family, and is said there.
-- **The class of an integer** (2026-11-28, version 0.0.70). The class of
+- **The class FIXNUM** (2026-11-28, version 0.0.70). The class of
   an integer is FIXNUM, with INTEGER above it, which is Julio's issue
   #67. It was INTEGER, and there was no class FIXNUM, so `(defmethod
   half ((n fixnum)) (ash n -1))` was answered with "there is no class
@@ -3685,7 +3681,7 @@ Infrastructure, done:
   `documentation` and no `describe` (#270). And what `defgeneric`
   writes after the name of a combination of the long form is refused
   at the first call, as in SBCL, but in the substrate's words (#271).
-- **An instance that is given another class** (2026-11-28, version
+- **CHANGE-CLASS** (2026-11-28, version
   0.0.72). `change-class` is there, which is Julio's issue #69, and with
   it the three of its family that the issue names:
   `update-instance-for-different-class`,
@@ -3880,7 +3876,7 @@ Infrastructure, done:
   slot held, which was so before and is why no form of the transcript
   about a class that is defined again has such a slot (#273).
   `change-class` keeps such a value.
-- **A function of the name (SETF name)** (2026-11-28, version 0.0.73).
+- **SETF functions** (2026-11-28, version 0.0.73).
   `(defun (setf third-of) (value list) ...)` is there, which is Julio's
   issue #70, and with it the three other forms that the issue shows:
   `#'(setf third-of)`, `(fboundp '(setf third-of))`, and an FLET or a
@@ -3988,7 +3984,7 @@ Infrastructure, done:
   place that DEFSETF knows is written its way (#277); and SETF
   does not see a macro of MACROLET in a place, which is older and was
   met here (#278).
-- **A name has one function** (2026-11-29, version 0.0.74). A DEFMETHOD
+- **DEFMETHOD refuses the name of an ordinary function** (2026-11-29, version 0.0.74). A DEFMETHOD
   or a DEFGENERIC for a name that has an ordinary function, or a macro,
   is refused, which is Julio's issue #75: "AREA is an ordinary function
   or a macro: FMAKUNBOUND takes it away first". Until now the function
@@ -4052,7 +4048,7 @@ Infrastructure, done:
   function that a DEFCLASS made for a slot among it (#308). FDEFINITION
   and the two functions of `clara.native` that take no such name are
   still #275 (there since 0.0.186).
-- **The keywords of a call** (2026-11-29, version 0.0.75). A call of a
+- **Keyword checks for generic function calls** (2026-11-29, version 0.0.75). A call of a
   generic function with a keyword that none of the methods takes is
   refused, which is Julio's issue #71: `(deposit *a* 10 :nte "rent")`
   says "DEPOSIT does not take the keyword argument :NTE for these
@@ -4113,7 +4109,7 @@ Infrastructure, done:
   `:allow-other-keys` of a call and not by the first (#309); and
   REINITIALIZE-INSTANCE says of a keyword that it refuses that an
   instance cannot be made (#311).
-- **What a class is made of** (2026-11-29, version 0.0.76). A program can
+- **Metaobject protocol readers (CLARA.MOP)** (2026-11-29, version 0.0.76). A program can
   ask a class, a generic function, a method and a slot what they are
   made of, which is the first of the two halves of Julio's issue #72,
   the metaobject protocol: `(clara.mop:class-precedence-list (find-class
@@ -4143,7 +4139,7 @@ Infrastructure, done:
   The half that was left is the larger by far, as the issue says:
   classes of classes and the generic functions under them, which change
   how the object system works (#299; classes of classes are there
-  since 0.0.183, "Classes of classes"). Of the half that asks, what a
+  since 0.0.183, "Metaclasses"). Of the half that asks, what a
   class does not know is not there, the classes below it and the methods
   that are for it, and a few readers that have nothing to read here
   (#300).
@@ -4170,7 +4166,7 @@ Infrastructure, done:
   list of a slot's keywords is the caller's own like the others.
   What it left: the second half of the protocol (#299), and the readers
   that are not there (#300).
-- **What the printer asks about** (2026-11-29, version 0.0.77). A method
+- **PRINT-OBJECT and `:report` for conditions** (2026-11-29, version 0.0.77). A method
   of PRINT-OBJECT for a type of condition is asked, and a type of
   condition can say in its own words what its conditions say, which is
   Julio's issue #73: `(defmethod print-object ((c low-fuel) stream) ...)`
@@ -4340,7 +4336,7 @@ Infrastructure, done:
   forms were typed there, and after a start in the world that it saved
   a type of condition with a report was still there and his six
   commands that push, pull and load ran.
-- **Three minutes for a first boot** (2026-11-29, issue #213; the system
+- **A three-minute limit for the first boot** (2026-11-29, issue #213; the system
   is as it was, and so is its version). CI's run for the merge of 0.0.74
   to 0.0.78 failed in its first boot, and failed there again when it was
   started again: x86_64 had not said its last line when its ninety
@@ -4391,7 +4387,7 @@ Infrastructure, done:
   check of the sound card's last words that issue #195 is about. Not
   run: the kernels that check themselves, since no C changed; the pull
   request's own Sanitizers run boots them.
-- **The cursor of a line** (2026-11-29, version 0.0.79). A line that was
+- **A cursor in the REPL's line** (2026-11-29, version 0.0.79). A line that was
   typed at a REPL's prompt was changed at its end and nowhere else: to
   change a word in the middle of it, what stood behind the word was taken
   back with Backspace and typed again (issue #77: "Left and right arrow
@@ -4535,7 +4531,7 @@ Infrastructure, done:
   that ends in the last cell of a row, which was always so; and a line
   each on #164, #157, #166 and #252.
 
-- **A part past the end of a list** (2026-11-29, version 0.0.80). FIND,
+- **FIND and POSITION with an `:end` past the end of a list** (2026-11-29, version 0.0.80). FIND,
   FIND-IF, POSITION and POSITION-IF refused a list whose `:end` lay past
   its last element, also when what was looked for came before that:
   `(position 1 '(1 2 3) :end 4)` was an error, where SBCL says 0 (issue
@@ -4565,7 +4561,7 @@ Infrastructure, done:
   list that ends in something else than NIL is walked to its last cons
   without a word, as before, where SBCL refuses it (issue #335).
 
-- **Strings and vectors where a list went** (2026-11-29, version
+- **REMOVE, REDUCE, SORT and six more take strings and vectors** (2026-11-29, version
   0.0.81). REMOVE, REMOVE-IF, REMOVE-IF-NOT, EVERY, SOME, REDUCE,
   REVERSE, NREVERSE and SORT took a list, and a string or a vector was
   an error from CAR; SUBSEQ took a string or a list (issue #83). They
@@ -4720,8 +4716,8 @@ Infrastructure, done:
   that push, pull and load ran. The two functions of the calculator
   that call POSITION-IF-NOT still stop one line earlier, at
   STRING-RIGHT-TRIM (issue #197), and would stop at DIGIT-CHAR-P next
-  (issue #334): both are there since 0.0.90 ("The ends of a string" and
-  "What kind of character a character is", below). None of his files
+  (issue #334): both are there since 0.0.90 ("STRING-TRIM, STRING-LEFT-TRIM and STRING-RIGHT-TRIM" and
+  "ALPHA-CHAR-P, DIGIT-CHAR-P and the other character predicates", below). None of his files
   defines one of the six new names.
   On Julio's own keyboard nothing was typed.
   What it left is in the issues: #328, EVERY and SOME take one
@@ -4735,7 +4731,7 @@ Infrastructure, done:
   Julio's calculator asks for (settled with 0.0.90, below); #335, a list that ends in something
   else than NIL; and #336, the check of the host tests that the
   container met.
-- **What hangs from a hub** (2026-11-29, version 0.0.83). A USB device
+- **USB hubs** (2026-11-29, version 0.0.83). A USB device
   that hangs from a hub is found, as one that hangs from a port of the
   controller is (issue #86: "What hangs from a hub is not found, only
   the hub"). A hub is a device with an interface of the class 9 and
@@ -4763,7 +4759,7 @@ Infrastructure, done:
   left; its ports for slower devices are a hub of their own, which is
   found. What does not start behind a hub has its port switched off, so
   that it does not answer in the place of the next device.
-- **USB controllers of the older kinds** (2026-11-29, version 0.0.84). A
+- **EHCI and UHCI controllers** (2026-11-29, version 0.0.84). A
   keyboard, a mouse or a tablet at a USB controller of the kind EHCI or
   UHCI is the machine's (issue #87: "The older kinds are named in the
   report and left alone"). Those are what a machine has that UTM
@@ -4790,7 +4786,7 @@ Infrastructure, done:
   and says so. `UTM=1` gives an x86_64 machine these controllers, as
   UTM does, so the x86_64 boot of `make test` with UTM's devices is
   typed at through them.
-- **Disks of USB** (2026-11-29, version 0.0.85). A disk that hangs from
+- **USB sticks** (2026-11-29, version 0.0.85). A disk that hangs from
   a USB controller, a stick, is a disk (issue #88: "it is not among the
   disks, and its files cannot be reached"). It is among
   `(clara.disk:disks)` under the name of its place, its sectors are
@@ -4818,7 +4814,7 @@ Infrastructure, done:
   lines are written to each and read back, a third disk is plugged in
   behind the hub, read, and pulled out, and the host's own program
   looks at every volume afterwards.
-- **A long step lets the other threads run** (2026-11-29, version
+- **SHA-512, copy and fill let the other threads run** (2026-11-29, version
   0.0.86). The sum of megabytes no longer keeps every other thread
   waiting (issue #89: "Intel's Card Leaves a Gap While the Machine Is
   Busy"). `clara.unsafe:sha-512`, `clara.unsafe:copy-memory` and
@@ -4938,7 +4934,7 @@ Infrastructure, done:
   that keep every thread waiting; and #351, starting the machine from a
   stick.
 
-- **A page for the milestones** (2026-11-30, issues #91 and #92; the system
+- **The milestones page** (2026-11-30, issues #91 and #92; the system
   is as it was, and so is its version). The front page listed the forty
   milestones in two narrow columns, and two of them had no room there:
   `the window manager's letters` and `keyboards and pointers of USB` went
@@ -4981,7 +4977,7 @@ Infrastructure, done:
   row have a space between them for it, where the front page's list had
   none, so a row is words there and not one word.
 
-- **What GitHub asks of a community** (2026-11-30, issue #94; the system
+- **Community files** (2026-11-30, issue #94; the system
   is as it was, and so is its version). The six things that GitHub's list
   of community standards found missing. CODE_OF_CONDUCT.md is the
   Contributor Covenant, version 2.0, as GitHub offers it, with one
@@ -5010,7 +5006,7 @@ Infrastructure, done:
   GitHub's own list makes of all six can be seen only once they are on
   main.
 
-- **Forty-five minutes for CI's job** (2026-11-30, issue #93; the system
+- **A 45-minute limit for the CI job** (2026-11-30, issue #93; the system
   is as it was, and so is its version). `timeout-minutes` of the job in
   .github/workflows/ci.yml is 45, where it was 30: the first of the three
   ways of issue #93, which Julio picked. On the slow kind of runner, one
@@ -5034,7 +5030,7 @@ Infrastructure, done:
   above it, and the pull request's own run is under the new limit, since
   a pull request runs the workflow as its branch has it.
 
-- **A greeting waits for its record** (2026-11-30, version 0.0.87). Now
+- **The TLS handshake waits for its next record** (2026-11-30, version 0.0.87). Now
   and then a fetch by HTTPS ended with `... has sent nothing for 10
   seconds`, of a server that had answered at once (issue #96): CI showed
   it once, in the boot that fetches, and on the Mac one fetch in a
@@ -5109,7 +5105,7 @@ Infrastructure, done:
   order of the launcher's list as they were, and after a second start his
   six commands that push, pull and load ran.
 
-- **The manual's tables in a phone's window** (2026-11-30, issue #97; the
+- **Manual tables on a phone** (2026-11-30, issue #97; the
   system is as it was, and so is its version). In a window 390 pixels
   wide the user manual was 529 pixels wide, and could be pushed sideways.
   Four of its 33 tables reached past the window, the first one under
@@ -5224,7 +5220,7 @@ Infrastructure, done:
   and the picture for the website. Not tried: Julio's own trackpad on
   QEMU's window, and UTM.
 
-- **Three minutes for the host tests** (2026-11-30, issue #122; the system
+- **A three-minute limit for the host tests** (2026-11-30, issue #122; the system
   is as it was, and so is its version). lisp/host/tests.lisp ends its own
   run when it has taken too long, for a driver that waits for a device
   which never answers. It did so after two minutes, and on CI the tests
@@ -5248,7 +5244,7 @@ Infrastructure, done:
   host tests pass on the Mac and in the container as before, 53,964
   checks.
 
-- **CI in several jobs at once** (2026-11-30, issue #373; the system is as
+- **Parallel CI jobs** (2026-11-30, issue #373; the system is as
   it was, and so is its version). CI ran `make test` in one job: the host
   tests, then the twenty-three boots one after the other, every machine
   emulated. Each piece of work added to it, and the runs of the job that
@@ -5309,7 +5305,7 @@ Infrastructure, done:
   that boot took 685 seconds (46559307010, where the one job took 31m33s),
   which makes its job some fourteen minutes.
 
-- **The ends of a string** (2026-12-01, version 0.0.89). STRING-TRIM,
+- **STRING-TRIM, STRING-LEFT-TRIM and STRING-RIGHT-TRIM** (2026-12-01, version 0.0.89). STRING-TRIM,
   STRING-LEFT-TRIM and STRING-RIGHT-TRIM are there (issue #197, which
   is Julio's and names the third, and issue #289, which has the other
   two). Each gives a string without the characters at its ends that are
@@ -5344,7 +5340,7 @@ Infrastructure, done:
   that collects at every safe point. The manual has the three under
   "Numbers, text and lists", and in its list of names.
 
-- **What kind of character a character is** (2026-12-01, version 0.0.90).
+- **ALPHA-CHAR-P, DIGIT-CHAR-P and the other character predicates** (2026-12-01, version 0.0.90).
   ALPHA-CHAR-P, ALPHANUMERICP, UPPER-CASE-P, LOWER-CASE-P, DIGIT-CHAR-P
   and DIGIT-CHAR are there (issue #334), and with them BOTH-CASE-P,
   GRAPHIC-CHAR-P and STANDARD-CHAR-P, which the issue did not name and
@@ -5414,7 +5410,7 @@ Infrastructure, done:
   tens of KiB larger or smaller from run to run and the four copies of
   the two kernels on the disk some 40 KiB longer than main's. The
   figures are on the issue, and the session takes room only when there
-  is more than it needs since ("Room for the power boot", below). A copy
+  is more than it needs since ("Disk space for the power boot", below). A copy
   of the disk of Julio's machine, which ran 0.0.88, with a copy of his
   work disk took the build at once, with the 33 forms of his
   `/home/defined.lisp`, his three records and the eight applications.
@@ -5455,7 +5451,7 @@ Infrastructure, done:
   are seen to; #386, the check of the window manager's that a run met;
   and a line each on #205, #231, #232, #306 and #380.
 
-- **Room for the power boot** (2026-12-02, issue #380; the system is as
+- **Disk space for the power boot** (2026-12-02, issue #380; the system is as
   it was, and so is its version). The session of the two boots that stop
   a machine (tools/power.txt) fills its volume until half a world's room
   is left, so that a world has no room there beside the one that was
@@ -5484,7 +5480,7 @@ Infrastructure, done:
   takes no room where there is room fails on x86_64, at four answers;
   and `make test` on the Mac, 730 seconds with the 23 boots.
 
-- **Where a question is asked** (2026-12-02, version 0.0.91). `*QUERY-IO*`
+- **`*QUERY-IO*`** (2026-12-02, version 0.0.91). `*QUERY-IO*`
   is there (issue #222, which is Julio's): the stream of the terminal
   that a thread is at, where a program writes what it has to ask of
   whoever sits there and reads the answer, wherever `*STANDARD-OUTPUT*`
@@ -5518,7 +5514,7 @@ Infrastructure, done:
   the two are not the same. Since it types something else into that
   window, the words beside the picture of the website say so.
 
-- **The integer in a string** (2026-12-02, version 0.0.92). PARSE-INTEGER
+- **PARSE-INTEGER** (2026-12-02, version 0.0.92). PARSE-INTEGER
   is there (issue #233). It gives the integer that is written out in a
   string and, as a second value, where it stopped looking: blanks, a
   sign when there is one, digits, and blanks. `:radix` says what the
@@ -5557,7 +5553,7 @@ Infrastructure, done:
   under "Numbers, text and lists", and the name is in its list of
   numbers.
 
-- **Questions** (2026-12-02, version 0.0.93). Y-OR-N-P and YES-OR-NO-P
+- **Y-OR-N-P and YES-OR-NO-P** (2026-12-02, version 0.0.93). Y-OR-N-P and YES-OR-NO-P
   are there (issue #234). Each writes its question to `*QUERY-IO*`, a
   control string of FORMAT with its arguments, reads a line there in
   answer, and gives T or NIL: Y-OR-N-P for a line that begins with a `y`
@@ -5815,7 +5811,7 @@ Infrastructure, done:
   numbers that are not there (there since 0.0.148, below); #413, SBCL is asked of the C by hand and
   not at every run; and lines on #281, where a power with a float in it
   waits, on #304 and on #306.
-- **Roots, powers and angles** (2026-12-04, version 0.0.95). The
+- **SQRT, EXP, LOG, SIN, COS, TAN and PI** (2026-12-04, version 0.0.95). The
   functions whose answer is no fraction (issue #281): SQRT, EXP, LOG
   with one number or with a base, SIN, COS and TAN, the constant PI,
   ISQRT, and EXPT with a float as the number or as the power, which it
@@ -5892,7 +5888,7 @@ Infrastructure, done:
   integers, on #413, the calls that chance writes and the second
   opinion, which are not in the repository, and on #306, the three
   errors that stand where a complex number would.
-- **Numbers by chance** (2026-12-04, version 0.0.96). RANDOM,
+- **RANDOM and random states** (2026-12-04, version 0.0.96). RANDOM,
   MAKE-RANDOM-STATE, RANDOM-STATE-P and `*RANDOM-STATE*` (issue #283).
   `(random 6)` is an integer from 0 to 5 and `(random 1.0)` a float from
   0 up to 1, each as likely as any other, from the state in
@@ -5919,7 +5915,7 @@ Infrastructure, done:
   and .3, MAKE-RANDOM-STATE.1 to .4, and MISC.466.
   What it left is in the issues: #416, the first state of a world
   begins from the clock, also where there is a device.
-- **The comparisons of strings** (2026-12-04, version 0.0.97). STRING<
+- **STRING< and the other string comparisons** (2026-12-04, version 0.0.97). STRING<
   and its relations, and a part of either string for all of them (issue
   #232). The language had STRING=, STRING-EQUAL and STRING-LESSP for two
   whole strings; STRING/=, STRING<, STRING>, STRING<=, STRING>=,
@@ -6073,7 +6069,7 @@ Infrastructure, done:
   list in a place (issue #291). Both take `:test` and `:key`; the key
   is asked of the new thing too, as the standard says.
 
-- **A vector that grows** (2026-12-05, version 0.0.105). MAKE-ARRAY
+- **Fill pointers and adjustable vectors** (2026-12-05, version 0.0.105). MAKE-ARRAY
   takes `:fill-pointer` and `:adjustable` (issue #292). A vector with a
   fill pointer is as long as that says, for LENGTH, the printer and
   every function on sequences, and has the places behind it for AREF.
@@ -6100,7 +6096,7 @@ Infrastructure, done:
   says. A part that a sequence has not got is an error, in a list too,
   where SBCL walks the list as far as it goes.
 
-- **The file that is being loaded** (2026-12-05, version 0.0.107).
+- **`*LOAD-PATHNAME*`, MERGE-PATHNAMES, NAMESTRING and TRUENAME** (2026-12-05, version 0.0.107).
   `*LOAD-PATHNAME*` and `*LOAD-TRUENAME*` hold the name that LOAD was
   given and the name under which the file was found, while the file
   loads, and NIL otherwise; MERGE-PATHNAMES fills in what a name has
@@ -6114,7 +6110,7 @@ Infrastructure, done:
   What was left: pathnames, and the functions that take a name apart
   (#423), which 0.0.177 has.
 
-- **Numbers with a fraction, written by a pattern** (2026-12-05,
+- **The FORMAT directives `~F`, `~E`, `~G` and `~$`** (2026-12-05,
   version 0.0.108). FORMAT has `~F`, `~E`, `~G` and `~$` (issue #200,
   which waited for floats): a float with so many digits after the
   point, with a power of ten, as whichever of the two fits, and as
@@ -6200,7 +6196,7 @@ Infrastructure, done:
   two forms of Julio's #338 that were refused are answered now, and
   the issue is his to close.
 
-- **A list joined to itself** (2026-12-05, version 0.0.109). `(nconc x
+- **NCONC of a list with itself** (2026-12-05, version 0.0.109). `(nconc x
   x)` never came back (issue #396): NCONC looked for the last cons of
   its last argument too, and by then that list led round to its own
   start. Its last argument is not walked now, and may be anything. An
@@ -6211,7 +6207,7 @@ Infrastructure, done:
   loads, so each of the 24 processes of `make ansi` waited ten seconds
   there.
 
-- **A count is an integer** (2026-12-05, version 0.0.110). `(dotimes
+- **DOTIMES, NTH and NTHCDR refuse a count that is no integer** (2026-12-05, version 0.0.110). `(dotimes
   (i 2.5) ...)` went round three times, `(nth 1.0 list)` was the second
   element and `(nthcdr 1.5 list)` two steps along, since a float is a
   number that `<` takes (issue #410, from 0.0.94). The issue named a
@@ -6229,7 +6225,7 @@ Infrastructure, done:
   a place already. DESIGN.md has what was decided, and why the look of
   DOTIMES is in C.
 
-- **A name that could be a number** (2026-12-05, version 0.0.111).
+- **Bars for a symbol that could be a number** (2026-12-05, version 0.0.111).
   `'|1E|` was written `1E`, which another Common Lisp may read as a
   number or refuse (issue #411). The printer asks the standard's rule
   for a potential number now (2.3.1.1 of the HyperSpec;
@@ -6311,7 +6307,7 @@ Infrastructure, done:
   runner met; and a line on #205, since the letters of the rule are
   ASCII's.
 
-- **Handlers that are called, and restarts** (2026-12-06, version
+- **HANDLER-BIND and restarts** (2026-12-06, version
   0.0.112). HANDLER-BIND, RESTART-CASE, RESTART-BIND,
   WITH-SIMPLE-RESTART, WITH-CONDITION-RESTARTS, INVOKE-RESTART and
   INVOKE-RESTART-INTERACTIVELY, FIND-RESTART, COMPUTE-RESTARTS,
@@ -6332,7 +6328,7 @@ Infrastructure, done:
   order, why an error that C signals reaches a function a little
   later, and what stands in a debugger's place.
 
-- **What follows a `#`** (2026-12-06, version 0.0.113). The reader takes
+- **The reader's `#` syntax** (2026-12-06, version 0.0.113). The reader takes
   a number after the `#`, and reads `#.`, `#nR`, `#n=` and `#n#`, `#S`,
   `#n(` and `#1A` (issue #398). `#.form` is the value of the form,
   evaluated once the text of the form around it is all there, and
@@ -6528,7 +6524,7 @@ Infrastructure, done:
   (`#P`), #354 (where a debugger goes), #339 (CAADR, and CDDR as a
   place), #359 (the stress boot's 900 s) and #431 (the pointer's race).
 
-- **A read that is stopped** (2026-12-06, version 0.0.114). A thread
+- **A thread stopped while it waits for a disk** (2026-12-06, version 0.0.114). A thread
   that is stopped while it waits for a disk, by `clara:destroy-thread`,
   by `clara:interrupt-thread` or by Ctrl-C at its prompt, is stopped
   when the disk has answered (issue #174). Until now it left its
@@ -6559,7 +6555,7 @@ Infrastructure, done:
   Left as it is: the sound card asks its device in the same way
   (`request` in lisp/sound.lisp), which was read and not tried.
 
-- **A field of any width** (2026-12-06, version 0.0.115). `kprintf`
+- **Field widths in kprintf** (2026-12-06, version 0.0.115). `kprintf`
   pads a number to the width that its format says without writing past
   anything (issue #243): `put_num` in kernel/console.c had 24
   characters for the digits and for what fills the field, so a width
@@ -6577,7 +6573,7 @@ Infrastructure, done:
   page of their own in both kernels. The AArch64 kernel is 4,096 bytes
   smaller, 704,512 for 708,608, and the x86_64 one as long as it was.
 
-- **A press that nobody made** (2026-12-06, version 0.0.116). The
+- **A fix for a phantom press of the pointer** (2026-12-06, version 0.0.116). The
   buttons of the pointer are read where they are written, with the
   pointer's lock held, and the window manager hears the pointer's
   changes in the order in which they happened (issue #431, the second
@@ -6603,7 +6599,7 @@ Infrastructure, done:
   tablet's press, and the step waits for a button without end.
   DESIGN.md has the ways that were not taken.
 
-- **A thread that is interrupted goes on collecting** (2026-12-06,
+- **The GC stress boot collects after an interrupt** (2026-12-06,
   version 0.0.117). The boot that collects at every safe point does so
   to the end of its self-test (issue #443): `attend` in
   kernel/lisp/eval.c sets the word that a safe point looks at again
@@ -6623,8 +6619,7 @@ Infrastructure, done:
   `lisp_collect` and `look_into_the_waiting` begin where they began in
   main's kernel.
 
-- **Twenty-five minutes for the boot that collects, twenty seconds for
-  a form of the ANSI suite** (2026-12-06, issues #359 and #430; the
+- **Longer limits for the GC stress boot and for a form of the ANSI suite** (2026-12-06, issues #359 and #430; the
   system is as it was). Two limits that a slow runner met with nothing
   wrong in the change, both Julio's choices of the issues' ways. The
   boot that collects at every safe point has `TIMEOUT=1500` in its line
@@ -6651,7 +6646,7 @@ Infrastructure, done:
   out of that pass, 3%), and a test that ran out of time asked again
   alone.
 
-- **A window's size and its place are read with the lock** (2026-12-06,
+- **WINDOW-SIZE and WINDOW-POSITION take the window manager's lock** (2026-12-06,
   version 0.0.118). `clara.windows:window-size` and
   `clara.windows:window-position` take the window manager's lock (issue
   #386, the second of its three ways, Julio's choice). `new-surface`
@@ -6788,7 +6783,7 @@ Infrastructure, done:
   DESIGN.md has what was chosen, and what else each choice could have
   been.
 
-- **The calls that led to an error** (2026-12-07, version 0.0.121). The
+- **Backtraces in the debugger** (2026-12-07, version 0.0.121). The
   debugger knows which function was called with what, the innermost
   call first (issue #354, the second of its two pieces, in the same
   pull request as Julio asked). The innermost stands under the
@@ -6841,7 +6836,7 @@ Infrastructure, done:
   (#458). DESIGN.md has what was chosen, and what else each choice
   could have been.
 
-- **Where READ-FROM-STRING stops** (2026-12-08, version 0.0.122). The
+- **The second value of READ-FROM-STRING** (2026-12-08, version 0.0.122). The
   second value of READ-FROM-STRING is one further when a blank follows
   the form, as under SBCL, since READ takes that character along with
   the form (issue #441): `(read-from-string "abc def")` gives ABC and 4,
@@ -6908,7 +6903,7 @@ Infrastructure, done:
   a text that cannot be read in between, and for the system they keep a
   definition with a `#.`, replace it, take it out and load it into a
   new world, counting what was evaluated.
-- **A clause of HANDLER-CASE for several types** (2026-12-08, version
+- **HANDLER-CASE clauses for OR, AND and NOT types** (2026-12-08, version
   0.0.124). `(handler-case (error "x") ((or type-error simple-error) ()
   'both))` answers BOTH (issue #436). A clause is for the name of a
   type of condition, for T or NIL, or for an OR, an AND or a NOT of
@@ -6955,8 +6950,7 @@ Infrastructure, done:
   are noticed.
   DESIGN.md has what was chosen, and what else each choice could have
   been.
-- **Four checks of the host tests wait for what they look at**
-  (2026-12-08, issues #360, #363, #336 and #195; the system is as it
+- **Four host tests that failed by chance** (2026-12-08, issues #360, #363, #336 and #195; the system is as it
   was, and so is its version). Each of them looked at what a thread
   does before the thread had done all of it, and failed a run now and
   then with nothing wrong; the first failed main's CI on 2026-12-08. A
@@ -7012,8 +7006,7 @@ Infrastructure, done:
   belongs, and values that are set and not put back. The self-test
   noticed all five, and tools/language.txt the one that it was given
   as well.
-- **A function where a control string goes, and FORMATTER**
-  (2026-12-08, version 0.0.126). `(format nil (lambda (stream a b)
+- **FORMATTER, and a function as a control string** (2026-12-08, version 0.0.126). `(format nil (lambda (stream a b)
   (format stream "~A-~A" a b)) 1 2)` answers `"1-2"`, and so does
   `(format nil (formatter "~A-~A") 1 2)` (issue #204). FORMAT takes a
   function for its control string and calls it with the stream and the
@@ -7098,7 +7091,7 @@ Infrastructure, done:
   DESIGN.md has what was chosen, and what else each choice could have
   been.
 
-- **The functions on sequences that were not there** (2026-12-10, version
+- **ELT, FILL, REPLACE, SUBSTITUTE, MERGE and the other missing sequence functions** (2026-12-10, version
   0.0.127). ELT, COPY-SEQ, FILL, REPLACE and MISMATCH are there;
   SUBSTITUTE and NSUBSTITUTE, each with its -IF and its -IF-NOT; DELETE
   with its two; REMOVE-DUPLICATES and DELETE-DUPLICATES; STABLE-SORT and
@@ -7191,7 +7184,7 @@ Infrastructure, done:
   cons is made. tools/language.txt has four entries, the self-test two
   forms, and the manual one line. 14 of the ANSI suite's 21 tests of it
   pass, where none did.
-- **Every name from CAAR to CDDDDR, each a place** (2026-12-10, version
+- **CAAR to CDDDDR, each a place for SETF** (2026-12-10, version
   0.0.130). The 28 functions of two, three and four letters between the
   C and the R are there, where seven were (issue #339): CAADR and
   CDDDDR, which the issue names, and nineteen more. Each is a place for
@@ -7211,8 +7204,7 @@ Infrastructure, done:
   TYPE-ERROR of the kernel's that has no expected type (#476), and 56
   are tests of a wrong number of arguments, which end at
   WRITE-TO-STRING (#477).
-- **A form of /home that cannot be read is passed over by itself, and
-  `*READ-SUPPRESS*`** (2026-12-10, version 0.0.131). A world that is made
+- **`*READ-SUPPRESS*`, and the loader of /home skips one form that it cannot read** (2026-12-10, version 0.0.131). A world that is made
   anew loads `/home/defined.lisp`, and a form in it that names a symbol
   of an application's package, `(defvar *names*
   (clara.sara:read-names))`, cannot be read there: the application's
@@ -7256,8 +7248,7 @@ Infrastructure, done:
   has 161 tests named for the variable, and 153 of them pass, where two
   did. Its first run found the number of many digits, which was still
   refused in a form that is passed over, in eleven of them.
-- **What was passed over is tried again when the rest of the file has
-  been loaded** (2026-12-10, version 0.0.132). A form that is typed again
+- **The loader of /home tries a skipped form again at the end of the file** (2026-12-10, version 0.0.132). A form that is typed again
   takes the place of the form that it was, and can then stand before
   something that it needs: a class before the class above it, a generic
   function before the way its methods are put together (issue #269).
@@ -7847,7 +7838,7 @@ Infrastructure, done:
   - MACRO-FUNCTION makes a new function at each call for a macro of
     DEFMACRO's, and takes an environment that it does not use (#438).
   - SPECIAL-OPERATOR-P is still missing (#500, there since 0.0.199).
-- **A package can use another after it is made** (2026-12-12, version
+- **USE-PACKAGE and UNUSE-PACKAGE** (2026-12-12, version
   0.0.150). `(use-package "PLAY" "GAMES")` gives GAMES the external
   symbols of PLAY, and `(unuse-package "PLAY" "GAMES")` takes them away
   (issue #486).
@@ -7914,7 +7905,7 @@ Infrastructure, done:
     - #501: the four functions that make a sequence refuse a class and
       an `(or ...)`. 12 tests.
   - DESIGN.md says what I chose for each of the six, and why.
-- **A stream gives characters and forms** (2026-12-13, version 0.0.152).
+- **READ-CHAR, PEEK-CHAR and READ on streams** (2026-12-13, version 0.0.152).
   `(with-input-from-string (in "12 (a b) the rest") (list (read in)
   (read in) (read-line in)))` is `(12 (A B) "the rest")` (issue #390). A
   stream gave lines and nothing smaller.
@@ -8036,7 +8027,7 @@ Infrastructure, done:
     - READ-DELIMITED-LIST goes with the readtable (#460). Eight tests.
     - #506: the time that the sanitized stress boot has on CI.
   - DESIGN.md says what I chose for the two, and why.
-- **A readtable says what becomes of a name's letters** (2026-12-13,
+- **READTABLE-CASE** (2026-12-13,
   version 0.0.154). `(let ((*readtable* (copy-readtable))) (setf
   (readtable-case *readtable*) :preserve) (read-from-string "Zebra"))`
   is `|Zebra|` (issue #460). There were no readtables.
@@ -8114,8 +8105,7 @@ Infrastructure, done:
     it takes about 2,530 s at 0.0.154 on such a runner. Fast runners
     take half: 909 s at 0.0.154.
   - DESIGN.md has what was decided, and what was not built.
-- **The printer goes by its variables, and the reader by `*READ-BASE*`**
-  (2026-12-13, version 0.0.155). `(let ((*print-base* 16) (*print-radix*
+- **The printer variables, and `*READ-BASE*`** (2026-12-13, version 0.0.155). `(let ((*print-base* 16) (*print-radix*
   t)) (prin1-to-string '(255 face)))` is `"(#xFF |FACE|)"` (issue #468).
   The printer had no variables. It wrote every object as the standard's
   values of them ask.
@@ -8214,7 +8204,7 @@ Infrastructure, done:
       and the pretty printer's five variables are #201. The suite has
       170 tests that name one of the seven and do not pass.
   - DESIGN.md says what I chose for the printer's variables, and why.
-- **A macro can ask where its form stands** (2026-12-13, version
+- **`&environment` in the lambda list of a macro** (2026-12-13, version
   0.0.156). `(defmacro meaning (form &environment e) `'(,(macroexpand-1
   form e)))` sees the macros of a MACROLET around its call (issue
   #438). The evaluator refused `&environment` by name.
@@ -8234,7 +8224,7 @@ Infrastructure, done:
     macros around it.
   - CONSTANTP, TYPEP and FIND-CLASS take an environment and do not look
     at it. Anything else in that place is a TYPE-ERROR.
-- **A declaration can make a name special** (2026-12-13, version
+- **SPECIAL declarations** (2026-12-13, version
   0.0.157). `(let ((*level* 2)) (declare (special *level*)) (level))`
   binds `*level*` dynamically for the body, where `level` reads it
   (issue #463). The evaluator refused the declaration by name.
@@ -8297,7 +8287,7 @@ Infrastructure, done:
     - #516: `()` is refused where a lambda list takes a list apart.
     - CCASE and CTYPECASE are #435 already.
   - DESIGN.md says what I chose for the two, and why.
-- **An integer is as long as it needs to be** (2026-12-14, version
+- **Bignums** (2026-12-14, version
   0.0.158). `(expt 2 100)` is 1267650600228229401496703205376, and
   `(fact 21)` is 51090942171709440000. Both were an ARITHMETIC-ERROR:
   an integer had 62 bits and a sign. Julio asked for bignums, without
@@ -8398,7 +8388,7 @@ Infrastructure, done:
       Main has that too.
     - Ratios are #282 and complex numbers #437.
   - DESIGN.md says what I chose, and why.
-- **A division that does not come out even gives a ratio** (2026-12-14,
+- **Ratios** (2026-12-14,
   version 0.0.159). `(/ 7 2)` is 7/2, `1/2` is read and written, and
   `(expt 2 -3)` is 1/8. All three were errors. Julio's issue #282, which
   the microGPT of #280 came upon: `(- 1 (/ step steps))` is 999/1000 now.
@@ -8500,7 +8490,7 @@ Infrastructure, done:
       0.0.312).
     - Complex numbers are #437.
   - DESIGN.md says what I chose, and why ("Ratios").
-- **The square root of -4 is a complex number** (2026-12-14, version
+- **Complex numbers** (2026-12-14, version
   0.0.160). `(sqrt -4)` is `#C(0.0 2.0)`, `#C(1 2)` is read and written,
   and `(* #C(0 1) #C(0 1))` is -1. All three were errors. Julio's issue
   #437.
@@ -8594,8 +8584,7 @@ Infrastructure, done:
   - MAX and MIN refuse a lone argument that is no real number. `(max
     'a)` was A.
   - DESIGN.md says what I chose, and why ("Complex numbers").
-- **A type of condition says what a key is when none is given**
-  (2026-12-14, version 0.0.161). `(define-condition low-ink (error)
+- **`:default-initargs` in DEFINE-CONDITION** (2026-12-14, version 0.0.161). `(define-condition low-ink (error)
   ((left :initarg :left)) (:default-initargs :left 0))` was refused.
   Julio's issue #303.
   - A `low-ink` that is made without `:left` has 0. MAKE-CONDITION,
@@ -8608,7 +8597,7 @@ Infrastructure, done:
     tools/language.txt ten entries more that SBCL answers the same.
   - DESIGN.md says what I chose, and why ("Default initargs of a
     condition").
-- **A parameter of DEFTYPE can take a list apart** (2026-12-14, version
+- **Destructuring in the parameters of DEFTYPE** (2026-12-14, version
   0.0.162). `(deftype pair-of ((first second)) (list 'cons first
   second))` was an error, and `(pair-of (integer string))` is a cons of
   an integer and a string now. Julio's issue #307.
@@ -8666,7 +8655,7 @@ Infrastructure, done:
     Ctrl-C stops a file that does not end, and so does the close box,
     after which the window closes. Any other key is dropped meanwhile.
   - What the file prints goes to the console, as with Ctrl-E.
-- **A file gets another name** (2026-12-14, version 0.0.164).
+- **RENAME-FILE, and Ctrl-N in Jaid** (2026-12-14, version 0.0.164).
   `(rename-file "/notes.txt" "list.txt")` renames a file, and Ctrl-N in
   Jaid asks for the new name of the file that is picked. The manual
   said "A file cannot be renamed". Julio's issue #105.
@@ -8782,7 +8771,7 @@ Infrastructure, done:
     - No key goes through the titles (issue #365).
   - DESIGN.md says what I chose, and why ("The bar has the title of
     every window").
-- **A line begins where its form has it, and guides** (2026-12-14,
+- **Lisp indentation and indent guides** (2026-12-14,
   version 0.0.166). In a REPL window a line that goes on inside a form
   begins where Lisp's convention has it, and in Emma Enter does the
   same. A faint line leads down from each parenthesis that is still
@@ -8847,7 +8836,7 @@ Infrastructure, done:
       blanks (issue #531).
   - DESIGN.md says what I chose, and why ("A line begins where its
     form has it, and guides").
-- **Packages take symbols in and give them back** (2026-12-16, version
+- **IMPORT, SHADOW, UNINTERN and nine more package functions** (2026-12-16, version
   0.0.167). IMPORT, SHADOW, SHADOWING-IMPORT, UNINTERN, UNEXPORT,
   RENAME-PACKAGE, PACKAGE-NICKNAMES, PACKAGE-SHADOWING-SYMBOLS,
   FIND-ALL-SYMBOLS, DO-EXTERNAL-SYMBOLS, DO-ALL-SYMBOLS and
@@ -8869,7 +8858,7 @@ Infrastructure, done:
   SINGLE-FLOAT-EPSILON and 29 more: eight for each of the four kinds
   that Common Lisp names. A short float is a single float here and a
   long one a double. Julio's issue #407.
-- **Characters are compared twelve ways** (2026-12-16, version
+- **CHAR< and the other character comparisons** (2026-12-16, version
   0.0.169). CHAR/=, CHAR>, CHAR<=, CHAR>=, CHAR-EQUAL, CHAR-NOT-EQUAL,
   CHAR-LESSP, CHAR-GREATERP, CHAR-NOT-GREATERP and CHAR-NOT-LESSP are
   there, and with CHAR= and CHAR< they take one character or more.
@@ -8899,7 +8888,7 @@ Infrastructure, done:
     with the stream underneath.
   - An echo stream writes a character when it is read, and not when
     PEEK-CHAR looks at it or after UNREAD-CHAR has put it back.
-- **Bytes of an integer** (2026-12-16, version 0.0.173). BYTE, LDB,
+- **LDB, DPB and the other byte functions** (2026-12-16, version 0.0.173). BYTE, LDB,
   DPB, LDB-TEST, MASK-FIELD, DEPOSIT-FIELD, BYTE-SIZE and
   BYTE-POSITION are there, and SETF writes LDB and MASK-FIELD. Julio's
   issue #497.
@@ -9122,7 +9111,7 @@ Infrastructure, done:
     back: there are no logical pathnames (#542).
   - USER-HOMEDIR-PATHNAME is `#P"/home/"`.
   - DESIGN.md says what I chose, and why ("Pathnames").
-- **Bytes, and where a stream is** (2026-12-16, version 0.0.178).
+- **Byte streams and FILE-POSITION** (2026-12-16, version 0.0.178).
   `(open name :element-type '(unsigned-byte 8))` gives a stream of
   bytes, and FILE-POSITION says where a stream is in its file and
   moves it. Before, a file was text and a stream could only go
@@ -9332,7 +9321,7 @@ Infrastructure, done:
       by another road, and I took it out.
     - `make test` passes, 23 boots. `make sanitize` passes.
   - DESIGN.md says what I chose, and why ("The pretty printer").
-- **A float taken apart** (2026-12-17, version 0.0.181).
+- **DECODE-FLOAT and its family** (2026-12-17, version 0.0.181).
   `(decode-float 10.0)` gives 0.625, 4 and 1.0: the fraction of a
   float, its power of two and its sign. Before, no function took a
   float apart. Issue #406.
@@ -9516,7 +9505,7 @@ Infrastructure, done:
     kernels that check themselves, `make test-x86_64` and
     `make test-aarch64-gic2` pass.
 
-- **Classes of classes** (2026-12-17, version 0.0.183).
+- **Metaclasses** (2026-12-17, version 0.0.183).
   `(defclass ticket () (...) (:metaclass tallied))` makes a class that
   is an instance of TALLIED, a kind of STANDARD-CLASS that the program
   defined, and the program writes methods for how such a class works.
@@ -9569,7 +9558,7 @@ Infrastructure, done:
     at first and the last after a new check. `make test`: 23 boots
     pass. `make sanitize` and the two kernels with UBSan pass.
 
-- **The arcs and the hyperbolic functions** (2026-12-17, version
+- **ASIN, ACOS, ATAN and the hyperbolic functions** (2026-12-17, version
   0.0.182). `(asin 1)` is 1.5707964, half of pi, and `(atan 1 -1)` is
   2.3561945, the angle of the point that lies 1 up and 1 to the left.
   Before, the nine names were not there, and SIN, COS and TAN refused
@@ -9734,7 +9723,7 @@ Infrastructure, done:
     self-test (`compilations`). 6 planted
     mistakes, all noticed.
 
-- **The class of a name** (2026-12-18, version 0.0.189). FIND-CLASS
+- **The property-list indicator of FIND-CLASS** (2026-12-18, version 0.0.189). FIND-CLASS
   keeps the class of a name on the symbol's property list. The
   indicator was CLASS, an external symbol of COMMON-LISP, which the
   standard forbids on its own symbols (CLHS 11.1.2.1.1). It is
@@ -9842,7 +9831,7 @@ Infrastructure, done:
     SBCL, and one compiled text in the self-test. 2 planted mistakes, both
     noticed.
 
-- **How large a hash table is** (2026-12-18, version 0.0.196).
+- **HASH-TABLE-SIZE and the rehash readers** (2026-12-18, version 0.0.196).
   HASH-TABLE-SIZE says how many keys a table has room for before it
   grows, and `:size` tells MAKE-HASH-TABLE how many to make room for.
   HASH-TABLE-REHASH-SIZE and HASH-TABLE-REHASH-THRESHOLD are there too.
@@ -10027,7 +10016,7 @@ Infrastructure, done:
     session in the manual. 7 planted mistakes: the checks noticed 6 at
     first, and all 7 after one more check.
 
-- **A file has one name** (2026-12-19, version 0.0.205). TRUENAME,
+- **TRUENAME, PROBE-FILE and DIRECTORY answer with one name for a file** (2026-12-19, version 0.0.205). TRUENAME,
   PROBE-FILE and DIRECTORY answer with one name for a file, however it
   was asked for: every directory from the top of its volume, each spelt
   as the disk spells it. Issue #547.
@@ -10200,7 +10189,7 @@ Infrastructure, done:
     49 mistakes planted in the code one at a time, these notice 47,
     and the other two change no answer.
 
-- **Twenty-nine tests that were answered otherwise** (2026-12-19,
+- **Twenty-nine ANSI tests that answered with other values** (2026-12-19,
   version 0.0.216). The ANSI suite has tests that ClaraOS evaluated to
   the end and answered with other values than they name. Issue #402.
   - COMPILE answers three values, as COMPILE-FILE does: the function or
@@ -10285,7 +10274,7 @@ Infrastructure, done:
     two compiled texts in the self-test. They notice each of 20
     mistakes planted in the code one at a time.
 
-- **Places of a program's own** (2026-12-19, version 0.0.219). A
+- **DEFINE-SETF-EXPANDER, DEFINE-MODIFY-MACRO and the long form of DEFSETF** (2026-12-19, version 0.0.219). A
   program says how a place of its own is read and written:
   DEFINE-SETF-EXPANDER, GET-SETF-EXPANSION, DEFINE-MODIFY-MACRO and the
   long form of DEFSETF. Issue #513; DESIGN.md, "Places of a program's
@@ -10462,7 +10451,7 @@ Infrastructure, done:
     answered alike by SBCL; four in tools/session.txt; one compiled
     text in the self-test. They notice each of 17 mistakes planted in
     the code one at a time.
-- **Where a program runs** (2026-12-19, version 0.0.226). The seven
+- **MACHINE-TYPE, SOFTWARE-TYPE and the other environment functions** (2026-12-19, version 0.0.226). The seven
   functions of the environment that were not there. Issue #584.
   - The issue's first way: each answers from what the system knows.
     MACHINE-TYPE is `"ARM64"` or `"X86-64"`, the name that
@@ -10659,7 +10648,7 @@ Infrastructure, done:
     a plain error here and a TYPE-ERROR in SBCL.
   - 32 more tests of the ANSI suite pass: DEFCLASS.ERROR.1 to .22, nine
     of DEFGENERIC.ERROR and DEFMETHOD.ERROR.15.
-- **A class before its superclass** (2026-12-20, version 0.0.234).
+- **DEFCLASS before the superclass has a definition** (2026-12-20, version 0.0.234).
   ClaraOS rejected `(defclass kayak (vessel) ...)` until VESSEL had a
   definition. Thus the files of a program had only one possible
   sequence. Issue #600.
@@ -10935,18 +10924,18 @@ Infrastructure, done:
   Issue #591.
   - It is a PROGRAM-ERROR, and the words say "1 argument" for one: the
     second alternative of the issue.
-- **The type of a new sequence** (2026-12-21, version 0.0.252).
+- **MAKE-SEQUENCE, MERGE, MAP and CONCATENATE ask SUBTYPEP about a type** (2026-12-21, version 0.0.252).
   MAKE-SEQUENCE, MERGE, MAP and CONCATENATE knew a small number of type
   names. Issue #501.
   - The four functions ask SUBTYPEP about a type that they do not know
     by name: the first alternative of the issue. A class, a type of
     DEFTYPE and `(array t (*))` are examples.
-- **A type with two kinds of vector** (2026-12-21, version 0.0.253).
+- **COERCE refuses a type with two kinds of vector** (2026-12-21, version 0.0.253).
   COERCE accepted such a type and made a vector of one kind. Issue
   #614.
   - COERCE and the four functions above signal a TYPE-ERROR for it: the
     first alternative of the issue.
-- **Bytes through the streams that stand for others** (2026-12-21,
+- **READ-BYTE and WRITE-BYTE through the composite streams** (2026-12-21,
   version 0.0.254). READ-BYTE and WRITE-BYTE wanted a stream that OPEN
   made. Issue #590.
   - A concatenated stream, an echo stream, a two-way stream, a
@@ -10954,7 +10943,7 @@ Infrastructure, done:
     the two functions and for READ-SEQUENCE and WRITE-SEQUENCE.
   - What stays: STREAM-ELEMENT-TYPE of a broadcast stream with no
     streams is CHARACTER (#632).
-- **Declarations** (2026-12-21, version 0.0.255). A declaration that
+- **`(declaim (declaration name))`, and a warning for an unknown declaration** (2026-12-21, version 0.0.255). A declaration that
   the system does not know gave no warning. A name was the name of a
   type and of a declaration. Issue #623.
   - `(declaim (declaration name))` makes a name a declaration. A
@@ -10964,7 +10953,7 @@ Infrastructure, done:
     declaration continues to compile.
   - DEFTYPE, DEFSTRUCT, DEFCLASS and DEFINE-CONDITION reject the name
     of a declaration, and PROCLAIM rejects the name of a type.
-- **The slots of a structure and of a condition** (2026-12-21, version
+- **SLOT-VALUE on structures and conditions** (2026-12-21, version
   0.0.256). SLOT-VALUE and SLOT-EXISTS-P did not go into a structure or
   a condition. Issue #592.
   - SLOT-VALUE, its SETF, SLOT-BOUNDP, SLOT-EXISTS-P and WITH-SLOTS
@@ -11197,8 +11186,7 @@ Infrastructure, done:
   - The kernels that check themselves pass on the Mac: `make
     sanitize`, `make test-x86_64 SANITIZE=undefined` and `make
     test-aarch64-gic2 SANITIZE=undefined`.
-- **A letter, a digit and a sign have a name**
-  (2026-12-23, version 0.0.268). `(char-name #\a)` gave NIL. It gives
+- **CHAR-NAME gives the Unicode name of an ASCII character** (2026-12-23, version 0.0.268). `(char-name #\a)` gave NIL. It gives
   `"LATIN_SMALL_LETTER_A"`. Issue #642.
   - CHAR-NAME gives the name of Unicode, with `_` for each space, for
     the 94 graphic characters of ASCII. NAME-CHAR and `#\` take these
@@ -11349,8 +11337,7 @@ Infrastructure, done:
     list with too many elements. This is for DESTRUCTURING-BIND, for
     the parameters of a macro and for compiled code. This is the first
     alternative of the issue, and SBCL does the same.
-- **A name and a float can have any number of characters**
-  (2026-12-23, version 0.0.284). The reader refused a token of more than
+- **The reader takes a token of any length** (2026-12-23, version 0.0.284). The reader refused a token of more than
   255 characters. Issue #520.
   - A token that is longer than the room of the reader continues in
     the heap. This is the first alternative of the issue.
@@ -12057,6 +12044,302 @@ Infrastructure, done:
     The runner made the difference. The two boots differ by 242
     collections in 47,948. The compiler compiled itself in 17.7 s
     there, and in 8.7 s on main.
+- **SUBTYPEP keeps its answers for closed types** (2026-12-24, version
+  0.0.335). Six tests of REMOVE and DELETE in the ANSI suite came near
+  their 20 seconds on a slow runner. Issue #679.
+  - Each of the six tests asks SUBTYPEP about 150,000 pairs of types.
+    The sets of numbers for one pair cost about 50 microseconds.
+  - SUBTYPEP keeps the answer for a pair of closed types
+    (lisp/clos.lisp). A closed type has only numbers and names that no
+    definition changes. A kept answer costs about 2 microseconds.
+  - The table has a copy of each pair, because a program can change its
+    list. SUBTYPEP empties the table when it has 2,000 answers.
+  - In the container on the Mac, each of the six tests took 4.4 s to 5.0
+    s. Each takes less than 1.1 s now. The whole suite took 69 s, and it
+    takes 31 s.
+  - tools/language.txt asks the table: a kept answer, a key that is a
+    copy, a class that changes between two questions, and the limit.
+- **The ANSI harness gives a new process the tests that wait for a
+  second run** (2026-12-24, issue #674; the system is as it was). The
+  runner starts a new process when a form ends the program. The tests
+  that the earlier processes kept for a second run then had no second
+  run.
+  - tools/ansi/rt.lisp says "owed" for each test that it keeps, and
+    "again" before each second run.
+  - tools/ansi/run.py gives the record of each owed test to the new
+    process. The new process keeps those tests and runs nothing.
+  - When a second run ends the program, that test keeps its first
+    result, and the next process does the second runs after it. The
+    summary names the chapters that began again and each test that had
+    no second run.
+  - A script ran the harness on five small suites that end the program
+    at different places. Each test got the result that it must have.
+    With the harness of main, the owed tests of the first process had no
+    second run.
+- **LOAD lets the collector run after each form** (2026-12-24, version
+  0.0.336). The collector did not run between two forms of a file. An
+  object that a form keeps then lay behind the garbage of the forms
+  before it, and the heap stayed that long. Issue #671.
+  - LOAD gives the collector its turn after each form, as the listener
+    does. This is for a file on a disk (`lisp_load_text`, kernel/lisp/eval.c) and for
+    a LOAD that reads the forms in Lisp (`%load-forms`, lisp/boot.lisp).
+  - The system's own files load without that turn. The time to make a
+    world does not change.
+  - tools/memory.txt loads a file of two forms by each of the two ways.
+    The heap is as short afterward as it is after the same two forms at
+    the prompt. A kernel of main fails these checks.
+  - The file for the second way keeps a larger object, which fits in no
+    gap of the heap. With an object of the first size, the check did not
+    see a LOAD without the turn: a planted error showed that.
+- **Each stream knows its column, and `~T` counts from it** (2026-12-24,
+  version 0.0.337). The pretty printer started its first line at column
+  0 on the console, in a window and in a file, and `~T` of FORMAT counted
+  from the start of the call. Issue #682.
+  - Each stream counts the characters that WRITE-STRING gives it after
+    the last new line (`%stream-column`, lisp/boot.lisp). The count is in the stream,
+    and it costs one write for each call.
+  - The pretty printer starts its first line at that column. `~T` counts
+    from it.
+  - 13 forms give the same text as SBCL 2.6.10. tools/language.txt has
+    two of them, and tools/session.txt has one for a window and a file.
+- **Settings selects a time zone with a part of an hour** (2026-12-24,
+  version 0.0.338). The arrows of the line `Time zone` went through whole hours
+  only. Issue #675.
+  - The arrows go through each whole hour and through the zones of the
+    world that have a part of an hour. There are 13 such zones, from
+    9:30 behind Greenwich to 13:45 ahead of it (lisp/settings.lisp).
+  - The line says such a zone with a colon: `5:30 ahead of Greenwich`. The longer words did
+    not go into the 28 cells of the line.
+  - From a zone that is not in the list, the first arrow goes to the
+    nearest zone of the list.
+- **DEFMETHOD calls a program's method of ADD-METHOD** (2026-12-24,
+  version 0.0.339). DEFMETHOD and DEFGENERIC did not call ADD-METHOD and
+  REMOVE-METHOD. A program's method for one of the two did not run.
+  Issue #676.
+  - DEFMETHOD and a `:method` of DEFGENERIC call ADD-METHOD when a program
+    gave ADD-METHOD a method of its own. The method that the new method
+    replaces goes to REMOVE-METHOD when a program gave that function a
+    method (lisp/clos.lisp).
+  - Without such a method, DEFMETHOD calls no generic function and costs
+    what it cost.
+  - The object system does not call CLASS-NAME or the other four generic
+    functions of 0.0.302. That part of the issue stays as it is.
+- **Backspace on the console goes back to the row above** (2026-12-24,
+  version 0.0.340). On the console, Backspace stopped at the start of a
+  row when the line came from the row above. Issue #153.
+  - The console counts the rows that the line filled. Backspace at the
+    start of such a row goes to the last cell of the row above
+    (lisp/console.lisp).
+  - At the start of each other row, Backspace does nothing, as before.
+- **The cursor after a line that fills its row** (2026-12-24, version
+  0.0.341). A line that ended in the last cell of a row showed no
+  cursor, on the console and in a REPL window. Issue #322.
+  - The console and the window start the next row for the cursor, and
+    the cursor is in the first cell of that row (lisp/console.lisp,
+    lisp/terminal.lisp).
+  - On the console, Enter after such a line makes no empty row. In a
+    window it makes one, as it did before after a Backspace at that
+    place.
+- **The console drops the escape sequences of the serial port**
+  (2026-12-24, version 0.0.342). An arrow key in a terminal on the
+  serial port typed `[A` into the line. Issue #166.
+  - For such a key, a terminal sends Escape, `[` and one byte from `@`
+    to `~`, with parameters between them. Some keys send Escape, `O` and
+    one byte. The console reads those bytes as one key and drops the key
+    (lisp/console.lisp).
+  - The bytes of one key come together. After an Escape, the console
+    waits a quarter of a second for the next byte, by the clock. An
+    Escape with nothing after it types nothing, as before.
+  - The first form of this change waited 50 milliseconds for the event
+    of the port. That event can be set from a byte that was taken
+    before, and one boot of four on x86_64 cut a sequence. A host test
+    has that case now.
+- **The close box of Emma answers while the row asks** (2026-12-24,
+  version 0.0.343). While the row under the text asked a question, a
+  click on the x in the title did nothing. Issue #230.
+  - The x gives the question up, as Escape does. Then it does what
+    Ctrl-Q does (lisp/emma.lisp).
+- **The close box of Emma answers while forms run** (2026-12-24, version
+  0.0.344). While Emma ran the forms of its text, a click on the x in
+  the title was lost. Issue #529.
+  - Emma takes three things while the forms run, as Jaid does while it
+    loads a file. Ctrl-C stops the forms. A new size of the window comes
+    at once. The x stops the forms, and then it does what it does at
+    each other time: a text that is not saved says so first.
+- **A Ctrl-C after Enter gets an answer** (2026-12-24, version 0.0.345).
+  In a window, a Ctrl-C after the Enter of a line and before its form
+  gave the line up, and the listener said nothing. Issue #444.
+  - The window tells the listener that the line has its Enter (`clara.listener:*ended*`). For
+    a Ctrl-C after that, the listener says `error: interrupted from the keyboard`, as it does for a form
+    that it stops.
+  - A Ctrl-C while you type gives the line up, as before. The prompt of
+    the debugger does the same, and it has a host test of its own.
+- **A stopped thread waits for the answer of the sound card**
+  (2026-12-24, version 0.0.346). A thread that was stopped while it
+  waited for the sound card left its request with the card. The next
+  request took that answer for its own. Issue #448.
+  - The request and the wait are in the cleanup of an UNWIND-PROTECT,
+    where nothing stops a thread. This is how the disk does it
+    (lisp/sound.lisp).
+  - A stopped thread stops when the answer is there, or after `clara.sound:*patience*`
+    milliseconds.
+  - No test stops a thread in a request. The planted error for this
+    change is the one that no check finds.
+- **The printer writes bars where SBCL writes them** (2026-12-24,
+  version 0.0.347). SBCL writes bars around some names that ClaraOS
+  wrote without them. Issue #427.
+  - The printer writes bars around three more kinds of name
+    (kernel/lisp/print.c). The first has a `#` in it. The second has one
+    of the characters that the reader of SBCL changes (U+0080 to U+00A0
+    and 13 more). The third is a name that SBCL takes for a number by
+    its own count, such as `+.AF5S`.
+  - In base 10, the answer is the answer of SBCL 2.6.10 for each name of
+    two sets that chance made. The sets have 13,016 and 34,986 names
+    with bars, and none differs.
+  - In a different print base, ClaraOS keeps the bars of the standard's
+    rule. SBCL writes the symbol `|7.5|` as `7.5` in base 2, and its reader
+    takes that text for a number.
+- **The time follows the machine's own clock** (2026-12-24, version
+  0.0.348). A machine that was paused was behind by the length of the
+  pause until its next start. Issue #207.
+  - The kernel has a driver for the clock of the machine: the PL031 on
+    AArch64 (kernel/arch/aarch64/clock.c) and the PC's clock on x86_64
+    (kernel/arch/x86_64/clock.c). The kernel reads it when a program
+    asks the time, and one time a second at most.
+  - The firmware's time at the start stays the time. The clock counts
+    the seconds from then on. The kernel takes the difference between
+    the two to the nearest quarter of an hour, so a time zone of the
+    firmware stays.
+  - A machine whose firmware gave no time has no time, as before.
+  - tools/boottest.sh has `^P seconds` in a session: it stops the machine for
+    that time. The first session pauses each machine for 3 seconds and
+    then compares the time with the time of the Mac. With the driver
+    switched off, that check fails.
+  - Not tried: the pause of UTM, a Mac that sleeps, a real machine.
+- **`make run` does not give a machine an older build** (2026-12-24, issue
+  #141; the system is as it was). A machine that upgraded over the
+  network is ahead of the clone that it runs from. `make run` gave it the older
+  build of the clone, and the machine took that build in the place of
+  its newer system.
+  - tools/run.sh compares the version of the build with the newest
+    system on the disk. When the build is older, it says the two
+    versions and starts the machine as it is.
+  - `OLDER=1 make run` gives the machine the older build all the same, for a person who
+    went back to an older commit.
+  - I ran six cases by hand, with a program in the place of QEMU that
+    prints its drives. The cases: a newer disk, a newer disk with `OLDER=1`,
+    an older disk, a disk of 0.1.0, the same version with different
+    files, and the same system. No test of `make test` runs tools/run.sh.
+- **FORCE-OUTPUT adds to its file** (2026-12-24, version 0.0.349). The
+  first `quickload` after an installation of Quicklisp took about one minute.
+  Issue #681.
+  - The client of Quicklisp writes 6,401 records to an index and calls
+    FORCE-OUTPUT after each record. The file system wrote the whole file
+    each time.
+  - A stream that only added to its file sends the new bytes, and the
+    FAT driver puts them after the file (`add-to-file`, lisp/fat.lisp; `%send-bytes` and
+    `%send-text`, lisp/boot.lisp). The new bytes go to the disk first, then their
+    clusters, then the new size. A machine that stops on the way keeps
+    the file as it was.
+  - When a different stream or a program changed the volume meanwhile,
+    the stream writes the file whole, as before.
+  - In a kernel under QEMU, 6,401 records with FORCE-OUTPUT after each
+    took 34.05 s with main. They take 2.40 s. The function of the client
+    that makes the index took 34.46 s in the program for the ANSI suite,
+    and it takes 2.41 s.
+  - 15 forms give the same answers as main. The volume is in order after
+    files that grew this way, on the two architectures.
+  - tools/session.txt counts how many times two streams ask the file
+    system to add: 9 times for 9 writes after the first. Before that
+    check, a stream that wrote its file whole each time passed each
+    test: a planted error showed that.
+  - The full flow of Quicklisp did not run again: a trial against its
+    hosts needs Julio's word.
+- **Violet, an IRC client** (2026-12-24, version 0.0.350). `Violet` in the
+  list of applications opens an IRC client. Issue #236.
+  - Violet is lisp/violet.lisp, the sixth application that is a file.
+    One window has all the conversations of one server: the channels,
+    the private conversations and the conversation with the server. A
+    thread of its own reads the connection.
+  - TLS protects the connection, at the port 6697. `clara.violet:*plain*` names the servers
+    that Violet connects to without TLS, at the port 6667, and it is
+    empty. This is the scheme that Julio decided for Quicklisp.
+  - `(clara.net:connect name port :secure t)` gives a stream of lines through TLS, and `clara.net:with-connection` takes the same
+    option (lisp/net.lisp, lisp/tls.lisp). The server must show a
+    certificate that the system trusts, for its name.
+  - A stream of lines keeps its connection when the other machine sends
+    more than the window has room for. Before, the connection ended
+    there. A fetch ends it as before.
+  - Violet does not sign in with SASL, has no command for a server
+    password, and does not answer CTCP.
+  - tools/serve.py is also an IRC server for the network boot, with TLS
+    and without it. The machine reads 8,000 lines through TLS, refuses a
+    wrong name, and runs Violet against it: a channel, a line with `é`,
+    `/quit`.
+  - Violet did not connect to a real IRC network. No test goes further
+    than this computer.
+  - The first run of CI failed in the network boot of aarch64. The
+    helper of the session asked for Violet's client before the thread of
+    the window had it. The helper waits for the client now. A thread
+    that starts 1.5 s late repeats the failure with the first helper,
+    and the boot passes with the second.
+  - The checks of the 16 versions together: `make test` passes with 25 boots in
+    1,281 s on the Mac. The host tests have 147,617 checks, and they had
+    146,891. The ANSI suite passes 21,931 of 21,953 tests, as before.
+    `make sanitize` and the two boots with `SANITIZE=undefined` pass.
+  - 54 planted errors, one at a time: the checks find 53. The one that
+    they do not find is in the request to the sound card (#448). The
+    first run found 46 of 53: five errors showed a gap in a new check,
+    and each gap has a check now.
+  - Julio's disks: the build ran as a system that the machine takes at
+    once, on fresh copies of his two disks (taken on 2026-12-24). His 13
+    `.lisp` files load from `/`, `/home/` and `2:/`. A file of 50,000 bytes grows
+    through 101 calls of FORCE-OUTPUT on each volume. It has the same
+    bytes as a file that its stream writes one time. 6,401 records with
+    a FORCE-OUTPUT after each take 5.2 s on `2:/`, and the file has each
+    record. `fsck_msdos` finds nothing to change on the two volumes.
+- **The community files in the new voice** (2026-12-24, issue #480; the
+  system is as it was). CONTRIBUTING.md, SECURITY.md, ACCESSIBILITY.md,
+  the template of a pull request and the two templates of an issue had
+  the old voice.
+  - Each file says what it said. Only the words changed.
+    CODE_OF_CONDUCT.md keeps its words.
+- **Titles that name the change** (2026-12-24, issue #481; the system is
+  as it was). The milestones page lists each version under the title of
+  its entry here. Many titles did not tell a reader what the version
+  added.
+  - 106 entries have a new title: "What hangs from a hub" is "USB hubs".
+    47 sentences that name an entry by its title follow, in this file,
+    in DESIGN.md and in CLAUDE.md.
+  - A section of DESIGN.md or of a source file that has the old name of
+    an entry keeps its name.
+- **The user manual in the new voice** (2026-12-24, issue #479; the
+  system is as it was). The manual had the old voice in its 21 chapters.
+  - All the prose of the manual is new: active voice, "you" for the
+    reader, 25 words in a sentence at most. Many headings changed. Each
+    `id` stays.
+  - The 240 transcripts, code blocks and lists of names did not change
+    by one byte.
+  - Six agents rewrote 18 pieces by one brief, and six more compared
+    each piece with its original and corrected 46 facts. A script
+    compared the code, the keys, the links, the numbers and the tables
+    of each piece with the original.
+- **Decisions with no change to the system** (2026-12-24, issues #672,
+  #677, #482 and #483; the system is as it was).
+  - A thread that waits for a long sum (#672): no change. The collector
+    does not run during a sum, because the 33 functions of
+    kernel/lisp/integer.c hold their objects in variables of C. The
+    manual says what waits.
+  - SUBTYPEP with a COMPLEX type in an OR (#677): as it is. The rule of
+    the standard for two COMPLEX types is not transitive, so no model of
+    sets gives it. The answers by the sets agree with TYPEP.
+  - The system's messages (#482): a change rewrites the messages of the
+    area that it touches, with the sessions and the transcripts that
+    show them. CLAUDE.md has the rule. The new messages of this pull
+    request have the new voice.
+  - DESIGN.md, ROADMAP.md and CLAUDE.md (#483): shorten each document
+    first, then rewrite the part that stays. This pull request does not
+    do that work: issues #694, #695 and #696 have it.
 
 Infrastructure, for sessions with budget left over:
 
@@ -13123,7 +13406,7 @@ M15d, upgrades over the network, what it left:
 
 - ClaraOS was not published when this slice ended, and no machine took a
   release without being given an address and a key by hand. It is since
-  0.0.31 ("ClaraOS, published", under the infrastructure that is done),
+  0.0.31 ("Releases at claraos.org", under the infrastructure that is done),
   with what Julio said to each of the three things that stood in the way
   (2026-11-20). Where: not at a place that answers plain HTTP, which is
   what this slice had asked for, with "Enforce HTTPS" switched off for
@@ -13420,7 +13703,7 @@ M15f, HTTPS, what it left:
   them running at once, and never alone. They are run eight at once
   after a change to lisp/net.lisp now, three times.
 
-ClaraOS, published, what it left:
+Releases at claraos.org, what the work left:
 
 - The workflow has not run. The environment `github-pages` takes
   deployments from main only, and its secret is read by nothing else, so
@@ -13759,7 +14042,7 @@ M17a to M17c, the three together, what checking them found:
   the firmware of Ubuntu 26.04, which CI has and that container did not,
   reading a page frame that the system had written to. These slices had
   not brought it about; a world that grows has more of its heap low in
-  memory. "A page frame that the firmware reads", above and below.)
+  memory. "A fix for restarts that hang on x86_64", above and below.)
 - What the three cost CI. The first run that passed took 13m18s where
   main's last had 12m21s, and its stress boot 281 s of its 900 where it
   had 251; the next took 20m18s, and its stress boot 549 s. The runner
@@ -14095,10 +14378,9 @@ M20a, M20b and M20c, objects, what they left:
   Of the metaobject protocol, the half that changes how the object
   system works: one kind of class that DEFCLASS makes, `:metaclass`
   refused, nothing that is a generic function for a program to write
-  methods for (#299; there since 0.0.183 for classes, "Classes of
-  classes", and what is left of it is #565, #566, #567 and #568). The
+  methods for (#299; there since 0.0.183 for classes, "Metaclasses", and what is left of it is #565, #566, #567 and #568). The
   half that asks was #72, and is there since
-  0.0.76, in the package CLARA.MOP ("What a class is made of", above);
+  0.0.76, in the package CLARA.MOP ("Metaobject protocol readers (CLARA.MOP)", above);
   what that half still lacks is #300. A class that is named as a kind
   of another has to find that one there: a class is not defined before
   the classes above it. `:documentation` of a slot is read and
@@ -14108,11 +14390,10 @@ M20a, M20b and M20c, objects, what they left:
   ("Method combinations", above). `change-class`,
   `update-instance-for-redefined-class` for a program to say what
   becomes of an instance, and `make-instances-obsolete` were #69, and
-  are there since 0.0.72 ("An instance that is given another class",
+  are there since 0.0.72 ("CHANGE-CLASS",
   above). A function `(setf name)` that is no generic function, by
   DEFUN, FLET or LABELS, and such a name for FUNCTION and FBOUNDP, were
-  #70, and are there since 0.0.73 ("A function of the name (SETF
-  name)", above).
+  #70, and are there since 0.0.73 ("SETF functions", above).
 - The keywords of a call were not held against the methods. The standard
   has a generic function refuse a keyword that none of the methods which
   fit takes; here only MAKE-INSTANCE and REINITIALIZE-INSTANCE did that,
@@ -14121,13 +14402,13 @@ M20a, M20b and M20c, objects, what they left:
   take any keyword, as the standard has it, so a keyword that was typed
   wrongly in a call of some other generic function was passed over in
   silence where SBCL fails. That was #71, and since 0.0.75 such a call
-  is refused ("The keywords of a call", above). Whether the parameters
+  is refused ("Keyword checks for generic function calls", above). Whether the parameters
   of a method fit the generic function's is still asked by their number
   alone: #298.
 - DEFGENERIC gave back what the generic function is, an object that
   could not be called, beside the function `#'area`, an ordinary one to
   CLASS-OF. That was #66, and since 0.0.69 the two are one, as in Common
-  Lisp ("A generic function is a function", above). What takes or gives
+  Lisp ("DEFGENERIC returns a function", above). What takes or gives
   a generic function is still missing: `find-method`, `remove-method`,
   `add-method` and `ensure-generic-function`, so a method that was
   defined by mistake stays, unless FMAKUNBOUND takes the generic
@@ -14139,7 +14420,7 @@ M20a, M20b and M20c, objects, what they left:
   for STRUCTURE-OBJECT or for T was not asked for a structure: the mark
   is on the name of a type, and was put there only by a method for that
   type's own class. That was #73, and all three are there since 0.0.77
-  ("What the printer asks about", above). A method was not told
+  ("PRINT-OBJECT and `:report` for conditions", above). A method was not told
   whether it writes for a person or to be read back: #301, and
   `*PRINT-ESCAPE*` tells it since 0.0.155.
 - Types. TYPEP knew the classes, ATOM, KEYWORD and BOOLEAN, and
@@ -14155,15 +14436,12 @@ M20a, M20b and M20c, objects, what they left:
 - Two calls that DESIGN.md or the pull request (#64) has, and nothing
   above. The class of 5 was INTEGER, and there was no class FIXNUM to
   write a method for. That was #67, and since 0.0.70 the class of an
-  integer is FIXNUM, below INTEGER, as in SBCL ("The class of an
-  integer", above). The class BIGNUM beside it is there since 0.0.158,
-  with the integers that are of it ("An integer is as long as it needs
-  to be", above): that was #265. And a DEFMETHOD made a generic function of
+  integer is FIXNUM, below INTEGER, as in SBCL ("The class FIXNUM", above). The class BIGNUM beside it is there since 0.0.158,
+  with the integers that are of it ("Bignums", above): that was #265. And a DEFMETHOD made a generic function of
   an ordinary function of the user's own without a word, where the
   standard has it refused, and only a function of the system's was
   refused here. That was #75, and since 0.0.74 the method is refused
-  until FMAKUNBOUND has taken the function away ("A name has one
-  function", above).
+  until FMAKUNBOUND has taken the function away ("DEFMETHOD refuses the name of an ordinary function", above).
 - What a call costs, on the Mac, where the processor runs the machine
   itself, a million calls each: a generic function with one method 150
   ns, where an ordinary function is under 10; with a :BEFORE method and a
@@ -14356,7 +14634,7 @@ M21a, M21b and M21c, the devices of UTM's machine, what they left:
   told, and the job the three boots and the longer host tests. That
   runner leaves eight minutes of the limit (issue #93).
 
-A page frame that the firmware reads, what finding it took:
+The restarts that hang on x86_64, what finding the cause took:
 
 - What CI runs on. `ubuntu-latest` has been Ubuntu 26.04 since the first
   run of this repository, 2026-11-13: clang 21.1, QEMU 10.2.1, and OVMF
@@ -14609,7 +14887,7 @@ No milestone yet, to be picked up when they start to matter:
   thousands of characters is slow to type in, and a file of many megabytes
   does not fit. There is no undo. What is looked for is found forwards,
   at Enter, a letter in either case, and one place at a time (0.0.65,
-  "Finding" above, with the issues for each). A file is
+  "Find in Emma" above, with the issues for each). A file is
   read and written as its lines: one that does not end in a new line has
   one after it was saved, and whether its lines ended in a carriage return
   as well is kept only because the carriage return stays in the line, where
@@ -14639,7 +14917,7 @@ No milestone yet, to be picked up when they start to matter:
   Shift change nothing about an arrow. The keypad's keys are their digits
   whatever Num Lock says. At the first prompt and on the serial port a line
   is still edited with Backspace alone (#318); in a window the arrows move
-  its cursor since 0.0.79 ("The cursor of a line").
+  its cursor since 0.0.79 ("A cursor in the REPL's line").
 - Windows that keep what happens to them (`:events`) hold up to 1024
   things, and what happens past that is dropped without a word. Such a
   window always has a close box. A program is told of a button that goes
@@ -14833,7 +15111,7 @@ No milestone yet, to be picked up when they start to matter:
   would fit a short name gets a long one, where other systems set two bits.
 - Files in the language. Since 0.0.177 the name of a file is a
   pathname, and since 0.0.178 a stream can be of bytes and says where
-  it is ("Pathnames" and "Bytes, and where a stream is", above). What
+  it is ("Pathnames" and "Byte streams and FILE-POSITION", above). What
   is still open:
   - OPEN opens for reading or for writing, and not for both. `:if-exists`
     knows `:error`, `:supersede`, `:append` and NIL, and
@@ -14970,14 +15248,12 @@ No milestone yet, to be picked up when they start to matter:
   `read-char`, no `read` from a stream and no `with-input-from-string`
   (issue #390), no `*error-output*` or `*terminal-io*` (issue
   #389), and `write-string` takes no `:start` and `:end`.
-  (All of these are here since 0.0.152 and 0.0.153: "A stream gives
-  characters and forms" above.)
-  `*query-io*` is there since 0.0.91 ("Where a question is asked"
+  (All of these are here since 0.0.152 and 0.0.153: "READ-CHAR, PEEK-CHAR and READ on streams" above.)
+  `*query-io*` is there since 0.0.91 ("`*QUERY-IO*`"
   above), as the stream of the terminal itself. Everything that prints
   makes a string first, and
   a string stream keeps every string it was given until it is asked for
-  them. DEFINE-CONDITION takes `:report` since 0.0.77 ("What the printer
-  asks about", above), and what it says is made when the condition is
+  them. DEFINE-CONDITION takes `:report` since 0.0.77 ("PRINT-OBJECT and `:report` for conditions", above), and what it says is made when the condition is
   made (#302); a condition of a type that has nothing to say prints as
   its type and its slots.
 - HANDLER-CASE is the one way to handle a condition. There is no
@@ -14993,27 +15269,26 @@ No milestone yet, to be picked up when they start to matter:
   since 0.0.192. DEFSTRUCT has its options since 0.0.100, and the ones
   that make a structure a list or a vector since 0.0.179; the type of
   a slot is read and not held (#420). `&environment` is there
-  since 0.0.156 and `(declare (special ...))` since 0.0.157 ("A macro
-  can ask where its form stands" above). Hash tables are there
+  since 0.0.156 and `(declare (special ...))` since 0.0.157 ("`&environment` in the lambda list of a macro" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425, there since 0.0.196). What is
   simply not there (`macro-function` is there since 0.0.149, `progv`
   since 0.0.157 and pathnames since 0.0.177): the
   functions on strings beyond `make-string`,
   `string=`, `string-equal`, `string-lessp`, `subseq`, `string-upcase`
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
-  relations ("The ends of a string" above), and since 0.0.97 the
+  relations ("STRING-TRIM, STRING-LEFT-TRIM and STRING-RIGHT-TRIM" above), and since 0.0.97 the
   twelve comparisons of strings, each with a part of either string
-  ("The comparisons of strings" above). `string-upcase` and `string-downcase` take no
+  ("STRING< and the other string comparisons" above). `string-upcase` and `string-downcase` take no
   `:start` and `:end`, and they, `char-upcase` and `char-downcase` know
   the letters of ASCII (issue #205). What kind of character a character
   is can be asked since 0.0.90, with the nine functions from
-  ALPHA-CHAR-P to DIGIT-CHAR ("What kind of character a character is"
+  ALPHA-CHAR-P to DIGIT-CHAR ("ALPHA-CHAR-P, DIGIT-CHAR-P and the other character predicates"
   above), of the letters and the digits of ASCII (issue #382);
   CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are there since
   0.0.170. MAKE-STRING takes `:initial-element` and
   refuses `:element-type`, and MAKE-ARRAY a length or a list of one,
   `:initial-element`, and since 0.0.105 `:fill-pointer` and
-  `:adjustable` ("A vector that grows" above; `:initial-contents`,
+  `:adjustable` ("Fill pointers and adjustable vectors" above; `:initial-contents`,
   `:element-type`, more than one dimension and a string that grows are
   #424);
   what is wrong with an argument of either is said
@@ -15026,19 +15301,18 @@ No milestone yet, to be picked up when they start to matter:
   in whole hours of a time zone (issue #209, done in 0.0.312) and
   without daylight saving
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
-  PARSE-INTEGER is there since 0.0.92 ("The integer in a string"
+  PARSE-INTEGER is there since 0.0.92 ("PARSE-INTEGER"
   above), of the digits of ASCII (issue #382), and Y-OR-N-P and
-  YES-OR-NO-P since 0.0.93 ("Questions" above).
+  YES-OR-NO-P since 0.0.93 ("Y-OR-N-P and YES-OR-NO-P" above).
   The functions on sequences take a list, a string or a vector since
-  0.0.81 ("Strings and vectors where a list went" above), and
+  0.0.81 ("REMOVE, REDUCE, SORT and six more take strings and vectors" above), and
   CONCATENATE joins any of them since 0.0.146 ("CONCATENATE joins
   sequences of any kind" above). FIND, POSITION and COUNT, each with its -IF and its
   -IF-NOT, and SEARCH have all their keyword arguments since 0.0.82,
   REDUCE all five since 0.0.106, and REMOVE with its two since 0.0.127,
   which brought the functions that were not there, each with all of
   its own: ELT, COPY-SEQ, FILL, REPLACE, MISMATCH, the SUBSTITUTEs, the
-  DELETEs, REMOVE-DUPLICATES, STABLE-SORT and MERGE ("The functions on
-  sequences that were not there" above). MAKE-SEQUENCE is there since
+  DELETEs, REMOVE-DUPLICATES, STABLE-SORT and MERGE ("ELT, FILL, REPLACE, SUBSTITUTE, MERGE and the other missing sequence functions" above). MAKE-SEQUENCE is there since
   0.0.128 and MAKE-LIST since 0.0.129. MEMBER, ASSOC and ADJOIN take
   `:test` and `:key`, and EVERY and SOME take several sequences since
   0.0.151, with NOTANY and NOTEVERY. MAP and MAP-INTO are
@@ -15099,7 +15373,7 @@ No milestone yet, to be picked up when they start to matter:
   session.
 - CI has SBCL 2.6.0, the Mac 2.6.10, and the Ubuntu 24.04 container that
   stood in for CI on the Mac until 0.0.44 has 2.2.9 (CI was never of that
-  release: "A page frame that the firmware reads"). The stress boot, a
+  release: "A fix for restarts that hang on x86_64"). The stress boot, a
   collection at every
   safe point, takes 18 s on the Mac, two minutes there when AArch64 is
   emulated, and between two and five on CI, 132 s to 294 s on four runs of
@@ -15117,11 +15391,9 @@ No milestone yet, to be picked up when they start to matter:
 - lisp/font.lisp and kernel/font.c hold the same glyphs, one for each
   console, from the one generator.
 
-- An integer is as long as it needs to be since 0.0.158 ("An integer is
-  as long as it needs to be" above): a fixnum of 63 bits, or a bignum
+- An integer is as long as it needs to be since 0.0.158 ("Bignums" above): a fixnum of 63 bits, or a bignum
   in the heap. A division of two integers that does not come out even
-  is a ratio since 0.0.159 ("A division that does not come out even
-  gives a ratio" above). Floats are
+  is a ratio since 0.0.159 ("Ratios" above). Floats are
   there since 0.0.94 ("Floats" above), with the four sums, the
   comparisons, FLOOR, TRUNCATE, MOD, REM, ABS, FLOAT and FLOATP. What
   else a float is given to has an issue each: SQRT, EXP, LOG, SIN, COS,

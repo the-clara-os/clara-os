@@ -3086,8 +3086,14 @@ lisp lisp_eval_form(lisp form)
  * is *READTABLE* once it has a value, so that a text which sets it to a
  * readtable of its own reads itself by that one and nobody after it does.
  * An error says where in the text it was, and of which file: its name is
- * a string that the caller holds. */
-void lisp_load_text(const void *data, size_t size, lisp name)
+ * a string that the caller holds.
+ *
+ * With BETWEEN, the collector has its turn after each form, as it has in
+ * the listener (lisp_collect_between, heap.c, issue #671): the text is a
+ * file of a disk. Nothing of the form before is held here, and the reader
+ * holds nothing between two forms. The system's own files load without
+ * it, so that the making of a world takes the time that it took. */
+void lisp_load_text(const void *data, size_t size, lisp name, int between)
 {
     struct lisp_reader r;
     unsigned bound = g_bound, line, column;
@@ -3118,6 +3124,10 @@ void lisp_load_text(const void *data, size_t size, lisp name)
         if (g_unwind.to == FAILING || g_unwind.to == HANDLING)
             lisp_as_condition(g_unwind.tag)->message =
                 text("~A, in the form at line ~A of ~A", g_unwind.tag, lisp_fixnum(line), name);
+        if (between && !g_unwind.to) {
+            form = LISP_NIL;
+            lisp_collect_between();
+        }
     }
     unbind(bound);
 }
@@ -3192,7 +3202,7 @@ lisp lisp_load(lisp name)
     if (!f)
         return lisp_fail("LOAD finds no file ~S: no disk has it, and \\clara had none of that name at boot", name);
     *g_sp++ = lisp_string_from_utf8(f->name, strlen(f->name)); /* its name as the volume has it */
-    lisp_load_text(f->data, f->size, *base);
+    lisp_load_text(f->data, f->size, *base, 0);
     g_sp = base;
     return lisp_roots.t;
 }

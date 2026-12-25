@@ -818,14 +818,19 @@
 
 ;; The next character that was typed. With the end of a line the reading
 ;; is over, there and then: a Ctrl-C that comes after it finds a thread
-;; that computes.
+;; that computes. A listener that reads the line is told that the line
+;; has its Enter (CLARA.LISTENER:*ENDED*, issue #444): the Ctrl-C can come
+;; before the line is handed over, and the listener then knows that it is
+;; for the form of a whole line.
 (defun next-code (terminal)
   (loop
     (let ((code (clara:with-lock-held ((terminal-keys-lock terminal))
                   (let ((code (car (terminal-keys terminal))))
                     (setf (terminal-keys terminal) (cdr (terminal-keys terminal)))
                     (when (and code (or (= code 10) (= code 13)))
-                      (setf (terminal-reading terminal) nil))
+                      (setf (terminal-reading terminal) nil)
+                      (when (stringp clara.listener:*begun*)
+                        (setq clara.listener:*ended* t)))
                     code))))
       (when code
         (return code)))
@@ -1071,6 +1076,11 @@
           (when (and inks (= (car (car inks)) at))
             (setq inks (cdr inks)))
           (gain terminal (char line at) ink)))
+      ;; A line that ends in the last cell of a row: the row that comes is begun, and the cursor
+      ;; has a cell there (issue #322). TAKE-BACK goes back from it as from any row that a line
+      ;; went on in.
+      (when (= (terminal-column terminal) (terminal-columns terminal))
+        (new-row terminal t))
       (setf (terminal-echoed terminal) line
             (terminal-point terminal) (and (< point (length line))
                                            (nth (- (length line) 1 point) (terminal-cells terminal)))
@@ -1530,7 +1540,8 @@
 ;;; nobody loads until the application is picked: lisp/emma.lisp, the
 ;;; editor, lisp/jaid.lisp, the file browser, lisp/ares.lisp, the web
 ;;; browser, lisp/settings.lisp, what a user sets of the system, and
-;;; lisp/sara.lisp, a small language model that learns names. They are
+;;; lisp/sara.lisp, a small language model that learns names, and
+;;; lisp/violet.lisp, the IRC client. They are
 ;;; installed by their bare names, which are the system's to find
 ;;; wherever its files are.
 
@@ -1539,6 +1550,7 @@
 (clara.windows:install-application "Ares" "ares.lisp")
 (clara.windows:install-application "Settings" "settings.lisp")
 (clara.windows:install-application "Sara" "sara.lisp")
+(clara.windows:install-application "Violet" "violet.lisp")
 
 ;;; The Console
 ;;;

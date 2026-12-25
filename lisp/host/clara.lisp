@@ -297,9 +297,9 @@
 
 (defvar *files* nil)
 
-(defun provide-files (&key text names write delete image copy volumes rename read directory date)
+(defun provide-files (&key text names write delete image copy volumes rename read directory date add)
   (setq *files* (if (and text names)
-                    (list text names write delete (or image write) copy volumes rename read directory date)))
+                    (list text names write delete (or image write) copy volumes rename read directory date add)))
   nil)
 
 ;; VOLUMES as lisp/boot.lisp has it: the volumes that there are, each a

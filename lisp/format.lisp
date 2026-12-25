@@ -40,7 +40,9 @@
 (defstruct job
   control      ; the control string that is being gone through, for what an error says
   out          ; where the text goes, a string stream
-  (column 0)   ; how many characters the line has that is being written
+  (column 0)   ; how many characters the job wrote to the line that is being written
+  to           ; a function that gives the column of the stream that the text goes to in the end, or NIL: it
+               ; is there while the job is in the line that it began in
   fresh        ; nothing has been written since the last new line
   all          ; the arguments that ~* counts in
   rest         ; the ones that are still to come
@@ -60,7 +62,21 @@
             (return))
           (decf i))
         (setf (job-column job) (if (zerop i) (+ (job-column job) length) (- length i)))
+        (unless (zerop i)
+          (setf (job-to job) nil))
         (setf (job-fresh job) (= i length))))))
+
+;; How many characters the line has that the job writes to. The line that
+;; the call began in has the characters that the stream had there before
+;; (%STREAM-COLUMN of lisp/boot.lisp, issue #682). The stream is asked only
+;; here: a ~T, a field that looks for the end of the line and a piece that
+;; the pretty printer writes ask, and no other directive pays for the
+;; answer.
+(defun column (job)
+  (let ((to (job-to job)))
+    (if to
+        (+ (job-column job) (or (funcall to) 0))
+        (job-column job))))
 
 ;; The character C, TIMES times.
 (defun emit-many (job times c)
@@ -91,7 +107,7 @@
   (if (job-pretty job)
       (funcall function (job-out job))
       (let ((out (make-string-output-stream))
-            (lead (job-column job)))
+            (lead (column job)))
         (write-string (make-string lead :initial-element #\Space) out)
         (funcall function out)
         (emit job (subseq (get-output-stream-string out) lead)))))
@@ -659,7 +675,7 @@
   (if (job-pretty job)
       (apply function (job-out job) arguments)
       (let ((out (make-string-output-stream))
-            (lead (if (job-fresh job) 0 (max 1 (job-column job)))))
+            (lead (if (job-fresh job) 0 (max 1 (column job)))))
         (write-string (make-string lead :initial-element #\Space) out)
         (let ((left (apply function out arguments)))
           (emit job (subseq (get-output-stream-string out) lead))
@@ -869,14 +885,14 @@
 ;; ~T: blanks as far as a column, the first of a line being 0, and when the
 ;; line is there already, as far as the next column that is a number of
 ;; COLINCs after it. With an at-sign so many blanks, and then as far as a
-;; column that COLINC divides. A line that this call did not begin is taken
-;; to have begun where the call did. With a colon the columns count from
+;; column that COLINC divides. A line that this call did not begin has the
+;; characters that its stream had there (COLUMN). With a colon the columns count from
 ;; where a section of the pretty printer's began, and that one and a ~T
 ;; which writes to the pretty printer's stream are PPRINT-TAB: the stream
 ;; knows its column, and no other stream has sections.
 (defun tabulate (job directive)
   (let* ((settled (settle job directive '(1 1)))
-         (to (first settled)) (colinc (second settled)) (column (job-column job)))
+         (to (first settled)) (colinc (second settled)) (column (if (job-pretty job) 0 (column job))))
     (cond ((directive-colon directive)
            (pprint-tab (if (directive-at directive) :section-relative :section) to colinc (job-out job)))
           ((job-pretty job)
@@ -896,6 +912,7 @@
     (setf (job-out job) inner)
     (setf (job-pretty job) nil)
     (setf (job-column job) 0)
+    (setf (job-to job) nil)
     (setf (job-fresh job) t)
     (run job pieces)
     (get-output-stream-string inner)))
@@ -915,7 +932,7 @@
          (clauses (directive-clauses directive))
          (divider (car (directive-dividers directive)))
          (out (job-out job)) (column (job-column job)) (fresh (job-fresh job)) (pretty (job-pretty job))
-         (before nil) (spare 0) (line 72) (texts nil))
+         (to (job-to job)) (before nil) (spare 0) (line 72) (texts nil))
     (unwind-protect
          (catch 'out
            (when (and divider (directive-colon divider))
@@ -929,8 +946,10 @@
       (setf (job-out job) out)
       (setf (job-pretty job) pretty)
       (setf (job-column job) column)
+      (setf (job-to job) to)
       (setf (job-fresh job) fresh))
     (setq texts (nreverse texts))
+    (setq column (column job))
     (let* ((gaps (+ (1- (length texts)) (if (directive-colon directive) 1 0) (if (directive-at directive) 1 0)))
            (chars (* gaps minpad)) (width mincol) (padding 0))
       (dolist (text texts)
@@ -1411,10 +1430,11 @@
 ;; The second value is the arguments that the control string did not come
 ;; to, which a function of FORMATTER's gives back. STREAM is a stream of
 ;; the pretty printer's that the call writes to: everything goes there
-;; then, and the text is empty.
-(defun formatted (control arguments fresh &optional stream)
+;; then, and the text is empty. TO is a function that gives the column of
+;; the stream that the text goes to when the call has made it, or NIL.
+(defun formatted (control arguments fresh &optional stream to)
   (let ((job (make-job :control control :out (or stream (make-string-output-stream)) :pretty (and stream t)
-                       :fresh fresh :all arguments :rest arguments)))
+                       :fresh fresh :all arguments :rest arguments :to (if stream nil to))))
     (catch 'out
       (run job (whole job)))
     (values (if stream "" (get-output-stream-string (job-out job))) (job-rest job))))

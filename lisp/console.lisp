@@ -102,6 +102,8 @@
 (defvar *reading* nil)  ; a line is being read: the cursor shows, and Ctrl-C gives the line up
 (defvar *lent* nil)     ; the screen is somebody else's for the time being: LEND-SCREEN
 (defvar *cursor* nil)   ; the address of the cursor that is on the screen, or NIL when none is
+(defvar *joined* 0)     ; how many rows above the cursor's row are of one line with it: each was full, and the line went on
+(defvar *begun* nil)    ; the cursor's row was begun for the cursor to have a cell, and nothing is in it
 
 ;; An 8-bit colour channel, moved to the bits of a pixel that MASK selects.
 (defun channel (mask value)
@@ -140,6 +142,8 @@
           *left* (* 4 (floor (- width (* columns clara.font:+width+)) 2))
           *row* (min row (1- rows))
           *column* (min column columns)
+          *joined* 0
+          *begun* nil
           *paper* (pixel #x1e1b2e red green blue)
           *ink* (pixel #xe8e3f4 red green blue)
           *screen* address)))
@@ -172,12 +176,28 @@
       (setq *row* (1+ *row*))
       (scroll)))
 
+;; A character at the cursor. A line that is longer than a row goes on in
+;; the next row, and *JOINED* counts the rows that it has filled. Backspace
+;; at the start of such a row goes back to the last cell of the row above
+;; (issue #153, 0.0.340): that row is the same line. At the start of any
+;; other row it stays where it is. A new line ends the row that the cursor
+;; is in. When that row was begun only for the cursor (SHOW-CURSOR), the
+;; line ended in the row above, and the new line is that row already.
 (defun show (code)
-  (cond ((= code 10) (new-row))
+  (cond ((= code 10)
+         (if *begun*
+             (setq *begun* nil)
+             (new-row))
+         (setq *joined* 0))
         ((= code 13) (setq *column* 0))
         ((= code 8)
-         (when (plusp *column*)
-           (setq *column* (1- *column*))))
+         (cond ((plusp *column*)
+                (setq *column* (1- *column*)))
+               ((and (plusp *joined*) (plusp *row*))
+                (setq *row* (1- *row*)
+                      *column* (1- *columns*)
+                      *joined* (1- *joined*)
+                      *begun* nil))))
         ((= code 9)
          (loop
            (show 32)
@@ -185,8 +205,10 @@
              (return))))
         (t
          (when (= *column* *columns*)
-           (new-row))
+           (new-row)
+           (setq *joined* (1+ *joined*)))
          (draw code)
+         (setq *begun* nil)
          (setq *column* (1+ *column*)))))
 
 ;;; The cursor
@@ -195,7 +217,9 @@
 ;;; character goes says where that is: the lowest two rows of the cell's
 ;;; pixels, in ink. It is taken away before anything is drawn and put back
 ;;; after, so it never moves up with a row. At the end of a row that is
-;;; full there is no cell for it, and it does not show.
+;;; full, the next row is begun for it, and the bar is in the first cell of
+;;; that row (issue #322, 0.0.341). Backspace goes back from there as it
+;;; does from the start of any row that a line went on in.
 
 (defun paint-cursor (address pixel)
   (clara.unsafe:fill-memory-32 address clara.font:+width+ pixel)
@@ -207,7 +231,11 @@
     (setq *cursor* nil)))
 
 (defun show-cursor ()
-  (when (and *screen* *reading* (< *column* *columns*))
+  (when (and *screen* *reading*)
+    (when (= *column* *columns*)
+      (new-row)
+      (setq *joined* (1+ *joined*)
+            *begun* t))
     (setq *cursor* (+ *top* (* (- (* (1+ *row*) clara.font:+height+) 2) *pitch*)
                       *left* (* *column* clara.font:+width+ 4)))
     (paint-cursor *cursor* *ink*)))
@@ -286,6 +314,45 @@
         (return byte)))
     (clara:wait-event *typed*)))
 
+;; The next byte of the serial port when it is there within a quarter of
+;; a second, or NIL: the bytes of one key come one right after the other.
+;; The clock says when that time is over. One wait that returns does not
+;; say it: the event can be set from a byte that was taken before, and
+;; the first sequence of a line was then cut after its Escape, one time
+;; in some hundred on a machine that is emulated. The time is long
+;; because nothing waits for an Escape alone, and such a machine can be
+;; slow between two bytes.
+(defun byte-soon ()
+  (let ((until (+ (get-internal-real-time) (floor internal-time-units-per-second 4))))
+    (loop
+      (let ((byte (clara.unsafe:serial-byte)))
+        (when byte
+          (return byte)))
+      (unless (< (get-internal-real-time) until)
+        (return nil))
+      (clara:wait-event *typed* 20))))
+
+;; An Escape came on the serial port. A terminal sends Escape, [ and one
+;; byte from @ to ~ for a key that types no character, with parameters
+;; between them: Escape [ A is the arrow up. It sends Escape, O and one
+;; byte for some keys. Those bytes are one key, and this console has no
+;; use for that key, as it has none for the arrows of a keyboard: all of
+;; them are passed over (issue #166, 0.0.342). Before that, the arrow up
+;; typed [A into the line. The answer is the code of a byte that came after
+;; the Escape and is no part of such a key, or NIL.
+(defun after-escape ()
+  (let ((byte (byte-soon)))
+    (cond ((null byte) nil)
+          ((= byte 91)
+           (loop
+             (let ((next (byte-soon)))
+               (when (or (null next) (<= #x40 next #x7e))
+                 (return nil)))))
+          ((= byte 79)
+           (byte-soon)
+           nil)
+          ((< byte #x80) byte))))
+
 ;; The code of the next character that was typed: on a keyboard, or else
 ;; on the serial port. What is typed there is UTF-8; a byte that cannot
 ;; begin a character is passed over.
@@ -297,6 +364,10 @@
     (let ((byte (clara.unsafe:serial-byte)))
       (cond ((null byte)
              (clara:wait-event *typed*))
+            ((= byte 27)
+             (let ((code (after-escape)))
+               (when code
+                 (return code))))
             ((< byte #x80)
              (return byte))
             ((>= byte #xc0)
@@ -497,6 +568,8 @@
   (setq *screen* nil
         *lent* nil
         *cursor* nil
+        *joined* 0
+        *begun* nil
         *reading* nil
         *keys* nil
         *after-return* nil)

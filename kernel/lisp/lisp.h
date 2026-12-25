@@ -1040,8 +1040,9 @@ lisp lisp_setf_symbol(lisp name, int make); /* the symbol in which the function 
 int lisp_is_declare(lisp symbol);           /* is that the symbol DECLARE? */
 lisp lisp_setf_symbol_of(lisp reader, int make); /* the same for the symbol that follows SETF there */
 lisp lisp_load(lisp name);                  /* evaluate the forms of the boot file of that name */
-void lisp_load_text(const void *text, size_t size, lisp name); /* and of a text in UTF-8; the name is for what an
-                                               error says, a string that the caller holds */
+void lisp_load_text(const void *text, size_t size, lisp name, int between); /* and of a text in UTF-8; the name is
+                                               for what an error says, a string that the caller holds; with
+                                               BETWEEN the collector has its turn after each form (issue #671) */
 int  lisp_out_of_stack(void);               /* for C that calls itself: fails, and says 1, when it must go no deeper */
 lisp *lisp_stack(void);                     /* the top of the value stack */
 int  lisp_push(lisp x);                     /* 0 after failing, when the stack is full */

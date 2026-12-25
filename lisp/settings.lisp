@@ -66,19 +66,31 @@
 
 ;; A time zone is so many hours behind Greenwich, and ahead of it when the
 ;; number is less than nought (CLARA:*TIME-ZONE*). One with a part of an
-;; hour in it, a ratio, is said in hours and minutes.
+;; hour in it, a ratio, is said as hours and minutes with a colon: "5:30
+;; ahead of Greenwich". The line of the window has 28 cells for the words,
+;; and "5 hours and 30 minutes ahead of Greenwich" did not go into them
+;; (issue #675, 0.0.338).
 (defun zone-words (zone)
   (cond ((not (and (rationalp zone) (integerp (* 60 zone)))) (as-written zone))
         ((= zone 0) "Greenwich")
         (t (let* ((minutes (abs (* 60 zone)))
                   (hours (floor minutes 60))
                   (rest (- minutes (* 60 hours))))
-             (format nil "~{~A~^ and ~} ~A Greenwich"
-                     (append (cond ((= hours 0) nil)
-                                   ((= hours 1) (list "1 hour"))
-                                   (t (list (format nil "~D hours" hours))))
-                             (if (> rest 0) (list (format nil "~D minutes" rest))))
+             (format nil "~A ~A Greenwich"
+                     (cond ((> rest 0) (format nil "~D:~2,'0D" hours rest))
+                           ((= hours 1) "1 hour")
+                           (t (format nil "~D hours" hours)))
                      (if (> zone 0) "behind" "ahead of"))))))
+
+;; The time zones that the arrows go through, from 12 hours behind Greenwich
+;; to 14 hours ahead of it: each whole hour, and each zone of the world that
+;; has a part of an hour (issue #675). Behind Greenwich those are 9:30, 3:30
+;; and 2:30, which is the summer of 3:30. Ahead of it they are 3:30, 4:30,
+;; 5:30, 5:45, 6:30, 8:45, 9:30, 10:30, 12:45 and 13:45, which is the summer
+;; of 12:45.
+(defvar *zones*
+  '(12 11 10 19/2 9 8 7 6 5 4 7/2 3 5/2 2 1 0 -1 -2 -3 -7/2 -4 -9/2 -5 -11/2 -23/4 -6 -13/2 -7 -8 -35/4 -9 -19/2
+    -10 -21/2 -11 -12 -51/4 -13 -55/4 -14))
 
 ;;; Fonts
 ;;;
@@ -150,7 +162,7 @@
   (list "System"
         (make-setting :name "Time zone" :variable 'clara:*time-zone*
                       :value (lambda () clara:*time-zone*)
-                      :choices (lambda () (counted 12 -14 -1))
+                      :choices (lambda () *zones*)
                       :change (lambda (zone) (setq clara:*time-zone* zone))
                       :says #'zone-words
                       :note "where the machine is, for the clock")
@@ -223,14 +235,14 @@
 ;;; A step from one value to the next
 
 ;; The number of the choice that is nearest to a value which is none of
-;; them: by how far apart they are when the value is a whole number and
-;; some of the choices are, the first of two that are as near; and the
-;; first choice otherwise.
+;; them: by how far apart they are when the value is a whole number or a
+;; ratio and some of the choices are, the first of two that are as near;
+;; and the first choice otherwise.
 (defun nearest (value choices)
   (let ((best 0) (far nil) (number 0))
-    (when (integerp value)
+    (when (rationalp value)
       (dolist (choice choices)
-        (when (integerp choice)
+        (when (rationalp choice)
           (let ((away (abs (- choice value))))
             (when (or (null far) (< away far))
               (setq best number

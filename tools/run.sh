@@ -13,7 +13,14 @@
 #        machine as a second disk, build/upgrade-<arch>.img, which says that
 #        the system on it is to be taken at once: the system that is running
 #        takes it, starts the machine again to try it, and the old one is
-#        there until the new one has come to its prompt (lisp/system.lisp).)
+#        there until the new one has come to its prompt (lisp/system.lisp).
+#        A build whose version is older than the system on the disk is not
+#        given: a machine that upgraded over the network is ahead of the clone
+#        that it is run from, and the older build would take the place of the
+#        newer system. The machine then starts as it is, which is said.)
+#        OLDER=1 (give the machine the build all the same when it is older
+#        than the system on its disk: for somebody who went back to an older
+#        commit and wants that build)
 #        FRESH=1 (a new disk for the machine all the same, as if it had never
 #        run: the one that was there is kept, under another name, which is said)
 #        SIZE=1024 (how many MiB the machine's own disk has. A world is saved
@@ -206,6 +213,18 @@ in_use() {
     esac
 }
 
+# Is the version of the system $1 older than the version of the system $2?
+# A system has the name of its version and of its files: 0.0.54-b5fa3f02.
+older() {
+    awk -v a="${1%%-*}" -v b="${2%%-*}" 'BEGIN {
+        split(a, x, "."); split(b, y, ".")
+        for (i = 1; i <= 3; i++) {
+            if (x[i] + 0 < y[i] + 0) exit 0
+            if (x[i] + 0 > y[i] + 0) exit 1
+        }
+        exit 1 }'
+}
+
 if [ -n "${DISK:-}" ]; then
     disk=$DISK
     release "$disk"
@@ -258,7 +277,20 @@ else
                     echo "tools/run.sh: the files of $disk could not be put on a larger disk, so the machine starts from it as it is" >&2
                 fi
             fi
-            if [ "$have" != "$want" ]; then
+            # The newest system that the disk holds: it has two while one is on trial.
+            newest=
+            for system in $have; do
+                if [ -z "$newest" ] || older "$newest" "$system"; then
+                    newest=$system
+                fi
+            done
+            if [ "$have" != "$want" ] && [ -z "${OLDER:-}" ] && older "$want" "$newest"; then
+                # The build is older than the system of the machine (issue #141): the
+                # machine would take it at once, and the newer system would be gone.
+                echo "tools/run.sh: $disk holds ClaraOS $newest, and the build is $want, which is older:" >&2
+                echo "    the machine starts as it is. This clone is behind the machine: git pull and make give it" >&2
+                echo "    the newer system. OLDER=1 gives the machine the older build all the same." >&2
+            elif [ "$have" != "$want" ]; then
                 # Another system than the one that was built: the build goes to the
                 # machine as a second disk, which says that it is to be taken at once.
                 upgrade=build/upgrade-$arch.img

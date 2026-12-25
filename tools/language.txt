@@ -6973,3 +6973,29 @@ SAYS-BADLY
   (list (handler-case (export mine gone) (package-error () :package-error)) (handler-case (export 'car gone)
   (package-error () :package-error)))))
 (:PACKAGE-ERROR :PACKAGE-ERROR)
+> (progn (write-string "abcdefghij ") (write '(1 2 3 4 5 6 7 8 9) :pretty t :right-margin 20) (write-string
+  " abc") (format t "~20Tx~%") (values))
+abcdefghij (1 2 3 4
+            5 6 7 8
+            9) abc  x
+> (list (with-output-to-string (s) (write-string "abc" s) (format s "de~10Tx~%~3Ty")) (with-output-to-string
+  (s) (write-string "abc" s) (get-output-stream-string s) (format s "~5Tx")) (with-output-to-string (s)
+  (write-string "abcdefghij " s) (let ((*print-pretty* t) (*print-right-margin* 20)) (format s "~W" '(1 2 3 4
+  5 6 7 8 9)))))
+("abcde     x
+   y" "     x" "abcdefghij (1 2 3 4
+            5 6 7 8
+            9)")
+> (list 'e# '1#2 '.+sa2 '+.af5s '+.aa (intern "E#") (length (prin1-to-string (intern (string (code-char
+  133))))) (length (prin1-to-string (intern (string (code-char 178))))) (let ((*print-base* 16))
+  (prin1-to-string '|+E_+|)) (let ((*print-base* 2)) (prin1-to-string '|1#|)))
+(|E#| |1#2| |.+SA2| |+.AF5S| +.AA |E#| 3 3 "|+E_+|" "|1#|")
+> (progn (defclass a-679 () ()) (defclass b-679 (a-679) ()) (let* ((type (list 'integer 0 5)) (other (list 'or
+  '(integer 0 3) '(integer 4 9))) (first (multiple-value-list (subtypep type other))) (again
+  (multiple-value-list (subtypep type other))) (shared nil)) (maphash (lambda (key answer) answer (when (or
+  (eq (car key) type) (eq (cdr key) other)) (setq shared t))) clara.clos::*answers*) (list first again shared
+  (multiple-value-list (subtypep '(integer 0 5) '(integer 1 9))) (multiple-value-list (subtypep '(integer 0
+  5) '(integer 1 9))) (multiple-value-list (subtypep 'b-679 'a-679)) (progn (defclass b-679 () ())
+  (multiple-value-list (subtypep 'b-679 'a-679))) (progn (dotimes (i 2100) (subtypep (list 'integer 0 i)
+  'fixnum)) (<= (hash-table-count clara.clos::*answers*) 2000)))))
+((T T) (T T) NIL (NIL T) (NIL T) (T T) (NIL T) T)

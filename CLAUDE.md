@@ -50,9 +50,19 @@ of it for them.
   or bullets. A pull request with one commit lands on main under that
   commit's own headline, so write the first line of the message file for
   tools/api-commit.py the same way.
-- Most of this file, DESIGN.md, ROADMAP.md and the manual still have the
-  old voice. Don't imitate it. When you change a passage, rewrite that
-  passage in the new voice.
+- Most of this file, DESIGN.md and ROADMAP.md still have the old voice.
+  Don't imitate it. When you change a passage, rewrite that passage in
+  the new voice.
+- The manual has the new voice since issue #479. Keep it there: a
+  sentence has 25 words at most, no semicolon and no contraction, and a
+  heading names its topic. The `id` of a heading does not change.
+- The title of a ROADMAP.md entry names the change (issue #481): "USB
+  hubs", not "What hangs from a hub". The milestones page shows it.
+- A message that the system prints (issue #482): when you change an
+  area, rewrite the messages of that area in the new voice. Change the
+  sessions (tools/*.txt), the transcripts of the manual and the host
+  tests that show them in the same pull request. Do not rewrite the
+  messages of an area that the change does not touch.
 
 Cost: `tools/session-cost.py` adds up what the day's Claude Code sessions in
 this repository have cost, at list prices; run it when a slice is finished
@@ -1198,8 +1208,9 @@ Rules:
   a few thousand cases made at random: that was done once, in /tmp, and
   found nothing, which is what it is for. A table of numbers there is not
   typed: it is worked out, by a script, and pasted.
-- lisp/net.lisp knows of TLS that there are six functions for it
-  (`clara.net:*secure*`), which lisp/tls.lisp hands over as it is loaded,
+- lisp/net.lisp knows of TLS that there are seven functions for it
+  (`clara.net:*secure*`: the seventh, `:pack`, is for a stream of lines,
+  since 0.0.350), which lisp/tls.lisp hands over as it is loaded,
   after lisp/system.lisp, whose volume it reads the system's list from.
   Whoever reads the memory of a connection holds the connection's lock:
   the thread that takes what arrives moves that memory to where there is
@@ -1284,7 +1295,7 @@ Rules:
   nor in the code that the world made (0x200000000000 and up), is in the
   firmware. Three times an x86_64 machine that was told to start again
   said so and was never heard from again, and those two things are what
-  said why (ROADMAP.md, "A page frame that the firmware reads").
+  said why (ROADMAP.md, "A fix for restarts that hang on x86_64").
 - RAM keeps what it holds when a machine is started again, and the
   firmware starts in it. OVMF of EDK2's release of November 2025, which
   is Ubuntu 26.04's and so CI's, takes the page frame at 0x812000 for a
@@ -2495,8 +2506,7 @@ Rules:
   end that for every program. The names of the protocol are exported
   from CLARA.MOP by the DEFPACKAGE that is the file's fifth form, since
   the file names them before it defines them, and each is in the
-  manual's list. The numbers to hold are in ROADMAP.md ("Classes of
-  classes"): time SLOT-VALUE and MAKE-INSTANCE of a class without
+  manual's list. The numbers to hold are in ROADMAP.md ("Metaclasses"): time SLOT-VALUE and MAKE-INSTANCE of a class without
   `:metaclass` after a change to this part. In tools/objects.txt a form
   asks SBCL for `clara.mop:class-precedence-list` or
   `clara.mop:class-slots` of a class with `:metaclass` only after an
@@ -4531,11 +4541,12 @@ Rules:
     differ from SBCL by design, and stay out too.
 - Files since 0.0.200 (issues #544, #542, #543, #547 and #541;
   DESIGN.md has what I decided, "Files: a disk for the suite ...").
-  - The file system hands the language eleven functions with
+  - The file system hands the language twelve functions with
     `clara:provide-files`, and `%files` is that list in that order
-    (lisp/boot.lisp, "Files"). A twelfth goes into lisp/fat.lisp's
-    call, into `%files` and into `provide-files` of
-    lisp/host/clara.lisp, which the host tests call.
+    (lisp/boot.lisp, "Files"). The twelfth is `:add`, since 0.0.349.
+    A thirteenth goes into lisp/fat.lisp's call, into `%files` and
+    into `provide-files` of lisp/host/clara.lisp, which the host tests
+    call.
   - PROBE-FILE, TRUENAME and DIRECTORY answer with the one name of a
     file (`%true-name`): absolute, each part spelt as the disk spells
     it, the volume only for a file that is not on the volume that a
@@ -4953,11 +4964,96 @@ Rules:
   - A trial by hand against the hosts of Quicklisp or Ultralisp needs
     Julio's word each time. Julio permitted one trial on 2026-12-24,
     and DESIGN.md has the results.
+- The changes of 0.0.335 to 0.0.350 (issues #679, #671, #682, #675,
+  #676, #153, #322, #166, #230, #529, #444, #448, #427, #207, #681 and
+  #236, with #674 and #141 for the tools). DESIGN.md has the decisions,
+  "Violet, the clock, files that grow ...".
+  - SUBTYPEP keeps its answers for closed types (`*closed-names*`,
+    lisp/clos.lisp). Put a name into that list only when no definition
+    of a program can change an answer about it.
+  - LOAD gives the collector its turn after each form of a file on a
+    disk and of a stream. The system's own files load without that turn
+    (`lisp_load_text` with BETWEEN 0). Keep it so: the start of a new
+    world must not become slower. A check of the heap's length in
+    tools/memory.txt must keep an object that fits in no gap of the
+    heap. An object of a size that the heap had before goes into its old
+    place, and the check then sees no error.
+  - Each stream counts its column in WRITE-STRING (`%stream-column`,
+    lisp/boot.lisp). The printer in C knows a stream by its number of
+    slots (kernel/lisp/print.c). Change the two together.
+  - The arrows of Settings go through `*zones*` (lisp/settings.lisp):
+    the whole hours and the zones with a part of an hour.
+  - DEFMETHOD calls ADD-METHOD and REMOVE-METHOD only when a program
+    gave them a method (`program-method-p`, lisp/clos.lisp). Without
+    one, DEFMETHOD must call no generic function.
+  - The console counts the rows that a line filled (`*joined*`) and
+    remembers a row that started only for the cursor (`*begun*`,
+    lisp/console.lisp). It drops an escape sequence of the serial port.
+    The clock says when a sequence is over (`byte-soon`). One wait for
+    the event of the port does not: a byte that came before can set that
+    event. A session types such bytes before the windows start.
+  - A window sets `clara.listener:*ended*` when it takes the Enter of a
+    line. The listener says `error: interrupted from the keyboard` for a
+    Ctrl-C after that.
+  - A request to the sound card is in the cleanup of an UNWIND-PROTECT,
+    as a request to a disk is. Do the same for each new device that
+    answers one request at a time.
+  - The printer writes bars as SBCL does in base 10 (`as_sbcl_counts`,
+    kernel/lisp/print.c). In a different base, it keeps the bars of the
+    standard's rule. Compare a change there with SBCL on names that
+    chance makes, and not only on the self-test.
+  - The time is the firmware's time at the start plus the seconds of
+    the machine's own clock (kernel/timer.c, kernel/arch/*/clock.c). A
+    session stops the machine with a line `^P seconds`
+    (tools/boottest.sh). A session cannot end with that line.
+  - A stream that only added to its file sends the new bytes
+    (`%send-bytes`, `%send-text`), and the FAT driver adds them
+    (`add-to-file`). The stream writes the file whole when the count of
+    the volume changed (`stamp`), after FILE-POSITION moved the place,
+    and for `:io`. A change to lisp/fat.lisp that writes a directory
+    must go through `write-directory`, which counts.
+    `clara.fat:write-file` has one value, and the streams call
+    `write-counted` for the count. A check of what a file holds does not
+    see a stream that writes its file whole each time. For that,
+    tools/session.txt counts how many times a stream adds.
+  - tools/run.sh does not give a machine a build that is older than
+    its system. `OLDER=1` gives it all the same.
+  - tools/ansi/rt.lisp says "owed" and "again", and tools/ansi/run.py
+    gives the owed tests to a new process. This is the record of the
+    harness. It is not a place for Common Lisp that makes a test pass.
+- Violet, the IRC client (lisp/violet.lisp, the package CLARA.VIOLET,
+  issue #236, 0.0.350). It is the sixth application in a file, and the
+  sessions and the manual write the six names.
+  - A thread reads the connection (`read-link`) and gives each line to
+    the thread of the window through `inbox`, with the lock of the
+    client. Only the thread of the window draws.
+  - A session that asks about Violet waits for the thread of the window
+    first: `said` and `known` in tools/network.txt wait until the thread
+    has its client. A slow runner asked before that, and the boot failed.
+  - TLS is the default, at the port 6697. Plain IRC is only for the
+    servers of `clara.violet:*plain*`, and that list is empty. This is
+    Julio's scheme for Quicklisp (2026-12-24). Do not change the
+    default.
+  - `(clara.net:connect name port :secure t)` gives a stream of lines
+    through TLS. A session of TLS has a lock (lisp/tls.lisp): one thread
+    reads while a different thread writes.
+  - A connection that a program reads as a stream of lines (`lines`,
+    lisp/net.lisp) keeps its connection when bytes come that the window
+    has no room for. A fetch ends the connection there. Do not make the
+    two the same: a fetch finds a file that is too long this way.
+  - A package that uses COMMON-LISP must not define a function with a
+    name of Common Lisp. SBCL refuses the file in the host tests: the
+    function `room` of the first version did this.
+  - No test connects to a real IRC network. tools/serve.py is an IRC
+    server with TLS and without it, and `{{irc}}` and `{{irc-plain}}`
+    in a session are its ports. The made-up network of the host tests
+    has one too (`irc-server`, lisp/host/tests.lisp). A trial by hand
+    against a real network needs Julio's word.
 - Ares, the web browser (lisp/ares.lisp, the package CLARA.ARES, Julio's
   issue #44; DESIGN.md has what was decided). It is an application in a
   file, installed by the last lines of lisp/terminal.lisp like Emma, so
-  the launcher's list has five applications of the system's, which the
-  sessions and the manual write out. A page goes through four steps, each
+  it is in the launcher's list of applications, which the sessions and
+  the manual write out. A page goes through four steps, each
   a function of what the one before made: `bytes-text`, `read-page`,
   `lay-page`, `paint`; a change belongs to one of them, and so does its
   test. Every page is asked for by HTTPS (`secure`): nothing in that file

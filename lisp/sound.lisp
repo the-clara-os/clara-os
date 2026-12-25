@@ -86,7 +86,23 @@
 ;; and wait for its answer, ROOM bytes of the second half of the page. An
 ;; answer that is anything but "it went well" is an error, in the words of
 ;; WHAT, which says what was asked.
+;;
+;; A request that the card has is not given up (issue #448, 0.0.346). A
+;; thread that was stopped in the wait left its request with the card, and
+;; the next request took that answer for its own. So the request is made
+;; and waited for in the cleanup of an UNWIND-PROTECT, where a thread is
+;; neither stopped nor interrupted, as the disk does it (ASK in
+;; lisp/disk.lisp, issue #445). A thread that is stopped stops when the
+;; answer is there, or after *PATIENCE* milliseconds.
 (defun request (card bytes room what)
+  (let ((status nil))
+    (unwind-protect nil
+      (setq status (asked card bytes room what)))
+    (unless (= status #x8000)
+      (error "the sound card ~A was asked ~A and says ~A" (card-name card) what (went status)))))
+
+;; The request itself: what the card answered, a number.
+(defun asked (card bytes room what)
   (let ((queue (card-control card)) (page (card-page card))
         (event (clara.virtio:device-event (card-device card))) (waited 0))
     (setf (clara.unsafe:memory-32 (+ page 2048)) 0)
@@ -100,9 +116,7 @@
         (setq waited (+ waited 100))
         (when (>= waited *patience*)
           (error "the sound card ~A was asked ~A and has not answered in ~D milliseconds" (card-name card) what waited))))
-    (let ((status (clara.unsafe:memory-32 (+ page 2048))))
-      (unless (= status #x8000)
-        (error "the sound card ~A was asked ~A and says ~A" (card-name card) what (went status))))))
+    (clara.unsafe:memory-32 (+ page 2048))))
 
 ;; A request about the stream that plays: what is asked, and which stream.
 ;; #x102 gets it ready, #x104 starts it, #x105 stops it (5.14.6.6).

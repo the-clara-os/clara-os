@@ -5954,7 +5954,7 @@ PRIMITIVE(p_load_text)
     text.at = phys_ptr(memory);
     text.length = 0;
     lisp_princ(argv[0], bytes_put, &text);
-    lisp_load_text(text.at, text.length, argv[1]);
+    lisp_load_text(text.at, text.length, argv[1], 1);
     pmm_free(memory, pages);
     return T;
 }
@@ -6169,8 +6169,9 @@ PRIMITIVE(p_get_internal_run_time)
 
 /* (get-universal-time): how many seconds have gone by since 1900 began in
  * Greenwich, which is how Common Lisp counts the time of day: what the
- * firmware's clock said when the machine was started, and the ticks
- * since. An error on a machine whose firmware said nothing. */
+ * firmware's clock said when the machine was started, and the seconds
+ * since, by the machine's own clock or by the ticks (kernel/timer.c). An
+ * error on a machine whose firmware said nothing. */
 PRIMITIVE(p_get_universal_time)
 {
     uint64_t now = timer_clock();

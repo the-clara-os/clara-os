@@ -109,6 +109,7 @@ at any size, with color emoji. These applications come with it:
 | Jaid | A file browser. Copy and move files between directories and volumes with the keyboard or by dragging. |
 | Ares | A web browser for text: headings, lists, tables and links over HTTPS. It loads no images, scripts or style sheets. |
 | Settings | Your time zone, the volume and the fonts. |
+| Violet | An IRC client. It connects to a server with TLS and shows the channels and the private conversations in one window. |
 | Sara | A tiny language model. It's a GPT with 4,192 parameters that learns names one character at a time and makes up new ones while you watch: Andrej Karpathy's microGPT, rewritten for ClaraOS from the Common Lisp version in Mark Watson's *Loving Common Lisp*. |
 | Console | What the serial console says, in a window. |
 | Parker | The package manager. |

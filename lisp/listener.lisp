@@ -30,7 +30,7 @@
 
 (defpackage "CLARA.LISTENER"
   (:use "COMMON-LISP")
-  (:export "RUN" "ANSWER" "READ-AND-ANSWER" "ANSWER-LINES" "*RECORD*" "*BEGUN*" "*DEBUGGER*" "DEBUGGER"))
+  (:export "RUN" "ANSWER" "READ-AND-ANSWER" "ANSWER-LINES" "*RECORD*" "*BEGUN*" "*ENDED*" "*DEBUGGER*" "DEBUGGER"))
 (in-package "CLARA.LISTENER")
 
 ;; What READ-FROM-STRING gives when no form is left: a cons, which is EQ to
@@ -50,6 +50,15 @@
 ;; (lisp/terminal.lisp). At any other time it is NIL: a line that is read
 ;; then is some program's, and goes on from nothing.
 (defvar *begun* nil)
+
+;; The line that a listener reads has its Enter: a window says so when it
+;; takes the Enter (NEXT-CODE of lisp/terminal.lisp). A Ctrl-C that comes
+;; after that and before the line is handed over is for the form of the
+;; line, which was whole. The listener says "error: interrupted from the
+;; keyboard" for it, as it does for a form that is stopped (issue #444,
+;; 0.0.345). Before that, the listener gave such a line up and said
+;; nothing. A Ctrl-C while the line is typed gives the line up, as before.
+(defvar *ended* nil)
 
 ;; Whether a form that fails in a listener ends up in the debugger: with
 ;; NIL the error is said and the form is given up, which is how the console
@@ -180,15 +189,21 @@
           (loop
             (write-string (if (zerop (length text)) "> " "  "))
             (clear-input *standard-input*)
-            (let ((line (handler-case (let ((*begun* text))
-                                        (read-line *standard-input* nil))
-                          (clara:keyboard-interrupt () :given-up))))
+            (let* ((*ended* nil)
+                   (line (handler-case (let ((*begun* text))
+                                         (read-line *standard-input* nil))
+                           (clara:keyboard-interrupt (condition)
+                             (if *ended* (list condition) :given-up)))))
               (cond ((null line)
                      (terpri)
                      (when (plusp (length text))
                        (write-line "the input ended in the middle of a form"))
                      (return-from answer-lines))
                     ((eq line :given-up)
+                     (setq text "" given (list nil)))
+                    ((consp line)               ; Ctrl-C after the Enter: the line was whole (*ENDED*)
+                     (fresh-line)
+                     (format t "error: ~A~%" (car line))
                      (setq text "" given (list nil)))
                     (t
                      (setq text (read-and-answer (concatenate 'string text line (string #\Newline)) given))))))
@@ -619,13 +634,19 @@
                    (format stream "~D] " *frame*)
                    (format stream "~D[~D] " *frame* *level*))))
         (clear-input stream)
-        (let ((line (handler-case (let ((*begun* text))
-                                    (read-line stream nil))
-                      (clara:keyboard-interrupt () :given-up))))
+        (let* ((*ended* nil)
+               (line (handler-case (let ((*begun* text))
+                                     (read-line stream nil))
+                       (clara:keyboard-interrupt (interrupt)
+                         (if *ended* (list interrupt) :given-up)))))
           (cond ((null line)
                  (terpri stream)
                  (invoke-restart *top*))
                 ((eq line :given-up)
+                 (setq text "" given (list nil)))
+                ((consp line)                   ; Ctrl-C after the Enter: the line was whole (*ENDED*)
+                 (fresh-line stream)
+                 (format stream "error: ~A~%" (car line))
                  (setq text "" given (list nil)))
                 (t
                  (setq text (obey (concatenate 'string text line (string #\Newline))

@@ -120,6 +120,7 @@
                ; side gave it up; :silent, when it no longer says that it has what it is sent; :overrun, when more
                ; came than may; :closed
   door thread  ; of a connection that another machine began: the door that it came by, and the thread that has it
+  lines        ; T when a program reads the connection as a stream of lines (CONNECTION-STREAM)
   (taken 0)    ; of a connection that is read a line at a time: how many bytes at the front of its memory were read,
   (scanned 0)  ; and how far that memory has been looked through for the end of the next line
   said         ; who said that the other side cannot be reached
@@ -163,7 +164,8 @@
 ;; of the connection from then on, which the others take: :SAY, with a text, says it; :TAKE opens what
 ;; has arrived since; :HELD is how many bytes of what the other side said lie at the beginning of the
 ;; connection's memory; :ENDED is whether the other side has said that it is done; :CLOSE says that this
-;; side is. NIL until that file is loaded.
+;; side is; :PACK, for a stream of lines, moves what the stream has not read to the beginning of that
+;; memory (issue #236). NIL until that file is loaded.
 (defvar *secure* nil)
 ;; May whoever needs to know which card has an address wait for the answer? Not the thread that takes
 ;; what arrives, which is the one that would have to take the answer, and nobody who holds the lock of a
@@ -1705,7 +1707,12 @@
       (cond ((connection-frozen connection)
              nil)
             ((and (= ahead 0) (< fits bytes))
-             (setf (connection-state connection) :overrun)
+             ;; There is no room for these bytes. For a file, that is the end: the file is longer than it may
+             ;; be. A stream of lines has room again when the program reads, so the bytes are not taken, and
+             ;; the other side sends them again. A TCP that waits for room sends one byte from time to time to
+             ;; ask for it, and that byte comes here.
+             (unless (connection-lines connection)
+               (setf (connection-state connection) :overrun))
              nil)
             ((or (<= fits 0) (< fits bytes) (and (> ahead 0) (>= (length (connection-later connection)) 64)))
              nil)
@@ -2181,14 +2188,20 @@
 ;; without what was read of it. With the connection's lock.
 (defun pack (connection)
   (let ((taken (connection-taken connection)) (memory (connection-memory connection))
-        (filled (connection-held connection)))
+        (filled (connection-held connection)) (moved 0))
     (when (> taken 0)
       (dolist (piece (connection-later connection))
         (setq filled (max filled (cdr piece))))
-      (when (> filled taken)
-        (clara.unsafe:copy-memory memory (+ memory taken) (- filled taken)))
-      (setf (connection-held connection) (- (connection-held connection) taken)
-            (connection-later connection) (mapcar (lambda (piece) (cons (- (car piece) taken) (- (cdr piece) taken)))
+      ;; On a TLS connection the memory holds the decrypted text at its start, and after it the records that TLS
+      ;; did not decrypt yet. lisp/tls.lisp moves both, and says how far the records moved.
+      (cond ((connection-secure connection)
+             (setq moved (funcall (getf *secure* :pack) (connection-secure connection) memory taken filled)))
+            (t
+             (when (> filled taken)
+               (clara.unsafe:copy-memory memory (+ memory taken) (- filled taken)))
+             (setq moved taken)))
+      (setf (connection-held connection) (- (connection-held connection) moved)
+            (connection-later connection) (mapcar (lambda (piece) (cons (- (car piece) moved) (- (cdr piece) moved)))
                                                   (connection-later connection))
             (connection-scanned connection) (max 0 (- (connection-scanned connection) taken))
             (connection-taken connection) 0))))
@@ -2198,7 +2211,7 @@
 ;; connection's lock.
 (defun advance (connection bytes)
   (setf (connection-taken connection) (+ (connection-taken connection) bytes))
-  (when (or (>= (connection-taken connection) (connection-held connection)) (>= (connection-taken connection) 16384))
+  (when (or (>= (connection-taken connection) (said connection)) (>= (connection-taken connection) 16384))
     (pack connection)))
 
 ;; Where the line ends that begins where the last one was read to: the
@@ -2207,7 +2220,7 @@
 ;; through is put down, so that no byte is looked at twice. With the
 ;; connection's lock.
 (defun line-end (connection)
-  (let ((memory (connection-memory connection)) (held (connection-held connection))
+  (let ((memory (connection-memory connection)) (held (said connection))
         (at (max (connection-scanned connection) (connection-taken connection))))
     (loop
       (when (>= at held)
@@ -2257,9 +2270,15 @@
                  (ignore-errors (acknowledge connection)))
                found)))
       (unless (wait-for connection #'look)
+        ;; TLS says when the other side is done. A connection that ends with no such word was cut on the way,
+        ;; and the last line of it can be a part of a line.
+        (when (and (connection-secure connection)
+                   (not (funcall (getf *secure* :ended) (connection-secure connection))))
+          (error "~A ended the connection and did not say so by TLS: its last lines can be missing"
+                 (address-text (connection-to connection))))
         (clara:with-lock-held ((connection-lock connection))
           (when (connection-memory connection)
-            (let ((rest (- (connection-held connection) (connection-taken connection))))
+            (let ((rest (- (said connection) (connection-taken connection))))
               (when (> rest 0)
                 (setq line (take-line connection rest 0)))))))
       line)))
@@ -2279,13 +2298,36 @@
       (gone connection))
     text))
 
+;; A text goes over a TLS connection, in pieces that are not longer than a
+;; record of lisp/tls.lisp: a character is 4 bytes at most.
+(defun write-secure (connection text)
+  (let ((write (getf *secure* :say)) (secure (connection-secure connection)) (from 0) (end (length text)))
+    (loop
+      (when (>= from end)
+        (return))
+      (let ((to (min end (+ from 1000))))
+        (funcall write secure (if (and (= from 0) (= to end)) text (subseq text from to)) nil)
+        (setq from to)))
+    (unless (eq (connection-state connection) :open)
+      (gone connection))
+    text))
+
 ;; A connection as a stream: what is written to it goes to the other side,
 ;; READ-LINE gives what the other side says, a line at a time, and CLOSE
-;; says that this side is done.
+;; says that this side is done. On a TLS connection, TLS encrypts each text
+;; and decrypts each line, and CLOSE tells the other side by TLS that this
+;; side is done.
 (defun connection-stream (connection)
-  (clara:make-stream :write-string (lambda (text) (write-text connection text))
-                     :read-line (lambda () (next-line connection))
-                     :close (lambda () (disconnect connection))))
+  (setf (connection-lines connection) t)
+  (if (connection-secure connection)
+      (clara:make-stream :write-string (lambda (text) (write-secure connection text))
+                         :read-line (lambda () (next-line connection))
+                         :close (lambda ()
+                                  (unwind-protect (funcall (getf *secure* :close) (connection-secure connection))
+                                    (disconnect connection))))
+      (clara:make-stream :write-string (lambda (text) (write-text connection text))
+                         :read-line (lambda () (next-line connection))
+                         :close (lambda () (disconnect connection)))))
 
 (defun check-port (port)
   (unless (and (integerp port) (< 0 port 65536))
@@ -2293,16 +2335,29 @@
   port)
 
 ;; A connection to a port of another machine, by its name or its address:
-;; a stream. It is the caller's to close.
-(defun connect (name port)
+;; a stream. It is the caller's to close. With SECURE, TLS protects the
+;; connection: the other machine must show a certificate for NAME that this
+;; system trusts, as for an address of HTTPS, or CONNECT signals an error
+;; and there is no connection. A TLS connection has room for the records
+;; of the greeting and for one record of the largest size.
+(defun connect (name port &key secure)
   (check-port port)
-  (let ((card (up)))
-    (connection-stream (reach card name port 65536 0))))
+  (when (and secure (null *secure*))
+    (error "the connection to ~A needs TLS, and nothing in this system speaks TLS" name))
+  (let* ((card (up)) (connection (reach card name port 65536 (if secure 131072 0))) (done nil))
+    (unwind-protect
+         (progn
+           (when secure
+             (setf (connection-secure connection) (funcall (getf *secure* :open) connection name)))
+           (setq done t)
+           (connection-stream connection))
+      (unless done
+        (disconnect connection)))))
 
 ;; The same, for as long as BODY takes: the stream is closed whichever way
-;; control leaves it.
-(defmacro with-connection ((stream name port) &body body)
-  `(let ((,stream (connect ,name ,port)))
+;; control leaves it. OPTIONS are the keywords of CONNECT.
+(defmacro with-connection ((stream name port &rest options) &body body)
+  `(let ((,stream (connect ,name ,port ,@options)))
      (unwind-protect (progn ,@body)
        (close ,stream))))
 

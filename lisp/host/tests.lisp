@@ -97,11 +97,12 @@
 (load-source "lisp/system.lisp")
 (load-source "lisp/tls.lisp")
 (load-source "lisp/parker.lisp")
-(load-source "lisp/emma.lisp")               ; the five that the kernel leaves on the volume for the launcher to load
+(load-source "lisp/emma.lisp")               ; the six that the kernel leaves on the volume for the launcher to load
 (load-source "lisp/jaid.lisp")
 (load-source "lisp/ares.lisp")
 (load-source "lisp/settings.lisp")
 (load-source "lisp/sara.lisp")
+(load-source "lisp/violet.lisp")
 (defvar *defined-applications* clara.windows::*applications*) ; what the files defined, for the tests to put back
 (defvar *defined-categories* clara.windows:*categories*)      ; the categories that the system comes with: the desks of
 (setq clara.windows:*categories* nil)                         ;   the tests have the ones that a test gives them
@@ -3053,6 +3054,16 @@
               ((not (equal theirs expected))
                (failed "~A~%   SBCL answers ~S~%   and tools/format.txt has ~S" text theirs expected)))))))
 
+;; A ~T counts from the column that the stream of the call is at (issue #682). FORMAT of lisp/boot.lisp
+;; hands over a function that gives that column. The function is asked for a ~T and not for a text, and
+;; not after the call began a line of its own.
+(let ((asked 0))
+  (flet ((at (column control &rest arguments)
+           (values (funcall clara::*format* control arguments (eql column 0) nil
+                            (lambda () (incf asked) column)))))
+    (check (list "       x" "de     x" "   x" (format nil "   x~%   y") "plain" 4)
+           (list (at 3 "~10Tx") (at 3 "de~10Tx") (at 15 "~10,4Tx") (at 3 "~6Tx~%~3Ty") (at 3 "plain") asked))))
+
 ;; Where lisp/format.lisp is not SBCL on purpose, it is asked alone.
 (flet ((ours (control &rest arguments)
          (handler-case (apply #'our-format control arguments)
@@ -4566,6 +4577,8 @@
   (setq *sent* nil
         clara.console::*screen* nil
         clara.console::*cursor* nil
+        clara.console::*joined* 0
+        clara.console::*begun* nil
         clara.console::*reading* nil
         clara.console::*keys* nil
         clara.console::*typed* (clara.unsafe:interrupt-event :serial)
@@ -4816,8 +4829,26 @@
 (check t (and (shows-p 0 0 #\a) (shows-p 0 1 #\b)))
 (clara.console:write-text "c")                ; it moves on, and leaves nothing behind
 (check t (and (bar-p 0 3 clara.console::*ink*) (bar-p 0 2 clara.console::*paper*) (shows-p 0 2 #\c)))
-(clara.console:write-text "defgh")            ; the row is full: there is no cell for it
-(check nil clara.console::*cursor*)
+(clara.console:write-text "defgh")            ; the row is full: the next row is begun for it (issue #322)
+(check '(t t 1) (list (bar-p 1 0 clara.console::*ink*) clara.console::*begun* clara.console::*joined*))
+
+;; The bytes of an escape sequence of the serial port are one key also when they come with a pause
+;; between them, and when the event of the port is set from a byte that was taken before (issue #166):
+;; the clock says when no more byte comes. An Escape with nothing after it is passed over.
+(let ((clara.console::*typed* (clara:make-event)))
+  (sb-thread:with-mutex (clara.host::*typed-lock*)
+    (setq clara.host::*typed* nil))
+  (clara:signal-event clara.console::*typed*)
+  (let ((thread (sb-thread:make-thread
+                 (lambda ()
+                   (dolist (byte '(91 49 59 53 67)) ; [ 1 ; 5 C
+                     (sleep 0.02)
+                     (sb-thread:with-mutex (clara.host::*typed-lock*)
+                       (setq clara.host::*typed* (append clara.host::*typed* (list byte))))
+                     (clara:signal-event clara.console::*typed*))))))
+    (check '(nil nil) (list (clara.console::after-escape)
+                            (progn (sb-thread:join-thread thread) clara.host::*typed*))))
+  (check nil (clara.console::after-escape)))
 (check t (shows-p 0 7 #\h))
 (dolist (line '("1" "2" "3"))                 ; rows move up, and the cursor does not move with them
   (clara.console:write-text (format nil "~%~A" line)))
@@ -7442,6 +7473,7 @@
                      (t (list (cons whole (octets contents)))))))
 
 ;; A file of that text, by way of page frames, as lisp/boot.lisp makes one.
+;; The second value is what the volume counted then.
 (defun put-text (name text)
   (let* ((bytes (clara.unsafe:string-bytes text))
          (pages (max 1 (ceiling bytes 4096)))
@@ -7449,7 +7481,21 @@
     (unwind-protect
          (progn
            (clara.unsafe:string-memory text memory)
-           (clara.fat:write-file name memory bytes))
+           (clara.fat::write-counted name memory bytes))
+      (clara.unsafe:free-memory memory pages))))
+
+;; TEXT behind the KEPT bytes that a file has, as a stream of lisp/boot.lisp
+;; adds it (issue #681): the new bytes are as far into the page frames as
+;; the file's last sector is full. The value is what the file system says.
+(defun add-text (name kept text stamp)
+  (let* ((inside (mod kept 512))
+         (bytes (clara.unsafe:string-bytes text))
+         (pages (max 1 (ceiling (+ inside bytes) 4096)))
+         (memory (clara.unsafe:allocate-memory pages)))
+    (unwind-protect
+         (progn
+           (clara.unsafe:string-memory text (+ memory inside))
+           (clara.fat::add-to-file name memory (+ kept bytes) kept stamp))
       (clara.unsafe:free-memory memory pages))))
 
 (defun short-of-file (directory name)
@@ -7569,6 +7615,37 @@
           (put-text "/clara/x" "x")
           (have "/clara/x" "x")
           (in-order "with files where others were")
+          ;; A file grows by what is added to it (issue #681): by a few bytes in its last sector, past the
+          ;; end of a sector, by nothing, past the end of a cluster, by characters of more bytes than one,
+          ;; and by many clusters.
+          (let* ((name "/clara/deep/grows.log")
+                 (text "first")
+                 (stamp (nth-value 1 (put-text name text))))
+            (check t (integerp stamp))
+            (dolist (more (list " and a few bytes" (make-string 500 :initial-element #\a) ""
+                                (make-string 3000 :initial-element #\b) "λ🙂" *new-text* "end"))
+              (setq stamp (add-text name (length (octets text)) more stamp)
+                    text (concatenate 'string text more))
+              (check t (integerp stamp)))
+            (have name text)
+            (in-order "with a file that grew")
+            (check text (text-of-file name))
+            ;; It does not grow after somebody else wrote to a directory, when it has another length than
+            ;; the caller says, when it is not there, and when it is a directory. Nothing is written then.
+            (put-text "/clara/y" "y")
+            (have "/clara/y" "y")
+            (check nil (add-text name (length (octets text)) "not this" stamp))
+            (setq stamp (nth-value 1 (put-text name text)))
+            (check nil (add-text name (1- (length (octets text))) "not this" stamp))
+            (check nil (add-text "/clara/deep/none.log" 5 "not this" stamp))
+            (check nil (add-text "/clara/deep" 5 "not this" stamp))
+            (check nil (add-text name (length (octets text)) "not this" nil))
+            (check nil (add-text name (length (octets text)) "not this" (1+ stamp)))
+            (in-order "with a file that did not grow")
+            (setq stamp (add-text name (length (octets text)) "!" stamp))
+            (check t (integerp stamp))
+            (have name (concatenate 'string text "!"))
+            (in-order "with a file that grew after it was written whole"))
           ;; The file system reads what it wrote, and so does one that has only just started.
           (dotimes (again 2)
             (check t (every (lambda (file)
@@ -9170,6 +9247,44 @@
                 (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
            (clara.listener:answer-lines)
            (get-output-stream-string written))))
+;; A Ctrl-C that comes after the Enter of a line and before the line is handed over is for the form of
+;; that line (issue #444). The stream says that the line has its Enter (CLARA.LISTENER:*ENDED*), as a
+;; window does, and the listener says the words of a form that was stopped. Without that word from the
+;; stream, the line is given up and nothing is said, as a line is that Ctrl-C stops while it is typed.
+(let ((lines (list "(+ 1 2)" :late "(+ 3 4)" :early "(+ 5 6)")) (written (make-string-output-stream)))
+  (check (concatenate 'string
+                      ;; (The words of the condition are the kernel's "interrupted from the keyboard", and SBCL's here.)
+                      (as-lines "> " "3" "> " (format nil "error: ~A" (make-condition 'clara:keyboard-interrupt)) "> " "7")
+                      "> " (as-lines "> " "11" "> "))
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda ()
+                                                        (let ((line (pop lines)))
+                                                          (cond ((eq line :late)
+                                                                 (setq clara.listener:*ended* t)
+                                                                 (error 'clara:keyboard-interrupt))
+                                                                ((eq line :early)
+                                                                 (error 'clara:keyboard-interrupt))
+                                                                (t line))))))
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
+;; The same at the debugger's prompt: the Ctrl-C after the Enter is for the form of the line.
+(let ((lines (list "(error \"x\")" :late "(+ 1 2)" "0")) (written (make-string-output-stream)))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      "0] " (as-lines "" (format nil "error: ~A" (make-condition 'clara:keyboard-interrupt)))
+                      "0] " (as-lines "" "3") "0] " (as-lines "" "> "))
+         (let* ((stream (clara:make-stream :write-string (lambda (text) (write-string text written))
+                                           :read-line (lambda ()
+                                                        (let ((line (pop lines)))
+                                                          (cond ((eq line :late)
+                                                                 (setq clara.listener:*ended* t)
+                                                                 (error 'clara:keyboard-interrupt))
+                                                                (t line))))))
+                (*standard-output* stream) (*standard-input* stream) (*terminal-io* stream)
+                (*debug-io* (make-synonym-stream '*terminal-io*))
+                (sb-kernel::*restart-clusters* nil) (clara.listener:*debugger* t))
+           (clara.listener:answer-lines)
+           (get-output-stream-string written))))
 ;; A form that reads takes the next line that is typed, a character of it,
 ;; a form or all of it, and what it leaves of that line is forgotten at the
 ;; prompt: the line after it is the next to be read as a form. So it is at
@@ -10577,8 +10692,8 @@
 (clara.windows:pointer-moved 130 35 0)
 (check t (eventually (lambda () (equal *picked* '(2)))))
 ;; The categories that the system comes with, and what its list has with them.
-(check '((("Development" "REPL" "Emma") ("Internet" "Ares") ("Science" "Sara") ("System" "Jaid" "Settings" "Console" "Parker"))
-         (("Development" "REPL" "Emma") ("Internet" "Ares") ("Science" "Sara") ("System" "Jaid" "Settings" "Console" "Parker")))
+(check '((("Development" "REPL" "Emma") ("Internet" "Ares" "Violet") ("Science" "Sara") ("System" "Jaid" "Settings" "Console" "Parker"))
+         (("Development" "REPL" "Emma") ("Internet" "Ares" "Violet") ("Science" "Sara") ("System" "Jaid" "Settings" "Console" "Parker")))
        (let ((clara.windows:*categories* *defined-categories*) (clara.windows::*applications* *defined-applications*))
          (list clara.windows:*categories*
                (mapcar (lambda (category)
@@ -13687,10 +13802,12 @@
   (clara.windows:key-typed 8)
   (check t (hint-p '(0 . 0)))                  ; the last character is the ) again, in the row that it was typed in
   (clara.windows:key-typed 8)
-  (type-text "89)")                            ; a row that is full has no cell for the cursor, and the hint all the same
-  (check '(t nil (0 . 0))
+  (type-text "89)")                            ; a row that is full: the row that comes is begun, and the cursor is in
+  (check '(t (0 . 1) t (0 . 0) (1 1 1))         ; its first cell (issue #322), and the hint all the same
          (list (typed-p 0 "(23456789)" (list 0 (level 0) +hint+) (list 9 (level 0)))
-               (clara.terminal::terminal-cursor *terminal*) (hint)))
+               (clara.terminal::terminal-cursor *terminal*) (bar-at-p *face* 1 0 +ink+) (hint)
+               (list (clara.terminal::terminal-held *terminal*) (clara.terminal::terminal-row *terminal*)
+                     (clara.terminal::terminal-count *terminal*))))
   (dotimes (i 3)
     (clara.windows:key-typed 8))
   (type-text ")")
@@ -14134,6 +14251,18 @@
 (check '("xyz!" "xy" "(b c)" "(a)") (clara.terminal:history))
 (check "xy" (typed-line "" "xy"))              ; one that was typed before the last one is the newest again
 (check '("xy" "xyz!" "xy" "(b c)" "(a)") (clara.terminal:history))
+;; The Enter of a line that a listener reads says that the line is whole (issue #444): a Ctrl-C after
+;; it is for the form. A line that no listener reads says nothing.
+(let ((keys (clara.terminal::terminal-keys *terminal*)))
+  (setf (clara.terminal::terminal-keys *terminal*) (list 97 13 13))
+  (check '(97 nil 13 t)
+         (let ((clara.listener:*begun* "") (clara.listener:*ended* nil))
+           (list (clara.terminal::next-code *terminal*) clara.listener:*ended*
+                 (clara.terminal::next-code *terminal*) clara.listener:*ended*)))
+  (check '(13 nil)
+         (let ((clara.listener:*begun* nil) (clara.listener:*ended* nil))
+           (list (clara.terminal::next-code *terminal*) clara.listener:*ended*)))
+  (setf (clara.terminal::terminal-keys *terminal*) keys))
 ;; CLARA.TERMINAL:*LINES-KEPT* says how many lines are remembered, the
 ;; newest of them, whenever one is remembered: a smaller number takes the
 ;; oldest then, 0 leaves none, and NIL keeps them all, as does what is no
@@ -14368,10 +14497,14 @@
 (echoed "x012345679ab" 9)
 (echoed "x01234567ab" 9)
 (check '(t ("x01234567a")) (list (line-shows-p '(9 . 0) '("x01234567a" "b")) (kept-rows)))
-(echoed "x01234567b" 9)                        ; ten characters are one row
-(check '(t nil 0) (list (line-shows-p '(9 . 0) '("x01234567b" "")) (kept-rows) (clara.terminal::terminal-row *terminal*)))
-(echoed "x01234567b" 10)                       ; which is full, so there is no cell for a cursor behind them
-(check '(t nil) (list (line-shows-p nil '("x01234567b" "")) (point)))
+(echoed "x01234567b" 9)                        ; ten characters are one row, which is full: the next row is begun
+(check '(t ("x01234567b") 1)
+       (list (line-shows-p '(9 . 0) '("x01234567b" "")) (kept-rows) (clara.terminal::terminal-row *terminal*)))
+(echoed "x01234567b" 10)                       ; and a cursor behind them is in the first cell of that row (issue #322)
+(check '(t nil) (list (line-shows-p '(0 . 1) '("x01234567b" "")) (point)))
+(echoed "x01234567" 9)                         ; Backspace from there: the row that was begun goes, and the cursor is
+(check '(t nil 0)                              ; in the cell of the character that went
+       (list (line-shows-p '(9 . 0) '("x01234567" "")) (kept-rows) (clara.terminal::terminal-row *terminal*)))
 ;; In a window that is full, the rows above the line move up as it grows
 ;; into another row, and down again as it leaves one, wherever in the
 ;; line that is done.
@@ -14825,21 +14958,21 @@
     (setf (symbol-function 'clara.terminal:open-terminal) open-terminal)))
 (setq clara.windows::*applications* *defined-applications*)
 ;; What lisp/terminal.lisp defined and installed when it was loaded, and
-;; after it lisp/parker.lisp: the five that are files have a function here
+;; after it lisp/parker.lisp: the six that are files have a function here
 ;; because the tests loaded the files.
 (check '(("REPL" nil) ("Emma" "emma.lisp") ("Jaid" "jaid.lisp") ("Ares" "ares.lisp") ("Settings" "settings.lisp")
-         ("Sara" "sara.lisp") ("Console" nil) ("Parker" nil))
+         ("Sara" "sara.lisp") ("Violet" "violet.lisp") ("Console" nil) ("Parker" nil))
        (mapcar (lambda (application)
                  (list (clara.windows::application-name application) (clara.windows::application-file application)))
                clara.windows::*applications*))
-(check '("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") (clara.windows:applications))
+(check '("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") (clara.windows:applications))
 ;; The name that the file browser had before is no application's, and
 ;; whoever asks for it is told which ones there are.
-(check "there is no application \"Files\": the ones that there are are (\"REPL\" \"Emma\" \"Jaid\" \"Ares\" \"Settings\" \"Sara\" \"Console\" \"Parker\")"
+(check "there is no application \"Files\": the ones that there are are (\"REPL\" \"Emma\" \"Jaid\" \"Ares\" \"Settings\" \"Sara\" \"Violet\" \"Console\" \"Parker\")"
        (handler-case (clara.windows:launch "Files")
          (error (condition) (let ((*print-pretty* nil)) (princ-to-string condition)))))
 (check (list #'clara.terminal:repl #'clara.emma:edit #'clara.jaid:browse #'clara.ares:browse #'clara.settings:settings
-             #'clara.sara:sara #'clara.terminal:console #'clara.parker:parker)
+             #'clara.sara:sara #'clara.violet:violet #'clara.terminal:console #'clara.parker:parker)
        (mapcar #'clara.windows::application-function clara.windows::*applications*))
 
 ;;; A terminal at another size (Julio's issue #99). Its window takes any
@@ -15527,8 +15660,8 @@
     (echoed more 5)
     (check '(t 0) (list (cells-show-p 0 (concatenate 'string "qx" grin "b") 0 0 t) (wrong-pixels))))
   (let ((line (concatenate 'string "12345678" grin)) (more (concatenate 'string "x12345678" grin)))
-    (echoed line 9)
-    (check (list (concatenate 'string "12345678" grin taken) nil nil)
+    (echoed line 9)                                ; the row is full: the next row is begun, and the cursor is there
+    (check (list "          " (list (concatenate 'string "12345678" grin taken)) '(0 . 1))
            (list (line-says) (kept-rows) (clara.terminal::terminal-cursor *terminal*)))
     (echoed more 1)
     (check (list (list (concatenate 'string "x12345678" taken)) t (concatenate 'string grin taken "        ") '(1 . 0) t)
@@ -15537,10 +15670,10 @@
     (echoed more 10)
     (check '(t 0) (list (cells-show-p 0 "x12345678") (wrong-pixels)))
     (echoed line 0)
-    (check (list (concatenate 'string "12345678" grin taken) nil 0 '(0 . 0))
+    (check (list "          " (list (concatenate 'string "12345678" grin taken)) 1 '(0 . 0))
            (list (line-says) (kept-rows) (clara.terminal::terminal-row *terminal*) (clara.terminal::terminal-cursor *terminal*)))
     (echoed line 9)
-    (check '(t t 0) (list (cells-show-p 0 line) (cells-show-p 1 "") (wrong-pixels))))
+    (check '(t t 0) (list (cells-show-p 0 line) (bar-at-p *face* 1 0 +ink+) (wrong-pixels))))
   (setf (clara.terminal::terminal-reading *terminal*) nil)
   ;; A character that shows nothing has no cell for the cursor to stand at: the arrows pass it, either way.
   (clara.terminal:clear *terminal*)
@@ -16577,6 +16710,29 @@
   (clara.windows:close-window (clara.emma::editor-window editor)))
 (setf (clara.windows:clipboard) "")
 
+;; The x in the title while the row asks (issue #230): the question is given
+;; up, and the x goes on as it does without one. A text that is not saved
+;; says so once and closes at the second x. A text that is saved closes at
+;; the first.
+(let ((editor (clara.emma::open-editor nil :columns 70 :rows 3)))
+  (keys editor "x" 19)                                                       ; a character, and Ctrl-S: Save as:
+  (check '("Save as: " nil) (list (car (clara.emma::editor-asking editor)) (clara.emma::editor-done editor)))
+  (clara.emma::happened editor '(:close))
+  (check '(nil nil "the text is not saved: Ctrl-S saves it, and asking once more goes on without")
+         (list (clara.emma::editor-asking editor) (clara.emma::editor-done editor) (clara.emma::editor-message editor)))
+  (keys editor 6)                                                            ; Ctrl-F: Find:
+  (check "Find: " (car (clara.emma::editor-asking editor)))
+  (clara.emma::happened editor '(:close))                                    ; a key came between: it says so again
+  (check '(nil nil) (list (clara.emma::editor-asking editor) (clara.emma::editor-done editor)))
+  (clara.emma::happened editor '(:close))
+  (check '(nil t) (list (clara.emma::editor-asking editor) (and (clara.emma::editor-done editor) t)))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+(let ((editor (clara.emma::open-editor nil :columns 70 :rows 3)))
+  (keys editor 6)                                                            ; a text with nothing in it, and Find:
+  (clara.emma::happened editor '(:close))
+  (check '(nil t) (list (clara.emma::editor-asking editor) (and (clara.emma::editor-done editor) t)))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+
 ;; The wheel of a mouse turns over Emma (Julio's issue #134): the text
 ;; moves by three rows for each step, down in the window for a step away
 ;; from the hand, no further than its first line in the first row or its
@@ -17580,6 +17736,26 @@
       (clara.windows:key-typed 3)
       (clara:join-thread thread)
       (check '(t 4 0) (said "line 5: ")))
+    ;; While the forms run, a new size for the window is taken at once, and the x in the title stops the
+    ;; forms (issue #529). The text is not saved here, so the x says so and the window stays; with the
+    ;; text saved, the x stops the forms and the editor is done.
+    (let ((thread (clara:make-thread (lambda () (clara.emma::key editor 5))))
+          (window (clara.emma::editor-window editor)))
+      (check t (eventually (lambda () (equal (clara.emma::editor-message editor) "evaluating: Ctrl-C stops it"))))
+      (clara.windows:resize-window window 400 96)
+      (check t (eventually (lambda () (equal (multiple-value-list (clara.windows:window-size window)) '(400 96)))))
+      (check t (clara:thread-alive-p thread))
+      (funcall (clara.windows::window-close window))
+      (clara:join-thread thread)
+      (check '("the text is not saved: Ctrl-S saves it, and asking once more goes on without" nil)
+             (list (clara.emma::editor-message editor) (clara.emma::editor-done editor))))
+    (setf (clara.emma::editor-changed editor) nil)
+    (let ((thread (clara:make-thread (lambda () (clara.emma::key editor 5)))))
+      (check t (eventually (lambda () (equal (clara.emma::editor-message editor) "evaluating: Ctrl-C stops it"))))
+      (funcall (clara.windows::window-close (clara.emma::editor-window editor)))
+      (clara:join-thread thread)
+      (check t (and (clara.emma::editor-done editor) t)))
+    (setf (clara.emma::editor-done editor) nil)
     ;; An editor that is stopped while its forms run takes them with it.
     (flet ((evaluating ()
              (find "evaluating" (clara:all-threads) :key #'clara:thread-name :test #'equal)))
@@ -18549,10 +18725,19 @@ second
 (check '("12 hours behind Greenwich" "1 hour behind Greenwich" "Greenwich" "1 hour ahead of Greenwich"
          "14 hours ahead of Greenwich" "\"EST\"")
        (mapcar #'clara.settings::zone-words '(12 1 0 -1 -14 "EST")))
-;; One with a part of an hour in it is a ratio (issue #209), and is said in hours and minutes.
-(check '("5 hours and 30 minutes ahead of Greenwich" "45 minutes behind Greenwich" "1 hour and 15 minutes behind Greenwich"
-         "1/7")
-       (mapcar #'clara.settings::zone-words '(-11/2 3/4 5/4 1/7)))
+;; One with a part of an hour in it is a ratio (issue #209), and is said in hours and minutes with a colon,
+;; which the 28 cells of the line have room for (issue #675).
+(check '("5:30 ahead of Greenwich" "0:45 behind Greenwich" "1:15 behind Greenwich" "12:45 ahead of Greenwich" "1/7")
+       (mapcar #'clara.settings::zone-words '(-11/2 3/4 5/4 -51/4 1/7)))
+(check '(40 t t 0)
+       (list (length clara.settings::*zones*)
+             (equal clara.settings::*zones* (sort (copy-list clara.settings::*zones*) #'>))
+             (equal (remove-if-not #'integerp clara.settings::*zones*) (clara.settings::counted 12 -14 -1))
+             (count-if (lambda (zone) (> (length (clara.settings::zone-words zone)) 28)) clara.settings::*zones*)))
+;; A ratio that is none of the choices goes to the nearest of them.
+(check '(1 2 0)
+       (list (clara.settings::step-from 1/4 '(1 0 -1) nil) (clara.settings::step-from -2/3 '(1 0 -1) t)
+             (clara.settings::step-from 1.5 '(1 0 -1) t)))
 
 (new-desk :width 240 :height 160 :fonts '("Go-Regular.ttf" "Go-Mono.ttf"))
 (setq clara.windows::*applications* *defined-applications*)
@@ -18604,7 +18789,7 @@ second
              (list (wheeled -1) (wheeled -1) (wheeled 1) (wheeled 1) (wheeled 3) (wheeled -40) (wheeled 2)
                    (panel-all-wrong panel nil)))
       (at 8))
-    ;; The time zone, an hour at a time: to the right the clock is later.
+    ;; The time zone, from one zone to the next: to the right the clock is later.
     (at 1)
     (check '(-1 0) (list (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)
                          (panel-wrong panel nil '(1 t "1 hour ahead of Greenwich" t))))
@@ -18622,6 +18807,22 @@ second
     (setq clara:*time-zone* 20)
     (check '(0 12) (list (panel-wrong panel nil '(1 t "20 hours behind Greenwich" t))
                          (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)))
+    ;; The arrows come to the zones that have a part of an hour (issue #675): India and Nepal between 5 and
+    ;; 6 hours ahead of Greenwich, and Newfoundland between 4 and 3 hours behind it.
+    (setq clara:*time-zone* -5)
+    (check '(-11/2 0 -23/4 -6 -23/4)
+           (list (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)
+                 (panel-wrong panel nil '(1 t "5:30 ahead of Greenwich" t))
+                 (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)
+                 (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)
+                 (progn (panel-keys panel clara.input:+left+) clara:*time-zone*)))
+    (setq clara:*time-zone* 3)
+    (check '(7/2 0 4) (list (progn (panel-keys panel clara.input:+left+) clara:*time-zone*)
+                            (panel-wrong panel nil '(1 t "3:30 behind Greenwich" t))
+                            (progn (panel-keys panel clara.input:+left+) clara:*time-zone*)))
+    ;; A quarter of an hour that is no zone of the list goes to the nearest one.
+    (setq clara:*time-zone* -21/4)
+    (check '(-5) (list (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)))
     (setq clara:*time-zone* 0)
     ;; How loud the machine is, five of a hundred at a time.
     (at 2)
@@ -21508,6 +21709,10 @@ second
   (piece 1460)                  ; how long a segment of an answer is at most
   no-end                        ; it does not say that an answer is over
   (secure (list 443))           ; the ports at which its web server keeps the connection closed (TLS)
+  chat                          ; (function port ...): at those ports a server speaks in lines, as an IRC server does. The
+                                ; function gets each line of the machine and gives the answers: a string is a line, a
+                                ; vector is bytes as they are, :RENEW changes the keys of TLS and asks the machine to
+                                ; do the same, :BYE ends the connection, and :CUT ends it with no word of TLS
   chain                         ; the certificates that it shows there, its own first,
   key                           ; and the key of its own
   accident                      ; what goes wrong on such a connection, of the things that the code below knows to get wrong
@@ -22235,6 +22440,9 @@ second
                                       (setf (served-request connection) nil))
                                      ((member (served-to-port connection) (network-secure network))
                                       (tls-heard network connection))
+                                     ((and (network-chat network)
+                                           (member (served-to-port connection) (cdr (network-chat network))))
+                                      (chat-heard network connection))
                                      (t
                                       (let ((answer (and (null (served-answer connection))
                                                          (if (= (served-to-port connection) 53)
@@ -23007,11 +23215,85 @@ second
                 (failed "the machine sent something of the kind ~D after the greeting" inner))
                ((eq (tls-state tls) :over)
                 (failed "the machine goes on asking on a connection whose answer it has"))
+               ((and (network-chat network) (member (served-to-port connection) (cdr (network-chat network))))
+                (setf (tls-request tls) (bytes-of (tls-request tls) bytes))
+                (tls-chat network connection tls))
                (t
                 (setf (tls-request tls) (bytes-of (tls-request tls) bytes))
                 (let ((answer (network-request network connection (tls-request tls))))
                   (when answer
                     (tls-answer network connection tls answer))))))))))
+
+;; The lines that the machine said to the chat server, of BYTES: what the
+;; server answers to them, each answer as bytes or as a keyword, and the
+;; bytes that are not a whole line yet.
+(defun chat-items (network bytes)
+  (let ((items nil))
+    (loop
+      (let ((at (position 10 bytes)))
+        (unless at
+          (return))
+        (let ((line (sb-ext:octets-to-string (coerce (subseq bytes 0 (if (and (> at 0) (= (aref bytes (1- at)) 13)) (1- at) at))
+                                                     '(vector (unsigned-byte 8)))
+                                             :external-format :utf-8)))
+          (setq bytes (subseq bytes (1+ at)))
+          (network-note network :chat line)
+          (dolist (reply (funcall (car (network-chat network)) line))
+            (push (cond ((keywordp reply) reply)
+                        ((stringp reply) (bytes-of (octets reply) '(13 10)))
+                        (t reply))
+                  items)))))
+    (values (reverse items) bytes)))
+
+;; The chat server without TLS: its answers go out as they are.
+(defun chat-heard (network connection)
+  (multiple-value-bind (items rest) (chat-items network (served-request connection))
+    (setf (served-request connection) rest
+          (served-more connection) t)
+    ;; all the answers at once: a long answer is many lines
+    (let ((parts (remove-if #'keywordp items)))
+      (when parts
+        (setf (served-answer connection) (apply #'bytes-of (served-answer connection) parts)
+              (served-moment connection) (get-internal-real-time))))
+    (when (or (member :bye items) (member :cut items))
+      (unless (served-answer connection)
+        (setf (served-answer connection) (bytes-of)))
+      (setf (served-more connection) nil))))
+
+;; The chat server with TLS: its answers go out in records.
+(defun tls-chat (network connection tls)
+  (multiple-value-bind (items rest) (chat-items network (tls-request tls))
+    (setf (tls-request tls) rest)
+    (let ((pending (bytes-of)) (parts nil) (size (network-record network)))
+      (labels ((closed (bytes kind)
+                 (prog1 (tls-seal (tls-server tls) (tls-server-count tls) kind bytes)
+                   (incf (tls-server-count tls))))
+               ;; all the records at once: a long answer is many of them
+               (flush ()
+                 (setq pending (apply #'bytes-of (reverse parts))
+                       parts nil)
+                 (apply #'tls-send connection
+                        (loop for start from 0 below (length pending) by size
+                              collect (closed (subseq pending start (min (length pending) (+ start size))) 23)))
+                 (setq pending (bytes-of))))
+        (dolist (item items)
+          (case item
+            (:renew
+             (flush)
+             (tls-send connection (closed (tls-message 24 (list 1)) 22))
+             (setf (tls-server-next tls) (tls-label (tls-server-next tls) "traffic upd" #() 32)
+                   (tls-server tls) (tls-pair (tls-server-next tls))
+                   (tls-server-count tls) 0))
+            ((:bye :cut)
+             (flush)
+             (when (eq item :bye)
+               (tls-send connection (closed '(1 0) 21)))
+             (unless (served-answer connection)
+               (setf (served-answer connection) (bytes-of)))
+             (setf (tls-state tls) :over
+                   (served-more connection) nil))
+            (t (push item parts))))
+        (flush)))))
 
 ;; What has arrived on a connection that is to be kept closed: every record
 ;; that is whole.
@@ -31472,6 +31754,539 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                              "https://releases.test/open" "https://releases.test/round" "https://releases.test/letter"
                              "https://nowhere.test/"))))
   (check t (eventually (lambda () (= pages (clara.host:allocated-pages))))))
+(setq clara.windows::*running* nil)
+
+;;; Violet (lisp/violet.lisp): the IRC client. First the lines of IRC and
+;;; the rows of a conversation. Then a client that the tests speak to
+;;; through a stream of their own. Then CLARA.NET:CONNECT with TLS and
+;;; Violet itself against the IRC server of the made-up network.
+
+(check '(("nick!user@host" "PRIVMSG" ("#clara" "hello there, all")) (nil "PING" ("irc.example.org"))
+         ("srv" "353" ("clara" "=" "#clara" "@julio +ana bob")) nil ("a" "JOIN" ("#b")) (nil "QUIT" nil))
+       (mapcar #'clara.violet::parse-line
+               '(":nick!user@host PRIVMSG #clara :hello there, all" "PING :irc.example.org"
+                 "@time=2026 :srv 353 clara = #clara :@julio +ana bob" "   " ":a  JOIN   #b  " "quit")))
+(check '("julio" "irc.example.org" "" "ab cde" "waves" "VERSION" nil t nil ("julio" "ana" "bob" "x"))
+       (list (clara.violet::nick-of "julio!j@host") (clara.violet::nick-of "irc.example.org") (clara.violet::nick-of nil)
+             (clara.violet::plain-text (format nil "a~Cb~C4,12~Cc~C3d~Ce" (code-char 2) (code-char 3) (code-char 9) (code-char 3)
+                                               (code-char 15)))
+             (clara.violet::action-of (format nil "~CACTION waves~C" (code-char 1) (code-char 1)))
+             (clara.violet::ctcp-of (format nil "~CVERSION~C" (code-char 1) (code-char 1)))
+             (clara.violet::action-of "ACTION waves")
+             (clara.violet::channel-p "#clara") (clara.violet::channel-p "julio")
+             (clara.violet::parse-names "@julio +ana  bob ~x")))
+;; A long text goes out in pieces that end at a space where they can, and a
+;; piece is counted in the bytes of UTF-8.
+(check '(("one two" "three" "four five") ("abcde" "fghij" "kl") ("λλ" "λλ" "λ") nil)
+       (list (clara.violet::pieces "one two three four five" 9) (clara.violet::pieces "abcdefghijkl" 5)
+             (clara.violet::pieces "λλλλλ" 4) (clara.violet::pieces "" 9)))
+(check '(("12:04 <julio> one two three" "      four five six seven" "      eight nine ten") ("short")
+         ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "      aaaaaaaaaaaaaaaaaaaaaaaa") (""))
+       (list (clara.violet::wrap "12:04 <julio> one two three four five six seven eight nine ten" 30)
+             (clara.violet::wrap "short" 30) (clara.violet::wrap (make-string 54 :initial-element #\a) 30)
+             (clara.violet::wrap "" 30)))
+;; The time before a line: the hour and the minute.
+(let ((stamp (clara.violet::stamp)))
+  (check '(6 #\: #\Space) (list (length stamp) (char stamp 2) (char stamp 5))))
+
+;; A client whose connection is a stream of the tests: what Violet writes
+;; to the server is kept, and the tests say what the server says.
+(defvar *violet-sent* nil)
+(defvar *violet-stamp* #'clara.violet::stamp)
+(defun violet-sent ()
+  (prog1 (mapcar (lambda (text)
+                   (let ((end (- (length text) 2)))
+                     (if (and (>= end 0) (string= (subseq text end) (format nil "~C~C" (code-char 13) (code-char 10))))
+                         (subseq text 0 end)
+                         (list :no-line-end text))))
+                 (reverse *violet-sent*))
+    (setq *violet-sent* nil)))
+(defun violet-link (client &optional (write (lambda (text) (push text *violet-sent*) text)))
+  (let ((link (clara.violet::make-link :host "irc.test" :port 6697 :secure t
+                                       :stream (clara:make-stream :write-string write))))
+    (setf (clara.violet::client-link client) link
+          (clara.violet::client-state client) :connecting)
+    link))
+(defun violet-hears (client &rest lines)
+  (dolist (line lines)
+    (clara.violet::heard client line)))
+(defun violet-types (client text)
+  (loop for character across text
+        do (clara.violet::key client (char-code character)))
+  (clara.violet::key client 13))
+;; The lines of a conversation, the oldest first, each with its kind
+;; unless it is a note.
+(defun violet-lines (client name &optional (last 1000))
+  (let* ((talk (if name (clara.violet::find-talk client name) (clara.violet::server-talk client)))
+         (lines (and talk (reverse (clara.violet::talk-lines talk)))))
+    (mapcar (lambda (line) (if (eq (cdr line) :note) (car line) (list (car line) (cdr line))))
+            (last lines last))))
+(defun violet-names (client)
+  (mapcar (lambda (talk) (list (clara.violet::talk-name talk) (clara.violet::talk-unread talk)))
+          (clara.violet::client-talks client)))
+;; How many cells of the window are not what they should be: the first row
+;; on the colour of Violet, the notes in the dim colour, a line that names
+;; the user in the colour of Violet, the row of the conversations with ink
+;; and paper the other way round, and a block behind the entry.
+(defconstant +violet+ #xbd93f9)
+(defconstant +violet-dim+ #xa59fba)
+(defun violet-wrong (client)
+  (clara.violet::render client)
+  (let* ((columns (clara.violet::client-columns client)) (rows (clara.violet::client-rows client))
+         (talk (clara.violet::client-current client))
+         (lines (clara.violet::visible client talk))
+         (entry (concatenate 'string "> " (clara.violet::client-entry client)))
+         (texts (append (list (pad (clara.violet::head client) columns))
+                        (loop for r below (- rows 3)
+                              collect (pad (or (car (nth r lines)) "") columns))
+                        (list (list (pad (clara.violet::status client) columns)))
+                        (list (pad entry columns))))
+         (tints (append (loop for column below columns collect (list 0 column +paper+ +violet+))
+                        (loop for r below (- rows 3)
+                              append (let ((kind (cdr (nth r lines))))
+                                       (and (member kind '(:note :called))
+                                            (loop for column below columns
+                                                  collect (list (1+ r) column (if (eq kind :note) +violet-dim+ +violet+))))))
+                        (list (list (- rows 1) (length entry) +paper+ +violet+)))))
+    (wrong-cells (clara.violet::client-surface client) texts nil tints)))
+
+(stop-network)
+(new-desk :width 700 :height 300)
+(setq clara.windows::*applications* *defined-applications*)
+(setf (symbol-function 'clara.violet::stamp) (lambda () ""))
+(let* ((client (clara.violet::open-client :columns 60 :rows 12 :x 20 :y 40 :font nil))
+       (server (clara.violet::server-talk client)))
+  ;; As it opens: one conversation, the one of the server, which says what to do.
+  (check '("Violet" 480 192 (" Violet: not connected" "[1 server]") 0 0)
+         (list (clara.windows:window-title (clara.violet::client-window client))
+               (clara.draw:surface-width (clara.violet::client-surface client))
+               (clara.draw:surface-height (clara.violet::client-surface client))
+               (list (clara.violet::head client) (clara.violet::status client))
+               (violet-wrong client) (wrong-pixels)))
+  (check '("Violet is an IRC client." "/connect SERVER connects to a server, with TLS: /connect irc.libera.chat"
+           "/join CHANNEL joins a channel, and /help lists all commands.")
+         (violet-lines client nil))
+  ;; With no connection, a text and a command for a server go nowhere, and the conversation says why.
+  (violet-types client "hello")
+  (violet-types client "/join #clara")
+  (violet-types client "/nothing")
+  (violet-types client "/nick ana")
+  (check '("this is the conversation with the server: /join CHANNEL joins a channel, and /msg NAME TEXT writes to a person"
+           "Violet is not connected: /connect SERVER connects to a server"
+           "there is no command /nothing: /help lists the commands"
+           "your nickname is ana for the next connection")
+         (violet-lines client nil 4))
+  (check '(nil 0) (list (violet-sent) (violet-wrong client)))
+  (violet-types client "/nick clara")
+  ;; The connection opens: Violet says who it is. The server answers, and Violet answers its PING.
+  (let ((link (violet-link client)))
+    (clara.violet::put client link :open)
+    (clara.violet::put client (clara.violet::make-link) :line ":old.test NOTICE * :a line of a connection that the client dropped")
+    (clara.violet::attend client)
+    (check '(("NICK clara" "USER clara 0 * :clara") :open) (list (violet-sent) (clara.violet::client-state client)))
+    (violet-types client "/join #clara")
+    (check '(nil "the server did not say yet that it knows you: try again in a moment")
+           (list (violet-sent) (car (violet-lines client nil 1))))
+    (violet-hears client ":irc.test NOTICE * :*** Looking up your hostname" ":irc.test 433 * clara :Nickname is already in use")
+    (check '(("NICK clara_") "clara_") (list (violet-sent) (clara.violet::client-nick client)))
+    (violet-hears client ":irc.test 001 clara_ :Welcome to the test network, clara_" "PING :abc 1"
+                  ":irc.test 372 clara_ :- the message of the day")
+    (check '(("PONG :abc 1") :registered "clara_" " irc.test: you are clara_")
+           (list (violet-sent) (clara.violet::client-state client) (clara.violet::client-nick client) (clara.violet::head client)))
+    (check '("the server did not say yet that it knows you: try again in a moment" "*** Looking up your hostname"
+             "the nickname clara is in use: Violet asks for clara_"
+             "Welcome to the test network, clara_" "- the message of the day")
+           (violet-lines client nil 5)))
+  ;; A channel: its conversation opens when the server says that the user joined, with the topic and the people.
+  (violet-types client "/join clara")
+  (check '("JOIN #clara") (violet-sent))
+  (violet-hears client ":clara_!c@machine JOIN #clara" ":irc.test 332 clara_ #clara :All about ClaraOS"
+                ":irc.test 333 clara_ #clara julio 1798000000" ":irc.test 353 clara_ = #clara :@julio +ana"
+                ":irc.test 353 clara_ = #clara :clara_ Bob" ":irc.test 366 clara_ #clara :End of /NAMES list.")
+  (check '(((nil nil) ("#clara" nil)) "#clara" "All about ClaraOS" ("ana" "Bob" "clara_" "julio")
+           ("you joined #clara" "the topic is: All about ClaraOS" "4 people are here: ana Bob clara_ julio")
+           " #clara: All about ClaraOS" " 1 server [2 #clara]")
+         (list (violet-names client) (clara.violet::talk-name (clara.violet::client-current client))
+               (clara.violet::talk-topic (clara.violet::client-current client))
+               (clara.violet::talk-members (clara.violet::client-current client))
+               (violet-lines client "#clara") (clara.violet::head client) (clara.violet::status client)))
+  ;; What people say, what the user says, and what the user does.
+  (violet-hears client ":julio!j@host PRIVMSG #clara :hello CLARA_, welcome"
+                (format nil ":ana!a@host PRIVMSG #clara :~CACTION waves~C" (code-char 1) (code-char 1))
+                (format nil ":ana!a@host PRIVMSG #clara :~C4,1in ~Ccolour" (code-char 3) (code-char 2)))
+  (violet-types client "hello, all")
+  (violet-types client "/me waves back")
+  (violet-types client "//not a command")
+  (check (list (list "PRIVMSG #clara :hello, all" (format nil "PRIVMSG #clara :~CACTION waves back~C" (code-char 1) (code-char 1))
+                     "PRIVMSG #clara :/not a command")
+               '(("<julio> hello CLARA_, welcome" :called) ("* ana waves" :said) ("<ana> in colour" :said)
+                 ("<clara_> hello, all" :said) ("* clara_ waves back" :said) ("<clara_> /not a command" :said))
+               0)
+         (list (violet-sent) (violet-lines client "#clara" 6) (violet-wrong client)))
+  ;; A text of 900 bytes goes out in three messages, and none is lost.
+  (let ((long (format nil "~{~A~^ ~}" (loop for i below 150 collect "words"))))
+    (violet-types client long)
+    (let ((sent (violet-sent)))
+      (check '(3 t t) (list (length sent) (every (lambda (line) (<= (length line) 400)) sent)
+                            (string= long (format nil "~{~A~^ ~}" (mapcar (lambda (line) (subseq line 16)) sent)))))))
+  ;; A private message opens a conversation and marks it. A notice opens none. A question of CTCP gets no answer.
+  (violet-hears client ":ana!a@host PRIVMSG clara_ :psst" ":NickServ!s@services NOTICE clara_ :This nickname is registered."
+                (format nil ":ana!a@host PRIVMSG clara_ :~CVERSION~C" (code-char 1) (code-char 1))
+                ":bob!b@host PRIVMSG #other :in a channel that the window does not show")
+  (check '(((nil t) ("#clara" nil) ("ana" :called) ("#other" t)) (("<ana> psst" :said))
+           (("-NickServ- This nickname is registered." :said) "ana sent a CTCP message: VERSION")
+           " 1 server* [2 #clara] 3 ana!  4 #other* " nil)
+         (list (violet-names client) (violet-lines client "ana") (violet-lines client nil 2) (clara.violet::status client)
+               (violet-sent)))
+  ;; Ctrl-N and Ctrl-P go through the conversations, and a conversation that the window shows has nothing new.
+  (clara.violet::key client 14)
+  (check '("ana" ((nil t) ("#clara" nil) ("ana" nil) ("#other" t)) 0)
+         (list (clara.violet::talk-name (clara.violet::client-current client)) (violet-names client) (violet-wrong client)))
+  (violet-types client "hi ana")
+  (check '(("PRIVMSG ana :hi ana") (("<ana> psst" :said) ("<clara_> hi ana" :said))) (list (violet-sent) (violet-lines client "ana")))
+  (clara.violet::key client 14)
+  (clara.violet::key client 14)
+  (check nil (clara.violet::talk-name (clara.violet::client-current client)))
+  (clara.violet::key client 16)
+  (clara.violet::key client 16)
+  (clara.violet::key client 16)
+  (check "#clara" (clara.violet::talk-name (clara.violet::client-current client)))
+  ;; Tab completes a nickname: with a colon at the start of a line, with the letters that two names share,
+  ;; and with nothing where no name begins so.
+  (flet ((typed (text)
+           (setf (clara.violet::client-entry client) "")
+           (loop for character across text do (clara.violet::key client (char-code character)))
+           (clara.violet::key client 9)
+           (clara.violet::client-entry client)))
+    (check '("julio: " "thanks ana " "clara_: " "x" "") (list (typed "ju") (typed "thanks AN") (typed "c") (typed "x") (typed "")))
+    (violet-hears client ":anabel!a@host JOIN #clara")
+    (check '("ana" 0) (list (typed "a") (violet-wrong client))))
+  ;; Backspace, Ctrl-U, Ctrl-V and the lines that were typed before.
+  (setf (clara.violet::client-entry client) "")
+  (setf (clara.windows:clipboard) (format nil "pasted~Ctext~%second line" (code-char 2)))
+  (dolist (code (list 97 98 8 22)) (clara.violet::key client code))
+  (check '("apastedtext" 0) (list (clara.violet::client-entry client) (violet-wrong client)))
+  (clara.violet::key client 21)
+  (check "" (clara.violet::client-entry client))
+  (check '("hi ana" "//not a command" "" "/me waves back")
+         (list (progn (clara.violet::key client clara.input:+up+) (clara.violet::client-entry client))
+               (progn (clara.violet::key client clara.input:+up+) (clara.violet::key client clara.input:+up+)
+                      (clara.violet::client-entry client))
+               (progn (dotimes (i 5) (clara.violet::key client clara.input:+down+)) (clara.violet::client-entry client))
+               (progn (dotimes (i 4) (clara.violet::key client clara.input:+up+)) (clara.violet::client-entry client))))
+  (clara.violet::key client 21)
+  (setq *violet-sent* nil)
+  ;; People come, go, and change their names; the topic and the modes change.
+  (violet-hears client ":bob!b@host JOIN #clara" ":ana!a@host NICK :anna" ":anabel!a@host PART #clara :bye for now"
+                ":julio!j@host TOPIC #clara :A new topic" ":julio!j@host MODE #clara +o anna" ":bob!b@host QUIT :Connection reset"
+                ":julio!j@host KICK #clara anna :enough" ":clara_!c@machine NICK clara")
+  (check '(("anabel joined" "bob joined" "ana has the nickname anna now" "anabel left (bye for now)" "julio set the topic: A new topic"
+            "julio set the mode +o anna" "bob went away (Connection reset)" "julio removed anna from #clara (enough)"
+            "your nickname is clara now")
+           ("clara" "julio") "A new topic" "clara" ((nil t) ("#clara" nil) ("anna" t) ("#other" nil))
+           (("<ana> psst" :said) ("<clara_> hi ana" :said) "ana has the nickname anna now"))
+         (list (violet-lines client "#clara" 9) (clara.violet::talk-members (clara.violet::find-talk client "#clara"))
+               (clara.violet::talk-topic (clara.violet::find-talk client "#clara")) (clara.violet::client-nick client)
+               (violet-names client) (violet-lines client "anna")))
+  ;; An error of the server shows in the conversation of the server and in the one that the window shows.
+  (violet-hears client ":irc.test 403 clara #nowhere :No such channel" ":irc.test 305 clara :You are no longer marked as being away"
+                ":irc.test FANCY one :two words")
+  (check '(("#nowhere No such channel" "You are no longer marked as being away" "FANCY one two words") "#nowhere No such channel")
+         (list (violet-lines client nil 3) (car (violet-lines client "#clara" 1))))
+  ;; The other commands, as the server gets them.
+  (dolist (line '("/msg julio a word" "/msg #other and one for the channel" "/topic" "/topic The newest topic" "/names"
+                  "/part" "/part #other see you" "/raw WHOIS julio" "/nick clara2" "/query bob" "/query carl hello carl"))
+    (violet-types client line))
+  (check '(("PRIVMSG julio :a word" "PRIVMSG #other :and one for the channel" "TOPIC #clara" "TOPIC #clara :The newest topic"
+            "NAMES #clara" "PART #clara" "PART #other :see you" "WHOIS julio" "NICK clara2" "PRIVMSG carl :hello carl")
+           "carl" (nil "#clara" "anna" "#other" "julio" "bob" "carl") (("<clara> a word" :said)))
+         (list (violet-sent) (clara.violet::talk-name (clara.violet::client-current client)) (mapcar #'car (violet-names client))
+               (violet-lines client "julio")))
+  ;; /close closes the conversation that the window shows, and the window shows the one before it. The
+  ;; conversation of the server stays.
+  (violet-types client "/close")
+  (check '("bob" (nil "#clara" "anna" "#other" "julio" "bob")) (list (clara.violet::talk-name (clara.violet::client-current client))
+                                                                     (mapcar #'car (violet-names client))))
+  (clara.violet::show-talk client server)
+  (violet-types client "/close")
+  (violet-types client "/me waves")
+  (violet-types client "/topic")
+  (check '(6 "the conversation with the server stays: /quit leaves the server" nil)
+         (list (length (clara.violet::client-talks client)) (car (violet-lines client nil 3)) (violet-sent)))
+  ;; /help lists the commands in the conversation that the window shows.
+  (violet-types client "/help")
+  (check (append clara.violet::*help* nil) (violet-lines client nil (length clara.violet::*help*)))
+  ;; Page Up and Page Down move through the rows, as the wheel of a mouse does: the window stops at the
+  ;; first row of the conversation and at the last.
+  (check '(0 (t t) 8 (t t) 0 3 0 0)
+         (list (clara.violet::talk-back server)
+               (let ((rows (clara.violet::visible client server)))
+                 (list (= 9 (length rows)) (and (search "Ctrl-Q closes Violet." (car (car (last rows)))) t)))
+               (progn (clara.violet::key client clara.input:+page-up+) (clara.violet::talk-back server))
+               (progn (dotimes (i 40) (clara.violet::key client clara.input:+page-up+))
+                      (let ((rows (clara.violet::visible client server)))
+                        (list (string= "Violet is an IRC client." (car (car rows)))
+                              (and (search "rows back)" (clara.violet::status client)) t))))
+               (progn (dotimes (i 60) (clara.violet::key client clara.input:+page-down+)) (clara.violet::talk-back server))
+               (progn (clara.violet::happened client (list :wheel 1)) (clara.violet::talk-back server))
+               (progn (clara.violet::happened client (list :wheel -5)) (clara.violet::talk-back server))
+               (violet-wrong client)))
+  ;; A window of another size has other rows, and the smallest window is 40 cells by 6 rows.
+  (clara.violet::resize client 404 150)
+  (check '(50 9 404 150 0 0)
+         (list (clara.violet::client-columns client) (clara.violet::client-rows client)
+               (clara.draw:surface-width (clara.violet::client-surface client)) (clara.draw:surface-height (clara.violet::client-surface client))
+               (violet-wrong client) (wrong-pixels)))
+  (clara.violet::happened client (list :resize 100 20))
+  (check '(40 6 0 0) (list (clara.violet::client-columns client) (clara.violet::client-rows client) (violet-wrong client) (wrong-pixels)))
+  (clara.violet::resize client 480 192)
+  ;; A conversation keeps its last 500 lines, and 100 more before it drops the oldest.
+  (dotimes (i 700)
+    (violet-hears client (format nil ":julio!j@host PRIVMSG #clara :line ~D" i)))
+  (let ((talk (clara.violet::find-talk client "#clara")))
+    (check '(t t ("<julio> line 699" :said)) (list (<= 500 (clara.violet::talk-count talk) 600)
+                                                 (= (clara.violet::talk-count talk) (length (clara.violet::talk-lines talk)))
+                                                 (car (violet-lines client "#clara" 1)))))
+  ;; A server that was silent for a long time is asked for a sign of life, once.
+  (let ((clara.violet::*ask* -1))
+    (clara.violet::keep-alive client)
+    (clara.violet::keep-alive client)
+    (check '(("PING :violet") t) (list (violet-sent) (clara.violet::client-asked client)))
+    (violet-hears client ":irc.test PONG irc.test :violet")
+    (check nil (clara.violet::client-asked client)))
+  ;; /quit says so to the server and leaves it. The conversations stay.
+  (violet-types client "/quit")
+  (check '(("QUIT :Violet, the IRC client of ClaraOS") nil nil "you left irc.test" " Violet: not connected" 6)
+         (list (violet-sent) (clara.violet::client-link client) (clara.violet::client-state client) (car (violet-lines client nil 1))
+               (clara.violet::head client) (length (clara.violet::client-talks client))))
+  (violet-types client "/quit")
+  (check "Violet is not connected" (car (violet-lines client nil 1)))
+  ;; A connection that takes no line any more is given up, and the window says why. What the reading
+  ;; thread says of the end of a connection does the same.
+  (violet-link client (lambda (text) (declare (ignore text)) (error "10.0.2.2 has given the connection up")))
+  (setf (clara.violet::client-state client) :registered)
+  (clara.violet::show-talk client (clara.violet::find-talk client "#clara"))
+  (violet-types client "anybody there?")
+  (check '("the connection ended: 10.0.2.2 has given the connection up" "the connection ended: 10.0.2.2 has given the connection up"
+           nil nil)
+         (list (car (violet-lines client nil 1)) (car (violet-lines client "#clara" 1)) (clara.violet::client-link client)
+               (clara.violet::client-state client)))
+  (let ((link (violet-link client)))
+    (clara.violet::put client link :unreadable)
+    (clara.violet::put client link :end)
+    (clara.violet::attend client)
+    (check '(("the server sent a line that is not UTF-8: Violet cannot show it" "the connection ended: the server closed it") nil)
+           (list (violet-lines client nil 2) (clara.violet::client-link client))))
+  (let ((link (violet-link client)))
+    (clara.violet::put client link :lost "irc.test has sent nothing for 240 seconds")
+    (clara.violet::attend client)
+    (check "the connection ended: irc.test has sent nothing for 240 seconds" (car (violet-lines client nil 1))))
+  ;; What is no server, no port and no command with enough words.
+  (clara.violet::show-talk client server)
+  (dolist (line '("/connect" "/connect irc.test seventy" "/connect irc.test:0" "/msg julio" "/query #clara" "/join" "/part"))
+    (violet-types client line))
+  (check '("/connect SERVER [PORT] connects to a server: /connect irc.libera.chat"
+           "seventy is not a port: a port is a number from 1 to 65535" "0 is not a port: a port is a number from 1 to 65535"
+           "/msg NAME TEXT sends a text to a person or to a channel" "/query NAME [TEXT] opens a private conversation with a person"
+           "/join CHANNEL [KEY] joins a channel: /join #lisp"
+           "/part [CHANNEL] [TEXT] leaves a channel, and this conversation is not a channel")
+         (violet-lines client nil 7))
+  (check '(0 0) (list (violet-wrong client) (wrong-pixels)))
+  (clara.windows:close-window (clara.violet::client-window client))
+  (check '(nil 0) (list (clara.windows:windows) (wrong-pixels))))
+(clara.windows:stop)
+
+;; The IRC server of the made-up network: what it answers to a line. It
+;; knows one person, and it has commands of its own for what a server can
+;; do wrong.
+(defvar *irc-nick* "*")
+(defun irc-server (line)
+  (let* ((space (position #\Space line)) (command (subseq line 0 space)) (rest (if space (subseq line (1+ space)) "")))
+    (flet ((from-server (control &rest arguments)
+             (concatenate 'string ":irc.test " (apply #'format nil control arguments))))
+      (cond ((string= command "NICK") (setq *irc-nick* rest) nil)
+            ((string= command "USER")
+             (list (from-server "001 ~A :Welcome to the made-up IRC network, ~A" *irc-nick* *irc-nick*) "PING :first"))
+            ((string= command "JOIN")
+             (list (format nil ":~A!u@machine JOIN ~A" *irc-nick* rest) (from-server "332 ~A ~A :Made-up talk" *irc-nick* rest)
+                   (from-server "353 ~A = ~A :@julio ~A" *irc-nick* rest *irc-nick*)
+                   (from-server "366 ~A ~A :End of /NAMES list." *irc-nick* rest)
+                   (format nil ":julio!j@host PRIVMSG ~A :hello ~A" rest *irc-nick*)))
+            ((string= command "PRIVMSG")
+             (let ((colon (position #\: rest)))
+               (list (format nil ":echo!e@host PRIVMSG ~A :you said: ~A" (subseq rest 0 (1- colon)) (subseq rest (1+ colon))))))
+            ((string= command "LENGTH") (list (from-server "NOTICE ~A :~D characters" *irc-nick* (length rest))))
+            ((string= command "FLOOD")
+             (loop for i below (parse-integer rest)
+                   collect (from-server "NOTICE ~A :line ~D of a flood, with some more words so that it is long enough" *irc-nick* i)))
+            ;; a line that is not UTF-8, and a good one behind it
+            ((string= command "LATIN")
+             (list (bytes-of (octets ":irc.test NOTICE x :caf") '(233 13 10)) (from-server "NOTICE ~A :after the line" *irc-nick*)))
+            ((string= command "RENEW") (list :renew (from-server "NOTICE ~A :with new keys" *irc-nick*)))
+            ((string= command "QUIT") (list "ERROR :Closing link" :bye))
+            ((string= command "DROP") (list (from-server "NOTICE ~A :and gone" *irc-nick*) :cut))
+            (t nil)))))
+(defun irc-heard (network)
+  (sb-thread:with-mutex ((network-lock network))
+    (reverse (mapcar #'second (remove :chat (network-heard network) :key #'car :test-not #'eq)))))
+(defun irc-network ()
+  (new-network :secure (list 443 6697) :chat (list #'irc-server 6697 6667)
+               :names (list (cons "releases.test" #x0a000202) (cons "other.test" #x0a000202))))
+
+;; CLARA.NET:CONNECT with :SECURE gives a stream of lines that TLS protects.
+;; A text of more bytes than a record of TLS goes out in pieces, and 5000
+;; lines, more than the memory of the connection holds at one time, arrive
+;; in their order. The page frames go back when the stream closes.
+(irc-network)
+(said-by #'clara.net:up)
+(let ((pages (clara.host:allocated-pages)))
+  (check '("ERROR :Closing link" nil)
+         (let ((stream (clara.net:connect "releases.test" 6697 :secure t)))
+           (unwind-protect
+                (progn (write-line "QUIT :done" stream)
+                       (list (read-line stream) (read-line stream nil)))
+             (close stream))))
+  (check '(":irc.test 001 x :Welcome to the made-up IRC network, x" "PING :first" ":irc.test NOTICE x :9000 characters"
+           (5000 ":irc.test NOTICE x :line 0 of a flood, with some more words so that it is long enough"
+            ":irc.test NOTICE x :line 4999 of a flood, with some more words so that it is long enough" t)
+           ":irc.test NOTICE x :with new keys" (":echo!e@host PRIVMSG #a :you said: with the new keys of this side" 1)
+           "ERROR :Closing link" nil)
+         (clara.net:with-connection (stream "releases.test" 6697 :secure t)
+           (list (progn (write-string (format nil "NICK x~C~CUSER x 0 * :x~C~C" (code-char 13) (code-char 10) (code-char 13) (code-char 10))
+                                      stream)
+                        (read-line stream))
+                 (read-line stream)
+                 (progn (write-line (concatenate 'string "LENGTH " (make-string 9000 :initial-element #\é)) stream)
+                        (read-line stream))
+                 (progn (write-line "FLOOD 5000" stream)
+                        (let ((lines (loop repeat 5000 collect (read-line stream))))
+                          (list (length lines) (first lines) (car (last lines))
+                                (loop for line in lines
+                                      for i from 0
+                                      always (search (format nil ":line ~D of" i) line)))))
+                 ;; the server changes its keys and asks this side to do the same: this side does before it speaks again
+                 (progn (write-line "RENEW" stream)
+                        (read-line stream))
+                 (progn (write-line "PRIVMSG #a :with the new keys of this side" stream)
+                        (list (read-line stream) (network-saw *network* :renewed)))
+                 (progn (write-line "QUIT" stream)
+                        (read-line stream))
+                 (read-line stream nil))))
+  (check '(1 2 t) (list (network-saw *network* :renewed) (network-saw *network* :goodbye) (settled pages)))
+  ;; A server that ends the connection and does not say so by TLS: the line that came is read, and the
+  ;; end is an error, because somebody on the way can have cut the connection.
+  (check '(":irc.test NOTICE x :and gone" "10.0.2.2 ended the connection and did not say so by TLS: its last lines can be missing")
+         (clara.net:with-connection (stream "releases.test" 6697 :secure t)
+           (write-line "NICK x" stream)
+           (write-line "DROP" stream)
+           (list (read-line stream) (condition-text (lambda () (read-line stream nil))))))
+  ;; A name that the certificate is not for, a port where nothing speaks TLS, and a system with no TLS.
+  (check '("the certificate that other.test shows is not for that name: it is for releases.test and 1 other names"
+           "releases.test does not answer as TLS does: nothing at that port of it keeps a connection closed"
+           "the connection to releases.test needs TLS, and nothing in this system speaks TLS")
+         (list (condition-text (lambda () (clara.net:connect "other.test" 6697 :secure t)))
+               (condition-text (lambda () (clara.net:connect "releases.test" 80 :secure t)))
+               (let ((clara.net:*secure* nil))
+                 (condition-text (lambda () (clara.net:connect "releases.test" 6697 :secure t))))))
+  ;; Without TLS the same server speaks at the port 6667.
+  (check '(":irc.test 001 y :Welcome to the made-up IRC network, y" "PING :first" "ERROR :Closing link" nil)
+         (clara.net:with-connection (stream "releases.test" 6667)
+           (write-line "NICK y" stream)
+           (write-line "USER y 0 * :y" stream)
+           (list (read-line stream) (read-line stream) (progn (write-line "QUIT" stream) (read-line stream)) (read-line stream nil))))
+  ;; A program that reads slower than the server sends: 5000 lines are more than the connection has room
+  ;; for, the server sends a little more than that room, as a TCP does that asks for room, and the
+  ;; connection stays. The lines arrive in their order when the program reads.
+  (check '(5000 t "ERROR :Closing link" nil)
+         (clara.net:with-connection (stream "releases.test" 6667)
+           (write-line "NICK z" stream)
+           (write-line "FLOOD 5000" stream)
+           (sleep 0.5)
+           (let ((lines (loop repeat 5000 collect (read-line stream))))
+             (list (length lines)
+                   (loop for line in lines
+                         for i from 0
+                         always (search (format nil ":line ~D of" i) line))
+                   (progn (write-line "QUIT" stream) (read-line stream))
+                   (read-line stream nil)))))
+  (check t (settled pages)))
+
+;; Violet itself, launched with a server: it connects with TLS, says who it
+;; is, and answers the server. A channel, a line that is not UTF-8, a
+;; server that ends the connection, and a server without TLS.
+(irc-network)
+(new-desk :width 700 :height 300 :machine nil)
+(setq clara.windows::*applications* *defined-applications*)
+(said-by #'clara.net:up)
+(defvar *violet* nil)
+(let ((run #'clara.violet::run) (pages (clara.host:allocated-pages)))
+  (setf (symbol-function 'clara.violet::run)
+        (lambda (client)
+          (setq *violet* client)
+          (funcall run client)))
+  (unwind-protect
+       (flet ((types (text)
+                (loop for character across text do (clara.windows:key-typed (char-code character)))
+                (clara.windows:key-typed 13))
+              (has (name text)
+                (eventually (lambda () (find text (violet-lines *violet* name) :test #'equal)))))
+         (let ((thread (clara.windows:launch "Violet" "releases.test" :columns 60 :rows 12 :font nil :x 20 :y 40)))
+           (check t (eventually (lambda () (and *violet* (eq (clara.violet::client-state *violet*) :registered)))))
+           (check '(t t t ("NICK clara" "USER clara 0 * :clara" "PONG :first"))
+                  (list (and (has nil "Violet connects to releases.test at the port 6697, with TLS") t)
+                        (and (has nil "the connection is open") t)
+                        (and (has nil "Welcome to the made-up IRC network, clara") t)
+                        (and (eventually (lambda () (= 3 (length (irc-heard *network*))))) (irc-heard *network*))))
+           (types "/join #clara")
+           (check '(t "#clara" "Made-up talk" ("clara" "julio"))
+                  (list (and (has "#clara" '("<julio> hello clara" :called)) t)
+                        (clara.violet::talk-name (clara.violet::client-current *violet*))
+                        (clara.violet::talk-topic (clara.violet::client-current *violet*))
+                        (clara.violet::talk-members (clara.violet::client-current *violet*))))
+           (types "hi there, with an é")
+           (check '(t t) (list (and (has "#clara" '("<clara> hi there, with an é" :said)) t)
+                               (and (has "#clara" '("<echo> you said: hi there, with an é" :said)) t)))
+           ;; a line that is not UTF-8 is said to be one, and the lines after it arrive
+           (types "/raw LATIN")
+           (check '(t t) (list (and (has nil "the server sent a line that is not UTF-8: Violet cannot show it") t)
+                               (and (has nil "after the line") t)))
+           ;; the server ends the connection, and the window says so
+           (types "/raw DROP")
+           (check '(t t nil)
+                  (list (and (has nil "and gone") t)
+                        (and (has nil "the connection ended: 10.0.2.2 ended the connection and did not say so by TLS: its last lines can be missing")
+                             t)
+                        (clara.violet::client-state *violet*)))
+           ;; a name that the certificate is not for: nothing is said to such a server
+           (let ((heard (length (irc-heard *network*))))
+             (types "/connect other.test")
+             (check (list t heard)
+                    (list (and (has nil "the connection ended: the certificate that other.test shows is not for that name: it is for releases.test and 1 other names")
+                               t)
+                          (length (irc-heard *network*)))))
+           ;; without TLS, for the servers that *PLAIN* names
+           (setq clara.violet:*plain* '("releases.test"))
+           (types "/connect releases.test")
+           (check '(t t)
+                  (list (and (has nil "Violet connects to releases.test at the port 6667, without TLS: each machine on the way can read the conversation")
+                             t)
+                        (eventually (lambda () (eq (clara.violet::client-state *violet*) :registered)))))
+           (setq clara.violet:*plain* nil)
+           (types "/quit so long")
+           (check '(t "you left releases.test") (list (eventually (lambda () (find "QUIT :so long" (irc-heard *network*) :test #'equal)))
+                                                      (car (violet-lines *violet* nil 1))))
+           ;; with TLS once more, and Ctrl-Q closes the window: Violet tells the server that it goes
+           (types "/connect releases.test:6697")
+           (check t (eventually (lambda () (eq (clara.violet::client-state *violet*) :registered))))
+           (clara.windows:key-typed 17)
+           (check '(t t t)
+                  (list (eventually (lambda () (and (null (clara.windows:windows)) (not (clara:thread-alive-p thread)))))
+                        (eventually (lambda () (find "QUIT :Violet, the IRC client of ClaraOS" (irc-heard *network*) :test #'equal)))
+                        (eventually (lambda () (= pages (clara.host:allocated-pages))))))
+           (check 0 (wrong-pixels))))
+    (setf (symbol-function 'clara.violet::run) run
+          (symbol-function 'clara.violet::stamp) *violet-stamp*)))
+(clara.windows:stop)
 (setq clara.windows::*running* nil)
 
 ;; The network's thread and the card's go with the machine.
