@@ -53,6 +53,10 @@ when two entries record one version, or when a number between two that are
 recorded is missing. The page of the milestones shows what the lists say,
 so a version cannot go by without a line there.
 
+ROADMAP.md has only the head of each piece of work. The full text of each
+is in docs/roadmap/, and the build stops when a head has no text there, or
+when a text in the file of a month has no head.
+
 Nor can the picture on the front page, site/boot.png, which is what a
 screen showed at the end of `make test`. --screenshot makes it of such a
 screenshot and writes into it, as a line of text that a PNG file can
@@ -329,6 +333,162 @@ def check_versions(recorded, kernel):
         sys.exit("site/build.py: ROADMAP.md does not say which piece of work each version was:\n  " + "\n  ".join(problems))
 
 
+
+def check_texts(groups, since, texts):
+    """The heads of ROADMAP.md against docs/roadmap/, which has the full text
+    of each piece of work, as {file name: text}: stops the build when a head
+    has no text there, and when a text in the file of a month has no head."""
+    codes, titles, dated = set(), set(), []
+    for name, text in sorted(texts.items()):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            code = re.match(r"- \[(?:x| )\] \*\*(M\w+) ", line)
+            head = " ".join(part.strip() for part in lines[n:n + 3]) if line.startswith("- **") else ""
+            entry = re.match(r"- \*\*(.+?)\*\*( \(\d{4}-\d\d-\d\d, )?", head)
+            if code:
+                codes.add(code.group(1))
+            if entry:
+                titles.add(entry.group(1))
+                if entry.group(2) and re.fullmatch(r"\d{4}-\d\d\.md", name):
+                    dated.append((name, entry.group(1)))
+    heads = {title for title, *_ in since}
+    problems = [f"the milestone {code} has no text in docs/roadmap/" for _, group in groups for code, *_ in group if code not in codes]
+    problems += [f"\"{title}\" has no text in docs/roadmap/" for title in sorted(heads - titles)]
+    problems += [f"docs/roadmap/{name}: \"{title}\" has no head in ROADMAP.md" for name, title in dated if title not in heads]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md and docs/roadmap/ do not have the same pieces of work:\n  " + "\n  ".join(problems))
+
+
+
+def check_texts(groups, since, texts):
+    """The heads of ROADMAP.md against docs/roadmap/, which has the full text
+    of each piece of work, as {file name: text}: stops the build when a head
+    has no text there, and when a text in the file of a month has no head."""
+    codes, titles, dated = set(), set(), []
+    for name, text in sorted(texts.items()):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            code = re.match(r"- \[(?:x| )\] \*\*(M\w+) ", line)
+            head = " ".join(part.strip() for part in lines[n:n + 3]) if line.startswith("- **") else ""
+            entry = re.match(r"- \*\*(.+?)\*\*( \(\d{4}-\d\d-\d\d, )?", head)
+            if code:
+                codes.add(code.group(1))
+            if entry:
+                titles.add(entry.group(1))
+                if entry.group(2) and re.fullmatch(r"\d{4}-\d\d\.md", name):
+                    dated.append((name, entry.group(1)))
+    heads = {title for title, *_ in since}
+    problems = [f"the milestone {code} has no text in docs/roadmap/" for _, group in groups for code, *_ in group if code not in codes]
+    problems += [f"\"{title}\" has no text in docs/roadmap/" for title in sorted(heads - titles)]
+    problems += [f"docs/roadmap/{name}: \"{title}\" has no head in ROADMAP.md" for name, title in dated if title not in heads]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md and docs/roadmap/ do not have the same pieces of work:\n  " + "\n  ".join(problems))
+
+
+
+def check_texts(groups, since, texts):
+    """The heads of ROADMAP.md against docs/roadmap/, which has the full text
+    of each piece of work, as {file name: text}: stops the build when a head
+    has no text there, and when a text in the file of a month has no head."""
+    codes, titles, dated = set(), set(), []
+    for name, text in sorted(texts.items()):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            code = re.match(r"- \[(?:x| )\] \*\*(M\w+) ", line)
+            head = " ".join(part.strip() for part in lines[n:n + 3]) if line.startswith("- **") else ""
+            entry = re.match(r"- \*\*(.+?)\*\*( \(\d{4}-\d\d-\d\d, )?", head)
+            if code:
+                codes.add(code.group(1))
+            if entry:
+                titles.add(entry.group(1))
+                if entry.group(2) and re.fullmatch(r"\d{4}-\d\d\.md", name):
+                    dated.append((name, entry.group(1)))
+    heads = {title for title, *_ in since}
+    problems = [f"the milestone {code} has no text in docs/roadmap/" for _, group in groups for code, *_ in group if code not in codes]
+    problems += [f"\"{title}\" has no text in docs/roadmap/" for title in sorted(heads - titles)]
+    problems += [f"docs/roadmap/{name}: \"{title}\" has no head in ROADMAP.md" for name, title in dated if title not in heads]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md and docs/roadmap/ do not have the same pieces of work:\n  " + "\n  ".join(problems))
+
+
+
+def check_texts(groups, since, texts):
+    """The heads of ROADMAP.md against docs/roadmap/, which has the full text
+    of each piece of work, as {file name: text}: stops the build when a head
+    has no text there, and when a text in the file of a month has no head."""
+    codes, titles, dated = set(), set(), []
+    for name, text in sorted(texts.items()):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            code = re.match(r"- \[(?:x| )\] \*\*(M\w+) ", line)
+            head = " ".join(part.strip() for part in lines[n:n + 3]) if line.startswith("- **") else ""
+            entry = re.match(r"- \*\*(.+?)\*\*( \(\d{4}-\d\d-\d\d, )?", head)
+            if code:
+                codes.add(code.group(1))
+            if entry:
+                titles.add(entry.group(1))
+                if entry.group(2) and re.fullmatch(r"\d{4}-\d\d\.md", name):
+                    dated.append((name, entry.group(1)))
+    heads = {title for title, *_ in since}
+    problems = [f"the milestone {code} has no text in docs/roadmap/" for _, group in groups for code, *_ in group if code not in codes]
+    problems += [f"\"{title}\" has no text in docs/roadmap/" for title in sorted(heads - titles)]
+    problems += [f"docs/roadmap/{name}: \"{title}\" has no head in ROADMAP.md" for name, title in dated if title not in heads]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md and docs/roadmap/ do not have the same pieces of work:\n  " + "\n  ".join(problems))
+
+
+
+def check_texts(groups, since, texts):
+    """The heads of ROADMAP.md against docs/roadmap/, which has the full text
+    of each piece of work, as {file name: text}: stops the build when a head
+    has no text there, and when a text in the file of a month has no head."""
+    codes, titles, dated = set(), set(), []
+    for name, text in sorted(texts.items()):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            code = re.match(r"- \[(?:x| )\] \*\*(M\w+) ", line)
+            head = " ".join(part.strip() for part in lines[n:n + 3]) if line.startswith("- **") else ""
+            entry = re.match(r"- \*\*(.+?)\*\*( \(\d{4}-\d\d-\d\d, )?", head)
+            if code:
+                codes.add(code.group(1))
+            if entry:
+                titles.add(entry.group(1))
+                if entry.group(2) and re.fullmatch(r"\d{4}-\d\d\.md", name):
+                    dated.append((name, entry.group(1)))
+    heads = {title for title, *_ in since}
+    problems = [f"the milestone {code} has no text in docs/roadmap/" for _, group in groups for code, *_ in group if code not in codes]
+    problems += [f"\"{title}\" has no text in docs/roadmap/" for title in sorted(heads - titles)]
+    problems += [f"docs/roadmap/{name}: \"{title}\" has no head in ROADMAP.md" for name, title in dated if title not in heads]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md and docs/roadmap/ do not have the same pieces of work:\n  " + "\n  ".join(problems))
+
+
+
+def check_texts(groups, since, texts):
+    """The heads of ROADMAP.md against docs/roadmap/, which has the full text
+    of each piece of work, as {file name: text}: stops the build when a head
+    has no text there, and when a text in the file of a month has no head."""
+    codes, titles, dated = set(), set(), []
+    for name, text in sorted(texts.items()):
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            code = re.match(r"- \[(?:x| )\] \*\*(M\w+) ", line)
+            head = " ".join(part.strip() for part in lines[n:n + 3]) if line.startswith("- **") else ""
+            entry = re.match(r"- \*\*(.+?)\*\*( \(\d{4}-\d\d-\d\d, )?", head)
+            if code:
+                codes.add(code.group(1))
+            if entry:
+                titles.add(entry.group(1))
+                if entry.group(2) and re.fullmatch(r"\d{4}-\d\d\.md", name):
+                    dated.append((name, entry.group(1)))
+    heads = {title for title, *_ in since}
+    problems = [f"the milestone {code} has no text in docs/roadmap/" for _, group in groups for code, *_ in group if code not in codes]
+    problems += [f"\"{title}\" has no text in docs/roadmap/" for title in sorted(heads - titles)]
+    problems += [f"docs/roadmap/{name}: \"{title}\" has no head in ROADMAP.md" for name, title in dated if title not in heads]
+    if problems:
+        sys.exit("site/build.py: ROADMAP.md and docs/roadmap/ do not have the same pieces of work:\n  " + "\n  ".join(problems))
+
+
 MONTHS = ("January", "February", "March", "April", "May", "June",
           "July", "August", "September", "October", "November", "December")
 
@@ -395,6 +555,18 @@ def main():
         sys.exit("site/build.py: could not find the milestone list in ROADMAP.md")
     if not since:
         sys.exit("site/build.py: could not find the list under \"Infrastructure, done\" in ROADMAP.md")
+    texts = os.path.join(ROOT, "docs", "roadmap")
+    check_texts(groups, since, {name: read("docs", "roadmap", name) for name in sorted(os.listdir(texts)) if name.endswith(".md")})
+    texts = os.path.join(ROOT, "docs", "roadmap")
+    check_texts(groups, since, {name: read("docs", "roadmap", name) for name in sorted(os.listdir(texts)) if name.endswith(".md")})
+    texts = os.path.join(ROOT, "docs", "roadmap")
+    check_texts(groups, since, {name: read("docs", "roadmap", name) for name in sorted(os.listdir(texts)) if name.endswith(".md")})
+    texts = os.path.join(ROOT, "docs", "roadmap")
+    check_texts(groups, since, {name: read("docs", "roadmap", name) for name in sorted(os.listdir(texts)) if name.endswith(".md")})
+    texts = os.path.join(ROOT, "docs", "roadmap")
+    check_texts(groups, since, {name: read("docs", "roadmap", name) for name in sorted(os.listdir(texts)) if name.endswith(".md")})
+    texts = os.path.join(ROOT, "docs", "roadmap")
+    check_texts(groups, since, {name: read("docs", "roadmap", name) for name in sorted(os.listdir(texts)) if name.endswith(".md")})
     font = load_font(read("fonts", "spleen-8x16.bdf"))
 
     version = re.search(r'#define CLARA_VERSION "([\d.]+)"', read("kernel", "kernel.h"))

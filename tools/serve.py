@@ -24,10 +24,20 @@ The IRC server is for the IRC client (lisp/violet.lisp). It knows the
 person who connects, julio, who greets that person in each channel, and
 echo, who says each message again. It answers these lines:
 
+    PASS <password>         before NICK: "let me in" is right, and the welcome
+                            then has a notice that says so; a different one ends
+                            the connection (464)
+    CAP REQ :sasl           CAP ACK, and the welcome waits for CAP END
+    AUTHENTICATE PLAIN      "AUTHENTICATE +", and then the Base64 of julio, julio
+                            and "s3cret pässword" signs in (900, 903); other
+                            words do not (904)
     NICK <name>, USER ...   the welcome (001) and a PING
     PING <text>             PONG
     JOIN <channel>          the join, the topic (332), the names (353, 366), and a message from julio
     PRIVMSG <target> :<t>   the same text from echo, to the same target
+    ASK <request>           a CTCP request from julio to the client
+    NOTICE julio :<answer>  julio says the CTCP answer again, without its marks
+    LATIN                   a notice in Latin-1, which is not UTF-8, and a notice after it
     FLOOD <n>               n notices, "line <i> of <n>"
     QUIT                    ERROR, and the end of the connection, which TLS says
 
@@ -62,6 +72,7 @@ that comes that way begins with its length, in two bytes, where a
 request of HTTP's begins with a word, and the web server tells the two
 apart by that. That is all of DNS that it knows.
 """
+import base64
 import http.server
 import os
 import socket
@@ -199,8 +210,16 @@ class Talk(socketserver.StreamRequestHandler):
         self.wfile.write(b"".join(line.encode("utf-8") + b"\r\n" for line in lines))
         self.wfile.flush()
 
+    def welcome(self, nick, passed):
+        self.say(":irc.test 001 %s :Welcome to the IRC server of the rig, %s" % (nick, nick), "PING :rig")
+        if passed:
+            self.say(":irc.test NOTICE %s :the password of the server was right" % nick)
+
     def handle(self):
         nick = "*"
+        passed = False          # the password of the server was right
+        waiting = False         # the welcome waits for CAP END
+        user = False            # USER came
         try:
             for raw in self.rfile:
                 line = raw.decode("utf-8", "replace").rstrip("\r\n")
@@ -208,10 +227,47 @@ class Talk(socketserver.StreamRequestHandler):
                 sys.stderr.flush()
                 command, _, rest = line.partition(" ")
                 command = command.upper()
-                if command == "NICK":
+                if command == "PASS":
+                    if nick != "*" or user:
+                        self.say(":irc.test 462 %s :PASS comes before NICK and USER" % nick)
+                    elif (rest[1:] if rest.startswith(":") else rest) == "let me in":
+                        passed = True
+                    else:
+                        self.say(":irc.test 464 * :Password incorrect", "ERROR :Closing link")
+                        break
+                elif command == "CAP":
+                    sub, _, caps = rest.partition(" ")
+                    sub = sub.upper()
+                    if sub == "REQ":
+                        caps = caps.lstrip(":")
+                        if caps == "sasl":
+                            waiting = True
+                            self.say(":irc.test CAP * ACK :sasl")
+                        else:
+                            self.say(":irc.test CAP * NAK :" + caps)
+                    elif sub == "END":
+                        waiting = False
+                        if user:
+                            self.welcome(nick, passed)
+                elif command == "AUTHENTICATE":
+                    if rest == "PLAIN":
+                        self.say("AUTHENTICATE +")
+                    else:
+                        try:
+                            words = base64.b64decode(rest, validate=True).split(b"\0")
+                        except ValueError:
+                            words = []
+                        if words == [b"julio", b"julio", "s3cret pässword".encode("utf-8")]:
+                            self.say(":irc.test 900 %s %s!u@rig julio :You are now logged in as julio" % (nick, nick),
+                                     ":irc.test 903 %s :SASL authentication successful" % nick)
+                        else:
+                            self.say(":irc.test 904 %s :SASL authentication failed" % nick)
+                elif command == "NICK":
                     nick = rest.lstrip(":")
                 elif command == "USER":
-                    self.say(":irc.test 001 %s :Welcome to the IRC server of the rig, %s" % (nick, nick), "PING :rig")
+                    user = True
+                    if not waiting:
+                        self.welcome(nick, passed)
                 elif command == "PING":
                     self.say(":irc.test PONG irc.test " + rest)
                 elif command == "JOIN":
@@ -223,6 +279,15 @@ class Talk(socketserver.StreamRequestHandler):
                 elif command == "PRIVMSG":
                     target, _, text = rest.partition(" :")
                     self.say(":echo!e@rig PRIVMSG %s :you said: %s" % (target, text))
+                elif command == "ASK":
+                    self.say(":julio!j@rig PRIVMSG %s :\x01%s\x01" % (nick, rest))
+                elif command == "NOTICE":
+                    target, _, text = rest.partition(" :")
+                    if target == "julio" and text.startswith("\x01"):
+                        self.say(":julio!j@rig NOTICE %s :you answered: %s" % (nick, text.strip("\x01")))
+                elif command == "LATIN":
+                    self.wfile.write((":irc.test NOTICE %s :caf" % nick).encode("utf-8") + b"\xe9 au lait\r\n")
+                    self.say(":irc.test NOTICE %s :after the line in Latin-1" % nick)
                 elif command == "FLOOD":
                     count = int(rest)
                     self.say(*[":irc.test NOTICE %s :line %d of %d" % (nick, i, count) for i in range(count)])

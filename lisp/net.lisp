@@ -63,7 +63,7 @@
   (:use "COMMON-LISP")
   (:export "START" "UP" "ADDRESS" "ADDRESSES" "STATION" "RESOLVE" "PING" "FETCH" "FETCH-TEXT"
            "CONNECT" "WITH-CONNECTION" "SERVE" "STOP-SERVING" "SERVING"
-           "*PATIENCE*" "*AGAIN*" "*NAME-SERVER*" "*NAME-PORT*" "*IPV6*" "*SECURE*"))
+           "*PATIENCE*" "*AGAIN*" "*NAME-SERVER*" "*NAME-PORT*" "*IPV6*" "*SECURE*" "*LATIN-1*"))
 (in-package "CLARA.NET")
 
 (defstruct card
@@ -2231,13 +2231,29 @@
         (return at))
       (setq at (1+ at)))))
 
+;; True when READ-LINE of a connection gives a line that is not UTF-8 as
+;; Latin-1, where each byte is one character. When it is NIL, READ-LINE
+;; signals an error for such a line, and the next READ-LINE reads the line
+;; after it.
+(defvar *latin-1* nil)
+
+;; The BYTES bytes at FROM as a text of Latin-1.
+(defun latin-1 (from bytes)
+  (let ((text (make-string bytes)))
+    (dotimes (i bytes)
+      (setf (char text i) (code-char (clara.unsafe:memory-8 (+ from i)))))
+    text))
+
 ;; The next BYTES bytes that were not read, as a text, without the byte 13
 ;; that the lines of the Internet's protocols have before their end; and
 ;; they are read, with SKIP bytes more. With the connection's lock.
 (defun take-line (connection bytes skip)
   (let* ((from (+ (connection-memory connection) (connection-taken connection)))
          (length (if (and (> bytes 0) (= (clara.unsafe:memory-8 (+ from bytes -1)) 13)) (1- bytes) bytes))
-         (line (if (= length 0) "" (ignore-errors (clara.unsafe:memory-string from length)))))
+         (line (if (= length 0)
+                   ""
+                   (or (ignore-errors (clara.unsafe:memory-string from length))
+                       (and *latin-1* (latin-1 from length))))))
     (advance connection (+ bytes skip))
     (or line
         (error "~A sent a line that is no text: it is not UTF-8" (address-text (connection-to connection))))))
@@ -2501,16 +2517,18 @@
 (defvar *line-end* (format nil "~A~A" (code-char 13) (code-char 10)))
 
 ;; Where the head of an answer ends, when all of it has arrived: after the
-;; first empty line. NIL until then.
+;; first empty line. NIL until then. The second value is where the next
+;; look begins, by what this look saw (issue #248): what arrives after it
+;; is looked at the next time, the end of the head too.
 (defun head-end (connection from)
   (clara:with-lock-held ((connection-lock connection))
     (let ((memory (connection-memory connection)) (held (said connection)))
       (loop
         (when (> (+ from 4) held)
-          (return nil))
+          (return (values nil from)))
         (when (and (= (one (+ memory from)) 13) (= (one (+ memory from 1)) 10)
                    (= (one (+ memory from 2)) 13) (= (one (+ memory from 3)) 10))
-          (return (+ from 4)))
+          (return (values (+ from 4) from)))
         (setq from (1+ from))))))
 
 ;; The lines of a text that ends its lines the way HTTP does.
@@ -2621,8 +2639,11 @@
                  (let ((from 0) (end nil))
                    (wait-for connection
                              (lambda ()
-                               (setq end (head-end connection from)
-                                     from (max 0 (- (said connection) 3)))
+                               ;; The next look begins where this one stopped, so it also looks at what
+                               ;; arrived during this one.
+                               (multiple-value-bind (found next) (head-end connection from)
+                                 (setq end found
+                                       from next))
                                (when (and (null end) (> (said connection) 16384))
                                  (error "~A answers with a head that does not end" host))
                                end))

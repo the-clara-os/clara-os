@@ -901,6 +901,79 @@
                      "home: what was defined could not be written down in ~A: ~A")
                  (home-file "defined.lisp") condition)))))))
 
+;;; The lines that were typed
+;;;
+;;; The lines that the arrows bring back at the prompt of a REPL are
+;;; written down in /home/history.txt as they are read (lisp/terminal.lisp
+;;; says what the file holds, issue #168), and every start gives the world
+;;; the lines that the file has. So a world that a newer system made of the
+;;; files has them, and a world after a machine that stopped without a
+;;; shutdown has the ones that were read after it was saved. A line is
+;;; added at the end of the file, which takes only its own bytes to the
+;;; disk (CLARA.FAT::ADD-TO-FILE); the whole file is written when the lines
+;;; are set, when a start finds more than are kept, and when the file is not
+;;; as this start left it. That it cannot be written is said once in a
+;;; start, and the prompt goes on.
+
+(defvar *lines-written* nil) ; how many bytes the file has as this start wrote it last, and what the volume counted then
+(defvar *lines-said* nil)    ; that the file could not be written was said in this start
+
+(defun lines-file ()
+  (home-file "history.txt"))
+
+;; The memory that TEXT is in, as UTF-8, INSIDE bytes from its start, and
+;; how many bytes the text is: FUNCTION is called with the memory and the
+;; number of bytes.
+(defun with-text-memory (text inside function)
+  (let* ((bytes (clara.unsafe:string-bytes text))
+         (pages (max 1 (floor (+ inside bytes 4095) 4096)))
+         (memory (clara.unsafe:allocate-memory pages)))
+    (unwind-protect
+         (progn
+           (clara.unsafe:string-memory text (+ memory inside))
+           (funcall function memory bytes))
+      (clara.unsafe:free-memory memory pages))))
+
+;; From a terminal: TEXT is the end of history.txt, or with WHOLE all of it.
+(defun write-lines (text whole)
+  (when *boot-volume*
+    (handler-case
+        (on-volume (*boot-volume*)
+          (let* ((name (lines-file)) (written *lines-written*)
+                 (added (and written (not whole)
+                             (with-text-memory text (mod (car written) 512)
+                               (lambda (memory bytes)
+                                 (let ((count (clara.fat::add-to-file name memory (+ (car written) bytes) (car written)
+                                                                      (cdr written))))
+                                   (and count (cons (+ (car written) bytes) count))))))))
+            (setq *lines-written* nil)
+            (setq *lines-written*
+                  (or added
+                      (let ((all (if (or whole (not (there-p (home) "history.txt")))
+                                     text
+                                     (concatenate 'string (clara.fat:file-text name) text))))
+                        (with-text-memory all 0
+                          (lambda (memory bytes)
+                            (cons bytes (nth-value 1 (clara.fat::write-counted name memory bytes))))))))))
+      (error (condition)
+        (setq *lines-written* nil)
+        (unless *lines-said*
+          (setq *lines-said* t)
+          (say "home: the lines that were typed could not be written down in ~A: ~A" (lines-file) condition))))))
+
+;; A start gives the world the lines of the file (CLARA.TERMINAL::LINES-TAKEN).
+(defun take-lines ()
+  (setq *lines-written* nil
+        *lines-said* nil)
+  (if (home-has "history.txt")
+      ;; A file that cannot be read now is left as it is.
+      (let ((text (ignore-errors (on-volume (*boot-volume*) (clara.fat:file-text (lines-file))))))
+        (when text
+          (clara.terminal::lines-taken text)))
+      (clara.terminal::lines-taken nil)))
+
+(setq clara.terminal::*keeper* #'write-lines)
+
 ;; The beginning of a text, on one line, for a report, whose lines stay
 ;; under a hundred characters with what stands before it.
 (defun brief (text)
@@ -1890,6 +1963,7 @@
       (if (>= (state :starts) 2)
           (make-bare-world)
           (make-world)))
+    (take-lines)
     (came-to-prompt)
     ;; A saved world that has come this far was not why a start before it did not.
     (when (state :resumed)

@@ -2,6 +2,13 @@
 #<PACKAGE "COMMON-LISP-USER">
 > (defun long () (values (cl::%room)))                                   ; how long the heap is, in KiB
 LONG
+> (let ((asked 0))                                                       ; the bar's clock stops: at the turn of a
+    (setq clara.windows:*clock*                                          ; minute the bar draws a digit that it had
+          (lambda (moment) (declare (ignore moment)) (incf asked) nil))  ; not drawn, and the font keeps that glyph,
+    (loop (when (> asked 1) (return)) (sleep 0.1))                       ; at the end of a heap that a fill made long.
+    (setq clara.windows:*clock* nil)                                     ; Once the clock's thread has asked twice,
+    (list (> asked 1) clara.windows::*time*))                            ; the bar has been drawn without the clock.
+(T NIL)
 > (defvar *short* (progn (cl::%collect) (long)))
 *SHORT*
 > (progn (make-array 2000000) nil)                                       ; 16 MiB that nothing holds, and then an object that stays:

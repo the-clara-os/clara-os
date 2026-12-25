@@ -442,14 +442,18 @@
 ;; it is now and with how many of its characters stand before the cursor.
 ;; Only such a line has a cursor that moves. What is typed goes in where
 ;; the cursor stands, Backspace takes out the character before it, and
-;; Delete the one that it stands at. Without ECHO the cursor is the end of
-;; the line, where there is nothing to take out but the last character:
-;; Delete does that there like Backspace, being what the Backspace key of a
-;; terminal on the serial port sends.
+;; Delete the one that it stands at. At the end of the line, where there
+;; is no such character, Delete takes out the last one, as Backspace does
+;; (issue #319). Without ECHO the cursor is always the end of the line:
+;; Delete is Backspace there, being what the Backspace key of a terminal
+;; on the serial port sends.
 ;;
 ;; A key that types no character means nothing to a line, unless RECALL
-;; says otherwise: when there is one, it is called with the code of such a
-;; key, with the line as it is and with how many of its characters stand
+;; says otherwise; and where the line echoes for itself, neither does a
+;; control character that is no key of the line's, such as Ctrl-K (issue
+;; #320). On the serial port and at the first prompt such a character is
+;; dropped, as before. When there is a RECALL, it is called with the code
+;; of such a key, with the line as it is and with how many of its characters stand
 ;; before the cursor, and gives the line that is to stand in its place, and
 ;; as a second value how many characters of that one the cursor is to stand
 ;; behind; or NIL. With no second value, or one that is no place of the
@@ -480,20 +484,29 @@
     ;; The line is OTHER from now on, with AT of its characters before the
     ;; cursor. SAME of its first characters are the ones that the line began
     ;; with, which is what a stream needs to be told and no more.
-    (flet ((becomes (other at same)
-             (cond (echo
-                    (setq line other
-                          point at)
-                    (funcall echo line point))
-                   (t
-                    (dotimes (i (- (length line) same))
-                      (write-string *rubout* stream))
-                    (cond ((= (1+ same) (length other))
-                           (write-string (string (char other same)) stream))
-                          ((< same (length other))
-                           (write-string (subseq other same) stream)))
-                    (setq line other
-                          point (length other))))))
+    (labels ((becomes (other at same)
+               (cond (echo
+                      (setq line other
+                            point at)
+                      (funcall echo line point))
+                     (t
+                      (dotimes (i (- (length line) same))
+                        (write-string *rubout* stream))
+                      (cond ((= (1+ same) (length other))
+                             (write-string (string (char other same)) stream))
+                            ((< same (length other))
+                             (write-string (subseq other same) stream)))
+                      (setq line other
+                            point (length other)))))
+             ;; RECALL is asked about the key with this code.
+             (asks (code)
+               (when recall
+                 (multiple-value-bind (other at) (funcall recall code line point)
+                   (when other
+                     (let ((typed (if (eq other line) line (typeable other))))
+                       (becomes typed
+                                (if (and (integerp at) (<= 0 at (length typed))) at (length typed))
+                                (if echo 0 (alike line typed)))))))))
       (when (and echo (stringp begin) (plusp (length begin)))
         (becomes begin (length begin) 0))
       (loop
@@ -508,32 +521,29 @@
                  (write-string "^C" stream)
                  (write-string (string #\Newline) stream)
                  (error 'clara:keyboard-interrupt))
-                ((or (= code 8) (and (= code 127) (not echo)))
+                ((or (= code 8) (and (= code 127) (or (not echo) (= point (length line)))))
                  (when (plusp point)
                    (becomes (if (= point (length line))
                                 (subseq line 0 (1- point))
                                 (taken-out line (1- point)))
                             (1- point) (1- point))))
                 ((= code 127)
-                 (when (< point (length line))
-                   (becomes (taken-out line point) point point)))
+                 (becomes (taken-out line point) point point))
                 ((>= code char-code-limit)
-                 (when recall
-                   (multiple-value-bind (other at) (funcall recall code line point)
-                     (when other
-                       (let ((typed (if (eq other line) line (typeable other))))
-                         (becomes typed
-                                  (if (and (integerp at) (<= 0 at (length typed))) at (length typed))
-                                  (if echo 0 (alike line typed))))))))
+                 (asks code))
                 (t
                  ;; What TYPED-CHARACTER says, said here: this is done for every key.
                  (let ((character (cond ((= code 9) #\Space)
                                         ((>= code 32) (code-char code)))))
-                   (when (and character (< (length line) +line-limit+))
-                     (becomes (if (= point (length line))
-                                  (concatenate 'string line (string character))
-                                  (put-in line point character))
-                              (1+ point) point))))))))))
+                   (if character
+                       (when (< (length line) +line-limit+)
+                         (becomes (if (= point (length line))
+                                      (concatenate 'string line (string character))
+                                      (put-in line point character))
+                                  (1+ point) point))
+                       ;; A control character is a key of a window's, which echoes for itself.
+                       (when echo
+                         (asks code)))))))))))
 
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming. While a line is being read, Ctrl-C is a byte like the others,

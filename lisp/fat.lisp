@@ -78,7 +78,8 @@
   cached           ;   from this sector of the table on, or NIL;
   changed          ;   they have been written to, and the disk has not
   (next 2)         ; the cluster at which the next search for a free one begins
-  (stamp 0))       ; how many times a directory of the volume was written to: ADD-TO-FILE goes by it
+  (stamp 0)        ; how many times a directory of the volume was written to: ADD-TO-FILE goes by it
+  gone)            ; its disk was taken away while the machine ran
 
 (defstruct entry
   name             ; its name: the long one, when it has one
@@ -91,7 +92,8 @@
   day              ; when it was written, as the entry has it: the day,
   time)            ;   and the time of that day
 
-(defvar *volumes* nil) ; the volumes that START found, in the order of their disks
+(defvar *volumes* nil) ; the volumes that START found, in the order of their disks, and the ones that came since
+(defvar *numbered* nil) ; the same, and the ones that are gone, in the order of their numbers
 (defvar *volume* nil)  ; the one that names are looked up on
 (defvar *image-volume* nil) ; the one that a world is saved on, which the machine was started from: lisp/system.lisp says which
 
@@ -969,10 +971,34 @@
   (find-parts volume (name-parts name)))
 
 ;; The volume that a name says it is on, by its number: one of those that
-;; START found, or NIL when there are not that many.
+;; START found or that came since, or NIL when there are not that many. A
+;; volume keeps its number when another one goes, and the number of a
+;; volume that is gone is not given again until the next start: a name
+;; that says 3: is never another volume's than it was. So a volume that
+;; is gone can come back here, which says so (VOLUME-GONE).
 (defun numbered-volume (name)
   (let ((number (volume-number name)))
-    (and (> number 0) (nth (1- number) *volumes*))))
+    (and (> number 0) (nth (1- number) *numbered*))))
+
+;; The numbers of the volumes that there are, in words.
+(defun numbers-text ()
+  (let ((numbers nil) (number 0))
+    (dolist (volume *numbered*)
+      (setq number (1+ number))
+      (unless (volume-gone volume)
+        (setq numbers (cons number numbers))))
+    (setq numbers (reverse numbers))
+    (cond ((null numbers) "no disk has a volume that is known here")
+          ((null (cdr numbers)) (format nil "this machine has one, ~D:" (car numbers)))
+          ((= (car (last numbers)) (length numbers)) (format nil "this machine has 1: to ~D:" (length numbers)))
+          (t (let ((text (format nil "this machine has ~D:" (car numbers))))
+               (do ((rest (cdr numbers) (cdr rest)))
+                   ((null rest) text)
+                 (setq text (format nil "~A~A~D:" text (if (cdr rest) ", " " and ") (car rest)))))))))
+
+;; What is said of a volume whose disk was taken away.
+(defun gone-error (what volume)
+  (error "~A is gone: its disk ~A was taken away" what (clara.disk:disk-name (volume-disk volume))))
 
 ;; The volume that a name is looked up on: the one that the name says, when
 ;; it says one, and otherwise, or with no name, the one that names are
@@ -980,19 +1006,23 @@
 ;; START found. A volume that a variable has kept from an earlier start, in
 ;; a world that was saved, knows the disk and the page frame of that time,
 ;; which are somebody else's by now, so no name is looked up on it, nor on
-;; what is no volume at all.
+;; what is no volume at all, nor on a volume whose disk was taken away
+;; (issue #346): each is an error that says which of these it is.
 (defun the-volume (&optional name)
   (let ((volume *volume*))
     (cond ((and (stringp name) (volume-prefix name))
-           (or (numbered-volume name)
-               (error "there is no volume for ~A: ~A" name
-                      (cond ((null *volumes*) "no disk has a volume that is known here")
-                            ((null (cdr *volumes*)) "this machine has one, 1:")
-                            (t (format nil "this machine has 1: to ~D:" (length *volumes*)))))))
+           (let ((numbered (numbered-volume name)))
+             (cond ((null numbered)
+                    (error "there is no volume for ~A: ~A" name (numbers-text)))
+                   ((volume-gone numbered)
+                    (gone-error (format nil "the volume ~A" (subseq name 0 (volume-prefix name))) numbered))
+                   (t numbered))))
           ((null volume)
            (error "there are no files: no disk has a volume that is known here"))
           ((member volume *volumes*)
            volume)
+          ((and (volume-p volume) (volume-gone volume))
+           (gone-error "the volume in CLARA.FAT:*VOLUME*" volume))
           ((volume-p volume)
            (error "the volume in CLARA.FAT:*VOLUME* is from an earlier start; (clara.fat:volumes) has this start's"))
           (t
@@ -1013,10 +1043,12 @@
 
 ;; The same as names, a directory's with a slash at its end; NIL when
 ;; there is no such directory, or no volume of the number that the name
-;; begins with.
+;; begins with, and an error for a volume that is gone.
 (defun names (name)
   (let ((volume (if (and (stringp name) (volume-prefix name))
-                    (numbered-volume name)
+                    (let ((numbered (numbered-volume name)))
+                      ;; A volume that is gone is an error that says so.
+                      (if (and numbered (volume-gone numbered)) (the-volume name) numbered))
                     (and *volume* (the-volume)))))
     (when volume
       (clara:with-lock-held ((volume-lock volume))
@@ -1181,13 +1213,18 @@
 (defun write-counted (name address size)
   (put-file (the-volume name) name address size nil))
 
-;; A file grows. The file of that name has KEPT bytes, which stay as they
-;; are, and the bytes from there up to SIZE come after them. Those are in
-;; the memory at ADDRESS, which is page frames, (mod KEPT 512) bytes in: the
-;; memory begins where a sector of the file begins, and the bytes of that
-;; sector which the file has already are read into it here. STAMP is what
-;; the volume counted when the caller wrote the file last: the second value
-;; of WRITE-COUNTED, or the value of this function.
+;; A file grows, or a part of it is written over, or both. The file of
+;; that name has KEPT bytes, and is to have SIZE. The bytes from FROM up
+;; to TO are new, and the others stay as they are: a file that only grows
+;; has FROM at KEPT and TO at SIZE, which is what is taken when they are
+;; not given. The new bytes are in the memory at ADDRESS, which is page
+;; frames, (mod FROM 512) bytes in: the memory begins where a sector of
+;; the file begins. The bytes of that sector before FROM, and those of
+;; the sector of TO after it, are read into it here from what the file
+;; has. So FROM is at most KEPT, and a file that grows is sent its new
+;; bytes to its end: TO is SIZE then. STAMP is what the volume counted
+;; when the caller wrote the file last: the second value of
+;; WRITE-COUNTED, or the value of this function.
 ;;
 ;; The value is the new count. It is NIL, and nothing is written, when the
 ;; file is not as the caller left it: somebody wrote to a directory of the
@@ -1197,14 +1234,19 @@
 ;;
 ;; A stream wrote its file whole each time that FORCE-OUTPUT was called.
 ;; A program that calls it after each of some thousand records wrote some
-;; thousand files, each longer than the last (issue #681).
+;; thousand files, each longer than the last (issue #681), and a stream
+;; that wrote over a part of its file, or that reads it as well, still
+;; did that (issue #687).
 ;;
-;; The new bytes go to the disk first, then their clusters come behind the
-;; last cluster of the file, and then the entry says the new size. A
-;; machine that stops on the way keeps the file as it was.
-(defun add-to-file (name address size kept stamp)
+;; The sectors of the new bytes go to the disk first, then new clusters
+;; come behind the last cluster of the file, and then the entry says the
+;; new size and when the file was written. A machine that stops on the
+;; way keeps the file as it was, but for the sectors that it wrote over.
+(defun add-to-file (name address size kept stamp &optional (from kept) (to size))
   (unless (and (integerp size) (integerp kept) (<= 0 kept size #xffffffff))
     (error "a file is 4294967295 bytes at most, and not ~S" size))
+  (unless (and (integerp from) (integerp to) (<= 0 from kept) (<= from to size) (or (= to size) (= size kept)))
+    (error "the bytes from ~S to ~S are not what changes in a file of ~D bytes that is to have ~D" from to kept size))
   (let ((volume (the-volume name)))
     (clara:with-lock-held ((volume-lock volume))
       (when (and stamp (eql stamp (volume-stamp volume)) (> kept 0))
@@ -1218,14 +1260,15 @@
                        (needed (floor (+ size each -1) each)))
                   (cond ((/= (length have) (floor (+ kept each -1) each))
                          nil)
-                        ((= size kept)
+                        ((= from to)
                          (volume-stamp volume))
                         (t
                          (let* ((more (free-clusters volume (- needed (length have))))
-                                (first (floor kept 512)) ; the sector of the file that the memory begins with
-                                (inside (mod kept 512))  ; how many bytes of it the file has
-                                (count (- (floor (+ size 511) 512) first))
-                                (rest (nthcdr (floor first sectors) (append have more)))
+                                (all (append have more))
+                                (first (floor from 512)) ; the sector of the file that the memory begins with
+                                (inside (mod from 512))  ; how many bytes of it stay as they are
+                                (count (- (floor (+ to 511) 512) first))
+                                (rest (nthcdr (floor first sectors) all))
                                 (within (mod first sectors))
                                 (place (+ (volume-data volume) (* (- (car rest) 2) sectors) within))
                                 (some (min count (- sectors within)))
@@ -1233,7 +1276,17 @@
                            (when (> inside 0)
                              (with-sectors (memory (volume-disk volume) place 1)
                                (clara.unsafe:copy-memory address memory inside)))
-                           ;; What is left of the cluster that the sector is in, and then whole clusters.
+                           ;; The bytes after TO in its sector, when the file has them.
+                           (when (and (< to kept) (> (mod to 512) 0))
+                             (let ((last (floor to 512)) (after (mod to 512)))
+                               (with-sectors (memory (volume-disk volume)
+                                                     (+ (volume-data volume)
+                                                        (* (- (nth (floor last sectors) all) 2) sectors)
+                                                        (mod last sectors))
+                                                     1)
+                                 (clara.unsafe:copy-memory (+ address (* 512 (- last first)) after) (+ memory after)
+                                                           (- 512 after)))))
+                           ;; What is left of the cluster that the first sector is in, and then whole clusters.
                            (clara.disk:write-sectors (volume-disk volume) place some address)
                            (write-clusters volume (cdr rest) (- count some) (+ address (* 512 some)))
                            (when more
@@ -1434,21 +1487,24 @@
 
 ;; What the language says of the volumes (CLARA:VOLUMES): for each, in the
 ;; order in which they were found, a list of the name of its first
-;; directory, "1:/" for the first, and what is known of it, a keyword and
+;; directory, "1:/" for the first, by its number, which a volume that is
+;; gone leaves out, and what is known of it, a keyword and
 ;; then what it says: :BYTES, how large its files can be together;
 ;; :STARTED-FROM, when the machine was started from it; :CURRENT, when it
 ;; is the one that a name is looked up on which does not say its volume;
 ;; and :READ-ONLY, when its disk cannot be written.
 (defun described ()
-  (let ((number 0))
-    (mapcar (lambda (volume)
-              (setq number (1+ number))
-              (append (list (format nil "~D:/" number)
-                            :bytes (* 512 (volume-clusters volume) (volume-cluster-sectors volume)))
-                      (if (eq volume *image-volume*) (list :started-from t) nil)
-                      (if (eq volume *volume*) (list :current t) nil)
-                      (if (clara.disk:disk-read-only (volume-disk volume)) (list :read-only t) nil)))
-            *volumes*)))
+  (let ((number 0) (said nil))
+    (dolist (volume *numbered*)
+      (setq number (1+ number))
+      (unless (volume-gone volume)
+        (setq said (cons (append (list (format nil "~D:/" number)
+                                       :bytes (* 512 (volume-clusters volume) (volume-cluster-sectors volume)))
+                                 (if (eq volume *image-volume*) (list :started-from t) nil)
+                                 (if (eq volume *volume*) (list :current t) nil)
+                                 (if (clara.disk:disk-read-only (volume-disk volume)) (list :read-only t) nil))
+                         said))))
+    (reverse said)))
 
 ;;; Starting
 
@@ -1468,17 +1524,20 @@
                   (clara.disk:disk-name disk) (volume-first volume)))
         (when (null volumes)
           (format t "files: the disk ~A has no volume that is known here~%" (clara.disk:disk-name disk)))
-        (setq *volumes* (append *volumes* volumes)))
+        (setq *volumes* (append *volumes* volumes)
+              *numbered* (append *numbered* volumes)))
     (error (condition)
       (format t "files: the disk ~A could not be looked at: ~A~%" (clara.disk:disk-name disk) condition))))
 
 ;; A disk was taken away while the machine ran, one of USB: its volumes are
 ;; no more. No lock is taken for it: this is the thread that a request of
 ;; the disk would wait for. A volume that names are looked up on stays
-;; what it was, and what is asked of it is an error that says so.
+;; what it was, and so does its number: what is asked of either is an
+;; error that says that the volume is gone with its disk (issue #346).
 (defun lose-disk (disk)
   (dolist (volume *volumes*)
     (when (eq (volume-disk volume) disk)
+      (setf (volume-gone volume) t)
       (format t "files: the volume on the disk ~A, from its sector ~D on, is gone~%"
               (clara.disk:disk-name disk) (volume-first volume))))
   (setq *volumes* (remove-if (lambda (volume) (eq (volume-disk volume) disk)) *volumes*)))
@@ -1488,6 +1547,7 @@
 ;; volume's. The volumes of a disk that arrives later come behind them.
 (defun start ()
   (setq *volumes* nil
+        *numbered* nil
         *volume* nil
         *image-volume* nil)
   (dolist (disk (clara.disk:disks))

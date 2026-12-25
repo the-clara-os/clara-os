@@ -27,3 +27,10 @@ files: the volume on the disk {{hub}}.3, from its sector 2048 on, is gone
 (OUT 4 4 3)
 > (mapcar (lambda (volume) (let ((clara.fat:*volume* volume)) (probe-file "written.txt"))) (cdr (clara.fat:volumes)))
 (#P"/written.txt" #P"/written.txt")
+> (list (handler-case (probe-file "4:/hello.txt") (error (condition) (format nil "~A" condition))) (mapcar #'car (clara:volumes)))
+("the volume 4: is gone: its disk {{hub}}.3 was taken away" ("1:/" "2:/" "3:/"))
+> (let ((disks (clara.disk:disks)) (volumes (clara.fat:volumes))) (with-output-to-string (*standard-output*)
+  (clara.input:start)) (list (equal disks (clara.disk:disks)) (equal volumes (clara.fat:volumes)) (mapcar
+  (lambda (volume) (let ((clara.fat:*volume* volume)) (with-open-file (in "hello.txt") (read-line in))))
+  (cdr (clara.fat:volumes)))))
+(T T ("A stick of USB." "A stick of USB."))

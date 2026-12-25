@@ -48,6 +48,7 @@
 (defvar *patience* 10000)  ; how many milliseconds a disk may take over a request
 (defvar *arrival* nil)     ; a function that is called with a disk that arrived while the machine ran,
 (defvar *departure* nil)   ; and one that is called with a disk that was taken away
+(defvar *bus* nil)         ; the devices of the PCI bus that START found the disks among
 
 (defun disks ()
   *disks*)
@@ -352,16 +353,76 @@
 (defun usb-arrived (device)
   (usb-found device t))
 
-;; A USB device was taken away: its disks are no more, and whoever takes
-;; disks is told. What is asked of one from then on is an error.
+;; A disk of USB is no more, and whoever takes disks is told. What is
+;; asked of it from then on is an error.
+(defun lose (disk)
+  (setf (disk-gone disk) t)
+  (setq *disks* (remove-if (lambda (other) (eq other disk)) *disks*))
+  (format t "disk: ~A has been taken away~%" (disk-name disk))
+  (when *departure*
+    (funcall *departure* disk)))
+
+;; A USB device was taken away, and its disks with it.
 (defun usb-departed (device)
   (dolist (disk *disks*)
     (when (and (disk-usb disk) (eq (clara.usb:interface-device (disk-usb disk)) device))
-      (setf (disk-gone disk) t)
-      (setq *disks* (remove-if (lambda (other) (eq other disk)) *disks*))
-      (format t "disk: ~A has been taken away~%" (disk-name disk))
-      (when *departure*
-        (funcall *departure* disk)))))
+      (lose disk))))
+
+;; A disk of USB is opened again, at the device that hangs where it hung:
+;; it is the disk that it was from then on, with the ways of that device,
+;; when it has as many sectors as it had. T then, and NIL when it is not
+;; the disk any more, or did not start.
+(defun reopen (disk device)
+  (let ((interface (find-if (lambda (interface) (= (clara.usb:interface-class interface) 8))
+                            (clara.usb:device-interfaces device))))
+    (when interface
+      (handler-case
+          (let ((new (clara.usb:in-turn device (lambda () (open-usb interface)))))
+            (cond ((= (disk-sectors new) (disk-sectors disk))
+                   (clara:with-lock-held ((disk-lock disk))
+                     (clara.unsafe:free-memory (disk-request disk) 1)
+                     (setf (disk-usb disk) (disk-usb new)
+                           (disk-in disk) (disk-in new)
+                           (disk-out disk) (disk-out new)
+                           (disk-tag disk) (disk-tag new)
+                           (disk-request disk) (disk-request new)
+                           (disk-read-only disk) (disk-read-only new)
+                           (disk-flushes disk) (disk-flushes new)
+                           (disk-failed disk) nil))
+                   (describe-disk disk)
+                   t)
+                  (t
+                   (clara.unsafe:free-memory (disk-request new) 1)
+                   nil)))
+        (error (condition)
+          (format t "disk: ~A did not start: ~A~%" (clara.usb:device-place device) condition)
+          nil)))))
+
+;; The USB controllers have had another start, one that was typed at the
+;; prompt (CLARA.INPUT:START, issue #349): the disks of USB hang from
+;; controllers that are no longer at work. Each is opened again at the
+;; device that hangs where it hung, and stays the disk that it was, with
+;; its volumes. One that is not there any more is taken away, and a disk
+;; that was not there before arrives. CLARA.USB:START calls this when it
+;; is done (CLARA.USB:*AFTER-START*). At a start of the machine the
+;; controllers start before the disks, and START finds the disks of USB
+;; itself, so nothing is done here until START has been in this start of
+;; the machine. It says so by the list of the devices of the PCI bus that
+;; it found the disks among, which every start of the machine makes anew:
+;; a world that was saved holds the list of the start that saved it.
+(defun usb-again ()
+  (when (and *bus* (eq *bus* (clara.pci:devices)))
+    (let ((kept nil))
+      (dolist (disk *disks*)
+        (when (disk-usb disk)
+          (let ((device (find-if (lambda (device) (string= (clara.usb:device-place device) (disk-name disk)))
+                                 (clara.usb:devices))))
+            (if (and device (reopen disk device))
+                (setq kept (cons device kept))
+                (lose disk)))))
+      (dolist (device (clara.usb:devices))
+        (unless (member device kept)
+          (usb-found device t))))))
 
 (defun describe-disk (disk)
   (format t "disk: ~A has ~D sectors of 512 bytes, ~D MiB~A~%"
@@ -371,9 +432,12 @@
 ;; Find the disks among the PCI devices, and then the ones that hang from
 ;; the USB controllers, which have been started by now, and say what each
 ;; is. One that does not start is said, and left alone. From here on a
-;; disk of USB that is plugged in is found as it arrives.
+;; disk of USB that is plugged in is found as it arrives, and the disks of
+;; USB are found again after a start of the USB controllers that is typed
+;; at the prompt (USB-AGAIN).
 (defun start ()
-  (setq *disks* nil)
+  (setq *disks* nil
+        *bus* (clara.pci:devices))
   (dolist (pci (clara.pci:devices))
     (when (eql (clara.virtio:device-type pci) 2)
       (handler-case
@@ -383,6 +447,8 @@
         (error (condition)
           (format t "disk: ~A did not start: ~A~%" (clara.pci:location pci) condition)))))
   (clara.usb:take-devices :disk #'usb-arrived #'usb-departed t)
+  (unless (member 'usb-again clara.usb:*after-start*)
+    (setq clara.usb:*after-start* (append clara.usb:*after-start* (list 'usb-again))))
   (dolist (device (clara.usb:devices))
     (usb-found device nil))
   (when (null *disks*)

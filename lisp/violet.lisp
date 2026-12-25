@@ -7,7 +7,10 @@
 ;;;;
 ;;;; TLS protects the connection (CLARA.NET:CONNECT with :SECURE), at the
 ;;;; port 6697. Violet connects without TLS only to the servers that
-;;;; *PLAIN* names, at the port 6667.
+;;;; *PLAIN* names, at the port 6667. A password goes only through TLS:
+;;;; the password of a server (PASS) and the one of an account (SASL
+;;;; PLAIN). You type it in the last row, which shows a star for each
+;;;; character, and Violet overwrites the characters when the sign-in ends.
 ;;;;
 ;;;; The file has four parts: the lines of IRC, the conversations, the
 ;;;; connection, and the window. A second thread opens the connection and
@@ -20,7 +23,7 @@
 
 (defpackage "CLARA.VIOLET"
   (:use "COMMON-LISP")
-  (:export "VIOLET" "*NICKNAME*" "*PLAIN*"))
+  (:export "VIOLET" "*NICKNAME*" "*PLAIN*" "*ACCOUNT*" "*ANSWERS*"))
 (in-package "CLARA.VIOLET")
 
 ;; The nickname that Violet asks a server for.
@@ -30,6 +33,15 @@
 ;; for all servers. Without TLS, each machine on the way can read and
 ;; change the conversation.
 (defvar *plain* nil)
+
+;; The account that Violet signs in to with SASL at each connection, or
+;; NIL for none. /connect asks for its password.
+(defvar *account* nil)
+
+;; The CTCP requests that Violet answers: "PING", "VERSION" and "TIME" are
+;; the ones that it knows. An answer tells the other person something
+;; about this machine.
+(defvar *answers* (list "PING" "VERSION"))
 
 ;; The time in milliseconds that a server can be silent before Violet
 ;; gives the connection up, and the time of silence after which Violet
@@ -206,6 +218,7 @@
   talks           ; the conversations, the one of the server first
   current         ; the conversation that the window shows
   (entry "")      ; the line that you type
+  (cursor 0)      ; the place in that line where a typed character goes
   history         ; the lines that you typed before, the newest first
   recall          ; the place in that list of the line that the entry shows, or NIL
   link            ; the connection, or NIL
@@ -217,6 +230,15 @@
   inbox           ; what the reading threads found, the newest first: (link kind text)
   (heard 0)       ; the moment when the server said something last
   asked           ; Violet asked the server for a sign of life, and has no answer yet
+  questions       ; the passwords that the last row asks for still: (kind words) for each, the next first
+  pending         ; the connection that waits for those answers: (host port account pass secret)
+  (hidden (make-string 300 :initial-element #\Space)) ; the characters of the password that you type
+  (count 0)       ; the number of those characters
+  pass            ; the password of the server, until the connection sends it
+  account         ; the account of the sign-in with SASL
+  secret          ; the password of that account, until the sign-in ends
+  signing         ; T while the sign-in with SASL goes on
+  answered        ; the moment of the last answer to a CTCP request, or NIL
   done)           ; the window is to close
 
 (defun server-talk (client)
@@ -280,9 +302,9 @@
 ;; The reading thread: it opens the connection of LINK and reads the lines
 ;; of the server until the connection ends. The connection has the usual
 ;; time to open (CLARA.NET:*PATIENCE*). After that, the server can be
-;; silent for as long as *SILENCE* says. READ-LINE signals an error for a
-;; line that is not UTF-8 and then goes on to the next line, so the thread
-;; reports such a line and reads on.
+;; silent for as long as *SILENCE* says. IRC has no rule for the
+;; encoding of a line: a line that is not UTF-8 comes as Latin-1, where
+;; each byte is one character (CLARA.NET:*LATIN-1*).
 (defun read-link (client link)
   (handler-case
       (let ((stream (clara.net:connect (link-host link) (link-port link) :secure (link-secure link))))
@@ -291,20 +313,30 @@
                (ignore-errors (close stream)))
               (t
                (put client link :open)
-               (let ((clara.net:*patience* *silence*))
+               (let ((clara.net:*patience* *silence*) (clara.net:*latin-1* t))
                  (loop
-                   (let ((line (handler-case (read-line stream nil nil)
-                                 (error (condition)
-                                   (if (search "is not UTF-8" (format nil "~A" condition))
-                                       :unreadable
-                                       (error condition))))))
+                   (let ((line (read-line stream nil nil)))
                      (cond ((null line)
                             (put client link :end)
                             (return))
-                           ((eq line :unreadable) (put client link :unreadable))
                            (t (put client link :line line)))))))))
     (serious-condition (condition)
       (put client link :lost (format nil "~A" condition)))))
+
+;; STRING, when there is one, has spaces in the place of its characters:
+;; a password is not in it any more.
+(defun wipe (string)
+  (when (stringp string)
+    (fill string #\Space))
+  nil)
+
+;; Violet has no more use for the passwords of the connection.
+(defun forget-secrets (client)
+  (wipe (client-pass client))
+  (wipe (client-secret client))
+  (setf (client-pass client) nil
+        (client-secret client) nil
+        (client-signing client) nil))
 
 ;; The connection is of no more use: its stream closes. A thread of its
 ;; own does that, because the close of a TLS connection waits for the
@@ -312,6 +344,7 @@
 (defun drop-link (client)
   (let ((link (client-link client)))
     (when link
+      (forget-secrets client)
       (setf (link-dropped link) t
             (client-link client) nil
             (client-state client) nil
@@ -330,21 +363,28 @@
   (unless (eq (client-current client) (server-talk client))
     (add-line client (client-current client) (concatenate 'string "the connection ended: " words))))
 
-;; A line goes to the server. True when the connection took it.
-(defun send (client line)
-  (let* ((link (client-link client)) (stream (and link (link-stream link))))
-    (when stream
-      (handler-case
-          (progn
-            (write-string (concatenate 'string (remove-if (lambda (character)
-                                                            (and (< (char-code character) 32) (/= (char-code character) 1)))
-                                                          line)
-                                       (string (code-char 13)) (string (code-char 10)))
-                          stream)
-            t)
-        (serious-condition (condition)
-          (lost client (format nil "~A" condition))
-          nil)))))
+;; A line goes to the server. True when the connection took it. With
+;; SECRET, the line has a password in it: the line and the copies that
+;; are made of it here are wiped after that.
+(defun send (client line &optional secret)
+  (let* ((link (client-link client)) (stream (and link (link-stream link))) (clean nil) (out nil))
+    (unwind-protect
+         (when stream
+           (setq clean (remove-if (lambda (character)
+                                    (and (< (char-code character) 32) (/= (char-code character) 1)))
+                                  line)
+                 out (concatenate 'string clean (string (code-char 13)) (string (code-char 10))))
+           (handler-case
+               (progn
+                 (write-string out stream)
+                 t)
+             (serious-condition (condition)
+               (lost client (format nil "~A" condition))
+               nil)))
+      (when secret
+        (wipe line)
+        (wipe clean)
+        (wipe out)))))
 
 (defun plain-p (host)
   (or (eq *plain* t)
@@ -352,16 +392,26 @@
 
 ;; Violet connects to the server HOST: with TLS at the port 6697, or
 ;; without TLS at the port 6667 when *PLAIN* names the server. PORT is a
-;; different port.
-(defun connect (client host port)
+;; different port. PASS is the password of the server, and SECRET the
+;; password of ACCOUNT, for the sign-in with SASL: each is a string or
+;; NIL, and Violet wipes it when it has no more use for it.
+(defun connect (client host port &optional pass account secret)
   (when (client-link client)
     (send client "QUIT :Violet, the IRC client of ClaraOS")
     (drop-link client))
   (let* ((plain (plain-p host)) (port (or port (if plain 6667 6697)))
          (link (make-link :host host :port port :secure (not plain))))
+    (when plain
+      ;; a password goes only through TLS: the command refused it already
+      (setq pass (wipe pass)
+            secret (wipe secret)))
     (setf (client-link client) link
           (client-state client) :connecting
-          (client-nick client) (client-wanted client))
+          (client-nick client) (client-wanted client)
+          (client-pass client) pass
+          (client-account client) account
+          (client-secret client) secret
+          (client-signing client) nil)
     (add-line client (server-talk client)
               (format nil "Violet connects to ~A at the port ~D, ~A" host port
                       (if plain "without TLS: each machine on the way can read the conversation" "with TLS")))
@@ -398,24 +448,136 @@
         (setq at (1+ to))))
     (reverse names)))
 
+;;; The sign-in
+;;;
+;;; With a password of the server, the first line to the server is PASS.
+;;; With an account, Violet asks for SASL before NICK and USER (CAP REQ),
+;;; and the server waits for CAP END before it says that it knows you.
+;;; SASL PLAIN sends the account twice and the password, each after a
+;;; byte 0, in Base64.
+
+;; The bytes of TEXT in UTF-8, in a vector.
+(defun octets (text)
+  (let ((count 0))
+    (dotimes (i (length text))
+      (setq count (+ count (bytes-of (char text i)))))
+    (let ((bytes (make-array count)) (at 0))
+      (flet ((out (byte)
+               (setf (aref bytes at) byte)
+               (setq at (1+ at))))
+        (dotimes (i (length text))
+          (let ((code (char-code (char text i))))
+            (cond ((< code #x80) (out code))
+                  ((< code #x800)
+                   (out (logior #xc0 (ash code -6))))
+                  ((< code #x10000)
+                   (out (logior #xe0 (ash code -12)))
+                   (out (logior #x80 (logand (ash code -6) #x3f))))
+                  (t
+                   (out (logior #xf0 (ash code -18)))
+                   (out (logior #x80 (logand (ash code -12) #x3f)))
+                   (out (logior #x80 (logand (ash code -6) #x3f)))))
+            (when (>= code #x80)
+              (out (logior #x80 (logand code #x3f)))))))
+      bytes)))
+
+;; BYTES, a vector, in Base64.
+(defun base64 (bytes)
+  (let* ((letters "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+         (count (length bytes))
+         (out (make-string (* 4 (floor (+ count 2) 3)) :initial-element #\=))
+         (at 0) (from 0))
+    (loop
+      (when (>= from count)
+        (return))
+      (let* ((left (- count from))
+             (number (logior (ash (aref bytes from) 16)
+                             (if (> left 1) (ash (aref bytes (+ from 1)) 8) 0)
+                             (if (> left 2) (aref bytes (+ from 2)) 0))))
+        (setf (char out at) (char letters (logand (ash number -18) 63))
+              (char out (+ at 1)) (char letters (logand (ash number -12) 63)))
+        (when (> left 1)
+          (setf (char out (+ at 2)) (char letters (logand (ash number -6) 63))))
+        (when (> left 2)
+          (setf (char out (+ at 3)) (char letters (logand number 63))))
+        (setq at (+ at 4)
+              from (+ from 3))))
+    out))
+
+;; The sign-in with SASL ends: Violet tells the server so, and forgets the
+;; password. With WORDS, the sign-in failed, and the conversation of the
+;; server says why.
+(defun end-sign-in (client &optional words)
+  (when words
+    (add-line client (server-talk client) (concatenate 'string words ": Violet goes on without the sign-in")))
+  (wipe (client-secret client))
+  (setf (client-secret client) nil
+        (client-signing client) nil)
+  (send client "CAP END"))
+
+;; The server asks for the account and its password: they go in lines of
+;; 400 characters at most, and a line of exactly 400 has "+" after it.
+(defun send-secret (client)
+  (let* ((account (client-account client)) (zero (string (code-char 0)))
+         (whole (concatenate 'string account zero account zero (client-secret client)))
+         (bytes (octets whole)) (text (base64 bytes)) (from 0) (end (length text)))
+    (wipe whole)
+    (fill bytes 0)
+    (wipe (client-secret client))
+    (setf (client-secret client) nil)
+    (loop
+      (let* ((to (min end (+ from 400))) (piece (subseq text from to)))
+        (send client (concatenate 'string "AUTHENTICATE " piece) t)
+        (wipe piece)
+        (setq from to)
+        (when (>= from end)
+          (when (= (length piece) 400)
+            (send client "AUTHENTICATE +"))
+          (return))))
+    (wipe text)))
+
+;; The answer to a CTCP REQUEST of NICK, when *ANSWERS* names the request
+;; and Violet knows it: a NOTICE. True when the request is one to answer,
+;; also when Violet does not answer it, because it answered one less than
+;; a second ago.
+(defun answer-ctcp (client nick request)
+  (multiple-value-bind (name argument) (first-word request)
+    (let ((name (string-upcase name)) (now (now)))
+      (when (and (listp *answers*) (member name *answers* :test #'string-equal)
+                 (member name '("PING" "VERSION" "TIME") :test #'string=))
+        (when (or (null (client-answered client)) (>= (- now (client-answered client)) 1000))
+          (let ((answer (cond ((string= name "VERSION")
+                               (concatenate 'string "Violet on ClaraOS " (lisp-implementation-version)))
+                              ((string= name "PING") argument)
+                              (t (ignore-errors
+                                   (multiple-value-bind (second minute hour day month year) (get-decoded-time)
+                                     (format nil "~D-~2,'0D-~2,'0D ~2,'0D:~2,'0D:~2,'0D" year month day hour minute second)))))))
+            (when answer
+              (setf (client-answered client) now)
+              (send client (format nil "NOTICE ~A :~C~A~A~C" nick (code-char 1) name
+                                   (if (> (length answer) 0) (concatenate 'string " " answer) "") (code-char 1))))))
+        t))))
+
 ;; A message of a person arrived for TARGET: a channel, or you.
 (defun heard-message (client nick target text notice)
-  (let* ((own (client-nick client)) (action (action-of text)) (private (not (channel-p target)))
-         (talk (cond ((not private) (open-talk client target))
-                     ;; A notice opens no conversation: the services of a server answer with notices.
-                     (notice (or (find-talk client nick) (server-talk client)))
-                     (t (open-talk client nick))))
-         (called (and (not private) (> (length own) 0) (search own text :test #'char-equal))))
+  (let ((own (client-nick client)) (action (action-of text)) (private (not (channel-p target))))
     (cond ((and (ctcp-of text) (not action))
-           ;; a question of another program to this one: Violet answers none of them
-           (add-line client (server-talk client) (format nil "~A sent a CTCP message: ~A" nick (ctcp-of text))))
+           ;; A request of another program to this one, which opens no conversation: Violet answers the ones
+           ;; of *ANSWERS*. A notice is an answer, and gets none.
+           (unless (and (not notice) (answer-ctcp client nick (ctcp-of text)))
+             (add-line client (server-talk client) (format nil "~A sent a CTCP message: ~A" nick (ctcp-of text)))))
           (t
-           (add-line client talk
-                     (cond (action (format nil "* ~A ~A" nick action))
-                           (notice (format nil "-~A- ~A" nick text))
-                           (t (format nil "<~A> ~A" nick text)))
-                     (if called :called :said)
-                     (and private (not (eq talk (server-talk client)))))))))
+           (let ((talk (cond ((not private) (open-talk client target))
+                             ;; A notice opens no conversation: the services of a server answer with notices.
+                             (notice (or (find-talk client nick) (server-talk client)))
+                             (t (open-talk client nick))))
+                 (called (and (not private) (> (length own) 0) (search own text :test #'char-equal))))
+             (add-line client talk
+                       (cond (action (format nil "* ~A ~A" nick action))
+                             (notice (format nil "-~A- ~A" nick text))
+                             (t (format nil "<~A> ~A" nick text)))
+                       (if called :called :said)
+                       (and private (not (eq talk (server-talk client))))))))))
 
 ;; A line of the server arrived.
 (defun heard (client line)
@@ -497,7 +659,27 @@
                            (format nil "~A set the mode~{ ~A~}" (if (> (length nick) 0) nick "the server") (cdr parameters))))
                 ((string= command "ERROR")
                  (add-line client server (format nil "the server says: ~A" (arg 0))))
+                ;; the sign-in with SASL
+                ((and (string= command "CAP") (client-signing client) (string-equal (arg 1) "ACK")
+                      (search "sasl" (arg 2) :test #'char-equal))
+                 (send client "AUTHENTICATE PLAIN"))
+                ((and (string= command "CAP") (client-signing client) (string-equal (arg 1) "NAK"))
+                 (end-sign-in client "the server does not sign in with SASL"))
+                ((and (string= command "AUTHENTICATE") (client-signing client))
+                 (when (and (string= (arg 0) "+") (client-secret client))
+                   (send-secret client)))
+                ((and (string= command "903") (client-signing client))
+                 (add-line client server (format nil "~{~A~^ ~}" (cdr parameters)))
+                 (end-sign-in client))
+                ((and (member command '("904" "905" "906" "907" "908") :test #'string=) (client-signing client))
+                 (end-sign-in client (format nil "the sign-in with SASL failed (~{~A~^ ~})" (cdr parameters))))
                 ((string= command "001")
+                 (when (client-signing client)
+                   ;; a server that does not know CAP does not wait for the sign-in
+                   (add-line client server "the server did not answer the sign-in with SASL: Violet goes on without it")
+                   (wipe (client-secret client))
+                   (setf (client-secret client) nil
+                         (client-signing client) nil))
                  (setf (client-state client) :registered)
                  (when (> (length (arg 0)) 0)
                    (setf (client-nick client) (arg 0)))
@@ -551,11 +733,22 @@
          (setf (client-state client) :open
                (client-heard client) (now))
          (add-line client (server-talk client) "the connection is open")
+         (let ((pass (client-pass client)))
+           (when pass
+             (setf (client-pass client) nil)
+             (send client (concatenate 'string
+                                       (if (or (find #\Space pass) (and (> (length pass) 0) (char= (char pass 0) #\:)))
+                                           "PASS :"
+                                           "PASS ")
+                                       pass)
+                   t)
+             (wipe pass)))
+         (when (client-secret client)
+           (setf (client-signing client) t)
+           (send client "CAP REQ :sasl"))
          (send client (concatenate 'string "NICK " (client-nick client)))
          (send client (format nil "USER ~A 0 * :~A" (client-nick client) (client-nick client))))
         (:line (heard client (third item)))
-        (:unreadable
-         (add-line client (server-talk client) "the server sent a line that is not UTF-8: Violet cannot show it"))
         (:end (lost client "the server closed it"))
         (:lost (lost client (third item)))))))
 
@@ -574,6 +767,8 @@
 (defvar *help*
   '("A line that begins with a slash is a command. All other lines go to the conversation that the window shows."
     "/connect SERVER [PORT]  connects to a server, with TLS"
+    "/connect -p SERVER      asks for the password of the server first"
+    "/account [NAME]         signs in to that account with SASL at each /connect, or to none"
     "/nick NAME              asks for a different nickname"
     "/join CHANNEL [KEY]     joins a channel"
     "/part [CHANNEL] [TEXT]  leaves a channel"
@@ -586,6 +781,7 @@
     "/quit [TEXT]            leaves the server"
     "/raw LINE               sends a line of IRC as it is"
     "Ctrl-N and Ctrl-P go to the next conversation and to the one before. Page Up and Page Down move through the lines."
+    "Left, Right, Home and End move the cursor in the line that you type, and Delete removes the character at it."
     "Tab completes a nickname. The Up and Down arrows bring back the lines that you typed. Ctrl-Q closes Violet."))
 
 ;; The first word of TEXT, and the rest with no spaces before it.
@@ -634,18 +830,34 @@
   (let ((talk (client-current client)))
     (multiple-value-bind (word more) (first-word rest)
       (cond ((string= name "connect")
-             (let* ((colon (position #\: word))
-                    (host (subseq word 0 colon))
-                    (text (cond (colon (subseq word (1+ colon)))
-                                ((> (length more) 0) (first-word more))))
-                    (port (and text (ignore-errors (parse-integer text)))))
-               (cond ((= (length host) 0)
-                      (add-line client talk "/connect SERVER [PORT] connects to a server: /connect irc.libera.chat"))
-                     ((and text (not (and port (< 0 port 65536))))
-                      (add-line client talk (format nil "~A is not a port: a port is a number from 1 to 65535" text)))
-                     (t
-                      (show-talk client (server-talk client))
-                      (connect client host port)))))
+             (multiple-value-bind (word more) (if (string= word "-p") (first-word more) (values word more))
+               (let* ((pass (string= (first-word rest) "-p"))
+                      (colon (position #\: word))
+                      (host (subseq word 0 colon))
+                      (text (cond (colon (subseq word (1+ colon)))
+                                  ((> (length more) 0) (first-word more))))
+                      (port (and text (ignore-errors (parse-integer text)))))
+                 (cond ((= (length host) 0)
+                        (add-line client talk "/connect SERVER [PORT] connects to a server: /connect irc.libera.chat"))
+                       ((and text (not (and port (< 0 port 65536))))
+                        (add-line client talk (format nil "~A is not a port: a port is a number from 1 to 65535" text)))
+                       ((and (plain-p host) pass)
+                        (add-line client talk (format nil "Violet sends a password only through TLS, and *plain* names ~A: /connect without -p connects"
+                                                      host)))
+                       ((and (plain-p host) (stringp *account*))
+                        (add-line client talk (format nil "Violet sends a password only through TLS, and *plain* names ~A: /account clears the account"
+                                                      host)))
+                       (t
+                        (show-talk client (server-talk client))
+                        (prepare client host port pass))))))
+            ((string= name "account")
+             (cond ((= (length word) 0)
+                    (setq *account* nil)
+                    (add-line client talk "there is no account now: /connect does not sign in with SASL"))
+                   (t
+                    (setq *account* word)
+                    (add-line client talk (format nil "the account is ~A now: /connect asks for its password, and signs in with SASL"
+                                                  word)))))
             ((string= name "nick")
              (cond ((= (length word) 0)
                     (add-line client talk (format nil "your nickname is ~A: /nick NAME asks for a different nickname"
@@ -732,6 +944,40 @@
             (t
              (add-line client talk (format nil "there is no command /~A: /help lists the commands" name)))))))
 
+;; Violet connects to HOST at PORT after the last row asked for the
+;; passwords: the one of the server when PASS is true, and the one of
+;; *ACCOUNT* when there is an account.
+(defun prepare (client host port pass)
+  (let ((account (and (stringp *account*) (> (length *account*) 0) *account*)) (questions nil))
+    (when account
+      (setq questions (list (list :secret (format nil "the password of the account ~A: " account)))))
+    (when pass
+      (setq questions (cons (list :pass (format nil "the password of the server ~A: " host)) questions)))
+    (if questions
+        (setf (client-questions client) questions
+              (client-pending client) (list host port account nil nil))
+        (connect client host port))))
+
+;; You pressed Enter after a password. With no more questions, Violet
+;; connects.
+(defun password-typed (client)
+  (let* ((count (client-count client)) (answer (and (> count 0) (subseq (client-hidden client) 0 count)))
+         (question (pop (client-questions client))) (pending (client-pending client)))
+    (wipe (client-hidden client))
+    (setf (client-count client) 0)
+    (cond ((eq (car question) :pass)
+           (if answer
+               (setf (nth 3 pending) answer)
+               (add-line client (server-talk client) "with no password, Violet sends none to the server")))
+          (answer
+           (setf (nth 4 pending) answer))
+          (t
+           (setf (nth 2 pending) nil)
+           (add-line client (server-talk client) "with no password, Violet connects without the sign-in with SASL")))
+    (unless (client-questions client)
+      (setf (client-pending client) nil)
+      (connect client (nth 0 pending) (nth 1 pending) (nth 3 pending) (and (nth 4 pending) (nth 2 pending)) (nth 4 pending)))))
+
 ;; You typed TEXT and pressed Enter.
 (defun submit (client text)
   (cond ((= (length (string-trim " " text)) 0))
@@ -750,7 +996,9 @@
 ;;; and its topic. The row before the last lists all conversations: the
 ;;; one that the window shows is in brackets, a star marks a conversation
 ;;; with new lines, and an exclamation mark one with a line for you. The
-;;; last row is the line that you type.
+;;; last row is the line that you type, with a block at the cursor. While
+;;; Violet asks for a password, the last row has the question and a star
+;;; for each character that you typed.
 
 ;; STRING, cut or made longer with spaces: WIDTH characters exactly.
 (defun fit (string width)
@@ -831,6 +1079,20 @@
          (name (or (talk-name talk) (and link (link-host link)))))
     (if name (concatenate 'string "Violet - " name) "Violet")))
 
+;; The text of the last row, and the column of the cursor in it. A line
+;; that is longer than the row shows the part around the cursor.
+(defun entry-row (client)
+  (let ((columns (client-columns client)))
+    (if (client-questions client)
+        (let* ((text (concatenate 'string (second (car (client-questions client)))
+                                  (make-string (client-count client) :initial-element #\*)))
+               (start (max 0 (- (length text) (- columns 1)))))
+          (values (subseq text start) (- (length text) start)))
+        (let* ((entry (client-entry client)) (cursor (min (client-cursor client) (length entry)))
+               (start (max 0 (- cursor (- columns 3)))))
+          (values (concatenate 'string "> " (subseq entry start (min (length entry) (+ start columns -2))))
+                  (+ 2 (- cursor start)))))))
+
 ;; The window shows what there is to show now. Only the rows that changed
 ;; are drawn.
 (defun render (client)
@@ -842,8 +1104,8 @@
       (unless (string= title (client-title client))
         (setf (client-title client) title)
         (clara.windows:rename-window (client-window client) title)))
-    (flet ((draw (r text ink paper)
-             (let ((row (list text ink paper)))
+    (flet ((draw (r text ink paper &optional at)
+             (let ((row (list text ink paper at)))
                (unless (equal (svref shown r) row)
                  (clara.draw:draw-cells surface 0 (* r high) (fit text columns) ink paper font)
                  (setf (svref shown r) row
@@ -862,21 +1124,22 @@
             (setq lines (cdr lines)))))
       (when (>= rows 3)
         (draw (- rows 2) (status client) paper ink))
-      ;; The line that you type, with a block after it. A line that is longer than the row shows its end.
-      (let* ((entry (client-entry client)) (space (- columns 3))
-             (text (concatenate 'string "> " (if (> (length entry) space) (subseq entry (- (length entry) space)) entry))))
-        (when (draw (- rows 1) text ink paper)
-          (clara.draw:draw-cells surface (* (length text) (client-wide client)) (* (- rows 1) high) " "
+      ;; The line that you type, with a block at the cursor: the character there, the other way round.
+      (multiple-value-bind (text at) (entry-row client)
+        (when (draw (- rows 1) text ink paper at)
+          (clara.draw:draw-cells surface (* at (client-wide client)) (* (- rows 1) high)
+                                 (if (< at (length text)) (string (char text at)) " ")
                                  paper (client-accent client) font))))
     (when drawn
       (clara.windows:show (client-window client)))
     drawn))
 
-;; Tab: the last word of the entry becomes the nickname that begins with
+;; Tab: the word before the cursor becomes the nickname that begins with
 ;; it. With more than one such nickname, the word becomes the letters that
 ;; they all begin with.
 (defun complete (client)
-  (let* ((entry (client-entry client)) (talk (client-current client))
+  (let* ((whole (client-entry client)) (talk (client-current client)) (cursor (min (client-cursor client) (length whole)))
+         (entry (subseq whole 0 cursor)) (after (subseq whole cursor))
          (space (position #\Space entry :from-end t)) (start (if space (1+ space) 0))
          (word (subseq entry start))
          (names (or (talk-members talk) (and (talk-name talk) (list (talk-name talk)))))
@@ -885,18 +1148,20 @@
                                       (and (>= (length name) (length word))
                                            (string-equal word (subseq name 0 (length word)))))
                                     names))))
-    (cond ((null found))
-          ((null (cdr found))
-           (setf (client-entry client)
-                 (concatenate 'string (subseq entry 0 start) (car found) (if (= start 0) ": " " "))))
-          (t
-           (let ((common (car found)))
-             (dolist (name (cdr found))
-               (let ((same (mismatch common name :test #'char-equal)))
-                 (when same
-                   (setq common (subseq common 0 same)))))
-             (when (> (length common) (length word))
-               (setf (client-entry client) (concatenate 'string (subseq entry 0 start) common))))))))
+    (flet ((becomes (text)
+             (setf (client-entry client) (concatenate 'string text after)
+                   (client-cursor client) (length text))))
+      (cond ((null found))
+            ((null (cdr found))
+             (becomes (concatenate 'string (subseq entry 0 start) (car found) (if (= start 0) ": " " "))))
+            (t
+             (let ((common (car found)))
+               (dolist (name (cdr found))
+                 (let ((same (mismatch common name :test #'char-equal)))
+                   (when same
+                     (setq common (subseq common 0 same)))))
+               (when (> (length common) (length word))
+                 (becomes (concatenate 'string (subseq entry 0 start) common)))))))))
 
 ;; The window shows the conversation that is STEP places after the one
 ;; that it shows, and the first after the last.
@@ -905,49 +1170,93 @@
          (at (or (position (client-current client) talks) 0)))
     (show-talk client (nth (mod (+ at step) count) talks))))
 
+;; A key while the last row asks for a password. Each character goes into
+;; HIDDEN, which has room for 300, and Enter hands the password on.
+(defun hidden-key (client code)
+  (let ((hidden (client-hidden client)) (count (client-count client)))
+    (flet ((add (character)
+             (when (< (client-count client) (length hidden))
+               (setf (char hidden (client-count client)) character
+                     (client-count client) (1+ (client-count client))))))
+      (cond ((or (= code 10) (= code 13)) (password-typed client))
+            ((or (= code 8) (= code 127))
+             (when (> count 0)
+               (setf (char hidden (1- count)) #\Space
+                     (client-count client) (1- count))))
+            ((= code 21)                ; Ctrl-U
+             (wipe hidden)
+             (setf (client-count client) 0))
+            ((= code 22)                ; Ctrl-V: the first line of the text that you copied last
+             (let ((text (clara.windows:clipboard)))
+               (dotimes (i (or (position #\Newline text) (length text)))
+                 (when (>= (char-code (char text i)) 32)
+                   (add (char text i))))))
+            ((= code 17)                ; Ctrl-Q
+             (setf (client-done client) t))
+            ((and (>= code 32) (< code char-code-limit))
+             (add (code-char code)))))))
+
+;; The line that you type is TEXT from now on, with the cursor at AT, or
+;; at its end.
+(defun set-entry (client text &optional (at (length text)))
+  (setf (client-entry client) text
+        (client-cursor client) at))
+
 ;; You typed the character with this code in the window, or pressed the
 ;; key with it.
 (defun key (client code)
-  (let ((entry (client-entry client)) (talk (client-current client)) (page (max 1 (1- (area client)))))
-    (cond ((or (= code 10) (= code 13))
-           (setf (client-entry client) ""
-                 (client-recall client) nil)
+  (let* ((entry (client-entry client)) (talk (client-current client)) (page (max 1 (1- (area client))))
+         (cursor (min (client-cursor client) (length entry))))
+    (cond ((client-questions client) (hidden-key client code))
+          ((or (= code 10) (= code 13))
+           (set-entry client "")
+           (setf (client-recall client) nil)
            (when (> (length (string-trim " " entry)) 0)
              (setf (client-history client) (cons entry (client-history client)))
              (when (> (length (client-history client)) 50)
                (setf (client-history client) (subseq (client-history client) 0 50)))
              (setf (talk-back talk) 0)
              (submit client entry)))
-          ((or (= code 8) (= code 127))
-           (when (> (length entry) 0)
-             (setf (client-entry client) (subseq entry 0 (1- (length entry))))))
+          ((= code 8)                   ; Backspace: the character before the cursor
+           (when (> cursor 0)
+             (set-entry client (concatenate 'string (subseq entry 0 (1- cursor)) (subseq entry cursor)) (1- cursor))))
+          ((= code 127)                 ; Delete: the character at the cursor
+           (when (< cursor (length entry))
+             (set-entry client (concatenate 'string (subseq entry 0 cursor) (subseq entry (1+ cursor))) cursor)))
           ((= code 21)                  ; Ctrl-U
-           (setf (client-entry client) ""))
+           (set-entry client ""))
           ((= code 22)                  ; Ctrl-V: the first line of the text that you copied last
-           (let* ((text (clara.windows:clipboard)) (end (or (position #\Newline text) (length text))))
-             (setf (client-entry client) (concatenate 'string entry (plain-text (subseq text 0 end))))))
+           (let* ((text (clara.windows:clipboard)) (end (or (position #\Newline text) (length text)))
+                  (piece (plain-text (subseq text 0 end))))
+             (set-entry client (concatenate 'string (subseq entry 0 cursor) piece (subseq entry cursor))
+                        (+ cursor (length piece)))))
           ((= code 9) (complete client))
           ((= code 14) (switch client 1))  ; Ctrl-N
           ((= code 16) (switch client -1)) ; Ctrl-P
           ((= code 17)                  ; Ctrl-Q
            (setf (client-done client) t))
+          ((= code clara.input:+left+) (setf (client-cursor client) (max 0 (1- cursor))))
+          ((= code clara.input:+right+) (setf (client-cursor client) (min (length entry) (1+ cursor))))
+          ((= code clara.input:+home+) (setf (client-cursor client) 0))
+          ((= code clara.input:+end+) (setf (client-cursor client) (length entry)))
           ((= code clara.input:+page-up+) (setf (talk-back talk) (+ (talk-back talk) page)))
           ((= code clara.input:+page-down+) (setf (talk-back talk) (max 0 (- (talk-back talk) page))))
           ((= code clara.input:+up+)
            (let ((next (if (client-recall client) (1+ (client-recall client)) 0)))
              (when (< next (length (client-history client)))
-               (setf (client-recall client) next
-                     (client-entry client) (nth next (client-history client))))))
+               (setf (client-recall client) next)
+               (set-entry client (nth next (client-history client))))))
           ((= code clara.input:+down+)
            (let ((next (and (client-recall client) (1- (client-recall client)))))
              (cond ((and next (>= next 0))
-                    (setf (client-recall client) next
-                          (client-entry client) (nth next (client-history client))))
+                    (setf (client-recall client) next)
+                    (set-entry client (nth next (client-history client))))
                    (t
-                    (setf (client-recall client) nil
-                          (client-entry client) "")))))
+                    (setf (client-recall client) nil)
+                    (set-entry client "")))))
           ((and (>= code 32) (< code char-code-limit))
-           (setf (client-entry client) (concatenate 'string entry (string (code-char code))))))))
+           (set-entry client (concatenate 'string (subseq entry 0 cursor) (string (code-char code)) (subseq entry cursor))
+                      (1+ cursor))))))
 
 ;; The window has the size WIDTH by HEIGHT pixels from now on, or the
 ;; smallest size that Violet can use. All rows are drawn again.
@@ -1042,6 +1351,11 @@
       (when (client-link client)
         (send client "QUIT :Violet, the IRC client of ClaraOS")
         (drop-link client))
+      (forget-secrets client)
+      (wipe (client-hidden client))
+      (when (client-pending client)
+        (wipe (nth 3 (client-pending client)))
+        (wipe (nth 4 (client-pending client))))
       (clara.windows:close-window (client-window client)))
     nil))
 

@@ -26,7 +26,8 @@ lists the barriers that the project knows.
 The work comes from the issues. For a change that is larger than a
 correction, open an issue first. If the issue exists, say there that you
 want to take it. Do this before you write much code.
-[DESIGN.md](DESIGN.md) records each decision and its cause. It is easier
+[DESIGN.md](DESIGN.md) records the decisions that hold for each part of
+the system. It is easier
 to discuss a different direction before you build it.
 
 [README.md](README.md) lists what a build needs on macOS and on Ubuntu.
@@ -56,15 +57,17 @@ A pull request is ready when:
   `Closes #N` for the issue that it settles.
 
 A change to the system also takes the next patch version (`CLARA_VERSION`
-in kernel/kernel.h) and an entry in [ROADMAP.md](ROADMAP.md). Two open
+in kernel/kernel.h) and an entry in [ROADMAP.md](ROADMAP.md), which says
+how to add one. Two open
 pull requests cannot have the same next number. Thus, leave that step
 until the review asks for it.
 
 A merge squashes the commits of a pull request, so you do not have to tidy
 your branch. [CLAUDE.md](CLAUDE.md) is the long version of this page. It
-has the working notes that the project's own sessions follow, with the
-cause of each rule. You do not have to read all of it. Look there when a
-test or a convention seems odd.
+has the working notes that the project's own sessions follow.
+[docs/rules/](docs/rules/) has the rules for each part of the system, with
+the cause of each rule. You do not have to read all of it. Look there when
+a test or a convention seems odd.
 
 ## Conduct and license
 

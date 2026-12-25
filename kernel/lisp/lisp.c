@@ -334,6 +334,19 @@ static const struct {
     { "a\xc2\xa0", "|A\xc2\xa0|" },
     { "a\xc2\xb2", "|A\xc2\xb2|" },
     { "a\xc2\xa9", "A\xc2\xa9" },
+    /* above U+00FF, a name with a character that the normal form NFKC changes gets bars, as SBCL writes it (issue
+       #685): the ligature IJ, the long s, the ligature fi, a subscript w that Unicode 17 does not have yet, and
+       U+2FA1D, the last of the table. A capital A with a macron, a capital L with a caron between two ranges of the
+       table, U+2FA1E after its end and the small ligature ij, a small letter with a capital (issue #205), get none */
+    { "\xc4\xb2", "|\xc4\xb2|" },
+    { "a\xc5\xbf", "|A\xc5\xbf|" },
+    { "\xef\xac\x81x", "|\xef\xac\x81X|" },
+    { "\xe2\x82\x9d", "|\xe2\x82\x9d|" },
+    { "\xf0\xaf\xa8\x9d", "|\xf0\xaf\xa8\x9d|" },
+    { "\xc4\x80", "\xc4\x80" },
+    { "\xc4\xbd", "\xc4\xbd" },
+    { "\xf0\xaf\xa8\x9e", "\xf0\xaf\xa8\x9e" },
+    { "\xc4\xb3", "\xc4\xb3" },
     { "|#a|", "|#a|" },
     { "|a:b|", "|a:b|" },
     { "a\\:b", "|A:B|" },
