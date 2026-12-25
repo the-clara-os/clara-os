@@ -14298,6 +14298,7 @@
   (clara.windows:key-typed 8)                  ; the e and the f, and not the Y before them
   (check '(t nil) (list (says "Y") (marked)))
   (type-text "ab")
+  (check t (says "Yab"))                       ; a click is for the line that the window shows
   (pointer-in 3 0 1)
   (pointer-in 4 0 1)
   (pointer-in 4 0 0)
@@ -33054,7 +33055,9 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                         (eventually (lambda () (eq (clara.violet::client-state *violet*) :registered)))))
            (setq clara.violet:*plain* nil)
            (types "/quit so long")
-           (check '(t "you left releases.test") (list (eventually (lambda () (find "QUIT :so long" (irc-heard *network*) :test #'equal)))
+           (check '(t "you left releases.test") (list (and (eventually (lambda () (find "QUIT :so long" (irc-heard *network*) :test #'equal)))
+                                                           ;; Violet writes its line after it sends QUIT (issue #704)
+                                                           (eventually (lambda () (equal (car (violet-lines *violet* nil 1)) "you left releases.test"))))
                                                       (car (violet-lines *violet* nil 1))))
            ;; with TLS once more, and Ctrl-Q closes the window: Violet tells the server that it goes
            (types "/connect releases.test:6697")

@@ -6989,8 +6989,8 @@ abcdefghij (1 2 3 4
 > (list 'e# '1#2 '.+sa2 '+.af5s '+.aa (intern "E#") (length (prin1-to-string (intern (string (code-char
   133))))) (length (prin1-to-string (intern (string (code-char 178))))) (let ((*print-base* 16))
   (prin1-to-string '|+E_+|)) (let ((*print-base* 2)) (prin1-to-string '|1#|)) (mapcar (lambda (code) (length
-  (prin1-to-string (intern (string (code-char code)))))) '(306 383 64257 8349 195101 12288 256 317 195102)))
-(|E#| |1#2| |.+SA2| |+.AF5S| +.AA |E#| 3 3 "|+E_+|" "|1#|" (3 3 3 3 3 3 1 1 1))
+  (prin1-to-string (intern (string (code-char code)))))) '(306 383 64257 195101 12288 256 317 195102)))
+(|E#| |1#2| |.+SA2| |+.AF5S| +.AA |E#| 3 3 "|+E_+|" "|1#|" (3 3 3 3 3 1 1 1))
 > (progn (defclass a-679 () ()) (defclass b-679 (a-679) ()) (let* ((type (list 'integer 0 5)) (other (list 'or
   '(integer 0 3) '(integer 4 9))) (first (multiple-value-list (subtypep type other))) (again
   (multiple-value-list (subtypep type other))) (shared nil)) (maphash (lambda (key answer) answer (when (or
