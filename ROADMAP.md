@@ -12026,10 +12026,16 @@ Infrastructure, done:
     that plain HTTP is for, and it is empty.
   - Each new world loads the client from the disk. The system does not
     change, so its version stays 0.0.334.
-  - What stays: no ClaraOS machine asked a host of Quicklisp. The rule
-    for a trial by hand permits only the project's own website and
-    repository. No test has Ultralisp. The first `quickload` of a world
-    takes about one minute (#681). Issue #358 stays open for these.
+  - A trial by hand asked the hosts themselves, by Julio's word for
+    that one trial (2026-12-24). A ClaraOS machine on the Mac installed
+    Quicklisp from `beta.quicklisp.org` in 3 s, and it loaded
+    alexandria. It installed Ultralisp from `dist.ultralisp.org`, and
+    it loaded split-sequence from that dist. The machine made 13
+    connections to the two hosts, each one by HTTPS. A second start
+    loaded the two libraries from the disk in 2 s.
+  - What stays: the first `quickload` after the installation of a dist
+    takes about one minute (#681). The client makes its index of the
+    dist then. No test has a second dist.
   - Checks: the host tests have 12 new checks, with a quickstart file
     and a client of their own. tools/network.txt has six new entries.
     The network boot installs the package from the web server of the

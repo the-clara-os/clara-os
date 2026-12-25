@@ -131,7 +131,10 @@ Pick one in its window or run `(clara.parker:install "sun")`. A package can
 add an application to the launcher, functions for your own programs, or
 both. The package `asdf` is ASDF 3.3.7 for ClaraOS: after
 `(clara.parker:install "asdf")`, `(asdf:load-system "name")` loads a
-system from `/home/common-lisp/`.
+system from `/home/common-lisp/`. The package `quicklisp` is Quicklisp
+for ClaraOS: after `(clara.parker:install "quicklisp")` and
+`(clara.quicklisp:install)`, `(ql:quickload "alexandria")` fetches a
+library by HTTPS and loads it. Ultralisp installs as a second dist.
 
 **Sound.** `(clara.sound:tone 440 500)` plays a tone,
 `(clara.sound:play '(c4 e4 g4 (c5 2)))` plays notes by name, and

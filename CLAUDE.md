@@ -4950,6 +4950,9 @@ Rules:
     installation by hand uses that server with a copy of the files of
     Quicklisp. In that copy, each address leads to a name that ends in
     `.test`.
+  - A trial by hand against the hosts of Quicklisp or Ultralisp needs
+    Julio's word each time. Julio permitted one trial on 2026-12-24,
+    and DESIGN.md has the results.
 - Ares, the web browser (lisp/ares.lisp, the package CLARA.ARES, Julio's
   issue #44; DESIGN.md has what was decided). It is an application in a
   file, installed by the last lines of lisp/terminal.lisp like Emma, so

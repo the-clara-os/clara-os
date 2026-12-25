@@ -14335,17 +14335,18 @@ no new version.
 
 ### What I left
 
-- **A trial against the hosts of Quicklisp.** The rule of the
-  repository permits a trial by hand only against the project's own
-  website and repository. Julio decides.
-- **Ultralisp.** `(ql-dist:install-dist "http://dist.ultralisp.org/"
-  :prompt nil)` asks `https://dist.ultralisp.org/`. No test has a copy
-  of Ultralisp, so I did not see that installation. Issue #358 stays
-  open.
+- **A second trial against the hosts of Quicklisp and Ultralisp.** The
+  rule of the repository permits a trial by hand only against the
+  project's own website and repository. Julio permitted one trial on
+  2026-12-24, and "How I verified it" has its results. Each subsequent
+  trial against those hosts needs Julio's word again.
+- **Ultralisp in a test.** No test has a second dist. The trial showed
+  the installation of Ultralisp and one library from it.
 - **The integrity of an archive.** The client holds an archive only
   against its size. HTTPS protects the archive on its way, and nothing
   protects it at the host. That is the design of Quicklisp.
-- **The first `quickload` of a world takes about one minute (#681).**
+- **The first `quickload` after the installation of a dist takes about
+  one minute (#681).** The client makes its index of the dist then.
 - **A client that `install` brought into a world stays there** after
   `(clara.parker:uninstall "quicklisp")`, until the next start from the
   files. Parker knows only the packages of the language that a load of
@@ -14391,10 +14392,28 @@ no new version.
   package, one at a time. The first run found 44. No check had a
   second installation after one that failed. I added that check, and
   the second run found all 45.
-- **What I did not verify.** No ClaraOS machine asked a host of
-  Quicklisp or of Ultralisp. The ANSI suite and the kernels that check
+- **The hosts themselves, by hand (2026-12-24, by Julio's word).** A
+  ClaraOS machine on the Mac got the package from the web server of
+  the test. Then it asked the hosts, with the name servers of the
+  network. `(clara.quicklisp:install)` took 3 s: the client of
+  2021-02-13 and the dist of 2026-11-29. `(ql:quickload "alexandria")`
+  took 68 s. `(ql-dist:install-dist "http://dist.ultralisp.org/"
+  :prompt nil)` took 2 s, and the first lookup in that dist took 89 s.
+  `(ql:quickload "split-sequence")` then took the library from
+  Ultralisp in 2 s, because the client prefers the dist that it
+  installed last. The record of the packets shows 9 connections to
+  `beta.quicklisp.org` and 4 to `dist.ultralisp.org`, each one to the
+  port 443. A second start loaded the two libraries from the disk in
+  2 s.
+- **Where the minute goes.** A copy of that disk ran in a machine with
+  no network card. With the index of a dist on the disk, a lookup took
+  less than 0.1 s. Without the two index files, the first lookup took
+  66.7 s, and it made them again. So the client makes its index one
+  time for each dist, and not one time for each world.
+- **What I did not verify.** The ANSI suite and the kernels that check
   themselves did not run again on the Mac. The system is the same as in
-  the first commit, and CI runs them.
+  the first commit, and CI runs them. No trial had a dist with a new
+  version, so `ql:update-all-dists` fetched nothing.
 
 ## Conventions
 
