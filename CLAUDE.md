@@ -5027,6 +5027,9 @@ Rules:
   - A thread reads the connection (`read-link`) and gives each line to
     the thread of the window through `inbox`, with the lock of the
     client. Only the thread of the window draws.
+  - A session that asks about Violet waits for the thread of the window
+    first: `said` and `known` in tools/network.txt wait until the thread
+    has its client. A slow runner asked before that, and the boot failed.
   - TLS is the default, at the port 6697. Plain IRC is only for the
     servers of `clara.violet:*plain*`, and that list is empty. This is
     Julio's scheme for Quicklisp (2026-12-24). Do not change the

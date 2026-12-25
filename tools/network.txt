@@ -220,13 +220,13 @@ T
       (setf (symbol-function 'clara.violet::run) (lambda (client) (setq *violet* client) (funcall run client))))
     (defun said (name text)
       (loop
-        (let ((talk (if name (clara.violet::find-talk *violet* name) (clara.violet::server-talk *violet*))))
+        (let ((talk (and *violet* (if name (clara.violet::find-talk *violet* name) (clara.violet::server-talk *violet*)))))
           (when (and talk (find-if (lambda (line) (search text (car line))) (clara.violet::talk-lines talk)))
             (return text)))
         (clara:wait-event (clara:make-event "a while") 20)))
     (defun known ()
       (loop
-        (when (eq (clara.violet::client-state *violet*) :registered) (return t))
+        (when (and *violet* (eq (clara.violet::client-state *violet*) :registered)) (return t))
         (clara:wait-event (clara:make-event "a while") 20)))
     (defun typed (text)
       (loop for character across text do (clara.windows:key-typed (char-code character)))

@@ -12278,6 +12278,11 @@ Infrastructure, done:
     `/quit`.
   - Violet did not connect to a real IRC network. No test goes further
     than this computer.
+  - The first run of CI failed in the network boot of aarch64. The
+    helper of the session asked for Violet's client before the thread of
+    the window had it. The helper waits for the client now. A thread
+    that starts 1.5 s late repeats the failure with the first helper,
+    and the boot passes with the second.
   - The checks of the 16 versions together: `make test` passes with 25 boots in
     1,281 s on the Mac. The host tests have 147,617 checks, and they had
     146,891. The ANSI suite passes 21,931 of 21,953 tests, as before.
