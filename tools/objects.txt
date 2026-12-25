@@ -2348,3 +2348,18 @@ error: #S(COIN-592 :VALUE NIL :SIDE NIL) has no slot named EDGE
   (make-instance 'shelf-273) 'label) (slot-value (make-instance 'shelf-273) 'tag) (progn (setf (slot-value a
   'label) 'mine) (slot-value b 'label)))))
 (POETRY POETRY NIL UNLABELLED FRESH POETRY)
+> (let ((seen nil) (classes (list (find-class 'standard-generic-function) (find-class 'standard-method))))
+  (defgeneric toll-676 (x)) (defmethod add-method :before ((function standard-generic-function) (method
+  standard-method)) (push (list :add (method-qualifiers method)) seen)) (defmethod remove-method :before
+  ((function standard-generic-function) (method standard-method)) (push (list :remove (method-qualifiers
+  method)) seen)) (defmethod toll-676 ((x integer)) (1+ x)) (defmethod toll-676 ((x integer)) (+ 2 x))
+  (defmethod toll-676 :around ((x integer)) (call-next-method)) (defgeneric gate-676 (x) (:method ((x
+  integer)) x) (:method ((x symbol)) x)) (defgeneric gate-676 (x) (:method ((x integer)) (- x))) (defmethod
+  add-method :around ((function standard-generic-function) (method standard-method)) (if (eq (car
+  (method-qualifiers method)) :refuse) (error "refused") (call-next-method))) (let ((refused (handler-case
+  (defmethod toll-676 :refuse ((x integer)) x) (error (c) (princ-to-string c))))) (remove-method #'add-method
+  (find-method #'add-method '(:around) classes)) (remove-method #'add-method (find-method #'add-method
+  '(:before) classes)) (remove-method #'remove-method (find-method #'remove-method '(:before) classes)) (let
+  ((before (length seen))) (defmethod toll-676 ((x integer)) (* 10 x)) (list (toll-676 1) (gate-676 3)
+  (handler-case (gate-676 'a) (error () :none)) refused (= before (length seen)) (reverse seen)))))
+(10 -3 :NONE "refused" T ((:ADD (:BEFORE)) (:ADD NIL) (:ADD NIL) (:REMOVE NIL) (:ADD (:AROUND)) (:ADD NIL) (:ADD NIL) (:REMOVE NIL) (:REMOVE NIL) (:ADD NIL) (:ADD (:AROUND)) (:REMOVE (:AROUND)) (:REMOVE (:BEFORE)) (:REMOVE (:BEFORE))))

@@ -2061,25 +2061,65 @@
           (t (multiple-value-bind (inside sure) (subtypep part other)
                (values inside (or inside sure)))))))
 
+;; SUBTYPEP keeps its answers for a pair of closed types (issue #679,
+;; since 0.0.335). A closed type has only numbers and the names of
+;; *CLOSED-NAMES* in it. No definition changes the answer for such a
+;; pair: a class, a structure, a DEFTYPE name, MEMBER, EQL and SATISFIES
+;; are not closed. The sets of two types cost about 50 microseconds, and
+;; a kept answer costs about 2. The suite's random tests of REMOVE and
+;; DELETE ask about 150,000 such pairs each.
+;;
+;; The key of a new answer is a copy of the two types: a program can
+;; change the list that it gave. When the table has 2,000 answers,
+;; SUBTYPEP empties it.
+(defvar *closed-names*
+  '(t nil * number real rational integer fixnum bignum ratio float single-float double-float short-float
+    long-float complex bit unsigned-byte signed-byte mod character base-char extended-char symbol keyword
+    null list cons atom sequence array simple-array vector simple-vector string simple-string base-string
+    simple-base-string bit-vector simple-bit-vector boolean or and not))
+
+(defvar *answers* (make-hash-table :test 'equal))
+
+(defun closed-type-p (type)
+  (cond ((consp type)
+         (do ((rest type (cdr rest)))
+             ((atom rest) (null rest))
+           (unless (closed-type-p (car rest))
+             (return nil))))
+        ((symbolp type) (if (member type *closed-names* :test #'eq) t))
+        (t (realp type))))
+
+(defun sets-inside (one two)
+  (let ((*named* (if (and (askable-p one) (askable-p two))
+                     (named-objects one (named-objects two nil)))))
+    (cond ((eq (set-empty (set-and (form-set one t) (set-not (form-set two nil)))) :empty)
+           (values t t))
+          ((eq (set-empty (set-and (form-set one nil) (set-not (form-set two t)))) :not-empty)
+           (values nil t))
+          (t (values nil nil)))))
+
 (defun subtypep (type other &optional environment)
   (declare (ignore environment))
   (setq type (expanded type) other (expanded other))
   (when (and (complex-part type) (complex-part other))
     (return-from subtypep (complex-inside (cadr type) (cadr other))))
-  (let ((one (canonical type)) (two (canonical other)))
-    (cond ((or (same-form-p one two) (null one) (eq two t))
-           (values t t))
-          ((and (consp one) (eq (car one) 'member))
-           (values (every (lambda (object) (holds-p object two)) (cdr one)) t))
-          ((and (function-form-p one) (function-form-p two))
-           (functions-inside (function-parts one) (function-parts two)))
-          (t (let ((*named* (if (and (askable-p one) (askable-p two))
-                                (named-objects one (named-objects two nil)))))
-               (cond ((eq (set-empty (set-and (form-set one t) (set-not (form-set two nil)))) :empty)
-                      (values t t))
-                     ((eq (set-empty (set-and (form-set one nil) (set-not (form-set two t)))) :not-empty)
-                      (values nil t))
-                     (t (values nil nil))))))))
+  (let* ((closed (and (closed-type-p type) (closed-type-p other)))
+         (known (if closed (gethash (cons type other) *answers*))))
+    (when known
+      (return-from subtypep (values (car known) (cdr known))))
+    (let ((one (canonical type)) (two (canonical other)))
+      (cond ((or (same-form-p one two) (null one) (eq two t))
+             (values t t))
+            ((and (consp one) (eq (car one) 'member))
+             (values (every (lambda (object) (holds-p object two)) (cdr one)) t))
+            ((and (function-form-p one) (function-form-p two))
+             (functions-inside (function-parts one) (function-parts two)))
+            ((not closed) (sets-inside one two))
+            (t (multiple-value-bind (inside sure) (sets-inside one two)
+                 (when (>= (hash-table-count *answers*) 2000)
+                   (clrhash *answers*))
+                 (setf (gethash (cons (copy-tree type) (copy-tree other)) *answers*) (cons inside sure))
+                 (values inside sure)))))))
 
 ;;; COERCE
 ;;;
@@ -2850,14 +2890,46 @@
       (printed-by-method (class-proper-name (car specializers))))
     method))
 
+;; Whether a program gave the generic function of a name a method of its
+;; own. The system has one method for ADD-METHOD and one for REMOVE-METHOD,
+;; and neither name has a generic function until this file comes to them.
+(defun program-method-p (name)
+  (let ((generic (generic-named name)))
+    (if (and generic (cdr (standard-generic-function-methods generic))) t)))
+
+;; The method that METHOD comes in the place of goes to REMOVE-METHOD when
+;; a program gave that function a method of its own.
+(defun replace-method (generic method)
+  (when (program-method-p 'remove-method)
+    (let ((old (find-if (lambda (other)
+                          (and (equal (standard-method-qualifiers other) (standard-method-qualifiers method))
+                               (same-specializers-p (standard-method-specializers other)
+                                                    (standard-method-specializers method))))
+                        (standard-generic-function-methods generic))))
+      (when old
+        (remove-method (standard-generic-function-function generic) old)))))
+
+;; What DEFMETHOD comes to, and a :METHOD of DEFGENERIC. The method goes to
+;; ADD-METHOD when a program gave that function a method of its own, and
+;; the method that it comes in the place of goes to REMOVE-METHOD when a
+;; program gave that one a method (issue #676, 0.0.339). A method of a
+;; program for one of the two thus runs for each DEFMETHOD, as it does in
+;; the Metaobject Protocol: ADD-METHOD first, and REMOVE-METHOD inside it.
+;; Without such a method the answer is the same and no generic function is
+;; called, so a DEFMETHOD costs what it cost.
 (defun define-method (name qualifiers lambda-list specializers function next maker &optional documentation)
   (let ((generic (ensure-generic name lambda-list maker nil)))
     (check-method generic lambda-list)
-    (install-method generic
-                    (make-standard-method :generic-function generic :qualifiers qualifiers
-                                          :specializers (mapcar #'specializer-of specializers)
-                                          :lambda-list lambda-list :function function :next next
-                                          :keys (parameter-keys lambda-list) :documentation documentation))))
+    (let ((method (make-standard-method :generic-function generic :qualifiers qualifiers
+                                        :specializers (mapcar #'specializer-of specializers)
+                                        :lambda-list lambda-list :function function :next next
+                                        :keys (parameter-keys lambda-list) :documentation documentation)))
+      (cond ((program-method-p 'add-method)
+             (add-method (standard-generic-function-function generic) method)
+             method)
+            (t
+             (replace-method generic method)
+             (install-method generic method))))))
 
 ;; The classes whose objects the printer asks PRINT-OBJECT for, once a
 ;; method is written for one: a structure's type, a type of condition,
@@ -3531,7 +3603,9 @@
     (when generic
       (dolist (method (standard-generic-function-own generic))
         (when (member method (standard-generic-function-methods generic))
-          (removed-method generic method)))
+          (if (program-method-p 'remove-method)
+              (remove-method (standard-generic-function-function generic) method)
+              (removed-method generic method))))
       (setf (standard-generic-function-own generic) nil))))
 
 ;; What DEFGENERIC does with each method that it made with :METHOD.
@@ -4948,6 +5022,7 @@
              method (standard-generic-function-name home)))
     (unless home
       (check-method kept (standard-method-lambda-list method))
+      (replace-method kept method)
       (install-method kept method))
     (standard-generic-function-function kept)))
 
@@ -4955,9 +5030,11 @@
 ;; give one a method of its own (issues #662 and #649). Each has one
 ;; method here. The five for methods take any object, and the function
 ;; under them says what is wrong with an object that is not what it
-;; takes. The object system itself calls none of the seven: DEFMETHOD,
-;; DEFGENERIC and a class that is defined again go to the functions under
-;; them, and the name of a class is read from its slot.
+;; takes. DEFMETHOD and DEFGENERIC call ADD-METHOD and REMOVE-METHOD when a
+;; program gave them a method (DEFINE-METHOD, issue #676). The object
+;; system calls none of the seven otherwise: a class that is defined again
+;; goes to the functions under them, and the name of a class is read from
+;; its slot.
 (defgeneric method-qualifiers (method))
 
 (defmethod method-qualifiers (method)

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CLARA_VERSION "0.0.334"
+#define CLARA_VERSION "0.0.350"
 
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  (1ULL << PAGE_SHIFT)
@@ -46,7 +46,8 @@ struct boot_file {
 extern const char clara_system[];
 
 /* The time of day as the firmware's clock had it when the machine was
- * taken: the kernel has no driver for a clock, and counts on from there. */
+ * taken. The kernel counts on from there, by the machine's own clock when
+ * it has a driver for that (arch/<arch>/clock.c) and by the ticks. */
 struct boot_clock {
     int      known;            /* the firmware said something that can be a time */
     unsigned year, month, day, hour, minute, second;
@@ -154,7 +155,10 @@ void fault_stack_selftest(void); /* the running thread's stack overflows, and th
 void     timer_tick(void);     /* called from the architecture's timer interrupt */
 uint64_t timer_ticks(void);    /* since the timer was started */
 void     timer_set_clock(const struct boot_clock *clock); /* what time it was at some moment, from which the ticks count on */
+void     timer_find_clock(const struct boot_info *bi); /* the machine's own clock, which counts on while the machine stands still */
 uint64_t timer_clock(void);    /* seconds since 1970 began in Greenwich; 0 when nobody said what time it is */
+/* The seconds from the start of 1970 to a moment of a day, by the calendar. */
+uint64_t timer_seconds(unsigned year, unsigned month, unsigned day, unsigned hour, unsigned minute, unsigned second);
 void     timer_selftest(void);
 
 /* thread.c: threads, taking turns on the processor, and locks between them */
@@ -312,6 +316,11 @@ void arch_power_init(void);   /* find the three, and say in the boot report what
 void arch_power_off(void);    /* returns when the machine has no way, or did not go by it: from a thread */
 void arch_restart(void);      /* likewise */
 int  arch_power_button(void); /* has it been pressed since this was last asked? -1 when the machine has none */
+
+/* arch/<arch>/clock.c: the machine's own clock, which goes on while the
+ * machine stands still. The kernel reads it and never sets it. */
+void arch_clock_init(const struct boot_info *bi); /* find it, and say in the boot report what there is */
+int  arch_clock_read(uint64_t *seconds); /* its count of seconds; 0 when the machine has none, or it says no time */
 
 /* arch/<arch>/exception.c: the processor's exceptions, in the kernel's hands,
  * and with them what a thread switch is made of (thread.c) */

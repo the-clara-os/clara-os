@@ -529,8 +529,13 @@
         (let ((row (line-at lines start)))
           (values (format nil "line ~D: ~A" (1+ row) condition) row))))))
 
+;; While the forms run, the window takes three things, as Jaid does while
+;; it loads a file (issue #529, 0.0.344). Ctrl-C stops the forms. A new
+;; size is taken at once. The x in the title stops the forms, and then it
+;; does what it does at any other time: a text that is not saved says so
+;; first. Any other key, and a click on the text, is nothing to it.
 (defun evaluate (editor)
-  (let ((lines (all-lines editor)) (words nil) (row nil) (thread nil))
+  (let ((lines (all-lines editor)) (words nil) (row nil) (thread nil) (closing nil))
     ;; Should the editor itself be stopped meanwhile, the forms go with it:
     ;; so their thread is made where leaving stops it, and not a step
     ;; before, or an editor that is stopped while it draws would leave the
@@ -545,14 +550,23 @@
            (loop
              (unless (clara:thread-alive-p thread)
                (return))
-             (when (equal (clara.windows:next-event (editor-window editor) 20) '(:key 3))
-               (clara:interrupt-thread thread))))
+             (let ((event (clara.windows:next-event (editor-window editor) 20)))
+               (cond ((equal event '(:key 3))
+                      (clara:interrupt-thread thread))
+                     ((eq (car event) :close)
+                      (setq closing t)
+                      (clara:interrupt-thread thread))
+                     ((eq (car event) :resize)
+                      (happened editor event)
+                      (render editor))))))
       (when thread
         (clara:destroy-thread thread)))
     (when row
       (setf (editor-mark editor) nil)
       (go-to editor row 0))
-    (setf (editor-message editor) (or words "the forms were stopped"))))
+    (setf (editor-message editor) (or words "the forms were stopped"))
+    (when closing
+      (happened editor '(:close)))))
 
 ;;; The window
 
@@ -1035,7 +1049,11 @@
               (click editor x y count)))
     (:wheel (wheel editor (cadr event)))
     (:resize (resize editor (cadr event) (caddr event)))
-    (:close (key editor 17))))
+    ;; The x in the title. A question that the row asks is given up first, as Escape gives it
+    ;; up (issue #230, 0.0.343): a key is the answer's while the row asks, and the x was lost
+    ;; there. Then the x does what Ctrl-Q does.
+    (:close (setf (editor-asking editor) nil)
+            (key editor 17))))
 
 ;;; The application
 

@@ -6,13 +6,13 @@ type: Bug
 assignees: juliojimenez
 ---
 
-<!-- A title like "Emma - Find" helps: where it is, then what. -->
+<!-- Give the issue a title that names the place, then the topic: "Emma - Find". -->
 
-What happens, and what should happen instead?
-
-
-What did you type or do? A transcript of the prompt says the most.
+What happens? What do you expect instead?
 
 
-Which version, on which machine? The boot report names the version at its top, and the machine is QEMU or UTM, x86_64 or AArch64.
+What did you type or do? A transcript of the prompt helps most.
+
+
+Which version do you have, and which machine? The boot report names the version in its first line. The machine is QEMU or UTM, x86_64 or AArch64.
 

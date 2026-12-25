@@ -6,10 +6,10 @@ type: Feature
 assignees: juliojimenez
 ---
 
-<!-- A title like "Emma - Find" helps: where it is, then what. -->
+<!-- Give the issue a title that names the place, then the topic: "Emma - Find". -->
 
-What should ClaraOS do that it does not do now?
+What do you want ClaraOS to do that it does not do today?
 
 
-Where would you use it? An example of what you would type, or see, says the most.
+Where do you want to use it? An example of what you type or see helps most.
 

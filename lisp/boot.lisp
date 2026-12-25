@@ -4809,8 +4809,8 @@
 ;;; all three when it starts.
 ;;;
 ;;; The printer writes a stream as its kind and its address
-;;; (kernel/lisp/print.c), by the ninth and the tenth of these slots: the
-;;; two change together.
+;;; (kernel/lisp/print.c), by the ninth and the tenth of these slots, and
+;;; it knows a stream by how many slots there are: the two change together.
 
 (defstruct %stream
   write       ; a function of a string, or NIL for a stream that cannot be written to
@@ -4824,7 +4824,8 @@
   kind        ; STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM, BROADCAST-STREAM, CONCATENATED-STREAM
               ; or ECHO-STREAM, and NIL for any other
   of          ; what a stream is made of that stands for others: a symbol, (input . output), or a list of streams
-  (open t))   ; CLOSE has not been called for it
+  (open t)    ; CLOSE has not been called for it
+  (written 0)); how many characters were written since the last new line
 
 (defvar *standard-output* (make-%stream :write #'%console-write))
 (defvar *standard-input* (make-%stream :text ""))
@@ -4915,9 +4916,12 @@
 ;; echo stream the one that they write to (issue #561). The pretty printer
 ;; comes here with the stream that %OUTPUT gave, so a synonym stream and a
 ;; two-way stream are asked only when they are behind a broadcast stream
-;; or an echo stream. Any other stream knows when nothing was written to
-;; it since its last new line, which is column 0, and the answer is NIL
-;; otherwise. The pretty printer begins its first line by this.
+;; or an echo stream. Any other stream counts the characters that
+;; WRITE-STRING gives it after the last new line, and that count is its
+;; column (issue #682, 0.0.337): the console, a window, a file and a stream
+;; of CLARA:MAKE-STREAM. A string stream that keeps its parts answers with
+;; the same count, which costs one read. The pretty printer begins its
+;; first line by this, and ~T of FORMAT counts from it.
 (defun %stream-column (stream)
   (let ((pretty (assoc stream %pretty)) (kind (%stream-kind stream)))
     (cond (pretty (funcall %pretty-column (cdr pretty)))
@@ -4938,12 +4942,8 @@
              (if (stringp string)
                  (let ((newline (position #\Newline string :from-end t)))
                    (if newline (- (length string) newline 1) (length string)))
-                 (dolist (part (%stream-parts stream) column)
-                   (let ((newline (position #\Newline part :from-end t)))
-                     (when newline
-                       (return (+ column (- (length part) newline 1))))
-                     (setq column (+ column (length part))))))))
-          ((%stream-fresh stream) 0))))
+                 (%stream-written stream))))
+          (t (%stream-written stream)))))
 
 ;; START and END bound what is written of the string. (A string that is
 ;; written whole, which most are, is told from one that is not without a
@@ -4954,7 +4954,18 @@
          (length (length text)))
     (when (plusp length)
       (funcall (%stream-write stream) text)
-      (setf (%stream-fresh stream) (char= (char text (1- length)) #\Newline)))
+      ;; The stream's column (%STREAM-COLUMN). One character is the common
+      ;; text, and a text that ends a line: they look for no new line.
+      (cond ((char= (char text (1- length)) #\Newline)
+             (setf (%stream-fresh stream) t)
+             (setf (%stream-written stream) 0))
+            (t
+             (setf (%stream-fresh stream) nil)
+             (setf (%stream-written stream)
+                   (if (= length 1)
+                       (1+ (%stream-written stream))
+                       (let ((newline (position #\Newline text :from-end t)))
+                         (if newline (- length newline 1) (+ (%stream-written stream) length))))))))
     string))
 
 (defun write-char (character &optional stream)
@@ -5128,7 +5139,10 @@
             (error "FORMAT does not know the directive ~S in ~S" text control))
           (setq text (funcall %formatter control arguments
                               (if destination (%stream-fresh (%output destination)) t)
-                              (if (and %pretty destination) (car (assoc (%output destination) %pretty))))))
+                              (if (and %pretty destination) (car (assoc (%output destination) %pretty)))
+                              (if destination
+                                  (let ((to (%output destination)))
+                                    (lambda () (%stream-column to)))))))
         (if destination
             (progn (write-string text destination) nil)
             text))))
@@ -5151,15 +5165,16 @@
     (error "FORMATTER has nothing to take ~S apart with until lisp/format.lisp is loaded" control))
   (let ((stream (%output stream)))
     (multiple-value-bind (text left)
-        (funcall %formatter control arguments (%stream-fresh stream) (if %pretty (car (assoc stream %pretty))))
+        (funcall %formatter control arguments (%stream-fresh stream) (if %pretty (car (assoc stream %pretty)))
+                 (lambda () (%stream-column stream)))
       (write-string text stream)
       left)))
 
 ;; What is written reaches its stream at once, so there is nothing to
 ;; finish, and nothing that could still be taken back. A file is the one
 ;; exception: its stream keeps what is written until CLOSE, so FINISH-OUTPUT
-;; and FORCE-OUTPUT write the file as it stands, and the stream stays open
-;; (%WRITE-NOW, below).
+;; and FORCE-OUTPUT put on the disk what the stream holds, and the stream
+;; stays open (%WRITE-NOW, below).
 (defun finish-output (&optional stream)
   (or (%bytes-p stream t) (%output stream))
   (%write-now stream)
@@ -5204,6 +5219,7 @@
 (defun get-output-stream-string (stream)
   (let ((parts (reverse (%stream-parts stream))))
     (setf (%stream-parts stream) nil)
+    (setf (%stream-written stream) 0)
     (if (%holds-nothing-p stream)
         (make-string 0 :element-type nil)
         (%join parts))))
@@ -5683,7 +5699,8 @@
                                           (let ((line (read-line input nil)))
                                             (when line
                                               (write-line line file)
-                                              (setf (%stream-fresh both) t))
+                                              (setf (%stream-fresh both) t)
+                                              (setf (%stream-written both) 0))
                                             line)))))
         (setq %dribbles (cons (list both typed file output input) %dribbles)
               *standard-output* both
@@ -7074,7 +7091,7 @@
 ;;; are no files here, and LOAD finds the ones that the kernel read from
 ;;; the boot volume as it started.
 
-(defvar %files nil) ; the eleven functions, in a list, once a file system has said that it is there
+(defvar %files nil) ; the twelve functions, in a list, once a file system has said that it is there
 
 (defun %file-text (name)
   (if %files
@@ -7135,6 +7152,81 @@
              (setf (clara.unsafe:memory-8 (+ memory i)) (char-code (char buffer i))))
            (%store-file name memory bytes))
       (clara.unsafe:free-memory memory pages))))
+
+;; What a stream that is written to knows of its file on the disk. The
+;; file system wrote a file whole each time, and FORCE-OUTPUT after each
+;; record of some thousand wrote some thousand files, each longer than the
+;; last: the first QUICKLOAD after an installation of Quicklisp took 52
+;; seconds for that (issue #681). So the state of the stream keeps two
+;; things more. Its item 8 is how much of what the stream holds the file
+;; has, as the stream wrote it last: a number of bytes for a stream of
+;; bytes, and for a stream of characters a pair of the number of
+;; characters and the number of bytes. It is NIL before the first write,
+;; and after a write to a place before that end. Its item 9 is what the
+;; file system counted at that write. A stream that has both sends the
+;; new bytes only, and the file system puts them behind the file. A file
+;; system that cannot do that, or that finds another file than the stream
+;; left, says NIL, and the stream writes the file whole.
+
+;; The bytes of BUFFER from KEPT up to BYTES go behind the KEPT bytes
+;; that the file of a name has. The value is what the file system counts
+;; then, or NIL when it added nothing.
+(defun %add-bytes (name buffer bytes kept stamp)
+  (let ((add (nth 11 %files)))
+    (when (and add stamp)
+      (let* ((inside (mod kept 512))
+             (pages (max 1 (floor (+ inside (- bytes kept) 4095) 4096)))
+             (memory (clara.unsafe:allocate-memory pages)))
+        (unwind-protect
+             (progn
+               (do ((i kept (1+ i))
+                    (to (+ memory inside) (1+ to)))
+                   ((= i bytes))
+                 (setf (clara.unsafe:memory-8 to) (char-code (char buffer i))))
+               (funcall add name memory bytes kept stamp))
+          (clara.unsafe:free-memory memory pages))))))
+
+;; The file of a stream of bytes gets what the stream holds.
+(defun %send-bytes (name state)
+  (let* ((buffer (aref state 4)) (bytes (aref state 5)) (kept (aref state 8))
+         (stamp (and kept (%add-bytes name buffer bytes kept (aref state 9)))))
+    (unless stamp
+      (setq stamp (nth-value 1 (%write-bytes name buffer bytes))))
+    (%set-aref state 8 (and stamp bytes))
+    (%set-aref state 9 stamp)
+    nil))
+
+;; The same for the text of a stream of characters. KEPT is the pair that
+;; the comment above says, and the characters from its first number on
+;; are new. The second value is how many bytes the file has then.
+(defun %add-text (name text kept stamp)
+  (let ((add (nth 11 %files)))
+    (when (and add stamp (<= (car kept) (length text)))
+      (let* ((new (subseq text (car kept)))
+             (inside (mod (cdr kept) 512))
+             (bytes (clara.unsafe:string-bytes new))
+             (pages (max 1 (floor (+ inside bytes 4095) 4096)))
+             (memory (clara.unsafe:allocate-memory pages)))
+        (unwind-protect
+             (progn
+               (clara.unsafe:string-memory new (+ memory inside))
+               (values (funcall add name memory (+ (cdr kept) bytes) (cdr kept) stamp)
+                       (+ (cdr kept) bytes)))
+          (clara.unsafe:free-memory memory pages))))))
+
+;; The file of a stream of characters gets the text that the stream holds.
+(defun %send-text (name state text)
+  (let ((kept (aref state 8)) (stamp nil) (bytes nil))
+    (when kept
+      (multiple-value-bind (count size) (%add-text name text kept (aref state 9))
+        (setq stamp count
+              bytes size)))
+    (unless stamp
+      (setq stamp (nth-value 1 (%write-file name text))
+            bytes (and stamp (clara.unsafe:string-bytes text))))
+    (%set-aref state 8 (and stamp (cons (length text) bytes)))
+    (%set-aref state 9 stamp)
+    nil))
 
 ;; A name without the slashes at its end, which a directory's may have.
 (defun %plain-name (name)
@@ -7462,20 +7554,27 @@
             i (1+ i)))))
 
 ;; A stream that keeps what is written to it, after TEXT if there is some,
-;; and makes the file of a name out of all of it when it is closed: a file
-;; is written whole. Once FILE-POSITION has moved its place away from the
-;; end, a string is written over what is there (%WRITE-OVER).
+;; and makes the file of a name out of all of it when it is closed. The
+;; file is written whole the first time, and after that the stream sends
+;; what is new (%SEND-TEXT). Once FILE-POSITION has moved its place away
+;; from the end, a string is written over what is there (%WRITE-OVER), and
+;; the file is written whole again.
 (defun %output-file (name state text)
   (let ((stream (make-%stream :kind 'file-stream :of state)))
     (%set-aref state 6 nil)
+    ;; A file that is added to goes on in the line that its text ends with.
+    (when (and text (plusp (length text)))
+      (let ((newline (position #\Newline text :from-end t)))
+        (setf (%stream-written stream) (if newline (- (length text) newline 1) (length text))
+              (%stream-fresh stream) (eql newline (1- (length text))))))
     (setf (%stream-parts stream) (if text (list text))
           (%stream-write stream) (lambda (string)
                                    (if (aref state 6)
                                        (%write-over stream state string)
                                        (setf (%stream-parts stream) (cons string (%stream-parts stream)))))
           (%stream-close stream) (lambda ()
-                                   (%as-file-error name (%write-file name (get-output-stream-string stream)))))
-    (%set-aref state 7 (lambda () (%as-file-error name (%write-file name (%written-text stream)))))
+                                   (%as-file-error name (%send-text name state (get-output-stream-string stream)))))
+    (%set-aref state 7 (lambda () (%as-file-error name (%send-text name state (%written-text stream)))))
     stream))
 
 ;; Everything that was written to such a stream, as one string, which is
@@ -7497,6 +7596,8 @@
          (length (length text)))
     (setf (%stream-parts stream)
           (list (%string-append (subseq text 0 at) string (if (< end length) (subseq text end) ""))))
+    ;; The file is no longer the beginning of this text.
+    (%set-aref state 8 nil)
     (%set-aref state 6 (if (< end length) end nil))))
 
 ;; A stream that reads the text of the file of a name.
@@ -7549,7 +7650,7 @@
     (%set-aref state 6 (if at-end (length buffer) 0))
     (when (aref state 3)
       (setf (%stream-close stream) (lambda ()
-                                     (%as-file-error name (%write-bytes name (aref state 4) (aref state 5)))))
+                                     (%as-file-error name (%send-bytes name state))))
       (%set-aref state 7 (%stream-close stream)))
     stream))
 
@@ -7557,7 +7658,8 @@
 ;; leads to it: the file is written with what the stream holds now, as
 ;; CLOSE would write it, and the stream stays open. So a second stream
 ;; reads what the first wrote, and a CLOSE with :ABORT afterwards leaves
-;; the file as it was written here. The file is written whole each time.
+;; the file as it was written here. A stream that has only added to its
+;; file since the last time sends what is new (%SEND-BYTES, %SEND-TEXT).
 (defun %write-now (stream)
   (let ((file (%file-stream (if (%stream-p stream) stream (%output stream)))))
     (if (and file (%stream-open file) (aref (%stream-of file) 7))
@@ -7641,7 +7743,7 @@
              ;; A stream that was opened by a logical pathname says so (PATHNAME, LOGICAL-PATHNAME).
              (state (vector (if (stringp (%pathname-host asked)) asked (pathname name)) width signed
                             (cond ((eq direction :output) t) ((eq direction :io) :io))
-                            nil 0 0 nil)))
+                            nil 0 0 nil nil nil)))
         (cond ((and (not there) (null if-does-not-exist)) nil)
               ;; A file that is not there for a stream that reads it is the file system's to refuse: it says why.
               ((and (not there) (eq if-does-not-exist :error) (not (eq direction :input)))
@@ -7822,6 +7924,9 @@
                      (and (>= byte 0) (< byte (ash 1 bits)))))
       (%type-error byte (%element-type state) "WRITE-BYTE writes integers of the type ~S to ~S, and ~S is not one"
                    (%element-type state) stream byte))
+    ;; A byte that goes over one which the file has: the file is no longer the beginning of the buffer.
+    (if (and (aref state 8) (< at (aref state 8)))
+        (%set-aref state 8 nil))
     (when (> end (length (aref state 4)))
       (let ((larger (%make-string (max 64 (* 2 end)) (code-char 0))))
         (replace larger (aref state 4) :end2 (aref state 5))
@@ -8170,6 +8275,12 @@
 ;; end. *PACKAGE* and *READTABLE* are bound meanwhile, so that what a form
 ;; sets them to ends with the stream. With PRINT the values of each form
 ;; are written, behind a semicolon.
+;;
+;; The collector has its turn after each form, as it has in the listener
+;; (issue #671, since 0.0.336). Without that turn, an object that a form
+;; keeps lies behind the garbage of the forms before it, and the heap
+;; stays that long. %LOAD-TEXT does the same for a file of a disk
+;; (lisp_load_text, kernel/lisp/eval.c).
 (defun %load-forms (stream print compiled)
   (let ((*package* *package*)
         (*readtable* *readtable*)
@@ -8186,7 +8297,8 @@
             (do ((rest values (cdr rest))) ((null rest))
               (prin1 (car rest))
               (if (cdr rest) (write-string ", ")))
-            (terpri)))))))
+            (terpri)))
+        (%collect-between)))))
 
 (defun %load-says (what)
   (fresh-line)
@@ -9854,11 +9966,14 @@
 ;; stream of bytes gives back when it has copied them; DIRECTORY makes
 ;; the directory of a name unless it is there, and answers whether it made
 ;; one, for ENSURE-DIRECTORIES-EXIST; and DATE says when the file of a name
-;; was written, a universal time or NIL, for FILE-WRITE-DATE.
+;; was written, a universal time or NIL, for FILE-WRITE-DATE. ADD puts
+;; bytes behind the ones that the file of a name has, for a stream that
+;; has only added to its file since it wrote it last (%ADD-TO-FILE): WRITE
+;; gives what ADD needs to know as its second value.
 ;; Without them, there is no file system any more.
-(defun provide-files (&key text names write delete image copy volumes rename read directory date)
+(defun provide-files (&key text names write delete image copy volumes rename read directory date add)
   (setq cl::%files (if (and text names)
-                       (list text names write delete (or image write) copy volumes rename read directory date)))
+                       (list text names write delete (or image write) copy volumes rename read directory date add)))
   nil)
 
 ;; The volumes that the file system has found, in its order: for each a

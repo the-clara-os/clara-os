@@ -152,7 +152,7 @@
 (defvar *menu* nil)         ; the launcher's list is open: T, or the name of the category whose sub-menu is open too
 (defvar *categories*        ; the categories of the launcher's list, each (name application ...): an application that one
   '(("Development" "REPL" "Emma")   ; of them names is in the sub-menu of that category, the first that names it, and
-    ("Internet" "Ares")             ; not in the list itself. A category that has no application of the list has no
+    ("Internet" "Ares" "Violet")    ; not in the list itself. A category that has no application of the list has no
     ("Science" "Sara")              ; line. With NIL the list has every application, as it had before 0.0.319
     ("System" "Jaid" "Settings" "Console" "Parker"))) ;   (Julio's issue #104)
 (defvar *drag* nil)         ; (window dx . dy): the window that the pointer has by its frame, and where it took hold

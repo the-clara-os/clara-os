@@ -323,7 +323,17 @@ static const struct {
     { "a.b", "A.B" },
     { ".b", ".B" },
     { "|.|", "|.|" },
-    { "a#", "A#" },
+    /* SBCL writes three more kinds of name between bars, and the printer here does the same: a name with a # at any
+       place, a name with a point among the signs that begin it, then letters and then a digit, and a name with a
+       character from U+0080 to U+00A0 or one of the signs of Latin-1 that are neither a letter nor a mark of text */
+    { "a#", "|A#|" },
+    { "1#2", "|1#2|" },
+    { "+.aa1", "|+.AA1|" },
+    { ".+sa2", "|.+SA2|" },
+    { "+.aa", "+.AA" },
+    { "a\xc2\xa0", "|A\xc2\xa0|" },
+    { "a\xc2\xb2", "|A\xc2\xb2|" },
+    { "a\xc2\xa9", "A\xc2\xa9" },
     { "|#a|", "|#a|" },
     { "|a:b|", "|a:b|" },
     { "a\\:b", "|A:B|" },

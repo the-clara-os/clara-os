@@ -107,12 +107,16 @@
     (dotimes (i length line)
       (setf (char line i) (if (< (char-code (char text i)) 32) #\Space (char text i))))))
 
+;;; The name of a test as the runner reads it.
+(defun name-text (name)
+  (if (symbolp name) (symbol-name name) (prin1-to-string name)))
+
 (defun say (how name ticks &optional (detail ""))
   (write-char #\Newline *console*)
   (write-char (code-char 1) *console*)
   (write-string "T" *console*)
   (dolist (part (list how
-                      (one-line (if (symbolp name) (symbol-name name) (prin1-to-string name)))
+                      (one-line (name-text name))
                       (prin1-to-string ticks)
                       (one-line detail)))
     (write-char (code-char 9) *console*)
@@ -152,19 +156,33 @@
 ;;; were when the test first ran, and a test that failed for another
 ;;; reason could pass there by accident. The second run of a test that
 ;;; does not pass says nothing: what its first run said stays.
+;;;
+;;; The runner starts a new process when a form ends the program. The new
+;;; process must know the tests that the processes before it kept (issue
+;;; #674). So RUN says "owed" for each test that it keeps, and AGAIN says
+;;; "again" before each second run. The runner gives the record of an owed
+;;; test to the new process with *OWED* bound to the names of the owed
+;;; tests. RUN then keeps those tests and runs nothing.
 (defvar *again* nil)                ; (name form values) of each such test, the last first
+(defvar *owed* nil)                 ; the names of the tests to keep, as strings, while a record is read again
 
 (defun run (name form values)
-  (multiple-value-bind (how detail ticks undefined) (attempt name form values)
-    (when undefined
-      (push (list name form values) *again*))
-    (say how name ticks detail)
-    name))
+  (if *owed*
+      (when (member (name-text name) *owed* :test #'string=)
+        (push (list name form values) *again*))
+      (multiple-value-bind (how detail ticks undefined) (attempt name form values)
+        (when undefined
+          (push (list name form values) *again*))
+        (say how name ticks detail)
+        (when undefined
+          (say "owed" name 0))))
+  name)
 
 (defun again ()
   (let ((tests (reverse *again*)))
     (setq *again* nil)
     (dolist (test tests)
+      (say "again" (car test) 0)
       (multiple-value-bind (how detail ticks) (apply #'attempt test)
         (declare (ignore detail))
         (when (string= how "pass")

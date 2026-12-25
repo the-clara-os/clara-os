@@ -478,15 +478,28 @@ static int is_one_of(uint32_t c, const char *these)
  * *PRINT-BASE* 16 wrote (CLHS 22.1.3.3). And a character that the
  * readtable has made something other than one of a name
  * (SET-MACRO-CHARACTER, SET-SYNTAX-FROM-CHAR) would end the name or begin
- * something else. */
+ * something else.
+ *
+ * SBCL's printer writes bars around three more kinds of names, and this
+ * printer writes them too, so that the text of a symbol is SBCL's text
+ * (issue #427, 0.0.347). The reader reads each of them back as the same
+ * symbol with bars or without. The first kind is a name with a # in it,
+ * at any place. The second kind is a name with a character from U+0080
+ * to U+00A0 in it, or one of U+00A8, AA, AF, B2 to B5, B8 to BA and BC to
+ * BE: SBCL's reader changes those characters. The third kind is in
+ * as_sbcl_counts below. */
+static int as_sbcl_counts(const uint32_t *s, uint64_t length, enum lisp_letters letters, unsigned base);
+
 static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters letters, lisp table, unsigned base)
 {
     uint64_t dots = 0;
 
-    if (!length || s[0] == '#')
+    if (!length)
         return 1;
     for (uint64_t i = 0; i < length; i++) {
-        if (s[i] <= ' ' || s[i] == 0x7f || is_one_of(s[i], "()'\";`,|\\:") ||
+        if (s[i] <= ' ' || s[i] == 0x7f || is_one_of(s[i], "()'\";`,|\\:#") ||
+            (s[i] >= 0x80 && s[i] <= 0xa0) || s[i] == 0xa8 || s[i] == 0xaa || s[i] == 0xaf ||
+            (s[i] >= 0xb2 && s[i] <= 0xb5) || (s[i] >= 0xb8 && s[i] <= 0xba) || (s[i] >= 0xbc && s[i] <= 0xbe) ||
             (letters == LISP_UPCASE && s[i] >= 'a' && s[i] <= 'z') ||
             (letters == LISP_DOWNCASE && s[i] >= 'A' && s[i] <= 'Z') ||
             (table != LISP_NIL && !lisp_constituent_under(table, s[i])))
@@ -494,7 +507,151 @@ static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters lett
         dots += s[i] == '.';
     }
     return dots == length || lisp_potential_number(s, length, 10) ||
-           (base > 10 && lisp_potential_number(s, length, base));
+           (base > 10 && lisp_potential_number(s, length, base)) || as_sbcl_counts(s, length, letters, base);
+}
+
+/* SBCL does not go by the standard's rule for a name that could be a
+ * number. Its printer goes through the name with a table of states
+ * (SYMBOL-QUOTEP in its src/code/print.lisp), and that table writes bars
+ * around some names that the standard's rule lets stand: a name that
+ * begins with signs, points, ^ or _ , has a point among them, and has a
+ * digit after them. Two letters side by side between the point and the
+ * digit do not end the count there, as they do in the standard's rule:
+ * +.AF5S and .+SA2 get bars. This function is that table, state for state.
+ * It answers 1 for a name that SBCL takes for a number by its count. A
+ * character that the table has no word for ends the count with 0: the
+ * caller has looked at each such character before. The one exception is
+ * a ^ or a _ after a letter that is a digit in a base above 10: SBCL
+ * writes bars there, and so does this function.
+ *
+ * The caller asks the standard's rule first, in base 10 and in the base
+ * of the printer, and this table after it. In base 10 the answer is
+ * SBCL's for each name. In another base the answer is 1 for each name
+ * that SBCL writes with bars, and for some names more: SBCL writes the
+ * symbol |7.5| as 7.5 in base 2, and the reader takes that text for a
+ * number. */
+static int as_sbcl_counts(const uint32_t *s, uint64_t length, enum lisp_letters letters, unsigned base)
+{
+    enum { START, DOT_FOUND, START_STUFF, START_MARKER, START_DOT_STUFF, START_DOT_MARKER, DOT_DIGIT, DOT_MARKER,
+           LAST_DIGIT_ALPHA, ALPHA_DIGIT, ALPHA_MARKER, DIGIT, MARKER } state = START;
+
+    for (uint64_t i = 0; i < length; i++) {
+        uint32_t c = s[i];
+        int capital = c >= 'A' && c <= 'Z', small = c >= 'a' && c <= 'z';
+        int letter = letters == LISP_UPCASE ? capital : letters == LISP_DOWNCASE ? small : capital || small;
+        unsigned weight = c >= '0' && c <= '9' ? c - '0' : capital ? c - 'A' + 10 : small ? c - 'a' + 10 : 99;
+        int digit = weight < base, number = c >= '0' && c <= '9', other = is_one_of(c, "!@$%&*=~[]{}?<>");
+        int sign = c == '+' || c == '-', extension = c == '^' || c == '_', dot = c == '.', slash = c == '/';
+        int quiet = 0; /* the name ends here: 0, and not what its last character says */
+
+        if ((state == START_MARKER || state == START_DOT_MARKER || state == DOT_MARKER || state == ALPHA_MARKER ||
+             state == MARKER) && letter)
+            return 0;
+        switch (state) {
+        case START:
+            if (digit)
+                state = letter ? LAST_DIGIT_ALPHA : DIGIT;
+            else if (letter || number || other || slash)
+                return 0;
+            else if (dot)
+                state = DOT_FOUND;
+            else if (sign || extension)
+                state = START_STUFF, quiet = 1;
+            else
+                return 0;
+            break;
+        case DOT_FOUND:
+            if (letter)
+                state = START_DOT_MARKER, quiet = 1;
+            else if (digit)
+                state = DOT_DIGIT;
+            else if (number || other)
+                return 0;
+            else if (extension || slash || sign)
+                state = START_DOT_STUFF, quiet = 1;
+            else if (dot)
+                state = DOT_FOUND;
+            else
+                return 0;
+            break;
+        case START_STUFF:
+        case START_MARKER:
+            if (digit)
+                state = letter ? LAST_DIGIT_ALPHA : DIGIT;
+            else if (number || other)
+                return 0;
+            else if (letter)
+                state = START_MARKER, quiet = 1;
+            else if (dot)
+                state = START_DOT_STUFF, quiet = 1;
+            else if (sign || extension || slash)
+                state = START_STUFF, quiet = 1;
+            else
+                return 0;
+            break;
+        case START_DOT_STUFF:
+        case START_DOT_MARKER:
+            if (letter)
+                state = START_DOT_STUFF, quiet = 1;
+            else if (digit)
+                state = DOT_DIGIT;
+            else if (sign || extension || dot || slash)
+                state = START_DOT_STUFF, quiet = 1;
+            else
+                return 0;
+            break;
+        case DOT_DIGIT:
+        case DOT_MARKER:
+            if (letter)
+                state = DOT_MARKER;
+            else if (digit)
+                state = DOT_DIGIT;
+            else if (number || other)
+                return 0;
+            else if (sign || extension || dot || slash)
+                state = DOT_DIGIT;
+            else
+                return 0;
+            break;
+        case LAST_DIGIT_ALPHA:
+            if (digit || sign || slash)
+                state = ALPHA_DIGIT;
+            else if (extension)
+                return 1; /* SBCL's table has no word for ^ or _ after a letter that is a digit: bars */
+            else
+                return 0;
+            break;
+        case ALPHA_DIGIT:
+        case ALPHA_MARKER:
+            if (digit || sign || slash)
+                state = letter ? LAST_DIGIT_ALPHA : ALPHA_DIGIT;
+            else if (letter)
+                state = ALPHA_MARKER;
+            else if (extension)
+                return 1;
+            else
+                return 0;
+            break;
+        case DIGIT:
+        case MARKER:
+            if (digit)
+                state = letter ? ALPHA_DIGIT : DIGIT;
+            else if (number || other)
+                return 0;
+            else if (letter)
+                state = MARKER;
+            else if (extension || slash || sign)
+                state = DIGIT;
+            else if (dot)
+                state = DOT_DIGIT;
+            else
+                return 0;
+            break;
+        }
+        if (i + 1 == length)
+            return quiet ? 0 : !sign; /* a name that ends in a sign is no number */
+    }
+    return 0;
 }
 
 /* What the readtable does with the letters of a name. The printer asks
@@ -928,7 +1085,7 @@ static void print_structure(struct printer *p, lisp x)
         return;
     }
     if (lisp_is_cons(names) && lisp_as_cons(names)->car == lisp_symbol_in(lisp_roots.common_lisp, "%STREAM", 0) &&
-        lisp_length(s->header) == 11) { /* a stream (lisp/boot.lisp): its kind, the variable of a synonym stream, and its address */
+        lisp_length(s->header) == 12) { /* a stream (lisp/boot.lisp): its kind, the variable of a synonym stream, and its address */
         lisp kind = s->slots[8], of = s->slots[9];
 
         unreadable(p, x);

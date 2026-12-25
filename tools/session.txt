@@ -595,12 +595,19 @@ net: this machine is 10.0.2.15 on its network, 10.0.2.2 is the way out, 10.0.2.3
 net: by IPv6 it is fec0::5054:ff:fe12:3456, fe80::2 is the way out
 ("52:54:00:12:34:56" "10.0.2.15")
 > (list (< -1 (clara.random:below 6) 6) (< (abs (- (get-universal-time) {{now}})) 900) (length clara.net:*secure*))
-(T T 12)
+(T T 14)
 > (let* ((before (get-universal-time)) (now (multiple-value-list (get-decoded-time))) (after (get-universal-time)))
     (list (multiple-value-list (decode-universal-time 3976214400 5)) clara:*time-zone*   ; the time of day, taken apart
           (or (equal now (multiple-value-list (decode-universal-time before 0)))
               (equal now (multiple-value-list (decode-universal-time after 0))))))
 ((0 0 19 31 12 2025 2 NIL 5) 0 T)
+> (let ((before (get-universal-time)) (ticks (get-internal-real-time)))   ; a machine that stood still for three
+    (loop (sleep 1/10)                                                    ; seconds counted no ticks, and has the time
+          (let ((clock (- (get-universal-time) before))                   ; all the same, by its own clock (#207)
+                (counted (floor (- (get-internal-real-time) ticks) internal-time-units-per-second)))
+            (when (>= (- clock counted) 2) (return :the-clock-went-on)))))
+^P 3
+:THE-CLOCK-WENT-ON
 > (list (< -1 (clara.net:ping "10.0.2.2") 1000) (clara.net::card-trouble clara.net::*card*) (clara.net::card-dropped clara.net::*card*))
 (T NIL 0)
 > (progn (clara.net:serve 7 (lambda (stream) (write-line (string-upcase (read-line stream)) stream))) (clara.net:with-connection (stream "127.0.0.1" 7) (write-line "to myself" stream) (read-line stream)))
@@ -1546,8 +1553,23 @@ OK
 K
 > (defun busy () (k) (loop))                                            ; says that it runs, and runs on: for a Ctrl-C to stop
 BUSY
+> (list (read-line) clara.console::*column*)
+^A ab[Acd[DOPe[1;5Cf
+abcdef
+("abcdef" 0)
+> (clara:with-lock-held (clara.console::*lock*) (if (null clara.console::*screen*) '((2 0) (0 1 t) (1 0 nil)
+  (0 0 nil 0)) (let ((columns clara.console::*columns*) (seen nil)) (flet ((show (code) (clara.console::show
+  code)) (rubout () (clara.console::show 8) (clara.console::show 32) (clara.console::show 8)) (cursor () (let
+  ((clara.console::*reading* t)) (clara.console::show-cursor)) (clara.console::hide-cursor)) (state () (list
+  clara.console::*column* clara.console::*joined* clara.console::*begun*))) (dotimes (i (+ columns 3)) (show
+  97)) (dotimes (i 5) (rubout)) (push (list (- columns clara.console::*column*) clara.console::*joined*)
+  seen) (show 97) (show 97) (cursor) (push (state) seen) (rubout) (push (list (- columns
+  clara.console::*column*) clara.console::*joined* clara.console::*begun*) seen) (show 97) (cursor) (let
+  ((row clara.console::*row*)) (show 10) (push (append (state) (list (- clara.console::*row* row))) seen))
+  (reverse seen)))))
+((2 0) (0 1 T) (1 0 NIL) (0 0 NIL 0))
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
-(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") T T)
+(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and
         (clara.windows:day-and-time 3976214400)                         ; the time, at the place that the machine is
         (let ((clara:*time-zone* 5)) (clara.windows:day-and-time 3976214400))) ; said to be in
@@ -1917,7 +1939,7 @@ CONSOLE-MARK
          (until (not (equal (clara.windows:window-title (clara.windows:focused-window)) "Console"))))
 OK
 > (clara.windows:launch "Files")
-error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker")
+error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker")
 > (clara:thread-alive-p (clara.windows:launch "Jaid"))
 T
 > (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows))
@@ -2100,6 +2122,47 @@ OK
           (clara.windows:close-window window) (mapcar #'clara.windows:window-title (clara.windows:windows))))
 ^M mouse_button 0
 (OK T (320 64) OK NIL ("REPL"))
+> (let* ((terminal (clara.terminal:open-terminal "Column" :columns 30 :rows 4 :x 60 :y 300)) ; a window knows the
+         (s (clara.terminal:terminal-stream terminal)))                 ; column of its stream (issue #682): the text
+    (write-string "abcdefghij " s)                                      ; that was written, a ~T that counts from the
+    (list (cl::%stream-column s) (progn (format s "~%ab~5Tc") (cl::%stream-column s)) ; start of its line, and 0 after
+          (progn (terpri s) (cl::%stream-column s))                     ; a new line
+          (clara.windows:close-window (clara.terminal:terminal-window terminal))
+          (mapcar #'clara.windows:window-title (clara.windows:windows))))
+(11 6 0 NIL ("REPL"))
+> (let ((heard nil)) (let ((s (clara:make-stream :write-string (lambda (text) (push text heard)))))
+  (write-string "abcdefghij " s) (write '(1 2 3 4 5 6 7 8 9) :stream s :pretty t :right-margin 20) (format s
+  "~%ab~5Tc")) (apply #'concatenate 'string (reverse heard)))
+"abcdefghij (1 2 3 4
+            5 6 7 8
+            9)
+ab   c"
+> (progn (with-open-file (o "/c682.txt" :direction :output :if-exists :supersede) (write-string "abcdefghij "
+  o) (write '(1 2 3 4 5 6 7 8 9) :stream o :pretty t :right-margin 20) (terpri o) (write-string "abc" o)
+  (format o "~10Tx")) (with-open-file (o "/c682.txt" :direction :output :if-exists :append) (format o
+  "~14Ty~%pq")) (with-open-file (o "/c682.txt" :direction :output :if-exists :append) (format o "~4Tz"))
+  (prog1 (with-open-file (i "/c682.txt") (list (read-line i) (read-line i) (read-line i) (read-line i)
+  (read-line i nil))) (delete-file "/c682.txt")))
+("abcdefghij (1 2 3 4" "            5 6 7 8" "            9)" "abc       x   y" "pq  z")
+> (flet ((bytes (name) (with-open-file (s name :element-type '(unsigned-byte 8)) (let ((h 0) (n 0)) (loop
+  (let ((b (read-byte s nil))) (unless b (return (list n h))) (setq n (1+ n) h (mod (+ (* h 31) b)
+  4294967291)))))))) (list (with-open-file (o "/c681.bin" :direction :output :element-type '(unsigned-byte 8)
+  :if-exists :supersede) (dotimes (i 20000) (write-byte (mod i 253) o) (when (zerop (mod i 499))
+  (force-output o))) (list (bytes "/c681.bin") (progn (file-position o 5) (write-byte 255 o) (force-output o)
+  (bytes "/c681.bin")))) (with-open-file (o "/c681.txt" :direction :output :if-exists :supersede) (dotimes (i
+  300) (format o "line ~D with é and 語~%" i) (when (zerop (mod i 7)) (force-output o))) (write-string "end"
+  o) (finish-output o) (list (bytes "/c681.txt") (progn (file-position o 2) (write-string "NE" o)
+  (force-output o) (with-open-file (s "/c681.txt") (read-line s))))) (delete-file "/c681.bin") (delete-file
+  "/c681.txt")))
+(((19961 3149593450) (20000 3915201357)) ((7393 2961686427) "liNE 0 with é and 語") T T)
+> (let* ((add (nth 11 cl::%files)) (asked 0) (added 0)) (unwind-protect (progn (setf (nth 11 cl::%files)
+  (lambda (&rest arguments) (setq asked (1+ asked)) (let ((count (apply add arguments))) (when count (setq
+  added (1+ added))) count))) (with-open-file (o "/c681.bin" :direction :output :element-type '(unsigned-byte
+  8) :if-exists :supersede) (dotimes (i 3000) (write-byte 1 o) (when (zerop (mod i 500)) (force-output o))))
+  (with-open-file (o "/c681.txt" :direction :output :if-exists :supersede) (dotimes (i 30)
+  (format o "line ~D~%" i) (when (zerop (mod i 10)) (force-output o))))) (setf (nth 11 cl::%files) add))
+  (list asked added (delete-file "/c681.bin") (delete-file "/c681.txt")))
+(9 9 T T)
 > (with-open-file (out "/clara/hello.lisp" :direction :output)
     (write-line ";;;; hello.lisp: an application" out)
     (write-line "(defpackage \"HELLO\" (:use \"COMMON-LISP\"))" out)
@@ -2116,13 +2179,13 @@ OK
     (write-line "(clara.windows:define-application \"Hello\" #'hello)" out))
 "(clara.windows:define-application \"Hello\" #'hello)"
 > (list (clara.windows:install-application "Hello" "/clara/hello.lisp") (clara.windows:applications) (find-package "HELLO"))
-("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker" "Hello") NIL)
+("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Hello") NIL)
 > (list (clara:thread-alive-p (clara.windows:launch "Hello" "Hello, world")) (package-name (find-package "HELLO"))
         (clara.windows:window-title (clara.windows:focused-window)))
 (T "HELLO" "Hello, world")
 > (list (clara.windows:remove-application "Hello") (find-package "HELLO") (clara.windows:applications)
         (length (clara.windows:windows)))
-("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Console" "Parker") 1)
+("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") 1)
 > (let ((font (clara.type:font "Mono" 15 :bold t)) (sizes nil))          ; the applications in a font: the REPL and Jaid
     (setq clara.windows:*text-font* (list "Mono" 15 :bold t))            ; by what the variable says, and Emma by what it
     (dolist (launch (list (lambda () (clara.windows:launch "REPL"))      ; is told. Each is closed by its own key
