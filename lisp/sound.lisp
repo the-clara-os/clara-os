@@ -930,7 +930,7 @@
       (when (and (null *card*) (or intel (eql (clara.virtio:device-type pci) 25)))
         (handler-case
             (let ((card (if intel (open-intel pci) (open-card pci))))
-              (setf (card-thread card) (clara:make-thread (lambda () (serve card)) :name "sound"))
+              (setf (card-thread card) (clara::%own-thread (lambda () (serve card)) :name "sound"))
               (setq *card* card)
               (format t "sound: ~A is a sound card~A: ~D frames a second, left and right~%" (card-name card)
                       (if intel " of Intel's kind" "") (card-rate card)))

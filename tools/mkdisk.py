@@ -2,7 +2,7 @@
 """A disk for a machine to boot from: one FAT volume with the files of a
 directory on it, as a raw image.
 
-usage: tools/mkdisk.py [--fat 12|16|32] [--table gpt|mbr|none] [--size MiB] <directory> <image>
+usage: tools/mkdisk.py [--fat 12|16|32] [--table gpt|mbr|none] [--size MiB] [--label NAME] <directory> <image>
        tools/mkdisk.py [--size MiB] --grow <image> <image of the larger disk>
        tools/mkdisk.py --volume <image> <file>
        tools/mkdisk.py --spoil <image>
@@ -30,6 +30,10 @@ the files of a disk's volume on a new disk of that size, 1024 when
 nothing says, for a machine whose disk is too small: every file and every
 directory of the old volume, held against it once more when the new disk
 is written, and nothing is done to the old one.
+
+--label gives the volume a label, the name that it calls itself, in its
+first sector: up to 11 of the characters from a space to a tilde, which
+ClaraOS reads (issue #187). Without it the first sector says "NO NAME".
 
 --volume writes the first volume of a disk into a file of its own, for a
 program that looks at a volume and knows nothing of partitions, such as
@@ -192,7 +196,7 @@ def host_tree(name, path):
 class Volume:
     def __init__(self, kind, hidden, sectors=None):
         k = KINDS[kind]
-        self.kind, self.hidden = kind, hidden
+        self.kind, self.hidden, self.label = kind, hidden, None
         self.sectors, self.each, self.reserved = k["sectors"], k["cluster"], k["reserved"]
         if sectors is not None:
             # Another size than the usual one, with the clusters that such a size has.
@@ -295,9 +299,11 @@ class Volume:
         struct.pack_into("<HBHBHHBHHHII", b, 11, SECTOR, self.each, self.reserved, 2, self.root_entries, small,
                          0xF8, 0 if self.kind == 32 else self.table, 63, 255, self.hidden,
                          0 if small else self.sectors)
-        # The volume has no name: there is no entry for one in the directory of the root, and the
-        # first sector says "NO NAME" where it would repeat it.
-        label = b"\x80\x00\x29" + struct.pack("<I", 0xC1A4A005) + b"NO NAME    " + b"FAT%d   " % self.kind
+        # The volume has no name unless --label gives it one: there is no entry for one in the
+        # directory of the root, and the first sector says "NO NAME" where it would repeat it, or
+        # the label.
+        name = (self.label or "NO NAME").encode("ascii").ljust(11)
+        label = b"\x80\x00\x29" + struct.pack("<I", 0xC1A4A005) + name + b"FAT%d   " % self.kind
         if self.kind == 32:
             # The table's length again, in 32 bits; both copies are kept; the directory of the root
             # begins in cluster 2; the sector that counts the free clusters is the second, and the
@@ -364,12 +370,14 @@ def guid_table(total, sectors):
     return front + header(1, total - 1, 2) + entries, entries + header(total - 1, 1, total - 33)
 
 
-def make(kind, table, root, image, size=None):
+def make(kind, table, root, image, size=None, label=None):
     """A disk with one volume that holds the files of ROOT, a tree of
-    nodes: of the usual size of its kind, or of SIZE mebibytes in all."""
+    nodes: of the usual size of its kind, or of SIZE mebibytes in all,
+    with LABEL in its first sector when it is given."""
     first = 0 if table == "none" else FIRST
     after = 33 if table == "gpt" else 0
     volume = Volume(kind, first, None if size is None else size * 2048 - first - after)
+    volume.label = label
     volume.lay_out(root, root=True)
     volume.write(root)
     volume.finish()
@@ -633,7 +641,7 @@ def stress(image, text):
 
 
 def main(arguments):
-    kind, table, size, growing, rest = 32, "gpt", None, False, []
+    kind, table, size, growing, label, rest = 32, "gpt", None, False, None, []
     while arguments:
         argument = arguments.pop(0)
         if argument == "--fat" and arguments:
@@ -642,6 +650,8 @@ def main(arguments):
             table = arguments.pop(0)
         elif argument == "--size" and arguments and arguments[0].isdigit():
             size = int(arguments.pop(0))
+        elif argument == "--label" and arguments:
+            label = arguments.pop(0)
         elif argument == "--grow":
             growing = True
         elif argument == "--spoil" and len(arguments) == 1:
@@ -654,11 +664,13 @@ def main(arguments):
             return print("\n".join(systems(arguments[0])))
         else:
             rest.append(argument)
+    if label is not None and not (0 < len(label) <= 11 and all(" " <= c <= "~" for c in label)):
+        sys.exit("a label is 1 to 11 of the characters from a space to a tilde, and %r is not" % label)
     if kind not in KINDS or table not in ("gpt", "mbr", "none") or len(rest) != 2:
         sys.exit(__doc__.strip().split("\n\n")[1])
     if growing:
         return grow(rest[0], rest[1], 1024 if size is None else size)
-    make(kind, table, host_tree("", rest[0]), rest[1], size)
+    make(kind, table, host_tree("", rest[0]), rest[1], size, label)
 
 
 if __name__ == "__main__":

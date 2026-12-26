@@ -719,8 +719,10 @@
                (control hub #x23 1 (+ 16 bit) port)))
            (values (bit-p status 0) (bit-p changes 0))))
         ((eq (controller-kind controller) :xhci)
+         ;; Only the changes that the read showed are taken back: a change that comes after the
+         ;; read stays, and the look for its event finds it.
          (let* ((register (port-register controller port)) (status (r32 register)))
-           (w32 register (logior (logand status +kept+) +changes+))
+           (w32 register (logior (logand status +kept+) (logand status +changes+)))
            (values (bit-p status 0) (bit-p status 17))))
         (t
          (older port-look controller port))))
@@ -1534,7 +1536,7 @@
   (dolist (controller *controllers*)
     (let ((controller controller))
       (setf (controller-thread controller)
-            (clara:make-thread (lambda () (serve controller))
+            (clara::%own-thread (lambda () (serve controller))
                                :name (concatenate 'string "usb " (controller-name controller))))))
   ;; Whoever has to know of a start that the controllers have had is told last: a taker that looks
   ;; through the devices itself, when its own start has been and gone (issue #349).

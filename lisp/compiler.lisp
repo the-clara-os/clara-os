@@ -90,7 +90,8 @@
   (allow nil)     ; and whether any other too
   (steps nil)     ; what is to be done about each parameter before the body
   (body nil)      ; the body, converted
-  (text nil))     ; the string that its body begins with, which says what the function is for, or NIL
+  (text nil)      ; the string that its body begins with, which says what the function is for, or NIL
+  (named nil))    ; its variables that have a name, which the code writes down for the debugger (issue #456)
 
 ;; A variable that is not special: it has a slot in a call of its function.
 ;; When a function inside that one uses it, that function gets it as it is
@@ -165,6 +166,7 @@
          name)
         (t (let ((variable (make-var :name name :fn (env-fn env) :slot (or slot (new-slot (env-fn env))))))
              (setf (env-variables env) (cons (cons name variable) (env-variables env)))
+             (push variable (fn-named (env-fn env)))
              variable))))
 
 (defun convert-variable (name env)
@@ -444,7 +446,10 @@
 ;; call of it is written with. The arguments arrive in its first slots, in
 ;; the order of the lambda list (kernel/lisp/vm.c), and STEPS says what is
 ;; left to do about each: bind it if it is special, put it in a cell if it
-;; is shared and set, work its default out if it got no argument.
+;; is shared and set, work its default out if it got no argument. A
+;; function with &OPTIONAL or &KEY has one slot more right after its
+;; parameters: the machine writes there which of them the caller passed,
+;; for the backtrace (issue #457).
 (defun convert-function (name lambda-list body env)
   (let* ((parsed (parse-lambda-list lambda-list))
          (required (car parsed)) (optional (cadr parsed)) (rest (caddr parsed))
@@ -456,7 +461,8 @@
          (inner (copy-env env)) (slot 0) (steps nil) (specials (body-specials body)))
     (setf (env-fn inner) fn
           (env-barrier inner) (list nil)
-          (fn-slots fn) (+ (length required) (length optional) (if rest 1 0) (length keys)))
+          (fn-slots fn) (+ (length required) (length optional) (if rest 1 0) (length keys)
+                           (if (or optional (cadddr parsed)) 1 0)))
     (dolist (parameter required)
       (push (list :required (bind-name parameter inner slot specials) slot) steps)
       (setq slot (1+ slot)))
@@ -1573,6 +1579,27 @@
                  (when supplied
                    (gen-bind supplied))))))))
 
+;; The names of the variables of FN by their places, for the debugger
+;; (LISP_CODE_VARIABLES, kernel/lisp/lisp.h): an item for each slot and
+;; then for each value that the function closes over, which is the
+;; variable's name, (name) when the variable is kept in a cell, or NIL. A
+;; place of no variable with a name, such as the tag of a block, has NIL,
+;; and so does a function of FLET, which is a variable to the compiler
+;; and no variable to a program. NIL when no place has a name.
+(defun variable-names (fn)
+  (let ((names (make-array (+ (fn-slots fn) (length (fn-closed fn))) :initial-element nil)) (any nil))
+    (flet ((name (variable)
+             (setq any t)
+             (if (cell-p variable) (list (var-name variable)) (var-name variable))))
+      (dolist (variable (fn-named fn))
+        (setf (aref names (var-slot variable)) (name variable)))
+      (let ((at (fn-slots fn)))
+        (dolist (variable (fn-closed fn))
+          (when (member variable (fn-named (var-fn variable)))
+            (setf (aref names at) (name variable)))
+          (setq at (1+ at)))))
+    (and any names)))
+
 ;; The instructions as the machine takes them, a word each, with every
 ;; label the number of the instruction that it stands before; and with them
 ;; the rest of what code is (enum lisp_code, kernel/lisp/lisp.h).
@@ -1589,7 +1616,7 @@
     (vector (apply #'vector (reverse words)) (apply #'vector (reverse *constants*))
             (fn-name fn) (fn-lambda-list fn) (fn-required fn) (fn-optional fn) (fn-rest fn)
             (if (fn-keyed fn) (apply #'vector (fn-keys fn)) nil) (fn-allow fn)
-            (fn-slots fn) *deepest* (length (fn-closed fn)) nil)))
+            (fn-slots fn) *deepest* (length (fn-closed fn)) nil (variable-names fn))))
 
 ;; What marks the text of a function among the constants of its code: the
 ;; last constant is (mark . text) then. No instruction names it, and

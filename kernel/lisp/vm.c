@@ -40,6 +40,8 @@
 
 enum {
     RECORD = 6,    /* words of a record */
+    PASSED_COUNT = 16, /* the word of a call that says what was passed: how many positional arguments, in these bits, */
+    PASSED_KEYS = 45,  /* and a bit above them for each of the first so many keyword parameters, set when it got one */
     NESTED = 64,   /* functions inside functions, as deep as code is looked into */
     SMALL = 0xffff /* the most that a function has of parameters, of local variables, of stack */
 };
@@ -381,6 +383,12 @@ static lisp *cleanup(lisp *outer)
  * that are no parameters are NIL. Says 0 when the arguments are not what
  * the function takes, with the error made.
  *
+ * A function with &OPTIONAL or &KEY has one variable more right after its
+ * parameters, which the compiler leaves to this (issue #457): which of
+ * them the caller passed, as a fixnum (passed, below). A function of
+ * required parameters alone has no such word, and its call stays as it
+ * was.
+ *
  * ARGV may be the local variables themselves: code for the processor is
  * called with its arguments where its variables are. The arguments after
  * the positional ones are then in the way of what is put there, and go to
@@ -389,6 +397,7 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
 {
     unsigned required = small(code[LISP_CODE_REQUIRED]), positional = required + small(code[LISP_CODE_OPTIONAL]);
     unsigned variables = small(code[LISP_CODE_LOCALS]), extra, i, j, k, n;
+    uint64_t passed = 0; /* the keyword parameters that got an argument, as bits of the word below */
     const lisp *more;
 
     if (argc < required) {
@@ -398,6 +407,15 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
     if (argc > positional && code[LISP_CODE_REST] == LISP_NIL && code[LISP_CODE_KEYS] == LISP_NIL) {
         program_error("~S got too many arguments", f);
         return 0;
+    }
+    if (positional == required && code[LISP_CODE_REST] == LISP_NIL && code[LISP_CODE_KEYS] == LISP_NIL) {
+        /* required parameters alone, and ARGC is their number: no word of what was passed, and nothing more
+           to do than the lines below, so that such a call costs what it did before the word (issue #457) */
+        for (i = 0; i < argc; i++)
+            locals[i] = argv[i];
+        for (; i < variables; i++)
+            locals[i] = LISP_NIL;
+        return 1;
     }
     more = argv + positional;
     extra = argc > positional ? argc - positional : 0;
@@ -433,6 +451,8 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
             for (k = 0; k < extra && more[k] != keys->items[j]; k += 2)
                 ;
             locals[i + j] = k < extra ? more[k + 1] : LISP_UNBOUND;
+            if (k < extra && j < PASSED_KEYS)
+                passed |= (uint64_t)1 << (PASSED_COUNT + j);
         }
         for (k = 0; k < extra && !allow; k += 2) {
             for (j = 0; j < n && keys->items[j] != more[k]; j++)
@@ -444,6 +464,8 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
         }
         i += n;
     }
+    if (positional > required || code[LISP_CODE_KEYS] != LISP_NIL)
+        locals[i++] = lisp_fixnum((int64_t)(passed | (argc < positional ? argc : positional)));
     for (; i < variables; i++)
         locals[i] = LISP_NIL;
     return 1;
@@ -1182,16 +1204,34 @@ static void append(lisp *end, lisp value)
     *end = cell;
 }
 
+/* What local variable I of a call holds, as a backtrace shows it: what is
+ * in its cell, for a variable that a function inside the call sets, which
+ * the compiler keeps in a cell (LISP_CODE_VARIABLES, lisp.h). A parameter
+ * whose cell is not made yet is shown as it is. */
+static lisp opened(const lisp *locals, const lisp *code, unsigned i)
+{
+    lisp names = code[LISP_CODE_VARIABLES], value = locals[i];
+
+    if (names != LISP_NIL && i < lisp_length(lisp_as_vector(names)->header) &&
+        lisp_is_cons(lisp_as_vector(names)->items[i]) && lisp_is(value, LISP_VECTOR) &&
+        lisp_length(lisp_as_vector(value)->header) == 1)
+        return lisp_as_vector(value)->items[0];
+    return value;
+}
+
 /* (clara:backtrace): the calls that the thread is in the middle of, the
  * innermost first, which is the call that this was called in. Each is a
  * list of the function and its arguments as they are now: what its
  * parameters hold, which is what it was given unless it has changed them
- * since. A parameter that has no value yet, an optional one whose default
- * is still to be worked out, ends the positional ones; of a parameter for
- * the rest, the elements are shown, which are the keywords too when the
- * function takes both; and a keyword's parameter is shown behind its
- * keyword once it has a value. What a call has besides parameters is not
- * shown.
+ * since. A call shows the parameters that its caller passed, as the call
+ * was written (issue #457): the word after the parameters says which
+ * (arguments, above). A parameter that has no value yet ends the
+ * positional ones all the same; of a parameter for the rest, the elements
+ * are shown, which are the keywords too when the function takes both; and
+ * a keyword's parameter is shown behind its keyword when the call passed
+ * it. Past the first PASSED_KEYS keywords, and where that word is not a
+ * fixnum, a parameter is shown once it has a value, which may be its
+ * default. What a call has besides parameters is not shown.
  *
  * The calls are the ones of compiled functions, each of which says where
  * it came from (g_call, eval.h). A function in C is no call here, and
@@ -1208,13 +1248,23 @@ LISP_PRIMITIVE(lisp_p_backtrace)
     (void)argv;
     for (const lisp *locals = g_call, *next; locals; locals = next) {
         const lisp *code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
-        unsigned positional = small(code[LISP_CODE_REQUIRED]) + small(code[LISP_CODE_OPTIONAL]), i;
-        lisp shown = lisp_cons(locals[-1], LISP_NIL), end = shown;
+        unsigned positional = small(code[LISP_CODE_REQUIRED]) + small(code[LISP_CODE_OPTIONAL]), i, keyed = 0;
+        lisp shown = lisp_cons(locals[-1], LISP_NIL), end = shown, word;
+        uint64_t passed = positional, keys_passed = ~(uint64_t)0;
 
-        for (i = 0; i < positional && locals[i] != LISP_UNBOUND; i++)
-            append(&end, locals[i]);
+        if (code[LISP_CODE_KEYS] != LISP_NIL)
+            keyed = (unsigned)lisp_length(lisp_as_vector(code[LISP_CODE_KEYS])->header);
+        if (code[LISP_CODE_OPTIONAL] != lisp_fixnum(0) || code[LISP_CODE_KEYS] != LISP_NIL) {
+            word = locals[positional + (code[LISP_CODE_REST] != LISP_NIL) + keyed];
+            if (lisp_is_fixnum(word) && lisp_fixnum_value(word) >= 0) {
+                passed = (uint64_t)lisp_fixnum_value(word) & (((uint64_t)1 << PASSED_COUNT) - 1);
+                keys_passed = (uint64_t)lisp_fixnum_value(word) >> PASSED_COUNT;
+            }
+        }
+        for (i = 0; i < positional && i < passed && locals[i] != LISP_UNBOUND; i++)
+            append(&end, opened(locals, code, i));
         if (code[LISP_CODE_REST] != LISP_NIL) {
-            lisp rest = locals[positional];
+            lisp rest = opened(locals, code, positional);
 
             for (i = 0; i < STACK_SLOTS && lisp_is_cons(rest); i++, rest = lisp_as_cons(rest)->cdr)
                 append(&end, lisp_as_cons(rest)->car);
@@ -1222,9 +1272,9 @@ LISP_PRIMITIVE(lisp_p_backtrace)
             const struct lisp_vector *keys = lisp_as_vector(code[LISP_CODE_KEYS]);
 
             for (i = 0; i < lisp_length(keys->header); i++)
-                if (locals[positional + i] != LISP_UNBOUND) {
+                if (locals[positional + i] != LISP_UNBOUND && (i >= PASSED_KEYS || keys_passed >> i & 1)) {
                     append(&end, keys->items[i]);
-                    append(&end, locals[positional + i]);
+                    append(&end, opened(locals, code, positional + i));
                 }
         }
         append(&last, shown);
@@ -1233,6 +1283,149 @@ LISP_PRIMITIVE(lisp_p_backtrace)
             panic("lisp: a call on the value stack says that it came from a call that is not under it");
     }
     return lisp_as_cons(calls)->cdr;
+}
+
+/* The calls by their places, for a debugger that looks at their variables
+ * (issue #456). A place is where the local variables of a call lie on the
+ * value stack, a multiple of eight, which a program holds as a fixnum: the
+ * same call as CLARA:BACKTRACE lists in the same order. Each function here
+ * takes such a place and looks for it among the calls that the thread is
+ * in the middle of, so a place of a call that is over, or of another
+ * thread's, is refused and reads or writes nothing. */
+static const lisp *call_at(lisp place)
+{
+    for (const lisp *locals = g_call; locals;) {
+        const lisp *code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
+
+        if ((lisp)(uintptr_t)locals == place)
+            return locals;
+        locals = (const lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+    }
+    lisp_fail("~S is the place of no call that this thread is in", place);
+    return NULL;
+}
+
+/* (%call-places): the places of the calls, the innermost first. */
+LISP_PRIMITIVE(lisp_p_call_places)
+{
+    lisp places = lisp_cons(LISP_NIL, LISP_NIL), last = places;
+
+    (void)argc;
+    (void)argv;
+    for (const lisp *locals = g_call; locals;) {
+        const lisp *code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
+
+        append(&last, (lisp)(uintptr_t)locals);
+        locals = (const lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+    }
+    return lisp_as_cons(places)->cdr;
+}
+
+/* What the compiler wrote down of the variables of a call: a vector with
+ * an item for each local variable and then for each value that the
+ * function closes over, which is the variable's name, (name) when the
+ * variable is kept in a cell, or NIL for a place that no variable of a
+ * name has (LISP_CODE_VARIABLES, lisp.h). */
+static lisp names_of(const lisp *locals)
+{
+    return lisp_as_vector(lisp_as_function(locals[-1])->code)->items[LISP_CODE_VARIABLES];
+}
+
+/* (%call-variables place): the variables of that call, each as (name .
+ * number), in the order of their numbers: the local variables first, and
+ * the values that its function closes over after them. */
+LISP_PRIMITIVE(lisp_p_call_variables)
+{
+    const lisp *locals = call_at(argv[0]);
+    lisp found = lisp_cons(LISP_NIL, LISP_NIL), last = found, names;
+
+    (void)argc;
+    if (!locals)
+        return LISP_NIL;
+    names = names_of(locals);
+    for (uint64_t i = 0; names != LISP_NIL && i < lisp_length(lisp_as_vector(names)->header); i++) {
+        lisp name = lisp_as_vector(names)->items[i];
+
+        if (name != LISP_NIL)
+            append(&last, lisp_cons(lisp_is_cons(name) ? lisp_as_cons(name)->car : name, lisp_fixnum((int64_t)i)));
+    }
+    return lisp_as_cons(found)->cdr;
+}
+
+/* The word that holds the variable of that number in the call at PLACE:
+ * in its local variables, among the values that its function closes over,
+ * or in the cell that one of those holds. NULL, with the error made, when
+ * there is no such variable, or when WRITING and the function keeps a
+ * copy of the value that a write would not reach. A variable that is to
+ * be kept in a cell, and whose cell is not made yet, is its word as it
+ * is. */
+static lisp *variable_at(lisp place, lisp number, int writing)
+{
+    const lisp *locals = call_at(place);
+    lisp names, name, *word;
+    uint64_t i, variables;
+
+    if (!locals)
+        return NULL;
+    names = names_of(locals);
+    if (!lisp_is_fixnum(number) || lisp_fixnum_value(number) < 0 || names == LISP_NIL ||
+        (uint64_t)lisp_fixnum_value(number) >= lisp_length(lisp_as_vector(names)->header) ||
+        lisp_as_vector(names)->items[lisp_fixnum_value(number)] == LISP_NIL) {
+        lisp_fail("the call at ~S has no variable of the number ~S", place, number);
+        return NULL;
+    }
+    i = (uint64_t)lisp_fixnum_value(number);
+    name = lisp_as_vector(names)->items[i];
+    variables = small(lisp_as_vector(lisp_as_function(locals[-1])->code)->items[LISP_CODE_LOCALS]);
+    if (i < variables)
+        word = (lisp *)&locals[i];
+    else {
+        lisp closed = lisp_as_function(locals[-1])->env;
+
+        if (closed == LISP_NIL || i - variables >= lisp_length(lisp_as_vector(closed)->header)) {
+            lisp_fail("the call at ~S has no variable of the number ~S", place, number);
+            return NULL;
+        }
+        word = &lisp_as_vector(closed)->items[i - variables];
+        if (writing && !lisp_is_cons(name)) {
+            lisp_fail("~S cannot be set here: the function has a copy of it, and the call that made the function has "
+                      "the variable",
+                      name);
+            return NULL;
+        }
+    }
+    if (lisp_is_cons(name) && lisp_is(*word, LISP_VECTOR) && lisp_length(lisp_as_vector(*word)->header) == 1)
+        word = &lisp_as_vector(*word)->items[0];
+    return word;
+}
+
+/* (%call-variable place number): what that variable holds, and T; or NIL
+ * and NIL when it has no value yet, an optional parameter whose default
+ * is still to be worked out. */
+LISP_PRIMITIVE(lisp_p_call_variable)
+{
+    lisp *word = variable_at(argv[0], argv[1], 0);
+
+    (void)argc;
+    if (!word)
+        return LISP_NIL;
+    lisp_values.count = 2;
+    lisp_values.value[0] = *word == LISP_UNBOUND ? LISP_NIL : *word;
+    lisp_values.value[1] = *word == LISP_UNBOUND ? LISP_NIL : lisp_roots.t;
+    return lisp_values.value[0];
+}
+
+/* (%set-call-variable place number value): the variable holds VALUE from
+ * now on, which is returned. */
+LISP_PRIMITIVE(lisp_p_set_call_variable)
+{
+    lisp *word = variable_at(argv[0], argv[1], 1);
+
+    (void)argc;
+    if (!word)
+        return LISP_NIL;
+    *word = argv[2];
+    return argv[2];
 }
 
 /* Code, looked at before it is made a function: whether the machine can run
@@ -1277,8 +1470,24 @@ static const char *check(lisp code, unsigned nesting)
                 return "one of its keywords is not a symbol";
         parameters += lisp_length(keys->header);
     }
+    if (v->items[LISP_CODE_OPTIONAL] != lisp_fixnum(0) || v->items[LISP_CODE_KEYS] != LISP_NIL)
+        parameters++; /* the word that says which of them a call passed (arguments, above) */
     if (parameters > variables)
         return "it has more parameters than local variables";
+    if (v->items[LISP_CODE_VARIABLES] != LISP_NIL) {
+        const struct lisp_vector *names = lisp_as_vector(v->items[LISP_CODE_VARIABLES]);
+
+        /* What reads a variable by its number looks at where it is as well (variable_at), so a vector of
+         * another length does no harm. */
+        if (!lisp_is(v->items[LISP_CODE_VARIABLES], LISP_VECTOR))
+            return "the names of its variables are not a vector";
+        for (uint64_t i = 0; i < lisp_length(names->header); i++) {
+            lisp name = names->items[i];
+
+            if (lisp_is_cons(name) ? !lisp_is_symbol(lisp_as_cons(name)->car) : !lisp_is_symbol(name))
+                return "one of the names of its variables is not a symbol";
+        }
+    }
     if (!count || count > 0xffffff || known > 0xffffff)
         return "it has no instructions, or too many of them or of constants";
     for (uint64_t pc = 0; pc < count; pc++) {

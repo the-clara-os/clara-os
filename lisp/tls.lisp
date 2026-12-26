@@ -1416,6 +1416,8 @@
 ;; TLS encrypts a text and sends it over the connection. With WHOLE, the
 ;; function returns when the other side has all of it. Without WHOLE, it
 ;; returns when the connection has the bytes to send, as a stream does.
+;; With CLARA.NET:*SECRET*, the plain bytes and the record get zeros when
+;; the connection has the record (issue #703).
 (defun say (session text &optional (whole t))
   (let* ((bytes (clara.unsafe:string-bytes text)) (page (clara.unsafe:allocate-memory 1)))
     (when (> bytes 4000)
@@ -1426,7 +1428,11 @@
              (error "the TLS connection to ~A is closed" (host-of session)))
            (answer-renew session)
            (clara.unsafe:string-memory text page)
-           (send-record session 23 page bytes whole))
+           (unwind-protect (send-record session 23 page bytes whole)
+             (when (and clara.net:*secret* (session-page session))
+               (clara.net::wipe-memory (+ (session-page session) +out+) (+ bytes 22)))))
+      (when clara.net:*secret*
+        (clara.net::wipe-memory page bytes))
       (clara.unsafe:free-memory page 1))))
 
 ;; A stream read the first TAKEN bytes of the decrypted text

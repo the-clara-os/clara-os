@@ -78,6 +78,11 @@
 ;; is still what was copied last.
 (defvar *cut* nil)
 
+;; The browsers whose windows are open, each in a thread of its own: a
+;; browser that changes a directory tells the others (CHANGED).
+(defvar *browsers* nil)
+(defvar *browsers-lock* (clara:make-lock "Jaid"))
+
 ;;; Strings of the width of a row
 
 (defvar *blank* "        ")
@@ -141,6 +146,21 @@
           ((char= (char place 0) #\/) "/")
           (t place))))
 
+;; A name without the slash that a directory's ends with: "/box" for "/box/".
+(defun plain (name)
+  (if (and (directory-name-p name) (> (length name) 1)) (subseq name 0 (1- (length name))) name))
+
+;; The name that a file or a directory has in the directory that it is in:
+;; "a.txt" for "/box/a.txt", and "in/" for "/box/in/".
+(defun last-name (name)
+  (if (directory-name-p name)
+      (concatenate 'string (own-name (plain name)) "/")
+      (own-name name)))
+
+;; The directory that a file or a directory is in: "/box/" for "/box/in/".
+(defun container (name)
+  (directory-of (plain name)))
+
 ;; What a name has after its last slash, and what it has up to there.
 (defun own-name (name)
   (let ((slash (position #\/ name :from-end t)))
@@ -192,11 +212,11 @@
 
 ;; Where the way up from a directory leads: to the directory that it is in;
 ;; from the first directory of a volume to the list of the volumes, "",
-;; when there is more than one to pick from; and otherwise nowhere, which is
-;; the place itself.
+;; also on a machine with one volume (issue #194); and where the language
+;; says of no volume, nowhere, which is the place itself.
 (defun above (place)
   (cond ((string= place "") "")
-        ((first-directory-p place) (if (cdr (clara:volumes)) "" place))
+        ((first-directory-p place) (if (clara:volumes) "" place))
         (t (parent place))))
 
 ;; So many bytes, said shortly.
@@ -206,10 +226,13 @@
         (t (format nil "~D bytes" bytes))))
 
 ;; What the list of the volumes says of one, after its name: how large it
-;; is, whether the machine was started from it, which makes it the
-;; system's, whether it is where "/" is, and whether it cannot be written.
+;; is, the label that it answers to when it has one (issue #187), whether
+;; the machine was started from it, which makes it the system's, whether
+;; it is where "/" is, and whether it cannot be written.
 (defun volume-words (facts)
   (let ((words (if (getf facts :bytes) (size (getf facts :bytes)) "")))
+    (when (getf facts :label)
+      (setq words (concatenate 'string words ", called " (getf facts :label))))
     (when (getf facts :started-from)
       (setq words (concatenate 'string words ", the system's")))
     (when (getf facts :current)
@@ -324,7 +347,8 @@
         ((browser-message browser))
         ((null (browser-names browser)) "nothing here")
         ((string= (browser-directory browser) "")
-         (format nil "~D volumes: Enter opens" (length (browser-names browser))))
+         (format nil "~D volume~A: Enter opens" (length (browser-names browser))
+                 (if (cdr (browser-names browser)) "s" "")))
         (t (let ((count (format nil "~D names" (length (browser-names browser))))
                  (keys ": Enter opens, Backspace goes up"))
              (if (< (+ (length count) (length keys)) (browser-columns browser))
@@ -377,49 +401,131 @@
   (let ((end (position #\Newline text)))
     (if end (subseq text 0 end) text)))
 
+;; The other browsers are told that directories have changed: each that
+;; lists one of PLACES, or a directory in one of GONE, reads its directory
+;; again, in its own thread (REFRESH). A browser whose window is closed is
+;; taken off the list.
+(defun changed (browser places &optional gone)
+  (let ((places (mapcar #'whole-name places)) (gone (mapcar #'whole-name gone)) (others nil))
+    (clara:with-lock-held (*browsers-lock*)
+      (setq *browsers* (remove-if-not (lambda (other) (clara.windows:window-surface (browser-window other))) *browsers*)
+            others (remove browser *browsers*)))
+    (dolist (other others)
+      (let ((here (whole-name (browser-directory other))))
+        (when (or (member here places :test #'string-equal)
+                  (find-if (lambda (place) (begins-p here place)) gone))
+          (clara.windows::post (browser-window other) '(:changed)))))))
+
+;; Another browser has changed a directory: this one reads its own again,
+;; with the name picked that was, or the row of the one that was. A
+;; directory that is no longer there is left for the nearest one above it
+;; that is.
+(defun refresh (browser)
+  (let ((place (browser-directory browser)) (picked (browser-picked browser)))
+    (unless (string= place "")
+      (loop
+        (when (or (first-directory-p place) (string= (parent place) place) (funcall *found* place))
+          (return))
+        (setq place (parent place)))
+      (let ((name (and (string= place (browser-directory browser)) (nth picked (browser-names browser)))))
+        (list-directory browser place name)
+        (unless (and name (string-equal name (nth (browser-picked browser) (browser-names browser))))
+          (pick browser picked))))))
+
+;; A file or a directory has another name on its volume, with what is in
+;; it: by its entry, and not by a copy (RENAME-FILE). RENAME-FILE fills in
+;; what the new name leaves out from the old one: a name without a type is
+;; to have none, and a name whose directory is not said from the first one
+;; on, as the tests have them under SBCL, is not put below the old one.
+(defun rename-to (from to)
+  (let ((to (pathname (plain to))))
+    (when (eq (car (pathname-directory to)) :relative)
+      (setq to (merge-pathnames to)))
+    (rename-file (plain from) (if (pathname-type to) to (make-pathname :type :unspecific :defaults to)))))
+
+;; How a directory with nothing in it is taken away. The language has no
+;; function for that, so it is the file system's here, and the tests under
+;; SBCL put another function in its place.
+(defun remove-directory (place)
+  (clara.fat:remove-directory (plain place)))
+
+(defvar *remove-directory* #'remove-directory)
+
+;; A directory and all that is in it are no more: from its innermost
+;; directories outwards, a file at a time, and each directory once it has
+;; nothing in it.
+(defun take-away (place)
+  (dolist (name (funcall *names* place))
+    (if (directory-name-p name)
+        (take-away name)
+        (delete-file name)))
+  (funcall *remove-directory* place))
+
 ;; There is a file TO that holds what the file FROM holds, and when MOVING
-;; the file FROM is no more: in that order, so that a machine which stops
-;; between the two has the file twice and never not at all. The window
-;; lists its directory again, with the file picked when it is there, and
-;; what was done comes back as words. A file goes through memory whole,
-;; and one that the machine has no memory for is not copied: that is no
-;; error to the language, which would end the window's thread, so it is
-;; made one here, for the status row.
+;; the file FROM is no more. On its own volume a file that moves gets its
+;; new name by its entry (issue #526), after the file that has that name
+;; is deleted, when the status row asked whether to replace it: a machine
+;; that stops between the two has the file that moves and not the one that
+;; it replaces. To another volume it is copied, and then deleted: in that
+;; order, so that a machine which stops between the two has the file twice
+;; and never not at all. A directory is copied with all that is in it, a
+;; file at a time (CLARA:COPY-DIRECTORY), and one that moves to another
+;; volume is taken away afterwards (TAKE-AWAY, issue #188). The window
+;; lists its directory again, with the file picked when it is there, the
+;; other windows of this kind are told (CHANGED), and what was done comes
+;; back as words. A file that the machine has no memory for is not copied:
+;; that is no error to the language, which would end the window's thread,
+;; so it is made one here, for the status row.
 (defun transfer (browser from to moving)
-  (handler-case (clara:copy-file from to)
-    (storage-condition (condition)
-      (error "~A is not copied: ~A" from condition)))
-  (let ((kept (and moving
-                   (handler-case (progn (delete-file from) nil)
-                     (error (condition)
-                       (format nil "~A" condition)))))
+  (let ((renamed (and moving (same-volume-p from to))) (kept nil)
         (place (browser-directory browser))
         (picked (browser-picked browser)))
+    (cond (renamed
+           (when (and (not (directory-name-p from)) (funcall *found* to))
+             (delete-file to))
+           (rename-to from to))
+          ((directory-name-p from)
+           (clara:copy-directory from to))
+          (t
+           (handler-case (clara:copy-file from to)
+             (storage-condition (condition)
+               (error "~A is not copied: ~A" from condition)))))
+    (when (and moving (not renamed))
+      (setq kept (handler-case (progn (if (directory-name-p from) (take-away from) (delete-file from)) nil)
+                   (error (condition)
+                     (format nil "~A" condition)))))
     (when (and *cut* (string= *cut* from))
       (setq *cut* nil))
-    (list-directory browser place (own-name to))
-    (unless (string-equal (directory-of to) place)
+    (list-directory browser place (last-name to))
+    (unless (string-equal (container to) place)
       (pick browser picked))
+    (changed browser (if moving (list (container from) (container to)) (list (container to)))
+             (if (and moving (directory-name-p from)) (list from)))
     (cond ((not moving) (concatenate 'string "copied " from " to " to))
           (kept (concatenate 'string "copied " from " to " to ", and it is still where it was: " kept))
           (t (concatenate 'string "moved " from " to " to)))))
 
 ;; The file of a name is to be in the directory INTO: a copy of it, or with
-;; MOVING the file itself. Words come back for what cannot be, and for what
-;; was done; when there is a file of its name there already, nothing is
-;; done yet, and the status row asks.
+;; MOVING the file itself; and the same of a directory, with all that is in
+;; it. Words come back for what cannot be, and for what was done; when
+;; there is a file of its name there already, nothing is done yet, and the
+;; status row asks. A directory replaces nothing.
 (defun put (browser name into moving)
   (let ((found (and (plusp (length name)) (funcall *found* name))))
     (cond ((string= name "") "nothing was copied that could be put here")
           ((null found) (concatenate 'string "there is no file " name))
-          ((directory-name-p found) "a directory is not copied from here")
           ((string= into "") "a file goes into a directory, and this is the list of the volumes")
-          (t (let* ((to (concatenate 'string into (own-name found)))
-                    (there (funcall *found* to)))
+          ((first-directory-p found) "the first directory of a volume is not copied from here")
+          (t (let* ((to (concatenate 'string into (last-name found)))
+                    (there (funcall *found* (plain to))))
                (cond ((string-equal (whole-name found) (whole-name to))
                       (concatenate 'string found " is there already"))
+                     ((and (directory-name-p found) (begins-p (whole-name into) (whole-name found)))
+                      (concatenate 'string found " does not go into itself"))
                      ((and there (directory-name-p there))
                       (concatenate 'string "there is a directory " there))
+                     ((and there (directory-name-p found))
+                      (concatenate 'string "there is " there " already"))
                      (there
                       (setf (browser-asked browser)
                             (cons (concatenate 'string "replace " to "? y replaces it")
@@ -446,7 +552,7 @@
     ;; it: so its thread is made where leaving stops it.
     (unwind-protect
          (progn
-           (setq thread (clara:make-thread
+           (setq thread (clara::%own-thread
                          (lambda ()
                            (setq words (handler-case (progn
                                                        (load whole)
@@ -492,36 +598,40 @@
 ;;; the answer, which begins as the name that the file has: until Enter,
 ;;; which renames the file, or Escape.
 
-;; The file WHOLE is to be named ANSWER, in the directory that it is in.
-;; Words come back for what cannot be, and for what was done. A name that
-;; spells the old one in other letters is the file's own, and is taken.
+;; The file WHOLE is to be named ANSWER, in the directory that it is in,
+;; and the same of a directory, whose name WHOLE ends with a slash (issue
+;; #527). Words come back for what cannot be, and for what was done. A
+;; name that spells the old one in other letters is the file's own, and
+;; is taken. The other windows of this kind are told.
 (defun rename (browser whole answer)
   (let* ((place (browser-directory browser))
+         (directory (directory-name-p whole))
          (to (concatenate 'string place answer))
          (there (funcall *found* to)))
     (cond ((find #\/ answer)
            "a name has no / in it: Ctrl-X and Ctrl-V move a file to another directory")
-          ((string= to whole) nil)
-          ((and there (not (string-equal (whole-name there) (whole-name whole))))
+          ((string= to (plain whole)) nil)
+          ((and there (not (string-equal (whole-name (plain there)) (whole-name (plain whole)))))
            (concatenate 'string "there is " there " already"))
           (t
-           ;; RENAME-FILE fills in what the new name leaves out from the old one: say that a name
-           ;; without a type is to have none.
-           (rename-file whole (if (pathname-type to) to (make-pathname :type :unspecific :defaults to)))
-           (list-directory browser place answer)
-           (concatenate 'string "renamed " (own-name whole) " to " answer)))))
+           (rename-to whole to)
+           (list-directory browser place (if directory (concatenate 'string answer "/") answer))
+           (changed browser (list place) (if directory (list whole)))
+           (if directory
+               (concatenate 'string "renamed " (last-name whole) " to " answer "/")
+               (concatenate 'string "renamed " (own-name whole) " to " answer))))))
 
 (defun rename-picked (browser)
   (let ((name (nth (browser-picked browser) (browser-names browser))))
-    (cond ((null name))
-          ((directory-name-p name)
-           (setf (browser-message browser) "a directory is not renamed from here"))
+    (cond ((or (null name) (string= name "../")))
+          ((string= (browser-directory browser) "")
+           (setf (browser-message browser) "a volume is not renamed from here"))
           (t
            (let ((whole (concatenate 'string (browser-directory browser) name)))
              (setf (browser-asking browser)
                    (cons (concatenate 'string "rename " name " to: ")
                          (lambda (answer) (rename browser whole answer)))
-                   (browser-answer browser) name))))))
+                   (browser-answer browser) (plain name)))))))
 
 ;; A key while the status row asks for words: a character is one of them,
 ;; Backspace takes the last away, and Ctrl-V adds the first line of what
@@ -575,6 +685,7 @@
                                     (delete-file whole)
                                     (list-directory browser (browser-directory browser))
                                     (pick browser picked)
+                                    (changed browser (list (browser-directory browser)))
                                     (concatenate 'string "deleted " whole)))))))))
           ((= code 18)                  ; Ctrl-R
            (attempt browser (lambda ()
@@ -587,16 +698,13 @@
                  (setf (clara.windows:clipboard) whole
                        (browser-message browser) (concatenate 'string "copied " whole))
                  (setq *cut* nil)))))
-          ((= code 24)                  ; Ctrl-X: the same, of a file, and Ctrl-V moves that file
+          ((= code 24)                  ; Ctrl-X: the same, and Ctrl-V moves that file or directory
            (let ((name (nth picked (browser-names browser))))
-             (cond ((null name))
-                   ((directory-name-p name)
-                    (setf (browser-message browser) "a directory is not moved from here"))
-                   (t
-                    (let ((whole (concatenate 'string (browser-directory browser) name)))
-                      (setf (clara.windows:clipboard) whole
-                            (browser-message browser) (concatenate 'string "cut " whole ": Ctrl-V moves it"))
-                      (setq *cut* whole))))))
+             (when (and name (not (string= name "../")))
+               (let ((whole (concatenate 'string (browser-directory browser) name)))
+                 (setf (clara.windows:clipboard) whole
+                       (browser-message browser) (concatenate 'string "cut " whole ": Ctrl-V moves it"))
+                 (setq *cut* whole)))))
           ((= code 22)                  ; Ctrl-V: the file whose name was copied last comes here, or was cut and moves here
            (let ((name (first-line (clara.windows:clipboard))))
              (unless (and *cut* (string= *cut* name))
@@ -646,13 +754,10 @@
           (pressed
            (let ((name (nth (car pressed) (browser-names browser))))
              (setf (browser-pressed browser) nil)
-             (cond ((null name))
-                   ((directory-name-p name)
-                    (setf (browser-message browser) "a directory is not carried from here"))
-                   (t
-                    (let ((whole (concatenate 'string (browser-directory browser) name)))
-                      (when (clara.windows:carry (browser-window browser) whole)
-                        (setf (browser-carrying browser) whole))))))))))
+             (unless (or (null name) (string= name "../"))
+               (let ((whole (concatenate 'string (browser-directory browser) name)))
+                 (when (clara.windows:carry (browser-window browser) whole)
+                   (setf (browser-carrying browser) whole)))))))))
 
 ;; The pointer let go of a text in the window, which it carried from this
 ;; window or from another: the name of a file, which is put into the
@@ -696,7 +801,7 @@
 
 (defun happened (browser event)
   (case (car event)
-    (:key (key browser (cadr event)))
+    (:key (key browser (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
     (:pointer (point browser (caddr event) (cadddr event)))
     (:drag (drag browser (cadddr event)))
     (:drop (drop browser (caddr event) (cadddr event)))
@@ -706,6 +811,7 @@
               (setf (browser-message browser) nil)
               (pick browser (- (browser-picked browser) (cadr event)))))
     (:resize (resize browser (cadr event) (caddr event)))
+    (:changed (handler-case (refresh browser) (error () nil)))
     (:close (setf (browser-done browser) t))))
 
 ;;; The application
@@ -728,6 +834,8 @@
                                 :shown (make-array (1+ rows) :initial-element nil))))
     (attempt browser (lambda () (list-directory browser place)))
     (setf (browser-firsts browser) (mapcar #'car (clara:volumes)))
+    (clara:with-lock-held (*browsers-lock*)
+      (push browser *browsers*))
     browser))
 
 ;; What happens to the window is done to the list, and the window shows
@@ -757,6 +865,8 @@
 (defun browse (&optional (place "/") &rest options)
   (let ((browser (apply #'open-browser place options)))
     (unwind-protect (run browser)
+      (clara:with-lock-held (*browsers-lock*)
+        (setq *browsers* (remove browser *browsers*)))
       (clara.windows:close-window (browser-window browser)))
     nil))
 

@@ -527,3 +527,39 @@ Infrastructure, done:
 - **Decisions with no change to the system** (2026-12-25, issues #686, #693, #169 and #170; the
   system is as it was).
 - **A key over a highlight works while keys wait** (2026-12-26, version 0.0.371).
+- **A device that comes during a look at an xHCI port** (2026-12-26, version 0.0.372).
+- **Bars around a name whose characters compose** (2026-12-26, version 0.0.373).
+- **make -j with the goals of the boots ends under GNU make 3.81** (2026-12-26, issue #710; the
+  system is as it was).
+- **tools/run.sh reads to the end** (2026-12-26, issue #701; the system is as it was).
+- **A check of its own for the append to the history** (2026-12-26, issue #707; the system is as it
+  was).
+- **A boot types the new keys into a REPL window** (2026-12-26, issue #706; the system is as it
+  was).
+- **Escape gives up the /connect** (2026-12-26, version 0.0.374).
+- **TLS and the network wipe a password after they send it** (2026-12-26, version 0.0.375).
+- **Find in Emma uses SEARCH** (2026-12-26, version 0.0.376).
+- **Find in Emma is exact when you type a capital** (2026-12-26, version 0.0.377).
+- **Find backwards in Emma** (2026-12-26, version 0.0.378).
+- **Emma finds as you type** (2026-12-26, version 0.0.379).
+- **Which match of how many, and the other matches on amber** (2026-12-26, version 0.0.380).
+- **One text to find for all windows of Emma** (2026-12-26, version 0.0.381).
+- **Replace in Emma** (2026-12-26, version 0.0.382).
+- **The hint shows where a pair of parentheses ends** (2026-12-26, version 0.0.383).
+- **Emma says where the other parenthesis is** (2026-12-26, version 0.0.384).
+- **Tab lays out a line in Emma** (2026-12-26, version 0.0.385).
+- **Ctrl with an arrow has a code of its own** (2026-12-26, version 0.0.386).
+- **A stream of bytes sends each part that it wrote over** (2026-12-26, version 0.0.387).
+- **clara:copy-file copies a piece at a time** (2026-12-26, version 0.0.388).
+- **RENAME-FILE moves a directory into another directory** (2026-12-26, version 0.0.389).
+- **Jaid moves a file on its own volume by its entry** (2026-12-26, version 0.0.390).
+- **Ctrl-N renames a directory in Jaid** (2026-12-26, version 0.0.391).
+- **Jaid copies, moves and carries a directory** (2026-12-26, version 0.0.392).
+- **A window of Jaid sees what another one did** (2026-12-26, version 0.0.393).
+- **The way up to the volumes is always there** (2026-12-26, version 0.0.394).
+- **A volume answers to its label** (2026-12-26, version 0.0.395).
+- **A backtrace shows a call as the caller wrote it** (2026-12-26, version 0.0.396).
+- **The debugger shows the variables of a call by name** (2026-12-26, version 0.0.397).
+- **Ctrl-C stops a form in the debugger** (2026-12-26, version 0.0.398).
+- **A thread that fails waits in a debugger window** (2026-12-26, version 0.0.399).
+- **The rules files in the new voice** (2026-12-26, issue #712; the system is as it was).

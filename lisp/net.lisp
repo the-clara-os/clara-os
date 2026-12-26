@@ -63,7 +63,7 @@
   (:use "COMMON-LISP")
   (:export "START" "UP" "ADDRESS" "ADDRESSES" "STATION" "RESOLVE" "PING" "FETCH" "FETCH-TEXT"
            "CONNECT" "WITH-CONNECTION" "SERVE" "STOP-SERVING" "SERVING"
-           "*PATIENCE*" "*AGAIN*" "*NAME-SERVER*" "*NAME-PORT*" "*IPV6*" "*SECURE*" "*LATIN-1*"))
+           "*PATIENCE*" "*AGAIN*" "*NAME-SERVER*" "*NAME-PORT*" "*IPV6*" "*SECURE*" "*LATIN-1*" "*SECRET*"))
 (in-package "CLARA.NET")
 
 (defstruct card
@@ -140,6 +140,7 @@
   (out-room 0) ; how many bytes they hold,
   (out-held 0) ; how many bytes there are in them, of which the first is the one that HEARD numbers,
   (sent 0)     ; and how many of those have gone out
+  (secret 0)   ; how many of those, from the first on, hold a text that was written with *SECRET* (issue #703)
   closing      ; this side is done: :asked, while the word for it waits behind what is to be sent; :sent; :heard
   (theirs 0)   ; how many bytes the other side has room for
   (piece 1400) ; how many bytes go into one segment at most
@@ -172,6 +173,19 @@
 ;; connection, which that thread may be waiting for.
 (defvar *waits* t)
 (defvar *out-room* 65536)    ; how many bytes a connection keeps of what the other side has not said that it has
+;; True while a program writes a text with a secret in it, a password: TLS and the network then write
+;; zeros over their own copies of its bytes, each copy when they have no more use for it (issue #703).
+;; The memory of what a connection is to send keeps the bytes until the other side has said that it has
+;; them, and gets its zeros then. Other texts are left as they are.
+(defvar *secret* nil)
+
+;; Zeros over BYTES bytes of memory at ADDRESS.
+(defun wipe-memory (address bytes)
+  (let* ((end (+ address bytes)) (from (min end (* 4 (ceiling address 4)))) (to (max from (* 4 (floor end 4)))))
+    (loop for at from address below from do (setf (clara.unsafe:memory-8 at) 0))
+    (when (> to from)
+      (clara.unsafe:fill-memory-32 from (floor (- to from) 4) 0))
+    (loop for at from to below end do (setf (clara.unsafe:memory-8 at) 0))))
 (defvar *ipv6* t)            ; does the machine speak IPv6 at all? NIL, before something first wants the network, and it does not
 (defvar *router-wait* 1000)  ; how many milliseconds the routers of the network are given to say what the network is
 (defvar *doors* nil)         ; the ports at which connections are taken: they are the world's, and outlast a card
@@ -1748,7 +1762,8 @@
 ;;; say puts it there and is not needed again.
 
 ;; The memory of what a connection is to send has room for NEEDED bytes:
-;; twice as much as before, or more.
+;; twice as much as before, or more. The old memory gets zeros when it
+;; holds a secret.
 (defun make-way (connection needed)
   (when (> needed (connection-out-room connection))
     (let* ((room (* 4096 (floor (+ (max needed (* 2 (connection-out-room connection))) 4095) 4096)))
@@ -1756,18 +1771,24 @@
       (when (connection-out connection)
         (when (> (connection-out-held connection) 0)
           (clara.unsafe:copy-memory memory (connection-out connection) (connection-out-held connection)))
+        (when (> (connection-secret connection) 0)
+          (wipe-memory (connection-out connection) (connection-out-held connection)))
         (clara.unsafe:free-memory (connection-out connection) (floor (connection-out-room connection) 4096)))
       (setf (connection-out connection) memory
             (connection-out-room connection) room))))
 
-;; A connection has nothing more to send, and that memory goes back.
+;; A connection has nothing more to send, and that memory goes back, with
+;; zeros over a secret that it still holds.
 (defun release-out (connection)
   (when (connection-out connection)
+    (when (> (connection-secret connection) 0)
+      (wipe-memory (connection-out connection) (connection-out-held connection)))
     (clara.unsafe:free-memory (connection-out connection) (floor (connection-out-room connection) 4096))
     (setf (connection-out connection) nil
           (connection-out-room connection) 0
           (connection-out-held connection) 0
-          (connection-sent connection) 0)))
+          (connection-sent connection) 0
+          (connection-secret connection) 0)))
 
 ;; As much goes out of what a connection has to send as may be on its way,
 ;; in pieces, and behind the last of it the word that this side is done,
@@ -1816,7 +1837,8 @@
 
 ;; The other side says how far it has this side's bytes, ARRIVED, and how
 ;; many more it has room for. What it has is kept no longer, and more may
-;; go out. BARE is whether the segment said nothing else: such a one that
+;; go out. While the memory holds a secret, the bytes that are kept no
+;; longer get zeros. BARE is whether the segment said nothing else: such a one that
 ;; says the same as the one before it, while something is on its way,
 ;; means that a later piece has arrived and an earlier one has not.
 (defun heard-of (connection arrived theirs bare)
@@ -1829,6 +1851,9 @@
                (when (> bytes 0)
                  (when (> held bytes)
                    (clara.unsafe:copy-memory (connection-out connection) (+ (connection-out connection) bytes) (- held bytes)))
+                 (when (> (connection-secret connection) 0)
+                   (wipe-memory (+ (connection-out connection) (- held bytes)) bytes)
+                   (setf (connection-secret connection) (max 0 (- (connection-secret connection) bytes))))
                  (setf (connection-out-held connection) (- held bytes)
                        (connection-sent connection) (- sent bytes)))
                (setf (connection-heard connection) arrived
@@ -2056,7 +2081,8 @@
 ;; still has to send, as far as there is room for them, and the rest when
 ;; there is room again; and this waits until the other side has said that
 ;; it has them all, unless WHOLE says that it need not: then it returns
-;; when the bytes are the connection's to send. On a connection that is no
+;; when the bytes are the connection's to send. With *SECRET*, the
+;; connection notes how far its memory holds a secret. On a connection that is no
 ;; longer open nothing more is said, and nothing is said about that here:
 ;; whoever waits for the answer finds out why, and has the better words
 ;; for it. Only that the other side does not take what it is sent is said
@@ -2081,6 +2107,8 @@
                          (setf (connection-alive connection) (now)))
                        (make-way connection (+ held fits))
                        (clara.unsafe:copy-memory (+ (connection-out connection) held) (+ memory done) fits)
+                       (when *secret*
+                         (setf (connection-secret connection) (+ held fits)))
                        (setf (connection-out-held connection) (+ held fits))
                        (pump connection))
                      (max fits 0)))))
@@ -2309,20 +2337,25 @@
          (progn
            (clara.unsafe:string-memory text memory)
            (say-bytes connection memory bytes nil))
+      (when *secret*
+        (wipe-memory memory bytes))
       (clara.unsafe:free-memory memory pages))
     (unless (eq (connection-state connection) :open)
       (gone connection))
     text))
 
 ;; A text goes over a TLS connection, in pieces that are not longer than a
-;; record of lisp/tls.lisp: a character is 4 bytes at most.
+;; record of lisp/tls.lisp: a character is 4 bytes at most. With *SECRET*,
+;; each piece that is a copy gets spaces after it went.
 (defun write-secure (connection text)
   (let ((write (getf *secure* :say)) (secure (connection-secure connection)) (from 0) (end (length text)))
     (loop
       (when (>= from end)
         (return))
-      (let ((to (min end (+ from 1000))))
-        (funcall write secure (if (and (= from 0) (= to end)) text (subseq text from to)) nil)
+      (let* ((to (min end (+ from 1000))) (piece (if (and (= from 0) (= to end)) text (subseq text from to))))
+        (unwind-protect (funcall write secure piece nil)
+          (when (and *secret* (not (eq piece text)))
+            (fill piece #\Space)))
         (setq from to)))
     (unless (eq (connection-state connection) :open)
       (gone connection))
@@ -2465,7 +2498,7 @@
   (let ((door (connection-door connection)) (stream (connection-stream connection)))
     (setf (door-count door) (1+ (door-count door)))
     (setf (connection-thread connection)
-          (clara:make-thread (lambda ()
+          (clara::%own-thread (lambda ()
                                (unwind-protect
                                     (handler-case (funcall (door-function door) stream)
                                       (error (condition)
@@ -2837,7 +2870,7 @@
       (handler-case
           (let ((card (open-card pci)))
             (setf (card-thread card)
-                  (clara:make-thread (lambda () (take card))
+                  (clara::%own-thread (lambda () (take card))
                                      :name (concatenate 'string "network " (clara.pci:location pci))))
             (setq *card* card)
             (format t "net: ~A is a network card, ~A on the wire~%" (card-name card) (station-text (card-station card))))
@@ -2850,7 +2883,7 @@
   (when (and *card* *doors*)
     (let ((ports (mapcar (lambda (door) (format nil "~D" (door-port door))) (sort (copy-list *doors*) #'< :key #'door-port))))
       (format t "net: connections are taken at the port~A ~A, as before this start~%" (if (cdr ports) "s" "") (listed ports)))
-    (clara:make-thread (lambda ()
+    (clara::%own-thread (lambda ()
                          (handler-case (up)
                            (error (condition)
                              (format t "net: ~A~%" condition))))

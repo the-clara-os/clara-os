@@ -312,7 +312,12 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 - The file is `/clara/clara.image` on the boot volume.
 - A C function is in the heap as its table place, found again by its name.
 - A saved world holds its code after the heap, so the order of those words is part of the image.
-- The image format is `FORMAT` 15 (kernel/lisp/image.c).
+- The image format is `FORMAT` 16 (kernel/lisp/image.c): code names its variables (`LISP_CODE_VARIABLES`).
+- A world of format 15 is refused with the message that it has objects that are not laid out as here. The
+  system makes the world from its files.
+- The names of the variables make the heap after a first boot and the session 483 KiB larger, 8.8%: 5,972 KiB
+  in use.
+- The world loads in 1,150 ms on AArch64 with HVF, 1.3% more than the 1,135 ms without the names.
 - A saved world can hold floats, bignums, ratios and complex numbers, and the shadowing list of each package.
 - Only the system that saved a world starts it.
 - A world that an older kernel saved is made anew from the files.
@@ -407,6 +412,24 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - The second pass writes the instructions.
 - A variable is a numbered slot of its call. An inner function gets the value if it is never set, else a
   shared cell.
+- The code of a function has 14 items. The last, `LISP_CODE_VARIABLES`, names the variables by their places.
+- It is NIL, or a vector with an item for each local variable, then for each closed-over value
+  (`variable-names`).
+- An item is the name, `(name)` for a variable in a cell, or NIL for a place with no name.
+- A place with no name is the tag of a block, the word of the call, or a function of FLET or LABELS.
+- A function with no named variable gets NIL, so it costs nothing. A special variable has no name there.
+- `check` in vm.c takes NIL or a vector of symbols and `(symbol)`. `variable_at` checks each number against
+  the call.
+- A function with `&optional` or `&key` has one slot more, right after its parameters: the word of the call.
+- `arguments` in vm.c writes there what the caller passed, as a fixnum. Bits 0 to 15 count the positional
+  arguments.
+- Bit 16 plus j is set when keyword parameter j got an argument, for the first 45 (`PASSED_COUNT`,
+  `PASSED_KEYS`).
+- `check` refuses such code without room for the word: "it has more parameters than local variables".
+- A function of required parameters only gets no word. `arguments` takes a short path for it at its top.
+- Reason: without the path, the code of the word made every call of the machine 5% slower.
+- Three million calls of `(x &optional y)` take 81.5 ms in the machine, 2% more than without the word.
+- As code for the processor they take 21.5 ms, 5% more. A call of `(x)` is as fast as without the word.
 - CATCH, HANDLER-CASE, UNWIND-PROTECT and a block or tagbody left from afar are records on the stack.
 - A local RETURN-FROM or GO that leaves nothing undone is a jump.
 - Compiled code calls compiled code without `lisp_apply`.
@@ -473,7 +496,9 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - The top level begins in no call, and panics when it ends in one.
 - A function in C, such as ERROR, CAR or `+`, is no call.
 - A condition from C reaches HANDLER-BIND functions before processor code leaves the call.
-- A self-call of one parameter runs 16,379 deep on AArch64.
+- A self-call of one parameter runs 16,378 deep on AArch64 as code for the processor. The compiler's
+  self-call in the boot report runs 5,646 deep.
+- The word of the call changes neither depth.
 
 ### Special operators
 
@@ -1199,11 +1224,18 @@ lisp/pprint.lisp.
   there.
 - `nfkc_changes` has 4,979 characters in 250 sorted ranges. `changed_by_nfkc` finds a character with a binary
   search.
-- tools/nfkc.py makes the table from the names that SBCL prints, and writes the C table on standard output.
+- tools/nfkc.py makes both tables from the names that SBCL prints, and writes the C tables on standard output.
 - The small letters that have a capital letter are not in the table, because the reader here makes capitals of
   `a` to `z` only.
-- A name in which two characters compose under NFKC gets no bars. `E` and U+0301 is `|É|` in SBCL and `É`
-  here.
+- The printer also writes bars when a character after the first one of the name is in `nfkc_joins`
+  (`joins_under_nfkc`, `needs_bars`).
+- `nfkc_joins` has the 120 characters that NFKC can put together with what comes before them, in 49 ranges.
+- Among them: accent marks, the vowels and last consonants of Hangul, the kana marks U+3099 and U+309A.
+- So `E` and U+0301 is `|É|`, as in SBCL. U+0301 alone and U+0301 before `E` get no bars.
+- `in_ranges` has the binary search that `changed_by_nfkc` and `joins_under_nfkc` share.
+- ClaraOS writes bars where SBCL writes none when the mark does not compose with the character before it, as
+  `X` and U+0301.
+- Such a name reads back as the same symbol, so its text is only longer than SBCL's.
 
 ### `*PRINT-CIRCLE*`: the rounds
 
@@ -2929,9 +2961,43 @@ the debugger, with C in kernel/lisp/builtin.c.
 - Reason: test sessions and manual transcripts are scripts.
 - The variable is read when the form fails. A saved world keeps its value.
 - A listener calls INVOKE-DEBUGGER from a HANDLER-BIND function, so the form is still where it failed.
-- It stops only in a listener's form, with that ABORT in force and a person at `*QUERY-IO*`. Other threads end
-  on an error.
-- Ctrl-C, a full stack and a full heap do not enter the debugger.
+- It stops in a listener's form, with that ABORT in force and a person at `*QUERY-IO*`.
+- With `*DEBUGGER*` on, Ctrl-C in a listener's form enters the debugger too (`interrupted`). A full stack and
+  a full heap do not.
+- The debugger of a Ctrl-C offers ABORT and no CONTINUE.
+- Reason: no call into Lisp is shown safe at every safe point. The safe point of a long sum must not collect.
+- A form typed at the debugger prompt that Ctrl-C stops is given up there. Ctrl-C at the prompt gives up the
+  line.
+- With the debugger off, `interrupted` does not call `*DEBUGGER-HOOK*`. The console says
+  "error: interrupted from the keyboard".
+
+### The debugger of a thread
+
+- CLARA:MAKE-THREAD calls `clara::%thread-start`, in the making thread, with the function of the new thread,
+  and runs what it gives.
+- `thread-start` wraps the function in `run-debugged` for an application and a command of the launcher
+  (`*program*`).
+- It also wraps a thread that a listener's form makes with `*DEBUGGER*` on and the listener's ABORT in force.
+- The decision is made when the thread is made. A thread that such a thread makes gets no wrapper.
+- An application and a command get a debugger window whenever the window manager runs. Reason: somebody is
+  at the screen.
+- A thread of the system is made with `clara::%own-thread`, which binds `clara::%own` to T. Such a thread gets
+  no wrapper.
+- So the drivers, the network, the sound, the clock and the own threads of Emma, Jaid, Parker and Violet stay
+  as they were. No list of names is kept.
+- `run-debugged` is a RESTART-CASE with ABORT, "End the thread.", around a HANDLER-BIND of ERROR to
+  `thread-failed`.
+- The restart shows only for the error that `thread-failed` took, so a REPL window's debugger lists no more
+  restarts.
+- When the restart is invoked, the error is signalled again outside. The thread ends with it, as without a
+  debugger.
+- A thread that invokes ABORT itself with no error ends without an error.
+- `thread-failed` calls `*window-debugger*`, which is `window-debugger` of lisp/terminal.lisp.
+- `window-debugger` opens a terminal titled `Debugger: ` and the thread's name, of a REPL window's size, and
+  calls INVOKE-DEBUGGER.
+- There `top`, Ctrl-D and the ABORT restart end the thread. The close box calls DESTROY-THREAD.
+- The window closes when the debugger is left.
+- With no window manager, or with no window to be had, the error ends the thread as before.
 
 ### What the debugger shows
 
@@ -2951,26 +3017,54 @@ the debugger, with C in kernel/lisp/builtin.c.
 ### Commands of the debugger
 
 - A number or a name invokes a restart.
-- The words: HELP, `?`, ERROR, RESTART, TOPLEVEL, TOP, BACKTRACE, DOWN, D, UP, U, FRAME, F, BOTTOM, B, PRINT
-  and P.
+- The words: HELP, `?`, ERROR, RESTART, TOPLEVEL, TOP, BACKTRACE, DOWN, D, UP, U, FRAME, F, BOTTOM, B, PRINT,
+  P, LIST-LOCALS and L.
+- LIST-LOCALS and L write `NAME = value` for each variable of the call that is looked at, a line each, cut at
+  160 characters.
+- A variable with no value yet says `NAME has no value yet`. SBCL writes `N  =  7`.
 - Any unique beginning works. A debugger word wins over a restart of the same name. An ambiguous beginning
   does nothing.
 - Other input is a form, evaluated with the failed form's bindings and restarts, plus an ABORT to this
   debugger.
+- The form also reads and sets the variables of the call that is looked at, by name (`in-call`).
+- `in-call` puts the form in a SYMBOL-MACROLET. Each name stands for `call-variable` of the place and the
+  number.
+- Of two variables with one name, the later place wins. A name that is a special variable or a constant is
+  left out.
+- A SETQ of a variable in a cell sets the shared cell. A SETQ of a copy that an inner function holds sets the
+  slot only.
+- `-`, `+` and `*RECORD*` get the form as typed, not the wrapped form.
 - A restart is invoked as INVOKE-RESTART-INTERACTIVELY does.
 - The debugger uses `*DEBUG-IO*`.
 - It reads lines with `*BEGUN*` bound, as a listener does. A form that went well goes to `*RECORD*`.
 
 ### Backtrace
 
-- `CLARA:BACKTRACE` gives each call as its function and its parameters as they hold now, not as passed. SBCL
-  shows what was passed.
-- It shows positional parameters up to the first omitted, `&rest` elements, and keyword parameters with
-  values.
+- `CLARA:BACKTRACE` gives each call as its function and the parameters that the caller passed, as they hold
+  now: `(REFILL "main")`.
+- So a default is left out, and a parameter that the function set shows its new value: `(BUMP 8)`.
+- It shows positional parameters up to the count passed, `&rest` elements, and the keyword parameters that got
+  an argument.
+- Keyword parameters show in the order of the lambda list, not in the order of the call.
+- A keyword parameter after the first 45, or a word that is no fixnum, shows when it holds a value.
+- For a parameter in a cell, the backtrace shows what the cell holds: `(TALLY 7)` (`opened`, vm.c).
+- Known limit: before its cell is made, such a parameter shows its argument. A vector of one element there
+  shows its element.
+- The lines of the backtrace are made once, when the debugger is entered. A SETQ later does not change them.
+- `calls` in lisp/listener.lisp gives the places of the calls as a second value. It calls `cl::%call-places`
+  itself.
+- `calls` leaves out `interrupted`, `thread-failed` and the function in `*window-debugger*`.
 - It leaves out the debugger's way in, down to INVOKE-DEBUGGER or BREAK. The listener's own calls stay.
 - A call is one line of 160 characters at most, with three dots when cut. The printer stops after 65,536
   objects.
-- A typed form cannot see frame variables, since the compiler keeps no names.
+- `cl::%call-places` gives the places of the calls of the thread, innermost first.
+- `cl::%call-variables` gives a list of `(name . number)` for a place.
+- `cl::%call-variable` gives the value and T, or NIL and NIL when the variable has no value yet.
+  `cl::%set-call-variable` sets it.
+- `call_at` refuses a place that is no call of the running thread: "~S is the place of no call that this
+  thread is in".
+- `variable_at` refuses a number with no name, and a write to a closed-over copy that is no cell.
+- A variable whose binding is over, or not made yet, has its place and shows NIL or its last value.
 - There is no return, restart or step of a frame.
 
 ### What a method of PRINT-OBJECT sees
@@ -3053,7 +3147,20 @@ kernel/lisp/print.c.
 - The volumes have the order of the boot report and of `(clara.fat:volumes)`.
 - No FAT name has a colon. A name without a volume is looked up on the volume that `clara.fat:*volume*` holds.
 - The boot volume is the default volume until `clara.fat:*volume*` changes.
-- The label of a volume is not used, because a volume need not have one and two can share one.
+- A label and a colon name a volume too: `"WORK:/mine.lisp"`, in letters of either case (`volume-prefix`,
+  `numbered-volume`).
+- `label-in` reads the label in `open-volume`: 11 characters at byte 43, or byte 71 on FAT32, when byte 38
+  or 66 is `#x29`.
+- Spaces at the end are dropped. `NO NAME` and an empty label are no label.
+- A label that two volumes of the machine have names neither.
+- A label with a space, a small letter, a colon, a digit first or another sign names no volume.
+- Reason: such a label is no word of a logical host, or is the number of a volume, or cannot be said in a
+  name.
+- A logical host of the same name wins, because lisp/boot.lisp gives the name to the translations first.
+- A name that the system gives back says the number: `%volume-named` turns a label into the first directory of
+  its volume.
+- So `(probe-file "WORK:/note.txt")` is `#P"2:/note.txt"`.
+- The boot report says no label.
 - At a start, a disk put before another changes the number of the other. A machine without its second disk
   has no `2:`.
 - A volume keeps its number until the next start (`*numbered*`). `clara.fat:start` numbers the volumes again.
@@ -3075,10 +3182,25 @@ kernel/lisp/print.c.
 - `volumes` gives each volume as the name of its first directory, then keywords: size, boot volume, default
   volume, read-only disk.
 - Programs read the list of `volumes`, so it is only ever added to.
-- A copy reads the whole file as bytes into page frames with the lock of one volume.
-- Then the copy writes the file with the lock of the other volume. Nobody holds two locks.
-- The old file under the name stays whole until the copy has its entry. A file larger than free memory is not
-  copied.
+- `volumes` adds `:label` after `:bytes`, only for a volume that answers to a label.
+- A copy goes a piece at a time: `copy-clusters` reads some clusters of FROM into page frames and writes them
+  to the new file.
+- `put-file` takes that function in place of an address, then links the clusters and writes the table and the
+  entry.
+- A piece is 16 page frames, 64 KiB, a multiple of every cluster size.
+- Without 16 page frames side by side, a piece is one cluster of the larger of the two volumes' clusters.
+- The copy holds the locks of both volumes for the whole copy, taken in the order of `*numbered*`
+  (`with-two-volumes`).
+- So two copies the two ways cannot wait for each other. `put-file` with HELD takes no lock.
+- Reason: a copy that read FROM without its lock would fail at any write on that volume, as of history.txt.
+- A long copy blocks every write on both volumes meanwhile.
+- The old file under the name stays whole until the copy has its entry. The written clusters are then in no
+  chain, so they stay free.
+- `clara:copy-directory` (lisp/boot.lisp) takes the names of all in FROM first, then makes TO and its
+  directories and copies each file with `copy-file`.
+- It refuses a FROM that is not there, a file, a TO that is taken, and a TO inside FROM, also by another
+  spelling.
+- A copy of a directory that stops on the way leaves a part of it at the new place.
 - The file system refuses a copy onto the same file, by the entries that the names lead to, not by their
   spelling.
 
@@ -3097,7 +3219,13 @@ kernel/lisp/print.c.
   on the same volume.
 - RENAME-FILE merges the new name with the old one, as the standard says.
 - So `(rename-file "/notes.txt" "list")` gives `list.txt`, as in SBCL.
-- A directory is renamed in the directory where it is. It does not move to another directory.
+- A directory moves into another directory of its volume. MOVE-FILE writes the new entry, then the entry `..`
+  of the directory (`set-parent`), then deletes the old entry.
+- A stop between has the directory under both names, as for a file.
+- MOVE-FILE refuses a directory that would go into itself or into a directory in it (`within-p`,
+  `parent-cluster`).
+- `within-p` goes up by the `..` entries, with a bound on the steps against a ring.
+- A directory that gets a new name in its own directory keeps its `..` entry as it is.
 - A rename to another volume is refused, with words that say to copy.
 - RENAME-FILE never replaces something of the new name. The error says that there is one. SBCL replaces a
   file.
@@ -3354,15 +3482,26 @@ kernel/lisp/print.c.
   whole.
 - A stream of `:io` and a stream that writes over a part also send only what changed (`%send-bytes`,
   `%send-text`).
-- Item 10 of the state of a file stream holds the part that the stream wrote over since the last send
+- Item 10 of the state of a file stream holds what the stream wrote over since the last send
   (`%written-over`).
-- For a byte stream the part is a pair: the first byte and the byte after the last.
-- For a character stream it is the first character, its place in bytes, and the character after the last.
+- For a byte stream it is a list of parts, the highest part first. A part is a pair: the first byte and the
+  byte after the last.
+- `%over-part` takes each byte that goes over what the file has into a part that it overlaps or touches. Parts
+  that are only near stay apart.
+- The highest part first lets a stream that writes forward extend its first part at a cost that does not grow
+  with the parts.
+- For a character stream it is one range: the first character, its place in bytes, and the character after the
+  last.
 - That last character is NIL when the bytes after the part moved, and the part then goes to the end of the
   file.
-- `add-to-file` (lisp/fat.lisp) writes only the sectors from FROM to TO. It reads the head and the tail of
-  those sectors from the disk.
-- A byte stream sends one part from the first change to the last change, and not each changed part alone.
+- `%add-bytes` lays the sectors of each part one after the other in its memory and gives the list of parts to
+  the FAT driver.
+- `add-to-file` (lisp/fat.lisp) takes FROM as a number or as a list of parts `(from . to)`.
+- `add-to-file` writes each part in its own sectors, with their head and tail read from the disk. It writes
+  the table and the entry once, under one lock.
+- The parts are in order and apart, each from at most KEPT. Only the last can end past KEPT, and at SIZE when
+  the file grows.
+- Writes at the bytes 600, 601 and 2999 of a file of 3,000 bytes send the parts 600 to 602 and 2999 to 3000.
 - A FORCE-OUTPUT costs about 0.3 ms.
 
 ### LOAD
@@ -3580,6 +3719,13 @@ lisp/sound.lisp and lisp/hda.lisp, with the table of interrupts in kernel/interr
 ### Keys and keyboards
 
 - A non-character key goes on as a code past the last character code. Alt adds a number to the code.
+- Ctrl with one of the four arrows gives the arrow's code plus `clara.input:+control+`, #x400000
+  (`key-character`). Ctrl with another key that types no character gives that key alone.
+- Alt adds `+alt+` after that in `type-key`, so Alt-Ctrl-Left is `+alt+` plus `+control+` plus `+left+`.
+- `clara.input:plain-arrow` gives the arrow alone for an arrow with `+control+`, and keeps Alt. It gives every
+  other code unchanged.
+- A window that gives Ctrl with an arrow no meaning of its own calls `plain-arrow` on the code: Jaid, Parker,
+  Settings and Violet.
 - Keys and pointer can go to a function, which the window manager uses.
 - A USB keyboard or pointer is read by its own report descriptor, not the boot report, because the UTM tablet
   has none.
@@ -3629,6 +3775,13 @@ lisp/sound.lisp and lisp/hda.lisp, with the table of interrupts in kernel/interr
   out of the write.
 - A UHCI controller has no companion, so its `port-back` and `shared-port` give NIL. No OHCI port is given
   back, because OHCI has no driver.
+- `place-look` in lisp/usb.lisp writes back to an xHCI port only the change bits that its read showed.
+- So a change that comes between the read and the write stays set, and the look for its event finds it.
+- `port-look` of EHCI and UHCI writes back the value that it read, and only when the read showed a change. The
+  change bits are "write 1 to clear", so the write clears only those changes.
+- A hub's branch of `place-look` clears each change bit that the hub said, one at a time.
+- Known limit, of the hardware: a second change of one kind before the write is cleared with the first. The
+  port shows the state after both, and the look sees "fresh".
 - A device that did not start is switched off at its port. Else it answers in place of the next device.
 - Older kinds get 32-bit memory. A higher page is refused, and nothing is copied lower.
 - Nothing comes from the firmware. Each controller is stopped and reset.
@@ -3835,6 +3988,22 @@ in lisp/tls.lisp and the trusted roots in lisp/roots.pem.
 - While `clara.net:*latin-1*` is true, `take-line` gives a line that is not UTF-8 as Latin-1. The variable is
   NIL at first, and such a line is then an error.
 
+### A text with a secret
+
+- A program binds `clara.net:*secret*` to T around the write of a text with a secret. It is NIL at first, so
+  other traffic is as it was.
+- With the mark, `say-bytes` notes in the slot `secret` of the connection how far its memory to send holds a
+  secret.
+- While `secret` is above 0, an acknowledgement writes zeros over the bytes that it frees (`heard-of`).
+- So TCP keeps a segment until the other side has it, and overwrites it then.
+- While `secret` is above 0, `make-way` and `release-out` write zeros over the old memory first.
+- With the mark, `write-text` writes zeros over its memory of the text before it frees it.
+- With the mark, `write-secure` writes spaces over a piece that it copies. A piece that is the caller's string
+  is the caller's to overwrite.
+- `clara.net::wipe-memory` writes zeros over the bytes at an address of any alignment. TLS calls it too.
+- Not overwritten: the frames that the card sends, which hold only encrypted bytes, and the memory of what
+  arrives.
+
 ### TLS
 
 - TLS 1.3 only (RFC 8446), in lisp/tls.lisp. The release signature stays under it.
@@ -3846,6 +4015,8 @@ in lisp/tls.lisp and the trusted roots in lisp/roots.pem.
 - lisp/tls.lisp hands lisp/net.lisp seven functions (`clara.net:*secure*`).
 - `clara.net:connect` takes `:secure t`, so any program can have a stream of lines through TLS.
 - A session of TLS has a lock, because one thread reads and another writes.
+- With `clara.net:*secret*`, `say` writes zeros over the record in the session page after `send-record`.
+- It also writes zeros over the plain bytes in the page that it allocates, before it frees the page.
 - A connection that ends without the close of TLS is an error for READ-LINE.
 - On TLS, a file of unknown length needs the close word from the other side, or it is not taken.
 
@@ -4495,6 +4666,8 @@ are the windows of text and their parts.
 
 - A drag of the left button highlights text. Ctrl-C copies, Ctrl-X cuts, Ctrl-V inserts.
 - The clipboard is `clara.windows:clipboard`, one string for all windows. A saved world has it.
+- Beside it, `clara.windows:*sought*` is the text that was looked for last in any window of Emma: a string, or
+  NIL.
 - Each program highlights for itself. The window manager knows a window only as pixels.
 - A place is between the two nearest characters. A character is highlighted once the pointer passes its
   middle.
@@ -4533,7 +4706,15 @@ are the windows of text and their parts.
 - An unopened closing parenthesis has the red of the console's alarms.
 - The hint is a pale block under the opening parenthesis, while the character before the cursor closes that
   pair.
-- The hint shows only where the window shows the opening parenthesis.
+- In Emma the hint has three cases, in this order. First a closing parenthesis behind the cursor, then an
+  opening one at the cursor, then an opening one behind it.
+- For an opening parenthesis the hint is under its closing one (`paint`, `closes-at`, `closes-after`).
+- When the closing one is below the window, `closing-below` goes through at most `+pair-lines+`, 2,000 lines
+  below it.
+- `closing-below` gives the place, `:open` when the text ends first, or `:far` at the limit.
+- Measured for 2,000 lines at an aarch64 kernel: 13 ms with HVF, 247 ms without. Emma does it at each drawing
+  on such a parenthesis.
+- The hint shows only where the window shows its parenthesis.
 - lisp/syntax.lisp, the package CLARA.SYNTAX, reads a text one character at a time as kernel/lisp/read.c does,
   and builds nothing.
 - Parentheses in a string, comment, bars, after a backslash or in `#\(` do not count. CLARA.SYNTAX never
@@ -4618,8 +4799,10 @@ are the windows of text and their parts.
 - Ctrl-Y pastes as Ctrl-V does.
 - A control character that types nothing goes to the function of the line only when the line echoes. Without
   echo it is dropped.
-- Ctrl with an arrow has no meaning of its own. Its code from the driver would also change the arrows of Emma
-  and of Ares.
+- Ctrl-Left and Ctrl-Right go by a word, as Alt-Left and Alt-Right do (RECALL in `read-text-line`).
+- Ctrl-Up and Ctrl-Down are Up and Down: the history, in a listener's line only.
+- `read-edited-line` gives a code past `char-code-limit` to RECALL. Without RECALL, at the first prompt and
+  the serial port, a Ctrl arrow does nothing.
 - A click on a character of the line puts the cursor before it. A click behind the end, in a row of the line,
   puts it at the end (`clicked-place`).
 - The mouse thread hands the place to the reader as the key `+placed+`. The reader takes it only while the
@@ -4695,7 +4878,10 @@ are the windows of text and their parts.
   condition.
 - The reason: the text of the condition lies at the end of the heap, and compiled code keeps a variable until
   its function returns.
-- A Ctrl-C after Enter is for the form of the line. The listener says `error: interrupted from the keyboard`.
+- A Ctrl-C after Enter is for the form of the line. A REPL window stops the form in the debugger, with ABORT
+  only.
+- With `clara.listener:*debugger*` NIL, as at the console, the listener says
+  `error: interrupted from the keyboard`.
 - The window tells the listener that the line has its Enter (`clara.listener:*ended*`).
 - The prompt reads by `*READTABLE*`. After `:preserve` is set at a prompt, the next form has to be typed in
   capitals.
@@ -4811,6 +4997,19 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - A text that is not saved says so first.
 - Emma, Jaid and Parker have the columns and rows that fit. The status row lies across the whole window at its
   lower edge.
+- A window with no file says `With Ctrl: S saves, O opens, F and B find, R replaces, E evaluates, Q closes`.
+  That is 76 of the 79 characters.
+- In Emma Ctrl-Left and Ctrl-Right move by a word, through the ends of lines (`word-back`, `word-on`).
+- Ctrl-Up and Ctrl-Down are Up and Down. All four Ctrl arrows end the highlight, as the plain arrows do.
+- When the window does not show the other parenthesis of the hint's pair, the status row says where it is
+  (`pair-words`).
+- The words are `line N opens it: ` or `line N closes it: ` and how line N begins, without its blanks
+  (`line-numbered`). N counts from 1.
+- With no closing parenthesis, the row says `nothing closes it`, or `the next 2000 lines do not close it`.
+- The words come after a question and the words about the last key, and before the name of the file.
+- A row with no room for the place of the cursor cuts the line. At least `line N opens it:` and one more
+  character stay.
+- `paint` sets the slot `pair`, and `status` reads it. So the row is right only after `render`.
 
 ### Highlighting, cutting, copying and pasting
 
@@ -4824,21 +5023,83 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 
 ### Finding text in Emma
 
-- Ctrl-F asks `Find: ` in the status row (`ask`), Enter searches, Ctrl-G searches for the same again.
-- An empty answer searches for nothing.
+- Ctrl-F asks `Find: ` in the status row (`ask`). Ctrl-G looks for the next place, and Ctrl-B for the one
+  before.
+- Before anything was looked for, Ctrl-B asks `Find: ` as Ctrl-F does, and then looks up.
+- `look-for` is the one function that looks. The Enter of the question sets `clara.windows:*sought*`, and
+  `look-for` does not.
+- Reason: a look as you type must not change what Ctrl-G looks for.
+- An empty answer looks for nothing.
 - In the question, Backspace takes a character back, Ctrl-V adds the first line of what was copied, Escape
   gives up.
-- The search goes from the cursor to the end, then from the start. The row then says
-  `none further down: the first in the text`.
-- The match is highlighted by the mark and the cursor, the cursor behind it, so all keys for a highlight act
-  on it.
-- There is no key to replace. Matches never overlap: `aa` is in `aaa` once.
-- Case is ignored for `a` to `z`, the letters of `string-downcase`. A loop of the editor's own compares.
-- A match lies in one line. The text is searched a line at a time, each line copied in small letters.
-- A hidden match comes to the middle of the window. A visible one stays where it is.
-- The row says when a match is the only one, and when there is none, with the sought text.
-- A failed search changes nothing.
-- Each window remembers its sought text (`sought`) until it closes.
+- `ask` calls its `:typed` function after each change of the answer. Escape, Ctrl-C and the x in the title go
+  through `give-up`.
+- The question keeps the cursor, the mark, `top` and `left` of the moment of the key. Each change of the
+  answer puts them back and looks again.
+- Enter puts them back and looks once more. Escape puts them back and leaves `*sought*` as it was.
+- While the question is asked, the right end of the row says `N of M` or `not in the text`. It needs room
+  for two blanks before it.
+- A key that does not change the answer leaves those words: `key` does not clear `message` while the row asks.
+- The question of Ctrl-F, Ctrl-B and Ctrl-R begins with the highlighted text when it lies in one line, else
+  with `*sought*` (`first-answer`).
+- Until the first key, such an offered answer has the colours of highlighted text (`editor-offered`,
+  `render`).
+- The first character or Ctrl-V takes the place of an offered answer, Backspace takes all of it away, and
+  Enter takes it as it is.
+- `clara.windows:*sought*` is one text for all the windows of Emma, a string or NIL.
+- `found-in` is SEARCH from START, with `:test #'char-equal` when the look takes either case. `found-before`
+  adds `:from-end t`.
+- Reason: SEARCH took 0.51 s for 50 passes over 2,783 lines, and a loop of STRING-EQUAL took 1.79 s.
+- Neither the line nor the answer is copied in small letters.
+- A look is exact when the answer has a capital, by `upper-case-p` (`exact-p`). Else case is ignored.
+- Emma knows only the capitals from `A` to `Z`: `upper-case-p` of `É` is NIL here, and T in SBCL.
+- A forward look begins one character behind the start of what is highlighted, else at the cursor
+  (`look-start`).
+- Ctrl-B finds the last place that begins before the start of what is highlighted, else before the cursor.
+- A forward look goes to the end, then from the start. The row then says
+  `1 of 7, none further down: the first in the text`.
+- Ctrl-B goes to the start, then from the end. The row then says
+  `7 of 7, none further up: the last in the text`.
+- Ctrl-F and Ctrl-G put the cursor behind the place, and Ctrl-B before it (`show-found`). All keys for a
+  highlight act on it.
+- A place is each column where the text begins, also where two places overlap: `aa` is in `aaa` two times.
+- The count, the amber cells, Ctrl-G and Ctrl-B all use one walk of the places (`places-in`, `place-count`).
+- After a look the row says `N of M`. After the Enter of the question it adds
+  `: Ctrl-G finds the next one, Ctrl-B the one before`.
+- A count of one says `the only one in the text`. None says `not in the text: ` and the text.
+- A match lies in one line.
+- A hidden match comes to the middle of the window (`to-the-middle`). A visible one stays where it is.
+- A text that is not there leaves the cursor, the highlight and the window as at the key.
+- The other places that the window shows stand on amber, `*places*`, (104 72 16).
+- `place-cells` adds them to the cells of a row before `lit-cells`, so the highlight and the hint are over
+  them.
+- Ink on amber has 6.63 to 1. Amber has 2.02 to 1 against the paper, where the highlight has 1.67 to 1.
+- The amber comes from `editor-found`. The next key that is not a key of the question clears it, and the wheel
+  and a new size keep it.
+
+### Replacing text in Emma
+
+- Ctrl-R asks `Find: ` as Ctrl-F does. At Enter, when it found something, it asks `Replace with: `.
+- An empty new text takes the places out. When nothing was found, the row says `not in the text: ` and the
+  text.
+- Then `replace-key` takes every key. Enter puts the new text in and goes to the next place. Ctrl-G passes the
+  place.
+- Ctrl-A puts it in here and in all the rest. Escape and the x in the title stop, with the place highlighted.
+- Any other key changes nothing, and the row says the keys again.
+- The row says `2 of 3: Enter replaces, Ctrl-G passes, Ctrl-A does the rest, Escape stops`, 75 characters with
+  two numbers of two digits.
+- At the end the row says `nothing replaced`, `1 place replaced` or `N places replaced`.
+- The looking goes from `look-start` to the end of the text, then from its start up to that place (`stop`).
+- A replacement before `stop` in its line moves `stop` by the difference of the two lengths.
+- Each look begins behind what was put in, so a new text that holds the old one is not found again.
+- Ctrl-G passes to the next column, so it comes to a place that begins inside the one passed.
+- `replace-next` sets `editor-found` to each place, so the other places stand on amber. It is NIL when Ctrl-R
+  ends.
+- The count comes from `place-count` on the text as it is at that key.
+- Known limit: when the new text holds the old one, the replaced places count and stand on amber too.
+- While it goes, a click, the pointer and the wheel do nothing (`point`, `click`, `wheel`).
+- Reason for the wheel: `render` moves the window back to the cursor at once, so a scroll would show nothing.
+- Emma has no undo.
 
 ### Indentation, guides and kinds of text in Emma
 
@@ -4846,7 +5107,18 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
   its leading blanks.
 - After the line that closes the last open form, the new line begins at the margin.
 - Outside every form, and inside a string, the new line begins as far in as the line before it.
-- Tab adds spaces up to the next multiple of eight. No key lays out a line that is there already.
+- Tab lays out the cursor's line with the blanks of `clara.syntax:indentation` (`tab`, `lay-out`).
+- `lay-out` makes the same call as Enter at column 0 of the line. It uses the state at the start of the line
+  and the text from the open parenthesis.
+- The cursor stays with the text of the line. A cursor in the blanks goes to their end.
+- Outside every form, in a string and in a `#| |#` comment, Tab types spaces up to the next multiple of eight.
+- Reason for the string: a layout there would change the string.
+- With text highlighted, Tab lays out each line that has some of the highlight, and types nothing.
+- A line where the highlight ends at column 0 has none of it. A highlighted line outside every form stays.
+- A mark or a cursor moves with the text of its line. In the blanks it keeps its column, as far as the new
+  blanks go.
+- Emma counts the blanks of a line as spaces only. A tab character at the start stays, behind the new spaces.
+- The text changes, and "not saved" shows, only when the blanks change.
 - Emma draws guides in every line of an open form, long or short.
 - Emma gives a colour to four kinds: a string, a comment, a keyword, and the first name of a form that has a
   body.
@@ -4865,8 +5137,12 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - The browser does not show the size of a file, since the language does not give it.
 - Jaid lists the volumes above the first directories. The way up from a first directory leads there, and Enter
   goes into a volume.
-- A machine with one volume shows no list. The window is titled `Jaid` while it lists the volumes.
-- A volume shows by its number and size only.
+- The way up from a first directory is there whenever the language tells of any volume, one is enough
+  (`above`).
+- The window is titled `Jaid` while it lists the volumes. For one volume the list says
+  `1 volume: Enter opens`.
+- Under SBCL with no volumes told, nothing is above a first directory.
+- A volume shows by its number and size, and by its label when it answers to one: `2:/   33 MiB, called WORK`.
 - Jaid looks at the volumes once a second (`look-at-volumes`), because no event comes for a volume.
 - When the listed place was on a volume that is gone, Jaid goes to the volume list, to `/`, or to the one
   volume. Its last row says so.
@@ -4874,6 +5150,14 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - The window of Jaid draws again only after an event or a change.
 - Jaid opens a name when the button comes up on the name that was picked already, not when it goes down.
 - Each command key of Jaid is Ctrl and a letter.
+- `*browsers*`, under `*browsers-lock*`, lists the open browsers. `open-browser` adds one, and `browse` takes
+  it off when its window closes.
+- After a change, `changed` posts `(:changed)` to each other browser that lists a changed directory, or one
+  inside a directory that went.
+- `changed` uses `clara.windows::post`, an internal function of the window manager.
+- A browser answers `(:changed)` with `refresh` in its own thread. It keeps the picked name or its row.
+- When its own directory is gone, `refresh` goes up to the nearest directory that is there.
+- `transfer`, `rename` and Delete call `changed`.
 
 ### Copying and moving files in Jaid
 
@@ -4884,9 +5168,26 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - Where a file of the name is there already, the last row asks, and only y replaces it.
 - A file let go on a directory goes into it, elsewhere into the listed directory.
 - On another volume a file is copied, on its own volume it moves.
-- A move copies the file and then deletes the old one, on one volume as well.
+- On its own volume a move renames the entry with RENAME-FILE (`rename-to`), so it needs no copy and no room.
+- After y to replace, the move deletes the file that is there first, and renames then.
+- A machine that stops between has the file that moves and not the one that it replaces.
+- To another volume a move copies the file and then deletes the old one.
+- `rename-to` gives a name without a type as `:type :unspecific`, and merges a relative name with
+  `*default-pathname-defaults*` first.
+- Reason for the merge: SBCL's RENAME-FILE merges a relative new name below the directory of the old one.
 - The window that a file is let go on comes to the top.
-- A directory is not copied, moved or carried.
+- A directory is copied, cut and carried as a file is. A copy is `clara:copy-directory`.
+- On its own volume a directory moves by its entry. To another volume it is copied and then taken away
+  (`take-away`).
+- `take-away` goes from the innermost directories outwards, a file at a time, and each directory when it is
+  empty.
+- Jaid takes away an empty directory through `*remove-directory*`, the one place where jaid.lisp names the
+  file system.
+- Reason: the language has no function to remove a directory.
+- A directory replaces nothing: the row says `there is ~A already` or `there is a directory ~A`.
+- Jaid refuses a directory that would go into itself or into a directory in it: `~A does not go into itself`.
+- The first directory of a volume is not copied: `the first directory of a volume is not copied from here`.
+- Delete on a directory is refused.
 
 ### Ctrl-L in Jaid loads a file
 
@@ -4905,15 +5206,17 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 
 ### Ctrl-N in Jaid renames a file
 
-- Ctrl-N renames the file that is picked. Reason: F2 is two keys on a Mac's keyboard.
-- The last row asks for the new name, and the answer begins as the file's current name.
+- Ctrl-N renames the file or the directory that is picked. Reason: F2 is two keys on a Mac's keyboard.
+- The last row asks for the new name, and the answer begins as the current name, without the slash of a
+  directory.
 - The keys of the answer are those of Emma's questions. A character goes to the end. Backspace and Delete
   remove the last one.
 - In the answer, Ctrl-V adds the first line of what was copied last, Enter ends it, and Escape and Ctrl-C
   leave it.
 - A line under the place of the next character stands for the cursor. A long answer shows its end.
 - The new name is in the listed directory. A slash in it is refused, with words that name Ctrl-X and Ctrl-V.
-- Jaid does not rename a directory, as it does not delete, copy or move one.
+- A renamed directory is picked under its new name, and the row says `renamed box/ to crate/`.
+- In the list of the volumes Ctrl-N says `a volume is not renamed from here`. On `../` it does nothing.
 - Jaid looks first for something of the new name, and says so.
 - Under SBCL, where the tests run Jaid, RENAME-FILE would replace the file.
 
@@ -4952,6 +5255,9 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - Ares follows a redirect itself and resolves addresses as RFC 3986 says.
 - `sendable` removes tabs and ends of lines from an address, and writes spaces and non-ASCII letters as `%`
   bytes.
+- Ctrl-Left goes back, as Alt-Left. Ctrl-Right is the plain right arrow, which Ares ignores. Ctrl-Up and
+  Ctrl-Down move the page.
+- The welcome page of Ares (`*welcome*`) names only Alt-Left and Alt-Right.
 - A window fetches in its drawing thread. While a page comes, keys wait, and the bottom row says so first.
 - A window keeps twenty pages as shown, so Back fetches nothing. Nothing outlasts a window.
 - Limits: a page of more than four megabytes, more than ten redirects, and elements deeper than two hundred.
@@ -5019,8 +5325,13 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
   characters (`client-hidden`).
 - Violet sends a password only through TLS. `/connect` refuses a host of `*plain*` with an account or with
   `-p`.
-- After Violet sends a password, `wipe` fills each string that held it with spaces. The bytes in the memory of
-  TLS and of `clara.net` stay.
+- Escape at a password row gives up the whole `/connect`, both questions (`give-up-connect`). Violet keeps the
+  link that it has.
+- `give-up-connect` overwrites the hidden string and the passwords typed for this `/connect`, and says
+  `you gave up the /connect: Violet does not connect to HOST`.
+- After Violet sends a password, `wipe` fills each string that held it with spaces.
+- `send` binds `clara.net:*secret*` to its `secret` argument, so TLS and `clara.net` write zeros over their
+  copies of a password.
 - `clara.violet:*answers*` names the CTCP requests that Violet answers, `("PING" "VERSION")` at first. TIME is
   the third request that Violet knows.
 - Violet answers TIME with the local date and time, year first and seconds last.
@@ -5061,6 +5372,23 @@ runs the suite. The CI workflows are in .github/workflows.
 - tools/boottest.sh and the host tests replace the digits between braces before a `>` with `{...}`.
 - tools/objects.txt checks that addresses differ and stay. tools/resumed.txt checks at a kernel that they are
   addresses.
+- tools/session.txt types the keys of a line into a REPL window: a click, Ctrl-K, Ctrl-Y, a drag, Ctrl-X and a
+  paste of 2,000 digits.
+- That block presses no Enter in the window, so the history and the later checks of it stay as they are.
+- `shows` and `lit` of the session compare all 16 pixel rows of a cell, so they fail on the cell with the
+  cursor.
+- `row-is` skips the three lowest pixel rows of each cell, where the cursor is drawn. `bar-in` finds the
+  cursor.
+- An entry that moves the pointer moves it back where it found it, because the entries after it move it by
+  steps.
+- A Ctrl-C into a form of a REPL window waits until the form runs (`^W ^spinning now`), and leaves the
+  debugger with a typed line.
+- tools/resumed.txt presses Ctrl-C in `(calm)`, its own function, which binds `clara.listener:*debugger*` to
+  NIL. So the rows stay as they were.
+- tools/session.txt types `0` into the window `Debugger: faulty` after the cursor stands behind `0] `,
+  because the debugger clears typed-ahead input.
+- A line typed into any window goes into the history that tools/resumed.txt and tools/upgrade.txt check. So
+  the session takes that `0` out again.
 - tools/session.txt types Ctrl-C into long sums, then `(plusp (cl::%collect))` frees their garbage.
 - The reason: the x86_64 boots share one disk of 34 MiB, and a longer saved world leaves the upgrade boot no
   room.
@@ -5082,6 +5410,10 @@ runs the suite. The CI workflows are in .github/workflows.
 - The host's THREAD-ALIVE-P (lisp/host/clara.lisp) says that a thread is alive when MAKE-THREAD listed it and
   did not start it yet.
 - Under SBCL, lisp/host/clara.lisp stands in for INVOKE-DEBUGGER, and `CLARA::*CALLS*` holds made-up calls.
+- `clara::*places*` and the `clara::host-call-...` functions stand in for the variables of the calls.
+- The host's MAKE-THREAD calls `clara::%thread-start` too, and the host has `clara::%own-thread`.
+- The tests of the applications that fail set `clara.listener::*window-debugger*` to NIL. Else a thread waits
+  in a debugger window.
 - Under `sbcl --script`, `*DEBUG-IO*` is SBCL's own stream of standard input and standard error.
   So the host tests bind it.
 - Under SBCL the machine is lisp/host/vm.lisp, which reports code that needs more stack than it claims.
@@ -5106,6 +5438,14 @@ runs the suite. The CI workflows are in .github/workflows.
 - Under SBCL the tests compute every pixel of the screen from the windows.
   They compare the whole screen after each step.
 - A random walk of 100 steps minimizes, restores and resizes windows.
+- A walk of 1,400 random keys in Emma, with the seed 13, holds the editor against a second editor of the tests
+  (`ref`).
+- The walk picks a Ctrl arrow by the step number, so it draws the same random numbers as without it.
+- `editor-tints` is the reference of Emma's colours: the hint by SBCL's reader, the other places by SBCL's
+  SEARCH.
+- `history-writes` counts the calls of `add-to-file` and `write-counted` while typed lines go into
+  /home/history.txt.
+- So a test tells a line added at the end from a write of the whole file. The texts alone do not tell them.
 - A terminal with random sizes is compared with one that always had the last size.
 - Under SBCL, tests make up a network behind a made-up card, with ARP, DHCP, DNS and a TCP file server.
 - The made-up network checks every frame, and loses, spoils or reorders packets on request.
@@ -5114,8 +5454,12 @@ runs the suite. The CI workflows are in .github/workflows.
   for 3 s.
 - The made-up network translates IPv6 to IPv4 and back, with corrected checksums.
   Router, neighbour and ICMPv6 messages are native.
+- On the made-up IRC server with TLS, a write with `clara.net:*secret*` leaves its plain bytes nowhere in the
+  memory of the machine.
 - Under SBCL a made-up sound card keeps every number. Tests compare every frame with fractions.
 - Under SBCL the USB drivers run against made-up controllers of each kind, plus a made-up hub and disk.
+- A test acts between the read of an xHCI port and the write after it: `(xhc-after-read xhc)` holds
+  `(port . function)`.
 - The USB tests fail on foreign memory, a command out of order, an off port, a wrong route, a repeated toggle,
   or two devices at one address.
 
@@ -5150,6 +5494,23 @@ runs the suite. The CI workflows are in .github/workflows.
 - The first two AArch64 sessions use 48 MiB disks in the Makefile, as the network boot does.
 - A USB disk of the tests and the disks without `--size` keep their sizes.
 - tools/volumes.txt names the system volume, which is 46 MiB.
+- tools/mkdisk.py `--label NAME` puts a label of 1 to 11 characters, from a space to a tilde, where `NO NAME`
+  was in the first sector.
+- A disk without `--label` is byte for byte as before. The root directory gets no entry for the label.
+- The boot `aarch64-volumes` gets `build/work-labelled.img`, labelled `WORK`, so it reads a label at its
+  start.
+  The boot `manual` keeps `work.img` with no label.
+
+### The other systems of the boots
+
+- `build/system-other` and `build/system-broken` are the systems of `OTHERS` in the Makefile. The boots
+  upgrade to them, start them beside the first, and try them.
+- The rule of their kernels is a static pattern rule over `OTHERS`, so its targets and their objects are
+  named, not intermediate.
+- The reason: GNU make 3.81 with `-j` loops without end on a chain of pattern rules. It loops when it removed
+  their files at the end of the last run.
+- Make keeps such files and makes again one that is gone.
+- So the two kernels of each other system and their objects, eight files, stay in `build/` after a run.
 
 ### The memory boot
 
@@ -5325,6 +5686,8 @@ runs the suite. The CI workflows are in .github/workflows.
 - The reason: a machine that upgraded over the network is ahead of the clone.
   The older build would replace the newer system.
 - `OLDER=1` gives the older build all the same.
+- tools/run.sh asks whether a file of the build is newer than the upgrade disk with `find -print -quit`.
+  `find` stops at the first file, and no pipe has a reader that leaves early.
 
 ### The cost of a session
 

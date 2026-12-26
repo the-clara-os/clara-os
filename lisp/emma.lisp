@@ -5,9 +5,11 @@
 ;;;; text that says which file it is and where the cursor is. The text is
 ;;;; that of a file, read whole and written whole (OPEN, in lisp/boot.lisp),
 ;;;; or of no file yet. The arrows, Home, End, Page Up and Page Down move
-;;;; the cursor, and so does a click; Enter, Backspace and Delete do what
+;;;; the cursor, and so does a click; Ctrl with the arrows left and right
+;;;; moves it a word at a time; Enter, Backspace and Delete do what
 ;;;; they say; and with Ctrl held, S saves, O opens another file, F asks for
-;;;; some text and finds it, G finds it once more, K cuts to the end of the
+;;;; some text and finds it, G finds the next one and B the one before, R
+;;;; puts other text in its places, K cuts to the end of the
 ;;;; line and Y puts back what was cut, E evaluates the text as LOAD would,
 ;;;; and Q closes the window, as its close box does. The
 ;;;; pointer, moved with its left button held, highlights text, which Ctrl-X
@@ -28,8 +30,9 @@
 ;;;; A text is Lisp more often than not, so the window shows which of its
 ;;;; parentheses belong together (lisp/syntax.lisp): each pair in a colour
 ;;;; of its own, and while the cursor stands behind a closing one, a block
-;;;; under the one that opens it. Enter inside a form begins the new line
-;;;; where a line of that form begins by convention, and a faint line leads
+;;;; under the one that opens it, and the other way round. Enter inside a
+;;;; form begins the new line where a line of that form begins by
+;;;; convention, Tab lays out a line that is there, and a faint line leads
 ;;;; down from each parenthesis that is still open, through the blanks that
 ;;;; the lines of its form begin with: the guides.
 ;;;;
@@ -69,13 +72,17 @@
   cursor       ; the row of the window that the cursor is drawn in, or NIL
   changed      ; the text is not what the file holds
   message      ; words for the status row, until the next key
-  asking       ; a question in the status row: (words . a function of the answer), or NIL
+  pair         ; words for the status row about the other parenthesis of the pair at the cursor, when the window
+               ;   does not show it (PAINT), or NIL
+  asking       ; a question in the status row: (words function typed given-up empty), as ASK has it, or NIL
   (answer "")  ; what was typed to it so far
+  offered      ; the answer is the one that the question began with: the first character that is typed takes its place
   cut          ; what Ctrl-K took last: it is what was cut last, CLARA.WINDOWS:CLIPBOARD, until something else is
   cutting      ; the key before this one was Ctrl-K: what the next takes is added
   pressed      ; where the left button of the pointer went down last: (row . column), between two characters of the text
   mark         ; where what is highlighted began, (row . column): it is the text from there to the cursor. NIL when nothing is
-  sought       ; what was looked for last, for Ctrl-G to look for once more: a string, or NIL while nothing was
+  found        ; what a look found and highlighted, (words row column), whose other places have a colour, or NIL
+  replacing    ; while Ctrl-R goes from place to place: (old new place stop around count), as REPLACE-KEY has it, or NIL
   sure         ; the key that was refused because the text is not saved: typed once more, it is obeyed
   done)        ; the window is to close
 
@@ -134,8 +141,8 @@
       (setq count (1+ count)))))
 
 ;; The text from the start of the line of that NUMBER to the cursor, with
-;; a new line between two lines.
-(defun text-to-cursor (editor number)
+;; a new line between two lines: or to that COLUMN of the cursor's line.
+(defun text-to-cursor (editor number &optional (column (editor-column editor)))
   (let ((lines nil) (above (editor-above editor)))
     (dotimes (i (- (editor-row editor) number))
       (setq lines (cons (car above) lines)
@@ -144,7 +151,7 @@
       (dolist (line lines)
         (write-string line text)
         (write-char #\Newline text))
-      (write-string (subseq (editor-line editor) 0 (editor-column editor)) text))))
+      (write-string (subseq (editor-line editor) 0 column) text))))
 
 ;; Enter: a new line. Inside a form it begins where a line of that form
 ;; begins by convention (CLARA.SYNTAX:INDENTATION), and what the cursor
@@ -165,6 +172,55 @@
           ((and (plusp (clara.syntax:depth before)) (zerop (clara.syntax:depth state))))
           (t
            (insert editor (blank (indentation line column)))))))
+
+;; The cursor's line begins where a line of its form begins by convention
+;; (CLARA.SYNTAX:INDENTATION), as Enter would have begun it (issue #530).
+;; Two values, the blanks that the line began with and the blanks that it
+;; begins with now, or NIL when no form is open where the line begins: in
+;; a text that is no Lisp, and in a string or a comment of #| |#. The
+;; cursor stays where it was in the line's text. A cursor in the blanks
+;; goes to the end of the new blanks when PLACE is NIL, and when PLACE is
+;; T it stays in its column, as far as the new blanks go.
+(defun lay-out (editor place)
+  (let* ((line (editor-line editor)) (column (editor-column editor))
+         (inside (clara.syntax:indentation (car (states editor)) (lambda (number) (text-to-cursor editor number 0)))))
+    (when inside
+      (let ((blanks (indentation line (length line))))
+        (unless (= blanks inside)
+          (setf (editor-line editor) (concatenate 'string (blank inside) (subseq line blanks))
+                (editor-changed editor) t))
+        (setf (editor-column editor) (cond ((>= column blanks) (+ column (- inside blanks)))
+                                           (place (min column inside))
+                                           (t inside)))
+        (values blanks inside)))))
+
+;; Tab: the cursor's line is laid out, when a form is open where it begins.
+;; Anywhere else Tab types spaces up to the next column that is a multiple
+;; of eight. With text highlighted, Tab lays out each line that has some of
+;; it, and types nothing: the highlight stays on the same text.
+(defun tab (editor)
+  (multiple-value-bind (from to) (marked editor)
+    (cond (from
+           (let* ((mark (cons (car (editor-mark editor)) (cdr (editor-mark editor))))
+                  (cursor (cons (editor-row editor) (editor-column editor)))
+                  (last (if (and (zerop (cdr to)) (> (car to) (car from))) (1- (car to)) (car to))))
+             (do ((number (car from) (1+ number)))
+                 ((> number last))
+               (go-to editor number 0)
+               (multiple-value-bind (blanks inside) (lay-out editor t)
+                 (when blanks
+                   ;; The two ends of the highlight move with the text of their lines.
+                   (dolist (end (list mark cursor))
+                     (when (= (car end) number)
+                       (setf (cdr end) (if (>= (cdr end) blanks)
+                                           (+ (cdr end) (- inside blanks))
+                                           (min (cdr end) inside))))))))
+             (go-to editor (car cursor) (cdr cursor))
+             (setf (editor-mark editor) mark)))
+          (t
+           (setf (editor-mark editor) nil)
+           (unless (lay-out editor nil)
+             (insert editor (blank (- 8 (mod (editor-column editor) 8)))))))))
 
 ;; The cursor goes a line up, or down, and says whether there was one.
 (defun up (editor)
@@ -198,6 +254,48 @@
          (setf (editor-column editor) (1+ (editor-column editor))))
         ((down editor)
          (setf (editor-column editor) 0))))
+
+;; Ctrl-Left and Ctrl-Right (issue #705): the cursor goes to the start of
+;; the word before it, or behind the end of the word after it, through the
+;; ends of lines. A word is characters that are not a space, a tab or a
+;; parenthesis, as in a REPL window.
+(defun word-character-p (character)
+  (not (member character '(#\Space #\Tab #\Newline #\( #\)))))
+
+;; The character before the cursor, a new line at the start of a line that
+;; has one above it, or NIL at the start of the text; and the character at
+;; the cursor in the same way.
+(defun character-before (editor)
+  (cond ((plusp (editor-column editor)) (char (editor-line editor) (1- (editor-column editor))))
+        ((editor-above editor) #\Newline)))
+
+(defun character-at (editor)
+  (cond ((< (editor-column editor) (length (editor-line editor))) (char (editor-line editor) (editor-column editor)))
+        ((editor-below editor) #\Newline)))
+
+(defun word-back (editor)
+  (loop
+    (let ((c (character-before editor)))
+      (unless (and c (not (word-character-p c)))
+        (return))
+      (back editor)))
+  (loop
+    (let ((c (character-before editor)))
+      (unless (and c (word-character-p c))
+        (return))
+      (back editor))))
+
+(defun word-on (editor)
+  (loop
+    (let ((c (character-at editor)))
+      (unless (and c (not (word-character-p c)))
+        (return))
+      (forth editor)))
+  (loop
+    (let ((c (character-at editor)))
+      (unless (and c (word-character-p c))
+        (return))
+      (forth editor))))
 
 ;; The cursor goes to the line of that number, or as near as there is one,
 ;; and to that column of it, or to its end.
@@ -337,32 +435,47 @@
 
 ;;; Finding
 ;;;
-;;; Ctrl-F asks in the status row for some text and looks for it: from the
-;;; cursor to the end of the text, and then from the start of the text down
-;;; to the cursor. What is found is highlighted, with the cursor behind it,
-;;; so what is typed next takes its place, and the next look begins behind
-;;; it: Ctrl-G looks for the same text once more. A line that the window
-;;; does not show comes to the middle of it, with the lines around it. A
-;;; letter is found in either case. What is looked for lies in one line,
-;;; since one line is what the status row lets a hand type.
+;;; Ctrl-F asks in the status row for some text and looks for it after
+;;; each character of the answer: from the cursor to the end of the text,
+;;; and then from the start of the text down to the cursor. What is found
+;;; is highlighted, with the cursor behind it, so what is typed next takes
+;;; its place, and the next look begins behind it: Ctrl-G looks for the
+;;; same text once more. Ctrl-B looks for the one before, up from the start
+;;; of what is highlighted, and leaves the cursor before what it finds. A
+;;; line that the window does not show comes to the middle of it, with the
+;;; lines around it, and the other places that the window shows have a
+;;; ground of their own. A letter is found in either case while what is
+;;; looked for has no capital in it, and only as it is typed once it has
+;;; one. What is looked for lies in one line, since one line is what the
+;;; status row lets a hand type, and it is one text for all the windows of
+;;; Emma (CLARA.WINDOWS:*SOUGHT*). Ctrl-R puts another text in its places.
+
+;; The ground of the other places of what a look found, its red, green and
+;; blue (issue #227): amber, where what is highlighted stands on blue.
+(defvar *places* '(104 72 16))
+
+;; Does a look for WORDS tell a capital from a small letter? It does as
+;; soon as WORDS has a capital in it (issue #225).
+(defun exact-p (words)
+  (and (find-if #'upper-case-p words) t))
 
 ;; Where the string WORDS begins in the string LINE, at the column START or
-;; after it, or NIL when it does not from there on. A letter of the one is
-;; the same letter of the other only in the same case: whoever asks hands
-;; both over in small letters.
-(defun found-in (line words start)
-  (let ((size (length words)) (limit (- (length line) (length words))))
-    (loop
-      (when (> start limit)
-        (return nil))
-      (let ((same 0))
-        (loop
-          (unless (and (< same size) (char= (char line (+ start same)) (char words same)))
-            (return))
-          (setq same (1+ same)))
-        (when (= same size)
-          (return start)))
-      (setq start (1+ start)))))
+;; after it, or NIL when it does not from there on, or START is past the
+;; end of LINE. EXACT says that a letter is the same letter only in the
+;; same case.
+(defun found-in (line words start exact)
+  (and (<= start (length line))
+       (if exact
+           (search words line :start2 start)
+           (search words line :start2 start :test #'char-equal))))
+
+;; Where the last WORDS in LINE begins that begins before the column END,
+;; or NIL. It may end behind END.
+(defun found-before (line words end exact)
+  (let ((limit (min (length line) (+ end (length words) -1))))
+    (if exact
+        (search words line :end2 limit :from-end t)
+        (search words line :end2 limit :from-end t :test #'char-equal))))
 
 ;; The line of that number comes to the middle of the window, unless the
 ;; window shows it as it is: what was found is looked at with what stands
@@ -375,53 +488,299 @@
       (lift-cursor editor)
       (scroll editor (- (max 0 (- row (floor rows 2))) top)))))
 
-;; Where WORDS, in small letters, comes next in LINES, the lines of a text,
-;; from the column COLUMN of the line of the number ROW on: (row . column),
-;; or NIL when the text does not have it. It is looked for from there to
-;; the end of the text, and then from the start of the text down to that
-;; line, in which the places from COLUMN on were looked at before. The
-;; second value says that it was found in that second part, or not at all.
-(defun next-place (lines words row column)
-  (let ((found nil) (around nil))
+;; Where WORDS comes first in LINES, the lines of a text, from the column
+;; COLUMN of the line of the number ROW to the end of the text: (row .
+;; column), or NIL.
+(defun first-place (lines words row column exact)
+  (let ((found nil))
     (do ((below (nthcdr row lines) (cdr below)) (number row (1+ number)) (start column 0))
-        ((or found (null below)))
-      (let ((at (found-in (string-downcase (car below)) words start)))
+        ((or found (null below)) found)
+      (let ((at (found-in (car below) words start exact)))
         (when at
-          (setq found (cons number at)))))
-    (unless found
-      (setq around t)
-      (do ((above lines (cdr above)) (number 0 (1+ number)))
-          ((or found (> number row)))
-        (let ((at (found-in (string-downcase (car above)) words 0)))
-          (when at
-            (setq found (cons number at))))))
-    (values found around)))
+          (setq found (cons number at)))))))
 
-;; The text is looked through for WORDS, from the cursor on, and what is
-;; found is highlighted, with the cursor behind it. What comes back is words
-;; for the status row: that it is not there; that it is the only one, which
-;; it is when the next one behind it is itself; that it was found from the
-;; start of the text again, there being none between the cursor and the
-;; end; or NIL, when it was found further down and is not the only one.
-(defun look-for (editor words)
-  (let ((small (string-downcase words)) (lines (all-lines editor)))
-    (setf (editor-sought editor) words)
-    (multiple-value-bind (found around) (next-place lines small (editor-row editor) (editor-column editor))
+;; Where WORDS comes next in LINES from the column COLUMN of the line of
+;; the number ROW on: from there to the end of the text, and then from the
+;; start of the text. The second value says that it was found in that
+;; second part, or not at all.
+(defun next-place (lines words row column exact)
+  (let ((found (first-place lines words row column exact)))
+    (if found
+        (values found nil)
+        (values (first-place lines words 0 0 exact) t))))
+
+;; Where WORDS comes before the column COLUMN of the line of the number
+;; ROW: the last place that begins before it, there or further up, and
+;; then the last of the text. The second value says that it was found from the end of the
+;; text, or not at all.
+(defun previous-place (lines words row column exact)
+  (let ((upward (reverse lines)) (found nil))
+    (flet ((up-from (row column)
+             (do ((above (nthcdr (- (length lines) row 1) upward) (cdr above)) (number row (1- number))
+                  (end column nil))
+                 ((or found (null above)) found)
+               (let ((at (found-before (car above) words (or end (length (car above))) exact)))
+                 (when at
+                   (setq found (cons number at)))))))
+      (if (up-from row column)
+          (values found nil)
+          (values (up-from (1- (length lines)) nil) t)))))
+
+;; The places of WORDS in LINE: each column that WORDS begins at, also
+;; where two of them lie over each other (issue #227). From the column
+;; START on, and before the column END.
+(defun places-after (line words start exact)
+  (let ((places nil))
+    (loop
+      (let ((at (found-in line words start exact)))
+        (unless at
+          (return places))
+        (setq places (cons at places)
+              start (1+ at))))))
+
+(defun places-before (line words end exact)
+  (let ((places nil))
+    (loop
+      (let ((at (found-before line words end exact)))
+        (unless at
+          (return places))
+        (setq places (cons at places)
+              end at)))))
+
+;; The other places of WORDS in LINE, the line of that NUMBER, when a look
+;; found it at the column COLUMN of the line of the number ROW: all of
+;; them but that one. Ctrl-G and Ctrl-B come to each of them in turn.
+(defun places-in (line number words row column exact)
+  (cond ((> number row) (places-after line words 0 exact))
+        ((< number row) (places-before line words (length line) exact))
+        (t (append (places-before line words column exact)
+                   (places-after line words (1+ column) exact)))))
+
+;; Which of how many places of WORDS the one at the column COLUMN of the
+;; line of the number ROW is, by PLACES-IN: two numbers.
+(defun place-count (lines words row column exact)
+  (let ((before 0) (count 1) (number 0))
+    (dolist (line lines)
+      (cond ((< number row)
+             (setq before (+ before (length (places-before line words (length line) exact)))))
+            ((= number row)
+             (setq before (+ before (length (places-before line words column exact)))
+                   count (+ count (length (places-after line words (1+ column) exact)))))
+            (t
+             (setq count (+ count (length (places-after line words 0 exact))))))
+      (setq number (1+ number)))
+    (values (1+ before) (+ before count))))
+
+;; What is at the column COLUMN of the line of the number ROW, SIZE
+;; characters, is highlighted, with the cursor behind it, or before it
+;; when it was found by Ctrl-B, which is BEFORE.
+(defun show-found (editor row column size before)
+  (go-to editor row (if before column (+ column size)))
+  (setf (editor-mark editor) (cons row (if before (+ column size) column)))
+  (to-the-middle editor row))
+
+;; Where a look begins: for Ctrl-B at the start of what is highlighted,
+;; and else one character behind that start, so that the next place may
+;; lie over the one that is highlighted; at the cursor when nothing is.
+(defun look-start (editor backward)
+  (let ((from (marked editor)))
+    (cond ((null from) (cons (editor-row editor) (editor-column editor)))
+          (backward from)
+          (t (cons (car from) (1+ (cdr from)))))))
+
+;; The text is looked through for WORDS, from one character behind the
+;; start of what is highlighted on, or from the cursor when nothing is,
+;; and what is found is
+;; highlighted, with the cursor behind it. BACKWARD looks for the place
+;; before, up from the start of what is highlighted, and leaves the cursor
+;; before what it finds. What comes back is words for the status row:
+;; which of how many it is; that it is the only one; that it was found from
+;; the other end of the text, there being none on the way; or that it is
+;; not there, when everything stays as it was. The second and the third
+;; value are the two numbers, or NIL, and the fourth says that the words
+;; are those two numbers and nothing else.
+(defun look-for (editor words &optional backward)
+  (let ((lines (all-lines editor)) (exact (exact-p words)) (start (look-start editor backward)))
+    (multiple-value-bind (found around)
+        (if backward
+            (previous-place lines words (car start) (cdr start) exact)
+            (next-place lines words (car start) (cdr start) exact))
       (if found
-          (let* ((end (+ (cdr found) (length words)))
-                 (alone (equal found (next-place lines small (car found) end))))
-            (go-to editor (car found) end)
-            (setf (editor-mark editor) found)
-            (to-the-middle editor (car found))
-            (cond (alone "the only one in the text")
-                  (around "none further down: the first in the text")))
-          (concatenate 'string "not in the text: " words)))))
+          (multiple-value-bind (which count) (place-count lines words (car found) (cdr found) exact)
+            (show-found editor (car found) (cdr found) (length words) backward)
+            (setf (editor-found editor) (list words (car found) (cdr found)))
+            (cond ((= count 1) (values "the only one in the text" which count nil))
+                  ((and around backward)
+                   (values (format nil "~D of ~D, none further up: the last in the text" which count) which count nil))
+                  (around
+                   (values (format nil "~D of ~D, none further down: the first in the text" which count) which count nil))
+                  (t (values (format nil "~D of ~D" which count) which count t))))
+          (values (concatenate 'string "not in the text: " words) nil nil nil)))))
 
-;; Ctrl-F: the status row asks what to find, and says how to find the next
-;; one when that was found.
-(defun ask-to-find (editor)
-  (ask editor "Find: " (lambda (words)
-                         (or (look-for editor words) "Ctrl-G finds the next one"))))
+;; What the question of Ctrl-F begins with (issue #228): what is
+;; highlighted, when that lies in one line, or else what was looked for
+;; last, in this window or in any other.
+(defun first-answer (editor)
+  (multiple-value-bind (from to) (marked editor)
+    (cond ((and from (= (car from) (car to))) (text-between editor from to))
+          ((stringp clara.windows:*sought*) clara.windows:*sought*)
+          (t ""))))
+
+;; Ctrl-F, and Ctrl-B with BACKWARD: the status row asks what to find, and
+;; the text is looked through after each character of the answer, from
+;; where the cursor was at the key (issue #224). The right-hand end of the
+;; row says which of how many is highlighted, or that the text has none.
+;; Enter leaves what was found as it is, and says how to find the next;
+;; Escape puts the cursor, what was highlighted and the window back. THEN,
+;; when there is one, is called with what was looked for once it was found
+;; at Enter, and what it gives is said in the row.
+(defun ask-to-find (editor &optional backward then)
+  (let ((row (editor-row editor)) (column (editor-column editor)) (mark (editor-mark editor))
+        (top (editor-top editor)) (left (editor-left editor)))
+    (flet ((back ()
+             (go-to editor row column)
+             (setf (editor-mark editor) mark
+                   (editor-found editor) nil)
+             (unless (= top (editor-top editor))
+               (lift-cursor editor)
+               (scroll editor (- top (editor-top editor))))
+             (setf (editor-left editor) left)))
+      (ask editor "Find: "
+           (lambda (words)
+             (back)
+             (setf clara.windows:*sought* words)
+             (multiple-value-bind (said which count plain) (look-for editor words backward)
+               (declare (ignore which count))
+               (cond ((and then (editor-found editor)) (funcall then words))
+                     (plain (concatenate 'string said ": Ctrl-G finds the next one, Ctrl-B the one before"))
+                     (t said))))
+           :typed (lambda (words)
+                    (back)
+                    (setf (editor-message editor)
+                          (and (plusp (length words))
+                               (multiple-value-bind (said which count) (look-for editor words backward)
+                                 (declare (ignore said))
+                                 (if which (format nil "~D of ~D" which count) "not in the text")))))
+           :given-up #'back
+           :answer (first-answer editor)))))
+
+;; Ctrl-R (issue #226): the row asks what to find, as Ctrl-F does, and then
+;; what to put in its place, which may be nothing. From then on each place
+;; is highlighted in turn, and REPLACE-KEY has the keys. The looking goes
+;; from where it began to the end of the text, and from the start of the
+;; text back to there: so a place is come to once, and what was put in is
+;; not found again when it has the old text in it.
+(defun ask-to-replace (editor)
+  (let ((start (look-start editor nil)))
+    (ask-to-find editor nil
+                 (lambda (old)
+                   (ask editor "Replace with: "
+                        (lambda (new)
+                          (let* ((found (editor-found editor)) (place (cons (cadr found) (caddr found))))
+                            (setf (editor-replacing editor) (list old new place start (before-p place start) 0))
+                            (replace-words editor)))
+                        :empty t)
+                   nil))))
+
+;; Can Ctrl-R still come to the place (ROW . COLUMN)? It can to the one
+;; where it stands and to those after it up to the end of the text, and
+;; then to those before where the looking stops: not to what it replaced
+;; or passed.
+(defun to-come-p (editor row column)
+  (destructuring-bind (old new place stop around count) (editor-replacing editor)
+    (declare (ignore old new count))
+    (let ((here (cons row column)))
+      (if around
+          (and (not (before-p here place)) (before-p here stop))
+          (or (not (before-p here place)) (before-p here stop))))))
+
+;; What the row says while Ctrl-R goes from place to place: which of how
+;; many of the places that it can still come to the highlighted one is, in
+;; the order of the text, and the keys.
+(defun replace-words (editor)
+  (destructuring-bind (old new place &rest rest) (editor-replacing editor)
+    (declare (ignore new rest))
+    (let ((which 1) (count 0) (number 0) (exact (exact-p old)))
+      (dolist (line (all-lines editor))
+        (dolist (start (places-after line old 0 exact))
+          (when (to-come-p editor number start)
+            (setq count (1+ count))
+            (when (before-p (cons number start) place)
+              (setq which (1+ which)))))
+        (setq number (1+ number)))
+      (format nil "~D of ~D: Enter replaces, Ctrl-G passes, Ctrl-A does the rest, Escape stops" which count))))
+
+;; How many places Ctrl-R replaced, in words.
+(defun replaced (count)
+  (cond ((= count 0) "nothing replaced")
+        ((= count 1) "1 place replaced")
+        (t (format nil "~D places replaced" count))))
+
+;; The next place of what Ctrl-R replaces, from the cursor on, and from the
+;; start of the text once, up to where the looking began: it is
+;; highlighted, and the row names the keys. When there is none, Ctrl-R is
+;; over, and the row says how many places it replaced.
+(defun replace-next (editor)
+  (destructuring-bind (old new place stop around count) (editor-replacing editor)
+    (declare (ignore place))
+    (let* ((lines (all-lines editor)) (exact (exact-p old))
+           (found (first-place lines old (editor-row editor) (editor-column editor) exact)))
+      (unless (or found around)
+        (setq around t
+              found (first-place lines old 0 0 exact)))
+      (when (and found around (not (before-p found stop)))
+        (setq found nil))
+      (cond (found
+             (show-found editor (car found) (cdr found) (length old) nil)
+             (setf (editor-replacing editor) (list old new found stop around count)
+                   (editor-found editor) (list old (car found) (cdr found))
+                   (editor-message editor) (replace-words editor)))
+            (t
+             (setf (editor-replacing editor) nil
+                   (editor-found editor) nil
+                   (editor-message editor) (replaced count)))))))
+
+;; The new text takes the place of the old one where Ctrl-R stands, and the
+;; cursor is behind it. In the line where the looking stops, the stop
+;; moves with what stands behind the place.
+(defun replace-here (editor)
+  (destructuring-bind (old new place stop around count) (editor-replacing editor)
+    (go-to editor (car place) (+ (cdr place) (length old)))
+    (setf (editor-mark editor) place)
+    (take-marked editor)
+    (insert editor new)
+    (when (and around (= (car place) (car stop)))
+      (setq stop (cons (car stop) (+ (cdr stop) (- (length new) (length old))))))
+    (setf (editor-replacing editor) (list old new place stop around (1+ count)))))
+
+;; A key while Ctrl-R goes from place to place: Enter puts the new text in
+;; and goes on to the next place, Ctrl-G passes over this one to the next,
+;; which may begin inside it,
+;; Ctrl-A puts the new text in here and in all the rest, and Escape stops,
+;; with this place highlighted. Any other key is nothing to it. There is no
+;; undo.
+(defun replace-key (editor code)
+  (cond ((or (= code 10) (= code 13))
+         (replace-here editor)
+         (replace-next editor))
+        ((= code 7)
+         (let ((place (third (editor-replacing editor))) (old (first (editor-replacing editor))))
+           (declare (ignore old))
+           (setf (editor-mark editor) nil)
+           (go-to editor (car place) (1+ (cdr place))))
+         (replace-next editor))
+        ((= code 1)
+         (loop
+           (replace-here editor)
+           (replace-next editor)
+           (unless (editor-replacing editor)
+             (return))))
+        ((= code 27)
+         (setf (editor-message editor) (replaced (sixth (editor-replacing editor)))
+               (editor-replacing editor) nil
+               (editor-found editor) nil))
+        (t
+         (setf (editor-message editor) (replace-words editor)))))
 
 ;;; Files
 
@@ -456,6 +815,7 @@
           (editor-row editor) 0
           (editor-column editor) 0
           (editor-mark editor) nil
+          (editor-found editor) nil
           (editor-changed editor) nil)
     (clara.windows:rename-window (editor-window editor) (title name))
     (if there
@@ -542,7 +902,7 @@
     ;; forms running with nobody to stop them.
     (unwind-protect
          (progn
-           (setq thread (clara:make-thread (lambda ()
+           (setq thread (clara::%own-thread (lambda ()
                                              (multiple-value-setq (words row) (evaluate-lines lines)))
                                            :name "evaluating"))
            (setf (editor-message editor) "evaluating: Ctrl-C stops it")
@@ -612,18 +972,28 @@
     lines))
 
 ;; What the status row says: a question and its answer so far; or words
-;; about what was done last; or which file this is, and whether the text
-;; has changed since; and at its right-hand end where the cursor is, when
-;; there is room.
+;; about what was done last; or where the other parenthesis of the pair at
+;; the cursor is, when the window does not show it, cut to leave room for
+;; the place; or which file this is, and whether the text has changed
+;; since; and at its right-hand end where the cursor is, when there is
+;; room. While a question is asked, that end has the words about what was
+;; done last, when there are any: what the answer so far found.
 (defun status (editor)
-  (let* ((asking (editor-asking editor))
+  (let* ((asking (editor-asking editor)) (pair (and (not asking) (not (editor-message editor)) (editor-pair editor)))
          (words (cond (asking (concatenate 'string (car asking) (editor-answer editor)))
                       ((editor-message editor))
+                      (pair)
                       (t (concatenate 'string (or (editor-name editor) "a text with no file yet")
                                       (if (editor-changed editor) ", not saved" "")))))
-         (place (format nil "line ~D, column ~D " (1+ (editor-row editor)) (1+ (editor-column editor))))
+         (place (cond ((not asking) (format nil "line ~D, column ~D " (1+ (editor-row editor)) (1+ (editor-column editor))))
+                      ((editor-message editor) (concatenate 'string (editor-message editor) " "))
+                      (t "")))
          (room (- (editor-columns editor) 1 (length words) (length place))))
-    (if (or asking (< room 2))
+    ;; A line that opens or closes the pair is cut, as far as its number stays.
+    (when (and pair (< room 2) (> (+ (length words) room -2) (1+ (or (position #\: words) (length words)))))
+      (setq words (subseq words 0 (+ (length words) room -2))
+            room 2))
+    (if (or (zerop (length place)) (< room 2))
         (fit (concatenate 'string " " words) (editor-columns editor))
         (concatenate 'string " " words (blank room) place))))
 
@@ -637,7 +1007,10 @@
 ;;; The ones that belong together are drawn in a colour of their own, by
 ;;; how many pairs they lie within, and while the cursor stands behind a
 ;;; closing one, the one that opens it has a block under it, the hint, when
-;;; it is in the window. Which parentheses count, and which belong
+;;; it is in the window. While the cursor stands on an opening one, or
+;;; behind one, the hint is under the one that closes it (issue #152). The
+;;; status row says where the other one is when the window does not show
+;;; it (issue #151). Which parentheses count, and which belong
 ;;; together, is a matter of all the text before them, so what is known at
 ;;; the end of each line above the cursor's is kept from one drawing to the
 ;;; next: a line changes only while the cursor is in it. KNOWN is ABOVE as
@@ -697,6 +1070,28 @@
             (setq others (cons (list column (if cell (cadr cell) ink) ground) others)))))
       cells))
 
+;; CELLS, with the ones on the ground of *PLACES* that are of the other
+;; places of what a look found (issue #227) in LINE, the line of that
+;; NUMBER: what Ctrl-G and Ctrl-B would come to. While Ctrl-R goes from
+;; place to place, only the places that it can still come to (TO-COME-P).
+(defun place-cells (editor cells line number)
+  (let ((found (editor-found editor)))
+    (if (and found line)
+        (let* ((words (car found)) (size (length words)) (left (editor-left editor))
+               (columns (editor-columns editor)) (ink (editor-ink editor))
+               (ground (clara.draw:color (first *places*) (second *places*) (third *places*))))
+          (dolist (start (if (editor-replacing editor)
+                             (remove-if-not (lambda (start) (to-come-p editor number start))
+                                            (places-in line number words (cadr found) (caddr found) (exact-p words)))
+                             (places-in line number words (cadr found) (caddr found) (exact-p words)))
+                         cells)
+            (do ((column (max 0 (- start left)) (1+ column)))
+                ((>= column (min columns (- (+ start size) left))))
+              (let ((cell (assoc column cells)))
+                (setq cells (cons (list column (if cell (cadr cell) ink) ground)
+                                  (remove-if (lambda (other) (= (car other) column)) cells)))))))
+        cells)))
+
 ;; The cells of a row that have a guide in them, for the LINE that the row
 ;; shows, where STATE is what is known of the text at the start of that
 ;; line: each (column :guide pixel). A guide leads down from an opening
@@ -711,23 +1106,79 @@
                  (>= column left) (< column (+ left columns)))
         (setq found (cons (list (- column left) :guide pixel) found))))))
 
+;; How many lines below the window Emma goes through for the parenthesis
+;; that closes the one at the cursor (issue #152). Emma goes through them
+;; at every drawing while the cursor stands there.
+(defconstant +pair-lines+ 2000)
+
+;; The line of that NUMBER.
+(defun line-numbered (editor number)
+  (let ((row (editor-row editor)))
+    (cond ((< number row) (nth (- row number 1) (editor-above editor)))
+          ((= number row) (editor-line editor))
+          (t (nth (- number row 1) (editor-below editor))))))
+
+;; Where the parenthesis is that closes the opening one at OPEN, (tag .
+;; index), in the LINES that follow the window, the first of them of that
+;; NUMBER and STATE what is known at its start: its place, (number .
+;; index). :OPEN when nothing in the text closes it, and :FAR when the
+;; next +PAIR-LINES+ lines do not.
+(defun closing-below (lines number state open)
+  (let* ((found nil) (count 0)
+        (seen (lambda (index level from)
+                (declare (ignore level))
+                (when (and from (equal from open))
+                  (setq found index)))))
+    (loop
+      (cond ((null lines) (return :open))
+            ((>= count +pair-lines+) (return :far)))
+      (setq state (clara.syntax:next-line (clara.syntax:scan (car lines) state number seen)))
+      (when found
+        (return (cons number found)))
+      (setq lines (cdr lines)
+            number (1+ number)
+            count (1+ count)))))
+
+;; Words for the status row about the other parenthesis of the pair, at
+;; PLACE, (number . index), when the window does not show it; or about why
+;; there is none to show. OPENS says that it is the opening one.
+(defun pair-words (editor place opens)
+  (cond ((eq place :open) "nothing closes it")
+        ((eq place :far) (format nil "the next ~D lines do not close it" +pair-lines+))
+        ((and (< -1 (- (car place) (editor-top editor)) (editor-rows editor))
+              (< -1 (- (cdr place) (editor-left editor)) (editor-columns editor)))
+         nil)
+        (t (format nil "line ~D ~A it: ~A" (1+ (car place)) (if opens "opens" "closes")
+                   (string-left-trim '(#\Space #\Tab) (line-numbered editor (car place)))))))
+
 ;; The cells of each row of the text that are not ink on paper go into
 ;; PAINTS: the parentheses of the lines in sight that count, the strings,
 ;; the comments, the keywords and the names of forms with a body, each in
 ;; the colour of its kind (CLARA.SYNTAX:TINT, Julio's issue #106), what is
 ;; highlighted, the hint, and the guides: a row's guides come after its
-;; other cells, and are drawn over whatever ground their cells have.
+;; other cells, and are drawn over whatever ground their cells have. PAIR
+;; gets the words about a hint that the window does not show.
 (defun paint (editor)
   (let* ((rows (editor-rows editor)) (columns (editor-columns editor)) (paints (editor-paints editor))
          (top (editor-top editor)) (left (editor-left editor)) (row (editor-row editor))
-         (behind (1- (editor-column editor)))
+         (column (editor-column editor)) (behind (1- (editor-column editor)))
          (state (nth (- row top) (states editor)))
          (guide (clara.syntax:guide))
-         (lines (lines-in-sight editor)) (number top) (cells nil) (hint nil)
+         (lines (lines-in-sight editor)) (number top) (cells nil) (hint nil) (opens nil)
+         (at nil) (after nil) (closes-at nil) (closes-after nil) ; the opening ones at the cursor and before it
          (seen (lambda (index level open)
-                 ;; The parenthesis that the cursor stands behind, and the one that opens it.
-                 (when (and open (= number row) (= index behind))
-                   (setq hint open))
+                 (cond ((and open (= number row) (= index behind))
+                        ;; The parenthesis that the cursor stands behind, and the one that opens it.
+                        (setq hint open
+                              opens t))
+                       ((and level (null open) (= number row) (= index column))
+                        (setq at (cons number index)))
+                       ((and level (null open) (= number row) (= index behind))
+                        (setq after (cons number index)))
+                       ((and open (equal open at))
+                        (setq closes-at (cons number index)))
+                       ((and open (equal open after))
+                        (setq closes-after (cons number index))))
                  (let ((pixel (clara.syntax:color level)))
                    (when (and pixel (>= index left) (< index (+ left columns)))
                      (setq cells (cons (list (- index left) pixel) cells))))))
@@ -745,12 +1196,17 @@
         (let ((guides (and lines guide state (guide-cells editor (car lines) state guide))))
           (when lines
             (setq state (clara.syntax:next-line (clara.syntax:scan (car lines) state number seen tinted))))
-          (let ((others (lit-cells editor cells (car lines) number from to)))
+          (let ((others (lit-cells editor (place-cells editor cells (car lines) number) (car lines) number from to)))
             (setf (svref paints r) (if guides (append others guides) others))))
         (setq lines (cdr lines)
               number (1+ number))))
+    ;; Without a closing one behind the cursor, the hint is for the opening one at it, or before it.
+    (cond (hint)
+          (at (setq hint (or closes-at (closing-below lines number state at))))
+          (after (setq hint (or closes-after (closing-below lines number state after)))))
+    (setf (editor-pair editor) (and hint (pair-words editor hint opens)))
     (let ((shade (clara.syntax:hint)))
-      (when (and hint shade)
+      (when (and (consp hint) shade)
         (let ((r (- (car hint) top)) (column (- (cdr hint) left)))
           (when (and (< -1 r rows) (< -1 column columns))
             (let ((cell (assoc column (svref paints r))))
@@ -792,11 +1248,19 @@
     (setf (editor-cursor editor) (- (editor-row editor) (editor-top editor)))
     (bar editor (- (editor-column editor) (editor-left editor)) (editor-cursor editor) ink)
     ;; The status row, with the colours the other way round, and the cursor
-    ;; in it while a question waits for its answer.
-    (let ((text (status editor)))
-      (unless (and (svref shown rows) (string= (car (svref shown rows)) text))
+    ;; in it while a question waits for its answer. The answer that the
+    ;; question began with is on the highlight's ground, until a key takes
+    ;; its place (issue #228).
+    (let* ((text (status editor)) (offered (and (editor-asking editor) (editor-offered editor) t)))
+      (unless (and (svref shown rows) (string= (car (svref shown rows)) text) (eq (cadr (svref shown rows)) offered))
         (clara.draw:draw-cells surface 0 (* rows (editor-high editor)) text paper ink font)
-        (setf (svref shown rows) (list text))
+        (setf (svref shown rows) (list text offered))
+        (when offered
+          (let ((from (1+ (length (car (editor-asking editor)))))
+                (to (min columns (+ 1 (length (car (editor-asking editor))) (length (editor-answer editor))))))
+            (when (< from to)
+              (clara.draw:draw-cells surface (* from (editor-wide editor)) (* rows (editor-high editor))
+                                     (subseq text from to) ink (clara.windows:highlight) font))))
         (when (editor-asking editor)
           (let ((at (+ 1 (length (car (editor-asking editor))) (length (editor-answer editor)))))
             (when (< at columns)
@@ -806,10 +1270,27 @@
 ;;; Keys
 
 ;; A question in the status row. What is typed from now on is its answer,
-;; until Enter, which hands the answer to FUNCTION, or Escape.
-(defun ask (editor words function)
-  (setf (editor-asking editor) (cons words function)
-        (editor-answer editor) ""))
+;; until Enter, which hands the answer to FUNCTION, or Escape. The answer
+;; begins as ANSWER, and the first character that is typed takes its
+;; place. TYPED, when there is one, is called with the answer after each
+;; change of it, and at once when it begins with something; GIVEN-UP is
+;; called when the question is given up; and EMPTY hands an answer with
+;; nothing in it to FUNCTION too.
+(defun ask (editor words function &key typed given-up (answer "") empty)
+  (setf (editor-asking editor) (list words function typed given-up empty)
+        (editor-answer editor) answer
+        (editor-offered editor) (plusp (length answer)))
+  (when (and typed (plusp (length answer)))
+    (funcall typed answer)))
+
+;; The question is given up, as Escape gives it up.
+(defun give-up (editor)
+  (let ((given-up (fourth (editor-asking editor))))
+    (setf (editor-asking editor) nil
+          (editor-offered editor) nil
+          (editor-message editor) nil)
+    (when given-up
+      (funcall given-up))))
 
 ;; What FUNCTION gives is said in the status row, and so is what goes wrong
 ;; in it: a file that is a directory, a volume that is full.
@@ -819,23 +1300,33 @@
           (error (condition)
             (format nil "~A" condition)))))
 
+;; A key while the row asks. A character, Backspace and Ctrl-V change the
+;; answer, and the answer that the question began with goes at the first
+;; of them; then the question's TYPED hears of it.
 (defun answer-key (editor code)
-  (let ((answer (editor-answer editor)))
+  (let* ((asking (editor-asking editor)) (answer (editor-answer editor))
+         (kept (if (editor-offered editor) "" answer))
+         (new nil))
     (cond ((or (= code 10) (= code 13))
-           (let ((function (cdr (editor-asking editor))))
-             (setf (editor-asking editor) nil)
-             (when (plusp (length answer))
-               (attempt editor (lambda () (funcall function answer))))))
+           (setf (editor-asking editor) nil
+                 (editor-offered editor) nil
+                 (editor-message editor) nil)
+           (when (or (plusp (length answer)) (fifth asking))
+             (attempt editor (lambda () (funcall (second asking) answer)))))
           ((or (= code 27) (= code 3))
-           (setf (editor-asking editor) nil))
+           (give-up editor))
           ((or (= code 8) (= code 127))
-           (when (plusp (length answer))
-             (setf (editor-answer editor) (subseq answer 0 (1- (length answer))))))
+           (setq new (if (plusp (length kept)) (subseq kept 0 (1- (length kept))) kept)))
           ((= code 22)                  ; Ctrl-V: the first line of what was copied last
            (let* ((text (clara.windows:clipboard)) (end (or (position #\Newline text) (length text))))
-             (setf (editor-answer editor) (concatenate 'string answer (subseq text 0 end)))))
+             (setq new (concatenate 'string kept (subseq text 0 end)))))
           ((and (>= code 32) (< code char-code-limit))
-           (setf (editor-answer editor) (concatenate 'string answer (string (code-char code))))))))
+           (setq new (concatenate 'string kept (string (code-char code))))))
+    (when new
+      (setf (editor-answer editor) new
+            (editor-offered editor) nil)
+      (when (and (third asking) (not (string= new answer)))
+        (funcall (third asking) new)))))
 
 ;; Is the text saved, or is this the second time running that the key
 ;; asks? Otherwise it is refused, once.
@@ -851,7 +1342,8 @@
 (defun moving-p (code)
   (or (= code clara.input:+up+) (= code clara.input:+down+) (= code clara.input:+left+) (= code clara.input:+right+)
       (= code clara.input:+home+) (= code clara.input:+end+)
-      (= code clara.input:+page-up+) (= code clara.input:+page-down+)))
+      (= code clara.input:+page-up+) (= code clara.input:+page-down+)
+      (/= code (clara.input:plain-arrow code))))
 
 ;; The character with this code was typed in the window, or the key with it.
 ;; What is typed takes the place of what is highlighted; Backspace and
@@ -861,13 +1353,18 @@
 ;; the button went down may be no place of the text any more.
 (defun key (editor code)
   (let ((cutting (editor-cutting editor)) (sure (editor-sure editor)))
-    (setf (editor-message editor) nil
-          (editor-cutting editor) nil
+    ;; While the row asks, what it says beside the question stays until the answer changes.
+    (unless (editor-asking editor)
+      (setf (editor-message editor) nil))
+    (setf (editor-cutting editor) nil
           (editor-sure editor) nil
           (editor-pressed editor) nil)
-    (when (and (not (editor-asking editor)) (or (moving-p code) (= code 11)))
-      (setf (editor-mark editor) nil))
+    (unless (or (editor-asking editor) (editor-replacing editor))
+      (setf (editor-found editor) nil)
+      (when (or (moving-p code) (= code 11))
+        (setf (editor-mark editor) nil)))
     (cond ((editor-asking editor) (answer-key editor code))
+          ((editor-replacing editor) (replace-key editor code))
           ((= code 1) (mark-all editor)) ; Ctrl-A
           ((= code 3) (copy editor))    ; Ctrl-C
           ((= code 24)                  ; Ctrl-X
@@ -879,11 +1376,11 @@
            (enter editor))
           ((= code 8) (or (take-marked editor) (rub-out editor)))
           ((= code 127) (or (take-marked editor) (take-out editor)))
-          ((= code 9)
-           (take-marked editor)
-           (insert editor (blank (- 8 (mod (editor-column editor) 8)))))
-          ((= code clara.input:+up+) (up editor))
-          ((= code clara.input:+down+) (down editor))
+          ((= code 9) (tab editor))
+          ((= code (+ clara.input:+control+ clara.input:+left+)) (word-back editor))
+          ((= code (+ clara.input:+control+ clara.input:+right+)) (word-on editor))
+          ((= (clara.input:plain-arrow code) clara.input:+up+) (up editor)) ; with Ctrl or without
+          ((= (clara.input:plain-arrow code) clara.input:+down+) (down editor))
           ((= code clara.input:+left+) (back editor))
           ((= code clara.input:+right+) (forth editor))
           ((= code clara.input:+home+) (setf (editor-column editor) 0))
@@ -905,10 +1402,11 @@
            (when (safe-p editor code sure)
              (setf (editor-done editor) t)))
           ((= code 6) (ask-to-find editor)) ; Ctrl-F
-          ((= code 7)                   ; Ctrl-G: what was looked for last, once more, or what to find when nothing was
-           (if (editor-sought editor)
-               (setf (editor-message editor) (look-for editor (editor-sought editor)))
-               (ask-to-find editor)))
+          ((or (= code 7) (= code 2))   ; Ctrl-G and Ctrl-B: what was looked for last, once more, or what to find
+           (if (stringp clara.windows:*sought*)
+               (setf (editor-message editor) (look-for editor clara.windows:*sought* (= code 2)))
+               (ask-to-find editor (= code 2))))
+          ((= code 18) (ask-to-replace editor)) ; Ctrl-R
           ((= code 11) (cut-line editor cutting)) ; Ctrl-K
           ((= code 5) (evaluate editor)) ; Ctrl-E
           ((and (>= code 32) (< code char-code-limit))
@@ -931,10 +1429,12 @@
   (let ((row (floor y (editor-high editor))))
     (when (= 1 (logand buttons 1))
       (setf (editor-pressed editor) nil))
-    (when (and (= 1 (logand buttons 1)) (not (editor-asking editor)) (< row (editor-rows editor)))
+    (when (and (= 1 (logand buttons 1)) (not (editor-asking editor)) (not (editor-replacing editor))
+               (< row (editor-rows editor)))
       (setf (editor-message editor) nil
             (editor-cutting editor) nil
             (editor-sure editor) nil
+            (editor-found editor) nil
             (editor-mark editor) nil)
       (go-near editor x y)
       (setf (editor-pressed editor) (cons (editor-row editor) (editor-column editor)))
@@ -955,11 +1455,12 @@
 ;; and a place under the last line nothing at all.
 (defun click (editor x y count)
   (let ((row (floor y (editor-high editor))))
-    (when (and (not (editor-asking editor)) (< -1 row (editor-rows editor)))
+    (when (and (not (editor-asking editor)) (not (editor-replacing editor)) (< -1 row (editor-rows editor)))
       (setf (editor-message editor) nil
             (editor-cutting editor) nil
             (editor-sure editor) nil
             (editor-pressed editor) nil
+            (editor-found editor) nil
             (editor-mark editor) nil)
       (let ((number (+ (editor-top editor) row))
             (column (+ (editor-left editor) (max 0 (floor x (editor-wide editor))))))
@@ -988,7 +1489,8 @@
   (let* ((rows (editor-rows editor))
          (lines (+ (editor-row editor) 1 (length (editor-below editor))))
          (top (max 0 (min (max 0 (- lines rows)) (- (editor-top editor) (* +wheel-rows+ steps))))))
-    (unless (= top (editor-top editor))
+    ;; While Ctrl-R goes from place to place, the wheel does nothing: the place is where the cursor stays.
+    (unless (or (= top (editor-top editor)) (editor-replacing editor))
       (lift-cursor editor)
       (scroll editor (- top (editor-top editor)))
       (unless (<= top (editor-row editor) (+ top rows -1))
@@ -1009,6 +1511,7 @@
     (setf (editor-message editor) nil
           (editor-cutting editor) nil
           (editor-sure editor) nil
+          (editor-found editor) nil
           (editor-mark editor) (editor-pressed editor))
     (go-near editor x y)))
 
@@ -1051,8 +1554,9 @@
     (:resize (resize editor (cadr event) (caddr event)))
     ;; The x in the title. A question that the row asks is given up first, as Escape gives it
     ;; up (issue #230, 0.0.343): a key is the answer's while the row asks, and the x was lost
-    ;; there. Then the x does what Ctrl-Q does.
-    (:close (setf (editor-asking editor) nil)
+    ;; there. Then the x does what Ctrl-Q does. So is Ctrl-R, as Escape stops it.
+    (:close (give-up editor)
+            (setf (editor-replacing editor) nil)
             (key editor 17))))
 
 ;;; The application
@@ -1085,7 +1589,7 @@
                               :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)
                               :shown (make-array (1+ rows) :initial-element nil)
                               :paints (make-array rows :initial-element nil)
-                              :message "Ctrl-S saves, Ctrl-O opens, Ctrl-F finds, Ctrl-E evaluates, Ctrl-Q closes")))
+                              :message "With Ctrl: S saves, O opens, F and B find, R replaces, E evaluates, Q closes")))
     (setf (car holds) editor)
     (when name
       (attempt editor (lambda () (read-in editor name)))

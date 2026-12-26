@@ -1,165 +1,150 @@
 # Rules: Drawing and fonts
 
-This file has the rules for work on this part of ClaraOS: surfaces and drawing, bitmap and outline fonts, emoji.
+This part of ClaraOS has surfaces and drawing, bitmap and outline fonts, and emoji.
 
-Read it before you change the part. `CLAUDE.md` has the rules that hold in each session, and the
+Read this file before you change the part. `CLAUDE.md` has the rules that hold in each session, and the
 section "Drawing and fonts" of `DESIGN.md` has the decisions.
 
-These rules were in one list in `CLAUDE.md` until 0.0.350, and most of them have the old voice. A rule
-that says "above" or "below" names another rule of that list, which can be in the file of another part
-now. When you change a rule, rewrite it in the new voice.
+## The bitmap font and the console
 
-- kernel/font.c is generated. Change tools/bdf2c.py or the font and run
-  `make font`; never edit it by hand.
-- The console in Lisp (lisp/console.lisp) and the substrate's (fbcon.c)
-  draw the same cells with the same glyphs, kernel/font.c and
-  lisp/font.lisp, both from `make font`. A change to one grid or one
-  colour is a change to both. The screen changes hands by
-  `clara.unsafe:take-screen` and `give-screen`; a fault report takes it
-  back and clears it, which `SESSION=` with a form that writes into the
-  kernel's code shows.
-- Drawing (lisp/draw.lisp, the package CLARA.DRAW). A surface is where
-  some pixels are and how they are laid out; the pixels are page frames,
-  or the framebuffer. Whatever draws asks `inside` first, which cuts a
-  rectangle to what can be drawn on and refuses a surface that was freed
-  or that is of another boot (`*machine*`, made anew by START); hands the
-  substrate a rectangle that lies wholly within the surface; and ends with
-  `drawn`, which keeps the damage and is the T that it gives back. The
-  loops over pixels are in C (unsafe.c: FILL-RECTANGLE-32,
-  COPY-RECTANGLE-32, EXPAND-BITS-32), which looks whether every pixel it
-  is to touch is mapped and no further: a wrong rectangle from Lisp lands
-  in somebody's memory. The host tests hold each operation against a rule
-  that is written out there (`expected`), at every place on a surface and
-  around it (`sweep`), and say which one failed by its name: a new
-  operation gets a sweep, and a new way of joining damage a look at the
-  test that draws at random and wants every pixel that changed inside the
-  damage. A picture of a surface there is its rows as strings, a character
-  to the pixel. tools/session.txt defines `picture`, and tools/resumed.txt
-  ends by drawing it in a window: that screen is the picture on the
-  website, so the last forms of that session, and what it types into the
-  REPL's window, are what the front page shows. The console does not draw with this file, and writes over what is
-  shown.
-- Fonts of outlines (lisp/type.lisp, the package CLARA.TYPE; DESIGN.md has
-  what was decided). A font is a TrueType file at a size. Every byte of a
-  file is asked for by its place, through `u8` and `u16`, which hold the
-  place against the file's length: nothing there reads memory by an
-  address of its own making, since a file is somebody else's. A file that
-  is no font is refused when a font is first made of it (`read-tables`
-  holds every table against the file), and a glyph that cannot be read
-  shows nothing and is no error (`shape`), so that a window keeps its
-  other letters. Places are whole numbers of 256ths of a pixel; `nearest`
-  rounds a half upwards, and the tests round the same way (`nearest-of`).
-  Where a piece of an outline leaves a row or a pixel (`cover`, `across`)
-  is worked out from the piece's two ends each time and never from the
-  cut before it: that is what makes the parts add up to the whole, and a
-  sum that is off by one is a streak across the row. A change to how a
-  place is rounded, or to how fine a curve is cut (the 16 in `bend`), is
-  a change to `at-size` and `pieces-of` of the tests in the same commit.
-  The loops there call nothing but the twenty functions that have an
-  instruction of their own (`+`, `-`, `*`, the comparisons, `svref`):
-  `abs`, `min`, `max` and `zerop` are calls, and are written out.
-- START is called at every boot, by `lisp_main`, before the window
-  manager's RESUME, which writes its letters in a font: it forgets where
-  the files were. A font that came back with a world that was saved finds
-  its file again when it is next used (`live`), and makes its glyphs
-  again. What is read and made for a font is kept beside it and not in it
-  (`*made*`, a `kept` for each font that was used): a structure prints
-  with all that it holds, and a font that held the pictures of its glyphs
-  filled the REPL's window when it was the value of a form. The
-  fonts that come with the system are `fonts/*.ttf`, which the
-  Makefile puts into the system's directory (`FONTS`, and so into
-  `SYSTEM_SRCS`) and the handoff reads into memory with the system's Lisp
-  files; `clara.unsafe:system-file` gives the place of one. A font that
-  is added gets its license beside it, its family in
-  `clara.type::*families*`, and its row in `*font-facts*` of
-  lisp/host/tests.lisp, which fail when a file of fonts/ has none.
-- The tests of the fonts (lisp/host/tests.lisp, "Fonts of outlines").
-  What a shape covers of a pixel is worked out there with fractions
-  (`covered-of`, `shade-of`), and `furthest` says by how many shades a
-  picture is off: 0 for straight edges on whole pixels, 1 at the most
-  otherwise. `font-file` puts a font file together, with `plain-glyph`
-  and `joined-glyph` for its glyphs, and with options for what is wrong
-  with it; `*made-outlines*` says what each glyph of the tests' own font
-  is, and a glyph that is added there is added to both lists.
-  `put-watched` puts a file among the system's with a device behind its
-  last byte that fails the run when it is read: a test of a file that is
-  cut short uses it. `*font-facts*` is what FreeType says of each file of
-  fonts/, units, lines and three sums over every character, advance and
-  point; `label-rule` is what a string of the window manager's shows, in
-  either kind of letters, and `new-desk :letters t` a desk whose letters
-  are outlines.
-- tools/fontcheck.c is FreeType's word on a font file, the one piece of
-  those tests that nobody here wrote. It is built by hand, on a computer
-  that has FreeType, and is no part of `make test`:
+- **kernel/font.c is generated.** Change tools/bdf2c.py or the font, then run `make font`. Never edit
+  kernel/font.c by hand.
+- **The two consoles share one grid.** The Lisp console (lisp/console.lisp) and the substrate console
+  (fbcon.c) draw the same cells with the same glyphs. The glyphs are kernel/font.c and lisp/font.lisp, both
+  from `make font`. A change to one grid or one colour is a change to both.
+- **The screen changes hands by `clara.unsafe:take-screen` and `give-screen`.** A
+  fault report takes the screen back and clears it. You can see this with `SESSION=` and a form that writes
+  into the code of the kernel.
+
+## Drawing (lisp/draw.lisp, CLARA.DRAW)
+
+- **A surface is a place of pixels and their layout.** The pixels are page frames or the
+  framebuffer.
+- **Each drawing operation starts with `inside` and ends with `drawn`.** `inside` cuts a rectangle to the
+  area that you can draw on. It refuses a surface that was freed or that is of another boot (`*machine*`,
+  which START makes anew). Give the substrate only a rectangle that is fully inside the surface. `drawn`
+  keeps the damage and is the T that the operation returns.
+- **The pixel loops in C do not check bounds for you.** FILL-RECTANGLE-32, COPY-RECTANGLE-32 and
+  EXPAND-BITS-32 are in unsafe.c. They check only that each pixel they touch is mapped. A wrong rectangle
+  from Lisp writes into the memory of something else.
+- **Each operation has a host test with a sweep.** The host tests hold each operation against a rule that
+  they write out (`expected`), at each place on a surface and around it (`sweep`). A failure names the
+  operation. Give a new operation a sweep. For a new way to join damage, look at the test that draws at
+  random and wants each changed pixel inside the damage.
+- **A picture of a surface in the tests is its rows as strings.** Each has one character for each pixel.
+- **The front page shows the end of tools/resumed.txt.** tools/session.txt defines `picture`, and
+  tools/resumed.txt ends when it draws it in a window. That screen is the picture on the website. Thus the
+  last forms of that session, and what it types into the REPL window, are what the front page shows.
+- **The console does not use draw.lisp.** It writes over what the screen shows.
+
+## Outline fonts (lisp/type.lisp, CLARA.TYPE)
+
+`DESIGN.md` has the decisions. A font is a TrueType file at a size.
+
+- **Read each byte of a font file through `u8` and `u16`.** They hold the place against the length of the
+  file. Nothing in type.lisp reads memory at an address of its own. The reason: a font file comes from
+  somebody else.
+- **A bad file fails once, a bad glyph shows nothing.** `read-tables` holds each table against the file, so
+  a file that is not a font is refused when you first make a font of it. A glyph that you cannot read shows
+  nothing and is not an error (`shape`). Thus a window keeps its other letters.
+- **Places are whole numbers of 256ths of a pixel.** `nearest` rounds a half up, and the tests round the
+  same way (`nearest-of`).
+- **Compute each crossing from the two ends of the piece.** `cover` and `across` find where a piece of an
+  outline leaves a row or a pixel. Compute this from the two ends of the piece each time, never from the
+  cut before it. Then the parts add up to the whole. A sum that is off by one is a streak across the row.
+- **Rounding and curve cuts change the tests in the same commit.** This holds for how a place is rounded
+  and for how fine a curve is cut (the 16 in `bend`). Change `at-size` and `pieces-of` of the tests.
+- **The loops call only the twenty functions with their own instruction.** These are `+`, `-`, `*`, the
+  comparisons and `svref`. `abs`, `min`, `max` and `zerop` are calls, so write them out.
+- **START forgets the files at each boot.** `lisp_main` calls START at each boot, before the RESUME of the
+  window manager, which writes its letters in a font. A font that came back with a saved world finds its
+  file again at its next use (`live`), and makes its glyphs again.
+- **Keep the made data beside the font, not in it.** It is in `*made*`, a `kept` for each font that was
+  used. The reason: a structure prints with all that it holds. A font that held the pictures of its glyphs
+  filled the REPL window when it was the value of a form.
+- **The system fonts are `fonts/*.ttf`.** The Makefile puts them into the system directory (`FONTS`, and
+  so into `SYSTEM_SRCS`). The handoff reads them into memory with the Lisp files of the system.
+  `clara.unsafe:system-file` gives the place of one.
+- **A new font needs three things.** Put its license beside it, its family in `clara.type::*families*`, and
+  its row in `*font-facts*` of lisp/host/tests.lisp. The tests fail when a file of fonts/ has no row.
+
+## The font tests (lisp/host/tests.lisp, "Fonts of outlines")
+
+- **`covered-of` and `shade-of` compute with fractions what a shape covers of a pixel.** `furthest` says by how many shades a picture is off. It is 0 for straight edges on whole pixels,
+  and 1 at most for all else.
+- **`font-file` builds a test font.** Use `plain-glyph` and `joined-glyph` for its glyphs, and its options
+  for what is wrong with the file. `*made-outlines*` says what each glyph of the test font is. When you add
+  a glyph there, add it to both lists.
+- **`put-watched` catches a read past the end.** It puts a file among the system files, with a device after
+  its last byte that fails the run when something reads it. Use it in a test of a file that is cut short.
+- **`*font-facts*` is what FreeType says.** For each file of fonts/ it has the units, the lines, and three
+  sums over all characters: advance and point.
+- **Other helpers.** `label-rule` is what a string of the window manager shows, in each kind of letters.
+  `new-desk :letters t` makes a desk whose letters are outlines.
+
+## tools/fontcheck.c (FreeType)
+
+- **fontcheck is the one piece of the tests that we did not write.** It gives the word of FreeType on a font
+  file. Build it by hand on a computer with FreeType. It is not part of `make test`:
   `cc -o build/fontcheck tools/fontcheck.c -I/opt/homebrew/opt/freetype/include/freetype2 -L/opt/homebrew/opt/freetype/lib -lfreetype`.
-  `build/fontcheck facts fonts/*.ttf` prints the rows of `*font-facts*`.
-  After a change to the reader, hold it against FreeType on fonts that
-  have what the Go fonts lack, glyphs of parts above all: `fontcheck
-  points <file>` prints a sum for each glyph, the same sums are a dozen
-  lines of Lisp over `clara.type::outline`, and macOS has such fonts in
-  /System/Library/Fonts/Supplemental (Arial, Times New Roman). That is how
-  two rules were found that no test of ours had asked for: where a
-  glyph's left edge lies, and which part a glyph of parts takes its place
-  from. After a change to the pictures, `fontcheck shades` prints
-  FreeType's, to hold these against pixel by pixel; ROADMAP.md has the
-  figures to expect. Finer pieces of a curve make the difference from
-  FreeType larger, not smaller: FreeType's are the coarser.
-- `clara.unsafe:blend-shades-32` (unsafe.c) lays a colour over pixels by
-  their shades. The numbers in its texts of the self-test, and in the host
-  test that draws on a screen of five, six and five bits, were worked out
-  by a script from the rule, each part to the nearest: they are the same
-  numbers in both places, so the function in C and its stand-in in
-  lisp/host/clara.lisp are held to one answer. tools/session.txt counts
-  the pixels of two letters, `(130 156)`: a change to the pictures that
-  is meant changes that line on all three machines, and the same form
-  under SBCL has to give the same.
-- Emoji (lisp/draw.lisp, lisp/type.lisp, lisp/terminal.lisp, Julio's issue
-  #62; DESIGN.md has what was decided). Which characters are emoji is the
-  table `clara.draw::*emoji*`, which `python3 -I tools/emoji.py
-  emoji-data.txt` prints from Unicode's file
-  (https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt): it is
-  pasted and never typed, and a table of another Unicode changes the
-  count that the host tests and the manual say, 1,424. It says how many
-  cells a character takes, so it does not follow the font. The pictures
-  are the family Emoji, fonts/Twemoji.Mozilla.ttf, and one rule says
-  which font a character of a text is drawn in, written twice:
-  `next-glyph` for a text in a font and `next-letter` for one in the
-  console's letters (lisp/type.lisp). A change to one is a change to the
-  other, and to the rules that the tests hold every pixel against
-  (`row-pixel`, `cells-pixel`, `glyph-over`). A string with no character
-  from the code 8192 on never comes there (`clara.draw::plain-p`): it is
-  drawn the way it always was, so what is changed of that way is tried
-  with both kinds of string. A font file of pictures that is added, or
-  put in the place of this one, gets its rows in `*font-facts*` and
-  `*font-colours*` (`build/fontcheck facts` and `colours`), and its
-  sequences are held against HarfBuzz: the sample in the host tests, each
-  line of it from `hb-shape --no-glyph-names --no-positions --no-clusters
-  --preserve-default-ignorables -u 1F1FA,1F1F8 <file>`, and by hand every
-  sequence of Unicode's emoji-test.txt, with `--text-file` and a cut copy
-  of the host tests that writes what `clara.type::joined` and `index`
-  come to for the same lines (ROADMAP.md, "Emoji", has what came of it).
-  A string that stands in cells has `clara.draw:+taken+` after each
-  emoji, and `clara.draw:draw-cells` draws a picture only for an emoji
-  that has it: a window of cells takes part by making its rows with
-  `clara.draw:in-cells` and by giving text back through `from-cells`,
-  and one that does neither shows a box, as it did. In the terminal,
-  whatever writes a row goes through `put`, which blanks the half of an
-  emoji that is left when the other is written over; whatever may come
-  to the last cell of a row with an emoji asks `make-room` first; and
-  whatever takes cells for text asks `whole`, so that half an emoji is
-  never highlighted or copied. In the tests `cells-show-p` and
-  `pair-shows-p` are what a row with emoji is held against, the first
-  with SHORT for a row that has the cursor in it; `new-pictures` is a
-  machine with a made-up font of pictures under the family's file name,
-  and `picture-font` that file, right or wrong in the ways its options
-  say. Making a picture under SBCL takes milliseconds, and the host
-  tests' seconds are counted (issue #122): a test that wants to know
-  whether the font has a picture asks `clara.type::layers-of`, and makes
-  the few that it looks at. tools/resumed.txt counts the pixels of a
-  face, `(856 492)`, and the host tests ask the same form: a change to
-  the pictures that is meant changes that line on all three machines.
-  Its last form opens the window of emoji that the picture on the
-  website shows, so what it writes there is in the `alt` of
-  site/index.html. A function there cannot be called ROOM, which is
-  Common Lisp's, and a session cannot call MAP, which the kernel's Lisp
-  has not.
+- **`build/fontcheck facts fonts/*.ttf` prints the rows of `*font-facts*`.**
+- **After a change to the reader, compare with FreeType on other fonts.** Use fonts that have what the Go
+  fonts do not have, above all glyphs of parts. `fontcheck
+  points <file>` prints a sum for each glyph. The same sums are a dozen lines of Lisp over
+  `clara.type::outline`. macOS has such fonts in /System/Library/Fonts/Supplemental (Arial, Times New Roman).
+  This found two rules that no test of ours asked for. One is the place of the left edge of a glyph. The
+  other is the part from which a glyph of parts takes its place.
+- **After a change to the pictures, compare pixel by pixel.** `fontcheck shades` prints the pictures of
+  FreeType. ROADMAP.md has the figures to expect. Finer pieces of a curve make the difference from FreeType
+  larger, not smaller, because the pieces of FreeType are the coarser ones.
+
+## Blending (`clara.unsafe:blend-shades-32`)
+
+- **The function lays a colour over pixels by their shades.** It is in unsafe.c. A script computed
+  the numbers in its self-test texts, and in the host test that draws on a screen of five, six and five
+  bits. It took each part to the nearest from the rule. The numbers are the same in both places. Thus the C
+  function and its stand-in in lisp/host/clara.lisp have one answer.
+- **tools/session.txt counts the pixels of two letters, `(130 156)`.** A change to the pictures that you
+  intend changes that line on all three machines. The same form under SBCL must give the same result.
+
+## Emoji (lisp/draw.lisp, lisp/type.lisp, lisp/terminal.lisp, issue #62)
+
+Issue #62 is Julio's. `DESIGN.md` has the decisions.
+
+- **The emoji table is `clara.draw::*emoji*`. Paste it, never type it.** `python3 -I tools/emoji.py
+  emoji-data.txt` prints it from the Unicode file
+  (https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt). A table of another Unicode changes the
+  count in the host tests and the manual, 1,424. The table says how many cells a character takes, so it
+  does not follow the font.
+- **The pictures are the family Emoji, fonts/Twemoji.Mozilla.ttf.**
+- **One rule picks the font of a character, written two times.** `next-glyph` is for a text in a font, and
+  `next-letter` for a text in the console letters (lisp/type.lisp). A change to one is a change to the
+  other. It is also a change to the rules that the tests hold each pixel against (`row-pixel`,
+  `cells-pixel`, `glyph-over`).
+- **Plain strings take the old path.** A string with no character from the code 8192 up never comes there
+  (`clara.draw::plain-p`). It is drawn the old way. Thus try a change to that way with both kinds of string.
+- **A new or other picture font needs its facts and a HarfBuzz check.** Give it rows in `*font-facts*` and
+  `*font-colours*` (`build/fontcheck facts` and `colours`). Hold its sequences against HarfBuzz in two ways.
+  First, the sample in the host tests: each line comes from `hb-shape --no-glyph-names --no-positions --no-clusters
+  --preserve-default-ignorables -u 1F1FA,1F1F8 <file>`. Second, by hand, each sequence of the Unicode
+  emoji-test.txt with `--text-file`. Use a cut copy of the host tests that writes the values of
+  `clara.type::joined` and `index` for the same lines. ROADMAP.md, "Emoji", has the results.
+- **Cells: `clara.draw:+taken+` follows each emoji.** `clara.draw:draw-cells` draws a picture only for an
+  emoji that has one. A window of cells takes part when it makes its rows with `clara.draw:in-cells` and
+  gives text back through `from-cells`. A window that does neither shows a box, as before.
+- **The terminal: `put`, `make-room` and `whole`.** Each write of a row goes through `put`, which blanks the
+  half of an emoji that is left when you write over the other half. Code that can reach the last cell of a
+  row with an emoji asks `make-room` first. Code that takes cells for text asks `whole`, so that you never
+  highlight or copy half an emoji.
+- **Emoji test helpers.** `cells-show-p` and `pair-shows-p` check a row with emoji. The first takes SHORT
+  for a row with the cursor in it. `new-pictures` is a machine with a made-up picture font under the file
+  name of the family. `picture-font` is that file, right or wrong in the ways its options say.
+- **Do not make pictures you do not look at in the host tests.** A picture takes milliseconds under SBCL,
+  and the seconds of the host tests count (issue #122). A test that asks whether the font has a picture asks
+  `clara.type::layers-of`, and makes only the few that it looks at.
+- **tools/resumed.txt counts the pixels of a face, `(856 492)`.** The host tests ask the same form. A change
+  to the pictures that you intend changes that line on all three machines.
+- **The last form of tools/resumed.txt opens the emoji window of the website picture.** Thus what it writes
+  there is in the `alt` of site/index.html.
+- **Two names you cannot use.** A function there cannot be called ROOM, which is a Common Lisp name. A
+  session cannot call MAP, which the Lisp of the kernel does not have.
