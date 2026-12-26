@@ -3641,7 +3641,7 @@
 (defvar *translations* 0)
 
 (defun code-p (object)
-  (and (vectorp object) (= (length object) 13) (vectorp (aref object 0)) (vectorp (aref object 1))))
+  (and (vectorp object) (= (length object) 14) (vectorp (aref object 0)) (vectorp (aref object 1))))
 
 (defun translation-labels (items)
   (let ((placed nil) (named nil))
@@ -6289,6 +6289,27 @@
              (every (lambda (code) (<= char-code-limit code)) *keys-without-characters*)
              (every (lambda (code) (< code clara.input:+alt+)) *keys-without-characters*)))
 
+;;; Ctrl with an arrow (issue #705)
+;;
+;; Ctrl with an arrow has a code of its own: the arrow's, with +CONTROL+
+;; added. Ctrl with any other key that types no character is that key.
+;; PLAIN-ARROW makes the code the arrow's again, with Alt kept, and leaves
+;; every other code as it is.
+(check (list (+ clara.input:+control+ clara.input:+up+) (+ clara.input:+control+ clara.input:+down+)
+             (+ clara.input:+control+ clara.input:+left+) (+ clara.input:+control+ clara.input:+right+)
+             clara.input:+left+ clara.input:+home+ clara.input:+page-up+)
+       (list (clara.input:key-character 103 nil t nil) (clara.input:key-character 108 t t nil)
+             (clara.input:key-character 105 nil t t) (clara.input:key-character 106 nil t nil)
+             (clara.input:key-character 105 nil nil nil) (clara.input:key-character 102 nil t nil)
+             (clara.input:key-character 104 nil t nil)))
+(check (list clara.input:+left+ (+ clara.input:+alt+ clara.input:+right+) clara.input:+up+ (+ clara.input:+alt+ 9) 1
+             clara.input:+home+ (+ clara.input:+control+ clara.input:+home+))
+       (mapcar #'clara.input:plain-arrow
+               (list (+ clara.input:+control+ clara.input:+left+)
+                     (+ clara.input:+alt+ clara.input:+control+ clara.input:+right+)
+                     clara.input:+up+ (+ clara.input:+alt+ 9) 1 clara.input:+home+
+                     (+ clara.input:+control+ clara.input:+home+))))
+
 ;; A keyboard: what its driver sets up, and what comes of the keys.
 (let* ((vdev (car (new-bus (list 3 "QEMU Virtio Keyboard" *keys-bits*))))
        (input (progn (attach-pl011 #x9000000) (clara.input::open-input (device-at 0 3 0))))
@@ -7706,6 +7727,60 @@
             (start-files disk))
           (in-order "after it was read"))))))
 
+;;; Parts of a file written over at once (issue #709). A stream of bytes
+;;; that wrote at two places sends each place, and not the bytes between
+;;; them: ADD-TO-FILE takes a list of parts, with the sectors of each part
+;;; one after another in its memory. Only the sectors of the parts go to
+;;; the disk, and the sector of the entry. Parts that are not in order, that
+;;; overlap, or that go past the end of the file before the last part, are
+;;; refused.
+(let* ((fat (make-fat-volume 16 *clean-tree* :cluster-sectors 4))
+       (disk (fat-bytes fat))
+       (name "/clara/deep/parts.bin")
+       (text (with-output-to-string (out) (dotimes (i 900) (format out "~8,'0D~%" i)))))
+  (start-files disk)
+  (flet ((parts (kept size parts stamp)
+           ;; PARTS: each (FROM . NEW), and NEW goes over the bytes from FROM on.
+           (let* ((ranges (mapcar (lambda (part) (cons (car part) (+ (car part) (length (cdr part))))) parts))
+                  (sectors (mapcar (lambda (range) (- (ceiling (cdr range) 512) (floor (car range) 512))) ranges))
+                  (pages (max 1 (ceiling (* 512 (reduce #'+ sectors)) 4096)))
+                  (memory (clara.unsafe:allocate-memory pages)))
+             (unwind-protect
+                  (let ((base memory))
+                    (loop for (from . new) in parts
+                          for count in sectors
+                          do (clara.unsafe:string-memory new (+ base (mod from 512)))
+                             (incf base (* 512 count)))
+                    (clara.fat::add-to-file name memory size kept stamp ranges))
+               (clara.unsafe:free-memory memory pages)))))
+    (let ((pages (clara.host:allocated-pages))
+          (stamp (nth-value 1 (put-text name text))))
+      ;; Three parts in three sectors, of which two are in one cluster: three sectors and the entry's.
+      (let ((requests (length (vdev-requests *disk*))))
+        (setq stamp (parts 8100 8100 '((10 . "AB") (600 . "CD") (7990 . "EF")) stamp))
+        (check t (integerp stamp))
+        (check 4 (sectors-written-since requests)))
+      (setf (subseq text 10 12) "AB" (subseq text 600 602) "CD" (subseq text 7990 7992) "EF")
+      (check text (text-of-file name))
+      ;; Two parts in one sector, one across the end of a sector, and the last to the new end of the file.
+      (let ((requests (length (vdev-requests *disk*)))
+            (tail (concatenate 'string "and past the end" (make-string 89 :initial-element #\z))))
+        (setq stamp (parts 8100 8200 `((100 . "gh") (200 . "ij") (1020 . "across") (8095 . ,tail)) stamp))
+        (check t (integerp stamp))
+        ;; Six sectors of the parts, the two copies of the table (eight sectors each) and the entry's.
+        (check 23 (sectors-written-since requests))
+        (setf (subseq text 100 102) "gh" (subseq text 200 202) "ij" (subseq text 1020 1026) "across"
+              text (concatenate 'string (subseq text 0 8095) tail)))
+      (check text (text-of-file name))
+      ;; Parts out of order, parts that overlap, and a part past the end before the last.
+      (check-condition error (parts 8200 8200 '((300 . "b") (100 . "a")) stamp))
+      (check-condition error (parts 8200 8200 '((100 . "abc") (101 . "a")) stamp))
+      (check-condition error (parts 8200 8300 '((8199 . "abc") (8200 . "a")) stamp))
+      (check pages (clara.host:allocated-pages)))
+    (multiple-value-bind (files problems) (inspect-volume disk)
+      (declare (ignore files))
+      (check nil problems))))
+
 ;; What cannot be written, and what is left when it could not be.
 (let* ((fat (make-fat-volume 12 *clean-tree* :clusters 400))
        (disk (fat-bytes fat))
@@ -8057,21 +8132,56 @@
         (check t (clara.fat:entry-directory-p (find "mail" (clara.fat:entries "/") :key #'clara.fat:entry-name
                                                                                     :test #'string-equal)))
         ;; What cannot be: no such file, a name that another has, a directory that is to go
-        ;; into another one, a name that is none, and a directory that is not there.
+        ;; into itself, a name that is none, and a directory that is not there.
         (check "there is no file /nothing.txt"
                (condition-text (lambda () (clara.fat:move-file "/nothing.txt" "/something.txt"))))
         (check "there is /NOTES.TXT already"
                (condition-text (lambda () (clara.fat:move-file "/mail/a file that has moved.txt" "/NOTES.TXT"))))
         (check "there is /clara already"
                (condition-text (lambda () (clara.fat:move-file "/mail/a file that has moved.txt" "/clara"))))
-        (check "/mail is a directory, and stays in the directory that it is in"
-               (condition-text (lambda () (clara.fat:move-file "/mail" "/clara/mail"))))
+        (check "/mail is a directory, and cannot go into itself or into a directory in it"
+               (condition-text (lambda () (clara.fat:move-file "/mail" "/mail/mail"))))
         (check-condition error (clara.fat:move-file "/mail/a file that has moved.txt" "/mail/not: a name"))
         (check-condition error (clara.fat:move-file "/mail/a file that has moved.txt" "/nowhere/file.txt"))
         (check-condition error (clara.fat:move-file "/mail/a file that has moved.txt" "/"))
         (check '(nil t 1) (holds "/mail/a file that has moved.txt"))
         (check (list (- free (if (= kind 32) 512 0)) pages)
                (list (clara.fat:free-bytes) (clara.host:allocated-pages)))))))
+
+;;; A directory goes into another directory of its volume (issue #528),
+;;; on volumes of every kind: down into a directory, further down, and up
+;;; to the root again, with what is in it. Its entry ".." leads to the
+;;; directory that it is in after each move, which is what IN-ORDER asks,
+;;; and it holds what it held. It goes into no directory that is in it,
+;;; and not into itself, which leaves the volume as it was.
+(dolist (kind '(12 16 32))
+  (let ((disk (fat-bytes (make-fat-volume kind *clean-tree* :cluster-sectors (if (= kind 32) 1 2))))
+        (pages nil))
+    (start-files disk)
+    (clara.fat:make-directory "/box")
+    (clara.fat:make-directory "/box/in")
+    (put-text "/box/a.txt" "a")
+    (put-text "/box/in/b.txt" "b")
+    (setq pages (clara.host:allocated-pages))
+    (flet ((in-order ()
+             (multiple-value-bind (files problems) (inspect-volume disk)
+               (list problems (mapcar #'car (remove-if-not (lambda (file) (or (search "/a.txt" (car file)) (search "/b.txt" (car file))))
+                                                             files))))))
+      (check '("/clara/box" (nil ("/clara/box/a.txt" "/clara/box/in/b.txt")))
+             (list (clara.fat:move-file "/box" "/clara/box") (in-order)))
+      (check '("/clara/deep/deeper/crate" (nil ("/clara/deep/deeper/crate/a.txt" "/clara/deep/deeper/crate/in/b.txt")))
+             (list (clara.fat:move-file "/clara/box" "/clara/deep/deeper/crate") (in-order)))
+      (check '("/box" (nil ("/box/a.txt" "/box/in/b.txt")) ("a" "b") ("a.txt" "in/"))
+             (list (clara.fat:move-file "/clara/deep/deeper/crate" "/box") (in-order)
+                   (list (text-of-file "/box/a.txt") (text-of-file "/box/in/b.txt")) (clara.fat:names "/box")))
+      (check '("/box is a directory, and cannot go into itself or into a directory in it"
+               "/box is a directory, and cannot go into itself or into a directory in it"
+               "/BOX is a directory, and cannot go into itself or into a directory in it")
+             (list (condition-text (lambda () (clara.fat:move-file "/box" "/box/box")))
+                   (condition-text (lambda () (clara.fat:move-file "/box" "/box/in/box")))
+                   (condition-text (lambda () (clara.fat:move-file "/BOX" "/box/IN/other name")))))
+      (check '(nil ("/box/a.txt" "/box/in/b.txt")) (in-order))
+      (check pages (clara.host:allocated-pages)))))
 
 ;; A directory of the root that is full, on the kinds whose root is no file,
 ;; takes no directory more; and a volume without a cluster to spare none at all.
@@ -8414,6 +8524,55 @@
                "2:/world.image")
              (list (said-refusing (lambda () (clara.fat::write-image "1:/world.image" 0 0)))
                    (clara.fat::write-image "2:/world.image" 0 0))))))
+;;; A volume answers to its label too (issue #187), when exactly one volume
+;;; of the machine has that label and the label is one that a name can say:
+;;; capitals, digits and hyphens, from a capital on. The number stays the
+;;; first name, and what the language is told of the volumes says the label
+;;; only of a volume that answers to one. The label is read from the first
+;;; sector, at 43 on the kinds 12 and 16 and at 71 on the kind 32, after the
+;;; mark #x29 at 38 or 66.
+(defun with-label (bytes label &optional (kind 12))
+  (let ((at (if (= kind 32) 71 43)))
+    (setf (aref bytes (if (= kind 32) 66 38)) #x29)
+    (replace bytes (octets (format nil "~11A" label)) :start1 at)
+    bytes))
+
+(defun labelled-volumes (first second &optional (kind 16))
+  (make-disk :old
+             (cons 63 (with-label (fat-bytes (make-fat-volume 12 '(("a.txt" "on the first")))) first))
+             (cons 8000 (with-label (fat-bytes (make-fat-volume kind '(("b.txt" "on the second") ("kept" (("b.txt" "kept there"))))
+                                                                :cluster-sectors 4))
+                                    second kind))))
+
+(let ((disk (labelled-volumes "NO NAME" "WORK")))
+  (start-files disk)
+  (check '((("1:/" :bytes 1536000 :current t) ("2:/" :bytes 10240000 :label "WORK"))
+           "on the second" "kept there" ("b.txt" "kept/") ("b.txt") "WORK:/new.txt" ("b.txt" "kept/" "new.txt") "written")
+         (list (clara.fat::described) (text-of-file "WORK:/b.txt") (text-of-file "work:/kept/B.TXT")
+               (clara.fat:names "WORK:/") (clara.fat:names "Work:kept")
+               (put-text "WORK:/new.txt" "written") (clara.fat:names "2:/") (text-of-file "2:/new.txt")))
+  ;; A name with the label is the same file as with the number.
+  (check '(t t "WORK:/new.txt and 2:/new.txt are one file")
+         (list (clara.fat::same-file-p "WORK:/b.txt" "2:/B.TXT") (clara.fat::same-file-p "work:/kept" "2:/kept")
+               (said-refusing (lambda () (clara.fat:copy-file "WORK:/new.txt" "2:/new.txt")))))
+  ;; A label that no volume has is no volume's name, nor is the label of none.
+  (check '((:error "there is no file WORKS:/b.txt") (:error "there is no file NO:/b.txt") nil)
+         (list (text-of-file "WORKS:/b.txt") (text-of-file "NO:/b.txt") (clara.fat:names "OTHER:/"))))
+;; Labels that name no volume: two volumes of one label, and labels with a space, a small letter, a colon,
+;; a digit first or another sign. The first volume of the kind 32.
+(dolist (labels '(("WORK" "WORK") ("NO NAME" "MY DISK") ("NO NAME" "Work") ("NO NAME" "2ND") ("NO NAME" "A:B")
+                  ("NO NAME" "A.B")))
+  (let ((disk (labelled-volumes (first labels) (second labels))))
+    (start-files disk)
+    (check (list '(("1:/" :bytes 1536000 :current t) ("2:/" :bytes 10240000))
+                 (list :error (format nil "there is no file ~A:/b.txt" (second labels))))
+           (list (clara.fat::described) (text-of-file (format nil "~A:/b.txt" (second labels)))))))
+(let ((disk (labelled-volumes "" "DATA-32" 32)))
+  (start-files disk)
+  (check '("2:/" :label "DATA-32" "on the second" "on the first")
+         (list (car (second (clara.fat::described))) :label (getf (cdr (second (clara.fat::described))) :label)
+               (text-of-file "data-32:/b.txt") (text-of-file "1:/a.txt"))))
+
 ;; A second disk, which cannot be written: the language is told so, a file
 ;; is copied from it, and none to it, which leaves both volumes as they
 ;; were.
@@ -8461,6 +8620,34 @@
                    (failed "a disk that stopped at request ~D of copying a file is left out of order: ~{~A~^; ~}"
                            request (or (cadr first) (cadr second) (list "its files are not what they were"))))))))
   (check '(t t) (list (< 4 request 200) (> older 0))))
+;;; A file is copied a piece at a time (issue #193). A machine that has
+;;; no 16 page frames side by side, and none for the file whole, copies it
+;;; through one page frame; the new file is whole on the other volume, and
+;;; on its own, and the page frames are all given back. The volumes are in
+;;; order afterwards, with no cluster that is in no file.
+(let ((disk (two-volumes))
+      (text (with-output-to-string (out) (dotimes (i 5000) (format out "~6,'0D ~A~%" i (mod (* 7 i) 10))))))
+  (start-files disk)
+  (put-text "1:/data/large.txt" text)
+  (let ((pages (clara.host:allocated-pages))
+        (real (symbol-function 'clara.unsafe:allocate-memory))
+        (asked nil))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'clara.unsafe:allocate-memory)
+                 (lambda (count)
+                   (push count asked)
+                   (if (> count 8) (error 'storage-condition) (funcall real count))))
+           (check '("2:/large.txt" "1:/large.txt" "2:/kept/large.txt")
+                  (list (clara.fat:copy-file "1:/data/large.txt" "2:/large.txt")
+                        (clara.fat:copy-file "1:/data/large.txt" "1:/large.txt")
+                        (clara.fat:copy-file "2:/large.txt" "2:/kept/large.txt"))))
+      (setf (symbol-function 'clara.unsafe:allocate-memory) real))
+    (check '(t t) (list (> (length text) (* 8 4096)) (and (member 16 asked) t)))
+    (check (list text text text) (mapcar #'text-of-file '("2:/large.txt" "1:/large.txt" "2:/kept/large.txt")))
+    (check pages (clara.host:allocated-pages)))
+  (check '(nil nil) (list (cadr (volume-holds disk 63)) (cadr (volume-holds disk 8000)))))
+
 (new-bus)
 (said-by #'clara.disk:start)
 (said-by #'clara.fat:start)
@@ -9538,6 +9725,102 @@
                     "0] " (as-lines "" "There is no such frame.")
                     "0] " (as-lines "" "> "))
        (debugged (format nil "(error \"x\")~%backtrace~%print~%up~%down~%bottom~%frame 0~%0~%")))
+
+;;; Ctrl-C in a listener's form (issue #453). With the debugger on, the
+;;; form stops in the debugger, which offers the listener's ABORT and no
+;;; more; without it, the listener says what stopped the form, as before.
+;;; The listener's function for it is the debugger's way in, which the
+;;; calls leave out. A form typed at the debugger that Ctrl-C stops is said
+;;; there, as before (the tests above).
+(let ((stopped (format nil "~A" (make-condition 'clara:keyboard-interrupt))))
+  (check (concatenate 'string "> " (entered "a CLARA:KEYBOARD-INTERRUPT" stopped (format nil "0: [ABORT] ~A" *given-up*))
+                      "0] " (as-lines "" "3")
+                      "0] " (as-lines "" "> "))
+         (debugged (format nil "(error 'clara:keyboard-interrupt)~%(+ 1 2)~%0~%")))
+  (check (as-lines "> " (format nil "error: ~A" stopped) "> ")
+         (debugged (format nil "(error 'clara:keyboard-interrupt)~%") :debugger nil)))
+(check (as-lines "0: (FLEET 1)")
+       (listed (list #'clara.listener::calls) (list #'clara.listener:debugger :c) (list #'invoke-debugger :c)
+               (list #'clara.listener::interrupted :c) (list #'fleet 1)))
+
+;;; Which threads may have a debugger of their own (issue #454): one that a
+;;; form of a listener's makes while the debugger is on, and the thread of
+;;; a program, which the window manager makes with *PROGRAM*. Any other
+;;; thread runs its function as it is: one that a form makes without the
+;;; debugger, and one that the system makes outside a form.
+(check '(t t)
+       (list (eq (clara.listener::thread-start #'car) #'car)
+             (let ((clara.listener::*program* t))
+               (and (functionp (clara.listener::thread-start #'car))
+                    (not (eq (clara.listener::thread-start #'car) #'car))))))
+(check (as-lines "> " "NIL" "> " "T" "> ")
+       (debugged (format nil "(eq (clara.listener::thread-start #'car) #'car)~%~
+                              (let ((clara.listener:*debugger* nil)) (eq (clara.listener::thread-start #'car) #'car))~%")))
+(check (as-lines "> " "T" "> ")
+       (debugged (format nil "(eq (clara.listener::thread-start #'car) #'car)~%") :debugger nil))
+;; A thread that the system makes for itself (CLARA::%OWN-THREAD) runs its
+;; function as it is, also when a form with the debugger on makes it: a
+;; thread that may have a debugger has the restart that ends it.
+(check (as-lines "> " "T" "> " "NIL" "> ")
+       (debugged (format nil "(clara:join-thread (clara:make-thread (lambda () (and clara.listener::*thread-end* t))))~%~
+                              (clara:join-thread (clara::%own-thread (lambda () (and clara.listener::*thread-end* t))))~%")))
+;; Without a window manager the error of such a thread ends it as before.
+(let ((output (sb-ext:symbol-global-value '*standard-output*)))
+  (setf (sb-ext:symbol-global-value '*standard-output*) (make-broadcast-stream)) ; where the thread says its error
+  (unwind-protect
+       (check '(nil t)
+              (list (clara.windows:running-p)
+                    (handler-case (progn (clara:join-thread
+                                          (clara:make-thread
+                                           (lambda () (clara.listener::run-debugged (lambda () (error "alone"))))))
+                                         nil)
+                      (error (condition) (and (search "alone" (princ-to-string condition)) t)))))
+    (setf (sb-ext:symbol-global-value '*standard-output*) output)))
+
+;;; The variables of a call (issue #456). LIST-LOCALS, and L, list the
+;;; variables of the call that is looked at, with what each holds, and a
+;;; form that is typed sees them by their names: it reads them and sets
+;;; them. The calls and their variables are made up here, as a kernel
+;;; would give them (clara::*places*, lisp/host/clara.lisp). A variable
+;;; with no value yet is unbound to a form; a name that is a special
+;;; variable now is the special variable; and another call that is looked
+;;; at has its own.
+(let ((clara::*calls* (led-there (list #'fleet 2 :each 2) (list #'depot 'north)))
+      (clara::*places* (list nil nil nil nil
+                             (list (cons 'litres 2) (cons 'each 2) (cons 'later :unbound) (cons '*print-base* 7))
+                             (list (cons 'where 'north)))))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "LITRES = 2" "EACH = 2" "LATER has no value yet" "*PRINT-BASE* = 7")
+                      "0] " (as-lines "" "3")
+                      "0] " (as-lines "" "9")
+                      "0] " (as-lines "" "LITRES = 9" "EACH = 2" "LATER has no value yet" "*PRINT-BASE* = 7")
+                      "0] " (as-lines "" ":NONE")
+                      "0] " (as-lines "" "10")
+                      "0] " (as-lines "" "(DEPOT NORTH)")
+                      "1] " (as-lines "" "WHERE = NORTH")
+                      "1] " (as-lines "" "NORTH")
+                      "1] " (as-lines "" "SOUTH")
+                      "1] " (as-lines "" "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "9")
+                      "0] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%l~%(+ litres 1)~%(setq litres 9)~%list-locals~%~
+                                (handler-case later (unbound-variable () :none))~%*print-base*~%d~%l~%where~%~
+                                (setq where 'south)~%u~%litres~%0~%")))
+  (check '(litres . 9) (assoc 'litres (nth 4 clara::*places*)))
+  (check '(where . south) (assoc 'where (nth 5 clara::*places*))))
+;; A call without variables of a name says so, and a debugger without a
+;; call has none to list.
+(let ((clara::*calls* (led-there (list #'fleet 2))))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2)")
+                      "0] " (as-lines "" "The call has no variables with names.")
+                      "0] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%l~%0~%"))))
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "There is no call to look at.")
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(error \"x\")~%list-locals~%0~%")))
 
 ;;; The window manager, on a screen that is made up. What the screen should
 ;;; show is worked out here, pixel by pixel, from the windows there are and
@@ -15067,6 +15350,21 @@
   (type-text (format nil "z~%"))
   (check '("y(fx one z" "one ") (list (clara:join-thread reader) (clara.windows:clipboard))))
 (setf (clara.windows:clipboard) "")
+;;; Ctrl with an arrow in a REPL window (issue #705)
+;;
+;; Ctrl with the arrows left and right moves by a word, as Alt does.
+(defun control-key (arrow) (clara.windows:key-typed (+ clara.input:+control+ arrow)))
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "(f one two)")
+  (control-key clara.input:+left+)            ; before two,
+  (type-text "x")
+  (control-key clara.input:+left+)            ; before xtwo,
+  (control-key clara.input:+left+)            ; before one,
+  (type-text "y")
+  (control-key clara.input:+right+)           ; and behind it
+  (type-text (format nil "z~%"))
+  (check "(f yonez xtwo)" (clara:join-thread reader)))
 ;; The window follows the cursor of a line that has more rows than it
 ;; (issue #321). Page Down shows the last rows, and the next key that
 ;; moves the cursor follows it again; Enter shows the last rows, where the
@@ -15281,10 +15579,16 @@
                (setf (sb-ext:symbol-global-value '*error-output*) (make-broadcast-stream))
                (unwind-protect
                     (progn
-                      (type-text (format nil "(loop)~%"))
-                      (check t (eventually (lambda () (not (clara.terminal::terminal-reading *terminal*)))))
+                      ;; The form says that it runs, so the Ctrl-C comes inside it, where it stops in the
+                      ;; debugger (issue #453); TOP gives it up.
+                      (type-text (format nil "(progn (setq *in-a-window* :looping) (loop))~%"))
+                      (check t (eventually (lambda () (eq (in-a-window) :looping))))
                       (clara.windows:key-typed 3)
-                      (check t (eventually (lambda () (clara.terminal::terminal-reading *terminal*)))))
+                      (check t (eventually (lambda () (and (clara.terminal::terminal-reading *terminal*)
+                                                           (row-shows-p face 5 "0] ") (bar-at-p face 5 3 +ink+)))))
+                      (type-text (format nil "top~%"))
+                      (check t (eventually (lambda () (and (clara.terminal::terminal-reading *terminal*)
+                                                           (row-shows-p face 5 "> "))))))
                  (setf (sb-ext:symbol-global-value '*error-output*) errors)))
              (type-text (format nil "(setq *in-a-window* 8)~%"))
              (check t (eventually (lambda () (eql (in-a-window) 8)))))
@@ -15317,12 +15621,12 @@
            ;; Page Up goes back to what it said first, and Page Down to its prompt.
            (check t (eventually (lambda () (clara.terminal::terminal-cursor *terminal*))))
            (let ((prompt (cdr (clara.terminal::terminal-cursor *terminal*))))
-             (dotimes (i 4)
+             (dotimes (i 8)                    ; as many as the rows of the debugger above take (issue #453)
                (clara.windows:key-typed clara.input:+page-up+))
              (check '(t t nil 0)
                     (list (row-shows-p face 0 "ClaraOS: a form is evaluated, C") (row-shows-p face 2 "es the window ")
                           (clara.terminal::terminal-cursor *terminal*) (wrong-pixels)))
-             (dotimes (i 4)
+             (dotimes (i 8)
                (clara.windows:key-typed clara.input:+page-down+))
              (check '(5 t t 0) (list prompt (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+) (wrong-pixels))))
            ;; The arrow up brings back what was typed at its prompt, the last
@@ -15339,7 +15643,9 @@
            (clara.windows:key-typed clara.input:+down+)
            (check t (eventually (lambda () (and (row-shows-p face 5 "> ") (bar-at-p face 5 2 +ink+)
                                                 (cell-shows-p face 5 3 #\Space)))))
-           (check '(("      '(2))" "(list 1" "(setq *in-a-window* 8)" "(loop)" "(defvar *in-a-window* 7)" "(+ 1 2)") 0)
+           (check '(("      '(2))" "(list 1" "(setq *in-a-window* 8)" "top" "(progn (setq *in-a-window* :looping) (loop))"
+                     "(defvar *in-a-window* 7)" "(+ 1 2)")
+                    0)
                   (list (clara.terminal:history) (wrong-pixels)))
            ;; What a form asks on *QUERY-IO* is asked in this window and answered in it: *TERMINAL-IO*,
            ;; which that one stands for, is the window's stream for the listener that is in it, as the other
@@ -16757,6 +17063,7 @@
        (list (clara.windows:install-application "world" (scratch "never.lisp")) (clara.windows:applications)
              (clara:join-thread (clara.windows:launch "World"))))
 (check '("World" nil) (list (clara.windows:remove-application "World") (clara.windows:applications)))
+(defvar *window-debugger* nil)                  ; the debugger for the windows, while a test does without it
 ;; A file that defines no application of the name, one that fails halfway
 ;; and one that is not there: the thread ends with the reason, LAUNCH comes
 ;; back, and what the file made before it failed is deleted with the rest.
@@ -16767,6 +17074,8 @@
                                                            "(error \"halfway\")"
                                                            "(clara.windows:define-application \"Broken\" #'list)"))
 (clara.windows:install-application "Missing" (scratch "missing.lisp"))
+(setq *window-debugger* clara.listener::*window-debugger*
+      clara.listener::*window-debugger* nil)     ; as without a debugger for the windows: below for that
 (silently
   (flet ((fails (name words)                    ; the thread ended with an error that says WORDS
            (handler-case (clara:join-thread (clara.windows:launch name))
@@ -16781,6 +17090,22 @@
     (clara.windows:unload-application "Nothing")
     (clara.windows:unload-application "Broken")
     (check '(nil nil) (list (find-package "CLARA.TESTS.NOTHING") (find-package "CLARA.TESTS.BROKEN")))))
+(setq clara.listener::*window-debugger* *window-debugger*)
+;; With the debugger for the windows (issue #454), the error of an
+;; application stops its thread in a window of the debugger's own, named
+;; after the thread, and LAUNCH comes back. TOP there invokes the restart
+;; that ends the thread: the window goes, and the thread ends with its
+;; error, as it would have without the debugger.
+(silently
+  (let* ((thread (clara.windows:launch "Broken"))
+         (window (clara.windows:focused-window)))
+    (check '("Debugger: Broken" t) (list (and window (clara.windows:window-title window)) (clara:thread-alive-p thread)))
+    (type-text (format nil "top~%"))
+    (check t (eventually (lambda () (not (clara:thread-alive-p thread)))))
+    (check '(nil t) (list (and (member window (clara.windows:windows)) t)
+                          (handler-case (progn (clara:join-thread thread) nil)
+                            (error (condition) (and (search "halfway" (princ-to-string condition)) t)))))
+    (clara.windows:unload-application "Broken")))
 (dolist (name '("Nothing" "Broken" "Missing"))
   (clara.windows:remove-application name))
 ;; The file of an application is the system's to read, and not the
@@ -16854,7 +17179,9 @@
 ;; SBCL's reader makes of the whole text, which has to be Lisp as far as it
 ;; goes: every parenthesis that counts in the colour of its level, and
 ;; while the cursor stands behind a closing one, the hint under the one
-;; that opens it. And what is highlighted stands on the highlight's ground:
+;; that opens it; and else, while the cursor stands on an opening one or
+;; behind one, the hint under the one that closes it (issue #152), the one
+;; at the cursor before the one behind it. And what is highlighted stands on the highlight's ground:
 ;; the characters of the text between the mark and the cursor, counted
 ;; through the whole text, where the end of a line is a character too,
 ;; whose cell is the one behind the line's last.
@@ -16866,6 +17193,9 @@
     (:keyword +keyword+)
     (:form +form+)))
 
+;; What the other places of what a look found stand on (issue #227).
+(defconstant +places+ #x684810)
+
 (defun editor-tints (editor)
   (let* ((lines (clara.emma::all-lines editor))
          (starts (loop with at = 0 for line in lines collect at do (incf at (1+ (length line)))))
@@ -16874,7 +17204,15 @@
          (read (read-parentheses (format nil "~{~A~%~}" lines)))
          (cursor (+ (nth (clara.emma::editor-row editor) starts) (clara.emma::editor-column editor)))
          (behind (1- cursor))
-         (opening (and (listp read) (third (find behind read :key #'first))))
+         (opening (and (listp read)
+                       (flet ((opens-p (index)  ; an opening parenthesis there
+                                (let ((it (find index read :key #'first)))
+                                  (and it (second it) (null (third it)))))
+                              (closer (index)
+                                (first (find index read :key #'third))))
+                         (cond ((third (find behind read :key #'first)))
+                               ((opens-p cursor) (closer cursor))
+                               ((opens-p behind) (closer behind))))))
          (mark (clara.emma::editor-mark editor))
          (anchor (and mark (+ (nth (car mark) starts) (cdr mark)))))
     (if (eq read :no-lisp)
@@ -16908,6 +17246,32 @@
                                do (let ((tint (find-if (lambda (tint) (and (= (first tint) r) (= (second tint) c))) tints)))
                                     (cond ((null tint) (push (list r c +ink+ +highlight+) tints))
                                           ((null (fourth tint)) (setf (fourth tint) +highlight+)))))))
+          ;; The other places of what a look found, each behind the one before from it on, and before
+          ;; the one behind up from it, on a ground of their own where nothing else gives one.
+          (let ((found (clara.emma::editor-found editor)))
+            (when found
+              (multiple-value-bind (before after)
+                  (ref-places (first found) (format nil "~{~A~^~%~}" lines) (+ (nth (second found) starts) (third found)))
+                (dolist (start (let ((replacing (clara.emma::editor-replacing editor)))
+                                 ;; While Ctrl-R goes from place to place: only those that it can still come to.
+                                 (if replacing
+                                     (destructuring-bind (old new place stop around count) replacing
+                                       (declare (ignore old new count))
+                                       (let ((at (+ (nth (car place) starts) (cdr place)))
+                                             (stop (+ (nth (car stop) starts) (cdr stop))))
+                                         (remove-if-not (lambda (start) (if around
+                                                                            (and (>= start at) (< start stop))
+                                                                            (or (>= start at) (< start stop))))
+                                                        (append before after))))
+                                     (append before after))))
+                  (loop for index from start below (+ start (length (first found)))
+                        for number = (position-if (lambda (start) (<= start index)) starts :from-end t)
+                        for column = (- index (nth number starts))
+                        when (and (< -1 (- number top) rows) (< -1 (- column left) columns))
+                          do (let* ((r (- number top)) (c (- column left))
+                                    (tint (find-if (lambda (tint) (and (= (first tint) r) (= (second tint) c))) tints)))
+                               (cond ((null tint) (push (list r c +ink+ +places+) tints))
+                                     ((null (fourth tint)) (setf (fourth tint) +places+)))))))))
           tints))))
 
 ;; The guides of an editor's window, by what SBCL's reader makes of the
@@ -16965,7 +17329,12 @@
                                (and asking
                                     (list (list rows (+ 1 (length (car asking)) (length (clara.emma::editor-answer editor)))
                                                 +paper+))))
-                         tints
+                         ;; The answer that a question began with is on the highlight's ground, in ink.
+                         (append tints
+                                 (and asking (clara.emma::editor-offered editor)
+                                      (loop for c from (1+ (length (car asking)))
+                                              below (min columns (+ 1 (length (car asking)) (length (clara.emma::editor-answer editor))))
+                                            collect (list rows c +ink+ +highlight+))))
                          (editor-guides editor))
             tints)))
 
@@ -16983,7 +17352,7 @@
          (list (editor-state editor) (clara.windows:window-title (clara.emma::editor-window editor))
                (clara.draw:surface-width (clara.emma::editor-surface editor))
                (clara.draw:surface-height (clara.emma::editor-surface editor))))
-  (check '(0 0 "Ctrl-S saves, Ctrl-O opens, Ctrl-F finds, Ctrl-E evaluates, Ctrl-Q closes")
+  (check '(0 0 "With Ctrl: S saves, O opens, F and B find, R replaces, E evaluates, Q closes")
          (list (editor-wrong editor) (wrong-pixels) (clara.emma::editor-message editor)))
   (keys editor "ab")
   (check '((("ab") 0 2) " a text with no file yet, not " nil 0)       ; the words, cut to the row
@@ -17263,8 +17632,10 @@
     (check '((1 4) (2 . 5) 0 0)
            (list (cdr (editor-state editor)) (mark) (lit '("one two" "thrtwo" "three") '(1 4) '(1 4 7) '(2 0 5))
                  (editor-wrong editor)))
-    ;; What is typed takes its place: a character, a new line, a tab, and
-    ;; what Ctrl-V puts in.
+    ;; What is typed takes its place: a character, a new line, and what
+    ;; Ctrl-V puts in. Tab lays out each line that has some of it instead
+    ;; (issue #530), and the highlight stays: this text is no Lisp, so
+    ;; nothing changes.
     (keys editor "X")
     (check '((("one two" "thrtX" "" "five") 1 5) nil 0) (list (editor-state editor) (mark) (editor-wrong editor)))
     (clara.emma::point editor 0 20 1)
@@ -17274,6 +17645,8 @@
     (clara.emma::point editor 0 37 1)
     (clara.emma::drag editor 8 37 1)
     (keys editor 9)
+    (check '((("one two" "" "tX" "" "five") 2 1) (2 . 0)) (list (editor-state editor) (mark)))
+    (keys editor 8 "        ")
     (check '(("one two" "" "        X" "" "five") 2 8) (editor-state editor))
     (clara.emma::point editor 0 37 1)
     (clara.emma::drag editor 64 37 1)
@@ -17336,7 +17709,7 @@
 ;; hundred of them as they come: the two have the same text, the cursor at
 ;; the same place and the same lines in the window, and every cell of the
 ;; window shows it.
-(defstruct ref (lines (list "")) (row 0) (column 0) (cut "") cutting (top 0) (left 0) mark pressed sought)
+(defstruct ref (lines (list "")) (row 0) (column 0) (cut "") cutting (top 0) (left 0) mark pressed sought found)
 
 (defun ref-line (ref)
   (nth (ref-row ref) (ref-lines ref)))
@@ -17401,6 +17774,7 @@
   (setf (ref-pressed ref) nil)
   (when (< (floor y 16) rows)
     (setf (ref-cutting ref) nil
+          (ref-found ref) nil
           (ref-mark ref) nil)
     (ref-go ref (+ (ref-top ref) (floor y 16)) (+ (ref-left ref) (floor (+ x 4) 8)))
     (setf (ref-pressed ref) (cons (ref-row ref) (ref-column ref)))
@@ -17409,47 +17783,204 @@
 (defun ref-drag (ref x y)
   (when (ref-pressed ref)
     (setf (ref-cutting ref) nil
+          (ref-found ref) nil
           (ref-mark ref) (ref-pressed ref))
     (ref-go ref (+ (ref-top ref) (floor y 16)) (+ (ref-left ref) (floor (+ x 4) 8)))))
 
+;; The place of an index of the text: (row . column).
+(defun ref-place (ref index)
+  (let ((text (ref-text ref)))
+    (cons (count #\Newline text :end index)
+          (- index (let ((before (position #\Newline text :end index :from-end t))) (if before (1+ before) 0))))))
+
+;; How a look for WORDS compares two characters: exactly as soon as WORDS
+;; has a capital in it, and in either case while it has none.
+(defun ref-test (words)
+  (if (some #'upper-case-p words) #'char= #'char-equal))
+
+;; Every index of TEXT that WORDS begins at, also where two of them lie
+;; over each other, in order.
+(defun ref-starts (words text)
+  (let ((test (ref-test words)))
+    (loop for found = (search words text :test test) then (search words text :start2 (1+ found) :test test)
+          while found collect found)))
+
+;; The other places of WORDS in TEXT than the one at the index AT: the
+;; ones before it and the ones after it, two lists.
+(defun ref-places (words text at)
+  (let ((starts (ref-starts words text)))
+    (values (remove-if-not (lambda (start) (< start at)) starts) (remove-if-not (lambda (start) (> start at)) starts))))
+
 ;; What is looked for there, the slow way: the text is one string, which
-;; SBCL searches, from the cursor on and then from its start. A line that
-;; a window of ROWS rows does not show comes to its middle. What comes back
-;; is what the editor's status row should say of it, or NIL for what was
-;; found further down.
-(defun ref-find (ref words rows)
-  (let* ((text (ref-text ref)) (cursor (ref-index ref (cons (ref-row ref) (ref-column ref))))
-         (further (search words text :start2 cursor :test #'char-equal))
-         (at (or further (search words text :test #'char-equal))))
-    (setf (ref-sought ref) words
-          (ref-pressed ref) nil
+;; SBCL searches, from the end of what is highlighted on, or from the
+;; cursor, and then from its start; or BACKWARD, from the start of what is
+;; highlighted up, and then from its end. A line that a window of ROWS rows
+;; does not show comes to its middle. What comes back is what the editor's
+;; status row should say of it, and a second value says that this is only
+;; which of how many it is.
+(defun ref-find (ref words rows &optional backward)
+  (let* ((text (ref-text ref)) (test (ref-test words)) (marked (ref-marked ref))
+         (cursor (ref-index ref (cons (ref-row ref) (ref-column ref))))
+         (start (cond ((null marked) cursor) (backward (car marked)) (t (1+ (car marked)))))
+         (starts (ref-starts words text))
+         (further (if backward
+                      (find-if (lambda (at) (< at start)) starts :from-end t)
+                      (find-if (lambda (at) (>= at start)) starts)))
+         (at (or further (if backward (car (last starts)) (car starts)))))
+    (declare (ignore test))
+    (setf (ref-pressed ref) nil
           (ref-cutting ref) nil)
     (if at
-        (let* ((row (count #\Newline text :end at))
-               (column (- at (let ((before (position #\Newline text :end at :from-end t))) (if before (1+ before) 0))))
-               (place (cons row column))
-               (behind (+ at (length words)))
-               (alone (= at (or (search words text :start2 behind :test #'char-equal)
-                                (search words text :test #'char-equal)))))
-          (setf (ref-mark ref) place
-                (ref-row ref) row
-                (ref-column ref) (+ column (length words)))
-          (unless (< -1 (- row (ref-top ref)) rows)
-            (setf (ref-top ref) (max 0 (- row (floor rows 2)))))
-          (cond (alone "the only one in the text")
-                ((not further) "none further down: the first in the text")))
+        (multiple-value-bind (before after) (ref-places words text at)
+          (let* ((place (ref-place ref at)) (row (car place)) (column (cdr place))
+                 (which (1+ (length before))) (count (+ which (length after))))
+            (setf (ref-mark ref) (if backward (cons row (+ column (length words))) place)
+                  (ref-row ref) row
+                  (ref-column ref) (if backward column (+ column (length words)))
+                  (ref-found ref) (list words row column))
+            (unless (< -1 (- row (ref-top ref)) rows)
+              (setf (ref-top ref) (max 0 (- row (floor rows 2)))))
+            (values (cond ((= count 1) "the only one in the text")
+                          ((and (not further) backward) (format nil "~D of ~D, none further up: the last in the text" which count))
+                          ((not further) (format nil "~D of ~D, none further down: the first in the text" which count))
+                          (t (format nil "~D of ~D" which count)))
+                    (and further (> count 1))
+                    which count)))
         (concatenate 'string "not in the text: " words))))
 
+;; Tab, the slow way (issue #530): the line of that ROW begins where
+;; CLARA.SYNTAX:INDENTATION says, from all the text before it gone through
+;; from its start. Two values, the blanks that it began with and the
+;; blanks that it begins with now, or NIL when no form is open there and
+;; the line is as it was. *LAID-OUT* counts the lines that it lays out.
+(defvar *laid-out* 0)
+
+(defun ref-lay-out (ref row)
+  (let* ((before (subseq (ref-text ref) 0 (ref-index ref (cons row 0))))
+         (state (clara.syntax:scan before nil :all nil))
+         (inside (clara.syntax:indentation state (lambda (tag) (declare (ignore tag)) before))))
+    (when inside
+      (let* ((line (nth row (ref-lines ref)))
+             (blanks (or (position #\Space line :test-not #'char=) (length line))))
+        (incf *laid-out*)
+        (setf (ref-lines ref) (append (subseq (ref-lines ref) 0 row)
+                                      (list (concatenate 'string (make-string inside :initial-element #\Space)
+                                                         (subseq line blanks)))
+                                      (nthcdr (1+ row) (ref-lines ref))))
+        (values blanks inside)))))
+
+;; The place of the character INDEX of the text, (row . column), the slow way.
+(defun ref-place (ref index)
+  (let* ((text (ref-text ref)) (before (position #\Newline text :end index :from-end t)))
+    (cons (count #\Newline text :end index) (- index (if before (1+ before) 0)))))
+
+;; Ctrl with an arrow (issue #705): the arrows up and down as they are, and
+;; to the side a word at a time, through the text as one string.
+(defun ref-word (ref forward)
+  (let* ((text (ref-text ref)) (at (ref-index ref (cons (ref-row ref) (ref-column ref))))
+         (word-p (lambda (c) (not (member c '(#\Space #\Tab #\Newline #\( #\)))))))
+    (if forward
+        (progn (loop while (and (< at (length text)) (not (funcall word-p (char text at)))) do (incf at))
+               (loop while (and (< at (length text)) (funcall word-p (char text at))) do (incf at)))
+        (progn (loop while (and (> at 0) (not (funcall word-p (char text (1- at))))) do (decf at))
+               (loop while (and (> at 0) (funcall word-p (char text (1- at)))) do (decf at))))
+    (let ((place (ref-place ref at)))
+      (setf (ref-row ref) (car place)
+            (ref-column ref) (cdr place)))))
+
+(defvar *control-arrows* (list (+ clara.input:+control+ clara.input:+up+) (+ clara.input:+control+ clara.input:+down+)
+                               (+ clara.input:+control+ clara.input:+left+) (+ clara.input:+control+ clara.input:+right+)))
+
+;; What the question of Ctrl-F begins with: what is highlighted, when that
+;; lies in one line, or what was looked for last.
+(defun ref-offered (ref)
+  (let ((marked (ref-marked ref)))
+    (or (and marked (not (find #\Newline (ref-text ref) :start (car marked) :end (cdr marked)))
+             (subseq (ref-text ref) (car marked) (cdr marked)))
+        (ref-sought ref)
+        "")))
+
+;; Ctrl-R, the slow way: OLD is looked for as Ctrl-F looks, and when it is
+;; found, KEYS go from place to place, each Enter, Ctrl-G, Ctrl-A, Escape
+;; or another, until there is no place further. The text is one string,
+;; and the looking stops at the index where it began, which moves with
+;; what is put in before it. What comes back is what the row says.
+(defun ref-replace (ref old new keys rows)
+  (let* ((marked (ref-marked ref)) (test (ref-test old))
+         (stop (if marked (1+ (car marked)) (ref-index ref (cons (ref-row ref) (ref-column ref)))))
+         (said (progn (setf (ref-found ref) nil) (ref-find ref old rows))))
+    (setf (ref-sought ref) old)
+    (if (null (ref-found ref))
+        said
+        (let* ((at (ref-index ref (ref-mark ref))) (around (< at stop)) (count 0) (done nil))
+          (labels ((words ()       ; which of how many of the places still to come, in the order of the text, and the keys
+                     (let ((coming (remove-if-not (lambda (start) (if around
+                                                                       (and (>= start at) (< start stop))
+                                                                       (or (>= start at) (< start stop))))
+                                                  (ref-starts old (ref-text ref)))))
+                       (format nil "~D of ~D: Enter replaces, Ctrl-G passes, Ctrl-A does the rest, Escape stops"
+                               (1+ (count-if (lambda (start) (< start at)) coming)) (length coming))))
+                   (show (index)
+                     (let ((place (ref-place ref index)))
+                       (setf (ref-found ref) (list old (car place) (cdr place)))
+                       (setf (ref-mark ref) place
+                             (ref-row ref) (car place)
+                             (ref-column ref) (+ (cdr place) (length old)))
+                       (unless (< -1 (- (car place) (ref-top ref)) rows)
+                         (setf (ref-top ref) (max 0 (- (car place) (floor rows 2)))))))
+                   (next ()
+                     (let* ((text (ref-text ref)) (cursor (ref-index ref (cons (ref-row ref) (ref-column ref))))
+                            (found (search old text :start2 cursor :test test)))
+                       (unless (or found around)
+                         (setq around t
+                               found (search old text :test test)))
+                       (when (and found around (>= found stop))
+                         (setq found nil))
+                       (if found
+                           (progn (setq at found) (show found) (words))
+                           (progn (setq done t) (setf (ref-found ref) nil) (replaced)))))
+                   (replaced ()
+                     (cond ((= count 0) "nothing replaced") ((= count 1) "1 place replaced")
+                           (t (format nil "~D places replaced" count))))
+                   (here ()
+                     (let ((text (ref-text ref)))
+                       (setf (ref-mark ref) nil)
+                       (put (concatenate 'string (subseq text 0 at) new (subseq text (+ at (length old)))) (+ at (length new)))
+                       (when (and around (< at stop))
+                         (incf stop (- (length new) (length old))))
+                       (incf count)))
+                   (put (text cursor)
+                     (setf (ref-lines ref) (loop with start = 0
+                                                 for end = (position #\Newline text :start start)
+                                                 collect (subseq text start end)
+                                                 while end
+                                                 do (setq start (1+ end))))
+                     (let ((place (ref-place ref cursor)))
+                       (setf (ref-row ref) (car place) (ref-column ref) (cdr place)))))
+            (let ((says (words)))
+              (loop while (and keys (not done))
+                    do (let ((key (pop keys)))
+                         (setq says (case key
+                                      (10 (here) (next))
+                                      (7 (let ((place (ref-place ref (1+ at))))
+                                           (setf (ref-mark ref) nil (ref-row ref) (car place) (ref-column ref) (cdr place)))
+                                         (next))
+                                      (1 (loop (here) (let ((said (next))) (when done (return said)))))
+                                      (27 (setq done t) (setf (ref-found ref) nil) (replaced))
+                                      (t (words))))))
+              says))))))
+
 ;; A key: the ones that have to do with what is highlighted, and then the
-;; others, as they were before anything could be. Ctrl-G is one of them
-;; once something was looked for: an editor that is asked before that asks
-;; what to find, and the walk below gives that question up.
+;; others, as they were before anything could be. Ctrl-G and Ctrl-B are
+;; among them once something was looked for: an editor that is asked
+;; before that asks what to find, and the walk below gives that question up.
 (defun ref-key (ref code rows &aux (code (if (= code 22) 25 code))) ; Ctrl-V is Ctrl-Y
-  (setf (ref-pressed ref) nil)
-  (cond ((= code 7)
+  (setf (ref-pressed ref) nil
+        (ref-found ref) nil)
+  (cond ((or (= code 7) (= code 2))
          (setf (ref-cutting ref) nil)
          (when (ref-sought ref)
-           (ref-find ref (ref-sought ref) rows)))
+           (ref-find ref (ref-sought ref) rows (= code 2))))
         ((= code 3)
          (setf (ref-cutting ref) nil)
          (let ((marked (ref-marked ref)))
@@ -17462,11 +17993,27 @@
         ((and (or (= code 8) (= code 127)) (ref-marked ref))
          (setf (ref-cutting ref) nil)
          (ref-take ref))
+        ((and (= code 9) (ref-marked ref))
+         ;; Tab lays out each line that has some of what is highlighted, and the highlight stays on its text.
+         (setf (ref-cutting ref) nil)
+         (let* ((mark (copy-list (ref-mark ref))) (cursor (cons (ref-row ref) (ref-column ref)))
+                (from (if (< (ref-index ref mark) (ref-index ref cursor)) mark cursor))
+                (to (if (eq from mark) cursor mark))
+                (last (if (and (zerop (cdr to)) (> (car to) (car from))) (1- (car to)) (car to))))
+           (loop for row from (car from) to last
+                 do (multiple-value-bind (blanks inside) (ref-lay-out ref row)
+                      (when blanks
+                        (dolist (end (list mark cursor))
+                          (when (= (car end) row)
+                            (setf (cdr end) (if (>= (cdr end) blanks) (+ (cdr end) (- inside blanks)) (min (cdr end) inside))))))))
+           (setf (ref-mark ref) mark
+                 (ref-row ref) (car cursor)
+                 (ref-column ref) (cdr cursor))))
         (t
-         (when (or (= code 10) (= code 9) (<= 32 code 126) (= code 8) (= code 127)
+         (when (or (= code 10) (<= 32 code 126) (= code 8) (= code 127)
                    (and (= code 25) (plusp (length (ref-cut ref)))))
            (ref-take ref))
-         (when (or (= code 11)
+         (when (or (= code 11) (member code *control-arrows*)
                    (member code (list clara.input:+up+ clara.input:+down+ clara.input:+left+ clara.input:+right+
                                       clara.input:+home+ clara.input:+end+ clara.input:+page-up+ clara.input:+page-down+)))
            (setf (ref-mark ref) nil))
@@ -17505,9 +18052,19 @@
              (cond ((< column (length line))
                     (ref-put ref (concatenate 'string (subseq line 0 column) (subseq line (1+ column)))))
                    ((< row last) (ref-join ref))))
-            ((= code 9) (ref-insert ref (make-string (- 8 (mod column 8)) :initial-element #\Space)))
-            ((= code clara.input:+up+) (when (plusp row) (decf (ref-row ref)) (clamp)))
-            ((= code clara.input:+down+) (when (< row last) (incf (ref-row ref)) (clamp)))
+            ((= code 9)
+             ;; Inside a form Tab lays out the line (issue #530), and anywhere else it types spaces.
+             (setf (ref-mark ref) nil)
+             (multiple-value-bind (blanks inside) (ref-lay-out ref row)
+               (if blanks
+                   (setf (ref-column ref) (if (>= column blanks) (+ column (- inside blanks)) inside))
+                   (ref-insert ref (make-string (- 8 (mod column 8)) :initial-element #\Space)))))
+            ((= code (+ clara.input:+control+ clara.input:+left+)) (ref-word ref nil))
+            ((= code (+ clara.input:+control+ clara.input:+right+)) (ref-word ref t))
+            ((member code (list clara.input:+up+ (+ clara.input:+control+ clara.input:+up+)))
+             (when (plusp row) (decf (ref-row ref)) (clamp)))
+            ((member code (list clara.input:+down+ (+ clara.input:+control+ clara.input:+down+)))
+             (when (< row last) (incf (ref-row ref)) (clamp)))
             ((= code clara.input:+left+)
              (cond ((plusp column) (decf (ref-column ref)))
                    ((plusp row) (decf (ref-row ref)) (setf (ref-column ref) (length (ref-line ref))))))
@@ -17534,21 +18091,24 @@
   (cond ((< (ref-column ref) (ref-left ref)) (setf (ref-left ref) (ref-column ref)))
         ((>= (ref-column ref) (+ (ref-left ref) columns)) (setf (ref-left ref) (- (ref-column ref) columns -1)))))
 
-(setf (clara.windows:clipboard) "")
+(setf (clara.windows:clipboard) "" *laid-out* 0
+      clara.windows:*sought* nil)
 (let ((editor (clara.emma::open-editor nil :columns 12 :rows 5 :x 20 :y 60))
       (ref (make-ref)) (state (sb-ext:seed-random-state 13)) (apart 0) (wrong 0) (pixels 0) (most 0)
       (colored 0) (hinted 0) (deepest 0) (lit 0) (taken 0) (guided 0) (begun 0)
-      (found 0) (around 0) (alone 0) (missed 0) (unsaid 0))
-  (dotimes (step 700)
+      (found 0) (around 0) (alone 0) (missed 0) (unsaid 0)
+      (backward 0) (exact 0) (typed 0) (given-up 0) (offered 0) (placed 0) (replacing 0) (replaced 0))
+  (dotimes (step 1400)
     (let* ((kind (random 100 state))
            (n (random 100 state))
            (code (cond ((< kind 12) :pointer)  ; the button goes down somewhere in the window, and the pointer is dragged
                        ((< kind 14) 3)
                        ((< kind 17) 24)
                        ((< kind 21) 22)
-                       ((< kind 25) :find)     ; Ctrl-F, something to find, and Enter
-                       ((< kind 29) 7)         ; and the same once more
-                       ((< n 30) (char-code (char "ab (((()))" (random 10 state))))
+                       ((< kind 27) :find)     ; Ctrl-F, something to find, and Enter
+                       ((< kind 31) (if (< n 30) 2 7)) ; and the same once more, or the one before
+                       ((< kind 33) :replace)  ; Ctrl-R, something to find, something to put in, and keys for the places
+                       ((< n 30) (char-code (char "abA (((()))" (random 11 state))))
                        ((< n 34) (char-code (char "\";|\\" (random 4 state))))
                        ((< n 45) 10)
                        ((< n 53) 8)
@@ -17556,8 +18116,9 @@
                        ((< n 60) 9)
                        ((< n 66) clara.input:+up+)
                        ((< n 72) clara.input:+down+)
-                       ((< n 78) clara.input:+left+)
-                       ((< n 84) clara.input:+right+)
+                       ;; Every third arrow to the side has Ctrl with it (issue #705).
+                       ((< n 78) (if (zerop (mod step 3)) (+ clara.input:+control+ clara.input:+left+) clara.input:+left+))
+                       ((< n 84) (if (zerop (mod step 3)) (+ clara.input:+control+ clara.input:+right+) clara.input:+right+))
                        ((< n 86) clara.input:+home+)
                        ((< n 88) clara.input:+end+)
                        ((< n 91) clara.input:+page-up+)
@@ -17572,41 +18133,126 @@
                (ref-point ref x y 5)
                (clara.emma::drag editor to-x to-y 1)
                (ref-drag ref to-x to-y)))
-            ((or (eq code :find) (eql code 7))
-             ;; A few characters of some line, in capitals, or what no line has; and every other time the same
-             ;; once more, right after. What the status row says of it is the second editor's word too.
-             (flet ((again ()
-                      (let ((asks (null (ref-sought ref))) (says (ref-key ref 7 5)))
-                        (clara.emma::key editor 7)
+            ((or (eq code :find) (eql code 7) (eql code 2))
+             ;; A few characters of some line, as the line has them, in capitals, or in small letters, or what
+             ;; no line has; and every other time the same once more, right after, or the one before. What
+             ;; the status row says of it is the second editor's word too: while the question is asked, and
+             ;; after Enter. One question in ten is given up, and one in ten takes what it began with.
+             (labels ((tally (says)
+                      (cond ((null says) (incf found))
+                            ((search "the only one" says) (incf alone))
+                            ((search "none further" says) (incf around))
+                            ((search "not in the text" says) (incf missed))
+                            (t (incf found))))
+                    (again (code)
+                      (let ((asks (null (ref-sought ref))) (says (ref-key ref code 5)))
+                        (clara.emma::key editor code)
                         (cond (asks
                                (unless (equal (car (clara.emma::editor-asking editor)) "Find: ")
                                  (incf unsaid))
                                (clara.emma::key editor 27))
                               (t
+                               (when (= code 2)
+                                 (incf backward))
                                (unless (equal says (clara.emma::editor-message editor))
                                  (incf unsaid))
-                               (cond ((null says) (incf found))
-                                     ((search "the only one" says) (incf alone))
-                                     ((search "none further down" says) (incf around))
-                                     (t (incf missed))))))))
+                               (tally says))))))
                (when (eq code :find)
                  (let* ((size (1+ (random 6 state)))
+                        (how (random 10 state))
                         (long (remove-if (lambda (line) (< (length line) size)) (ref-lines ref)))
+                        (capital (remove-if-not (lambda (line) (find #\A line)) long)) ; one in two from a line with a capital
                         (words (if (or (null long) (< n 8))
                                    "b)a"
-                                   (let* ((line (nth (random (length long) state) long))
-                                          (start (random (- (length line) size -1) state)))
-                                     (string-upcase (subseq line start (+ start size))))))
-                        (says (ref-find ref words 5)))
-                   (keys editor 6 words 10)
-                   (unless (equal (or says "Ctrl-G finds the next one") (clara.emma::editor-message editor))
-                     (incf unsaid))
-                   (cond ((null says) (incf found))
-                         ((search "the only one" says) (incf alone))
-                         ((search "none further down" says) (incf around))
-                         (t (incf missed)))))
-               (when (or (eql code 7) (< n 50))
-                 (again))))
+                                   (let* ((upper (and capital (< (random 2 state) 1)))
+                                          (line (if upper
+                                                    (nth (random (length capital) state) capital)
+                                                    (nth (random (length long) state) long)))
+                                          (start (if upper  ; a part with the capital in it
+                                                     (let* ((at (position #\A line)) (low (max 0 (- at size -1))))
+                                                       (+ low (random (1+ (- (min at (- (length line) size)) low)) state)))
+                                                     (random (- (length line) size -1) state)))
+                                          (part (subseq line start (+ start size))))
+                                     (case (random 4 state)
+                                       (0 (string-upcase part))
+                                       (1 (string-downcase part))
+                                       (t part)))))
+                        (begun (ref-offered ref)))
+                   (setf (ref-pressed ref) nil
+                         (ref-cutting ref) nil
+                         (ref-found ref) nil)
+                   (cond ((< how 2)
+                          ;; Given up: everything is as it was, and the row says nothing.
+                          (keys editor 6 words 27)
+                          (incf given-up)
+                          (unless (null (clara.emma::editor-message editor))
+                            (incf unsaid)))
+                         ((and (< how 4) (plusp (length begun)))
+                          ;; Enter takes what the question began with.
+                          (keys editor 6)
+                          (unless (equal (clara.emma::editor-answer editor) begun)
+                            (incf unsaid))
+                          (multiple-value-bind (says plain) (ref-find ref begun 5)
+                            (setf (ref-sought ref) begun)
+                            (keys editor 10)
+                            (incf offered)
+                            (unless (equal (if plain (concatenate 'string says ": Ctrl-G finds the next one, Ctrl-B the one before") says)
+                                           (clara.emma::editor-message editor))
+                              (incf unsaid))
+                            (tally says)))
+                         (t
+                          ;; While the words are typed, the editor has found what a look from where the cursor was
+                          ;; finds, and the row says which of how many, or that there is none.
+                          (keys editor 6 words)
+                          (let ((early (copy-ref ref)))
+                            (multiple-value-bind (says plain which count) (ref-find early words 5)
+                              (declare (ignore says plain))
+                              (unless (and (equal (clara.emma::editor-message editor)
+                                                  (if which (format nil "~D of ~D" which count) "not in the text"))
+                                           (equal (list (ref-row early) (ref-column early) (ref-mark early) (ref-top early)
+                                                        (ref-found early))
+                                                  (list (clara.emma::editor-row editor) (clara.emma::editor-column editor)
+                                                        (clara.emma::editor-mark editor) (clara.emma::editor-top editor)
+                                                        (clara.emma::editor-found editor))))
+                                (incf unsaid))
+                              (incf typed)))
+                          (multiple-value-bind (says plain) (ref-find ref words 5)
+                            (setf (ref-sought ref) words)
+                            (keys editor 10)
+                            (when (and (ref-found ref) (some #'upper-case-p words))
+                              (incf exact))
+                            (unless (equal (if plain (concatenate 'string says ": Ctrl-G finds the next one, Ctrl-B the one before") says)
+                                           (clara.emma::editor-message editor))
+                              (incf unsaid))
+                            (tally says))))))
+               (cond ((integerp code) (again code))
+                     ((< n 50) (again (if (< (random 4 state) 1) 2 7))))))
+            ((eq code :replace)
+             ;; What to find is a few characters of some line, or what no line has, and what goes in their place
+             ;; has them in it at times. Then the keys go to the editor while it goes from place to place.
+             (let* ((size (1+ (random 3 state)))
+                    (long (remove-if (lambda (line) (< (length line) size)) (ref-lines ref)))
+                    (old (if (or (null long) (< n 8))
+                             "b)a"
+                             (let* ((line (nth (random (length long) state) long))
+                                    (start (random (- (length line) size -1) state)))
+                               (subseq line start (+ start size)))))
+                    (new (case (random 4 state) (0 "") (1 "b") (2 (concatenate 'string "a" old)) (t "(b")))
+                    (codes (append (loop repeat (random 6 state)
+                                         collect (let ((r (random 10 state)))
+                                                   (cond ((< r 4) 10) ((< r 7) 7) ((< r 8) 1) ((< r 9) 27) (t 65))))
+                                   (list 27)))
+                    (says (ref-replace ref old new codes 5)))
+               (keys editor 18 old 10)
+               (when (equal (car (clara.emma::editor-asking editor)) "Replace with: ")
+                 (keys editor new 10)
+                 (incf replacing)
+                 (loop while (and codes (clara.emma::editor-replacing editor))
+                       do (keys editor (pop codes))))
+               (when (search "place" says)
+                 (incf replaced))
+               (unless (equal says (clara.emma::editor-message editor))
+                 (incf unsaid))))
             (t
              (let ((marked (ref-marked ref)) (lines (ref-lines ref)) (row (ref-row ref)))
                (clara.emma::key editor code)
@@ -17630,14 +18276,16 @@
         (when (find-if #'fourth tints)
           (incf hinted))
         (dolist (tint tints)
+          (when (eql (fourth tint) +places+)
+            (incf placed))
           (setq deepest (max deepest (or (position (third tint) *levels*) 0)))))
       (ref-view ref 5 12)
       (unless (equal (list (ref-lines ref) (ref-row ref) (ref-column ref) (ref-cut ref) (ref-top ref) (ref-left ref)
-                           (ref-mark ref) (ref-sought ref))
+                           (ref-mark ref) (ref-sought ref) (ref-found ref))
                      (append (editor-state editor)
                              (list (clara.windows:clipboard) (clara.emma::editor-top editor)
                                    (clara.emma::editor-left editor) (clara.emma::editor-mark editor)
-                                   (clara.emma::editor-sought editor))))
+                                   clara.windows:*sought* (clara.emma::editor-found editor))))
         (incf apart))
       (setq most (max most (length (ref-lines ref))))
       (when (zerop (mod step 50))
@@ -17649,10 +18297,16 @@
   ;; began where a form has its next line begin.
   (check '(t t) (list (> guided 1200) (> begun 15)))
   (check '(t t) (list (> lit 50) (> taken 20)))  ; and with something highlighted, often, which keys then took out
+  (check t (> *laid-out* 5))                     ; and Tab laid out lines that a form was open in (issue #530)
   ;; And things were looked for: found further down, found from the start
   ;; again, found with no other in the text, and not found, with the status
   ;; row saying which each time.
   (check '(0 t t t t) (list unsaid (> found 10) (> around 5) (> alone 10) (> missed 10)))
+  ;; And the one before was found, and exactly what has a capital; the row said what the answer found
+  ;; while it was typed; questions were given up, and taken as they began; the other places of what
+  ;; was found had their ground in the window; and Ctrl-R went from place to place, and replaced.
+  (check '(t t t t t t t t) (list (> backward 5) (> exact 0) (> typed 10) (> given-up 3) (> offered 1) (> placed 50)
+                                  (> replacing 5) (> replaced 5)))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 
 ;; The parentheses of a text. A pair has the colour of its level, the
@@ -17695,8 +18349,9 @@
       (check 0 (apply #'wrong '(";(a (b" "    c))") '(0 1) nil (list 1 5 +stray+) (list 1 6 +stray+)
                       (of-kind 0 0 6 +comment+))))
     (keys editor 8 "#\\( ")                     ; the two stand where the blanks of the second line end, and past them
+    ;; The cursor stands on an opening one: the hint is under the one that closes it (issue #152).
     (check '(0 0) (list (wrong '("#\\( (a (b" "    c))") '(0 4) nil
-                               (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0)))
+                               (list 0 4 (level 0)) (list 0 7 (level 1)) (list 1 5 (level 1)) (list 1 6 (level 0) +hint+))
                         (editor-wrong editor)))
     ;; A closing one that nothing opens has a colour of its own, and no hint.
     (keys editor clara.input:+page-down+ clara.input:+end+ ")")
@@ -17779,6 +18434,150 @@
     (clara.emma::render editor)
     (check (list +guide+ +guide+ 0) (list (edge 1 0) (edge 2 2) (editor-wrong editor))))
   (setf (clara.emma::editor-changed editor) nil)
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+;;; Tab in Emma (issue #530)
+;;
+;; Tab lays out the line that the cursor is in, where Enter would have
+;; begun it, when a form is open where the line begins. The cursor stays
+;; with the text of the line, and from the blanks it goes to their end.
+;; Anywhere else Tab types spaces to the next tab stop. With text
+;; highlighted, Tab lays out each line that has some of it, and the
+;; highlight stays on the same text.
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 6)))
+  (flet ((paste (&rest lines)
+           (setf (clara.windows:clipboard) (format nil "~{~A~^~%~}" lines))
+           (keys editor 22)))
+    (paste "(defun f (a)" "(list a" "b))")       ; a text that nobody laid out
+    (keys editor 9)                              ; under the first argument of LIST, as that line stands
+    (check '((("(defun f (a)" "(list a" "      b))") 2 9) 0) (list (editor-state editor) (editor-wrong editor)))
+    (keys editor clara.input:+up+ 9)             ; the body of the DEFUN: 2 in, and the cursor goes with its text
+    (check '((("(defun f (a)" "  (list a" "      b))") 1 9) 0) (list (editor-state editor) (editor-wrong editor)))
+    (keys editor clara.input:+down+ 9)
+    (check '(("(defun f (a)" "  (list a" "        b))") 2 11) (editor-state editor))
+    (keys editor clara.input:+home+ 9)           ; from the blanks to their end, and the line stays as it is
+    (check '(("(defun f (a)" "  (list a" "        b))") 2 8) (editor-state editor))
+    (keys editor clara.input:+up+ clara.input:+up+ clara.input:+home+ 9) ; no form is open where the first line begins: spaces
+    (check '("        (defun f (a)" 0 8) (cons (car (first (editor-state editor))) (cdr (editor-state editor))))
+    (keys editor clara.input:+home+ 127 127 127 127 127 127 127 127)
+    (keys editor clara.input:+page-down+ clara.input:+end+ 10 "x" clara.input:+home+ 9) ; behind the form: spaces
+    (check '(("        b))" "        x") (3 8) 0) (list (cddr (first (editor-state editor))) (cdr (editor-state editor))
+                                                     (editor-wrong editor)))
+    ;; A line that begins inside a string is part of what is written: spaces.
+    (keys editor 1 8)
+    (paste "(print \"one" "two\")")
+    (keys editor clara.input:+home+ 9)
+    (check '((("(print \"one" "        two\")") 1 8) 0) (list (editor-state editor) (editor-wrong editor)))
+    ;; What is highlighted: each line that has some of it, and the line where
+    ;; it ends at the start has none.
+    (keys editor 1 8)
+    (paste "(let ((a 1)" "(b 2))" "a" "b)" "c")
+    (clara.emma::go-to editor 1 3)
+    (setf (clara.emma::editor-mark editor) (cons 3 0))
+    (keys editor 9)
+    (check '((("(let ((a 1)" "      (b 2))" "  a" "b)" "c") 1 9) (3 . 0) 0)
+           (list (editor-state editor) (clara.emma::editor-mark editor) (editor-wrong editor)))
+    (keys editor 1 9)                            ; all of it, with Ctrl-A: the last line is outside every form
+    (check '((("(let ((a 1)" "      (b 2))" "  a" "  b)" "c") 4 1) (0 . 0))
+           (list (editor-state editor) (clara.emma::editor-mark editor)))
+    ;; An end of the highlight in the blanks stays in its column, as far as the new blanks go.
+    (setf (clara.emma::editor-mark editor) nil)
+    (clara.emma::go-to editor 2 0)
+    (keys editor "    ")
+    (clara.emma::go-to editor 2 7)
+    (setf (clara.emma::editor-mark editor) (cons 2 4))
+    (keys editor 9)
+    (check '(("  a" 2 3) (2 . 2)) (list (cons (third (first (editor-state editor))) (cdr (editor-state editor)))
+                                        (clara.emma::editor-mark editor)))
+    (setf (clara.emma::editor-changed editor) nil))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+;;; Ctrl with an arrow in Emma (issue #705)
+;;
+;; Ctrl with the arrows left and right moves by a word, through the ends
+;; of lines, and leaves nothing highlighted. Ctrl with the arrows up and
+;; down is the arrow.
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 4)))
+  (flet ((control (arrow) (keys editor (+ clara.input:+control+ arrow)) (cdr (editor-state editor))))
+    (setf (clara.windows:clipboard) (format nil "(defun f (a)~%  b)"))
+    (keys editor 22)
+    (check '((1 2) (0 10) (0 11) (1 3) (0 3) (0 6))
+           (list (control clara.input:+left+)    ; to the start of b,
+                 (control clara.input:+left+)    ; over the blanks and the end of the line above, to the start of a
+                 (control clara.input:+right+)   ; to its end,
+                 (control clara.input:+right+)   ; and to the end of b
+                 (control clara.input:+up+)      ; a line up
+                 (progn (setf (clara.emma::editor-mark editor) (cons 0 0)) ; to the end of defun, and nothing is
+                        (control clara.input:+right+))))                  ; highlighted any more
+    (check '(nil 0) (list (clara.emma::editor-mark editor) (editor-wrong editor)))
+    (setf (clara.emma::editor-changed editor) nil))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+;;; The hint for an opening parenthesis, and the status row (issues #152 and #151)
+;;
+;; With the cursor on an opening parenthesis, or right behind one, the hint
+;; is under the one that closes it. When the window does not show the
+;; other one of the pair, the status row says where it is: the number of
+;; its line, and how that line begins.
+(let ((editor (clara.emma::open-editor nil :columns 50 :rows 4)))
+  (flet ((paste (&rest lines)
+           (setf (clara.windows:clipboard) (format nil "~{~A~^~%~}" lines))
+           (keys editor 22))
+         (hint ()                                ; where the hint is: (row column), by SBCL's reader
+           (multiple-value-bind (cells tints) (editor-wrong editor)
+             (cons cells (loop for tint in tints when (eql (fourth tint) +hint+) collect (list (first tint) (second tint))))))
+         (says () (clara.emma::render editor) (string-right-trim " " (clara.emma::status editor))))
+    (paste "(defun f (a)" "  (list a" "        b))")
+    (check '(0 (0 0)) (hint))                    ; behind the closing one: the hint is under the opening one, as it was
+    (clara.emma::go-to editor 0 0)
+    (check '(0 (2 10)) (hint))                   ; on the opening one: under the one that closes it
+    (keys editor clara.input:+right+)
+    (check '(0 (2 10)) (hint))                   ; and right behind it
+    (clara.emma::go-to editor 0 9)
+    (check '(0 (0 11)) (hint))
+    (clara.emma::go-to editor 1 5)
+    (check '(0) (hint))                          ; behind no parenthesis, on none
+    ;; A closing one behind the cursor comes first, and the opening one at the cursor before the one behind it.
+    (keys editor 1 8)
+    (paste "(a)(b ((c)))")
+    (clara.emma::go-to editor 0 3)
+    (check '(0 (0 0)) (hint))
+    (clara.emma::go-to editor 0 7)
+    (check '(0 (0 9)) (hint))
+    ;; The other one out of the window: the status row says where it is.
+    (keys editor 1 8)
+    (paste "(progn" "  a" "  b" "  c" "  d" "  e)")
+    (check '((0) " line 1 opens it: (progn         line 6, column 5")
+           (list (hint) (says)))
+    (clara.emma::go-to editor 0 0)
+    (check '((0) " line 6 closes it: e)            line 1, column 1")
+           (list (hint) (says)))
+    (keys editor clara.input:+end+ "x")          ; behind no parenthesis: the name of the file
+    (check " a text with no file yet, not saved" (subseq (says) 0 35))
+    ;; A long line is cut to leave room for where the cursor is, and a line
+    ;; that is wider than the window has the other one to the left of it.
+    (keys editor 1 8)
+    (paste "(list 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22)")
+    (check '((0) " line 1 opens it: (list 1 2 3   line 1, column 64")
+           (list (hint) (says)))
+    ;; Nothing closes it, or the lines below the window that Emma goes through do not.
+    (keys editor 1 8)
+    (paste "(a" "b")
+    (clara.emma::go-to editor 0 0)
+    (check '((0) " nothing closes it               line 1, column 1") (list (hint) (says)))
+    (keys editor 1 8)
+    (apply #'paste "(far" (loop repeat (+ clara.emma::+pair-lines+ 4) collect "a"))
+    (keys editor ")")
+    (clara.emma::go-to editor 0 0)
+    (check (list '(0) (format nil " the next ~D lines do not close it" clara.emma::+pair-lines+)) ; no room for the place
+           (list (hint) (says)))
+    (clara.emma::go-to editor 1 0)
+    (keys editor 8)                              ; one line fewer: the last line below the window that it goes through
+    (clara.emma::go-to editor 0 0)
+    (check (list '(0) (format nil " line ~D closes it: a)" (+ clara.emma::+pair-lines+ 4)))
+           (list (hint) (subseq (says) 0 24)))
+    ;; A question and the words about the last key come first.
+    (keys editor 19)
+    (check "Save as:" (subseq (says) 1))
+    (keys editor 27)
+    (setf (clara.emma::editor-changed editor) nil))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 ;; A window that shows the text from further right has the guides that are
 ;; in it, each in the cell of its column, and the rows that move up and
@@ -17998,6 +18797,7 @@
 ;; same once more, from the start of the text again when there is none
 ;; further down, which the row says, as it says that there is no other and
 ;; that there is none.
+(setq clara.windows:*sought* nil)
 (let* ((file (write-scratch "find.lisp" "(defun one (x)" "  (two x))" "" "(defun two (y)" "  (list 'Two y \"TWO\"))"
                             ";; and one more: two"))
        (editor (clara.emma::open-editor file :columns 30 :rows 3)))
@@ -18014,15 +18814,15 @@
     (check '("Find: " "" 0) (asked))
     (keys editor "tw" 27)
     (check '(nil nil ((0 0) nil 0 nil 0))
-           (list (clara.emma::editor-asking editor) (clara.emma::editor-sought editor) (found)))
+           (list (clara.emma::editor-asking editor) clara.windows:*sought* (found)))
     (keys editor 6 10)
     (check '(nil nil ((0 0) nil 0 nil 0))
-           (list (clara.emma::editor-asking editor) (clara.emma::editor-sought editor) (found)))
+           (list (clara.emma::editor-asking editor) clara.windows:*sought* (found)))
     (keys editor 6)
     (check '("Find: " "" 0) (asked))
     (keys editor "two" 10)
-    (check '(((1 6) (1 . 3) 0 "Ctrl-G finds the next one" 0) "two" nil nil)
-           (list (found) (clara.emma::editor-sought editor) (clara.emma::editor-asking editor)
+    (check '(((1 6) (1 . 3) 0 "1 of 5: Ctrl-G finds the next one, Ctrl-B the one before" 0) "two" nil nil)
+           (list (found) clara.windows:*sought* (clara.emma::editor-asking editor)
                  (clara.emma::editor-changed editor)))
     ;; The next one, from the line under it, which is the window's last
     ;; row and has the cursor drawn in it: the line of what is found comes
@@ -18031,37 +18831,37 @@
     (keys editor clara.input:+down+)
     (clara.emma::render editor)
     (keys editor 7)
-    (check '((3 10) (3 . 7) 2 nil 0) (found))
+    (check '((3 10) (3 . 7) 2 "2 of 5" 0) (found))
     (keys editor 7)                              ; one with a capital,
-    (check '((4 12) (4 . 9) 2 nil 0) (found))
+    (check '((4 12) (4 . 9) 2 "3 of 5" 0) (found))
     (keys editor 3)                              ; which is copied as the text has it,
     (check "Two" (clara.windows:clipboard))
     (keys editor 7)                              ; and one in capitals, in the same line
-    (check '((4 19) (4 . 16) 2 nil 0) (found))
+    (check '((4 19) (4 . 16) 2 "4 of 5" 0) (found))
     (keys editor 7)
-    (check '((5 20) (5 . 17) 4 nil 0) (found))
+    (check '((5 20) (5 . 17) 4 "5 of 5" 0) (found))
     (keys editor 7)                              ; none further down: the first one again, and the row says so
-    (check '((1 6) (1 . 3) 0 "none further down: the first in the text" 0) (found))
+    (check '((1 6) (1 . 3) 0 "1 of 5, none further down: the first in the text" 0) (found))
     ;; What is typed takes the place of what was found, as it does of
     ;; anything that is highlighted, and the next one is found from there.
     (keys editor "2")
     (check '(((1 4) nil 0 nil 0) "  (2 x))" t)
            (list (found) (clara.emma::editor-line editor) (clara.emma::editor-changed editor)))
     (keys editor 7)
-    (check '((3 10) (3 . 7) 2 nil 0) (found))
+    (check '((3 10) (3 . 7) 2 "1 of 4" 0) (found))
     ;; What is not there: the row says so, with what was looked for, and
     ;; everything is as it was, what is highlighted too.
     (keys editor 6 "three" 10)
-    (check '(((3 10) (3 . 7) 2 "not in the text: three" 0) "three") (list (found) (clara.emma::editor-sought editor)))
+    (check '(((3 10) (3 . 7) 2 "not in the text: three" 0) "three") (list (found) clara.windows:*sought*))
     (keys editor 7)
     (check '((3 10) (3 . 7) 2 "not in the text: three" 0) (found))
     ;; The only one: the row says so when it is found, further down or
     ;; from the start again, and when it is found again where it is.
-    (keys editor 6 "MORE" 10)
+    (keys editor 6 "more" 10)
     (check '((5 15) (5 . 11) 4 "the only one in the text" 0) (found))
     (keys editor 7)
     (check '((5 15) (5 . 11) 4 "the only one in the text" 0) (found))
-    (keys editor 6 "tWO Y" 10)                   ; a space is a character like another, and the capitals may be the question's
+    (keys editor 6 "two y" 10)                   ; a space is a character like another
     (check '((4 14) (4 . 9) 4 "the only one in the text" 0) (found))
     ;; One that begins at the cursor is found, and one that the cursor is in
     ;; the middle of is passed.
@@ -18069,15 +18869,15 @@
           clara.input:+right+ clara.input:+right+ clara.input:+right+ clara.input:+right+)
     (check '((3 7) nil 3 nil 0) (found))
     (keys editor 6 "two" 10)
-    (check '((3 10) (3 . 7) 3 "Ctrl-G finds the next one" 0) (found))
+    (check '((3 10) (3 . 7) 3 "1 of 4: Ctrl-G finds the next one, Ctrl-B the one before" 0) (found))
     (keys editor clara.input:+left+ 7)
-    (check '((4 12) (4 . 9) 3 nil 0) (found))
+    (check '((4 12) (4 . 9) 3 "2 of 4" 0) (found))
     ;; Ctrl-V in the question puts in the first line of what was copied.
     (setf (clara.windows:clipboard) (format nil "one~%two"))
     (keys editor 6 22)
     (check '("Find: " "one" 0) (asked))
     (keys editor 10)
-    (check '((5 10) (5 . 7) 3 "Ctrl-G finds the next one" 0) (found))
+    (check '((5 10) (5 . 7) 3 "2 of 2: Ctrl-G finds the next one, Ctrl-B the one before" 0) (found))
     ;; A line below the window comes to its middle row, and in a line that
     ;; is longer than the window is wide, the window goes along the line to
     ;; the end of what was found.
@@ -18088,9 +18888,10 @@
     (check '(((6 52) (6 . 49) 5 "the only one in the text" 0) 23)
            (list (found) (clara.emma::editor-left editor))))
   (clara.windows:close-window (clara.emma::editor-window editor)))
-;; A text with nothing in it; what is longer than any line; one that lies
-;; over the next, which is one and no more; and two in one line, the first
-;; of which is found from the cursor behind the second.
+;; A text with nothing in it; what is longer than any line; two that lie
+;; over each other, which are two places that Ctrl-G and Ctrl-B go between;
+;; and two in one line, the first of which is found from the cursor behind
+;; the second.
 (let ((editor (clara.emma::open-editor nil :columns 20 :rows 2)))
   (flet ((found ()
            (let ((wrong (editor-wrong editor)))
@@ -18100,29 +18901,253 @@
     (keys editor "aaa" 6 "aaaa" 10)
     (check '((0 3) nil "not in the text: aaaa" 0) (found))
     (keys editor 6 "aa" 10)
-    (check '((0 2) (0 . 0) "the only one in the text" 0) (found))
+    (check '((0 2) (0 . 0) "1 of 2, none further down: the first in the text" 0) (found))
     (keys editor 7)
-    (check '((0 2) (0 . 0) "the only one in the text" 0) (found))
-    (keys editor clara.input:+home+ 11 "ab ab" 6 "AB" 10)
-    (check '((0 2) (0 . 0) "none further down: the first in the text" 0) (found))
+    (check '((0 3) (0 . 1) "2 of 2" 0) (found))
+    (keys editor 2)
+    (check '((0 0) (0 . 2) "1 of 2" 0) (found))
+    (keys editor 2)
+    (check '((0 1) (0 . 3) "2 of 2, none further up: the last in the text" 0) (found))
     (keys editor 7)
-    (check '((0 5) (0 . 3) nil 0) (found))
+    (check '((0 2) (0 . 0) "1 of 2, none further down: the first in the text" 0) (found))
+    (keys editor clara.input:+home+ 11 "ab ab" 6 "ab" 10)
+    (check '((0 2) (0 . 0) "1 of 2, none further down: the first in the text" 0) (found))
     (keys editor 7)
-    (check '((0 2) (0 . 0) "none further down: the first in the text" 0) (found))
+    (check '((0 5) (0 . 3) "2 of 2" 0) (found))
+    (keys editor 7)
+    (check '((0 2) (0 . 0) "1 of 2, none further down: the first in the text" 0) (found))
     ;; The middle of a window of two rows is its second: a line below the
     ;; window comes there, and one above it to the first when the text
     ;; begins with it.
     (keys editor clara.input:+end+ 10 "c" 10 "d" 10 "e x" clara.input:+page-up+ clara.input:+page-up+ clara.input:+page-up+
           clara.input:+home+)
     (check '(((0 0) nil nil 0) 0) (list (found) (clara.emma::editor-top editor)))
-    (keys editor 6 "X" 10)
+    (keys editor 6 "x" 10)
     (check '(((3 3) (3 . 2) "the only one in the text" 0) 2) (list (found) (clara.emma::editor-top editor)))
-    (keys editor 6 "AB" 10)
-    (check '(((0 2) (0 . 0) "none further down: the first in the text" 0) 0) (list (found) (clara.emma::editor-top editor)))
+    (keys editor 6 "ab" 10)
+    (check '(((0 2) (0 . 0) "1 of 2, none further down: the first in the text" 0) 0) (list (found) (clara.emma::editor-top editor)))
     (keys editor 6 "d" 10)                       ; the third line, to the second row,
     (check '(((2 1) (2 . 0) "the only one in the text" 0) 1) (list (found) (clara.emma::editor-top editor)))
     (keys editor 6 "c" 10)                       ; and the line in the first row, which the window shows, stays there
     (check '(((1 1) (1 . 0) "the only one in the text" 0) 1) (list (found) (clara.emma::editor-top editor))))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+
+;;; Finding, the second part (issues #223 to #229 and #333): the place
+;;; before, the case of the letters, a look after each key of the
+;;; question, which of how many and the ground of the others, one text for
+;;; all the windows, and Ctrl-R. The walk of keys above presses them too.
+
+;; FOUND-IN takes the word of SEARCH, and says NIL for a start past the end
+;; of the line. A capital in what is looked for makes the look exact.
+(check '(nil 1 nil 1 nil t nil)
+       (list (clara.emma::found-in "abc" "b" 4 nil) (clara.emma::found-in "abc" "B" 0 nil)
+             (clara.emma::found-in "abc" "B" 0 t) (clara.emma::found-in "aBc" "B" 0 t)
+             (clara.emma::exact-p "two") (clara.emma::exact-p "Two") (clara.emma::exact-p "(1 2)")))
+;; The words that a window with no file begins with fit in a window of 80
+;; columns, beside the place of the cursor or without it.
+(check t (<= (length (clara.emma::editor-message (clara.emma::open-editor nil :columns 30 :rows 2))) 79))
+(clara.windows:close-window (clara.windows:focused-window))
+
+;; Which of how many, the other places on a ground of their own, the case
+;; of the letters, and Ctrl-B: the place before, with the cursor before it,
+;; so that the next Ctrl-B finds the one before that, and Ctrl-G the next.
+(setq clara.windows:*sought* nil)
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 3)))
+  (flet ((found ()
+           (multiple-value-bind (wrong tints) (editor-wrong editor)
+             (list (cdr (editor-state editor)) (clara.emma::editor-mark editor) (clara.emma::editor-message editor)
+                   wrong (count +places+ tints :key #'fourth)))))
+    (keys editor "two Two TWO" 10 "x two" 10 "two")
+    (clara.emma::go-to editor 0 0)
+    (keys editor 6 "Two" 10)                     ; a capital: exactly as it is typed
+    (check '((0 7) (0 . 4) "the only one in the text" 0 0) (found))
+    (keys editor 6 "TWO" 10)
+    (check '((0 11) (0 . 8) "the only one in the text" 0 0) (found))
+    (keys editor 6 "two" 10)                     ; and in either case, with the four others on their ground
+    (check '((1 5) (1 . 2) "4 of 5: Ctrl-G finds the next one, Ctrl-B the one before" 0 12) (found))
+    (keys editor 2)
+    (check '((0 8) (0 . 11) "3 of 5" 0 12) (found))
+    (keys editor 2)
+    (check '((0 4) (0 . 7) "2 of 5" 0 12) (found))
+    (keys editor 7)
+    (check '((0 11) (0 . 8) "3 of 5" 0 12) (found))
+    (keys editor 2 2)
+    (check '((0 0) (0 . 3) "1 of 5" 0 12) (found))
+    (keys editor 2)                              ; none further up: the last one
+    (check '((2 0) (2 . 3) "5 of 5, none further up: the last in the text" 0 12) (found))
+    (keys editor 7)
+    (check '((0 3) (0 . 0) "1 of 5, none further down: the first in the text" 0 12) (found))
+    (keys editor clara.input:+end+)              ; another key: nothing is highlighted, and no place has its ground
+    (check '((0 11) nil nil 0 0) (found))
+    ;; Before anything was looked for, Ctrl-B asks, and looks up from the cursor.
+    (setq clara.windows:*sought* nil)
+    (keys editor 2)
+    (check '("Find: " "") (list (car (clara.emma::editor-asking editor)) (clara.emma::editor-answer editor)))
+    (keys editor "x" 10)
+    (check '((1 0) (1 . 1) "the only one in the text" 0 0) (found)))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+
+;; A look after each key of the question (issue #224), from where the
+;; cursor was: the row says which of how many, or that there is none, and
+;; then the cursor, what was highlighted and the window are as they were.
+;; Escape puts them back, and Enter leaves what was found.
+(setq clara.windows:*sought* nil)
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 2)))
+  (flet ((found ()
+           (list (cdr (editor-state editor)) (clara.emma::editor-mark editor) (clara.emma::editor-top editor)
+                 (clara.emma::editor-message editor) (editor-wrong editor))))
+    (keys editor "one" 10 "two" 10 "three" 10 "four" 10 "five" 10 "six")
+    (clara.emma::go-to editor 0 0)
+    (clara.emma::render editor)
+    (clara.emma::point editor 8 5 1)             ; ne, highlighted with the pointer
+    (clara.emma::drag editor 24 5 1)
+    (check '((0 3) (0 . 1) 0 nil 0) (found))
+    (keys editor 6)                              ; the question begins with it
+    (check '("ne" t ((0 3) (0 . 1) 0 "1 of 1" 0))
+           (list (clara.emma::editor-answer editor) (clara.emma::editor-offered editor) (found)))
+    (keys editor "f")                            ; which a character takes the place of
+    (check '("f" ((3 1) (3 . 0) 2 "1 of 2" 0) " Find: f               1 of 2 ")
+           (list (clara.emma::editor-answer editor) (found) (clara.emma::status editor)))
+    (keys editor "i")
+    (check '((4 2) (4 . 0) 3 "1 of 1" 0) (found))
+    (keys editor "x")
+    (check '(((0 3) (0 . 1) 0 "not in the text" 0) " Find: fix    not in the text ")
+           (list (found) (clara.emma::status editor)))
+    (keys editor 8)
+    (check '((4 2) (4 . 0) 3 "1 of 1" 0) (found))
+    (keys editor clara.input:+up+)               ; a key that does not change the answer changes nothing
+    (check '((4 2) (4 . 0) 3 "1 of 1" 0) (found))
+    (keys editor 27)
+    (check '(((0 3) (0 . 1) 0 nil 0) nil nil) (list (found) (clara.emma::editor-asking editor) clara.windows:*sought*))
+    (keys editor 6 "fi" 10)
+    (check '(((4 2) (4 . 0) 3 "the only one in the text" 0) "fi") (list (found) clara.windows:*sought*))
+    (keys editor 6 8 "s" 10)                     ; Backspace takes away the whole answer that the question began with
+    (check '(((5 1) (5 . 0) 4 "the only one in the text" 0) "s") (list (found) clara.windows:*sought*)))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+
+;; One text for all the windows of Emma (issue #228), in CLARA.WINDOWS: the
+;; package of Emma goes when Emma is unloaded. The question begins with
+;; what is highlighted when that lies in one line, and else with what was
+;; looked for last. A character takes its place, and Enter takes it as it is.
+(setq clara.windows:*sought* nil)
+(let ((one (clara.emma::open-editor nil :columns 30 :rows 3))
+      (two (clara.emma::open-editor nil :columns 30 :rows 3)))
+  (keys one "red roses" 10 "red wine")
+  (clara.emma::go-to one 0 0)
+  (keys two "a red line")
+  (clara.emma::go-to two 0 0)
+  (keys one 6 "red" 10)
+  (check '("red" "red" "CLARA.WINDOWS") (list clara.windows:*sought* (clara.emma::editor-answer one)
+                                        (package-name (symbol-package 'clara.windows:*sought*))))
+  (keys two 7)                                   ; the other window finds it without asking
+  (check '(nil (0 5) (0 . 2) "the only one in the text")
+         (list (clara.emma::editor-asking two) (cdr (editor-state two)) (clara.emma::editor-mark two)
+               (clara.emma::editor-message two)))
+  (keys two clara.input:+home+ 6)                ; nothing highlighted: what was looked for last
+  (check '("Find: " "red" t) (list (car (clara.emma::editor-asking two)) (clara.emma::editor-answer two)
+                                   (clara.emma::editor-offered two)))
+  (keys two 10)
+  (check '((0 5) (0 . 2) "the only one in the text" 0)
+         (list (cdr (editor-state two)) (clara.emma::editor-mark two) (clara.emma::editor-message two) (editor-wrong two)))
+  (keys one 1 6)                                 ; all of a text of two lines is highlighted: what was looked for last
+  (check '("red" t) (list (clara.emma::editor-answer one) (clara.emma::editor-offered one)))
+  (keys one 27)
+  (clara.emma::click one 44 20 2)                ; the word wine, highlighted
+  (keys one 6)
+  (check "wine" (clara.emma::editor-answer one))
+  (keys one 10)
+  (check '("wine" (1 8) (1 . 4) "the only one in the text") (list clara.windows:*sought* (cdr (editor-state one))
+                                                                   (clara.emma::editor-mark one) (clara.emma::editor-message one)))
+  (keys two 7)
+  (check "not in the text: wine" (clara.emma::editor-message two))
+  (clara.windows:close-window (clara.emma::editor-window one))
+  (clara.windows:close-window (clara.emma::editor-window two)))
+
+;; Ctrl-R (issue #226): what to find, and what to put in its place. Then
+;; Enter puts it in and goes on, Ctrl-G passes over a place, Ctrl-A puts it
+;; in all the rest, and Escape stops. The looking goes once round, from
+;; where it began, so what was put in is not found again when the old text
+;; is in it. The row says which place of how many this is, beside the
+;; keys, and the other places stand on amber.
+(let ((editor (clara.emma::open-editor nil :columns 30 :rows 3)))
+  (flet ((keys-words (which count)
+           (format nil "~D of ~D: Enter replaces, Ctrl-G passes, Ctrl-A does the rest, Escape stops" which count))
+         (at ()
+           (list (clara.emma::all-lines editor) (cdr (editor-state editor)) (clara.emma::editor-mark editor)
+                 (clara.emma::editor-message editor) (editor-wrong editor))))
+    (keys editor "a b a" 10 "b a")
+    (clara.emma::go-to editor 0 2)
+    (keys editor 18 "a" 10)
+    (check '("Replace with: " "") (list (car (clara.emma::editor-asking editor)) (clara.emma::editor-answer editor)))
+    (keys editor "xa" 10)
+    (check (list '("a b a" "b a") '(0 5) '(0 . 4) (keys-words 2 3) 0) (at))
+    (keys editor 10)                             ; put in, and the next: the a of xa is no place to come to
+    (check (list '("a b xa" "b a") '(1 3) '(1 . 2) (keys-words 2 2) 0) (at))
+    (check 1 (count +places+ (nth-value 1 (editor-wrong editor)) :key #'fourth)) ; the other one still to come, on amber
+    (keys editor 7)                              ; passed over, and from the start of the text
+    (check (list '("a b xa" "b a") '(0 1) '(0 . 0) (keys-words 1 1) 0) (at))
+    (keys editor "k")                            ; any other key is nothing to it
+    (check (list '("a b xa" "b a") '(0 1) '(0 . 0) (keys-words 1 1) 0) (at))
+    (keys editor 10)                             ; and round to where it began: the a of xa is not found again
+    (check '(("xa b xa" "b a") (0 2) nil "2 places replaced" 0 nil)
+           (append (at) (list (clara.emma::editor-replacing editor))))
+    (clara.emma::go-to editor 0 0)
+    (keys editor 18 "xa" 10 "y" 10 1)            ; Ctrl-A: all of them
+    (check '(("y b y" "b a") (0 5) nil "2 places replaced" 0) (at))
+    (keys editor 18 "b" 10 10 10)                ; nothing in their place, and Escape at the second
+    (check (list '("y b y" " a") '(0 3) '(0 . 2) (keys-words 1 1) 0) (at))
+    (keys editor 27)
+    (check '(("y b y" " a") (0 3) (0 . 2) "1 place replaced" 0 nil)
+           (append (at) (list (clara.emma::editor-replacing editor))))
+    (keys editor 18 "q" 10)                      ; what is not there is not asked about further
+    (check '(("y b y" " a") (0 3) (0 . 2) "not in the text: q" 0 nil nil)
+           (append (at) (list (clara.emma::editor-asking editor) (clara.emma::editor-replacing editor))))
+    (keys editor 18 "y" 10 "z" 10 27)
+    (check '(("y b y" " a") (0 5) (0 . 4) "nothing replaced" 0) (at))
+    ;; A longer text put in before where the looking stops, in that line, moves the stop with what
+    ;; stands behind it: the a that was at 2 is at 5 then, and is still found.
+    (keys editor 1 "a a b")
+    (clara.emma::go-to editor 0 4)
+    (keys editor 18 "a" 10 "xxxx" 10 10)
+    (check (list '("xxxx a b") '(0 6) '(0 . 5) (keys-words 1 1) 0) (at))
+    (keys editor 10)
+    (check '(("xxxx xxxx b") (0 9) nil "2 places replaced" 0) (at))
+    ;; Places that lie over each other: Ctrl-G passes to the next one, which begins in this one, and
+    ;; Enter puts the new text in where they still are.
+    (keys editor 1 "aaa")
+    (clara.emma::go-to editor 0 0)
+    (keys editor 18 "aa" 10 "b" 10)
+    (check (list '("aaa") '(0 2) '(0 . 0) (keys-words 1 2) 0) (at))
+    (keys editor 7)
+    (check (list '("aaa") '(0 3) '(0 . 1) (keys-words 1 1) 0) (at))
+    (keys editor 10)
+    (check '(("ab") (0 2) nil "1 place replaced" 0) (at))
+    ;; A new text with the old one in it: what was put in neither counts nor stands on amber.
+    (keys editor 1 "a a a")
+    (clara.emma::go-to editor 0 0)
+    (keys editor 18 "a" 10 "aa" 10)
+    (check (list '("a a a") '(0 1) '(0 . 0) (keys-words 1 3) 0) (at))
+    (keys editor 10)
+    (check (list '("aa a a") '(0 4) '(0 . 3) (keys-words 1 2) 0) (at))
+    (check 1 (count +places+ (nth-value 1 (editor-wrong editor)) :key #'fourth))
+    (keys editor 10)
+    (check (list '("aa aa a") '(0 7) '(0 . 6) (keys-words 1 1) 0) (at))
+    (check 0 (count +places+ (nth-value 1 (editor-wrong editor)) :key #'fourth))
+    (keys editor 10)
+    (check '(("aa aa aa") (0 8) nil "3 places replaced" 0) (at))
+    ;; The wheel does nothing while Ctrl-R goes from place to place: the place stays highlighted.
+    (keys editor 1 "a" 10 "b" 10 "c" 10 "d" 10 "e" 10 "a")
+    (clara.emma::go-to editor 0 0)
+    (keys editor 18 "a" 10 "x" 10)
+    (clara.emma::render editor)
+    (clara.emma::happened editor '(:wheel -2))
+    (check (list 0 '(0 . 0) '(0 1) (keys-words 1 2) 0)
+           (list (clara.emma::editor-top editor) (clara.emma::editor-mark editor) (cdr (editor-state editor))
+                 (clara.emma::editor-message editor) (editor-wrong editor)))
+    (keys editor 27)
+    (keys editor 18 "y" 10 "z" 10)               ; the x in the title stops it as Escape does
+    (clara.emma::happened editor '(:close))
+    (check '(nil nil) (list (clara.emma::editor-replacing editor) (clara.emma::editor-done editor))))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 
 ;; Ctrl-E evaluates the forms of the text, in order, as LOAD would: how
@@ -18212,7 +19237,7 @@
   (clara.windows:key-typed 19)
   (check t (eventually (lambda () (equal (scratch-text "poem.txt") (format nil "big red roses~%  violets~%~%end~%")))))
   (clara.windows:key-typed 6)                                                ; Ctrl-F, what to find, and Enter
-  (type-text "ROSE")
+  (type-text "rose")
   (clara.windows:key-typed 10)
   (check t (eventually (lambda ()
                          (zerop (wrong-cells face '("big red roses ") (list (list 0 12 +ink+))
@@ -18555,6 +19580,11 @@
     (clara.jaid::happened browser (list :key clara.input:+down+))
     (clara.jaid::happened browser '(:pointer 5 4 1))
     (check 0 (clara.jaid::browser-picked browser))
+    ;; Ctrl with an arrow (issue #705) is the arrow in Jaid, as in every window that gives it no meaning of its own.
+    (check '(1 0) (list (progn (clara.jaid::happened browser (list :key (+ clara.input:+control+ clara.input:+down+)))
+                               (clara.jaid::browser-picked browser))
+                        (progn (clara.jaid::happened browser (list :key (+ clara.input:+control+ clara.input:+up+)))
+                               (clara.jaid::browser-picked browser))))
     ;; The wheel of a mouse moves the line that is picked, as the arrows do (Julio's issue #134): a line down
     ;; for a step towards the hand, and no further than the list goes.
     (clara.jaid::happened browser '(:wheel -1))
@@ -18710,9 +19740,10 @@
                                                            ("2:/" :bytes 34603008) ("12:/" :bytes 2048 :current t)
                                                            ("123:/" :bytes 100 :read-only t) ("1234:/")))))
          (mapcar (lambda (name) (clara.jaid::row-text browser name)) '("1:/" "2:/" "12:/" "123:/" "1234:/"))))
-;; One volume, or none that is known: nothing is above its first directory.
+;; One volume: the list of the volumes is above its first directory, as on a machine with more (issue
+;; #194). None that is known: nothing is.
 (clara.host:set-volumes '(("1:/" :bytes 1069547520 :started-from t :current t)))
-(check '("/" "1:/" "1:/") (mapcar #'clara.jaid::above '("/" "1:/" "1:/clara/")))
+(check '("" "" "1:/") (mapcar #'clara.jaid::above '("/" "1:/" "1:/clara/")))
 (clara.host:set-volumes nil)
 (check '("/" nil "/a.txt" t) (list (clara.jaid::above "/") (clara.jaid::volume-of "/a.txt") (clara.jaid::whole-name "/a.txt")
                                    (clara.jaid::same-volume-p "/a.txt" "/home/")))
@@ -18770,7 +19801,7 @@
     (check '((("../" "sub/" "b.txt" "c.txt") 3) "renamed c to c.txt")
            (list (browser-state browser) (clara.jaid::browser-message browser)))
     ;; Its own name is nothing to do. A name that another file has is not taken, nor one
-    ;; with a slash in it; and a directory is not renamed from here.
+    ;; with a slash in it. The way up is not renamed, and a directory is (issue #527).
     (typed 14 13)
     (check '(nil nil) (list (asks) (clara.jaid::browser-message browser)))
     (typed 14 8 8 8 8 8 "b.txt" 13)
@@ -18780,9 +19811,20 @@
     (check '("a name has no / in it: Ctrl-X and Ctrl-V move a file to another directory" t)
            (list (clara.jaid::browser-message browser) (and (probe-file (concatenate 'string place "c.txt")) t)))
     (typed clara.input:+home+ 14)
-    (check '("a directory is not renamed from here" nil) (list (clara.jaid::browser-message browser) (asks)))
+    (check '(nil nil) (list (clara.jaid::browser-message browser) (asks)))
     (typed clara.input:+down+ 14)
-    (check '("a directory is not renamed from here" nil) (list (clara.jaid::browser-message browser) (asks)))
+    (check '(nil "rename sub/ to: sub_") (list (clara.jaid::browser-message browser) (asks)))
+    (typed 8 8 8 "box" 13)
+    (check (list '(("../" "box/" "b.txt" "c.txt") 1) "renamed sub/ to box/" nil "inner
+")
+           (list (browser-state browser) (clara.jaid::browser-message browser)
+                 (probe-file (concatenate 'string place "sub/")) (scratch-text "names/box/inner.txt")))
+    (typed 14 8 8 8 "c.txt" 13)
+    (check (list (concatenate 'string "there is " place "c.txt already") '(("../" "box/" "b.txt" "c.txt") 1))
+           (list (clara.jaid::browser-message browser) (browser-state browser)))
+    (typed 14 8 8 8 "sub" 13)
+    (check '((("../" "sub/" "b.txt" "c.txt") 1) "renamed box/ to sub/")
+           (list (browser-state browser) (clara.jaid::browser-message browser)))
     ;; An answer that the row has no room for shows its end.
     (typed clara.input:+end+ 14 " and a name that is longer")
     (check '("t and a name that is longer_" 0) (list (asks) (browser-wrong browser)))
@@ -18843,7 +19885,7 @@ second
            (list (said b 22 121) (scratch-text "two/a.txt") (scratch-text "one/a.txt") (browser-state b) (browser-wrong b)))
     ;; Where the file is itself, where a directory has its name, and where the list is of the volumes, nothing
     ;; is put; nor is a directory, or what is no file's name, or nothing.
-    (check '("one/a.txt is there already" "there is a directory two/Zed/" "a directory is not copied from here"
+    (check '("one/a.txt is there already" "there is a directory two/Zed/" "there is one/Zed already"
              "there is no file two/none.txt" "there is no file (a form" "nothing was copied that could be put here")
            (list (said a 22) (progn (browser-keys a clara.input:+end+ 3) (said b 22))
                  (progn (copied "two/Zed/") (said a 22)) (progn (copied "two/none.txt") (said a 22))
@@ -18875,9 +19917,9 @@ second
                  (probe-file "two/b.txt") (scratch-text "one/sub/b.txt") clara.jaid::*cut* (browser-state a) (browser-wrong a)))
     (check '("there is no file two/b.txt" (("../" "Zed/" "a.txt" "b.txt" "inner.txt") 3) (("../" "Zed/" "a.txt" "inner.txt") 0))
            (list (said a 22) (browser-state b) (progn (browser-keys b 18) (browser-state b))))
-    ;; A directory is not moved. And what was cut is copied, and not moved, once something else was copied
-    ;; after it, here or in another program.
-    (check '("a directory is not moved from here" nil "cut two/inner.txt: Ctrl-V moves it" "copied one/sub/b.txt" nil
+    ;; A directory is cut as a file is (issue #188). And what was cut is copied, and not moved, once something
+    ;; else was copied after it, here or in another program.
+    (check '("cut two/Zed/: Ctrl-V moves it" "two/Zed/" "cut two/inner.txt: Ctrl-V moves it" "copied one/sub/b.txt" nil
              "copied one/sub/b.txt to two/b.txt" t)
            (list (said b clara.input:+down+ 24) clara.jaid::*cut* (said b clara.input:+end+ 24) (said a 3) clara.jaid::*cut*
                  (said b 22) (and (probe-file "one/sub/b.txt") t)))
@@ -18915,8 +19957,8 @@ second
     (check '("moved one/Zed to one/sub/Zed" (("../" "sub/" "a.txt") 2) nil nil t 0)
            (list (clara.jaid::status a) (browser-state a) (clara.jaid::browser-carrying a) (probe-file "one/Zed")
                  (and (probe-file "one/sub/Zed") t) (browser-wrong a)))
-    ;; On the way up of a volume's first directory there is no directory to put it into; a directory is not
-    ;; carried; and a text that is no file's name is said to be none.
+    ;; On the way up of a volume's first directory there is no directory to put it into; a directory is
+    ;; carried, and does not go into itself (issue #188); and a text that is no file's name is said to be none.
     (browser-pointer b 20 37 1)
     (browser-pointer b 30 37 1)
     (browser-events b)
@@ -18928,11 +19970,12 @@ second
     (browser-pointer a 20 21 1)
     (browser-pointer a 30 21 1)
     (browser-events a)
-    (check '("a directory is not carried from here" nil nil) (list (clara.jaid::status a) (clara.jaid::browser-carrying a)
-                                                                  (fifth clara.windows::*held*)))
+    (check '("carrying one/sub/" "one/sub/" "one/sub/") (list (clara.jaid::status a) (clara.jaid::browser-carrying a)
+                                                             (fifth clara.windows::*held*)))
     (browser-pointer a 30 21 0)
     (browser-events a)
-    (check '((("../" "sub/" "a.txt") 1) "one/") (list (browser-state a) (clara.jaid::browser-directory a)))
+    (check '((("../" "sub/" "a.txt") 1) "one/" "one/sub/ does not go into itself")
+           (list (browser-state a) (clara.jaid::browser-directory a) (clara.jaid::status a)))
     (clara.jaid::happened b '(:drop 5 5 "no such thing"))
     (check '("there is no file no such thing" 0 0 0) (list (clara.jaid::status b) (browser-wrong a) (browser-wrong b) (wrong-pixels)))
     (clara.jaid::happened b (list :drop 5 70 (format nil "one/sub/inner.txt~%and a second line")))   ; a name, to the end of its line
@@ -18983,6 +20026,120 @@ second
          (list (clara.jaid::look-at-volumes a) (clara.jaid::browser-directory a) (clara.jaid::status a)
                (clara.windows:window-title (clara.jaid::browser-window a))))
   (clara.windows:close-window (clara.jaid::browser-window a)))
+(clara.host:set-volumes nil)
+;;; Jaid moves a file on its own volume by its entry (issue #526), copies and
+;;; moves a directory with all that is in it, and renames one (issues #188
+;;; and #527), and a window that changes a directory tells the other windows
+;;; of Jaid, which read theirs again when they list it (issue #192). Each
+;;; browser takes what happened to its window as its thread would, by
+;;; BROWSER-EVENTS. COPY-FILE and COPY-DIRECTORY are counted: a move on one
+;;; volume calls neither.
+(write-scratch "p4one/a.txt" "a")
+(write-scratch "p4one/b.txt" "b")
+(write-scratch "p4one/box/top.txt" "top")
+(write-scratch "p4one/box/in/deep.txt" "deep")
+(write-scratch "p4two/b.txt" "another b")
+(new-desk :width 700 :height 300)
+(clara.host:set-volumes '(("p4one/" :bytes 1048576 :started-from t :current t) ("p4two/" :bytes 2048)))
+(let* ((*default-pathname-defaults* (pathname *scratch*))
+       (a (clara.jaid::open-browser "p4one/" :columns 30 :rows 5 :x 10 :y 40))
+       (b (clara.jaid::open-browser "p4two/" :columns 30 :rows 5 :x 260 :y 40))
+       (c (clara.jaid::open-browser "p4one/box/" :columns 36 :rows 5 :x 10 :y 160))
+       (files 0) (directories 0)
+       (copy-file #'clara:copy-file) (copy-directory #'clara:copy-directory))
+  (flet ((said (browser &rest codes)
+           (apply #'browser-keys browser codes)
+           (clara.jaid::status browser))
+         (picked (browser name)
+           (clara.jaid::pick browser (position name (clara.jaid::browser-names browser) :test #'string=))
+           browser)
+         (copies ()
+           (list files directories)))
+    (setf (symbol-function 'clara:copy-file) (lambda (from to) (incf files) (funcall copy-file from to))
+          (symbol-function 'clara:copy-directory) (lambda (from to) (incf directories) (funcall copy-directory from to))
+          clara.jaid::*remove-directory* (lambda (place) (sb-ext:delete-directory place)))
+    (unwind-protect
+         (progn
+           ;; A file that is cut and put on its own volume is renamed. The window that it went from lists the
+           ;; directory again once it takes what happened.
+           (check '("cut p4one/a.txt: Ctrl-V moves it" "moved p4one/a.txt to p4one/box/a.txt" (0 0) nil "a
+" (("../" "in/" "a.txt" "top.txt") 2) (("../" "box/" "a.txt" "b.txt") 2) (("../" "box/" "b.txt") 2) 0 0)
+                  (list (said (picked a "a.txt") 24) (said c 22) (copies) (probe-file "p4one/a.txt")
+                        (scratch-text "p4one/box/a.txt") (browser-state c) (browser-state a)
+                        (progn (browser-events a) (browser-state a)) (browser-wrong a) (browser-wrong c)))
+           ;; In the place of a file of its name: after y, that file is deleted, and the file renamed.
+           (write-scratch "p4one/box/b.txt" "the old b")
+           (check '("cut p4one/b.txt: Ctrl-V moves it" "moved p4one/b.txt to p4one/box/b.txt" (0 0) nil "b
+" (("../" "in/" "a.txt" "b.txt" "top.txt") 3))
+                  (list (said (picked a "b.txt") 24) (progn (browser-keys c 22) (said c 121)) (copies)
+                        (probe-file "p4one/b.txt") (scratch-text "p4one/box/b.txt") (browser-state c)))
+           ;; A directory that is copied to another volume, with all that is in it, a file at a time.
+           (browser-events a)
+           (check '("copied p4one/box/" "copied p4one/box/ to p4two/box/" (4 1) (("../" "box/" "b.txt") 1)
+                    ("a
+" "b
+" "top
+" "deep
+") t)
+                  (list (said (picked a "box/") 3) (said b 22) (copies) (browser-state b)
+                        (mapcar #'scratch-text '("p4two/box/a.txt" "p4two/box/b.txt" "p4two/box/top.txt" "p4two/box/in/deep.txt"))
+                        (and (probe-file "p4one/box/in/deep.txt") t)))
+           ;; One that moves to another volume is copied, and then taken away from its innermost directory out.
+           (browser-keys (picked c "in/") 13)
+           (check '("cut p4two/box/: Ctrl-V moves it" "moved p4two/box/ to p4one/box/in/box/" (8 2) nil
+                    (("../" "box/" "deep.txt") 1) (("../" "b.txt") 1) "deep
+")
+                  (list (said (picked b "box/") 24) (said c 22) (copies) (probe-file "p4two/box/") (browser-state c)
+                        (progn (browser-events b) (browser-state b)) (scratch-text "p4one/box/in/box/in/deep.txt")))
+           ;; A directory gets another name with Ctrl-N, which begins as its name without the slash; and it
+           ;; moves on its own volume by its entry, also with what is in it.
+           (check '("rename box/ to: box_" "renamed box/ to crate/" (("../" "crate/" "deep.txt") 1))
+                  (list (said (picked c "box/") 14) (apply #'said c 8 8 8 (append (map 'list #'char-code "crate") '(13)))
+                        (browser-state c)))
+           (check '("p4one/box/ does not go into itself" "cut p4one/box/in/crate/: Ctrl-V moves it"
+                    "moved p4one/box/in/crate/ to p4one/crate/" (8 2) (("../" "box/" "crate/") 2) (("../" "deep.txt") 1)
+                    "top
+" "a directory is not deleted from here")
+                  (list (progn (browser-keys (picked a "box/") 24) (said c 22)) (said (picked c "crate/") 24) (said a 22)
+                        (copies) (browser-state a) (progn (browser-events c) (browser-state c))
+                        (scratch-text "p4one/crate/top.txt") (said a 127)))
+           (check '(0 0 0 0) (list (browser-wrong a) (browser-wrong b) (browser-wrong c) (wrong-pixels))))
+      (setf (symbol-function 'clara:copy-file) copy-file
+            (symbol-function 'clara:copy-directory) copy-directory
+            clara.jaid::*remove-directory* #'clara.jaid::remove-directory)
+      (dolist (browser (list a b c))
+        (clara.windows:close-window (clara.jaid::browser-window browser))))))
+;; COPY-DIRECTORY refuses a copy into the directory itself, or into a
+;; directory in it, also one that is not there yet, as RENAME-FILE does for
+;; a move (issue #188, second round); a directory beside it of a longer name
+;; is no such place.
+(write-scratch "p4copy/box/in/a.txt" "a")
+(let ((*default-pathname-defaults* (pathname *scratch*)))
+  (check '("p4copy/box is a directory, and cannot be copied into itself or into a directory in it"
+           "p4copy/box is a directory, and cannot be copied into itself or into a directory in it"
+           "p4copy/box is a directory, and cannot be copied into itself or into a directory in it"
+           "p4copy/boxes/" "a
+" nil)
+         (list (said-refusing (lambda () (clara:copy-directory "p4copy/box/" "p4copy/box/again/")))
+               (said-refusing (lambda () (clara:copy-directory "p4copy/box" "p4copy/box/in/new/deeper")))
+               (said-refusing (lambda () (clara:copy-directory "p4copy/box/" "p4copy/BOX/in/x/")))
+               (clara:copy-directory "p4copy/box" "p4copy/boxes") (scratch-text "p4copy/boxes/in/a.txt")
+               (probe-file "p4copy/box/again/"))))
+
+;; A machine with one volume has the way up to the list of the volumes too
+;; (issue #194), and that list has the one volume.
+(clara.host:set-volumes '(("p4one/" :bytes 1048576 :started-from t :current t)))
+(let* ((*default-pathname-defaults* (pathname *scratch*))
+       (a (clara.jaid::open-browser "p4one/" :columns 40 :rows 4 :x 10 :y 40)))
+  (check '((("../" "box/" "crate/") 0) (("p4one/") 0) "1 volume: Enter opens" "Jaid" 0)
+         (list (browser-state a) (progn (browser-keys a 8) (browser-state a)) (clara.jaid::status a)
+               (clara.windows:window-title (clara.jaid::browser-window a))
+               (browser-wrong a '("p4one/ 1 MiB, the system's, / is here"))))
+  (clara.windows:close-window (clara.jaid::browser-window a)))
+;; A volume that answers to a label says so in the list (issue #187), and one without says what it said.
+(check '("33 MiB, called WORK, cannot be written" "33 MiB")
+       (list (clara.jaid::volume-words '(:bytes 34603008 :label "WORK" :read-only t))
+             (clara.jaid::volume-words '(:bytes 34603008))))
 (clara.host:set-volumes nil)
 ;; Another size (Julio's issue #99). The editor's window takes the size that
 ;; it is wished to have: the text's part has the cells that there is room
@@ -20973,6 +22130,43 @@ second
        (list (on-disk *machine-disk* "/home/history.txt") (in-order-p *machine-disk*)))
 (setf (clara.terminal:history) nil)
 (check "" (on-disk *machine-disk* "/home/history.txt"))
+
+;;; How a typed line goes into /home/history.txt: at the end of the file, or with the whole file when
+;;; the file is not as this start last wrote it (#707).
+
+;; How often FUNCTION adds to the end of a file (CLARA.FAT::ADD-TO-FILE) and writes a whole file
+;; (CLARA.FAT::WRITE-COUNTED): a list of the two counts.
+(defun history-writes (function)
+  (let* ((counts (list 0 0)) (names '(clara.fat::add-to-file clara.fat::write-counted))
+         (were (mapcar #'symbol-function names)))
+    (loop for name in names for was in were for place on counts
+          do (let ((was was) (place place))
+               (setf (symbol-function name) (lambda (&rest arguments) (incf (car place)) (apply was arguments)))))
+    (unwind-protect (funcall function)
+      (loop for name in names for was in were
+            do (setf (symbol-function name) was)))
+    counts))
+
+;; The first line of a start writes the whole file, and each line after it goes at the end. A file that
+;; another program wrote is written whole once more, with its text and the line, and the line after
+;; that goes at the end again. Setting the lines writes the whole file, and the next line goes at the end.
+(setq clara.terminal::*history* nil)
+(one-disk (machine-tree))
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)
+(check '((0 1) (2 0)) (list (history-writes (lambda () (clara.terminal::remember "one")))
+                            (history-writes (lambda ()
+                                              (clara.terminal::remember "two")
+                                              (clara.terminal::remember "three")))))
+(check (format nil "one~%two~%three~%") (on-disk *machine-disk* "/home/history.txt"))
+(clara.system::write-text "/home/history.txt" (format nil "edited~%"))
+(check '((1 1) (1 0)) (list (history-writes (lambda () (clara.terminal::remember "four")))
+                            (history-writes (lambda () (clara.terminal::remember "five")))))
+(check (format nil "edited~%four~%five~%") (on-disk *machine-disk* "/home/history.txt"))
+(check '((0 1) (1 0)) (list (history-writes (lambda () (setf (clara.terminal:history) (list "b" "a"))))
+                            (history-writes (lambda () (clara.terminal::remember "c")))))
+(check (list (format nil "a~%b~%c~%") t) (list (on-disk *machine-disk* "/home/history.txt") (in-order-p *machine-disk*)))
+(setf (clara.terminal:history) nil)
 
 ;; What the window manager's two functions take out of the launcher's list
 ;; goes out of the file as well, whichever form put it there and in
@@ -25539,7 +26733,8 @@ second
   (events 0) (event-count 0) (event-at 0) (event-cycle 1)
   pending                   ; it has interrupted, and was not told yet that the events were taken
   (slots (make-array 256 :initial-element nil))
-  history)                  ; what the driver had it do, the last first
+  history                   ; what the driver had it do, the last first
+  after-read)               ; (port . function): the function is called once, right after a read of that port
 
 (defun own-memory-p (address bytes)
   (let ((index (- address clara.host:+memory-base+)))
@@ -25944,7 +27139,11 @@ second
         ((< offset #x1000)
          (let ((port (floor (- offset #x440) 16)))
            (if (and (zerop (mod offset 16)) (< port (length (xhc-ports xhc))))
-               (uport-status (aref (xhc-ports xhc) port))
+               (let ((status (uport-status (aref (xhc-ports xhc) port))) (after (xhc-after-read xhc)))
+                 (when (and after (= (car after) (1+ port)))
+                   (setf (xhc-after-read xhc) nil)
+                   (funcall (cdr after)))
+                 status)
                0)))
         ((< offset #x2000)
          (case (- offset #x1000)
@@ -27287,6 +28486,27 @@ second
                  (usb-plug *xhc* 2 keyboard)
                  (eventually (lambda () (= (length (clara.input:devices)) 2)))))
   (check '("a mouse" "a keyboard") (mapcar #'clara.input::input-kind (clara.input:devices))))
+
+;;; A change that comes between the read of a port and the write that takes back what the read
+;;; showed (#715).
+
+;; Something else changes at the port of the keyboard, and the mouse is put in right after the
+;; controller's thread has read that port for it: the write takes back only the change that the
+;; read showed, so the plug stays said, and the look for its event finds the mouse.
+(let ((keyboard (usb-keyboard)) (mouse (usb-mouse)))
+  (new-usb (list keyboard))
+  (check-said (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0001 Made-up Keyboard~@
+                           usb: a device at 00:02.0 port 1: 0627:0001 Made-up Mouse~@
+                           input: 00:02.0 port 1 is a mouse, Made-up Mouse~%")
+              (said-by-all (lambda ()
+                             (sb-thread:with-recursive-lock (*usb-lock*)
+                               (let ((uport (aref (xhc-ports *xhc*) 0)))
+                                 (setf (xhc-after-read *xhc*) (cons 1 (lambda () (usb-plug *xhc* 1 mouse)))
+                                       (uport-status uport) (logior (uport-status uport) (ash 1 18)))
+                                 (xhc-event *xhc* (ash 1 24) (ash 1 24) (ash 34 10))))
+                             (eventually (lambda ()
+                                           (equal (mapcar #'clara.input::input-kind (clara.input:devices)) '("a mouse")))))))
+  (check nil (xhc-after-read *xhc*)))
 
 ;; More reports than a ring holds: the driver's ring of what it asks, and
 ;; the controller's of what it says, go round, and no move is lost.
@@ -32047,6 +33267,15 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
          (list (ares-state view) (ares-keys view) (ares-unruly view) (screen-wrong view) *ares-asked*
                (clara.draw:surface-width (clara.windows:window-surface window))
                (clara.draw:surface-height (clara.windows:window-surface window)) (clara.ares::area view)))
+  ;; The page names the keys, Ctrl-Left among them, and each of its rows fits the window, beside the bar.
+  (let ((pieces (loop for line across (clara.ares::page-lines (clara.ares::view-page view))
+                      append (clara.ares::line-pieces line))))
+    (check '(t t t)
+           (list (and (find "Ctrl-Left" pieces :key #'clara.ares::piece-text :test (lambda (words text) (and (stringp text) (search words text)))) t)
+                 (and (find "Alt-Left" pieces :key #'clara.ares::piece-text :test (lambda (words text) (and (stringp text) (search words text)))) t)
+                 (every (lambda (piece) (<= (+ (clara.ares::piece-x piece) (clara.ares::piece-width piece))
+                                            (- 300 clara.ares::+bar+)))
+                        pieces))))
   ;; Ctrl-L asks for an address, which is typed where the address stands, and Enter goes there: the page is asked for
   ;; over HTTPS whatever was typed, and the window is called by the page's title.
   (check '(0 nil 0) (ares-keys view 12 112 97 103))
@@ -32114,7 +33343,13 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                    (ares-keys view 8) (ares-keys view 8) (ares-state view) (ares-keys view 8) (clara.ares::below-words view) *ares-asked*))
       (check (list (list left-at nil 0) (list left-at nil 0) '("https://pages.test/dir/long.html" "Ares - Long" "20 links"))
              (list (ares-keys view (+ clara.input:+alt+ clara.input:+right+)) (ares-keys view clara.input:+left+ clara.input:+right+ 65 clara.input:+f1+)
-                   (ares-state view))))
+                   (ares-state view)))
+      ;; Ctrl and the left arrow go back as well (issue #705), and Ctrl with another arrow is that arrow.
+      (check (list '(0 nil 0) '("about:ares" "Ares" "2 links") (list left-at nil 0) (list left-at nil 0)
+                   '("https://pages.test/dir/long.html" "Ares - Long" "20 links"))
+             (list (ares-keys view (+ clara.input:+control+ clara.input:+left+)) (ares-state view)
+                   (ares-keys view (+ clara.input:+alt+ clara.input:+right+))
+                   (ares-keys view (+ clara.input:+control+ clara.input:+right+)) (ares-state view))))
     ;; Once the window has gone somewhere else from a page that it went back to, there is nothing to go on to.
     (check '(("https://pages.test/dir/other.html" "Ares - Other" "1 link") ("https://pages.test/dir/long.html" "Ares - Long" "20 links")
              ("https://pages.test/root.html" "Ares - https://pages.test/root.html" "no links") "there is no page to go on to"
@@ -32878,6 +34113,12 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
              (list (lengths (make-string 150 :initial-element #\a) (make-string 150 :initial-element #\b))
                    (lengths (make-string 49 :initial-element #\a) (make-string 200 :initial-element #\b))
                    (clara.violet::base64 (clara.violet::octets (format nil "a~Ca~C€𝄞" (code-char 0) (code-char 0)))))))
+    ;; A line with a password goes out with CLARA.NET:*SECRET*, and another line without it (#703).
+    (let ((marks nil))
+      (violet-link client (lambda (text) (push clara.net:*secret* marks) text))
+      (clara.violet::send client (copy-seq "PASS :word") t)
+      (clara.violet::send client "NICK clara")
+      (check '(t nil) (reverse marks)))
     ;; An empty password: no PASS, and no sign-in.
     (typed "/connect -p irc.test" 13 13 13)
     (check '(("with no password, Violet sends none to the server"
@@ -32885,6 +34126,20 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
               "Violet connects to irc.test at the port 6697, with TLS") nil nil nil)
            (list (violet-lines client nil 3) (clara.violet::client-pass client)
                  (clara.violet::client-account client) (clara.violet::client-secret client)))
+    ;; Escape gives up the /connect (#702), at the question for the password of the server and at the one for
+    ;; the account after it. Violet says so in one line, keeps the link that it has, and overwrites the passwords.
+    (let ((link (clara.violet::client-link client)) (pass nil))
+      (check '("you gave up the /connect: Violet does not connect to irc.test" nil nil t ("" 0) t)
+             (list (progn (typed "/connect -p irc.test" 13 "abc" 27) (car (violet-lines client nil 1)))
+                   (clara.violet::client-questions client) (clara.violet::client-pending client)
+                   (eq link (clara.violet::client-link client)) (typed) (blank (clara.violet::client-hidden client))))
+      (typed "/connect -p irc.test" 13 "let me in" 13 "s3cret")
+      (setq pass (nth 3 (clara.violet::client-pending client)))
+      (check '("let me in" "you gave up the /connect: Violet does not connect to irc.test" nil nil t ("" 0) t t)
+             (list (copy-seq pass) (progn (typed 27) (car (violet-lines client nil 1)))
+                   (clara.violet::client-questions client) (clara.violet::client-pending client)
+                   (eq link (clara.violet::client-link client)) (typed) (blank (clara.violet::client-hidden client))
+                   (blank pass))))
     (typed "/account" 13)
     (check '(nil "there is no account now: /connect does not sign in with SASL") (list clara.violet:*account* (car (violet-lines client nil 1))))
     ;; CTCP: Violet answers PING with the same text and VERSION, one request each second at most. TIME is answered
@@ -33043,6 +34298,41 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                          always (search (format nil ":line ~D of" i) line))
                    (progn (write-line "QUIT" stream) (read-line stream))
                    (read-line stream nil)))))
+  (check t (settled pages)))
+
+;;; A text with a secret in it goes over a connection: TLS and the network write zeros over their copies
+;;; of its bytes (#703).
+
+;; With CLARA.NET:*SECRET*, the plain bytes of the text are in no memory of the machine once the
+;; connection has the record, the record that TLS made of them is zeros, and so are the bytes that the
+;; connection kept until the server said that it has them. A text without the mark is left as it was.
+(irc-network)
+(said-by #'clara.net:up)
+(let ((pages (clara.host:allocated-pages)))
+  (labels ((at (address count)
+             (let ((index (- address clara.host:+memory-base+)))
+               (subseq clara.host::*memory* index (+ index count))))
+           (zeros (address count) (every #'zerop (at address count)))
+           (found (text) (and (search (octets text) clara.host::*memory*) t)))
+    (clara.net:with-connection (stream "releases.test" 6697 :secure t)
+      (let* ((connection (find-if #'clara.net::connection-secure (clara.net::card-connections clara.net::*card*)))
+             (record (+ (clara.tls::session-page (clara.net::connection-secure connection)) clara.tls::+out+))
+             (end (format nil "~C~C" (code-char 13) (code-char 10)))
+             (secret (concatenate 'string "PASS :hunter2-sekret" end)))
+        (check '(nil t)
+               (progn (let ((clara.net:*secret* t))
+                        (write-string secret stream))
+                      (list (found "hunter2-sekret") (zeros record (+ (length secret) 22)))))
+        (check '(t 0 t)
+               (list (eventually (lambda () (= 0 (clara.net::connection-out-held connection))))
+                     (clara.net::connection-secret connection)
+                     (zeros (clara.net::connection-out connection) (+ (length secret) 22))))
+        (write-string (concatenate 'string "LENGTH abc" end) stream)
+        (check '(t nil) (list (found "LENGTH abc") (zeros record 20)))
+        (check '(t t nil)
+               (list (and (search "3 characters" (read-line stream)) t)
+                     (eventually (lambda () (= 0 (clara.net::connection-out-held connection))))
+                     (zeros (clara.net::connection-out connection) 20))))))
   (check t (settled pages)))
 
 ;; Violet itself, launched with a server: it connects with TLS, says who it

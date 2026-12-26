@@ -431,7 +431,7 @@
 
 (defun happened (panel event)
   (case (car event)
-    (:key (key panel (cadr event)))
+    (:key (key panel (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
     (:pointer (point panel (cadr event) (caddr event) (cadddr event)))
     ;; The wheel of a mouse (Julio's issue #134): the setting that is picked goes one up for each step away
     ;; from the hand, as with the arrow. A heading is passed over.

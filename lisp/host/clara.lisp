@@ -23,7 +23,7 @@
            "JOIN-THREAD" "DESTROY-THREAD" "INTERRUPT-THREAD" "THREAD-YIELD"
            "MAKE-LOCK" "ACQUIRE-LOCK" "RELEASE-LOCK" "WITH-LOCK-HELD"
            "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
-           "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE"
+           "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE" "COPY-DIRECTORY"
            "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
            "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER" "WITH-STANDARD-READER"
            "*MODULE-PROVIDER-FUNCTIONS*" "NAME-CONFLICT" "RESOLVE-CONFLICT"))
@@ -92,8 +92,19 @@
                                *threads*))
     (cons *this-thread* (remove *this-thread* (copy-list *threads*)))))
 
+;; What a new thread runs of its function, as on a kernel (lisp/boot.lisp).
+(defvar %thread-start nil)
+
+;; A thread that the system makes for itself, as on a kernel (lisp/boot.lisp).
+(defvar %own nil)
+
+(defun %own-thread (function &key name)
+  (let ((%own t))
+    (make-thread function :name name)))
+
 (defun make-thread (function &key name)
-  (let ((thread (%make-thread :name name)))
+  (let ((thread (%make-thread :name name))
+        (function (if %thread-start (funcall %thread-start function) function)))
     (sb-thread:with-mutex (*threads-lock*)
       (push thread *threads*))
     (setf (thread-native thread)
@@ -329,6 +340,46 @@
             (write-sequence bytes out :end count))))))
   to)
 
+;; COPY-DIRECTORY as lisp/boot.lisp has it: a directory of the name TO
+;; that holds what the directory FROM holds, with all that is in it, a file
+;; at a time. The names of all that is in FROM are taken first. A TO in
+;; FROM itself or in a directory in it is refused, by the truenames. The
+;; files are the host's.
+(defun copy-directory (from to)
+  (flet ((as-directory (name)
+           (if (char= (char name (1- (length name))) #\/) name (concatenate 'string name "/")))
+         (plain (name)
+           (string-right-trim "/" name)))
+    (let* ((from (as-directory (namestring from))) (to (as-directory (namestring to)))
+           (found (probe-file (plain from))) (names nil))
+      (cond ((null found) (error "there is no directory ~A" from))
+            ((pathname-name found) (error "~A is a file, and not a directory" (plain from)))
+            ((probe-file (plain to)) (error "there is ~A already" (plain to))))
+      (let ((above (plain to)) (there nil) (own (namestring found)))
+        (loop
+          (setq above (plain (directory-namestring (pathname above)))
+                there (and (plusp (length above)) (probe-file (as-directory above))))
+          (when (or there (zerop (length above)) (string= above "/"))
+            (return)))
+        (setq there (if there (namestring there) ""))
+        (when (and (<= (length own) (length there)) (string-equal own there :end2 (length own)))
+          (error "~A is a directory, and cannot be copied into itself or into a directory in it" (plain from))))
+      (labels ((walk (part)
+                 (dolist (path (directory (concatenate 'string from part "*.*")))
+                   (let ((own (concatenate 'string part
+                                           (if (pathname-name path)
+                                               (file-namestring path)
+                                               (concatenate 'string (car (last (pathname-directory path))) "/")))))
+                     (push own names)
+                     (unless (pathname-name path)
+                       (walk own))))))
+        (walk ""))
+      (ensure-directories-exist to)
+      (dolist (name (reverse names) to)
+        (if (char= (char name (1- (length name))) #\/)
+            (ensure-directories-exist (concatenate 'string to name))
+            (copy-file (concatenate 'string from name) (concatenate 'string to name)))))))
+
 ;; SAVE-IMAGE as lisp/boot.lisp has it: the heap goes into a file, by way
 ;; of the file system that is there. The heap of this machine is whatever a
 ;; test says it is (CLARA.HOST:SET-HEAP-IMAGE).
@@ -428,6 +479,25 @@
 
 (defun backtrace ()
   *calls*)
+
+;; Where each of those calls is, for the debugger's look at its variables
+;; (cl::%call-places and the three after it on a kernel). Here a place is
+;; what a test says, an association list of each variable's name and what
+;; it holds, :UNBOUND for no value yet; NIL is a call without variables.
+(defvar *places* nil)
+
+(defun host-call-places ()
+  (or *places* (make-list (length *calls*))))
+
+(defun host-call-variables (place)
+  (loop for entry in place for number from 0 collect (cons (car entry) number)))
+
+(defun host-call-variable (place number)
+  (let ((value (cdr (nth number place))))
+    (if (eq value :unbound) (values nil nil) (values value t))))
+
+(defun host-set-call-variable (place number value)
+  (setf (cdr (nth number place)) value))
 
 ;; The two that read as READ-FROM-STRING does and do not evaluate a form
 ;; after #. as it does (lisp/boot.lisp). SBCL's reader is told what such a

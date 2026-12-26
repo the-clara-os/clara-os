@@ -104,6 +104,14 @@ $(BUILD)/system.name: FORCE
 	@[ "$$(cat $@ 2> /dev/null)" = "$(SYSTEM)" ] || echo "$(SYSTEM)" > $@
 FORCE:
 
+# The systems that the boots of `make test` take from a second disk. Their
+# kernels and the objects of their names are made by a rule that names
+# each of them, so they are not intermediate files: make keeps them, and
+# makes again one that is gone. When make deleted them at the end of a run,
+# as it does intermediate files, GNU make 3.81 with -j looked at
+# build/system-other/stamp without end and started nothing (issue #710).
+OTHERS := other broken
+
 # $(1) arch  $(2) clang target  $(3) extra CFLAGS  $(4) EFI file name  $(5) lld machine
 define ARCH_RULES
 $(1)_OBJS := $$(patsubst kernel/%,$(BUILD)/$(1)$(KIND)/%.o,$$(basename $(COMMON_SRCS) $$(wildcard kernel/arch/$(1)/*.c kernel/arch/$(1)/*.S)))
@@ -119,7 +127,7 @@ $(BUILD)/$(1)$(KIND)/system-%.o: kernel/system.c $(HEADERS) $(BUILD)/system.name
 $(ESP)/$(4): $$($(1)_OBJS) $(BUILD)/$(1)$(KIND)/system-$(SYSTEM).o
 	@mkdir -p $$(dir $$@)
 	$(LD) $(LDFLAGS) /machine:$(5) /out:$$@ $$^
-$(BUILD)/system-%/esp/EFI/BOOT/$(4): $$($(1)_OBJS) $(BUILD)/$(1)$(KIND)/system-$(VERSION)-%.o
+$(foreach other,$(OTHERS),$(BUILD)/system-$(other)/esp/EFI/BOOT/$(4)): $(BUILD)/system-%/esp/EFI/BOOT/$(4): $$($(1)_OBJS) $(BUILD)/$(1)$(KIND)/system-$(VERSION)-%.o
 	@mkdir -p $$(dir $$@)
 	$(LD) $(LDFLAGS) /machine:$(5) /out:$$@ $$^
 all: $(ESP)/$(4)
@@ -583,7 +591,8 @@ define AFTER_AARCH64
 	NAME=manual-again DISK=$(BUILD)/boot-manual.img WORK=$(BUILD)/work-manual.img SESSION=$(BUILD)/manual-again.txt \
 		EXPECT='^lisp: the heap is an image;;^lisp:   of the functions .* and 0 are walked' \
 		tools/boottest.sh aarch64 -machine gic-version=3
-	NAME=aarch64-volumes DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/work.img SESSION=tools/volumes.txt \
+	python3 -I tools/mkdisk.py --label WORK $(BUILD)/empty $(BUILD)/work-labelled.img && \
+	NAME=aarch64-volumes DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/work-labelled.img SESSION=tools/volumes.txt \
 		EXPECT='^lisp: the heap is an image;;^files: names are looked up on the first of these volumes' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	cat tools/format.txt tools/language.txt > $(BUILD)/format-language.txt

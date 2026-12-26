@@ -351,7 +351,7 @@
             (client-asked client) nil)
       (let ((stream (link-stream link)))
         (when stream
-          (clara:make-thread (lambda () (ignore-errors (close stream))) :name "Violet closes"))))))
+          (clara::%own-thread (lambda () (ignore-errors (close stream))) :name "Violet closes"))))))
 
 ;; The connection ended, and WORDS say why.
 (defun lost (client words)
@@ -365,7 +365,8 @@
 
 ;; A line goes to the server. True when the connection took it. With
 ;; SECRET, the line has a password in it: the line and the copies that
-;; are made of it here are wiped after that.
+;; are made of it here are wiped after that, and TLS and the network
+;; write zeros over their own copies (CLARA.NET:*SECRET*).
 (defun send (client line &optional secret)
   (let* ((link (client-link client)) (stream (and link (link-stream link))) (clean nil) (out nil))
     (unwind-protect
@@ -376,7 +377,8 @@
                  out (concatenate 'string clean (string (code-char 13)) (string (code-char 10))))
            (handler-case
                (progn
-                 (write-string out stream)
+                 (let ((clara.net:*secret* secret))
+                   (write-string out stream))
                  t)
              (serious-condition (condition)
                (lost client (format nil "~A" condition))
@@ -415,7 +417,7 @@
     (add-line client (server-talk client)
               (format nil "Violet connects to ~A at the port ~D, ~A" host port
                       (if plain "without TLS: each machine on the way can read the conversation" "with TLS")))
-    (setf (link-thread link) (clara:make-thread (lambda () (read-link client link)) :name "Violet reads"))
+    (setf (link-thread link) (clara::%own-thread (lambda () (read-link client link)) :name "Violet reads"))
     link))
 
 ;;; What the server says
@@ -1170,8 +1172,23 @@
          (at (or (position (client-current client) talks) 0)))
     (show-talk client (nth (mod (+ at step) count) talks))))
 
+;; You pressed Escape while the last row asked for a password: Violet
+;; gives up the /connect, and overwrites each password that you typed for
+;; it.
+(defun give-up-connect (client)
+  (let ((pending (client-pending client)))
+    (wipe (client-hidden client))
+    (setf (client-count client) 0
+          (client-questions client) nil
+          (client-pending client) nil)
+    (wipe (nth 3 pending))
+    (wipe (nth 4 pending))
+    (add-line client (server-talk client)
+              (format nil "you gave up the /connect: Violet does not connect to ~A" (nth 0 pending)))))
+
 ;; A key while the last row asks for a password. Each character goes into
-;; HIDDEN, which has room for 300, and Enter hands the password on.
+;; HIDDEN, which has room for 300, and Enter hands the password on. Escape
+;; gives up the /connect.
 (defun hidden-key (client code)
   (let ((hidden (client-hidden client)) (count (client-count client)))
     (flet ((add (character)
@@ -1179,6 +1196,7 @@
                (setf (char hidden (client-count client)) character
                      (client-count client) (1+ (client-count client))))))
       (cond ((or (= code 10) (= code 13)) (password-typed client))
+            ((= code 27) (give-up-connect client))
             ((or (= code 8) (= code 127))
              (when (> count 0)
                (setf (char hidden (1- count)) #\Space
@@ -1272,7 +1290,7 @@
 
 (defun happened (client event)
   (case (car event)
-    (:key (key client (cadr event)))
+    (:key (key client (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
     ;; The wheel of a mouse moves through the lines, three rows for each step.
     (:wheel (let ((talk (client-current client)))
               (setf (talk-back talk) (max 0 (+ (talk-back talk) (* 3 (cadr event)))))))

@@ -33,7 +33,8 @@
   (:use "COMMON-LISP")
   (:export "START" "DEVICES" "POINTER" "POINTER-CHANGED" "SET-POINTER-LIMITS" "KEY-CHARACTER"
            "SEND-KEYS-TO" "SEND-POINTER-TO" "SEND-WHEEL-TO" "*REPEAT-DELAY*" "*REPEAT-INTERVAL*"
-           "+UP+" "+DOWN+" "+LEFT+" "+RIGHT+" "+HOME+" "+END+" "+PAGE-UP+" "+PAGE-DOWN+" "+INSERT+" "+F1+" "+ALT+"))
+           "+UP+" "+DOWN+" "+LEFT+" "+RIGHT+" "+HOME+" "+END+" "+PAGE-UP+" "+PAGE-DOWN+" "+INSERT+" "+F1+" "+ALT+"
+           "+CONTROL+" "PLAIN-ARROW"))
 (in-package "CLARA.INPUT")
 
 ;;; Keys
@@ -46,6 +47,9 @@
 ;;; it, an editor or the window manager: one from CHAR-CODE-LIMIT on, which
 ;;; is past the last code that a character can have. And a key that is
 ;;; typed while Alt is held has +ALT+ added to its code, whatever it is.
+;;; An arrow that is typed while Ctrl is held has +CONTROL+ added to its
+;;; code (issue #705), and each window decides what that means: a window
+;;; that gives it no meaning of its own takes it as the arrow (PLAIN-ARROW).
 
 (defconstant +up+ (+ char-code-limit 1))
 (defconstant +down+ (+ char-code-limit 2))
@@ -58,6 +62,7 @@
 (defconstant +insert+ (+ char-code-limit 9))
 (defconstant +f1+ (+ char-code-limit 32)) ; and the eleven function keys after it follow, F12 being 11 more
 (defconstant +alt+ #x200000)
+(defconstant +control+ #x400000)
 
 (defvar *plain*   "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./ *  ")
 (defvar *shifted* "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>? *  ")
@@ -69,9 +74,11 @@
 ;; Escape and Delete are the characters that ASCII has for them; Caps Lock
 ;; turns the letters round and nothing else, and Ctrl with a letter is the
 ;; control character of that letter, so that Ctrl-C is 3 here as it is
-;; there.
+;; there. Ctrl with an arrow is the arrow's code with +CONTROL+ added.
 (defun key-character (key shift control caps)
-  (cond ((= key 28) 10)
+  (cond ((and control (member key '(103 108 105 106)))
+         (+ +control+ (key-character key shift nil caps)))
+        ((= key 28) 10)
         ((= key 96) 10)
         ((= key 14) 8)
         ((= key 111) 127)
@@ -98,6 +105,16 @@
                  ((and control letter) (- plain 96))
                  ((if letter (not (eq shift caps)) shift) (char-code (char *shifted* key)))
                  (t plain))))))
+
+;; CODE, or the code of the arrow alone when CODE is an arrow with Ctrl:
+;; for a window that gives Ctrl with an arrow no meaning of its own. Alt
+;; stays in the code.
+(defun plain-arrow (code)
+  (let ((key (logandc2 code (logior +control+ +alt+))))
+    (if (and (logtest code +control+)
+             (or (= key +up+) (= key +down+) (= key +left+) (= key +right+)))
+        (logandc2 code +control+)
+        code)))
 
 ;;; The pointer
 ;;;
@@ -717,7 +734,7 @@
                   (clara.usb:listen-at interface (lambda (bytes) (usb-heard input bytes)))
                   (setq *inputs* (append *inputs* (list input)))
                   (setf (input-thread input)
-                        (clara:make-thread (lambda () (serve input (input-event input) #'take-reports))
+                        (clara::%own-thread (lambda () (serve input (input-event input) #'take-reports))
                                            :name (concatenate 'string "input " name)))
                   (format t "input: ~A is ~A, ~A~%" name kind (input-name input))))))
         (error (condition)
@@ -757,7 +774,7 @@
       (handler-case
           (let ((input (open-input pci)))
             (setq *inputs* (append *inputs* (list input)))
-            (clara:make-thread (lambda ()
+            (clara::%own-thread (lambda ()
                                  (serve input (clara.virtio:device-event (input-device input)) #'take-events))
                                :name (concatenate 'string "input " (clara.pci:location pci)))
             (format t "input: ~A is ~A, ~A~%" (clara.pci:location pci) (input-kind input) (input-name input)))

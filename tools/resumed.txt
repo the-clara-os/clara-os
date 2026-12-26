@@ -263,8 +263,10 @@ T
 ^M sendkey shift-0
 ^M sendkey ret
 (T OK OK)
+> (defun calm () (let ((clara.listener:*debugger* nil)) (busy)))       ; the window's debugger off, which Ctrl-C stops in
+CALM
 > (list 'running (clara:wait-event *seen* 60000))                       ; what never ends says in the window that it runs,
-^T (busy)
+^T (calm)
 (RUNNING T)
 > (list 'stopped (clara:wait-event *seen* 60000))                       ; and Ctrl-C stops it then: sooner, it gives the line up
 ^M sendkey ctrl-c

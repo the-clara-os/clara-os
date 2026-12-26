@@ -28,6 +28,23 @@
           (clara.unsafe:free-memory memory pages)
           (clara.unsafe:free-memory mine mine-pages)))))
 (T T T)
+> (let ((taken nil) (single nil))                                       ; and with the memory taken, but for four page
+    (unwind-protect                                                      ; frames: a piece at a time
+         (progn
+           (handler-case (loop (push (clara.unsafe:allocate-memory 32) taken)) (storage-condition () nil))
+           (handler-case (loop (push (clara.unsafe:allocate-memory 1) single)) (storage-condition () nil))
+           (dotimes (i 4) (clara.unsafe:free-memory (pop single) 1))
+           (list (> (length taken) 1000) (clara:copy-file (clara.system:system-file "Go-Mono.ttf") "2:/mono.ttf")))
+      (dolist (memory taken) (clara.unsafe:free-memory memory 32))
+      (dolist (memory single) (clara.unsafe:free-memory memory 1))))
+(T "2:/mono.ttf")
+> (let ((font (clara.system:system-file "Go-Mono.ttf")))
+    (multiple-value-bind (memory bytes pages) (clara.fat:read-file font)
+      (multiple-value-bind (mine size mine-pages) (clara.fat:read-file "2:/mono.ttf")
+        (prog1 (list (= bytes size) (equal (clara.unsafe:sha-512 memory bytes) (clara.unsafe:sha-512 mine size)))
+          (clara.unsafe:free-memory memory pages)
+          (clara.unsafe:free-memory mine mine-pages)))))
+(T T)
 > (clara:copy-file "/note.txt" "1:/NOTE.TXT")                            ; not onto itself, under whichever names,
 error: /note.txt and 1:/NOTE.TXT are one file
 > (clara:copy-file "/note.txt" "3:/note.txt")                            ; and not to a volume that is not there
@@ -46,18 +63,35 @@ error: there is no volume for 3:/note.txt: this machine has 1: to 2:
 ^T and more
 ^M sendkey ctrl-s
 OK
-> (list 'found (until (lit 1 "kept on" 5 7)))                            ; Ctrl-F asks what to find, and what is found is
+> (defun grounds (row &rest columns)                                    ; what each of these cells of a row of the window
+    (let ((face (clara.windows:window-surface (clara.windows:focused-window)))) ; on top stands on: amber, the highlight
+      (mapcar (lambda (column)
+                (let ((pixel (clara.draw:pixel face (* 8 column) (* 16 row))))
+                  (cond ((= pixel (clara.draw:color 104 72 16)) 'amber) ((= pixel (clara.windows:highlight)) 'lit) (t pixel))))
+              columns)))
+GROUNDS
+> (list 'found (until (lit 1 "kept on" 5 7)) (until (equal (grounds 1 15 16) '(amber amber)))) ; Ctrl-F asks what to find,
 ^M sendkey ctrl-f
-^T ON
-(FOUND OK)
-> (list 'next (until (lit 1 "kept on the secon" 15 17)))                 ; highlighted, the cursor behind it; Ctrl-G finds
+^T on
+(FOUND OK OK)
+> (list 'next (until (equal (grounds 1 5 6 15 16) '(amber amber lit lit))) (cursor-at 17 1)) ; and what is found is
 ^M sendkey ctrl-g
-(NEXT OK)
-> (list 'first-again (until (lit 1 "kept on" 5 7)))                      ; the next one, and the first when there is no other
+(NEXT OK OK)
+> (list 'first-again (until (lit 1 "kept on" 5 7)))                      ; highlighted, the cursor behind it; Ctrl-G finds
 ^M sendkey ctrl-g
 (FIRST-AGAIN OK)
-> (list (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
-(17 OK)
+> (list 'before (until (equal (grounds 1 5 6 15 16) '(amber amber lit lit))) (cursor-at 15 1)) ; the next one, and the first
+^M sendkey ctrl-b
+(BEFORE OK OK)
+> (list 'replaced (until (lit 1 "kept ON the secON" 17 17)))            ; when there is no other; Ctrl-B the one before, with
+^M sendkey ctrl-r
+^M sendkey ret
+^T ON
+^M sendkey ctrl-a
+(REPLACED OK)
+> (list (clara.windows:key-typed 17) (clara.windows:key-typed 17)       ; the cursor before it; and Ctrl-R puts ON in the
+        (until (= (length (clara.windows:windows)) 1)) clara.windows:*sought*) ; place of each. What was looked for stays.
+(17 17 OK "on")
 > (progn (clara.fat:make-directory "/crate") (clara.fat:make-directory "/crate/in")
          (dolist (name '("/crate/a.txt" "/crate/b.txt"))
            (with-open-file (out name :direction :output) (write-line name out)))
@@ -157,3 +191,94 @@ OK
 (17 OK 17 OK)
 > (list (directory "/crate/*") (directory "/crate/in/*") (directory "2:/*"))
 ((#P"/crate/in/") (#P"/crate/in/b.txt") (#P"2:/a.txt" #P"2:/mono.ttf" #P"2:/note.txt" #P"2:/two.lisp"))
+> (list (clara:thread-alive-p (clara.windows:launch "Jaid" "/crate/" :columns 30 :rows 6 :x 16 :y 120))  ; two windows of
+        (clara:thread-alive-p (clara.windows:launch "Jaid" "/" :columns 44 :rows 6 :x 300 :y 120))     ; Jaid again
+        (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("Jaid - /" "Jaid - /crate/" "REPL")))
+        (until (= (length clara.jaid::*browsers*) 2)))
+(T T OK OK)
+> (list 'renamed (until (and (probe-file "/box/") (not (probe-file "/crate/"))))   ; Ctrl-N renames a directory, and the
+        (until (says 6 " renamed crate/ to box/" t))                              ; other window, which listed it, goes
+        (until (notany (lambda (browser) (equal (clara.jaid::browser-directory browser) "/crate/")) ; to the one above
+                       clara.jaid::*browsers*)))
+^M sendkey down
+^M sendkey down
+^M sendkey ctrl-n
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^M sendkey backspace
+^T box
+(RENAMED OK OK OK)
+> (list 'copied (until (probe-file "2:/box/in/b.txt")) (until (says 6 " copied /box/ to 2:/box/" t))) ; a directory is copied
+^M sendkey ctrl-c
+^M sendkey backspace
+^M sendkey down
+^M sendkey ret
+^M sendkey ctrl-v
+(COPIED OK OK)
+> (list 'moved (until (and (probe-file "/clara/box/in/b.txt") (not (probe-file "2:/box/"))))      ; and moved to another
+        (until (says 6 " moved 2:/box/ to 1:/clara/box/" t)))                                    ; volume
+^M sendkey ctrl-x
+^M sendkey backspace
+^M sendkey up
+^M sendkey ret
+^M sendkey down
+^M sendkey down
+^M sendkey ret
+^M sendkey ctrl-v
+(MOVED OK OK)
+> (list 'moved-here (until (and (probe-file "/box/in/box/in/b.txt") (not (probe-file "/clara/box/")))) ; and on its own
+        (until (says 6 " moved /clara/box/ to 1:/box/in/box/" t)))                                 ; by its entry
+^M sendkey ctrl-x
+^M sendkey backspace
+^M sendkey up
+^M sendkey ret
+^M sendkey down
+^M sendkey ret
+^M sendkey ctrl-v
+(MOVED-HERE OK OK)
+> (list (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 2))
+        (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
+(17 OK 17 OK)
+> (mapcar (lambda (volume) (list (car volume) (getf (cdr volume) :label))) ; the second disk has a label in its
+          (clara:volumes))                                               ; first sector, WORK, and the first none
+(("1:/" NIL) ("2:/" "WORK"))
+> (list (probe-file "WORK:/note.txt") (with-open-file (in "work:/note.txt") (read-line in)) ; the label names the
+        (directory "WORK:/*.txt") (probe-file "WORK:/") (truename "work:"))                ; volume, and the number stays
+(#P"2:/note.txt" "and more" (#P"2:/a.txt" #P"2:/note.txt") #P"2:/" #P"2:/")
+> (with-open-file (out "WORK:/by-label.txt" :direction :output) (write-line "by its label" out))
+"by its label"
+> (list (with-open-file (in "2:/by-label.txt") (read-line in)) (delete-file "WORK:/by-label.txt") (probe-file "2:/by-label.txt"))
+("by its label" T NIL)
+> (list (clara:thread-alive-p (clara.windows:launch "Jaid" "2:/" :columns 44 :rows 6 :x 300 :y 120))
+        (until (equal (clara.windows:window-title (clara.windows:focused-window)) "Jaid - 2:/")))
+(T OK)
+> (list 'labelled (until (equal (clara.windows:window-title (clara.windows:focused-window)) "Jaid"))
+        (until (and (says 0 " 1:/   46 MiB, the system's, / is here") (says 1 " 2:/   33 MiB, called WORK" t))))
+^M sendkey backspace
+(LABELLED OK OK)
+> (list (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
+(17 OK)
+> (progn (setf (logical-pathname-translations "WORK") '(("**;*.*.*" "/box/**/*.*"))) ; a logical host of that name wins
+         (list (probe-file "WORK:IN;B.TXT") (handler-case (probe-file "WORK:/note.txt") (error () 'not-the-volume))))
+(#P"/box/in/b.txt" NOT-THE-VOLUME)
+> (clara:copy-directory "/box" "/box/in/again")                         ; a directory is not copied into itself
+error: /box is a directory, and cannot be copied into itself or into a directory in it
+> (with-open-file (out "2:/tab.lisp" :direction :output)                 ; in Emma, Tab lays out the line that the cursor
+    (format out "(defun f (a)~%(list a))~%"))                            ; is in (issue #530)
+NIL
+> (list (clara:thread-alive-p (clara.windows:launch "Emma" "2:/tab.lisp")) (cursor-at 0 0))
+(T OK)
+> (list 'laid-out (until (shows 1 "  (list a))" '(0 nil) '(2 1) '(9 1) '(10 0 t)))) ; and with the cursor on an opening
+^M sendkey down
+^M sendkey tab
+^M sendkey up
+^M sendkey home
+(LAID-OUT OK)
+> (until (equal (ignore-errors (with-open-file (in "2:/tab.lisp") (list (read-line in) (read-line in))))
+                '("(defun f (a)" "  (list a))")))                        ; parenthesis, the hint is under the closing one
+^M sendkey ctrl-s
+OK
+> (list (clara.windows:key-typed 17) (until (= (length (clara.windows:windows)) 1)))
+(17 OK)

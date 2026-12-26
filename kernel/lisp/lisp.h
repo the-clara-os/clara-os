@@ -162,6 +162,9 @@ enum lisp_code {
     LISP_CODE_DEPTH,        /* how many more words of stack its instructions use, */
     LISP_CODE_CLOSED,       /* and how many values a function of this code closes over */
     LISP_CODE_NATIVE,       /* NIL, or what holds the code for the processor that was made of the instructions */
+    LISP_CODE_VARIABLES,    /* NIL, or a vector of an item for each local variable and then for each closed-over
+                               value: the name of the variable there, (name) when it is kept in a cell, or NIL for
+                               one that has no name (issue #456) */
     LISP_CODE_ITEMS
 };
 
@@ -1200,6 +1203,10 @@ LISP_PRIMITIVE(lisp_p_mark_symbol_macro);
 LISP_PRIMITIVE(lisp_p_mark_declaration);
 LISP_PRIMITIVE(lisp_p_known_declaration);
 LISP_PRIMITIVE(lisp_p_backtrace);
+LISP_PRIMITIVE(lisp_p_call_places);
+LISP_PRIMITIVE(lisp_p_call_variables);
+LISP_PRIMITIVE(lisp_p_call_variable);
+LISP_PRIMITIVE(lisp_p_set_call_variable);
 LISP_PRIMITIVE(lisp_p_native_layout);
 LISP_PRIMITIVE(lisp_p_install_native_code);
 LISP_PRIMITIVE(lisp_p_native_code_bytes);

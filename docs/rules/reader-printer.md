@@ -1,314 +1,295 @@
 # Rules: The reader and the printer
 
-This file has the rules for work on this part of ClaraOS: the reader, readtables, macro characters, the printer and its variables, the pretty printer, FORMAT.
+This part of ClaraOS has the reader, readtables, macro characters, the printer and its variables, the pretty
+printer and FORMAT.
 
-Read it before you change the part. `CLAUDE.md` has the rules that hold in each session, and the
+Read this file before you change the part. `CLAUDE.md` has the rules that hold in each session, and the
 section "The reader and the printer" of `DESIGN.md` has the decisions.
 
-These rules were in one list in `CLAUDE.md` until 0.0.350, and most of them have the old voice. A rule
-that says "above" or "below" names another rule of that list, which can be in the file of another part
-now. When you change a rule, rewrite it in the new voice.
+## The pretty printer in lisp/pprint.lisp
 
-- The pretty printer (lisp/pprint.lisp, the package CLARA.PPRINT, issue
-  #201; DESIGN.md has what was decided). It is SBCL's
-  src/code/pprint.lisp in this Lisp, function for function: change a
-  function there only with SBCL's beside it.
-  - SBCL cannot load the file, since every name that it exports is
-    SBCL's own. Its second opinion is SBCL's pretty printer, through
-    the transcripts: tools/language.txt for the functions and
-    tools/format.txt for the directives. lisp/format.lisp under SBCL
-    calls SBCL's pretty printer.
-  - An entry binds `*PRINT-PRETTY*` and `*PRINT-RIGHT-MARGIN*` itself.
-    SBCL starts the first T and ClaraOS NIL.
-  - No entry has a list that begins with a function's or a macro's
-    name. SBCL lays such a list out as code, and ClaraOS does not
-    (#558).
-  - An answer with a new line in it is shown as the list of its lines
-    (`pp-lines`, which both transcripts define).
-  - The self-tests run before lisp/pprint.lisp is loaded. Their texts
-    can say what lisp/boot.lisp does without it, and no more.
-  - A session of the manual cannot show an answer with a line that
-    begins with two blanks: tools/boottest.sh takes such a line for
-    more of the form before it. So no session there shows what
-    `~I` or PPRINT-INDENT does, and the transcripts do.
-  - While `*PRINT-PRETTY*` is true, FORMAT is not done in C
-    (`%FORMAT`), and PRIN1-TO-STRING in C asks Lisp for the text
-    (`%PRETTY-TEXT`). A change to how an object is written has to hold
-    on both roads.
-  - A new file of the world goes into `world[]` in kernel/lisp/lisp.c,
-    `files[]` in tools/host/ansi.c and `ANSI_LISP` in the Makefile.
-    One that exports from COMMON-LISP also goes into site/build.py and
-    into `has` in lisp/host/tests.lisp ("What the files of the world
-    call").
-- A name between bars (kernel/lisp/print.c, `needs_bars`; Julio's issue
-  #411; DESIGN.md has what was decided). The printer puts bars around a
-  name that the reader would not read back as that symbol, and around
-  one that could be a number to another Lisp. `lisp_potential_number`
-  (read.c) is the standard's rule for that (2.3.1.1 of the HyperSpec),
-  in base ten, and stands beside `lisp_number_syntax`, which says what a
-  number is here. Whatever the one calls a number the other has to call
-  a potential number: a new kind of number, a ratio or another radix,
-  changes both, and the reader's texts in lisp.c hold the edges of
-  both. The rule is the standard's and not SBCL's own routine, which
-  puts bars around a few names more (issue #427): a change is held
-  against SBCL with names that chance writes, and those few are what
-  differs.
-- Readtables (Julio's issue #460; DESIGN.md has what was decided,
-  "Readtables: the object first").
-  - READTABLE is a structure of one slot (lisp/boot.lisp, "Readtables").
-    kernel/lisp/read.c (`lisp_letters`) and kernel/lisp/print.c
-    (`print_structure`) know it by its name and that slot. A slot more
-    changes the three.
-  - The reader asks `*READTABLE*` once for each form (`lisp_read`), and
-    the printer once for each object that has a name in it
-    (`print_name`). Whatever else makes a symbol of a token calls
-    `letters_as_asked` first, and whatever else writes a name goes
-    through `print_name`.
-  - WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to
-    `%standard-readtable`. READTABLE-CASE's SETF and COPY-READTABLE
-    refuse to change that one.
-  - A text of the self-test, an entry of tools/language.txt or a test
-    that changes a readtable's case binds `*READTABLE*` to a copy first.
-    Every form that is read after it would be read by the change.
-- The printer's variables and `*READ-BASE*` (Julio's issue #468;
-  DESIGN.md has what was decided, "The printer's variables and
-  `*READ-BASE*`").
-  - Whatever prints asks the nine once, with `lisp_print_how`
-    (kernel/lisp/print.c), and gives every round of the printer the same
-    `struct lisp_print_how`. The substrate's own words go through
-    `lisp_print` and `lisp_princ`, which ask no variable.
-  - A tenth variable of the printer changes all of these together: the
-    structure in kernel/lisp/lisp.h, `lisp_print_plainly`,
-    `lisp_print_how` and `lisp_print_bind` in print.c, `%plainly` and
-    `%written` in lisp/boot.lisp, `plainly` in lisp/listener.lisp, and
-    WITH-STANDARD-IO-SYNTAX. A method of PRINT-OBJECT sees it when
-    `left_to_lisp` notes it too (`LISP_FOUND_...`).
-  - Lisp that makes the words of a condition wraps the FORMAT in
-    `%plainly`. The words keep the standard's values of the nine.
-  - lisp/system.lisp makes every text that it keeps or compares with
-    `standard-text` or `as-text`, never with a bare `format nil`. A
-    `*PRINT-LEVEL*` of 1 makes one key of two methods.
-  - The debugger writes its own lines inside `plainly`. A form that is
-    typed there prints by the variables.
-  - A text of the self-test, an entry of tools/language.txt or a test
-    binds a variable of the printer or `*READ-BASE*` with LET, and never
-    sets it. Every form after a `setq` would be read or printed by it.
-    The manual's session sets `*print-base*` and sets it back two lines
-    later, to show what a prompt does.
-  - A LET in a host test does not reach another thread. The system
-    loads a file of /home in a thread of its own: a test of what that
-    thread writes sets the variable with
-    `(setf (sb-ext:symbol-global-value ...))` and sets it back, as a
-    `setq` at a prompt does.
-  - The host's thread object writes itself by a method of its own
-    (lisp/host/clara.lisp). So only a kernel shows whether the debugger
-    names its thread while `*PRINT-READABLY*` is true: tools/session.txt
-    enters the debugger that way.
-- The directives of FORMAT (lisp/format.lisp, the package CLARA.FORMAT,
-  Julio's issues #56 and #81; DESIGN.md has what was decided). The
-  substrate does five, `~A ~S ~D ~%` and `~~` with nothing between the
-  tilde and the character (`format` in builtin.c), and `%FORMAT` gives a
-  character in place of a string when a control string has anything
-  else: FORMAT in lisp/boot.lisp then asks the function that the file
-  handed over (`clara:provide-format`, `cl::%formatter`), which does the
-  whole control string, the five too. So the five are in two places, and
-  a change to what one of them writes is a change to both: the same
-  argument has to come to the same text whether its control string has a
-  sixth directive or not. What a condition says takes the same way from
-  C (`condition_of`, `format_in_lisp`), which calls FORMAT itself. A
-  directive is a clause of `obey`; one that has an end is also in the
-  strings of letters in `read-pieces` and `read-clauses`. An error there
-  is worded with the five and nothing else: the function must not need
-  itself to say what is wrong. Whatever leaves in the middle, a `~^`, goes
-  by THROW, so what a directive has put in the job for a while, another
-  stream, another list of arguments, it puts back after its CATCH or in
-  an UNWIND-PROTECT. boot.lisp, the compiler, lisp/native.lisp, the
-  processors' files and lisp/clos.lisp are loaded before the file, so a
-  control string that runs while those load keeps to the five, and none
-  of them calls a function that FORMATTER made; any other file may use
-  them all.
-- A function where a control string goes (issue #204; DESIGN.md has
-  what was decided). FORMAT in lisp/boot.lisp calls one with the stream
-  and the arguments, and FORMATTER there makes one of a control string
-  (`%format-left`): it asks the file's function, whose second value is
-  the arguments that the control string left, writes the text, and
-  gives those back. In lisp/format.lisp a function that is the argument
-  of a `~?` or a `~{~}` is called by `call`, with a string stream of
-  its own that begins as far into a line as the job is. Where the
-  directive goes on with what the function left, a `~@?` and a `~{~}`
-  that is not a `~:{~}`, it is `call-on`, which takes from what was
-  given back how long it is and goes on with so many of the job's own
-  arguments: the job's `rest` is a tail of its `all` at all times, and
-  `~:*` and `~:P` find their place by that. A directive that takes a
-  control string from its arguments takes a function there too. What
-  makes a condition of a control string does not: `condition_of` in C
-  refuses a function for ERROR, SIGNAL and WARN, and `%said` in
-  lisp/boot.lisp has nothing to say for one (#469).
-- The tests of FORMAT. SBCL's own FORMAT is the second opinion, as its
-  object system is for lisp/clos.lisp. tools/format.txt is a transcript
-  that is answered three times: by the file under SBCL, to the letter;
-  by SBCL's FORMAT, which has to fail where the answer is an error and
-  to give the same text otherwise; and by a kernel, aarch64-format of
-  `make test`. Its forms are `(format nil ...)`, and a function of
-  FORMATTER's that is called with a string stream of the form's own;
-  nothing else writes to a stream, since FORMAT in the package that
-  asks the file is a stand-in that makes a string, and FORMATTER there
-  one that does what lisp/boot.lisp's does (`our-formatter`). So every
-  answer is text, or an error that the file words itself. A new
-  directive, or another way for one to be wrong,
-  gets its forms there: type the form and what should come back, and the
-  host tests say what each side answers when that is not it. The control
-  strings that chance writes (`any-directive` and what it calls in
-  lisp/host/tests.lisp) are given to both sides with arguments that fit:
-  a new directive gets a piece there, with exactly the arguments that it
-  takes, since a loop that takes nothing goes round for good on both
-  sides and the run then ends at its three minutes. No piece is a `~W` or
-  another directive of the pretty printer's: Common Lisp refuses one in
-  a control string that has a `~:;` anywhere between a `~<` and its
-  `~>`, and both sides do. A control string that is an argument is now and
-  then a function that does what it says (`string-or-function`), the
-  same one for both sides; one for a `~@?` stands last in a list of its
-  own, `~{~@?~}`, because SBCL never comes back from a `~:*` or a `~:P`
-  that follows a function's `~@?` among the same arguments, its own
-  FORMATTER's included (2.6.10), and the run would end at its three
-  minutes. Ten thousand control strings more are given to the function
-  that stands for FORMATTER's and to the one that SBCL's FORMATTER
-  makes, with arguments too many, and both have to give those back.
-  Where the file is not SBCL on purpose it is asked
-  alone, in the checks under that heading. What only a kernel has is in
-  tools/session.txt, on all three machines: a condition's text by way of
-  C, a `~&` on a stream that is in the middle of a line, FORMAT and
-  a function of FORMATTER's that write to the terminal, and a `~:P` and
-  a `~:*` after a function's `~@?`, which no transcript that SBCL
-  answers can hold. And
-  `(cl::%self-test)` is typed in a world that has the file
-  (tools/resumed.txt), where the texts of `evaluations` were first run
-  without it: a text there about FORMAT gives one answer both times, so
-  it keeps to the five, or to an error that both word alike, and it
-  calls no function of FORMATTER's, which has nothing to work with
-  until the file is loaded.
-- WITH-STANDARD-IO-SYNTAX (lisp/boot.lisp, issue #395) binds the
-  variables of the reader and the printer: all twenty-one of the
-  standard's since 0.0.249, when `*READ-DEFAULT-FLOAT-FORMAT*` came
-  (issue #408). A variable of either that is added is bound
-  there to the value that the standard gives it, in the same change,
-  with a form in tools/language.txt that binds it otherwise around the
-  macro.
-- `*READ-DEFAULT-FLOAT-FORMAT*` has one reader in C and one in Lisp.
-  `lisp_float_usual` (kernel/lisp/read.c) says if a number with no
-  letter is a double float. The reader and the printer ask it. `~E`
-  asks `marker-of` (lisp/format.lisp). Do not read the variable at a
-  third place. A value that is no float type means SINGLE-FLOAT, and
-  nothing signals an error for it.
-- `~E` writes the subsequent power of ten when the digits of a float round
-  up to it (issue #635, 0.0.264). `(format nil "~,2e" 9.996)` is
-  `"1.00e+1"`, and SBCL writes `"10.00e+0"`. `fraction-text`
-  (lisp/format.lisp) gives a fifth value when the digits rounded up.
-  `exponential` gets the power and the room of the field after it has that
-  value. `~G` does the same where it writes as `~E` does. A directive that
-  asks for no digit at all, `~,0,,0E`, stays as SBCL writes it.
-  - The digits of such a float begin with 95 or more. An entry of
-    tools/format.txt has no such float for `~E` or `~G`, because SBCL
-    answers that file too. Chance gives the `~E` and `~G` pieces no such
-    float (`any-float-with-a-power`, lisp/host/tests.lisp).
-  - The checks for these floats ask lisp/format.lisp alone. Chance writes
-    4,000 floats near a power of ten. Each text must be the text of SBCL for
-    the float, or for the power of ten when the float rounds up.
-    tools/session.txt has the entry for a kernel.
-- How an instance is written (kernel/lisp/print.c, builtin.c). The printer
-  goes through an object twice and cannot call Lisp in between, so the
-  functions that make a string for Lisp go through it three times when
-  it comes to a structure whose type's name has `cl::%printed` on its
-  property list, or to a function that carries one (above): once to
-  note those structures, then
-  `cl::%object-text` is asked for each, and twice with the texts in place
-  (`ask_for_texts`). What is on the value stack there stays on it while
-  Lisp runs. `lisp_print` and `lisp_princ` ask nobody and write such a
-  structure as its type and its address between `#<` and `>`,
-  `#<STANDARD-OBJECT {40000012A458}>`: that is what an error of
-  the substrate's shows, and what the texts of the self-test see. A text
-  that gives `cl::%object-text` a function puts back what was there, and
-  `#'not` when nothing was, never a function of its own: such a function
-  holds a symbol of the text's package, the package stayed in the heap
-  with all that the texts had defined until lisp/clos.lisp was loaded,
-  and every collection of the stress boot up to there went through it.
-  (What showed it: with lisp/clos.lisp left out of `world`, the kernel
-  stops with "48 of its functions and macros are still the evaluator's to
-  walk".)
-- PRINT-UNREADABLE-OBJECT writes a space after the type and a space
-  before the identity, also when its body writes nothing, as SBCL
-  does. An object with no address, such as a small integer or a
-  character, gets the space and no braces: `#<FOO >`, where SBCL
-  writes `{0}` (issue #657, 0.0.296).
-- The printer and `*print-readably*` (issues #653 to #655, 0.0.292 to
-  0.0.294). The printer writes the space as `#\ `. While
-  `*print-readably*` is true, it writes a symbol for the standard
-  readtable (`letters_of`, print.c). An array with a dimension of zero
-  before one that is not zero is then a PRINT-NOT-READABLE.
-- `~E` with a width and no number of digits writes the digits of a
-  float below 0.1, where SBCL writes zeros (issue #638, 0.0.333). The
-  host tests hold such a float against its own value (`exact-of`). The
-  pieces that chance writes keep floats below 0.1 out of `~E` with a
-  width only. It is the second place where FORMAT and SBCL differ,
+The file has the package CLARA.PPRINT. Issue #201 is about it, and `DESIGN.md` has the decisions.
+
+- **Change lisp/pprint.lisp only with SBCL's src/code/pprint.lisp beside it.** The file is SBCL's
+  pprint.lisp in this Lisp, function for function.
+- **SBCL's pretty printer is the second opinion, through the transcripts.** SBCL cannot load the file,
+  because each name that it exports is SBCL's own. The file tools/language.txt checks the functions, and
+  tools/format.txt the directives. lisp/format.lisp under SBCL calls SBCL's pretty printer.
+- **An entry binds `*PRINT-PRETTY*` and `*PRINT-RIGHT-MARGIN*` itself.** SBCL starts with the first T, and
+  ClaraOS starts with it NIL.
+- **No entry has a list that begins with the name of a function or a macro.** SBCL lays out such a list as
+  code, and ClaraOS does not (#558).
+- **Show an answer with a line break as the list of its lines (`pp-lines`).** Both transcripts define
+  `pp-lines`.
+- **The self-test texts run before lisp/pprint.lisp loads.** They can say what lisp/boot.lisp does without
+  it, and no more.
+- **A manual session cannot show an answer line that begins with two blanks.** tools/boottest.sh takes such a
+  line for more of the form before it. So no manual session shows what `~I` or PPRINT-INDENT does. The
+  transcripts do.
+- **A change to how an object is written must hold on both roads.** While `*PRINT-PRETTY*` is true, C does not
+  do FORMAT (`%FORMAT`). PRIN1-TO-STRING in C then asks Lisp for the text (`%PRETTY-TEXT`).
+- **Add a new world file in three places.** These are `world[]` in kernel/lisp/lisp.c, `files[]` in
+  tools/host/ansi.c and `ANSI_LISP` in the Makefile. A file that exports from COMMON-LISP also goes into
+  site/build.py. It also goes into `has` in lisp/host/tests.lisp ("What the files of the world call").
+
+## Names between bars: `needs_bars`
+
+Julio's issue #411 is about this part, and `DESIGN.md` has the decisions.
+
+- **The printer puts bars around a name that the reader would not read back as that symbol.** It also puts
+  bars around a name that could be a number to another Lisp (kernel/lisp/print.c, `needs_bars`).
+- **Change `lisp_potential_number` and `lisp_number_syntax` together.** `lisp_potential_number` (read.c) is
+  the standard's rule in base ten (2.3.1.1 of the HyperSpec). `lisp_number_syntax` says what a number is
+  here. What the second calls a number, the first must call a potential number. A new kind of number, such as
+  a ratio or another radix, changes both.
+- **The reader's texts in lisp.c hold the edges of both.**
+- **The rule is the standard's, not SBCL's routine.** SBCL puts bars around a few more names (issue #427).
+  Compare a change with SBCL on random names. Those few names, and the names of the next rule, are the only
+  difference.
+- **A name with a character of `nfkc_joins` after its first character gets bars.** That table has each
+  character that NFKC can join to the character before it, 120 characters in 49 ranges (issue #700). Thus
+  ClaraOS writes bars where SBCL writes none when the mark does not join: 7 of the 20 names of the report.
+- **A change to the two tables of `needs_bars` comes from `python3 -I tools/nfkc.py`.** It prints both tables
+  with the help of SBCL. Put both in kernel/lisp/print.c as they come.
+
+## Readtables
+
+Julio's issue #460 is about this part. `DESIGN.md` has the decisions, "Readtables: the object first".
+
+- **READTABLE is a structure (lisp/boot.lisp, "Readtables").** kernel/lisp/read.c (`lisp_letters`) and
+  kernel/lisp/print.c (`print_structure`) know it by its name and its slots. A new slot changes the three
+  files.
+- **The reader asks `*READTABLE*` once for each form (`lisp_read`).** The printer asks it once for each object
+  with a name in it (`print_name`).
+- **Other code that makes a symbol of a token calls `letters_as_asked` first.** Other code that writes a name
+  goes through `print_name`.
+- **WITH-STANDARD-IO-SYNTAX binds `*READTABLE*` to `%standard-readtable`.** READTABLE-CASE's SETF and
+  COPY-READTABLE refuse to change that readtable.
+- **A test that changes a readtable's case binds `*READTABLE*` to a copy first.** This holds for a self-test
+  text, an entry of tools/language.txt and a host test. Each form that is read after it would use the change.
+
+## Macro characters
+
+Issue #507 is about this part since 0.0.215. `DESIGN.md` has the decisions, "Macro characters".
+
+- **A readtable is a structure of two slots, the letters and `syntax`.** `syntax` is a table of what single
+  characters mean. The comment over "Readtables" in lisp/boot.lisp gives the shape of an entry.
+- **Change lisp/boot.lisp, read.c and print.c together.** kernel/lisp/read.c (`readtable`, `meaning_under`,
+  `entry_of`) and kernel/lisp/print.c (`needs_bars`) know both slots and the shape of an entry.
+- **Keep C able to take a readtable of one slot.** A world of an older kernel has one.
+- **In read.c, ask `meaning_of`, `blank`, `escapes` or `ends_token` what a character is.** Each place does.
+  A new comparison with `'('` or `';'` there is a mistake.
+- **The reader calls `%READER-MACRO` for a Lisp function.** It takes back `(place)` or `(place value)`. Any
+  other answer is for a text that stops short.
+- **Nothing in lisp/boot.lisp keeps a closure that a DEFVAR made at load time.** The file loads two times, and
+  the first time it is walked. `new_world` panics over a walked function that is left. This is why the eight
+  standard macro characters have named functions (`%standard-macros`).
+- **A test never counts the calls of a macro character's function.** The reader can call it more than once
+  for one place in a text.
+
+## The keyword `:||`
+
+- **The keyword with an empty name is `:||` (kernel/lisp/read.c, issue #549, 0.0.187).** `read_token` notes
+  a bar after the last colon in the token's `named`. `read_symbol` refuses a colon that no character or bar
+  follows.
+- **A row of `refused` that tests the bars before a colon names `|KEYWORD|:`.** That package takes any name.
+  With another package, the reader refuses the row for the package. Then the row passes whatever the reader
+  does with the bars.
+
+## Backquote and vectors
+
+- **A vector with a comma inside a backquote is `` `,(apply #'vector `(...)) `` since 0.0.217.** See issue
+  #587 and `DESIGN.md`, "A vector inside a backquote".
+- **Change the reader and both printers together.** The reader makes the form (`backquoted_vector`,
+  kernel/lisp/read.c). Both printers write it back as a vector: `vector_in_backquote` in kernel/lisp/print.c
+  and `vector-in-backquote` in lisp/pprint.lisp.
+
+## The printer's variables and `*READ-BASE*`
+
+Julio's issue #468 is about this part. `DESIGN.md` has the decisions, "The printer's variables and
+`*READ-BASE*`".
+
+- **Code that prints asks the nine variables once, with `lisp_print_how` (kernel/lisp/print.c).** It gives
+  each round of the printer the same `struct lisp_print_how`. The substrate's own words go through
+  `lisp_print` and `lisp_princ`, which ask no variable.
+- **A tenth printer variable changes all these places together.** In C they are the structure in
+  kernel/lisp/lisp.h, and `lisp_print_plainly`, `lisp_print_how` and `lisp_print_bind` in print.c. In Lisp
+  they are `%plainly` and `%written` in lisp/boot.lisp, `plainly` in lisp/listener.lisp, and
+  WITH-STANDARD-IO-SYNTAX.
+- **A PRINT-OBJECT method sees the tenth variable only when `left_to_lisp` notes it too (`LISP_FOUND_...`).**
+- **Lisp code that makes a condition's words wraps the FORMAT in `%plainly`.** The words keep the standard
+  values of the nine.
+- **lisp/system.lisp makes each text that it keeps or compares with `standard-text` or `as-text`.** Never use
+  a bare `format nil` there. A `*PRINT-LEVEL*` of 1 makes one key of two methods.
+- **The debugger writes its own lines inside `plainly`.** A form typed there prints by the variables.
+- **A test binds a printer variable or `*READ-BASE*` with LET and never sets it.** This holds for a self-test
+  text, an entry of tools/language.txt and a host test. Each form after a `setq` would be read or printed by
+  it. The manual's session sets `*print-base*` and sets it back two lines later, to show what a prompt does.
+- **A LET in a host test does not reach another thread.** The system loads a file of /home in its own thread.
+  A test of what that thread writes sets the variable with `(setf (sb-ext:symbol-global-value ...))`. It sets
+  it back after, as a `setq` at a prompt does.
+- **Only a kernel shows whether the debugger names its thread while `*PRINT-READABLY*` is true.** The host's
+  thread object writes itself by its own method (lisp/host/clara.lisp). tools/session.txt enters the debugger
+  that way.
+
+## WITH-STANDARD-IO-SYNTAX and `*READ-DEFAULT-FLOAT-FORMAT*`
+
+- **WITH-STANDARD-IO-SYNTAX binds all twenty-one reader and printer variables of the standard (issue #395).**
+  It is in lisp/boot.lisp. All twenty-one are there since 0.0.249, when `*READ-DEFAULT-FLOAT-FORMAT*` came
+  (issue #408).
+- **Bind a new reader or printer variable there in the same change.** Bind it to the standard's value. Add a
+  form to tools/language.txt that binds it to another value around the macro.
+- **Read `*READ-DEFAULT-FLOAT-FORMAT*` only in its two readers.** In C, `lisp_float_usual`
+  (kernel/lisp/read.c) says if a number with no letter is a double float. The reader and the printer ask it.
+  In Lisp, `~E` asks `marker-of` (lisp/format.lisp).
+- **A value that is no float type means SINGLE-FLOAT.** Nothing signals an error for it.
+
+## FORMAT directives in lisp/format.lisp
+
+The file has the package CLARA.FORMAT. Julio's issues #56 and #81 are about it, and `DESIGN.md` has the
+decisions.
+
+- **The substrate does five directives: `~A ~S ~D ~%` and `~~`.** They have nothing between the tilde and
+  the character (`format` in builtin.c).
+- **Other control strings go to lisp/format.lisp.** For any other directive, `%FORMAT` gives a character in
+  place of a string. FORMAT in lisp/boot.lisp then asks the function that the file handed over
+  (`clara:provide-format`, `cl::%formatter`). That function does the whole control string, the five too.
+- **Change the five in both places.** The same argument must give the same text, with or without a sixth
+  directive in its control string.
+- **A condition's words take the same way from C (`condition_of`, `format_in_lisp`).** It calls FORMAT itself.
+- **A directive is a clause of `obey`.** A directive with an end is also in the letter strings of
+  `read-pieces` and `read-clauses`.
+- **Word an error of lisp/format.lisp with the five directives only.** The function must not need itself to
+  say what is wrong.
+- **Put back what a directive changes, after its CATCH or in an UNWIND-PROTECT.** An exit in the middle, such
+  as `~^`, goes by THROW. Examples of such changes are another stream or another argument list.
+- **A control string that runs while boot.lisp to lisp/clos.lisp load keeps to the five.** Those files load
+  before lisp/format.lisp: boot.lisp, the compiler, lisp/native.lisp, the processors' files and
+  lisp/clos.lisp. None of them calls a function that FORMATTER made. Each other file may use all directives.
+
+## A function in place of a control string
+
+Issue #204 is about this part, and `DESIGN.md` has the decisions.
+
+- **FORMAT in lisp/boot.lisp calls such a function with the stream and the arguments.** FORMATTER there makes
+  one of a control string (`%format-left`). It asks the file's function, whose second value is the arguments
+  that the control string left. It writes the text and gives those arguments back.
+- **In lisp/format.lisp, `call` calls a function that is the argument of `~?` or `~{~}`.** It gives the
+  function its own string stream. The stream begins as far into a line as the job is.
+- **`call-on` is for a directive that continues with what the function left.** These are `~@?` and a `~{~}`
+  that is not a `~:{~}`. It takes the length of what was given back. It continues with that many of the job's
+  own arguments.
+- **The job's `rest` is a tail of its `all` at all times.** `~:*` and `~:P` find their place by that.
+- **A directive that takes a control string from its arguments takes a function there too.**
+- **A condition's control string cannot be a function (#469).** `condition_of` in C refuses a function for
+  ERROR, SIGNAL and WARN. `%said` in lisp/boot.lisp has nothing to say for one.
+
+## The tests of FORMAT
+
+- **SBCL's FORMAT is the second opinion.** It is so for lisp/format.lisp as SBCL's object system is for
+  lisp/clos.lisp.
+- **tools/format.txt is a transcript with three answers.** The file under SBCL must answer it to the letter.
+  SBCL's FORMAT must fail where the answer is an error, and give the same text otherwise. A kernel answers
+  it in aarch64-format of `make test`.
+- **Its forms are `(format nil ...)` and a FORMATTER function with its own string stream.** Nothing else
+  writes to a stream. In the package that asks the file, FORMAT is a stand-in that makes a string. FORMATTER
+  there does what lisp/boot.lisp's does (`our-formatter`). So each answer is text, or an error that the file
+  words itself.
+- **A new directive, or a new way to be wrong, gets forms in tools/format.txt.** Type the form and its
+  expected answer. When it is wrong, the host tests say what each side answers.
+- **A new directive gets a piece in `any-directive`, with exactly the arguments that it takes.** The random
+  control strings come from `any-directive` and its callees in lisp/host/tests.lisp. A loop that takes nothing
+  goes round for good on both sides. Then the run ends at its three minutes.
+- **No piece is a `~W` or another pretty printer directive.** Common Lisp refuses one in a control string with
+  a `~:;` between a `~<` and its `~>`, and both sides do.
+- **A control string argument is sometimes a function (`string-or-function`).** It is the same function for
+  both sides.
+- **A function for `~@?` stands last in its own list, `~{~@?~}`.** SBCL 2.6.10 never comes back from a `~:*`
+  or a `~:P` after a function's `~@?` among the same arguments. This includes its own FORMATTER's. The run
+  would then end at its three minutes.
+- **Ten thousand more control strings go to the two FORMATTER functions.** One stands for FORMATTER's, and
+  SBCL's FORMATTER makes the other. They get too many arguments, and both must give the rest back.
+- **Where the file differs from SBCL on purpose, the checks under that heading ask it alone.**
+- **tools/session.txt has what only a kernel has, on all three machines.** This is a condition's text by
+  way of C, and a `~&` on a stream in the middle of a line. It is also FORMAT and a FORMATTER function that
+  write to the terminal. It is also a `~:P` and a `~:*` after a function's `~@?`, which no SBCL transcript can
+  hold.
+- **A FORMAT text of `evaluations` keeps to the five directives, or to an error that both word alike.** It
+  calls no FORMATTER function. `(cl::%self-test)` is typed in a world that has the file (tools/resumed.txt).
+  The texts first ran without it, so each must give one answer both times. A FORMATTER function has nothing
+  to work with until the file loads.
+
+## `~E` and `~G`: where FORMAT differs from SBCL
+
+- **`~E` writes the next power of ten when the digits of a float round up to it (issue #635, 0.0.264).**
+  `(format nil "~,2e" 9.996)` is `"1.00e+1"`, and SBCL writes `"10.00e+0"`.
+- **`fraction-text` (lisp/format.lisp) gives a fifth value when the digits rounded up.** `exponential` gets
+  the power and the room of the field after it has that value. `~G` does the same where it writes as `~E`
+  does.
+- **A directive that asks for no digit at all, `~,0,,0E`, stays as SBCL writes it.**
+- **The digits of such a float begin with 95 or more.** No entry of tools/format.txt has such a float for
+  `~E` or `~G`, because SBCL answers that file too. Random `~E` and `~G` pieces get no such float
+  (`any-float-with-a-power`, lisp/host/tests.lisp).
+- **The checks for these floats ask lisp/format.lisp alone.** Chance writes 4,000 floats near a power of ten.
+  Each text must be SBCL's text for the float, or for the power of ten when the float rounds up.
+  The file tools/session.txt has the entry for a kernel.
+- **`~E` with a width and no digit count writes the digits of a float below 0.1 (issue #638, 0.0.333).** SBCL
+  writes zeros there. The host tests hold such a float against its own value (`exact-of`). Random pieces keep
+  floats below 0.1 out of `~E` with a width only. This is the second difference between FORMAT and SBCL,
   after #635.
-- `*PRINT-CIRCLE*` since 0.0.229 (issue #439). The printer in C gives
-  out the labels (`met` and `rest_met` in kernel/lisp/print.c): every
-  round goes through the object twice, once with nothing written
-  (`p->noting`) and once to write. A change to what the printer goes
-  into, or to where it stops, holds for both passes or the labels are
-  wrong; a new place where an object may stand goes through
-  `print_nested`. A part of an object's own text, a name or a
-  namestring, goes through `print_object` and gets no label. A
-  test of a list that leads back into itself under `*PRINT-PRETTY*`
-  binds `*PRINT-LENGTH*` or `*PRINT-LEVEL*`, so that a mistake ends.
-- One piece of output has one table of labels since 0.0.282 (issue
-  #620). The table is in a record that `CL::%CIRCLE` holds
-  (`lisp_circle_record`, kernel/lisp/print.c).
-  - The outermost call makes the record and runs two times: `written`
-    in kernel/lisp/builtin.c for the printer, and `as-a-piece` in
-    lisp/pprint.lisp for a PPRINT-LOGICAL-BLOCK. The first run finds,
-    and the second run writes.
-  - A call inside finds `%CIRCLE` bound and uses the record. Each call
-    has a number, and each round of a call has a number
-    (`lisp_circle_next`). `met_by_all` decides with the two numbers if
-    a second look at an object is a second occurrence.
-  - A method of PRINT-OBJECT and the forms of a block run two times
-    while `*PRINT-CIRCLE*` is true. A test with a method that counts
-    its calls must know this.
-  - Lisp asks with `%CIRCLE-MET` and `%CIRCLE-REST`. A new function
-    that writes parts of an object calls them, or the object gets no
-    label there.
-  - `%CIRCLE` is an internal symbol. As an external symbol it fails
-    NO-EXTRA-SYMBOLS-EXPORTED-FROM-COMMON-LISP of the ANSI suite.
-- A vector with a comma in it inside a backquote is
-  `` `,(apply #'vector `(...)) `` since 0.0.217 (issue #587; DESIGN.md,
-  "A vector inside a backquote"). The reader makes the form
-  (`backquoted_vector`, kernel/lisp/read.c) and both printers write it
-  back as a vector (`vector_in_backquote` in kernel/lisp/print.c,
-  `vector-in-backquote` in lisp/pprint.lisp): change the three together.
-- Macro characters since 0.0.215 (issue #507; DESIGN.md, "Macro
-  characters"). A readtable is a structure of two slots, the letters and
-  `syntax`, a table of what single characters mean; kernel/lisp/read.c
-  (`readtable`, `meaning_under`, `entry_of`) and kernel/lisp/print.c
-  (`needs_bars`) know both slots and the shape of an entry, which the
-  comment over "Readtables" in lisp/boot.lisp spells out: change the
-  three together, and keep C taking a readtable of one slot, which a
-  world of an older kernel has. Every place of read.c that asks what a
-  character is asks `meaning_of` or one of `blank`, `escapes` and
-  `ends_token`: a new comparison with `'('` or `';'` there is a mistake.
-  The reader calls `%READER-MACRO` for a function of Lisp's and takes
-  `(place)` or `(place value)` back, or anything else for a text that
-  stops short. Nothing in lisp/boot.lisp keeps a closure that a DEFVAR
-  made at load time: the file is loaded twice, the first time walked, and
-  `new_world` panics over a walked function that is left. That is why
-  the eight standard macro characters have functions with names
-  (`%standard-macros`). A function of a macro character may be called
-  more than once for one place in a text, so a test never counts its
-  calls.
-- The keyword with an empty name is `:||` (kernel/lisp/read.c; issue
-  #549, 0.0.187). `read_token` notes a bar after the last colon in the
-  token's `named`, and `read_symbol` refuses a colon that neither a
-  character nor a bar follows. A row of `refused` that tests the bars
-  before a colon names a package that takes any name: `|KEYWORD|:`.
-  With another package the row is refused for the package's sake, and
-  passes whatever the reader does with the bars.
+
+## How an instance is written
+
+- **The printer goes through an object two times and cannot call Lisp between them.** This is in
+  kernel/lisp/print.c and builtin.c.
+- **A structure with `cl::%printed` on its type name costs three passes.** So does a function that carries
+  such a structure (see "A generic function is a function that carries a structure" in objects.md). The
+  functions that make a string for Lisp first note those structures. Then they ask `cl::%object-text` for
+  each. Then they make two passes with the texts in place (`ask_for_texts`).
+- **What is on the value stack there stays on it while Lisp runs.**
+- **`lisp_print` and `lisp_princ` ask nobody.** They write such a structure as its type and its address
+  between `#<` and `>`: `#<STANDARD-OBJECT {40000012A458}>`. Substrate errors and the self-test texts show
+  this form.
+- **A text that gives `cl::%object-text` a function puts back the old value after.** It puts back `#'not`
+  when nothing was there, never a function of its own. Such a function holds a symbol of the text's package.
+  The package then stays in the heap, with all that the texts defined, until lisp/clos.lisp loads. Each
+  collection of the GC stress boot up to there goes through it.
+- **This showed when lisp/clos.lisp was left out of `world`.** The kernel stopped with "48 of its functions
+  and macros are still the evaluator's to walk".
+
+## PRINT-UNREADABLE-OBJECT and `*print-readably*`
+
+- **PRINT-UNREADABLE-OBJECT writes a space after the type and a space before the identity.** It does so also
+  when its body writes nothing, as SBCL does.
+- **An object with no address gets the space and no braces: `#<FOO >` (issue #657, 0.0.296).** Examples are a
+  small integer or a character. SBCL writes `{0}`.
+- **The printer writes the space character as `#\ ` (issues #653 to #655, 0.0.292 to 0.0.294).**
+- **While `*print-readably*` is true, the printer writes a symbol for the standard readtable.** This is from
+  issues #653 to #655 too. See `letters_of` in print.c. An array with a dimension of zero before a nonzero
+  one is then a PRINT-NOT-READABLE.
+
+## `*PRINT-CIRCLE*`
+
+- **The C printer gives out the labels since 0.0.229 (issue #439).** See `met` and `rest_met` in
+  kernel/lisp/print.c. Each round goes through the object two times. The first pass writes nothing
+  (`p->noting`), and the second writes.
+- **A change to what the printer enters, or where it stops, must hold for both passes.** If not, the labels
+  are wrong. A new place where an object can stand goes through `print_nested`.
+- **A part of an object's own text goes through `print_object` and gets no label.** Examples are a name or a
+  namestring.
+- **A test of a circular list under `*PRINT-PRETTY*` binds `*PRINT-LENGTH*` or `*PRINT-LEVEL*`.** Then a
+  mistake ends.
+- **One piece of output has one table of labels since 0.0.282 (issue #620).** The table is in a record that
+  `CL::%CIRCLE` holds (`lisp_circle_record`, kernel/lisp/print.c).
+- **The outermost call makes the record and runs two times.** This is `written` in kernel/lisp/builtin.c for
+  the printer, and `as-a-piece` in lisp/pprint.lisp for a PPRINT-LOGICAL-BLOCK. The first run finds, and the
+  second run writes.
+- **An inner call finds `%CIRCLE` bound and uses the record.** Each call and each round of a call has a number
+  (`lisp_circle_next`). `met_by_all` uses the two numbers to decide if a second look at an object is a second
+  occurrence.
+- **A PRINT-OBJECT method and the forms of a block run two times while `*PRINT-CIRCLE*` is true.** A test with
+  a method that counts its calls must know this.
+- **A new Lisp function that writes parts of an object calls `%CIRCLE-MET` and `%CIRCLE-REST`.** Without
+  them the object gets no label there.
+- **Keep `%CIRCLE` an internal symbol.** As an external symbol it fails
+  NO-EXTRA-SYMBOLS-EXPORTED-FROM-COMMON-LISP of the ANSI suite.

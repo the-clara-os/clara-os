@@ -45,6 +45,8 @@ Read the section of a part in `DESIGN.md` and its rules file before you change t
   bullet that the decision replaces. Do not add a section for the pull request.
 - When you learn a rule, add it to the file of its part. Add it to this file only if it holds in each
   session.
+- A rule in `docs/rules/` is one bullet under the heading of its topic. It starts with the rule in a few
+  bold words. Then it gives the reason and the numbers. Find the rules of a file or a function with `grep`.
 
 ## The work
 
@@ -101,11 +103,11 @@ issues, the documents and the messages that the system prints. Write all of it f
   tested it, in short paragraphs or bullets.
 - A pull request with one commit lands on main under the headline of that commit. Write the first line of
   the message file for `tools/api-commit.py` the same way.
-- This file, `DESIGN.md`, `ROADMAP.md` and the manual have the new voice. Keep it there: a sentence has 25
-  words at most, no semicolon and no contraction, and a heading names its topic. The `id` of a heading of
-  the manual does not change.
-- The files in `docs/rules/`, `docs/roadmap/` and `docs/design/` still have the old voice. Do not imitate
-  it. When you change a passage there, rewrite that passage in the new voice.
+- This file, `DESIGN.md`, `ROADMAP.md`, the manual and the files in `docs/rules/` have the new voice. Keep
+  it there: a sentence has 25 words at most, no semicolon and no contraction, and a heading names its topic.
+  The `id` of a heading of the manual does not change.
+- The files in `docs/roadmap/` and `docs/design/` still have the old voice. Do not imitate it. When you
+  change a passage there, rewrite that passage in the new voice.
 - The title of a `ROADMAP.md` head names the change (issue #481): "USB hubs", not "What hangs from a hub".
   The milestones page shows it.
 - A message that the system prints (issue #482): when you change an area, rewrite the messages of that area

@@ -451,11 +451,11 @@ Type HELP for debugger help.
 restarts (invokable by number or by possibly-abbreviated name):
  0: [ABORT] Give up what was typed and go back to the prompt.
 
-(PER-HOUR 42 :HOURS 0)
+(PER-HOUR 42)
 ^A backtrace 3
 0] backtrace 3
 Backtrace for: #<THREAD "listener">
-0: (PER-HOUR 42 :HOURS 0)
+0: (PER-HOUR 42)
 1: (TRIP "north" 30 12)
 2: ((LAMBDA NIL))
 ^A down
@@ -485,7 +485,7 @@ Backtrace for: #<THREAD "listener">
 (TRIP "north" 30 12)
 ^A u
 1] u
-(PER-HOUR 42 :HOURS 0)
+(PER-HOUR 42)
 ^A u
 0] u
 Top of stack.
@@ -496,7 +496,7 @@ frame number: 2
 ((LAMBDA NIL))
 ^A b
 2] b
-(CLARA.LISTENER:RUN NIL)
+(CLARA.LISTENER:RUN)
 ^A d
 7] d
 Bottom of stack.
@@ -505,6 +505,41 @@ Bottom of stack.
 There is no such frame.
 ^A top
 7] top
+> (defun tally (n) (flet ((more () (setq n (+ n 'x)))) (more)))         ; a form typed there sees the variables of the call
+TALLY
+> (tally 7)
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ + wants a number, and X is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(MORE)
+^A backtrace 2
+0] backtrace 2
+Backtrace for: #<THREAD "listener">
+0: (MORE)
+1: (TALLY 7)
+^A l
+0] l
+N = 7
+^A (setq n 40)
+0] (setq n 40)
+40
+^A d
+0] d
+(TALLY 7)
+^A list-locals
+1] list-locals
+N = 40
+^A (+ n 2)
+1] (+ n 2)
+42
+^A top
+1] top
 > (funcall (adder 1) 'two)
 
 debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
@@ -566,6 +601,28 @@ error: interrupted from the keyboard
 > (sleep 100)
 ^M sendkey ctrl-c
 error: interrupted from the keyboard
+> (defun spin () (write-line "spinning now") (loop))                    ; with the debugger on, Ctrl-C stops a form in it
+SPIN
+> (let ((clara.listener:*debugger* t)) (spin))
+spinning now
+^W ^spinning now
+^M sendkey ctrl-c
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(SPIN)
+^A backtrace 1
+0] backtrace 1
+Backtrace for: #<THREAD "listener">
+0: (SPIN)
+^A top
+0] top
 > (multiple-value-bind (x y) (clara.input:pointer)
     (loop (clara:wait-event (clara.input:pointer-changed))
           (multiple-value-bind (x1 y1 buttons) (clara.input:pointer)
@@ -758,8 +815,11 @@ NIL
 (#P"/crate/fourth.txt" #P"/crate/third.txt")
 > (rename-file "/other.txt" "/crate/THIRD.TXT")
 error: there is /crate/THIRD.TXT already
-> (rename-file "/crate" "/clara/crate")
-error: /crate is a directory, and stays in the directory that it is in
+> (list (multiple-value-list (rename-file "/crate" "/clara/crate"))      ; a directory goes into another one, and back
+        (directory "/clara/crate/*") (rename-file "/clara/crate" "/crate"))
+((#P"/clara/crate" #P"/crate/" #P"/clara/crate/") (#P"/clara/crate/third.txt") #P"/crate")
+> (rename-file "/crate" "/crate/crate")                                  ; but not into itself
+error: /crate is a directory, and cannot go into itself or into a directory in it
 > (rename-file "/nothing.txt" "something.txt")
 error: there is no file /nothing.txt
 > (rename-file "/crate/third.txt" "not? a name")
@@ -1819,6 +1879,97 @@ OK
           (equal (reverse (clara.terminal:history))                      ; the line that went on with a form has a tab
                  (mapcar (lambda (line) (string-left-trim '(#\Tab) line)) lines))))
 (14 #\Tab T)
+> (defun bar-in (column row)                                            ; is the cursor of the window on top under that
+    (= (clara.draw:pixel (clara.windows:window-surface (clara.windows:focused-window)) (* 8 column) (+ 15 (* 16 row)))
+       (clara.draw:color 232 227 244)))                                  ; cell? The keys of a line at a kernel (#706):
+BAR-IN
+> (defun row-is (row says from to)                                       ; a row of the window on top shows that, its cells
+    (let* ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; from FROM to before TO highlighted,
+           (width (* 8 (length says))) (scratch (clara.draw:allocate-surface width 16)) (same t) ; whatever the cursor
+           (ink (clara.draw:color 232 227 244)))                                ; under them is
+      (clara.draw:draw-text scratch 0 0 says ink (clara.draw:color 30 27 46))
+      (when from
+        (clara.draw:draw-text scratch (* 8 from) 0 (subseq says from to) ink (clara.windows:highlight)))
+      (dotimes (y 13)
+        (dotimes (x width)
+          (unless (= (clara.draw:pixel scratch x y) (clara.draw:pixel face x (+ (* 16 row) y)))
+            (setq same nil))))
+      (clara.draw:free-surface scratch)
+      same))
+ROW-IS
+> (list 'digits (until (and (row-is 23 "> 1234  " nil nil) (bar-in 6 23)))) ; four digits typed in the REPL, and not entered,
+^M sendkey 1
+^M sendkey 2
+^M sendkey 3
+^M sendkey 4
+(DIGITS OK)
+> (list 'before-the-3 (pointer-at 132 480 0))                            ; the pointer between the 2 and the 3,
+^M mouse_move -8 32
+(BEFORE-THE-3 OK)
+> (list 'clicked (pointer-at 132 480 1))                                 ; where a click
+^M mouse_button 1
+(CLICKED OK)
+> (list 'put-there (pointer-at 132 480 0) (until (bar-in 4 23)))         ; puts the cursor (issue #316)
+^M mouse_button 0
+(PUT-THERE OK OK)
+> (list 'killed (until (and (row-is 23 "> 12    " nil nil) (bar-in 4 23))) (clara.windows:clipboard)) ; Ctrl-K cuts the rest of the
+^M sendkey ctrl-k
+(KILLED OK "34")
+> (list 'yanked (until (and (row-is 23 "> 1234  " nil nil) (bar-in 6 23)))) ; line, and Ctrl-Y puts it back (issue #320)
+^M sendkey ctrl-y
+(YANKED OK)
+> (list 'before-the-2 (pointer-at 124 480 0))
+^M mouse_move -8 0
+(BEFORE-THE-2 OK)
+> (list 'down-before-the-2 (pointer-at 124 480 1))
+^M mouse_button 1
+(DOWN-BEFORE-THE-2 OK)
+> (list 'over-the-2-and-3 (until (row-is 23 "> 1234  " 3 5)))         ; the 2 and the 3 highlighted with the pointer,
+^M mouse_move 16 0
+(OVER-THE-2-AND-3 OK)
+> (list 'up-after-the-3 (pointer-at 140 480 0) (until (row-is 23 "> 1234  " 3 5)))
+^M mouse_button 0
+(UP-AFTER-THE-3 OK OK)
+> (list 'typed-over (until (and (row-is 23 "> 154   " nil nil) (bar-in 4 23)))) ; and a 5 that is typed takes their place
+^M sendkey 5
+(TYPED-OVER OK)
+> (list 'before-the-5 (pointer-at 124 480 0))                            ; (issue #317)
+^M mouse_move -16 0
+(BEFORE-THE-5 OK)
+> (list 'down-before-the-5 (pointer-at 124 480 1))
+^M mouse_button 1
+(DOWN-BEFORE-THE-5 OK)
+> (list 'over-the-5 (until (row-is 23 "> 154   " 3 4)))                ; the 5 highlighted,
+^M mouse_move 8 0
+(OVER-THE-5 OK)
+> (list 'up-after-the-5 (pointer-at 132 480 0) (until (row-is 23 "> 154   " 3 4)))
+^M mouse_button 0
+(UP-AFTER-THE-5 OK OK)
+> (list 'cut-out (until (and (row-is 23 "> 14    " nil nil) (bar-in 3 23))) (clara.windows:clipboard)) ; and Ctrl-X cuts it out
+^M sendkey ctrl-x
+(CUT-OUT OK "5")
+> (list 'cleared (until (and (row-is 23 ">       " nil nil) (bar-in 2 23))) (clara.windows:clipboard)) ; Ctrl-A and Ctrl-K: the line is empty again
+^M sendkey ctrl-a
+^M sendkey ctrl-k
+(CLEARED OK "14")
+> (progn (setf (clara.windows:clipboard) (make-string 2000 :initial-element #\7)) 'long) ; a line of more rows than
+LONG
+> (list 'pasted (until (and (row-is 23 "77      " nil nil) (bar-in 2 23)))) ; the window has: its end is in the last row,
+^M sendkey ctrl-y
+(PASTED OK)
+> (list 'followed (until (and (row-is 0 "> 777777" nil nil) (bar-in 2 0)))) ; and the window follows its cursor to its first
+^M sendkey ctrl-a
+(FOLLOWED OK)
+> (list 'back-at-the-end (until (and (row-is 23 "77      " nil nil) (bar-in 2 23)))) ; row (issue #321), and back to its end
+^M sendkey ctrl-e
+(BACK-AT-THE-END OK)
+> (list 'emptied (until (and (row-is 23 ">       " nil nil) (bar-in 2 23))) (length (clara.windows:clipboard))) ; and the line goes again
+^M sendkey ctrl-a
+^M sendkey ctrl-k
+(EMPTIED OK 2000)
+> (list 'where-it-was (pointer-at 140 448 0))                            ; and the pointer goes back to where it was
+^M mouse_move 8 -32
+(WHERE-IT-WAS OK)
 > (defvar *window* (clara.windows:open-window "A picture" 200 120 :x 500 :y 400))
 *WINDOW*
 > (list (picture (clara.windows:window-surface *window*)) (clara.windows:show *window*) (clara.windows:show *window*)
@@ -1984,7 +2135,11 @@ OK
 OK
 > (list (delete-file "/zz-named.lisP") (fmakunbound 'from-jaid))         ; in other letters is another name
 (T FROM-JAID)
-> (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("REPL" "Jaid - /")))
+> (list (until (equal (clara.jaid::browser-names (car clara.jaid::*browsers*)) '("1:/"))) ; the way up leads to the list
+        (clara.jaid::status (car clara.jaid::*browsers*)))                ; of the volumes, also of one volume
+^M sendkey backspace
+(OK "1 volume: Enter opens")
+> (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows)) '("REPL" "Jaid")))
 ^M sendkey alt-tab
 OK
 > (list 'jaid-closed (until (= (length (clara.windows:windows)) 1)))
@@ -2175,12 +2330,12 @@ ab   c"
   (mod i 10)) (force-output o))) (file-position o 0) (write-string "LINE" o) (force-output o) (file-position
   o 12) (write-string "é" o)) (with-open-file (o "/c687.bin" :direction :output :element-type '(unsigned-byte
   8) :if-exists :supersede) (dotimes (i 3000) (write-byte 1 o)) (force-output o) (file-position o 600)
-  (write-byte 2 o) (file-position o 2999) (write-byte 3 o) (force-output o) (file-position o 3000)
-  (write-byte 4 o))) (setf (nth 11 cl::%files) add)) (list (reverse calls) (with-open-file (i "/c687.txt")
+  (write-byte 2 o) (write-byte 2 o) (file-position o 2999) (write-byte 3 o) (force-output o) (file-position o
+  3000) (write-byte 4 o))) (setf (nth 11 cl::%files) add)) (list (reverse calls) (with-open-file (i "/c687.txt")
   (list (read-line i) (read-line i) (file-length i))) (with-open-file (i "/c687.bin" :element-type
   '(unsigned-byte 8)) (list (file-length i) (progn (file-position i 600) (read-byte i)) (progn (file-position
   i 2999) (list (read-byte i) (read-byte i))))) (delete-file "/c687.txt") (delete-file "/c687.bin")))
-(((:ADDED . T) (:ADDED . T) ((0 230) . T) ((12 231) . T) ((600 3000) . T) (:ADDED . T)) ("LINE 0" "line é" 231) (3001 2 (3 4)) T T)
+(((:ADDED . T) (:ADDED . T) ((0 230) . T) ((12 231) . T) ((((600 . 602) (2999 . 3000))) . T) (:ADDED . T)) ("LINE 0" "line é" 231) (3001 2 (3 4)) T T)
 > (with-open-file (out "/clara/hello.lisp" :direction :output)
     (write-line ";;;; hello.lisp: an application" out)
     (write-line "(defpackage \"HELLO\" (:use \"COMMON-LISP\"))" out)
@@ -2204,6 +2359,30 @@ ab   c"
 > (list (clara.windows:remove-application "Hello") (find-package "HELLO") (clara.windows:applications)
         (length (clara.windows:windows)))
 ("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") 1)
+> (progn (clara.windows:define-application "Faulty" (lambda () (car 5)))  ; an error in an application stops its thread in a
+         (defvar *faulty* (clara.windows:launch "Faulty"))               ; window of the debugger's own, and the thread waits
+         (list (clara:thread-alive-p *faulty*) (mapcar #'clara.windows:window-title (clara.windows:windows))))
+(T ("Debugger: Faulty" "REPL"))
+> (list (clara:destroy-thread *faulty*) (until (= (length (clara.windows:windows)) 1)) (clara:thread-alive-p *faulty*)
+        (clara.windows:remove-application "Faulty"))
+(T OK NIL "Faulty")
+> (setq *faulty* (let ((clara.listener:*debugger* t)) (clara:make-thread (lambda () (car 6)) :name "faulty"))) ; and so does
+#<THREAD "faulty">
+> (list (until (= (length (clara.windows:windows)) 2)) (clara.windows:window-title (clara.windows:focused-window)) ; a thread
+        (clara:thread-alive-p *faulty*))                                 ; that a form made with the debugger on
+(OK "Debugger: faulty" T)
+> (list (cursor-at 3 10) (shows 7 " 0: [ABORT] End the thread.") (shows 9 "((LAMBDA NIL))")) ; it waits at the prompt
+(OK T T)
+> (until (not (clara:thread-alive-p *faulty*)))                          ; and the restart typed there ends it, with its error
+^T 0
+error in #<THREAD "faulty">: CAR wants a list, and 6 is not one
+OK
+> (list (until (= (length (clara.windows:windows)) 1)) (clara.windows:window-title (clara.windows:focused-window)))
+(OK "REPL")
+> (progn (clara:with-lock-held (clara.terminal::*history-lock*)       ; the 0 went into the history like any line: out
+         (pop clara.terminal::*history*) (clara.terminal::keep-lines nil)) ; again, for the sessions after this one
+       (subseq (clara.terminal:history) 0 2))
+("      (k))" "(list 1")
 > (let ((font (clara.type:font "Mono" 15 :bold t)) (sizes nil))          ; the applications in a font: the REPL and Jaid
     (setq clara.windows:*text-font* (list "Mono" 15 :bold t))            ; by what the variable says, and Emma by what it
     (dolist (launch (list (lambda () (clara.windows:launch "REPL"))      ; is told. Each is closed by its own key
