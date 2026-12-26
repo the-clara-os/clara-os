@@ -4509,6 +4509,10 @@ are the windows of text and their parts.
   `+cut+`). What was printed stays.
 - A printable key, Tab, Backspace or Delete takes out the highlighted part of the line (`type-over`). A
   printable key then goes in at that place.
+- The thread of the keys records the highlighted text and its places (`hand-cut`). The reader cuts that text
+  only when its line still has it at those places (`take-cut`). Only then it drops the Backspace or Delete that
+  follows. Thus keys that wait for the reader lose no key, and no other text goes (issue #714).
+- With an end of line among the keys that wait, nothing is cut.
 - The highlight goes when the line changes and the highlight reaches past the start of the line. A cursor move
   keeps it.
 - Ctrl-V types the clipboard where keys go, all of it, without the key limit.

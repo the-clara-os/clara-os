@@ -120,7 +120,8 @@
   begun       ; the row that is being written was begun for the cursor of a line that filled the row before, and is empty
   followed    ; the window shows rows before the last ones because the cursor of the line is in one of them (issue #321)
   placed      ; a click put the cursor: (line . place), the line as it was echoed and how many characters stand before it
-  cut         ; and characters of that line are to go: (line from . to), PLACED and CUT being for the thread that reads
+  cut         ; and what goes at each +CUT+ that waits among the keys, the first first: (text from to . swallow),
+              ; PLACED and CUT being for the thread that reads
   follows)    ; the lines that the next prompts begin with, the next one first: what the history has of a form (issue #171)
 
 (defconstant +keys-limit+ 1024) ; characters that wait to be read; what is typed past that is dropped
@@ -712,10 +713,10 @@
               (unless (or joined (= number last))
                 (write-char #\Newline out)))))))))
 
-;; The characters of the line that is being read which are highlighted:
-;; (from . to), from the one to before the other, or NIL when none are.
-;; The line is in one piece, and so is what is highlighted, so what they
-;; have of each other is one piece too.
+;; The characters of the line that is being read which are highlighted, as
+;; the window shows them: (from . to), from the one to before the other, or
+;; NIL when none are. The line is in one piece, and so is what is
+;; highlighted, so what they have of each other is one piece too.
 (defun line-part (terminal)
   (let* ((marked (terminal-marked terminal)) (line (terminal-echoed terminal)) (cells (terminal-cells terminal))
          (length (length line)) (from nil) (to nil) (row nil) (lit nil))
@@ -733,14 +734,36 @@
             (setq from at))))
       (and from (cons from to)))))
 
-;; Characters of the line that is being read are to go, PART of them: the
+;; PART of the line that the window shows is to go, (from . to): the
 ;; thread that reads is told so among the keys, as it is told what Ctrl-V
-;; types, since the line is that thread's.
-(defun hand-cut (terminal part)
-  (setf (terminal-cut terminal) (list* (terminal-echoed terminal) (car part) (cdr part)))
-  (clara:with-lock-held ((terminal-keys-lock terminal))
-    (setf (terminal-keys terminal) (append (terminal-keys terminal) (list +cut+))))
+;; types, since the line is that thread's. That line can have more than
+;; the window showed, while keys wait for it (issue #714), so it is told
+;; the text of the part as well (TAKE-CUT). SWALLOW says that the Backspace
+;; or the Delete after it takes out nothing more, when the part went. With
+;; an end of line among the keys, the part is of a line that is read before
+;; the thread gets to it, and nothing is handed on.
+(defun hand-cut (terminal part swallow)
+  (let ((entry (list* (subseq (terminal-echoed terminal) (car part) (cdr part)) (car part) (cdr part) swallow)))
+    (clara:with-lock-held ((terminal-keys-lock terminal))
+      (when (and (< (1+ (length (terminal-keys terminal))) +keys-limit+)
+                 (not (member 10 (terminal-keys terminal)))
+                 (not (member 13 (terminal-keys terminal))))
+        (setf (terminal-cut terminal) (append (terminal-cut terminal) (list entry))
+              (terminal-keys terminal) (append (terminal-keys terminal) (list +cut+))))))
   (clara:signal-event (terminal-typed terminal)))
+
+;; The thread that reads takes +CUT+ with the line TYPED: the part that goes,
+;; (from . to), and whether the key after it is to be swallowed. The part
+;; goes only when TYPED has the text that the window showed there, at the
+;; same place: what keys that waited put before it, or in its place, moves
+;; it, and then nothing goes. So nothing goes that was not highlighted.
+(defun take-cut (terminal typed)
+  (let ((entry (clara:with-lock-held ((terminal-keys-lock terminal))
+                 (pop (terminal-cut terminal)))))
+    (when entry
+      (destructuring-bind (text from to . swallow) entry
+        (when (and (<= to (length typed)) (string= text typed :start2 from :end2 to))
+          (values (cons from to) swallow))))))
 
 ;; Ctrl-C and Ctrl-X: what is highlighted is the text that was copied last,
 ;; and is highlighted no longer. Ctrl-X, which CUT says, takes out of the
@@ -755,22 +778,22 @@
           (setf (clara.windows:clipboard) text))
         (mark terminal nil)
         (when part
-          (hand-cut terminal part)))
+          (hand-cut terminal part nil)))
       t)))
 
 ;; A key is typed while something is highlighted: when it types a
 ;; character, or is Backspace or Delete, what the line that is being read
 ;; has of that goes first, and is highlighted no longer (issue #317). The
 ;; key then types in its place, and Backspace and Delete take out nothing
-;; more. True when the key is to go no further.
+;; more when that went (TAKE-CUT). The key goes on, after the +CUT+.
 (defun type-over (terminal code)
   (when (or (= code 8) (= code 9) (and (>= code 32) (< code char-code-limit)))
     (clara:with-lock-held ((terminal-lock terminal))
       (let ((part (line-part terminal)))
         (when part
           (mark terminal nil)
-          (hand-cut terminal part)
-          (or (= code 8) (= code 127)))))))
+          (hand-cut terminal part (or (= code 8) (= code 127)))))))
+  nil)
 
 ;; Ctrl-V: what was copied last is typed, all of it, however long it is:
 ;; its characters, the ends of its lines, and a tab as one. So each line of
@@ -945,7 +968,8 @@
                                (or (not (terminal-reading terminal))
                                    (member 10 (terminal-keys terminal))
                                    (member 13 (terminal-keys terminal))))
-                          (setf (terminal-keys terminal) nil)
+                          (setf (terminal-keys terminal) nil
+                                (terminal-cut terminal) nil)
                           (setq stops t))
                          ((< (length (terminal-keys terminal)) +keys-limit+)
                           (setf (terminal-keys terminal) (append (terminal-keys terminal) (list code))))))
@@ -1532,13 +1556,23 @@
               (left nil)    ; what the arrows have left, as it was left: (place . line)
               (blanks (terminal-given terminal))
               (first (and follows +follows+))
+              (drop nil)    ; the next Backspace or Delete takes out nothing, what was highlighted having gone
               (line (progn
                       (setf (terminal-follows terminal) nil)
                       (clara.console:read-edited-line
                        (lambda ()
                          (if first
                              (prog1 first (setq first nil))
-                             (next-code terminal)))
+                             ;; What the window manager puts among the keys, past the codes of
+                             ;; characters, comes before the key that DROP is for, or not at all.
+                             (loop
+                               (let ((code (next-code terminal)))
+                                 (cond ((not (and drop (< code char-code-limit)))
+                                        (return code))
+                                       (t
+                                        (setq drop nil)
+                                        (unless (or (= code 8) (= code 127))
+                                          (return code))))))))
                        (terminal-stream terminal)
                        (lambda (line point) (echo terminal line point))
                        (lambda (code typed point)
@@ -1557,11 +1591,11 @@
                                     (when (and placed (eq (car placed) typed) (<= (cdr placed) (length typed)))
                                       (values typed (cdr placed)))))
                                  ((= code +cut+)
-                                  (let ((cut (terminal-cut terminal)))
-                                    (setf (terminal-cut terminal) nil)
-                                    (when (and cut (eq (car cut) typed) (<= (cddr cut) (length typed)))
-                                      (values (concatenate 'string (subseq typed 0 (cadr cut)) (subseq typed (cddr cut)))
-                                              (cadr cut)))))
+                                  (multiple-value-bind (part swallow) (take-cut terminal typed)
+                                    (when part
+                                      (setq drop swallow)
+                                      (values (concatenate 'string (subseq typed 0 (car part)) (subseq typed (cdr part)))
+                                              (car part)))))
                                  ((= code +follows+)
                                   (values (car follows) (length (car follows))))
                                  ((= code clara.input:+left+)
@@ -1995,7 +2029,8 @@
 (defun console-turn (terminal from)
   (prog1 (console-follow terminal from)
     (clara:with-lock-held ((terminal-keys-lock terminal))
-      (setf (terminal-keys terminal) nil))))
+      (setf (terminal-keys terminal) nil
+            (terminal-cut terminal) nil))))
 
 ;; The application: the window shows what the console said so far, and
 ;; then what it says, until the close box ends it.

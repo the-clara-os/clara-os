@@ -14313,6 +14313,56 @@
   (check '("> " nil) (list (clara.windows:clipboard) (marked)))
   (type-text (string #\Newline))
   (check "Ycb" (clara:join-thread reader)))
+;; Keys that wait for the thread that reads (issue #714): what the window
+;; showed highlighted goes, when the line that the thread reads still has
+;; it at the same place, and nothing else does. The thread is held before
+;; each echo until the test lets it go, so the keys wait whatever the load.
+;; A Backspace, a Delete and Ctrl-X then take out what was highlighted, and
+;; the Backspace and the Delete nothing more. Where that is not so, the key
+;; is a plain key.
+(let ((echo (symbol-function 'clara.terminal::echo)) (held nil))
+  (setf (symbol-function 'clara.terminal::echo)
+        (lambda (&rest arguments)
+          (loop (unless held (return)) (sleep 0.002))
+          (apply echo arguments)))
+  (unwind-protect
+       (flet ((held-for (text keys mark-from mark-to last)
+                (clara.terminal:clear *terminal*)
+                (write-string "> " *out*)
+                (let ((reader (reads-a-line)))
+                  (type-text text)
+                  ;; (The window shows it, and the thread that reads has taken every key.)
+                  (check t (typed-p 0 (concatenate 'string "> " text)))
+                  (check t (caught-up-p (lambda () (null (clara.terminal::terminal-keys *terminal*)))))
+                  (setq held t)
+                  (dolist (key keys)
+                    (clara.windows:key-typed key))
+                  (pointer-in mark-from 0 1)
+                  (pointer-in mark-to 0 1)
+                  (pointer-in mark-to 0 0)
+                  (clara.windows:key-typed last)
+                  (setq held nil)
+                  (type-text (string #\Newline))
+                  (clara:join-thread reader))))
+         ;; The highlight has "> a", and the c that waits is behind it.
+         (check "bc" (held-for "ab" (list clara.input:+end+ (char-code #\c)) 0 3 8))
+         (check "bc" (held-for "ab" (list clara.input:+end+ (char-code #\c)) 0 3 127))
+         (setf (clara.windows:clipboard) "")
+         (check '("bc" "> a") (list (held-for "ab" (list (char-code #\c)) 0 3 24) (clara.windows:clipboard)))
+         ;; The highlight has the c, which two Backspaces that wait take out.
+         (check "" (held-for "abc" (list 8 8) 4 5 127))
+         ;; The highlight has the b and the cell behind it, where the c that waits goes: the c stays.
+         (check "ac" (held-for "ab" (list (char-code #\c)) 3 5 8))
+         ;; The Z that waits goes before the a: the a is not at its place, and the Delete takes the a
+         ;; behind the cursor, which a key that was not highlighted would take too.
+         (check "Zb" (held-for "ab" (list clara.input:+home+ (char-code #\Z)) 0 3 127))
+         ;; An end of line waits: the highlight is of that line, and the next line, which
+         ;; begins with the same a, loses nothing to it.
+         (check '("abc" "a") (list (held-for "ab" (mapcar #'char-code (list #\c #\Newline #\a #\b)) 0 3 8)
+                                   (clara:join-thread (reads-a-line)))))
+    (setq held nil)
+    (setf (symbol-function 'clara.terminal::echo) echo)
+    (setf (clara.windows:clipboard) "")))
 (setf (clara.windows:clipboard) "")
 ;; Ctrl-V types what was copied last: every line of it that has an end is
 ;; read as it stands, and its last waits for one. A tab is typed as one,
@@ -21146,7 +21196,9 @@ second
                 (search "home:   (car 'not-a-list)" said)
                 (search "home:   (this (is not whole" said)
                 t)))
-(check 2 (length (clara:all-threads)))                ; the thread that loaded is gone, and one watches the button
+;; The thread that loaded is gone, and one watches the button. (The watcher of the start before is
+;; destroyed, which it may take a moment to be.)
+(check 2 (progn (eventually (lambda () (= 2 (length (clara:all-threads))))) (length (clara:all-threads))))
 ;; A world that was saved has it all already, and is not loaded into; and
 ;; after two starts that did not come to a prompt, the text may be why.
 (setq *order* nil)

@@ -526,3 +526,4 @@ Infrastructure, done:
 - **The arrows find the lines that begin with what you typed** (2026-12-25, version 0.0.370).
 - **Decisions with no change to the system** (2026-12-25, issues #686, #693, #169 and #170; the
   system is as it was).
+- **A key over a highlight works while keys wait** (2026-12-26, version 0.0.371).
