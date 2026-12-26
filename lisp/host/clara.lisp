@@ -343,7 +343,7 @@
 ;; COPY-DIRECTORY as lisp/boot.lisp has it: a directory of the name TO
 ;; that holds what the directory FROM holds, with all that is in it, a file
 ;; at a time. The names of all that is in FROM are taken first. A TO in
-;; FROM itself or in a directory in it is refused, by the truenames. The
+;; FROM itself or in a directory in it is refused, by the names. The
 ;; files are the host's.
 (defun copy-directory (from to)
   (flet ((as-directory (name)
@@ -355,13 +355,9 @@
       (cond ((null found) (error "there is no directory ~A" from))
             ((pathname-name found) (error "~A is a file, and not a directory" (plain from)))
             ((probe-file (plain to)) (error "there is ~A already" (plain to))))
-      (let ((above (plain to)) (there nil) (own (namestring found)))
-        (loop
-          (setq above (plain (directory-namestring (pathname above)))
-                there (and (plusp (length above)) (probe-file (as-directory above))))
-          (when (or there (zerop (length above)) (string= above "/"))
-            (return)))
-        (setq there (if there (namestring there) ""))
+      ;; The two names as text, in either case, as a FAT volume has them: a host
+      ;; whose file system tells a capital from a small letter refuses the same.
+      (let ((own (namestring (merge-pathnames from))) (there (namestring (merge-pathnames to))))
         (when (and (<= (length own) (length there)) (string-equal own there :end2 (length own)))
           (error "~A is a directory, and cannot be copied into itself or into a directory in it" (plain from))))
       (labels ((walk (part)

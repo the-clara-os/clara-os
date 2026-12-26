@@ -31,9 +31,10 @@ nothing says, for a machine whose disk is too small: every file and every
 directory of the old volume, held against it once more when the new disk
 is written, and nothing is done to the old one.
 
---label gives the volume a label, the name that it calls itself, in its
-first sector: up to 11 of the characters from a space to a tilde, which
-ClaraOS reads (issue #187). Without it the first sector says "NO NAME".
+--label gives the volume a label, the name that it calls itself: up to 11
+of the characters from a space to a tilde. The label is in the first
+sector, where ClaraOS reads it (issue #187), and it is the first entry of
+the first directory. Without it the first sector says "NO NAME".
 
 --volume writes the first volume of a disk into a file of its own, for a
 program that looks at a volume and knows nothing of partitions, such as
@@ -248,7 +249,7 @@ class Volume:
 
     def lay_out(self, node, root=False):
         """Clusters for a directory and for everything in it, the directory first."""
-        taken, total = set(), 0 if root else 2
+        taken, total = set(), (1 if self.label else 0) if root else 2
         for child in node.children:
             child.short = short_for(child.name, taken)
             taken.add(child.short)
@@ -273,6 +274,10 @@ class Volume:
         ABOVE is the first cluster of the directory that this one is in: 0
         when that is the root, of whichever kind, and None for the root."""
         out = bytearray()
+        if above is None and self.label:
+            # The entry that names the volume: the label, and 8 for what it is. The checker of
+            # Linux (fsck.fat) wants it wherever the first sector has a label.
+            out += self.label.encode("ascii").ljust(11) + bytes([0x08]) + bytes(20)
         if above is not None:
             out += records(".", ".".ljust(11), 0x10, node.first, 0)
             out += records("..", "..".ljust(11), 0x10, above, 0)
@@ -299,9 +304,9 @@ class Volume:
         struct.pack_into("<HBHBHHBHHHII", b, 11, SECTOR, self.each, self.reserved, 2, self.root_entries, small,
                          0xF8, 0 if self.kind == 32 else self.table, 63, 255, self.hidden,
                          0 if small else self.sectors)
-        # The volume has no name unless --label gives it one: there is no entry for one in the
-        # directory of the root, and the first sector says "NO NAME" where it would repeat it, or
-        # the label.
+        # The volume has no name unless --label gives it one. Without a label there is no entry
+        # for one in the directory of the root, and the first sector says "NO NAME". With one, the
+        # first sector repeats the label of that entry.
         name = (self.label or "NO NAME").encode("ascii").ljust(11)
         label = b"\x80\x00\x29" + struct.pack("<I", 0xC1A4A005) + name + b"FAT%d   " % self.kind
         if self.kind == 32:
