@@ -1782,10 +1782,10 @@ OK
 ^M sendkey shift-9
 ^M sendkey k
 OK
-> (until (shows 23 "> (p)" '(2 0 t) '(4 0)))                             ; left for the one before it,
+> (until (shows 23 "> (k)" '(2 0 t) '(4 0)))                             ; left for the one before it that begins with
 ^M sendkey up
 OK
-> (until (shows 23 "> (k" '(2 0)))                                       ; and come back to: it is as it was left,
+> (until (shows 23 "> (k" '(2 0)))                                       ; it (#172), and come back to: it is as it was left,
 ^M sendkey down
 OK
 > (list (clara:wait-event *seen* 60000) (until (bar-p)) (shows 21 "> (k)" '(2 0) '(4 0)) (shows 22 "K ")) ; and goes on
@@ -1814,6 +1814,11 @@ OK
 (T OK T T)
 > (clara.terminal:history)                                               ; what was read in a window, the newest line first
 ("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(sum)" "(k)" "(busy)" "(k)")
+> (let ((lines (with-open-file (in "/home/history.txt") (loop for line = (read-line in nil) while line collect line))))
+    (list (length lines) (char (first (last lines)) 0)                   ; and as /home/history.txt has it, the oldest first:
+          (equal (reverse (clara.terminal:history))                      ; the line that went on with a form has a tab
+                 (mapcar (lambda (line) (string-left-trim '(#\Tab) line)) lines))))
+(14 #\Tab T)
 > (defvar *window* (clara.windows:open-window "A picture" 200 120 :x 500 :y 400))
 *WINDOW*
 > (list (picture (clara.windows:window-surface *window*)) (clara.windows:show *window*) (clara.windows:show *window*)
@@ -2163,6 +2168,19 @@ ab   c"
   (format o "line ~D~%" i) (when (zerop (mod i 10)) (force-output o))))) (setf (nth 11 cl::%files) add))
   (list asked added (delete-file "/c681.bin") (delete-file "/c681.txt")))
 (9 9 T T)
+> (let* ((add (nth 11 cl::%files)) (calls nil)) (unwind-protect (progn (setf (nth 11 cl::%files) (lambda
+  (&rest arguments) (let ((count (apply add arguments))) (setq calls (cons (cons (if (> (length arguments) 5)
+  (nthcdr 5 arguments) :added) (and count t)) calls)) count))) (with-open-file (o "/c687.txt" :direction :io
+  :if-exists :supersede :if-does-not-exist :create) (dotimes (i 30) (format o "line ~D~%" i) (when (zerop
+  (mod i 10)) (force-output o))) (file-position o 0) (write-string "LINE" o) (force-output o) (file-position
+  o 12) (write-string "é" o)) (with-open-file (o "/c687.bin" :direction :output :element-type '(unsigned-byte
+  8) :if-exists :supersede) (dotimes (i 3000) (write-byte 1 o)) (force-output o) (file-position o 600)
+  (write-byte 2 o) (file-position o 2999) (write-byte 3 o) (force-output o) (file-position o 3000)
+  (write-byte 4 o))) (setf (nth 11 cl::%files) add)) (list (reverse calls) (with-open-file (i "/c687.txt")
+  (list (read-line i) (read-line i) (file-length i))) (with-open-file (i "/c687.bin" :element-type
+  '(unsigned-byte 8)) (list (file-length i) (progn (file-position i 600) (read-byte i)) (progn (file-position
+  i 2999) (list (read-byte i) (read-byte i))))) (delete-file "/c687.txt") (delete-file "/c687.bin")))
+(((:ADDED . T) (:ADDED . T) ((0 230) . T) ((12 231) . T) ((600 3000) . T) (:ADDED . T)) ("LINE 0" "line é" 231) (3001 2 (3 4)) T T)
 > (with-open-file (out "/clara/hello.lisp" :direction :output)
     (write-line ";;;; hello.lisp: an application" out)
     (write-line "(defpackage \"HELLO\" (:use \"COMMON-LISP\"))" out)

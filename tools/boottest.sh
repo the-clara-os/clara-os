@@ -360,7 +360,10 @@ type_part() {
 # Has the kernel printed the line that the next part waits for? All of it,
 # with its end: a line typed on the keyboard is echoed key by key, and it
 # is not over before Enter is. So the log gets a byte at its end that no
-# line has, which only a line that has not ended runs into.
+# line has, which only a line that has not ended runs into. grep reads the
+# whole log and counts into /dev/null (issue #314): with -q it would leave at
+# the first line that fits, and where SIGPIPE is ignored, as a step of
+# GitHub's runner has it, tr and printf would say that their writes failed.
 echoed() {
     if [ -f "$typing.$part.boots" ]; then
         [ "$(grep -c '^clara: reading' "$log")" -ge "$(cat "$typing.$part.boots")" ]
@@ -368,7 +371,8 @@ echoed() {
         grep -q -- "$(cat "$typing.$part.grep")" "$log"
     else
         [ -f "$typing.$part.after" ] &&
-            { LC_ALL=C tr -d '\r' < "$log"; printf '\001'; } | LC_ALL=C grep -qxF -- "$(cat "$typing.$part.after")"
+            { LC_ALL=C tr -d '\r' < "$log"; printf '\001'; } |
+                LC_ALL=C grep -cxF -- "$(cat "$typing.$part.after")" > /dev/null
     fi
 }
 
@@ -388,12 +392,13 @@ echoed() {
 # and in what the kernel said, are {...} to the comparison: a session
 # writes #<ACCOUNT {...}>, or an address as a screen showed one, and is
 # held to everything but the number. What the kernel said is in $heard as
-# it said it.
+# it said it. Each reader of the log reads it to the end, as in echoed.
 addresses='s/{[0-9A-F][0-9A-F]*}>/{...}>/g'
 check_session() {
     [ -n "$session" ] || return 0
-    last=$(LC_ALL=C tr -d '\r' < "$log" | LC_ALL=C grep -n -m 1 -- "$marker" | cut -d: -f1)
-    LC_ALL=C tr -d '\r' < "$log" | head -n "$((last - 1))" | LC_ALL=C awk '
+    last=$(LC_ALL=C tr -d '\r' < "$log" | LC_ALL=C grep -n -- "$marker" | LC_ALL=C sed -n '1s/:.*//p')
+    LC_ALL=C tr -d '\r' < "$log" | LC_ALL=C awk -v last="$last" '
+        NR >= last+0      { next }
         /^clara: reading/ { reading = 1; next }
         !reading          { next }
                           { print }
@@ -414,8 +419,21 @@ screenshot_and_quit() {
     done
 }
 
+# QEMU is stopped: SIGTERM, and SIGKILL when it is still there five seconds
+# later. QEMU handles SIGTERM in its main loop, and a main loop that waits
+# for a processor's thread does not come back to it (issue #522): a wait
+# without that limit would wait for ever.
 stop_qemu() {
     kill "$pid" 2>/dev/null || true
+    n=0
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 50 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "boottest $name: QEMU did not stop within five seconds of SIGTERM, so it was sent SIGKILL"
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
     wait "$pid" 2>/dev/null || true
 }
 

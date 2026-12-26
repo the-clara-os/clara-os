@@ -34,8 +34,8 @@
 
 (defpackage "CLARA.UHCI"
   (:use "COMMON-LISP")
-  (:export "OPEN-CONTROLLER" "PORTS" "FRAME" "PORT-LOOK" "PORT-RESET" "PORT-OFF" "OPEN-PIPE" "CLOSE-PIPE"
-           "SUBMIT" "OUTCOME" "CANCEL" "RESET-TOGGLE"))
+  (:export "OPEN-CONTROLLER" "PORTS" "FRAME" "PORT-LOOK" "PORT-RESET" "PORT-OFF" "PORT-BACK" "SHARED-PORT"
+           "OPEN-PIPE" "CLOSE-PIPE" "SUBMIT" "OUTCOME" "CANCEL" "RESET-TOGGLE"))
 (in-package "CLARA.UHCI")
 
 (defvar *patience* 1000)    ; how many milliseconds the controller may take over what it is asked
@@ -220,6 +220,17 @@
 ;; device that did not start. What has changed there is left to be seen.
 (defun port-off (host port)
   (w16 host (port-register port) (logand (r16 host (port-register port)) #xfff1)))
+
+;; A controller of this kind hands no port on to another, and has no
+;; controllers beside it: the two functions of lisp/ehci.lisp that take a
+;; port back and say which port it is do nothing here.
+(defun port-back (host port)
+  (declare (ignore host port))
+  nil)
+
+(defun shared-port (host index port)
+  (declare (ignore host index port))
+  nil)
 
 ;;; Ways to endpoints
 ;;;

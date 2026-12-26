@@ -16,7 +16,10 @@
 ;;;; A machine can have several volumes, and above the first directory of
 ;;;; each is the list of them, which is how another volume is gone to: the
 ;;;; way up from such a directory when there is more than one volume, and
-;;;; Enter on the one that is wanted.
+;;;; Enter on the one that is wanted. A volume can go while the machine
+;;;; runs, with a stick that is pulled out: a window that lists one of its
+;;;; directories goes to that list, or to the one volume that is left, and
+;;;; says so.
 ;;;;
 ;;;; A file is copied, and moved, from one directory to another, on the
 ;;;; same volume or not. Ctrl-C copies the name that is picked, with its
@@ -57,6 +60,7 @@
   names           ; what it holds, as each is named: a directory's name with a slash at its end, and "../" first for the way
                   ;   up; of the volumes, the names of their first directories
   volumes         ; while the volumes are listed: what the language says of them (CLARA:VOLUMES)
+  firsts          ; the first directories of the volumes, as the window last looked at them
   (picked 0)      ; the number of the name that is picked
   (top 0)         ; the number of the name in the window's first row
   shown           ; what each row of the window shows, as it was drawn: (text . picked), or NIL for a row to draw again
@@ -262,6 +266,31 @@
       (list-directory browser above (if (string= above "")
                                         (volume-of place)
                                         (subseq place (length above)))))))
+
+;; Is a volume gone that a directory of it is listed here? The window
+;; looks whenever it wakes, and at least once a second: when a first
+;; directory that the place began with is no longer among the volumes,
+;; the list of the volumes is listed, or the one volume that is left, and
+;; the status row says what went: T then. A volume keeps its number while others
+;; go and come, so a first directory that is gone is not another
+;; volume's. The place "/" is the volume that names are looked up on,
+;; which a program can make another one, and is left as it is.
+(defun look-at-volumes (browser)
+  (let ((firsts (mapcar #'car (clara:volumes))) (place (browser-directory browser)))
+    (unless (equal firsts (browser-firsts browser))
+      (let ((went (find-if (lambda (first) (and (begins-p place first) (not (member first firsts :test #'string-equal))))
+                           (browser-firsts browser))))
+        (setf (browser-firsts browser) firsts)
+        (when went
+          (setf (browser-asked browser) nil
+                (browser-asking browser) nil
+                (browser-pressed browser) nil)
+          (list-directory browser (cond ((cdr firsts) "")
+                                        ((find-if (lambda (volume) (getf (cdr volume) :current)) (clara:volumes)) "/")
+                                        (firsts (car firsts))
+                                        (t "/")))
+          (setf (browser-message browser) (concatenate 'string "the volume " went " is gone, with its disk"))
+          t)))))
 
 ;; The name that is picked: a directory is gone into, and so is a volume;
 ;; a file is opened in the editor, which is launched for it.
@@ -698,22 +727,29 @@
                                 :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)
                                 :shown (make-array (1+ rows) :initial-element nil))))
     (attempt browser (lambda () (list-directory browser place)))
+    (setf (browser-firsts browser) (mapcar #'car (clara:volumes)))
     browser))
 
 ;; What happens to the window is done to the list, and the window shows
-;; what came of it, until the window is to close.
+;; what came of it, until the window is to close. It wakes once a second
+;; when nothing happens, to look whether its volume is still there.
 (defun run (browser)
+  (render browser)
   (loop
-    (render browser)
     (when (browser-done browser)
       (return))
-    (happened browser (clara.windows:next-event (browser-window browser)))
-    ;; And whatever else has happened by now, before anything is drawn.
-    (loop
-      (let ((event (clara.windows:next-event (browser-window browser) 0)))
-        (unless event
-          (return))
-        (happened browser event)))))
+    (let ((event (clara.windows:next-event (browser-window browser) 1000)))
+      (when event
+        (happened browser event)
+        ;; And whatever else has happened by now, before anything is drawn.
+        (loop
+          (let ((more (clara.windows:next-event (browser-window browser) 0)))
+            (unless more
+              (return))
+            (happened browser more))))
+      ;; A wait that ended with nothing changed draws nothing.
+      (when (or (look-at-volumes browser) event)
+        (render browser)))))
 
 ;; The application: the directory of a name is listed, the first of all
 ;; unless another is asked for, until the window closes. Whoever calls is

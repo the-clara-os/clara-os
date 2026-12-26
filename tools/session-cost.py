@@ -3,7 +3,8 @@
 
 Adds up the token usage Claude Code logs for every model call
 (~/.claude/projects/*/*.jsonl), keeps the sessions that worked in this
-repository and prices them at list prices.
+repository that day (three of their lines and a tenth of them did) and
+prices them at list prices.
 
 usage: tools/session-cost.py [YYYY-MM-DD]      (default: today, local time)
 """
@@ -19,7 +20,7 @@ from datetime import date, datetime
 # for the 1-hour one. Add a line when a session uses another model.
 PRICES = {
     "claude-fable-5-2": (8.00, 40.00, 0.20),
-    "claude-fable-5-1": (10.00, 50.00, 1.00),
+    "claude-fable-5-1": (10.00, 50.00, 0.25),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
 }
@@ -42,6 +43,13 @@ def in_repo(entry):
     return False
 
 
+def kept(touched, lines):
+    """Is a session that day of this repository? Three of its lines worked here, so that a stray `ls` does
+    not count, and a tenth of them did, so that a long session on another project that read a few files
+    here does not count either (issue #379)."""
+    return touched >= 3 and touched * 10 >= lines
+
+
 def dollars(price, usage):
     """The list price of one model call."""
     inp, out, read = price
@@ -54,7 +62,7 @@ def dollars(price, usage):
 
 def main():
     day = date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else date.today()
-    calls, touched = {}, {}  # message id -> (session, model, usage); session -> lines in the repo
+    calls, touched, lines = {}, {}, {}  # id -> (session, model, usage); session -> lines here; session -> lines
     for path in glob.glob(os.path.join(HOME, ".claude", "projects", "*", "*.jsonl")):
         if os.path.getmtime(path) < time.mktime(day.timetuple()):
             continue
@@ -71,6 +79,7 @@ def main():
                     continue
                 session = entry.get("sessionId")
                 touched[session] = touched.get(session, 0) + in_repo(entry)
+                lines[session] = lines.get(session, 0) + 1
                 message = entry.get("message") or {}
                 usage = message.get("usage")
                 if not usage:
@@ -82,8 +91,7 @@ def main():
 
     per_model = {}  # model -> (calls, dollars, or None when the model has no price)
     for session, model, usage in calls.values():
-        # A session counts once three of its lines touched the repository; a stray `ls` does not.
-        if touched.get(session, 0) < 3 or model.startswith("<"):
+        if not kept(touched.get(session, 0), lines.get(session, 0)) or model.startswith("<"):
             continue
         count, cost = per_model.get(model, (0, 0.0))
         price = next((p for name, p in PRICES.items() if model.startswith(name)), None)

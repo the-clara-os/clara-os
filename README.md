@@ -144,8 +144,8 @@ Lisp too, and it does all its work in integers.
 
 ClaraOS is at version 0.0.x and changes almost every day.
 [Milestones](https://claraos.org/milestones.html) lists every version and
-what it added, [ROADMAP.md](ROADMAP.md) has the details, and
-[DESIGN.md](DESIGN.md) explains the ideas and conventions behind the code.
+what it added. [docs/roadmap/](docs/roadmap/) has the details of each one,
+and [DESIGN.md](DESIGN.md) explains how each part of the system is built.
 
 ## Build and test
 

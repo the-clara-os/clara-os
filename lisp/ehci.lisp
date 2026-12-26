@@ -37,8 +37,8 @@
 
 (defpackage "CLARA.EHCI"
   (:use "COMMON-LISP")
-  (:export "OPEN-CONTROLLER" "PORTS" "FRAME" "PORT-LOOK" "PORT-RESET" "PORT-OFF" "OPEN-PIPE" "CLOSE-PIPE"
-           "SUBMIT" "OUTCOME" "CANCEL" "RESET-TOGGLE"))
+  (:export "OPEN-CONTROLLER" "PORTS" "FRAME" "PORT-LOOK" "PORT-RESET" "PORT-OFF" "PORT-BACK" "SHARED-PORT"
+           "OPEN-PIPE" "CLOSE-PIPE" "SUBMIT" "OUTCOME" "CANCEL" "RESET-TOGGLE"))
 (in-package "CLARA.EHCI")
 
 (defvar *patience* 1000)    ; how many milliseconds the controller may take over what it is asked
@@ -50,7 +50,9 @@
   pci name
   base            ; the address of the registers that it is run by
   ports           ; how many ports it has,
-  beside          ; and whether there are controllers beside it for the slower devices
+  beside          ; and whether there are controllers beside it for the slower devices:
+  per             ;   how many of its ports each of them has,
+  routes          ;   and which of them has which port, when it says so itself, 4 bits a port, or NIL
   frames          ; a page frame: the list of frames, 1024 addresses
   head            ; a page frame that begins with the queue at which the ring of queues begins and ends
   pipes           ; the ways that are open for requests and bytes in bulk, in the order of the ring after that queue,
@@ -123,13 +125,16 @@
 ;;;
 ;;; Its registers begin with what it is (2.2): how long that part is, in
 ;;; the first byte; at 4 how many ports it has, in the lowest four bits,
-;;; whether the power of a port is switched, in bit 4, and how many
-;;; controllers are beside it, in bits 12 to 15; at 8 whether it takes
-;;; addresses of 64 bits, in bit 0, and in bits 8 to 15 where in the
-;;; device's configuration space the firmware and the system say which of
-;;; them has the controller. After that part come the registers that it is
-;;; run by (2.3): a command at 0, whose bit 0 runs it, bit 1 resets it,
-;;; bits 4 and 5 switch the two lists on and bit 6 asks it to say when it
+;;; whether the power of a port is switched, in bit 4, whether it has a
+;;; list of which port is whose, in bit 7, how many ports each controller
+;;; beside it has, in bits 8 to 11, and how many controllers are beside
+;;; it, in bits 12 to 15; at 8 whether it takes addresses of 64 bits, in
+;;; bit 0, and in bits 8 to 15 where in the device's configuration space
+;;; the firmware and the system say which of them has the controller; and
+;;; at #xc that list, four bits for each port, the number of the
+;;; controller beside it that has the port. After that part come the
+;;; registers that it is run by (2.3): a command at 0, whose bit 0 runs
+;;; it, bit 1 resets it, bits 4 and 5 switch the two lists on and bit 6 asks it to say when it
 ;;; is out of a queue that was taken off the ring; its status at 4, where
 ;;; bit 5 is the answer to that and bit 12 says that it stands still; at 8
 ;;; which interrupts it raises; at #xc the frame it is at; at #x10 the
@@ -151,7 +156,10 @@
          (ports (logand structure 15))
          (base (clara.pci:map-registers pci 0 (logand (m32 what) 255) (+ #x44 (* 4 ports))))
          (host (make-host :pci pci :name (clara.pci:location pci) :base base :ports ports
-                          :beside (/= 0 (logand structure #xf000)) :quiet (clara:make-event "ehci")))
+                          :beside (/= 0 (logand structure #xf000)) :per (logand (ash structure -8) 15)
+                          :routes (if (/= 0 (logand structure 128))
+                                      (+ (m32 (+ what 12)) (ash (m32 (+ what 16)) 32)))
+                          :quiet (clara:make-event "ehci")))
          (shared (logand (ash more -8) 255)))
     ;; The system says that the controller is its own (bit 24), and the firmware lets go (bit 16), or does not.
     (when (and (>= shared #x40) (= (clara.pci:config-8 pci shared) 1))
@@ -243,6 +251,34 @@
 (defun port-off (host port)
   (let ((register (port-register host port)))
     (setf (m32 register) (logand (m32 register) #xffffffd1))))
+
+;; Take a port back that was handed on, once the controller beside this
+;; one says that the device there is gone: the port is this controller's
+;; again, and a device of the fast kind that is plugged in there next is
+;; found here (4.2.2). A real controller leaves that to its driver, and
+;; QEMU's takes the port back by itself, so mostly there is nothing to
+;; do. T when the port was taken back here.
+(defun port-back (host port)
+  (let* ((register (port-register host port)) (status (m32 register)))
+    (when (/= 0 (logand status #x2000))
+      (setf (m32 register) (logand status #xffffdfd5))
+      t)))
+
+;; The port of this controller that is the port PORT of the controller
+;; beside it with the number INDEX, counted from 0 in the order of their
+;; functions on the PCI bus (2.2.3): by the list that says whose each port
+;; is, when the controller has one, and otherwise so many ports to each
+;; in turn, the first ones to the first. NIL when no port is that one.
+(defun shared-port (host index port)
+  (let ((routes (host-routes host)) (seen 0))
+    (cond (routes
+           (dotimes (i (host-ports host) nil)
+             (when (= (logand (ash routes (* -4 i)) 15) index)
+               (setq seen (1+ seen))
+               (when (= seen port)
+                 (return (1+ i))))))
+          ((and (host-beside host) (<= 1 port (host-per host)) (<= (+ (* index (host-per host)) port) (host-ports host)))
+           (+ (* index (host-per host)) port)))))
 
 ;;; Ways to endpoints
 ;;;

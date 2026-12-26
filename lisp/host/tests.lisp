@@ -7498,6 +7498,28 @@
            (clara.fat::add-to-file name memory (+ kept bytes) kept stamp))
       (clara.unsafe:free-memory memory pages))))
 
+;; The bytes of a file of KEPT bytes from FROM on written over with those
+;; of TEXT, as a stream that moved its place sends them (issue #687), and
+;; the file longer when TEXT goes past its end. The value is what the file
+;; system says.
+(defun over-text (name kept from text stamp)
+  (let* ((inside (mod from 512))
+         (bytes (clara.unsafe:string-bytes text))
+         (to (+ from bytes))
+         (pages (max 1 (ceiling (+ inside bytes) 4096)))
+         (memory (clara.unsafe:allocate-memory pages)))
+    (unwind-protect
+         (progn
+           (clara.unsafe:string-memory text (+ memory inside))
+           (clara.fat::add-to-file name memory (max kept to) kept stamp from to))
+      (clara.unsafe:free-memory memory pages))))
+
+;; How many sectors the disk of START-FILES was asked to write since it
+;; had been asked for so many requests.
+(defun sectors-written-since (requests)
+  (loop for (type nil count) in (subseq (vdev-requests *disk*) 0 (- (length (vdev-requests *disk*)) requests))
+        when (= type 1) sum count))
+
 (defun short-of-file (directory name)
   (let ((entry (find name (clara.fat:entries directory) :key #'clara.fat:entry-name :test #'string=)))
     (and entry (clara.fat:entry-short entry))))
@@ -7646,6 +7668,28 @@
             (check t (integerp stamp))
             (have name (concatenate 'string text "!"))
             (in-order "with a file that grew after it was written whole"))
+          ;; Parts of a file are written over (issue #687): a few bytes at its beginning, bytes across the
+          ;; end of a sector, across the ends of clusters, and its last bytes with more after them. Only
+          ;; the sectors of the bytes that changed go to the disk, and the sector of its entry.
+          (let* ((name "/clara/deep/written over.log")
+                 (text (with-output-to-string (out) (dotimes (i 900) (format out "~8,'0D~%" i))))
+                 (stamp (nth-value 1 (put-text name text))))
+            (loop for (from new written) in (list (list 0 "FIRST" 2) (list 510 "across two sectors" 3)
+                                                  (list 2040 (make-string 4000 :initial-element #\c) 10)
+                                                  (list 8099 "!" 2) (list 8097 "the end, and more after it" nil))
+                  do (let ((requests (length (vdev-requests *disk*))) (kept (length text)))
+                       (setq stamp (over-text name kept from new stamp)
+                             text (concatenate 'string (subseq text 0 from) new
+                                               (if (< (+ from (length new)) kept) (subseq text (+ from (length new))) "")))
+                       (check t (integerp stamp))
+                       (when written
+                         (check written (sectors-written-since requests)))))
+            (have name text)
+            (check 8123 (length text))
+            (in-order "with a file that was written over in parts")
+            ;; What cannot be a part of the file is refused.
+            (check-condition error (clara.fat::add-to-file name 0 8123 8123 stamp 8124 8124))
+            (check-condition error (clara.fat::add-to-file name 0 8200 8123 stamp 100 200)))
           ;; The file system reads what it wrote, and so does one that has only just started.
           (dotimes (again 2)
             (check t (every (lambda (file)
@@ -13816,6 +13860,36 @@
   (check '(t t) (list (typed-p 1 "ab") (row-tinted-p *face* 0 "(234567)90" (list 0 (level 0)) (list 7 (level 0)))))
   (type-text (string #\Newline))
   (check "(234567)90ab" (clara:join-thread reader)))
+;; Enter on a line that fills its row: the row that was begun for the
+;; cursor is the new line, and no row stays empty between the line and
+;; what is written after it (issue #684). The row of the line says that
+;; the line ended there, so what is copied of the two has a new line
+;; between them.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "0123456789")
+  (check '(t (0 . 1)) (list (typed-p 0 "0123456789") (clara.terminal::terminal-cursor *terminal*)))
+  (type-text (string #\Newline))
+  (check "0123456789" (clara:join-thread reader)))
+(write-string "x" *out*)
+(check '(t ("0123456789") nil 1 nil)
+       (list (rows-show-p "0123456789" "x" "") (kept-rows) (clara.terminal::kept-joined *terminal* 0)
+             (clara.terminal::terminal-row *terminal*) (clara.terminal::terminal-begun *terminal*)))
+(setf (clara.terminal::terminal-marked *terminal*) '((0 . 0) 1 . 1))
+(check (format nil "0123456789~%x") (clara.terminal::marked-text *terminal*))
+(setf (clara.terminal::terminal-marked *terminal*) nil)
+;; A row that was begun for the cursor and written into is a row of the
+;; line like any other: a new line after it begins another row.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "0123456789")
+  (check t (typed-p 0 "0123456789"))
+  (write-string "y" *out*)                     ; another thread writes while the line is read
+  (type-text (string #\Newline))
+  (check "0123456789" (clara:join-thread reader)))
+(write-string "x" *out*)
+(check '(t (t nil)) (list (rows-show-p "0123456789" "y" "x") (list (clara.terminal::kept-joined *terminal* 0)
+                                                                  (clara.terminal::kept-joined *terminal* 1))))
 ;; In a window that is full, every row moves down by one when the row above
 ;; is the one that is being written again.
 (clara.terminal:clear *terminal*)
@@ -14129,24 +14203,167 @@
 (pointer-in 1 1 0)
 (clara.terminal:clear *terminal*)
 ;; A line that is being read: its parentheses keep their colours on the
-;; highlight's ground, the hint keeps its own, and what is typed behind the
-;; highlight is not part of it. Ctrl-C copies, and the line goes on being
-;; read.
+;; highlight's ground, and the hint keeps its own. The press on the line
+;; puts the cursor before the character that it is on (issue #316). A key
+;; that only moves the cursor leaves what is highlighted as it is. Ctrl-C
+;; copies, and the line goes on being read.
 (let ((reader (reads-a-line)))
   (type-text "(a)")
   (check t (typed-p 0 "(a)" (list 0 (level 0) +hint+) (list 2 (level 0))))
   (pointer-in 0 0 1)
   (pointer-in 3 0 1)
-  (check '(((0 . 0) 0 . 3) t t)
-         (list (marked) (lit-p 0 "(a)" 0 3 (list 0 (level 0) +hint+) (list 2 (level 0))) (bar-at-p *face* 0 3 +ink+)))
-  (type-text "b")
-  (check t (eventually (lambda () (lit-p 0 "(a)b" 0 3 (list 0 (level 0)) (list 2 (level 0))))))
+  (check '(((0 . 0) 0 . 3) t)
+         (list (marked) (caught-up-p (lambda () (equal (clara.terminal::terminal-cursor *terminal*) '(0 . 0))))))
+  (clara.windows:key-typed clara.input:+end+)
+  (check '(t t)
+         (list (caught-up-p (lambda () (bar-at-p *face* 0 3 +ink+)))
+               (lit-p 0 "(a)" 0 3 (list 0 (level 0) +hint+) (list 2 (level 0)))))
   (clara.windows:key-typed 3)
+  (type-text "b")
   (check '("(a)" nil t)
-         (list (clara.windows:clipboard) (marked) (row-tinted-p *face* 0 "(a)b" (list 0 (level 0)) (list 2 (level 0)))))
+         (list (clara.windows:clipboard) (marked)
+               (typed-p 0 "(a)b" (list 0 (level 0)) (list 2 (level 0)))))
   (pointer-in 3 0 0)
   (type-text (string #\Newline))
   (check "(a)b" (clara:join-thread reader)))
+(defun says (line)                             ; the line as the window has it, once the thread that reads has caught up
+  (caught-up-p (lambda () (equal (clara.terminal::terminal-echoed *terminal*) line))))
+;; A click puts the cursor in the line that is being read (issue #316):
+;; before the character that it is on, in any row of the line, and at the
+;; end of the line behind its last character. A click on what was written
+;; before the line moves nothing.
+(clara.terminal:clear *terminal*)
+(write-string "> " *out*)
+(let ((reader (reads-a-line)))
+  (flet ((click (column row)
+           (pointer-in column row 1)
+           (pointer-in column row 0)))
+    (type-text "abcdefghijk")
+    (check t (typed-p 1 "ijk"))
+    (click 4 0)                                ; on the c
+    (type-text "X")
+    (check t (typed-p 1 "hijk"))
+    (click 1 1)                                ; on the i, in the second row
+    (type-text "Y")
+    (check '(t t) (list (says "abXcdefghYijk") (typed-p 1 "hY")))
+    (click 8 1)                                ; behind the end
+    (type-text "Z")
+    (check t (typed-p 1 "hYijkZ"))
+    (click 0 0)                                ; on the prompt
+    (type-text "W")
+    (check '(t nil) (list (typed-p 1 "hYijkZW") (marked)))
+    (type-text (string #\Newline))
+    (check "abXcdefghYijkZW" (clara:join-thread reader))))
+;; An emoji: either of its cells puts the cursor before it. A character
+;; that takes no cell is passed, as the arrows pass it.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)) (smile (code-char #x1f600)) (mark (code-char #x200d)))
+  (type-text (format nil "a~Cb~Cc" smile mark))
+  (check t (caught-up-p (lambda () (= 5 (length (clara.terminal::terminal-echoed *terminal*))))))
+  (pointer-in 2 0 1)                           ; the second cell of the emoji
+  (pointer-in 2 0 0)
+  (type-text "1")
+  (check t (caught-up-p (lambda () (= 6 (length (clara.terminal::terminal-echoed *terminal*))))))
+  (pointer-in 5 0 1)                           ; the c, behind the b and the joiner, which takes no cell
+  (pointer-in 5 0 0)
+  (type-text (format nil "2~%"))
+  (check (format nil "a1~Cb~C2c" smile mark) (clara:join-thread reader)))
+;; Ctrl-X copies all that is highlighted and takes out what the line that
+;; is being read has of it (issue #317); what was written before the line
+;; stays. A key that types over what is highlighted takes the place of what
+;; the line has of it, and Backspace and Delete take that out and no more.
+;; What was copied stays what it was.
+(clara.terminal:clear *terminal*)
+(setf (clara.windows:clipboard) "")
+(write-string "> " *out*)
+(let ((reader (reads-a-line)))
+  (type-text "abcdef")
+  (check t (typed-p 0 "> abcdef"))
+  (pointer-in 3 0 1)                           ; from the b,
+  (pointer-in 6 0 1)                           ; to behind the d
+  (pointer-in 6 0 0)
+  (check '((0 . 3) 0 . 6) (marked))
+  (clara.windows:key-typed 24)
+  (check '(t "bcd" nil t) (list (says "aef") (clara.windows:clipboard) (marked) (typed-p 0 "> a")))
+  (type-text "X")                              ; where the b was
+  (check t (says "aXef"))
+  (pointer-in 0 0 1)                           ; from the prompt,
+  (pointer-in 4 0 1)                           ; to behind the X
+  (pointer-in 4 0 0)
+  (type-text "Y")                              ; in the place of a and X: the prompt stays
+  (check '(t nil "bcd" t) (list (says "Yef") (marked) (clara.windows:clipboard) (typed-p 0 "> Y")))
+  (pointer-in 3 0 1)
+  (pointer-in 5 0 1)
+  (pointer-in 5 0 0)
+  (clara.windows:key-typed 8)                  ; the e and the f, and not the Y before them
+  (check '(t nil) (list (says "Y") (marked)))
+  (type-text "ab")
+  (check t (says "Yab"))                       ; a click is for the line that the window shows
+  (pointer-in 3 0 1)
+  (pointer-in 4 0 1)
+  (pointer-in 4 0 0)
+  (clara.windows:key-typed 127)                ; the a, and not the b behind it
+  (check t (says "Yb"))
+  (pointer-in 0 0 1)                           ; the prompt alone: what is typed goes in at the cursor
+  (pointer-in 2 0 1)
+  (pointer-in 2 0 0)
+  (type-text "c")
+  (check '(t ((0 . 0) 0 . 2) t) (list (says "Ycb") (marked) (lit-p 0 "> Y" 0 2)))
+  (clara.windows:key-typed 24)                 ; and Ctrl-X copies it
+  (check '("> " nil) (list (clara.windows:clipboard) (marked)))
+  (type-text (string #\Newline))
+  (check "Ycb" (clara:join-thread reader)))
+;; Keys that wait for the thread that reads (issue #714): what the window
+;; showed highlighted goes, when the line that the thread reads still has
+;; it at the same place, and nothing else does. The thread is held before
+;; each echo until the test lets it go, so the keys wait whatever the load.
+;; A Backspace, a Delete and Ctrl-X then take out what was highlighted, and
+;; the Backspace and the Delete nothing more. Where that is not so, the key
+;; is a plain key.
+(let ((echo (symbol-function 'clara.terminal::echo)) (held nil))
+  (setf (symbol-function 'clara.terminal::echo)
+        (lambda (&rest arguments)
+          (loop (unless held (return)) (sleep 0.002))
+          (apply echo arguments)))
+  (unwind-protect
+       (flet ((held-for (text keys mark-from mark-to last)
+                (clara.terminal:clear *terminal*)
+                (write-string "> " *out*)
+                (let ((reader (reads-a-line)))
+                  (type-text text)
+                  ;; (The window shows it, and the thread that reads has taken every key.)
+                  (check t (typed-p 0 (concatenate 'string "> " text)))
+                  (check t (caught-up-p (lambda () (null (clara.terminal::terminal-keys *terminal*)))))
+                  (setq held t)
+                  (dolist (key keys)
+                    (clara.windows:key-typed key))
+                  (pointer-in mark-from 0 1)
+                  (pointer-in mark-to 0 1)
+                  (pointer-in mark-to 0 0)
+                  (clara.windows:key-typed last)
+                  (setq held nil)
+                  (type-text (string #\Newline))
+                  (clara:join-thread reader))))
+         ;; The highlight has "> a", and the c that waits is behind it.
+         (check "bc" (held-for "ab" (list clara.input:+end+ (char-code #\c)) 0 3 8))
+         (check "bc" (held-for "ab" (list clara.input:+end+ (char-code #\c)) 0 3 127))
+         (setf (clara.windows:clipboard) "")
+         (check '("bc" "> a") (list (held-for "ab" (list (char-code #\c)) 0 3 24) (clara.windows:clipboard)))
+         ;; The highlight has the c, which two Backspaces that wait take out.
+         (check "" (held-for "abc" (list 8 8) 4 5 127))
+         ;; The highlight has the b and the cell behind it, where the c that waits goes: the c stays.
+         (check "ac" (held-for "ab" (list (char-code #\c)) 3 5 8))
+         ;; The Z that waits goes before the a: the a is not at its place, and the Delete takes the a
+         ;; behind the cursor, which a key that was not highlighted would take too.
+         (check "Zb" (held-for "ab" (list clara.input:+home+ (char-code #\Z)) 0 3 127))
+         ;; An end of line waits: the highlight is of that line, and the next line, which
+         ;; begins with the same a, loses nothing to it.
+         (check '("abc" "a") (list (held-for "ab" (mapcar #'char-code (list #\c #\Newline #\a #\b)) 0 3 8)
+                                   (clara:join-thread (reads-a-line)))))
+    (setq held nil)
+    (setf (symbol-function 'clara.terminal::echo) echo)
+    (setf (clara.windows:clipboard) "")))
+(setf (clara.windows:clipboard) "")
 ;; Ctrl-V types what was copied last: every line of it that has an end is
 ;; read as it stands, and its last waits for one. A tab is typed as one,
 ;; and what is no character of a text is left out.
@@ -14192,7 +14409,7 @@
   (check '(t t (0 . 2) 0)
          (list (typed-p 2 "(b c)" (list 0 (level 0) +hint+) (list 4 (level 0))) (bar-at-p *face* 2 5 +ink+) (hint) (wrong-pixels)))
   (dolist (code (list clara.input:+insert+ clara.input:+f1+ (+ clara.input:+alt+ clara.input:+up+)
-                      (+ clara.input:+alt+ clara.input:+left+)))
+                      (+ clara.input:+alt+ clara.input:+right+)))
     (clara.windows:key-typed code))            ; the keys that type no character and move nothing mean nothing to a line
   (type-text "!")
   (check t (typed-p 2 "(b c)!" (list 0 (level 0)) (list 4 (level 0))))
@@ -14210,12 +14427,22 @@
   (arrow-down)                                 ; and the one that was being typed, which had nothing in it yet
   (check '(t nil 0) (list (eventually (lambda () (and (bar-at-p *face* 2 0 +ink+) (blank-after-p 2 0)))) (hint) (wrong-pixels)))
   (arrow-down)                                 ; there is none after that one
-  (type-text "xy")
-  (check t (typed-p 2 "xy"))
-  (arrow-up)
+  (type-text "(b")
+  (check t (typed-p 2 "(b" (list 0 (level 0))))
+  (arrow-up)                                   ; with something typed, a line that begins with it (issue #172)
+  (check t (typed-p 2 "(b c)" (list 0 (level 0) +hint+) (list 4 (level 0))))
+  (arrow-up)                                   ; and no other
+  (type-text "!")
+  (check t (typed-p 2 "(b c)!" (list 0 (level 0)) (list 4 (level 0))))
+  (clara.windows:key-typed 8)
   (check t (typed-p 2 "(b c)" (list 0 (level 0) +hint+) (list 4 (level 0))))
   (arrow-down)                                 ; what was being typed is as it was
-  (check '(t t) (list (typed-p 2 "xy") (blank-after-p 2 2)))
+  (check '(t t) (list (typed-p 2 "(b" (list 0 (level 0))) (blank-after-p 2 2)))
+  (clara.windows:key-typed 8)
+  (clara.windows:key-typed 8)
+  (type-text "xy")
+  (arrow-up)                                   ; no line begins with what is typed: the key means nothing
+  (check t (typed-p 2 "xy"))
   (type-text (string #\Newline))               ; the line that is read is the newest from now on
   (check '("xy" ("xy" "(b c)" "(a)")) (list (clara:join-thread reader) (clara.terminal:history))))
 ;; A line that the arrows leave is left as it stands, with what was typed
@@ -14251,6 +14478,62 @@
 (check '("xyz!" "xy" "(b c)" "(a)") (clara.terminal:history))
 (check "xy" (typed-line "" "xy"))              ; one that was typed before the last one is the newest again
 (check '("xy" "xyz!" "xy" "(b c)" "(a)") (clara.terminal:history))
+;; A line knows whether it went on with the form of the line before it
+;; (issue #171). Enter on a line that the arrows brought back has the next
+;; prompt begin with the line that went on from it, and so on to the end of
+;; the form: a form of three lines comes back with three arrows and three
+;; Enters, where it took nine arrows. The line can be changed like any
+;; other, and once the form is whole, nothing more comes.
+(let ((lines (clara.terminal:history)))
+  (setf (clara.terminal:history) nil)
+  (clara.terminal:clear *terminal*)
+  (check "(list 1" (typed-line "" "(list 1"))
+  (let* ((two (typed-line (format nil "(list 1~%") "2"))
+         (three (typed-line (format nil "(list 1~%~A~%" two) "3)"))
+         (after-one (format nil "(list 1~%"))
+         (after-two (format nil "(list 1~%~A~%" two)))
+    (check (list (list three) (list two) "(list 1") clara.terminal::*history*)
+    (let ((reader (reads-on "")))
+      (arrow-up)
+      (arrow-up)
+      (arrow-up)
+      (check t (typed-p 2 "(list 1" (list 0 (level 0))))
+      (type-text (string #\Newline))
+      (check "(list 1" (clara:join-thread reader)))
+    (let ((reader (reads-on after-one)))
+      (check t (caught-up-p (lambda () (equal (clara.terminal::terminal-echoed *terminal*) two))))
+      (type-text (string #\Newline))
+      (check two (clara:join-thread reader)))
+    (let ((reader (reads-on after-two)))
+      (check t (caught-up-p (lambda () (equal (clara.terminal::terminal-echoed *terminal*) three))))
+      (type-text (string #\Newline))
+      (check three (clara:join-thread reader)))
+    (check '("y" nil) (list (typed-line "" "y") (clara.terminal::terminal-follows *terminal*)))
+    (check (list "y" (list three) (list two) "(list 1" (list three) (list two) "(list 1") clara.terminal::*history*)
+    ;; The form is whole after a line that was changed: the line after it does not come.
+    (let ((reader (reads-on "")))
+      (dotimes (i 4)
+        (arrow-up))
+      (type-text (string #\Newline))
+      (check "(list 1" (clara:join-thread reader)))
+    (let ((reader (reads-on after-one)))
+      (check t (caught-up-p (lambda () (equal (clara.terminal::terminal-echoed *terminal*) two))))
+      (type-text (format nil ")~%"))
+      (check (concatenate 'string two ")") (clara:join-thread reader)))
+    (check "z" (typed-line "" "z"))
+    ;; A line that is given up gives up what was to come after it.
+    (let ((reader (reads-on "")))
+      (dotimes (i 3)
+        (arrow-up))
+      (type-text (string #\Newline))
+      (check "(list 1" (clara:join-thread reader)))
+    (check (list (concatenate 'string two ")")) (clara.terminal::terminal-follows *terminal*))
+    (let ((reader (reads-on after-one)))
+      (check t (caught-up-p (lambda () (equal (clara.terminal::terminal-echoed *terminal*) (concatenate 'string two ")")))))
+      (clara.windows:key-typed 3)
+      (check :given-up (clara:join-thread reader)))
+    (check nil (clara.terminal::terminal-follows *terminal*)))
+  (setf (clara.terminal:history) lines))
 ;; The Enter of a line that a listener reads says that the line is whole (issue #444): a Ctrl-C after
 ;; it is for the form. A line that no listener reads says nothing.
 (let ((keys (clara.terminal::terminal-keys *terminal*)))
@@ -14518,17 +14801,30 @@
 (check '(t ("one" "two") 0) (list (line-shows-p '(3 . 2) '("one" "two" "01x234567")) (kept-rows) (wrong-pixels)))
 (echoed "01xyz234567" 5)
 (check '(t ("one" "two" "01xyz23456")) (list (line-shows-p '(5 . 1) '("two" "01xyz23456" "7")) (kept-rows)))
-;; A line of more rows than the window: the cursor before a character of
-;; a row that has left the window is not seen, and what is typed there is
-;; typed all the same.
+;; A line of more rows than the window: the window follows the cursor
+;; into a row that has left it by its top, and shows the rows from there
+;; on (issue #321). What is typed there is drawn there. The window shows
+;; as few rows other than the last ones as it can, and the last ones again
+;; when the cursor is back in them.
 (echoed "0123456789abcdefghijABCDEFGHIJxy" 32)
 (echoed "0123456789abcdefghijABCDEFGHIJxy" 3)
-(check '(t (2 . 3)) (list (line-shows-p nil '("abcdefghij" "ABCDEFGHIJ" "xy")) (point)))
+(check '(t (2 . 3) 1 t 0)
+       (list (line-shows-p '(3 . 0) '("0123456789" "abcdefghij" "ABCDEFGHIJ")) (point) (back)
+             (clara.terminal::terminal-followed *terminal*) (wrong-pixels)))
 (check '(29 30 1) (work "012!3456789abcdefghijABCDEFGHIJxy" 4))   ; back through three rows, and the window drawn once
-(check '(t ("one" "two" "012!345678" "9abcdefghi" "jABCDEFGHI") 0)
-       (list (line-shows-p nil '("9abcdefghi" "jABCDEFGHI" "Jxy")) (kept-rows) (wrong-pixels)))
+(check '(t ("one" "two" "012!345678" "9abcdefghi" "jABCDEFGHI") 1 0)
+       (list (line-shows-p '(4 . 0) '("012!345678" "9abcdefghi" "jABCDEFGHI")) (kept-rows) (back) (wrong-pixels)))
+(echoed "012!3456789abcdefghijABCDEFGHIJxy" 7)  ; a row that the window shows: it shows what it showed
+(check '(t 1) (list (line-shows-p '(7 . 0) '("012!345678" "9abcdefghi" "jABCDEFGHI")) (back)))
+(echoed "012!3456789abcdefghijABCDEFGHIJxy" 12) ; a row of the last ones: the window shows those
+(check '(t 0) (list (line-shows-p '(2 . 0) '("9abcdefghi" "jABCDEFGHI" "Jxy")) (back)))
+(echoed "012!3456789abcdefghijABCDEFGHIJxy" 33) ; and the line's end: the last rows
+(check '(t 0 nil 0)
+       (list (line-shows-p '(3 . 2) '("9abcdefghi" "jABCDEFGHI" "Jxy")) (back) (clara.terminal::terminal-followed *terminal*)
+             (wrong-pixels)))
+(echoed "012!3456789abcdefghijABCDEFGHIJxy" 0)  ; the first row of the line, from the last rows
+(check '(t 1) (list (line-shows-p '(0 . 0) '("012!345678" "9abcdefghi" "jABCDEFGHI")) (back)))
 (echoed "012!3456789abcdefghijABCDEFGHIJxy" 12)
-(check t (line-shows-p '(2 . 0) '("9abcdefghi" "jABCDEFGHI" "Jxy")))
 ;; While the window shows rows from further back, nothing is drawn of a
 ;; line that changes in its last row, and the window goes on showing what
 ;; it showed. A line that leaves a row and comes into it again has the
@@ -14558,19 +14854,32 @@
 (check '(nil t) (list (point) (line-shows-p '(0 . 0) '(""))))
 (echoed "aXbc" 2)
 (check '(t 3 0) (list (line-shows-p '(1 . 0) '("Xbc")) (length (clara.terminal::terminal-cells *terminal*)) (wrong-pixels)))
-;; What is highlighted is cells: a character that goes in before them
-;; moves the text through them.
+;; What is highlighted is cells: a line that changes takes away what is
+;; highlighted of it (issue #317), since the text would move through the
+;; cells. A line that changes behind what is highlighted of what was
+;; written before it leaves that as it is.
 (clara.terminal:clear *terminal*)
 (begins)
 (echoed "abcdef" 6)
 (pointer-in 1 0 0)
 (pointer-in 1 0 1)
 (pointer-in 4 0 1)
-(echoed "aXbcdef" 7)
-(check '(((0 . 1) 0 . 4) t 0) (list (marked) (lit-p 0 "aXbcdef" 1 4) (wrong-pixels)))
+(echoed "abcdef" 2)                            ; the cursor alone moves: what is highlighted stays,
+(check '(((0 . 1) 0 . 4) t) (list (marked) (lit-p 0 "ab" 1 2)))
+(echoed "aXbcdef" 2)                           ; and the line changes: it goes
+(check '(nil t 0) (list (marked) (line-shows-p '(2 . 0) '("aXbcdef")) (wrong-pixels)))
 (pointer-in 4 0 0)
-(clara.windows:key-typed 3)
-(check '("Xbc" nil) (list (clara.windows:clipboard) (marked)))
+(check (list clara.terminal::+placed+) (clara.terminal::terminal-keys *terminal*)) ; for a thread that would read
+(setf (clara.terminal::terminal-keys *terminal*) nil)
+(clara.terminal:clear *terminal*)
+(write-string "> " *out*)
+(begins)
+(echoed "ab" 2)
+(pointer-in 0 0 1)
+(pointer-in 1 0 1)
+(echoed "abc" 3)
+(check '(((0 . 0) 0 . 1) t) (list (marked) (lit-p 0 ">" 0 1)))
+(pointer-in 1 0 0)
 (setf (clara.terminal::terminal-reading *terminal*) nil)
 (clara.terminal:clear *terminal*)
 ;; The same against a second way of keeping the line, a string and a
@@ -14582,14 +14891,26 @@
 ;; have the colour that the line gives it as it stands, and no other cell
 ;; any; the cursor and the hint have to be where the two say; and the
 ;; window has to show all of that.
-(let ((state (sb-ext:seed-random-state 77)) (wrong nil) (hints 0) (hidden 0) (most 0))
+;; The window follows the cursor (issue #321): SHOWN is the number of the
+;; row that the window begins with while the cursor is in a row above the
+;; last ones, and NIL while the window shows the last ones. It is held
+;; against the terminal at every step.
+(let ((state (sb-ext:seed-random-state 77)) (wrong nil) (hints 0) (followed 0) (most 0) (shown nil))
   (flet ((wrong-p (line point first)
            (let* ((count (clara.terminal::terminal-count *terminal*)) (bottom (clara.terminal::terminal-row *terminal*))
+                  (start (- count bottom))
                   (place (lambda (index) (cons (+ first (floor index 10)) (mod index 10))))
+                  (number (if (< point (length line)) (car (funcall place point)) count))
+                  (now (min (or shown start) start))
                   (in-window (lambda (cell)       ; (column . row) of the window for a cell of the rows, or NIL
-                               (let ((row (- bottom (- count (car cell)))))
-                                 (and (>= row 0) (cons (cdr cell) row)))))
+                               (let ((row (- (car cell) (or shown start))))
+                                 (and (<= 0 row 2) (<= (car cell) count) (cons (cdr cell) row)))))
                   (inks nil) (open nil))
+             (setq shown (cond ((>= number start) nil)
+                               ((< number now) number)
+                               ((> number (+ now 2)) (- number 2))
+                               ((< now start) now)))
+             (when shown (incf followed))
              (clara.syntax:scan line nil :line
                                 (lambda (at depth opening)
                                   (push (list (car (funcall place at)) (cdr (funcall place at)) (clara.syntax:color depth)) inks)
@@ -14601,8 +14922,8 @@
                                     (cons (clara.terminal::terminal-column *terminal*) bottom))))
                    (hint (and open (funcall in-window (funcall place open)))))
                (when hint (incf hints))
-               (when (and (< point (length line)) (null cursor)) (incf hidden))
-               (not (and (string= line
+               (not (and (= (clara.terminal::terminal-back *terminal*) (- start (or shown start)))
+                         (string= line
                                   (with-output-to-string (out)
                                     (loop for number from first to count
                                           do (multiple-value-bind (says joined) (clara.terminal::row-says *terminal* number)
@@ -14630,6 +14951,7 @@
                                                               (if (equal here hint) +hint+ +paper+)))))))))))
     (dotimes (round 12)
       (clara.terminal:clear *terminal*)
+      (setq shown nil)
       (dotimes (i (random 4 state))                ; no rows above the line, or some, or a window that is full
         (format *out* "row ~D~%" i))
       (begins)
@@ -14661,7 +14983,7 @@
             (push (list round step line point) wrong))))
       (unless (zerop (wrong-pixels))
         (push (list round :pixels) wrong))))
-  (check '(nil t t t) (list wrong (> hints 20) (> hidden 8) (> most 30))))
+  (check '(nil t t t) (list wrong (> hints 20) (> followed 8) (> most 30))))
 (setf (clara.terminal::terminal-reading *terminal*) nil)
 (clara.terminal:clear *terminal*)
 
@@ -14688,7 +15010,9 @@
   (type-text (string #\Newline))
   (check '("2a1b43" t nil) (list (clara:join-thread reader) (row-shows-p *face* 0 "2a1b43    ") (point))))
 ;; Backspace takes out the character before the cursor and Delete the one
-;; that it stands at, and neither does anything where there is none.
+;; that it stands at. At the end of the line Delete takes out the last
+;; one, as Backspace does (issue #319). Neither does anything where there
+;; is none.
 (let ((reader (reads-a-line)))
   (type-text "abcdef")
   (arrow-left)
@@ -14701,9 +15025,70 @@
   (clara.windows:key-typed 127)                ; the a
   (dotimes (i 9)
     (arrow-right))
-  (clara.windows:key-typed 127)
+  (clara.windows:key-typed 127)                ; the f, at the end
   (type-text (format nil "!~%"))
-  (check "bcf!" (clara:join-thread reader)))
+  (check "bc!" (clara:join-thread reader)))
+;; The keys of a shell's and of Emma's (issue #320): Ctrl-A and Ctrl-E go
+;; to the two ends of the line, Alt with the arrows left and right moves
+;; by a word, which is what stands between white space and parentheses,
+;; Ctrl-K cuts the rest of the line and Ctrl-W the word before the cursor,
+;; and Ctrl-Y types what was cut or copied last, as Ctrl-V does. Where
+;; there is nothing to cut, what was cut last stays.
+(defun alt-left () (clara.windows:key-typed (+ clara.input:+alt+ clara.input:+left+)))
+(defun alt-right () (clara.windows:key-typed (+ clara.input:+alt+ clara.input:+right+)))
+(setf (clara.windows:clipboard) "")
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "(f one two)")
+  (alt-left)                                   ; before two,
+  (clara.windows:key-typed 11)                 ; which goes with what stands behind it
+  (check '(t "two)") (list (typed-p 0 "(f one " (list 0 (level 0))) (clara.windows:clipboard)))
+  (clara.windows:key-typed 11)                 ; at the end: nothing
+  (clara.windows:key-typed 1)
+  (alt-right)                                  ; behind the f
+  (type-text "x")
+  (clara.windows:key-typed 5)
+  (clara.windows:key-typed 23)                 ; the word before the cursor, and the space behind it
+  (check '(t "one ") (list (typed-p 0 "(fx " (list 0 (level 0))) (clara.windows:clipboard)))
+  (clara.windows:key-typed 1)
+  (clara.windows:key-typed 23)                 ; at the start: nothing
+  (alt-left)
+  (clara.windows:key-typed 5)
+  (clara.windows:key-typed 25)
+  (alt-left)                                   ; before one,
+  (alt-left)                                   ; before fx,
+  (alt-left)                                   ; at the start, where no word is before the parenthesis,
+  (alt-left)                                   ; and no further
+  (type-text "y")
+  (alt-right)                                  ; behind fx,
+  (alt-right)                                  ; behind one,
+  (alt-right)                                  ; at the end, where no word is behind the space,
+  (alt-right)                                  ; and no further
+  (type-text (format nil "z~%"))
+  (check '("y(fx one z" "one ") (list (clara:join-thread reader) (clara.windows:clipboard))))
+(setf (clara.windows:clipboard) "")
+;; The window follows the cursor of a line that has more rows than it
+;; (issue #321). Page Down shows the last rows, and the next key that
+;; moves the cursor follows it again; Enter shows the last rows, where the
+;; answer goes.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "0123456789abcdefghijABCDEFGHIJxy")
+  (check t (typed-p 1 "ABCDEFGHIJ"))
+  (clara.windows:key-typed clara.input:+home+)
+  (check '(t 1) (list (caught-up-p (lambda () (line-shows-p '(0 . 0) '("0123456789" "abcdefghij" "ABCDEFGHIJ")))) (back)))
+  (type-text "!")
+  (check t (caught-up-p (lambda () (line-shows-p '(1 . 0) '("!012345678" "9abcdefghi" "jABCDEFGHI")))))
+  (page-down)
+  (check '(t 0 nil) (list (caught-up-p (lambda () (line-shows-p nil '("9abcdefghi" "jABCDEFGHI" "Jxy")))) (back)
+                          (clara.terminal::terminal-followed *terminal*)))
+  (arrow-right)
+  (check '(t 1 0) (list (caught-up-p (lambda () (line-shows-p '(2 . 0) '("!012345678" "9abcdefghi" "jABCDEFGHI"))))
+                        (back) (wrong-pixels)))
+  (type-text (string #\Newline))
+  (check '("!0123456789abcdefghijABCDEFGHIJxy" 0 nil t 0)
+         (list (clara:join-thread reader) (back) (clara.terminal::terminal-followed *terminal*)
+               (rows-show-p "jABCDEFGHI" "Jxy" "") (wrong-pixels))))
 ;; A line that the arrows up and down bring back has the cursor at its
 ;; end, and is changed wherever the cursor is taken; what was typed into
 ;; it stays in it when the arrows leave it, as before. Ctrl-V types where
@@ -14731,7 +15116,10 @@
 ;; puts the line that is there into its slot and takes the line of the
 ;; slot beside it, with the cursor at its end; the arrows left and right,
 ;; Home and End move the cursor in the line, and what is typed and taken
-;; out is typed and taken out where it stands. What is read has to be the
+;; out is typed and taken out where it stands. With something in the line
+;; that is being typed, the arrows up and down pass the lines that do not
+;; begin with it (issue #172), and Delete at the end of a line takes out
+;; the last character (issue #319). What is read has to be the
 ;; line of that second way, the lines that are remembered its lines, what
 ;; the rows say that line, and the window what the rows say.
 (defun last-line ()                            ; what the rows say of the line that was finished last
@@ -14753,30 +15141,43 @@
   (setf (clara.terminal:history) lines)        ; some of them longer than a row, and than two
   (dotimes (round 60)
     (let* ((slots (coerce (append (reverse lines) (list "")) 'vector)) (at (1- (length slots))) (line "") (point 0)
+           (first (copy-seq slots)) (typing (1- (length slots)))
            (reader (reads-on "")))
+      (flet ((next (step)                      ; the slot of the next line that begins with what is being typed
+               (let ((prefix (string-left-trim " " (if (= at typing) line (aref slots typing)))))
+                 (loop for slot = (+ at step) then (+ slot step)
+                       while (< -1 slot typing)
+                       when (eql 0 (search prefix (string-left-trim " " (aref first slot))))
+                         return slot
+                       finally (return (and (plusp step) typing))))))
       (dotimes (i (random 28 state))
         (case (random 12 state)
           ((0 1) (arrow-up)
-           (when (plusp at)
-             (setf (aref slots at) line)
-             (setq at (1- at)
-                   line (aref slots at)
-                   point (length line)
-                   arrows (1+ arrows))))
+           (let ((slot (and (plusp at) (next -1))))
+             (when slot
+               (setf (aref slots at) line)
+               (setq at slot
+                     line (aref slots at)
+                     point (length line)
+                     arrows (1+ arrows)))))
           (2 (arrow-down)
-           (when (< at (1- (length slots)))
-             (setf (aref slots at) line)
-             (setq at (1+ at)
-                   line (aref slots at)
-                   point (length line)
-                   arrows (1+ arrows))))
+           (let ((slot (and (< at typing) (next 1))))
+             (when slot
+               (setf (aref slots at) line)
+               (setq at slot
+                     line (aref slots at)
+                     point (length line)
+                     arrows (1+ arrows)))))
           (3 (clara.windows:key-typed 8)
            (when (plusp point)
              (setq line (concatenate 'string (subseq line 0 (1- point)) (subseq line point))
                    point (1- point))))
           (4 (clara.windows:key-typed 127)
-           (when (< point (length line))
-             (setq line (concatenate 'string (subseq line 0 point) (subseq line (1+ point))))))
+           (cond ((< point (length line))
+                  (setq line (concatenate 'string (subseq line 0 point) (subseq line (1+ point)))))
+                 ((plusp point)
+                  (setq line (subseq line 0 (1- point))
+                        point (1- point)))))
           ((5 6) (arrow-left)
            (when (plusp point)
              (setq point (1- point)
@@ -14785,13 +15186,39 @@
            (when (< point (length line))
              (setq point (1+ point)
                    moves (1+ moves))))
-          (8 (let ((home (zerop (random 2 state))))
-               (clara.windows:key-typed (if home clara.input:+home+ clara.input:+end+))
-               (setq point (if home 0 (length line)))))
+          (8 (flet ((word-p (at) (not (find (char line at) " ()"))))
+               (case (random 8 state)
+                 (0 (clara.windows:key-typed clara.input:+home+)
+                  (setq point 0))
+                 (1 (clara.windows:key-typed clara.input:+end+)
+                  (setq point (length line)))
+                 (2 (clara.windows:key-typed 1)        ; Ctrl-A
+                  (setq point 0))
+                 (3 (clara.windows:key-typed 5)        ; Ctrl-E
+                  (setq point (length line)))
+                 (4 (alt-left)                         ; to where the word begins that comes last before the cursor
+                  (setq point (or (loop for at from (1- point) downto 0
+                                        when (and (word-p at) (or (zerop at) (not (word-p (1- at)))))
+                                          return at)
+                                  0)))
+                 (5 (alt-right)                        ; to where the word ends that comes first after it
+                  (setq point (or (loop for at from point below (length line)
+                                        when (and (word-p at) (or (= at (1- (length line))) (not (word-p (1+ at)))))
+                                          return (1+ at))
+                                  (length line))))
+                 (6 (clara.windows:key-typed 11)       ; Ctrl-K
+                  (setq line (subseq line 0 point)))
+                 (t (clara.windows:key-typed 23)       ; Ctrl-W: from where Alt and the arrow left would go
+                  (let ((from (or (loop for at from (1- point) downto 0
+                                        when (and (word-p at) (or (zerop at) (not (word-p (1- at)))))
+                                          return at)
+                                  0)))
+                    (setq line (concatenate 'string (subseq line 0 from) (subseq line point))
+                          point from))))))
           (t (let ((character (char "ab(" (random 3 state))))
                (clara.windows:key-typed (char-code character))
                (setq line (concatenate 'string (subseq line 0 point) (string character) (subseq line point))
-                     point (1+ point))))))
+                     point (1+ point)))))))
       (type-text (string #\Newline))
       (let ((read (clara:join-thread reader)))
         (when (and (plusp (length line)) (not (equal line (first lines))))
@@ -18527,6 +18954,35 @@ second
            (list (clara.jaid::status a) (titles) (clara.jaid::browser-carrying a) (browser-wrong a))))
   (clara.windows:close-window (clara.jaid::browser-window a))
   (clara.windows:close-window (clara.jaid::browser-window b)))
+;; A volume that goes while a window lists a directory of it, with a stick
+;; that is pulled out (issue #346): the window goes to the list of the
+;; volumes, or to the one volume that is left, and says what went. A
+;; volume that comes, or that goes while a directory of another is
+;; listed, changes nothing.
+(let* ((*default-pathname-defaults* (pathname *scratch*))
+       (one '("one/" :bytes 1069547520 :started-from t :current t)) (two '("two/" :bytes 34603008))
+       (three '("three/" :bytes 2048))
+       (a (progn (clara.host:set-volumes (list one two three))
+                 (clara.jaid::open-browser "two/" :columns 40 :rows 4 :x 10 :y 60))))
+  (check nil (clara.jaid::look-at-volumes a))
+  (clara.host:set-volumes (list one two three '("four/" :bytes 2048)))
+  (check '(nil "two/") (list (clara.jaid::look-at-volumes a) (clara.jaid::browser-directory a)))
+  (clara.host:set-volumes (list one two '("four/" :bytes 2048)))
+  (check '(nil "two/") (list (clara.jaid::look-at-volumes a) (clara.jaid::browser-directory a)))
+  (clara.jaid::key a clara.input:+down+)
+  (clara.host:set-volumes (list one '("four/" :bytes 2048)))
+  (check '(t (("one/" "four/") 0) "" "the volume two/ is gone, with its disk" "Jaid" 0)
+         (list (clara.jaid::look-at-volumes a) (browser-state a) (clara.jaid::browser-directory a) (clara.jaid::status a)
+               (clara.windows:window-title (clara.jaid::browser-window a))
+               (browser-wrong a '("one/  1020 MiB, the system's, / is here" "four/ 2 KiB"))))
+  (clara.host:set-volumes (list one two))
+  (clara.jaid::list-directory a "two/")
+  (check nil (clara.jaid::look-at-volumes a))
+  (clara.host:set-volumes (list one))
+  (check '(t "/" "the volume two/ is gone, with its disk" "Jaid - /")
+         (list (clara.jaid::look-at-volumes a) (clara.jaid::browser-directory a) (clara.jaid::status a)
+               (clara.windows:window-title (clara.jaid::browser-window a))))
+  (clara.windows:close-window (clara.jaid::browser-window a)))
 (clara.host:set-volumes nil)
 ;; Another size (Julio's issue #99). The editor's window takes the size that
 ;; it is wished to have: the text's part has the cells that there is room
@@ -20441,6 +20897,83 @@ second
               t))
 (setf (vdev-answer *disk*) 0)
 
+;; The lines that the arrows bring back at a REPL's prompt are written down
+;; in /home/history.txt as they are read, the oldest first, and a line that
+;; went on with a form has a tab before it (issue #168, issue #171). A world
+;; without lines writes no file. A line that says nothing, and one that is
+;; what the line before it was, add nothing.
+(setq clara.terminal::*history* nil)
+(one-disk (machine-tree))
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)
+(check '(nil nil) (list (on-disk *machine-disk* "/home/history.txt") (clara.terminal:history)))
+(let ((pages (clara.host:allocated-pages)))
+  (clara.terminal::remember "(+ 1 2)")
+  (clara.terminal::remember "(list 1")
+  (clara.terminal::remember "  2)" t)
+  (clara.terminal::remember "   ")
+  (clara.terminal::remember "  2)")
+  (check (list (format nil "(+ 1 2)~%(list 1~%~C  2)~%" #\Tab) '("  2)" "(list 1" "(+ 1 2)") pages t)
+         (list (on-disk *machine-disk* "/home/history.txt") (clara.terminal:history) (clara.host:allocated-pages)
+               (in-order-p *machine-disk*))))
+;; A world that starts takes the lines of the file, and knows which went on
+;; with a form. The same lines in the world change nothing in the file.
+(setq clara.terminal::*history* nil)
+(said-by-all #'clara.system:start)
+(check '(("  2)") "(list 1" "(+ 1 2)") clara.terminal::*history*)
+(check (format nil "(+ 1 2)~%(list 1~%~C  2)~%" #\Tab) (on-disk *machine-disk* "/home/history.txt"))
+;; One that keeps fewer lines than the file has keeps the newest, and the
+;; file is written again with only those.
+(setq clara.terminal:*lines-kept* 2
+      clara.terminal::*history* nil)
+(said-by-all #'clara.system:start)
+(check (list '("  2)" "(list 1") (format nil "(list 1~%~C  2)~%" #\Tab))
+       (list (clara.terminal:history) (on-disk *machine-disk* "/home/history.txt")))
+(clara.terminal::remember "(car nil)")
+(check (list '("(car nil)" "  2)") (format nil "(list 1~%~C  2)~%(car nil)~%" #\Tab))
+       (list (clara.terminal:history) (on-disk *machine-disk* "/home/history.txt")))
+(setq clara.terminal:*lines-kept* 1000)
+;; Setting the lines writes the file again, each line as it could have been
+;; typed: a tab is a space and a line end is no character.
+(setf (clara.terminal:history) (list "b" (format nil "a~Cc~%d" #\Tab)))
+(check (list (format nil "a cd~%b~%") (list "b" (format nil "a~Cc~%d" #\Tab)))
+       (list (on-disk *machine-disk* "/home/history.txt") (clara.terminal:history)))
+;; A file that a program or an editor wrote: a carriage return at a line's
+;; end is no part of the line, an empty line is no line, and so is a line of
+;; only a tab. A world that was saved takes the file's lines too, since
+;; they may be newer than the ones it has.
+(one-disk (home-tree (list "history.txt" (format nil "one~C~%~C~%~%~Ctwo~C~%three" #\Return #\Tab #\Tab #\Return))))
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil
+      clara.terminal::*history* (list "from the saved world"))
+(said-by-all #'clara.system:start)
+(check '("three" ("two") "one") clara.terminal::*history*)
+;; A world that has lines and a disk without the file: the file is written
+;; with them.
+(one-disk (machine-tree))
+(clara.host:set-start-state)
+(setq clara.terminal::*history* (list "new" '("older")))
+(said-by-all #'clara.system:start)
+(check (format nil "~Colder~%new~%" #\Tab) (on-disk *machine-disk* "/home/history.txt"))
+;; A volume that cannot be written stops no prompt: that the lines could
+;; not be written down is said once, and the line is remembered anyway.
+;; The next line that can be written writes the file again, which then has
+;; the lines that it had and that one.
+(setf (vdev-answer *disk*) 1)
+(let ((said (said-by-all (lambda ()
+                           (clara.terminal::remember "lost")
+                           (clara.terminal::remember "lost too")))))
+  (check '(0 nil ("lost too" "lost" "new" "older"))
+         (list (search "home: the lines that were typed could not be written down in /home/history.txt: the disk 00:03.0" said)
+               (search "home:" said :start2 1)
+               (clara.terminal:history))))
+(setf (vdev-answer *disk*) 0)
+(check "" (said-by-all (lambda () (clara.terminal::remember "found"))))
+(check (list (format nil "~Colder~%new~%found~%" #\Tab) t)
+       (list (on-disk *machine-disk* "/home/history.txt") (in-order-p *machine-disk*)))
+(setf (clara.terminal:history) nil)
+(check "" (on-disk *machine-disk* "/home/history.txt"))
+
 ;; What the window manager's two functions take out of the launcher's list
 ;; goes out of the file as well, whichever form put it there and in
 ;; whichever package, so that a world which is made of the text is without
@@ -20663,7 +21196,9 @@ second
                 (search "home:   (car 'not-a-list)" said)
                 (search "home:   (this (is not whole" said)
                 t)))
-(check 2 (length (clara:all-threads)))                ; the thread that loaded is gone, and one watches the button
+;; The thread that loaded is gone, and one watches the button. (The watcher of the start before is
+;; destroyed, which it may take a moment to be.)
+(check 2 (progn (eventually (lambda () (= 2 (length (clara:all-threads))))) (length (clara:all-threads))))
 ;; A world that was saved has it all already, and is not loaded into; and
 ;; after two starts that did not come to a prompt, the text may be why.
 (setq *order* nil)
@@ -23676,6 +24211,28 @@ second
   (check (list 200000 (clara.host:sha-512-of (octets *long*)) t)
          (list bytes (clara.unsafe:sha-512 memory bytes) (>= (* 4096 pages) bytes)))
   (clara.unsafe:free-memory memory pages))
+;; The whole answer arrives between the machine's look for the end of the head and its next look (issue #248): the thread
+;; that takes what arrives has its turn there. The server waits a moment before it says that it is done, so the machine
+;; looks while it is not. The first look is made to say that no head is there, which is so of a server that has not
+;; answered yet, and to say it only when the server has said that it is done. The next look begins where the first one
+;; stopped, and finds the head. A look that began three bytes before what had arrived by then would find no head, and
+;; the fetch would say that the server ended the connection before it had answered.
+(check (list "hello from the made-up network" t)
+       (let ((head-end #'clara.net::head-end) (looked nil) (arrived nil))
+         (unwind-protect
+              (progn
+                (setf (network-pause *network*) 0.3)
+                (setf (symbol-function 'clara.net::head-end)
+                      (lambda (connection from)
+                        (if looked
+                            (funcall head-end connection from)
+                            (progn
+                              (setq looked t
+                                    arrived (eventually (lambda () (clara.net::connection-ended connection))))
+                              (values nil from)))))
+                (list (fetched "http://releases.test/hello.txt") arrived))
+           (setf (symbol-function 'clara.net::head-end) head-end
+                 (network-pause *network*) nil))))
 ;; What a server can say that is no file.
 (check '((:error "releases.test answers 404 to the request for /nothing")
          (:error "releases.test answers 500 to the request for /broken")
@@ -26048,9 +26605,11 @@ second
 
 ;; A controller of the kind UHCI in a slot of bus 0, with these devices at
 ;; its ports: its registers are I/O ports, behind base address register 4.
-(defun add-uhci (slot devices &key (ports 2) stuck silent)
-  (let* ((config (add-function 0 slot 0 #x8086 #x2934 #x0c0300))
-         (base (+ #xc000 (* 32 slot)))
+;; PART is its function in the slot, and HEADER #x80 says that the slot
+;; has more functions than the first.
+(defun add-uhci (slot devices &key (ports 2) stuck silent (part 0) (header 0))
+  (let* ((config (add-function 0 slot part #x8086 #x2934 #x0c0300 :header header))
+         (base (+ #xc000 (* 32 slot) (* #x1000 part)))
          (uhc (make-uhc :config config :stuck stuck :silent silent
                         :ports (coerce (loop for i below ports collect (make-uport :device (nth i devices))) 'vector))))
     (setf (le config #x20 4) (logior base 1))
@@ -26076,19 +26635,31 @@ second
 (defstruct ehc
   config ports                      ; a port's STATUS is its register here
   (command #x80000) (status #x1000) (interrupts 0) (index 0) (frames 0) (ring 0) (configured 0)
-  beside                            ; the controller of the slower kind that shares its ports, port for port
+  beside                            ; the controllers of the slower kind that share its ports, in their order,
+                                    ;   each with as many ports as the first, which take its ports in turn
+  keeps                             ; a port that was handed on stays so until the driver takes it back
   firmware                          ; the firmware has it (:KEPT: and never lets go)
   stuck                             ; it never comes out of its reset,
   silent                            ; never begins a frame,
   deaf                              ; or never says that it is out of a queue
   history)
 
+;; How many ports of this controller each one beside it has, and the port
+;; of one of those that a port of this one is, counted from 0.
+(defun ehc-per (ehc)
+  (if (ehc-beside ehc) (length (uhc-ports (car (ehc-beside ehc)))) 0))
+
+(defun ehc-other-port (ehc number)
+  (let ((per (ehc-per ehc)))
+    (and (plusp per) (< number (* per (length (ehc-beside ehc))))
+         (aref (uhc-ports (nth (floor number per) (ehc-beside ehc))) (mod number per)))))
+
 ;; Where a device is to be found: at the port of this controller, or, when
-;; the port is not this controller's, at the same port of the one beside
-;; it.
+;; the port is not this controller's, at the port of the one beside it
+;; that it shares.
 (defun ehc-settle-port (ehc number)
   (let* ((uport (aref (ehc-ports ehc) number)) (udev (uport-device uport))
-         (other (and (ehc-beside ehc) (aref (uhc-ports (ehc-beside ehc)) number)))
+         (other (ehc-other-port ehc number))
          (handed (logbitp 13 (uport-status uport))))
     (when other
       (let ((there (and handed udev)))
@@ -26238,7 +26809,7 @@ second
     (cond ((< offset #x20)
            (case offset
              (0 (if (= size 1) #x20 #x01000020))
-             (4 (logior (length (ehc-ports ehc)) (if (ehc-beside ehc) #x1000 0)))
+             (4 (logior (length (ehc-ports ehc)) (ash (ehc-per ehc) 8) (ash (length (ehc-beside ehc)) 12)))
              (8 (if (ehc-firmware ehc) #x6800 0))
              (t 0)))
           ((>= offset #x64)
@@ -26280,6 +26851,9 @@ second
                                  (t (logand old value 4)))))
              (when (and (logbitp 13 value) (not (logbitp 13 old)))
                (push (list :handed-on (1+ number)) (ehc-history ehc))
+               (ehc-settle-port ehc number))
+             (when (and (logbitp 13 old) (not (logbitp 13 value)))
+               (push (list :taken-back (1+ number)) (ehc-history ehc))
                (ehc-settle-port ehc number))))
           (t
            (case (- offset #x20)
@@ -26315,15 +26889,19 @@ second
                               (ehc-settle-port ehc number)))))))))
 
 ;; A controller of the kind EHCI in a slot of bus 0, with these devices at
-;; its ports: its registers are behind base address register 0. BESIDE is
-;; the controller of the slower kind that shares its ports. With FIRMWARE
+;; its ports: its registers are behind base address register 0, and PART
+;; is its function in the slot. BESIDE is the controller of the slower
+;; kind that shares its ports, or a list of them. With KEEPS a port that
+;; was handed on is not taken back when its device is pulled out, as on a
+;; real controller, which leaves that to its driver. With FIRMWARE
 ;; the firmware has the controller until it is asked for it, in the
 ;; device's configuration space at #x68, and :KEPT is a firmware that
 ;; never lets go.
-(defun add-ehci (slot devices &key (ports 4) beside firmware stuck silent deaf)
-  (let* ((config (add-function 0 slot 0 #x8086 #x293a #x0c0320))
-         (base (+ #x8200000000 (* slot #x100000)))
-         (ehc (make-ehc :config config :beside beside :stuck stuck :silent silent :deaf deaf
+(defun add-ehci (slot devices &key (ports 4) beside keeps firmware stuck silent deaf (part 0))
+  (let* ((config (add-function 0 slot part #x8086 #x293a #x0c0320))
+         (base (+ #x8200000000 (* slot #x100000) (* part #x10000)))
+         (ehc (make-ehc :config config :beside (if (listp beside) beside (list beside)) :keeps keeps
+                        :stuck stuck :silent silent :deaf deaf
                         :firmware (and firmware :has)
                         :ports (coerce (loop for i below ports collect (make-uport :device (nth i devices))) 'vector))))
     (setf (le config #x10 4) (logior (ldb (byte 32 0) base) 4)
@@ -26352,7 +26930,8 @@ second
 ;; A device is plugged into a port of a controller, or pulled out of it,
 ;; and the controller says that something happened there, in the way of
 ;; its kind. A port that had been handed on is the controller's own again
-;; once it is empty.
+;; once it is empty, unless the controller keeps it handed on until the
+;; driver takes it back.
 (defun usb-plug (controller port udev)
   (sb-thread:with-recursive-lock (*usb-lock*)
     (etypecase controller
@@ -26371,7 +26950,7 @@ second
       (ehc
        (let ((uport (aref (ehc-ports controller) (1- port))))
          (setf (uport-device uport) udev)
-         (when (null udev)
+         (when (and (null udev) (not (ehc-keeps controller)))
            (setf (uport-status uport) (logand (uport-status uport) #x1000)))
          (ehc-settle-port controller (1- port)))))))
 
@@ -26879,7 +27458,8 @@ second
 
 ;; A machine with a screen and these USB controllers: each is (kind slot
 ;; devices . options), the kind :XHCI, :EHCI or :UHCI, and :BESIDE with a
-;; number is the controller that was asked for at that place of the list.
+;; number is the controller that was asked for at that place of the list,
+;; and with a list of numbers those controllers.
 ;; What the start of its keyboards and pointers says.
 (defun new-usbs (&rest controllers)
   (stop-usb)
@@ -26891,8 +27471,10 @@ second
   (clara.host:set-framebuffer (clara.unsafe:allocate-memory 1) 640 480 2560 #xff0000 #x00ff00 #x0000ff)
   (loop for (kind slot devices . options) in controllers
         do (let ((beside (getf options :beside)))
-             (when (integerp beside)
-               (setq options (list* :beside (nth beside *usbs*)
+             (when (or (integerp beside) (consp beside))
+               (setq options (list* :beside (if (integerp beside)
+                                                (nth beside *usbs*)
+                                                (mapcar (lambda (n) (nth n *usbs*)) beside))
                                     (loop for (key value) on options by #'cddr
                                           unless (eq key :beside) append (list key value)))))
              (setq *usbs* (append *usbs* (list (apply (ecase kind (:xhci #'add-xhci) (:ehci #'add-ehci) (:uhci #'add-uhci))
@@ -27121,6 +27703,39 @@ second
   (usb-report nil slow '(0 0 5 0 0 0 0 0))
   (check t (typed-p 97 98)))
 
+;; A real controller of the kind EHCI keeps a port handed on until its
+;; driver takes it back (issue #342). The two controllers beside it are
+;; the functions of its PCI device before its own, with two of its ports
+;; each, so its port 3 is the port 1 of the second. When that one says
+;; that the slow device there is gone, the driver gives the port back,
+;; and a device of the fast kind that is plugged in there next is found
+;; at the controller of the kind EHCI, and not at the slower one.
+(let ((said (new-usbs (list :uhci 6 nil :part 0 :header #x80) (list :uhci 6 nil :part 1)
+                      (list :ehci 6 (list nil nil (usb-mouse :speed 1 :packet 8)) :part 7 :beside '(0 1) :keeps t))))
+  (check (format nil "usb: 00:06.7 is a USB controller of the kind EHCI: 4 ports, and at them 0 devices~@
+                      usb: 00:06.0 is a USB controller of the kind UHCI: 2 ports, and at them 0 devices~@
+                      usb: 00:06.1 is a USB controller of the kind UHCI: 2 ports, and at them 1 devices~@
+                      usb:   port 1 0627:0001 Made-up Mouse~@
+                      input: 00:06.1 port 1 is a mouse, Made-up Mouse~%")
+         said)
+  (check-said (format nil "usb: the device at 00:06.1 port 1 is gone: 0627:0001 Made-up Mouse~%")
+              (said-until (lambda () (usb-plug (third *usbs*) 3 nil)) (usb-count-p 0 0)))
+  (check t (eventually (lambda () (member '(:taken-back 3) (ehc-history (third *usbs*)) :test #'equal))))
+  (check-said (format nil "usb: a device at 00:06.7 port 3: 0627:0001 Made-up Keyboard~@
+                           input: 00:06.7 port 3 is a keyboard, Made-up Keyboard~%")
+              (said-until (lambda () (usb-plug (third *usbs*) 3 (usb-keyboard))) (usb-count-p 1 1)))
+  (check '(:reset :run (:port-reset 3) (:handed-on 3) (:taken-back 3) (:port-reset 3))
+         (reverse (ehc-history (third *usbs*))))
+  ;; Which port of which controller beside it a port is: in turn, or by the controller's own list.
+  (let ((host (clara.usb::controller-host (car clara.usb::*controllers*))))
+    (check '(1 2 3 4 nil nil) (list (clara.ehci:shared-port host 0 1) (clara.ehci:shared-port host 0 2)
+                                    (clara.ehci:shared-port host 1 1) (clara.ehci:shared-port host 1 2)
+                                    (clara.ehci:shared-port host 1 3) (clara.ehci:shared-port host 2 1)))
+    (setf (clara.ehci::host-routes host) #x0110)
+    (check '(1 4 2 3 nil) (list (clara.ehci:shared-port host 0 1) (clara.ehci:shared-port host 0 2)
+                                (clara.ehci:shared-port host 1 1) (clara.ehci:shared-port host 1 2)
+                                (clara.ehci:shared-port host 1 3)))))
+
 ;; The ways for the older kinds to be wrong. A slow device at a controller
 ;; of the kind EHCI that has none beside it; a firmware that never lets
 ;; go, which is waited for and no longer; controllers that never come out
@@ -27215,13 +27830,52 @@ second
                             (lambda () (and (null (clara.disk:disks)) (null (clara.fat:volumes))))))
     (check "the disk 00:02.0 port 1 has been taken away"
            (condition-text (lambda () (clara.disk:read-sectors disk 0 1 memory))))
+    ;; Its volume is gone with it, and says so, by the volume that names are looked up on and by its
+    ;; number, which no other volume gets in this start (issue #346).
+    (check '("the volume in CLARA.FAT:*VOLUME* is gone: its disk 00:02.0 port 1 was taken away"
+             "the volume 1: is gone: its disk 00:02.0 port 1 was taken away"
+             "the volume 1: is gone: its disk 00:02.0 port 1 was taken away"
+             "there is no volume for 2:/hello.txt: no disk has a volume that is known here")
+           (list (condition-text (lambda () (clara.fat::file-text "hello.txt")))
+                 (condition-text (lambda () (clara.fat::file-text "1:/hello.txt")))
+                 (condition-text (lambda () (clara.fat::names "1:/")))
+                 (condition-text (lambda () (clara.fat::file-text "2:/hello.txt")))))
     (check-said (format nil "usb: a device at 00:02.0 port 1: 0627:0003 Made-up Stick~@
                              disk: 00:02.0 port 1 has ~D sectors of 512 bytes, ~D MiB~@
                              files: a FAT16 volume of 2 MiB on the disk 00:02.0 port 1, from its sector 0 on~%"
                         sectors (floor sectors 2048))
                 (said-until (lambda () (usb-plug (car *usbs*) 1 stick)) (lambda () (clara.fat:volumes))))
     (check "A stick of USB." (let ((clara.fat:*volume* (car (clara.fat:volumes)))) (clara.fat::file-text "hello.txt")))
+    (check '(("2:/" :bytes 2560000) "A stick of USB." "the volume 1: is gone: its disk 00:02.0 port 1 was taken away"
+             "there is no volume for 3:/hello.txt: this machine has one, 2:")
+           (list (car (clara.fat::described)) (clara.fat::file-text "2:/hello.txt")
+                 (condition-text (lambda () (clara.fat::file-text "1:/hello.txt")))
+                 (condition-text (lambda () (clara.fat::file-text "3:/hello.txt")))))
     (clara.unsafe:free-memory memory 38)))
+
+;; A start of the USB controllers that is typed at the prompt (issue
+;; #349): the disks of USB are opened again where they hang, and are the
+;; disks that they were, with their volumes and the numbers of those,
+;; without a start of the disks. A start of the controllers before the
+;; start of the disks, as at a start of the machine or of a world that was
+;; saved, leaves the disks to their own start, which opens each stick
+;; once: NEW-USBS starts the controllers of a new machine, with what the
+;; disks of an earlier one left in CLARA.USB:*AFTER-START*.
+(let* ((stick (usb-stick (stick-volume))) (said nil) (disk nil) (volume nil))
+  (new-usbs (list :xhci 2 (list stick (usb-keyboard))))
+  (said-by #'clara.disk:start)
+  (said-by #'clara.fat:start)
+  (check 1 (count #x12 (ustick-history (udev-stick stick)) :key #'car))
+  (setq disk (car (clara.disk:disks))
+        volume (car (clara.fat:volumes)))
+  (setq said (said-by #'clara.input:start))
+  (check (list t t t 2 "A stick of USB." "A stick of USB." '("1:/"))
+         (list (and (search (format nil "disk: 00:02.0 port 1 has ~D sectors" (clara.disk:disk-sectors disk)) said) t)
+               (eq disk (car (clara.disk:disks))) (eq volume (car (clara.fat:volumes)))
+               (count #x12 (ustick-history (udev-stick stick)) :key #'car)
+               (let ((clara.fat:*volume* volume)) (clara.fat::file-text "hello.txt"))
+               (clara.fat::file-text "1:/hello.txt")
+               (mapcar #'car (clara.fat::described)))))
 
 ;; A disk behind a hub; one that cannot be written, and says so; one with
 ;; a sector that it cannot read, which is an error for that sector and no
@@ -29073,13 +29727,16 @@ second
 (check (list *hello* '((:named "releases.test") (:no-certificate) (:word) (:goodbye 0)))
        (kept-closed "https://releases.test/hello.txt" :accident :asks))
 ;; A long file, in many records, as the wire loses, spoils and swaps its pieces; an empty one; one in chunks; and one at another port.
+;; The fetch of 200,000 characters in records of 100 bytes gives the other side ten seconds, as a machine does, and not the three
+;; seconds of the tests: on a busy computer its two thousand records once took longer than three (issue #362).
 (check (list *long* '((:named "releases.test") (:word) (:goodbye 0))) (kept-closed "https://releases.test/long"))
 (check (list *long* '((:named "releases.test") (:word) (:goodbye 0)))
        (kept-closed "https://releases.test/long" :drop '(1 5 40) :spoil '(2 30) :swap '(3 4 60) :record 16384))
 (check (list "" *long* "a file that comes in chunks, each longer than the one before it" *hello* *hello*)
        (progn (new-network :files (files) :secure '(443 8443) :record 100)
               (said-by #'clara.net:up)
-              (list (fetched "https://releases.test/empty") (fetched "https://releases.test/long-chunks")
+              (list (fetched "https://releases.test/empty")
+                    (let ((clara.net:*patience* 10000)) (fetched "https://releases.test/long-chunks"))
                     (fetched "https://releases.test/chunks") (fetched "https://releases.test:8443/hello.txt")
                     (fetched "https://RELEASES.test/moved"))))
 (check 2 (count '(:get "/hello.txt") (network-heard *network*) :test #'equal))
@@ -31827,7 +32484,7 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
 ;; How many cells of the window are not what they should be: the first row
 ;; on the colour of Violet, the notes in the dim colour, a line that names
 ;; the user in the colour of Violet, the row of the conversations with ink
-;; and paper the other way round, and a block behind the entry.
+;; and paper the other way round, and a block at the cursor of the entry.
 (defconstant +violet+ #xbd93f9)
 (defconstant +violet-dim+ #xa59fba)
 (defun violet-wrong (client)
@@ -31835,19 +32492,19 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
   (let* ((columns (clara.violet::client-columns client)) (rows (clara.violet::client-rows client))
          (talk (clara.violet::client-current client))
          (lines (clara.violet::visible client talk))
-         (entry (concatenate 'string "> " (clara.violet::client-entry client)))
+         (entry (multiple-value-list (clara.violet::entry-row client)))
          (texts (append (list (pad (clara.violet::head client) columns))
                         (loop for r below (- rows 3)
                               collect (pad (or (car (nth r lines)) "") columns))
                         (list (list (pad (clara.violet::status client) columns)))
-                        (list (pad entry columns))))
+                        (list (pad (first entry) columns))))
          (tints (append (loop for column below columns collect (list 0 column +paper+ +violet+))
                         (loop for r below (- rows 3)
                               append (let ((kind (cdr (nth r lines))))
                                        (and (member kind '(:note :called))
                                             (loop for column below columns
                                                   collect (list (1+ r) column (if (eq kind :note) +violet-dim+ +violet+))))))
-                        (list (list (- rows 1) (length entry) +paper+ +violet+)))))
+                        (list (list (- rows 1) (second entry) +paper+ +violet+)))))
     (wrong-cells (clara.violet::client-surface client) texts nil tints)))
 
 (stop-network)
@@ -31929,13 +32586,16 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
     (let ((sent (violet-sent)))
       (check '(3 t t) (list (length sent) (every (lambda (line) (<= (length line) 400)) sent)
                             (string= long (format nil "~{~A~^ ~}" (mapcar (lambda (line) (subseq line 16)) sent)))))))
-  ;; A private message opens a conversation and marks it. A notice opens none. A question of CTCP gets no answer.
+  ;; A private message opens a conversation and marks it. A notice opens none. A CTCP request of VERSION
+  ;; gets an answer, and a request that *ANSWERS* does not name gets a line.
   (violet-hears client ":ana!a@host PRIVMSG clara_ :psst" ":NickServ!s@services NOTICE clara_ :This nickname is registered."
                 (format nil ":ana!a@host PRIVMSG clara_ :~CVERSION~C" (code-char 1) (code-char 1))
+                (format nil ":ana!a@host PRIVMSG clara_ :~CTIME~C" (code-char 1) (code-char 1))
                 ":bob!b@host PRIVMSG #other :in a channel that the window does not show")
-  (check '(((nil t) ("#clara" nil) ("ana" :called) ("#other" t)) (("<ana> psst" :said))
-           (("-NickServ- This nickname is registered." :said) "ana sent a CTCP message: VERSION")
-           " 1 server* [2 #clara] 3 ana!  4 #other* " nil)
+  (check (list '((nil t) ("#clara" nil) ("ana" :called) ("#other" t)) '(("<ana> psst" :said))
+               '(("-NickServ- This nickname is registered." :said) "ana sent a CTCP message: TIME")
+               " 1 server* [2 #clara] 3 ana!  4 #other* "
+               (list (format nil "NOTICE ana :~CVERSION Violet on ClaraOS ~A~C" (code-char 1) (lisp-implementation-version) (code-char 1))))
          (list (violet-names client) (violet-lines client "ana") (violet-lines client nil 2) (clara.violet::status client)
                (violet-sent)))
   ;; Ctrl-N and Ctrl-P go through the conversations, and a conversation that the window shows has nothing new.
@@ -32072,11 +32732,10 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
          (list (car (violet-lines client nil 1)) (car (violet-lines client "#clara" 1)) (clara.violet::client-link client)
                (clara.violet::client-state client)))
   (let ((link (violet-link client)))
-    (clara.violet::put client link :unreadable)
     (clara.violet::put client link :end)
     (clara.violet::attend client)
-    (check '(("the server sent a line that is not UTF-8: Violet cannot show it" "the connection ended: the server closed it") nil)
-           (list (violet-lines client nil 2) (clara.violet::client-link client))))
+    (check '("the connection ended: the server closed it" nil)
+           (list (car (violet-lines client nil 1)) (clara.violet::client-link client))))
   (let ((link (violet-link client)))
     (clara.violet::put client link :lost "irc.test has sent nothing for 240 seconds")
     (clara.violet::attend client)
@@ -32092,6 +32751,170 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
            "/part [CHANNEL] [TEXT] leaves a channel, and this conversation is not a channel")
          (violet-lines client nil 7))
   (check '(0 0) (list (violet-wrong client) (wrong-pixels)))
+  (clara.windows:close-window (clara.violet::client-window client))
+  (check '(nil 0) (list (clara.windows:windows) (wrong-pixels))))
+;; The cursor of the line that you type, the passwords of a sign-in, and
+;; the answers to CTCP requests.
+(let* ((client (clara.violet::open-client :columns 60 :rows 8 :x 20 :y 40 :font nil))
+       (read #'clara.violet::read-link)
+       (one (code-char 1)))
+  (setf (symbol-function 'clara.violet::read-link) (lambda (client link) (declare (ignore client link)) nil))
+  (flet ((typed (&rest codes)
+           (dolist (code codes)
+             (if (stringp code)
+                 (loop for character across code do (clara.violet::key client (char-code character)))
+                 (clara.violet::key client code)))
+           (list (clara.violet::client-entry client) (clara.violet::client-cursor client)))
+         (row () (multiple-value-list (clara.violet::entry-row client)))
+         (everywhere (text)
+           ;; the rows of all conversations, the lines that were typed, and the entry
+           (or (some (lambda (talk) (find-if (lambda (line) (search text (car line))) (clara.violet::talk-lines talk)))
+                     (clara.violet::client-talks client))
+               (find-if (lambda (line) (search text line)) (clara.violet::client-history client))
+               (search text (clara.violet::client-entry client))))
+         (blank (string) (every (lambda (character) (char= character #\Space)) string)))
+    (let ((left clara.input:+left+) (right clara.input:+right+) (home clara.input:+home+) (end clara.input:+end+))
+      ;; Left, Right, Home, End, Delete and Backspace move and remove at the cursor, and a character goes in there.
+      (check '(("hello" 5) ("hello" 3) ("helXlo" 4) ("hello" 3) ("helo" 3) ("elo" 0) ("elo" 0) ("elo" 3) ("elo" 3) ("elo" 3)
+               ("eABlo" 3) ("> eABlo" 5) 0)
+             (list (typed "hello") (typed left left) (typed "X") (typed 8) (typed 127) (typed home 127) (typed 8 left)
+                   (typed end) (typed right) (typed 127)
+                   (progn (setf (clara.windows:clipboard) (format nil "A~CB~%second line" (code-char 2)))
+                          (typed home right 22))
+                   (row) (violet-wrong client)))
+      ;; Tab completes the word before the cursor, Ctrl-U removes the line, and Enter sends the whole line.
+      (let ((talk (clara.violet::open-talk client "#c")))
+        (clara.violet::show-talk client talk)
+        (setf (clara.violet::talk-members talk) (list "ana" "julio")))
+      (check '(("" 0) ("ju is here" 10) ("julio:  is here" 7) ("" 0) ("abc" 1) ("" 0) "abc" ("abc" 3) ("" 0))
+             (list (typed 21) (typed "ju is here") (typed home right right 9) (typed 21)
+                   (typed "abc" left left) (typed 13) (car (clara.violet::client-history client))
+                   ;; Up and Down put the cursor at the end of the line that they bring back
+                   (typed clara.input:+up+) (typed left clara.input:+down+)))
+      ;; A line that is longer than the row shows the part around the cursor.
+      (typed (make-string 30 :initial-element #\a) (make-string 30 :initial-element #\b))
+      (check (list (list (concatenate 'string "> " (make-string 27 :initial-element #\a) (make-string 30 :initial-element #\b)) 59) 0
+                   (list (concatenate 'string "> " (make-string 30 :initial-element #\a) (make-string 28 :initial-element #\b)) 2) 0
+                   (list (concatenate 'string "> " (make-string 30 :initial-element #\a) (make-string 28 :initial-element #\b)) 34) 0)
+             (list (row) (violet-wrong client) (progn (typed home) (row)) (violet-wrong client)
+                   (progn (dotimes (i 32) (typed right)) (row)) (violet-wrong client)))
+      (typed 21))
+    (clara.violet::show-talk client (clara.violet::server-talk client))
+    ;; /account names the account of the sign-in with SASL, and /account with no name clears it.
+    (setq clara.violet:*account* nil)
+    (typed "/account julio" 13)
+    (check '("julio" "the account is julio now: /connect asks for its password, and signs in with SASL")
+           (list clara.violet:*account* (car (violet-lines client nil 1))))
+    ;; Without TLS, Violet sends no password.
+    (setq clara.violet:*plain* '("irc.test"))
+    (typed "/connect -p irc.test" 13)
+    (typed "/connect irc.test" 13)
+    (check '("Violet sends a password only through TLS, and *plain* names irc.test: /connect without -p connects"
+             "Violet sends a password only through TLS, and *plain* names irc.test: /account clears the account" nil nil)
+           (list (car (violet-lines client nil 2)) (car (violet-lines client nil 1)) (clara.violet::client-questions client)
+                 (clara.violet::client-link client)))
+    (setq clara.violet:*plain* nil)
+    ;; /connect -p asks for the password of the server and then for the one of the account. The last row shows a
+    ;; star for each character, and Backspace and Ctrl-U remove them.
+    (typed "/connect -p irc.test 6697" 13)
+    (check '(("the password of the server irc.test: " 37) ("the password of the server irc.test: ****" 41) 0
+             ("the password of the server irc.test: ***" 40) ("the password of the server irc.test: " 37)
+             ("the password of the account julio: " 35) ("the password of the account julio: ***************" 50) 0)
+           (list (row) (progn (typed "abcd") (row)) (violet-wrong client) (progn (typed 8) (row)) (progn (typed 21) (row))
+                 (progn (typed "let me in" 13) (row)) (progn (typed "s3cret pässword") (row)) (violet-wrong client)))
+    (typed 13)
+    (let ((pass (clara.violet::client-pass client)) (secret (clara.violet::client-secret client)))
+      (check '("let me in" "julio" "s3cret pässword" nil ("" 0) t)
+             (list (copy-seq pass) (clara.violet::client-account client) (copy-seq secret) (clara.violet::client-questions client)
+                   (typed) (blank (clara.violet::client-hidden client))))
+      ;; PASS goes first, and CAP REQ before NICK and USER. Each password is wiped when it went out.
+      (let ((link (violet-link client)))
+        (clara.violet::put client link :open)
+        (clara.violet::attend client))
+      (check '(("PASS :let me in" "CAP REQ :sasl" "NICK clara" "USER clara 0 * :clara") nil t)
+             (list (violet-sent) (clara.violet::client-pass client) (blank pass)))
+      (violet-hears client ":irc.test CAP * ACK :sasl")
+      (check '("AUTHENTICATE PLAIN") (violet-sent))
+      (violet-hears client "AUTHENTICATE +")
+      (check '(("AUTHENTICATE anVsaW8AanVsaW8AczNjcmV0IHDDpHNzd29yZA==") nil t t)
+             (list (violet-sent) (clara.violet::client-secret client) (blank secret) (clara.violet::client-signing client)))
+      (violet-hears client ":irc.test 900 clara clara!c@machine julio :You are now logged in as julio"
+                    ":irc.test 903 clara :SASL authentication successful" ":irc.test 001 clara :Welcome, clara")
+      (check '(("CAP END") nil :registered "SASL authentication successful" nil nil)
+             (list (violet-sent) (clara.violet::client-signing client) (clara.violet::client-state client)
+                   (car (violet-lines client nil 2)) (everywhere "let me in") (everywhere "s3cret"))))
+    ;; The server does not know SASL, the sign-in fails, or the server does not answer CAP at all: Violet goes on
+    ;; without the sign-in.
+    (flet ((signing ()
+             (let ((link (violet-link client)))
+               (setf (clara.violet::client-account client) "julio"
+                     (clara.violet::client-secret client) (copy-seq "word"))
+               (clara.violet::put client link :open)
+               (clara.violet::attend client)
+               (violet-sent))))
+      (check '(("CAP REQ :sasl" "NICK clara" "USER clara 0 * :clara") ("CAP END") nil
+               "the server does not sign in with SASL: Violet goes on without the sign-in")
+             (list (signing) (progn (violet-hears client ":irc.test CAP * NAK :sasl") (violet-sent))
+                   (clara.violet::client-secret client) (car (violet-lines client nil 1))))
+      (signing)
+      (violet-hears client ":irc.test CAP * ACK :sasl" "AUTHENTICATE +" ":irc.test 904 clara :SASL authentication failed"
+                    ":irc.test 908 clara PLAIN :are available SASL mechanisms")
+      (check '(("AUTHENTICATE PLAIN" "AUTHENTICATE anVsaW8AanVsaW8Ad29yZA==" "CAP END") nil
+               ("the sign-in with SASL failed (SASL authentication failed): Violet goes on without the sign-in"
+                "PLAIN are available SASL mechanisms"))
+             (list (violet-sent) (clara.violet::client-signing client) (violet-lines client nil 2)))
+      (signing)
+      (violet-hears client ":irc.test 001 clara :Welcome, clara")
+      (check '(nil nil "the server did not answer the sign-in with SASL: Violet goes on without it")
+             (list (clara.violet::client-signing client) (clara.violet::client-secret client) (car (violet-lines client nil 2)))))
+    ;; A sign-in of more than 300 bytes goes in lines of 400 characters, and a last line of 400 has "+" after it.
+    (violet-link client)
+    (flet ((lengths (account secret)
+             (setf (clara.violet::client-account client) account
+                   (clara.violet::client-secret client) secret)
+             (clara.violet::send-secret client)
+             (mapcar #'length (violet-sent))))
+      (check '((413 217) (413 14) "YQBhAOKCrPCdhJ4=")
+             (list (lengths (make-string 150 :initial-element #\a) (make-string 150 :initial-element #\b))
+                   (lengths (make-string 49 :initial-element #\a) (make-string 200 :initial-element #\b))
+                   (clara.violet::base64 (clara.violet::octets (format nil "a~Ca~C€𝄞" (code-char 0) (code-char 0)))))))
+    ;; An empty password: no PASS, and no sign-in.
+    (typed "/connect -p irc.test" 13 13 13)
+    (check '(("with no password, Violet sends none to the server"
+              "with no password, Violet connects without the sign-in with SASL"
+              "Violet connects to irc.test at the port 6697, with TLS") nil nil nil)
+           (list (violet-lines client nil 3) (clara.violet::client-pass client)
+                 (clara.violet::client-account client) (clara.violet::client-secret client)))
+    (typed "/account" 13)
+    (check '(nil "there is no account now: /connect does not sign in with SASL") (list clara.violet:*account* (car (violet-lines client nil 1))))
+    ;; CTCP: Violet answers PING with the same text and VERSION, one request each second at most. TIME is answered
+    ;; when *ANSWERS* names it, a notice is an answer and gets none, and a request that Violet does not answer
+    ;; gets a line.
+    (violet-link client)
+    (setq *violet-sent* nil)
+    (flet ((asked (text &optional (command "PRIVMSG"))
+             (violet-hears client (format nil ":ana!a@host ~A clara :~C~A~C" command one text one))
+             (violet-sent))
+           (later () (setf (clara.violet::client-answered client) (- (clara.violet::now) 1000))))
+      (check (list (list (format nil "NOTICE ana :~CPING 1798000000 7~C" one one)) nil
+                   (list (format nil "NOTICE ana :~CVERSION Violet on ClaraOS ~A~C" one (lisp-implementation-version) one))
+                   nil "ana sent a CTCP message: TIME" nil (format nil "ana sent a CTCP message: VERSION Violet on ClaraOS 0.0.350"))
+             (list (asked "PING 1798000000 7") (asked "VERSION") (progn (later) (asked "VERSION"))
+                   (progn (later) (asked "TIME")) (car (violet-lines client nil 1))
+                   (progn (later) (asked "VERSION Violet on ClaraOS 0.0.350" "NOTICE")) (car (violet-lines client nil 1))))
+      (let ((clara.violet:*answers* (list "TIME" "FINGER")))
+        (later)
+        (let ((answer (car (asked "TIME"))))
+          (check '(38 "NOTICE ana :" "TIME " #\- #\- #\Space #\: #\:)
+                 (list (length answer) (subseq answer 0 12) (subseq answer 13 18) (char answer 22) (char answer 25)
+                       (char answer 28) (char answer 31) (char answer 34))))
+        (later)
+        (check '(nil "ana sent a CTCP message: FINGER" nil "ana sent a CTCP message: VERSION")
+               (list (asked "FINGER") (car (violet-lines client nil 1)) (asked "VERSION") (car (violet-lines client nil 1)))))
+      ;; a CTCP request opens no conversation
+      (check nil (clara.violet::find-talk client "ana"))))
+  (setf (symbol-function 'clara.violet::read-link) read)
+  (clara.violet::drop-link client)
   (clara.windows:close-window (clara.violet::client-window client))
   (check '(nil 0) (list (clara.windows:windows) (wrong-pixels))))
 (clara.windows:stop)
@@ -32180,6 +33003,17 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
            (write-line "NICK x" stream)
            (write-line "DROP" stream)
            (list (read-line stream) (condition-text (lambda () (read-line stream nil))))))
+  ;; A line that is not UTF-8 is an error, and the next line comes after it. With CLARA.NET:*LATIN-1*,
+  ;; such a line is Latin-1: each byte is one character.
+  (check '("10.0.2.2 sent a line that is no text: it is not UTF-8" ":irc.test NOTICE x :after the line"
+           ":irc.test NOTICE x :café" ":irc.test NOTICE x :after the line")
+         (clara.net:with-connection (stream "releases.test" 6697 :secure t)
+           (write-line "NICK x" stream)
+           (write-line "LATIN" stream)
+           (list (condition-text (lambda () (read-line stream))) (read-line stream)
+                 (progn (write-line "LATIN" stream)
+                        (let ((clara.net:*latin-1* t)) (read-line stream)))
+                 (read-line stream))))
   ;; A name that the certificate is not for, a port where nothing speaks TLS, and a system with no TLS.
   (check '("the certificate that other.test shows is not for that name: it is for releases.test and 1 other names"
            "releases.test does not answer as TLS does: nothing at that port of it keeps a connection closed"
@@ -32246,9 +33080,9 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
            (types "hi there, with an é")
            (check '(t t) (list (and (has "#clara" '("<clara> hi there, with an é" :said)) t)
                                (and (has "#clara" '("<echo> you said: hi there, with an é" :said)) t)))
-           ;; a line that is not UTF-8 is said to be one, and the lines after it arrive
+           ;; a line that is not UTF-8 is Latin-1, and the lines after it arrive
            (types "/raw LATIN")
-           (check '(t t) (list (and (has nil "the server sent a line that is not UTF-8: Violet cannot show it") t)
+           (check '(t t) (list (and (has nil "café") t)
                                (and (has nil "after the line") t)))
            ;; the server ends the connection, and the window says so
            (types "/raw DROP")
@@ -32273,7 +33107,9 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                         (eventually (lambda () (eq (clara.violet::client-state *violet*) :registered)))))
            (setq clara.violet:*plain* nil)
            (types "/quit so long")
-           (check '(t "you left releases.test") (list (eventually (lambda () (find "QUIT :so long" (irc-heard *network*) :test #'equal)))
+           (check '(t "you left releases.test") (list (and (eventually (lambda () (find "QUIT :so long" (irc-heard *network*) :test #'equal)))
+                                                           ;; Violet writes its line after it sends QUIT (issue #704)
+                                                           (eventually (lambda () (equal (car (violet-lines *violet* nil 1)) "you left releases.test"))))
                                                       (car (violet-lines *violet* nil 1))))
            ;; with TLS once more, and Ctrl-Q closes the window: Violet tells the server that it goes
            (types "/connect releases.test:6697")

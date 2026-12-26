@@ -70,12 +70,13 @@
   (:export "START" "DEVICES" "DEVICE-P" "DEVICE-PLACE" "DEVICE-NAME" "DEVICE-VENDOR" "DEVICE-PRODUCT"
            "DEVICE-INTERFACES" "DEVICE-HUB" "INTERFACE-P" "INTERFACE-DEVICE" "INTERFACE-NUMBER" "INTERFACE-CLASS"
            "INTERFACE-SUBCLASS" "INTERFACE-PROTOCOL" "INTERFACE-EXTRAS"
-           "CONTROL" "LISTEN-AT" "CARRY-AT" "CARRY" "IN-TURN" "TAKE-DEVICES" "*PATIENCE*"))
+           "CONTROL" "LISTEN-AT" "CARRY-AT" "CARRY" "IN-TURN" "TAKE-DEVICES" "*PATIENCE*" "*AFTER-START*"))
 (in-package "CLARA.USB")
 
 (defvar *controllers* nil)   ; the ones that START found and opened
 (defvar *patience* 2000)     ; how many milliseconds a controller or a device may take over what it is asked
 (defvar *takers* nil)        ; who takes devices: (name arrival departure) each, the two of them functions of a device
+(defvar *after-start* nil)   ; functions that START calls once the controllers' threads run, or the names of such
 (defvar *power* 20)          ; how many milliseconds the ports of a hub are given to have power, at the least
 (defvar *watch* 250)         ; how many apart the ports of a controller of an older kind are looked at,
 (defvar *rest* 10)           ; and how many a device is given to come round after a reset, or to take its address
@@ -1200,6 +1201,8 @@
 (defun look (controller hub port said)
   (handler-case
       (multiple-value-bind (present fresh) (place-look controller hub port)
+        (when (and (null hub) (not present) fresh (eq (controller-kind controller) :uhci))
+          (give-back controller port))
         (let ((device (device-at controller hub port)))
           (when (or (not present) fresh)
             (setf (controller-failed controller) (without-place hub port (controller-failed controller))))
@@ -1300,6 +1303,44 @@
                      :ports (if (eq kind :ehci) (clara.ehci:ports host) (clara.uhci:ports host))
                      :lock (clara:make-lock "usb") :event (clara:make-event "usb")
                      :quiet (clara:make-event "usb"))))
+
+;; The controller of the kind EHCI that a controller of the kind UHCI is
+;; beside, and the number of the UHCI one among the ones beside it: the
+;; controllers beside one of the kind EHCI are the other USB controllers
+;; of its PCI device that come before it, numbered from 0 in the order of
+;; their functions (2.2.3 of the EHCI specification). NIL when there is
+;; none.
+(defun companion-of (controller)
+  (let* ((pci (controller-pci controller)) (bus (clara.pci:device-bus pci))
+         (slot (clara.pci:device-slot pci)) (part (clara.pci:device-part pci)))
+    (flet ((beside-p (other)
+             (and (= (clara.pci:device-bus other) bus) (= (clara.pci:device-slot other) slot))))
+      (dolist (fast *controllers* nil)
+        (when (and (eq (controller-kind fast) :ehci) (beside-p (controller-pci fast))
+                   (> (clara.pci:device-part (controller-pci fast)) part))
+          (return (values fast
+                          (count-if (lambda (other)
+                                      (and (beside-p other) (< (clara.pci:device-part other) part)
+                                           (= (ash (clara.pci:device-kind other) -8) #x0c03)
+                                           (< (logand (clara.pci:device-kind other) 255) #x20)))
+                                    (clara.pci:devices)))))))))
+
+;; A device is gone from a port of a controller of the kind UHCI, which
+;; the controller of the kind EHCI beside it had handed on: that one takes
+;; the port back. It is that controller's thread that does it, as
+;; everything that speaks to the controller is, and nothing waits for it:
+;; until that thread runs, it is done here.
+(defun give-back (controller port)
+  (multiple-value-bind (fast index) (companion-of controller)
+    (let ((shared (and fast (older shared-port fast index port))))
+      (when shared
+        (let ((function (lambda () (older port-back fast shared))))
+          (if (controller-thread fast)
+              (let ((job (make-job :function function :event (clara:make-event "usb work"))))
+                (clara:with-lock-held ((controller-lock fast))
+                  (setf (controller-work fast) (append (controller-work fast) (list job))))
+                (clara:signal-event (controller-event fast)))
+              (funcall function)))))))
 
 ;;; The thread of a controller
 ;;;
@@ -1457,7 +1498,10 @@
 ;; that was found, and only then is a thread started for each controller:
 ;; until it runs, this thread is the one that speaks to the controller. A
 ;; controller that an earlier start left is another machine's, and its
-;; thread is stopped when it is of this one.
+;; thread is stopped when it is of this one. Last, every function of
+;; *AFTER-START* is called, without arguments, in this thread: that is how
+;; a taker of devices that looks through them itself in a start of its
+;; own hears of a start that was typed at the prompt.
 (defun start ()
   (dolist (controller *controllers*)
     (when (and (controller-thread controller) (clara:thread-alive-p (controller-thread controller)))
@@ -1492,4 +1536,11 @@
       (setf (controller-thread controller)
             (clara:make-thread (lambda () (serve controller))
                                :name (concatenate 'string "usb " (controller-name controller))))))
+  ;; Whoever has to know of a start that the controllers have had is told last: a taker that looks
+  ;; through the devices itself, when its own start has been and gone (issue #349).
+  (dolist (function *after-start*)
+    (handler-case (funcall function)
+      (error (condition)
+        (fresh-line)
+        (format t "usb: what was to follow the start did not: ~A~%" condition))))
   *controllers*)

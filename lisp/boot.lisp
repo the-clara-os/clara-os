@@ -7157,68 +7157,92 @@
 ;; file system wrote a file whole each time, and FORCE-OUTPUT after each
 ;; record of some thousand wrote some thousand files, each longer than the
 ;; last: the first QUICKLOAD after an installation of Quicklisp took 52
-;; seconds for that (issue #681). So the state of the stream keeps two
+;; seconds for that (issue #681). So the state of the stream keeps three
 ;; things more. Its item 8 is how much of what the stream holds the file
 ;; has, as the stream wrote it last: a number of bytes for a stream of
 ;; bytes, and for a stream of characters a pair of the number of
-;; characters and the number of bytes. It is NIL before the first write,
-;; and after a write to a place before that end. Its item 9 is what the
-;; file system counted at that write. A stream that has both sends the
-;; new bytes only, and the file system puts them behind the file. A file
-;; system that cannot do that, or that finds another file than the stream
-;; left, says NIL, and the stream writes the file whole.
+;; characters and the number of bytes. It is NIL before the first write.
+;; Its item 9 is what the file system counted at that write. Its item 10
+;; is the part of that which was written over since (issue #687), or NIL:
+;; for a stream of bytes a pair of the first byte and the byte after the
+;; last, and for a stream of characters a list of the first character,
+;; the same place in bytes, and the character after the last, which is
+;; NIL when the bytes after the part are no longer where they were, as
+;; when a character of two bytes went over one of one. A stream that has
+;; items 8 and 9 sends what is new only, from the first byte of item 10
+;; on, or from the end that the file has, and the file system writes the
+;; sectors of those bytes. A file system that cannot do that, or that
+;; finds another file than the stream left, says NIL, and the stream
+;; writes the file whole.
 
-;; The bytes of BUFFER from KEPT up to BYTES go behind the KEPT bytes
-;; that the file of a name has. The value is what the file system counts
-;; then, or NIL when it added nothing.
-(defun %add-bytes (name buffer bytes kept stamp)
+;; The bytes of BUFFER up to BYTES go to the file of a name, of which it
+;; has KEPT: those from KEPT on, or from the first that OVER says, when a
+;; part of what the file has was written over. The value is what the file
+;; system counts then, or NIL when it added nothing.
+(defun %add-bytes (name buffer bytes kept stamp over)
   (let ((add (nth 11 %files)))
     (when (and add stamp)
-      (let* ((inside (mod kept 512))
-             (pages (max 1 (floor (+ inside (- bytes kept) 4095) 4096)))
+      (let* ((from (if over (car over) kept))
+             (to (if (and over (= bytes kept)) (cdr over) bytes))
+             (inside (mod from 512))
+             (pages (max 1 (floor (+ inside (- to from) 4095) 4096)))
              (memory (clara.unsafe:allocate-memory pages)))
         (unwind-protect
              (progn
-               (do ((i kept (1+ i))
-                    (to (+ memory inside) (1+ to)))
-                   ((= i bytes))
-                 (setf (clara.unsafe:memory-8 to) (char-code (char buffer i))))
-               (funcall add name memory bytes kept stamp))
+               (do ((i from (1+ i))
+                    (at (+ memory inside) (1+ at)))
+                   ((= i to))
+                 (setf (clara.unsafe:memory-8 at) (char-code (char buffer i))))
+               (if over
+                   (funcall add name memory bytes kept stamp from to)
+                   (funcall add name memory bytes kept stamp)))
           (clara.unsafe:free-memory memory pages))))))
 
 ;; The file of a stream of bytes gets what the stream holds.
 (defun %send-bytes (name state)
   (let* ((buffer (aref state 4)) (bytes (aref state 5)) (kept (aref state 8))
-         (stamp (and kept (%add-bytes name buffer bytes kept (aref state 9)))))
+         (stamp (and kept (%add-bytes name buffer bytes kept (aref state 9) (aref state 10)))))
     (unless stamp
       (setq stamp (nth-value 1 (%write-bytes name buffer bytes))))
     (%set-aref state 8 (and stamp bytes))
     (%set-aref state 9 stamp)
+    (%set-aref state 10 nil)
     nil))
 
 ;; The same for the text of a stream of characters. KEPT is the pair that
-;; the comment above says, and the characters from its first number on
-;; are new. The second value is how many bytes the file has then.
-(defun %add-text (name text kept stamp)
+;; the comment above says, and OVER the list, and the characters from the
+;; first number of either on are new: up to the character that OVER says
+;; is the last, when it says one and the text has no more characters
+;; than the file, and otherwise to the end of the text. NIL, and nothing
+;; is sent, when the file would be shorter than it is. The second value
+;; is how many bytes the file has then.
+(defun %add-text (name text kept stamp over)
   (let ((add (nth 11 %files)))
     (when (and add stamp (<= (car kept) (length text)))
-      (let* ((new (subseq text (car kept)))
-             (inside (mod (cdr kept) 512))
+      (let* ((first (if over (car over) (car kept)))
+             (from (if over (cadr over) (cdr kept)))
+             (end (if (and over (caddr over) (= (length text) (car kept))) (caddr over) (length text)))
+             (new (subseq text first end))
+             (inside (mod from 512))
              (bytes (clara.unsafe:string-bytes new))
-             (pages (max 1 (floor (+ inside bytes 4095) 4096)))
-             (memory (clara.unsafe:allocate-memory pages)))
-        (unwind-protect
-             (progn
-               (clara.unsafe:string-memory new (+ memory inside))
-               (values (funcall add name memory (+ (cdr kept) bytes) (cdr kept) stamp)
-                       (+ (cdr kept) bytes)))
-          (clara.unsafe:free-memory memory pages))))))
+             (size (if (= end (length text)) (+ from bytes) (cdr kept)))
+             (pages (max 1 (floor (+ inside bytes 4095) 4096))))
+        (when (>= size (cdr kept))
+          (let ((memory (clara.unsafe:allocate-memory pages)))
+            (unwind-protect
+                 (progn
+                   (clara.unsafe:string-memory new (+ memory inside))
+                   (values (if over
+                               (funcall add name memory size (cdr kept) stamp from (+ from bytes))
+                               (funcall add name memory size (cdr kept) stamp))
+                           size))
+              (clara.unsafe:free-memory memory pages))))))))
 
 ;; The file of a stream of characters gets the text that the stream holds.
 (defun %send-text (name state text)
   (let ((kept (aref state 8)) (stamp nil) (bytes nil))
     (when kept
-      (multiple-value-bind (count size) (%add-text name text kept (aref state 9))
+      (multiple-value-bind (count size) (%add-text name text kept (aref state 9) (aref state 10))
         (setq stamp count
               bytes size)))
     (unless stamp
@@ -7226,7 +7250,26 @@
             bytes (and stamp (clara.unsafe:string-bytes text))))
     (%set-aref state 8 (and stamp (cons (length text) bytes)))
     (%set-aref state 9 stamp)
+    (%set-aref state 10 nil)
     nil))
+
+;; STRING is to go over the characters of TEXT from AT on, in a stream of
+;; characters: what the file has of those is written over, and item 10
+;; says so (the comment above). TEXT is what the stream holds before the
+;; write. A part behind what the file has is new anyway.
+(defun %written-over (state text at string)
+  (let ((kept (aref state 8)))
+    (when (and kept (< at (car kept)))
+      (let* ((end (+ at (length string)))
+             (over (aref state 10))
+             (from (%bytes-between text 0 at))
+             ;; The bytes after the part stay where they were when the part has as many bytes as before.
+             (still (and (<= end (car kept))
+                         (= (%bytes-between string 0 (length string)) (%bytes-between text at end)))))
+        (%set-aref state 10
+                   (list (if (and over (< (car over) at)) (car over) at)
+                         (if (and over (< (car over) at)) (cadr over) from)
+                         (and still (or (null over) (caddr over)) (max end (if over (caddr over) 0)))))))))
 
 ;; A name without the slashes at its end, which a directory's may have.
 (defun %plain-name (name)
@@ -7451,7 +7494,7 @@
                         (remove-duplicates found :test #'string= :from-end t)
                         found)))))))
 
-;; What a stream that OPEN made knows of its file is a vector of eight, in
+;; What a stream that OPEN made knows of its file is a vector of eleven, in
 ;; the stream's slot OF:
 ;;
 ;;   0  the pathname that it was opened with
@@ -7462,6 +7505,8 @@
 ;;      :IO for one that is both
 ;;   7  for a stream that is written to, the function that writes the file
 ;;      with what the stream holds now (FINISH-OUTPUT), and otherwise NIL
+;;   8  to 10, for a stream that is written to, what it knows of what its
+;;      file has (above %ADD-BYTES)
 ;;
 ;; and then, for a stream of bytes:
 ;;
@@ -7558,7 +7603,7 @@
 ;; file is written whole the first time, and after that the stream sends
 ;; what is new (%SEND-TEXT). Once FILE-POSITION has moved its place away
 ;; from the end, a string is written over what is there (%WRITE-OVER), and
-;; the file is written whole again.
+;; the stream sends what changed from there on.
 (defun %output-file (name state text)
   (let ((stream (make-%stream :kind 'file-stream :of state)))
     (%set-aref state 6 nil)
@@ -7594,10 +7639,9 @@
          (at (aref state 6))
          (end (+ at (length string)))
          (length (length text)))
+    (%written-over state text at string)
     (setf (%stream-parts stream)
           (list (%string-append (subseq text 0 at) string (if (< end length) (subseq text end) ""))))
-    ;; The file is no longer the beginning of this text.
-    (%set-aref state 8 nil)
     (%set-aref state 6 (if (< end length) end nil))))
 
 ;; A stream that reads the text of the file of a name.
@@ -7613,8 +7657,11 @@
 ;; place. It keeps the text whole: what is read comes from the place, what
 ;; is written goes over the characters at the place and past the end of
 ;; the text, and FILE-POSITION moves the place. The file is made of the
-;; text when the stream is closed. With AT-END the place begins behind the
-;; text.
+;; text when the stream is closed, and FINISH-OUTPUT and FORCE-OUTPUT
+;; write it with what the stream holds then: the whole text the first
+;; time, and after that what is new, as a stream that is only written to
+;; sends it (%SEND-TEXT, issue #687). With AT-END the place begins behind
+;; the text.
 (defun %io-file (name state text at-end)
   (let ((stream (make-%stream :kind 'file-stream :of state :text text :end (length text)
                               :at (if at-end (length text) 0))))
@@ -7626,6 +7673,7 @@
                    (length (length text)))
               (%set-aref state 4 (- (+ (aref state 4) (%bytes-between string 0 (length string)))
                                     (%bytes-between text at (min end length))))
+              (%written-over state text at string)
               (setq text (%string-append (subseq text 0 at) string (if (< end length) (subseq text end) "")))
               ;; The place that was asked for before may lie behind what changed.
               (%set-aref state 5 0)
@@ -7635,8 +7683,8 @@
                     (%stream-end stream) (length text))))
           ;; CLOSE takes the text from the stream first: the one here is what was read and written.
           (%stream-close stream) (lambda ()
-                                   (%as-file-error name (%write-file name text))))
-    (%set-aref state 7 (lambda () (%as-file-error name (%write-file name text))))
+                                   (%as-file-error name (%send-text name state text))))
+    (%set-aref state 7 (lambda () (%as-file-error name (%send-text name state text))))
     stream))
 
 ;; A stream of bytes for the file of a name. With LOAD it begins with the
@@ -7743,7 +7791,7 @@
              ;; A stream that was opened by a logical pathname says so (PATHNAME, LOGICAL-PATHNAME).
              (state (vector (if (stringp (%pathname-host asked)) asked (pathname name)) width signed
                             (cond ((eq direction :output) t) ((eq direction :io) :io))
-                            nil 0 0 nil nil nil)))
+                            nil 0 0 nil nil nil nil)))
         (cond ((and (not there) (null if-does-not-exist)) nil)
               ;; A file that is not there for a stream that reads it is the file system's to refuse: it says why.
               ((and (not there) (eq if-does-not-exist :error) (not (eq direction :input)))
@@ -7924,9 +7972,13 @@
                      (and (>= byte 0) (< byte (ash 1 bits)))))
       (%type-error byte (%element-type state) "WRITE-BYTE writes integers of the type ~S to ~S, and ~S is not one"
                    (%element-type state) stream byte))
-    ;; A byte that goes over one which the file has: the file is no longer the beginning of the buffer.
-    (if (and (aref state 8) (< at (aref state 8)))
-        (%set-aref state 8 nil))
+    ;; A byte that goes over one which the file has: the part that was written over grows by it (%SEND-BYTES).
+    (let ((kept (aref state 8)))
+      (if (and kept (< at kept))
+          (let ((over (aref state 10)) (last (min end kept)))
+            (%set-aref state 10 (if over
+                                    (cons (min at (car over)) (max last (cdr over)))
+                                    (cons at last))))))
     (when (> end (length (aref state 4)))
       (let ((larger (%make-string (max 64 (* 2 end)) (code-char 0))))
         (replace larger (aref state 4) :end2 (aref state 5))

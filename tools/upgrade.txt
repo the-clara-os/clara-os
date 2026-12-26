@@ -2,8 +2,9 @@
 #<PACKAGE "COMMON-LISP-USER">
 > (list (equal (clara.system:system) "{{system}}") (fact 5) (eq (clara.system:boot-volume) (first (clara.fat:volumes))))
 (T 120 T)
-> (length (clara.terminal:history))
-14
+> (list (length (clara.terminal:history))                               ; the lines that tools/session.txt typed
+        (subseq (clara.terminal:history) 0 4))                          ; in a window, the newest first
+(14 ("      (k))" "(list 1" "(k)" "0"))
 > (list (length (clara.fat:volumes)) (delete-file "/clara/stress") (clara.fat:make-directory "/letters"))
 (2 T "/letters")
 > (with-open-file (out "/letters/first.txt" :direction :output) (write-line "written before the upgrade" out))
@@ -119,8 +120,9 @@ clara: starting the machine again
 (6 (A-POINT 1 2) 6 #<TANK main at 6>)
 > (list (clara.windows:running-p) (clara.windows:window-title *window*) (> (length clara.system::*report*) 10))
 (T "A picture" T)
-> (clara.terminal:history)
-NIL
+> (list (length (clara.terminal:history)) (subseq (clara.terminal:history) 0 4) ; the lines came across in /home/history.txt
+        (find-if #'consp clara.terminal::*history*))                    ; (#168), and the one that went on with a form knows it
+(14 ("      (k))" "(list 1" "(k)" "0") ("      (k))"))
 > (list clara:*time-zone* (clara.windows:day-and-time 3976214400)       ; the machine is where it was said to be
         (and (member "world: the time zone is 5, as it was in the world before" clara.system::*report* :test #'equal) t))
 (5 "Wed Dec 31 19:00" T)
