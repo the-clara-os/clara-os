@@ -1068,9 +1068,52 @@ void lisp_evaluator_reach(const struct lisp_evaluator *e)
  * is stopped or interrupted here while every safe point is to collect or
  * the self-test watches: it goes on, in a handler or a cleanup, and the
  * safe points after this one count as they did before it (#443). */
+/* Ctrl-C, at a safe point where the thread can call Lisp and come back
+ * to it as it was (issue #725). CLARA::%INTERRUPTED (lisp/boot.lisp)
+ * signals the condition inside a RESTART-CASE with CONTINUE, so the
+ * handlers and the debugger have it here, with all of the computation
+ * still in force. What a call of Lisp changes and the safe point has to
+ * find as it was goes on the value stack first, where the collector sees
+ * it: the values of the last form, and the numbers of a division. The
+ * function in C that was called last is no object. A safe point keeps
+ * everything else that it holds on the value stack already, or where a
+ * function in C that is called keeps it (lisp_native_safe_point, vm.c).
+ *
+ * 1: CONTINUE was invoked, and the computation goes on. 0: the condition
+ * led to an exit, which is under way. -1: there is no such function yet,
+ * or no room for it on the stack, and nothing was done. */
+static COLD int interrupted(void)
+{
+    lisp *base = g_sp, f = lisp_as_symbol(lisp_symbol_in(lisp_roots.clara, "%INTERRUPTED", 0))->function, value;
+    const struct lisp_primitive *primitive = g_primitive;
+    struct division division = g_division;
+    unsigned n = lisp_values.count;
+
+    if (!lisp_is(f, LISP_FUNCTION) || g_sp + n + 4 > g_stack + STACK_SLOTS)
+        return -1;
+    memcpy(g_sp, lisp_values.value, n * sizeof(lisp));
+    g_sp += n;
+    *g_sp++ = division.a;
+    *g_sp++ = division.b;
+    *g_sp++ = f;
+    *g_sp = lisp_make_condition(lisp_symbol_in(lisp_roots.clara, "KEYBOARD-INTERRUPT", 1),
+                                text("interrupted from the keyboard"), LISP_NIL);
+    g_sp++;
+    value = lisp_apply(f, 1, g_sp - 1);
+    g_sp = base;
+    g_primitive = primitive;
+    g_division = division;
+    lisp_values.count = n;
+    memcpy(lisp_values.value, base, n * sizeof(lisp));
+    if (g_unwind.to)
+        return 0;
+    return value != LISP_NIL ? 1 : -1;
+}
+
 /* What a thread was told, acted on: 0 when it is on its way out, stopped
- * or interrupted from the keyboard. */
-static int told(enum lisp_turn turn)
+ * or interrupted from the keyboard. ASK says whether Ctrl-C may call Lisp
+ * here (interrupted, above). */
+static int told(enum lisp_turn turn, int ask)
 {
     switch (turn) {
     case LISP_STOP:
@@ -1080,6 +1123,17 @@ static int told(enum lisp_turn turn)
         }
         break;
     case LISP_BREAK:
+        if (ask && !g_unwind.to) {
+            int went = interrupted();
+
+            if (went > 0) {
+                if (lisp_collecting_every() || lisp_compiled_watching())
+                    lisp_attention = 1;
+                return 1;
+            }
+            if (!went)
+                break;
+        }
         lisp_fail_as("CLARA:KEYBOARD-INTERRUPT", NULL, 0, "interrupted from the keyboard");
         break;
     case LISP_GO_ON:
@@ -1096,13 +1150,13 @@ COLD int attend(void)
 
     lisp_attention = 0;
     thread_safe_point();
-    if (!told(lisp_thread_safe_point(!g_cleaning)))
+    if (!told(lisp_thread_safe_point(!g_cleaning), 1))
         return 0;
     /* A collection cannot wait any longer, and a thread is away in the middle of a long sum
      * (lisp_break_point): this one gives its turn up until that thread is back, and makes nothing
      * meanwhile. */
     while ((room = lisp_heap_safe_point()) < 0)
-        if (!told(lisp_thread_pass(!g_cleaning)))
+        if (!told(lisp_thread_pass(!g_cleaning), 0))
             return 0;
     if (!room)
         lisp_fail_as("STORAGE-CONDITION", NULL, 0,
@@ -1144,7 +1198,7 @@ int lisp_break_point(void)
         lisp_thread_turn();
         g_division = kept;
     }
-    if (!g_unwind.to && told(lisp_thread_told(!g_cleaning)))
+    if (!g_unwind.to && told(lisp_thread_told(!g_cleaning), 0))
         return 1;
     lisp_attention = 1;
     return 0;

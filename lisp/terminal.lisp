@@ -801,9 +801,10 @@
 ;; waits for Enter. A line of it that comes after another begins as it was
 ;; copied: +PASTED+ before it takes away the blanks that the listener gives
 ;; a line which goes on inside a form (FIRST-BLANKS), since the line has its
-;; own.
-(defun paste (terminal)
-  (let ((text (clara.windows:clipboard)) (codes nil))
+;; own. TEXT is what the pointer let go on the window, when it is that
+;; (issue #191): it is typed in the same way.
+(defun paste (terminal &optional (text (clara.windows:clipboard)))
+  (let ((codes nil))
     (dotimes (i (length text))
       (let ((code (char-code (char text i))))
         (when (or (= code 10) (= code 9) (and (>= code 32) (/= code 127)))
@@ -1905,8 +1906,10 @@
 ;; terminal has the columns and the rows then that there is room for
 ;; (RESIZE). Its text is written in FONT, one of
 ;; CLARA.TYPE:FONT's, or in the console's letters with NIL: the one that
-;; CLARA.WINDOWS:*TEXT-FONT* says, when the terminal is told nothing.
-(defun open-terminal (title &key (columns 80) (rows 24) x y close (font (clara.windows:text-font)))
+;; CLARA.WINDOWS:*TEXT-FONT* says, when the terminal is told nothing. With
+;; DROP, a text that the pointer carries and lets go on the window is typed
+;; there, as Ctrl-V types what was copied (issue #191).
+(defun open-terminal (title &key (columns 80) (rows 24) x y close drop (font (clara.windows:text-font)))
   (unless (and (integerp columns) (integerp rows) (plusp columns) (plusp rows))
     (error "a terminal has a number of columns and of rows, and ~S by ~S are not that" columns rows))
   (let* ((wide (clara.draw:cell-width font))
@@ -1926,6 +1929,9 @@
                                             :drag (lambda (x y buttons) (dragged terminal x y buttons))
                                             :click (lambda (x y count) (clicked terminal x y count))
                                             :wheel (lambda (steps) (wheeled terminal steps))
+                                            :drop (and drop (lambda (x y text)
+                                                              (declare (ignore x y))
+                                                              (paste terminal text)))
                                             :resize (lambda (width height) (resize terminal width height)))))
     (setf (terminal-window terminal) window
           (terminal-surface terminal) (clara.windows:window-surface window)
@@ -1951,7 +1957,7 @@
                     "REPL"
                     :columns (max 20 (min 80 (floor (- (clara.draw:surface-width screen) 48) (clara.draw:cell-width font))))
                     :rows (max 4 (min 24 (floor (- (clara.draw:surface-height screen) 120) (clara.draw:cell-height font))))
-                    :font font
+                    :font font :drop t
                     :close (lambda () (clara:destroy-thread thread))))
          (*standard-output* (terminal-stream terminal))
          (*standard-input* (terminal-stream terminal))
@@ -1990,7 +1996,7 @@
                                                                      (clara.draw:cell-width font))))
                                      :rows (max 4 (min 24 (floor (- (clara.draw:surface-height screen) 120)
                                                                  (clara.draw:cell-height font))))
-                                     :font font
+                                     :font font :drop t
                                      :close (lambda () (clara:destroy-thread thread))))))
       (when terminal
         (unwind-protect

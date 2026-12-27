@@ -125,6 +125,10 @@ section "Devices" of `DESIGN.md` has the decisions.
 - **A wait is a variable, not a number.** The waits that the specifications ask for are `*power*`, `*rest*`
   and `*watch*`. In the files of the older kinds they are `*hold*`, `*rest*` and `*power*`. The tests set
   them to a thousandth of a second. So make a new wait one of these variables.
+- **A write that clears a change bit also clears a second change of the same kind.** A change bit holds one
+  change. A second change before the read hides the state between the two. A second change after the read
+  goes with the write that takes back the first. The comments in `place-look` and in each `port-look` say
+  so for each controller (issue #717). Keep them true when you change one.
 
 ## EHCI and UHCI, lisp/ehci.lisp and lisp/uhci.lisp
 

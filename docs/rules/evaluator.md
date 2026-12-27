@@ -19,6 +19,14 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
 - **The code of a function has 14 items, and `LISP_CODE_VARIABLES` is the last (issue #456).** A new item
   goes at the end and raises `FORMAT` in image.c. `code-p` in the host tests and two checks in
   lisp/host/vm.lisp count the items.
+- **An item of `LISP_CODE_VARIABLES` is a name, `(name)` for a cell, or `(name . T)` for a variable that an
+  inner function copies.** In vm.c use `name_in` and `in_cell`, never `lisp_is_cons` alone (issue #727).
+- **Keep no name in no package where no form can name it.** Such a name, which a macro made with GENSYM,
+  costs a symbol and a string for each variable. `variable-names` writes NIL for it, or `(NIL)` for such a
+  variable in a cell (issue #729).
+- **A cache of the compiler keeps only names of COMMON-LISP.** A cache that keeps objects of the compiler
+  keeps their symbols, and with them the functions and values of a package that is gone. The native
+  self-test counts the pieces of code and finds it (`shared-names`, `*names-made*`).
 - **A new special form in `eval.c` gets a converter in `*special-forms*` and a generator, with the same
   count of parts.** The host tests hold the two tables against each other.
 - **The texts go through four rounds at such a boot.** First the evaluator runs them. Then the compiler
@@ -226,6 +234,11 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
   `LISP_NATIVE_HIDDEN`). The maker of the variables of a call makes those two words. That is `machine`
   for a call from C, and the code itself for a function of required parameters. For all others it is
   `lisp_native_arguments`.
+- **A function added to vm.c goes at the end of the file, after the machine and `lisp_native_*`.** A take
+  of an exit goes into a cold function out of line, as `left` does. Otherwise the machine can lose 10% by
+  the place of the code alone (issue #458).
+- **Time the machine beside main, both at the same time, with 30 million calls.** With 3 million calls the
+  difference is at the 10 ms step of the clock.
 
 ## `struct lisp_machine` and where the code lies
 
@@ -566,6 +579,9 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
 - **After each of those calls, look at `g_unwind.to` and return when it is set.** Outside `eval.c` use
   `lisp_unwinding()`. A RETURN-FROM, a GO, a THROW or a condition is on its way out, and the value in hand
   means nothing.
+- **Ctrl-C may call Lisp only where `attend` is entered with nothing held outside the value stack.** Keep
+  ASK 0 for `lisp_break_point` and for the loop over `lisp_thread_pass`. `interrupted` keeps
+  `lisp_values`, `g_division` and `g_primitive`, and puts them back after the call (issue #725).
 
 ## Errors from C
 

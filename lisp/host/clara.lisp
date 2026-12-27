@@ -308,9 +308,10 @@
 
 (defvar *files* nil)
 
-(defun provide-files (&key text names write delete image copy volumes rename read directory date add)
+(defun provide-files (&key text names write delete image copy volumes rename read directory date add remove)
   (setq *files* (if (and text names)
-                    (list text names write delete (or image write) copy volumes rename read directory date add)))
+                    (list text names write delete (or image write) copy volumes rename read directory date add
+                          remove)))
   nil)
 
 ;; VOLUMES as lisp/boot.lisp has it: the volumes that there are, each a
@@ -340,18 +341,29 @@
             (write-sequence bytes out :end count))))))
   to)
 
+;; How COPY-DIRECTORY takes away a directory with nothing in it. A test
+;; can put another function here, one that fails.
+(defvar *remove-directory* (lambda (name) (sb-ext:delete-directory name)))
+;; And how it makes a directory whose parent is there: true when this call
+;; made it, as the call of the file system on ClaraOS says. A test can put
+;; another function here, one that makes the directory first as another
+;; thread would.
+(defvar *need-directory* (lambda (name) (nth-value 1 (ensure-directories-exist name))))
+
 ;; COPY-DIRECTORY as lisp/boot.lisp has it: a directory of the name TO
 ;; that holds what the directory FROM holds, with all that is in it, a file
 ;; at a time. The names of all that is in FROM are taken first. A TO in
-;; FROM itself or in a directory in it is refused, by the names. The
-;; files are the host's.
+;; FROM itself or in a directory in it is refused, by the names. A copy
+;; that stops takes away what it made, the last first, and the condition
+;; goes on, or an error that says it and that a part stays (issue #723).
+;; The files are the host's.
 (defun copy-directory (from to)
   (flet ((as-directory (name)
            (if (char= (char name (1- (length name))) #\/) name (concatenate 'string name "/")))
          (plain (name)
            (string-right-trim "/" name)))
     (let* ((from (as-directory (namestring from))) (to (as-directory (namestring to)))
-           (found (probe-file (plain from))) (names nil))
+           (found (probe-file (plain from))) (names nil) (made nil))
       (cond ((null found) (error "there is no directory ~A" from))
             ((pathname-name found) (error "~A is a file, and not a directory" (plain from)))
             ((probe-file (plain to)) (error "there is ~A already" (plain to))))
@@ -370,11 +382,37 @@
                      (unless (pathname-name path)
                        (walk own))))))
         (walk ""))
-      (ensure-directories-exist to)
-      (dolist (name (reverse names) to)
-        (if (char= (char name (1- (length name))) #\/)
-            (ensure-directories-exist (concatenate 'string to name))
-            (copy-file (concatenate 'string from name) (concatenate 'string to name)))))))
+      ;; The directories above TO that are not there yet, the first one first. Each is made by a call of
+      ;; its own, and is this copy's only when that call says that it made it.
+      (let ((above (plain to)) (above-made nil))
+        (loop
+          (setq above (directory-namestring (plain above)))
+          (when (or (zerop (length above)) (probe-file above))
+            (return))
+          (push above above-made))
+        (handler-case
+            (flet ((make (directory)
+                     (when (funcall *need-directory* directory)
+                       (push (list :directory directory) made))))
+              (dolist (directory above-made)
+                (make directory))
+              (make to)
+              (dolist (name (reverse names) to)
+                (let ((there (concatenate 'string to name)))
+                  (if (char= (char name (1- (length name))) #\/)
+                      (make there)
+                      (progn (copy-file (concatenate 'string from name) there)
+                             (push (list :file there) made))))))
+          (serious-condition (condition)
+            (handler-case
+                (dolist (item made)
+                  (if (eq (car item) :file)
+                      (delete-file (cadr item))
+                      (funcall *remove-directory* (cadr item))))
+              (serious-condition (again)
+                (error "~A. A part of the copy stays in ~A: ~A" condition (plain to) again)))
+            (error condition)))))))
+
 
 ;; SAVE-IMAGE as lisp/boot.lisp has it: the heap goes into a file, by way
 ;; of the file system that is there. The heap of this machine is whatever a
@@ -494,6 +532,16 @@
 
 (defun host-set-call-variable (place number value)
   (setf (cdr (nth number place)) value))
+
+;; The exit that leaves a call (cl::%leave-call on a kernel, issue #458).
+;; Here no call is made up that could be left: what the debugger asked for
+;; is kept for a test to look at, and the form is given up, back to the
+;; listener's prompt.
+(defvar *left* nil)
+
+(defun host-leave-call (place values again)
+  (setq *left* (list place values again))
+  (invoke-restart (symbol-value (find-symbol "*TOP*" "CLARA.LISTENER"))))
 
 ;; The two that read as READ-FROM-STRING does and do not evaluate a form
 ;; after #. as it does (lisp/boot.lisp). SBCL's reader is told what such a

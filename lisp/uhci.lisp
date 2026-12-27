@@ -187,7 +187,14 @@
   (+ #x10 (* 2 (1- port))))
 
 ;; Whether something hangs from a port, and whether the port says that it
-;; was plugged anew. What has changed there is taken back.
+;; was plugged anew. What has changed there is taken back. The write
+;; takes back only the bits that were on at the read, but a change bit
+;; holds one change of its kind. When a second change of the same kind
+;; comes before the read, the read shows only the state after both, and
+;; the system does not see the state between them. When it comes after
+;; the read, the write takes it back with the first: the next look shows
+;; the state after it, but not as fresh. The port gives no way to tell
+;; (issue #717).
 (defun port-look (host port)
   (let ((status (r16 host (port-register port))))
     (when (/= 0 (logand status 10))

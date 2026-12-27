@@ -76,6 +76,7 @@ void lisp_native_init(void)
     lisp_machine.cons = lisp_cons;
     lisp_machine.cell = lisp_native_cell;
     lisp_machine.closure = lisp_native_closure;
+    lisp_machine.leaving = lisp_native_leave;
 }
 
 /* Bytes go into the region, through the addresses that its page frames
@@ -347,6 +348,7 @@ LISP_PRIMITIVE(lisp_p_native_layout)
         { "CONS", offsetof(struct lisp_machine, cons) },
         { "CELL", offsetof(struct lisp_machine, cell) },
         { "CLOSURE", offsetof(struct lisp_machine, closure) },
+        { "LEAVING", offsetof(struct lisp_machine, leaving) },
         { "LEAVE", NATIVE_LEAVE },
         { "FAST", NATIVE_FAST },
         { "CAR", (int64_t)offsetof(struct lisp_cons, car) - (int64_t)LISP_TAG_CONS },

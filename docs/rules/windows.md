@@ -17,8 +17,13 @@ section "Windows" of `DESIGN.md` has the decisions.
 - **The order of the list is `*applications*` and `*commands*` (Julio's issue #42).**
   `clara.windows:move-up` and `move-down` change it one place at a time. Each makes a new list (`exchanged`)
   and never changes the list in place, because the tests give lists of their own.
-- **Nothing depends on the place of an application in the list.** START launches the one with the lowest
-  `number` (`first-defined`), which is the REPL, not the first of the list.
+- **Nothing depends on the place of an application in the list.** START launches what
+  `clara.windows:*opens*` names, in its order (`open-first`, Julio's issue #107). When none of its names is
+  an application, it launches the REPL, or the one with the lowest `number` (`first-defined`).
+- **`move-up` and `move-down` take an optional kind, `:application` or `:command` (Julio's issue #109).**
+  With no kind they move the application of that name, as before. Any other kind is an error.
+- **A move writes `/home/settings.lisp` through `keep` (Julio's issues #218 and #108).** `move` calls
+  `keep` after the lock is free. `keep` calls `*keeper*`, which lisp/system.lisp sets to `keep-settings`.
 - **An open list whose order changes is painted again in place (`rearranged`).** It does not close, as it
   does when the list gets longer or shorter.
 - **`*arranged*` says that the order belongs to the user.** It is true after the first line moves.
@@ -35,6 +40,9 @@ section "Windows" of `DESIGN.md` has the decisions.
   `:categories`), so the older checks see the flat list.
 - **A session launches an application through its category.** It puts the pointer on the line of the
   category, then presses on the application.
+- **While `*menu*` is not NIL, `key-typed` gives each key to `menu-key` and to no window (issue #355).** A
+  test that leaves the list open makes the keys after it go nowhere. `*picked*` and `*picked-sub*` are the
+  picked lines.
 
 ## The prompt variables (lisp/listener.lisp, lisp/boot.lisp, Julio's issue #326)
 
@@ -85,13 +93,21 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   windows, the launcher list (`menu-facts`) and the words of the bar (`bar-says`). Also the places and the
   ground of the window titles (`bar-places`), and the pointer picture (`pointer-picture`). It gives them to the rules. Asked for each
   pixel, they took more than a second of each run.
+- **A test rule that runs for each pixel never measures a text or asks a font.** Keep the value with the
+  font, as `line-high` and `button-wide` do (`*line-high-of*`, `*button-wide-of*`). They ask again only when
+  `clara.windows::*letters*` changes. When they asked for each pixel, the groups of issue #177 cost seconds.
+- **`*button-of*` keeps the width of the button with the letters that it was measured in.** `redraw`
+  changes `*letters*`, and that is sufficient to measure again (`button-width`).
+- **Alt with the arrow up and Alt with the arrow down belong to the window manager (issue #365).** An
+  application must not use them. Alt with the arrows left and right stay the terminal's and Ares's.
 - **START is for a user and RESUME is for the boot.** `lisp_main` looks for the package and calls RESUME.
   RESUME starts the window manager when `*running*` was true in the saved world.
 
 ## The terminal and the REPL (lisp/terminal.lisp)
 
 - **A terminal is a window with cells and a stream.** Its application is the REPL, the listener in a window
-  (`clara.terminal:repl`). The REPL is the first application defined, and START launches it.
+  (`clara.terminal:repl`). The REPL is the first application defined, and START launches it while
+  `clara.windows:*opens*` names it, as it does at first.
 - **The REPL is the name of the application (Julio's issue #40).** It was the Listener until 0.0.49. REPL is
   the name in the launcher list, on its window and for its thread.
 - **The listener keeps its name.** The code that reads, evaluates and prints in the REPL and at the serial
@@ -106,8 +122,12 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 - **The bar, the list and the titles write through `label`.** It writes halfway up a strip in the letters of
   the window manager. These are the font that `clara.windows:*font*` names, which START makes and `redraw`
   makes again (`*letters*`). When that is NIL or the font is not available, they are the console letters.
-- **The strips keep their heights.** Thus a test rule for a new piece of text takes its place from
-  `label-rule`.
+- **The strips are as high as the letters need (issue #177).** `bar-height`, `item-height` and
+  `band-height` give the heights from `label-height`, and `button-width` gives the width of the button.
+  Never write 20, 21 or 112 for them. The tests have `bar-high`, `item-high`, `band-high` and `button-wide`.
+  A test rule for a new piece of text takes its place from `label-rule`.
+- **`redraw` moves each window by the change of the bar and the band.** It moves a pending wish and the
+  kept place of a maximized window by as much. It wishes a maximized window the new screen under the bar.
 
 ## Minimize, maximize and other sizes (Julio's issue #99)
 
@@ -118,8 +138,13 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 - **`present` checks a window in either list.** `on-screen` is for a function that needs the window on the
   screen.
 - **The bar has the title of each window, on the screen or minimized (Julio's issue #419).** `DESIGN.md` has
-  the decisions. `bar-windows` reads them from `*made*`, in the order in which they opened. `slot-width`,
+  the decisions. `bar-windows` reads them from `*made*`, in the order in which they opened. `bar-places`,
   `slot-at`, `paint-desk` and `press` use that list, in the space that `bar-words` leaves.
+- **`bar-places` gives `(values wide windows more)` (issue #368).** These are the width of a place, the
+  windows with a place of their own, and the windows that the last place stands for. `slot-width` is gone.
+  `slot-at` can give `:more`, and `next-of-more` picks the window for a click on it.
+- **`+fair+` (72) decides when the name and the clock go.** `bar-words` keeps both while each place can be
+  72 pixels wide. `+slot+` (144) is only the widest place, and `+narrow+` (48) the narrowest.
 - **Call `bar-damaged` when a title, the list or the top window changes.** The bar lights the title of the
   window with the focus. Thus `raise`, `unlink`, `open-window`, `minimize`,
   `come-back`, `rename-window` and `close-window` call it.
@@ -135,8 +160,17 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 - **The pointer, the box and `resize-window` make a `wish`.** `wish` keeps where the window must go
   (`window-wish`). It returns a function that tells the program. Call it after the lock is free, as for all
   that a window is told.
+- **`wish` takes an optional `fixed`, `(right lower)` (issue #366).** It says whether the right edge and the
+  lower edge stay, when the pointer moved the left or the upper edge. `new-surface` keeps such an edge where
+  it is, also when the program takes another size than the wished one.
 - **`new-surface` moves the window to the place of the wish.** It notes what the window was before a
-  maximize (`window-kept`), or forgets it. It releases an edge that the pointer holds (`*sizing*`).
+  maximize (`window-kept`), or forgets it. It does not end `*sizing*`: the release of the button ends it.
+- **`*sizing*` has 9 elements: `(window part width height dx dy x y told)` (issue #367).** `x` and `y` are
+  the place of the outline, and `outline-damaged` and `paint-outline` use them.
+- **`part-at` gives 8 edge parts (`edge-part`).** The boxes of the band win over the edges. A new part goes
+  into `part-at`, `picture`, `pointer-picture` and `edge-rule` of the tests.
+- **`clara.input::pointer-waiting-p` says that the mouse thread has a newer place waiting.** It is internal,
+  and it reads without the lock. `pointer-moved` tells no size to the program while it is true.
 - **The outline of a held edge is a layer in `compose`.** Each code that ends `*sizing*` calls
   `outline-damaged` while `*sizing*` still holds.
 - **Only `settle` sets the pointer picture `*shape*`.** It sets it from what is under the pointer (`shape`)
@@ -504,20 +538,26 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 - **`carry` gives NIL to a window that still has a `(:pointer ...)` to take (`behind-p`).** Thus a program
   behind the pointer cannot give this press what an earlier press took hold of.
 - **A window that never calls `carry` hears nothing new.**
+- **The carried text is a layer of `paint-pointer`, under the arrow (issue #190).** `carried-box` gives its
+  box, and `pointer-damaged` covers it. The tests have `carried-facts` and `carried-rule`, between
+  `pointer-rule` and `menu-rule` in `should-show`.
 
 ## Settings (lisp/settings.lisp, CLARA.SETTINGS, Julio's issue #58)
 
 `DESIGN.md` has the decisions.
 
-- **Settings holds nothing.** A line of `*lines*` holds a system variable with its words. It also
-  holds a function that reads the variable, and the values that the window can give it, in their order.
-  Last, it holds a function that sets the variable.
-- **A new line goes into three places.** Put it into `*lines*`. Put its variable into
-  `clara.system::*settings*` (lisp/system.lisp), which takes it across an upgrade. Put both into the test
-  tables (`*setting-names*`, `*setting-rows*`,
-  `*setting-notes*`).
+- **Settings holds nothing.** A line is a `setting` that `clara.windows:define-setting` makes (issue #217).
+  The lines are in the world (`*setting-lines*`, lisp/windows.lisp), and the lines of the system are
+  `define-setting` forms in lisp/system.lisp.
+- **A setting that you add has a `define-setting` line or an entry in `clara.system::*settings*`.** Then
+  `/home/settings.lisp` and an upgrade keep it (`kept-settings`). Put a new line into the test tables too
+  (`*setting-names*`, `*setting-rows*`, `*setting-notes*`).
+- **A new line under System moves the lines below it.** Change the down keys in tools/upgrade.txt and the
+  row numbers in the host tests (`*setting-headings*`).
 - **The tests check the two lists against each other.** A check at the top of lisp/host/tests.lisp writes
-  the six variables out with the values that the system comes with.
+  the 11 variables of `*settings*` out with the values that the system comes with.
+- **A host test that calls `new-desk` with applications gets a REPL thread.** Bind
+  `clara.windows::*holding*` to T when the test does not want one.
 - **The tests run on a system with the console letters for its bar.** Their desks have these too. Thus
   an account there says nothing of the bar until a test sets it.
 - **A variable of that list has a value that a text can say.** If not, the account says only that it was

@@ -4,8 +4,14 @@ NIL
 *MADE*
 > (defvar *quick* (compile nil '(lambda (n) (let ((kept nil)) (dotimes (i n) (push (list i (* i i)) kept)) (length kept)))))
 *QUICK*
+> (defun quick-stress-sum (said) (let ((on (list t)) (s 0) (i 0) (seen 0)) (handler-bind ((clara:keyboard-interrupt (lambda (c) (setq seen (length (gather 5))) (setf (car on) nil) (continue c)))) (write-line said) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) seen))) (setq s (+ s (car (list i))) i (+ i 1))))))
+QUICK-STRESS-SUM
 > (setq clara.native:*translate* nil)
 NIL
+> (defun stress-sum (said) (let ((on (list t)) (s 0) (i 0) (seen 0)) (handler-bind ((clara:keyboard-interrupt (lambda (c) (setq seen (length (gather 5))) (setf (car on) nil) (continue c)))) (write-line said) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) seen))) (setq s (+ s (car (list i))) i (+ i 1))))))
+STRESS-SUM
+> (list (clara.native:translated-p #'stress-sum) (clara.native:translated-p #'quick-stress-sum))
+(NIL T)
 > (cl::%collect-every 1)
 0
 > (list (clara.native:translated-p *made*) (clara.native:translated-p *quick*) (funcall *quick* 30))
@@ -24,6 +30,14 @@ GATHER
 TWICE
 > (let ((n 0)) (twice (setq n (+ n 1))) (list (gather n) (handler-case (car n) (type-error () 'not-a-list))))
 (((0 0) (1 1)) NOT-A-LIST)
+> (list (stress-sum "adding slowly") (quick-stress-sum "adding quickly")) ; CONTINUE after Ctrl-C, in both kinds of code
+adding slowly
+^W ^adding slowly
+^C
+adding quickly
+^W ^adding quickly
+^C
+((T 5) (T 5))
 ^K
 > (+ 40 2)
 42

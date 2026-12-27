@@ -964,6 +964,8 @@ struct lisp_machine {
     lisp (*cons)(lisp car, lisp cdr);
     lisp (*cell)(lisp value);
     lisp (*closure)(lisp code, uint64_t count, const lisp *top);
+    /* Where a call ends that an exit passes through: whether the exit is for it (issue #458). */
+    uint64_t (*leaving)(lisp *locals);
 };
 extern struct lisp_machine lisp_machine;
 #define lisp_values lisp_machine.values
@@ -1207,6 +1209,7 @@ LISP_PRIMITIVE(lisp_p_call_places);
 LISP_PRIMITIVE(lisp_p_call_variables);
 LISP_PRIMITIVE(lisp_p_call_variable);
 LISP_PRIMITIVE(lisp_p_set_call_variable);
+LISP_PRIMITIVE(lisp_p_leave_call);
 LISP_PRIMITIVE(lisp_p_native_layout);
 LISP_PRIMITIVE(lisp_p_install_native_code);
 LISP_PRIMITIVE(lisp_p_native_code_bytes);

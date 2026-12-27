@@ -1443,10 +1443,12 @@ restarts (invokable by number or by possibly-abbreviated name):
       <tr><td><code>down</code>, <code>d</code></td><td>looks at the call that made the current call, and shows it. <code>up</code>, <code>u</code> looks at the call that the current call made, and <code>bottom</code>, <code>b</code> looks at the outermost call.</td></tr>
       <tr><td><code>frame</code>, <code>f</code></td><td>looks at the call that has the number after it, or asks for the number.</td></tr>
       <tr><td><code>print</code>, <code>p</code></td><td>shows the current call again.</td></tr>
-      <tr><td><code>list-locals</code>, <code>l</code></td><td>lists the variables of the current call, each with its value.</td></tr>
+      <tr><td><code>list-locals</code>, <code>l</code></td><td>lists the variables of the current call, each with its value. A variable that a macro made with <code>gensym</code> is not in the list, because no form can name it.</td></tr>
+      <tr><td><code>return</code></td><td>with a form after it, leaves the current call. The call returns the values of the form, and the program goes on from there.</td></tr>
+      <tr><td><code>restart-frame</code></td><td>leaves the current call, and calls its function again with the same arguments.</td></tr>
       <tr><td><code>toplevel</code>, <code>top</code></td><td>gives up the form that you typed at the prompt, from any depth. <kbd>Ctrl-D</kbd> does the same.</td></tr>
       <tr><td><code>help</code>, <code>?</code></td><td>says what you can type.</td></tr>
-      <tr><td>Any other form</td><td>goes to the evaluator, and the debugger prints its values, as at the prompt. The form sees the variables of the current call by their names.</td></tr>
+      <tr><td>Any other form</td><td>goes to the evaluator, and the debugger prints its values, as at the prompt. The form sees the variables of the current call by their names. It cannot set a variable that a function inside the call can keep a copy of, and the debugger says so.</td></tr>
     </table>
     <p>The program did not leave the form that failed. What the form bound is still bound, so <code>*depth*</code> is 3 for a form that you type there. Such a form can also invoke the restarts that the failed form offered, with the values that they take: <code>(use-value 12)</code>.</p>
     <p>A form that fails in its turn stops in a debugger of its own, one level deeper. The prompt shows that level in brackets. The first restart of that debugger goes back to the debugger before. The system <a href="#defined">writes down</a> what a form defines there, as it does for a definition at the prompt. You can give up a line with <kbd>Ctrl-C</kbd>. In a window, you edit the line, and it <a href="#history">comes back</a> as a line of the prompt does.</p>
@@ -1526,10 +1528,47 @@ NIL</pre>
     <p>The prompt starts with the number of the current call. <code>down</code> looks at the call that made it, and <code>up</code> goes back. <code>frame 5</code> looks at the call of that number, and <code>bottom</code> looks at the outermost call. Each shows the call.</p>
     <p>A form that you type sees the variables of the current call by their names. After <code>down</code> above, <code>litres</code> is the variable of <code>refill</code>. The form can read it, and <code>setq</code> can set it. <code>l</code> lists the variables of the current call with their values. A variable that has no value yet says so. The form still sees what the failed form bound, as before.</p>
     <p>A function can have two variables of one name, one inside the other. The form then sees the inner one. A special variable keeps its current value, whichever call you look at.</p>
+    <p>You can also leave the current call, and the program goes on from there:</p>
+<pre class="session">&gt; (setq clara.listener:*debugger* t)
+T
+&gt; (defun share (total people) (/ total people))
+SHARE
+&gt; (list (share 12 0) (share 12 4))
+
+debugger invoked on a DIVISION-BY-ZERO in thread #&lt;THREAD "listener"&gt;:
+ division by zero
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(SHARE 12 0)
+0] <kbd class="answer">return (* 12 2)</kbd>
+(24 3)
+&gt; (list (share 12 0) 'each)
+
+debugger invoked on a DIVISION-BY-ZERO in thread #&lt;THREAD "listener"&gt;:
+ division by zero
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(SHARE 12 0)
+0] <kbd class="answer">(defun share (total people) (if (zerop people) total (/ total people)))</kbd>
+SHARE
+0] <kbd class="answer">restart-frame</kbd>
+(12 EACH)
+&gt; (setq clara.listener:*debugger* nil)
+NIL</pre>
+    <p><code>return (* 12 2)</code> leaves the call <code>(SHARE 12 0)</code>, and the call returns 24. The form after <code>return</code> sees the variables of the call, as any other form does. <code>restart-frame</code> calls the function again with the arguments that the call shows. If you changed the definition of the name meanwhile, as above, the new definition runs.</p>
+    <p>On the way out of the call, the system undoes what the calls inside it did, as for each exit. It runs the cleanups of <code>unwind-protect</code>, and the bindings of special variables end. The debugger cannot leave a call of the prompt itself, such as the outermost call. It says so and does nothing.</p>
     <p>A call shows the parameters that its caller passed, as the caller wrote the call. Nobody passed <code>:litres</code> above, so <code>(REFILL "main")</code> leaves it out. An <code>&amp;optional</code> parameter that took its default stays out too. A parameter shows what it holds now, because nothing keeps the values that a function got. If the function set a parameter after the call started, the parameter shows the new value. So does a parameter that a function inside the call sets.</p>
     <p>The elements of a <code>&amp;rest</code> list show as the call passed them. A line ends after 160 characters, with three dots, whatever an argument holds. <code>(clara:backtrace)</code> gives the list to a program, with the asking call first. Each call is a list of the function and those values.</p>
     <p>When a form fails, the system decides if the form stops there. <code>clara.listener:*debugger*</code> is true in a REPL window and <code>nil</code> at the console. A form can bind it around the forms that it calls. A value that you give the console with <code>setq</code> stays with a <a href="#image">world that you save</a>.</p>
-    <p>An error, <code>break</code>, <code>invoke-debugger</code> and <kbd>Ctrl-C</kbd> stop there. After <kbd>Ctrl-C</kbd>, you can look at the calls and the variables of the form, but the form cannot go on. You give it up with <code>abort</code> or <code>top</code>. For a full stack and a full heap, the system reports the problem and gives the form up. It does this in a window as at the console.</p>
+    <p>An error, <code>break</code>, <code>invoke-debugger</code> and <kbd>Ctrl-C</kbd> stop there. After <kbd>Ctrl-C</kbd>, you can look at the calls and the variables of the form. The restart <code>continue</code> lets the form go on from where it stopped, and <code>abort</code> or <code>top</code> gives it up. In a long sum of two integers, the form cannot go on, and the debugger offers only <code>abort</code>. For a full stack and a full heap, the system reports the problem and gives the form up. It does this in a window as at the console.</p>
     <p>A thread that is not at a prompt can have a debugger too. That is a thread that a form at the prompt makes while the debugger is on, and the thread of an application or of a command of the launcher. When the window manager runs, an error that nothing handles there opens a window of its own, <code>Debugger: </code> and the name of the thread. The thread waits in it with its restarts. One more restart, <code>End the thread.</code>, lets the error <a href="#threads">end the thread</a>, as it does without the window manager. <code>top</code> and <kbd>Ctrl-D</kbd> do the same. The close box of the window stops the thread. A thread of the system, such as a driver or the clock, never stops in the debugger.</p>
 
     <h3 id="trace">Trace</h3>
@@ -1835,7 +1874,7 @@ five six"
       <li>The system refuses <code>(ed 'name)</code>. Nothing keeps the text that defined a function, so <code>ed</code> opens only files. <code>inspect</code> shows no parts of an array of several dimensions.</li>
       <li>The numbers are integers of any length, ratios of two integers, single and double floats, and complex numbers of two of those. For floats, the system has the four arithmetic operations, the comparisons, <code>float</code>, <code>floatp</code> and <code>abs</code>. It has <code>floor</code>, <code>ceiling</code>, <code>truncate</code> and <code>round</code>, with their four that give a float, and <code>mod</code> and <code>rem</code>. It has the seven functions that take a float apart, and <code>sqrt</code>, <code>isqrt</code>, <code>exp</code>, <code>log</code> and <code>expt</code>. It has <code>sin</code>, <code>cos</code>, <code>tan</code>, the three that give an angle, the six hyperbolic functions, <code>pi</code> and <code>random</code>.
         The reader takes an integer, a ratio, a float or a name of any number of characters. It gives the float that is nearest to the number of all its digits.
-        The system does a sum of two integers in one go. If each integer has a million digits, a product takes seconds. To write the digits of such a number takes most of a minute. Ctrl-C stops such a sum, at the prompt of the console and in a <a href="#windows">window</a>. The other threads run during the sum. The window manager is one of them. The system frees no memory until the sum stops, and a thread that makes many objects waits for the sum.</li>
+        The system does a sum of two integers in one go. If each integer has a million digits, a product takes seconds. To write the digits of such a number takes most of a minute. Ctrl-C stops such a sum, at the prompt of the console and in a <a href="#windows">window</a>. The sum cannot go on after that. The other threads run during the sum. The window manager is one of them. The system frees no memory until the sum stops, and a thread that makes many objects waits for the sum.</li>
       <li><code>format</code> has all of <a href="#format">its directives</a>.</li>
       <li>The system does not know daylight saving time. A <a href="#clock">time zone</a> has the same number of hours in summer and in winter.</li>
       <li>The functions on sequences take a list, a string or a vector, and their keyword arguments. Of the functions on lists, only <code>list-length</code> is missing.
@@ -3088,13 +3127,14 @@ T
 <pre><code>&gt; (clara:volumes)
 (("1:/" :BYTES 1069547520 :STARTED-FROM T :CURRENT T) ("2:/" :BYTES 35263488))</code></pre>
     <p><code>:bytes</code> is the room that the volume has for files, used or not. <code>:started-from</code> marks the volume that the machine started from. <code>:current</code> marks the volume where ClaraOS looks up a name that does not give its volume. So <code>"1:/hello.lisp"</code> and <code>"/hello.lisp"</code> are one file here. If the disk of a volume cannot be written, the volume also has <code>:read-only</code>.</p>
-    <p>A volume can have a label, the name that it gives itself. Then its facts have <code>:label</code> as well, for example <code>("2:/" :BYTES 35263488 :LABEL "WORK")</code>. You can write the label in place of the number. So <code>"WORK:/mine.lisp"</code> is <code>"2:/mine.lisp"</code>, in letters of either case. ClaraOS still gives back each name with the number.</p>
+    <p>A volume can have a label, the name that it gives itself. Then its facts have <code>:label</code> as well, for example <code>("2:/" :BYTES 35263488 :LABEL "WORK")</code>. You can write the label in place of the number. So <code>"WORK:/mine.lisp"</code> is <code>"2:/mine.lisp"</code>, in letters of either case. ClaraOS still gives back each name with the number. The report gives the label in quotes at the end of the line of the volume, also when the label names nothing:</p>
+<pre><code>files: a FAT32 volume of 33 MiB on the disk 00:06.0, from its sector 2048 on &quot;WORK&quot;</code></pre>
     <ul>
       <li>A label names its volume only if no other volume of the machine has the same label.</li>
       <li>The label must be capitals, digits and hyphens, and start with a capital. A label with a space, a small letter or a colon names nothing.</li>
       <li>If a <a href="#logical">logical host</a> has the same name, the name goes to the logical host.</li>
     </ul>
-    <p><code>clara:copy-file</code> copies a file from one volume to the other. After the copy, the second name is a file that holds byte for byte what the first holds. It replaces a file that had that name before. The first file stays, and <code>delete-file</code> after the copy makes a move of it. <code>clara:copy-directory</code> copies a directory to the other volume in the same way. <a href="#browser">Jaid</a> does the two, with the keys and with the pointer.</p>
+    <p><code>clara:copy-file</code> copies a file from one volume to the other. After the copy, the second name is a file that holds byte for byte what the first holds. It replaces a file that had that name before. The first file stays, and <code>delete-file</code> after the copy makes a move of it. <code>clara:copy-directory</code> copies a directory to the other volume in the same way. <a href="#browser">Jaid</a> does the two, with the keys and with the pointer. While a copy runs, each other write on the two volumes waits until the copy ends. If a copy of a directory stops, for example on a full volume, it removes the files and the directories that it made. Then you get the error that stopped it.</p>
 <pre class="session">&gt; (clara:copy-file "/hello.lisp" "2:/hello.lisp")
 "2:/hello.lisp"
 &gt; (directory "2:/*")
@@ -3240,15 +3280,42 @@ AREA
   ;; of a rectangle
   (* width height))</code></pre>
     <ul>
-      <li>The system writes a form down if you typed it at a prompt, in any listener, on the serial port or in a window. The form must also stand by itself, not inside a <code>progn</code> or a <code>let</code>. It must succeed, and its first word must say that it defines something. That word can be one of the language's own: <code>defun</code>, <code>defmacro</code>, <code>defvar</code>, <code>defparameter</code>, <code>defstruct</code>. It can also be one of <code>defpackage</code>, <code>define-condition</code>, <code>defclass</code>, <code>defgeneric</code> or <code>defmethod</code>. It can be a macro of yours whose name starts with <code>def</code>. It can be any name that starts with <code>define-</code>, such as <code>clara.windows:define-application</code>, and also <code>clara.windows:install-application</code>. The system does not write down any other function call, whatever the name of the function. <code>clara.windows:move-up</code> is not a definition, and <a href="#across">an upgrade carries</a> its change to the list. The system writes a <code>load</code> down, because no typed form holds what a file defined. The exception is a load of one of the two files of <code>/home</code>.</li>
+      <li>The system writes a form down if you typed it at a prompt, in any listener, on the serial port or in a window. The form must also stand by itself, not inside a <code>progn</code> or a <code>let</code>. It must succeed, and its first word must say that it defines something. That word can be one of the language's own: <code>defun</code>, <code>defmacro</code>, <code>defvar</code>, <code>defparameter</code>, <code>defstruct</code>. It can also be one of <code>defpackage</code>, <code>define-condition</code>, <code>defclass</code>, <code>defgeneric</code> or <code>defmethod</code>. It can be a macro of yours whose name starts with <code>def</code>. It can be any name that starts with <code>define-</code>, such as <code>clara.windows:define-application</code>, and also <code>clara.windows:install-application</code>. The system does not write down any other function call, whatever the name of the function. <code>clara.windows:move-up</code> is not a definition, and <a href="#kept"><code>/home/settings.lisp</code></a> has its change to the list. The system writes a <code>load</code> down, because no typed form holds what a file defined. The exception is a load of one of the three files of <code>/home</code>.</li>
       <li>A form that defines a name again replaces the form that defined it before. So the file has each definition once, in the order in which you first made each one. Thus a form can come before something that it needs, which you defined after you first typed the form. A world made from the text loads it all the same, because ClaraOS <a href="#init">tries again</a> the forms that fail there when the rest is loaded. The <a href="#generic">methods</a> of a generic function are separate definitions. Each <code>defmethod</code> is in the file. One replaces another if it is the same method, for the same classes and with the same word before its parameters.</li>
       <li>If forms were read in a different package from the forms before them, a line <code>(cl:in-package "NAME")</code> stands before them.</li>
       <li>The system reads the file in base ten and with the standard readtable, whatever a prompt set. If that reader gives the same form, the file has the form as you typed it. If not, the system writes the form as the printer writes it for that reader. After <code>(setq *read-base* 8)</code>, <code>(defun ten () 10)</code> is in the file as <code>(DEFUN TEN NIL 8)</code>, without its comments. The system does not write down a form without text that reads back, such as a form that holds a function. A line on the console says so.</li>
       <li>If a form needs the package of <a href="#installed">an application in a file</a>, the system puts a line before it: <code>(clara.windows:load-application "Name")</code>. The line loads the file of the application, so a new world can read the form. The line comes after the form that installs the application. If no form of the file installs it, the line is at the top of the file. The file has the line once for each application. <code>clara.windows:remove-application</code>, typed at a prompt, removes the line. Nothing else does: remove it in Emma when no form needs it any more.</li>
-      <li>The system does not write down what is not a definition. If you change a variable after its <code>defvar</code>, the file has the value that the <code>defvar</code> gives it. A world made from the text alone has that value. An upgrade also <a href="#across">carries the value that the variable came to</a>. A <code>defvar</code> does again what it did to get its value. So does a form after <code>#.</code>, which is in the file as you typed it. ClaraOS evaluates that form, with its definition, when it makes a world from the text. It does not evaluate it when it looks through the file to replace a definition. A form that <kbd>Ctrl-E</kbd> evaluated in <a href="#editor">Emma</a> is in the file that Emma had open, and not here.</li>
+      <li>The system does not write down here what is not a definition. If you change a variable after its <code>defvar</code>, the file has the value that the <code>defvar</code> gives it. A world made from the text alone has that value. An upgrade also <a href="#across">carries the value that the variable came to</a>. A <code>defvar</code> does again what it did to get its value. So does a form after <code>#.</code>, which is in the file as you typed it. ClaraOS evaluates that form, with its definition, when it makes a world from the text. It does not evaluate it when it looks through the file to replace a definition. A form that <kbd>Ctrl-E</kbd> evaluated in <a href="#editor">Emma</a> is in the file that Emma had open, and not here.</li>
       <li><code>(makunbound '*count*)</code>, typed at a prompt with the name written out, removes the <code>defvar</code> or the <code>defparameter</code> of that name from the file.</li>
       <li><code>(fmakunbound 'area)</code>, typed at a prompt with the name written out, removes from the file the forms that gave that name a function. These are its <code>defun</code> or <code>defmacro</code>, its <code>defgeneric</code> and each <code>defmethod</code> of it. A world made from the text then has no such function, like the world where you typed the form. Two more forms remove something, <a href="#installed">for the list of the launcher</a>.</li>
       <li>The system writes down no other form that takes a definition back. After <code>(delete-package "PLAY")</code>, the file still has the forms that made the package and the definitions in it. The file is text, and it is yours. Read it, and remove from it in Emma what you no longer want. If the system cannot read a part of it any more, it leaves that part as it is and continues after it.</li>
+    </ul>
+    <h3 id="kept">What was set</h3>
+    <p>A setting is not a definition. ClaraOS writes the settings into a third file, <code>/home/settings.lisp</code>. It writes the whole file again when you set something:</p>
+    <ul>
+      <li>when a line of <a href="#settings">Settings</a> changes a value</li>
+      <li>when a form at a prompt sets a value, after the form</li>
+      <li>when <code>clara.windows:move-up</code> or <code>clara.windows:move-down</code> changes the <a href="#order">order of the list</a></li>
+      <li>when you shut the machine down or start it again, and when the system saves a world.</li>
+    </ul>
+    <p>The file has the forms with the names of the variables. A form that is longer than 80 characters goes over several lines, so you can read the file in Emma:</p>
+<pre><code>;;;; What was set in Settings or at a prompt, and the order of the list
+;;;; under Applications. ClaraOS writes this file whole when you set
+;;;; something, and loads it into a world that is made anew, after
+;;;; init.lisp and defined.lisp. It is yours to read and to change.
+(setq clara.windows:*font* '("Mono" 15 :bold t))
+(setq clara.sound:*volume* 40)
+(setq clara:*time-zone* 5)
+(clara.windows::arrange
+ '("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker")
+ '("Restart" "Shut Down"))</code></pre>
+    <ul>
+      <li>The file has a form for each variable of a line of Settings whose value is not the value that the system came with. It also has the <a href="#parentheses">colours</a> and <code>clara.windows:*highlight*</code>. A line that <a href="#settings">a form defined</a> is in the file too. The form that puts the list in order is last, if you moved a line of the list.</li>
+      <li>A font is in the file as the list that makes it. A value that no text can say, such as a clock that is a function, is not in the file. A line of comment names its variable.</li>
+      <li>The variable of an application, such as <code>clara.ares:*home*</code>, has the line <code>(clara.windows:load-application "Ares")</code> before it.</li>
+      <li>ClaraOS loads the file into each world that it makes from the files, after <code>/home/init.lisp</code> and <code>/home/defined.lisp</code>. A form that fails does not stop the forms after it, and the report of the start names it.</li>
+      <li>A world that comes back as an image loads the forms of the file that it does not have. So a value that you set before the machine was switched off without a shutdown comes back.</li>
+      <li>ClaraOS writes the file only when the world sets something. If you change the file in Emma, your change stays until then. A form of your own that you add to the file is gone at that write, so put such a form into <code>/home/init.lisp</code>.</li>
     </ul>
     <h3 id="init">A file of your own</h3>
     <p><code>/home/init.lisp</code> is not there until you write it. Put into it what you want in each new world. For example, load your own files, or start the <a href="#windows">window manager</a>. It can hold anything that is not a definition typed at a prompt.</p>
@@ -3422,7 +3489,7 @@ T</pre>
       <li><code>read-line</code> signals an error for a line that is not UTF-8, and the next <code>read-line</code> gives the line after it. When you bind <code>clara.net:*latin-1*</code> to <code>t</code>, such a line is Latin-1: each byte is one character.</li>
       <li><code>read-line</code> waits as long as <code>clara.net:*patience*</code> says, ten seconds. Then it signals an error. A function that does not handle the error ends, and the connection ends with it. If a function waits for somebody at a keyboard and needs more time, bind the variable: <code>(let ((clara.net:*patience* 600000)) ...)</code>.</li>
       <li>127.0.0.1 is the machine itself, to itself, and so is its own address. Nothing goes onto the network for either. Thus you can try a function before another machine is there.</li>
-      <li>When a text has a password in it, bind <code>clara.net:*secret*</code> to <code>t</code> while you write it: <code>(let ((clara.net:*secret* t)) (write-string text stream))</code>. TLS and the network then write zeros over their copies of its bytes. TLS does so when the connection has the record. The connection keeps the bytes until the other machine says that it has them, and then writes zeros over them. Your own string is yours to overwrite.</li>
+      <li>When a text has a password in it, bind <code>clara.net:*secret*</code> to <code>t</code> while you write it: <code>(let ((clara.net:*secret* t)) (write-string text stream))</code>. TLS and the network then write zeros over their copies of its bytes. TLS does so when the connection has the record. The connection keeps the bytes until the other machine says that it has them, and then writes zeros over them. The card gives back the memory of each frame that carried them, and then the network writes zeros over that frame. From then on, the network writes zeros over what arrives on that connection, after you read it. The network does not overwrite your strings, such as the text that you wrote and each line that <code>read-line</code> gave you. They are yours to overwrite.</li>
       <li>A world that you <a href="#image">saved</a> while it took connections takes them again when it starts, and says so. A world made again, after an <a href="#upgrade">upgrade</a>, does not. So put <code>serve</code> in a line in <a href="#home"><code>/home/init.lisp</code></a>.</li>
     </ul>
     <p>Under QEMU, the network that QEMU makes lets nothing in. With <code>FORWARD=8007:7 make run-aarch64</code>, QEMU passes connections to the port 8007 of your computer on to the port 7 of the machine. It takes them from that computer only. On the computer, type <code>nc 127.0.0.1 8007</code>, and what you type comes back in capitals. In UTM, the machine is on a network that it shares with the Mac, and you reach it at its own address.</p>
@@ -3515,13 +3582,13 @@ system: {{version}}-41d0c97b has come to its prompt, and is the system of this m
     <h3 id="across">What an upgrade keeps</h3>
     <ul>
       <li>Each file that you wrote, wherever it is on the disk. The upgrade writes into <code>/clara</code> and <code>/EFI</code> and nowhere else.</li>
-      <li>Your definitions from a prompt, as text. The newer system loads <a href="#home"><code>/home/init.lisp</code> and <code>/home/defined.lisp</code></a> into the world that it makes.</li>
+      <li>Your definitions from a prompt, as text. The newer system loads <a href="#home"><code>/home/init.lisp</code> and <code>/home/defined.lisp</code></a> into the world that it makes. Then it loads what <a href="#kept"><code>/home/settings.lisp</code></a> says.</li>
       <li>The values that your variables came to, if those values are text: numbers, characters, strings, symbols, and lists of those. The old system writes those values down as it leaves. The new system gives them to the variables after the text defined them.</li>
-      <li>The window manager. If it ran, the new system starts it, with one REPL window. A form of your text that opens a window opens it.</li>
+      <li>The window manager. If it ran, the new system starts it. A form of your text that opens a window opens it. When the text and the account are loaded, the window manager launches what <a href="#order"><code>clara.windows:*opens*</code></a> names, one REPL window as the system comes.</li>
       <li>The <a href="#order">order of the list</a> under <code>Applications</code>, if you moved a line of it. The names stand as they stood. An application or a command that is new with the system stands behind the name that it is defined after. An application that the newer system has under another name stands where it stood under its old name. Jaid, for example, was <code>Files</code> until 0.0.54.</li>
       <li>The lines that you typed in a REPL window, which <a href="#history">the arrow up</a> brings back. They are in <code>/home/history.txt</code>.</li>
       <li>The <a href="#clock">time zone</a> that the machine was told, <code>clara:*time-zone*</code>. The clock tells the time of the same place.</li>
-      <li>The other settings of the system that you changed from how the system came, in <a href="#settings">Settings</a> or at a prompt. These are the letters of the bar and of the text windows, the clock, the loudness of the machine, and how much a REPL keeps. They are variables of the system, <code>clara.windows:*font*</code> for one, and the report names them among your own. A value that is not text does not come across, and the report says that too. An example is a clock that is a function and not the name of one.</li>
+      <li>The other settings of the system that you changed from how the system came, in <a href="#settings">Settings</a> or at a prompt. These are the variables of the lines of Settings, and the colours of the parentheses and of highlighted text. They are variables of the system, <code>clara.windows:*font*</code> for one, and the report names them among your own. <code>/home/settings.lisp</code> has them as well. A value that is not text does not come across, and the report says that too. An example is a clock that is a function and not the name of one.</li>
       <li>Not the world itself. A world belongs to the system that saved it. So the newer system makes a world from its own files, and saves it without a request from you. The next start is in that world. The world has nothing that is not text. Examples are a function that no form of the text defines, a thread, a lock, or a circular list. A variable that held such a thing has the value that its form makes again.</li>
     </ul>
     <p>As it starts, the newer system tells which is which, by name:</p>
@@ -3693,7 +3760,7 @@ T
 &gt; (clara.draw:show *page* 460 140)
 T</pre>
     <ul>
-      <li><code>clara.type:font</code> takes the name of a family and a size, and gives a font. It gives the same font each time that you ask for the same one. The size is the number of pixels of the em of the font, from 4 to 400. That is a little less than the height of a line: at 24, a line of <code>Sans</code> takes 29. <code>:bold t</code> and <code>:italic t</code> pick the bold and italic of the family. With <code>:underline t</code> or <code>:strike t</code>, a line goes under the text or through it. <code>clara.type:font-name</code> and <code>clara.type:font-size</code> tell what you asked for to get a font. <code>clara.type:font-p</code> tells if something is a font.</li>
+      <li><code>clara.type:font</code> takes the name of a family and a size, and gives a font. It gives the same font each time that you ask for the same one. The size is the number of pixels of the em of the font, from 4 to 400. That is a little less than the height of a line: at 24, a line of <code>Sans</code> takes 29. <code>:bold t</code> and <code>:italic t</code> pick the bold and italic of the family. With <code>:underline t</code> or <code>:strike t</code>, a line goes under the text or through it. <code>clara.type:font-name</code> and <code>clara.type:font-size</code> tell what you asked for to get a font. So do <code>clara.type:font-bold-p</code>, <code>clara.type:font-italic-p</code>, <code>clara.type:font-underline-p</code> and <code>clara.type:font-strike-p</code>. <code>clara.type:font-p</code> tells if something is a font.</li>
       <li><code>clara.type:font-height</code> is the distance from the top of one line of text to the top of the next. <code>clara.type:font-ascent</code> is how far below the top of a line the letters stand. <code>clara.type:font-descent</code> is how far below that the tails of letters such as <code>g</code> reach.</li>
       <li><code>clara.draw:draw-text</code> with a font draws the string with the upper left corner of its line at the place that you give. <code>clara.draw:text-width</code> with a font tells how wide the string will be. The argument before the font is the colour that fills the line first, or <code>NIL</code> to draw the letters over what is there.</li>
       <li>If the font has no shape for a character, it draws its own sign for that, a box. The exception is an <a href="#emoji">emoji</a>, which is drawn as its picture. <code>Sans</code> and <code>Mono</code> have the letters of Latin, Greek and Cyrillic writing. <code>Serif</code> has the Latin letters of the languages of western Europe.</li>
@@ -3802,7 +3869,7 @@ T
 ("REPL")</pre>
     <p>The screen now shows these items:</p>
     <ul>
-      <li>A bar along the top. <code>Applications</code> is at its left-hand end, and the title of each window comes after it. At the right, the bar shows the name and version of the system and <a href="#clock">the day and the time</a>.</li>
+      <li>A bar along the top. <code>Applications</code> is at its left-hand end, and a place for each window comes after it. At the right, the bar shows the name and version of the system and <a href="#clock">the day and the time</a>.</li>
       <li>A window named REPL, with a prompt in it.</li>
       <li>The pointer.</li>
     </ul>
@@ -3810,13 +3877,16 @@ T
     <table class="wrap">
       <tr><td>A click on a window</td><td>brings it to the top. The window on top has the focus. Its frame is lit, and the keys that you type go to it.</td></tr>
       <tr><td>The title of a window</td><td>is the place to hold the window. Press the button there, move the pointer, and let go.</td></tr>
-      <tr><td>The title of a window in the bar</td><td>brings that window to the top, even when many windows lie over it. The bar has <a href="#titles">the title of each window</a>. The bar lights the title of the window that has the focus.</td></tr>
+      <tr><td>The place of a window in the bar</td><td>brings that window to the top, even when many windows lie over it. The bar has <a href="#titles">a place for each window</a>, with its title. The bar lights the place of the window that has the focus.</td></tr>
       <tr><td>The <code>x</code> at the end of the title</td><td>closes the window and ends the program in it.</td></tr>
       <tr><td>The <code>+</code> before it</td><td><a href="#sizes">maximizes</a> the window. The window becomes as large as the screen under the bar. Click it again to give the window its earlier size and place.</td></tr>
       <tr><td>The <code>-</code> before that</td><td><a href="#sizes">minimizes</a> the window. The window leaves the screen, and its program goes on. Its title stays in the bar. Click the title to bring the window back.</td></tr>
-      <tr><td>The right-hand edge of a window, its lower edge, and the corner between the two</td><td>are the places to hold the window to change its <a href="#sizes">size</a>. There, the pointer becomes an arrow that points in two directions. Press the button, move the pointer, and let go.</td></tr>
+      <tr><td>The four edges of a window and its four corners</td><td>are the places to hold the window to change its <a href="#sizes">size</a>. There, the pointer becomes an arrow that points in two directions. Press the button, move the pointer, and let go.</td></tr>
       <tr><td><code>Applications</code></td><td>lists the <a href="#categories">categories</a> of the applications. Each category has a <code>&gt;</code> after its name. Under a line, the list has <code>Restart</code> and <code>Shut Down</code>. Put the pointer on a category, or click it, and the applications of that category show beside the list. Click an application to start it. A click on <code>Restart</code> or <code>Shut Down</code> <a href="#stop">does to the machine</a> what the name says. A click anywhere else closes the list.</td></tr>
-      <tr><td><kbd>Alt</kbd> and <kbd>Tab</kbd></td><td>brings the lowest window to the top. Thus each window on the screen comes to the top in its turn.</td></tr>
+      <tr><td><kbd>Alt</kbd> and <kbd>Space</kbd></td><td>opens the list of <code>Applications</code>, with its first line lit. The arrows up and down move the light. <kbd>Enter</kbd> starts the lit application, or opens the lit category. <kbd>Escape</kbd> closes the list, or goes back from a category. While the list is open, the keys go to the list.</td></tr>
+      <tr><td><kbd>Alt</kbd> and <kbd>Tab</kbd></td><td>brings the lowest window to the top. Thus each window on the screen comes to the top in its turn. With no window on the screen, the keys bring back the window that you minimized last.</td></tr>
+      <tr><td><kbd>Alt</kbd> and the arrow up</td><td>maximizes the window that has the focus.</td></tr>
+      <tr><td><kbd>Alt</kbd> and the arrow down</td><td>gives a maximized window its earlier size again. Any other window goes off the screen, as with its <code>-</code>.</td></tr>
     </table>
     <p>The bar, the list and the titles use a <a href="#fonts">font</a>, <code>Sans</code> at 13 pixels. The variable <code>clara.windows:*font*</code> sets the font. It can hold one of these values:</p>
     <ul>
@@ -3824,7 +3894,7 @@ T
       <li>A font.</li>
       <li><code>NIL</code>, for the letters of the console.</li>
     </ul>
-    <p>The window manager reads the variable when it starts. It reads it again when you tell it that the variable has a new value. <code>(clara.windows:redraw)</code> draws the whole screen again in the letters that the variable then names, and the windows stay as they are. The bar and the titles keep their height. A font of at most 16 pixels fits in that height.</p>
+    <p>The window manager reads the variable when it starts. It reads it again when you tell it that the variable has a new value. <code>(clara.windows:redraw)</code> draws the whole screen again in the letters that the variable then names, and the windows stay where they are. The bar and the bands of the windows are as high as the letters need, and at least 20 pixels. With a larger font, the windows move down by as much as the bar and the bands grow. A maximized window keeps the whole screen under the bar.</p>
 <pre class="session">&gt; (setq clara.windows:*font* (list "Serif" 14))
 ("Serif" 14)
 &gt; (clara.windows:redraw)
@@ -3874,16 +3944,25 @@ T</pre>
 
     <h3 id="sizes">Window sizes</h3>
     <p>You can minimize a window, maximize it, or give it another size. The band of a window has at most three boxes at its right-hand end: <code>-</code>, <code>+</code> and <code>x</code>. A window can be narrower than the boxes and a part of the band to hold it by. Such a window has fewer boxes, and the <code>-</code> goes first.</p>
-    <p>A minimized window is off the screen, and nothing more changes. Its program goes on, and its output goes into the window. The window shows the output when it is back. Meanwhile, the keys that you type go to the window on top. <kbd>Alt</kbd> and <kbd>Tab</kbd> go through the windows on the screen, and leave the minimized windows where they are.</p>
-    <p id="titles">The bar has the titles of all the windows, after <code>Applications</code>, in the order in which the windows opened. Thus a title stays in its place while the windows come to the top and leave it.</p>
+    <p>A minimized window is off the screen, and nothing more changes. Its program goes on, and its output goes into the window. The window shows the output when it is back. Meanwhile, the keys that you type go to the window on top. <kbd>Alt</kbd> and <kbd>Tab</kbd> go through the windows on the screen, and leave the minimized windows where they are. When no window is on the screen, they bring back the window that you minimized last.</p>
+    <p><kbd>Alt</kbd> and the arrow up maximize the window that has the focus. <kbd>Alt</kbd> and the arrow down give a maximized window its earlier size and place. They minimize any other window.</p>
+    <p id="titles">The bar has a place for each window, after <code>Applications</code>, in the order in which the windows opened. The place shows the title of the window. Thus a title stays in its place while the windows come to the top and leave it.</p>
     <ul>
       <li>The title of the window that has the focus is on a lit ground, as the title on the window is.</li>
       <li>The titles of the other windows on the screen are on a dim ground.</li>
       <li>The title of a minimized window is on the ground of the bar.</li>
     </ul>
-    <p>A click on a title brings its window to the top of the others. If the window was minimized, the click first brings it back onto the screen. When there are many titles, they share the space of the bar. Each title is cut short where the next starts.</p>
+    <p>A click on a place brings its window to the top of the others. If the window was minimized, the click first brings it back onto the screen. A place is 144 pixels wide, and a long title is cut short. When the bar has too little room, these changes come in turn:</p>
+    <ol>
+      <li>The places become narrower, down to 72 pixels.</li>
+      <li>The name of the system goes from the bar.</li>
+      <li>The clock goes from the bar.</li>
+      <li>The places become narrower, down to 48 pixels.</li>
+      <li>The last place shows how many windows have no place, as in <code>+3</code>. A click on it brings each of those windows to the top in turn. Its ground is lit while one of them has the focus.</li>
+    </ol>
     <p>A maximized window fills the screen under the bar, with its frame. You can move it like any other window. The <code>+</code> gives it again the size and the place that it had before. Two clicks in a row on the title of a window do the same as the <code>+</code>.</p>
-    <p>For any other size, hold the window by an edge of its frame. Use the right-hand edge, the lower edge, or the corner between the two. There, the pointer becomes an arrow that points in two directions. The area is the line itself and the four pixels outside it. While the button is down, an outline moves with the pointer, and the window stays as it was. When you release the button, the window takes the size of the outline. A window is never narrower than 72 pixels or lower than 24, so that its band keeps its boxes.</p>
+    <p>For any other size, hold the window by an edge of its frame, or by a corner. There, the pointer becomes an arrow that points in two directions. The area is the line itself and the four pixels outside it. The upper edge is also the first three pixels of the band. The boxes of the band are not part of the edge. A corner reaches 12 pixels along each of its two edges.</p>
+    <p>While the button is down, an outline moves with the pointer. The window follows the outline as fast as its program can draw it. When you release the button, the window takes the size of the outline. When you move the left or the upper edge, the opposite edge stays where it is. A window is never narrower than 72 pixels or lower than 24, so that its band keeps its boxes.</p>
     <p>The program of a window decides what the window shows at another size. A REPL window has as many columns and rows as the size has space for. The space that is left beside them and below them is blank. With more rows, the window shows more of its output. At another width, the window lays out the lines again. A line that was longer than a row takes as many rows as it needs at the new width. Thus a wider window joins again the lines that a narrower one had to break.</p>
     <p>The <a href="#copying">highlighted</a> text stays highlighted. The line that you type continues where it was. A window that <a href="#back">looks back</a> still starts with the same row.</p>
     <p><a href="#editor">Emma</a>, <a href="#browser">Jaid</a> and <a href="#parker-window">Parker</a> get more rows and columns, or fewer, with their status row at the lower edge. <a href="#ares">Ares</a> lays out its page again for the new width, and stays as far down the page as it was.</p>
@@ -4104,7 +4183,7 @@ T
 &gt; (clara.windows:window-title (clara.windows:raise-window *window*))
 "A window of my own"</pre>
     <ul>
-      <li><code>clara.windows:open-window</code> takes a title and the width and height of the inside, in pixels. It gives the window, on top of the others, in the colour of the console's paper. With <code>:x</code> and <code>:y</code>, the window goes to that place. Otherwise, it goes one step down and across from the window before. A window is at least 24 pixels wide.</li>
+      <li><code>clara.windows:open-window</code> takes a title and the width and height of the inside, in pixels. It gives the window, on top of the others, in the colour of the console's paper. With <code>:x</code> and <code>:y</code>, the window goes to that place. Otherwise, it goes one step down and across from the window before. If it would then lie over the right or the lower edge of the screen, it goes as far left or up as it must. A window that is too large for the screen opens at the first place. A window is at least 24 pixels wide.</li>
       <li><code>clara.windows:window-surface</code> gives the surface to draw on. <code>clara.windows:show</code> puts on the screen what you drew since the last time. It gives <code>NIL</code> when there was nothing.</li>
       <li><code>clara.windows:move-window</code> moves a window so that the corner of its inside is at a place on the screen. It gives the place that the window came to. From then on, <code>clara.windows:window-position</code> gives that place. A window stays below the bar, and never leaves the screen completely.</li>
       <li><code>clara.windows:windows</code> lists the windows on the screen, from the top one down. <code>clara.windows:focused-window</code> is the first of them. <code>clara.windows:raise-window</code> brings one to the top.</li>
@@ -4153,6 +4232,7 @@ NIL</pre>
     <p>ClaraOS calls the seven in the thread of the keyboard or of the mouse, not in the thread of the window. They must note what they were told, or signal an event. They must leave the drawing to the thread that the window belongs to.</p>
     <p id="carrying">A program can let you take something from its window to another window. The pointer then carries it as a text. <a href="#browser">Jaid</a> does so with the name of a file. <code>(clara.windows:carry window text)</code> sets the carried text. It holds while the left button is down, after it went down on the inside of that window.</p>
     <p>When the button comes up, the window under it learns of this through its <code>:drop</code>, whatever program it belongs to. The window that the text came from learns where the text was let go, through its <code>:drag</code>, with no button down. After that, the pointer carries nothing.</p>
+    <p>While the pointer carries a text, the text shows beside the arrow. A long text shows only its end, after <code>...</code>, so that you see the name of a file. Near the right-hand edge of the screen, the text is to the left of the arrow. Near the lower edge, it moves up. The text is dim while the pointer is on a place that takes nothing. A REPL window takes the text, and types it at the cursor as <kbd>Ctrl-V</kbd> does. <a href="#editor">Emma</a> puts it in at the cursor, as its paste does, and does not open the file. Ares, Settings, the bar and the desk take nothing.</p>
 <pre class="session">&gt; (defvar *let-go* nil)
 *LET-GO*
 &gt; (defvar *from* (clara.windows:open-window "From" 160 40 :x 40 :y 100))
@@ -4203,7 +4283,7 @@ NIL</pre>
       <li><code>clara.windows:rename-window</code> gives a window another title.</li>
     </ul>
     <p>A window keeps the size that it opened with, unless its program gives it another size. The inside of a window is a surface that the program draws on. Thus only the program can put another surface in its place. The window manager only tells which size is <a href="#sizes">wished for</a>.</p>
-    <p>A window that you open with <code>:resize</code> has the <code>+</code> in its band, and its edges change its size. <code>:resize</code> is a function of a width and a height. ClaraOS calls it like the others, in the thread of the caller that asked for the size. A window that you open with <code>:events t :resize t</code> keeps the request as an event instead, <code>(:resize 200 80)</code>. Of several requests that nobody took yet, it keeps the last. Until the program answers, the window stays as it was.</p>
+    <p>A window that you open with <code>:resize</code> has the <code>+</code> in its band, and its edges change its size. <code>:resize</code> is a function of a width and a height. ClaraOS calls it like the others, in the thread of the caller that asked for the size. A window that you open with <code>:events t :resize t</code> keeps the request as an event instead, <code>(:resize 200 80)</code>. Of several requests that nobody took yet, it keeps the last. Until the program answers, the window stays as it was. While you move an edge, the program gets a request for each new size. A program that is slow to draw thus gets only the last size.</p>
 <pre class="session">&gt; (defvar *sized* (clara.windows:open-window "Sized" 160 40 :events t :resize t))
 *SIZED*
 &gt; (clara.windows:window-title (clara.windows:resize-window *sized* 200 80))
@@ -4221,7 +4301,7 @@ NIL</pre>
     <ul>
       <li><code>(clara.windows:new-surface window width height)</code> is the answer. From then on, the inside of the window has that width and height. The function gives a new surface, and <code>clara.windows:window-surface</code> gives it from then on. The upper left corner of the new surface has the contents of the old one, as far as the two reach. The rest is the colour of paper. The old surface is gone, and it is an error to draw on it. A program that kept the old surface somewhere takes the new one in its place.</li>
       <li>The thread that draws on the window calls this function, because no other thread knows when that thread does not draw. The program can give the window a size other than the requested one, the nearest size that it can use. It can also give the window a size that nobody asked for.</li>
-      <li>Some requests also ask for another place. For example, a maximized window goes into the corner of the screen, and goes back to its place afterwards. The window goes to the new place at the moment when its program gives it the size.</li>
+      <li>Some requests also ask for another place. For example, a maximized window goes into the corner of the screen, and goes back to its place afterwards. The window goes to the new place at the moment when its program gives it the size. When you move the left or the upper edge, the opposite edge stays where it is, also for a size other than the requested one.</li>
     </ul>
 
     <h3 id="terminals">Terminals</h3>
@@ -4236,7 +4316,7 @@ NIL
 NIL
 &gt; (clara.windows:close-window (clara.terminal:terminal-window *notes*))
 NIL</pre>
-    <p><code>clara.terminal:open-terminal</code> takes a title and gives a terminal of 80 columns and 24 rows, unless <code>:columns</code> and <code>:rows</code> give other numbers. <code>:x</code>, <code>:y</code> and <code>:close</code> are the arguments of the window. <code>:font</code> sets <a href="#letters">its letters</a>.</p>
+    <p><code>clara.terminal:open-terminal</code> takes a title and gives a terminal of 80 columns and 24 rows, unless <code>:columns</code> and <code>:rows</code> give other numbers. <code>:x</code>, <code>:y</code> and <code>:close</code> are the arguments of the window. <code>:font</code> sets <a href="#letters">its letters</a>. With <code>:drop t</code>, a text that <a href="#carrying">the pointer carries</a> and lets go on the window goes in at the cursor.</p>
     <p><code>clara.terminal:terminal-stream</code> is its stream, for <code>format</code>, <code>write-line</code> and <code>read-line</code>. <code>clara.terminal:terminal-window</code> is its window. <code>clara.terminal:clear</code> makes all rows blank, and forgets the rows that left the window. You type a line for the stream as you type a line at the prompt of a REPL, with its <a href="#parentheses">parentheses</a> in their colours. You can <a href="#copying">highlight and copy</a> the text of the window as in a REPL window.</p>
     <p>A terminal of your own keeps the rows that left its window, as a REPL window does. <kbd>Page Up</kbd> and <kbd>Page Down</kbd> <a href="#back">show them again</a>. The window uses the two keys, and they never come back from the stream.</p>
     <p><code>clara.terminal:*rows-kept*</code> tells how many rows a terminal keeps in addition to the rows in its window. It keeps the newest 100000, until you set the variable to another number, or to <code>NIL</code> for all rows.</p>
@@ -4336,7 +4416,7 @@ NIL</pre>
 "Collect"</pre>
 
     <h3 id="order">The order of the list</h3>
-    <p>Each name stands in the list where it was first defined, under the names that were there before. <code>clara.windows:move-up</code> and <code>clara.windows:move-down</code> move a line one place up or down, by its name. They return the names of its kind in their new order.</p>
+    <p>Each name stands in the list where it was first defined, under the names that were there before. <code>clara.windows:move-up</code> and <code>clara.windows:move-down</code> move a line one place up or down, by its name. They return the names of its kind in their new order. <a href="#settings">Settings</a> also moves a name.</p>
 <pre class="session">&gt; (clara.windows:move-up "Hello")
 ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker")
 &gt; (clara.windows:move-down "restart")
@@ -4345,10 +4425,10 @@ NIL</pre>
 ("Shut Down" "Restart")</pre>
     <ul>
       <li>An application moves among the applications, and a command among the commands, on its side of the line. The first of its kind stays in its place when you move it up, and the last stays when you move it down. <code>Restart</code> did so the second time. To move a line further, move it again.</li>
-      <li>The name can be in letters of either case. If an application and a command have the same name, the application moves. A name that the list does not have is an error, and the error gives the names in the list.</li>
+      <li>The name can be in letters of either case. If an application and a command have the same name, the application moves. A second argument, <code>:application</code> or <code>:command</code>, says which of the two you mean: <code>(clara.windows:move-up "Tidy" :command)</code>. A name that the list does not have is an error, and the error gives the names in the list.</li>
       <li>An open list stays open, and shows the move.</li>
-      <li>A move changes the list and nothing else. When the window manager starts, it launches the application that was defined first, <code>REPL</code>, wherever that application stands by then.</li>
-      <li>The order is part of the world. A <a href="#image">saved world</a> has it, and <a href="#across">an upgrade</a> carries it to the newer system. It is not a definition, so ClaraOS does not <a href="#defined">write it down</a> as text. A world made from the text alone has each name where it was first defined.</li>
+      <li>A move changes the list and nothing else. When the window manager starts, it launches the applications that <code>clara.windows:*opens*</code> names, in that order. The variable is <code>("REPL")</code> as the system comes. If no name of it is an application, the window manager launches the REPL. So a machine always starts with a place to type.</li>
+      <li>The order is part of the world. A <a href="#image">saved world</a> has it, and <a href="#across">an upgrade</a> carries it to the newer system. It is not a definition, but ClaraOS writes it down in <a href="#kept"><code>/home/settings.lisp</code></a>. A world made from the text puts the list in that order again.</li>
     </ul>
 
     <h3 id="categories">Categories</h3>
@@ -4391,7 +4471,7 @@ NIL</pre>
 (("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker") ("Shut Down" "Restart"))
 &gt; (clara.windows:stop)
 T</pre>
-    <p>The definitions come back, with the applications among them, in the order that you left the list in. The open windows do not come back. A window is pixels and a thread, and an image has neither. So the window manager starts with one REPL, as it does the first time. <code>clara.windows:stop</code> ends the applications and gives the screen back to the console, cleared. A world that you save after that starts at the console again.</p>
+    <p>The definitions come back, with the applications among them, in the order that you left the list in. The open windows do not come back. A window is pixels and a thread, and an image has neither. So the window manager starts with what <a href="#order"><code>clara.windows:*opens*</code></a> names, one REPL as the system comes, as it does the first time. <code>clara.windows:stop</code> ends the applications and gives the screen back to the console, cleared. A world that you save after that starts at the console again.</p>
     <p>A window has the size that it opened with. <kbd>Alt</kbd> and <kbd>Tab</kbd> is the only key of the window manager itself. No key opens the list of applications, moves a window or closes one. The pointer does these things, and the pointer has one shape.</p>
   </section>
 
@@ -4667,43 +4747,52 @@ NIL
 &gt; (list (package-name (find-package "CLARA.SETTINGS"))
         (clara.windows:window-title (clara.windows:focused-window)))
 ("CLARA.SETTINGS" "Settings")</pre>
-    <p><code>:columns</code>, <code>:rows</code>, <code>:x</code>, <code>:y</code> and <code>:font</code> after the name do for this window what they do for Emma's. Without them, the window is 62 cells wide and shows all of its lines.</p>
+    <p><code>:columns</code>, <code>:rows</code>, <code>:x</code>, <code>:y</code> and <code>:font</code> after the name do for this window what they do for Emma's. Without them, the window is 62 cells wide and shows all of its lines. If the screen has no room for all of them, it shows as many as the screen has room for.</p>
+    <p>The window has a <code>+</code> in its band, and takes <a href="#sizes">other sizes</a> like the windows of lists. It shows the lines that it has room for, and keeps the picked line in sight. It is 40 cells wide at the least.</p>
     <p>The window uses <a href="#letters">the letters of the windows of text</a>. If the screen has no room for 62 cells of those letters, the window uses the letters of the console. In this window, you make smaller the letters that came out too large.</p>
-    <p>One line is the picked line, and it shows in reverse colours. A line has a <code>&lt;</code> before its value if a value comes before that one. It has a <code>&gt;</code> after its value if a value comes after that one.</p>
+    <p>One line is the picked line, and it shows in reverse colours. A line has a <code>&lt;</code> before its value if a value comes before that one. It has a <code>&gt;</code> after its value if a value comes after that one. A line of a text has no <code>&lt;</code> and no <code>&gt;</code>. It shows its text, and three dots where the row cuts it.</p>
     <p>The last row names the variable of the picked line, as a form at a prompt names it. It also tells the purpose of the variable: <code>clara.sound:*volume*: how loud the machine is</code>.</p>
     <table class="wrap">
       <tr><td>The arrows up and down, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd>, <kbd>End</kbd></td><td>pick another line.</td></tr>
       <tr><td>The wheel of a mouse</td><td>picks the line above or below, one line for each step.</td></tr>
       <tr><td>The arrows to the left and to the right</td><td>give the picked line the value before its current value, and the value after it.</td></tr>
+      <tr><td><kbd>Enter</kbd> on a line of a text</td><td>asks for the text in the last row, as Emma asks for the name of a file. The text begins as the current value. <kbd>Enter</kbd> there sets the value, and <kbd>Escape</kbd> leaves the value as it was.</td></tr>
+      <tr><td><kbd>Ctrl</kbd> and the arrow up or down, on a name of the list</td><td>move the name one place up or down in the <a href="#order">list under <code>Applications</code></a>.</td></tr>
       <tr><td>A click</td><td>picks the line under the pointer. A click on the <code>&lt;</code> or the <code>&gt;</code> of a line does what the arrow in that direction does.</td></tr>
       <tr><td><kbd>Ctrl-Q</kbd>, the <code>x</code> in the title</td><td>close the window.</td></tr>
     </table>
     <p>These are the lines, and the values that the arrows go through:</p>
     <table class="wrap">
       <tr><td><code>Time zone</code></td><td><a href="#clock"><code>clara:*time-zone*</code></a>, the place of the machine: from 12 hours behind Greenwich to 14 hours ahead of it. The arrows go through each whole hour. They also go through each zone of the world with a part of an hour, for example <code>5:30 ahead of Greenwich</code> for India and <code>5:45 ahead of Greenwich</code> for Nepal. The arrow to the right makes the clock later. You can set any other zone at a prompt. Settings shows that zone, and an arrow goes from it to the nearest zone of the list.</td></tr></tr>
-      <tr><td><code>Volume</code></td><td><a href="#loud"><code>clara.sound:*volume*</code></a>, how loud the machine is: from 0 to 100, in steps of five.</td></tr>
-      <tr><td><code>Letters of the bar</code>, and <code>their size</code></td><td><a href="#windows"><code>clara.windows:*font*</code></a>, the letters of the bar, the list and the titles. The choices are the letters of the console, or a <a href="#families">family</a>, <code>Sans</code>, <code>Mono</code> or <code>Serif</code>, at 9 to 16 pixels. The screen changes to them immediately.</td></tr>
-      <tr><td><code>Letters of a window</code>, and <code>their size</code></td><td><a href="#letters"><code>clara.windows:*text-font*</code></a>, the letters of a window of text: the same choices, at 9 to 24 pixels. The windows that open after the change use them. The windows that are open, this one too, stay as they are.</td></tr>
+      <tr><td><code>Volume</code></td><td><a href="#loud"><code>clara.sound:*volume*</code></a>, how loud the machine is: from 0 to 100, in steps of five. You hear nothing when it changes.</td></tr>
+      <tr><td><code>Newer systems from</code></td><td><a href="#upgrade-network"><code>clara.system:*releases*</code></a>, a text: the address where newer systems are published. It must begin with <code>https://</code>. With no text, the system knows of no such place.</td></tr>
+      <tr><td><code>Name server</code></td><td><a href="#network"><code>clara.net:*name-server*</code></a>, a text: the address of the machine that the system asks for names. With no text, the system asks the machine that the network names.</td></tr>
+      <tr><td><code>Letters of the bar</code>, <code>their size</code>, <code>bold</code> and <code>italic</code></td><td><a href="#windows"><code>clara.windows:*font*</code></a>, the letters of the bar, the list and the titles. The choices are the letters of the console, or a <a href="#families">family</a>, <code>Sans</code>, <code>Mono</code> or <code>Serif</code>, at 9 to 24 pixels, bold or not, italic or not. The screen changes to them immediately.</td></tr>
+      <tr><td><code>Letters of a window</code>, <code>their size</code>, <code>bold</code> and <code>italic</code></td><td><a href="#letters"><code>clara.windows:*text-font*</code></a>, the letters of a window of text: the same choices. The windows that open after the change use them. The windows that are open, this one too, stay as they are.</td></tr>
       <tr><td><code>Clock</code></td><td><a href="#clock"><code>clara.windows:*clock*</code></a>, what the bar shows of the time: the day and the time, or nothing.</td></tr>
+      <tr><td><code>Opens at the start</code></td><td><a href="#order"><code>clara.windows:*opens*</code></a>, what the window manager launches as it starts: each application of the list.</td></tr>
       <tr><td><code>Rows that it keeps</code></td><td><a href="#terminals"><code>clara.terminal:*rows-kept*</code></a>, how far back <kbd>Page Up</kbd> goes in a REPL window: 100, 1000, 10000 or 100000 rows, or all of them.</td></tr>
       <tr><td><code>Lines that it remembers</code></td><td><a href="#lines"><code>clara.terminal:*lines-kept*</code></a>, how many typed lines the arrow up brings back: 100, 1000 or 10000, or all of them.</td></tr>
+      <tr><td><code>Page that it opens</code>, under <code>Ares</code></td><td><a href="#ares"><code>clara.ares:*home*</code></a>, a text: the page that a new window of Ares opens. With no text, Ares opens its own page. <kbd>Enter</kbd> on the line loads the file of Ares first.</td></tr>
     </table>
+    <p>Under the lines, the part <code>The list under Applications</code> has the applications and the commands of the <a href="#order">list</a>, in their order.</p>
     <p>Settings has these properties at this time:</p>
     <ul>
       <li>The window keeps no values of its own. A line sets a variable and shows the value of the variable. If you set a value at a prompt, the window shows it in less than a second. If you set a value in the window, a form at a prompt finds that value.</li>
       <li>You can set a value at a prompt that is not one of the values of the line. The line then shows it as it is, <code>37 of 100</code>. The first arrow, either one, then gives the line the nearest of its own values.</li>
-      <li>Settings does not set letters if the machine has no file for them. The last row tells why, and the line stays as it was.</li>
-      <li>A <a href="#image">saved world</a> keeps the values that you set. They <a href="#across">come across</a> to the world that a newer system makes, as values that you set at a prompt do. A world that the system makes again for another reason has the default values of the system. To keep a value permanently, write a line in <a href="#init"><code>/home/init.lisp</code></a>.</li>
+      <li>Settings does not set letters if the machine has no file for them. The last row tells why, and the line stays as it was. Settings also does not set a text that the variable cannot take, such as an address that does not parse.</li>
+      <li>A <a href="#image">saved world</a> keeps the values that you set. ClaraOS also writes them down in <a href="#kept"><code>/home/settings.lisp</code></a>, so a world that it makes from the files has them again. They <a href="#across">come across</a> to the world that a newer system makes, as values that you set at a prompt do.</li>
       <li>Not every setting has a line. You set these at a prompt:
         <ul>
-          <li>the colours of the <a href="#parentheses">parentheses</a> and of <a href="#copying">highlighted</a> text</li>
-          <li>the <a href="#order">order of the list</a> under <code>Applications</code></li>
+          <li>the colours of the <a href="#parentheses">parentheses</a> and of <a href="#copying">highlighted</a> text. They go into <code>/home/settings.lisp</code> and across an upgrade all the same.</li>
           <li>a clock of your own</li>
-          <li>bold or slanted letters</li>
-          <li>the sources of <a href="#upgrade-network">releases</a> and <a href="#parker-sources">packages</a>.</li>
+          <li>underlined letters, and letters with a line through them</li>
+          <li>the sources of <a href="#parker-sources">packages</a>, which are a list of addresses with their keys, and not one text.</li>
         </ul>
       </li>
-      <li>A font can name more than a family and a size. If a line changes one of the two, the font keeps the rest.</li>
+      <li>A font can name more than a family and a size. If a line changes one part, the font keeps the rest. A font itself becomes the list that makes it, with all that it said.</li>
+      <li><code>clara.windows:define-setting</code> gives the window a line of your own, for a variable of yours. It takes the name of the line, its heading and the variable. <code>:choices</code> is the list of values that the arrows go through, <code>:says</code> a function that gives the words for a value, and <code>:note</code> the words of the last row. With <code>:read</code>, a function of a text that gives the value, the line takes a text. A form at a prompt goes into <a href="#defined"><code>/home/defined.lisp</code></a>, and its variable into <code>/home/settings.lisp</code>.</li>
+      <li><code>clara.windows:remove-setting</code> takes a line away by its name, as <code>clara.windows:remove-application</code> takes an application away. A second argument, the variable, takes only the line of that variable. The form takes the definition of the line out of <code>/home/defined.lisp</code>, and the system no longer writes the variable into <code>/home/settings.lisp</code>. When an application goes, its lines go with it. When Parker takes a package away, a line whose variable was in it goes too. A form of the file for such a variable fails, and a new world passes over it.</li>
       <li>Each Settings window is a thread of its own, and two of them show the same values. Its function is <code>clara.settings:settings</code>. The function takes the arguments that <code>launch</code> takes after the name, and returns when the window closes.</li>
     </ul>
 
@@ -5286,11 +5375,11 @@ error: nothing is mapped at #x0</pre>
 
     <h3>The package CLARA.TYPE</h3>
     <p><a href="#fonts">Fonts</a> tells the purpose of each of these. The system calls <code>clara.type:start</code> at its start.</p>
-<p class="names" data-package="CLARA.TYPE"><code>clara.type:font</code> <code>clara.type:font-p</code> <code>clara.type:font-name</code> <code>clara.type:font-size</code> <code>clara.type:font-height</code> <code>clara.type:font-ascent</code> <code>clara.type:font-descent</code> <code>clara.type:families</code> <code>clara.type:define-family</code> <code>clara.type:forget</code> <code>clara.type:start</code></p>
+<p class="names" data-package="CLARA.TYPE"><code>clara.type:font</code> <code>clara.type:font-p</code> <code>clara.type:font-name</code> <code>clara.type:font-size</code> <code>clara.type:font-height</code> <code>clara.type:font-ascent</code> <code>clara.type:font-descent</code> <code>clara.type:font-bold-p</code> <code>clara.type:font-italic-p</code> <code>clara.type:font-underline-p</code> <code>clara.type:font-strike-p</code> <code>clara.type:families</code> <code>clara.type:define-family</code> <code>clara.type:forget</code> <code>clara.type:start</code></p>
 
     <h3>The packages CLARA.WINDOWS and CLARA.TERMINAL</h3>
     <p><a href="#windows">Windows</a> tells the purpose of each of these. The system calls <code>clara.windows:resume</code> at its start, for a world that you saved while the window manager ran.</p>
-<p class="names" data-package="CLARA.WINDOWS"><code>clara.windows:start</code> <code>clara.windows:stop</code> <code>clara.windows:running-p</code> <code>clara.windows:resume</code> <code>clara.windows:open-window</code> <code>clara.windows:close-window</code> <code>clara.windows:show</code> <code>clara.windows:window-p</code> <code>clara.windows:window-title</code> <code>clara.windows:window-surface</code> <code>clara.windows:window-position</code> <code>clara.windows:window-size</code> <code>clara.windows:move-window</code> <code>clara.windows:resize-window</code> <code>clara.windows:new-surface</code> <code>clara.windows:minimize-window</code> <code>clara.windows:maximize-window</code> <code>clara.windows:restore-window</code> <code>clara.windows:minimized-windows</code> <code>clara.windows:raise-window</code> <code>clara.windows:rename-window</code> <code>clara.windows:next-event</code> <code>clara.windows:windows</code> <code>clara.windows:focused-window</code> <code>clara.windows:clipboard</code> <code>clara.windows:carry</code> <code>clara.windows:highlight</code> <code>clara.windows:*highlight*</code> <code>clara.windows:*sought*</code> <code>clara.windows:define-application</code> <code>clara.windows:install-application</code> <code>clara.windows:load-application</code> <code>clara.windows:package-application</code> <code>clara.windows:unload-application</code> <code>clara.windows:remove-application</code> <code>clara.windows:applications</code> <code>clara.windows:launch</code> <code>clara.windows:*application-directory*</code> <code>clara.windows:define-command</code> <code>clara.windows:remove-command</code> <code>clara.windows:commands</code> <code>clara.windows:move-up</code> <code>clara.windows:move-down</code> <code>clara.windows:unfinished</code> <code>clara.windows:*font*</code> <code>clara.windows:*text-font*</code> <code>clara.windows:text-font</code> <code>clara.windows:*clock*</code> <code>clara.windows:day-and-time</code> <code>clara.windows:redraw</code> <code>clara.windows:key-typed</code> <code>clara.windows:pointer-moved</code> <code>clara.windows:wheel-turned</code> <code>clara.windows:*double-click*</code> <code>clara.windows:*categories*</code></p>
+<p class="names" data-package="CLARA.WINDOWS"><code>clara.windows:start</code> <code>clara.windows:stop</code> <code>clara.windows:running-p</code> <code>clara.windows:resume</code> <code>clara.windows:open-window</code> <code>clara.windows:close-window</code> <code>clara.windows:show</code> <code>clara.windows:window-p</code> <code>clara.windows:window-title</code> <code>clara.windows:window-surface</code> <code>clara.windows:window-position</code> <code>clara.windows:window-size</code> <code>clara.windows:move-window</code> <code>clara.windows:resize-window</code> <code>clara.windows:new-surface</code> <code>clara.windows:minimize-window</code> <code>clara.windows:maximize-window</code> <code>clara.windows:restore-window</code> <code>clara.windows:minimized-windows</code> <code>clara.windows:raise-window</code> <code>clara.windows:rename-window</code> <code>clara.windows:next-event</code> <code>clara.windows:windows</code> <code>clara.windows:focused-window</code> <code>clara.windows:clipboard</code> <code>clara.windows:carry</code> <code>clara.windows:highlight</code> <code>clara.windows:*highlight*</code> <code>clara.windows:*sought*</code> <code>clara.windows:define-application</code> <code>clara.windows:install-application</code> <code>clara.windows:load-application</code> <code>clara.windows:package-application</code> <code>clara.windows:unload-application</code> <code>clara.windows:remove-application</code> <code>clara.windows:applications</code> <code>clara.windows:launch</code> <code>clara.windows:*application-directory*</code> <code>clara.windows:define-command</code> <code>clara.windows:remove-command</code> <code>clara.windows:commands</code> <code>clara.windows:move-up</code> <code>clara.windows:move-down</code> <code>clara.windows:*opens*</code> <code>clara.windows:define-setting</code> <code>clara.windows:remove-setting</code> <code>clara.windows:unfinished</code> <code>clara.windows:*font*</code> <code>clara.windows:*text-font*</code> <code>clara.windows:text-font</code> <code>clara.windows:*clock*</code> <code>clara.windows:day-and-time</code> <code>clara.windows:redraw</code> <code>clara.windows:key-typed</code> <code>clara.windows:pointer-moved</code> <code>clara.windows:wheel-turned</code> <code>clara.windows:*double-click*</code> <code>clara.windows:*categories*</code></p>
 <p class="names" data-package="CLARA.TERMINAL"><code>clara.terminal:open-terminal</code> <code>clara.terminal:terminal-p</code> <code>clara.terminal:terminal-stream</code> <code>clara.terminal:terminal-window</code> <code>clara.terminal:clear</code> <code>clara.terminal:*rows-kept*</code> <code>clara.terminal:history</code> <code>clara.terminal:*lines-kept*</code> <code>clara.terminal:repl</code> <code>clara.terminal:console</code></p>
 
     <h3>The package CLARA.SYNTAX</h3>

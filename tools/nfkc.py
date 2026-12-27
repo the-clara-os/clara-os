@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The characters above U+00FF that SBCL writes bars around, as kernel/lisp/print.c has them.
+"""The tables of NFKC that kernel/lisp/print.c has, from SBCL.
 
 usage: python3 -I tools/nfkc.py > table.c
 
@@ -9,21 +9,32 @@ bars. SBCL's reader changes a name to the normal form NFKC, and its
 printer writes bars around a name that NFKC would change. The small
 letters that have a capital letter get bars in SBCL for another reason:
 its reader would make capitals of them. Those are issue #205, and the
-table leaves them out.
+table leaves them out. That is the first table, `nfkc_changes`.
 
-SBCL also writes bars around a name in which two characters come
-together under NFKC, as an E and the mark U+0301 for its accent (issue
-#700). The script asks SBCL for each character that is the second, third
-or later part of a character that NFKC composes, and asks it to print each
-such character after the first part of that composed character. Those
-characters are the second table, `nfkc_joins`: the printer writes bars
-around a name that has one of them after its first character.
+SBCL also writes bars around a name in which characters come together or
+change places under NFKC, as an E and the mark U+0301 for its accent
+(issues #700 and #720). The printer works that out as SBCL's
+SB-UNICODE:NORMALIZED-P does, from three more tables that the script asks
+SBCL for:
 
-The two tables go to standard output, as the ranges of `nfkc_changes` and
-`nfkc_joins` in kernel/lisp/print.c: put them there in place of the old
-ones. Standard error says how many characters and ranges there are, and
-where Python's unicodedata says something else of NFKC than SBCL does.
-SBCL is the one that the printer follows.
+- `nfkc_classes`: the class of combining of each character that has one
+  (SB-UNICODE:COMBINING-CLASS), in runs of one class.
+- `nfkc_pairs`: each pair of characters that SBCL puts together into one
+  (its PRIMARY-COMPOSITION), found by asking it of each character and each
+  character that comes after another in a decomposition or has a class.
+  Hangul is not in it: SBCL and the printer work Hangul out by its numbers.
+- `nfkc_joins`: the characters of class 0 that can come together with the
+  character before them: the second of a pair, the vowels and the last
+  consonants of Hangul, and each character whose decomposition begins with
+  such a character.
+
+The script checks that the pairs, taken apart again and put in order by
+their classes, give SBCL's decomposition (:NFD) of each character that a
+pair makes. The four tables go to standard output, as kernel/lisp/print.c
+has them: put them there in place of the old ones. Standard error says
+how many characters, ranges and pairs there are, and where Python's
+unicodedata says something else of NFKC than SBCL does. SBCL is the one
+that the printer follows.
 """
 import os
 import subprocess
@@ -46,23 +57,36 @@ ASK = """
           do (format t "~X ~D~%%" code (if (lower-case-p c) 1 0))))
 """ % (LOWEST, HIGHEST)
 
-# For each character that NFKC composes from parts, from U+0000 to the
-# highest: the code of each part after the first, and 1 when SBCL writes
-# between bars the name of that part after what the parts before it
-# compose to, else 0.
-JOINS = """
-(let ((*print-gensym* nil) (*print-escape* t) (*print-readably* nil) (*print-case* :upcase)
-      (*readtable* (copy-readtable nil)))
+# The class of each character that has one (K), the decomposition of each
+# character that has one of more than one character (D), and then each pair
+# that SBCL puts together into one character (P: what it makes, the first
+# and the second). The second of a pair is asked from each character that
+# has a class or comes after the first character of a decomposition.
+NORMAL = """
+(let ((seconds (make-hash-table)))
   (loop for code from 0 to #x%X
-        for c = (code-char code)
-        for parts = (and (not (<= #xD800 code #xDFFF)) (sb-unicode:normalize-string (string c) :nfd))
-        when (and parts (> (length parts) 1) (string= (sb-unicode:normalize-string parts :nfc) (string c)))
-          do (loop for i from 1 below (length parts)
-                   for two = (concatenate 'string (sb-unicode:normalize-string (subseq parts 0 i) :nfc)
-                                          (string (char parts i)))
-                   do (format t "~X ~D~%%" (char-code (char parts i))
-                              (if (char= (char (prin1-to-string (make-symbol two)) 0) #\\|) 1 0)))))
-""" % HIGHEST
+        for c = (and (not (<= #xD800 code #xDFFF)) (code-char code))
+        when c
+          do (let ((class (sb-unicode:combining-class c))
+                   (parts (sb-unicode:normalize-string (string c) :nfd)))
+               (when (/= class 0)
+                 (setf (gethash code seconds) t)
+                 (format t "K ~X ~D~%%" code class))
+               (when (> (length parts) 1)
+                 (format t "D ~X~{ ~X~}~%%" code (map 'list #'char-code parts))
+                 (loop for i from 1 below (length parts)
+                       do (setf (gethash (char-code (char parts i)) seconds) t)))))
+  (let ((seconds (sort (loop for code being the hash-keys of seconds collect code) #'<)))
+    (loop for code from 0 to #x%X
+          for c = (and (not (<= #xD800 code #xDFFF)) (code-char code))
+          when c
+            do (dolist (second seconds)
+                 (let ((made (sb-unicode::primary-composition c (code-char second))))
+                   (when made
+                     (format t "P ~X ~X ~X~%%" (char-code made) code second)))))))
+""" % (HIGHEST, HIGHEST)
+
+HANGUL = (0xAC00, 0xD7A3)
 
 
 def ranges(codes):
@@ -128,20 +152,78 @@ def main():
                 print(f"    U+{first:04X}" + (f" to U+{last:04X}" if last != first else "")
                       + f" ({kind} to Python)", file=say)
 
-    joins, plain = set(), set()
-    for line in sbcl(JOINS).decode("ascii").split("\n"):
-        if line:
-            code, bars = line.split()
-            (joins if bars == "1" else plain).add(int(code, 16))
-    print(f"{version}: {len(joins)} characters come together under NFKC with the character before them;"
-          f" the second table has them, in {len(ranges(joins))} ranges", file=say)
-    if plain - joins:
-        print(f"  {len(plain - joins)} characters are parts of a composed character, and SBCL writes no bars"
-              " around them after the parts before them: not in the table", file=say)
-        for first, last in ranges(plain - joins):
-            print(f"    U+{first:04X}" + (f" to U+{last:04X}" if last != first else ""), file=say)
+    classes, parts, pairs = {}, {}, []
+    for line in sbcl(NORMAL).decode("ascii").split("\n"):
+        if not line:
+            continue
+        kind, *fields = line.split()
+        if kind == "K":
+            classes[int(fields[0], 16)] = int(fields[1])
+        elif kind == "D":
+            parts[int(fields[0], 16)] = [int(field, 16) for field in fields[1:]]
+        else:
+            pairs.append(tuple(int(field, 16) for field in fields))
+    hangul = [pair for pair in pairs if HANGUL[0] <= pair[0] <= HANGUL[1]]
+    pairs = sorted(pair for pair in pairs if not HANGUL[0] <= pair[0] <= HANGUL[1])
+    made = {pair[0]: pair[1:] for pair in pairs}
+    if len(made) != len(pairs):
+        sys.exit("SBCL puts two pairs together into the same character")
+    for whole, first, second in hangul:
+        s = whole - HANGUL[0]
+        if (first, second) not in ((0x1100 + s // 588, 0x1161 + s % 588 // 28), (whole - s % 28, 0x11A7 + s % 28)):
+            sys.exit(f"SBCL puts U+{first:04X} and U+{second:04X} together into U+{whole:04X}, not as the numbers of Hangul do")
+
+    def apart(code):
+        """The characters of CODE, taken apart by the pairs and put in order by their classes, as the printer does."""
+        if HANGUL[0] <= code <= HANGUL[1]:
+            s = code - HANGUL[0]
+            return [0x1100 + s // 588, 0x1161 + s % 588 // 28] + ([0x11A7 + s % 28] if s % 28 else [])
+        if code not in made:
+            return [code]
+        out = []
+        for part in apart(made[code][0]) + apart(made[code][1]):
+            at = len(out)
+            while classes.get(part, 0) and at > 0 and classes.get(out[at - 1], 0) > classes.get(part, 0):
+                at -= 1
+            out.insert(at, part)
+        return out
+    wrong = [code for code in made if apart(code) != parts.get(code)]
+    if wrong:
+        sys.exit(f"{len(wrong)} characters that a pair makes come apart otherwise than SBCL's decomposition, as U+{wrong[0]:04X}")
+
+    joins = {second for whole, first, second in pairs if not classes.get(second)}
+    joins |= set(range(0x1161, 0x1176)) | set(range(0x11A8, 0x11C3))
+    while True:
+        more = {code for code, those in parts.items()
+                if not classes.get(code) and (classes.get(those[0]) or those[0] in joins)} - joins
+        if not more:
+            break
+        joins |= more
+    runs = []
+    for code in sorted(classes):
+        if runs and runs[-1][1] == code - 1 and runs[-1][2] == classes[code] and code - runs[-1][0] < 64:
+            runs[-1][1] = code
+        else:
+            runs.append([code, code, classes[code]])
+    print(f"{version}: {len(classes)} characters have a class of combining, in {len(runs)} runs; SBCL puts"
+          f" {len(pairs)} pairs together, and Hangul by its numbers; {len(joins)} characters of class 0 can come"
+          f" together with the one before them, in {len(ranges(joins))} ranges", file=say)
 
     print(table_text("nfkc_changes", table, version))
+    print()
+    cells = ["0x%08X," % (first << 14 | (last - first) << 8 | kind) for first, last, kind in runs]
+    print(f"/* {len(classes)} characters in {len(runs)} runs, by tools/nfkc.py and {version} */")
+    print("static const uint32_t nfkc_classes[] = {")
+    for i in range(0, len(cells), 6):
+        print("    " + " ".join(cells[i:i + 6]))
+    print("};")
+    print()
+    cells = ["0x%016XULL," % (whole << 42 | first << 21 | second) for whole, first, second in pairs]
+    print(f"/* {len(pairs)} pairs, by tools/nfkc.py and {version} */")
+    print("static const uint64_t nfkc_pairs[] = {")
+    for i in range(0, len(cells), 3):
+        print("    " + " ".join(cells[i:i + 3]))
+    print("};")
     print()
     print(table_text("nfkc_joins", joins, version))
 

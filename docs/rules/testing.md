@@ -84,6 +84,8 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   `tools/boottest.sh aarch64 -smp 4 -cpu max`.
 - **tools/boottest.sh does not build.** Run `make all` in the tree before a boot by hand, or the boot uses
   the kernel of the last build.
+- **The session of aarch64-volumes runs on the disk of the first boot.** So a planted error in
+  lisp/boot.lisp needs a new first boot before aarch64-volumes can find it (issue #723).
 
 ## The parts of `make test` and the Makefile
 
@@ -143,6 +145,8 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   it. So this session tests the processor's code with a collection at each safe point, in code that nobody
   wrote for the test. One form translates a function there. The others are compiled for the machine, which
   runs them among the processor's.
+- **In tools/stress.txt, define and translate a function before `(cl::%collect-every 1)`.** Under a
+  collection at each safe point, the DEFUN of `stress-sum` took 25 s and its translation 39 s (issue #725).
 - **The first form of tools/stress.txt tells the listener to record nothing (`clara.listener:*record*`).** A
   form that goes into `/home/defined.lisp` with a collection at every safe point takes twenty seconds on an
   emulated machine, and a minute on CI.
@@ -212,6 +216,16 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 - **`^W pattern` makes a session wait for the kernel to say something.** Use it for a kernel that will say
   nothing more by itself, for example a panic. `PANICS=1` allows the boot one panic. `^M system_reset` after
   it starts the machine again the hard way.
+- **A `^W` for a line waits for words that no earlier line of that boot printed.** Otherwise the wait can
+  end at the earlier line (issue #725).
+- **A session function made with `*translate*` NIL is translated before the end of its session.**
+  tools/resumed.txt asks `translate-all` near its start. So a function that tools/session.txt leaves for
+  the machine makes it answer more than 0. The #725 entries of tools/resumed.txt come after that question,
+  and they translate their two functions of the machine at their end (issue #725).
+- **An entry that needs only a saved world goes into tools/resumed.txt.** The first boot of each machine
+  has 300 s in CI, and main took 216 s of them (issue #725).
+- **In the resumed boot, an entry sends Ctrl-C with `^C` on the serial port, not with `^M sendkey ctrl-c`.**
+  The windows run there, and they take the keys that QEMU sends.
 - **A session never says in which order the names of two systems come.** A system has the name of eight
   digits of its sources. They sort before "broken" and "other" for some builds, and after them for others.
   The session tools/trial.txt listed `/clara` whole and failed for each build whose digits began with c, d, e or f, one
@@ -358,6 +372,11 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   the forms running. That failed one run in three of the host tests on CI, and each run in the container,
   whose SBCL is older and slower.
 - **A test that stops a thread waits for what shows the thread's progress, not for the thread.**
+- **A check that counts what a thread of the machine sends before a patience ends ends the patience
+  itself.** Do not count on the time. The DHCP check of "A network on which nobody says which address the
+  machine has" waits until the network heard three questions, and then sets `clara.net:*patience*` to 0
+  (issue #731). It sets the variable and does not bind it, because the thread that ends the patience does
+  not see a binding. With a delay of 0.1 s in each question, the old check got 2 questions.
 - **`eventually` is how the host tests wait.** It looks every millisecond for the first fifth of a second,
   then every five, five seconds in all. A run waits some 1,300 times, mostly for a millisecond or two. When
   it looked every five from the start, a run slept through six of its ninety seconds (0.0.79, issue #122).

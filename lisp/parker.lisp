@@ -400,6 +400,11 @@
         (ignore-errors (clara.windows:remove-application application)))
       (dolist (stays (delete-packages (loaded-packages loaded)))
         (say "~A, a package of the language that ~A made, stays in this world: ~A" (car stays) (loaded-name loaded) (cdr stays)))
+      ;; a line of Settings whose variable was of a package that is gone goes too
+      (clara.windows::forget-settings
+       (lambda (line)
+         (let ((variable (clara.windows::setting-variable line)))
+           (and (symbolp variable) (null (symbol-package variable))))))
       (take-back (loaded-features loaded) (loaded-modules loaded) (loaded-providers loaded))
       (setq *loaded* (remove loaded *loaded*)))))
 

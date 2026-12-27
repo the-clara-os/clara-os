@@ -26,6 +26,9 @@ enum {
 #define STOPPING 0x2fULL /* the thread was told to stop: all the way out, past every handler */
 #define SIGNALLING 0x37ULL /* a condition that a handler of HANDLER-BIND is to be called for, or INVOKE-DEBUGGER,
                               before anything is left: lisp_handle makes one of the others of it (eval.c) */
+#define LEAVING 0x3fULL    /* the debugger leaves a call (issue #458): g_unwind.tag is (place . again), the place of
+                              the call's local variables, and NIL or the function and the arguments to call again.
+                              Only that call takes it, and no record but the cleanup of UNWIND-PROTECT (vm.c) */
 
 struct binding {
     lisp symbol, value; /* a special variable, and the value it had before it was bound */
@@ -168,6 +171,8 @@ uint64_t lisp_native_arguments(lisp function, uint64_t argc, lisp *caller); /* t
                                                               parameters; CALLER is the call that this one is made in */
 uint64_t lisp_native_finish(lisp *locals);                 /* the function returns with records in force, or bindings */
 uint64_t lisp_native_stack_full(void);
+uint64_t lisp_native_leave(lisp *locals);                  /* the call ends on the way of an exit: is the exit for
+                                                              it? Its first value then, or NIL */
 lisp     lisp_native_cell(lisp value);                     /* the three that make an object: a cell, */
 lisp     lisp_native_closure(lisp code, uint64_t count, const lisp *top); /* a function that closes over values, */
                                                            /* and lisp_cons */

@@ -19,12 +19,18 @@ stands.
   screen reader, the magnifier and the colours of that terminal. It stays
   one while the window manager runs.
 - **The keyboard reaches the windows.** Alt and Tab bring each window to
-  the top in its turn. Ctrl-D closes a REPL window. The functions of
+  the top in its turn. With no window on the screen, they bring back the
+  window that you minimized last. Alt and Space open the list of
+  applications. The arrows move through it, Enter starts the lit line and
+  Escape closes it. Alt and the arrow up maximize a window. Alt and the
+  arrow down give it its size again, or minimize it. Ctrl-D closes a REPL
+  window. The functions of
   `clara.windows` do from a prompt what the pointer does:
   `(clara.windows:launch "Emma" "/notes.txt")` opens an application.
 - **You can make the letters larger.** The text windows use each of the
   system's fonts at 9 to 24 pixels. Select the font in Settings or with
-  `clara.windows:*text-font*`.
+  `clara.windows:*text-font*`. The bar and the titles of the windows grow
+  with the font of `clara.windows:*font*`.
 - **The website asks little of a browser.** It runs no scripts. Its
   pictures have their words. The headings that it draws in the console's
   font carry their text for a screen reader. Its one animation stays still
@@ -36,16 +42,12 @@ stands.
 - The system has no screen reader and no speech. A window shows a picture.
   The host can read out only the prompt on the serial port ([#356][356]).
 - The window manager is made for a pointer:
-  - Its list of applications opens with a click, and the keys do not move
-    through it ([#355][355]).
   - You take hold of a window by its title with the pointer.
   - You highlight text with the pointer only ([#157][157]).
-  - You minimize a window, maximize it and change its size with the
-    pointer, or with a function at a prompt. No key does that, and no key
-    brings a minimized window back ([#365][365]).
+  - You change the size of a window with the pointer, or with a function
+    at a prompt. No key does that.
 - There is no magnifier, and Settings has nothing for colours or contrast
-  ([#214][214]). Above 16 pixels, the letters of the bar and of the titles
-  are cut off ([#177][177]).
+  ([#214][214]).
 
 ## Report a barrier
 
@@ -55,8 +57,5 @@ technology if you used one. The project files it and works on it like each
 other bug.
 
 [157]: https://github.com/the-clara-os/clara-os/issues/157
-[177]: https://github.com/the-clara-os/clara-os/issues/177
 [214]: https://github.com/the-clara-os/clara-os/issues/214
-[355]: https://github.com/the-clara-os/clara-os/issues/355
 [356]: https://github.com/the-clara-os/clara-os/issues/356
-[365]: https://github.com/the-clara-os/clara-os/issues/365

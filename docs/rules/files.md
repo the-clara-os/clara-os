@@ -82,10 +82,19 @@ section "Streams and files" of `DESIGN.md` has the decisions.
   and the name of the package that it was read in. `clara.system::record` writes the forms that define
   something (`defining-p`) into `/home/defined.lisp`. That file is on the volume that the machine started
   from. The files are `lisp/system.lisp` and `lisp/listener.lisp`.
-- **A world that this start made from the files loads `/home/init.lisp`, then that file.** It loads them a
-  form at a time (`load-home`, from `settle`), each file in a thread that gets `*patience*`. So what a
-  session defines at the top of a line goes to the disk of its boot. Every later boot that makes a world
-  from that disk loads it: the upgrade boots and the stress boot.
+- **A world that this start made from the files loads `/home/init.lisp`, then that file, then
+  `/home/settings.lisp`.** The list is `*home-files*`. It loads them a form at a time (`load-home`, from
+  `settle`), each file in a thread that gets `*patience*`. So what a session defines at the top of a line
+  goes to the disk of its boot. Every later boot that makes a world from that disk loads it: the upgrade
+  boots and the stress boot.
+- **`/home/settings.lisp` keeps what is set, and the system writes it whole (Julio's issues #218 and #108).**
+  `keep-settings` writes it after a form that went well at a prompt, after a change in Settings or a move
+  of the list, in `finish` and in `save-world`. It writes only when `settings-text` differs from
+  `*settings-said*`, so a text that you write into the file stays until the world sets something.
+- **The last form of `/home/settings.lisp` is `(clara.windows::arrange ...)` when the list was moved.** A
+  resumed world takes the forms that it does not have (`catch-up`), as for `defined.lisp`.
+- **Each text of `/home/settings.lisp` is read back before it goes into the file.** `setting-text-list`
+  binds `*print-readably*` to NIL, because under SBCL a base string otherwise prints as `#A(...)`.
 - **Pass over a form that cannot be read, by itself, wherever a text is gone through.** This covers
   `load-forms`, and `records` for `note`, `forget` and `pieces`. The reader says where the form ends
   (`end-of-unread`, READ-FROM-STRING with `*READ-SUPPRESS*`). Each new reader of such a text does the same.
@@ -304,8 +313,8 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 - **`lisp/boot.lisp` takes a name apart at its slashes and knows nothing of volumes.** The exception is
   `%volume-named`: the first directory of a volume is in no directory.
 - **`clara:volumes` and `clara:copy-file` are for what Common Lisp has no word for.** The file system hands
-  them over with the rest (`provide-files :copy :volumes`, twelve functions now). Programs read what
-  `volumes` says of a volume, so only add to it.
+  them over with the rest (`provide-files :copy :volumes`, thirteen functions with `:remove`). Programs
+  read what `volumes` says of a volume, so only add to it.
 - **`copy-file` copies a piece at a time, and writes in the order of `put-file`.** `copy-clusters` reads some
   clusters into page frames and writes them, and `put-file` then writes the table and the entry (issue
   #193). So it is no new way of writing. It refuses two names that lead to one entry, however they are spelt
@@ -317,6 +326,19 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 - **A label names a volume only through `volume-prefix` and `numbered-volume`.** A name that the system
   gives back says the number: `%volume-named` in lisp/boot.lisp turns a label into the first directory of its
   volume (issue #187).
+- **The boot report says the label as it is on the volume, in quotes.** `take-disk` in lisp/fat.lisp adds
+  ` "LABEL"` to the old line, and a volume without a label writes the old line. Do not make that line say
+  whether the volume answers to the label, because a later disk can change that (issue #722).
+- **A line of the boot report with a label of 11 characters has 92 to 99 characters.** That is under the 100
+  of the boot report. No label part fits in 83 characters, because the rest of the line is 78 for a virtio
+  disk and 83 or 85 for a USB stick.
+- **`clara:copy-directory` notes each thing that it made in `made`, and a copy that stops takes only those
+  away.** A new step that makes something must add it there, or a copy that stops leaves it (issue #723).
+- **`clara:copy-directory` notes a directory only when the call that made it says so.** That call is
+  `need-directory` of lisp/fat.lisp, through `(nth 9 cl::%files)`. Do not put a look before the call in its
+  place, because a directory that another thread made meanwhile would then go.
+- **A file system that gives `clara:provide-files` no `:remove` cannot clean up a directory copy.** The
+  caller then gets `... A part of the copy stays in ...`.
 - **The boots try `clara:volumes` and `clara:copy-file`, because SBCL never loads `lisp/boot.lisp`.** The
   trials are `tools/volumes.txt` and the manual's section on a disk of one's own. Under SBCL
   `clara:copy-file` copies a file of the host's. `clara:volumes` says what a test told it
@@ -374,9 +396,10 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 
 ## Files since 0.0.200: `%files`, `%true-name`, OPEN
 
-- **The file system hands the language twelve functions with `clara:provide-files`.** `%files` is that list,
-  in that order (`lisp/boot.lisp`, "Files"). The twelfth is `:add`, since 0.0.349. Put a thirteenth into the
-  call in `lisp/fat.lisp`, into `%files`, and into `provide-files` of `lisp/host/clara.lisp`. The host tests
+- **The file system hands the language thirteen functions with `clara:provide-files`.** `%files` is that
+  list, in that order (`lisp/boot.lisp`, "Files"). The twelfth is `:add`, since 0.0.349, and the thirteenth
+  is `:remove` (issue #723). Put a fourteenth into the call in `lisp/fat.lisp`, into `%files`, and into
+  `provide-files` of `lisp/host/clara.lisp`. The host tests
   call that last one. Issues #544, #542, #543, #547 and #541, and `DESIGN.md`, "Files: a disk for the suite
   ...".
 - **PROBE-FILE, TRUENAME and DIRECTORY answer with the one name of a file (`%true-name`).** It is absolute,

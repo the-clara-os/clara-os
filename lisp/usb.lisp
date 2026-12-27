@@ -713,6 +713,11 @@
 ;; that it was plugged anew. What has changed there is taken back.
 (defun place-look (controller hub port)
   (cond (hub
+         ;; A change bit holds one change of its kind, so a look can miss a second change of the
+         ;; same kind. When it comes before the read, the read shows only the state after both, and
+         ;; the system does not see the state between them. When it comes after the read, the
+         ;; request that takes back the first change takes back the second too: the next look shows
+         ;; the state after it, but not as fresh. The hub gives no way to tell (issue #717).
          (multiple-value-bind (status changes) (hub-status hub port)
            (dotimes (bit 5)
              (when (bit-p changes bit)
@@ -720,7 +725,12 @@
            (values (bit-p status 0) (bit-p changes 0))))
         ((eq (controller-kind controller) :xhci)
          ;; Only the changes that the read showed are taken back: a change that comes after the
-         ;; read stays, and the look for its event finds it.
+         ;; read stays, and the look for its event finds it. But a change bit holds one change of
+         ;; its kind. When a second change of the same kind comes before the read, the read shows
+         ;; only the state after both, and the system does not see the state between them. When
+         ;; it comes after the read, the write that takes back the first change takes back the
+         ;; second too, because its bit was on at the read: the next look shows the state after
+         ;; it, but not as fresh. The port gives no way to tell (issue #717).
          (let* ((register (port-register controller port)) (status (r32 register)))
            (w32 register (logior (logand status +kept+) (logand status +changes+)))
            (values (bit-p status 0) (bit-p status 17))))

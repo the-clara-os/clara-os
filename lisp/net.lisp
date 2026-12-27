@@ -72,6 +72,8 @@
   station               ; its address on the wire, 48 bits
   lock                  ; for putting a frame together and handing it to the card
   spare                 ; the page frames that a frame can be put together in
+  hushed                ; those of them that the card has with a frame that carries a secret: each gets zeros when
+                        ; the card gives it back (issue #718)
   thread                ; what takes the frames that arrive
   heard                 ; an event: something has arrived that somebody may be waiting for
   idle                  ; an event that nothing signals, to wait a while on
@@ -100,7 +102,8 @@
   connections           ; the TCP connections that there are
   spoken                ; ((port . until) ...): the ports that a connection spoke from which is no more, each with
                         ; the time until which no other connection speaks from it
-  inside                ; ((place . bytes) ...): the packets that this machine has sent to itself, each in a page frame
+  inside                ; ((place bytes secret) ...): the packets that this machine has sent to itself, each in a page
+                        ; frame, and whether it carries a secret, which gets zeros before the page goes (issue #718)
   trouble               ; what last went wrong in what time brings about, as text: nobody was there to be told
   (count 1)             ; a number that no packet of this start has had yet
   (dropped 0))          ; how many frames could not be made sense of
@@ -141,6 +144,7 @@
   (out-held 0) ; how many bytes there are in them, of which the first is the one that HEARD numbers,
   (sent 0)     ; and how many of those have gone out
   (secret 0)   ; how many of those, from the first on, hold a text that was written with *SECRET* (issue #703)
+  hush         ; T from the first text written with *SECRET* on: what arrives gets zeros once it is read (issue #718)
   closing      ; this side is done: :asked, while the word for it waits behind what is to be sent; :sent; :heard
   (theirs 0)   ; how many bytes the other side has room for
   (piece 1400) ; how many bytes go into one segment at most
@@ -176,8 +180,13 @@
 ;; True while a program writes a text with a secret in it, a password: TLS and the network then write
 ;; zeros over their own copies of its bytes, each copy when they have no more use for it (issue #703).
 ;; The memory of what a connection is to send keeps the bytes until the other side has said that it has
-;; them, and gets its zeros then. Other texts are left as they are.
+;; them, and gets its zeros then. Each frame that carries them gets its zeros when the card gives its
+;; page frame back, and from then on what arrives on the connection gets zeros once the program has read
+;; it (issue #718). Other texts are left as they are.
 (defvar *secret* nil)
+;; True while a frame goes out that carries bytes of a secret which a connection keeps, also in the
+;; thread of the card, which has the global value of *SECRET*.
+(defvar *secret-frame* nil)
 
 ;; Zeros over BYTES bytes of memory at ADDRESS.
 (defun wipe-memory (address bytes)
@@ -432,18 +441,15 @@
 ;; carries, which FILL writes at the address that it is called with,
 ;; giving how many bytes that was. A frame is sixty bytes at least. The
 ;; card has the page until it says that the frame is sent, which is looked
-;; for here before the next one.
+;; for here before the next one. A frame that carries a secret is noted,
+;; and gets zeros when the card has given its page back (TAKE-BACK).
 (defun send-frame (card to kind fill)
   (clara:with-lock-held ((card-lock card))
     (unless (eq card *card*)
       (error "the network card ~A is from an earlier start" (card-name card)))
     (let ((queue (card-send card)) (waited 0))
       (loop
-        (loop
-          (let ((page (clara.virtio:queue-take queue)))
-            (unless page
-              (return))
-            (setf (card-spare card) (cons page (card-spare card)))))
+        (take-back card)
         (when (card-spare card)
           (return))
         (when (>= waited 2000)
@@ -461,9 +467,24 @@
           (clear (+ frame bytes) (- 60 bytes))
           (setq bytes 60))
         (setf (card-spare card) (cdr (card-spare card)))
+        (when (or *secret* *secret-frame*)
+          (setf (card-hushed card) (cons page (card-hushed card))))
         (clara.virtio:queue-add queue (list (list page (+ 12 bytes) nil)) page)
         (clara.virtio:queue-notify queue)
         bytes))))
+
+;; The pages that the card has given back since it was last asked are
+;; spare again. One whose frame carried a secret gets zeros first: only
+;; now is it no longer the card's. With the lock of the card.
+(defun take-back (card)
+  (loop
+    (let ((page (clara.virtio:queue-take (card-send card))))
+      (unless page
+        (return))
+      (when (member page (card-hushed card))
+        (wipe-memory page 1526)
+        (setf (card-hushed card) (remove page (card-hushed card))))
+      (setf (card-spare card) (cons page (card-spare card))))))
 
 ;;; ARP: who has an address
 
@@ -600,7 +621,8 @@
     (unwind-protect
          (let ((bytes (funcall fill page)))
            (clara:with-lock-held ((card-book card))
-             (setf (card-inside card) (append (card-inside card) (list (cons page bytes)))))
+             (setf (card-inside card)
+                   (append (card-inside card) (list (list page bytes (or *secret* *secret-frame*))))))
            (setq left t)
            (clara:signal-event (clara.virtio:device-event (card-device card)))
            bytes)
@@ -1690,6 +1712,13 @@
                (connection-port connection) (connection-to-port connection)
                (next connection) (connection-expected connection) 16 (window connection)))
 
+;; The memory of what arrives on a connection goes back, with zeros over
+;; it first on a connection that has said a secret (issue #718).
+(defun forget-memory (connection)
+  (when (connection-hush connection)
+    (wipe-memory (connection-memory connection) (connection-room connection)))
+  (clara.unsafe:free-memory (connection-memory connection) (floor (connection-room connection) 4096)))
+
 ;; The memory of a connection has room for NEEDED bytes in all: twice as
 ;; much as before, or more, in new page frames, with everything that had
 ;; arrived, also beyond a gap.
@@ -1701,7 +1730,7 @@
       (dolist (piece (connection-later connection))
         (setq filled (max filled (cdr piece))))
       (clara.unsafe:copy-memory memory (connection-memory connection) filled)
-      (clara.unsafe:free-memory (connection-memory connection) (floor (connection-room connection) 4096))
+      (forget-memory connection)
       (setf (connection-memory connection) memory
             (connection-room connection) room))))
 
@@ -1711,41 +1740,53 @@
 ;; whole, and so does every piece that had come early and now joins on;
 ;; what comes early is kept for then, as long as there are few such pieces
 ;; and it is within what may arrive. T when it was the piece that was
-;; expected. All of it with the connection's lock: whoever reads the memory
+;; expected. On a connection that has said a secret the bytes in the frame
+;; get zeros afterwards, taken or not (issue #718): the frame is this
+;; machine's until it goes back to the card, after this. A piece of a
+;; secret that this machine sent to itself marks the connection that it
+;; arrives on. All of it with the connection's lock: whoever reads the memory
 ;; holds that lock too, since making room moves the memory. A connection
 ;; that is frozen takes nothing more.
 (defun take-piece (connection ahead data bytes)
   (clara:with-lock-held ((connection-lock connection))
-    (let* ((from (+ (connection-held connection) ahead))
-           (fits (min bytes (- (connection-limit connection) from))))
-      (cond ((connection-frozen connection)
-             nil)
-            ((and (= ahead 0) (< fits bytes))
-             ;; There is no room for these bytes. For a file, that is the end: the file is longer than it may
-             ;; be. A stream of lines has room again when the program reads, so the bytes are not taken, and
-             ;; the other side sends them again. A TCP that waits for room sends one byte from time to time to
-             ;; ask for it, and that byte comes here.
-             (unless (connection-lines connection)
-               (setf (connection-state connection) :overrun))
-             nil)
-            ((or (<= fits 0) (< fits bytes) (and (> ahead 0) (>= (length (connection-later connection)) 64)))
-             nil)
-            (t
-             (make-room connection (+ from bytes))
-             (clara.unsafe:copy-memory (+ (connection-memory connection) from) data bytes)
-             (if (> ahead 0)
-                 (setf (connection-later connection) (cons (cons from (+ from bytes)) (connection-later connection)))
-                 (let ((held (+ from bytes)))
-                   (loop
-                     (let ((piece (find-if (lambda (piece) (<= (car piece) held)) (connection-later connection))))
-                       (unless piece
-                         (return))
-                       (setq held (max held (cdr piece)))
-                       (setf (connection-later connection) (remove piece (connection-later connection)))))
-                   (setf (connection-expected connection)
-                         (wrap (+ (connection-expected connection) (- held (connection-held connection))))
-                         (connection-held connection) held)))
-             (= ahead 0))))))
+    (when *secret-frame*
+      (setf (connection-hush connection) t))
+    (unwind-protect (take-piece-held connection ahead data bytes)
+      (when (connection-hush connection)
+        (wipe-memory data bytes)))))
+
+;; TAKE-PIECE, with the lock of the connection held.
+(defun take-piece-held (connection ahead data bytes)
+  (let* ((from (+ (connection-held connection) ahead))
+         (fits (min bytes (- (connection-limit connection) from))))
+    (cond ((or (connection-frozen connection) (>= ahead #x40000000))
+           nil)
+          ((and (= ahead 0) (< fits bytes))
+           ;; There is no room for these bytes. For a file, that is the end: the file is longer than it may
+           ;; be. A stream of lines has room again when the program reads, so the bytes are not taken, and
+           ;; the other side sends them again. A TCP that waits for room sends one byte from time to time to
+           ;; ask for it, and that byte comes here.
+           (unless (connection-lines connection)
+             (setf (connection-state connection) :overrun))
+           nil)
+          ((or (<= fits 0) (< fits bytes) (and (> ahead 0) (>= (length (connection-later connection)) 64)))
+           nil)
+          (t
+           (make-room connection (+ from bytes))
+           (clara.unsafe:copy-memory (+ (connection-memory connection) from) data bytes)
+           (if (> ahead 0)
+               (setf (connection-later connection) (cons (cons from (+ from bytes)) (connection-later connection)))
+               (let ((held (+ from bytes)))
+                 (loop
+                   (let ((piece (find-if (lambda (piece) (<= (car piece) held)) (connection-later connection))))
+                     (unless piece
+                       (return))
+                     (setq held (max held (cdr piece)))
+                     (setf (connection-later connection) (remove piece (connection-later connection)))))
+                 (setf (connection-expected connection)
+                       (wrap (+ (connection-expected connection) (- held (connection-held connection))))
+                       (connection-held connection) held)))
+           (= ahead 0)))))
 
 ;;; What a connection sends
 ;;;
@@ -1803,9 +1844,11 @@
                          (- (min (connection-theirs connection) (connection-dares connection)) sent))))
         (when (<= piece 0)
           (return))
-        (segment-out card (connection-from connection) (connection-to connection) (connection-port connection)
-                     (connection-to-port connection) (wrap (+ (connection-heard connection) sent))
-                     (connection-expected connection) 24 (window connection) (+ (connection-out connection) sent) piece)
+        (let ((*secret-frame* (< sent (connection-secret connection))))
+          (segment-out card (connection-from connection) (connection-to connection) (connection-port connection)
+                       (connection-to-port connection) (wrap (+ (connection-heard connection) sent))
+                       (connection-expected connection) 24 (window connection) (+ (connection-out connection) sent)
+                       piece))
         (setf (connection-sent connection) (+ sent piece))))
     (when (and (eq (connection-closing connection) :asked)
                (= (connection-sent connection) (connection-out-held connection)))
@@ -1824,7 +1867,8 @@
 (defun again (connection)
   (let ((card (connection-card connection)) (held (connection-out-held connection)) (*waits* nil))
     (cond ((> held 0)
-           (let ((piece (min (connection-piece connection) held (max 1 (connection-theirs connection)))))
+           (let ((piece (min (connection-piece connection) held (max 1 (connection-theirs connection))))
+                 (*secret-frame* (> (connection-secret connection) 0)))
              (segment-out card (connection-from connection) (connection-to connection) (connection-port connection)
                           (connection-to-port connection) (connection-heard connection) (connection-expected connection)
                           24 (window connection) (connection-out connection) piece)
@@ -1927,7 +1971,7 @@
         (setf (connection-state connection) :closed))
       (when (and (connection-memory connection) (not (connection-frozen connection)))
         (setf (connection-frozen connection) t)
-        (clara.unsafe:free-memory (connection-memory connection) (floor (connection-room connection) 4096))
+        (forget-memory connection)
         (setf (connection-memory connection) nil))
       (release-out connection))))
 
@@ -1979,6 +2023,8 @@
              (heard-of connection arrived theirs (and (= bytes 0) (= 0 (logand flags 3)))))
            (cond ((and (> bytes 0) (connection-closing connection))
                   ;; nobody is left here to take it, and the other side is told so
+                  (when (connection-hush connection)
+                    (wipe-memory data bytes))
                   (segment-out (connection-card connection) (connection-from connection) (connection-to connection)
                                (connection-port connection) (connection-to-port connection) (next connection) 0 4 0)
                   (forget connection))
@@ -1988,9 +2034,7 @@
                       ;; What comes next is taken, and what comes later is kept for when the gap before it
                       ;; is filled. What came before is only said again to have arrived, and that is said
                       ;; of everything: it is how the other side learns what it has to send again.
-                      (let ((ahead (wrap (- number (connection-expected connection)))))
-                        (when (< ahead #x40000000)
-                          (take-piece connection ahead data bytes)))
+                      (take-piece connection (wrap (- number (connection-expected connection))) data bytes)
                       (setq answer t))
                     (when (/= 0 (logand flags 1))
                       (when (and (not (connection-ended connection))
@@ -2108,7 +2152,8 @@
                        (make-way connection (+ held fits))
                        (clara.unsafe:copy-memory (+ (connection-out connection) held) (+ memory done) fits)
                        (when *secret*
-                         (setf (connection-secret connection) (+ held fits)))
+                         (setf (connection-secret connection) (+ held fits)
+                               (connection-hush connection) t))
                        (setf (connection-out-held connection) (+ held fits))
                        (pump connection))
                      (max fits 0)))))
@@ -2177,7 +2222,7 @@
     (clara:with-lock-held ((connection-lock connection))
       (setf (connection-frozen connection) t)
       (when (and (not keep) (connection-memory connection))
-        (clara.unsafe:free-memory (connection-memory connection) (floor (connection-room connection) 4096))
+        (forget-memory connection)
         (setf (connection-memory connection) nil))
       (when (and open (null (connection-closing connection)))
         (unless (waiting connection)
@@ -2228,6 +2273,9 @@
              (when (> filled taken)
                (clara.unsafe:copy-memory memory (+ memory taken) (- filled taken)))
              (setq moved taken)))
+      ;; what lay behind the bytes that moved is a copy, or was read (issue #718)
+      (when (and (connection-hush connection) (> moved 0))
+        (wipe-memory (+ memory (max 0 (- filled moved))) (min moved filled)))
       (setf (connection-held connection) (- (connection-held connection) moved)
             (connection-later connection) (mapcar (lambda (piece) (cons (- (car piece) moved) (- (cdr piece) moved)))
                                                   (connection-later connection))
@@ -2235,11 +2283,13 @@
             (connection-taken connection) 0))))
 
 ;; BYTES more bytes of it were read. The memory is put in order when all
-;; of it was read, which costs nothing, and when a good deal was. With the
-;; connection's lock.
+;; of it was read, which costs nothing, and when a good deal was; on a
+;; connection that has said a secret, at each read, so that what was read
+;; gets zeros. With the connection's lock.
 (defun advance (connection bytes)
   (setf (connection-taken connection) (+ (connection-taken connection) bytes))
-  (when (or (>= (connection-taken connection) (said connection)) (>= (connection-taken connection) 16384))
+  (when (or (>= (connection-taken connection) (said connection)) (>= (connection-taken connection) 16384)
+            (connection-hush connection))
     (pack connection)))
 
 ;; Where the line ends that begins where the last one was read to: the
@@ -2768,6 +2818,10 @@
 ;; (CARD-TROUBLE).
 (defun tend (card)
   (let ((time (now)))
+    ;; a frame with a secret is not left in a page that nobody asks for back (issue #718)
+    (when (card-hushed card)
+      (clara:with-lock-held ((card-lock card))
+        (take-back card)))
     (handler-case (progn
                     (keep-address card time)
                     (keep-six card time))
@@ -2817,12 +2871,16 @@
               (unless packet
                 (return))
               (setq any t)
+              ;; a packet with a secret marks the connection that it arrives on as well (issue #718)
               (unwind-protect
-                   (handler-case (if (= (ash (one (car packet)) -4) 6)
-                                     (packet-six-in card (car packet) (cdr packet) nil)
-                                     (packet-in card (car packet) (cdr packet) nil))
+                   (handler-case (let ((*secret-frame* (caddr packet)))
+                                   (if (= (ash (one (car packet)) -4) 6)
+                                       (packet-six-in card (car packet) (cadr packet) nil)
+                                       (packet-in card (car packet) (cadr packet) nil)))
                      (error ()
                        (setf (card-dropped card) (1+ (card-dropped card)))))
+                (when (caddr packet)
+                  (wipe-memory (car packet) (cadr packet)))
                 (clara.unsafe:free-memory (car packet) 1)))))
         (setq soon (card-connections card)
               often (card-lease card))

@@ -38,8 +38,11 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
 
 - **Time a collection where the machine is emulated.** The Mac with its own hypervisor does not show what
   a change costs the GC stress boot. In a session with `NO_HVF=1`, run
-  `(time (dotimes (i 500) (cl::%collect)))` on the kernel before and the kernel after, one boot after the
-  other.
+  `(time (dotimes (i 500) (cl::%collect)))` on the kernel before and the kernel after, both at the same
+  time, each in its own tree.
+- **The time of 500 collections follows the heap in use, about one to one.** Measure the heap in use
+  (`(cl::%room)`, size minus free) before you look for a cause in the layout. The names of the variables
+  added 8.0% to the heap and 8.7% to the time, with the collector at the same addresses (issue #729).
 - **When the GC stress boot is slower and the heap is not much larger, look first at calls across a page.**
   QEMU's emulator pays for a call across a page of the kernel. New code elsewhere once moved the
   collector's loop onto another page than the function that it called for each word. A collection got a
