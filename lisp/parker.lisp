@@ -417,7 +417,7 @@
 ;; what went wrong, in words.
 (defun bring-patiently (entry)
   (let* ((done (clara:make-event "package")) (trouble nil) (loaded nil)
-         (thread (clara:make-thread
+         (thread (clara::%own-thread
                   (lambda ()
                     (unwind-protect
                          (handler-case (progn
@@ -961,7 +961,7 @@
 
 (defun happened (view event)
   (case (car event)
-    (:key (key view (cadr event)))
+    (:key (key view (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
     (:pointer (point view (caddr event) (cadddr event)))
     ;; The wheel of a mouse (Julio's issue #134): the line that is picked goes a line up for each step away from the
     ;; hand, as with the arrow. A question that waits for its answer keeps the list as it is.

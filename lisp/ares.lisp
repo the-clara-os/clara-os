@@ -5,8 +5,8 @@
 ;;;; has the address of the page, and takes another when Ctrl-L is typed or
 ;;;; the row is clicked, where Ctrl-V puts in what was copied last, in
 ;;;; whichever window (CLARA.WINDOWS:CLIPBOARD); Tab picks the next link and Enter follows it, as a
-;;;; click on a link does; Alt with the arrow to the left, or Backspace,
-;;;; goes back to the page before, and Alt with the arrow to the right on
+;;;; click on a link does; Alt or Ctrl with the arrow to the left, or
+;;;; Backspace, goes back to the page before, and Alt with the arrow to the right on
 ;;;; again; Ctrl-R asks for the page once more; the arrows, Page Up, Page
 ;;;; Down, Home and End move the page; and Ctrl-Q closes the window, as its
 ;;;; close box does.
@@ -2228,7 +2228,7 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
 <table>
 <tr><td><b>Ctrl-L</b><td>an address is typed, and Enter goes there
 <tr><td><b>Tab</b><td>picks the next link, and <b>Enter</b> follows it; so does a click
-<tr><td><b>Alt-Left</b>, <b>Alt-Right</b><td>the page before, and back again
+<tr><td><b>Alt-Left</b> or <b>Ctrl-Left</b>, <b>Alt-Right</b><td>the page before, and back again
 <tr><td><b>Ctrl-R</b><td>asks for the page once more
 <tr><td>the arrows, <b>Page Up</b>, <b>Page Down</b>, <b>Home</b>, <b>End</b><td>move the page
 <tr><td><b>Ctrl-Q</b><td>closes the window
@@ -2640,6 +2640,9 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
 ;; The character with this code was typed in the window, or the key with it.
 (defun key (view code)
   (setf (view-message view) nil)
+  ;; Ctrl-Left goes back, as Alt-Left does. Ctrl with another arrow is the arrow.
+  (unless (= code (+ clara.input:+control+ clara.input:+left+))
+    (setq code (clara.input:plain-arrow code)))
   (cond ((view-asking view) (answer-key view code))
         ((= code 12)                    ; Ctrl-L
          (setf (view-asking view) t
@@ -2660,7 +2663,9 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
          (setf (view-top view) (+ (view-top view) (- (area view) +step+))))
         ((= code clara.input:+home+) (setf (view-top view) 0))
         ((= code clara.input:+end+) (setf (view-top view) (lowest view)))
-        ((or (= code (+ clara.input:+alt+ clara.input:+left+)) (= code 8)) (go-back view nil))
+        ((or (= code (+ clara.input:+alt+ clara.input:+left+)) (= code (+ clara.input:+control+ clara.input:+left+))
+             (= code 8))
+         (go-back view nil))
         ((= code (+ clara.input:+alt+ clara.input:+right+)) (go-back view t))
         ((= code 18) (again view))      ; Ctrl-R
         ((= code 17)                    ; Ctrl-Q

@@ -294,7 +294,7 @@ else
                 # Another system than the one that was built: the build goes to the
                 # machine as a second disk, which says that it is to be taken at once.
                 upgrade=build/upgrade-$arch.img
-                if [ ! -f "$upgrade" ] || [ -n "$(find "$esp" -newer "$upgrade" -print | head -1)" ]; then
+                if [ ! -f "$upgrade" ] || [ -n "$(find "$esp" -newer "$upgrade" -print -quit)" ]; then
                     rm -rf build/upgrade-esp
                     cp -R "$esp" build/upgrade-esp
                     : > build/upgrade-esp/clara/at-once

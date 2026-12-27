@@ -487,7 +487,9 @@ static int is_one_of(uint32_t c, const char *these)
  * at any place. The second kind is a name with a character from U+0080
  * to U+00A0 in it, or one of U+00A8, AA, AF, B2 to B5, B8 to BA and BC to
  * BE, or one above U+00FF that changed_by_nfkc names: SBCL's reader
- * changes those characters. The third kind is in as_sbcl_counts below. */
+ * changes those characters. A name with a character that joins_under_nfkc
+ * names after its first character is of the second kind too. The third
+ * kind is in as_sbcl_counts below. */
 static int as_sbcl_counts(const uint32_t *s, uint64_t length, enum lisp_letters letters, unsigned base);
 
 /* The characters above U+00FF that SBCL's printer writes bars around, as
@@ -496,9 +498,7 @@ static int as_sbcl_counts(const uint32_t *s, uint64_t length, enum lisp_letters 
  * bars reads back as IJ there. The small letters that have a capital letter are not here:
  * SBCL writes bars around those since its reader would make capitals of
  * them, and the reader here makes capitals of a to z only (issue #205).
- * tools/nfkc.py makes the table from SBCL. A name in which two characters
- * come together under NFKC, an E and a mark for its accent, gets no bars
- * here, and gets them in SBCL. */
+ * tools/nfkc.py makes the table from SBCL. */
 /* 4979 characters in 250 ranges, by tools/nfkc.py and SBCL 2.6.10 */
 static const uint32_t nfkc_changes[][2] = {
     { 0x132, 0x132 }, { 0x13F, 0x13F }, { 0x149, 0x149 }, { 0x17F, 0x17F },
@@ -566,23 +566,60 @@ static const uint32_t nfkc_changes[][2] = {
     { 0x1FBF0, 0x1FBF9 }, { 0x2F800, 0x2FA1D },
 };
 
-static int changed_by_nfkc(uint32_t c)
-{
-    uint64_t low = 0, high = sizeof nfkc_changes / sizeof nfkc_changes[0];
+/* The characters that NFKC can put together with the character before
+ * them, as ranges in the same way (issue #700): the marks of accents, as
+ * U+0301 after an E, the vowels and the last consonants of Hangul, and
+ * some signs of other scripts. SBCL writes bars around a name in which two
+ * characters come together, since its reader would make one character of
+ * them. needs_bars writes bars around each name that has one of these
+ * characters after its first character. That is more names than SBCL's:
+ * an X and U+0301 come together into no character, and SBCL writes them
+ * without bars. tools/nfkc.py makes this table from SBCL as well. */
+/* 120 characters in 49 ranges, by tools/nfkc.py and SBCL 2.6.10 */
+static const uint32_t nfkc_joins[][2] = {
+    { 0x300, 0x304 }, { 0x306, 0x30C }, { 0x30F, 0x30F }, { 0x311, 0x311 },
+    { 0x313, 0x314 }, { 0x31B, 0x31B }, { 0x323, 0x328 }, { 0x32D, 0x32E },
+    { 0x330, 0x331 }, { 0x338, 0x338 }, { 0x342, 0x342 }, { 0x345, 0x345 },
+    { 0x653, 0x655 }, { 0x93C, 0x93C }, { 0x9BE, 0x9BE }, { 0x9D7, 0x9D7 },
+    { 0xB3E, 0xB3E }, { 0xB56, 0xB57 }, { 0xBBE, 0xBBE }, { 0xBD7, 0xBD7 },
+    { 0xC56, 0xC56 }, { 0xCC2, 0xCC2 }, { 0xCD5, 0xCD6 }, { 0xD3E, 0xD3E },
+    { 0xD57, 0xD57 }, { 0xDCA, 0xDCA }, { 0xDCF, 0xDCF }, { 0xDDF, 0xDDF },
+    { 0x102E, 0x102E }, { 0x1161, 0x1175 }, { 0x11A8, 0x11C2 }, { 0x1B35, 0x1B35 },
+    { 0x3099, 0x309A }, { 0x110BA, 0x110BA }, { 0x11127, 0x11127 }, { 0x1133E, 0x1133E },
+    { 0x11357, 0x11357 }, { 0x113B8, 0x113B8 }, { 0x113BB, 0x113BB }, { 0x113C2, 0x113C2 },
+    { 0x113C9, 0x113C9 }, { 0x114B0, 0x114B0 }, { 0x114BA, 0x114BA }, { 0x114BD, 0x114BD },
+    { 0x115AF, 0x115AF }, { 0x11930, 0x11930 }, { 0x1611E, 0x16120 }, { 0x16129, 0x16129 },
+    { 0x16D67, 0x16D67 },
+};
 
-    if (c < nfkc_changes[0][0])
+/* Whether a table of ranges in order has the character c. */
+static int in_ranges(const uint32_t (*ranges)[2], uint64_t count, uint32_t c)
+{
+    uint64_t low = 0, high = count;
+
+    if (c < ranges[0][0])
         return 0;
     while (low < high) {
         uint64_t middle = low + (high - low) / 2;
 
-        if (c < nfkc_changes[middle][0])
+        if (c < ranges[middle][0])
             high = middle;
-        else if (c > nfkc_changes[middle][1])
+        else if (c > ranges[middle][1])
             low = middle + 1;
         else
             return 1;
     }
     return 0;
+}
+
+static int changed_by_nfkc(uint32_t c)
+{
+    return in_ranges(nfkc_changes, sizeof nfkc_changes / sizeof nfkc_changes[0], c);
+}
+
+static int joins_under_nfkc(uint32_t c)
+{
+    return in_ranges(nfkc_joins, sizeof nfkc_joins / sizeof nfkc_joins[0], c);
 }
 
 static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters letters, lisp table, unsigned base)
@@ -595,7 +632,7 @@ static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters lett
         if (s[i] <= ' ' || s[i] == 0x7f || is_one_of(s[i], "()'\";`,|\\:#") ||
             (s[i] >= 0x80 && s[i] <= 0xa0) || s[i] == 0xa8 || s[i] == 0xaa || s[i] == 0xaf ||
             (s[i] >= 0xb2 && s[i] <= 0xb5) || (s[i] >= 0xb8 && s[i] <= 0xba) || (s[i] >= 0xbc && s[i] <= 0xbe) ||
-            changed_by_nfkc(s[i]) ||
+            changed_by_nfkc(s[i]) || (i > 0 && joins_under_nfkc(s[i])) ||
             (letters == LISP_UPCASE && s[i] >= 'a' && s[i] <= 'z') ||
             (letters == LISP_DOWNCASE && s[i] >= 'A' && s[i] <= 'Z') ||
             (table != LISP_NIL && !lisp_constituent_under(table, s[i])))

@@ -1535,12 +1535,12 @@
 ;; coming, which is what Ctrl-D at the start of a line says. The cursor
 ;; shows for as long, and Ctrl-C is from now on for the thread that reads.
 ;; The arrows left and right, Home and End move the cursor in any line that
-;; is read here, and so do Ctrl-A and Ctrl-E, to the two ends, and Alt with
-;; the arrows left and right, a word at a time. Ctrl-K cuts the rest of
-;; the line, and Ctrl-W the word before the cursor (issue #320). A click
-;; puts the cursor where it is (PLACED), and Ctrl-X and what types over
-;; what is highlighted take characters out (CUT). The arrows up and down
-;; are for a listener's line.
+;; is read here, and so do Ctrl-A and Ctrl-E, to the two ends, and Alt or
+;; Ctrl with the arrows left and right, a word at a time (issues #320 and
+;; #705). Ctrl-K cuts the rest of the line, and Ctrl-W the word before the
+;; cursor. A click puts the cursor where it is (PLACED), and Ctrl-X and
+;; what types over what is highlighted take characters out (CUT). The
+;; arrows up and down, with Ctrl or without, are for a listener's line.
 (defun read-text-line (terminal)
   (setf (terminal-thread terminal) (clara:current-thread)
         (terminal-reading terminal) t)
@@ -1610,11 +1610,14 @@
                                   (values typed 0))
                                  ((or (= code clara.input:+end+) (= code 5))
                                   (values typed (length typed)))
-                                 ((= code (+ clara.input:+alt+ clara.input:+left+))
+                                 ;; Ctrl with an arrow to the side moves by a word, as Alt does (issue #705).
+                                 ((or (= code (+ clara.input:+alt+ clara.input:+left+))
+                                      (= code (+ clara.input:+control+ clara.input:+left+)))
                                   (let ((to (word-start typed point)))
                                     (when to
                                       (values typed to))))
-                                 ((= code (+ clara.input:+alt+ clara.input:+right+))
+                                 ((or (= code (+ clara.input:+alt+ clara.input:+right+))
+                                      (= code (+ clara.input:+control+ clara.input:+right+)))
                                   (let ((to (word-end typed point)))
                                     (when to
                                       (values typed to))))
@@ -1627,13 +1630,14 @@
                                       (cut-out typed to point))))
                                  ((not listening)
                                   nil)
-                                 ((= code clara.input:+up+)
+                                 ((or (= code clara.input:+up+) (= code (+ clara.input:+control+ clara.input:+up+)))
                                   (unless asked
                                     (setq asked *history*))
                                   (let ((place (next-entry asked at 1 (if (= at -1) typed (cdr (assoc -1 left))))))
                                     (when place
                                       (goes-to place))))
-                                 ((and (= code clara.input:+down+) (>= at 0))
+                                 ((and (or (= code clara.input:+down+) (= code (+ clara.input:+control+ clara.input:+down+)))
+                                       (>= at 0))
                                   (goes-to (or (next-entry asked at -1 (cdr (assoc -1 left))) -1))))))
                        blanks))))
          ;; A line of the listener's is one that the next may go on from, and that the arrows bring back.
@@ -1964,6 +1968,43 @@
           (format t "error: ~A~%" condition))))))
 
 (clara.windows:define-application "REPL" #'repl)
+
+;;; The debugger of a thread in a window of its own (issue #454)
+;;;
+;;; An error that nothing handled in a thread that may have a debugger
+;;; (CLARA.LISTENER::RUN-DEBUGGED) opens a terminal for it, with the name
+;;; of the thread in its title, and the debugger reads and writes there
+;;; with the thread's restarts and the one that ends the thread, which is
+;;; what TOP, Ctrl-D and the close box do. The window goes when the
+;;; debugger is left. The ten variables of a prompt are the window's own.
+;;; With no window manager, or no window to be had, nothing is done, and
+;;; the error ends the thread.
+(defun window-debugger (condition)
+  (when (and (clara.windows:running-p) clara.listener::*thread-end*)
+    (let* ((thread (clara:current-thread))
+           (font (clara.windows:text-font))
+           (screen (clara.draw:screen))
+           (terminal (ignore-errors        ; as large as a REPL's window
+                      (open-terminal (format nil "Debugger: ~A" (clara:thread-name thread))
+                                     :columns (max 20 (min 80 (floor (- (clara.draw:surface-width screen) 48)
+                                                                     (clara.draw:cell-width font))))
+                                     :rows (max 4 (min 24 (floor (- (clara.draw:surface-height screen) 120)
+                                                                 (clara.draw:cell-height font))))
+                                     :font font
+                                     :close (lambda () (clara:destroy-thread thread))))))
+      (when terminal
+        (unwind-protect
+             (let* ((stream (terminal-stream terminal))
+                    (*debug-io* stream) (*query-io* stream) (*terminal-io* stream)
+                    (*standard-output* stream) (*standard-input* stream)
+                    (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil)
+                    (clara.listener:*debugger* t)
+                    (clara.listener::*top* clara.listener::*thread-end*)
+                    (clara.listener::*level* 0))
+               (invoke-debugger condition))
+          (clara.windows:close-window (terminal-window terminal)))))))
+
+(setq clara.listener::*window-debugger* #'window-debugger)
 
 ;;; The applications that come with the system, after the REPL in the
 ;;; launcher's list. Each is a file of its own among the system's, which

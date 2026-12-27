@@ -347,6 +347,16 @@ static const struct {
     { "\xc4\xbd", "\xc4\xbd" },
     { "\xf0\xaf\xa8\x9e", "\xf0\xaf\xa8\x9e" },
     { "\xc4\xb3", "\xc4\xb3" },
+    /* a name in which two characters come together under NFKC gets bars, as SBCL writes it (issue #700): an E and
+       the mark of an acute accent, an A with a dot below and then a circumflex, a kana and the mark of its voice,
+       and a syllable of Hangul and its last consonant. A mark at the start of a name gets none. A mark after a
+       character that it does not come together with gets bars here, and none in SBCL: an X and the acute accent */
+    { "e\xcc\x81", "|E\xcc\x81|" },
+    { "a\xcc\xa3\xcc\x82", "|A\xcc\xa3\xcc\x82|" },
+    { "\xe3\x81\x8b\xe3\x82\x99", "|\xe3\x81\x8b\xe3\x82\x99|" },
+    { "\xea\xb0\x80\xe1\x86\xa8", "|\xea\xb0\x80\xe1\x86\xa8|" },
+    { "\xcc\x81" "e", "\xcc\x81" "E" },
+    { "x\xcc\x81", "|X\xcc\x81|" },
     { "|#a|", "|#a|" },
     { "|a:b|", "|a:b|" },
     { "a\\:b", "|A:B|" },
@@ -1461,9 +1471,9 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
  * (CLARA:BACKTRACE), which are the calls of compiled functions: the
  * evaluator's answer is that there are none, and compiled code's is
  * another (compiled, below). The first is what a call is shown as: the
- * parameters as they are, the positional ones as far as they have a value,
- * the rest by its elements, and a keyword's behind its keyword once it has
- * one. The second is which calls there are, by the names of their
+ * parameters that the caller passed, as they are now, the rest by its
+ * elements, and a keyword's behind its keyword; a default that a
+ * parameter took is not shown (issue #457). The second is which calls there are, by the names of their
  * functions: through a function in C that calls one, in a function that
  * was called for a condition while the call that the condition came up in
  * is still there, for a function in C that failed and for arguments that
@@ -4287,7 +4297,7 @@ static const struct {
     const char *text, *printed;
 } compiled[] = {
     /* the calls of compiled functions are followed, each to the one that it came from */
-    { CALLS_SHOWN, "(((1) NIL (1 (1))) (2 (3 4) (1 2 3 4)) ((1 :B 2) (1 :B 2 :C (1 :B 2))) (3 (1 :B 4 :C 3)))" },
+    { CALLS_SHOWN, "(((1) NIL (1)) (2 (3 4) (1 2 3 4)) ((1) (1)) (3 (1 :B 4 :C 3)))" },
     { CALLS_NAMED, "((1 (NAMES INNER OUTER)) (NAMES NIL FAILING) (NAMES NIL MISUSED) (NAMES NIL))" },
     /* the compiler has expanded the whole text before the hook is bound */
     { HOOK_HEARD, "(8 1 (NIL NIL))" },
@@ -4379,6 +4389,9 @@ static const struct {
     { "(let ((code (clara.unsafe:compiled-function-code (compile nil '(lambda () 1))))) (setf (aref (aref code 0) 0) (+ 20 (ash 99 8))) (clara.unsafe:make-compiled-function code))",
       "error: the machine cannot run that code: an instruction jumps past the end" },
     { "(let ((code (clara.unsafe:compiled-function-code (compile nil '(lambda (x) x))))) (setf (aref code 9) 0) (clara.unsafe:make-compiled-function code))",
+      "error: the machine cannot run that code: it has more parameters than local variables" },
+    /* a function with &OPTIONAL or &KEY keeps a variable more, the word that says what a call passed (issue #457) */
+    { "(let ((code (clara.unsafe:compiled-function-code (compile nil '(lambda (x &optional y) (list x y)))))) (setf (aref code 9) 2) (clara.unsafe:make-compiled-function code))",
       "error: the machine cannot run that code: it has more parameters than local variables" },
     { "(let ((code (clara.unsafe:compiled-function-code (compile nil '(lambda (x) (lambda () x)))))) (clara.unsafe:make-compiled-function (aref (aref code 1) 0)))",
       "error: the machine cannot run that code: it closes over values, and here are none" },

@@ -77,7 +77,7 @@
            "DEFINE-APPLICATION" "INSTALL-APPLICATION" "UNLOAD-APPLICATION" "REMOVE-APPLICATION"
            "APPLICATIONS" "LAUNCH" "LOAD-APPLICATION" "PACKAGE-APPLICATION" "*APPLICATION-DIRECTORY*"
            "DEFINE-COMMAND" "REMOVE-COMMAND" "COMMANDS"
-           "MOVE-UP" "MOVE-DOWN" "UNFINISHED" "*FONT*" "*TEXT-FONT*" "TEXT-FONT" "CLIPBOARD" "HIGHLIGHT" "*HIGHLIGHT*"
+           "MOVE-UP" "MOVE-DOWN" "UNFINISHED" "*FONT*" "*TEXT-FONT*" "TEXT-FONT" "CLIPBOARD" "HIGHLIGHT" "*HIGHLIGHT*" "*SOUGHT*"
            "CARRY" "*CLOCK*" "DAY-AND-TIME" "REDRAW" "KEY-TYPED" "POINTER-MOVED" "WHEEL-TURNED" "*DOUBLE-CLICK*" "*CATEGORIES*"))
 (in-package "CLARA.WINDOWS")
 
@@ -189,6 +189,7 @@
                             ;   said like *FONT*. A window reads it as it opens: TEXT-FONT
 (defvar *clipboard* "")     ; the text that was cut or copied last, in whichever window: CLIPBOARD
 (defvar *highlight* (list 48 64 112)) ; what highlighted text stands on, its red, green and blue: HIGHLIGHT
+(defvar *sought* nil)       ; the text that was looked for last in a window of Emma, in whichever: a string, or NIL
 
 ;; Pixels, which are the screen's to say: made of colours by START.
 (defvar *desk* 0)   ; behind everything
@@ -1632,8 +1633,9 @@
       (error "there is no window manager to launch ~A with: (clara.windows:start) starts it"
              (application-name application)))
     (let* ((ready (clara:make-event (application-name application)))
-           (thread (clara:make-thread (lambda () (run-application application arguments ready))
-                                      :name (application-name application))))
+           (thread (let ((clara.listener::*program* t)) ; an error there has a debugger in a window (issue #454)
+                     (clara:make-thread (lambda () (run-application application arguments ready))
+                                        :name (application-name application)))))
       (clara:with-lock-held (*lock*)
         (setq *launched* (cons thread (remove-if-not #'clara:thread-alive-p *launched*)))
         (setf (application-threads application)
@@ -1709,7 +1711,8 @@
 ;;; it, and it opens no window that the launcher would know of.
 
 (defun run-command (command)
-  (clara:make-thread (cdr command) :name (car command)))
+  (let ((clara.listener::*program* t)) ; an error there has a debugger in a window (issue #454)
+    (clara:make-thread (cdr command) :name (car command))))
 
 ;; The command of that name, in letters of either case, or NIL.
 (defun find-command (name)
@@ -2022,7 +2025,7 @@
           ;; The thread looks whether it is the clock's before it does anything,
           ;; with the lock, so it finds itself here.
           (when *beat*
-            (setq *timekeeper* (clara:make-thread #'keep-time :name "clock"))))))
+            (setq *timekeeper* (clara::%own-thread #'keep-time :name "clock"))))))
     (when (and started *applications*)
       (launch (application-name (first-defined))))
     (running-p)))

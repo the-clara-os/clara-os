@@ -7164,39 +7164,57 @@
 ;; characters and the number of bytes. It is NIL before the first write.
 ;; Its item 9 is what the file system counted at that write. Its item 10
 ;; is the part of that which was written over since (issue #687), or NIL:
-;; for a stream of bytes a pair of the first byte and the byte after the
-;; last, and for a stream of characters a list of the first character,
-;; the same place in bytes, and the character after the last, which is
-;; NIL when the bytes after the part are no longer where they were, as
-;; when a character of two bytes went over one of one. A stream that has
-;; items 8 and 9 sends what is new only, from the first byte of item 10
-;; on, or from the end that the file has, and the file system writes the
-;; sectors of those bytes. A file system that cannot do that, or that
-;; finds another file than the stream left, says NIL, and the stream
-;; writes the file whole.
+;; for a stream of bytes a list of parts, each a pair of the first byte
+;; and the byte after the last, the last part first (issue #709), and for
+;; a stream of characters a list of the first character, the same place
+;; in bytes, and the character after the last, which is NIL when the
+;; bytes after the part are no longer where they were, as when a
+;; character of two bytes went over one of one. A stream that has items 8
+;; and 9 sends what is new only, from the first byte of item 10 on (each
+;; part of it, for a stream of bytes), or from the end that the file has,
+;; and the file system writes the sectors of those bytes. A file system
+;; that cannot do that, or that finds another file than the stream left,
+;; says NIL, and the stream writes the file whole.
 
 ;; The bytes of BUFFER up to BYTES go to the file of a name, of which it
-;; has KEPT: those from KEPT on, or from the first that OVER says, when a
-;; part of what the file has was written over. The value is what the file
+;; has KEPT: those from KEPT on, and each part that OVER says, when parts
+;; of what the file has were written over. The memory holds the sectors of
+;; each part after those of the part before it. The value is what the file
 ;; system counts then, or NIL when it added nothing.
 (defun %add-bytes (name buffer bytes kept stamp over)
   (let ((add (nth 11 %files)))
     (when (and add stamp)
-      (let* ((from (if over (car over) kept))
-             (to (if (and over (= bytes kept)) (cdr over) bytes))
-             (inside (mod from 512))
-             (pages (max 1 (floor (+ inside (- to from) 4095) 4096)))
+      (let* ((parts (append (reverse over) (if (or (null over) (> bytes kept)) (list (cons kept bytes)))))
+             (sectors (mapcar (lambda (part) (- (floor (+ (cdr part) 511) 512) (floor (car part) 512))) parts))
+             (pages (max 1 (floor (+ (* 512 (apply #'+ sectors)) 4095) 4096)))
              (memory (clara.unsafe:allocate-memory pages)))
         (unwind-protect
-             (progn
-               (do ((i from (1+ i))
-                    (at (+ memory inside) (1+ at)))
-                   ((= i to))
-                 (setf (clara.unsafe:memory-8 at) (char-code (char buffer i))))
+             (let ((base memory))
+               (dolist (part parts)
+                 (do ((i (car part) (1+ i))
+                      (at (+ base (mod (car part) 512)) (1+ at)))
+                     ((= i (cdr part)))
+                   (setf (clara.unsafe:memory-8 at) (char-code (char buffer i))))
+                 (setq base (+ base (* 512 (car sectors)))
+                       sectors (cdr sectors)))
                (if over
-                   (funcall add name memory bytes kept stamp from to)
+                   (funcall add name memory bytes kept stamp parts)
                    (funcall add name memory bytes kept stamp)))
           (clara.unsafe:free-memory memory pages))))))
+
+;; PARTS with the bytes from FROM up to TO in them as well: a part that
+;; they overlap or touch takes them in. PARTS is in the order of item 10.
+(defun %over-part (parts from to)
+  (let ((above nil))
+    (loop
+      (cond ((and parts (> (caar parts) to))
+             (setq above (cons (car parts) above)
+                   parts (cdr parts)))
+            ((and parts (>= (cdar parts) from))
+             (setq from (min from (caar parts))
+                   to (max to (cdar parts))
+                   parts (cdr parts)))
+            (t (return (revappend above (cons (cons from to) parts))))))))
 
 ;; The file of a stream of bytes gets what the stream holds.
 (defun %send-bytes (name state)
@@ -7292,13 +7310,17 @@
         (values "" name))))
 
 ;; The first directory of a volume, as the file system names it, when a
-;; name is that and nothing more: "2:/", or "2:". No directory lists it, so
-;; the file system is asked for the volumes that there are.
+;; name is that and nothing more: "2:/", or "2:", or the label of the
+;; volume, "WORK:" (issue #187), which gives "2:/" all the same. No
+;; directory lists it, so the file system is asked for the volumes that
+;; there are.
 (defun %volume-named (name)
   (let ((volumes (nth 6 %files)))
     (if volumes
         (dolist (volume (funcall volumes))
-          (if (string-equal (%plain-name name) (%plain-name (car volume)))
+          (if (or (string-equal (%plain-name name) (%plain-name (car volume)))
+                  (and (getf (cdr volume) :label)
+                       (string-equal (%plain-name name) (%string-append (getf (cdr volume) :label) ":"))))
               (return (car volume)))))))
 
 ;; The name of a file or of a directory as the file system has it, a
@@ -7972,13 +7994,10 @@
                      (and (>= byte 0) (< byte (ash 1 bits)))))
       (%type-error byte (%element-type state) "WRITE-BYTE writes integers of the type ~S to ~S, and ~S is not one"
                    (%element-type state) stream byte))
-    ;; A byte that goes over one which the file has: the part that was written over grows by it (%SEND-BYTES).
+    ;; A byte that goes over one which the file has: the parts that were written over take it in (%SEND-BYTES).
     (let ((kept (aref state 8)))
       (if (and kept (< at kept))
-          (let ((over (aref state 10)) (last (min end kept)))
-            (%set-aref state 10 (if over
-                                    (cons (min at (car over)) (max last (cdr over)))
-                                    (cons at last))))))
+          (%set-aref state 10 (%over-part (aref state 10) at (min end kept)))))
     (when (> end (length (aref state 4)))
       (let ((larger (%make-string (max 64 (* 2 end)) (code-char 0))))
         (replace larger (aref state 4) :end2 (aref state 5))
@@ -9971,8 +9990,8 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file provide-format provide-loop provide-entropy provide-debugger backtrace *time-zone*
-          read-as-written read-typed provide-pretty-printer with-standard-reader *module-provider-functions*
+          volumes copy-file copy-directory provide-format provide-loop provide-entropy provide-debugger backtrace
+          *time-zone* read-as-written read-typed provide-pretty-printer with-standard-reader *module-provider-functions*
           name-conflict resolve-conflict))
 
 ;; The functions that REQUIRE asks for a module that nothing provided and
@@ -10055,6 +10074,52 @@
                  "no disk has a file system that is known here")))
     (funcall copy from to)
     to))
+
+;; A directory of the name TO that holds what the directory FROM holds,
+;; with all that is in it, on the same volume or on another (issue #188).
+;; The names of all that is in FROM are taken first, and then TO and the
+;; directories in it are made and the files copied, a file at a time
+;; (COPY-FILE), and a machine that stops on the way has a part of it. FROM
+;; stays. A name that is taken is an error, and so is a TO in FROM itself
+;; or in a directory in it, as for RENAME-FILE: TO is held against FROM by
+;; their truenames, from the nearest directory of TO that is there. The
+;; name TO is returned, with a slash at its end.
+(defun copy-directory (from to)
+  (flet ((as-directory (name)
+           (let ((text (namestring name)))
+             (if (and (plusp (length text)) (char= (char text (1- (length text))) #\/))
+                 text
+                 (cl::%string-append text "/"))))
+         (directory-p (name)
+           (char= (char name (1- (length name))) #\/)))
+    (let* ((from (as-directory from)) (to (as-directory to)) (found (probe-file (cl::%plain-name from))) (names nil))
+      (cond ((null found) (error "there is no directory ~A" from))
+            ((pathname-name found) (error "~A is a file, and not a directory" (cl::%plain-name from)))
+            ((probe-file (cl::%plain-name to)) (error "there is ~A already" (cl::%plain-name to))))
+      (let ((above (cl::%plain-name to)) (there nil) (own (namestring found)))
+        (loop
+          (setq above (cl::%split-name (cl::%plain-name above))
+                there (and (plusp (length above)) (probe-file above)))
+          (if (or there (zerop (length above)))
+              (return)))
+        (setq there (if there (namestring there) ""))
+        (if (and (<= (length own) (length there)) (string-equal own there :end2 (length own)))
+            (error "~A is a directory, and cannot be copied into itself or into a directory in it"
+                   (cl::%plain-name from))))
+      (labels ((walk (part)
+                 (dolist (pathname (directory (cl::%string-append from part "*")))
+                   (let* ((name (namestring pathname))
+                          (slash (position #\/ name :from-end t :end (max 0 (1- (length name)))))
+                          (own (cl::%string-append part (subseq name (if slash (1+ slash) 0)))))
+                     (setq names (cons own names))
+                     (when (directory-p own)
+                       (walk own))))))
+        (walk ""))
+      (ensure-directories-exist to)
+      (dolist (name (reverse names) to)
+        (if (directory-p name)
+            (ensure-directories-exist (cl::%string-append to name))
+            (copy-file (cl::%string-append from name) (cl::%string-append to name)))))))
 
 ;; A compiler says that it is there: COMPILE makes a compiled function of a
 ;; LAMBDA form and a name, which may be NIL, LIST writes the instructions
@@ -10180,8 +10245,25 @@
   (fresh-line *error-output*)
   (format *error-output* "error in ~S: ~A~%" thread condition))
 
+;; What a new thread runs of the function that it was given: NIL for the
+;; function itself, or a function that makes what the thread runs of it.
+;; The debugger puts one here (lisp/listener.lisp, issue #454), which is
+;; asked in the thread that makes the new one.
+(defvar %thread-start nil)
+
 (defun make-thread (function &key name)
-  (%make-thread function name))
+  (%make-thread (if %thread-start (funcall %thread-start function) function) name))
+
+;; A thread that the system makes for itself: a driver's, the network's,
+;; the clock's, one of an application's own. %OWN is true while it is made,
+;; and %THREAD-START then leaves its function as it is, so it never stops
+;; in a debugger of its own, also when a form with the debugger on called
+;; the function that makes it (issue #454).
+(defvar %own nil)
+
+(defun %own-thread (function &key name)
+  (let ((%own t))
+    (make-thread function :name name)))
 
 ;; The lock is given back whichever way control leaves the body, also when
 ;; the thread is stopped in the middle of it.

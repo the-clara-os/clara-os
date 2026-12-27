@@ -72,6 +72,19 @@
 (defvar *top* nil)
 (defvar *level* 0)
 
+;; True in a thread while it makes the thread of a program: an application
+;; or a command of the launcher (issue #454, below).
+(defvar *program* nil)
+
+;; NIL, or the function of a condition that gives the thread that has it a
+;; debugger of its own (lisp/terminal.lisp).
+(defvar *window-debugger* nil)
+
+;; In a thread that runs inside RUN-DEBUGGED: the restart that ends it, and
+;; the error that it is in the debugger for.
+(defvar *thread-end* nil)
+(defvar *failure* nil)
+
 ;; That restart, when this thread is in a form of a listener's.
 (defun top ()
   (and *top* (find-restart *top*)))
@@ -84,6 +97,15 @@
   (when (or *debugger-hook* (and *debugger* (top)))
     (invoke-debugger condition)))
 
+;; What a listener does with Ctrl-C in a form, where the form stands at a
+;; safe point: the debugger has it when the listener is to have one, and
+;; otherwise it goes on, to be said, as before (issue #453). The debugger
+;; offers ABORT and no CONTINUE: the safe point has already said that the
+;; form is not to go on.
+(defun interrupted (condition)
+  (when (and *debugger* (top))
+    (invoke-debugger condition)))
+
 ;; The values of a form that was typed, in a list. Common Lisp keeps ten
 ;; variables for a prompt, and this is where they are set: - is the form
 ;; while it is evaluated, + ++ and +++ are the last three forms, * ** and
@@ -93,12 +115,14 @@
 ;; stopped in the debugger comes after the forms that were typed there.
 ;; This is a macro so that the listener has no call of its own between a
 ;; form and ANSWER: the debugger lists the calls that led to an error.
-(defmacro evaluated (form)
+;; AS, when it is there, is what is evaluated in the place of the form:
+;; the debugger's way of giving a form the variables of a call.
+(defmacro evaluated (form &optional (as nil given))
   (let ((typed (gensym)) (values (gensym)))
     `(let ((,typed ,form))
        (setq - ,typed)
        (unwind-protect
-            (let ((,values (multiple-value-list (eval ,typed))))
+            (let ((,values (multiple-value-list (eval ,(if given as typed)))))
               (setq /// // // / / ,values
                     *** ** ** * * (car ,values))
               ,values)
@@ -107,7 +131,8 @@
 ;; A form: evaluated, and its values printed, each on a line of its own.
 ;; An error is said and goes no further; so does a heap that is full, and
 ;; Ctrl-C, which are no errors and stop a computation all the same. T when
-;; the form went well.
+;; the form went well. With the debugger, an error and Ctrl-C stop there
+;; first.
 ;;
 ;; The restart ABORT is in force meanwhile, and gives the form up: for
 ;; (abort) in what was typed, for whoever chooses it in the debugger, and
@@ -119,7 +144,7 @@
   (let ((well nil))
     (restart-case
         (handler-case
-            (handler-bind ((error #'unhandled))
+            (handler-bind ((error #'unhandled) (clara:keyboard-interrupt #'interrupted))
               (let ((*top* (find-restart 'abort)) (*level* 0))
                 (dolist (value (evaluated form))
                   (fresh-line)
@@ -243,19 +268,22 @@
 ;;; It knows the calls that led to where it was entered (CLARA:BACKTRACE):
 ;;; which function was called with which arguments, the innermost call
 ;;; first, each with a number. One of them is the one that is looked at,
-;;; whose number the prompt begins with, and that is all that looking at
-;;; one is: a form is evaluated with what is bound, whichever call it is,
-;;; and knows none of a call's own variables.
+;;; whose number the prompt begins with. A form is evaluated with what is
+;;; bound, and with the variables of the call that is looked at by their
+;;; names: the compiler writes down the names of a function's variables by
+;;; their places, and the substrate reads and writes the variables of a
+;;; call by its place on the stack and theirs (issue #456).
 
 ;; The commands, by the names that they are typed with.
 (defvar *commands* '("HELP" "?" "ERROR" "RESTART" "TOPLEVEL" "TOP"
-                     "BACKTRACE" "DOWN" "D" "UP" "U" "FRAME" "F" "BOTTOM" "B" "PRINT" "P"))
+                     "BACKTRACE" "DOWN" "D" "UP" "U" "FRAME" "F" "BOTTOM" "B" "PRINT" "P" "LIST-LOCALS" "L"))
 
 (defvar *help*
   '("A form that is typed here is evaluated where the first one stopped, with"
-    "what that one had bound, and its values are written. A number or a name"
-    "that is typed by itself is one of these when it can be, and a name can be"
-    "shortened to any beginning of it that no other name begins with:"
+    "what that one had bound and with the variables of the call that is looked"
+    "at, and its values are written. A number or a name that is typed by itself"
+    "is one of these when it can be, and a name can be shortened to any"
+    "beginning of it that no other name begins with:"
     " a number       invokes the restart that has the number in the list"
     " a name         invokes the restart that has the name in the list"
     " RESTART n      invokes the restart of that number, or of that name"
@@ -268,6 +296,7 @@
     " FRAME n, F n   looks at the call that has the number n in that list"
     " BOTTOM, B      looks at the outermost call"
     " PRINT, P       writes the call that is looked at once more"
+    " LIST-LOCALS, L lists the variables of the call that is looked at"
     " TOPLEVEL, TOP  gives up what was typed first: back to the listener"
     " HELP, ?        says this"
     "The first number in the prompt is the call that is looked at, 0 for the"
@@ -277,9 +306,11 @@
 ;; While a thread is in a debugger: the calls that led there, the innermost
 ;; first, each a list of a function and its arguments (CLARA:BACKTRACE),
 ;; and the place in that list of the one that is looked at. A call's
-;; number is its place.
+;; number is its place. *PLACES* has where each of those calls is on the
+;; stack, in the same order, for its variables.
 (defvar *frames* nil)
 (defvar *frame* 0)
+(defvar *places* nil)
 
 ;; A call is shown in no more characters than this, and three dots when it
 ;; was more: what an argument holds can be most of the world.
@@ -368,9 +399,13 @@
 ;; from the call in which the condition came up, or which called BREAK or
 ;; INVOKE-DEBUGGER. What lies between that call and this one is the
 ;; debugger's own way in and is left out, and so is the function by which
-;; a listener sends an error here (UNHANDLED).
+;; a listener sends an error or Ctrl-C here (UNHANDLED, INTERRUPTED), and
+;; those by which an error of a thread comes to a window of its own
+;; (THREAD-FAILED, *WINDOW-DEBUGGER*).
+;; The second value is where each of those calls is (*PLACES*).
 (defun calls ()
-  (let ((calls (clara:backtrace)) (entered nil))
+  (let* ((calls (clara:backtrace)) (all (length calls)) (entered nil)
+         (places #+clara (cl::%call-places) #-clara (clara::host-call-places)))
     (do ((rest calls (cdr rest)))
         ((null rest))
       (let ((function (car (car rest))))
@@ -385,10 +420,75 @@
                (setq entered (cdr rest))))))
     (setq calls (or entered calls))
     (loop
-      (unless (and calls (eq (car (car calls)) #'unhandled))
+      (unless (and calls (member (car (car calls)) (list #'unhandled #'interrupted #'thread-failed *window-debugger*)))
         (return))
       (setq calls (cdr calls)))
-    calls))
+    (values calls (nthcdr (- all (length calls)) places))))
+
+;;; The variables of a call, through the substrate (vm.c). Under SBCL a
+;;; test makes the calls up, and their variables (lisp/host/clara.lisp).
+;;; CALLS asks for the places itself, since a function of its own between
+;;; it and the substrate would be one call more there.
+
+;; The variables of the call at PLACE, each as (name . number), in the
+;; order of their numbers.
+(defun call-variables (place)
+  (and place
+       #+clara (cl::%call-variables place)
+       #-clara (clara::host-call-variables place)))
+
+;; What a variable of a call holds. A variable that has no value yet is
+;; unbound to a form, as it is to the function.
+(defun call-variable (place number name)
+  (multiple-value-bind (value bound)
+      #+clara (cl::%call-variable place number)
+      #-clara (clara::host-call-variable place number)
+    (unless bound
+      (error 'unbound-variable :name name))
+    value))
+
+(defun (setf call-variable) (value place number name)
+  (declare (ignore name))
+  #+clara (cl::%set-call-variable place number value)
+  #-clara (clara::host-set-call-variable place number value))
+
+;; A form as the debugger evaluates it: inside a SYMBOL-MACROLET where the
+;; name of each variable of the call that is looked at stands for that
+;; variable, to read it and to set it. Of two variables with one name the
+;; later one is meant, which is the binding made last. A name that is a
+;; special variable or a constant now is left as it is.
+(defun in-call (form)
+  (let ((place (nth *frame* *places*)) (macros nil))
+    (dolist (entry (reverse (call-variables place)))
+      (let ((name (car entry)))
+        (unless (or (clara:variable-kind name) (assoc name macros))
+          (push (list name (list 'call-variable (list 'quote place) (cdr entry) (list 'quote name))) macros))))
+    (if macros
+        (list 'symbol-macrolet macros form)
+        form)))
+
+;; The variables of the call that is looked at, each on a line of its own
+;; with what it holds, in the order of their places.
+(defun say-variables (stream)
+  (let ((place (nth *frame* *places*)))
+    (cond ((null (nth *frame* *frames*))
+           (write-line "There is no call to look at." stream))
+          ((null (call-variables place))
+           (write-line "The call has no variables with names." stream))
+          (t
+           (dolist (entry (call-variables place))
+             (let ((text (multiple-value-bind (value bound)
+                             #+clara (cl::%call-variable place (cdr entry))
+                             #-clara (clara::host-call-variable place (cdr entry))
+                           (if bound
+                               (concatenate 'string (written (car entry)) " = " (written value))
+                               (concatenate 'string (written (car entry)) " has no value yet")))))
+               (when (> (length text) *width*)
+                 (setq text (concatenate 'string (subseq text 0 *width*) "...")))
+               (dotimes (i (length text))
+                 (when (char= (char text i) #\Newline)
+                   (setf (char text i) #\Space)))
+               (write-line text stream)))))))
 
 ;; The name that the function of a call is shown by: its own, and for a
 ;; function that has none what stands between "#<FUNCTION " and ">" where
@@ -551,6 +651,8 @@
            (look-at which "There is no such frame." stream)))
         ((member name '("PRINT" "P") :test #'string=)
          (look-at *frame* "There is no call to look at." stream))
+        ((member name '("LIST-LOCALS" "L") :test #'string=)
+         (say-variables stream))
         (t
          (invoke-restart *top*)))
   start)
@@ -582,7 +684,7 @@
                 (handler-case
                     (handler-bind ((error #'unhandled))
                       (cond ((null what)
-                             (dolist (value (evaluated form))
+                             (dolist (value (evaluated form (in-call form)))
                                (fresh-line stream)
                                (prin1 value stream))
                              (setq well t))
@@ -617,12 +719,14 @@
 (defun debugger (condition)
   (when (and *debugger* (top))
     (let* ((*level* (1+ *level*))
-           (*frames* (calls))
+           (*frames* nil)
+           (*places* nil)
            (*frame* 0)
            (stream *debug-io*)
            (restarts (handler-case (compute-restarts condition)
                        (error () nil)))
            (text "") (given (list nil)))
+      (multiple-value-setq (*frames* *places*) (calls))
       (announce condition restarts stream)
       (say-call stream)
       (loop
@@ -651,5 +755,53 @@
                 (t
                  (setq text (obey (concatenate 'string text line (string #\Newline))
                                   given condition restarts stream)))))))))
+
+;;; The debugger of a thread that is not at a prompt (issue #454)
+;;;
+;;; A thread that a form of a listener's makes while the debugger is on,
+;;; and the thread of an application or of a command of the launcher
+;;; (lisp/windows.lisp binds *PROGRAM* for those), runs its function inside
+;;; RUN-DEBUGGED. An error that nothing in the thread handles goes to the
+;;; function in *WINDOW-DEBUGGER* there, before anything is left: with a
+;;; window manager, that opens a window of the debugger's own for the
+;;; thread (lisp/terminal.lisp), and the thread waits in it with its
+;;; restarts and with one more, which ends it. Without a window manager it
+;;; returns, and the error ends the thread as before. A thread that the
+;;; system makes for itself, a driver's, the clock's, the network's, is
+;;; made with CLARA::OWN-THREAD (lisp/boot.lisp) and runs as it did.
+
+;; What a new thread runs, asked in the thread that makes it
+;; (CLARA::%THREAD-START, lisp/boot.lisp).
+(defun thread-start (function)
+  (if (and (not clara::%own) (or *program* (and *debugger* (top))))
+      (lambda () (run-debugged function))
+      function))
+
+;; An error that nothing in the thread handled, where it was signalled.
+(defun thread-failed (condition)
+  (when *window-debugger*
+    (setq *failure* condition)
+    (funcall *window-debugger* condition)))
+
+;; The function of a thread, with the restart that ends the thread: the
+;; error that the thread was in the debugger for comes up again outside,
+;; and ends the thread as it would have, said on the console, for whoever
+;; joins the thread. A thread that ends this way without an error simply
+;; ends.
+(defun run-debugged (function)
+  (let ((*failure* nil))
+    (restart-case
+        (let ((*thread-end* (find-restart 'abort)))
+          (handler-bind ((error #'thread-failed))
+            (return-from run-debugged (funcall function))))
+      (abort ()
+        :report "End the thread."
+        ;; Shown only for the error that the thread is in the debugger for: a listener in the thread,
+        ;; the REPL's, lists its own restarts as before.
+        :test (lambda (condition) (or (null condition) (eq condition *failure*)))
+        (when *failure*
+          (error *failure*))))))
+
+(setq clara::%thread-start #'thread-start)
 
 (clara:provide-debugger #'debugger)

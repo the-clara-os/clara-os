@@ -349,6 +349,13 @@
         (loop for (key) on more by #'cddr
               do (unless (or (find key keys) (eq key :allow-other-keys))
                    (fail 'compiled-program-error "~S does not take the keyword argument ~S" title key)))))
+    ;; which of the parameters the call passed, in the slot after them (issue #457)
+    (when (or (plusp (aref code 5)) keys)
+      (let ((word (min (length arguments) positional)))
+        (dotimes (i (min (length keys) 45))
+          (unless (eq (aref locals (+ next i)) +unsupplied+)
+            (setq word (logior word (ash 1 (+ 16 i))))))
+        (setf (aref locals (+ next (length keys))) word)))
     (unwind-protect
          (multiple-value-bind (kind values) (execute frame 0)
            (unless (eq kind +return+)
@@ -359,7 +366,7 @@
 (in-package "CLARA.UNSAFE")
 
 (defun make-compiled-function (code)
-  (unless (and (vectorp code) (= (length code) 13) (eql (aref code 11) 0))
+  (unless (and (vectorp code) (= (length code) 14) (eql (aref code 11) 0))
     (error "~S is not code that the machine can run" code))
   (clara.host::make-function code nil))
 
@@ -381,7 +388,7 @@
         :tag-cons 1 :tag-object 5 :type-vector 4 :unbound 15 :hidden 2))
 
 (defun install-native-code (code words hidden)
-  (unless (and (vectorp code) (= (length code) 13) (null (aref code 12)))
+  (unless (and (vectorp code) (= (length code) 14) (null (aref code 12)))
     (error "~S is not code that can be given code for the processor" code))
   (unless (and (vectorp words) (> (length words) 5) (every (lambda (word) (typep word '(unsigned-byte 32))) words))
     (error "~S is not the words of code for the processor" words))

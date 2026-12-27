@@ -229,7 +229,7 @@
                  (done-to how) (clara.windows:window-title (car (car held))) (cdr (car held))
                  (if (cdr held) (format nil ", and ~D more have something too" (length (cdr held))) "")))))
     (setq *leaving* how))
-  (ignore-errors (clara:join-thread (clara:make-thread (lambda () (finish how save)) :name "shutting down")))
+  (ignore-errors (clara:join-thread (clara::%own-thread (lambda () (finish how save)) :name "shutting down")))
   nil)
 
 ;; The machine is shut down: asked whether anything would be lost, saved,
@@ -1223,7 +1223,7 @@
 (defun load-home-file (file &optional new)
   (let* ((name (home-file file)) (had (and new (or (known file) "")))
          (done (clara:make-event "loaded")) (count 0) (failed nil) (text nil) (ended nil)
-         (thread (clara:make-thread
+         (thread (clara::%own-thread
                   (lambda ()
                     (unwind-protect
                          (multiple-value-bind (went not read) (load-forms name had)
@@ -1992,7 +1992,7 @@
       (format t "system: ~A~%" condition)))
   (when (and *watcher* (clara:thread-alive-p *watcher*))
     (clara:destroy-thread *watcher*))
-  (setq *watcher* (clara:make-thread #'watch-button :name "power button"))
+  (setq *watcher* (clara::%own-thread #'watch-button :name "power button"))
   nil)
 
 (setq clara.listener:*record* #'record)
