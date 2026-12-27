@@ -563,3 +563,4 @@ Infrastructure, done:
 - **Ctrl-C stops a form in the debugger** (2026-12-26, version 0.0.398).
 - **A thread that fails waits in a debugger window** (2026-12-26, version 0.0.399).
 - **The rules files in the new voice** (2026-12-26, issue #712; the system is as it was).
+- **DESIGN.md compared with the code** (2026-12-26, issue #711; the system is as it was).

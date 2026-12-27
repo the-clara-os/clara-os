@@ -43,6 +43,8 @@ Read the section of a part in `DESIGN.md` and its rules file before you change t
 - Read `docs/rules/website.md` before you change the manual, the website or a document.
 - When a pull request makes a decision, write it in the section of its part in `DESIGN.md`. Change the
   bullet that the decision replaces. Do not add a section for the pull request.
+- When a bullet of `DESIGN.md` differs from the code that you read, correct the bullet in the same pull
+  request.
 - When you learn a rule, add it to the file of its part. Add it to this file only if it holds in each
   session.
 - A rule in `docs/rules/` is one bullet under the heading of its topic. It starts with the rule in a few

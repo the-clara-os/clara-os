@@ -253,7 +253,7 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 ### The collector
 
 - The collector marks and sweeps from `lisp_roots` and the evaluator stacks (kernel/lisp/heap.c).
-- It is precise: every word after a header is a value, except in a string.
+- It is precise: every word after a header is a value, except in a string, a double float and a bignum.
 - It does not move objects.
 - The collector runs while no other Lisp thread runs.
 - The collector runs only at safe points, so C code keeps objects in local variables between them.
@@ -348,7 +348,8 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 ### The evaluator
 
 - The interpreter walks the lists of the reader (kernel/lisp/eval.c). The special forms are a table in C.
-- A function object has four kinds: C function, special operator, closure, macro. C kinds hold a table place.
+- A function object has five kinds: C function, special operator, closure, macro, compiled function.
+  C kinds hold a table place.
 - An environment of the evaluator is a heap chain of vector frames. A closure keeps its chain.
 - A special variable has its value in the symbol. A binding saves the old value on a stack of bindings.
 - A non-local exit sets a mark and returns through every C frame. There is no setjmp.
@@ -395,7 +396,7 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - `attend` sets the word again on its returns for a keyboard interrupt or a stop, while
   `lisp_collecting_every` (kernel/lisp/heap.c) holds.
 - `lisp_break_point` (kernel/lisp/eval.c) is the part of a safe point that a sum can come to.
-- At a break point the thread stops or is interrupted, but no other thread runs and nothing is collected.
+- At a break point the thread stops or is interrupted, and another thread can run, but nothing is collected.
 - The reason: a sum holds objects that the collector does not know of.
 - `lisp_thread_told` (kernel/lisp/thread.c) is that part of `lisp_thread_safe_point`, taken out.
 
@@ -469,7 +470,7 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
   addresses.
 - A routine in entry.S calls native code directly when no safe point waits. The pushed arguments become the
   callee's locals.
-- A function object has an `entry` word, so a function is five words.
+- A function object has an `entry` word and a `structure` word, so a function is six words.
 - One register holds the address of `lisp_machine`: stack top, exit, safe-point word, count of values, then
   the called functions.
 - `clara.unsafe:native-layout` gives the translator the offsets, so they are written once, in C.
@@ -521,8 +522,8 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - The nine special operators here that are macros in the standard have a MACRO-FUNCTION and are false.
 - PROGV and LOAD-TIME-VALUE are macros here and true by name. DECLARE is false by name.
 - LOAD-TIME-VALUE expands to `(quote value)`, with the EVAL of the form at expansion.
-- Walked code evaluates the LOAD-TIME-VALUE form at each call, because the evaluator expands a macro at every
-  call.
+- Walked code evaluates the LOAD-TIME-VALUE form at the first call only, because the evaluator expands a
+  macro call once and keeps the expansion.
 - PROGV is a macro over `%PROGV`, in C, with a closure of the body. So no special form is needed.
 - PROG is a macro: `(block nil (let bindings declarations (tagbody forms)))`, with `%split-body`.
 - PROG2 is `(progn first (prog1 second forms))`.
@@ -562,7 +563,8 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - `(name :MACRO . function)` is a MACROLET macro. `(name :SYMBOL-MACRO . form)` is a symbol macro. Other
   entries are functions or variables.
 - The first entry with a name is the one in sight.
-- The evaluator makes one only when a parameter after `&environment` asks (`lisp_environment`).
+- The evaluator makes one (`lisp_environment`) for a parameter after `&environment`, for a macro that the
+  compiler made, and for a call of a hook other than FUNCALL.
 - The compiler hands its two lists with every macro that it expands (`environment`, lisp/compiler.lisp).
 - `expand` puts the environment under the arguments of an evaluated macro, and `bind` reads it there.
 - An environment knows only macros, symbol macros and what hides them. It prints as `#<ENVIRONMENT {...}>`.
@@ -734,8 +736,8 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
   `%given`).
 - APPLY accepts a `#'name` whose writer is `(setf name)` or a short DEFSETF. An expander or a long DEFSETF is
   an error.
-- `%psetq` makes the expansion of PSETF. For each pair it binds the temporary variables of the place, then
-  the new value. The writes come after all the pairs.
+- `%psetq` makes the expansion of PSETQ. It binds a temporary variable to the new value of each pair,
+  then one SETQ writes them all.
 - `%psetq` uses a loop of TAGBODY, not DO, because DO expands into PSETQ.
 - `%place-name-p` finds a symbol macro. PSETQ with only ordinary variables stays a form of SETQ on temporary
   variables.
@@ -824,16 +826,17 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - lisp/boot.lisp finds the reader of the text through CLARA:PROVIDE-COMPILER.
 - `defined_text` (kernel/lisp/eval.c) calls `%DEFINED-TEXT` for DEFVAR, DEFPARAMETER and DEFCONSTANT with a
   text.
-- `body_text` finds the text of a DEFMACRO. The compiler does the same with `*defined-text*`.
+- `body_text` finds the text of a DEFMACRO. The compiler finds it with `body-text` and gives it to the
+  function that expands.
 - Before the system loads lisp/clos.lisp, it keeps no text. `%DEFINED-TEXT` asks if `(setf documentation)` is
   there.
 - A DEFMACRO with no text takes the first text away, as for DEFUN.
 
 ### The self-test
 
-- A kernel runs the self-test texts at each boot.
-- The self-test has two tables (kernel/lisp/lisp.c). The evaluator runs `evaluations` in a world with
-  lisp/boot.lisp alone.
+- A kernel runs the self-test texts at each boot that makes a new world, and not at a boot from an image.
+- The self-test has two main tables and three small ones (kernel/lisp/lisp.c). The evaluator runs
+  `evaluations` in a world with lisp/boot.lisp alone.
 - Compiled code runs `evaluations` again. `compilations` waits for the compiler.
 - A text that calls lisp/boot.lisp functions and asks nothing new of the evaluator goes in the compiler's
   table.
@@ -871,13 +874,13 @@ lisp/pprint.lisp.
 ### Tokens, integers and ratios
 
 - The reader keeps a token in 255 characters of its own, and then in the heap.
-- `longer` (kernel/lisp/read.c) makes a string with two times the room and copies the token. The reader holds
-  the string where the collector finds it.
+- `longer` (kernel/lisp/read.c) makes a string with two times the room and copies the token. Nothing
+  collects before the token becomes a symbol or a number.
 - The size of the reader's record does not change. `lisp_reader_init` points the token at the room in the
   record.
 - `read_long_number` (read.c) reads a long integer or a ratio into `lisp_integer_read`.
 - `#x`, `#o`, `#b` and `#nR` read long integers too.
-- The printer gets the digits of an integer from `lisp_integer_digits`.
+- The printer gets the digits of a bignum from `lisp_integer_put`.
 - A ratio reads in the integer base, in lowest terms: `2/4` is 1/2. `1/0` is a READER-ERROR, as in SBCL
   2.6.10.
 - A token of ratio form, `1/2`, is a ratio.
@@ -988,7 +991,7 @@ lisp/pprint.lisp.
   that character from its stream.
 - With `:preserve-whitespace` it stops at the end of the form.
 - `:start` and `:end` are places in the string, in characters, and the reader sees only the text between them.
-- The C function behind it takes up to five arguments. With two it answers as before, since a world that an
+- The C function behind it takes up to seven arguments. With two it answers as before, since a world that an
   older kernel saved calls it so.
 - `CLARA:READ-AS-WRITTEN` reads as READ does and has Lisp run for nothing.
 - Where `#.form` stands it gives the form, and for a `#S(...)` the list. Its third value says whether there
@@ -1000,7 +1003,7 @@ lisp/pprint.lisp.
 
 - READ-FROM-STRING passes over a form while `*READ-SUPPRESS*` is true.
 - It then gives NIL and where the form ends (`r->passing`, kernel/lisp/read.c).
-- Only READ-FROM-STRING asks the variable. CLARA:READ-TYPED, LOAD and CLARA:READ-AS-WRITTEN do not.
+- READ-FROM-STRING and READ ask the variable. CLARA:READ-TYPED, LOAD and CLARA:READ-AS-WRITTEN do not.
 - ClaraOS differs from Common Lisp here, where everything that reads asks it.
 - The reason: the system's readers go through `/home/defined.lisp` at every definition. A prompt that still
   listens is how the variable is set back.
@@ -1035,7 +1038,7 @@ lisp/pprint.lisp.
 - A form that changes the case changes it for the forms after it. SBCL asks at every name, also inside the
   same form.
 - `read_token` makes capitals, which a number is read by under any readtable.
-- `read_token` notes each unescaped letter and its case in two rows of bits.
+- `read_token` notes each unescaped letter and its case in a byte for each character.
 - `letters_as_asked` gives a symbol's name its letters as the readtable wants, just before the symbol is made.
 - A number, a character after `#\` and the digits after `#x` do not ask the readtable.
 - Under `:INVERT` the whole token is one name, the package before a colon too. `cl:car` reads as `CL:CAR`.
@@ -1052,7 +1055,7 @@ lisp/pprint.lisp.
 
 ### Macro characters
 
-- The six macro character functions are there, and SET-SYNTAX-FROM-CHAR.
+- The five macro character functions are there, and SET-SYNTAX-FROM-CHAR.
 - The reader in C asks the readtable at every character, because the kernel reads its files before Lisp is
   there.
 - `meaning_under` gives the syntax of a character. `skip`, `read_token`, `read_string` and `read_item` ask it.
@@ -1109,7 +1112,7 @@ lisp/pprint.lisp.
 
 - The printer writes text that reads back as the same object, with a package prefix, bars, and `'x`.
 - The printer writes a stream as `#<KIND {address}>`.
-- kernel/lisp/print.c knows the stream structure by its name and its eleven slots, and reads the ninth and the
+- kernel/lisp/print.c knows the stream structure by its name and its twelve slots, and reads the ninth and the
   tenth. The two change together.
 - No object changed in memory, so `FORMAT` in image.c stays.
 - An instance prints as `#<ACCOUNT {40000012A458}>`, its class and its hexadecimal address, as SBCL does.
@@ -1128,7 +1131,7 @@ lisp/pprint.lisp.
   its text.
 - PRIN1-TO-STRING, PRINC-TO-STRING and FORMAT do this. A substrate error prints
   `#<STANDARD-OBJECT {40000012A458}>`.
-- The marked types are the six of lisp/clos.lisp and each structure type with a PRINT-OBJECT method.
+- The marked types are the five of lisp/clos.lisp and each structure type with a PRINT-OBJECT method.
 - A PRINT-OBJECT method for a condition type marks it. Subtypes follow by the parents that DEFINE-CONDITION
   keeps.
 - A method for STRUCTURE-OBJECT marks all structures, FUNCTION all functions, T both and all conditions.
@@ -1266,7 +1269,7 @@ lisp/pprint.lisp.
   from the outside with a table of its own.
 - The table of one call stays in `%plain` at the top level, in FORMAT in C before lisp/format.lisp loads, and
   in a heap with no room for a record.
-- `*PRINT-CIRCLE*` true costs a second pass over every object with parts, and a table of 64 words or more.
+- `*PRINT-CIRCLE*` true costs a second pass over every object with parts, and a table of 96 words or more.
 - A number, a string or a symbol alone costs no second pass.
 
 ### `*PRINT-CIRCLE*`: the labels
@@ -1362,8 +1365,8 @@ lisp/pprint.lisp.
 
 ### FORMAT for numbers with a fraction
 
-- FORMAT's `~F`, `~E`, `~G` and `~$` follow SBCL 2.6.10. The digits come from CLARA:FLOAT-TO-DIGITS in
-  kernel/lisp/float.c, and lisp/format.lisp makes the text.
+- FORMAT's `~F`, `~E`, `~G` and `~$` follow SBCL 2.6.10. The digits come from CLARA:FLOAT-TO-DIGITS, a
+  primitive of kernel/lisp/builtin.c on float.c, and lisp/format.lisp makes the text.
 - `~F` stays as SBCL writes it, to the character.
 - When the field is too narrow for a digit on each side of the point, ClaraOS writes the digits that go in, as
   SBCL does.
@@ -1380,8 +1383,8 @@ lisp/pprint.lisp.
 - FORMAT passes whether a stream is at the start of a line (`%stream-fresh`) on to `~&`.
 - For `~T` and `~:;` the file counts what it wrote since the last new line.
 - The line that the call began in has the characters that the stream had there before (`%STREAM-COLUMN`).
-- A column in a FORMATTER function is counted from where its text begins, as for a `~T` of FORMAT.
-- `(format nil "ab~?" (formatter "~5tc") nil)` is `"ab     c"` here and `"ab   c"` under SBCL.
+- A column in a FORMATTER function is counted from the start of the line, as for a `~T` of FORMAT.
+- `(format nil "ab~?" (formatter "~5tc") nil)` is `"ab   c"` here, as under SBCL.
 
 ### A function as a control string
 
@@ -1449,7 +1452,8 @@ kernel/lisp/symbol.c.
 - CHAR-NAME and NAME-CHAR use the reader's table `lisp_character_names` (kernel/lisp/read.c), which the
   printer also uses.
 - An unnamed control character is `U+` and its code.
-- A graphic character has no name: `(char-name #\a)` is NIL. SBCL gives `"LATIN_SMALL_LETTER_A"`.
+- A standard graphic character has its Unicode name, as in SBCL: `(char-name #\a)` is
+  `"LATIN_SMALL_LETTER_A"`. Any other graphic character has no name.
 - NAME-CHAR takes any case, and a symbol or character for the string. An unknown name gives NIL.
 
 ### Strings
@@ -1458,7 +1462,7 @@ kernel/lisp/symbol.c.
 - Every C function that takes a string calls `lisp_plain` first. For a string that is not simple, it makes a
   simple string of the characters that count.
 - `p_string` gives each string as it is. `%name-string` gives a simple string for a name.
-- The 24 places in lisp/boot.lisp that make a symbol, a package or a file name from a designator call
+- The 23 places in lisp/boot.lisp that make a symbol, a package or a file name from a designator call
   `%name-string`.
 - STRING-TRIM, STRING-LEFT-TRIM and STRING-RIGHT-TRIM are one function, `%trim` in lisp/boot.lisp. The bag is
   a list, a string or a vector.
@@ -1470,7 +1474,7 @@ kernel/lisp/symbol.c.
 - `%stringy` refuses a wrong argument in the name of the function.
 - A word is a run of ASCII letters and digits. The first character of the part begins a word, as in SBCL.
 - An NSTRING function takes only a string.
-- A part that the string lacks is an error from `%part-end`, but no TYPE-ERROR. SBCL signals a TYPE-ERROR.
+- A part that the string lacks is a TYPE-ERROR from `%part-end`, as in SBCL.
 
 ### Comparisons of strings
 
@@ -1524,7 +1528,7 @@ kernel/lisp/symbol.c.
 - COMPLEMENT and CONSTANTLY are there, because the suite's tests of lists call them.
 - LIST-LENGTH and REALP are there.
 - The list functions are in lisp/boot.lisp, under Lists.
-- `%subst` serves SUBST and its five relations, `%sublis` the two SUBLISes, `%assoc` seven of the eight
+- `%subst` serves SUBST and its five relations, `%sublis` the two SUBLISes, `%assoc` five of the six
   association functions, and `%those` the four set functions.
 - MEMBER and ASSOC keep loops of their own, because the system calls them often.
 - A tree is walked in a loop along its CDRs, and the functions call themselves only for a CAR.
@@ -1540,7 +1544,8 @@ kernel/lisp/symbol.c.
   standard promises none.
 - A set function hands the test an element of the first list, then one of the second.
 - SUBLIS hands the test what KEY made of the subtree, then the key from the association list, as SBCL does.
-- `(butlast '(1 2 . 3) 0)` is `(1 2)` here, because BUTLAST is LDIFF of LAST. SBCL answers `(1 2 . 3)`.
+- `(butlast '(1 2 . 3) 0)` is `(1 2)` here, because BUTLAST copies the elements and drops what the list ends
+  in. SBCL answers `(1 2 . 3)`.
 - What is no list is a TYPE-ERROR that names LIST.
 - A count below zero is a TYPE-ERROR that names `(INTEGER 0)`.
 - `:test` together with `:test-not` is an error, as for the sequence functions and in SBCL.
@@ -1613,8 +1618,8 @@ kernel/lisp/symbol.c.
 - FIND, POSITION and COUNT with their -IF and -IF-NOT, SEARCH, SUBSEQ, MAP and MAP-INTO go through `%none`.
 - The condition is a TYPE-ERROR with SEQUENCE for its type.
 - The words are the same for all: `FIND takes a list, a string or a vector, and 5 is none`.
-- A wrong `:start` or `:end` stays a plain error from every one of them. SBCL has two kinds of condition for
-  it.
+- A wrong `:start` or `:end` is a TYPE-ERROR (`%no-part`) from every one of them. SBCL has two kinds of
+  condition for it.
 - A refusal's TYPE-ERROR is made without MAKE-CONDITION (`%type-error`).
 - It is the condition that `(error 'simple-type-error :datum ... :expected-type ... :format-control ...
   :format-arguments ...)` makes, with its four slots and words.
@@ -1765,7 +1770,8 @@ kernel/lisp/symbol.c.
   way.
 - EQL and EQUAL say yes of two complex numbers whose parts are EQL.
 - EQUALP compares complex numbers as `=` does, so `#C(1 2)` and `#C(1.0 2.0)` are the same there.
-- A complex number hashes by its two parts. One whose imaginary part is zero hashes as its real part.
+- A complex number hashes by its two parts. In an EQUALP table one whose imaginary part is zero hashes as
+  its real part.
 - `tables_equalp` (kernel/lisp/builtin.c) compares two hash tables. It asks the second table for each key of
   the first one, and EQUALP compares the values.
 - An instance is a structure in the kernel. EQUALP stops at a structure whose class is a STANDARD-OBJECT and
@@ -1899,7 +1905,8 @@ kernel/lisp/symbol.c.
 ### The symbols of COMMON-LISP
 
 - lisp/boot.lisp exports VARIABLE, TYPE, STRUCTURE and COMPILER-MACRO from COMMON-LISP.
-- The names of the slots of `%ARRAY` are internal symbols, not external symbols of COMMON-LISP.
+- The names of the slots of `%ARRAY` are internal symbols of COMMON-LISP, except FILL-POINTER, which
+  COMMON-LISP exports.
 - A file that the world loads before lisp/clos.lisp must not use a name that lisp/clos.lisp exports from
   COMMON-LISP. The kernel stops with the conflict.
 
@@ -1914,7 +1921,8 @@ kernel/lisp/symbol.c.
   WITH-PACKAGE-ITERATOR, so the file loads under SBCL.
 - PRESENT-SYMBOLS are the internal and external symbols, without inherited ones.
 - A type gives the start value of a number.
-- `pass-type` reads `of-type` and a type, or `fixnum`, `float`, `t` and `nil` with no `of-type`.
+- `pass-type` reads `of-type` and a type, or `t`, `fixnum`, `float`, `integer`, `number`, `real`,
+  `single-float` and `double-float` with no `of-type`.
 - `zero-of` knows a type by its name, or by the first name of a list. It gives 0, 0.0, 0.0d0, or NIL for all
   other types.
 - LOOP does not compare a value with a type. A type declaration has no effect in ClaraOS. SBCL declares the
@@ -2028,7 +2036,8 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
   value.
 - SETF finds them by the property `%deposits`: DPB for LDB, DEPOSIT-FIELD for MASK-FIELD.
 - INCF, ROTATEF, SHIFTF and PSETF use `%place`.
-- The reason for a branch in SETF: DEFINE-SETF-EXPANDER is not there.
+- SETF keeps a branch of its own for LDB and MASK-FIELD (`%field-place-p`). DEFINE-SETF-EXPANDER is there
+  as well.
 - The place inside LDB can be a GETF.
 
 ### PARSE-INTEGER
@@ -2146,7 +2155,7 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
 - ASIN, ACOS, ATAN, SINH, COSH, TANH, ASINH, ACOSH and ATANH are nine rows in `lisp_primitives`.
 - The double float function is in kernel/lisp/float.c. SBCL's steps around it are in kernel/lisp/builtin.c.
 - Each is worked out to 192 bits, in forms that keep digits close to zero and close to 1.
-- ASIN and ACOS use `lisp_float_arctangent` with the root of (1 - x)(1 + x).
+- ASIN and ACOS use `angle_between` with the root of (1 - x)(1 + x).
 - SINH below a quarter is its series.
 - `great_root` gives the root of a `struct great`: 64 bits one at a time, then two Newton steps.
 - A rational becomes a single float first, as in SBCL's `handle-reals`: `(asin 1/2)` is 0.5235988.
@@ -2288,7 +2297,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   function.
 - Its names are COMMON-LISP symbols.
 - lisp/clos.lisp also loads in SBCL, and can name `cl::%make-condition` only at its top. So `wrong-program` is
-  the seventeenth function there.
+  the twenty-fourth function there.
 - lisp/host/objects.lisp gives SBCL a PROGRAM-ERROR type with the same text.
 - The class of a name is the property `clara.clos::%class` of the symbol.
 - The key of a method combination is `clara.clos::%method-combination`.
@@ -2363,13 +2372,14 @@ the debugger, with C in kernel/lisp/builtin.c.
 - The built-in instance functions say `&key &allow-other-keys`. `check-initargs` checks their keywords against
   the slots.
 - A generic function that DEFMETHOD makes takes `(thing &key)`, without the method keywords, as SBCL does.
-- Parameter congruence is checked by count only.
+- `check-method` checks parameter congruence by count, by `&rest` and `&key`, and by the keywords
+  (`goes-with-p`).
 
 ### Shared slots
 
 - `begin-shared` takes the initform of a shared slot from the most specific class that gives one (CLHS 7.5.3).
-- `fill-slots` fills a shared slot with no value when a program calls SHARED-INITIALIZE, INITIALIZE-INSTANCE
-  or REINITIALIZE-INSTANCE.
+- `fill-slots` fills a shared slot with no value when a program calls SHARED-INITIALIZE or
+  INITIALIZE-INSTANCE.
 - MAKE-INSTANCE does not fill shared slots (CLHS 7.1.4).
 - `make` binds `*made*` to the new instance, and `fill-slots` passes over its shared slots.
 
@@ -2385,7 +2395,8 @@ the debugger, with C in kernel/lisp/builtin.c.
 - BIT-VECTOR is a class below VECTOR.
 - STANDARD-METHOD and METHOD are below STANDARD-OBJECT, as in SBCL. A method stays a structure.
 - DEFSTRUCT types and condition types are classes, made at the first request. A thread is a T.
-- Only a DEFCLASS class can have a subclass. STANDARD-CLASS is the only system class that DEFCLASS can extend.
+- Only a DEFCLASS class can have a subclass. STANDARD-OBJECT and STANDARD-CLASS are the only system classes
+  that DEFCLASS can extend.
 - STANDARD-CLASS and STANDARD-OBJECT cannot be defined again.
 
 ### Class names and FIND-CLASS
@@ -2401,7 +2412,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   DEFCLASS.
 - `(setf find-class)` writes the table that FIND-CLASS reads. NIL takes the name out of the table.
 - The class keeps its CLASS-NAME after `(setf find-class)`, as the standard says.
-- `proper-class` is the check. An object that is no class is a TYPE-ERROR.
+- `(setf find-class)` is the check. An object that is no class and not NIL is a TYPE-ERROR.
 - A program can give a class of the system, such as INTEGER, a different class. SBCL has a package lock for
   this, and ClaraOS has none.
 
@@ -2447,7 +2458,7 @@ the debugger, with C in kernel/lisp/builtin.c.
 - A generic function always gets the class. `self` never leaves the file.
 - FINALIZE-INHERITANCE runs more often than in SBCL, because a class is worked out again after any
   redefinition.
-- CLASS-FINALIZED-P is true of every class.
+- CLASS-FINALIZED-P is true of every class but a stand-in and a class that waits for a class above it.
 - ClaraOS refuses a redefinition with another `:metaclass`. SBCL uses CHANGE-CLASS.
 - A redefinition cannot make instances into classes, or the reverse. SBCL lets it.
 - The system checks what COMPUTE-SLOTS, COMPUTE-CLASS-PRECEDENCE-LIST or COMPUTE-DEFAULT-INITARGS methods
@@ -2556,8 +2567,8 @@ the debugger, with C in kernel/lisp/builtin.c.
   one method each.
 - A method remembers its last generic function. `method-home` asks that list whether it is still a member.
 - `clara.mop:method-generic-function` gives NIL for a method that was taken out, as in SBCL.
-- DEFINE-METHOD is `check-method` and `install-method` around MAKE-STANDARD-METHOD. DEFMETHOD and ADD-METHOD
-  both use it.
+- DEFINE-METHOD is `check-method` and `install-method` around MAKE-STANDARD-METHOD. DEFMETHOD uses it, and
+  ADD-METHOD calls `check-method` and `install-method` itself.
 - `program-method-p` finds a second method of ADD-METHOD or REMOVE-METHOD that a program gave.
 - DEFMETHOD calls a program's method of ADD-METHOD and of REMOVE-METHOD. Without one, DEFMETHOD calls no
   generic function.
@@ -2641,7 +2652,7 @@ the debugger, with C in kernel/lisp/builtin.c.
 - BASE-CHAR is CHARACTER. Every character is a BASE-CHAR and none is an EXTENDED-CHAR.
 - STANDARD-CHAR is a type: the characters that STANDARD-CHAR-P is true of. SUBTYPEP places it below CHARACTER.
 - COMPILED-FUNCTION is a type.
-- STYLE-WARNING is a type that nothing signals.
+- STYLE-WARNING is a type. Only an unknown declaration signals it.
 - An integer type in lisp/clos.lisp is a list of ranges. `(unsigned-byte 64)` is exact.
 - `(rational 1/3 2/3)` is a type. Ranges such as `(real 0.5 2)` can end at a float.
 - A range of SINGLE-FLOAT or DOUBLE-FLOAT takes a float of its kind or `*` for an end. Other ends are errors,
@@ -2716,9 +2727,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 
 ### How SUBTYPEP works
 
-- SUBTYPEP makes each type a set in seven parts: integer ranges, characters, keywords, other symbols, conses,
-  arrays, classes.
-- Integer ranges have two extra parts for integers below and above the representable ones.
+- SUBTYPEP makes each type a set of twelve parts. They are integers, characters, keywords, other symbols,
+  conses, arrays, classes, complex numbers, ratios, single floats, double floats and named objects.
+- The integers are one part, a list of ranges `(low . high)`. NIL stands for no end on that side.
 - Conses are products of a CAR set and a CDR set. Arrays go by element type, simpleness and lengths.
 - A type is inside another when nothing is in the first and outside the second.
 - When it does not know, the second value is NIL. SATISFIES gets a set too large or too small, as the question
@@ -2731,7 +2742,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   of an AND does not fill the heap.
 - `apart-p` says two classes are apart when no object can be of the two. There is no limit on the number of
   lists.
-- `(subtypep 'package 'structure-object)` is T here and NIL in SBCL.
+- `(subtypep 'package 'structure-object)` is NIL here and T in SBCL.
 
 ### SUBTYPEP of numbers
 
@@ -2868,7 +2879,7 @@ the debugger, with C in kernel/lisp/builtin.c.
 - Every refusal in C names its type beside its words: `lisp_wants("a list", "LIST", x)` makes the TYPE-ERROR.
 - The words are for a person and the type is for a program.
 - The condition holds the object in DATUM and the type in EXPECTED-TYPE.
-- All 92 calls of `lisp_wants` in the kernel's five files of primitives give a type.
+- Each call of `lisp_wants` in the kernel's five files of primitives gives a type, or NULL for none.
 - `lisp_type` reads a type from a text, such as `"(INTEGER 0)"`, `"(OR STRING SYMBOL CHARACTER)"` or
   `"(MEMBER :TIMER :SERIAL)"`.
 - A `#` in the text stands for a number that C worked out.
@@ -3023,7 +3034,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   160 characters.
 - A variable with no value yet says `NAME has no value yet`. SBCL writes `N  =  7`.
 - Any unique beginning works. A debugger word wins over a restart of the same name. An ambiguous beginning
-  does nothing.
+  says so and lists the names that it fits.
 - Other input is a form, evaluated with the failed form's bindings and restarts, plus an ABORT to this
   debugger.
 - The form also reads and sets the variables of the call that is looked at, by name (`in-call`).
@@ -3188,7 +3199,7 @@ kernel/lisp/print.c.
 - `put-file` takes that function in place of an address, then links the clusters and writes the table and the
   entry.
 - A piece is 16 page frames, 64 KiB, a multiple of every cluster size.
-- Without 16 page frames side by side, a piece is one cluster of the larger of the two volumes' clusters.
+- Without 16 page frames side by side, a piece is one page frame or the larger cluster, whichever is more.
 - The copy holds the locks of both volumes for the whole copy, taken in the order of `*numbered*`
   (`with-two-volumes`).
 - So two copies the two ways cannot wait for each other. `put-file` with HELD takes no lock.
@@ -3248,7 +3259,7 @@ kernel/lisp/print.c.
 - `*` is `:WILD`, `**` is `:WILD-INFERIORS` and `..` is `:UP`, as in SBCL.
 - `a*b.lisp` keeps the name `"a*b"`. SBCL makes a pattern object.
 - The version is `:NEWEST`, and EQUAL ignores it, as in SBCL. No file system here keeps versions.
-- SXHASH hashes the namestring.
+- SXHASH hashes the five parts before the version, as EQUAL compares them.
 - A pathname keeps its `"."`, so PATHNAME-DIRECTORY answers as in SBCL. The reader of a pathname does not
   change it.
 - USER-HOMEDIR-PATHNAME is `#P"/home/"`.
@@ -3295,8 +3306,8 @@ kernel/lisp/print.c.
 
 - `clara:make-stream` makes a stream of two functions: one writes a string, one gives the next line. The
   printer in C makes strings.
-- A `%STREAM` has a `kind`: STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM, BROADCAST-STREAM, or
-  NIL for a system stream.
+- A `%STREAM` has a `kind`: STRING-STREAM, FILE-STREAM, SYNONYM-STREAM, TWO-WAY-STREAM, BROADCAST-STREAM,
+  CONCATENATED-STREAM, ECHO-STREAM, or NIL for a system stream.
 - `of` holds what a stream stands for: a symbol, a pair of streams, or a list of streams.
 - `%output` and `%input` follow synonym and two-way streams to the stream that writes or reads (`%leads-to`).
 - After 64 steps that is an error, so a synonym of itself does not hang the machine.
@@ -3304,7 +3315,7 @@ kernel/lisp/print.c.
 - `%output` and `%input` first ask whether the stream writes or reads by itself, one test for the console and
   a string.
 - A broadcast stream has a function that writes to each of its streams. With none it swallows the text.
-- The five kinds are classes below STREAM (lisp/clos.lisp). CLASS-OF gives the class of the kind.
+- The seven kinds are classes below STREAM (lisp/clos.lisp). CLASS-OF gives the class of the kind.
 - The kernel's printer (kernel/lisp/print.c) knows a stream by its number of slots. The two change together.
 
 ### The text of a stream that is read
@@ -3433,7 +3444,7 @@ kernel/lisp/print.c.
   READ-CHAR for each character.
 - WRITE-SEQUENCE signals a TYPE-ERROR for an element that is not a character (`%written-character`).
 - The stream argument of both must be a stream, not T or NIL, as in SBCL.
-- MAKE-STRING-OUTPUT-STREAM asks `%holds-nothing-p` whether the element type upgrades to NIL.
+- MAKE-STRING-OUTPUT-STREAM asks UPGRADED-ARRAY-ELEMENT-TYPE whether the element type upgrades to NIL.
 - Then the stream keeps a string of the element type NIL. Its write function signals a TYPE-ERROR for each
   character.
 - STREAM-ELEMENT-TYPE gives NIL for such a stream. SBCL makes a stream of characters there.
@@ -3680,7 +3691,7 @@ kernel/lisp/print.c.
 - A form that stands before what it needs goes well then, and so does a chain of them.
 - A form typed again is not put at the end of the file. The file stays in the order of first definition.
 - init.lisp gets no help from that way.
-- A form is tried again only when another has gone well since it failed (`went`).
+- A form is tried again only when another has gone well since it failed (`took`).
 - The loader evaluates a form again only when the name its condition names is there now (`wanting`,
   `arrived-p`, `ready-p`).
 - The names are of an UNDEFINED-FUNCTION, an UNBOUND-VARIABLE, a PACKAGE-ERROR or another CELL-ERROR
@@ -3708,9 +3719,11 @@ lisp/sound.lisp and lisp/hda.lisp, with the table of interrupts in kernel/interr
 
 ### Virtio devices
 
-- lisp/virtio.lisp drives virtio version 1 over PCI, with plain queues and no optional features.
+- lisp/virtio.lisp drives virtio version 1 over PCI, with plain queues. Only the disk and the network card ask
+  for optional features.
 - One file has what all virtio devices share. Each device kind has its own file.
-- Each device has its own thread.
+- The keyboards and pointers, the network card and the sound card each have a thread. The disk and the
+  random device have none.
 - The network card's pages are its own.
 - Keys come from virtio's random device (lisp/random.lisp), as they come, with no rule.
 - Reason: a world restored twice would make the same numbers twice.
@@ -4117,13 +4130,13 @@ releases at claraos.org, Parker and its packages, ASDF and Quicklisp. It lives i
 
 - Before the restart, the old world writes an account of itself (`carry`, from the shutdown).
 - It names the functions and variables of the user's packages, with values that read back as an equal value.
-- Such values are numbers, characters, strings, symbols and lists of those. The system tries the read before
-  it writes.
+- Such values are integers, characters, strings, symbols in a package and lists of those. The system tries
+  the read before it writes.
 - The new system sets those values after the text defines the variables.
 - It reports which values came, which held no text, and which names are not defined. `clara.system:report`
   says it again.
-- The account has the form of the manifest: keyword and string forms, one to a line. A reader skips unknown
-  forms.
+- The account is keyword and string forms, one to a line. As with the manifest, a reader skips what it does
+  not know.
 - Its format only gets additions.
 - The account is for the one trial start of the system that it names. Any other start deletes it.
 - The user's packages are COMMON-LISP-USER and packages made after the world, except those called CLARA, which
@@ -4318,7 +4331,8 @@ fonts, Charter and Twemoji.
 - Surface pixels are page frames, not a heap object. The maker of a surface frees it.
 - A saved world keeps its surfaces without pixels. A draw on such a surface is refused.
 - Pixels have the layout of the screen, so a copy to the screen is only a copy.
-- Three CLARA.UNSAFE functions do a rectangle a call: a fill, a copy that allows overlap, a one-bit bitmap.
+- Four CLARA.UNSAFE functions do a rectangle a call: a fill, a copy that allows overlap, a one-bit bitmap
+  and a blend of shades.
 - Drawing is cut to the surface and its clip. A drawing function says whether it drew anything.
 - A surface records its damage as a few rectangles. To show it copies them to the screen.
 - There are no diagonal lines, curves or scaling.
@@ -4353,7 +4367,7 @@ fonts, Charter and Twemoji.
 ### Serif
 
 - Serif is Charter, drawn by Matthew Carter for Bitstream in 1987, under the X Consortium notice of 1992.
-- The TrueType files are Matthew Butterick's. The four are 145 KiB, and the system reads fonts into memory
+- The TrueType files are Matthew Butterick's. The four are 142 KiB, and the system reads fonts into memory
   at every start.
 - Charter has 229 glyphs, the Latin letters of western Europe.
 - Its descent is positive where a negative number is meant. The font reader accepts both signs.
@@ -4633,8 +4647,8 @@ are the windows of text and their parts.
   the hint are drawn and shown (`echo`, lisp/terminal.lisp).
 - `typed-p` and `hint-p` look with the lock (`caught-up-p`), so a row that shows what was typed has its cursor
   and hint drawn too.
-- This holds for as long as `echo` draws all that a key changes with the lock. CLAUDE.md says so where it says
-  how the tests wait.
+- This holds for as long as `echo` draws all that a key changes with the lock. docs/rules/testing.md says so
+  where it says how the tests wait.
 
 ### Scrollback of the terminal
 
@@ -4729,7 +4743,7 @@ are the windows of text and their parts.
 - A terminal keeps for each row a list of the cells in other colours. Output of a form has no colours.
 - The colours are `clara.syntax:*colors*`, `*stray*` and `*hint*`, each red, green and blue. NIL turns one
   off.
-- The six colours each have a contrast of 7 to 1 or more against the paper.
+- Five of the six colours have a contrast of 7 to 1 or more against the paper. The purple has 6.96 to 1.
 - The first prompt and the serial port show none of this.
 
 ### Indentation of a form
@@ -4885,8 +4899,8 @@ are the windows of text and their parts.
 - The window tells the listener that the line has its Enter (`clara.listener:*ended*`).
 - The prompt reads by `*READTABLE*`. After `:preserve` is set at a prompt, the next form has to be typed in
   capitals.
-- The system's own files are read by `*READTABLE*` too. A file loaded under `:PRESERVE` reads `defun` in small
-  letters, and fails.
+- The system reads the files of applications and packages and defined.lisp by the standard readtable
+  (`clara:with-standard-reader`). A plain `load` under `:PRESERVE` reads `defun` in small letters, and fails.
 
 ### The prompt forgets what a form left
 
@@ -5095,8 +5109,9 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - Ctrl-G passes to the next column, so it comes to a place that begins inside the one passed.
 - `replace-next` sets `editor-found` to each place, so the other places stand on amber. It is NIL when Ctrl-R
   ends.
-- The count comes from `place-count` on the text as it is at that key.
-- Known limit: when the new text holds the old one, the replaced places count and stand on amber too.
+- The count comes from `replace-words` on the text as it is at that key.
+- Places that Ctrl-R replaced or passed neither count nor stand on amber (`to-come-p`), also when the new
+  text holds the old one.
 - While it goes, a click, the pointer and the wheel do nothing (`point`, `click`, `wheel`).
 - Reason for the wheel: `render` moves the window back to the cursor at once, so a scroll would show nothing.
 - Emma has no undo.
@@ -5231,8 +5246,8 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - The tree follows the WHATWG's HTML Standard, 13.2. Nothing that a page says is an error.
 - Known limit: no "active formatting elements" and no "foster parenting".
 - An element kind is a keyword where the file names it, else a string. So no page makes a symbol.
-- `lisp/host/pages.lisp` has three hundred pages with Chrome's trees (`document.write` parser), written by
-  `tools/pagecheck.py`.
+- `lisp/host/pages.lisp` has more than three hundred pages with Chrome's trees (`document.write` parser),
+  written by `tools/pagecheck.py`.
 - Ares fetches no picture and runs no script. A form cannot be filled in or sent.
 
 ### Ares: layout
@@ -5257,7 +5272,7 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
   bytes.
 - Ctrl-Left goes back, as Alt-Left. Ctrl-Right is the plain right arrow, which Ares ignores. Ctrl-Up and
   Ctrl-Down move the page.
-- The welcome page of Ares (`*welcome*`) names only Alt-Left and Alt-Right.
+- The welcome page of Ares (`*welcome*`) names Alt-Left or Ctrl-Left, and Alt-Right.
 - A window fetches in its drawing thread. While a page comes, keys wait, and the bottom row says so first.
 - A window keeps twenty pages as shown, so Back fetches nothing. Nothing outlasts a window.
 - Limits: a page of more than four megabytes, more than ten redirects, and elements deeper than two hundred.
@@ -5286,7 +5301,7 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
   below zero, and one back.
 - Adam's rule uses a rate of 0.01 that falls linearly to zero, and 0.85, 0.99 and 1e-8.
 - Names are made at temperature 0.5.
-- Values of a sum are kept in creation order, and GRADE goes back through them.
+- Values of a sum are kept with the last one first (`*made*`), and GRADE goes back through them.
 - A value has six slots: number, slope, the one or two source values, and the factor for each.
 - The loss is the log of the summed values less the margin of the right character over the largest. This does
   not fail on a tiny share.
@@ -5381,8 +5396,8 @@ runs the suite. The CI workflows are in .github/workflows.
   cursor.
 - An entry that moves the pointer moves it back where it found it, because the entries after it move it by
   steps.
-- A Ctrl-C into a form of a REPL window waits until the form runs (`^W ^spinning now`), and leaves the
-  debugger with a typed line.
+- A Ctrl-C into a form of the listener at the serial port waits until the form runs (`^W ^spinning now`), and
+  leaves the debugger with a typed line.
 - tools/resumed.txt presses Ctrl-C in `(calm)`, its own function, which binds `clara.listener:*debugger*` to
   NIL. So the rows stay as they were.
 - tools/session.txt types `0` into the window `Debugger: faulty` after the cursor stands behind `0] `,
@@ -5437,7 +5452,7 @@ runs the suite. The CI workflows are in .github/workflows.
 - Under SBCL the tests check every pixel of drawings on a made-up machine.
 - Under SBCL the tests compute every pixel of the screen from the windows.
   They compare the whole screen after each step.
-- A random walk of 100 steps minimizes, restores and resizes windows.
+- A random walk of 200 steps minimizes, restores and resizes windows.
 - A walk of 1,400 random keys in Emma, with the seed 13, holds the editor against a second editor of the tests
   (`ref`).
 - The walk picks a Ctrl arrow by the step number, so it draws the same random numbers as without it.
@@ -5621,7 +5636,7 @@ runs the suite. The CI workflows are in .github/workflows.
 - The suite is fetched, not kept. The Makefile names its commit.
 - The Lisp under test is the host build of tools/host/machine.c without sanitizers, with tools/host/ansi.c as
   its last file.
-- tools/host/ansi.c loads what `new_world` loads up to FORMAT, without processor code.
+- tools/host/ansi.c loads what `new_world` loads up to LOOP, without processor code, and then the file system.
   It reads and evaluates each record as a typed form.
 - SBCL splits each file into forms and gives the list of tests. A test that ClaraOS never defines does not
   pass.
@@ -5649,7 +5664,6 @@ runs the suite. The CI workflows are in .github/workflows.
 - The suite marks the tests that expect a vector of element type NIL to be a string with
   `:nil-vectors-are-strings`.
 - After a full heap the kernel refuses whatever is long until it collects again.
-- The harness collects after a test that ends with a STORAGE-CONDITION (`run` in tools/ansi/rt.lisp).
 - The kernel's collector does not change for the suite. When it collects after a full heap is a decision of
   its own.
 
