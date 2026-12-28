@@ -2,27 +2,36 @@
 ;;;;
 ;;;; An application (lisp/windows.lisp): a window that lists what there is
 ;;;; to set of ClaraOS, a line each with what it is set to now, under the
-;;;; part of the system that it belongs to. Where the machine is, for the
-;;;; clock, and how loud it is; which letters the bar, the list and the
-;;;; titles are written in, and which the windows of text, and how large;
-;;;; whether the bar has a clock; how much a REPL keeps. The arrows up and
-;;;; down, Page Up, Page Down, Home and End pick a line, and the arrows to
-;;;; the left and to the right give it the value before the one that it
-;;;; has, or the one after: a line shows a < and a > where there is such a
-;;;; value, and a click on either does the same. The parts of the system
-;;;; are headings, in the colour of the frame of the window that has the
-;;;; focus. Under the lines the window says which variable the picked line
-;;;; sets, and what that is for. Ctrl-Q closes the window, as its close box
-;;;; does.
+;;;; part of the system that it belongs to. The lines are the world's
+;;;; (CLARA.WINDOWS:DEFINE-SETTING), the system's own in lisp/system.lisp:
+;;;; where the machine is, for the clock, and how loud it is; where newer
+;;;; systems are published, and who is asked for names; which letters the
+;;;; bar, the list and the titles are written in, and which the windows of
+;;;; text, how large, bold or not, italic or not; whether the bar has a
+;;;; clock; what opens at the start; how much a REPL keeps; the page that
+;;;; Ares opens. Under them the window lists the applications and the
+;;;; commands of the launcher's list, in their order.
 ;;;;
-;;;; Nothing is kept here. What a line sets is a variable of the system's,
-;;;; the one that a form at a prompt would set, and what the line says is
-;;;; what the variable holds, whoever set it: a window that is open looks
-;;;; again every second. So what was set here is the world's, like
-;;;; everything else that is: it is there for as long as the world is, a
-;;;; world that is saved has it, and a world that leaves for a newer system
-;;;; says it in its account, where the newer system finds it
-;;;; (lisp/system.lisp).
+;;;; The arrows up and down, Page Up, Page Down, Home and End pick a line.
+;;;; On a line of values the arrows to the left and to the right give it the
+;;;; value before the one that it has, or the one after: the line shows a <
+;;;; and a > where there is such a value, and a click on either does the
+;;;; same. On a line of a text Enter asks for the text in the last row, as
+;;;; Emma asks for the name of a file: Enter there sets it, and Escape
+;;;; leaves it as it was. On a name of the launcher's list Ctrl with the
+;;;; arrow up or down moves the name one place. The parts of the system are
+;;;; headings, in the colour of the frame of the window that has the focus.
+;;;; Under the lines the window says which variable the picked line sets,
+;;;; and what that is for. Ctrl-Q closes the window, as its close box does.
+;;;; The window takes other sizes, and shows the lines that it has room for
+;;;; around the one that is picked.
+;;;;
+;;;; What a line sets is a variable of the system's, the one that a form at
+;;;; a prompt would set, and what the line says is what the variable holds,
+;;;; whoever set it: a window that is open looks again every second. What
+;;;; was set is the world's, and the system writes it down as well, in
+;;;; /home/settings.lisp, and says it in the account of a world that leaves
+;;;; for a newer system (lisp/system.lisp).
 ;;;;
 ;;;; This file is not part of the world that the kernel loads. The launcher
 ;;;; loads it when Settings is first picked, and
@@ -34,203 +43,45 @@
   (:export "SETTINGS"))
 (in-package "CLARA.SETTINGS")
 
-;;; What there is to set
-;;;
-;;; A setting is a variable with a few words around it: what it is called
-;;; in the window, the values that the window can give it, in an order, and
-;;; how each of them is said. Two settings can be two parts of what one
-;;; variable holds, as the family and the size of a font are.
+;;; What the window lists
 
-(defstruct setting
-  name      ; what its line says first
-  variable  ; the symbol of the variable that it is a way of setting
-  value     ; a function of no arguments: what it is set to now
-  choices   ; a function of no arguments: the values that it can be given here, in their order
-  change    ; a function of one of those, which sets it
-  says      ; a function of a value, of those or any other: the words for it
-  note)     ; what it is for, in a few words
+;; The heading of the part of the window that lists the launcher's list
+;; (Julio's issue #215).
+(defvar *order-heading* "The list under Applications")
 
-;; The whole numbers from FROM to TO, STEP apart, which counts down when it
-;; is less than nought.
-(defun counted (from to step)
-  (let ((numbers nil) (number from))
-    (loop
-      (when (if (> step 0) (> number to) (< number to))
-        (return (reverse numbers)))
-      (setq numbers (cons number numbers)
-            number (+ number step)))))
+;; What the window lists, from its first row down: each heading of the
+;; lines of Settings, a string, in the order in which its first line was
+;; defined, with its lines under it; and last the heading of the
+;; launcher's list, with an application under it as (:application . name)
+;; and a command as (:command . name), in their order.
+(defun listed ()
+  (let ((lines (clara.windows::setting-lines)) (headings nil) (found nil))
+    (dolist (line lines)
+      (unless (member (clara.windows::setting-heading line) headings :test #'string=)
+        (setq headings (cons (clara.windows::setting-heading line) headings))))
+    (dolist (heading (reverse headings))
+      (setq found (cons heading found))
+      (dolist (line lines)
+        (when (string= (clara.windows::setting-heading line) heading)
+          (setq found (cons line found)))))
+    (setq found (cons *order-heading* found))
+    (dolist (name (clara.windows:applications))
+      (setq found (cons (cons :application name) found)))
+    (dolist (name (clara.windows:commands))
+      (setq found (cons (cons :command name) found)))
+    (reverse found)))
 
-;; What is no value of the kind that a line expects, said as it is written.
-(defun as-written (value)
-  (format nil "~S" value))
+(defun setting-p (line)
+  (clara.windows::setting-p line))
 
-;; A time zone is so many hours behind Greenwich, and ahead of it when the
-;; number is less than nought (CLARA:*TIME-ZONE*). One with a part of an
-;; hour in it, a ratio, is said as hours and minutes with a colon: "5:30
-;; ahead of Greenwich". The line of the window has 28 cells for the words,
-;; and "5 hours and 30 minutes ahead of Greenwich" did not go into them
-;; (issue #675, 0.0.338).
-(defun zone-words (zone)
-  (cond ((not (and (rationalp zone) (integerp (* 60 zone)))) (as-written zone))
-        ((= zone 0) "Greenwich")
-        (t (let* ((minutes (abs (* 60 zone)))
-                  (hours (floor minutes 60))
-                  (rest (- minutes (* 60 hours))))
-             (format nil "~A ~A Greenwich"
-                     (cond ((> rest 0) (format nil "~D:~2,'0D" hours rest))
-                           ((= hours 1) "1 hour")
-                           (t (format nil "~D hours" hours)))
-                     (if (> zone 0) "behind" "ahead of"))))))
+;; A line that can be picked: a setting, or a name of the launcher's list.
+;; A heading cannot.
+(defun pickable-p (line)
+  (or (setting-p line) (consp line)))
 
-;; The time zones that the arrows go through, from 12 hours behind Greenwich
-;; to 14 hours ahead of it: each whole hour, and each zone of the world that
-;; has a part of an hour (issue #675). Behind Greenwich those are 9:30, 3:30
-;; and 2:30, which is the summer of 3:30. Ahead of it they are 3:30, 4:30,
-;; 5:30, 5:45, 6:30, 8:45, 9:30, 10:30, 12:45 and 13:45, which is the summer
-;; of 12:45.
-(defvar *zones*
-  '(12 11 10 19/2 9 8 7 6 5 4 7/2 3 5/2 2 1 0 -1 -2 -3 -7/2 -4 -9/2 -5 -11/2 -23/4 -6 -13/2 -7 -8 -35/4 -9 -19/2
-    -10 -21/2 -11 -12 -51/4 -13 -55/4 -14))
-
-;;; Fonts
-;;;
-;;; A variable that says a font holds what CLARA.TYPE:FONT is told, in a
-;;; list: the name of a family, a size, and whatever else, bold for one; or
-;;; such a font itself; or NIL for the console's letters, which have no
-;;; family and one size (lisp/windows.lisp, *FONT*). A line here sets the
-;;; family and another the size, and the rest of the list stays as it is.
-
-;; The family that SAID names, NIL for the console's letters, and SAID
-;; itself when it is nothing that says a font.
-(defun family (said)
-  (cond ((null said) nil)
-        ((clara.type:font-p said) (clara.type:font-name said))
-        ((and (consp said) (stringp (car said))) (car said))
-        (t said)))
-
-;; And the size, or NIL where there is none to say.
-(defun size (said)
-  (cond ((clara.type:font-p said) (clara.type:font-size said))
-        ((and (consp said) (consp (cdr said))) (car (cdr said)))
-        (t nil)))
-
-;; What SAID is to be with another family, or with the console's letters
-;; for NIL. The letters keep their size, and a family that comes after the
-;; console's letters has 13 pixels, which is how large the bar's are as the
-;; system comes.
-(defun with-family (said family)
-  (cond ((null family) nil)
-        ((and (consp said) (consp (cdr said))) (list* family (car (cdr said)) (cdr (cdr said))))
-        ((clara.type:font-p said) (list family (clara.type:font-size said)))
-        (t (list family 13))))
-
-;; And with another size, which the console's letters do not have.
-(defun with-size (said size)
-  (cond ((and (consp said) (consp (cdr said))) (list* (car said) size (cdr (cdr said))))
-        ((clara.type:font-p said) (list (clara.type:font-name said) size))
-        (t said)))
-
-;; The font that SAID says can be had, or this ends in the error that says
-;; why not: a variable is not set to letters that the machine has no file
-;; of.
-(defun to-be-had (said)
-  (when (consp said)
-    (apply #'clara.type:font said))
-  said)
-
-(defun families ()
-  (cons nil (clara.type:families)))
-
-(defun family-words (family)
-  (cond ((null family) "the console's")
-        ((stringp family) family)
-        (t (as-written family))))
-
-(defun size-words (size)
-  (cond ((null size) "one size only")
-        ((integerp size) (format nil "~D pixels" size))
-        (t (as-written size))))
-
-;; How many of something is kept, where NIL is all of them.
-(defun count-words (count)
-  (cond ((null count) "all of them")
-        (t (as-written count))))
-
-;; What the window lists, from its first row down: a heading, which is a
-;; string, and under it the settings of that part of the system.
-(defvar *lines*
-  (list "System"
-        (make-setting :name "Time zone" :variable 'clara:*time-zone*
-                      :value (lambda () clara:*time-zone*)
-                      :choices (lambda () *zones*)
-                      :change (lambda (zone) (setq clara:*time-zone* zone))
-                      :says #'zone-words
-                      :note "where the machine is, for the clock")
-        (make-setting :name "Volume" :variable 'clara.sound:*volume*
-                      :value (lambda () clara.sound:*volume*)
-                      :choices (lambda () (counted 0 100 5))
-                      :change (lambda (volume) (setq clara.sound:*volume* volume))
-                      :says (lambda (volume)
-                              (if (integerp volume) (format nil "~D of 100" volume) (as-written volume)))
-                      :note "how loud the machine is")
-        "Desktop"
-        ;; The window manager made its letters when it started, and is told that they are others.
-        (make-setting :name "Letters of the bar" :variable 'clara.windows:*font*
-                      :value (lambda () (family clara.windows:*font*))
-                      :choices #'families
-                      :change (lambda (family)
-                                (setq clara.windows:*font* (to-be-had (with-family clara.windows:*font* family)))
-                                (clara.windows:redraw))
-                      :says #'family-words
-                      :note "for the bar, the list and the titles")
-        ;; Their strips are 20 pixels high, and letters of more than 16 are cut off there.
-        (make-setting :name "  their size" :variable 'clara.windows:*font*
-                      :value (lambda () (size clara.windows:*font*))
-                      :choices (lambda () (and (family clara.windows:*font*) (counted 9 16 1)))
-                      :change (lambda (size)
-                                (setq clara.windows:*font* (to-be-had (with-size clara.windows:*font* size)))
-                                (clara.windows:redraw))
-                      :says #'size-words
-                      :note "their size, in pixels")
-        ;; A window reads this as it opens, and keeps what it read.
-        (make-setting :name "Letters of a window" :variable 'clara.windows:*text-font*
-                      :value (lambda () (family clara.windows:*text-font*))
-                      :choices #'families
-                      :change (lambda (family)
-                                (setq clara.windows:*text-font*
-                                      (to-be-had (with-family clara.windows:*text-font* family))))
-                      :says #'family-words
-                      :note "for windows that open from now on")
-        (make-setting :name "  their size" :variable 'clara.windows:*text-font*
-                      :value (lambda () (size clara.windows:*text-font*))
-                      :choices (lambda () (and (family clara.windows:*text-font*) (counted 9 24 1)))
-                      :change (lambda (size)
-                                (setq clara.windows:*text-font*
-                                      (to-be-had (with-size clara.windows:*text-font* size))))
-                      :says #'size-words
-                      :note "their size, in pixels")
-        (make-setting :name "Clock" :variable 'clara.windows:*clock*
-                      :value (lambda () clara.windows:*clock*)
-                      :choices (lambda () (list 'clara.windows:day-and-time nil))
-                      :change (lambda (clock) (setq clara.windows:*clock* clock))
-                      :says (lambda (clock)
-                              (cond ((null clock) "none")
-                                    ((eq clock 'clara.windows:day-and-time) "the day and the time")
-                                    (t (as-written clock))))
-                      :note "what the bar says of the time")
-        "REPL"
-        (make-setting :name "Rows that it keeps" :variable 'clara.terminal:*rows-kept*
-                      :value (lambda () clara.terminal:*rows-kept*)
-                      :choices (lambda () (list 100 1000 10000 100000 nil))
-                      :change (lambda (rows) (setq clara.terminal:*rows-kept* rows))
-                      :says #'count-words
-                      :note "how far back Page Up goes")
-        (make-setting :name "Lines that it remembers" :variable 'clara.terminal:*lines-kept*
-                      :value (lambda () clara.terminal:*lines-kept*)
-                      :choices (lambda () (list 100 1000 10000 nil))
-                      :change (lambda (lines) (setq clara.terminal:*lines-kept* lines))
-                      :says #'count-words
-                      :note "what the arrow up brings back")))
+;; A setting that takes a text, and not one of a few values.
+(defun text-p (line)
+  (and (setting-p line) (clara.windows::setting-read line) t))
 
 ;;; A step from one value to the next
 
@@ -274,16 +125,21 @@
   ink             ; the pixel of a glyph,
   paper           ; and the pixel around it; the line that is picked has the two the other way round, and so has the status
   accent          ; the pixel of a heading's glyphs
-  lines           ; what is listed: headings and settings (*LINES*)
-  (picked 0)      ; the number of the line that is picked, which is a setting's
+  lines           ; what is listed: headings, settings and names (LISTED)
+  listed          ; the lines are LISTED's, and are looked at again before each key and each drawing
+  (picked 0)      ; the number of the line that is picked, which is a setting's or a name's
   (top 0)         ; the number of the line in the window's first row
   shown           ; what each row of the window shows, as it was drawn: (text . kind), where the kind is T for the line
                   ;   that is picked and :HEADING for a heading, or NIL for a row to draw again
   message         ; words for the status row, until the next key: what went wrong
+  asking          ; the setting whose text is being typed in the status row, or NIL
+  (answer "")     ; and what was typed of it
   done)           ; the window is to close
 
 ;; Where the parts of a setting's line begin, in cells: its name, the <,
-;; and its value. The > stands three cells before the end of the row.
+;; and its value. The > stands three cells before the end of the row. A
+;; line of a text has no < and no >, and its text begins where the < would
+;; be.
 (defconstant +name+ 3)
 (defconstant +back+ 28)
 (defconstant +value+ 30)
@@ -304,39 +160,96 @@
       (subseq string 0 width)
       (concatenate 'string string (subseq *blank* 0 (- width (length string))))))
 
+;; And a text that is longer than WIDTH ends in three dots where it is cut.
+(defun fit-text (string width)
+  (if (and (> (length string) width) (> width 3))
+      (concatenate 'string (subseq string 0 (- width 3)) "...")
+      (fit string width)))
+
 ;; The name of a variable as it is written at a prompt, in small letters:
-;; clara.sound:*volume*.
-(defun written (symbol)
-  (string-downcase (concatenate 'string (package-name (symbol-package symbol)) ":" (symbol-name symbol))))
+;; clara.sound:*volume*. A variable of an application's is named by a
+;; string, which says it already.
+(defun written (variable)
+  (if (stringp variable)
+      (string-downcase variable)
+      (string-downcase (concatenate 'string (package-name (symbol-package variable)) ":" (symbol-name variable)))))
 
 ;; What the row of a line shows. A heading is its word. A setting is its
-;; name, under the heading and further in, and what it is set to, between a
-;; < when there is a value before that one and a > when there is one after.
+;; name, under the heading and further in, and what it is set to: between
+;; a < when there is a value before that one and a > when there is one
+;; after, or as the text that it is. A name of the launcher's list is the
+;; name, and what kind of line it is there.
 (defun row-text (panel line)
-  (if (stringp line)
-      (concatenate 'string " " line)
-      (let* ((value (funcall (setting-value line)))
-             (choices (funcall (setting-choices line))))
-        (concatenate 'string
-                     (fit (concatenate 'string (subseq *blank* 0 +name+) (setting-name line)) +back+)
-                     (if (step-from value choices t) "< " "  ")
-                     (fit (funcall (setting-says line) value) (- (panel-columns panel) +value+ 4))
-                     (if (step-from value choices nil) " >" "  ")))))
+  (cond ((stringp line)
+         (concatenate 'string " " line))
+        ((consp line)
+         (concatenate 'string (fit (concatenate 'string (subseq *blank* 0 +name+) (cdr line)) +back+)
+                      "  " (if (eq (car line) :application) "an application" "a command")))
+        ((text-p line)
+         (concatenate 'string
+                      (fit (concatenate 'string (subseq *blank* 0 +name+) (clara.windows::setting-name line)) +back+)
+                      (fit-text (clara.windows::setting-words line (clara.windows::setting-now line))
+                                (- (panel-columns panel) +back+ 2))))
+        (t
+         (let* ((value (clara.windows::setting-now line))
+                (choices (clara.windows::setting-values line)))
+           (concatenate 'string
+                        (fit (concatenate 'string (subseq *blank* 0 +name+) (clara.windows::setting-name line)) +back+)
+                        (if (step-from value choices t) "< " "  ")
+                        (fit (clara.windows::setting-words line value) (- (panel-columns panel) +value+ 4))
+                        (if (step-from value choices nil) " >" "  "))))))
 
-;; What the status row says: what went wrong with the last key; or the
+;; What the status row says: the text that is being typed, after the
+;; variable that it is for; what went wrong with the last key; or the
 ;; variable that the picked line sets, as a form would name it, and what it
-;; is for.
+;; is for; or what a key does to a name of the launcher's list.
 (defun status (panel)
   (let ((line (nth (panel-picked panel) (panel-lines panel))))
-    (cond ((panel-message panel))
-          ((setting-p line) (concatenate 'string (written (setting-variable line)) ": " (setting-note line)))
+    (cond ((panel-asking panel)
+           (concatenate 'string (written (clara.windows::setting-variable (panel-asking panel))) ": "
+                        (panel-answer panel)))
+          ((panel-message panel))
+          ((setting-p line)
+           (concatenate 'string (written (clara.windows::setting-variable line)) ": "
+                        (clara.windows::setting-note line)))
+          ((consp line)
+           (concatenate 'string (if (eq (car line) :application) "an application" "a command")
+                        ": Ctrl with the arrow up or down moves it"))
           (t ""))))
+
+;; The text of the status row as it fits in COLUMNS cells after its first
+;; blank one, and the column of the cursor in it while a text is being
+;; typed, or NIL. A text that is longer than the row has room for shows
+;; its end.
+(defun status-row (panel columns)
+  (let ((text (concatenate 'string " " (status panel))))
+    (if (panel-asking panel)
+        (let ((over (- (1+ (length text)) columns)))
+          (when (> over 0)
+            (setq text (concatenate 'string " " (subseq text (1+ over)))))
+          (cons (fit text columns) (min (length text) (1- columns))))
+        (cons (fit text columns) nil))))
+
+;; The lines are LISTED's again, when they are, and the one that was picked
+;; is still picked where it stands now: a name of the launcher's list that
+;; was moved, a line that something was defined before.
+(defun refresh (panel)
+  (when (panel-listed panel)
+    (let* ((old (nth (panel-picked panel) (panel-lines panel)))
+           (lines (listed))
+           (at (position old lines :test #'equal)))
+      (setf (panel-lines panel) lines)
+      (if at
+          (setf (panel-picked panel) at)
+          (pick panel (panel-picked panel) nil)))))
 
 ;; The window shows the lines again, around the one that is picked, and the
 ;; status: each row that is not what was drawn there is drawn, and then
 ;; shown. The heading that the picked line stands right under stays in
-;; sight with it, in a window that has a row for it.
+;; sight with it, in a window that has a row for it. Rows under the last
+;; line are blank.
 (defun render (panel)
+  (refresh panel)
   (let* ((rows (panel-rows panel)) (columns (panel-columns panel)) (surface (panel-surface panel))
          (shown (panel-shown panel)) (ink (panel-ink panel)) (paper (panel-paper panel))
          (picked (panel-picked panel)) (font (panel-font panel))
@@ -360,26 +273,54 @@
                    (clara.draw:draw-cells surface 0 (* r (panel-high panel)) (car row) ink paper font)))
             (setf (svref shown r) row))
           (setq lines (cdr lines)))))
-    (let ((text (fit (concatenate 'string " " (status panel)) columns)))
-      (unless (equal (svref shown rows) text)
-        (clara.draw:draw-cells surface 0 (* rows (panel-high panel)) text paper ink font)
-        (setf (svref shown rows) text)))
+    ;; The status, with the cursor after the text that is being typed: a cell the other way round.
+    (let ((row (status-row panel columns)))
+      (unless (equal (svref shown rows) row)
+        (clara.draw:draw-cells surface 0 (* rows (panel-high panel)) (car row) paper ink font)
+        (when (cdr row)
+          (clara.draw:draw-cells surface (* (cdr row) (panel-wide panel)) (* rows (panel-high panel)) " " ink paper font))
+        (setf (svref shown rows) row)))
     (clara.windows:show (panel-window panel))))
+
+;; The window has another size: the lines that there is room for, as wide
+;; as it is and 40 cells at the least, and the status under them (Julio's
+;; issue #370).
+(defun resize (panel width height)
+  (let* ((wide (panel-wide panel)) (high (panel-high panel))
+         (width (max width (* 40 wide))) (height (max height (* 2 high)))
+         (surface (clara.windows:new-surface (panel-window panel) width height))
+         (rows (1- (floor height high))))
+    (setf (panel-surface panel) surface
+          (panel-columns panel) (floor width wide)
+          (panel-rows panel) rows
+          (panel-shown panel) (make-array (1+ rows) :initial-element nil)
+          (panel-top panel) (max 0 (min (panel-top panel) (- (length (panel-lines panel)) rows))))
+    (clara.draw:fill-rectangle surface 0 0 width height (panel-paper panel))))
 
 ;;; Keys
 
-;; The line that is picked is the setting of that number, or the nearest
-;; one after it, or with BACK before it: a heading is not picked. Where
-;; there is none that way, the one that was picked stays.
+;; The line that is picked is the one of that number, or the nearest one
+;; after it, or with BACK before it, that can be picked: a heading cannot.
+;; Where there is none that way, the one that was picked stays.
 (defun pick (panel number back)
   (let ((lines (panel-lines panel)) (number (max 0 (min number (1- (length (panel-lines panel)))))))
     (loop
       (when (or (< number 0) (>= number (length lines)))
         (return))
-      (when (setting-p (nth number lines))
+      (when (pickable-p (nth number lines))
         (setf (panel-picked panel) number)
         (return))
       (setq number (if back (1- number) (1+ number))))))
+
+;; FUNCTION is called, and what goes wrong in it is said in the status row.
+;; What went well is written down (CLARA.WINDOWS::KEEP).
+(defun attempt (panel function)
+  (setf (panel-message panel)
+        (handler-case (progn (funcall function)
+                             (clara.windows::keep)
+                             nil)
+          (error (condition)
+            (format nil "~A" condition)))))
 
 ;; The setting that is picked gets the value after the one that it has, or
 ;; with BACK the one before it, when there is one. What goes wrong in that
@@ -387,60 +328,125 @@
 ;; the machine has no file of.
 (defun change (panel back)
   (let ((setting (nth (panel-picked panel) (panel-lines panel))))
-    (when (setting-p setting)
-      (let* ((choices (funcall (setting-choices setting)))
-             (to (step-from (funcall (setting-value setting)) choices back)))
+    (when (and (setting-p setting) (not (text-p setting)))
+      (let* ((choices (clara.windows::setting-values setting))
+             (to (step-from (clara.windows::setting-now setting) choices back)))
         (when to
-          (setf (panel-message panel)
-                (handler-case (progn (funcall (setting-change setting) (nth to choices)) nil)
-                  (error (condition)
-                    (format nil "~A" condition)))))))))
+          (attempt panel (lambda () (clara.windows::setting-set setting (nth to choices)))))))))
 
-;; The character with this code was typed in the window, or the key with it.
+;; The name of the launcher's list that is picked goes one place up, or
+;; down, among the names of its kind (Julio's issue #215), and stays
+;; picked.
+(defun shift (panel up)
+  (let ((line (nth (panel-picked panel) (panel-lines panel))))
+    (when (consp line)
+      (attempt panel (lambda ()
+                       (if up
+                           (clara.windows:move-up (cdr line) (car line))
+                           (clara.windows:move-down (cdr line) (car line)))))
+      (refresh panel))))
+
+;; The text that a line of a text begins with when it is asked for.
+(defun text-of (line value)
+  (cond ((clara.windows::setting-text line) (funcall (clara.windows::setting-text line) value))
+        ((null value) "")
+        ((stringp value) value)
+        (t (format nil "~S" value))))
+
+;; Enter on a line of a text: the status row asks for it, beginning with
+;; what the variable holds. The file of an application whose variable it
+;; is gets loaded first.
+(defun ask (panel line)
+  (setf (panel-message panel)
+        (handler-case
+            (progn
+              (when (and (clara.windows::setting-application line) (null (clara.windows::setting-symbol line)))
+                (clara.windows:load-application (clara.windows::setting-application line)))
+              (setf (panel-asking panel) line
+                    (panel-answer panel) (text-of line (clara.windows::setting-now line)))
+              nil)
+          (error (condition)
+            (format nil "~A" condition)))))
+
+;; A key while the status row asks for a text. A character, Backspace and
+;; Ctrl-V change it. Enter makes a value of it and sets the variable, or
+;; says why it cannot; Escape leaves the variable as it was.
+(defun answer-key (panel code)
+  (let ((line (panel-asking panel)) (answer (panel-answer panel)))
+    (cond ((or (= code 10) (= code 13))
+           (setf (panel-asking panel) nil)
+           (attempt panel (lambda ()
+                            (clara.windows::setting-set line (funcall (clara.windows::setting-read line) answer)))))
+          ((or (= code 27) (= code 3))
+           (setf (panel-asking panel) nil))
+          ((or (= code 8) (= code 127))
+           (when (plusp (length answer))
+             (setf (panel-answer panel) (subseq answer 0 (1- (length answer))))))
+          ((= code 22)                  ; Ctrl-V: the first line of what was copied last
+           (let* ((text (clara.windows:clipboard)) (end (or (position #\Newline text) (length text))))
+             (setf (panel-answer panel) (concatenate 'string answer (subseq text 0 end)))))
+          ((and (>= code 32) (< code char-code-limit))
+           (setf (panel-answer panel) (concatenate 'string answer (string (code-char code))))))))
+
+;; The character with this code was typed in the window, or the key with
+;; it. Ctrl with an arrow is the arrow, but on a name of the launcher's
+;; list, where Ctrl with the arrow up or down moves the name.
 (defun key (panel code)
-  (let ((picked (panel-picked panel)) (last (1- (length (panel-lines panel)))))
-    (setf (panel-message panel) nil)
-    (cond ((= code clara.input:+up+) (pick panel (1- picked) t))
-          ((= code clara.input:+down+) (pick panel (1+ picked) nil))
-          ((= code clara.input:+page-up+) (pick panel (- picked (1- (panel-rows panel))) nil))
-          ((= code clara.input:+page-down+) (pick panel (+ picked (1- (panel-rows panel))) t))
-          ((= code clara.input:+home+) (pick panel 0 nil))
-          ((= code clara.input:+end+) (pick panel last t))
-          ((= code clara.input:+left+) (change panel t))
-          ((= code clara.input:+right+) (change panel nil))
-          ((= code 17)                  ; Ctrl-Q
-           (setf (panel-done panel) t)))))
+  (refresh panel)
+  (if (panel-asking panel)
+      (answer-key panel code)
+      (let* ((picked (panel-picked panel)) (last (1- (length (panel-lines panel))))
+             (line (nth picked (panel-lines panel)))
+             (plain (clara.input:plain-arrow code)))
+        (setf (panel-message panel) nil)
+        (cond ((and (consp line) (= code (logior clara.input:+control+ clara.input:+up+))) (shift panel t))
+              ((and (consp line) (= code (logior clara.input:+control+ clara.input:+down+))) (shift panel nil))
+              ((= plain clara.input:+up+) (pick panel (1- picked) t))
+              ((= plain clara.input:+down+) (pick panel (1+ picked) nil))
+              ((= plain clara.input:+page-up+) (pick panel (- picked (1- (panel-rows panel))) nil))
+              ((= plain clara.input:+page-down+) (pick panel (+ picked (1- (panel-rows panel))) t))
+              ((= plain clara.input:+home+) (pick panel 0 nil))
+              ((= plain clara.input:+end+) (pick panel last t))
+              ((= plain clara.input:+left+) (change panel t))
+              ((= plain clara.input:+right+) (change panel nil))
+              ((and (or (= code 10) (= code 13)) (text-p line)) (ask panel line))
+              ((= code 17)              ; Ctrl-Q
+               (setf (panel-done panel) t))))))
 
 ;;; The pointer
 
-;; The left button went down in the window: on the line of a setting it
-;; picks that line, and on its < or its >, or right beside one, it gives
-;; the setting the value before the one that it has, or the one after.
+;; The left button went down in the window: on the line of a setting or a
+;; name it picks that line, and on the < or the > of a setting, or right
+;; beside one, it gives the setting the value before the one that it has,
+;; or the one after. While a text is asked for, the pointer does nothing.
 (defun point (panel x y buttons)
-  (when (= 1 (logand buttons 1))
+  (when (and (= 1 (logand buttons 1)) (not (panel-asking panel)))
     (let* ((row (floor y (panel-high panel)))
            (column (floor x (panel-wide panel)))
            (number (+ (panel-top panel) row))
            (line (and (>= y 0) (< row (panel-rows panel)) (nth number (panel-lines panel))))
            (forward (- (panel-columns panel) 3)))
-      (when (setting-p line)
+      (when (pickable-p line)
         (setf (panel-message panel) nil
               (panel-picked panel) number)
         (cond ((<= (1- +back+) column (1+ +back+)) (change panel t))
               ((<= (1- forward) column (1+ forward)) (change panel nil)))))))
 
 (defun happened (panel event)
+  (refresh panel)
   (case (car event)
-    (:key (key panel (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
+    (:key (key panel (cadr event)))
     (:pointer (point panel (cadr event) (caddr event) (cadddr event)))
-    ;; The wheel of a mouse (Julio's issue #134): the setting that is picked goes one up for each step away
+    ;; The wheel of a mouse (Julio's issue #134): the line that is picked goes one up for each step away
     ;; from the hand, as with the arrow. A heading is passed over.
-    (:wheel (let ((steps (cadr event)))
-              (setf (panel-message panel) nil)
-              (dotimes (step (min (abs steps) (length (panel-lines panel))))
-                (if (plusp steps)
-                    (pick panel (1- (panel-picked panel)) t)
-                    (pick panel (1+ (panel-picked panel)) nil)))))
+    (:wheel (unless (panel-asking panel)
+              (let ((steps (cadr event)))
+                (setf (panel-message panel) nil)
+                (dotimes (step (min (abs steps) (length (panel-lines panel))))
+                  (if (plusp steps)
+                      (pick panel (1- (panel-picked panel)) t)
+                      (pick panel (1+ (panel-picked panel)) nil))))))
+    (:resize (resize panel (cadr event) (caddr event)))
     (:close (setf (panel-done panel) t))))
 
 ;;; The application
@@ -458,22 +464,36 @@
         nil
         font)))
 
+;; How many lines a window shows that is told nothing: all of them, or as
+;; many as the screen has room for under Y, in rows HIGH pixels high, with
+;; a row for the status.
+(defun rows-for (lines y high)
+  (let ((screen (clara.draw:screen)))
+    (if screen
+        (min lines (max 1 (1- (floor (- (clara.draw:surface-height screen) (max 41 (or y 64)) 4) high))))
+        lines)))
+
 ;; The lines in a window of their own. COLUMNS is how wide the window is,
 ;; in cells, and ROWS how many lines it shows at once, all of them unless
-;; it is told otherwise; X and Y are where the window goes; and FONT is
-;; what the lines are written in, one of CLARA.TYPE:FONT's or NIL for the
-;; console's letters, and what LETTERS-FOR says when the window is told
-;; nothing. The window is the thread's that calls.
-(defun open-panel (&key (columns 62) rows x y (font :fitting) (lines *lines*))
+;; it is told otherwise or the screen has no room for them; X and Y are
+;; where the window goes; and FONT is what the lines are written in, one
+;; of CLARA.TYPE:FONT's or NIL for the console's letters, and what
+;; LETTERS-FOR says when the window is told nothing. LINES, when given,
+;; is what the window lists, and is not looked at again. The window is the
+;; thread's that calls.
+(defun open-panel (&key (columns 62) rows x y (font :fitting) (lines nil given))
   (unless (and (integerp columns) (>= columns 40))
     (error "the window of the settings is 40 cells wide or more, for a line to say its value, and ~S is not" columns))
-  (let* ((rows (or rows (length lines)))
+  (let* ((lines (if given lines (listed)))
          (font (if (eq font :fitting) (letters-for columns) font))
          (wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
-         (window (clara.windows:open-window "Settings" (* columns wide) (* (1+ rows) high) :x x :y y :events t :wheel t))
+         (rows (or rows (rows-for (length lines) y high)))
+         (window (clara.windows:open-window "Settings" (* columns wide) (* (1+ rows) high) :x x :y y
+                                            :events t :wheel t :resize t))
          (panel (make-panel :window window :surface (clara.windows:window-surface window)
                             :font font :wide wide :high high :columns columns :rows rows :lines lines
+                            :listed (not given)
                             :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)
                             :accent (clara.draw:color 255 184 108)
                             :shown (make-array (1+ rows) :initial-element nil))))

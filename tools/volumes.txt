@@ -265,6 +265,30 @@ OK
 (#P"/box/in/b.txt" NOT-THE-VOLUME)
 > (clara:copy-directory "/box" "/box/in/again")                         ; a directory is not copied into itself
 error: /box is a directory, and cannot be copied into itself or into a directory in it
+> (flet ((free () (let ((clara.fat:*volume* (second (clara.fat:volumes)))) (clara.fat:free-bytes)))) ; a copy of a
+    (let ((memory (clara.unsafe:allocate-memory 16)))                    ; directory that stops on a full volume takes
+      (unwind-protect                                                    ; away what it made, and what was there before
+           (progn                                                        ; stays (issue #723)
+             (ensure-directories-exist "/full/in/")
+             (ensure-directories-exist "2:/before/")
+             (with-open-file (out "/full/a.txt" :direction :output) (write-line "a" out))
+             (with-open-file (out "/full/in/b.txt" :direction :output) (write-line "b" out))
+             (clara.fat:write-file "/full/in/large.bin" memory 65536)
+             (with-open-file (out "2:/before/here.txt" :direction :output) (write-line "here" out))
+             (let* ((bytes (- (free) 16384)) (count (floor (+ bytes 4095) 4096)) (room (clara.unsafe:allocate-memory count)))
+               (unwind-protect (clara.fat:write-file "2:/filler" room bytes)
+                 (clara.unsafe:free-memory room count)))
+             (let ((left (free)))
+               (list (search "the volume is full" (handler-case (clara:copy-directory "/full" "2:/before/new/full")
+                                                    (error (condition) (princ-to-string condition))))
+                     (probe-file "2:/before/new/") (directory "2:/before/*")
+                     (with-open-file (in "2:/before/here.txt") (read-line in)) (= left (free)) (directory "/full/**/*"))))
+        (clara.unsafe:free-memory memory 16))))
+(0 NIL (#P"2:/before/here.txt") "here" T (#P"/full/a.txt" #P"/full/in/" #P"/full/in/b.txt" #P"/full/in/large.bin"))
+> (list (delete-file "2:/filler") (delete-file "2:/before/here.txt") (clara.fat:remove-directory "2:/before")
+        (delete-file "/full/in/large.bin") (delete-file "/full/in/b.txt") (delete-file "/full/a.txt")
+        (clara.fat:remove-directory "/full/in") (clara.fat:remove-directory "/full"))
+(T T "2:/before" T T T "/full/in" "/full")
 > (with-open-file (out "2:/tab.lisp" :direction :output)                 ; in Emma, Tab lays out the line that the cursor
     (format out "(defun f (a)~%(list a))~%"))                            ; is in (issue #530)
 NIL

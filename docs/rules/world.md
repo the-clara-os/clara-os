@@ -92,8 +92,11 @@ section "The world and the system" of `DESIGN.md` has the decisions.
 - **At the shutdown, the world that leaves writes `/clara/carried` when `/clara/next` names a system to
   try.** That is `carry`, in `finish`.
 - **`make-world` makes a world from the files in a fixed order.** The order is the window manager (when
-  the account says that it ran), the text (`load-home`), the account (`arrive`), and the save. `catch-up`
-  is what a start does for a world that came as an image.
+  the account says that it ran, with `*holding*` true), the text (`load-home`), the account (`arrive`),
+  what `clara.windows:*opens*` names (`open-first`), and the save. `catch-up` is what a start does for a
+  world that came as an image.
+- **`carry` takes its list from `kept-settings`.** That is `*settings*` and the variable of each line of
+  Settings. So `clara.system:*releases*` goes across an upgrade, and `*release-key*` does not.
 - **A line about how a world came to be what it is begins with `home:` or `world:`.** It goes through
   `tell`, which keeps it for `(clara.system:report)`.
 - **Only add to the form of the account.** The next system reads it, as it reads the manifest. It has forms

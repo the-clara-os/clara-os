@@ -288,6 +288,280 @@ And here? (y or n) n
 > (loop)
 ^C
 error: interrupted from the keyboard
+> (setq clara.listener:*debugger* t)                                     ; the debugger of the first boot, again
+T
+> (trip "north" 30 12)                                                   ; RETURN leaves the call that is looked at with the
+
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+ division by zero
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(PER-HOUR 42)
+^A return (values 7 8)
+0] return (values 7 8)
+("north" 7)
+> (defun stage (x) (let ((*print-base* 2)) (unwind-protect (car x) (setf (get 'stage :cleaned) t)))) ; values of a form,
+STAGE
+> (defun depart (x) (let ((*print-case* :downcase)) (list (stage x) *print-base* *print-case*))) ; and the program goes on
+DEPART
+> (list (depart 7) *print-base* (get 'stage :cleaned))                   ; from there, with what the calls inside it bound and
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ CAR wants a list, and 7 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(STAGE 7)
+^A return (values 5 6)
+0] return (values 5 6)
+((5 10 :DOWNCASE) 10 T)
+> (setq clara.native:*translate* nil)                                    ; made undone: in code for the processor, and in the
+NIL
+> (defun slow-stage (x) (multiple-value-list (stage x)))                 ; machine, and between the two
+SLOW-STAGE
+> (setq clara.native:*translate* t)
+T
+> (list (clara.native:translated-p 'slow-stage) (slow-stage 7) (slow-stage 8))
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ CAR wants a list, and 7 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(STAGE 7)
+^A return (values 5 6)
+0] return (values 5 6)
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ CAR wants a list, and 8 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(STAGE 8)
+^A d
+0] d
+(SLOW-STAGE 8)
+^A return :slow
+1] return :slow
+(NIL (5 6) :SLOW)
+> (mapcar (lambda (x) (/ 10 x)) '(1 0 5))
+
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+ division by zero
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+((LAMBDA (X)) 0)
+^A return 99
+0] return 99
+(10 99 2)
+> (defun pace-of (distance) (/ distance 0))                              ; RESTART-FRAME leaves it, and calls its function again,
+PACE-OF
+> (list (pace-of 30) (pace-of 6))                                        ; with the definition that the name has now
+
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+ division by zero
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(PACE-OF 30)
+^A (defun pace-of (distance) (/ distance 3))
+0] (defun pace-of (distance) (/ distance 3))
+PACE-OF
+^A restart-frame
+0] restart-frame
+(10 2)
+> (car 7)                                                                ; the calls of the listener itself it does not leave
+
+debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+ CAR wants a list, and 7 is not one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+^A b
+0] b
+(CLARA.LISTENER:RUN)
+^A return 1
+5] return 1
+The call is the listener's own, and the debugger cannot leave it.
+^A restart-frame
+5] restart-frame
+The call is the listener's own, and the debugger cannot leave it.
+^A f 0
+5] f 0
+((LAMBDA NIL))
+^A return 1
+0] return 1
+1
+> (setq clara.listener:*debugger* nil)
+NIL
+> (defun spin-sum () (write-line "summing now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (+ s i) i (+ i 1)))))
+SPIN-SUM
+> (let ((clara.listener:*debugger* t)) (spin-sum))                       ; CONTINUE goes on from where Ctrl-C
+summing now
+^W ^summing now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(SPIN-SUM)
+^A (length (let ((made nil)) (dotimes (i 200000 made) (push (make-string 8) made))))
+0] (length (let ((made nil)) (dotimes (i 200000 made) (push (make-string 8) made))))
+200000
+^A (setf (car on) nil)
+0] (setf (car on) nil)
+NIL
+^A continue
+0] continue
+(T T)
+> (setq clara.native:*translate* nil)                                    ; stopped the form, and the sum is
+NIL
+> (defun slow-spin-sum () (write-line "summing slowly") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (+ s i) i (+ i 1)))))
+SLOW-SPIN-SUM
+> (setq clara.native:*translate* t)
+T
+> (let ((clara.listener:*debugger* t)) (slow-spin-sum))                  ; exact: in code for the processor, in
+summing slowly
+^W ^summing slowly
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(SLOW-SPIN-SUM)
+^A (length (let ((made nil)) (dotimes (i 200000 made) (push (make-string 8) made))))
+0] (length (let ((made nil)) (dotimes (i 200000 made) (push (make-string 8) made))))
+200000
+^A (setf (car on) nil)
+0] (setf (car on) nil)
+NIL
+^A c
+0] c
+(T T)
+> (defun sum-part (i) i)                                                 ; the machine, at a call, where a
+SUM-PART
+> (defun call-sum () (write-line "calling now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (+ s (sum-part i) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0)) i (+ i 1)))))
+CALL-SUM
+> (let ((clara.listener:*debugger* t)) (call-sum))
+calling now
+^W ^calling now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(CALL-SUM)
+^A (setf (car on) nil)
+0] (setf (car on) nil)
+NIL
+^A c
+0] c
+(T T)
+> (defun apply-sum () (write-line "applying now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (apply #'+ s i nil) i (+ i 1)))))
+APPLY-SUM
+> (let ((clara.listener:*debugger* t)) (apply-sum))                      ; function in C calls one, and where
+applying now
+^W ^applying now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(APPLY-SUM)
+^A (setf (car on) nil)
+0] (setf (car on) nil)
+NIL
+^A c
+0] c
+(T T)
+> (defun nap-sum () (write-line "sleeping now") (list (sleep 2) :slept))
+NAP-SUM
+> (let ((clara.listener:*debugger* t)) (nap-sum))                        ; a function in C waits.
+sleeping now
+^W ^sleeping now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(NAP-SUM)
+^A c
+0] c
+(NIL :SLEPT)
+> (defun long-product () (let ((x (1- (ash 1 2800000)))) (write-line "multiplying now") (integer-length (* x x))))
+LONG-PRODUCT
+> (let ((clara.listener:*debugger* t)) (long-product))                   ; A long product offers ABORT only.
+multiplying now
+^W ^multiplying now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(LONG-PRODUCT)
+^A top
+0] top
+> (mapcar #'clara.native:translate '(slow-stage slow-spin-sum))          ; code for the processor again, as the resumed world expects
+(SLOW-STAGE SLOW-SPIN-SUM)
 > (list (symbolp (gensym)) (string-upcase "it is all here"))
 (T "IT IS ALL HERE")
 > (let ((line (string-right-trim " " "12 + 345  "))) (list line (position-if-not #'digit-char-p line :from-end t)))

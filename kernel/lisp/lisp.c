@@ -347,16 +347,26 @@ static const struct {
     { "\xc4\xbd", "\xc4\xbd" },
     { "\xf0\xaf\xa8\x9e", "\xf0\xaf\xa8\x9e" },
     { "\xc4\xb3", "\xc4\xb3" },
-    /* a name in which two characters come together under NFKC gets bars, as SBCL writes it (issue #700): an E and
-       the mark of an acute accent, an A with a dot below and then a circumflex, a kana and the mark of its voice,
-       and a syllable of Hangul and its last consonant. A mark at the start of a name gets none. A mark after a
-       character that it does not come together with gets bars here, and none in SBCL: an X and the acute accent */
+    /* a name that NFKC changes gets bars, as SBCL writes it (issues #700 and #720): an E and the mark of an acute
+       accent, an A with a dot below and then a circumflex, a kana and the mark of its voice, a syllable of Hangul
+       and its last consonant, and two marks out of the order of their classes. A mark at the start of a name gets
+       none. A mark gets none after a character that it does not come together with: the seven names of #720. An
+       E with an acute accent and then the grave accent below get none: they change places, and come together again
+       as they were */
     { "e\xcc\x81", "|E\xcc\x81|" },
     { "a\xcc\xa3\xcc\x82", "|A\xcc\xa3\xcc\x82|" },
     { "\xe3\x81\x8b\xe3\x82\x99", "|\xe3\x81\x8b\xe3\x82\x99|" },
     { "\xea\xb0\x80\xe1\x86\xa8", "|\xea\xb0\x80\xe1\x86\xa8|" },
+    { "x\xcc\x81\xcc\x96", "|X\xcc\x81\xcc\x96|" },
     { "\xcc\x81" "e", "\xcc\x81" "E" },
-    { "x\xcc\x81", "|X\xcc\x81|" },
+    { "x\xcc\x81", "X\xcc\x81" },
+    { "ab\xcc\x81", "AB\xcc\x81" },
+    { "e\xcc\xb8", "E\xcc\xb8" },
+    { "q\xcc\x87", "Q\xcc\x87" },
+    { "-\xcc\x81", "-\xcc\x81" },
+    { "a0\xcc\x81", "A0\xcc\x81" },
+    { "\xe1\x84\x80\xe1\x86\xa8", "\xe1\x84\x80\xe1\x86\xa8" },
+    { "\xc3\x89\xcc\x96", "\xc3\x89\xcc\x96" },
     { "|#a|", "|#a|" },
     { "|a:b|", "|a:b|" },
     { "a\\:b", "|A:B|" },

@@ -186,6 +186,12 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   the word that says what a call passed: the count of positional arguments in bits 0 to 15, and a bit for
   each of the first 45 keyword parameters (issue #457). Each thing that counts the slots of a function
   counts it: the compiler, `check` in vm.c and lisp/host/vm.lisp.
+- **A parameter's cell exists only when no parameter before it is `LISP_UNBOUND`.** `cell_made` in vm.c
+  says so, and `opened` and `variable_at` open a cell only then (issue #726). Until then the parameter holds
+  its argument as it is.
+- **A write at the debugger prompt to a variable that an inner function copies is refused.** The compiler
+  marks such a variable `(name . T)`, and `variable_at` refuses the write also before the call made the
+  closure (issue #727). A read still works.
 - **The line under the restarts is one more row in a REPL window.** The rows that tools/session.txt reads
   after `(car 7)` count it. That session goes to the outermost call at the console, `7] ` and
   `(CLARA.LISTENER:RUN)`, and the manual lists all of the calls. A function more between a listener and

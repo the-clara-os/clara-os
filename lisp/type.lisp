@@ -56,6 +56,7 @@
 (defpackage "CLARA.TYPE"
   (:use "COMMON-LISP")
   (:export "START" "FONT" "FONT-P" "FONT-NAME" "FONT-SIZE" "FONT-HEIGHT" "FONT-ASCENT" "FONT-DESCENT"
+           "FONT-BOLD-P" "FONT-ITALIC-P" "FONT-UNDERLINE-P" "FONT-STRIKE-P"
            "FAMILIES" "DEFINE-FAMILY" "FORGET"))
 (in-package "CLARA.TYPE")
 
@@ -108,6 +109,8 @@
   name      ; what it was asked for by: a family's name, or a file's
   file      ; the file that it is read from
   size      ; in pixels to the em
+  bold      ; it was asked for as bold,
+  italic    ; and as italic: a family that has no such file has another in its place
   underline ; a line is drawn under its text,
   strike    ; or through it
   up        ; in pixels: from the top of a line of text to its baseline,
@@ -1192,13 +1195,17 @@
   (unless (and (integerp size) (<= +smallest+ size +largest+))
     (error "the size of a font is a whole number of pixels from ~D to ~D, and ~S is not" +smallest+ +largest+ size))
   (let* ((file (file-of name bold italic))
+         (bold (and bold t))
+         (italic (and italic t))
          (underline (and underline t))
          (strike (and strike t))
          (font (or (find-if (lambda (font)
                               (and (string= (font-file font) file) (= (font-size font) size)
+                                   (eq (font-bold font) bold) (eq (font-italic font) italic)
                                    (eq (font-underline font) underline) (eq (font-strike font) strike)))
                             *fonts*)
-                   (make-font :name name :file file :size size :underline underline :strike strike))))
+                   (make-font :name name :file file :size size :bold bold :italic italic
+                              :underline underline :strike strike))))
     ;; The file is read here, when nobody has read it yet, and what is no font is refused.
     (handler-case (live font)
       (error (condition)
@@ -1206,6 +1213,21 @@
     (unless (member font *fonts*)
       (setq *fonts* (cons font *fonts*)))
     font))
+
+;; What a font was asked for besides its name and its size (Julio's issue
+;; #220): so a font itself can be said again as the list that makes it,
+;; ("Mono" 15 :bold t).
+(defun font-bold-p (font)
+  (font-bold font))
+
+(defun font-italic-p (font)
+  (font-italic font))
+
+(defun font-underline-p (font)
+  (font-underline font))
+
+(defun font-strike-p (font)
+  (font-strike font))
 
 (defun font-ascent (font)
   (live font)

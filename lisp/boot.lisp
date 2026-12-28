@@ -10011,6 +10011,17 @@
 ;; whoever was reading a line.
 (define-condition keyboard-interrupt (serious-condition) ())
 
+;; What the substrate calls with that condition, at a safe point where the
+;; computation can go on from where it stopped (attend, kernel/lisp/eval.c,
+;; issue #725): the condition is signalled as an error is, and a handler or
+;; the debugger can invoke CONTINUE. T when one did. Where the computation
+;; cannot go on, in a long sum, the condition comes without the restart.
+(defun %interrupted (condition)
+  (restart-case (error condition)
+    (continue ()
+      :report "Go on from where Ctrl-C stopped the computation."
+      t)))
+
 ;; A package would come to have two symbols of one name: what IMPORT,
 ;; USE-PACKAGE and UNINTERN signal then, with a restart that settles the
 ;; two (Name conflicts, above).
@@ -10040,11 +10051,13 @@
 ;; was written, a universal time or NIL, for FILE-WRITE-DATE. ADD puts
 ;; bytes behind the ones that the file of a name has, for a stream that
 ;; has only added to its file since it wrote it last (%ADD-TO-FILE): WRITE
-;; gives what ADD needs to know as its second value.
+;; gives what ADD needs to know as its second value. REMOVE takes away a
+;; directory that has nothing in it, for COPY-DIRECTORY when it stops.
 ;; Without them, there is no file system any more.
-(defun provide-files (&key text names write delete image copy volumes rename read directory date add)
+(defun provide-files (&key text names write delete image copy volumes rename read directory date add remove)
   (setq cl::%files (if (and text names)
-                       (list text names write delete (or image write) copy volumes rename read directory date add)))
+                       (list text names write delete (or image write) copy volumes rename read directory date add
+                             remove)))
   nil)
 
 ;; The volumes that the file system has found, in its order: for each a
@@ -10079,11 +10092,16 @@
 ;; with all that is in it, on the same volume or on another (issue #188).
 ;; The names of all that is in FROM are taken first, and then TO and the
 ;; directories in it are made and the files copied, a file at a time
-;; (COPY-FILE), and a machine that stops on the way has a part of it. FROM
-;; stays. A name that is taken is an error, and so is a TO in FROM itself
-;; or in a directory in it, as for RENAME-FILE: TO is held against FROM by
-;; their truenames, from the nearest directory of TO that is there. The
-;; name TO is returned, with a slash at its end.
+;; (COPY-FILE). FROM stays. A name that is taken is an error, and so is a
+;; TO in FROM itself or in a directory in it, as for RENAME-FILE: TO is
+;; held against FROM by their truenames, from the nearest directory of TO
+;; that is there. The name TO is returned, with a slash at its end.
+;; A copy that stops on the way takes away what it made, the files that it
+;; copied and the directories that the file system says that it made for
+;; this copy, the last first, and then the
+;; condition that stopped it goes on (issue #723). What was there before
+;; stays. When that fails too, as on a disk that is gone, the error says
+;; the first condition, and that a part of the copy stays.
 (defun copy-directory (from to)
   (flet ((as-directory (name)
            (let ((text (namestring name)))
@@ -10092,7 +10110,8 @@
                  (cl::%string-append text "/"))))
          (directory-p (name)
            (char= (char name (1- (length name))) #\/)))
-    (let* ((from (as-directory from)) (to (as-directory to)) (found (probe-file (cl::%plain-name from))) (names nil))
+    (let* ((from (as-directory from)) (to (as-directory to)) (found (probe-file (cl::%plain-name from))) (names nil)
+           (made nil) (above-made nil) (need (nth 9 cl::%files)))
       (cond ((null found) (error "there is no directory ~A" from))
             ((pathname-name found) (error "~A is a file, and not a directory" (cl::%plain-name from)))
             ((probe-file (cl::%plain-name to)) (error "there is ~A already" (cl::%plain-name to))))
@@ -10101,7 +10120,8 @@
           (setq above (cl::%split-name (cl::%plain-name above))
                 there (and (plusp (length above)) (probe-file above)))
           (if (or there (zerop (length above)))
-              (return)))
+              (return))
+          (setq above-made (cons above above-made)))
         (setq there (if there (namestring there) ""))
         (if (and (<= (length own) (length there)) (string-equal own there :end2 (length own)))
             (error "~A is a directory, and cannot be copied into itself or into a directory in it"
@@ -10115,11 +10135,38 @@
                      (when (directory-p own)
                        (walk own))))))
         (walk ""))
-      (ensure-directories-exist to)
-      (dolist (name (reverse names) to)
-        (if (directory-p name)
-            (ensure-directories-exist (cl::%string-append to name))
-            (copy-file (cl::%string-append from name) (cl::%string-append to name)))))))
+      ;; MADE has the last that was made first. Each directory is made by
+      ;; the file system's own call, one at a time, from the first that is
+      ;; not there down to TO: that call says, under the lock of the volume,
+      ;; whether it made the directory. One that another thread made
+      ;; meanwhile is not this copy's, and stays.
+      (unless need
+        (error "the directory ~A cannot be made: the file system that is here makes no directories"
+               (cl::%plain-name to)))
+      (handler-case
+          (flet ((make (directory)
+                   (if (funcall need directory)
+                       (setq made (cons (list :directory directory) made)))))
+            (dolist (directory above-made)
+              (make directory))
+            (make to)
+            (dolist (name (reverse names) to)
+              (let ((there (cl::%string-append to name)))
+                (if (directory-p name)
+                    (make there)
+                    (progn (copy-file (cl::%string-append from name) there)
+                           (setq made (cons (list :file there) made)))))))
+        (serious-condition (condition)
+          (let ((remove (nth 12 cl::%files)))
+            (handler-case
+                (dolist (item made)
+                  (let ((name (cl::%plain-name (cadr item))))
+                    (cond ((eq (car item) :file) (delete-file name))
+                          (remove (funcall remove name))
+                          (t (error "the file system that is here takes no directory away")))))
+              (serious-condition (again)
+                (error "~A. A part of the copy stays in ~A: ~A" condition (cl::%plain-name to) again))))
+          (error condition))))))
 
 ;; A compiler says that it is there: COMPILE makes a compiled function of a
 ;; LAMBDA form and a name, which may be NIL, LIST writes the instructions

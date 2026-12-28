@@ -123,7 +123,10 @@
 ;; the tests are run by a system that came with those: an account here says
 ;; nothing of the bar's letters until a test has set them.
 (check '((clara.windows:*font* "Sans" 13) (clara.windows:*text-font*) (clara.windows:*clock* . clara.windows:day-and-time)
-         (clara.sound:*volume* . 100) (clara.terminal:*rows-kept* . 100000) (clara.terminal:*lines-kept* . 1000))
+         (clara.sound:*volume* . 100) (clara.terminal:*rows-kept* . 100000) (clara.terminal:*lines-kept* . 1000)
+         (clara.windows:*opens* "REPL")
+         (clara.syntax:*colors* (255 121 198) (139 233 253) (241 250 140) (189 147 249) (255 184 108) (80 250 123))
+         (clara.syntax:*stray* 255 85 85) (clara.syntax:*hint* 98 90 134) (clara.windows:*highlight* 48 64 112))
        clara.system::*settings*)
 (rplacd (assoc 'clara.windows:*font* clara.system::*settings*) nil)
 
@@ -140,6 +143,11 @@
              (and (every (lambda (digit) (digit-char-p digit 16)) clara.system:*release-key*) t)))
 (setq clara.system:*releases* nil
       clara.system:*release-key* nil)
+;; And so is the line of Settings for it, which held the address as the
+;; value that the system came with (CLARA.WINDOWS:DEFINE-SETTING).
+(let ((line (find 'clara.system:*releases* (clara.windows::setting-lines) :key #'clara.windows::setting-variable)))
+  (check "https://claraos.org/releases/" (clara.windows::setting-default line))
+  (setf (clara.windows::setting-default line) nil))
 ;; The same for where packages are published (lisp/parker.lisp): one source,
 ;; beside the releases, whose index is signed with the key of the releases.
 (check '(("https://claraos.org/packages/" "2c67792528bac0b3570bb966e176e9b60ee04bfa0084ce50676db6cd8fca8dc6"))
@@ -4238,6 +4246,31 @@
               t))
 (check nil (clara.unsafe:compiled-function-code #'car))
 (check-condition error (clara.unsafe:make-compiled-function (vector 1 2 3)))
+
+;;; What the code of a function says of its variables, for the debugger
+;;; (issues #726, #727 and #729): the name of each place, (name) for a
+;;; variable in a cell, and (name . T) for one that a function inside
+;;; keeps a copy of. A name in no package is NIL, the vector ends at its
+;;; last name, and the vectors of names of the package COMMON-LISP are
+;;; shared. The kernel's half, which reads them, is in tools/session.txt.
+(defun names-of (form)
+  (let ((names (aref (clara.unsafe:compiled-function-code (clara.compiler::compile-lambda form)) 13)))
+    (and names (coerce names 'list))))
+(check '((litres) (each . t) later)
+       (names-of '(lambda (litres each) (let ((later (lambda () (setq litres each)))) later))))
+(check '((litres . t) nil (each))
+       (names-of (list 'lambda '(litres) (list 'let (list (list (gensym) 'litres) (list 'each 1))
+                                              '(lambda () (setq each litres))))))
+(check '((nil) (litres . t))
+       (names-of (let ((hidden (gensym)))
+                   (list 'lambda (list hidden 'litres) (list 'lambda () (list 'setq hidden 'litres))))))
+(check nil (names-of (list 'lambda (list (gensym)) 1)))
+(check '((litres . t))                          ; the tag of the block has the place after LITRES
+       (names-of '(lambda (litres) (block out (funcall (lambda () (return-from out litres)))))))
+(check '(t nil)
+       (flet ((names (form) (aref (clara.unsafe:compiled-function-code (clara.compiler::compile-lambda form)) 13)))
+         (list (eq (names '(lambda (list) (car list))) (names '(lambda (list) (cdr list))))
+               (eq (names '(lambda (litres) (car litres))) (names '(lambda (litres) (cdr litres)))))))
 
 ;; Forms that nobody wrote: each is put together at random from the forms
 ;; that bind, set, call, close over, leave and clean up, and has to give
@@ -8572,6 +8605,21 @@
   (check '("2:/" :label "DATA-32" "on the second" "on the first")
          (list (car (second (clara.fat::described))) :label (getf (cdr (second (clara.fat::described))) :label)
                (text-of-file "data-32:/b.txt") (text-of-file "1:/a.txt"))))
+;; The boot report says the label of each volume that has one, last (issue
+;; #722), as a fact of the volume: two volumes of one label both say it,
+;; also when neither answers to it, and so does a label that names nothing.
+;; A volume without a label says what it said.
+(check (list (format nil "files: a FAT12 volume of 1 MiB on the disk 00:03.0, from its sector 63 on~%~
+                          files: a FAT16 volume of 9 MiB on the disk 00:03.0, from its sector 8000 on \"WORK\"~%~
+                          files: names are looked up on the first of these volumes~%")
+             (format nil "files: a FAT12 volume of 1 MiB on the disk 00:03.0, from its sector 63 on \"WORK\"~%~
+                          files: a FAT16 volume of 9 MiB on the disk 00:03.0, from its sector 8000 on \"WORK\"~%~
+                          files: names are looked up on the first of these volumes~%")
+             (format nil "files: a FAT12 volume of 1 MiB on the disk 00:03.0, from its sector 63 on \"LABEL-OF-11\"~%~
+                          files: a FAT32 volume of 128 MiB on the disk 00:03.0, from its sector 8000 on \"my disk\"~%~
+                          files: names are looked up on the first of these volumes~%"))
+       (list (start-files (labelled-volumes "NO NAME" "WORK")) (start-files (labelled-volumes "WORK" "WORK"))
+             (start-files (labelled-volumes "LABEL-OF-11" "my disk" 32))))
 
 ;; A second disk, which cannot be written: the language is told so, a file
 ;; is copied from it, and none to it, which leaves both volumes as they
@@ -9822,6 +9870,57 @@
                     "0] " (as-lines "" "> "))
        (debugged (format nil "(error \"x\")~%list-locals~%0~%")))
 
+;;; Leaving a call at the debugger (issue #458, package p5). RETURN leaves
+;;; the call that is looked at with the values of a form, which sees the
+;;; variables of the call; RESTART-FRAME leaves it, and calls its function
+;;; again with what the caller passed. A kernel makes the exit (vm.c), and
+;;; the sessions show the program going on: here the debugger's part, what
+;;; it asks the substrate for (clara::*left*, lisp/host/clara.lisp). A call
+;;; with no place stands for one of the listener's own here, which no
+;;; exit leaves.
+(let ((clara::*calls* (led-there (list #'fleet 2 :each 2) (list #'depot 'north)))
+      (clara::*places* (list nil nil nil nil (list (cons 'litres 2)) (list (cons 'where 'north))))
+      (clara::*left* nil))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%return (values (+ litres 40) :more)~%")))
+  (check (list (nth 4 clara::*places*) '(42 :more) nil) clara::*left*)
+  ;; RESTART-FRAME: the function that the name has, and the arguments
+  (setq clara::*left* nil)
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "(DEPOT NORTH)")
+                      "1] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%down~%restart-frame~%")))
+  (check (list (nth 5 clara::*places*) nil (list #'depot 'north)) clara::*left*)
+  ;; RETURN with no form says what it takes, and a form that fails is in a debugger of its own
+  (setq clara::*left* nil)
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0] " (as-lines "" "RETURN takes a form, whose values the call returns.")
+                      "0] " (entered "a SIMPLE-ERROR" "y" "0: [ABORT] Reduce debugger level (to debug level 1)."
+                                     (format nil "1:         ~A" *given-up*))
+                      (as-lines "(FLEET 2 :EACH 2)")
+                      "0[2] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%return~%return (error \"y\")~%top~%")))
+  (check nil clara::*left*))
+;; A call of the listener's own is refused, and so is a debugger with no
+;; call to leave.
+(let ((clara::*calls* (led-there (list #'fleet 2)))
+      (clara::*left* nil))
+  (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                      (as-lines "(FLEET 2)")
+                      "0] " (as-lines "" "The call is the listener's own, and the debugger cannot leave it.")
+                      "0] " (as-lines "" "The call is the listener's own, and the debugger cannot leave it.")
+                      "0] " (as-lines "" "> "))
+         (debugged (format nil "(error \"x\")~%return 1~%restart-frame~%0~%")))
+  (check nil clara::*left*))
+(check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "x" (format nil "0: [ABORT] ~A" *given-up*))
+                    "0] " (as-lines "" "There is no call to look at.")
+                    "0] " (as-lines "" "> "))
+       (debugged (format nil "(error \"x\")~%return 1~%0~%")))
+
 ;;; The window manager, on a screen that is made up. What the screen should
 ;;; show is worked out here, pixel by pixel, from the windows there are and
 ;;; where they lie, by a rule of the tests' own: the pointer over the
@@ -9921,6 +10020,25 @@
 (defun label-wide (string)
   (clara.draw:text-width string clara.windows::*letters*))
 
+;; How high a line of the letters of the bar, the list and the titles is,
+;; and so how high the bar is, a line of the launcher's list and the band of
+;; a window: 4 rows more than the line, 5 for the band, and no lower than
+;; 20, 20 and 21, which is what the console's letters give (issue #177).
+;; The rules ask for each pixel: so the height is kept with the letters
+;; that it is of, and asked of them again only when they change.
+(defvar *line-high-of* (cons :none 0))
+
+(defun line-high ()
+  (let ((font clara.windows::*letters*))
+    (unless (eq font (car *line-high-of*))
+      (setq *line-high-of*
+            (cons font (if font (+ (clara.type:font-ascent font) (clara.type:font-descent font)) 16))))
+    (cdr *line-high-of*)))
+
+(defun bar-high () (max 20 (+ 4 (line-high))))
+(defun item-high () (max 20 (+ 4 (line-high))))
+(defun band-high () (max 21 (+ 5 (line-high))))
+
 ;; The shade that the picture of a glyph has for a place, from where its
 ;; character begins on the baseline: 0 outside the picture.
 (defun glyph-shade (glyph x y)
@@ -9946,19 +10064,19 @@
 (defun window-rule (window x y lit)
   (let* ((wx (clara.windows::window-x window)) (wy (clara.windows::window-y window))
          (width (clara.windows::window-width window)) (height (clara.windows::window-height window))
-         (frame (if lit +lit+ +dim+)) (text (if lit +paper+ +ink+)))
+         (frame (if lit +lit+ +dim+)) (text (if lit +paper+ +ink+)) (band (band-high)))
     (cond ((and (<= wx x (+ wx width -1)) (<= wy y (+ wy height -1)))
            (word-at (clara.windows:window-surface window) (- x wx) (- y wy)))
-          ((not (and (<= (1- wx) x (+ wx width)) (<= (- wy 21) y (+ wy height))))
+          ((not (and (<= (1- wx) x (+ wx width)) (<= (- wy band) y (+ wy height))))
            nil)
           ((>= y wy) frame)                   ; the line down each side and along the bottom
           (t
            (let ((signs (box-signs window)))
              (cond ((and (<= (+ wx 3) x) (< x (- (+ wx width) 3 (* 16 (length signs))))
-                         (label-rule (clara.windows:window-title window) (- x wx 3) (- y (- wy 21)) 21 text frame)))
+                         (label-rule (clara.windows:window-title window) (- x wx 3) (- y (- wy band)) band text frame)))
                    ((loop for sign in signs
                           for right = (+ wx width) then (- right 16)
-                          thereis (label-rule sign (- x (- right (floor (+ 16 (label-wide sign)) 2))) (- y (- wy 21)) 21
+                          thereis (label-rule sign (- x (- right (floor (+ 16 (label-wide sign)) 2))) (- y (- wy band)) band
                                               text frame)))
                    (t frame)))))))
 
@@ -9969,40 +10087,75 @@
 (defun system-name ()
   (or *bar-name* (format nil "~A ~A" (lisp-implementation-type) (lisp-implementation-version))))
 
+;; How wide the bar's button is: 112 pixels, or as wide as its word and 16
+;; more (issue #177).
+(defvar *button-wide-of* (cons :none 0))
+
+(defun button-wide ()
+  (let ((font clara.windows::*letters*))
+    (unless (eq font (car *button-wide-of*))
+      (setq *button-wide-of* (cons font (max 112 (+ 16 (label-wide "Applications"))))))
+    (cdr *button-wide-of*)))
+
+;; The windows that have their titles in the bar: those on the screen and
+;; those that were minimized, in the order in which they were opened.
+(defun bar-list ()
+  (let ((on-screen (clara.windows:windows)) (away (clara.windows:minimized-windows)))
+    (remove-if-not (lambda (window) (or (member window on-screen) (member window away)))
+                   (reverse clara.windows::*made*))))
+
 ;; What the right-hand end of the bar says, and where each of it begins:
 ;; from the right, what the clock said, when it has said something, and
 ;; then what the system is, with 16 pixels between the two, each only where
-;; it leaves the button alone.
+;; it leaves the button alone. When the places of the windows would be
+;; narrower than 72 pixels, the name goes, and then the clock (issue #368).
 (defun bar-says ()
-  (let ((end (- *desk-width* 8)) (says nil))
-    (dolist (words (list *bar-clock* (system-name)) says)
-      (when words
-        (let ((at (- end (label-wide words))))
-          (when (>= at 112)
-            (push (cons words at) says)
-            (setq end (- at 16))))))))
+  (let ((count (length (bar-list))))
+    (loop for words in (list (list *bar-clock* (system-name)) (list *bar-clock*))
+          for says = (let ((end (- *desk-width* 8)) (says nil))
+                       (dolist (words words says)
+                         (when words
+                           (let ((at (- end (label-wide words))))
+                             (when (>= at (button-wide))
+                               (push (cons words at) says)
+                               (setq end (- at 16)))))))
+          when (or (zerop count)
+                   (>= (- (if says (- (reduce #'min (mapcar #'cdr says)) 16) (- *desk-width* 8)) (button-wide)) (* 72 count)))
+            return says)))
 
 ;; The windows have their titles in the bar, between the button and what
 ;; the right-hand end says, in the order in which they were opened, each in
 ;; a place of its own: 144 pixels wide, or as many as there are for each
-;; when that is fewer. How wide such a place is, and after that for each
-;; window its title, where its place begins, and the ground that the title
-;; stands on: the lit one for the window that has the focus, the dim one
-;; for another that is on the screen, and the bar's own for one that was
-;; minimized. NIL when there is no window, or no room.
+;; when that is fewer, and 48 at the least. How wide such a place is, and
+;; after that for each window its title, where its place begins, and the
+;; ground that the title stands on: the lit one for the window that has the
+;; focus, the dim one for another that is on the screen, and the bar's own
+;; for one that was minimized. When the room is too short for a place of 48
+;; pixels each, the last place says how many windows it stands for, "+3",
+;; on the lit ground when the window that has the focus is one of them, and
+;; on the bar's own otherwise. NIL when there is no window, or no room.
 (defun bar-places (says)
-  (let* ((on-screen (clara.windows:windows)) (away (clara.windows:minimized-windows))
-         (windows (remove-if-not (lambda (window) (or (member window on-screen) (member window away)))
-                                 (reverse clara.windows::*made*)))
+  (let* ((on-screen (clara.windows:windows))
+         (windows (bar-list))
          (end (if says (- (reduce #'min (mapcar #'cdr says)) 16) (- *desk-width* 8)))
-         (wide (if windows (min 144 (floor (- end 112) (length windows))) 0)))
-    (and (plusp wide)
-         (cons wide (loop for window in windows
-                          for left from 112 by wide
-                          collect (list (clara.windows:window-title window) left
-                                        (cond ((eq window (first on-screen)) +lit+)
-                                              ((member window on-screen) +dim+)
-                                              (t +paper+))))))))
+         (room (- end (button-wide)))
+         (count (length windows)))
+    (flet ((places (windows wide)
+             (loop for window in windows
+                   for left from (button-wide) by wide
+                   collect (list (clara.windows:window-title window) left
+                                 (cond ((eq window (first on-screen)) +lit+)
+                                       ((member window on-screen) +dim+)
+                                       (t +paper+))))))
+      (cond ((or (zerop count) (< room 48)) nil)
+            ((>= (floor room count) 48)
+             (let ((wide (min 144 (floor room count))))
+               (cons wide (places windows wide))))
+            (t
+             (let* ((many (floor room 48)) (wide (floor room many)) (more (nthcdr (1- many) windows)))
+               (cons wide (append (places (subseq windows 0 (1- many)) wide)
+                                  (list (list (format nil "+~D" (length more)) (+ (button-wide) (* wide (1- many)))
+                                              (if (and on-screen (member (first on-screen) more)) +lit+ +paper+)))))))))))
 
 ;; What the bar puts at a place: its button's word, what its right-hand end
 ;; says, and for each window a line of twelve pixels where its place
@@ -10010,18 +10163,18 @@
 ;; rows of the bar but the two at the top and the two at the bottom, and
 ;; its title 8 pixels on, cut 4 short of the next place: in the colour of
 ;; paper on the lit ground, and in ink on the others.
-(defun bar-rule (x y says &optional places)
-  (cond ((>= y 20) nil)
-        ((label-rule "Applications" (- x 8) y 20 +ink+ +paper+))
+(defun bar-rule (x y says &optional places (bar (bar-high)))
+  (cond ((>= y bar) nil)
+        ((label-rule "Applications" (- x 8) y bar +ink+ +paper+))
         ((loop for (words . at) in says
-               thereis (label-rule words (- x at) y 20 +ink+ +paper+)))
+               thereis (label-rule words (- x at) y bar +ink+ +paper+)))
         ((loop for (title left ground) in (cdr places)
-               thereis (cond ((= x left) (and (<= 4 y 15) +dim+))
+               thereis (cond ((= x left) (and (<= 4 y (- bar 5)) +dim+))
                              ((<= (car places) 12) nil)
                              ((and (<= (+ left 8) x) (< x (+ left (car places) -4))
-                                   (label-rule title (- x left 8) y 20 (if (= ground +lit+) +paper+ +ink+)
-                                               (if (<= 2 y 17) ground +paper+))))
-                             ((and (<= (+ left 4) x) (< x (+ left (car places) -2)) (<= 2 y 17))
+                                   (label-rule title (- x left 8) y bar (if (= ground +lit+) +paper+ +ink+)
+                                               (if (<= 2 y (- bar 3)) ground +paper+))))
+                             ((and (<= (+ left 4) x) (< x (+ left (car places) -2)) (<= 2 y (- bar 3)))
                               ground))))
         (t +paper+)))
 
@@ -10054,54 +10207,72 @@
               (width (reduce #'max (loop for name in names
                                          for line from 0
                                          collect (+ 16 (label-wide name) (if (< line (length categories)) 16 0)))
-                             :initial-value 112))
-              (open (and (stringp clara.windows::*menu*) (assoc clara.windows::*menu* categories :test #'string=))))
-         (list names width (* 20 (length names))
-               (and (or categories loose) commands (+ 20 (* 20 (+ (length categories) (length loose)))))
+                             :initial-value (button-wide)))
+              (open (and (stringp clara.windows::*menu*) (assoc clara.windows::*menu* categories :test #'string=)))
+              (bar (bar-high)) (item (item-high)))
+         (list names width (* item (length names))
+               (and (or categories loose) commands (+ bar (* item (+ (length categories) (length loose)))))
                (length categories)
                (and open
-                    (let ((high (* 20 (length (cdr open)))))
+                    (let ((high (* item (length (cdr open)))))
                       (list (cdr open) width
-                            (max 20 (min (+ 20 (* 20 (position open categories))) (- *desk-height* high)))
+                            (max bar (min (+ bar (* item (position open categories))) (- *desk-height* high)))
                             (reduce #'max (mapcar (lambda (name) (+ 16 (label-wide name))) (cdr open)) :initial-value 64)
-                            high)))))))
+                            high)))
+               bar item clara.windows::*picked* clara.windows::*picked-sub*))))
 
 ;; What the list puts at a place, by what MENU-FACTS said of it.
 (defun menu-rule (x y facts)
   (and facts
-       (destructuring-bind (names width height line marked sub) facts
+       (destructuring-bind (names width height line marked sub bar item picked picked-sub) facts
          (or (and sub
                   (destructuring-bind (members left top wide high) sub
                     (and (<= left x (+ left wide -1)) (<= top y (+ top high -1))
-                         (cond ((or (= x left) (= x (+ left wide -1)) (= y top) (= y (+ top high -1))) +ink+)
-                               ((label-rule (nth (floor (- y top) 20) members) (- x left 8) (mod (- y top) 20) 20 +ink+ +paper+))
-                               (t +paper+)))))
-             (cond ((not (and (< -1 x width) (<= 20 y (+ 19 height)))) nil)
-                   ((or (= x 0) (= x (1- width)) (= y 20) (= y (+ 19 height))) +ink+)
-                   ((and line (= y line)) +ink+)
-                   ((label-rule (nth (floor (- y 20) 20) names) (- x 8) (mod (- y 20) 20) 20 +ink+ +paper+))
-                   ((and (< (floor (- y 20) 20) marked)
-                         (label-rule ">" (- x (- width 16)) (mod (- y 20) 20) 20 +ink+ +paper+)))
-                   (t +paper+))))))
+                         (let* ((row (floor (- y top) item)) (lit (eql row picked-sub)) (ground (if lit +lit+ +paper+)))
+                           (cond ((or (= x left) (= x (+ left wide -1)) (= y top) (= y (+ top high -1))) +ink+)
+                                 ((label-rule (nth row members) (- x left 8) (mod (- y top) item) item
+                                              (if lit +paper+ +ink+) ground))
+                                 (t ground))))))
+             (and (< -1 x width) (<= bar y (+ bar -1 height))
+                  ;; The line that the keys picked stands on the lit ground, in the colour of paper (issue #355).
+                  (let* ((row (floor (- y bar) item)) (lit (eql row picked)) (ground (if lit +lit+ +paper+)))
+                    (cond ((or (= x 0) (= x (1- width)) (= y bar) (= y (+ bar -1 height))) +ink+)
+                          ((and line (= y line)) +ink+)
+                          ((label-rule (nth row names) (- x 8) (mod (- y bar) item) item (if lit +paper+ +ink+) ground))
+                          ((and (< row marked)
+                                (label-rule ">" (- x (- width 16)) (mod (- y bar) item) item (if lit +paper+ +ink+) ground)))
+                          (t ground))))))))
 
 ;; The edge of WINDOW that a place is on, when its program gives it other
-;; sizes: :RIGHT for the line down the right-hand side of its frame and the
-;; four pixels outside it, :BOTTOM for the line along the bottom and the
-;; four below it, and :CORNER where the two meet and for twelve pixels along
-;; each from there. T for any other place of the window, and of a window
-;; that keeps its size; NIL for a place that is not on it.
+;; sizes: :LEFT and :RIGHT for the lines down the sides of its frame and
+;; the four pixels outside each, :TOP for the first three rows of its band
+;; and the four above it, :BOTTOM for the line along the bottom and the
+;; four below it, and where two of them meet, and for twelve pixels along
+;; each from there, :TOP-LEFT, :TOP-RIGHT, :BOTTOM-LEFT and :CORNER. The
+;; boxes of the band win over them. T for any other place of the window,
+;; and of a window that keeps its size; NIL for a place that is not on it
+;; (issue #366).
 (defun edge-rule (window x y)
   (let* ((left (clara.windows::window-x window)) (top (clara.windows::window-y window))
          (right (+ left (clara.windows::window-width window)))
          (bottom (+ top (clara.windows::window-height window)))
+         (high (- top (band-high)))
          (reach (if (clara.windows::window-resize window) 4 0)))
-    (cond ((< y top)
-           (and (<= (1- left) x right) (>= y (- top 21))))
-          ((and (<= (1- left) x (1- right)) (< y bottom)) t)
-          ((not (and (<= (1- left) x (+ right reach)) (<= y (+ bottom reach)))) nil)
+    (cond ((not (and (<= (- left 1 reach) x (+ right reach)) (<= (- high reach) y (+ bottom reach)))) nil)
+          ((and (<= left x (1- right)) (<= top y (1- bottom))) t)
+          ((and (<= high y (1- top)) (<= (- right (* 16 (length (box-signs window)))) x right)) t)
           ((zerop reach) t)
-          ((>= x right) (if (>= y (- bottom 12)) :corner :right))
-          (t (if (>= x (- right 12)) :corner :bottom)))))
+          (t (let ((across (cond ((< x left) :left) ((>= x right) :right)))
+                   (down (cond ((< y (+ high 3)) :top) ((>= y bottom) :bottom))))
+               (cond ((and across (not down))
+                      (setq down (cond ((< y (+ high 12)) :top) ((>= y (- bottom 12)) :bottom))))
+                     ((and down (not across))
+                      (setq across (cond ((< x (+ left 12)) :left) ((>= x (- right 12)) :right)))))
+               (cond ((and across down)
+                      (cdr (assoc (list across down) '(((:left :top) . :top-left) ((:right :top) . :top-right)
+                                                       ((:left :bottom) . :bottom-left) ((:right :bottom) . :corner))
+                                  :test #'equal)))
+                     (t (or across down t))))))))
 
 ;; Which picture the pointer should be: that of the edge that it has hold
 ;; of; or of the edge that it is on, of the topmost window that it is on,
@@ -10110,7 +10281,7 @@
 (defun pointer-shape (windows)
   (let ((x clara.windows::*pointer-x*) (y clara.windows::*pointer-y*))
     (cond (clara.windows::*sizing* (second clara.windows::*sizing*))
-          ((or clara.windows::*drag* clara.windows::*held* clara.windows::*menu* (< y 20)) nil)
+          ((or clara.windows::*drag* clara.windows::*held* clara.windows::*menu* (< y (bar-high))) nil)
           (t (let ((part (loop for window in windows
                                thereis (edge-rule window x y))))
                (and (keywordp part) part))))))
@@ -10120,9 +10291,10 @@
 (defun pointer-picture (shape)
   (ecase shape
     ((nil) (list clara.windows::*arrow-edge* clara.windows::*arrow-fill* 12 0 0))
-    (:right (list clara.windows::*across-edge* clara.windows::*across-fill* 15 7 4))
-    (:bottom (list clara.windows::*down-edge* clara.windows::*down-fill* 9 4 7))
-    (:corner (list clara.windows::*corner-edge* clara.windows::*corner-fill* 13 6 6))))
+    ((:right :left) (list clara.windows::*across-edge* clara.windows::*across-fill* 15 7 4))
+    ((:bottom :top) (list clara.windows::*down-edge* clara.windows::*down-fill* 9 4 7))
+    ((:corner :top-left) (list clara.windows::*corner-edge* clara.windows::*corner-fill* 13 6 6))
+    ((:top-right :bottom-left) (list clara.windows::*slant-edge* clara.windows::*slant-fill* 13 6 6))))
 
 ;; What the pointer puts at a place, by the picture that it is: one of
 ;; POINTER-PICTURE's, which whoever looks at a whole screen asks for once.
@@ -10135,19 +10307,56 @@
                ((logbitp (- width 1 dx) (aref (second picture) dy)) +ink+)))))
 
 ;; The outline of the size that a window is being given by an edge of its
-;; frame: a line where the frame would lie at that size.
+;; frame: a line where the frame would lie at that size and at the place
+;; that goes with it.
 (defun outline-rule (x y)
   (let ((sizing clara.windows::*sizing*))
     (and sizing
-         (let* ((window (first sizing))
-                (left (1- (clara.windows::window-x window))) (top (- (clara.windows::window-y window) 21))
-                (right (+ left 1 (third sizing))) (bottom (+ top 21 (fourth sizing))))
+         (let* ((left (1- (seventh sizing))) (top (- (eighth sizing) (band-high)))
+                (right (+ left 1 (third sizing))) (bottom (+ top (band-high) (fourth sizing))))
            (and (<= left x right) (<= top y bottom)
                 (or (= x left) (= x right) (= y top) (= y bottom))
                 +ink+)))))
 
-(defun should-show (x y windows menu bar &optional places (picture (pointer-picture nil)))
+;; What the pointer shows beside it of the text that it carries (issue
+;; #190): the words, where their ground begins, how wide and how high it is,
+;; and the colour of the words: ink where the place under the pointer takes
+;; what is let go there, the inside of a window that has a DROP, and the dim
+;; colour where it does not. Of a text wider than 160 pixels, its end after
+;; three dots. NIL while it carries nothing.
+(defun carried-facts (windows)
+  (let ((text (and clara.windows::*held* (fifth clara.windows::*held*)))
+        (x clara.windows::*pointer-x*) (y clara.windows::*pointer-y*))
+    (and text
+         (let* ((words (if (<= (label-wide text) 160)
+                           text
+                           (loop for from from 1
+                                 for words = (concatenate 'string "..." (subseq text from))
+                                 when (or (<= (label-wide words) 160) (>= from (length text)))
+                                   return words)))
+                (under (loop for window in windows
+                             when (edge-rule window x y)
+                               return window))
+                (takes (and under (clara.windows::window-drop under)
+                            (<= (clara.windows::window-x under) x
+                                (+ (clara.windows::window-x under) (clara.windows::window-width under) -1))
+                            (<= (clara.windows::window-y under) y
+                                (+ (clara.windows::window-y under) (clara.windows::window-height under) -1)))))
+           (let ((width (+ 8 (label-wide words))))
+             (list words
+                   (if (<= (+ x 14 width) *desk-width*) (+ x 14) (max 0 (- x 2 width)))
+                   (min (+ y 2) (max 0 (- *desk-height* (item-high))))
+                   width (item-high) (if takes +ink+ +dim+)))))))
+
+(defun carried-rule (x y facts)
+  (and facts
+       (destructuring-bind (words left top width height color) facts
+         (and (<= left x (+ left width -1)) (<= top y (+ top height -1))
+              (or (label-rule words (- x left 4) (- y top) height color +paper+) +paper+)))))
+
+(defun should-show (x y windows menu bar &optional places (picture (pointer-picture nil)) carried)
   (or (pointer-rule x y picture)
+      (carried-rule x y carried)
       (menu-rule x y menu)
       (outline-rule x y)
       (loop for window in windows
@@ -10164,10 +10373,10 @@
 ;; which took more than a second of every run of these tests.
 (defun wrong-pixels ()
   (let* ((wrong 0) (first nil) (windows (clara.windows:windows)) (menu (menu-facts)) (bar (bar-says))
-         (places (bar-places bar)) (picture (pointer-picture (pointer-shape windows))))
+         (places (bar-places bar)) (picture (pointer-picture (pointer-shape windows))) (carried (carried-facts windows)))
     (dotimes (y *desk-height*)
       (dotimes (x *desk-width*)
-        (let ((shown (pixel-at x y)) (should (should-show x y windows menu bar places picture)))
+        (let ((shown (pixel-at x y)) (should (should-show x y windows menu bar places picture carried)))
           (unless (= shown should)
             (incf wrong)
             (unless first
@@ -10207,6 +10416,19 @@
                      '((48 64 112) (1 2 3) nil (1 2 300) (1 2 3 4)))))
 (new-desk :width 110)                          ; too narrow for the system's name: the button alone
 (check 0 (wrong-pixels))
+
+;;; A window that nobody tells where to go, and that would lie over an edge
+;;; of the screen at the place of its turn, opens as far left and as far up
+;;; as it must to lie on the screen, when it fits at all, and at the place
+;;; of the first turn, 40 across or 64 down, when it does not (issue #183).
+;;; A window that is told where to go goes there, as far as a window can.
+(new-desk :width 300 :height 200)
+(let ((windows (mapcar (lambda (size) (apply #'clara.windows:open-window "placed" size))
+                       '((250 30) (250 30) (300 30) (40 150) (40 170) (40 30 :x 280 :y 190)))))
+  (check '(((40 64) (49 88) (40 112) (112 49) (136 64) (276 190)) 0)
+         (list (mapcar (lambda (window) (multiple-value-list (clara.windows:window-position window))) windows)
+               (wrong-pixels)))
+  (mapc #'clara.windows:close-window windows))
 
 ;; A window: on top, with the focus, the colour of paper inside; what is
 ;; drawn on its surface is on the screen when it has been shown, and not
@@ -11121,12 +11343,12 @@
                                         (ash 1 (- width 1 x))
                                         0)))
             'vector)))
-(check '(t t t)
+(check '(t t t t)
        (mapcar (lambda (shape)
                  (destructuring-bind (edge fill width at-x at-y) (pointer-picture shape)
                    (declare (ignore at-x at-y))
                    (equalp edge (around fill width))))
-               '(:right :bottom :corner)))
+               '(:right :bottom :corner :top-right)))
 
 ;; The left button goes down at a place and comes up there.
 (defun click-at (x y)
@@ -11175,8 +11397,9 @@
   (check (list (list "One" "Two" long) (list +paper+ +paper+ +paper+) nil (list three one two) 0)
          (list (bar-titles) (bar-grounds) (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
   (clara.windows:key-typed 98)                   ; nobody has the focus
-  (clara.windows:key-typed (+ clara.input:+alt+ 9)) ; and Alt with Tab has no window to bring up
-  (check '((97) nil) (list typed (clara.windows:windows)))
+  (clara.windows:key-typed (+ clara.input:+alt+ 9)) ; and Alt with Tab brings back the one minimized last (issue #365)
+  (check (list '(97) (list two) (list three one) 0)
+         (list typed (clara.windows:windows) (clara.windows:minimized-windows) (wrong-pixels)))
   (click-at (+ (bar-left 1) 20) 10)              ; the second title
   (check (list (list +paper+ +lit+ +paper+) (list two) 0) (list (bar-grounds) (clara.windows:windows) (wrong-pixels)))
   (click-at 112 0)                               ; the first pixel of the first place
@@ -11248,30 +11471,68 @@
     (mapc #'clara.windows:close-window (list two four))
     (check nil clara.windows::*made*)))
 
-;; More windows than the bar has room for at a width that shows a title: a
-;; place of 12 pixels or less has its line and nothing else, at 10 pixels
-;; and with 20 windows more, at fewer than 7. Each is still clicked. The
-;; bar says a name of the tests' own, so that the room which the name
-;; leaves is the same under any SBCL.
-(new-desk :width 300 :height 100)
+;;; The bar shares its room (issue #368). A place is 144 pixels wide, or
+;;; narrower when there is no room for that, down to 72 pixels, while the
+;;; name of the system and the clock keep their room. Only then the name
+;;; goes, then the clock, and the places are narrower still, 48 pixels at the
+;;; least. With less room than that, the last place says how many windows it
+;;; stands for, lit when the window that has the focus is one of them, and a
+;;; click on it brings each of them to the top in turn. The bar says a name
+;;; of the tests' own, so that the room which the name leaves is the same
+;;; under any SBCL: in the console's letters it is 40 pixels wide, and the
+;;; clock 120, so 700 pixels leave 388 for the places with both, 444 with
+;;; the clock alone and 580 with neither. The desk is low, for the time
+;;; that the looks at it take.
+(new-desk :width 700 :height 60)
 (setq *bar-name* "Sys 1"
       clara.windows::*name* *bar-name*)
 (clara.windows:redraw)
-(let* ((says (bar-says))
-       (room (- (if says (- (reduce #'min (mapcar #'cdr says)) 16) (- *desk-width* 8)) 112))
-       (some (floor room 10)) (most (+ some 20))
-       (windows nil))
+(told *new-year* "Thu Jan 1 00:00")
+(let ((windows nil))
   (flet ((opened (count)
            (loop while (< (length windows) count)
-                 do (push (clara.windows:open-window (format nil "~D" (length windows)) 40 20
-                                                     :x (* 10 (length windows)) :y 50)
+                 do (push (clara.windows:open-window (format nil "~D" (length windows)) 40 10
+                                                     :x (* 10 (length windows)) :y 45)
                           windows))
-           (list (car (bar-places (bar-says))) (wrong-pixels))))
-    (check '(t t) (list (<= 10 (floor room some) 12) (<= 1 (floor room most) 6)))
-    (check (list (floor room some) 0) (opened some))
-    (check (list (floor room most) 0) (opened most))
-    (click-at (+ 112 (* 4 (floor room most))) 10)  ; the fifth place
-    (check (list (nth (- most 5) windows) 0) (list (first (clara.windows:windows)) (wrong-pixels))))
+           (list (mapcar #'car (bar-says)) (car (bar-places (bar-says))) (length (bar-titles)) (wrong-pixels))))
+    (check '(("Sys 1" "Thu Jan 1 00:00") 144 2 0) (opened 2))
+    (check '(("Sys 1" "Thu Jan 1 00:00") 129 3 0) (opened 3))
+    (check '(("Sys 1" "Thu Jan 1 00:00") 77 5 0) (opened 5))
+    (check '(("Thu Jan 1 00:00") 74 6 0) (opened 6))
+    (check '(nil 82 7 0) (opened 7))
+    (check '(nil 48 12 0) (opened 12))
+    ;; Thirteen: eleven titles, and the last place for the two newest.
+    (check '(nil 48 12 0) (opened 13))
+    (check (list '("10" "+2") (list +dim+ +lit+)) (list (last (bar-titles) 2) (last (bar-grounds) 2)))
+    (click-at (bar-left 11) 10)                  ; "12" has the focus: the one after it is the first again
+    (check (list (nth 1 windows) (list +dim+ +lit+) 0)
+           (list (first (clara.windows:windows)) (last (bar-grounds) 2) (wrong-pixels)))
+    (click-at (bar-left 11) 10)
+    (check (list (nth 0 windows) 0) (list (first (clara.windows:windows)) (wrong-pixels)))
+    (click-at (bar-left 3) 10)                   ; a window with a place of its own: the last place is not lit
+    (check (list (nth 9 windows) (list +dim+ +paper+) 0)
+           (list (first (clara.windows:windows)) (last (bar-grounds) 2) (wrong-pixels)))
+    (click-at (bar-left 11) 10)                  ; and the first of the two is the one that comes
+    (check (list (nth 1 windows) 0) (list (first (clara.windows:windows)) (wrong-pixels)))
+    ;; One that was minimized comes back by the last place as well.
+    (clara.windows:minimize-window (nth 1 windows))
+    (click-at (bar-left 11) 10)
+    (check (list (nth 1 windows) nil 0)
+           (list (first (clara.windows:windows)) (clara.windows:minimized-windows) (wrong-pixels)))
+    (mapc #'clara.windows:close-window windows)
+    (setq windows nil)
+    ;; A desk with room for one place of 48 pixels and no more: that place
+    ;; stands for all the windows when there are two.
+    (new-desk :width 180 :height 60)
+    (setq clara.windows::*name* *bar-name*)
+    (clara.windows:redraw)
+    (check '(nil 60 1 0) (opened 1))
+    (check '(nil 60 1 0) (opened 2))
+    (check (list '("+2") (list +lit+)) (list (bar-titles) (bar-grounds)))
+    (click-at 120 10)
+    (check (list (nth 1 windows) 0) (list (first (clara.windows:windows)) (wrong-pixels)))
+    (click-at 120 10)
+    (check (list (nth 0 windows) 0) (list (first (clara.windows:windows)) (wrong-pixels))))
   (mapc #'clara.windows:close-window windows))
 (setq *bar-name* nil)
 
@@ -11448,23 +11709,35 @@
   (clara.windows:pointer-moved 280 100 1)
   (check (list fixed nil 0) (list (car clara.windows::*drag*) clara.windows::*sizing* (wrong-pixels)))
   (clara.windows:pointer-moved 280 100 0)
-  ;; Beside the band of a window there is nothing of it: a click there, in
-  ;; the pixels that are an edge's further down, is the desk's.
+  ;; Beside the band of a window that takes other sizes is its edge, which
+  ;; a click takes hold of and lets go of again: the window comes to the top,
+  ;; and nothing else happens (issue #366).
+  (setq *wishes* nil)
   (click-at 132 60)
-  (check (list (list fixed window) nil) (list (clara.windows:windows) (clara.windows::window-closing window)))
+  (check (list (list window fixed) nil nil) (list (clara.windows:windows) (clara.windows::window-closing window) *wishes*))
+  (clara.windows:raise-window fixed)
 
   ;; The edges of a frame whose window takes other sizes: the pointer shows
-  ;; which it is over, the line itself and four pixels outside it, and
-  ;; twelve along each from the corner are the corner's.
+  ;; which it is over, the line itself and four pixels outside it, the first
+  ;; three rows of the band and four pixels above it, and twelve along each
+  ;; from a corner are the corner's. The boxes win over the upper edge, and
+  ;; the rest of the band takes hold of the window (issue #366).
   (clara.windows:raise-window window)
   (setq *wishes* nil)
   (dolist (place '((130 100 :right t) (134 100 :right) (135 100 nil t) (129 100 nil) (130 70 :right) (130 69 nil)
                    (130 117 :right) (130 118 :corner) (134 134 :corner t) (135 134 nil) (134 135 nil) (130 130 :corner)
                    (118 130 :corner) (117 130 :bottom) (118 134 :corner) (60 130 :bottom) (60 134 :bottom t) (60 135 nil)
-                   (60 129 nil) (29 130 :bottom) (28 130 nil) (29 100 nil) (132 60 nil) (130 60 nil t)))
+                   (60 129 nil) (41 130 :bottom-left) (42 130 :bottom) (29 130 :bottom-left) (25 134 :bottom-left t)
+                   (24 130 nil) (29 100 :left) (25 100 :left t) (24 100 nil) (30 100 nil) (29 118 :bottom-left)
+                   (29 117 :left) (29 61 :left) (29 60 :top-left) (25 45 :top-left t) (41 49 :top-left) (42 49 :top)
+                   (60 49 :top) (60 51 :top t) (60 52 nil) (60 45 :top) (60 44 nil) (81 50 :top) (82 50 nil t)
+                   (130 50 nil) (131 50 :top-right) (134 60 :top-right t) (134 61 :right) (118 47 :top-right)
+                   (117 47 :top) (135 60 nil)))
     (clara.windows:pointer-moved (first place) (second place) 0)
     (check (list place 0) (list (list* (first place) (second place) clara.windows::*shape* (cdddr place))
                                 (if (fourth place) (wrong-pixels) 0))))
+  (check '(t t t t) (mapcar (lambda (place) (eq (nth-value 1 (clara.windows::window-at (car place) (cadr place))) (caddr place)))
+                            '((60 52 :frame) (82 50 :minimize) (130 50 :close) (60 49 :top))))
   ;; While the launcher's list is open a click anywhere shuts it and does
   ;; nothing else, so the pointer is an arrow over an edge too.
   (click-at 20 10)
@@ -11474,62 +11747,126 @@
   (clara.windows:pointer-moved 132 100 0)
   (check '(nil :right) (list clara.windows::*menu* clara.windows::*shape*))
   ;; Taken by its right-hand edge: an outline goes with the pointer, as wide
-  ;; as the window would be and as high as it is, and the window is as it
-  ;; was. When the button comes up the program is told that size.
+  ;; as the window would be and as high as it is, and the program is told
+  ;; each size on the way (issue #367). The window is as it was until the
+  ;; program answers. When the button comes up the program is told the last
+  ;; size again, since it has not taken it.
   (clara.windows:pointer-moved 132 100 0)
   (clara.windows:pointer-moved 132 100 1)
-  (check '((:right 100 60 -2 30) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (check '((:right 100 60 -2 30 30 70 nil) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
   (clara.windows:pointer-moved 182 130 1)
-  (check '((:right 150 60 -2 30) :right ((30 70) (100 60) 0)) (list (cdr clara.windows::*sizing*) clara.windows::*shape*
-                                                                     (window-facts window)))
+  (check '((:right 150 60 -2 30 30 70) :right ((30 70) (100 60) 0) ((150 60)))
+         (list (subseq (cdr clara.windows::*sizing*) 0 7) clara.windows::*shape* (window-facts window) *wishes*))
   (clara.windows:pointer-moved 60 130 1)         ; no narrower than leaves the band its boxes and 24 pixels
-  (check '(:right 72 60 -2 30) (cdr clara.windows::*sizing*))
+  (check '(:right 72 60 -2 30 30 70) (subseq (cdr clara.windows::*sizing*) 0 7))
   (clara.windows:pointer-moved 290 10 1)         ; over the bar, and across the other window
-  (check '((:right 258 60 -2 30) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (check '((:right 258 60 -2 30 30 70) 0) (list (subseq (cdr clara.windows::*sizing*) 0 7) (wrong-pixels)))
   (clara.windows:pointer-moved 290 10 0)
-  (check '(nil ((258 60)) ((30 70) (100 60) 0)) (list clara.windows::*sizing* *wishes* (window-facts window)))
+  (check '(nil ((258 60) (258 60) (72 60) (150 60)) ((30 70) (100 60) 0))
+         (list clara.windows::*sizing* *wishes* (window-facts window)))
   (clara.windows:new-surface window 258 60)
   (check '((30 70) (258 60)) (window-place window))
+  ;; A move that another change of the pointer is waiting behind tells the
+  ;; program nothing: the next one is the one to go by.
+  (setq *wishes* nil)
+  (clara.windows:pointer-moved 289 100 0)
+  (clara.windows:pointer-moved 289 100 1)
+  (setq clara.input::*told* (list (list 250 100 1)))
+  (clara.windows:pointer-moved 270 100 1)
+  (setq clara.input::*told* nil)
+  (check '(nil (:right 239 60 -1 30 30 70)) (list *wishes* (subseq (cdr clara.windows::*sizing*) 0 7)))
+  (clara.windows:pointer-moved 250 100 1)
+  (clara.windows:pointer-moved 250 100 0)
+  (check '((219 60) (219 60)) *wishes*)
+  (clara.windows:new-surface window 258 60)
+  (setq *wishes* nil)
   ;; By the corner, both ways, and no lower than 24 pixels; by the lower
-  ;; edge, down alone.
+  ;; edge, down alone. A program that answers as the edge moves gives the
+  ;; window each size as it goes, under the outline, which goes with the
+  ;; pointer still; and the size that it has when the button comes up is
+  ;; told to nobody again.
   (clara.windows:pointer-moved 289 131 0)
   (clara.windows:pointer-moved 289 131 1)
   (clara.windows:pointer-moved 131 101 1)
-  (check '((:corner 100 30 -1 -1) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (check '((:corner 100 30 -1 -1 30 70) 0) (list (subseq (cdr clara.windows::*sizing*) 0 7) (wrong-pixels)))
+  (clara.windows:new-surface window 100 30)
+  (check '((:corner 100 30 -1 -1 30 70) ((30 70) (100 30) 0))
+         (list (subseq (cdr clara.windows::*sizing*) 0 7) (window-facts window)))
   (clara.windows:pointer-moved 20 20 1)
-  (check '(:corner 72 24 -1 -1) (cdr clara.windows::*sizing*))
+  (check '(:corner 72 24 -1 -1 30 70) (subseq (cdr clara.windows::*sizing*) 0 7))
   (clara.windows:pointer-moved 131 101 1)
   (clara.windows:pointer-moved 131 101 0)
-  (check '((100 30) (258 60)) *wishes*)
-  (clara.windows:new-surface window 100 30)
+  (check '(((100 30) (72 24) (100 30)) ((30 70) (100 30) 0)) (list *wishes* (window-facts window)))
   (clara.windows:pointer-moved 60 102 0)
   (clara.windows:pointer-moved 60 102 1)
   (clara.windows:pointer-moved 290 132 1)
-  (check '((:bottom 100 60 70 -2) 0) (list (cdr clara.windows::*sizing*) (wrong-pixels)))
+  (check '((:bottom 100 60 70 -2 30 70) 0) (list (subseq (cdr clara.windows::*sizing*) 0 7) (wrong-pixels)))
   (clara.windows:pointer-moved 290 132 0)
   (check '(100 60) (car *wishes*))
   (clara.windows:new-surface window 100 60)
   (check '((30 70) (100 60)) (window-place window))
+  ;; By the left-hand edge and by the upper one: the edge across from the
+  ;; one that the pointer has stays where it is, and the place of the window
+  ;; goes with its size, no higher than the bar lets the band be. A program
+  ;; that takes another size than the one wished for keeps the edge that did
+  ;; not move where it was.
+  (setq *wishes* nil)
+  (clara.windows:pointer-moved 28 100 0)
+  (clara.windows:pointer-moved 28 100 1)
+  (clara.windows:pointer-moved 8 100 1)
+  (check '((:left 120 60 -2 30 10 70) 0) (list (subseq (cdr clara.windows::*sizing*) 0 7) (wrong-pixels)))
+  (clara.windows:pointer-moved 120 100 1)          ; no narrower than 72 pixels, against the right-hand edge
+  (check '(:left 72 60 -2 30 58 70) (subseq (cdr clara.windows::*sizing*) 0 7))
+  (clara.windows:pointer-moved 8 100 1)
+  (clara.windows:new-surface window 120 60)
+  (check '((10 70) (120 60) 0) (window-facts window))
+  (clara.windows:pointer-moved 8 100 0)
+  (check '((120 60) (72 60) (120 60)) *wishes*)
+  (setq *wishes* nil)
+  (clara.windows:pointer-moved 60 51 0)
+  (clara.windows:pointer-moved 60 51 1)
+  (clara.windows:pointer-moved 60 31 1)
+  (check '((:top 120 80 70 -19 10 50) :top 0) (list (subseq (cdr clara.windows::*sizing*) 0 7) clara.windows::*shape* (wrong-pixels)))
+  (clara.windows:pointer-moved 60 0 1)             ; the band stays under the bar
+  (check '(:top 120 89 70 -19 10 41) (subseq (cdr clara.windows::*sizing*) 0 7))
+  (clara.windows:pointer-moved 60 31 1)
+  (clara.windows:pointer-moved 60 31 0)
+  (check '((120 80) (120 80) (120 89) (120 80)) *wishes*)
+  (clara.windows:new-surface window 110 70)        ; the program's own size: the lower edge stays at 130
+  (check '((10 60) (110 70) 0) (window-facts window))
+  (setq *wishes* nil)
+  (clara.windows:pointer-moved 9 40 0)              ; the upper left corner, both ways
+  (clara.windows:pointer-moved 9 40 1)
+  (clara.windows:pointer-moved 29 60 1)
+  (check '((:top-left 90 50 -1 -20 30 80) :top-left 0)
+         (list (subseq (cdr clara.windows::*sizing*) 0 7) clara.windows::*shape* (wrong-pixels)))
+  (clara.windows:pointer-moved 29 60 0)
+  (clara.windows:new-surface window 90 50)
+  (check '((30 80) (90 50) 0) (window-facts window))
+  (clara.windows:new-surface window 100 60)
+  (clara.windows:move-window window 30 70)
   ;; An edge that is let go where it was taken wishes for nothing, and
-  ;; neither does one that came back to where it was.
+  ;; neither does one that came back to where it was before its program was
+  ;; told of another place.
   (setq *wishes* nil)
   (click-at 131 100)
-  (clara.windows:pointer-moved 131 100 1)
-  (clara.windows:pointer-moved 170 100 1)
   (clara.windows:pointer-moved 131 100 1)
   (clara.windows:pointer-moved 131 100 0)
   (check '(nil nil 0) (list *wishes* clara.windows::*sizing* (wrong-pixels)))
   ;; A window that is taken by an edge has the focus; one that goes while
-  ;; it is held, or gets another size from its program, or is minimized,
-  ;; takes the outline with it.
+  ;; it is held, or is minimized, takes the outline with it. One that gets
+  ;; another size from its program keeps it: the outline goes on with the
+  ;; pointer.
   (clara.windows:raise-window fixed)
   (clara.windows:pointer-moved 131 100 1)
   (clara.windows:pointer-moved 160 100 1)
   (check (list window fixed) (clara.windows:windows))
   (clara.windows:new-surface window 110 60)
-  (check '(nil 0) (list clara.windows::*sizing* (wrong-pixels)))
+  (check '((:right 129 60 -1 30 30 70) ((30 70) (110 60) 0))
+         (list (subseq (cdr clara.windows::*sizing*) 0 7) (window-facts window)))
   (clara.windows:pointer-moved 160 100 0)
-  (clara.windows:pointer-moved 141 100 1)
+  (clara.windows:new-surface window 130 60)
+  (clara.windows:pointer-moved 161 100 1)
   (clara.windows:pointer-moved 170 100 1)
   (clara.windows:minimize-window window)
   (check '(nil nil 0) (list clara.windows::*sizing* clara.windows::*shape* (wrong-pixels)))
@@ -11582,6 +11919,84 @@
   (check 0 (wrong-pixels)))
 (clara.windows:stop)
 
+;;; The launcher's list by the keys (issue #355). Space with Alt held
+;;; opens it with its first line picked, and puts it away again. While it
+;;; is open every key is the list's, and no window hears one: the arrows up
+;;; and down pick the line above or below, round from one end to the other;
+;;; Enter starts what the picked line names, or opens the sub-menu of a
+;;; category with its first line picked; and Escape goes back from the
+;;; sub-menu, and puts the list away from the list. The picked line stands
+;;; on the lit ground.
+(defvar *by-keys* nil)
+(new-desk :width 300 :height 160 :categories (list (list "Tools" "Two" "Three"))
+          :applications (list (cons "One" (lambda () (push :one *by-keys*))) (cons "Two" (lambda () (push :two *by-keys*)))
+                              (cons "Three" (lambda () (push :three *by-keys*))))
+          :commands (list (cons "Run" (lambda () (push :run *by-keys*)))))
+(check t (eventually (lambda () (equal *by-keys* '(:one)))))
+(setq *by-keys* nil)
+(let* ((typed nil)
+       (window (clara.windows:open-window "Keys" 100 50 :x 150 :y 80 :key (lambda (code) (push code typed)))))
+  (flet ((keys (&rest codes)
+           (dolist (code codes)
+             (clara.windows:key-typed code))
+           (list clara.windows::*menu* clara.windows::*picked* clara.windows::*picked-sub* (wrong-pixels))))
+    (check '((t 0 nil 0) (t 1 nil 0) (t 2 nil 0) (t 0 nil 0) (t 2 nil 0))
+           (list (keys (+ clara.input:+alt+ 32) 97) (keys clara.input:+down+) (keys clara.input:+down+)
+                 (keys clara.input:+down+) (keys clara.input:+up+)))
+    (check '((nil 2 nil 0) t) (list (keys 10) (eventually (lambda () (equal *by-keys* '(:run))))))
+    (check '(("Tools" 0 0 0) ("Tools" 0 1 0) ("Tools" 0 0 0) (t 0 nil 0) ("Tools" 0 1 0))
+           (list (keys (+ clara.input:+alt+ 32) 10) (keys clara.input:+down+) (keys clara.input:+up+) (keys 27)
+                 (keys 10 clara.input:+down+)))
+    (check '((nil 0 1 0) t) (list (keys 10) (eventually (lambda () (equal *by-keys* '(:three :run))))))
+    (check '((nil 0 nil 0) (nil 0 nil 0) (t 1 nil 0) (nil 1 nil 0))
+           (list (keys (+ clara.input:+alt+ 32) 27) (keys (+ clara.input:+alt+ 32) (+ clara.input:+alt+ 32))
+                 (keys (+ clara.input:+alt+ 32) clara.input:+down+ clara.input:+left+ 99) (keys 27)))
+    ;; Opened by the pointer, the list has no line picked until a key picks
+    ;; one; a line of the list that the pointer opens takes the pick out of
+    ;; the sub-menu of another.
+    (click-at 20 10)
+    (check '(t nil nil 0) (keys))
+    (check '((t 2 nil 0) ("Tools" 0 0 0)) (list (keys clara.input:+up+) (keys clara.input:+down+ 10)))
+    (clara.windows:pointer-moved 20 50 0)            ; the line of One: no sub-menu is open
+    (check '(t 0 nil 0) (keys))
+    (keys 27)
+    (clara.windows:key-typed 98)
+    (check '(98) typed)
+    (clara.windows:close-window window)))
+(clara.windows:stop)
+
+;;; The keys of the windows (issue #365): Alt with the arrow up maximizes
+;;; the window that has the focus, when its program gives it other sizes,
+;;; and Alt with the arrow down gives it back its size when it is maximized,
+;;; and minimizes it otherwise. Alt with Tab, when no window is on the
+;;; screen, brings back the window that was minimized last. Alt with the
+;;; arrows to the left and to the right is the window's, as it was.
+(new-desk :width 300 :height 140)
+(let* ((typed nil)
+       (fixed (clara.windows:open-window "Fixed" 60 30 :x 200 :y 60 :key (lambda (code) (push code typed))))
+       (grows (clara.windows:open-window "Grows" 100 60 :x 30 :y 70 :events t :resize t)))
+  (flet ((keys (&rest codes)
+           (dolist (code codes)
+             (clara.windows:key-typed code))
+           (list (clara.windows:next-event grows 0) (clara.windows:windows) (clara.windows:minimized-windows)
+                 (wrong-pixels))))
+    (check (list '(:resize 298 98) (list grows fixed) nil 0) (keys (+ clara.input:+alt+ clara.input:+up+)))
+    (clara.windows:new-surface grows 298 98)
+    (check (list nil (list grows fixed) nil 0) (keys (+ clara.input:+alt+ clara.input:+up+)))        ; it is so already
+    (check (list '(:resize 100 60) (list grows fixed) nil 0) (keys (+ clara.input:+alt+ clara.input:+down+)))
+    (clara.windows:new-surface grows 100 60)
+    (check '((30 70) (100 60)) (window-place grows))
+    (check (list nil (list fixed) (list grows) 0) (keys (+ clara.input:+alt+ clara.input:+down+)))
+    (check (list nil (list fixed) (list grows) 0) (keys (+ clara.input:+alt+ clara.input:+up+)))      ; it keeps its size
+    (check (list nil nil (list grows fixed) 0) (keys (+ clara.input:+alt+ clara.input:+down+)))
+    (check (list nil (list fixed) (list grows) 0) (keys (+ clara.input:+alt+ 9)))
+    (check (list nil (list fixed) (list grows) 0) (keys (+ clara.input:+alt+ 9)))                     ; one window: nothing
+    (check (list nil (list fixed) (list grows) 0)
+           (keys (+ clara.input:+alt+ clara.input:+left+) (+ clara.input:+alt+ clara.input:+right+)))
+    (check (list (+ clara.input:+alt+ clara.input:+right+) (+ clara.input:+alt+ clara.input:+left+)) typed)
+    (mapc #'clara.windows:close-window (list fixed grows))))
+(clara.windows:stop)
+
 ;; Whatever is done, and in whatever order, the screen is what the rule
 ;; says: windows of both kinds opened, moved, minimized and brought back,
 ;; brought to the top by their titles in the bar, wished as large as the
@@ -11596,7 +12011,8 @@
 (setq *bar-name* "Sys 1"
       clara.windows::*name* *bar-name*)
 (clara.windows:redraw)
-(let ((state (sb-ext:seed-random-state 4)) (wrong 0) (steps 0) (owed nil) (wishes 0) (sizes 0) (away 0) (back 0)
+(clara.windows:pointer-moved 140 50 0)          ; from one place, whatever the tests before left the pointer at
+(let ((state (sb-ext:seed-random-state 10)) (wrong 0) (steps 0) (owed nil) (wishes 0) (sizes 0) (away 0) (back 0)
       (raised 0))
   (flet ((any (windows) (nth (random (length windows) state) windows)))
     (dotimes (step 200)
@@ -11647,7 +12063,7 @@
           (15 (let ((window (any all)))
                 (when (clara.windows::window-resize window)
                   (clara.windows:resize-window window (+ 24 (random 200 state)) (+ 1 (random 80 state))))))
-          (10 (click-at (+ 112 (random 110 state)) (random 20 state))                     ; the bar
+          (10 (click-at (+ 112 (random 160 state)) (random 20 state))                     ; the bar, all its places
               (cond ((< (length (clara.windows:minimized-windows)) (length minimized))
                      (incf back))
                     ((not (eq (first (clara.windows:windows)) (first windows)))
@@ -13390,8 +13806,53 @@
 (dolist (window (clara.windows:windows))
   (clara.windows:close-window window))
 (clara.windows:stop)
-;; Letters of another size are halfway up the bar and the bands, which are
-;; as high as they were.
+;;; Letters whose line is higher than 16 rows (issue #177): the bar, a line
+;;; of the launcher's list and the band of a window are 4, 4 and 5 rows
+;;; higher than a line, the bar's button is as wide as its word and 16
+;;; more, and a window that nobody tells where to go lies lower by as much
+;;; as the bar and the band grew. A change of the letters while the window
+;;; manager runs lays the screen out again: every window lies lower or
+;;; higher by as much, and one that was maximized is wished as large as the
+;;; screen under the bar again.
+(new-desk :width 320 :height 200 :letters (list "Sans" 24)
+          :applications (list (cons "REPL" (lambda () nil)) (cons "Jaid" (lambda () nil)))
+          :commands (list (cons "Shut Down" (lambda () nil))))
+(let ((window (clara.windows:open-window "Tall letters" 120 40 :close (lambda () nil))))
+  (check (list 29 33 33 34 '(40 90) t 0)
+         (list (clara.windows::label-height) (clara.windows::bar-height) (clara.windows::item-height)
+               (clara.windows::band-height) (multiple-value-list (clara.windows:window-position window))
+               (= (clara.windows::button-width) (+ 16 (label-wide "Applications"))) (wrong-pixels)))
+  (clara.windows:pointer-moved 5 5 1)                   ; the launcher's list, in lines of 33 rows
+  (clara.windows:pointer-moved 5 5 0)
+  (check '(t 0) (list (and clara.windows::*menu* t) (wrong-pixels)))
+  (clara.windows:pointer-moved 300 190 1)
+  (clara.windows:pointer-moved 300 190 0)
+  (clara.windows:pointer-moved 60 57 1)                 ; the first row of the band takes hold of the window
+  (clara.windows:pointer-moved 70 67 1)
+  (clara.windows:pointer-moved 70 67 0)
+  (check '((50 100) 0) (list (multiple-value-list (clara.windows:window-position window)) (wrong-pixels)))
+  (setq clara.windows:*font* (list "Sans" 13))
+  (check '(t (50 74) 20 21 0) (list (clara.windows:redraw) (multiple-value-list (clara.windows:window-position window))
+                                     (clara.windows::bar-height) (clara.windows::band-height) (wrong-pixels)))
+  (setq clara.windows:*font* (list "Sans" 24))
+  (check '(t (50 100) 0) (list (clara.windows:redraw) (multiple-value-list (clara.windows:window-position window))
+                               (wrong-pixels)))
+  (clara.windows:close-window window))
+(let ((window (clara.windows:open-window "Maximized" 120 40 :events t :resize t)))
+  (clara.windows:maximize-window window)
+  (check '(:resize 318 132) (clara.windows:next-event window 0))
+  (clara.windows:new-surface window 318 132)
+  (check '((1 67) 0) (list (multiple-value-list (clara.windows:window-position window)) (wrong-pixels)))
+  (setq clara.windows:*font* (list "Sans" 13))
+  (check '(t (:resize 318 158)) (list (clara.windows:redraw) (clara.windows:next-event window 0)))
+  (clara.windows:new-surface window 318 158)
+  (check '((1 41) 0) (list (multiple-value-list (clara.windows:window-position window)) (wrong-pixels)))
+  (clara.windows:restore-window window)                 ; and it still has the size that it had before
+  (check '(:resize 120 40) (clara.windows:next-event window 0))
+  (clara.windows:close-window window))
+(clara.windows:stop)
+;; Smaller letters are halfway up the bar and the bands, which are as high
+;; as they were.
 (new-desk :letters (list "Sans" 11))
 (clara.windows:open-window "Smaller" 90 40 :x 30 :y 50 :close (lambda () nil))
 (check '(14 0) (list (clara.windows::label-height) (wrong-pixels)))
@@ -14691,9 +15152,10 @@
   (arrow-up)                                   ; the line before, with the hint that its last character has
   (check '(t t (0 . 2) 0)
          (list (typed-p 2 "(b c)" (list 0 (level 0) +hint+) (list 4 (level 0))) (bar-at-p *face* 2 5 +ink+) (hint) (wrong-pixels)))
-  (dolist (code (list clara.input:+insert+ clara.input:+f1+ (+ clara.input:+alt+ clara.input:+up+)
+  (dolist (code (list clara.input:+insert+ clara.input:+f1+ (+ clara.input:+alt+ clara.input:+f1+)
                       (+ clara.input:+alt+ clara.input:+right+)))
     (clara.windows:key-typed code))            ; the keys that type no character and move nothing mean nothing to a line
+                                               ; (Alt+Up is not one of them: it maximizes the window, issue #365)
   (type-text "!")
   (check t (typed-p 2 "(b c)!" (list 0 (level 0)) (list 4 (level 0))))
   (clara.windows:key-typed 8)
@@ -16906,6 +17368,28 @@
     (clara.windows:pointer-moved 160 130 0)
     (check '((:from 10 10 1) (:from-drag 140 70 1) (:to-drop 10 10 "/a.lisp") (:from-drag 140 70 0) (:to 10 10 0)) (heard))
     (check '(nil nil 0) (list clara.windows::*held* (clara.windows:carry from "too late") (wrong-pixels)))
+    ;; While it carries a text, the pointer has the text beside it (issue #190): in ink over the inside of a
+    ;; window that takes it, the one that it came from as well, and in the dim colour where nothing takes it:
+    ;; a window that did not ask, the band of one that did, the bar and the desk.
+    (clara.windows:pointer-moved 30 70 1)
+    (clara.windows:carry from "/a.lisp")
+    (check (list (list "/a.lisp" t "/a.lisp") +ink+ 0)
+           (list clara.windows::*carried* (sixth (carried-facts (clara.windows:windows))) (wrong-pixels)))
+    (dolist (place '((210 55 nil) (100 30 nil) (160 110 nil) (300 200 nil) (195 10 nil) (160 130 t)))
+      (clara.windows:pointer-moved (first place) (second place) 1)
+      (check (list place (if (third place) +ink+ +dim+) 0)
+             (list place (sixth (carried-facts (clara.windows:windows))) (wrong-pixels))))
+    ;; Where the text would go past the right-hand edge of the screen, it stands left of the arrow; at the
+    ;; lower edge it goes up as far as it must: it stays on the screen.
+    (let ((wide (+ 8 (label-wide "/a.lisp"))) (low (- 220 (item-high))))
+      (dolist (place (list (list 290 100 (- 290 2 wide) 102) (list 100 215 114 low) (list 295 218 (- 295 2 wide) low)))
+        (clara.windows:pointer-moved (first place) (second place) 1)
+        (check (list place place 0)
+               (list (list* (first place) (second place) (subseq (multiple-value-list (clara.windows::carried-box)) 0 2))
+                     (list* (first place) (second place) (subseq (carried-facts (clara.windows:windows)) 1 3))
+                     (wrong-pixels)))))
+    (clara.windows:pointer-moved 160 130 0)
+    (heard)
     ;; The next press carries nothing of the one before it, and a press that says nothing is as it always was.
     (clara.windows:pointer-moved 30 70 1)
     (clara.windows:pointer-moved 160 130 1)
@@ -16947,7 +17431,16 @@
     (check '((:from 10 10 1) (:from-drag 140 70 1) (:to 10 10 0)) (heard))
     (check-condition error (clara.windows:carry from 5))
     (check-condition error (clara.windows:carry "from" "/a.lisp"))
-    (check 0 (wrong-pixels)))
+    (check 0 (wrong-pixels))
+    ;; A text that is wider than 160 pixels keeps its end, after three dots, and the text goes with the button.
+    (clara.windows:pointer-moved 30 70 1)
+    (check t (clara.windows:carry from "/home/a/directory/with/a/long/name/and/a/file.lisp"))
+    (clara.windows:pointer-moved 40 80 1)
+    (check (list "...e/and/a/file.lisp" 160 0)
+           (list (car clara.windows::*carried*) (label-wide (car clara.windows::*carried*)) (wrong-pixels)))
+    (clara.windows:pointer-moved 40 80 0)
+    (check '(nil 0) (list clara.windows::*carried* (wrong-pixels)))
+    (heard))
   (clara.windows:close-window from)
   (clara.windows:close-window to)
   (clara.windows:close-window deaf))
@@ -17446,6 +17939,48 @@
   (keys editor clara.input:+home+)
   (check '(0 0 0) (list (editor-wrong editor) (clara.emma::editor-left editor) (wrong-pixels)))
   (clara.windows:close-window (clara.emma::editor-window editor)))
+
+;;; A REPL and Emma take a text that is let go on them (issue #191). A
+;;; REPL types it where its keys go, as Ctrl-V types what was copied: a
+;;; terminal does that when it is opened with DROP, as the REPL and the
+;;; debugger's window are. Emma puts it in at its cursor, as its paste does,
+;;; and opens no file of that name; while its status row asks something,
+;;; the first line goes into the answer. Ares, Settings and the desk take
+;;; nothing, as before.
+(let* ((terminal (clara.terminal:open-terminal "Dropped on" :columns 20 :rows 3 :x 20 :y 50 :drop t))
+       (plain (clara.terminal:open-terminal "Not asked" :columns 20 :rows 3 :x 20 :y 150))
+       (editor (clara.emma::open-editor nil :columns 20 :rows 3 :x 120 :y 60))
+       (from (clara.windows:open-window "from" 40 30 :x 250 :y 150)))
+  (flet ((let-go (x y text)
+           (clara.windows:pointer-moved 260 160 0)
+           (clara.windows:pointer-moved 260 160 1)
+           (clara.windows:carry from text)
+           (clara.windows:pointer-moved x y 1)
+           (clara.windows:pointer-moved x y 0)))
+    (check '(t nil t) (list (and (clara.windows::window-drop (clara.terminal::terminal-window terminal)) t)
+                            (clara.windows::window-drop (clara.terminal::terminal-window plain))
+                            (and (clara.windows::window-drop (clara.emma::editor-window editor)) t)))
+    (let-go 30 60 (format nil "/a.lisp~%(b)"))
+    (check (append (map 'list #'char-code "/a.lisp") (list 10 clara.terminal::+pasted+) (map 'list #'char-code "(b)"))
+           (clara.terminal::terminal-keys terminal))
+    (setf (clara.terminal::terminal-keys terminal) nil)
+    (let-go 30 160 "/a.lisp")
+    (check nil (clara.terminal::terminal-keys plain))
+    (keys editor "one")
+    (let-go 130 70 "/b.lisp")
+    (let ((events (loop for event = (clara.windows:next-event (clara.emma::editor-window editor) 0)
+                        while event
+                        collect event)))
+      (check '(:drop 10 10 "/b.lisp") (find :drop events :key #'car))
+      (dolist (event events)
+        (clara.emma::happened editor event)))
+    (check '((("one/b.lisp") 0 10) "Emma") (list (editor-state editor) (clara.windows:window-title (clara.emma::editor-window editor))))
+    (keys editor 15 15)                            ; Ctrl-O asks for the name of a file, when it is pressed again
+    (clara.emma::happened editor (list :drop 10 10 (format nil "/c.lisp~%more")))
+    (check '("/c.lisp" (("one/b.lisp") 0 10)) (list (clara.emma::editor-answer editor) (editor-state editor)))
+    (keys editor 27))
+  (clara.windows:close-window (clara.emma::editor-window editor))
+  (mapc #'clara.windows:close-window (list (clara.terminal::terminal-window terminal) (clara.terminal::terminal-window plain) from)))
 
 ;; The word that a character is in (CLARA.SYNTAX:WORD, Julio's issue #158):
 ;; what Lisp reads as one name or one number. A parenthesis, a quote, a
@@ -18273,7 +18808,7 @@
           (incf wrong))
         (incf colored (length tints))
         (incf guided (length (editor-guides editor)))
-        (when (find-if #'fourth tints)
+        (when (find +hint+ tints :key #'fourth)  ; a hint, not a highlight or the ground of a place
           (incf hinted))
         (dolist (tint tints)
           (when (eql (fourth tint) +places+)
@@ -18291,21 +18826,28 @@
       (when (zerop (mod step 50))
         (unless (eql (wrong-pixels) 0)
           (incf pixels)))))
-  (check '(0 0 0 t) (list apart wrong pixels (> most 12)))
-  (check '(t t t) (list (> colored 1500) (> hinted 20) (>= deepest 3)))
+  ;; Each count below has to be more than its number. Each number is half
+  ;; of the least count or less, of the seeds 1 to 16 at 1,400 steps
+  ;; (issue #721). Only *LAID-OUT* has less room: the seed 16 lays out no
+  ;; line, and 3 is the least of the others. After a change to the keys of
+  ;; the walk, run it again with those seeds, write down each count, and set
+  ;; each number again to half of the least count. A walk that does nothing
+  ;; of a kind must still fail its check.
+  (check '(0 0 0 t) (list apart wrong pixels (> most 6)))
+  (check '(t t t) (list (> colored 3000) (> hinted 20) (> deepest 1)))
   ;; And it came by guides, at most of its steps, and by lines that Enter
   ;; began where a form has its next line begin.
-  (check '(t t) (list (> guided 1200) (> begun 15)))
+  (check '(t t) (list (> guided 300) (> begun 8)))
   (check '(t t) (list (> lit 50) (> taken 20)))  ; and with something highlighted, often, which keys then took out
-  (check t (> *laid-out* 5))                     ; and Tab laid out lines that a form was open in (issue #530)
+  (check t (> *laid-out* 0))                     ; and Tab laid out lines that a form was open in (issue #530)
   ;; And things were looked for: found further down, found from the start
   ;; again, found with no other in the text, and not found, with the status
   ;; row saying which each time.
-  (check '(0 t t t t) (list unsaid (> found 10) (> around 5) (> alone 10) (> missed 10)))
+  (check '(0 t t t t) (list unsaid (> found 10) (> around 3) (> alone 10) (> missed 10)))
   ;; And the one before was found, and exactly what has a capital; the row said what the answer found
   ;; while it was typed; questions were given up, and taken as they began; the other places of what
   ;; was found had their ground in the window; and Ctrl-R went from place to place, and replaced.
-  (check '(t t t t t t t t) (list (> backward 5) (> exact 0) (> typed 10) (> given-up 3) (> offered 1) (> placed 50)
+  (check '(t t t t t t t t) (list (> backward 5) (> exact 0) (> typed 10) (> given-up 3) (> offered 1) (> placed 40)
                                   (> replacing 5) (> replaced 5)))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 
@@ -19631,7 +20173,8 @@
   (clara.windows:key-typed 10)
   (check t (eventually (lambda () (equal (titles) (list (concatenate 'string "Emma - " *shelf* "new.txt")
                                                         (concatenate 'string "Jaid - " *shelf*))))))
-  (check 0 (wrong-pixels))
+  ;; Emma's window lies on the screen (issue #183), and its thread draws there still after its title is seen.
+  (check t (eventually (lambda () (eql 0 (wrong-pixels)))))
   (clara.windows:key-typed (+ clara.input:+alt+ 9))                          ; back to the browser's window, by the keyboard
   (multiple-value-bind (x y) (clara.windows:window-position window)
     (click (+ x 235) (- y 10)))
@@ -20125,6 +20668,71 @@ second
                (said-refusing (lambda () (clara:copy-directory "p4copy/box/" "p4copy/BOX/in/x/")))
                (clara:copy-directory "p4copy/box" "p4copy/boxes") (scratch-text "p4copy/boxes/in/a.txt")
                (probe-file "p4copy/box/again/"))))
+;; A copy of a directory that stops on the way takes away what it made, the
+;; last first, and the error goes on (issue #723). What was at the new place
+;; before stays, with what is in it: here p2to/ and its file. A cleanup that
+;; fails too says the first error, and that a part stays. A condition that
+;; is no error, as when there is no memory, goes on as itself.
+(write-scratch "p2from/a.txt" "a")
+(write-scratch "p2from/in/b.txt" "b")
+(write-scratch "p2from/in/deep/c.txt" "c")
+(write-scratch "p2to/kept.txt" "kept")
+(let ((*default-pathname-defaults* (pathname *scratch*)) (copy-file #'clara:copy-file) (files 0))
+  (flet ((stopping (stop condition)
+           (setq files 0)
+           (setf (symbol-function 'clara:copy-file)
+                 (lambda (from to)
+                   (when (= (incf files) stop)
+                     (error condition))
+                   (funcall copy-file from to))))
+         (whole ()
+           (list (mapcar #'scratch-text '("p2from/a.txt" "p2from/in/b.txt" "p2from/in/deep/c.txt" "p2to/kept.txt"))
+                 (mapcar (lambda (path) (enough-namestring path (truename *scratch*))) (directory "p2to/**/*.*")))))
+    (unwind-protect
+         (progn
+           (stopping 3 "the volume is full")
+           (check (list "the volume is full" (whole))
+                  (list (said-refusing (lambda () (clara:copy-directory "p2from" "p2to/new/box"))) (whole)))
+           (stopping 1 "the volume is full")
+           (check (list "the volume is full" (whole))
+                  (list (said-refusing (lambda () (clara:copy-directory "p2from/" "p2to/new/"))) (whole)))
+           (check '(("a
+" "b
+" "c
+" "kept
+") ("p2to/kept.txt"))
+                  (whole))
+           (stopping 0 "never")
+           (check '("p2to/new/box/" 3) (list (clara:copy-directory "p2from" "p2to/new/box") files))
+           (check '(t ("p2to/kept.txt" "p2to/new/" "p2to/new/box/" "p2to/new/box/a.txt" "p2to/new/box/in/"
+                       "p2to/new/box/in/b.txt" "p2to/new/box/in/deep/" "p2to/new/box/in/deep/c.txt"))
+                  (list (and (probe-file "p2to/new/box/in/deep/c.txt") t)
+                        (sort (mapcar (lambda (path) (enough-namestring path (truename *scratch*)))
+                                      (directory "p2to/**/*.*"))
+                              #'string<)))
+           (stopping 2 (make-condition 'storage-condition))
+           (check '(t nil) (list (handler-case (progn (clara:copy-directory "p2from" "p2to/again") nil)
+                                   (storage-condition () t))
+                                 (probe-file "p2to/again/")))
+           (stopping 3 "the volume is full")
+           (let ((clara::*remove-directory* (lambda (name) (declare (ignore name)) (error "the disk is gone"))))
+             (check '("the volume is full. A part of the copy stays in p2to/other: the disk is gone" "b
+")
+                    (list (said-refusing (lambda () (clara:copy-directory "p2from" "p2to/other")))
+                          (scratch-text "p2to/other/in/b.txt"))))
+           ;; A directory that another thread made after the copy looked, and before the call that would
+           ;; have made it, is not the copy's: the call says that it made nothing, and the directory stays.
+           (stopping 1 "the volume is full")
+           (let* ((need clara::*need-directory*)
+                  (clara::*need-directory* (lambda (name)
+                                             (when (search "p2to/race/" name)
+                                               (unless (search "box" name)
+                                                 (ensure-directories-exist name)))
+                                             (funcall need name))))
+             (check '("the volume is full" t nil)
+                    (list (said-refusing (lambda () (clara:copy-directory "p2from" "p2to/race/box")))
+                          (and (probe-file "p2to/race/") t) (probe-file "p2to/race/box/")))))
+      (setf (symbol-function 'clara:copy-file) copy-file))))
 
 ;; A machine with one volume has the way up to the list of the volumes too
 ;; (issue #194), and that list has the one volume.
@@ -20248,46 +20856,92 @@ second
 (defun setting-row (name back words forward)
   (format nil "   ~25A~A ~28A ~A  " name (if back "<" " ") words (if forward ">" " ")))
 
+;; And the row of a line of a text (Julio's issue #216): its name, and its
+;; text from the 29th cell to the 60th.
+(defun text-row (name words)
+  (format nil "   ~25A~32A  " name words))
+
+;; And a name of the launcher's list (Julio's issue #215), with its kind.
+(defun order-row (name kind)
+  (pad (format nil "   ~25A  ~A" name (if (eq kind :application) "an application" "a command")) 62))
+
 ;; The lines of the window by their numbers: the headings, the names of the
 ;; settings, what each setting's row says as the system comes, on a desk
-;; whose bar is in the console's letters, (back words forward), and what
-;; the status row says of each.
-(defvar *setting-headings* '((0 . "System") (3 . "Desktop") (9 . "REPL")))
+;; whose bar is in the console's letters, (back words forward), the lines
+;; of a text with what they say, and what the status row says of each.
+;; From line 22 on the window lists the launcher's list, the applications
+;; and then the commands.
+(defvar *setting-headings* '((0 . "System") (5 . "Desktop") (16 . "REPL") (19 . "Ares")
+                             (21 . "The list under Applications")))
 (defvar *setting-names*
-  '((1 . "Time zone") (2 . "Volume") (4 . "Letters of the bar") (5 . "  their size") (6 . "Letters of a window")
-    (7 . "  their size") (8 . "Clock") (10 . "Rows that it keeps") (11 . "Lines that it remembers")))
+  '((1 . "Time zone") (2 . "Volume") (6 . "Letters of the bar") (7 . "  their size") (8 . "  bold") (9 . "  italic")
+    (10 . "Letters of a window") (11 . "  their size") (12 . "  bold") (13 . "  italic") (14 . "Clock")
+    (15 . "Opens at the start") (17 . "Rows that it keeps") (18 . "Lines that it remembers")))
 (defvar *setting-rows*
-  '((1 t "Greenwich" t) (2 t "100 of 100" nil) (4 nil "the console's" t) (5 nil "one size only" nil)
-    (6 nil "the console's" t) (7 nil "one size only" nil) (8 nil "the day and the time" t) (10 t "100000" t)
-    (11 t "1000" t)))
+  '((1 t "Greenwich" t) (2 t "100 of 100" nil) (6 nil "the console's" t) (7 nil "one size only" nil) (8 nil "no" nil)
+    (9 nil "no" nil) (10 nil "the console's" t) (11 nil "one size only" nil) (12 nil "no" nil) (13 nil "no" nil)
+    (14 nil "the day and the time" t) (15 nil "REPL" t) (17 t "100000" t) (18 t "1000" t)))
+(defvar *setting-texts*
+  '((3 "Newer systems from" "nowhere") (4 "Name server" "the network's") (20 "Page that it opens" "its own page")))
 (defvar *setting-notes*
   '((1 . "clara:*time-zone*: where the machine is, for the clock")
     (2 . "clara.sound:*volume*: how loud the machine is")
-    (4 . "clara.windows:*font*: for the bar, the list and the titles")
-    (5 . "clara.windows:*font*: their size, in pixels")
-    (6 . "clara.windows:*text-font*: for windows that open from now on")
-    (7 . "clara.windows:*text-font*: their size, in pixels")
-    (8 . "clara.windows:*clock*: what the bar says of the time")
-    (10 . "clara.terminal:*rows-kept*: how far back Page Up goes")
-    (11 . "clara.terminal:*lines-kept*: what the arrow up brings back")))
+    (3 . "clara.system:*releases*: where newer systems are published")
+    (4 . "clara.net:*name-server*: who is asked for names")
+    (6 . "clara.windows:*font*: for the bar, the list and the titles")
+    (7 . "clara.windows:*font*: their size, in pixels")
+    (8 . "clara.windows:*font*: whether they are bold")
+    (9 . "clara.windows:*font*: whether they are italic")
+    (10 . "clara.windows:*text-font*: for windows that open from now on")
+    (11 . "clara.windows:*text-font*: their size, in pixels")
+    (12 . "clara.windows:*text-font*: whether they are bold")
+    (13 . "clara.windows:*text-font*: whether they are italic")
+    (14 . "clara.windows:*clock*: what the bar says of the time")
+    (15 . "clara.windows:*opens*: what the window manager opens first")
+    (17 . "clara.terminal:*rows-kept*: how far back Page Up goes")
+    (18 . "clara.terminal:*lines-kept*: what the arrow up brings back")
+    (20 . "clara.ares:*home*: where a window of Ares opens")))
 
-;; The rows of a window that shows all twelve lines, with the line of the
+;; The names of the launcher's list as the window lists them, (kind . name).
+(defun order-lines ()
+  (append (mapcar (lambda (name) (cons :application name)) (clara.windows:applications))
+          (mapcar (lambda (name) (cons :command name)) (clara.windows:commands))))
+
+;; How many lines the window has, and the number of the last.
+(defun setting-count ()
+  (+ 22 (length (order-lines))))
+
+(defun last-setting ()
+  (1- (setting-count)))
+
+;; What the status row says of a line of that number.
+(defun setting-note (number)
+  (if (>= number 22)
+      (concatenate 'string (if (eq (car (nth (- number 22) (order-lines))) :application) "an application" "a command")
+                   ": Ctrl with the arrow up or down moves it")
+      (cdr (assoc number *setting-notes*))))
+
+;; The rows of a window that shows all the lines, with the line of the
 ;; number PICKED picked, and its status: what the status says of that line,
 ;; unless STATUS says other words. OTHERS are the rows that say something
-;; else than they do as the system comes, each (number back words forward).
+;; else than they do as the system comes, each (number back words forward),
+;; or (number words) for a line of a text.
 ;; Unless WHOLE, the rows are the picked one, those others and the status,
 ;; and the rest are NIL, which is a row that is not looked at.
 (defun settings-rows (picked status others whole)
-  (append (loop for number below 12
+  (append (loop for number below (setting-count)
                 collect (let* ((heading (cdr (assoc number *setting-headings*)))
                                (row (cdr (or (assoc number others) (assoc number *setting-rows*))))
-                               (text (if heading
-                                         (pad (concatenate 'string " " heading) 62)
-                                         (setting-row (cdr (assoc number *setting-names*))
-                                                      (first row) (second row) (third row)))))
+                               (texts (assoc number *setting-texts*))
+                               (text (cond (heading (pad (concatenate 'string " " heading) 62))
+                                           (texts (text-row (second texts) (if (assoc number others) (first row) (third texts))))
+                                           ((>= number 22) (let ((line (nth (- number 22) (order-lines))))
+                                                             (order-row (cdr line) (car line))))
+                                           (t (setting-row (cdr (assoc number *setting-names*))
+                                                           (first row) (second row) (third row))))))
                           (cond ((= number picked) (list text))
                                 ((or whole (assoc number others)) text))))
-          (list (list (pad (concatenate 'string " " (or status (cdr (assoc picked *setting-notes*)))) 62)))))
+          (list (list (pad (concatenate 'string " " (or status (setting-note picked))) 62)))))
 
 ;; The cells of a heading's word, which are in the colour of a lit frame:
 ;; the heading in the row of that number.
@@ -20298,6 +20952,10 @@ second
 (defvar *heading-tints*
   (loop for (number . heading) in *setting-headings*
         append (heading-tints number heading)))
+
+;; A window of the settings that shows all its lines.
+(defun open-whole (&rest options)
+  (apply #'clara.settings::open-panel :rows (setting-count) options))
 
 ;; How many cells of the window of a panel are not what they should be,
 ;; after it was drawn: of the row that is picked, of the rows that OTHERS
@@ -20322,9 +20980,9 @@ second
 ;; none of the choices the nearest of them, the first of two that are as
 ;; near, or the first of all when nothing can be near.
 (check '((3 4 5) (5 4 3) (0 5 10) nil (7) 27 21)
-       (list (clara.settings::counted 3 5 1) (clara.settings::counted 5 3 -1) (clara.settings::counted 0 10 5)
-             (clara.settings::counted 5 3 1) (clara.settings::counted 7 7 -1)
-             (length (clara.settings::counted 12 -14 -1)) (length (clara.settings::counted 0 100 5))))
+       (list (clara.system::counted 3 5 1) (clara.system::counted 5 3 -1) (clara.system::counted 0 10 5)
+             (clara.system::counted 5 3 1) (clara.system::counted 7 7 -1)
+             (length (clara.system::counted 12 -14 -1)) (length (clara.system::counted 0 100 5))))
 (check '(1 nil nil 1 0 2 1 nil 1 0 2 0 nil 0)
        (list (clara.settings::step-from 5 '(5 10 15) nil) (clara.settings::step-from 5 '(5 10 15) t)
              (clara.settings::step-from 15 '(5 10 15) nil) (clara.settings::step-from 15 '(5 10 15) t)
@@ -20337,41 +20995,68 @@ second
 ;; The words for a time zone, and for what is none.
 (check '("12 hours behind Greenwich" "1 hour behind Greenwich" "Greenwich" "1 hour ahead of Greenwich"
          "14 hours ahead of Greenwich" "\"EST\"")
-       (mapcar #'clara.settings::zone-words '(12 1 0 -1 -14 "EST")))
+       (mapcar #'clara.system::zone-words '(12 1 0 -1 -14 "EST")))
 ;; One with a part of an hour in it is a ratio (issue #209), and is said in hours and minutes with a colon,
 ;; which the 28 cells of the line have room for (issue #675).
 (check '("5:30 ahead of Greenwich" "0:45 behind Greenwich" "1:15 behind Greenwich" "12:45 ahead of Greenwich" "1/7")
-       (mapcar #'clara.settings::zone-words '(-11/2 3/4 5/4 -51/4 1/7)))
+       (mapcar #'clara.system::zone-words '(-11/2 3/4 5/4 -51/4 1/7)))
 (check '(40 t t 0)
-       (list (length clara.settings::*zones*)
-             (equal clara.settings::*zones* (sort (copy-list clara.settings::*zones*) #'>))
-             (equal (remove-if-not #'integerp clara.settings::*zones*) (clara.settings::counted 12 -14 -1))
-             (count-if (lambda (zone) (> (length (clara.settings::zone-words zone)) 28)) clara.settings::*zones*)))
+       (list (length clara.system::*zones*)
+             (equal clara.system::*zones* (sort (copy-list clara.system::*zones*) #'>))
+             (equal (remove-if-not #'integerp clara.system::*zones*) (clara.system::counted 12 -14 -1))
+             (count-if (lambda (zone) (> (length (clara.system::zone-words zone)) 28)) clara.system::*zones*)))
 ;; A ratio that is none of the choices goes to the nearest of them.
 (check '(1 2 0)
        (list (clara.settings::step-from 1/4 '(1 0 -1) nil) (clara.settings::step-from -2/3 '(1 0 -1) t)
              (clara.settings::step-from 1.5 '(1 0 -1) t)))
 
 (new-desk :width 240 :height 160 :fonts '("Go-Regular.ttf" "Go-Mono.ttf"))
-(setq clara.windows::*applications* *defined-applications*)
+(setq clara.windows::*applications* *defined-applications*
+      clara.windows::*commands* *defined-commands*)
 ;; What says a font, taken apart and put together again with another family
 ;; or another size: the rest of a list stays, a font becomes a list, and
 ;; the console's letters, which have one size, get a family at 13 pixels.
 (let ((font (clara.type:font "Mono" 13)))
   (check '(("Sans" "Mono" nil 5) (15 13 nil nil nil)
            (("Mono" 15 :bold t) ("Sans" 13) ("Sans" 13) nil ("Sans" 13)) (("Sans" 11 :bold t) ("Mono" 12) nil ("Sans")))
-         (list (mapcar #'clara.settings::family (list '("Sans" 15 :bold t) font nil 5))
-               (mapcar #'clara.settings::size (list '("Sans" 15 :bold t) font nil 5 '("Sans")))
-               (list (clara.settings::with-family '("Sans" 15 :bold t) "Mono") (clara.settings::with-family font "Sans")
-                     (clara.settings::with-family nil "Sans") (clara.settings::with-family '("Sans" 15) nil)
-                     (clara.settings::with-family 5 "Sans"))
-               (list (clara.settings::with-size '("Sans" 15 :bold t) 11) (clara.settings::with-size font 12)
-                     (clara.settings::with-size nil 12) (clara.settings::with-size '("Sans") 12)))))
-(let ((panel (clara.settings::open-panel :x -380 :y 45)))
-  ;; As it opens: twelve lines and the status in the console's letters, the
+         (list (mapcar #'clara.system::family (list '("Sans" 15 :bold t) font nil 5))
+               (mapcar #'clara.system::size (list '("Sans" 15 :bold t) font nil 5 '("Sans")))
+               (list (clara.system::with-family '("Sans" 15 :bold t) "Mono") (clara.system::with-family font "Sans")
+                     (clara.system::with-family nil "Sans") (clara.system::with-family '("Sans" 15) nil)
+                     (clara.system::with-family 5 "Sans"))
+               (list (clara.system::with-size '("Sans" 15 :bold t) 11) (clara.system::with-size font 12)
+                     (clara.system::with-size nil 12) (clara.system::with-size '("Sans") 12)))))
+;; Bold and italic (Julio's issue #220): whether a list or a font says them,
+;; and the same with them or without, where what else the list says stays.
+;; A font itself keeps all that it was asked for when a line changes it.
+;; (The desk has no file of a bold Mono: a font asked for by the name of a
+;; file is that file, bold or not.)
+(let ((bold (clara.type:font "Go-Mono.ttf" 13 :bold t :underline t)))
+  (check '((t nil nil t) (nil t) (t nil nil nil)
+           ("Go-Mono.ttf" 13 :bold t :underline t)
+           (("Mono" 15 :underline t) ("Mono" 15 :italic t) ("Mono" 15 :bold t) nil 5)
+           (("Sans" 13 :bold t :underline t) ("Go-Mono.ttf" 12 :bold t :underline t)
+            ("Go-Mono.ttf" 13 :underline t :italic t)))
+         (list (mapcar (lambda (said) (clara.system::font-option said :bold))
+                       (list '("Mono" 15 :bold t) '("Mono" 15) nil bold))
+               (list (clara.system::font-option '("Mono" 15 :bold nil :italic t) :bold)
+                     (clara.system::font-option '("Mono" 15 :bold nil :italic t) :italic))
+               (list (clara.type:font-bold-p bold) (clara.type:font-italic-p bold)
+                     (clara.type:font-strike-p bold) (clara.type:font-bold-p (clara.type:font "Go-Mono.ttf" 13)))
+               (clara.system::font-said bold)
+               (list (clara.system::with-option '("Mono" 15 :bold t :underline t) :bold nil)
+                     (clara.system::with-option '("Mono" 15) :italic t)
+                     (clara.system::with-option '("Mono" 15 :bold t) :bold t)
+                     (clara.system::with-option nil :bold t) (clara.system::with-option 5 :bold t))
+               (list (clara.system::with-family bold "Sans") (clara.system::with-size bold 12)
+                     (clara.system::with-option (clara.system::with-option bold :bold nil) :italic t))))
+  (check '(t nil) (list (and (clara.type:font-underline-p bold) t)
+                        (eq bold (clara.type:font "Go-Mono.ttf" 13 :underline t)))))
+(let ((panel (open-whole :x -380 :y 45)))
+  ;; As it opens: every line and the status in the console's letters, the
   ;; first setting picked, which stands under the first heading, and every
   ;; row saying what its variable holds.
-  (check '("Settings" 496 208 1 0 0)
+  (check (list "Settings" 496 (* 16 (1+ (setting-count))) 1 0 0)
          (list (clara.windows:window-title (clara.settings::panel-window panel))
                (clara.draw:surface-width (clara.settings::panel-surface panel))
                (clara.draw:surface-height (clara.settings::panel-surface panel))
@@ -20386,22 +21071,23 @@ second
            (clara.settings::panel-message panel)))
     ;; The keys that pick another line: a heading is passed over, and there
     ;; is nothing to pick above the first setting or below the last.
-    (check '(2 4 2 1 1) (list (picked clara.input:+down+) (picked clara.input:+down+) (picked clara.input:+up+)
+    (check '(2 3 2 1 1) (list (picked clara.input:+down+) (picked clara.input:+down+) (picked clara.input:+up+)
                               (picked clara.input:+up+) (picked clara.input:+up+)))
-    (check '(11 11 1 11 1) (list (picked clara.input:+end+) (picked clara.input:+down+) (picked clara.input:+home+)
-                                 (picked clara.input:+page-down+) (picked clara.input:+page-up+)))
-    (check '(8 10 8 0) (list (at 8) (picked clara.input:+down+) (picked clara.input:+up+) (panel-all-wrong panel nil)))
-    (check '(8 0) (list (picked 65 clara.input:+f1+ 27 10) (panel-wrong panel nil)))   ; and keys that are none of its own
+    (check (list (last-setting) (last-setting) 1 (last-setting) 1)
+           (list (picked clara.input:+end+) (picked clara.input:+down+) (picked clara.input:+home+)
+                 (picked clara.input:+page-down+) (picked clara.input:+page-up+)))
+    (check '(15 17 15 0) (list (at 15) (picked clara.input:+down+) (picked clara.input:+up+) (panel-all-wrong panel nil)))
+    (check '(15 0) (list (picked 65 clara.input:+f1+ 27 10) (panel-wrong panel nil)))   ; and keys that are none of its own
     ;; The wheel of a mouse (Julio's issue #134) picks as the arrows do, a line for each step: a step away from
     ;; the hand is the line above. It passes a heading, and stops at the first setting and at the last.
     (flet ((wheeled (steps)
              (clara.settings::happened panel (list :wheel steps))
              (clara.settings::panel-picked panel)))
       (at 1)
-      (check '(2 4 2 1 1 11 8 0)
+      (check (list 2 3 2 1 1 (last-setting) (- (last-setting) 2) 15 17 0)
              (list (wheeled -1) (wheeled -1) (wheeled 1) (wheeled 1) (wheeled 3) (wheeled -40) (wheeled 2)
-                   (panel-all-wrong panel nil)))
-      (at 8))
+                   (progn (at 17) (wheeled 1)) (wheeled -1) (panel-all-wrong panel nil)))
+      (at 14))
     ;; The time zone, from one zone to the next: to the right the clock is later.
     (at 1)
     (check '(-1 0) (list (progn (panel-keys panel clara.input:+right+) clara:*time-zone*)
@@ -20453,63 +21139,84 @@ second
     ;; The letters of the bar, the list and the titles. The console's come
     ;; before the families and have one size. A family shows at once, on
     ;; the whole screen, at 13 pixels when it comes after the console's.
-    (at 4)
-    (check '(nil nil) (list (progn (panel-keys panel clara.input:+left+) clara.windows:*font*)
-                            (progn (at 5) (panel-keys panel clara.input:+left+ clara.input:+right+) clara.windows:*font*)))
-    (at 4)
+    (at 6)
+    (check '(nil nil nil) (list (progn (panel-keys panel clara.input:+left+) clara.windows:*font*)
+                                (progn (at 7) (panel-keys panel clara.input:+left+ clara.input:+right+) clara.windows:*font*)
+                                (progn (at 8) (panel-keys panel clara.input:+left+ clara.input:+right+) clara.windows:*font*)))
+    (at 6)
     (panel-keys panel clara.input:+right+)
     (check '(("Sans" 13) t 0 0)
            (list clara.windows:*font* (eq clara.windows::*letters* (clara.type:font "Sans" 13))
-                 (panel-all-wrong panel nil '(4 t "Sans" t) '(5 t "13 pixels" t)) (wrong-pixels)))
+                 (panel-all-wrong panel nil '(6 t "Sans" t) '(7 t "13 pixels" t) '(8 nil "no" t) '(9 nil "no" t))
+                 (wrong-pixels)))
     (panel-keys panel clara.input:+right+)
     (check '(("Mono" 13) t 0)
            (list clara.windows:*font* (eq clara.windows::*letters* (clara.type:font "Mono" 13))
-                 (panel-wrong panel nil '(4 t "Mono" t))))
+                 (panel-wrong panel nil '(6 t "Mono" t))))
     ;; A family that the machine has no file of is not set: the status row
     ;; says why not, until the next key, and the bar is as it was.
     (panel-keys panel clara.input:+right+)
     (check '(("Mono" 13) t t 0)
            (list clara.windows:*font* (eq clara.windows::*letters* (clara.type:font "Mono" 13))
                  (starts-with "Serif is not a font that can be had here: " (words))
-                 (panel-wrong panel (words) '(4 t "Mono" t))))
-    (check '(nil 0) (list (progn (panel-keys panel 65) (words)) (panel-wrong panel nil '(4 t "Mono" t))))
-    ;; Their size, a pixel at a time, from 9 to 16.
-    (at 5)
+                 (panel-wrong panel (words) '(6 t "Mono" t))))
+    (check '(nil 0) (list (progn (panel-keys panel 65) (words)) (panel-wrong panel nil '(6 t "Mono" t))))
+    ;; Their size, a pixel at a time, from 9 to 24, as for a window (Julio's issue #219): the bar is as high as
+    ;; its letters need (issue #177).
+    (at 7)
     (panel-keys panel clara.input:+right+)
     (check '(("Mono" 14) 14 0)
            (list clara.windows:*font* (clara.type:font-size clara.windows::*letters*)
-                 (panel-wrong panel nil '(5 t "14 pixels" t))))
+                 (panel-wrong panel nil '(7 t "14 pixels" t))))
     (setq clara.windows:*font* (list "Mono" 16))
-    (check '(0 ("Mono" 16)) (list (panel-wrong panel nil '(5 t "16 pixels" nil))
+    (check '(0 ("Mono" 17)) (list (panel-wrong panel nil '(7 t "16 pixels" t))
+                                  (progn (panel-keys panel clara.input:+right+) clara.windows:*font*)))
+    (setq clara.windows:*font* (list "Mono" 24))
+    (check '(0 ("Mono" 24)) (list (panel-wrong panel nil '(7 t "24 pixels" nil))
                                   (progn (panel-keys panel clara.input:+right+) clara.windows:*font*)))
     (setq clara.windows:*font* (list "Mono" 9))
-    (check '(0 ("Mono" 9)) (list (panel-wrong panel nil '(5 nil "9 pixels" t))
+    (check '(0 ("Mono" 9)) (list (panel-wrong panel nil '(7 nil "9 pixels" t))
                                  (progn (panel-keys panel clara.input:+left+) clara.windows:*font*)))
+    ;; Bold, which the desk has no file of: the status row says so, and the letters stay as they were.
+    (at 8)
+    (setq clara.windows:*font* (list "Mono" 13 :italic nil))
+    (check '(0 ("Mono" 13 :italic nil) t)
+           (list (panel-wrong panel nil '(8 nil "no" t))
+                 (progn (panel-keys panel clara.input:+right+) clara.windows:*font*)
+                 (and (search "not a font that can be had here" (words)) t)))
     (setq clara.windows:*font* (list "Mono" 13 :underline t))               ; what else the list says stays in it
-    (at 4)
+    (at 6)
     (check '(("Sans" 13 :underline t) nil nil 0 0)
            (list (progn (panel-keys panel clara.input:+left+) clara.windows:*font*)
                  (progn (panel-keys panel clara.input:+left+) clara.windows:*font*)
                  clara.windows::*letters* (panel-all-wrong panel nil) (wrong-pixels)))
     ;; The letters of a window of text, which a window reads as it opens:
     ;; the one that is open stays as it is, and the next is in them.
-    (at 6)
+    (at 10)
     (check '(nil ("Sans" 13) 0)
            (list (progn (panel-keys panel clara.input:+left+) clara.windows:*text-font*)
                  (progn (panel-keys panel clara.input:+right+) clara.windows:*text-font*)
-                 (panel-wrong panel nil '(6 t "Sans" t) '(7 t "13 pixels" t))))
+                 (panel-wrong panel nil '(10 t "Sans" t) '(11 t "13 pixels" t) '(12 nil "no" t) '(13 nil "no" t))))
     (panel-keys panel clara.input:+right+)
-    (at 7)
+    (at 11)
     (panel-keys panel clara.input:+right+)
     (check '(("Mono" 14) nil 0)
            (list clara.windows:*text-font* (clara.settings::panel-font panel)
-                 (panel-wrong panel nil '(6 t "Mono" t) '(7 t "14 pixels" t))))
+                 (panel-wrong panel nil '(10 t "Mono" t) '(11 t "14 pixels" t))))
     (setq clara.windows:*text-font* (list "Mono" 24))                       ; from 9 pixels to 24
-    (check '(0 ("Mono" 24)) (list (panel-wrong panel nil '(6 t "Mono" t) '(7 t "24 pixels" nil))
+    (check '(0 ("Mono" 24)) (list (panel-wrong panel nil '(10 t "Mono" t) '(11 t "24 pixels" nil))
                                   (progn (panel-keys panel clara.input:+right+) clara.windows:*text-font*)))
     (setq clara.windows:*text-font* (list "Mono" 9))
-    (check '(0 ("Mono" 9)) (list (panel-wrong panel nil '(6 t "Mono" t) '(7 nil "9 pixels" t))
+    (check '(0 ("Mono" 9)) (list (panel-wrong panel nil '(10 t "Mono" t) '(11 nil "9 pixels" t))
                                  (progn (panel-keys panel clara.input:+left+) clara.windows:*text-font*)))
+    ;; Italic, and back, with what else the list says where it was.
+    (setq clara.windows:*text-font* (list "Go-Mono.ttf" 9 :underline t))
+    (at 13)
+    (check '(("Go-Mono.ttf" 9 :underline t :italic t) 0 ("Go-Mono.ttf" 9 :underline t))
+           (list (progn (panel-keys panel clara.input:+right+) clara.windows:*text-font*)
+                 (panel-wrong panel nil '(13 t "yes" nil))
+                 (progn (panel-keys panel clara.input:+left+) clara.windows:*text-font*)))
+    (setq clara.windows:*text-font* (list "Mono" 9))
     (setq clara.windows:*text-font* (list "Mono" 14))
     ;; A window of the settings that opens now is in those letters when the
     ;; screen has room for it in them, and in the console's when it has not,
@@ -20543,36 +21250,50 @@ second
     (setq clara.windows:*text-font* nil)
     ;; The clock, which is there or is not; another clock than the system's
     ;; is said as it is written.
-    (at 8)
+    (at 14)
     (check '(clara.windows:day-and-time nil 0 nil clara.windows:day-and-time)
            (list (progn (panel-keys panel clara.input:+left+) clara.windows:*clock*)
                  (progn (panel-keys panel clara.input:+right+) clara.windows:*clock*)
-                 (panel-wrong panel nil '(8 t "none" nil))
+                 (panel-wrong panel nil '(14 t "none" nil))
                  (progn (panel-keys panel clara.input:+right+) clara.windows:*clock*)
                  (progn (panel-keys panel clara.input:+left+) clara.windows:*clock*)))
     (setq clara.windows:*clock* 'car)
     (check '(0 clara.windows:day-and-time)
-           (list (panel-wrong panel nil '(8 t "CAR" t))
+           (list (panel-wrong panel nil '(14 t "CAR" t))
                  (progn (panel-keys panel clara.input:+left+) clara.windows:*clock*)))
+    ;; What opens at the start (Julio's issue #107): one application of the list, or what a form said, which
+    ;; either key takes to the first of the list.
+    (at 15)
+    (check (list (list (second (clara.windows:applications))) 0 '("REPL") '("REPL"))
+           (list (progn (panel-keys panel clara.input:+right+) clara.windows:*opens*)
+                 (panel-wrong panel nil (list 15 t (second (clara.windows:applications)) t))
+                 (progn (panel-keys panel clara.input:+left+) clara.windows:*opens*)
+                 (progn (setq clara.windows:*opens* '("Emma" "Jaid"))
+                        (check 0 (panel-wrong panel nil '(15 t "Emma, Jaid" t)))
+                        (panel-keys panel clara.input:+left+)
+                        clara.windows:*opens*)))
+    (setq clara.windows:*opens* nil)
+    (check 0 (panel-wrong panel nil '(15 t "none, so the REPL" t)))
+    (setq clara.windows:*opens* (list "REPL"))
     ;; How much a REPL keeps: so many, or all.
-    (at 10)
+    (at 17)
     (check '(nil 0 100 0)
            (list (progn (panel-keys panel clara.input:+right+) clara.terminal:*rows-kept*)
-                 (panel-wrong panel nil '(10 t "all of them" nil))
+                 (panel-wrong panel nil '(17 t "all of them" nil))
                  (progn (panel-keys panel clara.input:+left+ clara.input:+left+ clara.input:+left+ clara.input:+left+
                                     clara.input:+left+)
                         clara.terminal:*rows-kept*)
-                 (panel-wrong panel nil '(10 nil "100" t))))
+                 (panel-wrong panel nil '(17 nil "100" t))))
     (setq clara.terminal:*rows-kept* 5000)
-    (check '(0 1000) (list (panel-wrong panel nil '(10 t "5000" t))
+    (check '(0 1000) (list (panel-wrong panel nil '(17 t "5000" t))
                            (progn (panel-keys panel clara.input:+right+) clara.terminal:*rows-kept*)))
     (setq clara.terminal:*rows-kept* 100000)
-    (at 11)
+    (at 18)
     (check '(100 nil 0)
            (list (progn (panel-keys panel clara.input:+left+) clara.terminal:*lines-kept*)
                  (progn (panel-keys panel clara.input:+right+ clara.input:+right+ clara.input:+right+)
                         clara.terminal:*lines-kept*)
-                 (panel-wrong panel nil '(11 t "all of them" nil))))
+                 (panel-wrong panel nil '(18 t "all of them" nil))))
     (setq clara.terminal:*lines-kept* 1000)
     ;; The pointer: a press on the row of a setting picks it; on its < or
     ;; its >, or on the cell beside either, it changes the setting as well;
@@ -20585,9 +21306,9 @@ second
              (list (pressed 12 2) (pressed 28 2) (pressed 59 2) (pressed 27 2) (pressed 29 2) (pressed 58 2)
                    (pressed 60 2)))
       (setq clara.sound:*volume* 50)
-      (check '((2 50) (2 50) (2 50) (2 50) (2 50) (2 50) (2 50) (2 50))
-             (list (pressed 26 2) (pressed 30 2) (pressed 57 2) (pressed 61 2) (pressed 28 2 0) (pressed 28 3)
-                   (pressed 28 12) (pressed 28 0)))
+      (check '((2 50) (2 50) (2 50) (2 50) (2 50) (2 50) (2 50) (2 50) (2 50))
+             (list (pressed 26 2) (pressed 30 2) (pressed 57 2) (pressed 61 2) (pressed 28 2 0) (pressed 28 3 2)
+                   (pressed 28 (setting-count)) (pressed 28 0) (pressed 28 5)))
       (check '((1 50) 1) (list (pressed 28 1) clara:*time-zone*))
       (setq clara:*time-zone* 0))
     ;; And through the window manager, which tells the window where the
@@ -20616,44 +21337,49 @@ second
            (apply #'panel-keys panel codes)
            (clara.settings::render panel)
            (list (clara.settings::panel-picked panel) (clara.settings::panel-top panel))))
-    (check '((1 0) (2 0) (4 1) (5 2) (4 2) (2 2) (1 0) (11 8) (1 0))
+    (check (list '(1 0) '(2 0) '(3 0) '(4 1) '(6 3) '(7 4) '(6 4) '(4 4) '(3 3) '(2 2) '(1 0)
+                 (list (last-setting) (- (last-setting) 3)) '(1 0))
            (list (tops) (tops clara.input:+down+) (tops clara.input:+down+) (tops clara.input:+down+)
+                 (tops clara.input:+down+) (tops clara.input:+down+) (tops clara.input:+up+) (tops clara.input:+up+)
                  (tops clara.input:+up+) (tops clara.input:+up+) (tops clara.input:+up+) (tops clara.input:+end+)
                  (tops clara.input:+home+)))
-    (panel-keys panel clara.input:+down+ clara.input:+down+)
+    (panel-keys panel clara.input:+down+ clara.input:+down+ clara.input:+down+)
+    (clara.settings::render panel)
+    (panel-keys panel clara.input:+down+)
     (clara.settings::render panel)
     (check 0 (wrong-cells (clara.settings::panel-surface panel)
-                          (list (setting-row "Time zone" t "Greenwich" t) (setting-row "Volume" t "100 of 100" nil)
+                          (list (text-row "Newer systems from" "nowhere") (text-row "Name server" "the network's")
                                 (pad " Desktop" 62) (list (setting-row "Letters of the bar" nil "the console's" t))
                                 (list (pad " clara.windows:*font*: for the bar, the list and the titles" 62)))
                           nil (heading-tints 2 "Desktop")))
     ;; A press picks the line of the row that it is in, as the window shows
     ;; them, and the status row is no line's.
-    (check '(2 4 4) (list (progn (clara.settings::point panel 100 24 1) (clara.settings::panel-picked panel))
+    (check '(4 6 6) (list (progn (clara.settings::point panel 100 24 1) (clara.settings::panel-picked panel))
                           (progn (clara.settings::point panel 100 56 1) (clara.settings::panel-picked panel))
                           (progn (clara.settings::point panel 100 72 1) (clara.settings::panel-picked panel))))
     ;; A page is a window's worth of lines less one, and comes to a setting:
     ;; the one before a heading that it would land on, on the way down, and
     ;; the one after it on the way up.
-    (check '(8 4) (list (progn (setf (clara.settings::panel-picked panel) 6)
-                               (panel-keys panel clara.input:+page-down+)
-                               (clara.settings::panel-picked panel))
-                        (progn (setf (clara.settings::panel-picked panel) 6)
-                               (panel-keys panel clara.input:+page-up+)
-                               (clara.settings::panel-picked panel)))))
+    (check '(15 6) (list (progn (setf (clara.settings::panel-picked panel) 13)
+                                (panel-keys panel clara.input:+page-down+)
+                                (clara.settings::panel-picked panel))
+                         (progn (setf (clara.settings::panel-picked panel) 8)
+                                (panel-keys panel clara.input:+page-up+)
+                                (clara.settings::panel-picked panel)))))
   (clara.windows:close-window (clara.settings::panel-window panel)))
 (let ((panel (clara.settings::open-panel :rows 1 :x -380 :y 45)))
   (flet ((tops (&rest codes)
            (apply #'panel-keys panel codes)
            (clara.settings::render panel)
            (list (clara.settings::panel-picked panel) (clara.settings::panel-top panel))))
-    (check '((1 1) (1 1) (4 4) (4 4) (2 2)) (list (tops) (tops) (tops clara.input:+down+ clara.input:+down+) (tops)
-                                                  (tops clara.input:+up+))))
+    (check '((1 1) (1 1) (6 6) (6 6) (4 4))
+           (list (tops) (tops) (tops clara.input:+down+ clara.input:+down+ clara.input:+down+ clara.input:+down+) (tops)
+                 (tops clara.input:+up+))))
   (clara.windows:close-window (clara.settings::panel-window panel)))
 ;; The keys and the pointer on a list that ends in a heading, where the
 ;; last setting is the last that is picked, and on one that has no setting,
 ;; where nothing is and the status says nothing.
-(let* ((setting (second clara.settings::*lines*))
+(let* ((setting (second (clara.settings::listed)))
        (panel (clara.settings::make-panel :rows 3 :columns 62 :wide 8 :high 16 :lines (list "One" setting "Two")))
        (bare (clara.settings::make-panel :rows 2 :columns 62 :wide 8 :high 16 :lines (list "One" "Two"))))
   (check '(1 1 1 0 0 "")
@@ -20669,7 +21395,7 @@ second
 ;; prompt, the window shows by itself, once it has looked again.
 (check 1000 clara.settings::*look*)
 (setq clara.settings::*look* 5)
-(let* ((thread (clara.windows:launch "settings" :x -380 :y 45))
+(let* ((thread (clara.windows:launch "settings" :x -380 :y 45 :rows (setting-count)))
        (face (clara.windows:window-surface (clara.windows:focused-window))))
   (check '("Settings") (titles))
   (clara.windows:key-typed clara.input:+down+)
@@ -20707,14 +21433,429 @@ second
 (setq clara.windows:*font* nil)
 (clara.windows:stop)
 (check nil (clara.windows:redraw))
-;; Every variable that a line of the window sets is one that the account of
-;; a world that leaves takes across, or the time zone, which has a line of
-;; its own there; and the account takes none that the window does not list.
-(check '(nil nil)
-       (let ((listed (mapcar #'clara.settings::setting-variable (remove-if #'stringp clara.settings::*lines*)))
-             (taken (cons 'clara:*time-zone* (mapcar #'car clara.system::*settings*))))
-         (list (set-difference listed taken) (set-difference taken listed))))
+;; Every variable that a line of the window sets is one that the system
+;; keeps (Julio's issue #217), and of the variables of *SETTINGS* only the
+;; four colours have no line (issue #214).
+(check '(nil (clara.syntax:*colors* clara.syntax:*stray* clara.syntax:*hint* clara.windows:*highlight*))
+       (let ((listed (mapcar #'clara.windows::setting-symbol (clara.windows::setting-lines)))
+             (kept (mapcar #'first (clara.system::kept-settings))))
+         (list (set-difference listed kept)
+               (remove-if (lambda (symbol) (member symbol listed)) (mapcar #'car clara.system::*settings*)))))
 
+
+;;; Settings, the lines in the world (Julio's issues #217, #216, #215,
+;;; #109, #370 and #107): a line that a form defines, a line that takes a
+;;; text, the names of the launcher's list with the keys that move them,
+;;; MOVE-UP and MOVE-DOWN for one kind of line, other sizes of the window,
+;;; and what opens at the start. Nothing here is written down: the tests
+;;; have no disk until /home's.
+
+(defvar *tests-dial* 3)
+;; The names of the lines under the heading Tests.
+(defun tests-lines ()
+  (loop for line in (clara.windows::setting-lines)
+        when (equal (clara.windows::setting-heading line) "Tests")
+          collect (clara.windows::setting-name line)))
+(let ((before (clara.windows::setting-lines)) (clara.system::*boot-volume* nil))
+  ;; A line of a form's own, under a heading of its own after the system's,
+  ;; with the value that its variable had as the default; defined again by
+  ;; the same name for the same variable it keeps its place, and with
+  ;; another variable it is another line.
+  (check '("Dial" "Dial" "Dial" 3)
+         (list (clara.windows:define-setting "Dial" "Tests" '*tests-dial* :choices '(1 2 3) :note "a dial")
+               (clara.windows:define-setting "Dial" "Tests" 'clara.sound:*volume* :choices '(0 50 100))
+               (clara.windows:define-setting "Dial" "Tests" '*tests-dial* :choices '(1 2 3 4) :note "a dial of four")
+               (clara.windows::setting-default (car (last (clara.windows::setting-lines) 2)))))
+  (let* ((lines (clara.settings::listed))
+         (at (position "Tests" lines :test #'equal))
+         (panel (clara.settings::make-panel :rows 4 :columns 62 :wide 8 :high 16 :lines lines)))
+    (check (list (+ 2 (length before)) "Ares" "Dial" "Dial" "The list under Applications"
+                 (setting-row "Dial" t "3" t) (concatenate 'string (clara.settings::written '*tests-dial*) ": a dial of four")
+                 (list '*tests-dial* 3 nil))
+           (list (length (clara.windows::setting-lines)) (nth (- at 2) lines)
+                 (clara.windows::setting-name (nth (1+ at) lines)) (clara.windows::setting-name (nth (+ 2 at) lines))
+                 (nth (+ 3 at) lines)
+                 (pad (clara.settings::row-text panel (nth (1+ at) lines)) 62)
+                 (progn (setf (clara.settings::panel-picked panel) (1+ at))
+                        (clara.settings::status panel))
+                 (find '*tests-dial* (clara.system::kept-settings) :key #'first)))
+    (check 4 (progn (clara.settings::key panel clara.input:+right+) *tests-dial*)))
+  (setq *tests-dial* 3)
+  ;; What is no line: a name or a heading that is no string, no variable, a
+  ;; variable named by a string without an application, what is no function.
+  (check-condition error (clara.windows:define-setting 'dial "Tests" '*tests-dial*))
+  (check-condition error (clara.windows:define-setting "Dial" nil '*tests-dial*))
+  (check-condition error (clara.windows:define-setting "Dial" "Tests" nil))
+  (check-condition error (clara.windows:define-setting "Dial" "Tests" "cl-user:*tests-dial*"))
+  (check-condition error (clara.windows:define-setting "Dial" "Tests" '*tests-dial* :says 5))
+  (check-condition error (clara.windows:define-setting "Dial" "Tests" '*tests-dial* :choices 5))
+  ;; A form that defines a line is written down, and one for another variable
+  ;; of the same name is another definition.
+  (let ((one (clara.system::key-of '(clara.windows:define-setting "Dial" "Tests" '*tests-dial*) (find-package "CL-USER")))
+        (other (clara.system::key-of '(clara.windows:define-setting "Dial" "Tests" 'clara.sound:*volume*)
+                                     (find-package "CL-USER"))))
+    (check '(t t t t)
+           (list (clara.system::defining-p '(clara.windows:define-setting "Dial" "Tests" '*tests-dial*))
+                 (starts-with "DEFINE-SETTING \"Dial\" " one) (and (search "*TESTS-DIAL*" one) t)
+                 (not (equal one other)))))
+  ;; A line of an application's whose file is not loaded: no symbol yet, the
+  ;; value that it was given as the default, no value to set, nothing that
+  ;; the system keeps; and Enter on it asks for the file, which the status
+  ;; row says it cannot have here.
+  (clara.windows:define-setting "Far" "Tests" "clara.no-such-package:*far*" :application "Nowhere" :default 5
+                                :read #'parse-integer)
+  (let* ((line (find "Far" (clara.windows::setting-lines) :key #'clara.windows::setting-name :test #'equal))
+         (lines (clara.settings::listed))
+         (panel (clara.settings::make-panel :rows 4 :columns 62 :wide 8 :high 16 :lines lines)))
+    (setf (clara.settings::panel-picked panel) (position line lines))
+    (check (list nil 5 t nil (text-row "Far" "5") "clara.no-such-package:*far*: " t nil)
+           (list (clara.windows::setting-symbol line) (clara.windows::setting-now line)
+                 (handler-case (clara.windows::setting-set line 6) (error () t))
+                 (find-if (lambda (kept) (equal (third kept) "Nowhere")) (clara.system::kept-settings))
+                 (pad (clara.settings::row-text panel line) 62) (clara.settings::status panel)
+                 (progn (clara.settings::key panel 13)
+                        (and (search "there is no application \"Nowhere\"" (clara.settings::panel-message panel)) t))
+                 (clara.settings::panel-asking panel))))
+  ;; A line goes by its name in letters of either case, for one variable or
+  ;; for all of its name (Julio's second round of #217), and the system no
+  ;; longer keeps its variable. A line of an application goes with the
+  ;; application, and one whose variable lost its package is not kept. A
+  ;; name that no line has is an error, and a name that is no string.
+  (let ((applications clara.windows::*applications*))
+    (clara.windows:define-setting "Dial" "Tests" 'clara.sound:*volume* :choices '(0 50 100))
+    (check (list "dial" '("Dial" "Far") t "Dial" '("Far") nil)
+           (list (clara.windows:remove-setting "dial" 'clara.sound:*volume*)
+                 (tests-lines)
+                 (and (find '*tests-dial* (clara.system::kept-settings) :key #'first) t)
+                 (clara.windows:remove-setting "Dial")
+                 (tests-lines)
+                 (find '*tests-dial* (clara.system::kept-settings) :key #'first)))
+    (check-condition error (clara.windows:remove-setting "Dial"))
+    (check-condition error (clara.windows:remove-setting 'far))
+    (clara.windows:define-application "Nowhere" (lambda () 'nothing))
+    (clara.windows:remove-application "Nowhere")
+    (let ((homeless (make-symbol "*HOMELESS*")))
+      (setf (symbol-value homeless) 1)
+      (clara.windows:define-setting "Homeless" "Tests" homeless :choices '(1 2))
+      (setf (symbol-value homeless) 2)
+      (check '(("Homeless") nil)
+             (list (tests-lines) (find homeless (clara.system::kept-settings) :key #'first))))
+    (setq clara.windows::*applications* applications))
+  ;; At a prompt, the form that takes a line away takes the forms that
+  ;; defined it out of /home/defined.lisp, for every variable.
+  (check (list (list "DEFINE-SETTING \"Dial\" "))
+         (clara.system::taken-back '(clara.windows:remove-setting "Dial")))
+  (check (list t nil)
+         (list (clara.system::taken-p (clara.system::key-of '(clara.windows:define-setting "Dial" "Tests" '*tests-dial*)
+                                                            (find-package "CL-USER"))
+                                      (clara.system::taken-back '(clara.windows:remove-setting "Dial")))
+               (clara.system::taken-p (clara.system::key-of '(clara.windows:define-setting "Dials" "Tests" '*tests-dial*)
+                                                            (find-package "CL-USER"))
+                                      (clara.system::taken-back '(clara.windows:remove-setting "Dial")))))
+  (setq clara.windows::*setting-lines* before))
+
+;; A line of a text (Julio's issue #216): Enter asks for it in the last row,
+;; beginning with what the variable holds; a character, Backspace and
+;; Ctrl-V change it; Enter sets the variable, and Escape leaves it. A text
+;; that the variable cannot take is said in the last row, and the variable
+;; is as it was. A text with nothing in it is NIL.
+(let* ((clara.system::*boot-volume* nil)
+       (panel (clara.settings::make-panel :rows 4 :columns 62 :wide 8 :high 16 :lines (clara.settings::listed) :listed t)))
+  (flet ((typed (text)
+           (loop for character across text
+                 do (clara.settings::key panel (char-code character))))
+         (asked ()
+           (and (clara.settings::panel-asking panel) t)))
+    (setf (clara.settings::panel-picked panel) 3)
+    (clara.settings::key panel 13)
+    (check (list t "" (pad " clara.system:*releases*: " 62) 26)
+           (list (asked) (clara.settings::panel-answer panel)
+                 (car (clara.settings::status-row panel 62)) (cdr (clara.settings::status-row panel 62))))
+    (typed "https://example.org/r/")
+    ;; The keys that pick a line are no part of a text, and the pointer and the wheel do nothing.
+    (clara.settings::key panel clara.input:+down+)
+    (clara.settings::point panel 100 8 1)
+    (clara.settings::happened panel '(:wheel -1))
+    (check (list (pad " clara.system:*releases*: https://example.org/r/" 62) 48 3)
+           (list (car (clara.settings::status-row panel 62)) (cdr (clara.settings::status-row panel 62))
+                 (clara.settings::panel-picked panel)))
+    (clara.settings::key panel 13)
+    (check (list "https://example.org/r/" nil nil (text-row "Newer systems from" "https://example.org/r/"))
+           (list clara.system:*releases* (asked) (clara.settings::panel-message panel)
+                 (pad (clara.settings::row-text panel (nth 3 (clara.settings::panel-lines panel))) 62)))
+    ;; Again: the text that the variable holds, two characters less, and Escape.
+    (clara.settings::key panel 10)
+    (check "https://example.org/r/" (clara.settings::panel-answer panel))
+    (clara.settings::key panel 8)
+    (clara.settings::key panel 127)
+    (check "https://example.org/" (clara.settings::panel-answer panel))
+    (clara.settings::key panel 27)
+    (check '(nil "https://example.org/r/") (list (asked) clara.system:*releases*))
+    ;; A text that is not https:// is refused, and one with nothing in it is NIL.
+    (clara.settings::key panel 13)
+    (loop repeat 30 do (clara.settings::key panel 8))
+    (typed "http://example.org/")
+    (clara.settings::key panel 13)
+    (check '("https://example.org/r/" "http://example.org/ does not begin with https://, and a release is fetched over no other")
+           (list clara.system:*releases* (clara.settings::panel-message panel)))
+    (check (list nil (pad " clara.system:*releases*: where newer systems are published" 62))
+           (list (progn (clara.settings::key panel 65) (clara.settings::panel-message panel))
+                 (car (clara.settings::status-row panel 62))))
+    (clara.settings::key panel 13)
+    (loop repeat 30 do (clara.settings::key panel 8))
+    (clara.settings::key panel 13)
+    (check (list nil (text-row "Newer systems from" "nowhere"))
+           (list clara.system:*releases* (pad (clara.settings::row-text panel (nth 3 (clara.settings::panel-lines panel))) 62)))
+    ;; A text longer than its row ends in three dots there; in the last row
+    ;; its end is shown, with the cursor after it.
+    (setq clara.system:*releases* "https://example.org/a/directory/that/is/long/")
+    (check (text-row "Newer systems from" "https://example.org/a/directo...")
+           (pad (clara.settings::row-text panel (nth 3 (clara.settings::panel-lines panel))) 62))
+    (clara.settings::key panel 13)
+    (typed "and/longer/than/the/row/")
+    (let ((whole (concatenate 'string "clara.system:*releases*: " (clara.settings::panel-answer panel))))
+      (check (list 69 (pad (concatenate 'string " " (subseq whole (- (length whole) 60))) 62) 61)
+             (list (length (clara.settings::panel-answer panel))
+                   (car (clara.settings::status-row panel 62)) (cdr (clara.settings::status-row panel 62)))))
+    (clara.settings::key panel 27)
+    (setq clara.system:*releases* nil)
+    ;; The name server: an address of a machine, of IPv4 or of IPv6, and Ctrl-V the first line of what was
+    ;; copied last.
+    (setf (clara.settings::panel-picked panel) 4)
+    (clara.settings::key panel 13)
+    (typed "10.0.2.3")
+    (clara.settings::key panel 13)
+    (check "10.0.2.3" clara.net:*name-server*)
+    (clara.settings::key panel 13)
+    (typed "x")
+    (clara.settings::key panel 13)
+    (check '("10.0.2.3" "10.0.2.3x is no address of a machine: four numbers with dots, or one of IPv6")
+           (list clara.net:*name-server* (clara.settings::panel-message panel)))
+    (setq clara.windows::*clipboard* (format nil "fec0::3~%and more"))
+    (clara.settings::key panel 13)
+    (loop repeat 8 do (clara.settings::key panel 8))
+    (clara.settings::key panel 22)
+    (clara.settings::key panel 13)
+    (check "fec0::3" clara.net:*name-server*)
+    (setq clara.net:*name-server* nil
+          clara.windows::*clipboard* "")
+    ;; The page that Ares opens, as Ares takes what is typed: a name alone is
+    ;; asked for with https://.
+    (setf (clara.settings::panel-picked panel) 20)
+    (clara.settings::key panel 13)
+    (typed "example.org/a")
+    (clara.settings::key panel 13)
+    (check '("example.org/a" nil) (list clara.ares:*home* (clara.settings::panel-message panel)))
+    (clara.settings::key panel 13)
+    (loop repeat 20 do (clara.settings::key panel 8))
+    (typed "http://")
+    (clara.settings::key panel 13)
+    (check '("example.org/a" t) (list clara.ares:*home* (and (clara.settings::panel-message panel) t)))
+    (setq clara.ares:*home* nil)
+    ;; Enter on a line of values does not ask.
+    (setf (clara.settings::panel-picked panel) 2)
+    (clara.settings::key panel 13)
+    (check nil (asked))))
+
+;; The launcher's list in the window (Julio's issue #215): Ctrl with the
+;; arrow up or down moves the name that is picked among its kind, and the
+;; name stays picked; at the end of its kind it stays where it is. Ctrl
+;; with an arrow on a line of Settings is the arrow.
+(let* ((clara.system::*boot-volume* nil)
+       (panel (clara.settings::make-panel :rows 4 :columns 62 :wide 8 :high 16 :lines (clara.settings::listed) :listed t))
+       (applications (clara.windows:applications)) (commands (clara.windows:commands))
+       (first-command (+ 22 (length applications))))
+  (flet ((moved (picked code)
+           (setf (clara.settings::panel-picked panel) picked)
+           (clara.settings::key panel (logior clara.input:+control+ code))
+           (list (clara.settings::panel-picked panel) (clara.settings::panel-message panel))))
+    (check (list '(23 nil) (list* (second applications) (first applications) (cddr applications)) '(22 nil) applications
+                 '(22 nil) (list (1+ first-command) nil) (list (second commands) (first commands)) '(3 nil) t)
+           (list (moved 22 clara.input:+down+) (clara.windows:applications)
+                 (moved 23 clara.input:+up+) (clara.windows:applications)
+                 (moved 22 clara.input:+up+)
+                 (moved first-command clara.input:+down+) (subseq (clara.windows:commands) 0 2)
+                 (moved 2 clara.input:+down+)
+                 clara.windows::*arranged*))
+    (check (list (order-row (second commands) :command) (pad " a command: Ctrl with the arrow up or down moves it" 62))
+           (list (pad (clara.settings::row-text panel (nth first-command (clara.settings::panel-lines panel))) 62)
+                 (progn (setf (clara.settings::panel-picked panel) (1+ first-command))
+                        (car (clara.settings::status-row panel 62)))))))
+(setq clara.windows::*applications* *defined-applications*
+      clara.windows::*commands* *defined-commands*
+      clara.windows::*arranged* nil)
+
+;; MOVE-UP and MOVE-DOWN of one kind of line (Julio's issue #109): a command
+;; that has the name of an application moves with :COMMAND, and the
+;; application with :APPLICATION, or with no kind, as before.
+(let ((clara.system::*boot-volume* nil) (applications (clara.windows:applications)))
+  (clara.windows:define-command "Emma" (lambda () 'a-command))
+  (check (list (list "Restart" "Emma" "Shut Down") applications (list "Emma" "Restart" "Shut Down")
+               (list (second applications) (first applications)) (list (first applications) (second applications)))
+         (list (clara.windows:move-up "Emma" :command) (clara.windows:applications) (clara.windows:move-up "emma" :command)
+               (subseq (clara.windows:move-up "Emma") 0 2) (subseq (clara.windows:move-down "Emma" :application) 0 2)))
+  (check-condition error (clara.windows:move-up "Emma" :window))
+  (check-condition error (clara.windows:move-up "Restart" :application))
+  (check-condition error (clara.windows:move-down "Jaid" :command))
+  (clara.windows:remove-command "Emma"))
+(setq clara.windows::*applications* *defined-applications*
+      clara.windows::*commands* *defined-commands*
+      clara.windows::*arranged* nil)
+
+;; Other sizes (Julio's issue #370): the window has a + in its band, takes
+;; the size that the pointer gives it, 40 cells wide at the least and a
+;; row of lines high, and shows the lines that it has room for, with the
+;; one that is picked in sight. Told nothing, it is as high as the screen
+;; has room for under it.
+(let ((clara.windows::*holding* t))   ; and no REPL opens
+  (new-desk :width 240 :height 160 :applications *defined-applications* :commands *defined-commands*))
+(let ((panel (clara.settings::open-panel :x -380 :y 45)))
+  (check (list 5 (* 6 16) t)
+         (list (clara.settings::panel-rows panel) (clara.draw:surface-height (clara.settings::panel-surface panel))
+               (and (clara.windows::window-resize (clara.settings::panel-window panel)) t)))
+  (clara.settings::resize panel (* 50 8) (* 7 16))
+  (clara.settings::key panel clara.input:+end+)
+  (clara.settings::render panel)
+  (check (list 50 6 (- (last-setting) 5) 0)
+         (list (clara.settings::panel-columns panel) (clara.settings::panel-rows panel) (clara.settings::panel-top panel)
+               (wrong-cells (clara.settings::panel-surface panel)
+                            (list nil nil nil nil nil
+                                  (list (pad (format nil "   ~25A  a command" (car (last (clara.windows:commands)))) 50))
+                                  (list (pad " a command: Ctrl with the arrow up or down moves it" 50))))))
+  (clara.settings::key panel clara.input:+home+)
+  (clara.settings::render panel)
+  (check (list 0 (format nil "   ~25A< ~16A >" "Time zone" "Greenwich"))
+         (list (clara.settings::panel-top panel) (clara.settings::row-text panel (nth 1 (clara.settings::panel-lines panel)))))
+  (clara.settings::resize panel 100 10)
+  (check '(40 1) (list (clara.settings::panel-columns panel) (clara.settings::panel-rows panel)))
+  (clara.windows:close-window (clara.settings::panel-window panel)))
+(check '(5 3 4 40) (list (clara.settings::rows-for 40 45 16) (clara.settings::rows-for 3 45 16)
+                         (clara.settings::rows-for 40 nil 16)
+                         (let ((clara.draw::*screen* nil)) (clara.settings::rows-for 40 45 16))))
+
+;; What opens at the start (Julio's issue #107): the applications that
+;; *OPENS* names, each that is one, in its order; the REPL when none is
+;; one, or the first that was defined when there is no REPL; and nothing
+;; while *HOLDING* says that whoever starts it opens them later. The
+;; applications wait for an event of their own.
+(defvar *opened-finish* (clara:make-event "opened"))
+(defun waits-opened (title)
+  (lambda ()
+    (clara.windows:open-window title 50 20)
+    (push title *ran*)
+    (clara:wait-event *opened-finish*)))
+(setq *ran* nil)
+(let ((clara.windows:*opens* (list "Nothing" "The second of them" "one")))
+  (new-desk :applications (list (cons "One" (waits-opened "one"))
+                                (cons "The second of them" (waits-opened "two")))))
+(check '(("one" "two") ("one" "two"))
+       (list (progn (eventually (lambda () (= 2 (length *ran*)))) *ran*)
+             (mapcar #'clara.windows:window-title (clara.windows:windows))))
+(clara:signal-event *opened-finish* 2)
+(check t (eventually (lambda () (null (clara.windows:windows)))))
+(clara.windows:stop)
+(setq *ran* nil)
+(let ((clara.windows:*opens* (list "Nothing")))
+  (new-desk :applications (list (cons "Other" (waits-opened "other")) (cons "REPL" (waits-opened "repl")))))
+(check '("repl") (progn (eventually (lambda () *ran*)) *ran*))
+(clara:signal-event *opened-finish* 1)
+(check t (eventually (lambda () (null (clara.windows:windows)))))
+(clara.windows:stop)
+(setq *ran* nil)
+(let ((clara.windows::*holding* t))
+  (new-desk :applications (list (cons "REPL" (waits-opened "repl")))))
+(check '(t nil nil) (list (clara.windows:running-p) (clara.windows:windows) *ran*))
+(clara.windows:stop)
+(setq clara.windows::*applications* *defined-applications*
+      clara.windows::*commands* *defined-commands*)
+
+;;; What the system writes down of what was set (Julio's issues #218, #108
+;;; and #214): a form for each variable that does not hold what the system
+;;; came with, in small letters, a font as the list that makes it, a line of
+;;; comment for what no text says, the file of an application loaded before
+;;; its variable, and the order of the launcher's list last.
+
+;; The lines of a text.
+(defun text-lines (text)
+  (with-input-from-string (in text)
+    (loop for line = (read-line in nil) while line collect line)))
+;; The forms of a text, as COMMON-LISP-USER reads them.
+(defun text-forms (text)
+  (with-standard-io-syntax
+    (let ((*package* (find-package "COMMON-LISP-USER")))
+      (with-input-from-string (in text)
+        (loop for form = (read in nil in) until (eq form in) collect form)))))
+(check '(";;;; What was set in Settings or at a prompt, and the order of the list"
+         ";;;; under Applications. ClaraOS writes this file whole when you set"
+         ";;;; something, and loads it into a world that is made anew, after"
+         ";;;; init.lisp and defined.lisp. It is yours to read and to change."
+         nil)
+       (multiple-value-bind (text any) (clara.system::settings-text)
+         (append (text-lines text) (list any))))
+(let ((clara.system::*boot-volume* nil)
+      (clara.windows:*font* (clara.type::make-font :name "Go-Mono.ttf" :size 13 :bold t))
+      (clara.windows:*clock* (lambda (time) (format nil "~D" time)))
+      (clara.sound:*volume* 40)
+      (clara.windows:*opens* (list "Emma"))
+      (clara.syntax:*stray* (list 1 2 3))
+      (clara:*time-zone* -11/2)
+      (clara.ares:*home* "example.org"))
+  (clara.windows:move-up "Emma")
+  (check '("(setq clara.windows:*font* '(\"Go-Mono.ttf\" 13 :bold t))"
+           ";; clara.windows:*clock* holds what no text can say, and is set at a prompt."
+           "(setq clara.sound:*volume* 40)"
+           "(setq clara.windows:*opens* '(\"Emma\"))"
+           "(setq clara.syntax:*stray* '(1 2 3))"
+           "(setq clara:*time-zone* -11/2)"
+           "(clara.windows:load-application \"Ares\")"
+           "(setq clara.ares:*home* \"example.org\")"
+           t)
+         (multiple-value-bind (text any) (clara.system::settings-text)
+           (append (loop for line in (nthcdr 4 (text-lines text))
+                         until (starts-with "(clara.windows::arrange" line)
+                         collect line)
+                   (list any))))
+  ;; The order last, as a form that reads back as the order, in lines of 80 characters at the most.
+  (let ((text (clara.system::settings-text)))
+    (check (list `(clara.windows::arrange ',(clara.windows:applications) ',(clara.windows:commands)) t)
+           (list (car (last (text-forms text)))
+                 (every (lambda (line) (<= (length line) 80)) (text-lines text))))))
+(setq clara.windows::*applications* *defined-applications*
+      clara.windows::*arranged* nil)
+(check '("40" "\"Mono\"" "'clara.windows:day-and-time" "'(\"Mono\" 15 :bold t)" "nil" "t" ":bold" "-11/2" nil nil)
+       (list (clara.system::setting-text 40) (clara.system::setting-text "Mono")
+             (clara.system::setting-text 'clara.windows:day-and-time) (clara.system::setting-text '("Mono" 15 :bold t))
+             (clara.system::setting-text nil) (clara.system::setting-text t) (clara.system::setting-text :bold)
+             (clara.system::setting-text -11/2) (clara.system::setting-text #'car)
+             (clara.system::setting-text (make-symbol "LOST"))))
+
+;; A form of more than 80 characters goes over lines of 80 at the most
+;; (Julio's second round of #218): its head on a line, each part on one
+;; after a space, and a list too long for that with its items on as many
+;; lines as they need. It reads back as the same form, and one that fits
+;; stays on one line. A text that is longer than a line stays whole.
+(let* ((names (loop for i from 1 to 14 collect (format nil "Name ~D" i)))
+       (long (clara.system::form-lines "(clara.windows::arrange"
+                                       (list (clara.system::names-part names)
+                                             (clara.system::names-part '("Restart" "Shut Down"))))))
+  (check (list (list "(clara.windows::arrange"
+                     " '(\"Name 1\" \"Name 2\" \"Name 3\" \"Name 4\" \"Name 5\" \"Name 6\" \"Name 7\" \"Name 8\""
+                     "   \"Name 9\" \"Name 10\" \"Name 11\" \"Name 12\" \"Name 13\" \"Name 14\")"
+                     " '(\"Restart\" \"Shut Down\"))")
+               (list `(clara.windows::arrange ',names '("Restart" "Shut Down"))))
+         (list (text-lines long) (text-forms long))))
+(check (list "(clara.windows::arrange '(\"REPL\") '(\"Restart\" \"Shut Down\"))"
+             (list "(setq clara.windows:*font*" " '(\"Go-Mono-Bold-Italic.ttf\" 13 :bold t :italic t :underline t :strike t))")
+             (list "(setq clara.system:*releases*" (format nil " ~S)" (make-string 90 :initial-element #\a))))
+       (list (clara.system::form-lines "(clara.windows::arrange"
+                                       (list (clara.system::names-part '("REPL"))
+                                             (clara.system::names-part '("Restart" "Shut Down"))))
+             (let ((said '("Go-Mono-Bold-Italic.ttf" 13 :bold t :italic t :underline t :strike t)))
+               (text-lines (clara.system::form-lines "(setq clara.windows:*font*"
+                                                     (list (clara.system::setting-part said (clara.system::setting-text said))))))
+             (let ((text (make-string 90 :initial-element #\a)))
+               (text-lines (clara.system::form-lines "(setq clara.system:*releases*"
+                                                     (list (clara.system::setting-part text (clara.system::setting-text text))))))))
 
 ;;; Sara (lisp/sara.lisp): the small language model that learns names, and
 ;;; its window. What a model draws, the numbers that it begins with, the
@@ -22410,6 +23551,79 @@ second
 ;; Asked for, the text is loaded into that world, which has it from then on.
 (check t (and (search "home: /home/init.lisp is loaded" (said-by-all #'clara.system:load-home)) t))
 (check '(t t) (list (and (member :init *order*) t) clara.system::*follows*))
+
+;; /home/settings.lisp (Julio's issues #218 and #108): a world that was
+;; made on this start loads it last, after the other two, and a form of it
+;; that fails is said and passed over, as there. The system writes it whole
+;; when something is set: by a form at a prompt, by a line of the list that
+;; moves, as the world is saved; and not while the world sets nothing, so
+;; what somebody wrote into it stays. A world that came back as an image
+;; takes what the file has that it has not. A machine on which nothing was
+;; set has no such file.
+(defvar *applications-before* clara.windows::*applications*)
+(setq clara.windows::*applications* *defined-applications*)
+(one-disk (home-tree (list "init.lisp" (format nil "(push :init clara.tests::*order*)~%"))
+                     (list "defined.lisp" (format nil "(push :defined clara.tests::*order*)~%"))
+                     (list "settings.lisp" (format nil ";;;; a line of comment~%(push :settings clara.tests::*order*)~%~
+                                                        (setq clara.sound:*volume* (car 'not-a-list))~%~
+                                                        (setq clara.sound:*volume* 45)~%~
+                                                        (setq no-such-package:*gone* 3)~%"))))
+(clara.host:set-start-state)
+(setq *order* nil)
+(let ((said (said-by-all #'clara.system:start)))
+  (check '((:init :defined :settings) 45) (list (reverse *order*) clara.sound:*volume*))
+  (check t (and (search (format nil "home: /home/settings.lisp is loaded, 2 forms of it, and 2 were passed over:~%~
+                                     home:   (setq clara.sound:*volume* (car 'not-a-list))~%")
+                        said)
+                t))
+  ;; and a form for a variable whose package went, as with a package that Parker took away, is passed over too
+  (check t (and (search (format nil "home:   (setq no-such-package:*gone* 3)~%") said) t)))
+(flet ((file ()
+         (clara.system::on-volume (clara.system::*boot-volume*) (clara.fat:file-text "/home/settings.lisp")))
+       (typed (text)
+         (clara.system::record (read-from-string text) text "COMMON-LISP-USER")))
+  ;; A form at a prompt that sets nothing new leaves the file as somebody
+  ;; wrote it; one after a setting writes the file whole, a form for each.
+  (typed "(+ 1 2)")
+  (check t (and (search "(car 'not-a-list)" (file)) t))
+  (setq clara.sound:*volume* 50)
+  (typed "(+ 1 2)")
+  (check '(";;;; init.lisp and defined.lisp. It is yours to read and to change." "(setq clara.sound:*volume* 50)")
+         (nthcdr 3 (text-lines (file))))
+  ;; A line of the list that moves is written down at once, behind the settings.
+  (clara.windows:move-up "Emma")
+  (check (list '(setq clara.sound:*volume* 50)
+               `(clara.windows::arrange ',(clara.windows:applications) ',(clara.windows:commands)))
+         (text-forms (file)))
+  ;; A world made of the files has the order and the value again.
+  (setq clara.windows::*applications* *defined-applications*
+        clara.windows::*arranged* nil
+        clara.sound:*volume* 100)
+  (clara.host:set-start-state)
+  (said-by-all #'clara.system:start)
+  (check '(50 "Emma" t) (list clara.sound:*volume* (first (clara.windows:applications)) clara.windows::*arranged*))
+  ;; Saved, and the file changed afterwards, a world that comes back takes
+  ;; the new form; one that sets nothing does not write over it.
+  (clara.system::on-volume (clara.system::*boot-volume*)
+    (clara.system::write-text "/home/settings.lisp" (format nil "(setq clara.sound:*volume* 60)~%")))
+  (clara.host:set-start-state :resumed t)
+  (said-by-all #'clara.system:start)
+  (check '(60 "(setq clara.sound:*volume* 60)") (list clara.sound:*volume* (car (text-lines (file)))))
+  (setq clara.sound:*volume* 100
+        clara.windows::*applications* *defined-applications*
+        clara.windows::*arranged* nil)
+  (clara.system::keep-settings)
+  (check '(";;;; What was set in Settings or at a prompt, and the order of the list") (subseq (text-lines (file)) 0 1)))
+(one-disk (home-tree))
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)
+(clara.system::record '(+ 1 2) "(+ 1 2)" "COMMON-LISP-USER")
+(setq clara.system::*settings-said* nil)   ; and also when the world has not said it yet
+(clara.system::keep-settings)
+(check '(nil) (list (member "settings.lisp" (clara.fat:names "/home/") :test #'string-equal)))
+(check '(t t t) (mapcar (lambda (name) (and (clara.system::home-name-p name) (clara.system::own-p name) t))
+                        '("/home/settings.lisp" "/HOME/Settings.lisp" "/home/defined.lisp")))
+(setq clara.windows::*applications* *applications-before*)
 
 ;; A form that cannot be read, one that names a package which is not
 ;; there, is passed over by itself (Julio's issue #452): the forms after
@@ -25305,9 +26519,24 @@ second
 
 ;; A network on which nobody says which address the machine has, or says
 ;; it and then takes it back: an error, and the machine has no address.
+;; How many times the machine asks before its patience is over depends on
+;; the time: with a patience of 250 and a question each 60, its third
+;; question went out at 205 or so, and a busy computer was late for it
+;; (issue #731). So its patience ends only when the network has heard the
+;; third question, or when the thread that waits for it gives up after
+;; five seconds. *PATIENCE* is set, not bound, because that thread ends it.
 (new-network :mute (list :dhcp))
-(let ((clara.net:*patience* 250) (clara.net:*again* 60))
-  (check "no DHCP server says which address this machine has on its network" (condition-text #'clara.net:up))
+(let ((clara.net:*again* 60) (patience clara.net:*patience*))
+  (setq clara.net:*patience* 10000)
+  (let ((watcher (sb-thread:make-thread
+                  (lambda ()
+                    (eventually (lambda () (>= (count '(:dhcp 1) (network-heard *network*) :test #'equal) 3)))
+                    (setq clara.net:*patience* 0))
+                  :name "the third question")))
+    (unwind-protect
+         (check "no DHCP server says which address this machine has on its network" (condition-text #'clara.net:up))
+      (sb-thread:join-thread watcher)
+      (setq clara.net:*patience* patience)))
   (check t (>= (count '(:dhcp 1) (network-heard *network*) :test #'equal) 3)))
 (check '(nil nil) (list (clara.net::card-address clara.net::*card*) (clara.net::card-listeners clara.net::*card*)))
 (new-network :nak t)
@@ -25794,6 +27023,52 @@ second
 (let ((clara.net:*again* 50))
   (dolist (lost '((0) (1) (3 4 5 30) (10 11 12 13 14 15 16 17 18 19 20) (142) (140 141 142 143 144)))
     (check (list lost t) (list lost (sent-whole 200000 :lose-pieces lost)))))
+;; A secret longer than this side dares to have on its way at once, with a
+;; piece lost: three repeated acknowledgements send it again, and the rest
+;; goes out from the thread of the card, by PUMP. Each of those frames gets
+;; its zeros too (issue #718).
+(let* ((clara.net:*again* 50) (text (format nil "~{p2-pump-sekret ~5,'0D ~}" (loop for i below 2000 collect i)))
+       (bytes (length text)) (pages (ceiling bytes 4096)))
+  (new-network :lose-pieces '(3))
+  (said-by #'clara.net:up)
+  (let* ((before (clara.host:allocated-pages)) (connection (clara.net::begin clara.net::*card* #x0a000202 9 0))
+         (memory (clara.unsafe:allocate-memory pages)))
+    (unwind-protect
+         (progn
+           (clara.unsafe:string-memory text memory)
+           (let ((clara.net:*secret* t))
+             (clara.net::say-bytes connection memory bytes))
+           (clara.net::wipe-memory memory bytes)
+           (check '(t nil)
+                  (list (eventually (lambda () (null (clara.net::card-hushed clara.net::*card*))))
+                        (and (search (octets "p2-pump-sekret") clara.host::*memory*) t))))
+      (clara.unsafe:free-memory memory pages)
+      (clara.net::disconnect connection))
+    (check '(t t)
+           (list (eventually (lambda () (= before (clara.host:allocated-pages))))
+                 (equalp (network-sunk *network*) (octets text))))))
+;; A piece of a secret that is lost goes out again from the thread of the
+;; card, which has the global value of *SECRET*: that frame gets its zeros
+;; too when the card gives its page back (issue #718).
+(let ((clara.net:*again* 50) (text "p2-resent-sekret, a password"))
+  (new-network :lose-pieces '(0))
+  (said-by #'clara.net:up)
+  (let* ((before (clara.host:allocated-pages)) (connection (clara.net::begin clara.net::*card* #x0a000202 9 0))
+         (memory (clara.unsafe:allocate-memory 1)))
+    (unwind-protect
+         (progn
+           (clara.unsafe:string-memory text memory)
+           (let ((clara.net:*secret* t))
+             (clara.net::say-bytes connection memory (length text)))
+           (clara.net::wipe-memory memory (length text))
+           (check '(t nil)
+                  (list (eventually (lambda () (null (clara.net::card-hushed clara.net::*card*))))
+                        (and (search (octets "sekret, a password") clara.host::*memory*) t))))
+      (clara.unsafe:free-memory memory 1)
+      (clara.net::disconnect connection))
+    (check '(t t)
+           (list (eventually (lambda () (= before (clara.host:allocated-pages))))
+                 (equalp (network-sunk *network*) (octets text))))))
 ;; No more is on its way than the other side has said that it has room
 ;; for: the network fails the run when more comes.
 (check t (sent-whole 100000 :room 3000))
@@ -26110,6 +27385,26 @@ second
   (check '(t t) (list (<= 0 (clara.net:ping "127.0.0.1") 1000) (<= 0 (clara.net:ping "10.0.2.15") 1000)))
   (check "127.0.0.1 takes no connection at its port 8" (condition-text (lambda () (clara.net:connect "127.0.0.1" 8))))
   (check '((7 2 0 nil)) (and (eventually (lambda () (= 0 (third (car (clara.net:serving)))))) (clara.net:serving)))
+  ;; A text with the mark that the machine sends to itself (issue #718): the page of each packet gets
+  ;; zeros before it goes, and the connection that it arrives on is marked too, so what it read gets zeros.
+  (check '("P2-INSIDE-SEKRET, SAID TO MYSELF" t nil)
+         (list (clara.net:with-connection (stream "127.0.0.1" 7)
+                 (let ((clara.net:*secret* t))
+                   (write-line "p2-inside-sekret, said to myself" stream))
+                 (read-line stream))
+               (eventually (lambda () (= 0 (third (car (clara.net:serving))))))
+               (and (search (octets "p2-inside-sekret, said to myself") clara.host::*memory*) t)))
+  ;; and a segment with the mark for a port where no connection is: nothing takes its bytes, and its page
+  ;; gets zeros all the same
+  (let ((data (clara.unsafe:allocate-memory 1)) (text "p2-inside-stray, for nobody"))
+    (clara.unsafe:string-memory text data)
+    (let ((clara.net:*secret* t))
+      (clara.net::segment-out clara.net::*card* #x7f000001 #x7f000001 40000 8 1000 0 24 65535 data (length text)))
+    (clara.net::wipe-memory data (length text))
+    (clara.unsafe:free-memory data 1)
+    (check '(t nil nil) (list (eventually (lambda () (null (clara.net::card-inside clara.net::*card*))))
+                          (progn (sleep 0.2) nil)
+                          (and (search (octets "p2-inside-stray, for nobody") clara.host::*memory*) t))))
   (check heard (length (network-heard *network*)))
   ;; What comes from the wire for an address by which a machine means itself, or from an address that is
   ;; the machine's own, is nobody's: here it would be told that there is no such connection.
@@ -34333,6 +35628,68 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                (list (and (search "3 characters" (read-line stream)) t)
                      (eventually (lambda () (= 0 (clara.net::connection-out-held connection))))
                      (zeros (clara.net::connection-out connection) 20))))))
+  (check t (settled pages)))
+;; After a text with the mark, the frames that carried it get zeros when the card gives their pages
+;; back, and what arrives on that connection gets zeros once the program has read it: in the frame and
+;; in the memory of the connection (issue #718). Without TLS the frames carry the plain bytes, so they
+;; are looked for. With TLS the lines that the server said are decrypted in that memory. A connection
+;; without the mark keeps what arrived, as before.
+(irc-network)
+(said-by #'clara.net:up)
+(let ((pages (clara.host:allocated-pages)))
+  (flet ((found (text) (and (search (octets text) clara.host::*memory*) t))
+         (connection-of (stream)
+           (declare (ignore stream))
+           (car (clara.net::card-connections clara.net::*card*))))
+    (let ((end (format nil "~C~C" (code-char 13) (code-char 10))))
+      (clara.net:with-connection (stream "releases.test" 6667)
+        (write-line "NICK y" stream)
+        (write-line "USER y 0 * :y" stream)
+        (read-line stream)
+        (read-line stream)
+        (let ((connection (connection-of stream)))
+          (check '(t nil t)
+                 (progn (let ((clara.net:*secret* t))
+                          (write-string (concatenate 'string "PASS :p2-frame-sekret, past the head of a short frame" end)
+                                        stream))
+                        (list (eventually (lambda () (= 0 (clara.net::connection-out-held connection))))
+                              (progn (eventually (lambda () (null (clara.net::card-hushed clara.net::*card*))))
+                                     (found "past the head of a short frame"))
+                              (clara.net::connection-hush connection))))
+          (write-line "PRIVMSG #a :p2-plain-reply" stream)
+          (check '(":echo!e@host PRIVMSG #a :you said: p2-plain-reply" nil)
+                 (list (read-line stream) (found "you said: p2-plain-reply")))
+          ;; a piece that the connection does not take, too far ahead or beyond its room, gets zeros too
+          (let ((page (clara.unsafe:allocate-memory 1)))
+            (flet ((dropped (ahead)
+                     (clara.unsafe:string-memory "p2-dropped-piece" page)
+                     (list (clara.net::take-piece connection ahead page 16)
+                           (loop for i below 16 always (= 0 (clara.unsafe:memory-8 (+ page i)))))))
+              (check '((nil t) (nil t))
+                     (list (dropped #x50000000) (dropped (clara.net::connection-limit connection)))))
+            (clara.unsafe:free-memory page 1))
+          ;; a line that was read gets zeros also while the line behind it waits to be read
+          (write-line "PRIVMSG #a :p2-first-reply" stream)
+          (write-line "PRIVMSG #a :p2-second-reply" stream)
+          (check '(t ":echo!e@host PRIVMSG #a :you said: p2-first-reply" nil t)
+                 (list (eventually (lambda () (found "you said: p2-second-reply"))) (read-line stream)
+                       (found "you said: p2-first-reply") (found "you said: p2-second-reply")))
+          (read-line stream)
+          ;; and what arrived and was never read gets zeros when the connection goes
+          (write-line "PRIVMSG #a :p2-unread-reply" stream)
+          (check t (eventually (lambda () (found "you said: p2-unread-reply"))))))
+      (check nil (found "you said: p2-unread-reply"))
+      (clara.net:with-connection (stream "releases.test" 6697 :secure t)
+        (let ((clara.net:*secret* t))
+          (write-string (concatenate 'string "PASS :p2-tls-sekret" end) stream))
+        (write-line "PRIVMSG #a :p2-tls-reply" stream)
+        (check '(":echo!e@host PRIVMSG #a :you said: p2-tls-reply" nil nil)
+               (list (read-line stream) (found "you said: p2-tls-reply") (found "p2-tls-sekret"))))
+      (clara.net:with-connection (stream "releases.test" 6667)
+        (write-line "PRIVMSG #a :p2-kept-reply" stream)
+        (check '(":echo!e@host PRIVMSG #a :you said: p2-kept-reply" t nil)
+               (list (read-line stream) (found "you said: p2-kept-reply")
+                     (clara.net::connection-hush (connection-of stream)))))))
   (check t (settled pages)))
 
 ;; Violet itself, launched with a server: it connects with TLS, says who it

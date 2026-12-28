@@ -157,7 +157,7 @@ parker: quicklisp 1.0.0 is installed
 > (progn (clara.fat:remove-file "/home/fetched/latest.txt") (clara.fat:remove-file "/home/fetched/plain.txt") (clara.fat:remove-directory "/home/fetched/")
          (list (clara.parker:uninstall "quicklisp") (clara.parker:installed) (find-package "CLARA.QUICKLISP") (clara.fat:names "/packages/") (clara.fat:names "/home/")))
 parker: quicklisp 1.0.0 is no longer installed
-("quicklisp" (("asdf" "3.3.7") ("sun" "1.0.0")) NIL ("asdf/" "sun/") ("defined.lisp"))
+("quicklisp" (("asdf" "3.3.7") ("sun" "1.0.0")) NIL ("asdf/" "sun/") ("defined.lisp" "settings.lisp"))
 > (list (clara.parker:uninstall "asdf") (clara.parker:installed) (find-package "ASDF") (find-package "UIOP") (and (find-package "WALL") t)
         (remove-if-not (lambda (name) (or (eql 0 (search "ASDF" name)) (eql 0 (search "UIOP" name)))) (mapcar #'package-name (list-all-packages)))
         clara:*module-provider-functions* (member :asdf *features*) (member :os-clara *features*) (member "asdf" *modules* :test #'string=))
@@ -212,6 +212,49 @@ T
 (":irc.test 001 rig :Welcome to the IRC server of the rig, rig" "PING :rig" (8000 ":irc.test NOTICE rig :line 7999 of 8000") "ERROR :Closing link" NIL)
 > (complaint (lambda () (clara.net:connect "other.test" {{irc}} :secure t)))
 "the certificate that other.test shows is not for that name: it is for releases.test"
+> (progn                                                                 ; a text with the mark: where its plain bytes
+    (defun still-holds (word &rest places)                               ; still are, of PLACES, each a name, an address
+      (let ((bytes (map 'list #'char-code word)) (found nil))            ; and a count of bytes (issues #718 and #719)
+        (dolist (place places (reverse found))
+          (destructuring-bind (name address count) place
+            (when (and address (> count (length bytes)))
+              (dotimes (i (- count (length bytes)))
+                (when (loop for byte in bytes for j from 0 always (= byte (clara.unsafe:memory-8 (+ address i j))))
+                  (setq found (cons name found))
+                  (return))))))))
+    (defun card-pages (connection)                                       ; the frames of the card, once it gave back
+      (let ((card clara.net::*card*) (pages nil))                        ; each frame of a secret, and the memories of
+        (loop repeat 500                                                 ; the connection, once the other side has all
+              while (or (clara.net::card-hushed card) (> (clara.net::connection-out-held connection) 0))
+              do (clara:wait-event (clara:make-event "a while") 20))
+        (dolist (queue (list (clara.net::card-send card) (clara.net::card-receive card)))
+          (loop for page across (clara.virtio::queue-tokens queue) when page do (pushnew page pages)))
+        (dolist (page (clara.net::card-spare card)) (pushnew page pages))
+        (append (list (list :sent (clara.net::connection-out connection) (clara.net::connection-out-room connection))
+                      (list :arrived (clara.net::connection-memory connection) (clara.net::connection-room connection)))
+                (mapcar (lambda (page) (list :frame page 4096)) pages))))
+    t)
+T
+> (clara.net:with-connection (stream "releases.test" {{irc-plain}})       ; without TLS: the frames carry the plain
+    (write-line "NICK hush" stream)                                      ; bytes, which the frames and the memory
+    (write-line "USER hush 0 * :hush" stream)                            ; of what arrives keep no longer
+    (list (read-line stream) (read-line stream)
+          (let ((clara.net:*secret* t)) (write-line "PRIVMSG #rig :p2-plain-word" stream) t)
+          (read-line stream)
+          (let ((connection (find {{irc-plain}} (clara.net::card-connections clara.net::*card*) :key #'clara.net::connection-to-port)))
+            (apply #'still-holds "p2-plain-word" (card-pages connection)))))
+(":irc.test 001 hush :Welcome to the IRC server of the rig, hush" "PING :rig" T ":echo!e@rig PRIVMSG #rig :you said: p2-plain-word" NIL)
+> (clara.net:with-connection (stream "releases.test" {{irc}} :secure t)  ; with TLS: the record and the plain bytes
+    (write-line "NICK hush" stream)                                      ; of TLS, and the lines that TLS decrypted
+    (write-line "USER hush 0 * :hush" stream)
+    (list (read-line stream) (read-line stream)
+          (let ((clara.net:*secret* t)) (write-line "PRIVMSG #rig :p2-secure-word" stream) t)
+          (read-line stream)
+          (let* ((connection (find {{irc}} (clara.net::card-connections clara.net::*card*) :key #'clara.net::connection-to-port))
+                 (page (clara.tls::session-page (clara.net::connection-secure connection))))
+            (list (apply #'still-holds "p2-secure-word" (list :tls page 8192) (card-pages connection))
+                  (loop for i below 40 always (= 0 (clara.unsafe:memory-8 (+ page clara.tls::+out+ i)))))))) ; and the record is zeros
+(":irc.test 001 hush :Welcome to the IRC server of the rig, hush" "PING :rig" T ":echo!e@rig PRIVMSG #rig :you said: p2-secure-word" (NIL T))
 > (clara.windows:load-application "Violet")
 "Violet"
 > (progn
@@ -286,7 +329,7 @@ clara: the world is saved
 clara: starting the machine again
 ^R
 > (list (clara.system:system) (getf (clara.unsafe:start-state) :trial) *carried* clara.system:*releases* (string= clara.system:*release-key* "{{key}}"))
-("{{version}}-other" T (ACROSS "the network") "https://claraos.org/releases/" NIL)
+("{{version}}-other" T (ACROSS "the network") "https://releases.test:{{secure}}/" NIL)
 > (list (clara.fat:names "/clara/") (clara.net:address))
 net: this machine is 10.0.2.15 on its network, 10.0.2.2 is the way out, 10.0.2.3 knows names
 net: by IPv6 it is fec0::5054:ff:fe12:3456, fe80::2 is the way out

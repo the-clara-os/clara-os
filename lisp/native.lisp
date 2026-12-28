@@ -671,7 +671,7 @@
          (required (aref code 4)) (variables (aref code 9)) (depth (aref code 10))
          (simple (and (= (aref code 5) 0) (null (aref code 6)) (null (aref code 7))))
          (count (length instructions))
-         (common (label)) (fast (label)) (wrong (label)) (full (label))
+         (common (label)) (fast (label)) (wrong (label)) (full (label)) (leaving (label))
          (*items* nil) (*later* nil) (*code* code) (*pending* nil) (*taken* 1)
          (*labels* (make-array count))
          (*targets* (targets instructions))
@@ -683,9 +683,11 @@
       (setf (aref *labels* i) (label)))
     (emit :save)
     (emit :jump common)
+    ;; Where the call ends on the way of an exit: the kernel says whether the exit is for this call and
+    ;; what it returns then, out of line, so that the beginning stays as many bytes as it was (issue #458)
     (place *leave*)
     (emit :move :a :nil)
-    (emit :jump *out*)
+    (emit :jump leaving)
     (place fast)
     (cond (simple
            (emit :jump-if :ne :b required wrong)
@@ -747,6 +749,10 @@
              (emit :call-c (where :unwinding))
              (in-hand)
              (emit :jump-reg :a)))
+    (place leaving)
+    (emit :move :a :locals)
+    (emit :call-c (where :leaving))
+    (emit :jump *out*)
     (dolist (items (reverse *later*))
       (setq *items* (append items *items*)))
     (when *stepped*

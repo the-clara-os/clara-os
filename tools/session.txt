@@ -558,6 +558,71 @@ Backtrace for: #<THREAD "listener">
 1: ((LAMBDA NIL))
 ^A top
 0] top
+> (defun topped (&key (litres (error "no ~A" 'litres)) each)              ; a parameter whose cell is not made yet shows
+    (list litres (lambda () (setq each 0))))                             ; its argument, here a vector of one (#726)
+TOPPED
+> (topped :each (vector 5))
+
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+ no LITRES
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(TOPPED :EACH #(5))
+^A list-locals
+0] list-locals
+LITRES has no value yet
+EACH = #(5)
+^A (list each (clara.native:translated-p 'topped))
+0] (list each (clara.native:translated-p 'topped))
+(#(5) T)
+^A top
+0] top
+> (let ((clara.native:*translate* nil))                                  ; and so it does in the machine's code
+    (values (compile 'topped-slowly '(lambda (&key (litres (error "no ~A" 'litres)) each) (list litres (lambda () (setq each 0)))))))
+TOPPED-SLOWLY
+> (topped-slowly :each (vector 6))
+
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+ no LITRES
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(TOPPED-SLOWLY :EACH #(6))
+^A (list each (clara.native:translated-p 'topped-slowly))
+0] (list each (clara.native:translated-p 'topped-slowly))
+(#(6) NIL)
+^A top
+0] top
+> (fmakunbound 'topped-slowly)                                           ; and it goes again: tools/resumed.txt wants each translated
+TOPPED-SLOWLY
+> (defun keeps-copy (n) (let ((f (lambda () n))) (error "held ~A" (funcall f)))) ; a function inside keeps a copy
+KEEPS-COPY
+> (keeps-copy 3)                                                         ; of N: a form reads N and cannot set it (#727)
+
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+ held 3
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [ABORT] Give up what was typed and go back to the prompt.
+
+(KEEPS-COPY 3)
+^A (handler-case (setq n 4) (error (c) (princ-to-string c)))
+0] (handler-case (setq n 4) (error (c) (princ-to-string c)))
+"N cannot be set here: a function inside the call can have a copy of it"
+^A (+ n 1)
+0] (+ n 1)
+4
+^A top
+0] top
 > (define-condition too-deep (error) ((depth :initarg :depth :reader depth-of)) ; the debugger writes its own lines by the
     (:report (lambda (c stream) (format stream "~S is too ~S" (depth-of c) :deep)))) ; standard's values of the printer's
 TOO-DEEP
@@ -614,7 +679,8 @@ debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
 Type HELP for debugger help.
 
 restarts (invokable by number or by possibly-abbreviated name):
- 0: [ABORT] Give up what was typed and go back to the prompt.
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
 
 (SPIN)
 ^A backtrace 1
@@ -1708,6 +1774,24 @@ OK
 > (list 'closed (pointer-at 696 76 0) (where))
 ^M mouse_button 0
 (CLOSED OK (100 104))
+> (list 'listed (until (and (eq clara.windows::*menu* t) (eql clara.windows::*picked* 0)))) ; Alt with Space opens the list
+^M sendkey alt-spc
+(LISTED OK)
+> (list 'down (until (eql clara.windows::*picked* 1)))                 ; by the keys (issue #355): the arrows move
+^M sendkey down
+(DOWN OK)
+> (list 'up (until (eql clara.windows::*picked* 0)))                   ; the picked line,
+^M sendkey up
+(UP OK)
+> (list 'category (until (equal clara.windows::*menu* "Development"))) ; Enter opens the category that it is,
+^M sendkey ret
+(CATEGORY OK)
+> (list 'back (until (eq clara.windows::*menu* t)))                    ; Escape goes back from it,
+^M sendkey esc
+(BACK OK)
+> (list 'away (until (null clara.windows::*menu*)) (length (clara.windows:windows))) ; and Alt with Space puts the list away
+^M sendkey alt-spc
+(AWAY OK 1)
 > (defun shows (row says &rest tints)                                   ; a row of the window on top begins with that,
     (let* ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; a parenthesis of TINTS in the colour
            (width (* 8 (length says))) (scratch (clara.draw:allocate-surface width 16)) (same t) ; of its level: (column
@@ -2366,6 +2450,21 @@ ab   c"
 > (list (clara:destroy-thread *faulty*) (until (= (length (clara.windows:windows)) 1)) (clara:thread-alive-p *faulty*)
         (clara.windows:remove-application "Faulty"))
 (T OK NIL "Faulty")
+> (progn (clara.windows:define-application "Faulty" (lambda () (car 5)))  ; a restart typed in that window ends the thread
+         (setq *faulty* (clara.windows:launch "Faulty"))                 ; of the application with its error (issue #728)
+         (list (until (= (length (clara.windows:windows)) 2)) (clara.windows:window-title (clara.windows:focused-window))))
+(OK "Debugger: Faulty")
+> (list (cursor-at 3 10) (shows 7 " 0: [ABORT] End the thread.") (shows 9 "((LAMBDA NIL))"))
+(OK T T)
+> (until (not (clara:thread-alive-p *faulty*)))                          ; the restart 0, typed in the window
+^T 0
+error in #<THREAD "Faulty">: CAR wants a list, and 5 is not one
+OK
+> (list (until (= (length (clara.windows:windows)) 1)) (clara.windows:window-title (clara.windows:focused-window))
+        (handler-case (clara:join-thread *faulty*) (error (c) (princ-to-string c)))
+        (clara.windows:remove-application "Faulty")                      ; and the 0 out of the history again
+        (clara:with-lock-held (clara.terminal::*history-lock*) (pop clara.terminal::*history*) (clara.terminal::keep-lines nil) 'out))
+(OK "REPL" "the thread #<THREAD \"Faulty\"> ended with an error: CAR wants a list, and 5 is not one" "Faulty" OUT)
 > (setq *faulty* (let ((clara.listener:*debugger* t)) (clara:make-thread (lambda () (car 6)) :name "faulty"))) ; and so does
 #<THREAD "faulty">
 > (list (until (= (length (clara.windows:windows)) 2)) (clara.windows:window-title (clara.windows:focused-window)) ; a thread

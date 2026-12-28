@@ -229,6 +229,14 @@
     (when mine
       (tell-pointer))))
 
+;; Is another change of the pointer waiting to be told, after the one that
+;; the function hears now? The window manager then has the next one to go
+;; by, and leaves to that one what is costly to do at every move (issue
+;; #367). It is read without the lock: it says how things were a moment
+;; ago, which is all that it is for.
+(defun pointer-waiting-p ()
+  (and *told* t))
+
 ;; Whoever waits for the event finds that the function has been told. A
 ;; thread that is stopped while it tells leaves what is still in the list
 ;; to the thread of the next change, which tells it first.

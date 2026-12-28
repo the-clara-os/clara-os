@@ -564,3 +564,41 @@ Infrastructure, done:
 - **A thread that fails waits in a debugger window** (2026-12-26, version 0.0.399).
 - **The rules files in the new voice** (2026-12-26, issue #712; the system is as it was).
 - **DESIGN.md compared with the code** (2026-12-26, issue #711; the system is as it was).
+- **Comments name the limit of a USB change bit** (2026-12-27, issue #717; the system is as it was).
+- **The DHCP check waits for the third question** (2026-12-27, issue #731; the system is as it was).
+- **The walk of Emma's keys has room below each count** (2026-12-27, issue #721; the system is as it
+  was).
+- **Bars around a name only where SBCL writes them** (2026-12-27, version 0.0.400).
+- **The boot report says the label of a volume** (2026-12-27, version 0.0.401).
+- **A copy of a directory that stops takes away what it made** (2026-12-27, version 0.0.402).
+- **How long a copy of a file blocks the writes** (2026-12-27, issue #724; the system is as it was).
+- **The frames and the memory of what arrives forget a secret** (2026-12-27, version 0.0.403).
+- **A boot looks for a secret in the memory of the network** (2026-12-27, issue #719; the system is
+  as it was).
+- **The names of the variables cost less heap** (2026-12-27, version 0.0.404).
+- **A parameter whose cell is not made yet shows its argument** (2026-12-27, version 0.0.405).
+- **The debugger refuses to set a variable that a closure copies** (2026-12-27, version 0.0.406).
+- **A boot types a restart in the debugger window of an application** (2026-12-27, issue #728; the
+  system is as it was).
+- **The debugger returns from a call and starts it again** (2026-12-27, version 0.0.407).
+- **Ctrl-C offers CONTINUE** (2026-12-27, version 0.0.408).
+- **The bar grows with its letters** (2026-12-27, version 0.0.409).
+- **A new window stays on the screen** (2026-12-27, version 0.0.410).
+- **The pointer shows the text that it carries** (2026-12-27, version 0.0.411).
+- **A REPL and Emma take a dropped text** (2026-12-27, version 0.0.412).
+- **The Applications list works with the keys** (2026-12-27, version 0.0.413).
+- **Alt with the arrows maximizes and minimizes** (2026-12-27, version 0.0.414).
+- **All four edges and corners give another size** (2026-12-27, version 0.0.415).
+- **A window follows its edge** (2026-12-27, version 0.0.416).
+- **The windows share the room of the bar** (2026-12-27, version 0.0.417).
+- **What you set is kept as text** (2026-12-27, version 0.0.418).
+- **The order of the Applications list is kept as text** (2026-12-27, version 0.0.419).
+- **Any file can add a line to Settings** (2026-12-27, version 0.0.420).
+- **Settings takes text** (2026-12-27, version 0.0.421).
+- **You choose what opens at the start** (2026-12-27, version 0.0.422).
+- **move-up and move-down say which line** (2026-12-27, version 0.0.423).
+- **Settings changes the order of the list** (2026-12-27, version 0.0.424).
+- **Bold and italic in Settings** (2026-12-27, version 0.0.425).
+- **The colours go across an upgrade** (2026-12-27, version 0.0.426).
+- **The Settings window takes other sizes** (2026-12-27, version 0.0.427).
+- **The letters of the bar up to 24 pixels** (2026-12-27, version 0.0.428).

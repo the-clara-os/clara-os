@@ -1715,14 +1715,17 @@
       (format nil "~D MiB" (floor sectors 2048))))
 
 ;; The volumes of a disk are found and said, and come behind the ones that
-;; are there.
+;; are there. The line of a volume that has a label says it last, in
+;; quotes (issue #722): a fact of the volume, which a later disk does not
+;; make untrue, whether the volume answers to it or not. Three characters
+;; more than the label keep the line of a USB stick under 100.
 (defun take-disk (disk)
   (handler-case
       (let ((volumes (disk-volumes disk)))
         (dolist (volume volumes)
-          (format t "files: a FAT~D volume of ~A on the disk ~A, from its sector ~D on~%"
+          (format t "files: a FAT~D volume of ~A on the disk ~A, from its sector ~D on~@[ \"~A\"~]~%"
                   (volume-kind volume) (size (* (volume-clusters volume) (volume-cluster-sectors volume)))
-                  (clara.disk:disk-name disk) (volume-first volume)))
+                  (clara.disk:disk-name disk) (volume-first volume) (volume-label volume)))
         (when (null volumes)
           (format t "files: the disk ~A has no volume that is known here~%" (clara.disk:disk-name disk)))
         (setq *volumes* (append *volumes* volumes)
@@ -1760,7 +1763,8 @@
          (clara:provide-files :text #'file-text :names #'names :write #'write-counted :delete #'remove-file
                               :image #'write-image :copy #'copy-file :volumes #'described
                               :rename #'move-file :read #'read-file
-                              :directory #'need-directory :date #'write-date :add #'add-to-file)
+                              :directory #'need-directory :date #'write-date :add #'add-to-file
+                              :remove #'remove-directory)
          (when (cdr *volumes*)
            (format t "files: names are looked up on the first of these volumes~%")))
         (t

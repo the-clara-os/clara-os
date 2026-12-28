@@ -426,12 +426,12 @@
           nil))))
 
 ;; Ctrl-V, and Ctrl-Y: what was cut or copied last goes in at the cursor, in
-;; the place of what is highlighted.
-(defun paste (editor)
-  (let ((text (clara.windows:clipboard)))
-    (when (plusp (length text))
-      (take-marked editor)
-      (insert-text editor text))))
+;; the place of what is highlighted. TEXT is what the pointer let go on the
+;; window, when it is that (DROPPED).
+(defun paste (editor &optional (text (clara.windows:clipboard)))
+  (when (plusp (length text))
+    (take-marked editor)
+    (insert-text editor text)))
 
 ;;; Finding
 ;;;
@@ -1302,8 +1302,9 @@
 
 ;; A key while the row asks. A character, Backspace and Ctrl-V change the
 ;; answer, and the answer that the question began with goes at the first
-;; of them; then the question's TYPED hears of it.
-(defun answer-key (editor code)
+;; of them; then the question's TYPED hears of it. PASTED is the text that
+;; Ctrl-V takes the first line of.
+(defun answer-key (editor code &optional (pasted (clara.windows:clipboard)))
   (let* ((asking (editor-asking editor)) (answer (editor-answer editor))
          (kept (if (editor-offered editor) "" answer))
          (new nil))
@@ -1318,7 +1319,7 @@
           ((or (= code 8) (= code 127))
            (setq new (if (plusp (length kept)) (subseq kept 0 (1- (length kept))) kept)))
           ((= code 22)                  ; Ctrl-V: the first line of what was copied last
-           (let* ((text (clara.windows:clipboard)) (end (or (position #\Newline text) (length text))))
+           (let* ((text pasted) (end (or (position #\Newline text) (length text))))
              (setq new (concatenate 'string kept (subseq text 0 end)))))
           ((and (>= code 32) (< code char-code-limit))
            (setq new (concatenate 'string kept (string (code-char code))))))
@@ -1541,6 +1542,17 @@
     (clara.draw:fill-rectangle surface 0 0 width (* rows high) (editor-paper editor))
     (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (editor-ink editor))))
 
+;; A text that the pointer carried and let go on the window (issue #191),
+;; the name of a file from Jaid's window for one: it goes in at the cursor
+;; as a paste does. While the status row asks something, its first line
+;; goes into the answer, as Ctrl-V puts in the first line there, and while
+;; Ctrl-R replaces, it does what Ctrl-V does there, which is to say again
+;; what the keys do. The file of that name is not opened.
+(defun dropped (editor text)
+  (cond ((editor-asking editor) (answer-key editor 22 text))
+        ((editor-replacing editor) (replace-key editor 22))
+        (t (paste editor text))))
+
 (defun happened (editor event)
   (case (car event)
     (:key (key editor (cadr event)))
@@ -1552,6 +1564,7 @@
               (click editor x y count)))
     (:wheel (wheel editor (cadr event)))
     (:resize (resize editor (cadr event) (caddr event)))
+    (:drop (dropped editor (cadddr event)))
     ;; The x in the title. A question that the row asks is given up first, as Escape gives it
     ;; up (issue #230, 0.0.343): a key is the answer's while the row asks, and the x was lost
     ;; there. Then the x does what Ctrl-Q does. So is Ctrl-R, as Escape stops it.
@@ -1580,7 +1593,7 @@
          (holds (list nil))
          (window (clara.windows:open-window (title name) (* columns wide)
                                             (* (1+ rows) high) :x x :y y :events t :drag t :click t :wheel t
-                                            :resize t
+                                            :resize t :drop t
                                             :unfinished (lambda ()
                                                           (and (car holds) (editor-changed (car holds))
                                                                "text that is not saved"))))

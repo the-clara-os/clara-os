@@ -518,7 +518,7 @@ test $(PARTS): export SOUND := capture
 test $(PARTS): export UTM :=
 GROWN := 300
 SECOND = -drive if=none,id=second,format=raw,readonly=on,file=$(BUILD)/$(1).img -device virtio-blk-pci,drive=second
-UPGRADED := EXPECT='^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^world: made anew by ClaraOS .*-other;;^home: /home/init.lisp is loaded, 3 forms of it, and 4 were passed over:;;^home:     the stack is full;;^home:   (defvar \*unread\* (no-such-package:name));;^home:     no package has the name before the colon, at line 5, column 19;;^home:     /home/init.lisp is loaded into a new world by itself;;^home: /home/defined.lisp is loaded, [0-9]* forms[^ ]*$$;;^world: the launcher.s list is in the order that its lines were moved into in the world before;;^world:   CLARA.WINDOWS::\*FONT\*, CLARA.SOUND::\*VOLUME\*;;^world:   .*\*JOBS\*;;^world:   .*\*WINDOW\*;;^world:   .*NOT-WRITTEN-DOWN;;^world: it is saved as it is now;;^home: /home/defined.lisp has 1 form that this world did not have, which is loaded now'
+UPGRADED := EXPECT='^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^world: made anew by ClaraOS .*-other;;^home: /home/init.lisp is loaded, 3 forms of it, and 4 were passed over:;;^home:     the stack is full;;^home:   (defvar \*unread\* (no-such-package:name));;^home:     no package has the name before the colon, at line 5, column 19;;^home:     /home/init.lisp is loaded into a new world by itself;;^home: /home/defined.lisp is loaded, [0-9]* forms[^ ]*$$;;^home: /home/settings.lisp is loaded, 4 forms[^ ]*$$;;^world: the launcher.s list is in the order that its lines were moved into in the world before;;^world:   .*\*JOBS\*;;^world:   .*\*WINDOW\*;;^world:   .*NOT-WRITTEN-DOWN;;^world: it is saved as it is now;;^home: /home/defined.lisp has 1 form that this world did not have, which is loaded now'
 POWER :=SESSION=tools/power.txt MARKER='^clara: turning the machine off' EXPECT='^lisp: the heap is an image'
 AS_UTM = UTM=1 SESSION=tools/utm.txt EXPECT='^lisp: the heap is an image;;^usb: .* is a USB controller$(1), and at them 3 devices;;^input: .* is a tablet, QEMU USB Tablet;;^input: .* is a mouse, QEMU USB Mouse;;^input: .* is a keyboard, QEMU USB Keyboard;;^sound: .* is a sound card of Intel.s kind: 48000 frames a second'
 NOTHING :=
@@ -593,7 +593,7 @@ define AFTER_AARCH64
 		tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I tools/mkdisk.py --label WORK $(BUILD)/empty $(BUILD)/work-labelled.img && \
 	NAME=aarch64-volumes DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/work-labelled.img SESSION=tools/volumes.txt \
-		EXPECT='^lisp: the heap is an image;;^files: names are looked up on the first of these volumes' \
+		EXPECT='^lisp: the heap is an image;;^files: names are looked up on the first of these volumes;;^files: a FAT32 volume of 33 MiB on the disk 00:06.0, from its sector 2048 on "WORK"' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	cat tools/format.txt tools/language.txt > $(BUILD)/format-language.txt
 	NAME=aarch64-format DISK=$(BUILD)/boot-aarch64.img SESSION=$(BUILD)/format-language.txt TIMEOUT=300 \

@@ -204,7 +204,12 @@ code.
   presses Ctrl-G, Ctrl-B and Ctrl-R and counts the results. After a change to the keys of the walk, look at
   those counts.
 - **The counts of the walk move a lot from one seed to the next.** The walk has the seed 13 and 1,400 steps.
-  At 700 steps no seed of six kept each threshold, and at 1,400 steps four of six keep them all.
+  At 1,400 steps each of the seeds 1 to 15 keeps each threshold. The seed 16 lays out no line, so it fails
+  `(> *laid-out* 0)` (issue #721).
+- **After a change to the keys of the walk, set each threshold again from 16 seeds.** Run the walk with the
+  seeds 1 to 16 at 1,400 steps, and write down each count. Set each threshold to half of the least count or
+  less. Then plant one error for each counter that makes its kind of step do nothing, and see its check
+  fail. The comment above the checks in lisp/host/tests.lisp says so.
 - **The start words name six keys in 76 characters.** An editor with no file begins with
   `With Ctrl: S saves, O opens, F and B find, R replaces, E evaluates, Q closes`. A window of 80 columns has
   room for 79. A new key there needs shorter words.

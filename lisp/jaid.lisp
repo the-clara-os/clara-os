@@ -473,7 +473,8 @@
 ;; volume is taken away afterwards (TAKE-AWAY, issue #188). The window
 ;; lists its directory again, with the file picked when it is there, the
 ;; other windows of this kind are told (CHANGED), and what was done comes
-;; back as words. A file that the machine has no memory for is not copied:
+;; back as words. A file that the machine has no memory for is not copied,
+;; nor a directory with such a file, which takes away what it made first:
 ;; that is no error to the language, which would end the window's thread,
 ;; so it is made one here, for the status row.
 (defun transfer (browser from to moving)
@@ -485,7 +486,9 @@
              (delete-file to))
            (rename-to from to))
           ((directory-name-p from)
-           (clara:copy-directory from to))
+           (handler-case (clara:copy-directory from to)
+             (storage-condition (condition)
+               (error "~A is not copied: ~A" from condition))))
           (t
            (handler-case (clara:copy-file from to)
              (storage-condition (condition)

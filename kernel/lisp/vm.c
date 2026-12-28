@@ -471,6 +471,8 @@ static int arguments(lisp f, const lisp *code, unsigned argc, const lisp *argv, 
     return 1;
 }
 
+static lisp left(lisp *base, unsigned bound);
+
 /* What the machine is asked for. CALL: a compiled function is called, with
  * arguments that are on the value stack, and this is the call from its
  * first instruction to its return. The other two are for a call that code
@@ -1024,6 +1026,8 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
         }
         if (!g_unwind.to)
             continue;
+        if (mode == CALL && g_unwind.to == LEAVING)
+            return left(base, bound); /* the records are retired already: none took the exit */
         value = LISP_NIL;
     leave:
         while (records)
@@ -1204,17 +1208,52 @@ static void append(lisp *end, lisp value)
     *end = cell;
 }
 
+/* An item of what the compiler wrote down of the variables of a function
+ * (LISP_CODE_VARIABLES, lisp.h): the name, (name) for a variable that it
+ * keeps in a cell, and (name . T) for one that a function inside keeps a
+ * copy of (issue #727). The name is NIL for a place that no variable of a
+ * name has. */
+static lisp name_in(lisp item)
+{
+    return lisp_is_cons(item) ? lisp_as_cons(item)->car : item;
+}
+
+static int in_cell(lisp item)
+{
+    return lisp_is_cons(item) && lisp_as_cons(item)->cdr == LISP_NIL;
+}
+
+/* Whether the call has made the cell of its local variable I, which the
+ * compiler keeps in one (issue #726). The parameters get their cells one
+ * after the other, from the first one on, and the default of an optional
+ * or keyword parameter is worked out while that parameter is still
+ * LISP_UNBOUND (arguments, above). So a parameter after one that is still
+ * LISP_UNBOUND holds its argument as it is, which can be a vector of one
+ * element as well. Each other variable gets its cell where it is bound. */
+static int cell_made(const lisp *locals, const lisp *code, unsigned i)
+{
+    unsigned parameters = small(code[LISP_CODE_REQUIRED]) + small(code[LISP_CODE_OPTIONAL]) +
+                          (code[LISP_CODE_REST] != LISP_NIL);
+
+    if (code[LISP_CODE_KEYS] != LISP_NIL)
+        parameters += (unsigned)lisp_length(lisp_as_vector(code[LISP_CODE_KEYS])->header);
+    for (unsigned j = 0; j < i && i < parameters; j++)
+        if (locals[j] == LISP_UNBOUND)
+            return 0;
+    return 1;
+}
+
 /* What local variable I of a call holds, as a backtrace shows it: what is
  * in its cell, for a variable that a function inside the call sets, which
  * the compiler keeps in a cell (LISP_CODE_VARIABLES, lisp.h). A parameter
- * whose cell is not made yet is shown as it is. */
+ * whose cell is not made yet is shown as it is (cell_made). */
 static lisp opened(const lisp *locals, const lisp *code, unsigned i)
 {
     lisp names = code[LISP_CODE_VARIABLES], value = locals[i];
 
     if (names != LISP_NIL && i < lisp_length(lisp_as_vector(names)->header) &&
-        lisp_is_cons(lisp_as_vector(names)->items[i]) && lisp_is(value, LISP_VECTOR) &&
-        lisp_length(lisp_as_vector(value)->header) == 1)
+        in_cell(lisp_as_vector(names)->items[i]) && lisp_is(value, LISP_VECTOR) &&
+        lisp_length(lisp_as_vector(value)->header) == 1 && cell_made(locals, code, i))
         return lisp_as_vector(value)->items[0];
     return value;
 }
@@ -1323,9 +1362,8 @@ LISP_PRIMITIVE(lisp_p_call_places)
 
 /* What the compiler wrote down of the variables of a call: a vector with
  * an item for each local variable and then for each value that the
- * function closes over, which is the variable's name, (name) when the
- * variable is kept in a cell, or NIL for a place that no variable of a
- * name has (LISP_CODE_VARIABLES, lisp.h). */
+ * function closes over, as far as the last one with a name (name_in,
+ * above; LISP_CODE_VARIABLES, lisp.h). */
 static lisp names_of(const lisp *locals)
 {
     return lisp_as_vector(lisp_as_function(locals[-1])->code)->items[LISP_CODE_VARIABLES];
@@ -1344,10 +1382,10 @@ LISP_PRIMITIVE(lisp_p_call_variables)
         return LISP_NIL;
     names = names_of(locals);
     for (uint64_t i = 0; names != LISP_NIL && i < lisp_length(lisp_as_vector(names)->header); i++) {
-        lisp name = lisp_as_vector(names)->items[i];
+        lisp name = name_in(lisp_as_vector(names)->items[i]);
 
         if (name != LISP_NIL)
-            append(&last, lisp_cons(lisp_is_cons(name) ? lisp_as_cons(name)->car : name, lisp_fixnum((int64_t)i)));
+            append(&last, lisp_cons(name, lisp_fixnum((int64_t)i)));
     }
     return lisp_as_cons(found)->cdr;
 }
@@ -1355,13 +1393,14 @@ LISP_PRIMITIVE(lisp_p_call_variables)
 /* The word that holds the variable of that number in the call at PLACE:
  * in its local variables, among the values that its function closes over,
  * or in the cell that one of those holds. NULL, with the error made, when
- * there is no such variable, or when WRITING and the function keeps a
- * copy of the value that a write would not reach. A variable that is to
+ * there is no such variable, or when WRITING and a function keeps a copy
+ * of the value that a write would not reach: the function of the call,
+ * or a function that the call makes (issue #727). A variable that is to
  * be kept in a cell, and whose cell is not made yet, is its word as it
- * is. */
+ * is (cell_made). */
 static lisp *variable_at(lisp place, lisp number, int writing)
 {
-    const lisp *locals = call_at(place);
+    const lisp *locals = call_at(place), *code;
     lisp names, name, *word;
     uint64_t i, variables;
 
@@ -1370,16 +1409,21 @@ static lisp *variable_at(lisp place, lisp number, int writing)
     names = names_of(locals);
     if (!lisp_is_fixnum(number) || lisp_fixnum_value(number) < 0 || names == LISP_NIL ||
         (uint64_t)lisp_fixnum_value(number) >= lisp_length(lisp_as_vector(names)->header) ||
-        lisp_as_vector(names)->items[lisp_fixnum_value(number)] == LISP_NIL) {
+        name_in(lisp_as_vector(names)->items[lisp_fixnum_value(number)]) == LISP_NIL) {
         lisp_fail("the call at ~S has no variable of the number ~S", place, number);
         return NULL;
     }
     i = (uint64_t)lisp_fixnum_value(number);
     name = lisp_as_vector(names)->items[i];
-    variables = small(lisp_as_vector(lisp_as_function(locals[-1])->code)->items[LISP_CODE_LOCALS]);
-    if (i < variables)
+    code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
+    variables = small(code[LISP_CODE_LOCALS]);
+    if (i < variables) {
         word = (lisp *)&locals[i];
-    else {
+        if (writing && lisp_is_cons(name) && !in_cell(name)) {
+            lisp_fail("~S cannot be set here: a function inside the call can have a copy of it", name_in(name));
+            return NULL;
+        }
+    } else {
         lisp closed = lisp_as_function(locals[-1])->env;
 
         if (closed == LISP_NIL || i - variables >= lisp_length(lisp_as_vector(closed)->header)) {
@@ -1387,14 +1431,15 @@ static lisp *variable_at(lisp place, lisp number, int writing)
             return NULL;
         }
         word = &lisp_as_vector(closed)->items[i - variables];
-        if (writing && !lisp_is_cons(name)) {
+        if (writing && !in_cell(name)) {
             lisp_fail("~S cannot be set here: the function has a copy of it, and the call that made the function has "
                       "the variable",
-                      name);
+                      name_in(name));
             return NULL;
         }
     }
-    if (lisp_is_cons(name) && lisp_is(*word, LISP_VECTOR) && lisp_length(lisp_as_vector(*word)->header) == 1)
+    if (in_cell(name) && lisp_is(*word, LISP_VECTOR) && lisp_length(lisp_as_vector(*word)->header) == 1 &&
+        (i >= variables || cell_made(locals, code, (unsigned)i)))
         word = &lisp_as_vector(*word)->items[0];
     return word;
 }
@@ -1624,4 +1669,95 @@ LISP_PRIMITIVE(lisp_p_variable_kind)
     if (constant(argv[0]))
         return lisp_symbol_in(lisp_roots.keyword, "CONSTANT", 1);
     return special(argv[0]) ? lisp_symbol_in(lisp_roots.keyword, "SPECIAL", 1) : LISP_NIL;
+}
+
+/* Leaving a call at the debugger (issue #458). These come last in the
+ * file, so that the functions above stay where they were in the kernel. */
+
+/* The debugger's exit has come to the call that it leaves (issue #458):
+ * what the call made and bound is undone, and it is no longer the
+ * innermost call (g_call). BASE is the word under its local variables,
+ * the top of the value stack when the call began. The values of the exit
+ * are the call's values, in lisp_values; or the function is called again,
+ * where the call was, and its values are the call's. */
+static __attribute__((noinline, cold)) lisp arrived(lisp *base)
+{
+    lisp again = lisp_as_cons(g_unwind.tag)->cdr, value;
+    unsigned argc = 0;
+
+    g_unwind.to = 0;
+    g_unwind.tag = LISP_NIL;
+    if (again == LISP_NIL)
+        return lisp_values.count ? lisp_values.value[0] : LISP_NIL;
+    g_sp = base;
+    for (; lisp_is_cons(again); again = lisp_as_cons(again)->cdr) {
+        if (g_sp >= g_stack + STACK_SLOTS) {
+            g_sp = base;
+            return stack_is_full();
+        }
+        *g_sp++ = lisp_as_cons(again)->car;
+        argc++;
+    }
+    value = lisp_apply(base[0], argc - 1, base + 1);
+    g_sp = base;
+    return value;
+}
+
+/* The machine leaves a call on the way of the debugger's exit, with its
+ * records retired, and none took the exit: the call ends as at the end of
+ * machine (below), and when the exit is for this call, it is over here.
+ * Out of line, so that the machine's own loop stays as it was. */
+static __attribute__((noinline, cold)) lisp left(lisp *base, unsigned bound)
+{
+    lisp *locals = base + 1;
+    const lisp *code = lisp_as_vector(lisp_as_function(base[0])->code)->items;
+
+    unbind(bound);
+    g_call = (lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+    g_sp = base;
+    return lisp_as_cons(g_unwind.tag)->car == (lisp)(uintptr_t)locals ? arrived(base) : LISP_NIL;
+}
+
+/* Code for the processor comes to where its call ends on the way of an
+ * exit (NATIVE_LEAVE, machine.h), with the records of the call retired
+ * and its bindings undone. Is it the debugger's exit for this call? Then
+ * the exit is over there, and this says the first value of the call: the
+ * code returns it. Otherwise NIL, as before, and the exit goes on. The
+ * code takes the value stack back to the call's beginning itself. */
+uint64_t lisp_native_leave(lisp *locals)
+{
+    const lisp *code;
+
+    if (g_unwind.to != LEAVING || lisp_as_cons(g_unwind.tag)->car != (lisp)(uintptr_t)locals)
+        return LISP_NIL;
+    code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
+    g_call = (lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+    return arrived(locals - 1);
+}
+
+/* (%leave-call place values again): the debugger leaves the call at
+ * PLACE (issue #458). The exit undoes what the calls inside it made and
+ * bound, as any exit does, and the call returns VALUES, a list. When AGAIN
+ * is a list of a function and arguments, the function is called with them
+ * where the call was, and the call returns what that returns. Returns NIL,
+ * with the exit under way. */
+LISP_PRIMITIVE(lisp_p_leave_call)
+{
+    unsigned n = 0;
+
+    (void)argc;
+    if (!call_at(argv[0]))
+        return LISP_NIL;
+    for (lisp v = argv[1]; lisp_is_cons(v); v = lisp_as_cons(v)->cdr)
+        if (++n > LISP_VALUES_MAX)
+            return lisp_fail("a call returns ~A values at most", lisp_fixnum(LISP_VALUES_MAX));
+    if (argv[2] != LISP_NIL && !lisp_is_cons(argv[2]))
+        return lisp_fail("~S is no list of a function and its arguments", argv[2]);
+    n = 0;
+    for (lisp v = argv[1]; lisp_is_cons(v); v = lisp_as_cons(v)->cdr)
+        lisp_values.value[n++] = lisp_as_cons(v)->car;
+    g_unwind.tag = lisp_cons(argv[0], argv[2]);
+    g_unwind.to = LEAVING;
+    lisp_values.count = n;
+    return LISP_NIL;
 }

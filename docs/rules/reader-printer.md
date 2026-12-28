@@ -44,13 +44,22 @@ Julio's issue #411 is about this part, and `DESIGN.md` has the decisions.
   a ratio or another radix, changes both.
 - **The reader's texts in lisp.c hold the edges of both.**
 - **The rule is the standard's, not SBCL's routine.** SBCL puts bars around a few more names (issue #427).
-  Compare a change with SBCL on random names. Those few names, and the names of the next rule, are the only
-  difference.
-- **A name with a character of `nfkc_joins` after its first character gets bars.** That table has each
-  character that NFKC can join to the character before it, 120 characters in 49 ranges (issue #700). Thus
-  ClaraOS writes bars where SBCL writes none when the mark does not join: 7 of the 20 names of the report.
-- **A change to the two tables of `needs_bars` comes from `python3 -I tools/nfkc.py`.** It prints both tables
-  with the help of SBCL. Put both in kernel/lisp/print.c as they come.
+  Compare a change with SBCL on random names. Those few names are the only difference.
+- **A name that NFKC changes gets bars, as SBCL's `normalized-p` says.** `nfkc_moves` decomposes each piece
+  of the name and puts the marks in the order of their classes. Then it puts the parts together again as
+  SBCL's `canonically-compose` does, and compares (issue #720). Keep it to SBCL's code, not to the text of
+  the standard.
+- **No table of pairs alone gives the answer of SBCL.** Two marks out of order change a name with no pair
+  (X U+0301 U+0316). A mark can come together with a letter past another mark (A U+0323 U+0302).
+- **The four tables of NFKC come from `python3 -I tools/nfkc.py`.** They are `nfkc_classes`, `nfkc_pairs`,
+  `nfkc_joins` and `nfkc_changes`. Put them all in kernel/lisp/print.c as they come. The script asks SBCL,
+  and it stops with a message when the pairs do not give SBCL's decomposition.
+- **A piece of a name has 64 parts at most.** The parts go into a buffer on the stack, because the printer
+  allocates nothing while it writes. A piece with more parts gets bars without the work, where SBCL can
+  write none.
+- **Compare a change to NFKC with SBCL on many names.** Print each name with `prin1-to-string` of
+  `make-symbol` in both, and read it back. For issue #720, 15,554 chosen names and 60,000 random ones
+  showed the difference, and each name read back as the same symbol.
 
 ## Readtables
 

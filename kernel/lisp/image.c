@@ -50,7 +50,7 @@
  * call is (g_call, eval.h). And the header of an array, a structure whose
  * slots this kernel reads by their places (builtin.c, Arrays). A change to
  * any of them is a new number here, and no older image is taken after it. */
-#define FORMAT 16 /* 16: code names its variables (LISP_CODE_VARIABLES, issue #456) */
+#define FORMAT 17 /* 17: code for the processor asks the kernel where a call ends (leaving, issue #458) */
 
 struct image {
     char     magic[8];    /* "CLARAIMG" */

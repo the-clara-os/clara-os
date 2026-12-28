@@ -41,9 +41,11 @@
 ;;;; writes to, /home: a file init.lisp, which is the user's to write, and
 ;;;; a file defined.lisp, which the listeners write, each form that defines
 ;;;; something as it was typed, in the place of an earlier one of the same
-;;;; name. A world that is made from the files loads the two, in that
-;;;; order, and a world that came back as an image loads what is new of
-;;;; them since it was saved.
+;;;; name, and a file settings.lisp, which the system writes whole, a form
+;;;; for each setting that is not as the system came and one for the order
+;;;; of the launcher's list. A world that is made from the files loads the
+;;;; three, in that order, and a world that came back as an image loads
+;;;; what is new of them since it was saved.
 ;;;;
 ;;;; A world is made again when a newer system takes this one's place. The
 ;;;; system that is leaving writes down what its world had that was the
@@ -86,6 +88,7 @@
 (defvar *nothing* (list 'nothing)) ; what READ-FROM-STRING gives when no form is left
 (defvar *report* nil)       ; what was said of how this world was made, and of what came into it since: lines, the newest first
 (defvar *known* nil)        ; the text that this world has of the files of /home, as ((file . text) ...)
+(defvar *settings-said* nil) ; what SETTINGS-TEXT gave when this world last wrote or loaded /home/settings.lisp
 (defvar *follows* nil)      ; this world was given the text of /home, and takes what is new of it at every start
 (defvar *system-packages* nil) ; the names of the packages that were there when this world was made
 (defvar *releases* "https://claraos.org/releases/") ; where ClaraOS is published: the address of a directory there, or NIL for a system that is to know of no such place
@@ -179,6 +182,8 @@
   (unwind-protect
        (handler-case
            (let ((going t))
+             ;; what was set at a prompt since the last form, by a program, is written down first
+             (keep-settings)
              (let ((next (waiting)))
                (when next
                  (handler-case (carry next)
@@ -486,10 +491,12 @@
       (setq end (1- end)))
     (subseq text start end)))
 
-;; Is that the name of one of the two files, as a LOAD would be given it?
+;; Is that the name of one of the files that a new world loads, as a LOAD
+;; would be given it?
 (defun home-name-p (name)
   (and (stringp name)
-       (or (string-equal name (home-file "init.lisp")) (string-equal name (home-file "defined.lisp")))))
+       (or (string-equal name (home-file "init.lisp")) (string-equal name (home-file "defined.lisp"))
+           (string-equal name (home-file "settings.lisp")))))
 
 ;; A form that is written down: one that defines something, which is told
 ;; by its first word, since nothing short of evaluating a form says what
@@ -498,7 +505,7 @@
 ;; word that begins with DEF when it is one of the language's own or a
 ;; macro, of the user's as well, and not a function that happens to be
 ;; called so. And a LOAD, since what a file defined is not in any form
-;; that was typed; but not a LOAD of one of the two files themselves,
+;; that was typed; but not a LOAD of one of the files of /home themselves,
 ;; which would load itself from then on. And the one function of the
 ;; system's that puts something into a world for good under another name,
 ;; CLARA.WINDOWS:INSTALL-APPLICATION.
@@ -546,13 +553,19 @@
 ;; one is to take the other's place: its first word and what follows it,
 ;; as they print in the package that the form was read in. The methods of
 ;; a generic function all begin alike, and each is a definition of its own:
-;; of a DEFMETHOD the text goes on to say which method it is.
+;; of a DEFMETHOD the text goes on to say which method it is. Two lines of
+;; Settings can have one name, "  their size", and the text of a
+;; DEFINE-SETTING goes on to say the variable as well.
 (defun key-of (form package)
   (and (consp form) (symbolp (car form))
        (let ((*package* package))
-         (if (and (eq (car form) 'defmethod) (consp (cdr form)))
-             (standard-text "DEFMETHOD ~S ~S" (car (cdr form)) (method-key (cdr (cdr form))))
-             (standard-text "~A ~S" (symbol-name (car form)) (car (cdr form)))))))
+         (cond ((and (eq (car form) 'defmethod) (consp (cdr form)))
+                (standard-text "DEFMETHOD ~S ~S" (car (cdr form)) (method-key (cdr (cdr form)))))
+               ((and (eq (car form) 'clara.windows:define-setting) (consp (cdr form)) (consp (cddr form))
+                     (consp (cdddr form)))
+                (standard-text "DEFINE-SETTING ~S ~S" (car (cdr form)) (car (cdddr form))))
+               (t
+                (standard-text "~A ~S" (symbol-name (car form)) (car (cdr form))))))))
 
 ;; Where the form ends that begins at START in a text and cannot be read,
 ;; or NIL when that cannot be told either, in a text that stops in the
@@ -567,9 +580,9 @@
         (and (not (eq form *nothing*)) position))
     (error () nil)))
 
-;; Whether a file of that name is the one that the system writes.
+;; Whether a file of that name is one that the system writes.
 (defun own-p (name)
-  (string-equal name (home-file "defined.lisp")))
+  (or (string-equal name (home-file "defined.lisp")) (string-equal name (home-file "settings.lisp"))))
 
 ;; The form of a text that begins at START, as it is written: the form,
 ;; where it ends, and whether a form after #. is in it
@@ -834,6 +847,9 @@
                     (standard-text "LOAD-APPLICATION ~S" (car (cdr form)))))
              ((eq (car form) 'clara.windows:remove-command)
               (list (standard-text "DEFINE-COMMAND ~S" (car (cdr form)))))
+             ;; a line of Settings: each that has the name, for any variable
+             ((and (eq (car form) 'clara.windows:remove-setting) (stringp (car (cdr form))))
+              (list (list (standard-text "DEFINE-SETTING ~S " (car (cdr form))))))
              ((and (eq (car form) 'fmakunbound) (consp (cdr form))
                    (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
               (let ((name (car (cdr (car (cdr form))))))
@@ -899,7 +915,9 @@
             (say (if keys
                      "home: what was taken back could not be taken out of ~A: ~A"
                      "home: what was defined could not be written down in ~A: ~A")
-                 (home-file "defined.lisp") condition)))))))
+                 (home-file "defined.lisp") condition)))))
+    ;; and a form that set something of the system's has it written down
+    (keep-settings)))
 
 ;;; The lines that were typed
 ;;;
@@ -985,8 +1003,8 @@
         (concatenate 'string (subseq line 0 cut) " ...")
         line)))
 
-;; A form of one of the two files is evaluated. A LOAD is called here, and
-;; not evaluated as it stands: one that names either of the two files
+;; A form of one of the files of /home is evaluated. A LOAD is called here,
+;; and not evaluated as it stands: one that names one of those files
 ;; would have a file load itself, without end, and is refused.
 (defun evaluate (form)
   (if (and (consp form) (eq (car form) 'load))
@@ -996,7 +1014,7 @@
         (apply #'load arguments))
       (eval form)))
 
-;; The forms of a text that is one of the two files, each as the name of
+;; The forms of a text that is one of the files of /home, each as the name of
 ;; the package that it is read in and its text: what a world that has
 ;; loaded the text has of it.
 (defun pieces (text &optional own)
@@ -1268,29 +1286,39 @@
 (defun home-has (file)
   (and *boot-volume* (ignore-errors (on-volume (*boot-volume*) (there-p (home) file)))))
 
-;; The two files, loaded whole into this world, which follows the text
+;; The files that a world is made of beside the system's, in the order in
+;; which it loads them: what the system keeps of what was set goes last,
+;; after every definition (Julio's issues #218 and #108).
+(defvar *home-files* '("init.lisp" "defined.lisp" "settings.lisp"))
+
+;; The three files, loaded whole into this world, which follows the text
 ;; from then on. That is what a start does for a world that it made, and
 ;; what a user asks for in a world that was made without the text, after
-;; two starts that went wrong, when the text has been put right.
+;; two starts that went wrong, when the text has been put right. The
+;; window manager, when it runs, shows the letters that the text says.
 (defun load-home ()
-  (dolist (file '("init.lisp" "defined.lisp"))
+  (dolist (file *home-files*)
     (when (home-has file)
       (load-home-file file)))
+  (settings-loaded)
   (setq *follows* t)
+  (when (clara.windows:running-p)
+    (clara.windows:redraw))
   nil)
 
-;; For a world that came back as an image: what the two files have that
+;; For a world that came back as an image: what the three files have that
 ;; the world has not, which is what was defined after the world was saved
 ;; on a machine that then stopped without saving it, and what somebody
 ;; wrote into a file since. A world that was made without the text takes
 ;; none of it by itself.
 (defun catch-up ()
   (when *follows*
-    (dolist (file '("init.lisp" "defined.lisp"))
+    (dolist (file *home-files*)
       (when (home-has file)
         (let ((text (ignore-errors (on-volume (*boot-volume*) (clara.fat:file-text (home-file file))))))
           (when (and text (not (equal text (known file))))
-            (load-home-file file t)))))))
+            (load-home-file file t)))))
+    (settings-loaded)))
 
 ;;; A world made again
 ;;;
@@ -1318,17 +1346,21 @@
 ;;; variables their values, and says which names it does not have.
 
 ;; The variables of the system's that are a user's to set, the ones that
-;; the window of the settings lists (lisp/settings.lisp), each with the
-;; value that it had when this file was loaded, which is the one that the
-;; system came with: nothing of the user's has run by then. A world that
-;; leaves says the ones that hold something else, whoever set them and
+;; the window of the settings lists (lisp/settings.lisp), what opens at the
+;; start, and the colours that a form sets (Julio's issue #214), each with
+;; the value that it had when this file was loaded, which is the one that
+;; the system came with: nothing of the user's has run by then. A world
+;; that leaves says the ones that hold something else, whoever set them and
 ;; wherever, and the system that comes gives its own variables those
 ;; values. The time zone is not among them: it has a line of its own in the
-;; account, which every system since 0.0.63 reads (STAND).
+;; account, which every system since 0.0.63 reads (STAND). The variable of
+;; every other line of Settings goes with these (KEPT-SETTINGS).
 (defvar *settings*
   (mapcar (lambda (symbol) (cons symbol (symbol-value symbol)))
           '(clara.windows:*font* clara.windows:*text-font* clara.windows:*clock*
-            clara.sound:*volume* clara.terminal:*rows-kept* clara.terminal:*lines-kept*)))
+            clara.sound:*volume* clara.terminal:*rows-kept* clara.terminal:*lines-kept*
+            clara.windows:*opens* clara.syntax:*colors* clara.syntax:*stray* clara.syntax:*hint*
+            clara.windows:*highlight*)))
 
 ;; The packages whose symbols are the user's: COMMON-LISP-USER, and every
 ;; package that was made since this world was, apart from the ones that
@@ -1386,6 +1418,169 @@
                     text)))
          (error () nil))))
 
+;;; What was set
+;;;
+;;; /home/settings.lisp has what the system keeps of a world that is no
+;;; definition (Julio's issues #218 and #108): a form for each variable of
+;;; KEPT-SETTINGS that does not hold what the system came with, and one
+;;; that puts the launcher's list in its order when a line of it was moved.
+;;; The system writes the whole file, when a line of Settings sets
+;;; something, when a line of the list is moved, after every form that was
+;;; typed at a prompt, and as the world is saved or the machine shut down;
+;;; and only when the text is not the one that the world wrote or loaded
+;;; last, so what somebody changed in the file stays there until the world
+;;; sets something itself. A world that is made of the files loads it
+;;; last, and a form of it that fails is said and passed over, as in the
+;;; other two. A value that no text says, a function, is not written: a
+;;; line of comment says so. A font is written as the list that makes it.
+
+;; The variables that the system keeps of what was set, each as (symbol
+;; value application): the value that the system came with, and the name
+;; of the application whose file makes its package, or NIL. Those of
+;; *SETTINGS*, the time zone, and the variable of every line of Settings
+;; (CLARA.WINDOWS:DEFINE-SETTING) whose package is there.
+(defun kept-settings ()
+  (let ((kept (mapcar (lambda (setting) (list (car setting) (cdr setting) nil)) *settings*)))
+    (dolist (line (clara.windows::setting-lines))
+      (let ((symbol (clara.windows::setting-symbol line)))
+        (when (and symbol (symbol-package symbol) (not (assoc symbol kept)))
+          (setq kept (append kept (list (list symbol (clara.windows::setting-default line)
+                                              (clara.windows::setting-application line))))))))
+    kept))
+
+;; A value as the text that sets it, in COMMON-LISP-USER and as the
+;; standard reads, in small letters: 40, "Mono", 'clara.windows:day-and-time
+;; and '("Mono" 15 :bold t). A font is the list that makes it. NIL when no
+;; text says the value.
+(defun setting-text (value)
+  (let ((value (if (clara.type:font-p value) (font-said value) value)))
+    (and (or (rationalp value) (plain-p value))
+         (handler-case
+             (with-standard-io-syntax
+               (let* ((*print-readably* nil) (*print-case* :downcase) (*print-pretty* nil)
+                      (text (prin1-to-string value)))
+                 (and (<= (length text) 64000)
+                      (equal value (read-from-string text))
+                      (if (or (consp value) (and (symbolp value) (not (keywordp value)) (not (eq value t)) value))
+                          (concatenate 'string "'" text)
+                          text))))
+           (error () nil)))))
+
+;; The name of a variable as a form writes it, in small letters.
+(defun variable-text (symbol)
+  (with-standard-io-syntax
+    (let ((*print-case* :downcase))
+      (prin1-to-string symbol))))
+
+;; What /home/settings.lisp is to say of this world, and whether it says
+;; anything but its first lines.
+(defun settings-text ()
+  (let ((any nil) (loaded nil))
+    (values
+     (with-output-to-string (out)
+       (write-line ";;;; What was set in Settings or at a prompt, and the order of the list" out)
+       (write-line ";;;; under Applications. ClaraOS writes this file whole when you set" out)
+       (write-line ";;;; something, and loads it into a world that is made anew, after" out)
+       (write-line ";;;; init.lisp and defined.lisp. It is yours to read and to change." out)
+       (dolist (kept (kept-settings))
+         (let ((symbol (first kept)))
+           (when (and (boundp symbol) (not (equal (symbol-value symbol) (second kept))))
+             (let ((text (setting-text (symbol-value symbol))))
+               (setq any t)
+               (when (and text (third kept) (not (member (third kept) loaded :test #'string=)))
+                 (setq loaded (cons (third kept) loaded))
+                 (format out "~A~%" (standard-text "(clara.windows:load-application ~S)" (third kept))))
+               (if text
+                   (write-line (form-lines (format nil "(setq ~A" (variable-text symbol))
+                                           (list (setting-part (symbol-value symbol) text)))
+                               out)
+                   (format out ";; ~A holds what no text can say, and is set at a prompt.~%"
+                           (variable-text symbol)))))))
+       (let ((order (clara.windows::arrangement)))
+         (when order
+           (setq any t)
+           (write-line (form-lines "(clara.windows::arrange"
+                                   (list (names-part (first order)) (names-part (second order))))
+                       out))))
+     any)))
+
+;; A form of the file in lines of 80 characters at the most, where its
+;; parts allow (Julio's second round of #218): HEAD and the parts on one
+;; line when they fit. Otherwise HEAD has a line of its own, and each part
+;; one after a space. A part is (text . items): a quoted list has its items
+;; there, and goes over as many lines as they need, each after three
+;; spaces. A text that is longer than a line by itself stays whole.
+(defun form-lines (head parts)
+  (let ((whole (format nil "~A~{ ~A~})" head (mapcar #'car parts))))
+    (if (<= (length whole) 80)
+        whole
+        (with-output-to-string (out)
+          (write-string head out)
+          (loop for (part . more) on parts
+                do (let ((end (if more "" ")")))
+                     (terpri out)
+                     (if (or (<= (+ 1 (length (car part)) (length end)) 80) (null (cdr part)))
+                         (format out " ~A~A" (car part) end)
+                         (let ((line " '(") (first t))
+                           (loop for (item . others) on (cdr part)
+                                 do (let ((tail (if others "" (concatenate 'string ")" end))))
+                                      (if (and (not first) (> (+ (length line) 1 (length item) (length tail)) 80))
+                                          (progn (write-line line out)
+                                                 (setq line (concatenate 'string "   " item)))
+                                          (setq line (concatenate 'string line (if first "" " ") item)))
+                                      (setq first nil)))
+                           (format out "~A)~A" line end)))))))))
+
+;; A value and its TEXT as a part of a form: a list, quoted, has its items.
+(defun setting-part (value text)
+  (let ((value (if (clara.type:font-p value) (font-said value) value)))
+    (cons text
+          (and (consp value) (null (cdr (last value)))
+               (let ((items (mapcar #'item-text value)))
+                 (and (every #'identity items) items))))))
+
+;; An item of a list that SETTING-TEXT says, as it says it inside the list.
+(defun item-text (item)
+  (handler-case
+      (with-standard-io-syntax
+        (let ((*print-readably* nil) (*print-case* :downcase) (*print-pretty* nil))
+          (prin1-to-string item)))
+    (error () nil)))
+
+;; The names of the launcher's list as a part: '("REPL" "Emma").
+(defun names-part (names)
+  (cons (concatenate 'string "'" (setting-text-list names)) (mapcar #'item-text names)))
+
+;; Names, as a list in a text: ("REPL" "Emma").
+(defun setting-text-list (names)
+  (with-standard-io-syntax
+    (let ((*print-pretty* nil) (*print-readably* nil))
+      (prin1-to-string names))))
+
+;; The file says what this world has set, when that is not what the world
+;; had set as it last wrote or loaded the file: what somebody wrote into
+;; it stays until the world sets something. A world that has set nothing
+;; writes no file that is not there. That it could not be written is said,
+;; and is nobody's error.
+(defun keep-settings ()
+  (when *boot-volume*
+    (handler-case
+        (clara:with-lock-held (*home-lock*)
+          (multiple-value-bind (text any) (settings-text)
+            (unless (or (equal text *settings-said*)
+                        (and (not any) (not (home-has "settings.lisp"))))
+              (on-volume (*boot-volume*)
+                (write-text (home-file "settings.lisp") text))
+              (know "settings.lisp" text))
+            (setq *settings-said* text)))
+      (error (condition)
+        (say "home: what was set could not be written down in ~A: ~A" (home-file "settings.lisp") condition)))))
+
+;; The world has loaded what the file says: what it has set from now on is
+;; held against that.
+(defun settings-loaded ()
+  (setq *settings-said* (ignore-errors (settings-text))))
+
 ;; The system that /clara/next says is to be tried at the next start, or
 ;; NIL.
 (defun waiting ()
@@ -1411,38 +1606,43 @@
 ;; The account of this world, for the system TO, which is to take this
 ;; one's place.
 (defun carry (to)
-  (let ((text (with-output-to-string (out)
-                (format out "(:carried ~S ~S)~%" (system) to)
-                (when (clara.windows:running-p)
-                  (format out "(:windows)~%"))
-                (let ((order (clara.windows::arrangement)))
-                  (when order
-                    (write-names out "applications" (first order))
-                    (write-names out "commands" (second order))))
-                (when (time-zone-p clara:*time-zone*)
-                  (format out "(:time-zone ~D)~%" clara:*time-zone*))
-                ;; What was set of the system's own, as far as a text can say it: a font that is
-                ;; said as a list goes across, and a clock that is somebody's function does not.
-                (dolist (setting *settings*)
-                  (let ((symbol (car setting)))
-                    (unless (equal (symbol-value symbol) (cdr setting))
-                      (let ((in (package-name (symbol-package symbol))) (value (as-text (symbol-value symbol))))
-                        (format out "(:name ~S ~S :variable)~%" in (symbol-name symbol))
-                        (when value
-                          (format out "(:value ~S ~S ~S)~%" in (symbol-name symbol) value))))))
-                (dolist (package (user-packages))
-                  (let ((in (package-name package)) (own nil))
-                    (do-symbols (symbol package)
-                      (when (and (eq (symbol-package symbol) package) (or (fboundp symbol) (boundp symbol)))
-                        (setq own (cons symbol own))))
-                    (dolist (symbol (sort own #'string-lessp :key #'symbol-name))
-                      (when (fboundp symbol)
-                        (format out "(:name ~S ~S :function)~%" in (symbol-name symbol)))
-                      (when (boundp symbol)
-                        (format out "(:name ~S ~S :variable)~%" in (symbol-name symbol))
-                        (let ((value (as-text (symbol-value symbol))))
-                          (when value
-                            (format out "(:value ~S ~S ~S)~%" in (symbol-name symbol) value))))))))))
+  (let* ((said nil)                     ; the variables of Settings that were said already
+         (text (with-output-to-string (out)
+                 (format out "(:carried ~S ~S)~%" (system) to)
+                 (when (clara.windows:running-p)
+                   (format out "(:windows)~%"))
+                 (let ((order (clara.windows::arrangement)))
+                   (when order
+                     (write-names out "applications" (first order))
+                     (write-names out "commands" (second order))))
+                 (when (time-zone-p clara:*time-zone*)
+                   (format out "(:time-zone ~D)~%" clara:*time-zone*))
+                 ;; What was set of the system's own, as far as a text can say it: a font that is
+                 ;; said as a list goes across, and a clock that is somebody's function does not. The
+                 ;; variable of a line of an application's is in /home/settings.lisp, which loads its
+                 ;; file, and the time zone has its line above.
+                 (dolist (kept (kept-settings))
+                   (let ((symbol (first kept)))
+                     (unless (or (third kept) (eq symbol 'clara:*time-zone*) (not (boundp symbol))
+                                 (equal (symbol-value symbol) (second kept)))
+                       (let ((in (package-name (symbol-package symbol))) (value (as-text (symbol-value symbol))))
+                         (setq said (cons symbol said))
+                         (format out "(:name ~S ~S :variable)~%" in (symbol-name symbol))
+                         (when value
+                           (format out "(:value ~S ~S ~S)~%" in (symbol-name symbol) value))))))
+                 (dolist (package (user-packages))
+                   (let ((in (package-name package)) (own nil))
+                     (do-symbols (symbol package)
+                       (when (and (eq (symbol-package symbol) package) (or (fboundp symbol) (boundp symbol)))
+                         (setq own (cons symbol own))))
+                     (dolist (symbol (sort own #'string-lessp :key #'symbol-name))
+                       (when (fboundp symbol)
+                         (format out "(:name ~S ~S :function)~%" in (symbol-name symbol)))
+                       (when (and (boundp symbol) (not (member symbol said)))
+                         (format out "(:name ~S ~S :variable)~%" in (symbol-name symbol))
+                         (let ((value (as-text (symbol-value symbol))))
+                           (when value
+                             (format out "(:value ~S ~S ~S)~%" in (symbol-name symbol) value))))))))))
     (on-volume (*boot-volume*)
       (write-text "/clara/carried" text))))
 
@@ -1503,8 +1703,8 @@
 
 ;; The machine is where the old world was told that it is, for the time of
 ;; day: the time zone is a number that somebody said at a prompt, which no
-;; text has unless /home/init.lisp says it, and the account goes by what was
-;; said last.
+;; text has unless /home/init.lisp or /home/settings.lisp says it, and the
+;; account goes by what was said last.
 (defun stand (carried)
   (let* ((line (assoc :time-zone carried))
          (zone (and (consp (cdr line)) (cadr line))))
@@ -1584,6 +1784,7 @@
 ;; The world as it is now becomes the world that the machine starts in.
 (defun save-world ()
   (tell "world: it is saved as it is now, and the next start is in it; (clara.system:report) says this again")
+  (keep-settings)
   (handler-case (clara:save-image)
     (error (condition)
       (tell "world: no, it could not be saved: ~A" condition))))
@@ -1631,15 +1832,18 @@
 ;; text. After an upgrade it is the world that takes the place of the old
 ;; system's: the window manager is started when it was running there, so
 ;; that the forms of the text which open windows have somewhere to open
-;; them; the account that the old world left is gone through; and the
-;; world is saved, without anybody asking, since the one on the disk is of
-;; no use to this system.
+;; them; the account that the old world left is gone through; the
+;; applications that *OPENS* names are launched, now that the text and the
+;; account have said what they are (Julio's issue #107); and the world is
+;; saved, without anybody asking, since the one on the disk is of no use
+;; to this system. Saving it writes /home/settings.lisp as well, which an
+;; older system did not write, with what the account set.
 (defun make-world ()
   (let ((carried (and (state :trial) (read-carried))))
     (when (state :trial)
       (tell "world: made anew by ClaraOS ~A, of its files and of what ~A holds as text" (system) (home)))
     (when (assoc :windows carried)
-      (unless (handler-case (clara.windows:start) (error () nil))
+      (unless (handler-case (let ((clara.windows::*holding* t)) (clara.windows:start)) (error () nil))
         (tell "world: the window manager was running in the world before, and could not be started in this one")))
     (packages :made)
     (load-home)
@@ -1648,6 +1852,10 @@
           (arrive carried)
           (tell "world: the system before this one left no account of its world: what that had beyond the text is not known"))
       (forget-carried)
+      (when (and (assoc :windows carried) (clara.windows:running-p))
+        (handler-case (clara.windows::open-first)
+          (error (condition)
+            (tell "world: what opens at the start could not be opened: ~A" condition))))
       (save-world))
     (when (state :passed-over)
       (passed-over))))
@@ -1981,6 +2189,7 @@
   (unless (state :resumed)
     (setq *report* nil
           *known* nil
+          *settings-said* nil
           *follows* nil
           *system-packages* (mapcar #'package-name (list-all-packages))))
   (when *boot-volume*
@@ -1996,6 +2205,291 @@
   nil)
 
 (setq clara.listener:*record* #'record)
+(setq clara.windows::*keeper* #'keep-settings)
+
+;;; The lines of Settings
+;;;
+;;; The system's own lines of the window of Settings (lisp/settings.lisp),
+;;; which CLARA.WINDOWS:DEFINE-SETTING puts into the world, and what they
+;;; say of a value. Where the machine is, for the clock, and how loud it
+;;; is; where newer systems are published, and who is asked for names;
+;;; which letters the bar, the list and the titles are written in, and the
+;;; windows of text, how large, and whether bold or italic; whether the bar
+;;; has a clock; what opens at the start; how much a REPL keeps; and the
+;;; page that Ares opens.
+
+;; The whole numbers from FROM to TO, STEP apart, which counts down when it
+;; is less than nought.
+(defun counted (from to step)
+  (let ((numbers nil) (number from))
+    (loop
+      (when (if (> step 0) (> number to) (< number to))
+        (return (reverse numbers)))
+      (setq numbers (cons number numbers)
+            number (+ number step)))))
+
+;; What is no value of the kind that a line expects, said as it is written.
+(defun value-words (value)
+  (format nil "~S" value))
+
+;; A time zone is so many hours behind Greenwich, and ahead of it when the
+;; number is less than nought (CLARA:*TIME-ZONE*). One with a part of an
+;; hour in it, a ratio, is said as hours and minutes with a colon: "5:30
+;; ahead of Greenwich". The line of the window has 28 cells for the words,
+;; and "5 hours and 30 minutes ahead of Greenwich" did not go into them
+;; (issue #675, 0.0.338).
+(defun zone-words (zone)
+  (cond ((not (and (rationalp zone) (integerp (* 60 zone)))) (value-words zone))
+        ((= zone 0) "Greenwich")
+        (t (let* ((minutes (abs (* 60 zone)))
+                  (hours (floor minutes 60))
+                  (rest (- minutes (* 60 hours))))
+             (format nil "~A ~A Greenwich"
+                     (cond ((> rest 0) (format nil "~D:~2,'0D" hours rest))
+                           ((= hours 1) "1 hour")
+                           (t (format nil "~D hours" hours)))
+                     (if (> zone 0) "behind" "ahead of"))))))
+
+;; The time zones that the arrows go through, from 12 hours behind Greenwich
+;; to 14 hours ahead of it: each whole hour, and each zone of the world that
+;; has a part of an hour (issue #675). Behind Greenwich those are 9:30, 3:30
+;; and 2:30, which is the summer of 3:30. Ahead of it they are 3:30, 4:30,
+;; 5:30, 5:45, 6:30, 8:45, 9:30, 10:30, 12:45 and 13:45, which is the summer
+;; of 12:45.
+(defvar *zones*
+  '(12 11 10 19/2 9 8 7 6 5 4 7/2 3 5/2 2 1 0 -1 -2 -3 -7/2 -4 -9/2 -5 -11/2 -23/4 -6 -13/2 -7 -8 -35/4 -9 -19/2
+    -10 -21/2 -11 -12 -51/4 -13 -55/4 -14))
+
+;;; Fonts
+;;;
+;;; A variable that says a font holds what CLARA.TYPE:FONT is told, in a
+;;; list: the name of a family, a size, and whatever else, bold for one; or
+;;; such a font itself; or NIL for the console's letters, which have no
+;;; family and one size (lisp/windows.lisp, *FONT*). A line sets the
+;;; family, another the size, and two more whether the letters are bold
+;;; and whether italic, and the rest stays as it is. A font itself becomes
+;;; the list that makes it, with all that it was asked for (Julio's issue
+;;; #220).
+
+;; A font as the list that makes it: ("Mono" 15 :bold t).
+(defun font-said (font)
+  (append (list (clara.type:font-name font) (clara.type:font-size font))
+          (and (clara.type:font-bold-p font) (list :bold t))
+          (and (clara.type:font-italic-p font) (list :italic t))
+          (and (clara.type:font-underline-p font) (list :underline t))
+          (and (clara.type:font-strike-p font) (list :strike t))))
+
+;; What SAID says, as a list when it is a font itself.
+(defun said-list (said)
+  (if (clara.type:font-p said) (font-said said) said))
+
+;; The family that SAID names, NIL for the console's letters, and SAID
+;; itself when it is nothing that says a font.
+(defun family (said)
+  (cond ((null said) nil)
+        ((clara.type:font-p said) (clara.type:font-name said))
+        ((and (consp said) (stringp (car said))) (car said))
+        (t said)))
+
+;; And the size, or NIL where there is none to say.
+(defun size (said)
+  (cond ((clara.type:font-p said) (clara.type:font-size said))
+        ((and (consp said) (consp (cdr said))) (car (cdr said)))
+        (t nil)))
+
+;; Whether SAID asks for letters that are bold, OPTION :BOLD, or italic.
+(defun font-option (said option)
+  (let ((said (said-list said)))
+    (and (consp said) (consp (cdr said))
+         (ignore-errors (getf (cddr said) option))
+         t)))
+
+;; What SAID is to be with another family, or with the console's letters
+;; for NIL. The letters keep their size, and a family that comes after the
+;; console's letters has 13 pixels, which is how large the bar's are as the
+;; system comes.
+(defun with-family (said family)
+  (let ((said (said-list said)))
+    (cond ((null family) nil)
+          ((and (consp said) (consp (cdr said))) (list* family (car (cdr said)) (cdr (cdr said))))
+          (t (list family 13)))))
+
+;; And with another size, which the console's letters do not have.
+(defun with-size (said size)
+  (let ((said (said-list said)))
+    (if (and (consp said) (consp (cdr said)))
+        (list* (car said) size (cdr (cdr said)))
+        said)))
+
+;; And bold, OPTION :BOLD, or italic, or not, with ON NIL. What else the
+;; list says stays where it is, and an option that is not is not said.
+(defun with-option (said option on)
+  (let ((said (said-list said)))
+    (if (and (consp said) (consp (cdr said)))
+        (let ((rest nil) (options (cddr said)))
+          (loop
+            (when (or (atom options) (atom (cdr options)))
+              (return))
+            (unless (eq (car options) option)
+              (setq rest (list* (cadr options) (car options) rest)))
+            (setq options (cddr options)))
+          (append (list (car said) (cadr said)) (reverse rest) (and on (list option t))))
+        said)))
+
+;; The font that SAID says can be had, or this ends in the error that says
+;; why not: a variable is not set to letters that the machine has no file
+;; of.
+(defun to-be-had (said)
+  (when (consp said)
+    (apply #'clara.type:font said))
+  said)
+
+(defun families ()
+  (cons nil (clara.type:families)))
+
+(defun family-words (family)
+  (cond ((null family) "the console's")
+        ((stringp family) family)
+        (t (value-words family))))
+
+(defun size-words (size)
+  (cond ((null size) "one size only")
+        ((integerp size) (format nil "~D pixels" size))
+        (t (value-words size))))
+
+(defun yes-words (on)
+  (cond ((null on) "no")
+        ((eq on t) "yes")
+        (t (value-words on))))
+
+;; How many of something is kept, where NIL is all of them.
+(defun count-words (count)
+  (cond ((null count) "all of them")
+        (t (value-words count))))
+
+;; The applications that open at the start, by their names.
+(defun opens-words (names)
+  (cond ((null names) "none, so the REPL")
+        ((and (listp names) (every #'stringp names))
+         (let ((words (car names)))
+           (dolist (name (cdr names) words)
+             (setq words (concatenate 'string words ", " name)))))
+        (t (value-words names))))
+
+;; What a line of a text says of NIL.
+(defun text-words (none)
+  (lambda (text)
+    (cond ((null text) none)
+          ((stringp text) text)
+          (t (value-words text)))))
+
+;; The value that a text of a line is, in three kinds: an address of a
+;; directory where ClaraOS is published, which begins with https://; the
+;; address of a machine; and the address of a page for Ares. A text with
+;; nothing in it is NIL. What is not of its kind is an error that says so,
+;; and the variable keeps what it had.
+(defun releases-from (text)
+  (let ((text (trimmed text)))
+    (cond ((= (length text) 0) nil)
+          ((not (clara.net::secure-address-p text))
+           (error "~A does not begin with https://, and a release is fetched over no other" text))
+          (t (clara.net::parse-address text)
+             text))))
+
+(defun machine-from (text)
+  (let ((text (trimmed text)))
+    (cond ((= (length text) 0) nil)
+          ((clara.net::text-address text) text)
+          (t (error "~A is no address of a machine: four numbers with dots, or one of IPv6" text)))))
+
+(defun page-from (text)
+  (let ((text (trimmed text)))
+    (cond ((= (length text) 0) nil)
+          ((starts-with "about:" text) text)
+          (t (clara.net::parse-address (funcall (find-symbol "TYPED-ADDRESS" "CLARA.ARES") text))
+             text))))
+
+(clara.windows:define-setting "Time zone" "System" 'clara:*time-zone*
+  :choices *zones* :says #'zone-words :note "where the machine is, for the clock")
+;; Nothing is heard when it changes: a machine of the tests is to stay silent (Julio's issue #219).
+(clara.windows:define-setting "Volume" "System" 'clara.sound:*volume*
+  :choices (counted 0 100 5) :note "how loud the machine is"
+  :says (lambda (volume) (if (integerp volume) (format nil "~D of 100" volume) (value-words volume))))
+(clara.windows:define-setting "Newer systems from" "System" 'clara.system:*releases*
+  :read #'releases-from :says (text-words "nowhere") :note "where newer systems are published")
+(clara.windows:define-setting "Name server" "System" 'clara.net:*name-server*
+  :read #'machine-from :says (text-words "the network's") :note "who is asked for names")
+;; The window manager made its letters when it started, and is told that they are others. Its bar is as
+;; high as its letters need (Julio's issue #177), so they go to 24 pixels, as a window's do (issue #219).
+(clara.windows:define-setting "Letters of the bar" "Desktop" 'clara.windows:*font*
+  :value (lambda () (family clara.windows:*font*)) :choices #'families :says #'family-words
+  :change (lambda (family)
+            (setq clara.windows:*font* (to-be-had (with-family clara.windows:*font* family)))
+            (clara.windows:redraw))
+  :note "for the bar, the list and the titles")
+(clara.windows:define-setting "  their size" "Desktop" 'clara.windows:*font*
+  :value (lambda () (size clara.windows:*font*))
+  :choices (lambda () (and (family clara.windows:*font*) (counted 9 24 1)))
+  :change (lambda (size)
+            (setq clara.windows:*font* (to-be-had (with-size clara.windows:*font* size)))
+            (clara.windows:redraw))
+  :says #'size-words :note "their size, in pixels")
+(clara.windows:define-setting "  bold" "Desktop" 'clara.windows:*font*
+  :value (lambda () (font-option clara.windows:*font* :bold))
+  :choices (lambda () (and (family clara.windows:*font*) (list nil t)))
+  :change (lambda (on)
+            (setq clara.windows:*font* (to-be-had (with-option clara.windows:*font* :bold on)))
+            (clara.windows:redraw))
+  :says #'yes-words :note "whether they are bold")
+(clara.windows:define-setting "  italic" "Desktop" 'clara.windows:*font*
+  :value (lambda () (font-option clara.windows:*font* :italic))
+  :choices (lambda () (and (family clara.windows:*font*) (list nil t)))
+  :change (lambda (on)
+            (setq clara.windows:*font* (to-be-had (with-option clara.windows:*font* :italic on)))
+            (clara.windows:redraw))
+  :says #'yes-words :note "whether they are italic")
+;; A window reads this as it opens, and keeps what it read.
+(clara.windows:define-setting "Letters of a window" "Desktop" 'clara.windows:*text-font*
+  :value (lambda () (family clara.windows:*text-font*)) :choices #'families :says #'family-words
+  :change (lambda (family)
+            (setq clara.windows:*text-font* (to-be-had (with-family clara.windows:*text-font* family))))
+  :note "for windows that open from now on")
+(clara.windows:define-setting "  their size" "Desktop" 'clara.windows:*text-font*
+  :value (lambda () (size clara.windows:*text-font*))
+  :choices (lambda () (and (family clara.windows:*text-font*) (counted 9 24 1)))
+  :change (lambda (size)
+            (setq clara.windows:*text-font* (to-be-had (with-size clara.windows:*text-font* size))))
+  :says #'size-words :note "their size, in pixels")
+(clara.windows:define-setting "  bold" "Desktop" 'clara.windows:*text-font*
+  :value (lambda () (font-option clara.windows:*text-font* :bold))
+  :choices (lambda () (and (family clara.windows:*text-font*) (list nil t)))
+  :change (lambda (on)
+            (setq clara.windows:*text-font* (to-be-had (with-option clara.windows:*text-font* :bold on))))
+  :says #'yes-words :note "whether they are bold")
+(clara.windows:define-setting "  italic" "Desktop" 'clara.windows:*text-font*
+  :value (lambda () (font-option clara.windows:*text-font* :italic))
+  :choices (lambda () (and (family clara.windows:*text-font*) (list nil t)))
+  :change (lambda (on)
+            (setq clara.windows:*text-font* (to-be-had (with-option clara.windows:*text-font* :italic on))))
+  :says #'yes-words :note "whether they are italic")
+(clara.windows:define-setting "Clock" "Desktop" 'clara.windows:*clock*
+  :choices (list 'clara.windows:day-and-time nil)
+  :says (lambda (clock)
+          (cond ((null clock) "none")
+                ((eq clock 'clara.windows:day-and-time) "the day and the time")
+                (t (value-words clock))))
+  :note "what the bar says of the time")
+;; Each application of the list, in its order (Julio's issue #107).
+(clara.windows:define-setting "Opens at the start" "Desktop" 'clara.windows:*opens*
+  :choices (lambda () (mapcar #'list (clara.windows:applications))) :says #'opens-words
+  :note "what the window manager opens first")
+(clara.windows:define-setting "Rows that it keeps" "REPL" 'clara.terminal:*rows-kept*
+  :choices (list 100 1000 10000 100000 nil) :says #'count-words :note "how far back Page Up goes")
+(clara.windows:define-setting "Lines that it remembers" "REPL" 'clara.terminal:*lines-kept*
+  :choices (list 100 1000 10000 nil) :says #'count-words :note "what the arrow up brings back")
+;; Ares is an application, and its package is there once its file is loaded: Enter on the line loads it.
+(clara.windows:define-setting "Page that it opens" "Ares" "clara.ares:*home*" :application "Ares" :default nil
+  :read #'page-from :says (text-words "its own page") :note "where a window of Ares opens")
 
 (clara.windows:define-command "Restart" (lambda () (asked :again)))
 (clara.windows:define-command "Shut Down" (lambda () (asked :off)))

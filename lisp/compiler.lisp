@@ -1586,19 +1586,53 @@
 ;; place of no variable with a name, such as the tag of a block, has NIL,
 ;; and so does a function of FLET, which is a variable to the compiler
 ;; and no variable to a program. NIL when no place has a name.
+;;
+;; A variable of FN itself that a function inside FN keeps a copy of is
+;; (name . T): a set of its slot does not reach that copy (issue #727). A
+;; name in no package, which a macro makes with GENSYM, is NIL, and
+;; (NIL) in a cell: no form can name the variable, and the names would be
+;; all that keeps the symbol (issue #729). The vector ends at its last
+;; item that is not NIL, and two functions with the same names in the same
+;; places mostly share one vector (shared-names).
 (defun variable-names (fn)
-  (let ((names (make-array (+ (fn-slots fn) (length (fn-closed fn))) :initial-element nil)) (any nil))
-    (flet ((name (variable)
-             (setq any t)
-             (if (cell-p variable) (list (var-name variable)) (var-name variable))))
+  (let ((names (make-array (+ (fn-slots fn) (length (fn-closed fn))) :initial-element nil)) (end 0))
+    (flet ((name (variable at own)
+             (let ((name (if (symbol-package (var-name variable)) (var-name variable) nil)))
+               (when (or name (cell-p variable))
+                 (setq end (max end (1+ at))))
+               (cond ((cell-p variable) (list name))
+                     ((and own name (var-captured variable)) (cons name t))
+                     (t name)))))
       (dolist (variable (fn-named fn))
-        (setf (aref names (var-slot variable)) (name variable)))
+        (setf (aref names (var-slot variable)) (name variable (var-slot variable) t)))
       (let ((at (fn-slots fn)))
         (dolist (variable (fn-closed fn))
           (when (member variable (fn-named (var-fn variable)))
-            (setf (aref names at) (name variable)))
+            (setf (aref names at) (name variable at nil)))
           (setq at (1+ at)))))
-    (and any names)))
+    (and (> end 0) (shared-names (if (= end (length names)) names (subseq names 0 end))))))
+
+;; The vectors of names that the compiler made last, by a number of their
+;; items (issue #729). Most functions with the same names in the same
+;; places then share one vector, such as the 1,700 readers and writers of
+;; slots of structures: (OBJECT) and (OBJECT VALUE). Only names of the
+;; package COMMON-LISP come here. That package is never gone, so this
+;; keeps no symbol that would go otherwise, and no function or value of
+;; one. A table of all the names would also cost more than it gives back.
+(defvar *names-made* (make-array 512 :initial-element nil))
+(defvar *names-package* (find-package "COMMON-LISP"))
+
+(defun shared-names (names)
+  (let ((at (length names)))
+    (dotimes (i (length names))
+      (let* ((item (aref names i)) (name (if (consp item) (car item) item)))
+        (unless (or (null name) (eq (symbol-package name) *names-package*))
+          (return-from shared-names names))
+        (setq at (logand (+ (* at 31) (sxhash name) (if (consp item) (if (cdr item) 2 1) 0)) #xffffff))))
+    (let ((made (aref *names-made* (setq at (logand at 511)))))
+      (if (equalp made names)
+          made
+          (setf (aref *names-made* at) names)))))
 
 ;; The instructions as the machine takes them, a word each, with every
 ;; label the number of the instruction that it stands before; and with them

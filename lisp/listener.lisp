@@ -72,6 +72,11 @@
 (defvar *top* nil)
 (defvar *level* 0)
 
+;; And where the listener's own calls end, the place of the innermost of
+;; them (issue #458): the debugger leaves only a call inside the form.
+;; NIL where no form of a listener's or of a thread's runs.
+(defvar *outside* nil)
+
 ;; True in a thread while it makes the thread of a program: an application
 ;; or a command of the launcher (issue #454, below).
 (defvar *program* nil)
@@ -100,8 +105,9 @@
 ;; What a listener does with Ctrl-C in a form, where the form stands at a
 ;; safe point: the debugger has it when the listener is to have one, and
 ;; otherwise it goes on, to be said, as before (issue #453). The debugger
-;; offers ABORT and no CONTINUE: the safe point has already said that the
-;; form is not to go on.
+;; offers CONTINUE too, which goes on with the form from that safe point
+;; (CLARA::%INTERRUPTED, issue #725), except in a long sum, which can call
+;; no Lisp: there the form cannot go on, and the debugger offers ABORT.
 (defun interrupted (condition)
   (when (and *debugger* (top))
     (invoke-debugger condition)))
@@ -145,7 +151,8 @@
     (restart-case
         (handler-case
             (handler-bind ((error #'unhandled) (clara:keyboard-interrupt #'interrupted))
-              (let ((*top* (find-restart 'abort)) (*level* 0))
+              (let ((*top* (find-restart 'abort)) (*level* 0)
+                    (*outside* #+clara (car (cl::%call-places)) #-clara nil))
                 (dolist (value (evaluated form))
                   (fresh-line)
                   (prin1 value)))
@@ -276,7 +283,8 @@
 
 ;; The commands, by the names that they are typed with.
 (defvar *commands* '("HELP" "?" "ERROR" "RESTART" "TOPLEVEL" "TOP"
-                     "BACKTRACE" "DOWN" "D" "UP" "U" "FRAME" "F" "BOTTOM" "B" "PRINT" "P" "LIST-LOCALS" "L"))
+                     "BACKTRACE" "DOWN" "D" "UP" "U" "FRAME" "F" "BOTTOM" "B" "PRINT" "P" "LIST-LOCALS" "L"
+                     "RETURN" "RESTART-FRAME"))
 
 (defvar *help*
   '("A form that is typed here is evaluated where the first one stopped, with"
@@ -297,6 +305,8 @@
     " BOTTOM, B      looks at the outermost call"
     " PRINT, P       writes the call that is looked at once more"
     " LIST-LOCALS, L lists the variables of the call that is looked at"
+    " RETURN form    the call that is looked at returns the values of the form"
+    " RESTART-FRAME  that call ends, and its function is called again"
     " TOPLEVEL, TOP  gives up what was typed first: back to the listener"
     " HELP, ?        says this"
     "The first number in the prompt is the call that is looked at, 0 for the"
@@ -311,6 +321,11 @@
 (defvar *frames* nil)
 (defvar *frame* 0)
 (defvar *places* nil)
+
+;; For each of those calls, whether its function was the one that its
+;; name had when the debugger was entered: RESTART-FRAME calls what the
+;; name has then, which a DEFUN at the debugger may have changed.
+(defvar *named* nil)
 
 ;; A call is shown in no more characters than this, and three dots when it
 ;; was more: what an argument holds can be most of the world.
@@ -399,7 +414,8 @@
 ;; from the call in which the condition came up, or which called BREAK or
 ;; INVOKE-DEBUGGER. What lies between that call and this one is the
 ;; debugger's own way in and is left out, and so is the function by which
-;; a listener sends an error or Ctrl-C here (UNHANDLED, INTERRUPTED), and
+;; a listener sends an error or Ctrl-C here (UNHANDLED, INTERRUPTED, and
+;; CLARA::%INTERRUPTED, which the substrate calls for Ctrl-C), and
 ;; those by which an error of a thread comes to a window of its own
 ;; (THREAD-FAILED, *WINDOW-DEBUGGER*).
 ;; The second value is where each of those calls is (*PLACES*).
@@ -420,7 +436,9 @@
                (setq entered (cdr rest))))))
     (setq calls (or entered calls))
     (loop
-      (unless (and calls (member (car (car calls)) (list #'unhandled #'interrupted #'thread-failed *window-debugger*)))
+      (unless (and calls (member (car (car calls)) (list #'unhandled #'interrupted #'thread-failed *window-debugger*
+                                                         (and (fboundp 'clara::%interrupted)
+                                                              (fdefinition 'clara::%interrupted)))))
         (return))
       (setq calls (cdr calls)))
     (values calls (nthcdr (- all (length calls)) places))))
@@ -653,9 +671,65 @@
          (look-at *frame* "There is no call to look at." stream))
         ((member name '("LIST-LOCALS" "L") :test #'string=)
          (say-variables stream))
+        ((string= name "RETURN")
+         (multiple-value-bind (form position) (argument text start)
+           (setq start position)
+           (cond ((eq form *nothing*)
+                  (write-line "RETURN takes a form, whose values the call returns." stream))
+                 ((leavable stream)
+                  (leave (multiple-value-list (eval (in-call form))) nil)))))
+        ((string= name "RESTART-FRAME")
+         (when (leavable stream)
+           (leave nil (again))))
         (t
          (invoke-restart *top*)))
   start)
+
+;;; Leaving a call (issue #458). The substrate makes an exit for the call
+;;; at a place, which undoes what the calls inside it made and bound, as
+;;; any exit does, and the call returns the values, or calls its function
+;;; again (vm.c). The program goes on from there.
+
+;; Whether the call that is looked at can be left: one that the form of a
+;; listener's made, or the function of a thread. What is outside is the
+;; listener's own, and is refused, with the reason on STREAM.
+(defun leavable (stream)
+  (let ((place (nth *frame* *places*)))
+    (cond ((null (nth *frame* *frames*))
+           (write-line "There is no call to look at." stream)
+           nil)
+          ((not #+clara (and place *outside* (> place *outside*)) #-clara place)
+           (write-line "The call is the listener's own, and the debugger cannot leave it." stream)
+           nil)
+          (t t))))
+
+;; The exit for the call that is looked at, with VALUES, or with the
+;; function and the arguments in AGAIN.
+(defun leave (values again)
+  #+clara (cl::%leave-call (nth *frame* *places*) values again)
+  #-clara (clara::host-leave-call (nth *frame* *places*) values again))
+
+;; Whether the function of a call is the one that its name has now.
+(defun named-p (call)
+  (let* ((function (car call))
+         (name (and (functionp function)
+                    (handler-case (nth-value 2 (function-lambda-expression function))
+                      (error () nil)))))
+    (and name
+         (or (symbolp name) (and (consp name) (eq (car name) 'setf)))
+         (fboundp name)
+         (eq (fdefinition name) function))))
+
+;; The function of the call that is looked at, as RESTART-FRAME calls it,
+;; and the arguments that the caller passed, as they hold now: the
+;; function that its name has now, when it had that name.
+(defun again ()
+  (let ((call (multiple-value-bind (frames places) (calls)
+                (nth #+clara (position (nth *frame* *places*) places) #-clara *frame* frames))))
+    (cons (if (nth *frame* *named*)
+              (fdefinition (nth-value 2 (function-lambda-expression (car call))))
+              (car call))
+          (cdr call))))
 
 ;; The forms of a text that was typed at the debugger, each obeyed as soon
 ;; as it has been read, and what is returned is the text that is still to
@@ -721,12 +795,14 @@
     (let* ((*level* (1+ *level*))
            (*frames* nil)
            (*places* nil)
+           (*named* nil)
            (*frame* 0)
            (stream *debug-io*)
            (restarts (handler-case (compute-restarts condition)
                        (error () nil)))
            (text "") (given (list nil)))
       (multiple-value-setq (*frames* *places*) (calls))
+      (setq *named* (mapcar #'named-p *frames*))
       (announce condition restarts stream)
       (say-call stream)
       (loop
@@ -791,7 +867,7 @@
 (defun run-debugged (function)
   (let ((*failure* nil))
     (restart-case
-        (let ((*thread-end* (find-restart 'abort)))
+        (let ((*thread-end* (find-restart 'abort)) (*outside* #+clara (car (cl::%call-places)) #-clara nil))
           (handler-bind ((error #'thread-failed))
             (return-from run-debugged (funcall function))))
       (abort ()

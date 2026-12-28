@@ -19,6 +19,10 @@ section "The network" of `DESIGN.md` has the decisions.
   thread that would have to take the answer. It answers what it can answer at once, and goes on.
 - **Wait with `ask-until`.** It looks, asks again each second, and stops after `*patience*`.
 - **START forgets the card of an earlier start.**
+- **A frame of a secret gets its zeros in `take-back`, never before the card gives the page back.**
+  `send-frame` notes the page in `card-hushed`. The device owns the page until `queue-take` of the send
+  queue gives it back, and a frame that arrives is this machine's between `queue-take` and `queue-add`
+  (issue #718).
 
 ## The made-up network of the host tests
 
@@ -40,6 +44,8 @@ section "The network" of `DESIGN.md` has the decisions.
 - **It keeps early data behind a gap, as a real machine does.** See `served-early` and `call-early`. If it
   throws the data away, each lost piece costs the machine a second. It also hides whether the quick resend
   of the machine runs.
+- **A host check of a frame wipe looks at once after `card-hushed` is empty.** A later frame can overwrite
+  the page. Then a check that waits finds nothing, also without the wipe (issue #718).
 
 ## What a connection sends
 
@@ -61,6 +67,12 @@ section "The network" of `DESIGN.md` has the decisions.
   zeros over its record and the plain bytes, and the connection over its bytes when the other side has them
   (`secret` of the connection, issue #703). The program still overwrites its own strings. Violet's `send`
   binds it, and no other caller does.
+- **A new path that sends bytes of the out memory of a connection binds `*secret-frame*`.** `pump` and
+  `again` do so, or the frame of a secret is not noted in `card-hushed` (issue #718).
+- **A path that hands a packet of the machine itself on binds `*secret-frame*` from the entry.** `take` does
+  so, so that the receiving connection gets the mark `hush`.
+- **A connection with `hush` packs its memory at each read.** A new place that frees or moves the memory of
+  what arrives must call `forget-memory` or wipe what it leaves.
 - **Hold `card-book` to change the shared lists of a card.** These are the connections, listeners, echoes and
   what is known. Several threads change them. Call nothing while you hold `card-book`.
 

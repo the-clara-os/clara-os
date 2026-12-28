@@ -36,8 +36,10 @@ OK
 > (pointer-at 776 140 0)
 ^M mouse_button 0
 OK
-> (list 'in-mono (until (equal clara.windows:*font* '("Mono" 13)))       ; the line under the next heading: the letters
-        (until (equal (clara.type:font-name clara.windows::*letters*) "Mono")))  ; of the bar are another family's at once
+> (list 'in-mono (until (equal clara.windows:*font* '("Mono" 13)))       ; the third line down, under the next heading:
+        (until (equal (clara.type:font-name clara.windows::*letters*) "Mono")))  ; the letters of the bar change at once
+^M sendkey down
+^M sendkey down
 ^M sendkey down
 ^M sendkey right
 (IN-MONO OK OK)
@@ -123,12 +125,17 @@ clara: starting the machine again
 > (list (length (clara.terminal:history)) (subseq (clara.terminal:history) 0 4) ; the lines came across in /home/history.txt
         (find-if #'consp clara.terminal::*history*))                    ; (#168), and the one that went on with a form knows it
 (14 ("      (k))" "(list 1" "(k)" "0") ("      (k))"))
-> (list clara:*time-zone* (clara.windows:day-and-time 3976214400)       ; the machine is where it was said to be
-        (and (member "world: the time zone is 5, as it was in the world before" clara.system::*report* :test #'equal) t))
-(5 "Wed Dec 31 19:00" T)
+> (list clara:*time-zone* (clara.windows:day-and-time 3976214400)       ; the machine is where it was said to be: /home/settings.lisp
+        (and (member "world: the time zone is 5, as it was in the world before" clara.system::*report* :test #'equal) t))  ; said so before the account
+(5 "Wed Dec 31 19:00" NIL)
 > (list clara.sound:*volume* clara.windows:*font*                        ; and what was set in the window of the
         (clara.type:font-name clara.windows::*letters*))                 ; settings is as it was set there
 (95 ("Mono" 13) "Mono")
+> (list clara.windows:*opens*                                             ; what was set came across in /home/settings.lisp
+        (with-open-file (in "/home/settings.lisp")
+          (loop for line = (read-line in nil) while line
+                when (or (search "*volume*" line) (search "*font*" line)) collect line)))
+(("REPL") ("(setq clara.windows:*font* '(\"Mono\" 13))" "(setq clara.sound:*volume* 95)"))
 > (list (clara.windows:applications) (clara.windows:commands) (clara.windows:move-down "Tidy"))
 (("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Hello") ("Tidy" "Restart" "Shut Down") ("Restart" "Tidy" "Shut Down"))
 > (list *from-a-file* (written-down "(load (concatenate 'string \"/clara/\" \"kept.lisp\"))") (written-down "(default-of 4)") (written-down "(defun default-of (value) value)"))
@@ -145,7 +152,7 @@ clara: starting the machine again
 > (list (clara.system:system) (getf (clara.unsafe:start-state) :resumed) (getf (clara.unsafe:start-state) :trial) (since-the-upgrade))
 ("{{version}}-other" T NIL DEFINED-IN-THE-NEW-SYSTEM)
 > (list (clara.windows:applications) (clara.windows:commands) (mapcar #'clara.windows:window-title (clara.windows:windows)))
-(("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Hello") ("Tidy" "Restart" "Shut Down") ("REPL"))
+(("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Hello") ("Restart" "Tidy" "Shut Down") ("REPL"))
 > (setq clara.system:*releases* nil)
 NIL
 > (clara.system:upgrade)
