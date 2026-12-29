@@ -6,28 +6,16 @@ NIL
 *QUICK*
 > (defun quick-stress-sum (said) (let ((on (list t)) (s 0) (i 0) (seen 0)) (handler-bind ((clara:keyboard-interrupt (lambda (c) (setq seen (length (gather 5))) (setf (car on) nil) (continue c)))) (write-line said) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) seen))) (setq s (+ s (car (list i))) i (+ i 1))))))
 QUICK-STRESS-SUM
+> (defvar *forms* (list "(list (clara.native:translated-p *made*) (clara.native:translated-p *quick*) (funcall *quick* 30))" "(car 5)" "(length (funcall *made* 30))" "(progn (clara.native:translate *made*) (list (clara.native:translated-p *made*) (length (funcall *made* 30))))" "(destructuring-bind (first (second) &rest others) (list 1 (list 2) 3) (list first second others))" "(defun gather (n) (let ((kept nil)) (dotimes (i n) (push (list i (* i i)) kept)) (reverse kept)))" "(defmacro twice (form) `(progn ,form ,form))" "(let ((n 0)) (twice (setq n (+ n 1))) (list (gather n) (handler-case (car n) (type-error () 'not-a-list))))"))
+*FORMS*
 > (setq clara.native:*translate* nil)
 NIL
 > (clara.native:translated-p #'quick-stress-sum)
 T
 > (cl::%collect-every 1)
 0
-> (list (clara.native:translated-p *made*) (clara.native:translated-p *quick*) (funcall *quick* 30))
-(NIL T 30)
-> (car 5)
-error: CAR wants a list, and 5 is not one
-> (length (funcall *made* 30))
-30
-> (progn (clara.native:translate *made*) (list (clara.native:translated-p *made*) (length (funcall *made* 30))))
-(T 30)
-> (destructuring-bind (first (second) &rest others) (list 1 (list 2) 3) (list first second others))
-(1 2 (3))
-> (defun gather (n) (let ((kept nil)) (dotimes (i n) (push (list i (* i i)) kept)) (reverse kept)))
-GATHER
-> (defmacro twice (form) `(progn ,form ,form))
-TWICE
-> (let ((n 0)) (twice (setq n (+ n 1))) (list (gather n) (handler-case (car n) (type-error () 'not-a-list))))
-(((0 0) (1 1)) NOT-A-LIST)
+> (loop for f in *forms* collect (handler-case (eval (read-from-string f)) (error () :error)))
+((NIL T 30) :ERROR 30 (T 30) (1 2 (3)) GATHER TWICE (((0 0) (1 1)) NOT-A-LIST))
 > (quick-stress-sum "adding quickly") ; CONTINUE after Ctrl-C, in code for the processor
 adding quickly
 ^W ^adding quickly

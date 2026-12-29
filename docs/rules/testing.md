@@ -148,19 +148,26 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   vm.c gets a `watched()` before it.
 - **Then the processor translates and runs the texts.** The collections are the same at the safe points of
   its code.
-- **tools/stress.txt types a few forms with the collector still on.** One form is typed on the keyboard. A
-  compiler that the processor runs compiles each form under the collector, and a console that it runs reads
-  it. So this session tests the processor's code with a collection at each safe point, in code that nobody
-  wrote for the test. One form translates a function there. The others are compiled for the machine, which
-  runs them among the processor's.
+- **tools/stress.txt keeps its reader, compiler and evaluator forms as texts in a variable, which it sets
+  before `(cl::%collect-every 1)`.** One typed form reads and runs them with the collector on:
+  `read-from-string` for the reader, `eval` for the compiler and the evaluator, and the forms funcall code of
+  the machine and of the processor. So this session tests all of them with a collection at each safe point, in
+  code that nobody wrote for the test. The texts go in with the collector off, so the console reads few keys
+  under the collection: each key it reads there costs a collection whose time follows the heap in use, which
+  grew (issue #750). One short line is still typed on the keyboard with the collector on, so the key path of
+  the console stays tested.
 - **In tools/stress.txt, define and translate a function before `(cl::%collect-every 1)`.** Under a
   collection at each safe point, the DEFUN of `stress-sum` took 25 s and its translation 39 s (issue #725).
 - **tools/stress.txt runs CONTINUE after Ctrl-C in one function, `quick-stress-sum` (code for the
   processor).** Two functions cost the boot more under the collection at each safe point (issue #750). The
-  machine's code is still stressed by the evaluator half.
+  machine's code is still stressed by the evaluator half. That one-form repair did not bring the boot under
+  its CI limit: the seconds went to the console reading the forms' keys under the collection, not to the
+  Ctrl-C entry, so the forms moved into a variable as texts (above).
 - **The evaluator half (tools/stress-evaluator.txt) tests CONTINUE in the debugger under the collection at
-  each safe point.** One such entry adds about 27 s on this Mac, under the 60 s that a step may add (issue
-  #741). The compiled half tests CONTINUE through a handler, which is quicker. The evaluator half has the
+  each safe point.** The entry adds about 93 s to that boot, emulated on this Mac (issue #741). `spin-sum`
+  prints its marker first and turns the collection on after it. With the collection on before the marker,
+  a Ctrl-C of a slow runner came while `write-line` still worked, the debugger opened in the frame of
+  WRITE-STRING, and the boot ran out of its 2,100 s (the CI run of pull request #752, 2026-12-29). The compiled half tests CONTINUE through a handler, which is quicker. The evaluator half has the
   most room, so the debugger entry goes there.
 - **tools/boottest.sh writes a time at each entry of a session to build/times-<name>.txt.** The seconds are
   counted from the kernel's first read. It is how to see where a long boot spends its seconds, entry by

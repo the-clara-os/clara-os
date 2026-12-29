@@ -1700,6 +1700,10 @@ abcdef
 (T T T ("abc" 2) ("abc" 3))
 > (progn (setf (clara.windows:clipboard) "xy") (let ((clara.console::*reading* t)) (clara.console:key-typed 22)) (prog1 (copy-list clara.console::*keys*) (clara:with-lock-held (clara.console::*keys-lock*) (setq clara.console::*keys* nil)) (setf (clara.windows:clipboard) "")))
 (120 121)
+> (let ((cols clara.console::*columns*) (rows clara.console::*rows*)) (clara:with-lock-held (clara.console::*lock*) (setq clara.console::*kept-count* 0 clara.console::*kept-first* 0 clara.console::*view* 0 clara.console::*row* 0 clara.console::*column* 0) (clara.unsafe:fill-memory-32 clara.console::*grid* (* rows cols) 32) (dotimes (i (+ 2 rows)) (clara.console::show (char-code (digit-char (mod i 10)))) (clara.console::show 10))) (clara.console:key-typed clara.input:+page-up+) (let ((up (plusp clara.console::*view*)) (digit (and (digit-char-p (code-char (clara.console::view-cell 0 0))) t))) (clara.console:key-typed clara.input:+page-down+) (list (plusp clara.console::*kept-count*) up digit (zerop clara.console::*view*))))
+(T T T T)
+> (list (let ((clara.listener:*begun* "(list 1") (clara.console::*form-from-keyboard* t)) (length (clara.console::first-prompt-blanks))) (let ((clara.listener:*begun* "(list 1") (clara.console::*form-from-keyboard* nil)) (clara.console::first-prompt-blanks)))
+(6 NIL)
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
 (NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and

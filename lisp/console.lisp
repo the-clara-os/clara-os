@@ -107,6 +107,42 @@
 (defvar *emoji-p* nil)    ; a function of a character: is it an emoji, drawn in two cells? NIL until PROVIDE-EMOJI
 (defvar *draw-emoji* nil) ; a function of X and Y (pixels on the screen), the character, the ink and the paper
 
+;;; The rows that are kept (issue #147)
+;;;
+;;; The screen draws straight to the framebuffer and the hardware scrolls
+;;; the pixels, so a row that moves out at the top is gone (the manual, "The
+;;; prompt"). Now the code of each cell is kept beside the pixels, in a grid
+;;; of page frames that the collector never sees, and a row that leaves the
+;;; top goes into a ring of such rows. Page Up and Page Down then show the
+;;; rows before and after the ones on the screen, the way a window does
+;;; (lisp/terminal.lisp). What the substrate drew before Lisp ran is not
+;;; kept: those cells are +UNKNOWN+ until Lisp writes them, and show as
+;;; blanks once they leave the screen.
+;;;
+;;; The grid is written in SHOW with one store for each character, a page
+;;; frame and not the Lisp heap, so no Lisp call is added on the path that
+;;; the serial port and the printer take. The GC stress boot types a
+;;; thousand characters here with the collector at every safe point
+;;; (tools/stress.txt), and a Lisp call on that path is a collection at each
+;;; character. SCROLL keeps the row that leaves with CLARA.UNSAFE:COPY-MEMORY,
+;;; once for each row and not each character. REPAINT draws from the grid and
+;;; the ring, and runs only at Page Up and Page Down, so it may call freely.
+
+(defvar *grid* nil)       ; a page frame for the code of each cell on the screen, *ROWS* by *COLUMNS*; NIL for no screen
+(defvar *grid-pages* 0)   ; how many page frames *GRID* has
+(defvar *kept* nil)       ; a page frame for the rows that left the top, *KEPT-ROWS* by *COLUMNS*, a ring
+(defvar *kept-pages* 0)
+(defvar *kept-first* 0)   ; the slot of the oldest row in the ring
+(defvar *kept-count* 0)   ; how many rows the ring holds, up to *KEPT-ROWS*
+(defvar *view* 0)         ; how many rows back from the screen the framebuffer shows: 0 is the live screen
+(defvar *kept-rows* 256)  ; the rows the console keeps after they leave the screen; the ring's size
+(defconstant +unknown+ #xffffffff) ; a cell that Lisp did not draw: the substrate's, shown as a blank once it leaves
+(defconstant +cell-more+ #xfffffffe) ; the second cell of an emoji: its first cell drew both
+
+;; No other thread's string gets in between the characters of one, and the
+;; cursor and the kept rows (issue #147) are one thread's at a time.
+(defvar *lock* (clara:make-lock "console"))
+
 ;; An 8-bit colour channel, moved to the bits of a pixel that MASK selects.
 (defun channel (mask value)
   (if (zerop mask)
@@ -148,7 +184,27 @@
           *begun* nil
           *paper* (pixel #x1e1b2e red green blue)
           *ink* (pixel #xe8e3f4 red green blue)
-          *screen* address)))
+          *screen* address)
+    (ready-grid)))
+
+;; The grid of kept cells and the ring of kept rows, for a screen that has
+;; just been taken over or given back (issue #147). The grid is as large as
+;; the screen, a page frame and not the Lisp heap, and is made again only
+;; when a larger screen needs more; all its cells are +UNKNOWN+, the
+;; substrate's, until Lisp draws them. The ring stays as it was: the rows
+;; that left before the window manager had the screen come back at Page Up
+;; after it is stopped. START empties the ring, for a machine that is new.
+(defun ready-grid ()
+  (let ((grid-pages (ceiling (* 4 *rows* *columns*) 4096))
+        (kept-pages (ceiling (* 4 *kept-rows* *columns*) 4096)))
+    (unless (and *grid* (>= *grid-pages* grid-pages))
+      (setq *grid* (clara.unsafe:allocate-memory grid-pages)
+            *grid-pages* grid-pages))
+    (unless (and *kept* (>= *kept-pages* kept-pages))
+      (setq *kept* (clara.unsafe:allocate-memory kept-pages)
+            *kept-pages* kept-pages))
+    (clara.unsafe:fill-memory-32 *grid* (* *rows* *columns*) +unknown+)
+    (setq *view* 0)))
 
 ;; lisp/draw.lisp and lisp/type.lisp are loaded after this file, and they
 ;; draw an emoji as a picture in two cells. Each boot they hand the console
@@ -203,12 +259,29 @@
        *ink*
        *paper*)))
 
-;; Every row moves up by one, and the last one is blank.
+;; Every row moves up by one, and the last one is blank. The row that leaves
+;; the top is kept first, with the code of each of its cells, in the next
+;; slot of the ring; the oldest is dropped when the ring is full (issue
+;; #147). That is one COPY-MEMORY for a row, not a Lisp call for a character,
+;; so the GC stress boot does not feel it. The pixels move only while the
+;; live screen shows: while Page Up holds older rows the grid moves on under
+;; them, and *VIEW* follows so that Page Down lands where it did.
 (defun scroll ()
-  (let* ((row (* clara.font:+height+ *pitch*))
-         (kept (* (1- *rows*) row)))
-    (clara.unsafe:copy-memory *top* (+ *top* row) kept)
-    (clara.unsafe:fill-memory-32 (+ *top* kept) (floor row 4) *paper*)))
+  (when *grid*
+    (let ((slot (mod (+ *kept-first* *kept-count*) *kept-rows*)))
+      (clara.unsafe:copy-memory (+ *kept* (* 4 slot *columns*)) *grid* (* 4 *columns*))
+      (if (< *kept-count* *kept-rows*)
+          (setq *kept-count* (1+ *kept-count*))
+          (setq *kept-first* (mod (1+ *kept-first*) *kept-rows*))))
+    (clara.unsafe:copy-memory *grid* (+ *grid* (* 4 *columns*)) (* 4 (1- *rows*) *columns*))
+    (clara.unsafe:fill-memory-32 (+ *grid* (* 4 (1- *rows*) *columns*)) *columns* 32)
+    (when (plusp *view*)
+      (setq *view* (min (1+ *view*) *kept-count*))))
+  (when (zerop *view*)
+    (let* ((high (* clara.font:+height+ *pitch*))
+           (rest (* (1- *rows*) high)))
+      (clara.unsafe:copy-memory *top* (+ *top* high) rest)
+      (clara.unsafe:fill-memory-32 (+ *top* rest) (floor high 4) *paper*))))
 
 (defun new-row ()
   (setq *column* 0)
@@ -252,7 +325,15 @@
                      (and wide (= *column* (1- *columns*))))
              (new-row)
              (setq *joined* (1+ *joined*)))
-           (draw code)
+           ;; The pixels only while the live screen shows; the grid always, so
+           ;; Page Up has the row once it leaves the top. One store and no Lisp
+           ;; call keeps the GC stress boot as it was (issue #147).
+           (when (zerop *view*)
+             (draw code))
+           (when *grid*
+             (setf (clara.unsafe:memory-32 (+ *grid* (* 4 (+ (* *row* *columns*) *column*)))) code)
+             (when wide
+               (setf (clara.unsafe:memory-32 (+ *grid* (* 4 (+ (* *row* *columns*) *column* 1)))) +cell-more+)))
            (setq *begun* nil)
            (setq *column* (+ *column* (if wide 2 1)))))))
 
@@ -276,7 +357,7 @@
     (setq *cursor* nil)))
 
 (defun show-cursor ()
-  (when (and *screen* *reading*)
+  (when (and *screen* *reading* (zerop *view*))
     (when (= *column* *columns*)
       (new-row)
       (setq *joined* (1+ *joined*)
@@ -285,14 +366,76 @@
                       *left* (* *column* clara.font:+width+ 4)))
     (paint-cursor *cursor* *ink*)))
 
+;;; Looking back (issue #147)
+;;;
+;;; Page Up shows the rows before the ones on the screen, a screen's worth
+;;; less one so that a row of what was there stays, and Page Down the rows
+;;; after them, back to the live screen. The two are the keyboard's own keys,
+;;; which lisp/input.lisp knows and PROVIDE-KEYS hands over; KEY-TYPED acts
+;;; on them and does not hand them to whoever reads a line, as the terminal
+;;; does. The screen is redrawn in the thread of the keyboard, under the lock
+;;; that whoever writes holds, since the thread that reads may be computing
+;;; with rows going by. While the screen shows older rows nothing is drawn
+;;; live; a key that types brings the live screen back first (KEY-TYPED).
+
+;; The code in the cell at COLUMN of display row R, when the screen shows the
+;; rows from *VIEW* back: from the ring for a row that has left the top, from
+;; the grid for one still on the screen.
+(defun view-cell (r column)
+  (let ((g (+ (- *kept-count* *view*) r)))
+    (if (< g *kept-count*)
+        (let ((slot (mod (+ *kept-first* g) *kept-rows*)))
+          (clara.unsafe:memory-32 (+ *kept* (* 4 (+ (* slot *columns*) column)))))
+        (clara.unsafe:memory-32 (+ *grid* (* 4 (+ (* (- g *kept-count*) *columns*) column)))))))
+
+;; The framebuffer is drawn from the grid and the ring for the current
+;; *VIEW*. A cell that Lisp never wrote (+UNKNOWN+) is a blank, and the
+;; second cell of an emoji (+CELL-MORE+) is passed over, its first having
+;; drawn both. The live cursor is where *ROW* and *COLUMN* say, which this
+;; keeps, and shows again only on the live screen.
+(defun repaint ()
+  (when (and *screen* *grid*)
+    (let ((row *row*) (column *column*))
+      (hide-cursor)
+      (dotimes (r *rows*)
+        (do ((c 0))
+            ((>= c *columns*))
+          (let ((code (view-cell r c)))
+            (cond ((= code +cell-more+) (setq c (1+ c)))
+                  (t (let ((real (if (>= code char-code-limit) 32 code)))
+                       (setq *row* r *column* c)
+                       (draw real)
+                       (setq c (+ c (if (and (emoji-code-p real) (> *columns* 1)) 2 1)))))))))
+      (setq *row* row *column* column)
+      (when (zerop *view*)
+        (show-cursor)))))
+
+;; Page Up and Page Down move the screen BY rows through what is kept: up is
+;; negative. There is nowhere to go above the oldest kept row or below the
+;; live screen.
+(defun scroll-view (by)
+  (clara:with-lock-held (*lock*)
+    (let ((want (max 0 (min *kept-count* (- *view* by)))))
+      (unless (= want *view*)
+        (setq *view* want)
+        (repaint)))))
+
+;; The live screen comes back, for a key that types while the screen shows
+;; older rows: the framebuffer is drawn from the grid again, and the cursor
+;; with it.
+(defun to-live ()
+  (when (plusp *view*)
+    (clara:with-lock-held (*lock*)
+      (when (plusp *view*)
+        (setq *view* 0)
+        (repaint)))))
+
 ;;; Writing
 ;;;
 ;;; A string goes to both, a character at a time, and no other thread's
 ;;; string gets in between. What goes to the serial port is noted for the
 ;;; window that shows what the console said (CLARA.UNSAFE:NOTE-CONSOLE,
 ;;; Julio's issue #245; the Console application is in lisp/terminal.lisp).
-
-(defvar *lock* (clara:make-lock "console"))
 
 (defun write-text (string)
   (clara:with-lock-held (*lock*)
@@ -326,6 +469,7 @@
 (defvar *typed* nil)        ; the event that says bytes have arrived, or keys
 (defvar *keys* nil)         ; the codes of the characters typed on a keyboard and not read yet, the oldest first
 (defvar *keys-lock* (clara:make-lock "keys"))
+(defvar *pasted-pending* 0) ; codes of a paste still in *KEYS*: while any are left, a line gets no blanks (issue #531)
 (defvar *after-return* nil) ; the last line ended with a carriage return: a line feed right after it is its other half
 (defvar *stream* nil)       ; where what is typed is echoed
 (defvar *rubout* (concatenate 'string (string #\Backspace) " " (string #\Backspace)))
@@ -371,12 +515,33 @@
         *key-home* home *key-end* end *key-page-up* page-up *key-page-down* page-down
         *key-control* (or control 0) *key-alt* (or alt 0)))
 
+;; A line that goes on inside a form begins where the convention has it, as
+;; a line does in a REPL window (issue #531). The indentation goes by what
+;; the form is, which lisp/syntax.lisp works out, and the form so far is the
+;; listener's (CLARA.LISTENER:*BEGUN*). Both load after this file, so
+;; lisp/terminal.lisp hands the console two functions: one says whether a
+;; form is open that the line goes on inside, and one says how far in the
+;; line begins, in columns of its text, or NIL. The console gives those
+;; blanks only to a line that the keyboard types (*FORM-FROM-KEYBOARD*): a
+;; line that the serial port sends brings its own, from the terminal that
+;; pastes or types it, and two sets would pile up. Until a system with the
+;; hook saves the world, a line begins behind its prompt, as before.
+(defvar *form-open-p* nil)         ; a function: is a form open that the next line goes on inside?
+(defvar *indent* nil)              ; a function: how far in that line begins, in columns, or NIL
+(defvar *form-from-keyboard* nil)  ; the form being read was begun on the keyboard, so it gets the blanks
+
+(defun provide-indent (form-open-p indent)
+  (setq *form-open-p* form-open-p *indent* indent))
+
 
 ;; Ctrl-V (or Ctrl-Y) while a line is read: what was copied last is typed,
 ;; as it is in a REPL window (issue #163). Its characters go among the keys,
 ;; to be read like any that are typed: a tab counts as one, the ends of its
 ;; lines end lines here, and no other control character is kept. Nothing is
-;; done where there is no clipboard, or where it holds no text.
+;; done where there is no clipboard, or where it holds no text. The pasted
+;; text brings its own blanks, from the window that copied it, so the console
+;; counts its codes (*PASTED-PENDING*) and gives its lines none of their own,
+;; as it gives a serial line none (issue #531): the two would pile up.
 (defun paste ()
   (let ((text (and *clipboard* (funcall *clipboard*))))
     (when (stringp text)
@@ -390,7 +555,9 @@
             (let* ((add (nreverse codes))
                    (room (- +keys-limit+ (length *keys*))))
               (when (plusp room)
-                (setq *keys* (append *keys* (if (> (length add) room) (subseq add 0 room) add))))))
+                (let ((taken (if (> (length add) room) (subseq add 0 room) add)))
+                  (setq *keys* (append *keys* taken)
+                        *pasted-pending* (+ *pasted-pending* (length taken)))))))
           (when *typed*
             (clara:signal-event *typed*)))))))
 
@@ -402,9 +569,16 @@
 (defun key-typed (code)
   (cond ((and (= code 3) (not *reading*))
          (clara.unsafe:keyboard-break))
+        ;; Page Up and Page Down look back and are not read (issue #147).
+        ((and *screen* *key-page-up* (eql code *key-page-up*))
+         (scroll-view (- (max 1 (1- *rows*)))))
+        ((and *screen* *key-page-down* (eql code *key-page-down*))
+         (scroll-view (max 1 (1- *rows*))))
         ((and (or (= code 22) (= code 25)) *reading* *clipboard*)
          (paste))
         (t
+         ;; A key that types brings the live screen back first (issue #147).
+         (to-live)
          (clara:with-lock-held (*keys-lock*)
            (when (< (length *keys*) +keys-limit+)
              (setq *keys* (append *keys* (list code)))))
@@ -416,6 +590,10 @@
   (clara:with-lock-held (*keys-lock*)
     (let ((code (car *keys*)))
       (setq *keys* (cdr *keys*))
+      ;; The pasted codes are the oldest in the queue, so they drain first: a
+      ;; line read while any are left gets no blanks of its own (issue #531).
+      (when (plusp *pasted-pending*)
+        (setq *pasted-pending* (1- *pasted-pending*)))
       code)))
 
 (defun next-byte ()
@@ -471,6 +649,9 @@
   (loop
     (let ((key (and *keys* (next-key))))
       (when key
+        ;; A keyboard character marks the form as one that the keyboard
+        ;; types, so a line of it that goes on gets the blanks (issue #531).
+        (setq *form-from-keyboard* t)
         (return key)))
     (let ((byte (clara.unsafe:serial-byte)))
       (cond ((null byte)
@@ -859,6 +1040,28 @@
         (screen-edit old same line point))
       (setq *echoed* line))))
 
+;; The blanks that a line about to be read begins with, or NIL: as many as
+;; have it begin where the convention has a line of its form begin, and no
+;; more than leave the row some room (issue #531). The console draws every
+;; line behind a prompt of two columns, so the blanks are the indentation in
+;; columns of the form's text. A line gets them only when it goes on inside a
+;; form and the keyboard began that form; a fresh form, and a line that the
+;; serial port sends, get none, and the latter brings its own. The hooks are
+;; NIL in a world that an older system saved, and a line begins behind its
+;; prompt, as before.
+(defun first-prompt-blanks ()
+  (let ((continuing (and *form-open-p* (funcall *form-open-p*))))
+    (unless continuing
+      (setq *form-from-keyboard* nil))
+    ;; A paste still feeding its text brings its own blanks, so this gives
+    ;; none, as for a serial line (issue #531). The count is held to what is
+    ;; still in the keys: a reader that empties them another way (a Ctrl-V
+    ;; test does) leaves no paste pending.
+    (and continuing *form-from-keyboard* (zerop (min *pasted-pending* (length *keys*))) *indent* *screen*
+         (let ((indent (funcall *indent*)))
+           (and (integerp indent) (plusp indent)
+                (make-string (min indent (max 0 (- *columns* 3))) :initial-element #\Space))))))
+
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming. While a line is being read, Ctrl-C is a byte like the others,
 ;; which gives the line up; at any other time it stops what the thread is
@@ -866,15 +1069,13 @@
 ;; to KEY-TYPED). The cursor shows for as long.
 ;;
 ;; Where there is a screen, the line echoes for itself: the cursor moves at
-;; the arrows (issue #318), and at the arrows up and down a listener's lines
-;; come back (issue #167). The lines are shared with the windows
-;; (PROVIDE-HISTORY): ASKED is the snapshot of them when an arrow first
-;; asked, AT the place there of the line that is shown, or -1 for the one
-;; being typed, and LEFT holds the lines that the arrows left as they stood.
+;; the arrows (issue #318), and a line that goes on inside a form begins with
+;; the blanks of its indentation when the keyboard began it (issue #531).
 ;; Where there is no screen, the serial port is driven as it always was, and
-;; the arrows mean nothing (READ-EDITED-LINE with no ECHO).
+;; nothing begins a line but the serial port (READ-EDITED-LINE with no ECHO).
 (defun read-text-line ()
-  (let ((computing (clara.unsafe:serial-break nil)))
+  (let ((computing (clara.unsafe:serial-break nil))
+        (begin (first-prompt-blanks)))
     (setq *reading* t
           *echoed* "")
     (clara:with-lock-held (*lock*)
@@ -883,7 +1084,7 @@
          (if *screen*
              ;; ECHO-EVERY is NIL: a character typed at the end of the line stays on the plain path,
              ;; and the cursor moves only when it is not at the end (issues #318, #531).
-             (read-edited-line #'next-typed *stream* #'console-echo #'line-recall nil nil)
+             (read-edited-line #'next-typed *stream* #'console-echo #'line-recall begin nil)
              (read-edited-line #'next-typed *stream*))
       (setq *reading* nil)
       (clara:with-lock-held (*lock*)
@@ -911,7 +1112,18 @@
         *begun* nil
         *reading* nil
         *keys* nil
-        *after-return* nil)
+        *after-return* nil
+        ;; The kept rows and their page frames were another machine's: a new
+        ;; machine has none, and USE-SCREEN gets its own (issue #147).
+        *grid* nil
+        *grid-pages* 0
+        *kept* nil
+        *kept-pages* 0
+        *kept-first* 0
+        *kept-count* 0
+        *view* 0
+        *form-from-keyboard* nil
+        *pasted-pending* 0)
   (multiple-value-bind (kind base) (clara.unsafe:serial-device)
     (use-serial kind base))
   (setq *typed* (clara.unsafe:interrupt-event :serial))

@@ -301,7 +301,13 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   `render` draws them after the cells of the row.
 - **Tab and Enter of Emma lay out a line with the same call of `clara.syntax:indentation`.** A change to one
   goes into the other, into `ref-lay-out` and into the Enter of `ref-plain-key` (issue #530).
-- **The serial console and the first prompt screen give no blanks.**
+- **The serial port gives no blanks; the first prompt screen gives them to a keyboard line (issue #531).**
+  A line that goes on inside a form gets the blanks of its indentation when the keyboard began the form
+  (`*form-from-keyboard*`, set in `next-code`), by the indentation in columns, since every line there sits
+  behind a two-column prompt. `read-text-line` passes them as BEGIN. lisp/terminal.lisp hands the console a
+  function (`provide-indent`) that reads `clara.listener:*begun*` and asks `clara.syntax:indentation`,
+  because both load after the console. A line that the serial port sends keeps its own blanks, so none are
+  added. A line that wraps is not adjusted for.
 - **Guide test helpers.** `+guide+` is the colour, and a blank with the tint `+guide+` is a guide to
   `row-tinted-p`. The fifth argument of `wrong-cells` names the guides. `editor-guides` asks the reader of
   SBCL where they are. `ref-plain-key` does Enter the slow way.
@@ -476,13 +482,28 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 - **Ctrl-V at the first prompt types the clipboard (issue #163).** `key-typed` turns code 22 into the
   clipboard's characters among the keys (`paste`), for a world that had the window manager. A tab is one, the
   ends of lines end lines, and no other control character is kept.
-- **The first prompt keeps no rows, no history and gives no blanks (issues #147, #167, #531).** The echo
-  redraws the current line from itself, not from kept rows, so Page Up shows nothing and a line that reflows
-  past the top loses those rows. The arrows up and down bring nothing back, and a line that goes on begins at
-  the margin. The serial port is unchanged for each. These wait on the kept-rows store of #147.
+- **The first prompt keeps the rows that leave the top, in page frames, not the Lisp heap (issue #147).**
+  `*grid*` holds the code of every cell on the screen, `*rows*` by `*columns*`, and a row that scrolls off
+  goes into `*kept*`, a ring of `*kept-rows*` (256) rows. `use-screen` gets both from
+  `clara.unsafe:allocate-memory`, so they do not grow the saved world. `show` writes a cell with one store,
+  and `scroll` keeps the row that leaves with one `copy-memory`, so no Lisp call is added on the path that
+  the serial port and the printer take, and the GC stress boot does not feel it. `key-typed` turns Page Up
+  and Page Down into `scroll-view`, which moves `*view*` and `repaint`s from the ring and the grid, in the
+  thread of the keyboard under `*lock*`. A key that types brings the live screen back (`to-live`). A cell
+  that Lisp never wrote is `+unknown+` and shows as a blank once it leaves, so the boot report is not kept.
+- **The first prompt keeps no history (issue #167).** The arrows up and down bring nothing back there yet.
+  `line-recall` has no up or down branch, and no line is remembered. The serial port is unchanged.
+- **Reset `*grid*`, `*kept*` and their counters in `start` and the test `new-machine` (issue #147).** The
+  page frames were another machine's. `start` sets them NIL so `use-screen` gets fresh ones, and the ring
+  empties for a machine that is new.
 - **A session shows the first-prompt editor by what the boot wired.** tools/session.txt checks that
   `clara.console::*key-left*` is `clara.input:+left+` and that `*clipboard*` is set, then drives
   `line-recall` and `paste`. Only the kernel runs the registration at boot, so the host tests cannot show it.
+- **The console holds the one copy of the pure line helpers, and the terminal calls them (issue #756).**
+  `alike`, `word-character-p`, `word-start` and `word-end` are identical in both, and the console loads
+  first, so lisp/terminal.lisp calls `clara.console::` for them. `leftwards`, `rightwards` and `cut-out`
+  differ (a cell that nothing shows, the window's clipboard), so each file keeps its own. The world holds one
+  of each shared helper, which gives the first-prompt heap a little back.
 
 ## Text in cells and the letters of a window (Julio's issue #51)
 

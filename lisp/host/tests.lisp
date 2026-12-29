@@ -4633,7 +4633,17 @@
         clara.console::*reading* nil
         clara.console::*keys* nil
         clara.console::*typed* (clara.unsafe:interrupt-event :serial)
-        clara.console::*after-return* nil)
+        clara.console::*after-return* nil
+        ;; the kept rows (issue #147) were the last machine's page frames
+        clara.console::*grid* nil
+        clara.console::*grid-pages* 0
+        clara.console::*kept* nil
+        clara.console::*kept-pages* 0
+        clara.console::*kept-first* 0
+        clara.console::*kept-count* 0
+        clara.console::*view* 0
+        clara.console::*form-from-keyboard* nil
+        clara.console::*pasted-pending* 0)
   (clara.console:use-serial nil 0)
   (clara.console:make-console-stream))
 
@@ -5205,6 +5215,101 @@
                clara.console::*after-return* clara.console::*lent*))
   (format t "still here~%")
   (check "still here" (string-right-trim '(#\Return #\Newline) (text-of (sent)))))
+
+;; The console keeps the rows that leave the top of the screen, and Page Up
+;; and Page Down show them (issue #147). The grid holds the code of every
+;; cell, a row that scrolls off goes into the ring, and REPAINT draws the
+;; grid and the ring for the rows that Page Up asks for. A cell that Lisp
+;; never wrote is +UNKNOWN+ and shows as a blank once it leaves the top.
+(new-screen)                                  ; eight columns, three rows
+(attach-pl011 #x9000000)
+(clara.console:write-text (format nil "L0~%L1~%L2~%L3~%L4")) ; two rows scroll off, three stay
+(check 2 clara.console::*kept-count*)
+(check t (and (shows-p 0 0 #\L) (shows-p 0 1 #\2)   ; the live screen shows the last three
+              (shows-p 1 0 #\L) (shows-p 1 1 #\3)
+              (shows-p 2 0 #\L) (shows-p 2 1 #\4)))
+(let ((page-up (+ char-code-limit 10)) (page-down (+ char-code-limit 11)))
+  (clara.console::provide-keys :page-up page-up :page-down page-down)
+  (unwind-protect
+       (progn
+         ;; Page Up a screenful less one (two rows): the kept rows come to the top.
+         (clara.console:key-typed page-up)
+         (check 2 clara.console::*view*)
+         (check t (and (shows-p 0 0 #\L) (shows-p 0 1 #\0)   ; L0, L1, then the row that stays
+                       (shows-p 1 0 #\L) (shows-p 1 1 #\1)
+                       (shows-p 2 0 #\L) (shows-p 2 1 #\2)))
+         (check t (and (shows-p 0 2 #\Space) (shows-p 0 7 #\Space))) ; the cells L0 never filled are blank
+         ;; Page Down brings the live screen back.
+         (clara.console:key-typed page-down)
+         (check 0 clara.console::*view*)
+         (check t (and (shows-p 0 1 #\2) (shows-p 1 1 #\3) (shows-p 2 1 #\4)))
+         ;; Page Up again, then a key that types snaps to the live screen and waits to be read.
+         (clara.console:key-typed page-up)
+         (check 2 clara.console::*view*)
+         (setq clara.console::*reading* t)
+         (clara.console:key-typed 120)
+         (check '(0 (120)) (list clara.console::*view* clara.console::*keys*))
+         (setq clara.console::*reading* nil clara.console::*keys* nil)
+         (check t (and (shows-p 0 1 #\2) (shows-p 1 1 #\3) (shows-p 2 1 #\4)))
+         ;; With nothing kept, Page Up does nothing.
+         (new-screen) (attach-pl011 #x9000000)
+         (clara.console:write-text "hi")
+         (clara.console:key-typed page-up)
+         (check 0 clara.console::*view*))
+    (clara.console::provide-keys)))
+
+;; A line that goes on inside a form begins where the convention has it, but
+;; only when the keyboard began the form (issue #531): a line that the serial
+;; port sends brings its own blanks. The indentation comes through a hook,
+;; since syntax and the listener load after the console. FIRST-PROMPT-BLANKS
+;; is the blanks, or NIL.
+(new-screen)                                  ; eight columns, so there is room for the blanks
+(clara.console::provide-indent (lambda () t) (lambda () 4))
+(unwind-protect
+     (progn
+       (setq clara.console::*form-from-keyboard* t)
+       (check "    " (clara.console::first-prompt-blanks))  ; a keyboard form, indented four: four blanks
+       (setq clara.console::*form-from-keyboard* nil)
+       (check nil (clara.console::first-prompt-blanks))     ; the serial port's line gets none
+       ;; A fresh form, with none open, gets no blanks and forgets the last form's source.
+       (setq clara.console::*form-from-keyboard* t)
+       (clara.console::provide-indent (lambda () nil) (lambda () 4))
+       (check nil (clara.console::first-prompt-blanks))
+       (check nil clara.console::*form-from-keyboard*))
+  (clara.console::provide-indent nil nil))
+;; In full: a keyboard line that goes on inside a form is drawn with its
+;; blanks, and the next character goes behind them; a serial line is not.
+(new-screen) (attach-pl011 #x9000000)
+(clara.console::provide-indent (lambda () t) (lambda () 2))
+(unwind-protect
+     (progn
+       (setq clara.console::*form-from-keyboard* t)
+       (dolist (code '(120 121 10)) (clara.console:key-typed code)) ; "xy" and Enter on the keyboard
+       (check "  xy" (clara.console:read-text-line))         ; the two blanks, then what was typed
+       (check t (and (shows-p 0 0 #\Space) (shows-p 0 2 #\x) (shows-p 0 3 #\y)))
+       (setq clara.console::*form-from-keyboard* nil)        ; a serial line gets no blanks
+       (clara.host:type-bytes '(122 10))
+       (check "z" (clara.console:read-text-line)))
+  (clara.console::provide-indent nil nil))
+;; A multi-line form that Ctrl-V pastes at the first prompt brings its own
+;; blanks, from the window that copied it (issue #531). While the paste feeds
+;; its text the console gives its lines no blanks of their own, as it gives a
+;; serial line none, so the two do not pile up. The hook here would give a
+;; keyboard line four blanks; the paste's lines keep only their own two.
+(new-screen) (attach-pl011 #x9000000)
+(clara.console::provide-indent (lambda () t) (lambda () 4))
+(clara.console::provide-clipboard (lambda () (format nil "(list 1~%  2~%  3)~%")))
+(unwind-protect
+     (progn
+       (setq clara.console::*reading* t)
+       (clara.console::paste)                                ; Ctrl-V dumps the form into the keys
+       (setq clara.console::*reading* nil)
+       (check "(list 1" (clara.console:read-text-line))      ; the first line, a fresh form, no blanks
+       (check "  2" (clara.console:read-text-line))          ; the clipboard's two blanks, not six
+       (check "  3)" (clara.console:read-text-line))
+       (check 0 clara.console::*pasted-pending*))             ; the paste has drained
+  (clara.console::provide-indent nil nil)
+  (clara.console::provide-clipboard nil))
 
 ;;; Drawing, on surfaces of a machine that is made up. A picture is looked
 ;;; at here as its rows, a character to the pixel: a dot for a pixel that

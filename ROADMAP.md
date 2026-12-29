@@ -610,7 +610,7 @@ Infrastructure, done:
 - **A boot looks at the freed page of a secret send** (2026-12-28, version 0.0.430).
 - **A test that a piece after a close begins gets zeros** (2026-12-28, issue #737; the system is as it was).
 - **The manual's transcript lines fit the box** (2026-12-28, issue #747; the system is as it was).
-- **Shorter CONTINUE entry in the GC stress boot of compiled code** (2026-12-28, issue #750; the system is as it was).
+- **The GC stress boot of compiled code reads its forms from a variable of texts** (2026-12-28, issue #750; the system is as it was).
 - **The GC stress boot of the evaluator tests CONTINUE in the debugger** (2026-12-28, issue #741; the system is as it was).
 - **Ctrl-C at a long product or division offers CONTINUE** (2026-12-28, version 0.0.431).
 - **The compiler shares names of COMMON-LISP only** (2026-12-28, issue #739; the system is as it was).
@@ -630,3 +630,6 @@ Infrastructure, done:
 - **The cursor at the first prompt** (2026-12-28, version 0.0.442).
 - **Paste at the first prompt** (2026-12-28, version 0.0.443).
 - **Emoji at the first prompt** (2026-12-28, version 0.0.444).
+- **The console keeps one copy of the line helpers** (2026-12-28, version 0.0.445).
+- **The console keeps the rows that leave the screen** (2026-12-28, version 0.0.446).
+- **A line that goes on begins where its form has it** (2026-12-28, version 0.0.447).

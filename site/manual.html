@@ -317,7 +317,7 @@ ONE
 (1 2 3)
 &gt; (list 'hello '|Hello| '|1.5| '1e '1+ :||)
 (HELLO |Hello| |1.5| |1E| 1+ :||)</pre>
-    <p>If a form gives several values, each value is on a line of its own. If a form gives no value, the system prints nothing. If a line has several forms, the system answers them one after the other. If a form is not finished at the end of a line, it continues on the next line, after a prompt of two spaces. This goes on for as many lines as the form needs.</p>
+    <p>If a form gives several values, each value is on a line of its own. If a form gives no value, the system prints nothing. If a line has several forms, the system answers them one after the other. If a form is not finished at the end of a line, it continues on the next line, after a prompt of two spaces. This goes on for as many lines as the form needs. When you type at the keyboard, the next line begins where the form has its lines begin, as in a REPL window. A line that comes in on the serial port keeps the blanks that it brings.</p>
     <p>The reader reads a symbol in capitals, and the printer prints it in capitals. If the reader cannot read a name back as that symbol, the printer puts it between bars. That is true of these names:</p>
     <ul>
       <li>a name with a small letter or a blank in it</li>
@@ -377,7 +377,7 @@ MAKE-HASH-TABLE (fbound)</pre>
       <li><kbd>Page Up</kbd> and <kbd>Page Down</kbd> show <a href="#back">the text that left the window</a>.</li>
     </ul>
     <p>The window also shows which <a href="#parentheses">parentheses</a> of your text belong together. It starts a line inside a form <a href="#indentation">where the form has its lines start</a>. You can <a href="#copying">highlight, copy and paste</a> the text that it shows, with <kbd>Ctrl-C</kbd> and <kbd>Ctrl-V</kbd>. If a form fails there, it stops in <a href="#debugger">the debugger</a>.</p>
-    <p>At 800 by 600 pixels, the screen holds 100 columns and 37 rows. Text that scrolls off its top is gone. This is the screen of the first prompt, before there are windows. A REPL window keeps its rows, and the terminal on the serial port keeps what a terminal keeps.</p>
+    <p>At 800 by 600 pixels, the screen holds 100 columns and 37 rows. The first prompt keeps the rows that scroll off the top of its screen, before there are windows. Page Up shows the rows above the screen, and Page Down the rows below, as a REPL window does. The terminal on the serial port keeps what a terminal keeps. The kernel drew the boot report before Lisp ran, so those rows are not kept, and show as blank lines once they scroll off.</p>
 
     <h3 id="errors">Mistakes</h3>
     <p>A mistake costs you one line. The system says in words what went wrong, and the prompt comes back with everything as it was.</p>

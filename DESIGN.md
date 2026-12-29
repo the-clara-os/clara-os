@@ -4710,9 +4710,18 @@ are the windows of text and their parts.
   with `provide-clipboard`, for a world that had the window manager and left it.
 - The console draws a line in the one ink, with no parenthesis colours (issue #150), because a scan of the
   line at each key would slow the GC stress boot that types through this console.
-- The console keeps no rows (issue #147), so Page Up and Page Down show nothing, a line that reflows past the
-  top of the screen loses those rows, and the first prompt keeps no history (issue #167) and gives a line
-  that goes on no blanks (issue #531). The serial port stays as it is for each of these.
+- The console keeps the rows that leave the top of its screen, in a ring of page frames (issue #147). Page
+  Up and Page Down show the rows before and after the screen, as a REPL window does. The grid of the cells
+  and the ring are page frames, not the Lisp heap, so they do not grow the saved world. `show` keeps a cell
+  with one store, and `scroll` keeps a row that leaves with one `copy-memory`, so the GC stress boot does
+  not feel it. What the substrate drew before Lisp ran is not kept, and shows as blanks once it leaves the
+  top. A line that reflows past the top still loses those rows of it.
+- The first prompt keeps no history (issue #167). A line that goes on inside a form begins where the
+  convention has it when the keyboard typed the form, and keeps the serial port's own blanks otherwise
+  (issue #531). The serial port stays byte for byte as it was for each of these.
+- The console and the terminal put a line together with one `read-edited-line`, and share the one copy of
+  `alike`, `word-character-p`, `word-start` and `word-end`, which the console has since it loads first
+  (issue #756). `leftwards`, `rightwards` and `cut-out` differ between them and stay apart.
 - An Escape with nothing after it types nothing.
 - A sequence is over after a quarter of a second with no byte.
 - One wait for the event of the port does not end a sequence, because a byte that was taken before can set the
@@ -5136,8 +5145,12 @@ are the windows of text and their parts.
   that line loses its given blanks.
 - Ctrl-D in a line that holds only its given blanks means that no more input is coming, as at the start of a
   line.
-- The serial console and the screen of the first prompt give a line no blanks. A serial line cannot tell a
-  paste from typing.
+- The serial port gives a line no blanks, since a serial line cannot tell a paste from typing. The screen of
+  the first prompt gives the blanks to a line that the keyboard types inside a form (issue #531), by the
+  indentation in columns, since every line there sits behind a two-column prompt. `read-text-line` passes
+  them as BEGIN only when the keyboard began the form (`*form-from-keyboard*`). The console hands the work to
+  a function that lisp/terminal.lisp gives it (`provide-indent`), because syntax loads after the console. A
+  line that wraps is the rare case it does not adjust for.
 
 ### Indent guides
 
@@ -5831,7 +5844,9 @@ runs the suite. The CI workflows are in .github/workflows.
 - It defines `quick-stress-sum` (code for the processor) before `(cl::%collect-every 1)`. One form runs it,
   the handler makes a list of 5 lists, and the answer is `(T 5)`. It ran the machine's `stress-sum` as well
   until issue #750: one form in place of two makes the boot shorter, and the evaluator's half of the boot
-  stresses the machine.
+  stresses the machine. Its reader, compiler and evaluator forms are texts in a variable, set before the
+  collection is on; one typed form reads and evaluates them with `read-from-string` and `eval`, so the
+  console reads few keys under the collection, whose time follows the heap, which grew (issue #750).
 - A session function made with `*translate*` NIL is translated before the end of tools/session.txt, or
   `translate-all` in tools/resumed.txt answers more than 0.
 - The entries of tools/resumed.txt come after its `translate-all`, and they translate their functions of the
