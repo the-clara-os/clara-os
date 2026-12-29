@@ -165,9 +165,12 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   Ctrl-C entry, so the forms moved into a variable as texts (above).
 - **The evaluator half (tools/stress-evaluator.txt) tests CONTINUE in the debugger under the collection at
   each safe point.** The entry adds about 93 s to that boot, emulated on this Mac (issue #741). `spin-sum`
-  prints its marker first and turns the collection on after it. With the collection on before the marker,
-  a Ctrl-C of a slow runner came while `write-line` still worked, the debugger opened in the frame of
-  WRITE-STRING, and the boot ran out of its 2,100 s (the CI run of pull request #752, 2026-12-29). The compiled half tests CONTINUE through a handler, which is quicker. The evaluator half has the
+  prints its marker in its round 20 and turns the collection on after it. Two CI runs of pull request #752
+  (2026-12-29) say why. With the collection on before the marker, a Ctrl-C of a slow runner came while
+  `write-line` still worked, the debugger opened in the frame of WRITE-STRING, and the boot ran out of
+  its 2,100 s. With the marker before the loop, the UBSan kernel had made fewer than 11 rounds at the
+  Ctrl-C, and the entry answered `(T NIL)`. An entry that waits for a marker and then sends Ctrl-C prints
+  the marker with the collection off, and its answer does not depend on how far a loop came. The compiled half tests CONTINUE through a handler, which is quicker. The evaluator half has the
   most room, so the debugger entry goes there.
 - **tools/boottest.sh writes a time at each entry of a session to build/times-<name>.txt.** The seconds are
   counted from the kernel's first read. It is how to see where a long boot spends its seconds, entry by

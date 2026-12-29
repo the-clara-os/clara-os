@@ -1,6 +1,6 @@
 > (setq clara.listener:*record* nil)
 NIL
-> (defun spin-sum () (write-line "summing now") (cl::%collect-every 1) (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 10)))) (setq s (+ s i) i (+ i 1)))))
+> (defun spin-sum () (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 10)))) (when (= i 20) (write-line "summing now") (cl::%collect-every 1)) (setq s (+ s i) i (+ i 1)))))
 SPIN-SUM
 > (list (+ 40 2) (cl::%collect-every 0))
 (42 0)
